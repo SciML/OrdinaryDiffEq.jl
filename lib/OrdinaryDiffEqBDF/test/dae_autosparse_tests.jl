@@ -493,3 +493,53 @@ end
         )
     end
 end
+
+@testset "W keeps the stored pattern of the partial Jacobians across refreshes" begin
+    # Robertson chains: ∂F/∂u and ∂F/∂du share a pattern with many stored zeros, which a
+    # sparse broadcast into W would drop, shrinking W in place under a factor analyzed on it.
+    function robchain!(res, du, u, p, t)
+        m = length(u) ÷ 3
+        for k in 1:m
+            a = 3k - 2; b = a + 1; c = a + 2
+            left = k > 1 ? u[a - 3] : u[a]; right = k < m ? u[a + 3] : u[a]
+            res[a] = -0.04u[a] + 1.0e4 * u[b] * u[c] + 0.5 * (left - 2u[a] + right) - du[a]
+            res[b] = 0.04u[a] - 1.0e4 * u[b] * u[c] - 3.0e7 * u[b]^2 - du[b]
+            res[c] = u[a] + u[b] + u[c] - 1.0
+        end
+        return nothing
+    end
+    m = 20
+    u0 = zeros(3m); u0[1:3:end] .= 1.0
+    prob = DAEProblem(
+        robchain!, zeros(3m), u0, (0.0, 1.0e2);
+        differential_vars = repeat([true, true, false], m)
+    )
+    integ = init(
+        prob, DFBDF(autodiff = sparse_fd); abstol = 1.0e-8, reltol = 1.0e-8,
+        initializealg = NoInit()
+    )
+    W = integ.cache.nlsolver.cache.W
+    colptr0, rowval0 = copy(SparseArrays.getcolptr(W)), copy(rowvals(W))
+    for _ in 1:20
+        step!(integ)
+    end
+    @test SparseArrays.getcolptr(W) == colptr0
+    @test rowvals(W) == rowval0
+end
+
+@testset "Sparse dae_jacobian2W! matches the generic broadcast" begin
+    # cj keeps its own type through the muladd, so the stored Float32 value is rounded once.
+    J_u = sparse([1], [1], Float32[-1]); J_du = sparse([1], [1], Float32[1])
+    cj = 1 + 2.0^-25
+    W = copy(J_u)
+    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J_u, J_du, cj)
+    W_generic = copy(J_u)
+    @. W_generic = muladd(cj, J_du, J_u)
+    @test nonzeros(W)[1] == nonzeros(W_generic)[1] != 0
+
+    # mismatched axes still throw rather than updating the shared-looking pattern
+    W2 = sparse([1], [1], [1.0], 2, 1)
+    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W2, sparse([1], [1], [1.0]), sparse([1], [1], [1.0]), 1.0
+    )
+end

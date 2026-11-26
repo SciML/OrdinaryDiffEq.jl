@@ -231,4 +231,22 @@ function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
     return true
 end
 
+# A sparse broadcast into `W` rewrites its stored pattern (it drops the entries whose result is
+# zero), which a linear solver that analyzed `W` earlier cannot see; when the three matrices
+# share one stored pattern, update only the values.
+function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
+    )::Nothing
+    if size(W) == size(J_u) == size(J_du) &&
+            SparseArrays.getcolptr(W) == SparseArrays.getcolptr(J_u) == SparseArrays.getcolptr(J_du) &&
+            rowvals(W) == rowvals(J_u) == rowvals(J_du)
+        nonzeros(W) .= muladd.(cj, nonzeros(J_du), nonzeros(J_u))
+        return nothing
+    end
+    @invoke OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W::AbstractMatrix, J_u::AbstractMatrix, J_du::AbstractMatrix, cj::Number
+    )
+    return nothing
+end
+
 end
