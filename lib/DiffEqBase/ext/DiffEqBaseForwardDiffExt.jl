@@ -213,15 +213,23 @@ function promote_tspan(
     )
     return _promote_tspan(tspan, kwargs)
 end
-_tstops_eltype(ts::Union{AbstractArray, Tuple}) = eltype(ts)
-_tstops_eltype(ts::Number) = typeof(ts)
-_tstops_eltype(::Any) = Nothing   # callable tstops: not handled yet
+_precludes_dual(::Type{T}) where {T} = T === Union{} || (isconcretetype(T) && !(T <: ForwardDiff.Dual))
 
-function promote_tspan_tstops(tspan::Tuple, kwargs)
-    Tts = _tstops_eltype(get(kwargs, :tstops, nothing))
-    Tts <: ForwardDiff.Dual || return tspan
+promote_tspan_tstops(tspan::Tuple, tstops::Number) = promote_tspan_tstops(tspan, (tstops,))
+function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple})
+    _precludes_dual(eltype(tstops)) && return tspan
     any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
-    T = promote_type(Tts, typeof.(tspan)...)
+    # Only stops that `initialize_tstops` keeps (strictly inside tspan) set the time type.
+    t0, tf = tspan
+    tdir = sign(tf - t0)
+    Tdual = Union{}
+    for t in tstops
+        if t isa ForwardDiff.Dual && tdir * t0 < tdir * t < tdir * tf
+            Tdual = promote_type(Tdual, typeof(t))
+        end
+    end
+    Tdual === Union{} && return tspan
+    T = promote_type(Tdual, typeof.(tspan)...)
     return map(t -> convert(T, t), tspan)
 end
 # Copy of the other prob2dtmin dispatch, just for optionality
