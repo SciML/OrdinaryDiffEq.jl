@@ -178,6 +178,72 @@ end
     end
 end
 
+@testset "reinit default save_end resolution" begin
+    for direction in (1.0, -1.0), save_end in (nothing, false, true)
+        problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, direction))
+
+        for saveat in (3 / 8, [0.5, 1.5] .* direction)
+            integrator = init(problem, Tsit5(); saveat, save_end)
+            solve!(integrator)
+            for endpoint in (1.5, 2.0, 0.75)
+                reinit!(integrator; tf = endpoint * direction)
+                solve!(integrator)
+                fresh = solve(
+                    remake(problem; tspan = (0.0, endpoint * direction)),
+                    Tsit5(); saveat, save_end
+                )
+                @test integrator.t == endpoint * direction
+                @test integrator.sol.t == fresh.t
+                @test integrator.sol.u ≈ fresh.u
+            end
+            reinit!(integrator)
+            solve!(integrator)
+            fresh_default = solve(problem, Tsit5(); saveat, save_end)
+            @test integrator.t == direction
+            @test integrator.sol.t == fresh_default.t
+            @test integrator.sol.u ≈ fresh_default.u
+        end
+
+        init_saveat = [0.5] .* direction
+        new_saveat = [0.5, 1.5] .* direction
+        integrator = init(problem, Tsit5(); saveat = init_saveat, save_end)
+        solve!(integrator)
+        reinit!(integrator; tf = 1.5 * direction, saveat = new_saveat)
+        solve!(integrator)
+        fresh = solve(
+            remake(problem; tspan = (0.0, 1.5 * direction)),
+            Tsit5(); saveat = new_saveat, save_end
+        )
+        @test integrator.t == 1.5 * direction
+        @test integrator.sol.t == fresh.t
+        @test integrator.sol.u ≈ fresh.u
+
+        reinit!(integrator)
+        solve!(integrator)
+        fresh_reset = solve(problem, Tsit5(); saveat = init_saveat, save_end)
+        @test integrator.t == direction
+        @test integrator.sol.t == fresh_reset.t
+        @test integrator.sol.u ≈ fresh_reset.u
+    end
+
+    for direction in (1.0, -1.0)
+        problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, direction))
+        integrator = init(
+            problem, Tsit5(); saveat = [0.5] .* direction, save_start = true
+        )
+        solve!(integrator)
+        reinit!(integrator; tf = 1.5 * direction, saveat = ())
+        solve!(integrator)
+        fresh = solve(
+            remake(problem; tspan = (0.0, 1.5 * direction)),
+            Tsit5(); save_everystep = false, save_start = true
+        )
+        @test integrator.t == 1.5 * direction
+        @test integrator.sol.t == fresh.t
+        @test integrator.sol.u ≈ fresh.u
+    end
+end
+
 @testset "reinit with new d_discontinuities" begin
     prob = prob_ode_2Dlinear
     integrator = init(prob, Tsit5(); dt = 1 // 2^(4), d_discontinuities = [1 // 2])

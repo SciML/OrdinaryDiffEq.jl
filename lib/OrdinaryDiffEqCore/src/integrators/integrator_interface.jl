@@ -623,6 +623,11 @@ function SciMLBase.reinit!(
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     integrator.tspan_end = tspan[2]
+    if integrator.opts.save_end_user === nothing
+        integrator.opts.save_end = integrator.opts.save_everystep ||
+            isempty(saveat) || saveat isa Number ||
+            tspan[2] in saveat
+    end
     reinit_tstops!(
         tType, integrator.opts.tstops, tstops, d_discontinuities, tspan;
         p = parameter_values(integrator)
