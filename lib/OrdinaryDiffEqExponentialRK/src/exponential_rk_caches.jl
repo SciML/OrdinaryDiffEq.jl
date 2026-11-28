@@ -766,11 +766,17 @@ end
 
 @inline function _expRK_scalar_operators!(cache::ExpRKScalarCache, alg, dt, a, context = nothing)
     tableau = cache[]
-    if tableau isa ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context)} &&
+    entry = if dt isa Union{Float32, Float64} && a isa Union{Float32, Float64, ComplexF32, ComplexF64}
+        n = alg isa ERK32ZB ? 10 : 20
+        T = promote_type(typeof(dt), typeof(a))
+        ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context), NTuple{n, T}}
+    else
+        ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context)}
+    end
+    if tableau isa entry &&
             isequal(dt, tableau.dt) && isequal(a, tableau.a) && isequal(context, tableau.context)
         ops = tableau.ops
-        if (dt isa Float64 && a isa Float64) ||
-                (dt isa Union{Float64, BigFloat} && a isa ExpRKBigScalar)
+        if dt isa Union{Float64, BigFloat} && a isa ExpRKBigScalar
             # Keep stage arithmetic concrete when the stored tuple permits it.
             ops isa Tuple{Vararg{typeof(a)}} && return ops
         else

@@ -373,6 +373,34 @@ end
     end
 end
 
+@testset "Embedded ExpRK updating scalar cache-hit allocations" begin
+    function cached_step_bytes(integrator)
+        return @allocated(
+            for _ in 1:64
+                step!(integrator)
+            end
+        )
+    end
+    cases = (
+        (0.8, -1 / 4096), (0.8f0, -1.0f0 / 4096),
+        (complex(0.8, 0.25), complex(-1 / 4096, 1 / 16384)),
+    )
+    for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true), (u0, rate) in cases
+        @testset "$Alg krylov=$krylov rate=$(typeof(rate))" begin
+            op = ScalarOperator(rate; update_func = (a, u, p, t) -> p)
+            prob = SplitODEProblem(op, (u, p, t) -> zero(u), u0, (0.0, 20.0), rate)
+            integ = init(
+                prob, Alg(; krylov); dt = 0.125, adaptive = false, dense = false,
+                save_everystep = false, save_start = false, save_end = false
+            )
+            cached_step_bytes(integ)
+            @test cached_step_bytes(integ) == 0
+            @test integ.t == 16.0
+            @test integ.u ≈ u0 * exp(rate * integ.t) rtol = 32eps(real(u0))
+        end
+    end
+end
+
 @testset "Embedded ExpRK pairs with a typed parameter in a scalar coefficient" begin
     specializations = @static if isdefined(SciMLBase, :AutoDespecialize)
         (SciMLBase.FullSpecialize, SciMLBase.AutoDespecialize)
