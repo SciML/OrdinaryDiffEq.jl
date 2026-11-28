@@ -40,6 +40,7 @@ if TEST_GROUP ∉ ("QA", "Sparse", "ModelingToolkit")
     @time @safetestset "Operator Jacobian staleness" include("operator_jac_staleness_tests.jl")
     @time @safetestset "Krylov linear tolerance" include("krylov_linear_tolerance_tests.jl")
     @time @safetestset "DAE row matching" include("dae_row_matching_tests.jl")
+    @time @safetestset "DAE JVP operator" include("dae_jvp_operator_tests.jl")
 end
 
 # Run sparse tests (separate environment due to ComponentArrays dep conflicts)

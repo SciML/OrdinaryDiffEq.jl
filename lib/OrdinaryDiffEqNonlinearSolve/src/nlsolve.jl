@@ -239,7 +239,7 @@ function nlsolve!(
         check_η_convergence = (
             iter > 1 ||
                 (
-                isadaptive(integrator.alg) &&
+                integrator.opts.adaptive &&
                     (
                     isnewton(nlsolver) ||
                         (
@@ -273,6 +273,7 @@ function nlsolve!(
     end
 
     nlsolver.ηold = η
+    nlsolvefail(nlsolver) || check_dae_rows(nlsolver.cache, integrator)
     return postamble!(nlsolver, integrator)
 end
 

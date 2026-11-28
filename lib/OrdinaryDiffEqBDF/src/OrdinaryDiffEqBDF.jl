@@ -10,7 +10,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     alg_cache, @cache,
     isfsal,
     constvalue, error_constant,
-    has_special_newton_error,
+    has_special_newton_error, resumes_dt_after_tstop,
     trivial_limiter!,
     issplit, qmax_default, gamma_default,
     qsteady_min_default, qsteady_max_default,
@@ -56,6 +56,7 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
+using OrdinaryDiffEqDifferentiation: jvp_counter
 import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport

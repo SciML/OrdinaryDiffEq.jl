@@ -312,6 +312,115 @@ struct DAEJacobiansConstantCache{JduType, ufuType, ufduType}
     uf_du::ufduType
 end
 
+# The matrix-free DAE Newton test measures the Krylov residual as `norm(Pl \ r)`, applying
+# the left preconditioner with `ldiv!` (see `compute_step!`). Of the Krylov.jl methods,
+# GMRES, FGMRES and BiCGStab measure it that way, unless a `W` weights their inner product.
+# `ldiv = false` applies `Pl` with `mul!`, LinearSolve calls the likes of DQGMRES without
+# `Pl`, and CG and MINRES measure `sqrt(r' * (Pl \ r))`; tested against that tolerance,
+# any of them can accept a zero correction.
+const DAE_KRYLOV_METHODS = (:gmres!, :fgmres!, :bicgstab!)
+# The methods validated with the centered finite-difference operator.
+const DAE_KRYLOV_FINITE_DIFF_METHODS = (:gmres!, :fgmres!)
+# Krylov.jl keywords that override what that test relies on: the preconditioners, the
+# inner product and the tolerances.
+const DAE_KRYLOV_OWN_KWARGS = (:M, :N, :W, :atol, :rtol)
+
+function check_dae_krylov(linsolver, autodiff = nothing, f = nothing)
+    # `Wfact`/`Wfact_t` write a concrete Newton matrix, which this path never forms; the
+    # other `DAEFunction` Jacobian fields are not used for it (see docs/src/implicit/BDF.md).
+    f !== nothing && (SciMLBase.has_Wfact(f) || SciMLBase.has_Wfact_t(f)) && throw(
+        ArgumentError(
+            "A `DAEFunction` with `Wfact` or `Wfact_t` is not supported with a matrix-free " *
+                "Krylov solve of the DAE Newton system: those callbacks write a concrete " *
+                "Newton matrix, which this path never forms."
+        )
+    )
+    linsolver isa LinearSolve.IterativeSolversJL && throw(
+        ArgumentError(
+            "`IterativeSolversJL` is not supported for a matrix-free Krylov solve of a DAE " *
+                "Newton system: the Newton convergence test sets the linear tolerances " *
+                "through `LinearSolve.update_tolerances!`, which the IterativeSolvers.jl " *
+                "wrapper does not support. Use KrylovJL_GMRES, KrylovJL_FGMRES or " *
+                "KrylovJL_BICGSTAB."
+        )
+    )
+    linsolver isa LinearSolve.KrylovJL || throw(
+        ArgumentError(
+            "`$(nameof(typeof(linsolver)))` is not supported for a matrix-free Krylov solve " *
+                "of a DAE Newton system. Use KrylovJL_GMRES, KrylovJL_FGMRES or " *
+                "KrylovJL_BICGSTAB, or a factorization `linsolve` such as the default."
+        )
+    )
+    kwargs = linsolver.kwargs
+    keeps_defaults = get(kwargs, :ldiv, true) &&
+        !any(k -> haskey(kwargs, k), DAE_KRYLOV_OWN_KWARGS)
+    keeps_defaults || throw(
+        ArgumentError(
+            "A matrix-free Krylov solve of a DAE Newton system sets the preconditioners " *
+                "and tolerances its convergence test is measured in, so `KrylovJL` " *
+                "cannot take `ldiv = false` or the Krylov.jl keywords " *
+                "$(join(map(k -> "`$k`", DAE_KRYLOV_OWN_KWARGS), ", ")): pass " *
+                "preconditioners through `precs` and tolerances to `solve`."
+        )
+    )
+    method = nameof(linsolver.KrylovAlg)
+    autodiff = autodiff isa ADTypes.AutoSparse ? ADTypes.dense_ad(autodiff) : autodiff
+    autodiff isa AutoFiniteDiff && !(method in DAE_KRYLOV_FINITE_DIFF_METHODS) && throw(
+        ArgumentError(
+            "`Krylov.$method` is not supported with finite differences for a matrix-free " *
+                "Krylov solve of a DAE Newton system: with a centered stencil only " *
+                "KrylovJL_GMRES and KrylovJL_FGMRES were validated (BiCGStab fails on " *
+                "Robertson's DAE). Use one of those or `AutoForwardDiff()`."
+        )
+    )
+    method in DAE_KRYLOV_METHODS || throw(
+        ArgumentError(
+            "`Krylov.$method` is not supported for a matrix-free Krylov solve of a DAE " *
+                "Newton system: it does not measure its residual as `norm(Pl \\ r)`, the " *
+                "norm the Newton convergence test sets its tolerance in. Use " *
+                "KrylovJL_GMRES, KrylovJL_FGMRES or KrylovJL_BICGSTAB."
+        )
+    )
+    return nothing
+end
+
+# `J_u` and `J_du` are stored in `J`'s sparsity pattern (the union of dF/du and dF/d(du)),
+# and sparse AD decompresses only into the exact pattern it colored, so the separated
+# configs must color `J`'s pattern rather than detect their own. That is only sound if `J`
+# stores every entry of the pattern. A known pattern is checked against `J` here (stored
+# zeros included); it needs no tracing. A tracer is not run here, where no real `(t, u, du)`
+# exists: `_calc_J_dae!` checks it at every fresh Jacobian evaluation instead.
+function with_jac_sparsity(alg, J, uf_u, uf_du, du1, u)
+    ad = alg_autodiff(alg)
+    (ad isa ADTypes.AutoSparse && J isa SparseMatrixCSC) || return alg
+    # Coloring `J`'s fixed pattern is only safe with the refresh check that
+    # OrdinaryDiffEqDifferentiation applies; an older release keeps the separated configs
+    # detecting their own patterns.
+    isdefined(OrdinaryDiffEqDifferentiation, :check_pattern_stored) || return alg
+    detector = ADTypes.sparsity_detector(ad)
+    if detector isa ADTypes.KnownJacobianSparsityDetector
+        stored(A) = zip(findnz(A)[1], findnz(A)[2])
+        stored_J = Set(stored(J))
+        for (wrapper, x) in ((uf_u, u), (uf_du, uf_u.du_fixed))
+            detected = sparse(ADTypes.jacobian_sparsity(wrapper, du1, x, detector))
+            issubset(stored(detected), stored_J) || throw(
+                DimensionMismatch(
+                    "The Jacobian storage does not hold every entry of the known sparsity \
+                    pattern (stored zeros included), so the DAE Jacobians cannot be \
+                    decompressed into it. Make `jac_prototype` cover the sparsity pattern, \
+                    or update OrdinaryDiffEqDifferentiation."
+                )
+            )
+        end
+    end
+    autodiff = ADTypes.AutoSparse(
+        ADTypes.dense_ad(ad);
+        sparsity_detector = ADTypes.KnownJacobianSparsityDetector(J),
+        coloring_algorithm = ADTypes.coloring_algorithm(ad)
+    )
+    return remake(alg; autodiff)
+end
+
 function _nlalg_with_linsolve(inner_alg, linsolve)
     linsolve === nothing && return inner_alg
     !hasfield(typeof(inner_alg), :descent) && return inner_alg
@@ -933,6 +1042,19 @@ function build_nlsolver(
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
+            # The two partial wrappers and the algorithm prepared for them, or `nothing` when
+            # the user supplies the Jacobian(s). Prepared before the linear solver is built
+            # from a `J` that cannot hold the pattern.
+            separated = if isdae && !(
+                    islinear(f) || SciMLBase.has_jac(f) ||
+                        (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
+                )
+                uf_u = DAEJacobianUWrapper(f, p, zero(uprev), t)
+                uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
+                (uf_u, uf_du, with_jac_sparsity(alg, J, uf_u, uf_du, du1, u))
+            else
+                nothing
+            end
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
             linsolver = default_krylov_warm_start(alg.linsolve)
             precs = if isnothing(linsolver)
@@ -946,6 +1068,7 @@ function build_nlsolver(
             # `compute_step!` sets its Krylov `abstol` relative to each step's residual;
             # a fixed one would be in the units of `F`, which the user can scale freely.
             matrix_free_dae = isdae && J isa AbstractSciMLOperator
+            matrix_free_dae && check_dae_krylov(linsolver, alg_autodiff(alg), f)
             linabstol = matrix_free_dae ? (; abstol = zero(uTolType)) : (;)
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
@@ -958,23 +1081,26 @@ function build_nlsolver(
             # Build separated DAE Jacobian cache if applicable. A matrix-free W never
             # forms J_u or J_du.
             if isdae && !matrix_free_dae
-                if islinear(f) || SciMLBase.has_jac(f) ||
-                        (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
+                # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
+                J_du = similar(J)
+                if J_du isa AbstractSparseMatrix
+                    nonzeros(J_du) .= false
+                else
+                    fill!(J_du, false)
+                end
+                if separated === nothing
                     # User provides Jacobian(s) — no wrappers, but still need J_du storage
-                    J_du = fill!(similar(J), false)
                     dae_jacobians = DAEJacobiansCache(
                         J_du, nothing, nothing, nothing, nothing
                     )
                 else
-                    uf_u = DAEJacobianUWrapper(f, p, zero(uprev), t)
-                    uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
+                    uf_u, uf_du, dae_jac_alg = separated
                     jac_config_u = build_jac_config(
-                        alg, nf, uf_u, du1, uprev, u, ztmp, dz
+                        dae_jac_alg, nf, uf_u, du1, uprev, u, ztmp, dz
                     )
                     jac_config_du = build_jac_config(
-                        alg, nf, uf_du, du1, uprev, u, ztmp, dz
+                        dae_jac_alg, nf, uf_du, du1, uprev, u, ztmp, dz
                     )
-                    J_du = fill!(similar(J), false)
                     dae_jacobians = DAEJacobiansCache(
                         J_du, uf_u, uf_du, jac_config_u, jac_config_du
                     )
@@ -987,7 +1113,9 @@ function build_nlsolver(
                 ustep, tstep, k, atmp, dz, J, W, true,
                 true, true, tType(dt), du1, uf, jac_config,
                 linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
-                dae_jacobians
+                dae_jacobians,
+                matrix_free_dae ? zero(dz) : atmp, matrix_free_dae ? zero(dz) : atmp,
+                matrix_free_dae && isnothing(linsolver.precs) ? zero(dz) : atmp
             )
         end
     elseif nlalg isa NLFunctional
