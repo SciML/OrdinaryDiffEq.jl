@@ -113,7 +113,7 @@ CountingCondition() = CountingCondition(Ref(0))
 (c::CountingCondition)(u, t, integrator) = (c.count[] += 1; false)
 
 function SciMLBase.instantiate_callback(cb::DiscreteCallback{<:CountingCondition})
-    return SciMLBase.remake(cb; condition = CountingCondition())
+    return SciMLBase.DiscreteCallback(CountingCondition(), cb.affect!)
 end
 
 @testset "merge_problem_kwargs instantiates callbacks" begin

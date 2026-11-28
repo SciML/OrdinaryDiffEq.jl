@@ -222,7 +222,7 @@ NthStep(n) = NthStep(n, Ref(0))
 (c::NthStep)(u, t, integrator) = (c.count[] += 1) == c.n
 
 function SciMLBase.instantiate_callback(cb::DiscreteCallback{<:NthStep})
-    return remake(cb; condition = NthStep(cb.condition.n))
+    return DiscreteCallback(NthStep(cb.condition.n), cb.affect!)
 end
 
 @testset "Integrators get their own callback state" begin
