@@ -592,7 +592,9 @@ end
 
 const ExpRKScalarCache = Ref{Union{Nothing, ExpRKScalarTableau}}
 const ExpRKBigScalar = Union{BigFloat, Complex{BigFloat}}
-const ExpRKStandardScalar = let R = Union{AbstractFloat, AbstractIrrational, Integer, Rational}
+const ExpRKStandardScalar = let
+    I = Union{Bool, Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128}
+    R = Union{I, Float16, Float32, Float64, Irrational, Rational{<:I}}
     Union{R, Complex{<:R}}
 end
 
@@ -772,7 +774,7 @@ end
     T = if dt isa Union{Float32, Float64} && a isa ExpRKStandardScalar
         promote_type(typeof(dt), typeof(a))
     end
-    entry = if T in (Float32, Float64, ComplexF32, ComplexF64)
+    entry = if T === Float32 || T === Float64 || T === ComplexF32 || T === ComplexF64
         n = alg isa ERK32ZB ? 10 : 20
         ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context), NTuple{n, T}}
     else

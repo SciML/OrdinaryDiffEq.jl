@@ -516,6 +516,40 @@ end
     end
 end
 
+struct WidenedExpRKInteger <: Signed
+    value::Int
+end
+const EXP_RK_WIDENED_PRODUCTS = Ref(0)
+Base.promote_rule(::Type{WidenedExpRKInteger}, ::Type{Float32}) = Float32
+Base.convert(::Type{Float32}, a::WidenedExpRKInteger) = Float32(a.value)
+Base.isequal(a::WidenedExpRKInteger, b::WidenedExpRKInteger) = isequal(a.value, b.value)
+Base.:-(a::WidenedExpRKInteger, b::WidenedExpRKInteger) = a.value - b.value
+Base.:*(a::WidenedExpRKInteger, u::Float64) = a.value * u
+function Base.:*(dt::Float32, a::WidenedExpRKInteger)
+    EXP_RK_WIDENED_PRODUCTS[] += 1
+    return Float64(dt) * a.value
+end
+
+@testset "Embedded ExpRK pairs reuse widened integer tableaus" begin
+    a = WidenedExpRKInteger(-1)
+    A = ScalarOperator(0.0f0; update_func = (a₀, u, p, t) -> a)
+    u0, dt = 1.0, 1 / 32.0f0
+    prob = SplitODEProblem(A, (u, p, t) -> zero(u), u0, (0.0f0, 2.0f0))
+    for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true)
+        EXP_RK_WIDENED_PRODUCTS[] = 0
+        integrator = init(prob, Alg(; krylov); dt, adaptive = false, save_everystep = false)
+        step!(integrator)
+        @test EXP_RK_WIDENED_PRODUCTS[] > 0
+        EXP_RK_WIDENED_PRODUCTS[] = 0
+        for _ in 1:8
+            step!(integrator)
+        end
+        @test EXP_RK_WIDENED_PRODUCTS[] == 0
+        @test integrator.t == 9dt
+        @test integrator.u ≈ u0 * exp(-Float64(integrator.t)) rtol = 32eps(u0)
+    end
+end
+
 # The older BLAS-only exponential backend does not support BigFloat phi functions.
 if hasmethod(exponential!, Tuple{Matrix{BigFloat}, ExpMethodHigham2005Base})
     @testset "Embedded ExpRK pairs reuse high-precision scalar tableaus" begin
