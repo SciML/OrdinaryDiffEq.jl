@@ -173,6 +173,7 @@ mutable struct ODEIntegrator{
     duprev::duType
     tprev::tType
     tspan_end::tType
+    saveat_active::Any
     alg::algType
     dtcache::tType
     dtchangeable::Bool

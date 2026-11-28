@@ -244,6 +244,39 @@ end
     end
 end
 
+@testset "reinit replacement saveat governs early-termination endpoint" begin
+    for direction in (1.0, -1.0)
+        callback = DiscreteCallback(
+            (u, t, integrator) -> t == 0.75 * direction, terminate!;
+            save_positions = (false, false)
+        )
+        problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, direction))
+        common = (; callback, adaptive = false, dt = 0.25 * direction)
+        init_saveat = [0.25, 0.75] .* direction
+        new_saveat = [0.25, 1.5] .* direction
+        integrator = init(problem, Tsit5(); common..., saveat = init_saveat)
+        solve!(integrator)
+        reinit!(integrator; tf = 1.5 * direction, saveat = new_saveat)
+        reused = solve!(integrator)
+        fresh = solve(
+            remake(problem; tspan = (0.0, 1.5 * direction)), Tsit5();
+            common..., saveat = new_saveat
+        )
+        @test reused.retcode == fresh.retcode == ReturnCode.Terminated
+        @test fresh.t == [0.25 * direction]
+        @test reused.t == [0.25 * direction]
+        @test length(reused.u) == 1
+        @test only(reused.u) ≈ 0.25 * direction
+
+        reinit!(integrator)
+        reset = solve!(integrator)
+        fresh_reset = solve(problem, Tsit5(); common..., saveat = init_saveat)
+        @test reset.retcode == fresh_reset.retcode == ReturnCode.Terminated
+        @test reset.t == fresh_reset.t
+        @test reset.u ≈ fresh_reset.u
+    end
+end
+
 @testset "reinit with new d_discontinuities" begin
     prob = prob_ode_2Dlinear
     integrator = init(prob, Tsit5(); dt = 1 // 2^(4), d_discontinuities = [1 // 2])

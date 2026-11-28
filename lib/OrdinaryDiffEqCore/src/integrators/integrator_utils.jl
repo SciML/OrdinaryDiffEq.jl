@@ -542,6 +542,12 @@ function final_progress(integrator)
     )
 end
 
+@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
+function _saveat_admits_endpoint(saveat, t)::Bool
+    return saveat isa Number || t ∈ saveat || isempty(saveat)
+end
+
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
             (
@@ -549,10 +555,8 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    integrator.opts.saveat_cache isa Number ||
-                    integrator.t ∈ integrator.opts.saveat_cache ||
-                    integrator.t == _get_tspan_end(integrator) ||
-                    isempty(integrator.opts.saveat_cache)
+                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    integrator.t == _get_tspan_end(integrator)
             )
         )
         integrator.saveiter += 1
