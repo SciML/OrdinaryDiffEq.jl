@@ -169,3 +169,60 @@ end
         @test sol.stats.naccept == 1
     end
 end
+
+@testset "Failed manual step at dtmin saves the endpoint" begin
+    linsolve = StageFailureLinearSolve(Ref(0), 2, ReturnCode.Failure)
+    integrator = init(
+        decay_prob, Rodas5P(; linsolve); dt = 0.01, dtmin = 0.01,
+        force_dtmin = true, advance_to_tstop = true, maxiters = 12,
+        save_start = false, save_end = true, save_everystep = false
+    )
+    step!(integrator)
+    @test integrator.sol.retcode == ReturnCode.ConvergenceFailure
+    @test linsolve.calls[] == 2
+    @test integrator.stats.naccept == 0
+    @test integrator.sol.t == [0.0]
+    @test integrator.sol.u == [decay_prob.u0]
+end
+
+@testset "Reinit clears failed-step state" begin
+    for adaptive in (false, true), reset_dt in (false, true)
+        linsolve = StageFailureLinearSolve(Ref(0), 1, ReturnCode.Failure)
+        alg = Rodas5P(; linsolve)
+        kw = (; dt = 0.1, adaptive, dtmin = 0.1, dtmax = 0.1, force_dtmin = true)
+        integrator = init(decay_prob, alg; kw...)
+        @test solve!(integrator).retcode == ReturnCode.ConvergenceFailure
+        @test integrator.last_stepfail
+
+        reinit!(integrator, [2.0]; reset_dt)
+        @test !integrator.force_stepfail
+        @test !integrator.last_stepfail
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == decay_prob.tspan[2]
+        @test sol.u[end][1] ≈ 2exp(-decay_prob.tspan[2]) rtol = 1.0e-6
+    end
+end
+
+@testset "Reinit respects return-code options and callback initialization" begin
+    for reinit_retcode in (false, true)
+        linsolve = StageFailureLinearSolve(Ref(0), 1, ReturnCode.Failure)
+        integrator = init(decay_prob, Rodas5P(; linsolve); dt = 0.1, adaptive = false)
+        @test solve!(integrator).retcode == ReturnCode.ConvergenceFailure
+        reinit!(integrator, [2.0]; reinit_retcode)
+        @test !integrator.last_stepfail
+        @test integrator.sol.retcode == (reinit_retcode ? ReturnCode.Default : ReturnCode.ConvergenceFailure)
+        sol = solve!(integrator)
+        @test sol.retcode == (reinit_retcode ? ReturnCode.Success : ReturnCode.ConvergenceFailure)
+    end
+
+    initialize = (cb, u, t, integrator) -> (u[1] > 1.5 && terminate!(integrator))
+    callback = DiscreteCallback((u, t, integrator) -> false, identity; initialize)
+    linsolve = StageFailureLinearSolve(Ref(0), 1, ReturnCode.Failure)
+    integrator = init(decay_prob, Rodas5P(; linsolve); dt = 0.1, adaptive = false, callback)
+    @test solve!(integrator).retcode == ReturnCode.ConvergenceFailure
+    reinit!(integrator, [2.0])
+    @test !integrator.last_stepfail
+    @test integrator.sol.retcode == ReturnCode.Terminated
+    @test solve!(integrator).retcode == ReturnCode.Terminated
+end
