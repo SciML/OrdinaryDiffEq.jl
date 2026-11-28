@@ -58,11 +58,16 @@ The supported combinations of Jacobian-vector product and Krylov solver are:
 Forward finite differences destabilize stiff DAEs such as Robertson's through the matrix-free
 operator, and BiCGStab fails with the centered stencil on it, so those combinations throw an
 `ArgumentError` when the integrator is initialized; use forward AD or a concrete `linsolve`.
+BiCGStab also breaks down at its first iteration when `b' * (W * b)` vanishes, as it does on
+`F = [u₂ - u₁, du₁ + u₁]` from consistent initial values; every step is then rejected and the
+solve returns `Unstable`. GMRES and FGMRES solve that problem.
 The Newton iteration sets the linear tolerances and measures the residual in the left
 preconditioner of the solve, so these are also rejected with an `ArgumentError`: other
 Krylov.jl methods, `KrylovJL` with `ldiv = false` or the Krylov.jl keywords `M`, `N`, `W`,
 `atol` and `rtol`, and any other `linsolve` that does not need a concrete matrix, such as
 `SimpleGMRES` and the `IterativeSolversJL*` wrappers. Pass preconditioners through `precs` and tolerances to `solve`.
+A Krylov `linsolve` with `concrete_jac = true` or with an out-of-place `DAEProblem` also throws an
+`ArgumentError`; `concrete_jac = true` with a factorization `linsolve` uses the assembled Newton matrix.
 
 A Krylov solve takes one scalar relative tolerance. It is the requested `reltol` (also for a
 fixed step); a vector `reltol` is reduced to its smallest component, and the result is floored
@@ -79,8 +84,10 @@ which the relative bound `r ‖Pl \ b‖` falls below `floatmin`. Otherwise one 
 and the step is rejected unless the retry supplies a nonzero correction that clearly reduced the
 residual (the same bound with `sqrt(r)` in place of `r`). Every linear solve, a rejected retry included, is counted in
 `stats.nsolve`. Because the stopping test is on a residual norm, rows of the residual
-scaled orders of magnitude below the others are invisible to it: give such a problem a
-preconditioner that equilibrates the rows. On the matrix-free path the state dimension is
+scaled orders of magnitude below the others are invisible to it, and the solve can return
+`Success` with those rows unsolved (for `F = [1e16 (u₁ - 1 - t), u₂ - 1 - t]` at the default
+tolerances, `u₂` stays at its initial value): give such a problem a preconditioner that
+equilibrates the rows. On the matrix-free path the state dimension is
 fixed at initialization: `resize!`, `deleteat!` and `addat!` of a `DImplicitEuler`, `DABDF2`,
 `DFBDF` or `DNordsieckBDF` integrator throw an `ArgumentError` before changing any state.
 

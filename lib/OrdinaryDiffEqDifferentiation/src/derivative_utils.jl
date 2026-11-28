@@ -1411,8 +1411,21 @@ function build_J_W(
             J = jacvec
             W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
         end
-    elseif alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
-            concrete_jac(alg) !== nothing && concrete_jac(alg)
+    elseif f isa DAEFunction && alg.linsolve !== nothing &&
+            !LinearSolve.needs_concrete_A(alg.linsolve)
+        # The branch below builds the ODE form `M/(γΔt) - J`; a `DAEFunction` has no mass matrix.
+        throw(
+            ArgumentError(
+                "A `linsolve` that does not need a concrete matrix, such as a Krylov solver, " *
+                    "is supported for a `DAEProblem` only in place and with `concrete_jac` " *
+                    "unset or false (a matrix-free Newton matrix). Use an in-place " *
+                    "`DAEProblem`, or a factorization `linsolve` such as the default."
+            )
+        )
+    elseif !(f isa DAEFunction) && (
+            alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
+                concrete_jac(alg) !== nothing && concrete_jac(alg)
+        )
         # The linear solver does not need a concrete Jacobian, but the user has
         # asked for one. This will happen when the Jacobian is used in the preconditioner
         # Thus setup JacVec and a concrete J, using sparsity when possible

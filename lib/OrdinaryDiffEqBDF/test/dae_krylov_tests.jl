@@ -39,11 +39,19 @@ end
     )
     opts = (; abstol = 1.0e-9, reltol = 1.0e-9)
     reference = solve(prob, DFBDF(); opts...)
+    # Independent of the DAE path: eliminate `u[3] = sin(u[1])` and solve the two-state ODE.
+    reduced = solve(
+        ODEProblem((u, p, t) -> [u[2]^2 - u[1], sin(u[1]) - 2u[2]], u0[1:2], (0.0, 2.0)),
+        FBDF(); abstol = 1.0e-12, reltol = 1.0e-12
+    )
+    exact = [reduced.u[end]; sin(reduced.u[end][1])]
+    @test reference.u[end] ≈ exact rtol = 1.0e-6
     for autodiff in (AutoForwardDiff(), centered_fd)
         sol = solve(prob, DFBDF(; autodiff, linsolve = KrylovJL_GMRES()); opts...)
         @test successful_retcode(sol)
         @test sol.stats.njacs == 0
         @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-6
+        @test sol.u[end] ≈ exact rtol = 1.0e-6
     end
 
     # User `precs` replace the residual weights; the Krylov stopping test is relative to
@@ -117,6 +125,27 @@ end
         sol = solve(prob, DFBDF(; linsolve); opts...)
         @test successful_retcode(sol)
         @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-5
+    end
+end
+
+# `concrete_jac = true` and an out-of-place `DAEProblem` once reached the ODE operator form
+# `M/(γΔt) - J` and threw a `FieldError` for the missing `mass_matrix`. A factorization takes
+# the assembled DAE Newton matrix; a Krylov solve is matrix-free and in place only.
+@testset "concrete_jac and out-of-place DAEProblems with a Krylov linsolve" begin
+    prob = DAEProblem(decay!, [-1.0], [1.0], (0.0, 1.0))
+    for alg in (
+            DFBDF(; concrete_jac = true), DFBDF(; concrete_jac = true, linsolve = LUFactorization()),
+            DImplicitEuler(; concrete_jac = true), DABDF2(; concrete_jac = true),
+        )
+        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        @test only(sol.u[end]) ≈ exp(-1) rtol = 1.0e-3
+    end
+    @test_throws ArgumentError init(prob, DFBDF(; concrete_jac = true, linsolve = KrylovJL_GMRES()))
+    oop = DAEProblem((du, u, p, t) -> du .+ u, [-1.0], [1.0], (0.0, 1.0))
+    @test only(solve(oop, DFBDF(); abstol = 1.0e-8, reltol = 1.0e-8).u[end]) ≈ exp(-1) rtol = 1.0e-5
+    for alg in (DFBDF, DImplicitEuler, DABDF2)
+        @test_throws ArgumentError init(oop, alg(; linsolve = KrylovJL_GMRES()))
     end
 end
 
