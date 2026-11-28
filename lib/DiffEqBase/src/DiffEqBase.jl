@@ -121,11 +121,10 @@ import SciMLStructures
 using Reexport: @reexport
 @reexport using SciMLBase
 
-# Preserve qualified problem types used by downstream method definitions.
 const AbstractLinearProblem = SciMLBase.AbstractLinearProblem
 const AbstractNonlinearProblem = SciMLBase.AbstractNonlinearProblem
-const AbstractSteadyStateProblem = SciMLBase.AbstractSteadyStateProblem
 const AbstractIntegralProblem = SciMLBase.AbstractIntegralProblem
+const AbstractSteadyStateProblem = SciMLBase.AbstractSteadyStateProblem
 
 SciMLBase.isfunctionwrapper(x::FunctionWrapper) = true
 
@@ -233,7 +232,7 @@ export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
             # Error-estimate residual hooks solvers call/extend
             :calculate_residuals, :calculate_residuals!,
             # Algorithm/dt setup hooks solvers specialize
-            :prepare_alg, :prob2dtmin, :timedepentdtmin, :check_prob_alg_pairing,
+            :prepare_alg, :solver_specific_kwargs, :prob2dtmin, :timedepentdtmin, :check_prob_alg_pairing,
             :default_factorize, :stripunits, Symbol("@tight_loop_macros"),
             # Solver-author wrapper/tag types and convergence-testing entry type
             :EvalFunc, :OrdinaryDiffEqTag, :ConvergenceSetup,
