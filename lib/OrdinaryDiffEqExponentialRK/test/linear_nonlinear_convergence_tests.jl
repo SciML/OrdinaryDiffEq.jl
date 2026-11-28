@@ -382,20 +382,22 @@ end
         )
     end
     cases = (
-        (0.8, -1 / 4096), (0.8f0, -1.0f0 / 4096),
-        (complex(0.8, 0.25), complex(-1 / 4096, 1 / 16384)),
+        (0.8, -1 / 4096, 0.125), (0.8f0, -1.0f0 / 4096, 0.125),
+        (complex(0.8, 0.25), complex(-1 / 4096, 1 / 16384), 0.125),
+        (1.0, -1, 1 / 32768), (1.0, -3 // 17, 1 / 32768),
+        (complex(1.0, 0.25), complex(-1, 1), 1 / 32768),
     )
-    for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true), (u0, rate) in cases
+    for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true), (u0, rate, dt) in cases
         @testset "$Alg krylov=$krylov rate=$(typeof(rate))" begin
             op = ScalarOperator(rate; update_func = (a, u, p, t) -> p)
             prob = SplitODEProblem(op, (u, p, t) -> zero(u), u0, (0.0, 20.0), rate)
             integ = init(
-                prob, Alg(; krylov); dt = 0.125, adaptive = false, dense = false,
+                prob, Alg(; krylov); dt, adaptive = false, dense = false,
                 save_everystep = false, save_start = false, save_end = false
             )
             cached_step_bytes(integ)
             @test cached_step_bytes(integ) == 0
-            @test integ.t == 16.0
+            @test integ.t == 128dt
             @test integ.u ≈ u0 * exp(rate * integ.t) rtol = 32eps(real(u0))
         end
     end
@@ -463,11 +465,16 @@ Base.:*(a::CountedExpRKCoefficient, u::Number) = a.value * u
 Base.:-(a::CountedExpRKCoefficient, b::CountedExpRKCoefficient) = a.value - b.value
 Base.isequal(a::CountedExpRKCoefficient, b::CountedExpRKCoefficient) =
     isequal(a.value, b.value)
+Base.promote_rule(::Type{CountedExpRKCoefficient{Int}}, ::Type{Float64}) = Float64
+Base.convert(::Type{Float64}, a::CountedExpRKCoefficient{Int}) = Float64(a.value)
 
 for Alg in (ERK32ZB, ERK43ZB)
     @eval function OrdinaryDiffEqExponentialRK.expRK_operators(alg::$Alg, dt, a::CountedExpRKCoefficient)
         EXP_RK_TABLEAU_BUILDS[] += 1
         return expRK_operators(alg, dt, a.value)
+    end
+    @eval function OrdinaryDiffEqExponentialRK.expRK_operators(alg::$Alg, dt, a::CountedExpRKCoefficient{Int})
+        return expRK_operators(alg, dt, CountedExpRKCoefficient(complex(a.value)))
     end
 end
 
@@ -497,6 +504,14 @@ end
             end
             exact(t) = 0.8exp(-min(t, 0.25) - 2max(t - 0.25, 0))
             @test maximum(abs.(integrator.sol.u .- exact.(integrator.sol.t))) < 100eps(Float64)
+
+            EXP_RK_TABLEAU_BUILDS[] = 0
+            op = ScalarOperator(-1; update_func = (a, u, p, t) -> p)
+            wrapped = CountedExpRKCoefficient(-1)
+            problem = SplitODEProblem(op, (u, p, t) -> zero(u), 1.0 + 0.25im, (0.0, 1.0), wrapped)
+            solution = solve(problem, Alg(; krylov); dt = 0.125, adaptive = false)
+            @test EXP_RK_TABLEAU_BUILDS[] == 1
+            @test solution.u[end] ≈ problem.u0 * exp(-1) rtol = 32eps(Float64)
         end
     end
 end

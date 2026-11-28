@@ -592,6 +592,9 @@ end
 
 const ExpRKScalarCache = Ref{Union{Nothing, ExpRKScalarTableau}}
 const ExpRKBigScalar = Union{BigFloat, Complex{BigFloat}}
+const ExpRKStandardScalar = let R = Union{AbstractFloat, AbstractIrrational, Integer, Rational}
+    Union{R, Complex{<:R}}
+end
 
 _expRK_big_precision(x) = nothing
 _expRK_big_precision(x::BigFloat) = precision(x)
@@ -766,9 +769,11 @@ end
 
 @inline function _expRK_scalar_operators!(cache::ExpRKScalarCache, alg, dt, a, context = nothing)
     tableau = cache[]
-    entry = if dt isa Union{Float32, Float64} && a isa Union{Float32, Float64, ComplexF32, ComplexF64}
+    T = if dt isa Union{Float32, Float64} && a isa ExpRKStandardScalar
+        promote_type(typeof(dt), typeof(a))
+    end
+    entry = if T in (Float32, Float64, ComplexF32, ComplexF64)
         n = alg isa ERK32ZB ? 10 : 20
-        T = promote_type(typeof(dt), typeof(a))
         ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context), NTuple{n, T}}
     else
         ExpRKScalarTableau{typeof(dt), typeof(a), typeof(context)}
