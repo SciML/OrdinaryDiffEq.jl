@@ -300,6 +300,88 @@ end
     end
 end
 
+# Without `precs`, every norm sees the rows of `F` at the scale of the largest: at `s = 1e20`
+# the roundoff of the first row hid the residual `0.1` of the second, and a fixed step
+# returned `Success` at `[1.1, 1.0]`; the adaptive solve at `s = 1e16` ended at `u₂ = 1`
+# instead of 2. A converged solve that leaves a row unresolved must throw, never succeed.
+@testset "Rows of F at disparate scales without precs fail loudly" begin
+    supported = (
+        (KrylovJL_GMRES(), AutoForwardDiff()), (KrylovJL_FGMRES(), AutoForwardDiff()),
+        (KrylovJL_BICGSTAB(), AutoForwardDiff()),
+        (KrylovJL_GMRES(), centered_fd), (KrylovJL_FGMRES(), centered_fd),
+    )
+    rows!(s₁, s₂, c = 1) = (r, du, u, p, t) -> (
+        r[1] = s₁ * (u[1] - 1 - t); r[2] = s₂ * (u[2] - 1 - c * t); nothing
+    )
+    function algebraic(F!, T = Float64, tf = 0.1)
+        return DAEProblem(
+            F!, zeros(T, 2), ones(T, 2), (zero(real(T)), real(T)(tf));
+            differential_vars = [false, false]
+        )
+    end
+    for (linsolve, autodiff) in supported
+        alg = DFBDF(; linsolve, autodiff)
+        prob = algebraic(rows!(1.0e20, 1.0))
+        @test_throws ErrorException solve(
+            prob, alg; dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit()
+        )
+        prob = algebraic(rows!(1.0e16, 1.0), Float64, 1.0)
+        @test_throws ErrorException solve(prob, alg; initializealg = SciMLBase.NoInit())
+        # Within the scale the norm resolves, the rows are solved.
+        prob = algebraic(rows!(1.0e4, 1.0), Float64, 1.0)
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit())
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-3
+    end
+
+    # Zero, subnormal and extreme row scales, complex states, Float32 and large weights
+    # (`abstol = 1e-8`): the solve may throw or fail, but never succeeds wrong.
+    # The exact solution is `[1 + t, 1 + c t]`; an accepted solve must be within `atol` of it.
+    function never_wrong(prob, alg, c, atol; kw...)
+        sol = try
+            solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        catch err
+            err isa ErrorException || rethrow()
+            return true
+        end
+        successful_retcode(sol) || return true
+        return maximum(maximum(abs, u .- [1 + t, 1 + c * t]) for (u, t) in zip(sol.u, sol.t)) <= atol
+    end
+    cases = (
+        (1.0e20, nextfloat(0.0), 10, Float64), (1.0e20, 1.0, 1, ComplexF64),
+        (1.0f20, 1.0f0, 1, Float32), (1.0f10, 1.0f0, 1, Float32),
+        (1.0e295, 1.0e-15, 1, Float64), (1.0e300, 1.0e-300, 1, Float64),
+        (1.0e-300, 1.0e300, 1, Float64),
+    )
+    for (s₁, s₂, c, T) in cases, autodiff in (AutoForwardDiff(), centered_fd)
+        T <: Complex && autodiff isa AutoForwardDiff && continue
+        alg = DFBDF(; linsolve = KrylovJL_GMRES(), autodiff)
+        F! = rows!(s₁, s₂, c)
+        h = real(T)(0.1)
+        @test never_wrong(algebraic(F!, T), alg, c, 1.0e-3; dt = h, adaptive = false)
+        @test never_wrong(algebraic(F!, T, 1), alg, c, 1.0e-2)
+        @test never_wrong(algebraic(F!, T, 1), alg, c, 1.0e-2; abstol = 1.0e-3, reltol = 1.0e-3)
+        T == Float32 && continue
+        @test never_wrong(algebraic(F!, T, 1), alg, c, 1.0e-6; abstol = 1.0e-8, reltol = 1.0e-8)
+    end
+end
+
+# Complex states are supported with centered finite differences (ForwardDiff cannot dual a
+# complex number, and throws).
+@testset "Complex states on the matrix-free DAE path" begin
+    for T in (ComplexF64, ComplexF32)
+        u0 = T[1 + 2im, 0.5 - 1im]
+        prob = DAEProblem(decay!, -u0, u0, (real(T)(0), real(T)(1)))
+        sol = solve(
+            prob, DFBDF(; autodiff = centered_fd, linsolve = KrylovJL_GMRES());
+            abstol = 1.0e-6, reltol = 1.0e-6
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ u0 * exp(-1) rtol = (T == ComplexF64 ? 1.0e-6 : 1.0e-4)
+        @test_throws ArgumentError solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()))
+    end
+end
+
 # A fixed step has no error control, so its Krylov forcing tolerance is the requested
 # `reltol`, not machine epsilon, which GMRES cannot reach on a two-iteration solve.
 @testset "Fixed-step implicit Euler with two Krylov iterations" begin

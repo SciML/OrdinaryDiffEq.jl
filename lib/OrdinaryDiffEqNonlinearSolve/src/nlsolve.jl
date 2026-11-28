@@ -273,6 +273,7 @@ function nlsolve!(
     end
 
     nlsolver.ηold = η
+    nlsolvefail(nlsolver) || check_dae_rows(nlsolver.cache, integrator)
     return postamble!(nlsolver, integrator)
 end
 

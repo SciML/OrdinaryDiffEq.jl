@@ -1114,7 +1114,8 @@ function build_nlsolver(
                 true, true, tType(dt), du1, uf, jac_config,
                 linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
                 dae_jacobians,
-                matrix_free_dae ? zero(dz) : atmp, matrix_free_dae ? zero(dz) : atmp
+                matrix_free_dae ? zero(dz) : atmp, matrix_free_dae ? zero(dz) : atmp,
+                matrix_free_dae && isnothing(linsolver.precs) ? zero(dz) : atmp
             )
         end
     elseif nlalg isa NLFunctional

@@ -83,11 +83,31 @@ a nonzero right-hand side, nor is a correction whose residual or bound is not fi
 which the relative bound `r ‖Pl \ b‖` falls below `floatmin`. Otherwise one cold retry without the allowance decides,
 and the step is rejected unless the retry supplies a nonzero correction that clearly reduced the
 residual (the same bound with `sqrt(r)` in place of `r`). Every linear solve, a rejected retry included, is counted in
-`stats.nsolve`. Because the stopping test is on a residual norm, rows of the residual
-scaled orders of magnitude below the others are invisible to it, and the solve can return
-`Success` with those rows unsolved (for `F = [1e16 (u₁ - 1 - t), u₂ - 1 - t]` at the default
-tolerances, `u₂` stays at its initial value): give such a problem a preconditioner that
-equilibrates the rows. On the matrix-free path the state dimension is
+`stats.nsolve`.
+
+Every one of these tests is on a residual norm, which sees the rows of `F` only at the scale
+of the largest: in `F = [1e20 (u₁ - 1 - t), u₂ - 1 - t]` the roundoff of the first row hides
+the second, and the Newton iteration converges with `u₂` unchanged. The matrix-free path does
+not repair such a problem. Without `precs`, each converged Newton solve is checked instead: for
+the last linear residual `r = b - W dz` and the size `eᵢ` of row `i` of the Newton matrix in
+the state weights (`W * Diagonal(1 ./ weight)`), `|rᵢ| / eᵢ` estimates the correction row `i` still
+needs, in units of the error tolerance. The `eᵢ` are estimated from the products
+of `W` with up to three fixed pseudorandom vectors: one Jacobian-vector product per converged
+solve, and up to two more only while a row looks unresolved (counted in `stats.nf`). If after
+three products any row needs more than one error tolerance, or a row size estimate is zero,
+subnormal or not finite, the solve throws an `ErrorException` that asks for a
+row-equilibrating `precs` or a factorization `linsolve`. So `F` above with one fixed `DFBDF`
+step of `0.1` from `u = [1, 1]`, and the adaptive solve at `1e16` over `(0, 1)` with the
+default tolerances, throw rather than return `Success` with `u₂` wrong.
+
+With a user `precs`, `Pl` is used as given and no row is checked, so rows of `Pl \ F` many
+orders of magnitude below the others can still return `Success` with a wrong algebraic
+variable: for the same `F` with all variables algebraic, `u = [1, 1]`,
+`DFBDF(linsolve = KrylovJL_GMRES(precs = Returns((I, I))))`, `dt = 0.1`, `adaptive = false`
+and `initializealg = NoInit()`, the step returns `Success` at `[1.1, 1.0]` (truth
+`[1.1, 1.1]`). A user `precs` must equilibrate the rows of `F` itself. Complex states are
+supported with `AutoFiniteDiff(; fdtype = Val(:central))` (ForwardDiff cannot differentiate
+complex numbers). On the matrix-free path the state dimension is
 fixed at initialization: `resize!`, `deleteat!` and `addat!` of a `DImplicitEuler`, `DABDF2`,
 `DFBDF` or `DNordsieckBDF` integrator throw an `ArgumentError` before changing any state.
 

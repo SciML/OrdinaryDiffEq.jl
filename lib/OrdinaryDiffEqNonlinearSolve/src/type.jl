@@ -571,6 +571,9 @@ mutable struct NLNewtonCache{
     # `atmp` and unused unless the DAE `W` is matrix-free (see `compute_step!`).
     b₁::uType
     rlin::uType
+    # Row sizes of the matrix-free DAE `W`; aliased to `atmp` and unused unless `W` is
+    # matrix-free and the user supplied no `precs` (see `check_dae_rows`).
+    rowscale::uType
 end
 
 mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: AbstractNLSolverCache
