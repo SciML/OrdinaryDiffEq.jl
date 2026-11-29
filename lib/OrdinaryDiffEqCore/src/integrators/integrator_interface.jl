@@ -353,19 +353,9 @@ function SciMLBase.add_saveat!(integrator::ODEIntegrator, t)
 end
 
 function resize!(integrator::ODEIntegrator, i::Int)
-    (; cache) = integrator
-
-    for c in full_cache(integrator)
-        # Skip nothings which may exist in the cache since extra variables
-        # may be required for things like units
-        c !== nothing && resize!(c, i)
-    end
-    !isnothing(integrator.fsalfirst) && resize!(integrator.fsalfirst, i)
-    !isnothing(integrator.fsallast) && resize!(integrator.fsallast, i)
-    resize_f!(integrator.f, i)
-    resize_nlsolver!(integrator, i)
-    resize_J_W!(cache, integrator, i)
-    return resize_non_user_cache!(integrator, cache, i)
+    foreach_unique_state_buffer(c -> resize!(c, i), integrator)
+    resize_solver_internals!(integrator, i)
+    return resize_non_user_cache!(integrator, integrator.cache, i)
 end
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
 function resize!(integrator::ODEIntegrator, i::NTuple{N, Int}) where {N}
@@ -440,12 +430,19 @@ function addat_non_user_cache!(integrator::ODEIntegrator, cache, idxs)
     return resize_non_user_cache!(integrator, cache, i)
 end
 
+function extra_state_buffers(integrator, cache::CompositeCache)
+    return Iterators.flatten(extra_state_buffers(integrator, child) for child in cache.caches)
+end
+
 # Cache fields and `fsalfirst`/`fsallast` often alias, and `deleteat!`/`addat!` are not
 # idempotent like `resize!`, so each distinct array is visited exactly once.
 function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
     seen = Any[]
     for c in Iterators.flatten(
-            (full_cache(integrator), (integrator.fsalfirst, integrator.fsallast))
+            (
+                full_cache(integrator), (integrator.fsalfirst, integrator.fsallast),
+                extra_state_buffers(integrator, integrator.cache),
+            )
         )
         (c === nothing || any(s -> s === c, seen)) && continue
         push!(seen, c)
@@ -454,8 +451,16 @@ function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
     return nothing
 end
 
-function resize_solver_internals!(integrator::ODEIntegrator)
-    i = length(integrator.u)
+function resize_nlsolver!(
+        integrator::ODEIntegrator, cache::CompositeCache, i::Int, alg::CompositeAlgorithm
+    )
+    for (child, child_alg) in zip(cache.caches, alg.algs)
+        resize_nlsolver!(integrator, child, i, child_alg)
+    end
+    return nothing
+end
+
+function resize_solver_internals!(integrator::ODEIntegrator, i::Int = length(integrator.u))
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(integrator.cache, integrator, i)

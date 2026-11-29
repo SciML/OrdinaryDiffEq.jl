@@ -22,15 +22,14 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     setup_controller_cache, get_qmax, get_qmin, get_gamma, get_qsteady_min, get_qsteady_max,
     get_failfactor, CommonControllerOptions, resolve_basic, _resolved_QT,
     AbstractControllerCache,
-    resize_nlsolver!,
+    extra_state_buffers,
     DAEAlgorithm,
     get_fsalfirstlast, generic_solver_docstring, _fixup_ad,
     _ode_interpolant, _ode_interpolant!, has_stiff_interpolation,
     _ode_addsteps!, DerivativeOrderNotPossibleError, set_discontinuity,
     DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
-import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!,
-    deleteat_non_user_cache!, addat_non_user_cache!
+import SciMLBase: alg_order, isadaptive, _unwrap_val, resize_non_user_cache!
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
