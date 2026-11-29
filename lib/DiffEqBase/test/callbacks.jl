@@ -210,3 +210,46 @@ end
         @test isempty(partials(r))
     end
 end
+
+@testset "Dual rootfinding residuals" begin
+    using ForwardDiff: Dual, partials, value
+
+    @testset "Scaled Float32 partials" begin
+        D = Dual{:scaled, Float32, 2}
+        tspan = (D(0.0f0), D(1.0f0))
+        for scale in (1.0f0, 1.0f8), ratio in (0.0f0, 2.0f0),
+                rootfind in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind)
+            q = Dual{:scaled}(0.0f0, scale, ratio * scale)
+            f(t, p = nothing) = atan(1.0f4 * (t - 0.73f0)) / 1.0f4 - q
+            r = DiffEqBase.find_root(f, tspan, rootfind)
+            @test value(r) ≈ 0.73f0 rtol = 4eps(Float32)
+            @test partials(r)[1] ≈ scale rtol = 16eps(Float32)
+            @test partials(r)[2] ≈ ratio * scale rtol = 16eps(Float32)
+        end
+    end
+
+    @testset "Two-argument residual" begin
+        q = Dual{:arity}(0.73, 1.0)
+        f(t, ::SciMLBase.NullParameters) = t - q
+        tspan = (zero(q), one(q))
+        for rootfind in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind)
+            r = DiffEqBase.find_root(f, tspan, rootfind)
+            @test value(r) ≈ 0.73 rtol = 4eps(Float64)
+            @test partials(r)[1] ≈ 1.0 rtol = 16eps(Float64)
+        end
+    end
+
+    @testset "Float64 residual with Float32 roots" begin
+        q = Dual{:mixed}(0.0f0, 1.0f0)
+        f(t, p = nothing) = t - 0.7 - q
+        for tspan in ((zero(q), one(q)), (one(q), zero(q)))
+            left = DiffEqBase.find_root(f, tspan, SciMLBase.LeftRootFind)
+            right = DiffEqBase.find_root(f, tspan, SciMLBase.RightRootFind)
+            @test left isa typeof(q) && right isa typeof(q)
+            lower, upper = first(tspan) < last(tspan) ? (left, right) : (right, left)
+            @test value(lower) < 0.7 < value(upper)
+            @test nextfloat(value(lower)) == value(upper)
+            @test partials(lower)[1] == partials(upper)[1] == 1.0f0
+        end
+    end
+end
