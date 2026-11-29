@@ -320,6 +320,16 @@ end
         sol = solve(zero_duration_prob, CayleyEuler(); dt = 0.1)
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end] == initial_state
+
+        integrator = init(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        reinit!(integrator; t0, tf = t0)
+        solve!(integrator)
+        @test integrator.sol.retcode == ReturnCode.Success
+        @test integrator.sol.u[end] == initial_state
+
+        @test_throws expected_error reinit!(integrator; t0, tf = t0 + 1.0)
+        integrator = init(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        @test_throws expected_error reinit!(integrator; t0 = -1.0, tf = 0.0)
     end
 end
 

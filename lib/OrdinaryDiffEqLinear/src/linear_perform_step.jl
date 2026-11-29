@@ -940,8 +940,11 @@ function check_cayley_state(u)
     return nothing
 end
 
-function initialize!(integrator, cache::CayleyEulerConstantCache)
-    if !iszero(integrator.tdir)
+function initialize!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, cache::CayleyEulerConstantCache,
+        nonzero_tspan::Bool = !iszero(integrator.tdir)
+    )
+    if nonzero_tspan
         check_cayley_state(integrator.uprev)
     end
     # Pre-start fsal
@@ -979,8 +982,11 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
     return integrator.u = u
 end
 
-function initialize!(integrator, cache::CayleyEulerCache)
-    if !iszero(integrator.tdir)
+function initialize!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, cache::CayleyEulerCache,
+        nonzero_tspan::Bool = !iszero(integrator.tdir)
+    )
+    if nonzero_tspan
         check_cayley_state(integrator.uprev)
     end
     integrator.kshortsize = 2
