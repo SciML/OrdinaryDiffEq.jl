@@ -51,6 +51,7 @@ function _qndf_rebase_coefficient(θ, m, j)
     return c
 end
 
+# The accept controller may already have chosen a different order for the next step.
 # QNDF ConstantCache: out-of-place k entries
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
@@ -59,16 +60,16 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, order, dtprev) = cache
+    (; D, prevorder, dtprev) = cache
     θ = dt / dtprev
     for j in eachindex(k)
         if j == 1
             # First difference must match new endpoints: k[1] = u - uprev
             k[j] = u isa Number ? (u - uprev) : @.. u - uprev
-        elseif j <= order
+        elseif j <= prevorder
             # The completed step's polynomial on the truncated step
             kj = zero(u)
-            for m in j:order
+            for m in j:prevorder
                 c = _qndf_rebase_coefficient(θ, m, j)
                 kj = u isa Number ? kj + c * D[m] : @.. kj + c * D[m]
             end
@@ -88,14 +89,14 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, order, dtprev) = cache
+    (; D, prevorder, dtprev) = cache
     θ = dt / dtprev
     @.. broadcast = false k[1] = u - uprev
     for j in 2:length(k)
         fill!(k[j], zero(eltype(u)))
-        j <= order || continue
+        j <= prevorder || continue
         # The completed step's polynomial on the truncated step
-        for m in j:order
+        for m in j:prevorder
             c = _qndf_rebase_coefficient(θ, m, j)
             @.. broadcast = false k[j] += c * D[m]
         end

@@ -54,3 +54,39 @@ end
     a, b = sol.t[k - 1], sol.t[k]
     @test maximum(abs(sol(τ) - exp(-τ)) for τ in range(a, b, length = 21)) < 1.0e-8
 end
+
+@testset "QNDF callback interpolation after an order change" begin
+    decay(u, p, t) = -u
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    tspan = (0.0, 2.0)
+    for prob in (
+                ODEProblem(decay, 1.0, tspan),
+                ODEProblem(decay, [1.0, 2.0], tspan),
+                ODEProblem(decay!, [1.0, 2.0], tspan),
+            ), (completed_order, next_order) in ((2, 3), (3, 2))
+        @testset "$(typeof(prob.u0)), in-place=$(SciMLBase.isinplace(prob)), order $completed_order → $next_order" begin
+            integrator = init(
+                prob, QNDF(); save_everystep = false, calck = true,
+                abstol = 1.0e-10, reltol = 1.0e-10
+            )
+            step!(integrator)
+            while integrator.cache.prevorder != completed_order && integrator.t < 1.0
+                step!(integrator)
+            end
+            @test integrator.cache.prevorder == completed_order
+
+            # Set the controller's next order explicitly to cover both transitions.
+            integrator.cache.order = next_order
+            completed_dt = integrator.dt
+            event = (integrator.tprev + integrator.t) / 2
+            midpoint = (integrator.tprev + event) / 2
+            value = integrator(midpoint)
+            # Measure derivative agreement on the completed step's time scale.
+            slope = completed_dt * integrator(midpoint, Val{1})
+
+            SciMLBase.change_t_via_interpolation!(integrator, event)
+            @test integrator(midpoint) ≈ value atol = 1.0e-13 rtol = 0
+            @test completed_dt * integrator(midpoint, Val{1}) ≈ slope atol = 1.0e-13 rtol = 0
+        end
+    end
+end
