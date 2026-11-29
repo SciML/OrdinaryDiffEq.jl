@@ -150,6 +150,36 @@ let ts = range(0.0, 4.0, length = 81)
     end
 end
 
+@testset "RKV76IIa dense interpolation at narrow precision" begin
+    for T in (Float16, Float32), lazy in (Val(true), Val(false))
+        dt = T(0.25)
+        tspan = (zero(T), dt)
+        scalar_prob = ODEProblem((u, p, t) -> one(u), zero(T), tspan)
+        vector_prob = ODEProblem((du, u, p, t) -> fill!(du, one(T)), T[0], tspan)
+        alg = RKV76IIa(; lazy)
+        scalar_sol = solve(scalar_prob, alg; dt, adaptive = false)
+        vector_sol = solve(vector_prob, alg; dt, adaptive = false)
+        @test SciMLBase.successful_retcode(scalar_sol) && SciMLBase.successful_retcode(vector_sol)
+        @test scalar_sol.t == vector_sol.t == [zero(T), dt]
+        @test scalar_sol.u[end] ≈ dt rtol = 4eps(T)
+        @test only(vector_sol.u[end]) ≈ dt rtol = 4eps(T)
+        for t in range(zero(T), dt; length = 9)[2:8]
+            @test scalar_sol(t) ≈ t rtol = 4eps(T)
+            @test only(vector_sol(t)) ≈ t rtol = 4eps(T)
+            @test vector_sol(t; idxs = 1) ≈ t rtol = 4eps(T)
+            @test scalar_sol(t, Val{1}) ≈ one(T) rtol = 4eps(T)
+            @test only(vector_sol(t, Val{1})) ≈ one(T) rtol = 4eps(T)
+            @test iszero(scalar_sol(t, Val{2}))
+            @test iszero(scalar_sol(t, Val{3}))
+            out = similar(vector_sol.u[1])
+            vector_sol(out, t; idxs = [1])
+            @test only(out) ≈ t rtol = 4eps(T)
+            vector_sol(out, t, Val{1})
+            @test only(out) ≈ one(T) rtol = 4eps(T)
+        end
+    end
+end
+
 let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     eager = RKV76IIa(lazy = Val{false}())
     for alg in (

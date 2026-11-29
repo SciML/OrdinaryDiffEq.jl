@@ -4478,10 +4478,10 @@ function RKV76IIaTableau(::Type{T}, ::Type{T2}) where {T, T2}
     )
 end
 
-struct RKV76IIaInterpolation{T, T2}
+struct RKV76IIaInterpolation{T, T2, R}
     c::Vector{T2}
     a::Matrix{T}
-    r::Matrix{T}
+    r::Matrix{R}
 end
 
 function RKV76IIaInterpolation(::Type{T}, ::Type{T2}) where {T, T2}
@@ -4549,7 +4549,8 @@ function RKV76IIaInterpolation(::Type{T}, ::Type{T2}) where {T, T2}
     a[16, 12] = big"-0.2148456743069278028823832921628374810433"
     a[16, 13] = big"-0.2579762402274666275190288596224563636723"
 
-    r = zeros(T, 16, 7)
+    # The dense coefficients exceed Float16 range and lose precision when evaluated in Float32.
+    r = zeros(T <: Union{Float16, Float32} ? Float64 : T, 16, 7)
     r[1, 1] = 1
     r[1, 2] = big"-8.503890289208650086322705078936310611299"
     r[1, 3] = big"31.18234339085710879255131238050971776003"
