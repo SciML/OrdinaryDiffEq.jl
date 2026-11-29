@@ -1463,45 +1463,59 @@ end
 @inline rkv76iia_round(value, native, ::Type{T}) where {T <: Union{Float16, Float32}} =
     convert(typeof(native), value)
 
-@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, correction, native, ::Type{Val{0}})
-    return rkv76iia_round(y₀ + dt * (Θ * k1 + correction), y₀ + dt * Θ * k1, native)
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{0}})
+    return rkv76iia_round(y₀ + dt * (Θ * base + correction), y₀ + dt * Θ * k1, native)
 end
 
-@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, correction, native, ::Type{Val{1}})
-    return rkv76iia_round(k1 + correction, oneunit(Θ) * k1, native)
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{1}})
+    return rkv76iia_round(base + correction, oneunit(Θ) * k1, native)
 end
 
-@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, correction, native, ::Type{Val{2}})
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{2}})
     return rkv76iia_round(correction / dt, oneunit(Θ) * k1 / oneunit(dt), native)
 end
 
-@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, correction, native, ::Type{Val{3}})
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{3}})
     return rkv76iia_round(
         (correction / dt) / dt, (oneunit(Θ) * k1 / oneunit(dt)) / oneunit(dt), native
     )
 end
 
-@muladd function rkv76iia_dense(
-        Θ, dt, y₀, b, native, deriv, k1, k4, k5, k6, k7, k8, k9, k11, k12, k13, k14, k15, k16
-    )
+@inline rkv76iia_allfinite(value::Number) = isfinite(value)
+@inline rkv76iia_allfinite(values::AbstractArray{<:Number}) = all(isfinite, values)
+@inline rkv76iia_allfinite(value) = true
+
+@inline rkv76iia_replace_nonfinite(value::Number, retry) = isfinite(value) ? value : retry
+@inline rkv76iia_replace_nonfinite(values::AbstractArray, retry) =
+    map(rkv76iia_replace_nonfinite, values, retry)
+
+@muladd function rkv76iia_correction(b, base, k4, k5, k6, k7, k8, k9, k11, k12, k13, k14, k15, k16)
+    return @inbounds (k4 - base) * b[4] + (k5 - base) * b[5] + (k6 - base) * b[6] +
+        (k7 - base) * b[7] + (k8 - base) * b[8] + (k9 - base) * b[9] +
+        (k11 - base) * b[11] + (k12 - base) * b[12] + (k13 - base) * b[13] +
+        (k14 - base) * b[14] + (k15 - base) * b[15] + (k16 - base) * b[16]
+end
+
+@inline function rkv76iia_dense(Θ, dt, y₀, b, native, deriv, k1, rates::Vararg{Any, 12})
     # The weights sum to Θ. Evaluate the departure from the initial slope so
     # a constant RHS does not depend on cancellation between large weights.
     base = rkv76iia_widen(k1, native)
-    correction = @inbounds (
-        (rkv76iia_widen(k4, native) - base) * b[4] +
-            (rkv76iia_widen(k5, native) - base) * b[5] +
-            (rkv76iia_widen(k6, native) - base) * b[6] +
-            (rkv76iia_widen(k7, native) - base) * b[7] +
-            (rkv76iia_widen(k8, native) - base) * b[8] +
-            (rkv76iia_widen(k9, native) - base) * b[9] +
-            (rkv76iia_widen(k11, native) - base) * b[11] +
-            (rkv76iia_widen(k12, native) - base) * b[12] +
-            (rkv76iia_widen(k13, native) - base) * b[13] +
-            (rkv76iia_widen(k14, native) - base) * b[14] +
-            (rkv76iia_widen(k15, native) - base) * b[15] +
-            (rkv76iia_widen(k16, native) - base) * b[16]
-    )
-    return rkv76iia_dense_output(Θ, dt, y₀, k1, correction, native, deriv)
+    widened = map(k -> rkv76iia_widen(k, native), rates)
+    correction = rkv76iia_correction(b, base, widened...)
+    value = rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, deriv)
+    if native === Float64 && !rkv76iia_allfinite(value)
+        # Leave headroom for large centered weights. Retain components whose
+        # unscaled evaluation was finite, including small or constant ones.
+        scale = 0x1p-512
+        scaled_base = scale * base
+        scaled_rates = map(k -> scale * k, widened)
+        scaled_correction = rkv76iia_correction(b, scaled_base, scaled_rates...)
+        scaled = rkv76iia_dense_output(
+            Θ, dt, scale * y₀, scaled_base, scaled_base, scaled_correction, native, deriv
+        )
+        return rkv76iia_replace_nonfinite(value, 0x1p512 * scaled)
+    end
+    return value
 end
 
 function _ode_interpolant(

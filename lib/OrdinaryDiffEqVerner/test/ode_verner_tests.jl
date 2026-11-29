@@ -180,6 +180,31 @@ end
     end
 end
 
+@testset "RKV76IIa dense interpolation at extreme scales" begin
+    for lazy in (Val(true), Val(false))
+        alg = RKV76IIa(; lazy)
+        rate = Float16(0x1p-14)
+        dt = Float16(2048)
+        t = one(dt)
+        scalar = ODEProblem((u, p, t) -> rate, zero(dt), (zero(dt), dt))
+        inplace = ODEProblem((du, u, p, t) -> fill!(du, rate), Float16[0], (zero(dt), dt))
+        @test solve(scalar, alg; dt, adaptive = false)(t) === rate
+        @test only(solve(inplace, alg; dt, adaptive = false)(t)) === rate
+
+        rate64(t) = 2.0e305 * (1 - t)
+        scalar = ODEProblem((u, p, t) -> rate64(t), 0.0, (0.0, 1.0))
+        vector = ODEProblem((u, p, t) -> [rate64(t), 1.0], [0.0, 0.0], (0.0, 1.0))
+        inplace = ODEProblem((du, u, p, t) -> copyto!(du, (rate64(t), 1.0)), [0.0, 0.0], (0.0, 1.0))
+        sol = solve(scalar, alg; dt = 1.0, adaptive = false)
+        @test sol(0.875, Val{2}) ≈ -2.0e305 rtol = 1.0e-9
+        for prob in (vector, inplace)
+            derivative = solve(prob, alg; dt = 1.0, adaptive = false)(0.875, Val{2})
+            @test derivative[1] ≈ -2.0e305 rtol = 1.0e-9
+            @test iszero(derivative[2])
+        end
+    end
+end
+
 let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     eager = RKV76IIa(lazy = Val{false}())
     for alg in (
