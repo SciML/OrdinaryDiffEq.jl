@@ -260,7 +260,7 @@ Base.@constprop :aggressive function _ode_init(
         throw(ArgumentError("alias kwarg must be an ODEAliasSpecifier"))
     end
 
-    f = prob.f
+    f = alias.alias_f === false ? deepcopy(prob.f) : prob.f
 
     if isnothing(alias.alias_p) || alias.alias_p
         p = prob.p
