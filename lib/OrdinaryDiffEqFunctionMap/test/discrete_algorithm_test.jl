@@ -3,6 +3,26 @@ using OrdinaryDiffEqFunctionMap: FunctionMap
 using OrdinaryDiffEqLowOrderRK: Euler
 using SciMLBase: DiscreteProblem, DiscreteFunction
 using ODEProblemLibrary: prob_ode_2Dlinear, prob_ode_linear
+using DiffEqDevTools: TestSolution, appxtrue
+
+@testset "Integer TestSolution errors" begin
+    approximate = solve(
+        DiscreteProblem((u, p, t) -> u + 1, 0, (0, 2)), FunctionMap(); dt = 1,
+        dense = false
+    )
+    reference = solve(
+        DiscreteProblem((u, p, t) -> u, 0, (0, 2)), FunctionMap(); dt = 1,
+        dense = false
+    )
+    for result in (
+            appxtrue(approximate, TestSolution(reference)),
+            appxtrue(approximate, reference; timeseries_errors = true),
+        )
+        @test result.errors[:final] == 2
+        @test result.errors[:l∞] == 2
+        @test result.errors[:l2] ≈ sqrt(5 / 3)
+    end
+end
 
 @testset "Scalar Discrete Problem" begin
     prob = DiscreteProblem(0.5, (0.0, 1.0))

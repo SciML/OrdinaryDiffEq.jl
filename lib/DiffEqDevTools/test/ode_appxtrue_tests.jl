@@ -99,8 +99,55 @@ end
                 @test result.errors[:L2] isa Real
                 @test result.errors[:L2] ≈ sqrt(sum(abs2, range(0.0, 1.0; length = 100)) / 100)
             end
+            direct_reference = dense ? reference : solve(
+                    linear, Tsit5(); dense = false, saveat = approximate.t
+                )
+            direct = appxtrue(approximate, direct_reference; timeseries_errors = true)
+            @test direct.errors[:l2] isa Real
+            @test direct.errors[:l2] ≈ sqrt(3 / 8)
+            if dense
+                @test direct.errors[:L2] isa Real
+                @test direct.errors[:L2] ≈ sqrt(sum(abs2, range(0.0, 1.0; length = 100)) / 100)
+            end
         end
         stored = TestSolution(approximate.t, [u0 * (1 + t) for t in approximate.t])
         @test appxtrue(approximate, stored).errors[:l2] ≈ sqrt(3 / 8)
     end
+end
+
+@testset "Nondense TestSolution callback alignment" begin
+    problem = ODEProblem((u, p, t) -> 0.0, 0.0, (0.0, 1.0))
+    callback = DiscreteCallback(
+        (u, t, integrator) -> t == 0.5,
+        integrator -> (integrator.u += 1)
+    )
+    approximate = solve(problem, Euler(); dt = 0.25, dense = false, callback, tstops = [0.5])
+    jump = findall(==(0.5), approximate.t)
+    @test approximate.u[jump] == [0.0, 1.0]
+    for reference in (
+            approximate,
+            solve(problem, Euler(); dt = 0.125, dense = false, callback, tstops = [0.5]),
+        )
+        result = appxtrue(approximate, TestSolution(reference))
+        @test result.u_analytic[jump] == [0.0, 1.0]
+        @test result.u_analytic ≈ approximate.u
+        @test Set(keys(result.errors)) == Set((:final, :l∞, :l2))
+        @test all(x -> x ≈ 0, values(result.errors))
+    end
+
+    reference = solve(problem, Euler(); dt = 0.25, dense = false)
+    for states in ([0.0], [0.0, 1.0, 2.0])
+        stored = TestSolution(
+            [0.0, 0.25, fill(0.5, length(states))..., 0.75, 1.0],
+            [0.0, 0.0, states..., 0.0, 0.0], reference
+        )
+        result = appxtrue(approximate, TestSolution(stored))
+        @test result.u_analytic[jump] == states[min.(1:2, length(states))]
+    end
+    endpoint_reference = TestSolution(
+        [approximate.t; 1.0], [approximate.u; 9.0], reference
+    )
+    endpoint_result = appxtrue(approximate, TestSolution(endpoint_reference))
+    @test endpoint_result.u_analytic[end] == approximate.u[end]
+    @test endpoint_result.errors[:final] ≈ 0
 end
