@@ -1,15 +1,6 @@
 abstract type FIRKMutableCache <: OrdinaryDiffEqMutableCache end
 get_fsalfirstlast(cache::FIRKMutableCache, u) = (cache.fsalfirst, cache.k)
 
-radau_operator_assumptions(W) = LinearSolve.OperatorAssumptions(true)
-
-@static if Base.pkgversion(LinearSolve) < v"5.17.7"
-    # The sparse reduction in these versions identifies a CSC pattern by its entry count.
-    function radau_operator_assumptions(::SparseMatrixCSC)
-        return LinearSolve.OperatorAssumptions(true; nonstructural_zeros = LinearSolve.NonstructuralZeros.None)
-    end
-end
-
 mutable struct RadauIIA3ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     OrdinaryDiffEqConstantCache
     uf::F
@@ -132,7 +123,7 @@ function alg_cache(
     linsolve = init(
         linprob, alg.linsolve; alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = radau_operator_assumptions(W1), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -292,14 +283,14 @@ function alg_cache(
     linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W1), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
     linprob = LinearProblem(W2, _vec(cubuff), (nothing, u, p, t); u0 = _vec(dw23))
     linsolve2 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W2), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -504,21 +495,21 @@ function alg_cache(
     linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W1), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
     linprob = LinearProblem(W2, _vec(cubuff1), (nothing, u, p, t); u0 = _vec(dw23))
     linsolve2 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W2), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
     linprob = LinearProblem(W3, _vec(cubuff2), (nothing, u, p, t); u0 = _vec(dw45))
     linsolve3 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W3), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -733,7 +724,7 @@ function alg_cache(
     linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = radau_operator_assumptions(W1), verbose = verbose.linear_verbosity
+        assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
 
     linsolve2 = [
@@ -742,7 +733,7 @@ function alg_cache(
             alg.linsolve, alias = LinearAliasSpecifier(
                 alias_A = true, alias_b = true
             ),
-            assumptions = radau_operator_assumptions(W2[i]), verbose = verbose.linear_verbosity
+            assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
         )
             for i in 1:((max_stages - 1) ÷ 2)
     ]
