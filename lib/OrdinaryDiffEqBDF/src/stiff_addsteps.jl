@@ -44,11 +44,16 @@ end
 # The coefficient of D[m] in the j-th backward difference of the step truncated to
 # θ of the completed one, T(θ, m, j)
 function _qndf_rebase_coefficient(θ, m, j)
-    c = zero(θ)
-    for i in 0:j
-        c += (-1)^i * binomial(j, i) * _qndf_phi(θ * (1 - i) - 1, m)
-    end
-    return c
+    j == 0 && return _qndf_phi(θ - 1, m)
+    m == j && return θ^j
+
+    # Expand the next Newton factor using s*φ_j(s) = (j+1)*φ_{j+1}(s) - j*φ_j(s).
+    # Both terms then carry θ^j, even when the event is close to the step's start.
+    same_order = (m - j - 1) + (j - 1) * (1 - θ)
+    return (
+        same_order * _qndf_rebase_coefficient(θ, m - 1, j) +
+            θ * j * _qndf_rebase_coefficient(θ, m - 1, j - 1)
+    ) / m
 end
 
 # The accept controller may already have chosen a different order for the next step.

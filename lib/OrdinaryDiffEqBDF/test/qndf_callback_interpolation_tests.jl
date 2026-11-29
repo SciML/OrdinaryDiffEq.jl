@@ -37,7 +37,25 @@ t_event = asin(0.9)
             at_event, elsewhere = dense_errors(prob, alg, t_event)
             @test at_event > 0              # the event's step was found
             @test at_event < 10 * max(elsewhere, 1.0e-9)
+            @test at_event < 1.0e-7
         end
+    end
+end
+
+@testset "QNDF callback interpolation near the start of a step" begin
+    for event in (1.0e-15, 1.0f-3)
+        prob = ODEProblem((u, p, t) -> 2t, zero(event), (zero(event), one(event)))
+        integrator = init(prob, QNDF(); calck = true)
+        (; cache) = integrator
+        # Supply exact endpoints and differences for p(t) = t^2 on the completed unit step.
+        cache.dtprev = one(event)
+        cache.prevorder = cache.order = 2
+        cache.D[1] = one(event)
+        cache.D[2] = 2 * one(event)
+        integrator.u = event^2
+        integrator.t = integrator.dt = event
+        SciMLBase.reeval_internals_due_to_modification!(integrator)
+        @test integrator(event, Val{1}) ≈ 2 * event
     end
 end
 
