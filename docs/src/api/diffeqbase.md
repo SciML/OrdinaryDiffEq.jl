@@ -40,11 +40,12 @@ Filter = x -> x === SciMLBase.AutoRespecialize
 
 ### What each level reuses
 
-For an in-place `ODEProblem` solved with OrdinaryDiffEq, the table shows which changes
-between two problems keep the integrator type, so the second solve reuses the solver
-compiled for the first. "Recompiles" means the second problem compiles a new solver.
+The table varies one input type at a time for an in-place `ODEProblem` solved with the
+same OrdinaryDiffEq algorithm. "Reused" means the integrator type stays the same.
+"Recompiles" means the second problem requires a distinct solver specialization, which
+Julia may already have compiled.
 
-| Level | New `f` | New parameter type | New callback type | New `sys` type |
+| Level | New RHS callable type | New parameter type | New callback type | New `sys` type |
 |---|---|---|---|---|
 | `FullSpecialize` | recompiles | recompiles | recompiles | recompiles |
 | `AutoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
@@ -54,10 +55,11 @@ compiled for the first. "Recompiles" means the second problem compiles a new sol
 | `NoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
 
 The automatic levels only wrap `f` when `u0` is an array of unitless numbers, not a
-`SubArray`, `t` is unitless and `f` is not a SciMLOperator. With solvers that do not use
-ForwardDiff, such as `Tsit5`, `f` must also have no analytic `jac`. Other problems
-specialize on `f` as `FullSpecialize` does, and under `AutoRespecialize` on the parameter
-type as well.
+`SubArray`, `t` is unitless and `f` is not a SciMLOperator. With ForwardDiff, the state
+array must also support dual-number promotion, and its element type must promote with
+the time type. With solvers that do not use ForwardDiff, such as `Tsit5`, `f` must also
+have no analytic `jac`. Other problems specialize on `f` as `FullSpecialize` does, and
+under `AutoRespecialize` on the parameter type as well.
 
 On supported paths, `AutoRespecialize` packs eligible `isbits` parameters into one container
 type and eligible non-`isbits` parameters into another. Switching between the two categories
@@ -88,14 +90,14 @@ end
 ```
 
 Callback types are erased only on Julia 1.12 and later. On older versions every level
-compiles a new solver for each new callback type. Erasure lets different callback types
-share the integrator loop. Callback-specific methods may still compile. `AutoSpecialize`
+uses a distinct solver specialization for each new callback type. Erasure lets different
+callback types share the integrator loop. Callback-specific methods may still compile. `AutoSpecialize`
 and `AutoDespecialize` wrap supported callbacks with default `initialize` and `finalize`
 hooks. Callbacks with custom hooks and callback entries under `NoSpecialize` keep their
 concrete types.
 
-A new `sys` type, the symbolic container used for symbolic indexing, compiles a new solver
-at every level.
+A new `sys` type, the symbolic container used for symbolic indexing, requires a distinct
+solver specialization at every level.
 
 ## Default callback behavior
 
