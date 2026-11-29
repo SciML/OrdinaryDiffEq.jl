@@ -1,6 +1,8 @@
 using OrdinaryDiffEqSDC
 using SciMLBase
 using Test
+import OrdinaryDiffEqCore: AbstractNLSolver, AbstractNLSolverAlgorithm
+import OrdinaryDiffEqNonlinearSolve: build_nlsolver, markfirststage!, nlsolve!, nlsolvefail
 
 rotation!(du, u, p, t) = (du[1] = -u[2]; du[2] = u[1]; nothing)
 const ROTATION = ODEProblem(rotation!, [1.0, 0.0], (0.0, 2 * π))
@@ -121,5 +123,92 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.nnonlinconvfail > 0
         @test sol.u[end][1] ≈ 0.07192 rtol = 1.0e-3
+    end
+end
+
+struct ReadOnlyStatusNewton <: AbstractNLSolverAlgorithm end
+
+struct ReadOnlyStatusSolver{A, IIP, S <: AbstractNLSolver{A, IIP}} <: AbstractNLSolver{A, IIP}
+    inner::S
+end
+
+Base.getproperty(solver::ReadOnlyStatusSolver, name::Symbol) =
+    getproperty(getfield(solver, :inner), name)
+
+function Base.setproperty!(solver::ReadOnlyStatusSolver, name::Symbol, value)
+    name === :status && error("Unexpected solver property mutation: status")
+    return setproperty!(getfield(solver, :inner), name, value)
+end
+
+function build_nlsolver(
+        alg::SDC, ::ReadOnlyStatusNewton, u, uprev, p, t, dt, f, rate_prototype,
+        uEltypeNoUnits::Type, uBottomEltypeNoUnits::Type, tTypeNoUnits::Type,
+        γ, c, α, iip, verbose
+    )
+    inner = build_nlsolver(
+        alg, OrdinaryDiffEqSDC.NLNewton(), u, uprev, p, t, dt, f, rate_prototype,
+        uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose
+    )
+    return ReadOnlyStatusSolver(inner)
+end
+
+markfirststage!(solver::ReadOnlyStatusSolver) = markfirststage!(getfield(solver, :inner))
+nlsolvefail(solver::ReadOnlyStatusSolver) = nlsolvefail(getfield(solver, :inner))
+function nlsolve!(solver::ReadOnlyStatusSolver, integrator::SciMLBase.DEIntegrator, cache, repeat_step)
+    return nlsolve!(getfield(solver, :inner), integrator, cache, repeat_step)
+end
+
+@testset "SDC supports a nonlinear solver with read-only status" begin
+    decay(u, p, t) = -u
+    decay!(du, u, p, t) = (du .= -u; nothing)
+    alg = SDC(
+        num_nodes = 3, num_sweeps = 6, sweeper = SDCSweeper.MIN_SR_FLEX,
+        nlsolve = ReadOnlyStatusNewton()
+    )
+    for (label, f) in (("in-place", decay!), ("out-of-place", decay))
+        @testset "$label" begin
+            prob = ODEProblem(f, [1.0], (0.0, 1.0))
+            sol = solve(prob, alg; dt = 0.05, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test abs(only(sol.u[end]) - exp(-1)) < 1.0e-7
+        end
+    end
+end
+
+@testset "SDC refreshes W after sweep coefficient changes" begin
+    decay(u, p, t) = -u
+    decay!(du, u, p, t) = (du .= -u; nothing)
+    alg = SDC(num_nodes = 4, num_sweeps = 6, sweeper = SDCSweeper.MIN_SR_FLEX)
+    for f in (decay!, decay)
+        integrator = init(
+            ODEProblem(f, [1.0], (0.0, 1.0)), alg;
+            dt = 0.05, abstol = 1.0e-5, reltol = 1.0e-5
+        )
+        step!(integrator)
+        step!(integrator)
+        dt = integrator.t - integrator.tprev
+        @test all(nls -> nls.cache.W_γdt ≈ nls.γ * dt, integrator.cache.nlsolvers)
+    end
+end
+
+@testset "SDC refactorizes every node after a failed step" begin
+    vdp!(du, u, μ, t) = (du[1] = u[2]; du[2] = μ * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    vdp(u, μ, t) = [u[2], μ * ((1 - u[1]^2) * u[2] - u[1])]
+    iip = ODEProblem(vdp!, [2.0, 0.0], (0.0, 2.0), 1000.0)
+    oop = ODEProblem(vdp, [2.0, 0.0], (0.0, 2.0), 1000.0)
+    for (prob, sweeper, K) in (
+            (iip, SDCSweeper.LU, 12), (iip, SDCSweeper.LU, 16),
+            (iip, SDCSweeper.MIN_SR_S, 12), (iip, SDCSweeper.MIN_SR_FLEX, 12),
+            (oop, SDCSweeper.LU, 16), (oop, SDCSweeper.MIN_SR_FLEX, 12),
+        )
+        alg = SDC(num_nodes = 5, num_sweeps = K, sweeper = sweeper)
+        sol = solve(prob, alg; abstol = 1.0e-6, reltol = 1.0e-6, maxiters = 10^4)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.nnonlinconvfail > 0
+        @test sol.t[end] == 2.0
+        # Independent 128-bit RK4 references at 1,280,000 and 2,560,000 equal
+        # steps agreed within 4e-13 in both components.
+        @test sol.u[end][1] ≈ 1.7632345402 rtol = 1.0e-4
+        @test sol.u[end][2] ≈ -0.8356886816776575 rtol = 1.0e-4
     end
 end

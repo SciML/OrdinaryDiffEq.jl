@@ -106,6 +106,23 @@ function markfirststage!(nlsolver::AbstractNLSolver)
     return nothing
 end
 
+"""
+    refactorize_next_solve!(nlsolver::AbstractNLSolver) -> Nothing
+
+Request a new `W` factorization on the next nonlinear solve. Call this when a
+stage coefficient changes or a failed step invalidates a cached factorization.
+The built-in Newton solver uses its usual refresh policy after divergence.
+
+The fallback is a no-op. Custom solvers that reuse a factorization can
+specialize this hook to invalidate their own cache.
+"""
+refactorize_next_solve!(::AbstractNLSolver) = nothing
+
+function refactorize_next_solve!(nlsolver::NLSolver)
+    isnewton(nlsolver) && (nlsolver.status = Divergence)
+    return nothing
+end
+
 getnfails(_) = 0
 getnfails(nlsolver::AbstractNLSolver) = nlsolver.nfails
 
