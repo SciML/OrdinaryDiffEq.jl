@@ -12,6 +12,8 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
 
+can_accelerate_history(cache, alg) = true
+
 function OrdinaryDiffEqNonlinearSolve.compute_step!(
         fpsolver::FPSolver{<:NLAnderson, false},
         integrator::DDEIntegrator
@@ -21,11 +23,13 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
 
     # perform Anderson acceleration
     previter = iter - 1
-    if previter == aa_start
+    accelerate = previter > aa_start && can_accelerate_history(cache, current_history_alg(integrator))
+    if previter >= aa_start && !accelerate
         # update cached values for next step of Anderson acceleration
         cache.dzold = cache.dz
         cache.z₊old = integrator.u
-    elseif previter > aa_start
+        previter > aa_start && (cache.history = 0)
+    elseif accelerate
         # actually perform Anderson acceleration
         integrator.u = OrdinaryDiffEqNonlinearSolve.anderson(integrator.u, cache)
         integrator.stats.nsolve += 1
@@ -36,7 +40,7 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
         advance_ode_integrator!(integrator)
     else
         # force recomputation of all interpolation data if Anderson acceleration was performed
-        update_ode_integrator!(integrator, previter > aa_start)
+        update_ode_integrator!(integrator, accelerate)
     end
 
     # compute next step
@@ -52,11 +56,13 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
 
     # perform Anderson acceleration
     previter = iter - 1
-    if previter == aa_start
+    accelerate = previter > aa_start && can_accelerate_history(cache, current_history_alg(integrator))
+    if previter >= aa_start && !accelerate
         # update cached values for next step of Anderson acceleration
         @.. cache.dzold = cache.dz
         @.. cache.z₊old = integrator.u
-    elseif previter > aa_start
+        previter > aa_start && (cache.history = 0)
+    elseif accelerate
         # actually perform Anderson acceleration
         OrdinaryDiffEqNonlinearSolve.anderson!(integrator.u, cache)
         integrator.stats.nsolve += 1
@@ -67,7 +73,7 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
         advance_ode_integrator!(integrator)
     else
         # force recomputation of all interpolation data if Anderson acceleration was performed
-        update_ode_integrator!(integrator, previter > aa_start)
+        update_ode_integrator!(integrator, accelerate)
     end
 
     # compute next step

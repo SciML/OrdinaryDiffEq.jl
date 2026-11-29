@@ -1,4 +1,5 @@
 using DelayDiffEq, OrdinaryDiffEqSSPRK, StochasticDiffEqLowOrder
+using OrdinaryDiffEqNonlinearSolve: NLAnderson, NLFunctional
 using SciMLBase: ReturnCode
 using Test
 
@@ -39,14 +40,18 @@ end
     feedback!(du, u, h, p, t) = (du[1] = feedback(u, h, p, t); nothing)
     abstol = reltol = 1.0e-12
 
-    for (lag, dt, t_end) in ((0.25, 0.5, 2.0), (15 / 16, 1.0, 1.0))
+    for (lag, dt, t_end, fpsolve) in (
+            (0.25, 0.5, 2.0, NLFunctional()),
+            (15 / 16, 1.0, 1.0, NLFunctional()),
+            (15 / 16, 1.0, 1.0, NLAnderson()),
+        )
         for (form, rhs, u0, history) in (
                 ("out-of-place", feedback, exact(0.0), (p, t) -> exact(t)),
                 ("in-place", feedback!, [exact(0.0)], (p, t) -> [exact(t)]),
             )
-            @testset "$form, lag = $lag" begin
+            @testset "$form, lag = $lag, $(nameof(typeof(fpsolve)))" begin
                 prob = DDEProblem(rhs, u0, history, (0.0, t_end), lag; dependent_lags = (dependent_lag,))
-                sol = solve(prob, MethodOfSteps(KYKSSPRK42()); dt, abstol, reltol)
+                sol = solve(prob, MethodOfSteps(KYKSSPRK42(); fpsolve); dt, abstol, reltol)
                 @test sol.retcode == ReturnCode.Success
                 @test sol.stats.nfpiter > 0
 

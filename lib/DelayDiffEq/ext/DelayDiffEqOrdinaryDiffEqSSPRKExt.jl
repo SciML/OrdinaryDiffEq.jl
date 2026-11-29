@@ -37,4 +37,8 @@ function DelayDiffEq.history_residual(residual, integrator, ::KYKSSPRK42)
     return max(residual, opts.internalnorm(atmp, t))
 end
 
+# A slope-only update can leave the state residual unchanged. That would add
+# a zero column to the Anderson least-squares system built from state residuals.
+DelayDiffEq.can_accelerate_history(cache, ::KYKSSPRK42) = cache.dz != cache.dzold
+
 end
