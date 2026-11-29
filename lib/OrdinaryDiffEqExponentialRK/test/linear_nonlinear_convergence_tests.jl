@@ -145,6 +145,36 @@ end
     end
 end
 
+@testset "HochOst4 matrix-free split convergence" begin
+    negative_identity(v, u, p, t) = -v
+    negative_identity(du, v, u, p, t) = (du .= -v)
+    u0 = [1.0]
+    tspan = (0.0, 0.5)
+    L = FunctionOperator(
+        negative_identity, u0; u = u0, p = 0.0, isconstant = true, islinear = true, opnorm = (_ -> 1.0)
+    )
+    alg = HochOst4(krylov = :auto)
+
+    time_forcing!(du, u, p, t) = (du .= t)
+    prob = SplitODEProblem(L, time_forcing!, u0, tspan, 0.0)
+    sol = solve(prob, alg; dt = 0.1)
+    @test successful_retcode(sol)
+    @test sol.alg.krylov === true
+    @test only(sol.u[end]) ≈ 0.5 - 1 + 2exp(-0.5) atol = 1.0e-12
+
+    linear_remainder(u, p, t) = -u
+    linear_remainder!(du, u, p, t) = (du .= -u)
+    for f2 in (linear_remainder, linear_remainder!)
+        prob = SplitODEProblem(L, f2, u0, tspan, 0.0)
+        errors = map((0.1, 0.05)) do dt
+            sol = solve(prob, alg; dt)
+            @test successful_retcode(sol)
+            return abs(only(sol.u[end]) - exp(-1.0))
+        end
+        @test 3.8 < log2(errors[1] / errors[2]) < 4.2
+    end
+end
+
 @testset "ExpRK automatic selection for scalar and concrete split operators" begin
     scalar_prob = SplitODEProblem(ScalarOperator(-2.0), (u, p, t) -> zero(u), 1.0, (0.0, 0.2))
     scalar_sol = solve(scalar_prob, ETDRK4(krylov = :auto); dt = 0.01)
@@ -188,6 +218,8 @@ end
     @test_throws ArgumentError("krylov = :auto with a scalar state requires a split problem with a scalar linear operator") init(
         prob, ETDRK4(krylov = :auto); dt = 0.1
     )
+
+    @test_throws MethodError ETDRK4(krylov = :atuo)
 
     alg = ETDRK4()
     @test_throws MethodError ETDRK4(

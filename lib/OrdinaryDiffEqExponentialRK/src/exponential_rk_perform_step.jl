@@ -568,7 +568,7 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
             0.5w1_half[:, 2] - 0.75w1_half[:, 3] + 0.5w1_half[:, 4] + w1[:, 4] -
                 0.25w1[:, 3] +
                 0.5w2_half[:, 3] - w2[:, 4] + 0.25w2[:, 3] - 0.5w2_half[:, 4] +
-                0.5w3_half[:, 3] - w2[:, 4] + 0.25w3[:, 3] - 0.5w3_half[:, 4] +
+                0.5w3_half[:, 3] - w3[:, 4] + 0.25w3[:, 3] - 0.5w3_half[:, 4] +
                 w4[:, 4] - 0.25w4[:, 3] - 0.25w4_half[:, 3] + 0.5w4_half[:, 4]
         )
         F5 = _compute_nl(f, U5, p, t + halfdt, A) + Au
@@ -667,12 +667,12 @@ function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
                 0.25w1[:, 3] +
                 0.5w2_half[:, 3] - w2[:, 4] +
                 0.25w2[:, 3] - 0.5w2_half[:, 4] +
-                0.5w3_half[:, 3] - w2[:, 4] +
+                0.5w3_half[:, 3] - w3[:, 4] +
                 0.25w3[:, 3] - 0.5w3_half[:, 4] +
                 w4[:, 4] - 0.25w4[:, 3] -
                 0.25w4_half[:, 3] + 0.5w4_half[:, 4]
         ) # tmp is U5
-        _compute_nl!(F5, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F5, f, tmp, p, t + halfdt, A, rtmp)
         F5 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 4
