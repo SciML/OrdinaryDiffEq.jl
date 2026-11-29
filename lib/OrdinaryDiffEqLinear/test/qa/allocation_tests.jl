@@ -5,18 +5,6 @@ using AllocCheck
 using LinearAlgebra
 using Test
 
-@testset "Lie matrix-state initialization" begin
-    @testset "$Alg, $(n)×$(n) state" for Alg in (LieRK4, CFLie3, CFLie4), n in (32, 64)
-        u0 = ones(n, n)
-        prob = ODEProblem(MatrixOperator(zeros(n, n)), u0, (0.0, 1.0))
-        integrator = init(prob, Alg(); dt = 0.1, save_everystep = false)
-        bytes = @allocated init(prob, Alg(); dt = 0.1, save_everystep = false)
-        @test bytes <= 256 * sizeof(u0)
-        step!(integrator)
-        @test integrator.u ≈ u0
-    end
-end
-
 @testset "Linear Allocation Tests" begin
     A = MatrixOperator([-1.0 0.5; 0.0 -2.0])
     prob = ODEProblem(A, [1.0, 1.0], (0.0, 1.0))
@@ -55,5 +43,17 @@ end
                 end
             end
         end
+    end
+end
+
+@testset "Lie matrix-state initialization" begin
+    @testset "$Alg, $(n)×$(n) state" for Alg in (LieRK4, CFLie3, CFLie4), n in (32, 64)
+        u0 = ones(n, n)
+        prob = ODEProblem(MatrixOperator(zeros(n, n)), u0, (0.0, 1.0))
+        integrator = init(prob, Alg(); dt = 0.1, save_everystep = false)
+        bytes = @allocated init(prob, Alg(); dt = 0.1, save_everystep = false)
+        @test bytes <= 256 * sizeof(u0)
+        step!(integrator)
+        @test integrator.u ≈ u0
     end
 end
