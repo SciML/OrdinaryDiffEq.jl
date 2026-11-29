@@ -1,6 +1,7 @@
-using OrdinaryDiffEqDifferentiation: row_matching, dae_row_matching, supports_row_matching
+using OrdinaryDiffEqDifferentiation: row_matching, dae_row_matching, supports_row_matching,
+    RowMatchedWeights
 using OrdinaryDiffEqBDF, SparseArrays, Random, Test
-using LinearAlgebra: I
+using LinearAlgebra: I, ldiv!
 using ADTypes: AutoForwardDiff, AutoSparse, KnownJacobianSparsityDetector
 using LinearSolve: KrylovJL_GMRES, KrylovJL_FGMRES, KrylovJL_BICGSTAB, KrylovJL_CG,
     KrylovJL_MINRES
@@ -112,7 +113,7 @@ end
     @test matching.rowof == rotated
     # Unknown `j < n` is matched to row `j + 1`, whose largest entry is `∂F/∂u = 2`; unknown
     # `n` to row 1, whose largest entry is 1.
-    @test matching.rowscale == [fill(0.5, n - 1); 1.0]
+    @test matching.rowmagnitude == [fill(2.0, n - 1); 1.0]
     f = DAEFunction(rotated_chain!; jac_prototype = float.(union_pattern))
     @test dae_row_matching(f, DFBDF(), u, nothing, 0.0).rowof == rotated
 
@@ -121,15 +122,21 @@ end
     scaled!(res, du, u, p, t) = (rotated_chain!(res, du, u, p, t); res[1] *= 1.0e-14; nothing)
     scaled = dae_row_matching(DAEFunction(scaled!), DFBDF(; autodiff = known), u, nothing, 0.0)
     @test scaled.rowof == rotated
-    @test scaled.rowscale ≈ [fill(0.5, n - 1); 1.0e14]
+    @test scaled.rowmagnitude ≈ [fill(2.0, n - 1); 1.0e-14]
 
-    # No pattern available, or only a dense one: no matching.
-    @test dae_row_matching(DAEFunction(rotated_chain!), DFBDF(), u, nothing, 0.0) === nothing
+    # No pattern available, or only a dense one: no matching, and no residual evaluated to
+    # find that out.
+    calls = Ref(0)
+    counted!(res, du, u, p, t) = (calls[] += 1; rotated_chain!(res, du, u, p, t))
+    @test dae_row_matching(DAEFunction(counted!), DFBDF(), u, nothing, 0.0) === nothing
     dense = AutoSparse(
         AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(Matrix(union_pattern))
     )
-    @test dae_row_matching(DAEFunction(rotated_chain!), DFBDF(; autodiff = dense), u, nothing, 0.0) ===
+    @test dae_row_matching(DAEFunction(counted!), DFBDF(; autodiff = dense), u, nothing, 0.0) ===
         nothing
+    f = DAEFunction(counted!; jac_prototype = Matrix(float.(union_pattern)))
+    @test dae_row_matching(f, DFBDF(), u, nothing, 0.0) === nothing
+    @test calls[] == 0
 
     # An identity matching is reported as no matching, so a well-ordered DAE is unchanged.
     f = DAEFunction(well_ordered!; jac_prototype = sparse(float.([1 1 0; 0 1 1; 1 0 1])))
@@ -137,9 +144,12 @@ end
 end
 
 @testset "supports_row_matching" begin
-    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB())
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES())
         @test supports_row_matching(linsolve)
     end
+    # BiCGStab's shadow residual is the unpermuted `b`, which a row permutation can make
+    # orthogonal to the preconditioned residual, so it breaks down at once.
+    @test !supports_row_matching(KrylovJL_BICGSTAB())
     # A row permutation is not a symmetric positive definite preconditioner.
     @test !supports_row_matching(KrylovJL_CG())
     @test !supports_row_matching(KrylovJL_MINRES())
@@ -147,4 +157,11 @@ end
     @test !supports_row_matching(KrylovJL_GMRES(; precs = Returns((I, I))))
     @test !supports_row_matching(KrylovJL_GMRES(; ldiv = false))
     @test !supports_row_matching(nothing)
+end
+
+# A row whose value and magnitude are both near `floatmin` is equilibrated to its weight;
+# multiplying the weight by the reciprocal magnitude first overflowed to `Inf`.
+@testset "RowMatchedWeights at extreme row magnitudes" begin
+    P = RowMatchedWeights([1.0e8, 1.0], [2, 1], [1.0e-305, 1.0e300], zeros(2))
+    @test ldiv!(zeros(2), P, [1.0e300, 1.0e-305]) ≈ [1.0e8, 1.0]
 end

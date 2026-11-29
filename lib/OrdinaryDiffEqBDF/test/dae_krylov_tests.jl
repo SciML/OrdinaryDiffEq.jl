@@ -188,21 +188,44 @@ function swapped_spd!(r, d, u, p, t)
     return nothing
 end
 
-@testset "CG and MINRES keep the diagonal preconditioner with a sparsity pattern" begin
+@testset "Fixed-step GMRES with and without a matching on an SPD Newton matrix" begin
     prob = DAEProblem(swapped_spd!, [-1.0, 1.0], [1.0, -1.0], (0.0, 0.05))
     full = AutoSparse(
         AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(sparse(trues(2, 2)))
     )
-    for linsolve in (KrylovJL_CG(), KrylovJL_MINRES(), KrylovJL_GMRES())
-        sols = map((AutoForwardDiff(), full)) do autodiff
-            solve(
-                prob, DFBDF(; autodiff, linsolve);
-                dt = 0.05, adaptive = false, initializealg = NoInit()
-            )
-        end
-        @test all(sol -> successful_retcode(sol) && sol.t[end] == 0.05, sols)
-        @test sols[1].u[end] ≈ sols[2].u[end] rtol = 1.0e-8
+    # One implicit Euler step, `F((u₁ - u₀) / h, u₁, t₁) = 0`, is linear in `u₁`.
+    h, u₀ = 0.05, [1.0, -1.0]
+    A = [1000 1 + 1 / h; 1 + 1 / h 1000]
+    exact = A \ ([1000exp(-h), -1000exp(-h)] .+ reverse(u₀) ./ h)
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES()), autodiff in (AutoForwardDiff(), full)
+        sol = solve(
+            prob, DFBDF(; autodiff, linsolve); dt = h, adaptive = false, initializealg = NoInit()
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == h
+        @test sol.u[end] ≈ exact rtol = 1.0e-8
     end
+end
+
+# BiCGStab keeps the rows in place: its shadow residual is the unpermuted `b`, which a row
+# permutation can make orthogonal to the preconditioned residual. These rows match to the
+# swap, so a sparsity pattern must leave the BiCGStab solve exactly as it is without one.
+@testset "BiCGStab ignores a row matching" begin
+    prob = DAEProblem(
+        (r, du, u, p, t) -> (r[1] = du[2] + 2u[1] - sin(t); r[2] = du[1] + 2u[2] - cos(t); nothing),
+        [0.0, 0.0], [0.0, 0.5], (0.0, 1.0); differential_vars = [true, true]
+    )
+    opts = (; abstol = 1.0e-8, reltol = 1.0e-8)
+    reference = solve(prob, DFBDF(); opts...)
+    full = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(sparse(trues(2, 2)))
+    )
+    sols = map((AutoForwardDiff(), full)) do autodiff
+        solve(prob, DFBDF(; autodiff, linsolve = KrylovJL_BICGSTAB()); opts...)
+    end
+    @test all(successful_retcode, sols)
+    @test sols[2].u[end] ≈ reference.u[end] rtol = 1.0e-5
+    @test sols[1].u == sols[2].u
 end
 
 # The matrix-free Newton test measures the Krylov residual through `Pl` applied by `ldiv!`.

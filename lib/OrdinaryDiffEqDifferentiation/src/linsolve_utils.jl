@@ -252,7 +252,7 @@ function wrapprecs(linsolver, W, weight)
         w = _vec(weight)
         matching = supports_row_matching(linsolver) ? dae_matching(W) : nothing
         Pl = matching === nothing ? LinearSolve.InvPreconditioner(Diagonal(w)) :
-            RowMatchedWeights(w, matching.rowof, matching.rowscale, similar(w))
+            RowMatchedWeights(w, matching.rowof, matching.rowmagnitude, similar(w))
         Pr = Diagonal(w)
         precs = Returns((Pl, Pr))
         return remake(linsolver; precs)
@@ -267,20 +267,21 @@ Base.resize!(p::LinearSolve.LinearCache, i) = p
     supports_row_matching(linsolver) -> Bool
 
 Whether the default preconditioner of the matrix-free DAE Krylov solve `linsolver` is built
-on a row matching (see `RowMatchedWeights`): a `KrylovJL` GMRES, FGMRES or BiCGStab without
-`precs` that applies its left preconditioner with `ldiv!`. A row permutation is not
-symmetric positive definite, which CG and MINRES require of their preconditioner.
+on a row matching (see `RowMatchedWeights`): a `KrylovJL` GMRES or FGMRES without `precs`
+that applies its left preconditioner with `ldiv!`. BiCGStab's shadow residual is the
+unpermuted right-hand side, which a row permutation can make orthogonal to the
+preconditioned residual, so that it breaks down at its first iteration.
 """
 supports_row_matching(linsolver) = linsolver isa LinearSolve.KrylovJL &&
     isnothing(linsolver.precs) && get(linsolver.kwargs, :ldiv, true) &&
-    nameof(linsolver.KrylovAlg) in (:gmres!, :fgmres!, :bicgstab!)
+    nameof(linsolver.KrylovAlg) in (:gmres!, :fgmres!)
 
 """
-    RowMatchedWeights(weight, rowof, rowscale, buffer)
+    RowMatchedWeights(weight, rowof, rowmagnitude, buffer)
 
-Left preconditioner applying `x -> weight .* rowscale .* x[rowof]`: the residual row
-`rowof[j]` is moved to position `j`, divided by that row's magnitude (`rowscale[j]` is its
-reciprocal) and weighted as unknown `j`. With `rowof` a row matching of the DAE Newton
+Left preconditioner applying `x -> weight .* (x[rowof] ./ rowmagnitude)`: the residual row
+`rowof[j]` is moved to position `j`, divided by that row's magnitude `rowmagnitude[j]` and
+weighted as unknown `j`. Dividing before weighting keeps a row near `floatmin` finite. With `rowof` a row matching of the DAE Newton
 matrix `W`, the permuted `W[rowof, :]` has a structurally nonzero diagonal, which for a DAE
 whose residual rows are ordered independently of its unknowns turns a GMRES solve needing
 about one iteration per unknown into one needing a handful. Equilibrating the rows keeps a
@@ -290,34 +291,35 @@ is measured in this preconditioner.
 struct RowMatchedWeights{W, P, S}
     weight::W
     rowof::P
-    rowscale::S
+    rowmagnitude::S
     buffer::W
 end
 
 function LinearAlgebra.ldiv!(y::AbstractVector, P::RowMatchedWeights, x::AbstractVector)
     P.buffer .= view(x, P.rowof)
-    y .= P.weight .* P.rowscale .* P.buffer
+    y .= P.weight .* (P.buffer ./ P.rowmagnitude)
     return y
 end
 LinearAlgebra.ldiv!(P::RowMatchedWeights, x::AbstractVector) = LinearAlgebra.ldiv!(x, P, x)
 
 """
-    dae_row_matching(f::DAEFunction, alg, u, p, t) -> (; rowof, rowscale) or nothing
+    dae_row_matching(f::DAEFunction, alg, u, p, t) -> (; rowof, rowmagnitude) or nothing
 
 A row matching `rowof` of the DAE Newton matrix `W = ∂F/∂u + cj * ∂F/∂(du)`: `rowof[j]` is
 the residual row matched to unknown `j`, and `W[rowof[j], j]` is structurally nonzero.
 Entries of `∂F/∂(du)` are matched first, since `cj * ∂F/∂(du)` dominates `W` at the step
 sizes a stiff solve takes, and a diagonal entry is preferred to any other, so a DAE whose
-rows are already ordered like its unknowns matches to the identity. `rowscale[j]` is the
-reciprocal of the largest magnitude in row `rowof[j]` of `∂F/∂u` and `∂F/∂(du)` at `u`,
-`du = 0` (1 for a row that is zero or not finite there), so that `RowMatchedWeights` judges
+rows are already ordered like its unknowns matches to the identity. `rowmagnitude[j]` is
+the largest magnitude in row `rowof[j]` of `∂F/∂u` and `∂F/∂(du)` at `u`, `du = 0` (1 for
+a row that is zero or not finite there), so that `RowMatchedWeights` judges
 every residual row in the same units whatever scale the residual is written in.
 
 The pattern of `W` is `f.sparsity` (which defaults to `f.jac_prototype`) or, failing that,
 the one traced by the sparsity detector of an `AutoSparse` `alg_autodiff(alg)`. Automatic
 row matching requires a `SparseMatrixCSC` sparsity pattern from the DAE function or the
 sparsity detector. Returns `nothing`, and the caller keeps the rows in place, when no such
-pattern is available, when detecting the pattern or evaluating the Jacobians on it throws,
+pattern is available (a dense pattern is declined before any residual is evaluated), when
+detecting the pattern or evaluating the Jacobians on it throws,
 when `W` is structurally singular, or when the matching is the identity.
 """
 function dae_row_matching(f::DAEFunction, alg, u, p, t)
@@ -325,6 +327,7 @@ function dae_row_matching(f::DAEFunction, alg, u, p, t)
     (f.sparsity isa AbstractMatrix || ad isa AutoSparse) || return nothing
     return try
         pattern, backend = dae_newton_pattern(f, ad, u, p, t)
+        is_sparse_csc(pattern) || return nothing
         J_du = DI.jacobian((res, du) -> f(res, du, u, p, t), similar(u), backend, zero(u))
         rowof = row_matching(pattern, J_du)
         if rowof === nothing || rowof == eachindex(rowof)
@@ -332,8 +335,8 @@ function dae_row_matching(f::DAEFunction, alg, u, p, t)
         else
             J_u = DI.jacobian((res, x) -> f(res, zero(u), x, p, t), similar(u), backend, copy(u))
             magnitude = max.(maximum(abs, J_u; dims = 2), maximum(abs, J_du; dims = 2))
-            rowscale = map(m -> isfinite(m) && m > 0 ? inv(m) : one(m), collect(vec(magnitude)))
-            (; rowof, rowscale = similar(u, eltype(rowscale)) .= view(rowscale, rowof))
+            magnitude = map(m -> isfinite(m) && m > 0 ? m : one(m), collect(vec(magnitude)))
+            (; rowof, rowmagnitude = similar(u, eltype(magnitude)) .= view(magnitude, rowof))
         end
     catch
         nothing
