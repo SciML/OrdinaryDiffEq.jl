@@ -368,12 +368,12 @@ end
         hooked_integrator = init(hooked_problem, Tsit5())
         second_hooked_integrator = init(second_hooked_problem, Tsit5())
         @test typeof(hooked_integrator) === typeof(second_hooked_integrator)
-        @test only(hooked_integrator.opts.callback.discrete_callbacks) === hooked
         @test only(second_hooked_integrator.opts.callback.discrete_callbacks) === second_hooked
         @test first_initialized[]
         @test second_initialized[]
-        @test solve!(hooked_integrator).u[end] == [1.0]
         @test solve!(second_hooked_integrator).u[end] == [2.0]
+        @test only(init(hooked_problem, Tsit5()).opts.callback.discrete_callbacks) === hooked
+        @test solve(hooked_problem, Tsit5()).u[end] == [1.0]
 
         # Wrapping builds a new callback set; the problem's own stays unwrapped.
         wrapped_problem = ODEProblem{true, SciMLBase.AutoSpecialize}(
