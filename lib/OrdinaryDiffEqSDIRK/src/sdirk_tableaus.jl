@@ -870,7 +870,7 @@ function Hairer4Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde2 = convert(T, 27 // 32) # bhat2-a52
     btilde3 = convert(T, -25 // 32) # bhat3-a53
     btilde4 = convert(T, 0) # bhat4-a54
-    btilde5 = -γ
+    btilde5 = convert(T, -γ)
 
     #=
     d11 = convert(T,61//27)
@@ -1016,7 +1016,7 @@ function Hairer42Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde2 = convert(T, 9740224 // 15662025) # bhat2-a52
     btilde3 = convert(T, -46144 // 4704885) # bhat3-a53
     btilde4 = convert(T, -13169581145812 // 11648570881965) # bhat4-a54
-    btilde5 = -γ
+    btilde5 = convert(T, -γ)
 
     #=
     d11 = convert(T,24.74416644927758)
@@ -1136,7 +1136,7 @@ function Kvaerno4Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde2 = convert(T, -0.494208893625092) # a42 - a52
     btilde3 = convert(T, 0.221934499759553) # a43 - a53
     btilde4 = convert(T, 0.762766412610444) # γ - a54
-    btilde5 = -γ
+    btilde5 = convert(T, -γ)
     c3 = convert(T2, 0.468238744853136)
     c4 = convert(T2, 1)
     α21 = convert(T2, 2) # c2/γ
@@ -1215,54 +1215,6 @@ struct KenCarp4Tableau{T, T2}
     ebtilde6::T
 end
 
-struct CFNLIRK3Tableau{T, T2}
-    γ::T2
-    a31::T
-    a32::T
-    a41::T
-    a42::T
-    a43::T
-    c2::T2
-    c3::T2
-    ea21::T
-    ea31::T
-    ea32::T
-    ea41::T
-    ea42::T
-    ea43::T
-    eb1::T
-    eb2::T
-    eb3::T
-    eb4::T
-end
-
-function CFNLIRK3Tableau(::Type{T}, ::Type{T2}) where {T, T2}
-    #Implicit Tableau
-    γ = convert(T2, 0.43586652150846)
-    a31 = convert(T, 0.0)
-    a32 = convert(T, (1 - γ) / 2)
-    a41 = convert(T, 0.0)
-    a42 = convert(T, 1.20849664917601276)
-    a43 = convert(T, -0.64436317068447276)
-    c3 = (1 + γ) / 2
-    c2 = γ
-
-    # Explicit Tableau
-    ea21 = convert(T, γ)
-    ea31 = convert(T, (1.7 + γ) / 2)
-    ea32 = convert(T, -0.35)
-    ea41 = convert(T, 0.0)
-    ea42 = convert(T, 1.989175724679859)
-    ea43 = convert(T, -0.989175724679859)
-    eb1 = convert(T, 0.0)
-    eb2 = convert(T, 1.20849664917601276)
-    eb3 = convert(T, -0.64436317068447276)
-    eb4 = convert(T, γ)
-    return CFNLIRK3Tableau(
-        γ, a31, a32, a41, a42, a43, c2, c3, ea21, ea31, ea32, ea41, ea42, ea43,
-        eb1, eb2, eb3, eb4
-    )
-end
 
 #=
 # KenCarp4
@@ -1978,6 +1930,62 @@ function ESDIRK436L2SA2Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     )
 end
 
+struct ESDIRK325L2SATableau{T, T2}
+    γ::T
+    a31::T
+    a32::T
+    a41::T
+    a42::T
+    a43::T
+    a51::T
+    a52::T
+    a53::T
+    a54::T
+    c3::T2
+    c4::T2
+    c5::T2
+    btilde1::T
+    btilde2::T
+    btilde3::T
+    btilde4::T
+    btilde5::T
+end
+
+function ESDIRK325L2SATableau(::Type{T}, ::Type{T2}) where {T, T2}
+    γ = convert(T, 9 // 40)
+    s2 = sqrt(convert(T, 2))
+    a31 = 9 * (1 + s2) / 80
+    a32 = a31
+    a41 = (22 + 15 * s2) / (80 * (1 + s2))
+    a42 = a41
+    a43 = -7 / (40 * (1 + s2))
+    a51 = (2398 + 1205 * s2) / (2835 * (4 + 3 * s2))
+    a52 = a51
+    a53 = -2374 * (1 + 2 * s2) / (2835 * (5 + 3 * s2))
+    a54 = convert(T, 5827 // 7560)
+    c3 = convert(T2, 9) * (2 + convert(T2, s2)) / 40
+    c4 = convert(T2, 3 // 5)
+    c5 = convert(T2, 1)
+    bh1 = convert(T, 4555948517383 // 24713416420891)
+    bh2 = bh1
+    bh3 = convert(T, -7107561914881 // 25547637784726)
+    bh4 = convert(T, 30698249 // 44052120)
+    bh5 = convert(T, 49563 // 233080)
+    btilde1 = bh1 - a51
+    btilde2 = bh2 - a52
+    btilde3 = bh3 - a53
+    btilde4 = bh4 - a54
+    btilde5 = bh5 - γ
+    return ESDIRK325L2SATableau(
+        γ,
+        a31, a32,
+        a41, a42, a43,
+        a51, a52, a53, a54,
+        c3, c4, c5,
+        btilde1, btilde2, btilde3, btilde4, btilde5
+    )
+end
+
 struct ESDIRK437L2SATableau{T, T2}
     γ::T
     a31::T
@@ -2238,11 +2246,11 @@ function ESDIRK659L2SATableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde1 = convert(T, 204006714482445 // 253120897457864)
     btilde2 = convert(T, 0)
     btilde3 = convert(T, 818062434310719 // 743038324242217)
-    btilde4 = convert(T, -4352947315360352 // 1695885076290837)
-    btilde5 = convert(T, 4343240072384756 // 4531602892210441)
-    btilde6 = convert(T, 3512964806614449 // 5680260981303268)
-    btilde7 = convert(T, -8547437843719087 // 4555265955453704)
-    btilde8 = convert(T, -6600542869175559 // 6801491069014681)
+    btilde4 = a94 - convert(T, 1376520686137389 // 1064235527052079)
+    btilde5 = a95 - convert(T, -574817982095666 // 1374329821545869)
+    btilde6 = a96 - convert(T, -507643245828272 // 1001056758847831)
+    btilde7 = a97 - convert(T, 2013538191006793 // 972919262949000)
+    btilde8 = a98 - convert(T, 352681731710820 // 726444701718347)
     btilde9 = convert(T, 1602386750057009 // 6720377925948840)
     return ESDIRK659L2SATableau(
         γ,

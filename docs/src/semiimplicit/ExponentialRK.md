@@ -47,7 +47,13 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
 ### High-order specialized methods
 
   - **`HochOst4`**: Fourth-order exponential RK with enhanced stability
+  - **`Friedli`**: Fourth-order (stiff order 3) exponential RK scheme
   - **`Exp4`**: Fourth-order EPIRK scheme
+
+### Embedded exponential RK pairs
+
+  - **`ERK32ZB`**: Third-order pair with an embedded second-order estimate
+  - **`ERK43ZB`**: Fourth-order pair with an embedded third-order estimate
 
 ### Adaptive exponential Rosenbrock
 
@@ -69,12 +75,18 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
   - **For high stiffness in linear part**: `EPIRK4s3A` or `EPIRK4s3B`
   - **For maximum accuracy**: `EXPRB53s3`
 
+## Choosing operator caching or Krylov approximation
+
+`LawsonEuler`, `NorsettEuler` (`ETD1`), `ETDRK2`, `ETDRK3`, `ETDRK4`, `HochOst4`, and `Friedli` default to `krylov = false`. This caches the exponential operators for a `SplitODEProblem` and requires the split linear operator to support conversion to a matrix or scalar.
+
+Use `krylov = true` to compute exponential actions with Krylov approximation. With `krylov = :auto`, these solvers use Krylov for nonsplit problems and for split operators whose `SciMLOperators.has_concretization` returns `false`. Scalar split operators use caching in this mode. A custom operator that implements matrix conversion can use `krylov = false` even when it leaves the trait at its default.
+
 ## Implementation Requirements
 
 These methods require:
 
   - **Computation of matrix exponentials** `exp(A*dt)` and related functions
-  - **Krylov subspace methods** for large systems (automatic in most cases)
+  - **Krylov subspace methods** for large systems
   - **Proper problem formulation** with identified linear and nonlinear parts
 
 ## Installation
@@ -107,6 +119,14 @@ ETDRK2
 ETDRK3
 ETDRK4
 HochOst4
+Friedli
+```
+
+### Embedded Exponential Runge-Kutta Pairs
+
+```@docs; canonical=false
+ERK32ZB
+ERK43ZB
 ```
 
 ### Adaptive Exponential Rosenbrock Methods

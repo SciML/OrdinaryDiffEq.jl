@@ -1,7 +1,12 @@
 using OrdinaryDiffEqExponentialRK, Test, DiffEqDevTools, Random, LinearAlgebra, LinearSolve
 using OrdinaryDiffEqVerner, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqCore: alg_order
+using OrdinaryDiffEqExponentialRK: expRK_operators, phi
+using ADTypes: AutoForwardDiff
+using DiffEqBase: OrdinaryDiffEqTag
 using SciMLBase: successful_retcode
+using SciMLOperators: SciMLOperators, AbstractSciMLOperator, MatrixOperator,
+    ScalarOperator, FunctionOperator, DiagonalOperator, cache_operator, has_concretization
 
 @testset "Caching Out-of-place" begin
     println("Caching Out-of-place")
@@ -23,6 +28,9 @@ using SciMLBase: successful_retcode
             ETDRK3,
             ETDRK4,
             HochOst4,
+            Friedli,
+            ERK32ZB,
+            ERK43ZB,
             ETD2,
             KenCarp3,
             CFNLIRK3,
@@ -57,6 +65,9 @@ end
             ETDRK3(),
             ETDRK4(),
             HochOst4(),
+            Friedli(),
+            ERK32ZB(),
+            ERK43ZB(),
             ETD2(),
         ]
         sim = test_convergence(dts, prob, Alg)
@@ -74,6 +85,43 @@ end
     @test sim.𝒪est[:L2] ≈ 4 atol = 0.1
 end
 
+struct ExpRKConvertibleOperator{T, F} <: AbstractSciMLOperator{T}
+    matrix::Matrix{T}
+    trait::F
+end
+
+Base.size(L::ExpRKConvertibleOperator) = size(L.matrix)
+Base.size(L::ExpRKConvertibleOperator, d::Integer) = size(L.matrix, d)
+Base.convert(::Type{AbstractMatrix}, L::ExpRKConvertibleOperator) = L.matrix
+Base.:*(L::ExpRKConvertibleOperator, u::AbstractVector) = L.matrix * u
+(L::ExpRKConvertibleOperator)(u, p, t) = L * u
+LinearAlgebra.mul!(y::AbstractVector, L::ExpRKConvertibleOperator, u::AbstractVector) =
+    mul!(y, L.matrix, u)
+LinearAlgebra.ishermitian(L::ExpRKConvertibleOperator) = ishermitian(L.matrix)
+LinearAlgebra.opnorm(L::ExpRKConvertibleOperator, p::Real = 2) = opnorm(L.matrix, p)
+SciMLOperators.has_concretization(L::ExpRKConvertibleOperator{T, F}) where {T, F <: Function} =
+    L.trait()
+
+@testset "Convertible SciMLOperator split" begin
+    A = [-1.0 8.0 0.0; 0.0 -3.0 0.0; 0.0 0.0 -6.0]
+    u0 = [1.0, 0.4, -0.7]
+    L = ExpRKConvertibleOperator(A, nothing)
+    @test !has_concretization(L)
+
+    prob = SplitODEProblem(L, (u, p, t) -> zero(u), u0, (0.0, 0.2))
+    expected = exp(0.2 * A) * u0
+    for alg in (ETDRK4(m = 1), ETDRK4(krylov = false, m = 1))
+        sol = solve(prob, alg; dt = 0.01)
+        @test successful_retcode(sol)
+        @test sol.alg.krylov === false
+        @test norm(sol.u[end] - expected) / norm(expected) < 1.0e-12
+    end
+
+    L = ExpRKConvertibleOperator(A, () -> throw(UndefVarError(:exprk_sentinel)))
+    prob = SplitODEProblem(L, (u, p, t) -> zero(u), u0, (0.0, 0.2))
+    @test_throws UndefVarError(:exprk_sentinel) init(prob, ETDRK4(krylov = :auto); dt = 0.01)
+end
+
 @testset "Matrix-free SciMLOperator split" begin
     u0 = ComplexF64[1.0 + 0.5im, -0.5 + 0.25im, 0.75 - 0.125im, -0.25 - 0.5im]
     λ = ComplexF64[-1.0, -2.0, -3.0, -4.0]
@@ -88,11 +136,48 @@ end
     @test !has_concretization(L)
 
     prob = SplitODEProblem(L, (u, p, t) -> zero(u), u0, (0.0, 0.1))
-    sol = solve(prob, ETDRK4(), dt = 0.01, save_everystep = false)
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+        sol = solve(prob, Alg(krylov = :auto); dt = 0.01, save_everystep = false)
+        @test successful_retcode(sol)
+        @test sol.alg.krylov === true
+        @test sol.u[end] ≈ exp.(0.1 .* λ) .* u0 rtol = 1.0e-6
+    end
+end
 
+@testset "ExpRK automatic selection for scalar and concrete split operators" begin
+    scalar_prob = SplitODEProblem(ScalarOperator(-2.0), (u, p, t) -> zero(u), 1.0, (0.0, 0.2))
+    scalar_sol = solve(scalar_prob, ETDRK4(krylov = :auto); dt = 0.01)
+    @test successful_retcode(scalar_sol)
+    @test scalar_sol.alg.krylov === false
+    @test scalar_sol.u[end] ≈ exp(-0.4)
+
+    A = [-1.0 2.0; 0.0 -3.0]
+    u0 = [1.0, 0.4]
+    prob = SplitODEProblem(MatrixOperator(A), (u, p, t) -> zero(u), u0, (0.0, 0.2))
+    sol = solve(prob, ETDRK4(krylov = :auto, m = 1); dt = 0.01)
     @test successful_retcode(sol)
-    @test sol.alg.krylov
-    @test sol.u[end]≈exp.(0.1 .* λ) .* u0 rtol=1.0e-6
+    @test sol.alg.krylov === false
+    @test sol.u[end] ≈ exp(0.2 * A) * u0
+end
+
+@testset "ExpRK prepares autodiff for in-place nonsplit problems" begin
+    A = [-1.0 2.0; 0.0 -3.0]
+    u0 = [1.0, 0.4]
+    rhs!(du, u, p, t) = mul!(du, p, u)
+    prob = ODEProblem(rhs!, u0, (0.0, 0.2), A)
+    expected = exp(0.2 * A) * u0
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+        for krylov in (true, :auto)
+            alg = Alg(; krylov)
+            integrator = init(prob, alg; dt = 0.01)
+            @test integrator.alg.krylov === true
+            @test integrator.alg.autodiff isa AutoForwardDiff{1}
+            @test typeof(integrator.alg.autodiff.tag).parameters[1] === OrdinaryDiffEqTag
+            sol = solve(prob, alg; dt = 0.01)
+            @test successful_retcode(sol)
+            @test sol.u[end] ≈ expected rtol = 1.0e-12
+        end
+    end
 end
 
 @info "CFNLIRK3() is broken"
@@ -103,7 +188,7 @@ end
     A = [-2.0 1.0; 1.0 -2.0]
     f = (u, p, t) -> A * u - u .^ 3
     jac = (u, p, t) -> A - [3u[1]^2 0.0; 0.0 3u[2]^2]
-    fun = ODEFunction(f; jac = jac)
+    fun = ODEFunction(f; jac)
     Random.seed!(0)
     u0 = rand(2)
     tspan = (0.0, 1.0)
@@ -133,7 +218,7 @@ end
     f = (du, u, p, t) -> (mul!(du, A, u); du .-= u .^ 3)
     jac_update! = (J, u, p, t) -> (copyto!(J, A); J[1, 1] -= 3u[1]^2; J[2, 2] -= 3u[2]^2)
     jac_prototype = MatrixOperator(zeros(2, 2); update_func! = jac_update!)
-    fun = ODEFunction(f; jac_prototype = jac_prototype)
+    fun = ODEFunction(f; jac_prototype)
     Random.seed!(0)
     u0 = rand(2)
     tspan = (0.0, 1.0)
@@ -195,7 +280,7 @@ end
     A = [-2.0 1.0; 1.0 -2.0]
     f = (u, p, t) -> A * u - u .^ 3
     jac = (u, p, t) -> A - [3u[1]^2 0.0; 0.0 3u[2]^2]
-    fun = ODEFunction(f; jac = jac)
+    fun = ODEFunction(f; jac)
     Random.seed!(0)
     u0 = rand(2)
     tspan = (0.0, 1.0)
@@ -218,7 +303,7 @@ end
     f = (du, u, p, t) -> (mul!(du, A, u); du .-= u .^ 3)
     jac_update! = (J, u, p, t) -> (copyto!(J, A); J[1, 1] -= 3u[1]^2; J[2, 2] -= 3u[2]^2)
     jac_prototype = MatrixOperator(zeros(2, 2); update_func! = jac_update!)
-    fun = ODEFunction(f; jac_prototype = jac_prototype)
+    fun = ODEFunction(f; jac_prototype)
     Random.seed!(0)
     u0 = rand(2)
     tspan = (0.0, 1.0)
@@ -231,5 +316,74 @@ end
     for Alg in Algs
         sim = analyticless_test_convergence(dts, prob, Alg(), test_setup)
         @test sim.𝒪est[:l2] ≈ alg_order(Alg()) atol = 0.1
+    end
+end
+
+@testset "Exprb methods with the default in-place problem specialization" begin
+    f! = (du, u, p, t) -> (du .= -u .+ u .^ 2 ./ 10)
+    prob = ODEProblem(f!, [1.0, 0.5], (0.0, 1.0))
+    prob_full = ODEProblem{true, SciMLBase.FullSpecialize}(f!, [1.0, 0.5], (0.0, 1.0))
+    for alg in (Exprb32(), Exprb43())
+        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        sol_full = solve(prob_full, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ sol_full.u[end]
+    end
+end
+
+@testset "Embedded ExpRK pair tableaus" begin
+    # Both estimates of a pair have row sum phi_1(hA), so the weights of their
+    # difference sum to zero, and each internal stage row sums to
+    # c_i * phi_1(c_i * hA).
+    A = [-3.0 1.0; 1.0 -4.0]
+    dt = 0.3
+    p1(c) = phi(c * dt * A, 1)[2]
+    Z = zeros(2, 2)
+
+    A21, A31, A32, B1, B2, B3, E1, E2, E3, E4 = expRK_operators(ERK32ZB(), dt, A)
+    @test A21 ≈ (1 / 2) * p1(1 / 2)
+    @test A31 + A32 ≈ (3 / 4) * p1(3 / 4)
+    @test B1 + B2 + B3 ≈ p1(1)
+    @test E1 + E2 + E3 + E4 ≈ Z atol = 1.0e-12
+
+    ops = expRK_operators(ERK43ZB(), dt, A)
+    A21, A31, A32, A41, A42, A43, A51, A52, A53, A54 = ops[1:10]
+    B1, B2, B3, B4, B5 = ops[11:15]
+    E1, E2, E3, E4, E5 = ops[16:20]
+    @test A21 ≈ (1 / 6) * p1(1 / 6)
+    @test A31 + A32 ≈ (1 / 2) * p1(1 / 2)
+    @test A41 + A42 + A43 ≈ (1 / 2) * p1(1 / 2)
+    @test A51 + A52 + A53 + A54 ≈ p1(1)
+    @test B1 + B2 + B3 + B4 + B5 ≈ p1(1)
+    @test E1 + E2 + E3 + E4 + E5 ≈ Z atol = 1.0e-12
+end
+
+@testset "Embedded ExpRK pairs adaptive" begin
+    println("Embedded ExpRK pairs adaptive")
+    μ = 1.01
+    A = [2.0 -1.0; -1.0 2.0]
+    u0 = [0.3, -0.2]
+    analytic = (u0, p, t) -> exp((A + μ * I) * t) * u0
+    prob = SplitODEProblem(
+        SplitFunction(
+            MatrixOperator(A), (du, u, p, t) -> du .= μ .* u; analytic
+        ), u0, (0.0, 1.0)
+    )
+    exact = analytic(u0, nothing, 1.0)
+
+    for Alg in (ERK32ZB, ERK43ZB)
+        loose = solve(prob, Alg(); abstol = 1.0e-4, reltol = 1.0e-4)
+        tight = solve(prob, Alg(); abstol = 1.0e-9, reltol = 1.0e-9)
+        @test SciMLBase.successful_retcode(tight)
+        @test norm(tight.u[end] - exact) < norm(loose.u[end] - exact)
+        @test norm(tight.u[end] - exact) < 1.0e-6
+        # the operators are rebuilt whenever dt moves, so a step size that really
+        # varies is what exercises that path
+        interior = diff(tight.t)[1:(end - 1)]
+        @test maximum(interior) / minimum(interior) > 1.5
+        # Krylov and cached operators are two routes to the same step
+        kry = solve(prob, Alg(krylov = true); abstol = 1.0e-9, reltol = 1.0e-9)
+        @test kry.t ≈ tight.t
+        @test kry.u[end] ≈ tight.u[end]
     end
 end
