@@ -400,6 +400,7 @@ OrdinaryDiffEqCore.hermite_interpolant
 OrdinaryDiffEqCore.hermite_interpolant!
 OrdinaryDiffEqCore.interpolation_differential_vars
 OrdinaryDiffEqCore.current_interpolant
+OrdinaryDiffEqCore.step_interpolation_dt
 OrdinaryDiffEqCore.current_extrapolant
 OrdinaryDiffEqCore.current_extrapolant!
 OrdinaryDiffEqCore.ode_addsteps!
