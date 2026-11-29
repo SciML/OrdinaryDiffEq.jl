@@ -377,6 +377,37 @@ end
     end
 end
 
+@testset "DFBDF cold start: algebraic state whose increment vanishes (#4791)" begin
+    tol = 1.0e-6
+    for (a, abstol) in ((1.0, [1.0, tol]), (1.0e-7, tol))
+        function f!(out, du, u, p, t)
+            out[1] = du[1] - a * (t - 1)
+            out[2] = u[2] - u[1] / a
+            return nothing
+        end
+        f(du, u, p, t) = [du[1] - a * (t - 1), u[2] - u[1] / a]
+        for residual in (f!, f), (dy0, always_new) in ((-1.0, false), (-1.0e6, false), (-1.0e6, true))
+            prob = DAEProblem(
+                residual, [-a, dy0], [0.0, 0.0], (0.0, 2.0);
+                differential_vars = [true, false]
+            )
+            integ = init(
+                prob, DFBDF(nlsolve = NLNewton(; κ = 1.0e-12, always_new));
+                dt = 1.0, abstol, reltol = tol, initializealg = CheckInit()
+            )
+            step!(integ)
+            @test 0 < integ.t < 1
+            exact_y = integ.t^2 / 2 - integ.t
+            err = integ.u - [a * exact_y, exact_y]
+            @test abs(err[2]) < 2 * tol
+            weights = abstol .+ tol .* abs.(integ.u)
+            @test OrdinaryDiffEqCore.get_EEst(integ) ≈ norm(err ./ weights) / sqrt(2) rtol = 0.01
+            @test integ.du[1] ≈ a * (integ.t - 1)
+            @test integ.fsallast ≈ integ.du
+        end
+    end
+end
+
 @testset "DFBDF restart after a derivative discontinuity is a BDF1 cold start (#4791)" begin
     λ = 8.6e8
     u0 = [1.0e-3, 1.0e12]

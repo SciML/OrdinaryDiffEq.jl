@@ -265,38 +265,61 @@ function _dfbdf_consistent_start(integrator, resid)
     end
 end
 
-_closer_predictor(z, Δu) = ifelse(abs(z) <= abs(Δu), z, Δu)
-
-"""
-    _dfbdf_cold_start_error(integrator, z, u)
-    _dfbdf_cold_start_error!(terkp1, integrator, z)
-
-The BDF1 error term of a consistent step without history: the Newton correction
-`z = u - u₀` against the explicit-Euler predictor `u₀ = uprev + dt*duprev`.
-
-The residual does not determine `duprev` of algebraic states, so for those `z` can be
-arbitrarily wrong, and the term is the smaller of `z` and the constant-predictor
-increment `u - uprev`. The algebraic states are the `false` entries of
-`differential_vars`. Without `differential_vars`, every state is treated as
-differential and keeps `z`.
-"""
-function _dfbdf_cold_start_error(integrator, z, u)
-    (; uprev, differential_vars) = integrator
-    differential_vars === nothing && return z
-    closer = @.. broadcast = false _closer_predictor(z, u - uprev)
-    u isa Number && return only(differential_vars) ? z : closer
-    return @.. broadcast = false ifelse(differential_vars, z, closer)
+function _dfbdf_estimate_algebraic_error(integrator)
+    (; opts, differential_vars) = integrator
+    return opts.adaptive && differential_vars !== nothing && any(!, differential_vars)
 end
 
-function _dfbdf_cold_start_error!(terkp1, integrator, z)
-    (; u, uprev, differential_vars) = integrator
-    if differential_vars === nothing
-        @.. broadcast = false terkp1 = z
+_dfbdf_corrected_increment(Δu, euler, differential) =
+    differential ? Δu + (Δu - euler) / 2 : Δu
+
+"""
+    _dfbdf_cold_start_error(integrator, cache, z, u, Δu, repeat_step)
+    _dfbdf_cold_start_error!(terkp1, integrator, cache, z, repeat_step)
+
+Estimate the algebraic part of the BDF1 error by solving at the same endpoint
+with a corrected differential history. For a smooth index-1 DAE, the backward-Euler increment Δu gives
+`Δu - dt*duprev ≈ dt²*u″(t)` on differential states. Adding half this
+defect to the increment in the derivative formula cancels the leading local
+error of backward Euler. The residual then propagates that correction to the
+algebraic states, whose initial derivatives need not be consistent tangents.
+The corrected solve uses the backward-Euler coefficient and starts at its
+converged state. Its correction is already an error estimate, so multiply it
+by -2 before the common BDF1 factor of -1/2.
+"""
+function _dfbdf_cold_start_error(integrator, cache, z, u, Δu, repeat_step)
+    (; differential_vars, dt, duprev) = integrator
+    (; nlsolver) = cache
+    if u isa Number
+        nlsolver.tmp = Δu
     else
-        @.. broadcast = false terkp1 = ifelse(
-            differential_vars, z, _closer_predictor(z, u - uprev)
+        nlsolver.tmp = @.. broadcast = false _dfbdf_corrected_increment(
+            Δu, dt * duprev, differential_vars
         )
     end
+    cache.u₀ = u
+    nlsolver.z = zero(z)
+    correction = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    u isa Number && return -2 * correction
+    return @.. broadcast = false ifelse(differential_vars, z, -2 * correction)
+end
+
+function _dfbdf_cold_start_error!(terkp1, integrator, cache, z, repeat_step)
+    (; u, du, dt, duprev, differential_vars) = integrator
+    (; nlsolver, u₀) = cache
+    invγdt = inv(nlsolver.γ * dt)
+    @.. broadcast = false du = (nlsolver.α * z + nlsolver.tmp) * invγdt
+    @.. broadcast = false nlsolver.tmp = _dfbdf_corrected_increment(
+        nlsolver.α * z + nlsolver.tmp, dt * duprev, differential_vars
+    )
+    copyto!(terkp1, z)
+    copyto!(u₀, u)
+    fill!(nlsolver.z, zero(eltype(nlsolver.z)))
+    correction = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    copyto!(u, u₀)
+    # fsallast can alias the nonlinear solver's derivative workspace.
+    copyto!(integrator.fsallast, du)
+    @.. broadcast = false terkp1 = ifelse(differential_vars, terkp1, -2 * correction)
     return nothing
 end
 
@@ -355,11 +378,20 @@ function _dfbdf_perform_step!(
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         cold_start = _dfbdf_consistent_start(integrator, f(integrator.duprev, uprev, p, t))
     end
+    estimate_algebraic = cold_start && _dfbdf_estimate_algebraic_error(integrator)
     if iters_from_event >= 1
         for j in 1:n_pred
             pred_thetas[j] = (ts[j] - t) / dt
         end
         cache.u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
+    elseif estimate_algebraic
+        (; differential_vars, duprev) = integrator
+        cache.u₀ = u isa Number ? uprev :
+            (@.. broadcast = false uprev + dt * ifelse(differential_vars, duprev, zero(duprev)))
+        # Rebuilding the Jacobian at each Newton iteration uses u as workspace.
+        if is_always_new(nlsolver) && u === uprev && ArrayInterface.ismutable(u)
+            integrator.u = copy(u)
+        end
     elseif cold_start
         cache.u₀ = uprev + dt * integrator.duprev
     else
@@ -417,10 +449,12 @@ function _dfbdf_perform_step!(
         end
     end
 
-    if cold_start
-        terkp1 = _dfbdf_cold_start_error(integrator, z, u)
-    else
-        terkp1 = z
+    Δu = nlsolver.α * z + nlsolver.tmp
+    terkp1 = z
+    if estimate_algebraic
+        terkp1 = _dfbdf_cold_start_error(integrator, cache, z, u, Δu, repeat_step)
+        nlsolvefail(nlsolver) && return
+    elseif !cold_start
         for j in 1:(k + 1)
             terkp1 *= j * dt / (t + dt - ts[j])
         end
@@ -480,8 +514,7 @@ function _dfbdf_perform_step!(
         end
     end
     integrator.u = u
-    integrator.fsallast = integrator.du = (nlsolver.α * z + nlsolver.tmp) *
-        inv(nlsolver.γ * dt)
+    integrator.fsallast = integrator.du = Δu * inv(nlsolver.γ * dt)
     if integrator.opts.calck
         # Store dense output: resample Lagrange interpolant at Chebyshev nodes
         n = min(k + 1, max_order + 1)
@@ -551,11 +584,15 @@ function _dfbdf_perform_step!(
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         cold_start = _dfbdf_consistent_start(integrator, tmp)
     end
+    estimate_algebraic = cold_start && _dfbdf_estimate_algebraic_error(integrator)
     if cache.iters_from_event >= 1
         for j in 1:n_pred
             equi_ts[j] = (ts[j] - t) / dt
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
+    elseif estimate_algebraic
+        (; differential_vars, duprev) = integrator
+        @.. broadcast = false u₀ = uprev + dt * ifelse(differential_vars, duprev, zero(duprev))
     elseif cold_start
         @.. broadcast = false u₀ = uprev + dt * integrator.duprev
     else
@@ -594,12 +631,15 @@ function _dfbdf_perform_step!(
         end
     end
 
-    if cold_start
-        _dfbdf_cold_start_error!(terkp1_tmp, integrator, z)
+    if estimate_algebraic
+        _dfbdf_cold_start_error!(terkp1_tmp, integrator, cache, z, repeat_step)
+        nlsolvefail(nlsolver) && return
     else
         @.. broadcast = false terkp1_tmp = z
-        for j in 1:(k + 1)
-            @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
+        if !cold_start
+            for j in 1:(k + 1)
+                @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
+            end
         end
     end
 
@@ -655,11 +695,13 @@ function _dfbdf_perform_step!(
             cache.terkp1 = zero(cache.terkp1)
         end
     end
-    @.. broadcast = false integrator.fsallast = integrator.du = (
-        nlsolver.α * z +
-            nlsolver.tmp
-    ) *
-        inv(nlsolver.γ * dt)
+    if !estimate_algebraic
+        @.. broadcast = false integrator.fsallast = integrator.du = (
+            nlsolver.α * z +
+                nlsolver.tmp
+        ) *
+            inv(nlsolver.γ * dt)
+    end
     if integrator.opts.calck
         # Store dense output: resample Lagrange interpolant at Chebyshev nodes.
         # Use _resample_at_chebyshev_direct_iip! to read from u and u_history
