@@ -103,3 +103,31 @@ end
         end
     end
 end
+
+@testset "KYKSSPRK42 rolling Anderson history" begin
+    exact(t) = [1 + t, 1 + t]
+    dependent_lag(u, p, t) = p
+    feedback(u, h, p, t) = 1 .+ [-0.2, 0.2] .* (h(p, t - p) .- exact(t - p))
+    function feedback!(du, u, h, p, t)
+        du .= feedback(u, h, p, t)
+        return nothing
+    end
+    lag, dt = 0.05, 1.0
+    abstol = reltol = 1.0e-12
+    for rhs in (feedback, feedback!)
+        @testset "$(nameof(rhs))" begin
+            prob = DDEProblem(
+                rhs, exact(0.0), (p, t) -> exact(t), (0.0, dt), lag;
+                dependent_lags = (dependent_lag,)
+            )
+            sol = solve(prob, MethodOfSteps(KYKSSPRK42(); fpsolve = NLAnderson()); dt, abstol, reltol)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t == [0.0, dt]
+            @test sol.stats.nsolve > 0
+            tol = 10 * (abstol + reltol * (1 + dt))
+            @test sol.u[end] ≈ exact(dt) atol = tol rtol = 0
+            @test sol(dt / 2) ≈ exact(dt / 2) atol = tol rtol = 0
+            @test sol.k[end][2] ≈ [1.0, 1.0] atol = tol rtol = 0
+        end
+    end
+end

@@ -3,7 +3,7 @@ module DelayDiffEqOrdinaryDiffEqSSPRKExt
 import DelayDiffEq
 using OrdinaryDiffEqSSPRK: KYKSSPRK42
 using DiffEqBase: calculate_residuals
-using LinearAlgebra: axpy!, dot, norm
+using LinearAlgebra: UpperTriangular, axpy!, dot, norm, qr
 using RecursiveArrayTools: copyat_or_push!
 using SciMLBase: isinplace
 
@@ -43,14 +43,17 @@ function DelayDiffEq.can_accelerate_history(cache, ::KYKSSPRK42)
     dz == dzold && return false
     (iszero(history) || size(Q, 2) == 1) && return true
 
-    # The residual difference must add an independent direction to the QR
-    # system. Checking the full span is conservative when the oldest column
-    # would be dropped before adding the new one.
+    basis = view(Q, :, 1:history)
+    if history == size(Q, 2)
+        # Anderson evicts the oldest column. Build the retained basis from
+        # its coordinates in the existing QR factors before testing rank.
+        retained = UpperTriangular(cache.R)[:, 2:history]
+        basis = basis * Matrix(qr(retained).Q)
+    end
     column = collect(vec(dz .- dzold))
     scale = norm(column)
-    for i in 1:history
-        basis = view(Q, :, i)
-        axpy!(-dot(basis, column), basis, column)
+    for direction in eachcol(basis)
+        axpy!(-dot(direction, column), direction, column)
     end
     return norm(column) > sqrt(eps(real(one(eltype(Q))))) * scale
 end
