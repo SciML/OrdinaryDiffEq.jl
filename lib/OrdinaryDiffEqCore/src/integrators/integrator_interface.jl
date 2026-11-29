@@ -677,6 +677,8 @@ function SciMLBase.reinit!(
     # as in `__init`, the callbacks and the cache are initialized with dt = 0, and the initial dt is
     # chosen after them (for a composite algorithm, with the algorithm `initialize!` selects) unless
     # one of them set it or terminated the integration
+    initdt_pending = integrator.initdt_pending
+    integrator.initdt_pending = false
     reset_dt && (integrator.dt = zero(integrator.dt))
 
     if reinit_dae && !implicit_discrete &&
@@ -701,16 +703,38 @@ function SciMLBase.reinit!(
         initialize!(integrator, integrator.cache)
     end
 
-    if reset_dt && iszero(integrator.dt)
-        auto_dt_reset!(integrator)
+    if (reset_dt || initdt_pending) && iszero(integrator.dt)
+        if has_tstop(integrator)
+            auto_dt_reset!(integrator)
+        else
+            integrator.initdt_pending = true
+            integrator.dtpropose = integrator.dt
+        end
     end
 
-    reinit_noise!(_get_W(integrator), integrator.dt)
+    if !integrator.initdt_pending
+        bound_initial_noise_step!(integrator)
+    end
+    reinit_noise!(integrator)
 
     # Starting-time discontinuity handling: mirrors `__init`.
     handle_starting_time_discontinuity!(integrator)
 
     return nothing
+end
+
+@inline function prepare_initial_step!(integrator)
+    integrator.initdt_pending || return true
+    has_tstop(integrator) || return false
+    if integrator.do_error_check && integrator.sol.retcode ∉ (ReturnCode.Default, ReturnCode.Success)
+        check_error!(integrator)
+        return false
+    end
+    iszero(integrator.dt) && auto_dt_reset!(integrator)
+    bound_initial_noise_step!(integrator)
+    reinit_noise!(integrator; reset = false)
+    integrator.initdt_pending = false
+    return true
 end
 
 # Extensible initdt hook: ODE defaults to ode_determine_initdt.

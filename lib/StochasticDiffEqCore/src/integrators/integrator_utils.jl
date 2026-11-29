@@ -122,6 +122,24 @@ function OrdinaryDiffEqCore.reinit_noise!(W::SciMLBase.AbstractNoiseProcess, dt)
     return SciMLBase.reinit!(W, dt)
 end
 
+function OrdinaryDiffEqCore.reinit_noise!(W::DiffEqNoiseProcess.VirtualBrownianTree, dt)
+    return SciMLBase.reinit!(W, dt; setup_next = false)
+end
+
+function OrdinaryDiffEqCore.reinit_noise!(integrator::SDEIntegrator; reset = true)
+    W, P, dt = integrator.W, integrator.P, integrator.dt
+    integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    if reset
+        OrdinaryDiffEqCore.reinit_noise!(W, dt)
+        OrdinaryDiffEqCore.reinit_noise!(P, dt)
+        integrator.initdt_pending && return nothing
+    end
+    !isnothing(W) && (W.dt = dt)
+    !isnothing(P) && (P.dt = dt)
+    DiffEqNoiseProcess.setup_next_step!(integrator)
+    return nothing
+end
+
 # _determine_initdt: SDE extension (called from ODE's auto_dt_reset!)
 function OrdinaryDiffEqCore._determine_initdt(integrator::SDEIntegrator)
     prob = integrator.sol.prob

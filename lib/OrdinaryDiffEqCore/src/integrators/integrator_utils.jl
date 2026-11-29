@@ -45,6 +45,25 @@ Reset the noise process `W` to its initial state for a fresh integration with st
 """
 reinit_noise!(::Nothing, dt) = nothing
 
+"""
+    reinit_noise!(integrator; reset = true)
+
+Reset the integrator's noise processes and prepare their first increments when
+the starting step is known. With `reset = false`, prepare increments for a
+deferred step without rewinding the processes again.
+"""
+function reinit_noise!(integrator::ODEIntegrator; reset = true)
+    return reset ? reinit_noise!(_get_W(integrator), integrator.dt) : nothing
+end
+
+function bound_initial_noise_step!(integrator)
+    if !isnothing(_get_W(integrator)) || !isnothing(_get_P(integrator))
+        fix_dt_at_bounds!(integrator)
+        modify_dt_for_tstops!(integrator)
+    end
+    return nothing
+end
+
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
 @inline _get_W(integrator) = hasfield(typeof(integrator), :W) ? getfield(integrator, :W) : nothing

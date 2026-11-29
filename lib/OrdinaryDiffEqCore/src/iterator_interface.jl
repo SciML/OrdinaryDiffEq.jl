@@ -1,5 +1,11 @@
 # Shared implementation — no type annotation so SDE can call it too.
 function _step!(integrator)
+    if integrator.initdt_pending && has_tstop(integrator) &&
+            integrator.tdir * integrator.t == first_tstop(integrator)
+        handle_tstop!(integrator)
+        return integrator.sol.retcode
+    end
+    prepare_initial_step!(integrator) || return integrator.sol.retcode
     if integrator.opts.advance_to_tstop
         while integrator.tdir * integrator.t < first(integrator.opts.tstops)
             loopheader!(integrator)

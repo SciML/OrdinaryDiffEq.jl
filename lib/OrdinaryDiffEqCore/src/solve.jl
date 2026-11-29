@@ -1034,7 +1034,7 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants
+        noise, c, rate_constants, false
     )
 
     _despecialize_callbacks!(integrator)
@@ -1099,7 +1099,12 @@ Base.@constprop :aggressive function _ode_init(
         end
     end
 
-    handle_dt!(integrator, dt)
+    if isnothing(W) && isnothing(P) && isnothing(dt) && iszero(integrator.dt) &&
+            integrator.opts.adaptive && !has_tstop(integrator)
+        integrator.initdt_pending = true
+    else
+        handle_dt!(integrator, dt)
+    end
 
     # Noise process initialization for SDE/RODE integrators
     if !isnothing(integrator.W)
@@ -1144,6 +1149,9 @@ end
 function SciMLBase.solve!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
+        if integrator.tdir * integrator.t < first_tstop && !prepare_initial_step!(integrator)
+            return integrator.sol
+        end
         while integrator.tdir * integrator.t < first_tstop
             loopheader!(integrator)
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success

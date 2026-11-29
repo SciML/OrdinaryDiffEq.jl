@@ -226,3 +226,59 @@ end
     @test integrator.sol.retcode == ReturnCode.Success
     @test 0.1 ∈ integrator.sol.t
 end
+
+@testset "ODE reinit does not estimate beyond a removed stop" begin
+    for code in (ReturnCode.ConvergenceFailure, ReturnCode.Terminated, ReturnCode.Success, nothing)
+        @testset "$code" begin
+            armed = Ref(false)
+            times = Float64[]
+            f(u, p, t) = if armed[]
+                push!(times, t)
+                iszero(t) || throw(DomainError(t, "RHS only defined at initial time"))
+                -u
+            else
+                -u
+            end
+            prob = ODEProblem(f, 1.0, (0.0, 1.0))
+            cb = DiscreteCallback(
+                (u, t, i) -> false, identity;
+                initialize = (c, u, t, i) -> if armed[]
+                    if code === nothing
+                        SciMLBase.pop_tstop!(i)
+                    else
+                        terminate!(i, code)
+                    end
+                end,
+            )
+            i = init(prob, Tsit5(); callback = cb)
+            armed[] = true
+            reinit!(i)
+            step!(i)
+            @test iszero(i.t)
+            @test solve!(i).retcode == something(code, ReturnCode.Success)
+            @test all(iszero, times)
+            @test all(iszero, i.sol.t)
+        end
+    end
+end
+
+@testset "First step is bounded by a stop added after initialization" begin
+    late_stop = 0.001
+    function rhs(u, p, t)
+        t <= late_stop || throw(DomainError(t, "RHS only defined through the late stop"))
+        return -u
+    end
+    prob = ODEProblem(rhs, 1.0, (0.0, 1.0))
+    cb = DiscreteCallback(
+        (u, t, i) -> false, identity;
+        initialize = (c, u, t, i) -> SciMLBase.pop_tstop!(i),
+    )
+    for advance! in (solve!, step!)
+        i = init(prob, Tsit5(); callback = cb)
+        reinit!(i)
+        add_tstop!(i, late_stop)
+        advance!(i)
+        @test i.t == late_stop
+        @test i.u ≈ exp(-late_stop)
+    end
+end

@@ -119,3 +119,30 @@ for adaptivealg in (:RSwM1, :RSwM2, :RSwM3)
     @test 0.331 ∈ i.sol.t
     @test i.sol.u[end] ≈ i.W.curW atol = 1.0e-12
 end
+
+@testset "SRIW1 uses fresh noise after a growing reinit step" begin
+    for tdir in (1, -1)
+        armed = Ref(false)
+        prob = SDEProblem((u, p, t) -> -10u, (u, p, t) -> 0.1u^2, 1.0, (0.0, 1.0 * tdir))
+        cb = DiscreteCallback(
+            (u, t, i) -> false, identity;
+            initialize = (c, u, t, i) -> while armed[] && SciMLBase.has_tstop(i)
+                SciMLBase.pop_tstop!(i)
+            end,
+        )
+        i = init(prob, SRIW1(); callback = cb, tstops = [tdir * 1.0e-12], rng = Xoshiro(123))
+        dt_initial = i.dt
+        armed[] = true
+        reinit!(i; rng = Xoshiro(123))
+        add_tstop!(i, tdir * 0.5)
+        step!(i)
+        reference = init(prob, SRIW1(); dt = i.dt, rng = Xoshiro(123))
+        step!(reference)
+        @test i.t == reference.t
+        @test abs(i.t) > abs(dt_initial)
+        @test i.sqdt == tdir * sqrt(abs(i.dt))
+        @test i.W.dW == reference.W.dW
+        @test i.W.dZ == reference.W.dZ
+        @test i.u == reference.u
+    end
+end
