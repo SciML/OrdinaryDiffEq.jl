@@ -59,6 +59,51 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         sol_zero = solve(prob_zero, ImplicitEM(); dt = 0.001, adaptive = false)
         @test norm(sol_zero.u[end] - exp(A) * u0) < 1.0e-3
     end
+
+    @time @safetestset "ImplicitEulerHeun with state-dependent one-column diffusion" begin
+        using DiffEqNoiseProcess: NoiseGrid
+        using LinearAlgebra: I
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        A = [-1.0 0.25; 0.0 -2.0]
+        f(u, p, t) = A * u
+        g(u::AbstractVector, p, t) = reshape([1 + u[1], 2 - u[2]], 2, 1)
+        u0 = [0.25, -0.5]
+        dt = 0.125
+        dW = [0.25]
+        noise = NoiseGrid([0.0, dt], [zero(dW), dW])
+        prob = SDEProblem(f, g, u0, (0.0, dt); noise, noise_rate_prototype = zeros(2, 1))
+        G0 = g(u0, nothing, 0.0)
+        G1 = g(u0 + G0 * dW, nothing, 0.0)
+        expected = (I - dt * A) \ (u0 + ((G0 + G1) / 2) * dW)
+
+        sol = solve(prob, ImplicitEulerHeun(); dt, adaptive = false)
+        @test successful_retcode(sol)
+        @test sol.t[end] == dt
+        @test sol.u[end] ≈ expected rtol = 1.0e-14
+    end
+
+    @time @safetestset "Vector diffusion with a single Wiener driver" begin
+        using DiffEqNoiseProcess: NoiseGrid
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        f(u, p, t) = -u
+        g(u, p, t) = [1.0, 0.5, 2.0]
+        u0 = [0.25, -0.5, 0.75]
+        dt = 0.125
+        for alg in (ImplicitEM(), ImplicitEulerHeun())
+            noise = NoiseGrid([0.0, dt], [[0.0], [0.25]])
+            prob = SDEProblem(f, g, u0, (0.0, dt); noise, noise_rate_prototype = zeros(3))
+            sol = solve(prob, alg; dt, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.t[end] == dt
+            @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
+        end
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia

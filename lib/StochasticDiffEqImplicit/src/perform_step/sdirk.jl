@@ -21,15 +21,21 @@
 
     L = integrator.f.g(uprev, p, t)
     ftmp = integrator.f(uprev, p, t)
-    if is_diagonal_noise(integrator.sol.prob) || integrator.W.dW isa Number
-        gtmp = L .* integrator.W.dW
+    diagonal_noise = is_diagonal_noise(integrator.sol.prob)
+    dW = integrator.W.dW
+    if !diagonal_noise && L isa AbstractVector && dW isa AbstractVector && length(dW) == 1
+        dW = only(dW)
+    end
+
+    if diagonal_noise || dW isa Number || L isa AbstractVector
+        gtmp = L .* dW
     else
-        gtmp = L * integrator.W.dW
+        gtmp = L * dW
     end
 
     if cache isa ImplicitEulerHeunConstantCache
         utilde = uprev + gtmp
-        gtmp = ((integrator.f.g(utilde, p, t) + L) / 2) * integrator.W.dW
+        gtmp = ((integrator.f.g(utilde, p, t) + L) / 2) * dW
     end
 
     ggprime = nothing
