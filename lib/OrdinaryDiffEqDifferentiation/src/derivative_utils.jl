@@ -1452,17 +1452,27 @@ function build_J_W(
         else
             deepcopy(f.jac_prototype)
         end
-        W = if J isa StaticMatrix
+        W = if f isa DAEFunction
+            # `calc_W!` assembles the first `W` only after `precs` has been called once, at
+            # linear-cache initialization, so the concrete form starts as a placeholder in
+            # `J`'s pattern, which must therefore be known before the first assembly.
+            is_sparse(J) && isempty(get_nzval(J)) && throw(
+                ArgumentError(
+                    "`concrete_jac = true` with a Krylov `linsolve` for a `DAEProblem` needs " *
+                        "the sparsity pattern of the Newton matrix before its first assembly, " *
+                        "and none is known here. Pass `jac_prototype` or `sparsity` to the " *
+                        "`DAEFunction`, or let a sparsity detector find the pattern (no " *
+                        "analytic `jac`)."
+                )
+            )
+            concrete_form = dae_W_placeholder(J)
+            jvp = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg))
+            DAEWOperator(jvp, concrete_form)
+        elseif J isa StaticMatrix
             # callinv = false skips inverting the seed-valued matrix while
             # producing the same concrete type as calc_W's
             # `StaticWOperator(J - mass_matrix * inv(dtgamma))`.
             StaticWOperator(J - f.mass_matrix * invdtgamma_prototype, false)
-        elseif f isa DAEFunction
-            # `calc_W!` assembles the first `W` only after `precs` has been called once, at
-            # linear-cache initialization, so the concrete form starts as a placeholder.
-            concrete_form = dae_W_placeholder(J)
-            jvp = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg))
-            DAEWOperator(jvp, concrete_form)
         else
             jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
 

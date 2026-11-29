@@ -73,6 +73,8 @@ new Jacobian is counted in `stats.njacs`) and lags the `cj` of later stages unti
 preconditioner may; the products the Krylov solve applies always take the current `cj`. Its
 first call, at initialization, sees a placeholder with the matrix's structure: the identity for
 dense storage, and for a `SparseMatrixCSC` a permutation on a structural matching of its pattern.
+That pattern must be known at initialization: with an analytic `jac`, sparse `autodiff` and
+neither `jac_prototype` nor `sparsity`, the integrator throws an `ArgumentError`.
 A Krylov `linsolve` with an out-of-place `DAEProblem` throws an `ArgumentError`;
 `concrete_jac = true` with a factorization `linsolve` uses the assembled Newton matrix.
 

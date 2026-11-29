@@ -5,6 +5,7 @@ using LinearAlgebra: I, Diagonal, Symmetric, cholesky, issuccess, lu, mul!, norm
 using ADTypes: AutoForwardDiff, AutoFiniteDiff, AutoSparse
 using SparseConnectivityTracer: TracerSparsityDetector
 using SparseMatrixColorings: GreedyColoringAlgorithm
+using StaticArrays: MMatrix
 
 # Forward differences destabilize stiff DAEs through the matrix-free operator, so the
 # finite-difference tests use the centered stencil.
@@ -318,6 +319,49 @@ end
     for alg in (DFBDF, DImplicitEuler, DABDF2)
         @test_throws ArgumentError init(oop, alg(; linsolve = KrylovJL_GMRES()))
     end
+end
+
+# `concrete_jac = true` with a Krylov `linsolve` once sent a static `jac_prototype` to the ODE
+# form `M/(γΔt) - J`, which threw on the missing `mass_matrix`.
+@testset "concrete_jac Krylov DAE with a static jac_prototype" begin
+    f = DAEFunction(decay!; jac_prototype = MMatrix{2, 2, Float64}(I))
+    prob = DAEProblem(f, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0))
+    # StaticArrays' `lu` has no `ldiv!`, so the preconditioner factors a dense copy.
+    lu_precs = function (W, p)
+        Wc = convert(AbstractMatrix, W)
+        @test Wc isa MMatrix{2, 2, Float64}
+        return (lu(Matrix(Wc)), I)
+    end
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_GMRES(; precs = lu_precs))
+        sol = solve(prob, DFBDF(; concrete_jac = true, linsolve); abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
+    end
+end
+
+# With an analytic `jac`, `AutoSparse` and neither `jac_prototype` nor `sparsity`, the pattern of
+# the Newton matrix is unknown until its first assembly, after `precs` is first called on the
+# placeholder, which then stored no entries and `lu` threw `SingularException`.
+@testset "concrete_jac Krylov DAE without a known sparsity pattern" begin
+    function decay_jac!(J, du, u, p, gamma, t)
+        J .= (1 + gamma) .* I(length(u))
+        return nothing
+    end
+    f = DAEFunction(decay!; jac = decay_jac!)
+    prob = DAEProblem(f, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0))
+    sparse_fd = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = TracerSparsityDetector(),
+        coloring_algorithm = GreedyColoringAlgorithm()
+    )
+    lu_precs = (W, p) -> (lu(convert(AbstractMatrix, W)), I)
+    alg = DFBDF(; autodiff = sparse_fd, concrete_jac = true, linsolve = KrylovJL_GMRES(; precs = lu_precs))
+    @test_throws ArgumentError init(prob, alg)
+    # Given the pattern, the same configuration solves.
+    f = DAEFunction(decay!; jac = decay_jac!, jac_prototype = sparse(1.0I, 2, 2))
+    prob = DAEProblem(f, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0))
+    sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
 end
 
 # One fixed step of DFBDF is implicit Euler: `(u₁ - u₀) / dt + u₁ = 0`. The Krylov tolerance
