@@ -104,6 +104,7 @@ end
     prob_b = DAEProblem(
         dae_lin!, du0b, u0b, (5.0, 0.0); differential_vars = [true, false]
     )
+    prob_f = remake(prob_b; du0 = [-1.0, -1.0], u0 = [1.0, 1.0], tspan = (0.0, 5.0))
     for alg in (DImplicitEuler(), DABDF2(), DFBDF())
         # Core #908 regression: auto initdt must be negative for tspan[1] > tspan[2].
         integ = init(prob_b, alg)
@@ -113,6 +114,12 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == 0.0
         @test sol.u[end][1] ≈ 1.0 atol = 1.0e-2
+
+        @test init(prob_f, alg).dt > 0
+        sol_f = solve(prob_f, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol_f)
+        @test sol_f.t[end] == 5.0
+        @test sol_f.u[end] ≈ fill(exp(-5), 2) rtol = 1.0e-2
     end
 end
 
