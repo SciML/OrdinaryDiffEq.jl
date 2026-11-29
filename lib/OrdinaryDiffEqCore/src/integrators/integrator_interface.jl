@@ -529,8 +529,6 @@ function reinit_nlsolver!(cache::DefaultCache)
 end
 
 SciMLBase.has_reinit(integrator::ODEIntegrator) = true
-initialize!(integrator::ODEIntegrator, cache, ::Bool) = initialize!(integrator, cache)
-
 function SciMLBase.reinit!(integrator::ODEIntegrator; kwargs...)
     prob = integrator.sol.prob
     if prob isa SciMLBase.DAEProblem
@@ -700,7 +698,7 @@ function SciMLBase.reinit!(
         integrator.eigen_est = inv(one(integrator.eigen_est))
         reinit_choice_function!(integrator.alg)
         reinit_nlsolver!(integrator.cache)
-        initialize!(integrator, integrator.cache, tspan[1] != tspan[2])
+        initialize!(integrator, integrator.cache)
     end
 
     if reset_dt && iszero(integrator.dt) && !isempty(integrator.opts.tstops)

@@ -1,6 +1,7 @@
 using OrdinaryDiffEqLinear, Test, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqVerner, OrdinaryDiffEqTsit5
 using LinearAlgebra, Random, SparseArrays, Unitful
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using SciMLOperators: MatrixOperator
 
 # Linear exponential solvers
@@ -328,8 +329,14 @@ end
         @test integrator.sol.u[end] == initial_state
 
         @test_throws expected_error reinit!(integrator; t0, tf = t0 + 1.0)
+
+        composite = CompositeAlgorithm((CayleyEuler(), CayleyEuler()), _ -> 1)
+        integrator = init(zero_duration_prob, composite; dt = 0.1)
+        @test_throws expected_error reinit!(integrator; t0, tf = t0 + 1.0)
+
         integrator = init(zero_duration_prob, CayleyEuler(); dt = 0.1)
-        @test_throws expected_error reinit!(integrator; t0 = -1.0, tf = 0.0)
+        reinit!(integrator; t0, tf = t0 + 1.0, reinit_cache = false)
+        @test_throws expected_error solve!(integrator)
     end
 end
 

@@ -940,13 +940,17 @@ function check_cayley_state(u)
     return nothing
 end
 
-function initialize!(
-        integrator::OrdinaryDiffEqCore.ODEIntegrator, cache::CayleyEulerConstantCache,
-        nonzero_tspan::Bool = !iszero(integrator.tdir)
-    )
-    if nonzero_tspan
+function check_cayley_state_on_init(integrator)
+    SciMLBase.has_tstop(integrator) || return nothing
+    t = integrator.tdir * integrator.t
+    if t < SciMLBase.first_tstop(integrator) || t < DiffEqBase.get_tstops_max(integrator)
         check_cayley_state(integrator.uprev)
     end
+    return nothing
+end
+
+function initialize!(integrator, cache::CayleyEulerConstantCache)
+    check_cayley_state_on_init(integrator)
     # Pre-start fsal
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -961,6 +965,7 @@ end
 
 function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    check_cayley_state(uprev)
 
     if f isa SplitFunction
         A = f.f1.f
@@ -982,13 +987,8 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
     return integrator.u = u
 end
 
-function initialize!(
-        integrator::OrdinaryDiffEqCore.ODEIntegrator, cache::CayleyEulerCache,
-        nonzero_tspan::Bool = !iszero(integrator.tdir)
-    )
-    if nonzero_tspan
-        check_cayley_state(integrator.uprev)
-    end
+function initialize!(integrator, cache::CayleyEulerCache)
+    check_cayley_state_on_init(integrator)
     integrator.kshortsize = 2
 
     resize!(integrator.k, integrator.kshortsize)
@@ -1000,6 +1000,7 @@ end
 
 function perform_step!(integrator, cache::CayleyEulerCache, repeat_step = false)
     (; t, dt, uprev, u, p, f) = integrator
+    check_cayley_state(uprev)
     (; k, V, tmp) = cache
     mass_matrix = integrator.f.mass_matrix
 
