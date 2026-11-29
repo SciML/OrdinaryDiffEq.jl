@@ -656,4 +656,17 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.naccept < 100
     end
+
+    h = 0.25
+    atol = 16 * eps(h^3)
+    prob_oop = ODEProblem((u, p, t) -> t^2, 0.0, (0.0, 1.0))
+    prob_iip = ODEProblem((du, u, p, t) -> du[1] = t^2, [0.0], (0.0, 1.0))
+    for prob in (prob_oop, prob_iip)
+        integrator = init(prob, SSPRK932(); dt = h, abstol = 1.0, reltol = 0.0)
+        step!(integrator)
+        @test integrator.t == h
+        @test first(integrator.u) ≈ h^3 / 3 atol = atol rtol = 0
+        # The embedded rule averages t^2 over the seven nodes 0:h/6:h.
+        @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ h^3 / 36 atol = atol rtol = 0
+    end
 end
