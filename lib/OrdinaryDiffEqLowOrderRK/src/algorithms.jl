@@ -16,18 +16,15 @@
     thread = Serial(),
     """
 )
-Base.@kwdef struct Euler{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
+Base.@kwdef struct Euler{StageLimiter, StepLimiter} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = Serial()
+    thread::Union{Serial, Threaded} = Serial()
 end
 
 Euler(stage_limiter!, step_limiter!) = Euler(stage_limiter!, step_limiter!, Serial())
 function Euler{S, L}(stage_limiter!, step_limiter!) where {S, L}
-    return Euler{S, L, Serial}(stage_limiter!, step_limiter!, Serial())
-end
-function Euler{S, L}(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!) where {S, L}
-    return Euler{S, L}(stage_limiter!, step_limiter!)
+    return Euler{S, L}(stage_limiter!, step_limiter!, Serial())
 end
 
 @doc generic_solver_docstring(
