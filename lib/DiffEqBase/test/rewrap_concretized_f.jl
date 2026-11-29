@@ -59,3 +59,24 @@ end
         @test concretize(fresh3, NonForwardDiffAlgorithm()).f.f === fresh3.f.f
     end
 end
+
+@testset "a concretized f keeps its wrapper for a view of the state" begin
+    prob = ODEProblem{true, SciMLBase.AutoDespecialize}(
+        decay!, [1.0, 2.0, 3.0], (0.0, 1.0), [0.5]
+    )
+    first = concretize(prob, ChunkedForwardDiffAlgorithm{1}())
+    u0_view = view(prob.u0, :)
+    remade = remake(first; u0 = u0_view)
+
+    for alg in (ChunkedForwardDiffAlgorithm{3}(), NonForwardDiffAlgorithm())
+        @testset "$(typeof(alg))" begin
+            again = concretize(remade, alg)
+            @test again.u0 === u0_view
+            @test again.f.f === first.f.f
+            @test again.p isa SciMLBase.DespecializedParameters
+            du = similar(u0_view)
+            again.f(du, again.u0, again.p, 0.0)
+            @test du == [-0.5, -1.0, -1.5]
+        end
+    end
+end
