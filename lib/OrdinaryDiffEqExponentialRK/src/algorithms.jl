@@ -36,8 +36,8 @@ for (Alg, Description, Ref) in [
             """
             - `krylov`: `false` (the default) caches exponential operators for a split problem.
                 `true` uses Krylov approximation, which is recommended for large systems.
-                `krylov = :auto` uses Krylov for nonsplit problems with array states and for matrix-free split operators.
-                Automatic caching requires a constant split operator. A scalar initial state requires a constant scalar split operator in this mode.
+                `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state.
+                It uses caching for concretizable split operators, including constant scalar split operators.
                 Use `false` to cache a custom convertible operator that does not declare `has_concretization`.
             - `m`: Controls the size of Krylov subspace.
             - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure (IOP).

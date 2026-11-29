@@ -128,6 +128,7 @@ end
     F = FunctionOperator(
         (v, u, p, t) -> v, u0;
         T = ComplexF64,
+        isconstant = true,
         islinear = true,
         op_inverse = (v, u, p, t) -> v,
         opnorm = (_ -> 1.0)
@@ -164,8 +165,23 @@ end
     update_matrix(A, u, p, t) = fill(t, size(A))
     A = MatrixOperator(zeros(1, 1); update_func = update_matrix)
     prob = SplitODEProblem(A, (u, p, t) -> zero(u), [1.0], (0.0, 1.0))
-    @test_throws ArgumentError("Automatic ExpRK caching requires a constant split operator") init(
+    @test_throws ArgumentError("krylov = :auto requires a constant split operator") init(
         prob, LawsonEuler(krylov = :auto); dt = 0.1
+    )
+
+    F = FunctionOperator(
+        (v, u, p, t) -> (1 + t) * v, [1.0]; islinear = true, opnorm = (_ -> 2.0)
+    )
+    @test !has_concretization(F)
+    prob = SplitODEProblem(F, (u, p, t) -> zero(u), [1.0], (0.0, 1.0))
+    @test_throws ArgumentError("krylov = :auto requires a constant split operator") init(
+        prob, ETDRK4(krylov = :auto); dt = 0.1
+    )
+
+    rhs!(du, u, p, t) = du .= -u
+    prob = ODEProblem(rhs!, ones(2, 2), (0.0, 1.0))
+    @test_throws ArgumentError("krylov = :auto requires a vector state when selecting Krylov") init(
+        prob, ETDRK4(krylov = :auto); dt = 0.1
     )
 
     prob = ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0))
@@ -183,7 +199,8 @@ end
     A = [-1.0 2.0; 0.0 -3.0]
     u0 = [1.0, 0.4]
     rhs!(du, u, p, t) = mul!(du, p, u)
-    prob = ODEProblem(rhs!, u0, (0.0, 0.2), A)
+    f = ODEFunction{true, SciMLBase.AutoSpecialize}(rhs!)
+    prob = ODEProblem(f, u0, (0.0, 0.2), A)
     expected = exp(0.2 * A) * u0
     for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
         for krylov in (true, :auto)

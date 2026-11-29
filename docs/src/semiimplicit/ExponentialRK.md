@@ -79,7 +79,7 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
 
 `LawsonEuler`, `NorsettEuler` (`ETD1`), `ETDRK2`, `ETDRK3`, `ETDRK4`, `HochOst4`, and `Friedli` default to `krylov = false`. This caches the exponential operators for a `SplitODEProblem` and requires the split linear operator to support conversion to a matrix or scalar.
 
-Use `krylov = true` to compute exponential actions with Krylov approximation. With `krylov = :auto`, these solvers use Krylov for nonsplit problems with array states and for matrix-free split operators. They use caching for split operators that declare both `SciMLOperators.has_concretization` and `SciMLOperators.isconstant`. Automatic selection rejects a concretizable split operator with changing coefficients. For a scalar initial state, automatic selection requires a split problem with a constant scalar operator. A custom operator that supports matrix conversion can use `krylov = false` even when it leaves the concretization trait at its default.
+Use `krylov = true` to compute exponential actions with Krylov approximation. With `krylov = :auto`, split operators must report constant coefficients through `SciMLOperators.isconstant`. This mode caches split operators whose `SciMLOperators.has_concretization` trait returns `true`, as well as constant scalar split operators. It selects Krylov for nonsplit problems and matrix-free split operators, which require a vector initial state in this mode. A custom operator that supports matrix conversion can use `krylov = false` even when it leaves the concretization trait at its default.
 
 ## Implementation Requirements
 
