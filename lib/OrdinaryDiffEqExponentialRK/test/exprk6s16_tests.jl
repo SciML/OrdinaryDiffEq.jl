@@ -27,6 +27,23 @@ using SciMLBase: successful_retcode
     end
 end
 
+@testset "ExpRK6s16 mixed state and time precision" begin
+    @testset "iip = $iip, krylov = $krylov" for iip in (false, true), krylov in (false, true)
+        A = MatrixOperator(reshape(Float32[-1], 1, 1))
+        g = if iip
+            (du::Vector{Float32}, u::Vector{Float32}, p, t::Float64) -> (du .= t)
+        else
+            (u::Vector{Float32}, p, t::Float64) -> Float32[t]
+        end
+        prob = SplitODEProblem{iip}(A, g, Float32[1], (0.0, 1.0))
+        sol = solve(prob, ExpRK6s16(; krylov, m = 1); dt = 0.25)
+        @test successful_retcode(sol)
+        @test sol.t[end] === 1.0
+        @test all(u -> eltype(u) === Float32, sol.u)
+        @test sol.u[end][1] ≈ 2exp(-1.0) rtol = sqrt(eps(Float32))
+    end
+end
+
 @testset "ExpRK6s16 RHS statistics" begin
     for iip in (false, true), split in (false, true)
         calls = Ref(0)

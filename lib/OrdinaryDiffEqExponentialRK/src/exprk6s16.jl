@@ -186,7 +186,7 @@ end
 
 _exprk6s16_node(stage, dt) = stage == 16 ? one(dt) : _EXPRK6S16_C[stage]
 
-function _exprk6s16_stage(uprev, F1, Ds, stage, terms, phi_action, dt)
+function _exprk6s16_stage(stage_state, uprev, F1, stage, terms, phi_action, dt)
     c = _exprk6s16_node(stage, dt)
     u = uprev + dt * c * phi_action(F1, stage, 1)
     for (D, coefficients) in terms
@@ -194,7 +194,7 @@ function _exprk6s16_stage(uprev, F1, Ds, stage, terms, phi_action, dt)
             u += dt * coefficient * phi_action(D, stage, index + 1)
         end
     end
-    return u
+    return stage_state(u)
 end
 
 function _exprk6s16_terms(Ds, stage)
@@ -247,7 +247,7 @@ function _exprk6s16_terms(Ds, stage)
     ]
 end
 
-function _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, ops)
+function _exprk6s16_step(stage_state, uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, ops)
     phi_action = if alg.krylov && size(A) == ()
         a = convert(Number, A)
         (v, stage, q) -> _exprk6s16_phi(_exprk6s16_node(stage, dt) * dt * a, q)[q + 1] * v
@@ -268,9 +268,9 @@ function _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1
     end
     for stage in 1:15
         U = _exprk6s16_stage(
+            stage_state,
             uprev,
             F1,
-            Ds,
             stage,
             _exprk6s16_terms(Ds, stage),
             phi_action,
@@ -278,7 +278,7 @@ function _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1
         )
         Ds[stage] = nonlinear(U, t + _EXPRK6S16_C[stage] * dt) - g1
     end
-    return _exprk6s16_stage(uprev, F1, Ds, 16, _exprk6s16_terms(Ds, 16), phi_action, dt)
+    return _exprk6s16_stage(stage_state, uprev, F1, 16, _exprk6s16_terms(Ds, 16), phi_action, dt)
 end
 
 function perform_step!(integrator, cache::ExpRK6s16ConstantCache, repeat_step = false)
@@ -290,7 +290,8 @@ function perform_step!(integrator, cache::ExpRK6s16ConstantCache, repeat_step = 
     nonlinear = (u, time) -> _compute_nl(f, u, p, time, A)
     g1 = nonlinear(uprev, t)
     Ds = Vector{typeof(g1)}(undef, 15)
-    u = _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, cache.ops)
+    stage_state = result -> oftype(uprev, result)
+    u = _exprk6s16_step(stage_state, uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, cache.ops)
     if isa(f, SplitFunction)
         # Base nonlinear term, 15 stages, and the endpoint split evaluation.
         integrator.stats.nf2 += 17
@@ -306,7 +307,7 @@ end
 
 function perform_step!(integrator, cache::ExpRK6s16Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; g1, Au, J, Ds) = cache
+    (; g1, Au, J, Ds, tmp) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J)
     alg = unwrap_alg(integrator, true)
     update_expRK_operators!(cache, alg, f, dt)
@@ -317,7 +318,8 @@ function perform_step!(integrator, cache::ExpRK6s16Cache, repeat_step = false)
         _compute_nl!(G, f, state, p, time, A, Au)
         return G
     end
-    result = _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, cache.ops)
+    stage_state = result -> (tmp .= result)
+    result = _exprk6s16_step(stage_state, uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1, cache.ops)
     u .= result
     if isa(f, SplitFunction)
         integrator.stats.nf2 += 17
