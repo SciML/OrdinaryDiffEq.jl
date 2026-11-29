@@ -128,7 +128,7 @@ end
 
 function OrdinaryDiffEqCore.reinit_noise!(integrator::SDEIntegrator; reset = true)
     W, P, dt = integrator.W, integrator.P, integrator.dt
-    integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    !isnothing(W) && (integrator.sqdt = integrator.tdir * sqrt(abs(dt)))
     if reset
         OrdinaryDiffEqCore.reinit_noise!(W, dt)
         OrdinaryDiffEqCore.reinit_noise!(P, dt)
@@ -144,9 +144,15 @@ end
 function OrdinaryDiffEqCore._determine_initdt(integrator::SDEIntegrator)
     prob = integrator.sol.prob
     if prob isa SciMLBase.AbstractRODEProblem
+        dtmax = integrator.opts.dtmax
+        if hasfield(typeof(integrator), :initdt_pending) && integrator.initdt_pending &&
+                SciMLBase.has_tstop(integrator)
+            distance = SciMLBase.first_tstop(integrator) - integrator.tdir * integrator.t
+            dtmax = integrator.tdir * min(abs(dtmax), distance)
+        end
         return OrdinaryDiffEqCore.ode_determine_initdt(
             integrator.u, integrator.t,
-            integrator.tdir, integrator.opts.dtmax,
+            integrator.tdir, dtmax,
             integrator.opts.abstol, integrator.opts.reltol,
             integrator.opts.internalnorm, prob,
             get_current_alg_order(integrator.alg, integrator.cache),

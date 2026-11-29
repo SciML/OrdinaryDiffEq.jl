@@ -84,6 +84,12 @@ function shrink_noise_to_integrator_dt!(integrator)
         reject_noise!(W, integrator.dt, integrator.u, integrator.p)
         reject_noise!(_get_P(integrator), integrator.dt, integrator.u, integrator.p)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+    elseif integrator.iter == 1 && zero(W.dt) < abs(W.dt) < abs(integrator.dt)
+        # RSwM1 can return a stored interval shorter than the requested first step.
+        integrator.dt = W.dt
+        integrator.sqdt = integrator.tdir * sqrt(abs(W.dt))
+        _set_tstop_flag!(integrator, false)
+        reject_noise!(_get_P(integrator), W.dt, integrator.u, integrator.p)
     end
     return nothing
 end

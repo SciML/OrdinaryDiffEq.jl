@@ -254,6 +254,9 @@ end
             armed[] = true
             reinit!(i)
             step!(i)
+            if code in (ReturnCode.ConvergenceFailure, ReturnCode.Terminated)
+                step!(i, 0.01)
+            end
             @test iszero(i.t)
             @test solve!(i).retcode == something(code, ReturnCode.Success)
             @test all(iszero, times)
@@ -281,4 +284,8 @@ end
         @test i.t == late_stop
         @test i.u ≈ exp(-late_stop)
     end
+    i = init(prob, Tsit5(); callback = cb)
+    step!(i, late_stop)
+    @test i.t == late_stop
+    @test i.u ≈ exp(-late_stop)
 end

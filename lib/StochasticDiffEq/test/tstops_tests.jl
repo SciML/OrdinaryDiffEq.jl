@@ -1,5 +1,5 @@
 using StochasticDiffEq, Test, Random
-using DiffEqNoiseProcess: WienerProcess, RSWM
+using DiffEqNoiseProcess: BrownianBridge, WienerProcess, RSWM
 using SDEProblemLibrary: prob_sde_linear
 Random.seed!(100)
 prob = prob_sde_linear
@@ -144,5 +144,43 @@ end
         @test i.W.dW == reference.W.dW
         @test i.W.dZ == reference.W.dZ
         @test i.u == reference.u
+    end
+end
+
+@testset "Reinit keeps the first step within a stored noise interval" begin
+    bridge = BrownianBridge(0.0, 0.01, 0.0, 0.1; rswm = RSWM(; adaptivealg = :RSwM1))
+    prob = SDEProblem(fexact, gexact, 0.0, (0.0, 1.0); noise = bridge)
+    i = init(prob, LambaEM(); dt = 0.02, rng = Xoshiro(123))
+    reinit!(i)
+    step!(i)
+    @test i.t == 0.01
+    @test i.u == 0.1
+end
+
+@testset "Late stochastic stop bounds the initial drift probe" begin
+    for tdir in (1, -1)
+        armed = Ref(false)
+        probe_times = Float64[]
+        late_stop = tdir * 1.0e-12
+        function drift(u, p, t)
+            if armed[]
+                push!(probe_times, t)
+                tdir * (t - late_stop) <= 0 ||
+                    throw(DomainError(t, "Drift only defined through the late stop"))
+            end
+            return -10u
+        end
+        prob = SDEProblem(drift, g3175, 1.0, (0.0, 1.0 * tdir))
+        cb = DiscreteCallback(
+            (u, t, i) -> false, identity;
+            initialize = (c, u, t, i) -> armed[] && SciMLBase.pop_tstop!(i),
+        )
+        i = init(prob, SRIW1(); callback = cb, rng = Xoshiro(123))
+        armed[] = true
+        reinit!(i; rng = Xoshiro(123))
+        add_tstop!(i, late_stop)
+        @test solve!(i).retcode == ReturnCode.Success
+        @test i.t == late_stop
+        @test all(t -> 0 <= tdir * t <= abs(late_stop), probe_times)
     end
 end

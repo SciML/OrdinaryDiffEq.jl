@@ -33,3 +33,18 @@ function _step!(integrator)
 end
 
 step!(integrator::ODEIntegrator) = _step!(integrator)
+
+function step!(integrator::ODEIntegrator, dt, stop_at_tdt = false)
+    if integrator.initdt_pending && dt * integrator.tdir > zero(dt)
+        handle_tstop!(integrator)
+        if !has_tstop(integrator) && !stop_at_tdt
+            if integrator.do_error_check && integrator.sol.retcode ∉ (ReturnCode.Default, ReturnCode.Success)
+                return nothing
+            end
+            stop_at_tdt = true
+        end
+    end
+    return invoke(
+        step!, Tuple{SciMLBase.DEIntegrator, Any, Any}, integrator, dt, stop_at_tdt
+    )
+end
