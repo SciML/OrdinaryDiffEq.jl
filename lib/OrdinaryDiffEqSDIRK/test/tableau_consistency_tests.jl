@@ -55,7 +55,20 @@ end
     ]
     @test !isempty(builders)
     for builder in builders, m in methods(builder)
-        nargs = length(Base.unwrap_unionall(m.sig).parameters)
-        @test m.sig <: Tuple{ntuple(_ -> Any, nargs - 2)..., Type, Type}
+        @test m.sig <: Union{Tuple{Any, Type, Type}, Tuple{Any, Any, Type, Type}}
+    end
+
+    # Disable package caches and inlining so the trace observes the builder compiled
+    # for this call, including when the package's normal workload already covers it.
+    code = """
+    using OrdinaryDiffEqSDIRK
+    OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau(Float64, Float64)
+    """
+    mktemp() do trace_path, _
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project()))
+            --compiled-modules=no --compile=yes --inline=no --trace-compile=$trace_path -e $code`
+        run(cmd)
+        expected = "precompile(Tuple{typeof(OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau), Type{Float64}, Type{Float64}})"
+        @test occursin(expected, read(trace_path, String))
     end
 end
