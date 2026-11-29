@@ -36,8 +36,9 @@ for (Alg, Description, Ref) in [
             """
             - `krylov`: `false` (the default) caches exponential operators for a split problem.
                 `true` uses Krylov approximation, which is recommended for large systems.
-                `krylov = :auto` uses Krylov for nonsplit problems and for split operators whose `has_concretization` trait returns `false`.
-                For scalar split operators, `:auto` uses caching. Use `false` to cache a custom convertible operator that does not declare the trait.
+                `krylov = :auto` uses Krylov for nonsplit problems with array states and for matrix-free split operators.
+                Automatic caching requires a constant split operator. A scalar initial state requires a constant scalar split operator in this mode.
+                Use `false` to cache a custom convertible operator that does not declare `has_concretization`.
             - `m`: Controls the size of Krylov subspace.
             - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure (IOP).
                     Note that if the linear operator/Jacobian is hermitian, then the Lanczos algorithm will always be used and the IOP setting is ignored.
@@ -48,7 +49,7 @@ for (Alg, Description, Ref) in [
             iop = 0,
             """
         )
-        struct $Alg{StepLimiter, AD, CJ, K <: Union{Bool, Symbol}} <:
+        struct $Alg{StepLimiter, AD, CJ, K <: Union{Bool, Val{:auto}}} <:
             OrdinaryDiffEqExponentialAlgorithm
             step_limiter!::StepLimiter
             krylov::K
@@ -68,7 +69,11 @@ for (Alg, Description, Ref) in [
         )
         autodiff = _fixup_ad(autodiff)
         step_limiter = _resolve_step_limiter_keyword(step_limiter, kwargs)
-        krylov = krylov === :auto ? :auto : convert(Bool, krylov)
+        krylov = if krylov === :auto || krylov isa Val{:auto}
+            Val(:auto)
+        else
+            convert(Bool, krylov)
+        end
 
         return $Alg(
             step_limiter,

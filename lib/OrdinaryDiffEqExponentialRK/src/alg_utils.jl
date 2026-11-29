@@ -34,21 +34,29 @@ alg_adaptive_order(alg::Exprb43) = 4
 _auto_krylov(f) = true
 function _auto_krylov(f::SplitFunction)
     A = f.f1.f
-    return size(A) != () && !has_concretization(A)
+    if size(A) != () && !has_concretization(A)
+        return true
+    end
+    isconstant(A) || throw(ArgumentError("Automatic ExpRK caching requires a constant split operator"))
+    return false
 end
 
 for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
     @eval function DiffEqBase.prepare_alg(
-            alg::$Alg{S, AD, CJ, Symbol}, u0::AbstractArray, p, prob
+            alg::$Alg{S, AD, CJ, Val{:auto}}, u0::AbstractArray, p, prob
         ) where {S, AD, CJ}
         resolved = SciMLBase.remake(alg; krylov = _auto_krylov(prob.f))
         return DiffEqBase.prepare_alg(resolved, u0, p, prob)
     end
 
     @eval function DiffEqBase.prepare_alg(
-            alg::$Alg{S, AD, CJ, Symbol}, u0::Number, p, prob
+            alg::$Alg{S, AD, CJ, Val{:auto}}, u0::Number, p, prob
         ) where {S, AD, CJ}
-        return SciMLBase.remake(alg; krylov = _auto_krylov(prob.f))
+        f = prob.f
+        if !(f isa SplitFunction && size(f.f1.f) == ())
+            throw(ArgumentError("krylov = :auto with a scalar state requires a split problem with a scalar linear operator"))
+        end
+        return SciMLBase.remake(alg; krylov = _auto_krylov(f))
     end
 end
 

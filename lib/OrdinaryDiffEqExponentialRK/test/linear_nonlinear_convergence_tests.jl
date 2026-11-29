@@ -160,6 +160,25 @@ end
     @test sol.u[end] ≈ exp(0.2 * A) * u0
 end
 
+@testset "ExpRK automatic selection rejects unsupported inputs" begin
+    update_matrix(A, u, p, t) = fill(t, size(A))
+    A = MatrixOperator(zeros(1, 1); update_func = update_matrix)
+    prob = SplitODEProblem(A, (u, p, t) -> zero(u), [1.0], (0.0, 1.0))
+    @test_throws ArgumentError("Automatic ExpRK caching requires a constant split operator") init(
+        prob, LawsonEuler(krylov = :auto); dt = 0.1
+    )
+
+    prob = ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0))
+    @test_throws ArgumentError("krylov = :auto with a scalar state requires a split problem with a scalar linear operator") init(
+        prob, ETDRK4(krylov = :auto); dt = 0.1
+    )
+
+    alg = ETDRK4()
+    @test_throws MethodError ETDRK4(
+        alg.step_limiter!, :atuo, alg.m, alg.iop, alg.autodiff, alg.concrete_jac
+    )
+end
+
 @testset "ExpRK prepares autodiff for in-place nonsplit problems" begin
     A = [-1.0 2.0; 0.0 -3.0]
     u0 = [1.0, 0.4]
