@@ -639,8 +639,13 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
-# Methods that form dense output using the represented time increment opt in here.
-# t is the trial endpoint, before any tstop adjustment.
+"""
+    step_interpolation_dt(alg, dt, tprev, t)
+
+Return the width used to build the accepted-step interpolant. `t` is the trial
+endpoint before any tstop adjustment. Solver packages can specialize this hook
+for methods that use the represented increment. The default returns `dt`.
+"""
 step_interpolation_dt(alg, dt, tprev, t) = dt
 
 function step_interpolation_dt(alg, cache, dt, tprev, t)
