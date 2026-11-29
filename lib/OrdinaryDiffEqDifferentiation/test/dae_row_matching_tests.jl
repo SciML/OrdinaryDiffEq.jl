@@ -109,20 +109,15 @@ end
     rotated = [2:n; 1]
     # From the autodiff backend's sparsity detector, and from the problem's
     # `jac_prototype`, without an AutoSparse backend.
-    matching = dae_row_matching(DAEFunction(rotated_chain!), DFBDF(; autodiff = known), u, nothing, 0.0)
-    @test matching.rowof == rotated
-    # Unknown `j < n` is matched to row `j + 1`, whose largest entry is `∂F/∂u = 2`; unknown
-    # `n` to row 1, whose largest entry is 1.
-    @test matching.rowmagnitude == [fill(2.0, n - 1); 1.0]
+    # Each evaluation of the residual is counted.
+    calls = Ref(0)
+    matching = dae_row_matching(
+        DAEFunction(rotated_chain!), DFBDF(; autodiff = known), u, nothing, 0.0; calls
+    )
+    @test matching == rotated
+    @test calls[] > 0
     f = DAEFunction(rotated_chain!; jac_prototype = float.(union_pattern))
-    @test dae_row_matching(f, DFBDF(), u, nothing, 0.0).rowof == rotated
-
-    # Each row is scaled by its own magnitude, so a row written 1e-14 times smaller gets the
-    # same preconditioned residual.
-    scaled!(res, du, u, p, t) = (rotated_chain!(res, du, u, p, t); res[1] *= 1.0e-14; nothing)
-    scaled = dae_row_matching(DAEFunction(scaled!), DFBDF(; autodiff = known), u, nothing, 0.0)
-    @test scaled.rowof == rotated
-    @test scaled.rowmagnitude ≈ [fill(2.0, n - 1); 1.0e-14]
+    @test dae_row_matching(f, DFBDF(), u, nothing, 0.0) == rotated
 
     # No pattern available, or only a dense one: no matching, and no residual evaluated to
     # find that out.
@@ -159,9 +154,11 @@ end
     @test !supports_row_matching(nothing)
 end
 
-# A row whose value and magnitude are both near `floatmin` is equilibrated to its weight;
-# multiplying the weight by the reciprocal magnitude first overflowed to `Inf`.
-@testset "RowMatchedWeights at extreme row magnitudes" begin
-    P = RowMatchedWeights([1.0e8, 1.0], [2, 1], [1.0e-305, 1.0e300], zeros(2))
-    @test ldiv!(zeros(2), P, [1.0e300, 1.0e-305]) ≈ [1.0e8, 1.0]
+# Row `rowof[j]` moves to position `j` and takes unknown `j`'s weight; rows are not rescaled.
+@testset "RowMatchedWeights" begin
+    P = RowMatchedWeights([1.0e8, 2.0], [2, 1], zeros(2))
+    @test ldiv!(zeros(2), P, [1.0e300, 1.0e-305]) == [1.0e-297, 2.0e300]
+    x = [3.0, 5.0]
+    @test ldiv!(P, x) === x
+    @test x == [5.0e8, 6.0]
 end

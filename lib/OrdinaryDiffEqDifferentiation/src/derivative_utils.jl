@@ -1404,9 +1404,12 @@ function build_J_W(
         # Jacobian is a bad idea and create a fully matrix-free solver. This can
         # be overridden with concrete_jac.
         if f isa DAEFunction
+            calls = Ref(0)
             matching = supports_row_matching(alg.linsolve) ?
-                dae_row_matching(f, alg, u, p, t) : nothing
+                dae_row_matching(f, alg, u, p, t; calls) : nothing
             J = W = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg), matching)
+            # Charged to `stats.nf` with the first products of `W` (see `drain_jvp_count!`).
+            J.nbase_evals += calls[]
         else
             jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
 

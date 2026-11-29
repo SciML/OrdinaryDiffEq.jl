@@ -156,8 +156,10 @@ end
 end
 
 # Rows rotated against the unknowns, with the algebraic row `s * (u[2] - u[1])` matched to
-# `u[2]` and written at scale `s`. Exact solution `u = [exp(-t), exp(-t)]`.
-@testset "Row-matched preconditioner equilibrates residual rows" begin
+# `u[2]` and written at scale `s`. Exact solution `u = [exp(-t), exp(-t)]`. The matching
+# moves rows without rescaling them, so at `s = 1e-14` only a `precs` that equilibrates the
+# rows solves the problem; without one the unresolved row throws.
+@testset "Row matching with residual rows at disparate scales" begin
     known = AutoSparse(
         AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(sparse(Bool[1 1; 1 0]))
     )
@@ -168,15 +170,65 @@ end
         )
         user_precs = KrylovJL_GMRES(; precs = Returns((Diagonal([s, 1.0]), I)))
         for linsolve in (KrylovJL_GMRES(), user_precs)
-            sol = solve(
+            solve_rows() = solve(
                 prob, DFBDF(; autodiff = known, linsolve);
                 abstol = 1.0e-8, reltol = 1.0e-8, initializealg = NoInit()
             )
+            if s < 1 && linsolve.precs === nothing
+                @test_throws ErrorException solve_rows()
+                continue
+            end
+            sol = solve_rows()
             @test successful_retcode(sol)
             @test all(abs.(sol.u[end] .- exp(-1)) .< 1.0e-6)
             @test maximum(u -> abs(u[2] - u[1]), sol.u) < 1.0e-6
         end
     end
+end
+
+# The scale of row 1 grows from `1e-305` at `t = 0` to `0.1` at the step's end, so a row
+# scaling taken at the initial state overstates it by `1e304` and the step was rejected.
+# Exact solution `u = [1 + t, 1 + t^2]`.
+@testset "Row matching with a row whose scale changes after initialization" begin
+    anti = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(sparse(Bool[0 1; 1 0]))
+    )
+    growing!(r, d, u, p, t) = (r[1] = (1.0e-305 + t) * (u[2] - 1 - t^2); r[2] = d[1] - 1; nothing)
+    prob = DAEProblem(
+        growing!, [1.0, 0.0], [1.0, 1.0], (0.0, 0.1); differential_vars = [true, false]
+    )
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_GMRES(; precs = Returns((I, I))))
+        sol = solve(
+            prob, DImplicitEuler(; autodiff = anti, linsolve); dt = 0.1, adaptive = false,
+            abstol = 1.0e-8, reltol = 1.0e-8, initializealg = NoInit()
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == 0.1
+        @test sol.u[end] ≈ [1.1, 1.01] rtol = 1.0e-8
+    end
+end
+
+# The residual evaluations that find the row matching are charged to `stats.nf`: the matched
+# solve's `stats.nf` exceeds its residual calls by the same initialization charge as the
+# default factorization solve and the unmatched Krylov solve.
+@testset "stats.nf counts the residual evaluations of a row matching" begin
+    calls = Ref(0)
+    counted!(r, d, u, p, t) = (calls[] += 1; r[1] = u[2] - u[1]; r[2] = d[1] + u[1]; nothing)
+    prob = DAEProblem(
+        counted!, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false]
+    )
+    known = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = KnownJacobianSparsityDetector(sparse(Bool[1 1; 1 0]))
+    )
+    offsets = map(
+        ((nothing, AutoForwardDiff()), (KrylovJL_GMRES(), AutoForwardDiff()), (KrylovJL_GMRES(), known))
+    ) do (linsolve, autodiff)
+        calls[] = 0
+        sol = solve(prob, DFBDF(; autodiff, linsolve); initializealg = NoInit())
+        @test successful_retcode(sol)
+        sol.stats.nf - calls[]
+    end
+    @test allequal(offsets)
 end
 
 # The Newton matrix `[1000 1 + cj; 1 + cj 1000]` is symmetric positive definite at this

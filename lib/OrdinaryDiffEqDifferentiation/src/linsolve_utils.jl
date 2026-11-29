@@ -244,15 +244,15 @@ supports `precs` and none was supplied, returning the reconfigured solver;
 otherwise return `linsolver` unchanged.
 
 For a matrix-free DAE `W` carrying a row matching (see `dae_row_matching`) and a Krylov
-method that `supports_row_matching`, the left preconditioner also permutes and equilibrates
-the residual rows onto the unknowns they are matched to.
+method that `supports_row_matching`, the left preconditioner also permutes the residual rows
+onto the unknowns they are matched to.
 """
 function wrapprecs(linsolver, W, weight)
     if hasproperty(linsolver, :precs) && isnothing(linsolver.precs)
         w = _vec(weight)
-        matching = supports_row_matching(linsolver) ? dae_matching(W) : nothing
-        Pl = matching === nothing ? LinearSolve.InvPreconditioner(Diagonal(w)) :
-            RowMatchedWeights(w, matching.rowof, matching.rowmagnitude, similar(w))
+        rowof = supports_row_matching(linsolver) ? dae_matching(W) : nothing
+        Pl = rowof === nothing ? LinearSolve.InvPreconditioner(Diagonal(w)) :
+            RowMatchedWeights(w, rowof, similar(w))
         Pr = Diagonal(w)
         precs = Returns((Pl, Pr))
         return remake(linsolver; precs)
@@ -277,80 +277,70 @@ supports_row_matching(linsolver) = linsolver isa LinearSolve.KrylovJL &&
     nameof(linsolver.KrylovAlg) in (:gmres!, :fgmres!)
 
 """
-    RowMatchedWeights(weight, rowof, rowmagnitude, buffer)
+    RowMatchedWeights(weight, rowof, buffer)
 
-Left preconditioner applying `x -> weight .* (x[rowof] ./ rowmagnitude)`: the residual row
-`rowof[j]` is moved to position `j`, divided by that row's magnitude `rowmagnitude[j]` and
-weighted as unknown `j`. Dividing before weighting keeps a row near `floatmin` finite. With `rowof` a row matching of the DAE Newton
+Left preconditioner applying `x -> weight .* x[rowof]`: the residual row `rowof[j]` is moved
+to position `j` and weighted as unknown `j`. With `rowof` a row matching of the DAE Newton
 matrix `W`, the permuted `W[rowof, :]` has a structurally nonzero diagonal, which for a DAE
 whose residual rows are ordered independently of its unknowns turns a GMRES solve needing
-about one iteration per unknown into one needing a handful. Equilibrating the rows keeps a
-row scaled orders of magnitude below the others visible to the Krylov stopping test, which
-is measured in this preconditioner.
+about one iteration per unknown into one needing a handful. The rows are not rescaled: a row
+scale measured once goes stale when the scale of `F` changes during the solve.
 """
-struct RowMatchedWeights{W, P, S}
+struct RowMatchedWeights{W, P}
     weight::W
     rowof::P
-    rowmagnitude::S
     buffer::W
 end
 
 function LinearAlgebra.ldiv!(y::AbstractVector, P::RowMatchedWeights, x::AbstractVector)
     P.buffer .= view(x, P.rowof)
-    y .= P.weight .* (P.buffer ./ P.rowmagnitude)
+    y .= P.weight .* P.buffer
     return y
 end
 LinearAlgebra.ldiv!(P::RowMatchedWeights, x::AbstractVector) = LinearAlgebra.ldiv!(x, P, x)
 
 """
-    dae_row_matching(f::DAEFunction, alg, u, p, t) -> (; rowof, rowmagnitude) or nothing
+    dae_row_matching(f::DAEFunction, alg, u, p, t; calls = Ref(0)) -> rowof or nothing
 
 A row matching `rowof` of the DAE Newton matrix `W = ∂F/∂u + cj * ∂F/∂(du)`: `rowof[j]` is
 the residual row matched to unknown `j`, and `W[rowof[j], j]` is structurally nonzero.
 Entries of `∂F/∂(du)` are matched first, since `cj * ∂F/∂(du)` dominates `W` at the step
 sizes a stiff solve takes, and a diagonal entry is preferred to any other, so a DAE whose
-rows are already ordered like its unknowns matches to the identity. `rowmagnitude[j]` is
-the largest magnitude in row `rowof[j]` of `∂F/∂u` and `∂F/∂(du)` at `u`, `du = 0` (1 for
-a row that is zero or not finite there), so that `RowMatchedWeights` judges
-every residual row in the same units whatever scale the residual is written in.
+rows are already ordered like its unknowns matches to the identity. Each evaluation of `f`
+it makes is added to `calls`.
 
 The pattern of `W` is `f.sparsity` (which defaults to `f.jac_prototype`) or, failing that,
 the one traced by the sparsity detector of an `AutoSparse` `alg_autodiff(alg)`. Automatic
 row matching requires a `SparseMatrixCSC` sparsity pattern from the DAE function or the
 sparsity detector. Returns `nothing`, and the caller keeps the rows in place, when no such
 pattern is available (a dense pattern is declined before any residual is evaluated), when
-detecting the pattern or evaluating the Jacobians on it throws,
+detecting the pattern or evaluating `∂F/∂(du)` on it throws,
 when `W` is structurally singular, or when the matching is the identity.
 """
-function dae_row_matching(f::DAEFunction, alg, u, p, t)
+function dae_row_matching(f::DAEFunction, alg, u, p, t; calls = Ref(0))
     ad = alg_autodiff(alg)
     (f.sparsity isa AbstractMatrix || ad isa AutoSparse) || return nothing
+    F! = (res, du, u, p, t) -> (calls[] += 1; f(res, du, u, p, t))
     return try
-        pattern, backend = dae_newton_pattern(f, ad, u, p, t)
+        pattern, backend = dae_newton_pattern(f, F!, ad, u, p, t)
         is_sparse_csc(pattern) || return nothing
-        J_du = DI.jacobian((res, du) -> f(res, du, u, p, t), similar(u), backend, zero(u))
+        J_du = DI.jacobian((res, du) -> F!(res, du, u, p, t), similar(u), backend, zero(u))
         rowof = row_matching(pattern, J_du)
-        if rowof === nothing || rowof == eachindex(rowof)
-            nothing
-        else
-            J_u = DI.jacobian((res, x) -> f(res, zero(u), x, p, t), similar(u), backend, copy(u))
-            magnitude = max.(maximum(abs, J_u; dims = 2), maximum(abs, J_du; dims = 2))
-            magnitude = map(m -> isfinite(m) && m > 0 ? m : one(m), collect(vec(magnitude)))
-            (; rowof, rowmagnitude = similar(u, eltype(magnitude)) .= view(magnitude, rowof))
-        end
+        rowof === nothing || rowof == eachindex(rowof) ? nothing : rowof
     catch
         nothing
     end
 end
 
-# The sparsity pattern of `W`, and a sparse backend evaluating Jacobians on it.
-function dae_newton_pattern(f, ad, u, p, t)
+# The sparsity pattern of `W`, and a sparse backend evaluating Jacobians on it. `F!` is `f`
+# with its evaluations counted.
+function dae_newton_pattern(f, F!, ad, u, p, t)
     pattern = if f.sparsity isa AbstractMatrix
         f.sparsity
     else
         # The Jacobian pattern of `F(x, x)` is that of `∂F/∂u + ∂F/∂(du)`.
         ADTypes.jacobian_sparsity(
-            (res, x) -> f(res, x, x, p, t), similar(u), copy(u),
+            (res, x) -> F!(res, x, x, p, t), similar(u), copy(u),
             ADTypes.sparsity_detector(ad)
         )
     end

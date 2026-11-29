@@ -158,11 +158,11 @@ detector: the `sparsity` or `jac_prototype` of the `DAEFunction`, or the detecto
 `AutoSparse` backend, for example
 `DFBDF(; autodiff = AutoSparse(AutoForwardDiff(); sparsity_detector = TracerSparsityDetector()), linsolve = KrylovJL_GMRES())`.
 
-The Krylov stopping test is a norm of the preconditioned residual. The matched
-preconditioner divides each residual row by its largest entry of `∂F/∂u` and `∂F/∂du` at
-the initial state, so a row written orders of magnitude below the others is still
-resolved. Without a matching, the residual rows are taken as written, and badly scaled
-rows need a `precs` that equilibrates them. `KrylovJL_BICGSTAB` keeps the rows in place,
+The matching only moves rows: it does not rescale them, since a row scale measured once
+goes stale when the scale of `F` changes during the solve. Rows written orders of magnitude
+apart therefore still need a `precs` that equilibrates them, with or without a matching (see
+above). Finding the matching evaluates `F` for `∂F/∂du` on the pattern, and those
+evaluations are counted in `stats.nf`. `KrylovJL_BICGSTAB` keeps the rows in place,
 since its shadow residual is the unpermuted right-hand side, which a row permutation can make
 orthogonal to the preconditioned residual; a solver given `precs` uses the one supplied.
 
