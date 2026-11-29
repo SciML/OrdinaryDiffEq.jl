@@ -3,6 +3,7 @@ module DelayDiffEqOrdinaryDiffEqSSPRKExt
 import DelayDiffEq
 using OrdinaryDiffEqSSPRK: KYKSSPRK42
 using DiffEqBase: calculate_residuals
+using LinearAlgebra: axpy!, dot, norm
 using RecursiveArrayTools: copyat_or_push!
 using SciMLBase: isinplace
 
@@ -37,8 +38,21 @@ function DelayDiffEq.history_residual(residual, integrator, ::KYKSSPRK42)
     return max(residual, opts.internalnorm(atmp, t))
 end
 
-# A slope-only update can leave the state residual unchanged. That would add
-# a zero column to the Anderson least-squares system built from state residuals.
-DelayDiffEq.can_accelerate_history(cache, ::KYKSSPRK42) = cache.dz != cache.dzold
+function DelayDiffEq.can_accelerate_history(cache, ::KYKSSPRK42)
+    (; dz, dzold, Q, history) = cache
+    dz == dzold && return false
+    (iszero(history) || size(Q, 2) == 1) && return true
+
+    # The residual difference must add an independent direction to the QR
+    # system. Checking the full span is conservative when the oldest column
+    # would be dropped before adding the new one.
+    column = collect(vec(dz .- dzold))
+    scale = norm(column)
+    for i in 1:history
+        basis = view(Q, :, i)
+        axpy!(-dot(basis, column), basis, column)
+    end
+    return norm(column) > sqrt(eps(real(one(eltype(Q))))) * scale
+end
 
 end

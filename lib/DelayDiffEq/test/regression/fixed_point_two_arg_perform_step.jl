@@ -71,3 +71,35 @@ end
         end
     end
 end
+
+@testset "KYKSSPRK42 dependent Anderson columns" begin
+    exact(t) = [1 + t, 0.0]
+    dependent_lag(u, p, t) = p
+    feedback(u, h, p, t) = [1 + (h(p, t - p)[1] - (1 + t - p)), 0.0]
+    function feedback!(du, u, h, p, t)
+        du[1] = 1 + (h(p, t - p)[1] - (1 + t - p))
+        du[2] = 0
+        return nothing
+    end
+    lag, dt = 0.25, 0.5
+    abstol = reltol = 1.0e-12
+    for rhs in (feedback, feedback!)
+        @testset "$(nameof(rhs))" begin
+            prob = DDEProblem(
+                rhs, exact(0.0), (p, t) -> exact(t), (0.0, 2.0), lag;
+                dependent_lags = (dependent_lag,)
+            )
+            sol = solve(prob, MethodOfSteps(KYKSSPRK42(); fpsolve = NLAnderson()); dt, abstol, reltol)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.stats.nfpiter > 0
+            accepted_history(p, t) = t <= first(sol.t) ? exact(t) : sol(t)
+            for i in 2:length(sol.t)
+                t = sol.t[i]
+                tol = 10 * (abstol + reltol * (1 + t))
+                @test sol.u[i] ≈ exact(t) atol = tol rtol = 0
+                @test sol.k[i][2] ≈ [1.0, 0.0] atol = tol rtol = 0
+                @test sol.k[i][2] ≈ feedback(sol.u[i], accepted_history, lag, t) atol = tol rtol = 0
+            end
+        end
+    end
+end
