@@ -27,15 +27,25 @@ Adaptive whenever `num_sweeps > 0`. The embedded estimate is the difference betw
 formed from the last two sweeps, which costs a handful of `axpy`s because both
 iterates are already in the cache.
 
-On stiff problems the step update limits how few sweeps can be used. With
-`SDCStepUpdate.Quadrature` on Radau-right nodes the stability function exceeds
-one in the stiff limit until `num_sweeps ≥ num_nodes` for `SDCSweeper.LU` (two
-to five nodes). `SDCSweeper.MIN_SR_S` needs 2, 4, 6 and 7 sweeps on 2, 3, 4 and
-5 nodes at `|λΔt| ≈ 1e8`, and more as `|λΔt|` grows, because its tabulated
-coefficients are only approximately nilpotent. An adaptive solve needs one
-sweep more because the embedded solution is one sweep behind. `SDCSweeper.BE`
-is below one from two sweeps. With `SDCStepUpdate.LastNode`, `LU` and `BE` damp
-the stiff limit completely from the first sweep.
+For scalar decay `u′ = λu`, let `R(z)` be the amplification of a single step with
+`z = λΔt`. A step damps the mode when `|R(z)| < 1`. At `z = -1e8` with 2–5
+Legendre Radau-right nodes and `SDCStepUpdate.Quadrature`, the minimum sweep
+count for damping is `num_nodes` for `SDCSweeper.LU`, 2, 4, 6 and 7 for
+`SDCSweeper.MIN_SR_S`, respectively, and 2 for `SDCSweeper.BE`.
+The tabulated MIN_SR_S coefficients make the stiff-limit iteration matrix
+approximately nilpotent, so more sweeps can be needed at larger `|z|`. With
+`SDCStepUpdate.LastNode` and 2–5 Legendre Radau-right nodes, LU and BE already
+damp the mode at `z = -1e8` after one sweep.
+
+With four equidistant Radau-right nodes and `Quadrature`, two BE sweeps have a
+stiff-limit amplification of `7/6`.
+
+If both the primary and embedded updates must damp the scalar mode at a fixed
+trial step, apply the damping criterion to sweeps `K` and `K-1`. The adaptive
+controller uses their scaled difference and can reduce the trial step. For
+example, with two Legendre Radau-right nodes and two LU sweeps, the adaptive
+quadrature update can solve `u′ = -1e4u` from `u(0) = 1` to `t = 1` by
+reducing an initial `Δt = 1` at `reltol = 1e-5` and `abstol = 1e-8`.
 
 On a `SplitODEProblem` the sweep is semi-implicit: `f1` goes through `QΔ` and a
 nonlinear solve per node as above, while `f2` goes through the strictly lower

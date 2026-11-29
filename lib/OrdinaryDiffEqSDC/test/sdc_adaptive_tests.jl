@@ -101,6 +101,22 @@ end
     @test many.stats.nsolve < few.stats.nsolve / 10
 end
 
+@testset "SDC adaptive LU reduces a stiff trial step" begin
+    λ = -1.0e4
+    prob = ODEProblem((u, p, t) -> λ * u, 1.0, (0.0, 1.0))
+    alg = SDC(
+        num_nodes = 2, num_sweeps = 2, sweeper = SDCSweeper.LU,
+        node_type = SDCNodes.Legendre, quad_type = SDCQuadrature.RadauRight,
+        step_update = SDCStepUpdate.Quadrature
+    )
+    sol = solve(prob, alg; dt = 1.0, reltol = 1.0e-5, abstol = 1.0e-8)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == last(prob.tspan)
+    @test sol.stats.nreject > 0
+    @test abs(sol.u[end] - exp(λ * last(prob.tspan))) < 1.0e-8
+    @test maximum(abs(u - exp(λ * t)) for (u, t) in zip(sol.u, sol.t)) < 1.0e-5
+end
+
 @testset "SDC rejects a step whose node solve failed" begin
     # Only defined for u > -1000, which a diverged Newton iterate leaves far behind.
     f!(du, u, p, t) = (du[1] = -100 * u[1]^3 + 1.0e-3 * sqrt(u[1] + 1000); nothing)
