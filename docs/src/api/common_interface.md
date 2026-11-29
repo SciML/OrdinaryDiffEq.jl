@@ -110,6 +110,11 @@ Filter = x -> x in [
 
 ## Automatic differentiation
 
+OrdinaryDiffEq exports `NoAutoDiff()` for solvers that use derivatives supplied
+by the caller. For example, for a time-dependent problem with
+`Rodas5P(autodiff = NoAutoDiff())`, provide the Jacobian and time derivative
+through the `jac` and `tgrad` callbacks of `ODEFunction`.
+
 ```@autodocs
 Modules = [ADTypes]
 Public = true
@@ -118,6 +123,7 @@ Filter = x -> nameof(x) in (
     :AutoFiniteDiff,
     :AutoForwardDiff,
     :AutoSparse,
+    :NoAutoDiff,
     :AbstractADType,
     :AbstractSparsityDetector,
     :AbstractColoringAlgorithm,
