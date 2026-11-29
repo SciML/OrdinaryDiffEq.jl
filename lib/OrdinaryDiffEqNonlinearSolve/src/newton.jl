@@ -914,8 +914,10 @@ Row `i` of the last linear residual `r = b - W dz` (`rlin`) still needs a correc
 the iterate is from solving that row. `eᵢ` is estimated as `maxₖ |(W zₖ)ᵢ| s` for up to three
 fixed pseudorandom `zₖ = ξₖ ./ (weight s)`, `ξₖ` uniform in `[-1, 1]` and `s = ‖1 ./ weight‖`.
 Each probe only raises the estimate, so the check stops at the first probe that passes: one
-product of `W` per converged solve unless a row looks unresolved. A defect above one tolerance
-after three probes, or a zero, subnormal or nonfinite row estimate, throws.
+product of `W` per converged solve unless a row looks unresolved. A row with `rᵢ` exactly zero
+is resolved whatever its estimate, a residual that underflowed to zero included. For any other
+row, a defect above one tolerance after three probes, or a zero, subnormal or nonfinite row
+estimate, throws.
 """
 check_dae_rows(nlcache, integrator) = nothing
 function check_dae_rows(nlcache::NLNewtonCache, integrator)
@@ -949,8 +951,10 @@ function check_dae_rows(nlcache::NLNewtonCache, integrator)
     )
 end
 
-# `|r| / (e s)`, infinite for a zero, subnormal or nonfinite row size `e`; `NaN` propagates.
+# `|r| / (e s)`, zero for `r == 0`, otherwise infinite for a zero, subnormal or nonfinite row
+# size `e`; `NaN` propagates.
 function row_defect(r, e, s)
+    iszero(r) && return zero(e)
     (isfinite(e) && e >= floatmin(e)) || return oftype(e, Inf)
     return abs(r) / e / s
 end

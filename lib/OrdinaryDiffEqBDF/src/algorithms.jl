@@ -653,11 +653,15 @@ const DAE_KRYLOV_LINSOLVE_DOC = """
 - Matrix-free Krylov `linsolve` (`KrylovJL_GMRES()`, `KrylovJL_FGMRES()` or `KrylovJL_BICGSTAB()`,
   in-place problem; see the "Matrix-free Krylov solves of DAEs" section of the BDF docs): every
   linear test measures the residual in one norm, which sees the rows of `F` only at the scale of
-  the largest, so rows scaled orders of magnitude below it are not solved. Without `precs`, a
-  converged Newton solve that left a row unresolved by more than one error tolerance throws an
-  `ErrorException` asking for a row-equilibrating `precs` or a factorization `linsolve`. With a
-  user `precs`, its `Pl` is used as given and nothing is checked, so the solve can return
-  `Success` with a wrong algebraic variable: for `F = [1e20 (u₁ - 1 - t), u₂ - 1 - t]` from
+  the largest, so rows scaled orders of magnitude below it are not solved. **Warning:** without
+  `precs` nothing rescales the rows of `F` (the default preconditioner applies the state weights
+  and may move rows, see "Row matching" in the BDF docs), so the solve needs a preconditioner or
+  well-scaled rows. A converged Newton solve that left a row's residual above what one error
+  tolerance of correction accounts for throws an `ErrorException` asking for a row-equilibrating
+  `precs` or a factorization `linsolve`. This row check bounds each row's residual, not the
+  solution error: nearly dependent rows at very different scales can still return `Success` with
+  a wrong algebraic variable. With a user `precs`, its `Pl` is used as given and nothing is
+  checked, so the solve can return `Success` with a wrong algebraic variable: for `F = [1e20 (u₁ - 1 - t), u₂ - 1 - t]` from
   `u = [1, 1]`, one fixed step of `0.1` with `KrylovJL_GMRES(precs = Returns((I, I)))` returns
   `Success` at `[1.1, 1.0]` (truth `[1.1, 1.1]`). Such a `precs` must equilibrate the rows of
   `F` itself.
