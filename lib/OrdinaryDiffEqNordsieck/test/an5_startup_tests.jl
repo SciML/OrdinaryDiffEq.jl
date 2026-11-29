@@ -60,21 +60,31 @@ end
 
 @testset "AN5 rejection and callback accuracy" begin
     for inplace in (false, true)
-        f = inplace ? ((du, u, p, t) -> (du .= u)) : ((u, p, t) -> u)
+        f = inplace ? lin! : lin
         for modified in (false, true)
-            done = Ref(false)
+            events = Ref(0)
+            rate = modified ? 0.75 : 1.0
             cb = DiscreteCallback(
-                (u, t, it) -> !done[] && t >= 0.2,
-                it -> (done[] = true; u_modified!(it, modified));
+                (u, t, it) -> t == 0.2,
+                it -> begin
+                    events[] += 1
+                    if modified
+                        it.u[1] += 0.75
+                        it.p[1] = -2.0
+                    end
+                    SciMLBase.derivative_discontinuity!(it, modified)
+                end;
                 save_positions = (false, false)
             )
             sol = solve(
-                ODEProblem(f, [1.0], (0.0, 0.4)), AN5();
+                ODEProblem(f, [1.0], (0.0, 0.4), [rate]), AN5();
                 dt = 0.01, callback = cb, tstops = [0.2], reltol = 1.0e-10, abstol = 1.0e-12
             )
             @test SciMLBase.successful_retcode(sol)
             @test sol.t[end] == 0.4
-            @test isapprox(sol.u[end][1], exp(0.4); rtol = 1.0e-6, atol = 1.0e-9)
+            @test events[] == 1
+            exact = modified ? (exp(rate * 0.2) + 0.75) * exp(-2 * 0.2) : exp(0.4)
+            @test isapprox(sol.u[end][1], exact; rtol = 1.0e-6, atol = 1.0e-9)
         end
         f = inplace ? ((du, u, p, t) -> (du .= (1 + t) .* u)) : ((u, p, t) -> (1 + t) .* u)
         for dt in (1.0e-4, 0.01, 0.1)
@@ -89,6 +99,28 @@ end
             end
             @test isapprox(sol.u[end][1], exp(0.4 + 0.4^2 / 2); rtol = 1.0e-6, atol = 1.0e-9)
         end
+    end
+end
+
+@testset "AN5 PID-accepted timestep" begin
+    composite = OrdinaryDiffEqCore.CompositeAlgorithm((JVODE(), AN5()), _ -> 2)
+    for alg in (AN5(), composite), f in (
+                (u, p, t) -> (1 + 20t^4) .* u,
+                (du, u, p, t) -> (du .= (1 + 20t^4) .* u),
+            )
+        prob = ODEProblem(f, [1.0], (0.0, 0.5))
+        integ = init(
+            prob, alg; dt = 1 / 16, reltol = 1.0e-6, abstol = 1.0e-8,
+            controller = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = one)
+        )
+        step!(integ)
+        step!(integ)
+        @test integ.t == 1 / 8
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        @test SciMLBase.unwrap_cache(integ, false).z[1] ≈ integ.u rtol = 8eps(Float64)
+        sol = solve!(integ)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][1] ≈ exp(5 / 8) rtol = 5.0e-5
     end
 end
 
