@@ -150,4 +150,38 @@ end
     endpoint_result = appxtrue(approximate, TestSolution(endpoint_reference))
     @test endpoint_result.u_analytic[end] == approximate.u[end]
     @test endpoint_result.errors[:final] ≈ 0
+
+    for endpoint in (1.0, -1.0)
+        zero_callback = DiscreteCallback(
+            (u, t, integrator) -> t == 0,
+            integrator -> (integrator.u += 1)
+        )
+        query = solve(
+            ODEProblem((u, p, t) -> 0.0, 0.0, (-endpoint / 4, endpoint)),
+            Euler(); dt = endpoint / 4, dense = false, callback = zero_callback,
+            tstops = [0.0], save_start = false
+        )
+        zero_jump = findall(iszero, query.t)
+        query.t[zero_jump] .= 0.0
+        stored = TestSolution(
+            [iszero(t) ? -0.0 : t for t in query.t], copy(query.u), query
+        )
+        result = appxtrue(query, TestSolution(stored))
+        @test query.u[zero_jump] == [0.0, 1.0]
+        @test result.u_analytic[zero_jump] == [0.0, 1.0]
+        @test Set(keys(result.errors)) == Set((:final, :l∞, :l2))
+        @test all(x -> x ≈ 0, values(result.errors))
+    end
+end
+
+@testset "Nested nondense TestSolution alignment" begin
+    problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    reference = solve(problem, Euler(); dt = 0.5, dense = false)
+    query = solve(problem, Euler(); dt = 0.25, dense = false)
+    for inner in (TestSolution(reference), TestSolution(reference.t, reference.u, reference))
+        result = appxtrue(query, TestSolution(TestSolution(inner)))
+        @test result.u_analytic ≈ query.t
+        @test Set(keys(result.errors)) == Set((:final, :l∞, :l2))
+        @test all(x -> x ≈ 0, values(result.errors))
+    end
 end

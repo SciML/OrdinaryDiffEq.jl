@@ -48,15 +48,20 @@ function hasinterp(
     return hi
 end
 function aligned_test_samples(reference, times)
-    reverse = reference.t[end] < reference.t[1]
+    stored = reference
+    while stored isa TestSolution && (stored.t === nothing || stored.u === nothing)
+        stored = stored.interp
+    end
+    reverse = stored.t[end] < stored.t[1]
+    lt = (a, b) -> a != b && isless(a, b)
     occurrence = 0
     return map(eachindex(times)) do i
         t = times[i]
         occurrence = i > firstindex(times) && t == times[i - 1] ? occurrence + 1 : 1
-        first = searchsortedfirst(reference.t, t; rev = reverse)
-        if first <= lastindex(reference.t) && reference.t[first] == t
-            last = searchsortedlast(reference.t, t; rev = reverse)
-            reference.u[min(first + occurrence - 1, last)]
+        first = searchsortedfirst(stored.t, t; lt, rev = reverse)
+        if first <= lastindex(stored.t) && stored.t[first] == t
+            last = searchsortedlast(stored.t, t; lt, rev = reverse)
+            stored.u[min(first + occurrence - 1, last)]
         else
             reference(t)
         end
