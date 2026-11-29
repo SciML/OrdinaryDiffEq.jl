@@ -40,6 +40,7 @@ DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
+DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```
@@ -180,6 +181,7 @@ OrdinaryDiffEqCore.has_autodiff
 OrdinaryDiffEqCore.has_special_newton_error
 OrdinaryDiffEqCore.has_dtnew_modification
 OrdinaryDiffEqCore.dtnew_modification
+OrdinaryDiffEqCore.resumes_dt_after_tstop
 OrdinaryDiffEqCore.has_stiff_interpolation
 OrdinaryDiffEqCore.allows_null_u0
 OrdinaryDiffEqCore.isaposteriori
@@ -311,6 +313,8 @@ OrdinaryDiffEqDifferentiation.issuccess_W
 OrdinaryDiffEqDifferentiation.drain_jvp_count!
 OrdinaryDiffEqDifferentiation.jvp_counter
 OrdinaryDiffEqDifferentiation.set_linear_reltol!
+OrdinaryDiffEqDifferentiation.ScaledResidualTolerance
+OrdinaryDiffEqDifferentiation.linear_residual_converged!
 ```
 
 ## Integrator step, cache construction, and initialization hooks

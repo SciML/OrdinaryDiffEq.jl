@@ -493,11 +493,20 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
         du1 = cache.du1
 
+        # The colorings are fixed to `J`'s stored pattern, so an automatically detected
+        # pattern that grew since `J` was built would be decompressed into the wrong
+        # entries. Fail instead of returning a wrong Jacobian. A partial the check had to
+        # compute uncompressed is already filled and is not differentiated again.
+        # Mirrors `build_J_W`: storage comes from the user's `jac_prototype` or `sparsity`.
+        explicit = integrator.f.jac_prototype !== nothing || integrator.f.sparsity !== nothing
+
         # Compute J_u = dF/du at (du_fixed, uprev)
-        _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
+        check_pattern_stored(alg_member, uf_u, du1, uprev, J_u, explicit) ||
+            _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
 
         # Compute J_du = dF/d(du) at (du_eval, u_fixed)
-        _jacobian!(alg_member, integrator, J_du, uf_du, uf_u.du_fixed, du1, jac_config_du)
+        check_pattern_stored(alg_member, uf_du, du1, uf_u.du_fixed, J_du, explicit) ||
+            _jacobian!(alg_member, integrator, J_du, uf_du, uf_u.du_fixed, du1, jac_config_du)
     end
 
     integrator.stats.njacs += 1
@@ -916,16 +925,19 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     # calculate W
     if isdae && W isa Union{JVPCache, DAEWOperator}
-        # Matrix-free: compute_step! sets the point at each Newton iterate. A
-        # `DAEWOperator` also keeps its concrete form current for `precs`.
+        # Matrix-free: compute_step! sets the point at each Newton iterate. For a `JVPCache`
+        # `cj` costs nothing to refresh, so the operator is never stale; `new_W` only
+        # schedules the `precs` refresh. A `DAEWOperator` also keeps its concrete form
+        # current for `precs`.
         if W isa DAEWOperator && new_jac
             calc_J_dae!(J, lcache.dae_jacobians.J_du, integrator, lcache)
         end
-        if new_W
+        if W isa JVPCache
+            set_dae_jvp_cj!(W, dae_cj(nlsolver, integrator))
+        elseif new_W
             cj = dae_cj(nlsolver, integrator)
             set_dae_jvp_cj!(W, cj)
-            W isa DAEWOperator &&
-                dae_jacobian2W!(W._concrete_form, J, lcache.dae_jacobians.J_du, cj)
+            dae_jacobian2W!(W._concrete_form, J, lcache.dae_jacobians.J_du, cj)
         end
     elseif W isa WOperator
         if isnewton(nlsolver)
@@ -1312,6 +1324,17 @@ as-is.
 end
 @inline _dtgamma_prototype(t, dt, ::Type{T}) where {T} = promote(t, dt)[2]
 
+# The stored values of a freshly allocated sparse W are undefined. LinearSolve
+# inspects them at init to decide whether to drop stored zeros, so leaving them
+# uninitialized makes results depend on previous memory contents. Fill with zeros
+# (not ones) so LinearSolve defers that decision until it sees the computed matrix
+# and can still drop stored zeros of an overestimated sparsity pattern.
+function _similar_W(J)
+    W = similar(J)
+    is_sparse(W) && set_all_nzval!(W, zero(eltype(W)))
+    return W
+end
+
 """
     build_J_W(alg, u, uprev, p, t, dt, f, jac_config, ::Type{uEltypeNoUnits}, ::Val{iip}) -> (J, W)
 
@@ -1348,6 +1371,13 @@ function build_J_W(
         W = f.W_prototype
         J = f.jac_prototype
     elseif f.jac_prototype isa AbstractSciMLOperator
+        # The `WOperator` below is the ODE form `M/(γΔt) - J`; a `DAEFunction` has no mass matrix.
+        f isa DAEFunction && throw(
+            ArgumentError(
+                "A `DAEFunction` `jac_prototype` cannot be a SciMLOperator. For a matrix-free " *
+                    "Newton matrix pass a Krylov `linsolve` instead."
+            )
+        )
         J = deepcopy(f.jac_prototype)
         if J isa AbstractMatrix
             @assert SciMLBase.has_jac(f) "f needs to have an associated jacobian"
@@ -1371,7 +1401,7 @@ function build_J_W(
         W = similar(J)
         if is_sparse(J)
             set_all_nzval!(J, one(eltype(J)))
-            set_all_nzval!(W, one(eltype(W)))
+            set_all_nzval!(W, zero(eltype(W)))
         else
             fill_stored!(J, one(eltype(J)))
             fill_stored!(W, one(eltype(W)))
@@ -1392,22 +1422,32 @@ function build_J_W(
             J = jacvec
             W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
         end
+    elseif !IIP && f isa DAEFunction && alg.linsolve !== nothing &&
+            !LinearSolve.needs_concrete_A(alg.linsolve)
+        # The matrix-free DAE Newton matrix (`dae_jvp_cache`, `DAEWOperator`) is in place only.
+        throw(
+            ArgumentError(
+                "A `linsolve` that does not need a concrete matrix, such as a Krylov solver, " *
+                    "is supported for a `DAEProblem` only in place. Use an in-place " *
+                    "`DAEProblem`, or a factorization `linsolve` such as the default."
+            )
+        )
     elseif alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
-            concrete_jac(alg) !== nothing && concrete_jac(alg)
+            !(f isa DAEFunction) && concrete_jac(alg) !== nothing && concrete_jac(alg)
         # The linear solver does not need a concrete Jacobian, but the user has
         # asked for one. This will happen when the Jacobian is used in the preconditioner
-        # Thus setup JacVec and a concrete J, using sparsity when possible
+        # Thus setup JacVec and a concrete J, using sparsity when possible. A `DAEFunction`
+        # gets here only in place with a Krylov `linsolve` and `concrete_jac = true`; with a
+        # factorization, `concrete_jac = true` takes the assembled DAE matrix below.
         _f = islin ? (isode ? f.f : f.f1.f) : f
         J = if f.jac_prototype === nothing
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
                     !isnothing(jac_config) ?
-                        convert.(
-                            eltype(u), sparsity_pattern(jac_config[1])
-                        ) :
+                        jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1443,10 +1483,10 @@ function build_J_W(
         elseif f.jac_prototype === nothing
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
-                    !isnothing(jac_config) ? convert.(eltype(u), sparsity_pattern(jac_config[1])) :
+                    !isnothing(jac_config) ? jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1460,14 +1500,14 @@ function build_J_W(
             # DAE W is not built from J - M/(dt·γ) (calc_W returns J or a
             # cj-scaled combination), so no dtgamma promotion applies.
             if IIP
-                similar(J)
+                _similar_W(J)
             elseif J isa StaticMatrix
                 StaticWOperator(J, false)
             else
                 ArrayInterface.lu_instance(J)
             end
         elseif IIP
-            similar(J)
+            _similar_W(J)
         elseif J isa StaticMatrix
             StaticWOperator(J - f.mass_matrix * invdtgamma_prototype, false)
         elseif f.mass_matrix isa MatrixOperator

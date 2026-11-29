@@ -108,13 +108,14 @@ backend `ad`.
 `stats.nf` counts calls to `f`, not cost-equivalent work. A dual-number JVP calls `f` once,
 on a dual input that costs more per call but is still one call. A finite-difference JVP
 evaluates only the perturbed point, its base evaluation having been paid once for the whole
-linearization point and counted by `base_evals_per_jvp_point`. `AutoFiniteDifferences` is
-the one backend `DifferentiationInterface` gives no such reuse, so it keeps its second
-evaluation.
+linearization point and counted by `base_evals_per_jvp_point`. A centered `AutoFiniteDiff`
+JVP does not use the base evaluation and evaluates both perturbed points, and
+`AutoFiniteDifferences` is the one backend `DifferentiationInterface` gives no such reuse,
+so both cost two evaluations.
 """
 function rhs_evals_per_jvp(ad)
     ad = ad isa AutoSparse ? ADTypes.dense_ad(ad) : ad
-    return ad isa ADTypes.AutoFiniteDifferences ? 2 : 1
+    return ad isa ADTypes.AutoFiniteDifferences || is_central_finite_diff(ad) ? 2 : 1
 end
 
 """
@@ -149,9 +150,10 @@ function drain_jvp_count!(integrator, alg, W)
     n, nbase = J.njvps, J.nbase_evals
     J.njvps, J.nbase_evals = 0, 0
     (n == 0 && nbase == 0) && return nothing
-    OrdinaryDiffEqCore.increment_nf!(
-        integrator.stats, rhs_evals_per_jvp(alg_autodiff(alg)) * n + nbase
-    )
+    # A user-supplied `jvp` is applied directly, so no stencil multiplies its calls.
+    per_product = J.jvp_op isa Union{DIPushforward, DAEPushforward, DAESplitPushforward} ?
+        rhs_evals_per_jvp(alg_autodiff(alg)) : 1
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, per_product * n + nbase)
     return nothing
 end
 
@@ -371,17 +373,32 @@ one otherwise.
 pushforwards_per_product(::Any) = 1
 pushforwards_per_product(::DAESplitPushforward) = 2
 
+# Forward finite differences destabilize stiff DAEs such as Robertson's, so the finite-difference
+# backend of a matrix-free DAE Newton matrix is restricted to the centered stencil.
+is_central_finite_diff(ad) = ad isa AutoFiniteDiff && ad.fdtype isa Val{:central}
+
 """
     dae_jvp_cache(f::DAEFunction, u, p, t; autodiff) -> JVPCache
 
 Matrix-free DAE Newton matrix `∂F/∂u + cj * ∂F/∂(du)`. A `DAEFunction` has no mass
 matrix, so the ODE form `WOperator(mass_matrix, γ, J)` does not apply; this operator is
 the whole `W`. An AD backend applies it as one pushforward of a `DAENewtonResidual`, which
-is exact for any `cj`; a finite-difference backend uses a `DAESplitPushforward`.
+is exact for any `cj`; a finite-difference backend, which must be centered
+(`AutoFiniteDiff(fdtype = Val(:central))`), uses a `DAESplitPushforward`. Other
+finite-difference backends throw an `ArgumentError`.
 """
 function dae_jvp_cache(f::DAEFunction, u, p, t; autodiff)
     autodiff = autodiff isa AutoSparse ? ADTypes.dense_ad(autodiff) : autodiff
     @assert DI.check_inplace(autodiff) "AD backend $(autodiff) doesn't support in-place problems."
+    is_central_finite_diff(autodiff) || !(autodiff isa Union{AutoFiniteDiff, ADTypes.AutoFiniteDifferences}) ||
+        throw(
+        ArgumentError(
+            "A matrix-free Newton matrix for a DAE supports finite differences only with " *
+                "`AutoFiniteDiff(fdtype = Val(:central))`; forward differences destabilize " *
+                "stiff DAEs such as Robertson's. Use `AutoForwardDiff()` or a concrete " *
+                "`linsolve`, or pass `autodiff = $(autodiff)` with a centered stencil."
+        )
+    )
     res = similar(u)
     cj = Ref(one(eltype(u)))
     op = if autodiff isa Union{AutoFiniteDiff, ADTypes.AutoFiniteDifferences}

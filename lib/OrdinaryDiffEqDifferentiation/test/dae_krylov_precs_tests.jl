@@ -1,5 +1,5 @@
 using OrdinaryDiffEqDifferentiation, SparseArrays, LinearAlgebra, Random, Test
-using OrdinaryDiffEqDifferentiation: dae_W_placeholder, weight_left, weight_right
+using OrdinaryDiffEqDifferentiation: dae_W_placeholder
 
 const SAExt = Base.get_extension(
     OrdinaryDiffEqDifferentiation, :OrdinaryDiffEqDifferentiationSparseArraysExt
@@ -42,22 +42,4 @@ permutations_of(n) = n == 1 ? [[1]] :
     A = sparse([1, 2, 1], [1, 1, 2], ones(3), 2, 2)
     @test Matrix(dae_W_placeholder(A)) == [0 1; 1 0]
     @test Matrix(dae_W_placeholder(sparse(Float64[1 1; 1 1]))) == I
-end
-
-@testset "Residual weights composed with a user preconditioner" begin
-    rng = Xoshiro(1)
-    n = 5
-    w = 1 .+ 9 .* rand(rng, n)
-    Pl = lu(rand(rng, n, n) + n * I)
-    Pr = lu(UpperTriangular(rand(rng, n, n)) + 2I)
-    x = randn(rng, n)
-    left = weight_left(Pl, w)
-    right = weight_right(Pr, w)
-    @test ldiv!(similar(x), left, x) ≈ w .* (Pl \ x)
-    @test ldiv!(similar(x), right, x) ≈ Pr \ (x ./ w)
-    @test ldiv!(left, copy(x)) ≈ w .* (Pl \ x)
-    @test ldiv!(right, copy(x)) ≈ Pr \ (x ./ w)
-    @test eltype(left) == eltype(right) == Float64
-    @test ldiv!(similar(x), weight_left(I, w), x) ≈ w .* x
-    @test weight_right(I, w) == Diagonal(w)
 end
