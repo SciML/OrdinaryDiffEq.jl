@@ -260,18 +260,18 @@ end
 # `f` is evaluated away from the original bracket endpoints because the integrator
 # returns the stored state there, independent of the partials of `t`.
 function DiffEqBase.find_root(
-        f, tup::Tuple{D, D}, rootfind::SciMLBase.RootfindOpt
+        f, tup::Tuple{D, D}, rootfind::SciMLBase.RootfindOpt; kwargs...
     ) where {T, V <: AbstractFloat, N, D <: ForwardDiff.Dual{T, V, N}}
-    generic() = invoke(DiffEqBase.find_root, Tuple{Any, Any, SciMLBase.RootfindOpt}, f, tup, rootfind)
+    generic() = invoke(DiffEqBase.find_root, Tuple{Any, Any, SciMLBase.RootfindOpt}, f, tup, rootfind; kwargs...)
     primal(t, p = nothing) = ForwardDiff.value(f(D(t)))
     t0, t1 = ForwardDiff.value(tup[1]), ForwardDiff.value(tup[2])
-    tv = DiffEqBase.find_root(primal, (t0, t1), rootfind)
+    tv = DiffEqBase.find_root(primal, (t0, t1), rootfind; kwargs...)
     N == 0 && return D(tv)
     te = tv
     if te == t0 || te == t1
         other = rootfind == SciMLBase.LeftRootFind ? SciMLBase.RightRootFind :
             SciMLBase.LeftRootFind
-        te = DiffEqBase.find_root(primal, (t0, t1), other)
+        te = DiffEqBase.find_root(primal, (t0, t1), other; kwargs...)
         (te == t0 || te == t1) && return generic()
     end
 
