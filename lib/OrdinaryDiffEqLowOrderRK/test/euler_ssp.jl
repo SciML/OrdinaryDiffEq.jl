@@ -23,18 +23,18 @@ end
 
 @testset "Threaded Euler" begin
     without_polyester = """
-        using OrdinaryDiffEqLowOrderRK, Test
-        import FastBroadcast
+    using OrdinaryDiffEqLowOrderRK, Test
+    import FastBroadcast
 
-        f!(du, u, p, t) = fill!(du, 0.5)
-        prob = ODEProblem(f!, fill(1.0, 65536), (0.0, 1.0))
-        err = try
-            solve(prob, Euler(thread = FastBroadcast.Threaded()); dt = 0.125)
-        catch exception
-            exception
-        end
-        @test err isa MethodError && err.f === FastBroadcast.fast_materialize_threaded!
-        """
+    f!(du, u, p, t) = fill!(du, 0.5)
+    prob = ODEProblem(f!, fill(1.0, 65536), (0.0, 1.0))
+    err = try
+        solve(prob, Euler(thread = FastBroadcast.Threaded()); dt = 0.125)
+    catch exception
+        exception
+    end
+    @test err isa MethodError && err.f === FastBroadcast.fast_materialize_threaded!
+    """
     project = dirname(Base.active_project())
     child = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $without_polyester`
     @test success(child)
