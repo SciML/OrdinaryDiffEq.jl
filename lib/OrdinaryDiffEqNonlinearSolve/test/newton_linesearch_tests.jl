@@ -49,6 +49,25 @@ using SciMLBase: successful_retcode
         @test only(sol.u[end]) ≈ 1.0
     end
 
+    @testset "Custom step with tied trial merits (return_merit = $return_merit)" for return_merit in (true, false)
+        f!(du, u, p, t) = (du[1] = 1 + 4u[1]^3 - 4u[1]^2)
+        prob = ODEProblem(f!, [0.0], (0.0, 1.0))
+        function search(ϕ, dϕ, ϕdϕ, initial_step, ϕ0, dϕ0)
+            step = initial_step / 2
+            merit = ϕ(step)
+            ϕ(initial_step)
+            return step, return_merit ? merit : nothing
+        end
+
+        sol = solve(
+            prob, ImplicitEuler(; nlsolve = NLNewton(; relax = search));
+            dt = 1.0, adaptive = false
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) ≈ 0.5
+    end
+
     @testset "Nonfinite full trial permits damping" begin
         f!(du, u, p, t) = (du[1] = u[1] > 0.75 ? NaN : 1 - 2u[1]^2)
         prob = ODEProblem(f!, [0.0], (0.0, 1.0))
