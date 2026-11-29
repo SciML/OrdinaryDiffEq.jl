@@ -1486,6 +1486,12 @@ end
 @inline rkv76iia_allfinite(value) = true
 
 @inline rkv76iia_replace_nonfinite(value::Number, retry) = isfinite(value) ? value : retry
+@inline function rkv76iia_replace_nonfinite(value::Complex, retry::Complex)
+    return complex(
+        rkv76iia_replace_nonfinite(real(value), real(retry)),
+        rkv76iia_replace_nonfinite(imag(value), imag(retry))
+    )
+end
 @inline rkv76iia_replace_nonfinite(values::AbstractArray, retry) =
     map(rkv76iia_replace_nonfinite, values, retry)
 

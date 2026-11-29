@@ -205,6 +205,20 @@ end
     end
 end
 
+@testset "RKV76IIa dense interpolation of complex rates" begin
+    for lazy in (Val(true), Val(false))
+        alg = RKV76IIa(; lazy)
+        rate(t) = complex(2.0e305, 1.0e-200) * (1 - t)
+        scalar = ODEProblem((u, p, t) -> rate(t), 0.0 + 0.0im, (0.0, 1.0))
+        inplace = ODEProblem((du, u, p, t) -> fill!(du, rate(t)), ComplexF64[0], (0.0, 1.0))
+        for prob in (scalar, inplace)
+            derivative = first(solve(prob, alg; dt = 1.0, adaptive = false)(0.875, Val{2}))
+            @test real(derivative) ≈ -2.0e305 rtol = 1.0e-9
+            @test imag(derivative) ≈ -1.0e-200 rtol = 1.0e-9
+        end
+    end
+end
+
 let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     eager = RKV76IIa(lazy = Val{false}())
     for alg in (
