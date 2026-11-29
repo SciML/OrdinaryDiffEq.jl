@@ -3,7 +3,7 @@ using JET
 
 run_qa(
     StochasticDiffEqHighOrder;
-    jet_kwargs = (; target_defined_modules = true),
+    reexports_allow = union(public_api_names(StochasticDiffEqCore), (:StochasticDiffEqCore,)),
     explicit_imports = true,
     ei_kwargs = (
         # `@..` is owned by FastBroadcast but reexported through DiffEqBase, and

@@ -44,6 +44,25 @@ function isesdirk(
     return true
 end
 
+# Methods with an explicit first stage recover `z₁` from the FSAL derivative
+# rather than solving for it, which under a mass matrix needs `M⁻¹`. That is
+# done elementwise (see `_z_from_dtf`), so these are restricted to diagonal `M`;
+# Core's `solve` throws a pointed error for anything else. The implicit-first-stage
+# SDIRKs solve for `z₁` and keep general mass-matrix support, and so does Trapezoid,
+# whose own step folds `M * uprev` into the stage equation instead of recovering `z₁`.
+function only_diagonal_mass_matrix(
+        ::Union{
+            KenCarp3, KenCarp4, KenCarp47, KenCarp5, KenCarp58,
+            Kvaerno3, Kvaerno4, Kvaerno5,
+            ESDIRK325L2SA, ESDIRK436L2SA2, ESDIRK437L2SA, ESDIRK547L2SA2,
+            ESDIRK54I8L2SA, ESDIRK659L2SA,
+            TRBDF2, CFNLIRK3,
+            ARS222, ARS232, ARS343, ARS443, BHR553,
+        }
+    )
+    return true
+end
+
 alg_adaptive_order(alg::Trapezoid) = 1
 alg_adaptive_order(alg::ImplicitMidpoint) = 1
 alg_adaptive_order(alg::ImplicitEuler) = 0
@@ -91,8 +110,10 @@ isesdirk(alg::BHR553) = true
 # usually direct. The `hasproperty` fallback is for downstream algorithms that
 # reuse `ESDIRKIMEXCache` (e.g. OrdinaryDiffEqBDF's `ABDF2`, which uses the
 # Implicit Euler tableau as a starter step via `cache.eulercache`) without
-# carrying a `predictor` field of their own — `Predictor.Trivial` matches the
-# zero-seed branch they already take through the `alg isa Union{...}` gates.
+# carrying a `predictor` field of their own. Those callers report `Trivial`, but
+# the stage-1 seed in `generic_imex_perform_step.jl` re-checks `hasproperty` to
+# give them the linear bootstrap seed that preserves their convergence order,
+# rather than the zero seed a genuine `Trivial` request selects.
 _predictor(alg) = hasproperty(alg, :predictor) ? alg.predictor : Predictor.Trivial
 
 # The interpolant predictors use the Hermite power form; a method with a custom

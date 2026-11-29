@@ -1,6 +1,7 @@
 using OrdinaryDiffEq, DiffEqDevTools, Test
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqBDF
 import OrdinaryDiffEqExplicitTableaus
 
 prob = prob_ode_linear
@@ -24,11 +25,11 @@ T = Float32
 u0 = T.([1.0; 0.0; 0.0])
 
 tspan = T.((0, 70))
-prob = remake(prob, u0 = u0, tspan = tspan)
+prob = remake(prob; u0, tspan)
 @test_nowarn solve(prob, Euler(); dt = T(0.0001))
 
 tspan = T.((2000, 2100))
-prob = remake(prob, tspan = tspan)
+prob = remake(prob; tspan)
 # set maxiters to prevent infinite loop on test failure
 @test solve(prob, Euler(); dt = T(0.0001), maxiters = 10).retcode ==
     SciMLBase.ReturnCode.MaxIters
@@ -53,7 +54,8 @@ using LinearAlgebra
 function f(du, u, p, t)
     du[1] = -p[1] * u[1] + p[2] * u[2] * u[3]
     du[2] = p[1] * u[1] - p[2] * u[2] * u[3] - p[3] * u[2] * u[2]
-    return du[3] = u[1] + u[2] + u[3] - 1.0
+    du[3] = u[1] + u[2] + u[3] - 1.0
+    return
 end
 M = Diagonal([1, 1, 0])
 p = [0.04, 10^4, 3.0e7]
@@ -88,3 +90,82 @@ let
         @test SciMLBase.successful_retcode(solve(prob, DefaultODEAlgorithm()))
     end
 end
+
+# https://github.com/SciML/DifferentialEquations.jl/issues/908
+# Automatic initial dt for DAEProblem on a reversed tspan must have tdir sign.
+@testset "DAE reversed tspan automatic initdt (#908)" begin
+    function dae_lin!(resid, du, u, p, t)
+        resid[1] = du[1] + u[1]
+        resid[2] = u[2] - u[1]
+        return nothing
+    end
+    u0b = [exp(-5), exp(-5)]
+    du0b = [-exp(-5), -exp(-5)]
+    prob_b = DAEProblem(
+        dae_lin!, du0b, u0b, (5.0, 0.0); differential_vars = [true, false]
+    )
+    for alg in (DImplicitEuler(), DABDF2(), DFBDF())
+        # Core #908 regression: auto initdt must be negative for tspan[1] > tspan[2].
+        integ = init(prob_b, alg)
+        @test integ.dt < 0
+        # Tighter tols so endpoint accuracy is not confounded with default adaptive error.
+        sol = solve(prob_b, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 0.0
+        @test sol.u[end][1] ≈ 1.0 atol = 1.0e-2
+    end
+end
+
+# https://github.com/SciML/OrdinaryDiffEq.jl/issues/1404
+# OOP initdt must route through DiffEqBase.NAN_CHECK (not nested any(isnan, ·))
+# so custom array types can overload it, matching the IIP intent.
+@testset "OOP initdt NaN handling (#1404)" begin
+    f_nan(u, p, t) = [NaN]
+    prob = ODEProblem(f_nan, [1.0], (0.0, 1.0))
+    sol = solve(prob, Tsit5())
+    # NAN_CHECK triggers early exit with dtmin; subsequent stepping aborts as
+    # Unstable (tiny dt). Must not MethodError on any(isnan, ·).
+    @test sol.retcode in (ReturnCode.DtNaN, ReturnCode.Unstable)
+
+    f_ok(u, p, t) = -u
+    sol_ok = solve(ODEProblem(f_ok, [1.0], (0.0, 1.0)), Tsit5())
+    @test SciMLBase.successful_retcode(sol_ok)
+end
+
+@testset "Initial dt probe respects the first tstop" begin
+    for (tspan, tstop) in (((0.0, 10.0), 1.0e-3), ((10.0, 0.0), 9.999))
+        tdir = sign(tspan[2] - tspan[1])
+        for stop_keyword in (:tstops, :d_discontinuities)
+            options = NamedTuple{(stop_keyword,)}(([tstop],))
+            for isinplace in (false, true)
+                evaluated = Float64[]
+                f = if isinplace
+                    (du, u, p, t) -> (push!(p, t); du .= -u)
+                else
+                    (u, p, t) -> (push!(p, t); -u)
+                end
+                prob = ODEProblem(f, [1.0], tspan, evaluated)
+                init(prob, Tsit5(); options...)
+                @test maximum(tdir .* (evaluated .- tstop)) <= 0
+            end
+        end
+    end
+end
+
+# https://github.com/SciML/OrdinaryDiffEq.jl/issues/4601
+function lorenz!(du, u, p, t)
+    du[1] = 10 * (u[2] - u[1])
+    du[2] = u[1] * (28 - u[3]) - u[2]
+    du[3] = u[1] * u[2] - (8 / 3) * u[3]
+    return nothing
+end
+dt32 = init(ODEProblem(lorenz!, Float32[1, 0, 0], (0.0f0, 1.0f0)), Tsit5()).dt
+dt64 = init(ODEProblem(lorenz!, [1.0, 0.0, 0.0], (0.0, 1.0)), Tsit5()).dt
+@test dt32 ≈ dt64 rtol = 1.0e-4
+relax!(du, u, p, t) = (du .= 1 .- u; nothing)
+dt32 = init(ODEProblem(relax!, Float32[0], (0.0f0, 1.0f0)), Tsit5()).dt
+dt64 = init(ODEProblem(relax!, [0.0], (0.0, 1.0)), Tsit5()).dt
+@test dt32 ≈ dt64 rtol = 1.0e-4
+# A refined step still below machine epsilon falls back to the default.
+stiff_decay = ODEProblem((du, u, p, t) -> (du .= -1.0e16 .* u; nothing), [1.0], (0.0, 1.0))
+@test init(stiff_decay, Rodas5P()).dt == 1.0e-6

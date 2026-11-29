@@ -6,6 +6,29 @@
 #   d₂ uses max(|Δf±ΔgMax|)/sk instead of Δf/sk
 # =============================================================================
 
+# Coerce `a == b` to a scalar `Bool`. Some array wrappers (notably PyCall
+# `PyObject` of arrays — JuliaPy/PyCall.jl#900) return `Vector{Bool}` from `==`,
+# which is not valid in a boolean context. See OrdinaryDiffEq.jl#1402.
+@inline function _bool_equal(a, b)
+    r = a == b
+    return r isa Bool ? r : all(r)
+end
+
+# A first guess below machine epsilon falls back only if the refined step is tiny too, so a
+# well-scaled Float32 problem keeps its refined step.
+function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
+    _tType = typeof(dt)
+    if tiny_first && (!isfinite(dt) || abs(dt) < 10eps(_tType) * oneunit(_tType))
+        result_dt = tdir * max(smalldt, dtmin)
+        @SciMLMessage(
+            lazy"Initial timestep too small (near machine epsilon), using default: dt = $(result_dt)",
+            integrator.opts.verbose, :dt_epsilon
+        )
+        return result_dt
+    end
+    return dt
+end
+
 @muladd function _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, noise_prototype, order, integrator
@@ -135,9 +158,9 @@
     =#
 
     ftmp = nothing
-    if prob.f.mass_matrix != I && (
+    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
             !(prob.f isa DynamicalODEFunction) ||
-                any(mm != I for mm in prob.f.mass_matrix)
+                any(!_is_identity_massmatrix, prob.f.mass_matrix)
         )
         ftmp = zero(f₀)
         try
@@ -206,17 +229,7 @@
     #   dt₀ = convert(_tType,oneunit_tType*(d₀/d₁)/100)
     # end
     dt₀ = min(dt₀, dtmax_tdir)
-
-    if typeof(one(_tType)) <: AbstractFloat && dt₀ < 10eps(_tType) * oneunit(_tType)
-        # This catches Andreas' non-singular example
-        # should act like it's singular
-        result_dt = tdir * max(smalldt, dtmin)
-        @SciMLMessage(
-            lazy"Initial timestep too small (near machine epsilon), using default: dt = $(result_dt)",
-            integrator.opts.verbose, :dt_epsilon
-        )
-        return result_dt
-    end
+    tiny_first = typeof(one(_tType)) <: AbstractFloat && dt₀ < 10eps(_tType) * oneunit(_tType)
 
     dt₀_tdir = tdir * dt₀
 
@@ -232,9 +245,9 @@
     f₁ = zero(f₀)
     f(f₁, u₁, p, t + dt₀_tdir)
 
-    if prob.f.mass_matrix != I && (
+    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
             !(prob.f isa DynamicalODEFunction) ||
-                any(mm != I for mm in prob.f.mass_matrix)
+                any(!_is_identity_massmatrix, prob.f.mass_matrix)
         )
         integrator.alg.linsolve(ftmp, prob.f.mass_matrix, f₁, false)
         copyto!(f₁, ftmp)
@@ -242,8 +255,12 @@
 
     # Constant zone before callback
     # Just return first guess
-    # Avoids AD issues
-    length(u0) > 0 && f₀ == f₁ && return tdir * max(dtmin, 100dt₀)
+    # Avoids AD issues.
+    # `==` is not guaranteed to return `Bool` (e.g. PyCall `PyObject` arrays
+    # return `Vector{Bool}` — JuliaPy/PyCall.jl#900 / OrdinaryDiffEq.jl#1402).
+    # Coerce array-valued equality so the boolean context always receives a Bool.
+    length(u0) > 0 && _bool_equal(f₀, f₁) &&
+        return _fallback_if_tiny(tdir * max(dtmin, 100dt₀), tiny_first, tdir, smalldt, dtmin, integrator)
 
     # d₂: fold in diffusion terms when g !== nothing
     if g !== nothing
@@ -283,10 +300,19 @@
             )
         )
     end
-    return tdir * max(dtmin, min(100dt₀, dt₁, dtmax_tdir))
+    return _fallback_if_tiny(
+        tdir * max(dtmin, min(100dt₀, dt₁, dtmax_tdir)), tiny_first, tdir, smalldt, dtmin, integrator
+    )
 end
 
 # ODE iip entry point
+"""
+    ode_determine_initdt(u0, t, tdir, dtmax, abstol, reltol, internalnorm, prob, integrator) -> dt
+
+Compute an automatic initial step size for `prob` using the standard
+Hairer–Nørsett–Wanner heuristic (based on the norms of `f` and its derivative at
+`u0`), respecting `dtmax`, the tolerances, and the integration direction `tdir`.
+"""
 function ode_determine_initdt(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob::SciMLBase.AbstractODEProblem{uType, tType, true},
@@ -353,11 +379,15 @@ end
 
     f₀ = f(u0, p, t)
 
-    if any(x -> any(isnan, x), f₀)
+    # Use the overloadable DiffEqBase.NAN_CHECK hook (same intent as the IIP
+    # isnan(d₁) path) rather than nested any(isnan, ·), which custom array /
+    # field types cannot sensibly overload (OrdinaryDiffEq #1404).
+    if DiffEqBase.NAN_CHECK(f₀)
         @SciMLMessage(
             "First function call produced NaNs. Exiting. Double check that none of the initial conditions, parameters, or timespan values are NaN.",
             integrator.opts.verbose, :init_NaN
         )
+        return tdir * dtmin
     end
 
     inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
@@ -370,17 +400,27 @@ end
     g₀ = nothing
     if g !== nothing
         g₀ = 3g(u0, p, t)
-        if any(x -> any(isnan, x), g₀)
+        if DiffEqBase.NAN_CHECK(g₀)
             @SciMLMessage(
                 "First function call for g produced NaNs. Exiting.",
                 integrator.opts.verbose, :init_NaN
             )
+            return tdir * dtmin
         end
         d₁ = internalnorm(
             max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
         )
     else
         d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
+    end
+
+    # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
+    if isnan(d₁)
+        @SciMLMessage(
+            "First function call produced NaNs. Exiting. Double check that none of the initial conditions, parameters, or timespan values are NaN.",
+            integrator.opts.verbose, :init_NaN
+        )
+        return tdir * dtmin
     end
 
     if d₀ < 1 // 10^(5) || d₁ < 1 // 10^(5)
@@ -396,8 +436,9 @@ end
 
     # Constant zone before callback
     # Just return first guess
-    # Avoids AD issues
-    f₀ == f₁ && return tdir * max(dtmin, 100dt₀)
+    # Avoids AD issues.
+    # See iip path: coerce array-valued `==` (OrdinaryDiffEq.jl#1402).
+    _bool_equal(f₀, f₁) && return tdir * max(dtmin, 100dt₀)
 
     # d₂: fold in diffusion terms when g !== nothing
     if g !== nothing
@@ -450,7 +491,9 @@ end
     tspan = prob.tspan
     init_dt = abs(tspan[2] - tspan[1])
     init_dt = isfinite(init_dt) ? init_dt : oneunit(_tType)
-    return convert(_tType, init_dt * 1 // 10^(6))
+    # Must include tdir so reversed tspans get a negative initial dt
+    # (DifferentialEquations.jl #908).
+    return convert(_tType, tdir * init_dt * 1 // 10^(6))
 end
 
 # RODE/SDE iip entry: folds noise terms into the Hairer-Wanner estimate

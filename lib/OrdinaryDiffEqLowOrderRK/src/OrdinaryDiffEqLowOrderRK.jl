@@ -13,11 +13,11 @@ import OrdinaryDiffEqCore: isfsal, beta2_default, beta1_default,
     OrdinaryDiffEqMutableCache,
     OrdinaryDiffEqConstantCache, @fold,
     @cache, CompiledFloats, alg_cache, CompositeAlgorithm,
-    AutoAlgSwitch, _ode_interpolant, _ode_interpolant!, full_cache,
+    AutoAlgSwitch, _ode_interpolant, _ode_interpolant!,
     accept_step_controller, DerivativeOrderNotPossibleError,
-    du_cache, u_cache, get_fsalfirstlast
+    get_fsalfirstlast
 using SciMLBase: SciMLBase
-import SciMLBase: alg_order, @def, _unwrap_val
+import SciMLBase: alg_order, @def, _unwrap_val, du_cache, full_cache, u_cache
 import MuladdMacro: @muladd
 import FastBroadcast: @..
 import LinearAlgebra: norm
@@ -54,8 +54,12 @@ export Euler, SplitEuler, Heun, Ralston, Midpoint, RK4,
 # these low-order RK steps. Marked public so those references are recognized as
 # a supported extension API rather than internal access.
 @static if VERSION >= v"1.11.0-DEV.469"
-    eval(Expr(:public,
-        :BS3Cache, :BS3ConstantCache, :RK4Cache, :RK4ConstantCache))
+    eval(
+        Expr(
+            :public,
+            :BS3Cache, :BS3ConstantCache, :RK4Cache, :RK4ConstantCache
+        )
+    )
 end
 
 end

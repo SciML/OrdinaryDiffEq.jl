@@ -1,11 +1,10 @@
-using Pkg
+using SciMLTesting
 using SafeTestsets
 
-const TEST_GROUP = get(ENV, "ODEDIFFEQ_TEST_GROUP", "ALL")
+const TEST_GROUP = get(ENV, "GROUP", "ALL")
 
 function activate_qa_env()
-    Pkg.activate(joinpath(@__DIR__, "qa"))
-    return Pkg.instantiate()
+    return activate_group_env(joinpath(@__DIR__, "qa"); parent = [dirname(@__DIR__), joinpath(@__DIR__, "..", "..", "..")])
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
@@ -24,6 +23,22 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SRA3() isa StochasticDiffEqAdaptiveAlgorithm
         @test SOSRA() isa StochasticDiffEqAdaptiveAlgorithm
         @test SOSRA2() isa StochasticDiffEqAdaptiveAlgorithm
+    end
+    @time @safetestset "SRACache SciMLBase cache hooks" include("sra_cache_hooks_tests.jl")
+
+    @time @safetestset "SRA/SRI resize! stage buffers (issue 4720)" begin
+        include("sra_resize_tests.jl")
+    end
+
+    @time @safetestset "SRA1 iip k₁ scale allocation" begin
+        include("sra1_alloc_tests.jl")
+    end
+
+    @time @safetestset "Float32 OOP stages and SRI() Vector OOP" begin
+        include("float32_oop_stages_tests.jl")
+    end
+    @time @safetestset "SRA1 OOP non-diagonal additive noise" begin
+        include("sra1_oop_nondiag_tests.jl")
     end
 end
 

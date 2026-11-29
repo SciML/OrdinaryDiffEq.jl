@@ -21,7 +21,7 @@ import OrdinaryDiffEqCore: ODEIntegrator,
     StochasticDiffEqJumpDiffusionAlgorithm, StochasticDiffEqJumpDiffusionAdaptiveAlgorithm,
     StochasticDiffEqJumpNewtonDiffusionAdaptiveAlgorithm,
     StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMutableCache,
-    beta2_default, beta1_default,
+    CompositeCache, beta2_default, beta1_default,
     qmin_default, qmax_default, qsteady_min_default,
     qsteady_max_default, issplit,
     is_composite_algorithm, perform_step!, handle_callback_modifiers!
@@ -43,8 +43,6 @@ using Adapt: Adapt, adapt
 import DiffEqBase: ODE_DEFAULT_NORM, ODE_DEFAULT_ISOUTOFDOMAIN,
     ODE_DEFAULT_PROG_MESSAGE, ODE_DEFAULT_UNSTABLE_CHECK
 
-using SciMLOperators: MatrixOperator, WOperator
-
 using Logging: Logging
 using SparseArrays: SparseArrays, issparse
 
@@ -53,7 +51,7 @@ using SparseArrays: SparseArrays, issparse
 using DiffEqBase: DEVerbosity
 using SciMLLogging: AbstractVerbosityPreset, Standard
 
-using LinearAlgebra: LinearAlgebra, I, mul!
+using LinearAlgebra: LinearAlgebra, mul!
 using Random: Random
 
 import ForwardDiff.Dual

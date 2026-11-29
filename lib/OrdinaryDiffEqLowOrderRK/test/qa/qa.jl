@@ -2,6 +2,7 @@ using SciMLTesting, OrdinaryDiffEqLowOrderRK, Test
 
 run_qa(
     OrdinaryDiffEqLowOrderRK;
+    reexports_allow = union(public_api_names(SciMLBase), (:SciMLBase,)),
     explicit_imports = true,
     ei_kwargs = (;
         # SciMLBase's has_lazy_interpolation interpolation trait, accessed via its

@@ -22,7 +22,7 @@ using Test
 @testset "Rosenbrock perform_step! Inference Tests" begin
     rosenbrock_solvers = [
         Rosenbrock23(), Rosenbrock32(), RosShamp4(), Veldd4(), Velds4(), GRK4T(), GRK4A(),
-        Rodas3(), Rodas23W(), Rodas3P(), Rodas4(), Rodas42(), Rodas4P(), Rodas4P2(), Rodas5(),
+        Rodas3(), Rodas3d(), Rodas23W(), Rodas3P(), Rodas4(), Rodas42(), Rodas4P(), Rodas4P2(), Rodas5(),
         Rodas5P(), Rodas5Pe(), Rodas5Pr(), Rodas6P(),
     ]
 
@@ -45,7 +45,7 @@ using Test
     n = 25
     mass_matrix = Matrix(Diagonal([ones(n); zeros(n)]))
     dae_prob = ODEProblem(
-        ODEFunction{true, FullSpecialize}(dae_system!; mass_matrix = mass_matrix),
+        ODEFunction{true, FullSpecialize}(dae_system!; mass_matrix),
         ones(2n), (0.0, 1.0)
     )
 
@@ -55,6 +55,11 @@ using Test
         )
         @testset "$label" begin
             for solver in rosenbrock_solvers
+                # Rosenbrock32 rejects singular mass matrices at cache construction.
+                if label == "DAE" && solver isa Rosenbrock32
+                    @test_throws ArgumentError init(prob, solver, dt = 0.05)
+                    continue
+                end
                 @testset "$(typeof(solver).name.name) perform_step! inference" begin
                     integrator = init(
                         prob, solver, dt = 0.05, save_everystep = false,
