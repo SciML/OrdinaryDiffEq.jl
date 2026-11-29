@@ -2,7 +2,7 @@ function initialize!(integrator, cache::AN5ConstantCache)
     integrator.kshortsize = 7
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    increment_nf!(integrator.stats, 1)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -10,14 +10,14 @@ function initialize!(integrator, cache::AN5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return integrator.k[integrator.kshortsize] = integrator.fsallast
 end
 
 @muladd function perform_step!(integrator, cache::AN5ConstantCache, repeat_step = false)
-    @unpack t, dt, uprev, u, f, p, differential_vars = integrator
-    @unpack z, l, m, c_LTE, dts, tsit5tab = cache
+    (; t, dt, uprev, u, f, p, differential_vars) = integrator
+    (; z, l, m, c_LTE, dts, tsit5tab) = cache
     # handle callbacks, rewind back to order one.
-    if integrator.u_modified
+    if integrator.derivative_discontinuity
         cache.order = 1
     end
     # Nordsieck form needs to build the history vector
@@ -27,18 +27,24 @@ end
         cache.order = 4
         z[1] = integrator.uprev
         z[2] = integrator.k[1] * dt
-        z[3] = ode_interpolant(t, dt, nothing, nothing, integrator.k, tsit5tab, nothing,
-            Val{2}, differential_vars) * dt^2 / 2
-        z[4] = ode_interpolant(t, dt, nothing, nothing, integrator.k, tsit5tab, nothing,
-            Val{3}, differential_vars) * dt^3 / 6
-        z[5] = ode_interpolant(t, dt, nothing, nothing, integrator.k, tsit5tab, nothing,
-            Val{4}, differential_vars) * dt^4 / 24
+        z[3] = ode_interpolant(
+            zero(t), dt, nothing, nothing, integrator.k, tsit5tab, nothing,
+            Val{2}, differential_vars
+        ) * dt^2 / 2
+        z[4] = ode_interpolant(
+            zero(t), dt, nothing, nothing, integrator.k, tsit5tab, nothing,
+            Val{3}, differential_vars
+        ) * dt^3 / 6
+        z[5] = ode_interpolant(
+            zero(t), dt, nothing, nothing, integrator.k, tsit5tab, nothing,
+            Val{4}, differential_vars
+        ) * dt^4 / 24
         z[6] = zero(cache.z[6])
         fill!(dts, dt)
         perform_predict!(cache)
         cache.Δ = integrator.u - integrator.uprev
         update_nordsieck_vector!(cache)
-        if integrator.opts.adaptive && integrator.EEst >= one(integrator.EEst)
+        if integrator.opts.adaptive && get_EEst(integrator) >= one(get_EEst(integrator))
             cache.order = 1
         end
     else
@@ -67,9 +73,10 @@ end
             atmp = calculate_residuals(
                 cache.Δ, uprev, integrator.u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
-                t)
-            integrator.EEst = integrator.opts.internalnorm(atmp, t) * cache.c_LTE
-            if integrator.EEst > one(integrator.EEst)
+                t
+            )
+            set_EEst!(integrator, integrator.opts.internalnorm(atmp, t) * cache.c_LTE)
+            if get_EEst(integrator) > one(get_EEst(integrator))
                 for i in 1:5
                     dts[i] = dts[i + 1]
                 end
@@ -100,39 +107,51 @@ function initialize!(integrator, cache::AN5Cache)
     integrator.k[6] = cache.tsit5cache.k6
     integrator.k[7] = cache.tsit5cache.k7
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::AN5Cache, repeat_step = false)
-    @unpack t, dt, uprev, u, f, p, uprev2, differential_vars = integrator
-    @unpack z, l, m, c_LTE, dts, tmp, ratetmp, atmp, tsit5cache = cache
+    (; t, dt, uprev, u, f, p, uprev2, differential_vars) = integrator
+    (; z, l, m, c_LTE, dts, tmp, ratetmp, atmp, tsit5cache) = cache
     # handle callbacks, rewind back to order one.
-    if integrator.u_modified
+    if integrator.derivative_discontinuity
         cache.order = 1
     end
     # Nordsieck form needs to build the history vector
     if cache.order == 1
         ## Start the Nordsieck vector in two shots!
+        if cache.resize_restart
+            copyto!(integrator.uprev, integrator.u)
+            f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
+            increment_nf!(integrator.stats, 1)
+            cache.resize_restart = false
+        end
         perform_step!(integrator, tsit5cache, repeat_step)
         copyto!(tmp, integrator.u)
         cache.order = 4
-        @.. broadcast=false z[1]=integrator.uprev
-        @.. broadcast=false z[2]=integrator.k[1] * dt
-        ode_interpolant!(z[3], t, dt, nothing, nothing, integrator.k, tsit5cache, nothing,
-            Val{2}, differential_vars)
-        ode_interpolant!(z[4], t, dt, nothing, nothing, integrator.k, tsit5cache, nothing,
-            Val{3}, differential_vars)
-        ode_interpolant!(z[5], t, dt, nothing, nothing, integrator.k, tsit5cache, nothing,
-            Val{4}, differential_vars)
-        @.. broadcast=false z[3]=z[3] * dt^2 / 2
-        @.. broadcast=false z[4]=z[4] * dt^3 / 6
-        @.. broadcast=false z[5]=z[5] * dt^4 / 24
+        @.. broadcast = false z[1] = integrator.uprev
+        @.. broadcast = false z[2] = integrator.k[1] * dt
+        ode_interpolant!(
+            z[3], zero(t), dt, nothing, nothing, integrator.k, tsit5cache, nothing,
+            Val{2}, differential_vars
+        )
+        ode_interpolant!(
+            z[4], zero(t), dt, nothing, nothing, integrator.k, tsit5cache, nothing,
+            Val{3}, differential_vars
+        )
+        ode_interpolant!(
+            z[5], zero(t), dt, nothing, nothing, integrator.k, tsit5cache, nothing,
+            Val{4}, differential_vars
+        )
+        @.. broadcast = false z[3] = z[3] * dt^2 / 2
+        @.. broadcast = false z[4] = z[4] * dt^3 / 6
+        @.. broadcast = false z[5] = z[5] * dt^4 / 24
         fill!(z[6], 0)
         fill!(dts, dt)
         perform_predict!(cache)
-        @.. broadcast=false cache.Δ=integrator.u - integrator.uprev
+        @.. broadcast = false cache.Δ = integrator.u - integrator.uprev
         update_nordsieck_vector!(cache)
-        if integrator.opts.adaptive && integrator.EEst >= one(integrator.EEst)
+        if integrator.opts.adaptive && get_EEst(integrator) >= one(get_EEst(integrator))
             cache.order = 1
         end
     else
@@ -144,7 +163,7 @@ end
         dts[1] = dt
         # Rescale
         dt != dts[2] && nordsieck_rescale!(cache)
-        @.. broadcast=false integrator.k[1]=z[2] / dt
+        @.. broadcast = false integrator.k[1] = z[2] / dt
         # Perform 5th order Adams method in Nordsieck form
         perform_predict!(cache)
         calc_coeff!(cache)
@@ -161,9 +180,10 @@ end
         if integrator.opts.adaptive
             calculate_residuals!(
                 atmp, cache.Δ, uprev, integrator.u, integrator.opts.abstol,
-                integrator.opts.reltol, integrator.opts.internalnorm, t)
-            integrator.EEst = integrator.opts.internalnorm(atmp, t) * cache.c_LTE
-            if integrator.EEst > one(integrator.EEst)
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            set_EEst!(integrator, integrator.opts.internalnorm(atmp, t) * cache.c_LTE)
+            if get_EEst(integrator) > one(get_EEst(integrator))
                 for i in 1:5
                     dts[i] = dts[i + 1]
                 end
@@ -177,7 +197,7 @@ end
 
         ################################### Finalize
 
-        @.. broadcast=false integrator.k[2]=cache.z[2] / dt
+        @.. broadcast = false integrator.k[2] = cache.z[2] / dt
     end
     return nothing
 end
@@ -186,7 +206,7 @@ function initialize!(integrator, cache::JVODEConstantCache)
     integrator.kshortsize = 7
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    increment_nf!(integrator.stats, 1)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -194,18 +214,19 @@ function initialize!(integrator, cache::JVODEConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return integrator.k[integrator.kshortsize] = integrator.fsallast
 end
 
 @muladd function perform_step!(integrator, cache::JVODEConstantCache, repeat_step = false)
-    @unpack t, dt, uprev, u, f, p, differential_vars = integrator
-    @unpack z, l, m, c_LTE, dts, tsit5tab = cache
+    (; t, dt, uprev, u, f, p, differential_vars) = integrator
+    (; z, l, m, c_LTE, dts, tsit5tab) = cache
     # handle callbacks, rewind back to order one.
-    if integrator.u_modified || integrator.iter == 1
+    if integrator.derivative_discontinuity || integrator.iter == 1
         cache.order = 1
+        cache.nextorder = 1
         z[1] = integrator.uprev
         z[2] = f(uprev, p, t) * dt
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        increment_nf!(integrator.stats, 1)
         dts[1] = dt
     end
     # Reset time
@@ -214,35 +235,30 @@ end
         dts[i + 1] = dts[i]
     end
     dts[1] = dt
-    dt != dts[2] && nordsieck_adjust!(integrator, cache)
+    nordsieck_needs_adjust(integrator, cache) && nordsieck_adjust!(integrator, cache)
     integrator.k[1] = z[2] / dt
 
     perform_predict!(cache)
-    calc_coeff!(cache)
+    is_bdf(integrator.alg) ? calc_coeff_bdf!(cache) : calc_coeff!(cache)
     isucceed = nlsolve_functional!(integrator, cache)
     if !isucceed
         # rewind Nordsieck vector
         integrator.force_stepfail = true
-        nordsieck_rewind!(cache)
+        nordsieck_restore_failed_step!(cache, tmp)
         return nothing
     end
 
     ################################### Error estimation
     if integrator.opts.adaptive
-        atmp = calculate_residuals(cache.Δ, uprev, integrator.u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t) * cache.c_LTE
-        if integrator.EEst > one(integrator.EEst)
-            for i in 1:12
-                dts[i] = dts[i + 1]
-            end
-            dts[13] = tmp
-        end
+        atmp = calculate_residuals(
+            cache.Δ, uprev, integrator.u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        set_EEst!(integrator, integrator.opts.internalnorm(atmp, t) * cache.c_LTE)
     end
 
     ################################### Finalize
-    nordsieck_finalize!(integrator, cache)
-    nordsieck_prepare_next!(integrator, cache)
+    nordsieck_complete_step!(integrator, cache, tmp)
     integrator.k[2] = cache.z[2] / dt
     return nothing
 end
@@ -259,19 +275,24 @@ function initialize!(integrator, cache::JVODECache)
     integrator.k[6] = cache.tsit5cache.k6
     integrator.k[7] = cache.tsit5cache.k7
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::JVODECache, repeat_step = false)
-    @unpack t, dt, uprev, u, f, p, uprev2, differential_vars = integrator
-    @unpack z, l, m, c_LTE, dts, tmp, ratetmp, atmp, tsit5cache = cache
+    (; t, dt, uprev, u, f, p, uprev2, differential_vars) = integrator
+    (; z, l, m, c_LTE, dts, tmp, ratetmp, atmp, tsit5cache) = cache
     # handle callbacks, rewind back to order one.
-    if integrator.u_modified || integrator.iter == 1
+    if integrator.derivative_discontinuity || integrator.iter == 1 || cache.resize_restart
+        if cache.resize_restart
+            copyto!(integrator.uprev, integrator.u)
+            cache.resize_restart = false
+        end
         cache.order = 1
-        @.. broadcast=false z[1]=integrator.uprev
+        cache.nextorder = 1
+        @.. broadcast = false z[1] = integrator.uprev
         f(z[2], uprev, p, t)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        @.. broadcast=false z[2]=z[2] * dt
+        increment_nf!(integrator.stats, 1)
+        @.. broadcast = false z[2] = z[2] * dt
         dts[1] = dt
     end
     # Reset time
@@ -281,38 +302,33 @@ end
     end
     dts[1] = dt
     # Rescale
-    dt != dts[2] && nordsieck_adjust!(integrator, cache)
-    @.. broadcast=false integrator.k[1]=z[2] / dt
+    nordsieck_needs_adjust(integrator, cache) && nordsieck_adjust!(integrator, cache)
+    @.. broadcast = false integrator.k[1] = z[2] / dt
 
     perform_predict!(cache)
-    calc_coeff!(cache)
+    is_bdf(integrator.alg) ? calc_coeff_bdf!(cache) : calc_coeff!(cache)
     isucceed = nlsolve_functional!(integrator, cache)
     # TODO: Handle NLsolve better
     if !isucceed
         integrator.force_stepfail = true
         # rewind Nordsieck vector
-        nordsieck_rewind!(cache)
+        nordsieck_restore_failed_step!(cache, tmp)
         return nothing
     end
 
     ################################### Error estimation
 
     if integrator.opts.adaptive
-        calculate_residuals!(atmp, cache.Δ, uprev, integrator.u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t) * cache.c_LTE
-        if integrator.EEst > one(integrator.EEst)
-            for i in 1:12
-                dts[i] = dts[i + 1]
-            end
-            dts[13] = tmp
-        end
+        calculate_residuals!(
+            atmp, cache.Δ, uprev, integrator.u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        set_EEst!(integrator, integrator.opts.internalnorm(atmp, t) * cache.c_LTE)
     end
 
     ################################### Finalize
 
-    nordsieck_finalize!(integrator, cache)
-    nordsieck_prepare_next!(integrator, cache)
-    @.. broadcast=false integrator.k[2]=cache.z[2] / dt
+    nordsieck_complete_step!(integrator, cache, tmp)
+    @.. broadcast = false integrator.k[2] = cache.z[2] / dt
     return nothing
 end

@@ -1,65 +1,458 @@
-function DiffEqBase.__solve(
-        prob::Union{DiffEqBase.AbstractODEProblem,
-            DiffEqBase.AbstractDAEProblem},
+Base.@constprop :aggressive function SciMLBase.__solve(
+        prob::Union{
+            SciMLBase.AbstractODEProblem,
+            SciMLBase.AbstractDAEProblem,
+        },
         alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}, args...;
-        kwargs...)
-    integrator = DiffEqBase.__init(prob, alg, args...; kwargs...)
+        kwargs...
+    )
+    integrator = SciMLBase.__init(prob, alg, args...; kwargs...)
     solve!(integrator)
-    integrator.sol
+    return integrator.sol
 end
 
-function DiffEqBase.__init(
-        prob::Union{DiffEqBase.AbstractODEProblem,
-            DiffEqBase.AbstractDAEProblem},
-        alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm},
+determine_controller_datatype(u::AbstractVector{<:Number}, internalnorm, ts::Tuple{<:Number, <:Number}) = promote_type(typeof(SciMLBase.value(internalnorm(u, ts[1]))), typeof(SciMLBase.value(internalnorm(u, ts[2]))), eltype(SciMLBase.value.(ts)))
+determine_controller_datatype(u, internalnorm, ts::Tuple{<:Number, <:Number}) = promote_type(typeof(SciMLBase.value(ts[1])), typeof(SciMLBase.value(ts[2]))) # This seems to be an assumption implicitly taken somewhere
+determine_controller_datatype(u::AbstractVector{<:Number}, internalnorm, ts::Tuple{<:Integer, <:Integer}) = promote_type(typeof(SciMLBase.value(internalnorm(u, ts[1]))), typeof(SciMLBase.value(internalnorm(u, ts[2]))), eltype(float.(SciMLBase.value(ts))))
+determine_controller_datatype(u, internalnorm, ts::Tuple{<:Integer, <:Integer}) = promote_type(typeof(float(SciMLBase.value(ts[1]))), typeof(float(SciMLBase.value(ts[2])))) # This seems to be an assumption implicitly taken somewhere
+
+mutable struct zero_func_struct{u1Type, uType, tType, kType, CacheType, idxsType, varsType, callbackType, outType, outCacheType, FunctionType, tType2, ParameterType}
+    u₁::u1Type
+    callback::callbackType
+    dt::tType
+    uprev::uType
+    u::uType
+    k::kType
+    cache::CacheType
+    idxs::idxsType
+    differential_vars::varsType
+    ind::Int
+    out::outType
+    out_low::outCacheType
+    out_high::outCacheType
+    f::FunctionType
+    tprev::tType2
+    p::ParameterType
+end
+
+parameter_values(z::zero_func_struct) = z.p
+
+# The zero function may be reached through a `FunctionWrapper`, whose payload is untyped;
+# loading the step state through one typed call keeps the field writes off the
+# dynamic `setproperty!` path.
+function _load_disco_state!(z::zero_func_struct, dt, uprev, u, k, tprev, p)
+    z.dt = dt
+    z.uprev = uprev
+    z.u = u
+    z.k = k
+    z.tprev = tprev
+    z.p = p
+    return nothing
+end
+_set_disco_index!(z::zero_func_struct, ind) = (z.ind = ind; nothing)
+
+_disco_zero(prob::IntervalNonlinearProblem) = _disco_zero(prob.f.f)
+_disco_zero(z::zero_func_struct) = z
+_disco_zero(w::FunctionWrapper) = w.obj.x
+
+function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p) where {F, T}
+    u₁ = (u isa AbstractArray) ? similar(u) : zero(u)
+    out, out_low, out_high = if i isa VectorContinuousCallback
+        arr = (u isa AbstractArray) ? similar(u, i.len) : zeros(typeof(u), i.len)
+        arr, similar(arr), similar(arr)
+    else
+        nothing, zeros(Float64, 1), zeros(Float64, 1)
+    end
+    zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
+    return IntervalNonlinearProblem{false}(F(zero_func), [zero(T), one(T)], SciMLBase.NullParameters())
+end
+
+# One problem type per callback type in the set: `maybe_discontinuity` is a run-time field, so this
+# also covers ineligible callbacks; a few callback types give a small `Union` that calls split on.
+# A callback vector gives its element type's problem type when that is concrete; other sets give
+# the abstract type, and their problems keep the `FunctionWrapper`.
+_disco_problem_type(::Type{F}, ::Type{T}, cbs::Tuple, args) where {F, T} =
+    Union{map(cb -> Base.promote_op(_disco_problem, Type{F}, Type{T}, typeof(cb), map(typeof, args)...), cbs)...}
+_disco_problem_type(::Type{F}, ::Type{T}, ::AbstractVector{C}, args) where {F, T, C} =
+    isconcretetype(C) ? Base.promote_op(_disco_problem, Type{F}, Type{T}, C, map(typeof, args)...) :
+    IntervalNonlinearProblem
+_disco_problem_type(F, T, cbs, args) = IntervalNonlinearProblem
+
+# Float64 in and out, as through the `FunctionWrapper`, also when a problem holds the zero function directly.
+(z::zero_func_struct)(θ, p) = convert(Float64, _disco_zero_value(z, convert(Float64, θ)))
+
+function _disco_zero_value(z::zero_func_struct, θ)
+    iszero(θ) && return z.out_low[z.ind]
+    isone(θ) && return z.out_high[z.ind]
+    u = _disco_interpolant(z, θ)
+    return zero_condition(z.callback, z.out, u, z.tprev + θ * z.dt, z, z.ind)
+end
+
+function _disco_interpolant(z::zero_func_struct, θ)
+    ArrayInterface.ismutable(z.u₁) || return ode_interpolant(
+        θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars
+    )
+    ode_interpolant!(z.u₁, θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars)
+    return z.u₁
+end
+
+@inline zero_condition(cb::ContinuousCallback, out::Nothing, u, t, z, ind) = cb.condition(u, t, z)
+@inline function zero_condition(cb::VectorContinuousCallback, out, u, t, z, ind)
+    cb.condition(out, u, t, z)
+    return out[ind]
+end
+
+"""
+    _despecialize_callbacks!(integrator)
+
+Wrap the condition and affect functions of the callbacks that `AutoSpecialize` and
+`AutoDespecialize` store type-erased, so that `find_callback_time`,
+`apply_discrete_callback!` and the rest of the callback machinery compile once per
+integrator type instead of once per callback closure type. This is the callback
+counterpart of what `DiffEqBase.promote_f` does to the right-hand side; `NoSpecialize`
+leaves callbacks as plain `Any` entries, as it leaves `f`.
+
+Each wrapper is a `FunctionWrappersWrapper` whose listed signatures are the argument
+types the integrator passes on its usual paths, with a cached typed fallback for any
+other combination, so every call site stays correct while the common ones stay static.
+Callbacks with a non-default `initialize` or `finalize` are left as they are: those
+hooks treat `affect!` as an object, reading its fields or dispatching on its type,
+which no wrapper can preserve.
+"""
+function _despecialize_callbacks!(integrator)
+    specialize = SciMLBase.specialization(integrator.f)
+    specialize === SciMLBase.AutoSpecialize || specialize === SciMLBase.AutoDespecialize ||
+        return nothing
+    callbacks = integrator.opts.callback
+    callbacks isa CallbackSet{<:AbstractVector, <:AbstractVector} || return nothing
+    integrator.opts.callback = CallbackSet(
+        Any[_despecialize_callback(cb, integrator) for cb in callbacks.continuous_callbacks],
+        Any[_despecialize_callback(cb, integrator) for cb in callbacks.discrete_callbacks]
+    )
+    return nothing
+end
+
+function _despecialize_callback(callback::ContinuousCallback, integrator)
+    _has_default_callback_hooks(callback) || return callback
+    I = typeof(integrator)
+    signatures = _condition_signatures(callback.idxs, integrator)
+    callback = @reset callback.condition = _wrap_calls(
+        callback.condition, signatures,
+        map(sig -> _condition_return_type(callback.condition, sig), signatures)
+    )
+    callback = @reset callback.affect! = _wrap_affect(callback.affect!, (Tuple{I},))
+    return @reset callback.affect_neg! = _wrap_affect(callback.affect_neg!, (Tuple{I},))
+end
+
+function _despecialize_callback(callback::VectorContinuousCallback, integrator)
+    _has_default_callback_hooks(callback) || return callback
+    I = typeof(integrator)
+    cache = integrator.callback_cache
+    # `get_condition` hands the condition a view into the cache; `find_discontinuity`
+    # hands it a freshly allocated vector.
+    outs = unique(
+        (
+            typeof(@view cache.tmp_condition[1:(callback.len)]),
+            typeof(similar(cache.tmp_condition, callback.len)),
+        )
+    )
+    signatures = Tuple(
+        Tuple{O, sig.parameters...} for O in outs
+            for sig in _condition_signatures(callback.idxs, integrator)
+    )
+    callback = @reset callback.condition = _wrap_calls(
+        SciMLBase.Void(callback.condition), signatures, map(_ -> Nothing, signatures)
+    )
+    events = typeof(@view cache.simultaneous_events[1:(callback.len)])
+    return @reset callback.affect! = _wrap_affect(callback.affect!, (Tuple{I, events},))
+end
+
+function _despecialize_callback(callback::SciMLBase.DiscreteCallback, integrator)
+    _has_default_callback_hooks(callback) || return callback
+    I = typeof(integrator)
+    signatures = (Tuple{typeof(integrator.u), typeof(integrator.t), I},)
+    callback = @reset callback.condition = _wrap_calls(
+        callback.condition, signatures, map(_ -> Bool, signatures)
+    )
+    return @reset callback.affect! = _wrap_affect(callback.affect!, (Tuple{I},))
+end
+
+_despecialize_callback(callback, integrator) = callback
+
+# The default hooks are read off a callback built with none given, since SciMLBase does
+# not expose them by name.
+const _DEFAULT_CALLBACK_HOOKS = let cb = SciMLBase.DiscreteCallback(Returns(false), identity)
+    (initialize = cb.initialize, finalize = cb.finalize)
+end
+
+function _has_default_callback_hooks(callback)
+    return callback.initialize === _DEFAULT_CALLBACK_HOOKS.initialize &&
+        callback.finalize === _DEFAULT_CALLBACK_HOOKS.finalize
+end
+
+function _wrap_calls(f, signatures, return_types)
+    return FunctionWrappersWrappers.FunctionWrappersWrapper(
+        f, signatures, return_types;
+        cache = FunctionWrappersWrappers.DictCache(),
+        policy = FunctionWrappersWrappers.AllowAll()
+    )
+end
+
+_wrap_affect(::Nothing, signatures) = nothing
+function _wrap_affect(affect!, signatures)
+    return _wrap_calls(SciMLBase.Void(affect!), signatures, map(_ -> Nothing, signatures))
+end
+
+# The states a continuous condition receives: `u` or `uprev`, the interpolation scratch
+# from `get_tmp_cache`, and either restricted to `idxs`.
+function _condition_signatures(idxs, integrator)
+    states = Any[integrator.u]
+    tmp = get_tmp_cache(integrator)
+    tmp === nothing || push!(states, first(tmp))
+    if idxs isa Number
+        states = Any[state[idxs] for state in states]
+    elseif idxs !== nothing
+        states = Any[view(state, idxs) for state in states]
+    end
+    return Tuple(
+        Tuple{S, typeof(integrator.t), typeof(integrator)} for S in unique(map(typeof, states))
+    )
+end
+
+# A concrete return type keeps the residual type-stable inside root finding; anything
+# inference cannot pin down is boxed rather than guessed.
+function _condition_return_type(condition, signature)
+    T = Base.promote_op(condition, signature.parameters...)
+    return isconcretetype(T) ? T : Any
+end
+
+function _build_callback_cache(u, max_len, ::Val{true}, ::Type{uBottomEltype}) where {uBottomEltype}
+    T = real(uBottomEltype)
+    return DiffEqBase.CallbackCache(u, max_len, T, T)
+end
+function _build_callback_cache(u, max_len, ::Val{false}, ::Type{uBottomEltype}) where {uBottomEltype}
+    T = real(uBottomEltype)
+    return DiffEqBase.CallbackCache(max_len, T, T)
+end
+
+DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
+    (:resume_dt_after_tstop,)
+
+Base.@constprop :aggressive function SciMLBase.__init(
+        prob::Union{
+            SciMLBase.AbstractODEProblem,
+            SciMLBase.AbstractDAEProblem,
+            SciMLBase.AbstractRODEProblem,
+            SciMLBase.AbstractJumpProblem,
+        },
+        alg::Union{
+            OrdinaryDiffEqAlgorithm,
+            DAEAlgorithm,
+            StochasticDiffEqAlgorithm,
+            StochasticDiffEqRODEAlgorithm,
+        },
         timeseries_init = (),
         ts_init = (),
-        ks_init = (),
-        recompile::Type{Val{recompile_flag}} = Val{true};
+        ks_init = ();
+        abstol = nothing,
+        reltol = nothing,
+        kwargs...
+    )
+    # Resolve before the heavy `_ode_init` keyword body so `solve`/`init` always
+    # specialize that body on concrete types (TTFX). StochasticDiffEqCore applies
+    # SDE defaults + `real.(...)` then calls public `_ode_init` the same way.
+    # A nothing state dispatches on `Nothing` (scalar Float64 defaults).
+    abstol, reltol = resolve_ode_tolerances(prob, prob.u0, abstol, reltol)
+    return _ode_init(
+        prob, alg, timeseries_init, ts_init, ks_init; abstol, reltol, kwargs...
+    )
+end
+
+"""
+    resolve_stage_step_limiters(alg, stage_limiter, step_limiter, verbose_spec)
+
+Resolve the effective `(stage_limiter!, step_limiter!)` from the solve-level
+`stage_limiter`/`step_limiter` keywords. A non-trivial per-algorithm
+`stage_limiter!`/`step_limiter!` field is still honored (with a deprecation
+warning) when the matching keyword is not supplied. `alg` should be the concrete
+method (e.g. unwrapped from `MethodOfSteps`). Supplying `stage_limiter` to a
+method for which [`has_stage_limiter`](@ref) is `false` triggers the
+`stage_limiter_unused` verbosity toggle, which defaults to `ErrorLevel` (it
+errors) and can be lowered to `WarnLevel`/`Silent` to allow it.
+"""
+function resolve_stage_step_limiters(alg, stage_limiter, step_limiter, verbose_spec)
+    stage_limiter! = stage_limiter
+    step_limiter! = step_limiter
+    if stage_limiter === trivial_limiter!
+        if has_stage_limiter(alg) && hasproperty(alg, :stage_limiter!) &&
+                alg.stage_limiter! !== trivial_limiter!
+            Base.depwarn(
+                "Passing `stage_limiter!` to the algorithm constructor is deprecated; " *
+                    "pass `stage_limiter` as a keyword argument to `solve`/`init` instead.",
+                :stage_limiter,
+            )
+            stage_limiter! = alg.stage_limiter!
+        end
+    elseif !has_stage_limiter(alg)
+        @SciMLMessage(
+            "`stage_limiter` was supplied, but $(nameof(typeof(alg))) does not apply stage " *
+                "limiters (it does not opt into `OrdinaryDiffEqCore.has_stage_limiter`). This " *
+                "errors by default; set the `stage_limiter_unused` verbosity toggle to " *
+                "`WarnLevel()` or `Silent()` to allow it. Use `step_limiter` for a limiter " *
+                "applied once per accepted step, which every method supports.",
+            verbose_spec, :stage_limiter_unused
+        )
+    end
+    if step_limiter === trivial_limiter! && hasproperty(alg, :step_limiter!) &&
+            alg.step_limiter! !== trivial_limiter!
+        Base.depwarn(
+            "Passing `step_limiter!` to the algorithm constructor is deprecated; " *
+                "pass `step_limiter` as a keyword argument to `solve`/`init` instead.",
+            :step_limiter,
+        )
+        step_limiter! = alg.step_limiter!
+    end
+    return stage_limiter!, step_limiter!
+end
+
+"""
+    resolve_ode_tolerances(prob, u, abstol, reltol) -> (abstol, reltol)
+
+Internal: replace `nothing` absolute/relative tolerances with the concrete
+defaults used by OrdinaryDiffEq (`1 // 10^6` / `1 // 10^3` in
+the state eltype, or `false` for discrete problems). A `nothing` state uses
+the scalar `Float64` defaults. User-supplied values are
+passed through `real.(...)` so complex tolerances (including from SDE callers)
+become real for residual calculations.
+"""
+function resolve_ode_tolerances(prob, ::Nothing, abstol, reltol)
+    if prob isa SciMLBase.AbstractDiscreteProblem && abstol === nothing
+        abstol_out = false
+    elseif abstol === nothing
+        abstol_out = unitfulvalue(
+            real(convert(Float64, oneunit(Float64) * 1 // 10^6))
+        )
+    else
+        abstol_out = real.(abstol)
+    end
+
+    if prob isa SciMLBase.AbstractDiscreteProblem && reltol === nothing
+        reltol_out = false
+    elseif reltol === nothing
+        reltol_out = unitfulvalue(
+            real(convert(Float64, oneunit(Float64) * 1 // 10^3))
+        )
+    else
+        reltol_out = real.(reltol)
+    end
+
+    return abstol_out, reltol_out
+end
+
+function resolve_ode_tolerances(prob, u, abstol, reltol)
+    uBottomEltype = recursive_bottom_eltype(u)
+    uBottomEltypeNoUnits = recursive_unitless_bottom_eltype(u)
+    scalar_type_tol =
+        uBottomEltypeNoUnits == uBottomEltype &&
+        uBottomEltype <: Union{Real, Complex}
+
+    if prob isa SciMLBase.AbstractDiscreteProblem && abstol === nothing
+        abstol_out = false
+    elseif abstol === nothing
+        if scalar_type_tol
+            abstol_out = unitfulvalue(
+                real(
+                    convert(
+                        uBottomEltype, oneunit(uBottomEltype) * 1 // 10^6
+                    )
+                )
+            )
+        else
+            abstol_out = unitfulvalue.(real.(oneunit.(u) .* 1 // 10^6))
+        end
+    else
+        abstol_out = real.(abstol)
+    end
+
+    if prob isa SciMLBase.AbstractDiscreteProblem && reltol === nothing
+        reltol_out = false
+    elseif reltol === nothing
+        if scalar_type_tol
+            reltol_out = unitfulvalue(
+                real(
+                    convert(
+                        uBottomEltype, oneunit(uBottomEltype) * 1 // 10^3
+                    )
+                )
+            )
+        else
+            reltol_out = unitfulvalue.(real.(oneunit.(u) .* 1 // 10^3))
+        end
+    else
+        reltol_out = real.(reltol)
+    end
+
+    return abstol_out, reltol_out
+end
+
+"""
+    _ode_init(prob, alg, timeseries_init = (), ts_init = (), ks_init = (); kwargs...)
+
+Public entry for ODE/DAE/SDE/RODE integrator construction. Accepts optional
+`abstol`/`reltol` (default `nothing`): missing/`nothing` become the problem's
+concrete defaults, and supplied values are normalized with `real.(...)`.
+Prefer `init`/`solve` for normal use. `SciMLBase.__init` and
+StochasticDiffEqCore pre-resolve tolerances to concrete types before calling so
+the heavy keyword body does not specialize on `Nothing` (TTFX); direct callers
+that omit tolerances still get the defaults via the resolve near the top of
+this function.
+"""
+Base.@constprop :aggressive function _ode_init(
+        prob,
+        alg,
+        timeseries_init = (),
+        ts_init = (),
+        ks_init = ();
         saveat = (),
         tstops = (),
         d_discontinuities = (),
         save_idxs = nothing,
         save_everystep = isempty(saveat),
         save_on = true,
+        save_discretes = true,
         save_start = save_everystep || isempty(saveat) ||
-                         saveat isa Number || prob.tspan[1] in saveat,
+            saveat isa Number || prob.tspan[1] in saveat,
         save_end = nothing,
         callback = nothing,
-        dense = save_everystep &&
-                    !(alg isa DAEAlgorithm) && !(prob isa DiscreteProblem) &&
-                    isempty(saveat),
-        calck = (callback !== nothing && callback !== CallbackSet()) ||
-                    (dense) || !isempty(saveat), # and no dense output
-        dt = isdiscretealg(alg) && isempty(tstops) ?
-             eltype(prob.tspan)(1) : eltype(prob.tspan)(0),
-        dtmin = eltype(prob.tspan)(0),
-        dtmax = eltype(prob.tspan)((prob.tspan[end] - prob.tspan[1])),
+        dense = save_everystep && isempty(saveat) &&
+            !default_linear_interpolation(prob, alg),
+        calck = (callback !== nothing && !isempty(callback)) ||
+            (dense) || !isempty(saveat), # and no dense output
+        dt = nothing,
+        # For runtime-unit quantities (DynamicQuantities), eltype(prob.tspan)(0) would
+        # drop units; use a value-based zero to preserve units.
+        dtmin = zero(prob.tspan[1]),
+        dtmax = (prob.tspan[end] - prob.tspan[1]),
         force_dtmin = false,
         adaptive = anyadaptive(alg),
-        gamma = gamma_default(alg),
         abstol = nothing,
         reltol = nothing,
-        qmin = qmin_default(alg),
-        qmax = qmax_default(alg),
-        qsteady_min = qsteady_min_default(alg),
-        qsteady_max = qsteady_max_default(alg),
-        beta1 = nothing,
-        beta2 = nothing,
-        qoldinit = anyadaptive(alg) ? 1 // 10^4 : 0,
         controller = nothing,
         fullnormalize = true,
         failfactor = 2,
         maxiters = anyadaptive(alg) ? 1000000 : typemax(Int),
         internalnorm = ODE_DEFAULT_NORM,
-        internalopnorm = LinearAlgebra.opnorm,
+        internalopnorm = opnorm,
+        stage_limiter = trivial_limiter!,
+        step_limiter = trivial_limiter!,
         isoutofdomain = ODE_DEFAULT_ISOUTOFDOMAIN,
         unstable_check = ODE_DEFAULT_UNSTABLE_CHECK,
-        verbose = true,
+        verbose = Standard(),
         timeseries_errors = true,
         dense_errors = false,
         advance_to_tstop = false,
         stop_at_next_tstop = false,
+        resume_dt_after_tstop = false,
         initialize_save = true,
         progress = false,
         progress_steps = 1000,
@@ -69,57 +462,94 @@ function DiffEqBase.__init(
         userdata = nothing,
         allow_extrapolation = alg_extrapolates(alg),
         initialize_integrator = true,
-        alias_u0 = false,
-        alias_du0 = false,
+        alias = ODEAliasSpecifier(),
         initializealg = DefaultInit(),
-        kwargs...) where {recompile_flag}
-    if prob isa DiffEqBase.AbstractDAEProblem && alg isa OrdinaryDiffEqAlgorithm
-        error("You cannot use an ODE Algorithm with a DAEProblem")
-    end
-
-    if prob isa DiffEqBase.AbstractODEProblem && alg isa DAEAlgorithm
-        error("You cannot use an DAE Algorithm with a ODEProblem")
-    end
-
-    if prob isa DiffEqBase.ODEProblem
-        if !(prob.f isa DiffEqBase.DynamicalODEFunction) && alg isa PartitionedAlgorithm
-            error("You can not use a solver designed for partitioned ODE with this problem. Please choose a solver suitable for your problem")
+        rng = nothing,
+        # SDE/RODE fields: accepted here so that SDE packages can delegate to
+        # _ode_init and construct an ODEIntegrator with noise populated.
+        save_noise = false,
+        delta = nothing,
+        W = nothing,
+        P = nothing,
+        sqdt = nothing,
+        noise = nothing,
+        c = nothing,
+        rate_constants = nothing,
+        # Pre-built cache for SDE delegation (skip alg_cache call)
+        _cache = nothing,
+        # Pre-built u/uprev for SDE delegation (cache holds references to these)
+        _u = nothing,
+        _uprev = nothing,
+        seed = UInt64(0),
+        kwargs...
+    )
+    # ODE/DAE-specific validation (skip for RODE/SDE problems)
+    if !(prob isa SciMLBase.AbstractRODEProblem)
+        if prob isa SciMLBase.AbstractDAEProblem && alg isa OrdinaryDiffEqAlgorithm
+            error("You cannot use an ODE Algorithm with a DAEProblem")
         end
-    end
 
-    if prob.f isa DynamicalODEFunction && prob.f.mass_matrix isa Tuple
-        if any(mm != I for mm in prob.f.mass_matrix)
+        if prob isa SciMLBase.AbstractODEProblem && alg isa DAEAlgorithm
+            error("You cannot use an DAE Algorithm with a ODEProblem")
+        end
+
+        if prob isa SciMLBase.ODEProblem
+            if !(prob.f isa SciMLBase.DynamicalODEFunction) && alg isa PartitionedAlgorithm
+                error("You can not use a solver designed for partitioned ODE with this problem. Please choose a solver suitable for your problem")
+            end
+        end
+
+        if prob.f isa DynamicalODEFunction && prob.f.mass_matrix isa Tuple
+            if any(!_is_identity_massmatrix, prob.f.mass_matrix)
+                error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
+            end
+        elseif !(prob isa SciMLBase.AbstractDiscreteProblem) &&
+                !(prob isa SciMLBase.AbstractDAEProblem) &&
+                !is_mass_matrix_alg(alg) &&
+                !_is_identity_massmatrix(prob.f.mass_matrix)
             error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
         end
-    elseif !(prob isa DiscreteProblem) &&
-           !(prob isa DiffEqBase.AbstractDAEProblem) &&
-           !is_mass_matrix_alg(alg) &&
-           prob.f.mass_matrix != I
-        error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
     end
 
+    verbose_spec = _process_verbose_param(verbose)
+
+    # `stage_limiter`/`step_limiter` are solver-level options stored in `opts`: the
+    # stage limiter is threaded through `opts` and applied per stage inside
+    # `perform_step!`, while the step limiter is applied centrally on each accepted
+    # step from the loop footer. The per-algorithm `stage_limiter!`/`step_limiter!`
+    # constructor fields are deprecated in favor of these keywords.
+    stage_limiter!, step_limiter! = resolve_stage_step_limiters(
+        alg, stage_limiter, step_limiter, verbose_spec
+    )
+
     if alg isa OrdinaryDiffEqRosenbrockAdaptiveAlgorithm &&
-       # https://github.com/SciML/OrdinaryDiffEq.jl/pull/2079 fixes this for Rosenbrock23 and 32
-       !only_diagonal_mass_matrix(alg) &&
-       prob.f.mass_matrix isa AbstractMatrix &&
-       all(isequal(0), prob.f.mass_matrix)
+            # https://github.com/SciML/OrdinaryDiffEq.jl/pull/2079 fixes this for Rosenbrock23 and 32
+            !only_diagonal_mass_matrix(alg) &&
+            prob.f.mass_matrix isa AbstractMatrix &&
+            _is_zero_massmatrix(prob.f.mass_matrix)
         # technically this should also warn for zero operators but those are hard to check for
-        if (dense || !isempty(saveat)) && verbose
-            @warn("Rosenbrock methods on equations without differential states do not bound the error on interpolations.")
+        if (dense || !isempty(saveat))
+            @SciMLMessage(
+                "Rosenbrock methods on equations without differential states do not bound the error on interpolations.",
+                verbose_spec, :rosenbrock_no_differential_states
+            )
         end
     end
 
     if only_diagonal_mass_matrix(alg) &&
-       prob.f.mass_matrix isa AbstractMatrix &&
-       !isdiag(prob.f.mass_matrix)
-        error("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)")
+            prob.f.mass_matrix isa AbstractMatrix &&
+            !isdiag(prob.f.mass_matrix)
+        throw(ArgumentError("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)"))
     end
 
     if !isempty(saveat) && dense
-        @warn("Dense output is incompatible with saveat. Please use the SavingCallback from the Callback Library to mix the two behaviors.")
+        @SciMLMessage(
+            "Dense output is incompatible with saveat. Please use the SavingCallback from the Callback Library to mix the two behaviors.",
+            verbose_spec, :dense_output_saveat
+        )
     end
 
-    progress && @logmsg(LogLevel(-1), progress_name, _id=progress_id, progress=0)
+    progress && @logmsg(LogLevel(-1), progress_name, _id = progress_id, progress = 0)
 
     tType = eltype(prob.tspan)
     tspan = prob.tspan
@@ -127,21 +557,30 @@ function DiffEqBase.__init(
 
     t = tspan[1]
 
-    if (((!(alg isa OrdinaryDiffEqAdaptiveAlgorithm) &&
-          !(alg isa OrdinaryDiffEqCompositeAlgorithm) &&
-          !(alg isa DAEAlgorithm)) || !adaptive || !isadaptive(alg)) &&
-        dt == tType(0) && isempty(tstops)) && dt_required(alg)
-        error("Fixed timestep methods require a choice of dt or choosing the tstops")
+    if (!isadaptive(alg) || !adaptive) &&
+            isnothing(dt) && isempty(tstops) && dt_required(alg)
+        throw(ArgumentError("Fixed timestep methods require a choice of dt or choosing the tstops"))
+    end
+    if !isadaptive(alg) && adaptive
+        throw(ArgumentError("Fixed timestep methods can not be run with adaptive=true"))
     end
 
-    isdae = alg isa DAEAlgorithm || (!(prob isa DiscreteProblem) &&
-             prob.f.mass_matrix != I &&
-             !(prob.f.mass_matrix isa Tuple) &&
-             ArrayInterface.issingular(prob.f.mass_matrix))
+    isdae = if !isnothing(W)
+        false # RODE/SDE — never DAE
+    else
+        alg isa DAEAlgorithm || (
+            !(prob isa SciMLBase.AbstractDiscreteProblem) &&
+                !_is_identity_massmatrix(prob.f.mass_matrix) &&
+                !(prob.f.mass_matrix isa Tuple) &&
+                ArrayInterface.issingular(prob.f.mass_matrix)
+        )
+    end
     if alg isa CompositeAlgorithm && alg.choice_function isa AutoSwitch
         auto = alg.choice_function
-        _alg = CompositeAlgorithm(alg.algs,
-            AutoSwitchCache(0, 0,
+        _alg = CompositeAlgorithm(
+            alg.algs,
+            AutoSwitchCache(
+                0, 0,
                 auto.nonstiffalg,
                 auto.stiffalg,
                 auto.stiffalgfirst,
@@ -151,23 +590,52 @@ function DiffEqBase.__init(
                 auto.stifftol,
                 auto.dtfac,
                 auto.stiffalgfirst,
-                auto.switch_max, 0))
+                auto.switch_max, 0
+            )
+        )
     else
         _alg = alg
     end
-    f = prob.f
-    p = prob.p
 
-    # Get the control variables
+    alias
+    if !(alias isa ODEAliasSpecifier)
+        throw(ArgumentError("alias kwarg must be an ODEAliasSpecifier"))
+    end
 
-    if alias_u0
+    if isnothing(alias.alias_f) || alias.alias_f
+        f = prob.f
+    else
+        f = deepcopy(prob.f)
+    end
+
+    if isnothing(alias.alias_p) || alias.alias_p
+        p = prob.p
+    else
+        p = recursivecopy(prob.p)
+    end
+
+    if !isnothing(alias.alias_u0) && alias.alias_u0
         u = prob.u0
     else
         u = recursivecopy(prob.u0)
     end
 
+    # Null u0 (e.g., MTK systems with only callbacks and no state variables).
+    # Most solvers' caches are built with zero(u)/similar(u) and can't ingest `nothing`,
+    # so coerce to Float64[] to let them limp through. Solvers that can handle the
+    # `nothing` signal directly (e.g., IDSolve bypasses NonlinearSolve entirely)
+    # opt in via allows_null_u0 and keep the richer signal.
+    if u === nothing && !allows_null_u0(_alg)
+        u = Float64[]
+    end
+
+    # SDE delegation: use pre-built u if provided (cache holds references to it)
+    if _u !== nothing
+        u = _u
+    end
+
     if _alg isa DAEAlgorithm
-        if alias_du0
+        if !isnothing(alias.alias_du0) && alias.alias_du0
             du = prob.du0
         else
             du = recursivecopy(prob.du0)
@@ -183,53 +651,40 @@ function DiffEqBase.__init(
     uBottomEltypeNoUnits = recursive_unitless_bottom_eltype(u)
 
     uEltypeNoUnits = recursive_unitless_eltype(u)
-    tTypeNoUnits = typeof(one(tType))
+    tTypeNoUnits = typeof(DiffEqBase.stripunits(oneunit(first(tspan))))
 
-    if prob isa DiscreteProblem
-        abstol_internal = false
-    elseif abstol === nothing
-        if uBottomEltypeNoUnits == uBottomEltype
-            abstol_internal = DiffEqBase.ForwardDiff.value(real(convert(uBottomEltype,
-                oneunit(uBottomEltype) *
-                1 // 10^6)))
-        else
-            abstol_internal = DiffEqBase.ForwardDiff.value.(real.(oneunit.(u) .* 1 // 10^6))
-        end
-    else
-        abstol_internal = real.(abstol)
-    end
-
-    if prob isa DiscreteProblem
-        reltol_internal = false
-    elseif reltol === nothing
-        if uBottomEltypeNoUnits == uBottomEltype
-            reltol_internal = DiffEqBase.ForwardDiff.value(real(convert(uBottomEltype,
-                oneunit(uBottomEltype) * 1 // 10^3)))
-        else
-            reltol_internal = DiffEqBase.ForwardDiff.value.(real.(oneunit.(u) .* 1 // 10^3))
-        end
-    else
-        reltol_internal = real.(reltol)
-    end
+    # Resolve missing/`nothing` tolerances and normalize supplied values with
+    # `real.(...)`. Callers that already passed concrete tolerances
+    # (`SciMLBase.__init`, StochasticDiffEqCore) are unchanged; public direct
+    # callers that omit tolerances get the concrete defaults here.
+    u_for_tol = _u !== nothing ? _u : prob.u0
+    abstol, reltol = resolve_ode_tolerances(prob, u_for_tol, abstol, reltol)
+    abstol_internal, reltol_internal = abstol, reltol
 
     dtmax > zero(dtmax) && tdir < 0 && (dtmax *= tdir) # Allow positive dtmax, but auto-convert
     # dtmin is all abs => does not care about sign already.
 
     if !isdae && isinplace(prob) && u isa AbstractArray && eltype(u) <: Number &&
-       uBottomEltypeNoUnits == uBottomEltype && tType == tTypeNoUnits # Could this be more efficient for other arrays?
-        rate_prototype = recursivecopy(u)
+            uBottomEltypeNoUnits == uBottomEltype && tType == tTypeNoUnits # Could this be more efficient for other arrays?
+        # SDE delegation provides `_cache` and a non-nothing `W`. In that case
+        # `rate_prototype`'s value is unused: only its type is taken downstream,
+        # the alg_cache calls are skipped (cache is provided), get_fsalfirstlast
+        # is short-circuited, and the [rate_prototype] push is gated by
+        # `isnothing(W)` which is false for SDE. Alias instead of allocating.
+        rate_prototype = (_cache !== nothing && W !== nothing) ? u : recursivecopy(u)
     elseif prob isa DAEProblem
         rate_prototype = prob.du0
     else
         if (uBottomEltypeNoUnits == uBottomEltype && tType == tTypeNoUnits) ||
-           eltype(u) <: Enum
+                eltype(u) <: Enum
             rate_prototype = u
         else # has units!
-            rate_prototype = u / oneunit(tType)
+            rate_prototype = u / oneunit(first(tspan))
         end
     end
     rateType = typeof(rate_prototype) ## Can be different if united
 
+    res_prototype = nothing
     if isdae
         if uBottomEltype == uBottomEltypeNoUnits
             res_prototype = u
@@ -239,28 +694,51 @@ function DiffEqBase.__init(
         resType = typeof(res_prototype)
     end
 
+    if isnothing(alias.alias_tstops) || alias.alias_tstops
+        tstops = tstops
+    else
+        tstops = recursivecopy(tstops)
+    end
+
+    if tstops isa AbstractArray || tstops isa Tuple || tstops isa Number
+        _tstops_cache = tstops
+    else
+        _tstops_cache = tstops
+        tstops = ()
+    end
     tstops_internal = initialize_tstops(tType, tstops, d_discontinuities, tspan)
     saveat_internal = initialize_saveat(tType, saveat, tspan)
-    d_discontinuities_internal = initialize_d_discontinuities(tType, d_discontinuities,
-        tspan)
+    d_discontinuities_internal = initialize_d_discontinuities(
+        tType, d_discontinuities,
+        tspan
+    )
 
-    callbacks_internal = CallbackSet(callback)
+    callbacks_internal = callback isa CallbackSet ? callback : CallbackSet(callback)
 
     max_len_cb = DiffEqBase.max_vector_callback_length_int(callbacks_internal)
-    if max_len_cb !== nothing
-        uBottomEltypeReal = real(uBottomEltype)
-        if isinplace(prob)
-            callback_cache = DiffEqBase.CallbackCache(u, max_len_cb, uBottomEltypeReal,
-                uBottomEltypeReal)
-        else
-            callback_cache = DiffEqBase.CallbackCache(max_len_cb, uBottomEltypeReal,
-                uBottomEltypeReal)
-        end
+    callback_cache = max_len_cb === nothing ? nothing :
+        _build_callback_cache(u, max_len_cb, Val(isinplace(prob)), uBottomEltype)
+    # Whether an erased callback set holds a vector callback is not visible in its type,
+    # so there the field admits both states and the integrator type stays fixed. The
+    # cache type is inferred, not built: a callback-free solve constructs nothing.
+    callback_cache_type = if callbacks_internal isa CallbackSet{<:AbstractVector, <:AbstractVector}
+        Union{
+            Nothing,
+            Base.promote_op(
+                _build_callback_cache, typeof(u), Int, Val{isinplace(prob)}, Type{uBottomEltype}
+            ),
+        }
     else
-        callback_cache = nothing
+        typeof(callback_cache)
     end
 
     ### Algorithm-specific defaults ###
+    save_idxs,
+        saved_subsystem = SciMLBase.get_save_idxs_and_saved_subsystem(
+        prob, save_idxs
+    )
+
+    ks_prototype = nothing
     if save_idxs === nothing
         ksEltype = Vector{rateType}
     else
@@ -271,19 +749,23 @@ function DiffEqBase.__init(
     # Have to convert in case passed in wrong.
     if save_idxs === nothing
         timeseries = timeseries_init === () ? uType[] :
-                     convert(Vector{uType}, timeseries_init)
+            convert(Vector{uType}, timeseries_init)
     else
         u_initial = u[save_idxs]
         timeseries = timeseries_init === () ? typeof(u_initial)[] :
-                     convert(Vector{uType}, timeseries_init)
+            convert(Vector{uType}, timeseries_init)
     end
 
     ts = ts_init === () ? tType[] : convert(Vector{tType}, ts_init)
     ks = ks_init === () ? ksEltype[] : convert(Vector{ksEltype}, ks_init)
-    alg_choice = _alg isa CompositeAlgorithm ? Int[] : nothing
+    alg_choice = (
+            _alg isa CompositeAlgorithm ||
+            _alg isa StochasticDiffEqCompositeAlgorithm ||
+            _alg isa StochasticDiffEqRODECompositeAlgorithm
+        ) ? Int[] : nothing
 
     if (!adaptive || !isadaptive(_alg)) && save_everystep && tspan[2] - tspan[1] != Inf
-        if dt == 0
+        if isnothing(dt)
             steps = length(tstops)
         else
             # For fixed dt, the only time dtmin makes sense is if it's smaller than eps().
@@ -317,18 +799,14 @@ function DiffEqBase.__init(
         sizehint!(ks, 2)
     end
 
-    QT, EEstT = if tTypeNoUnits <: Integer
-        typeof(qmin), typeof(qmin)
-    elseif prob isa DiscreteProblem
-        # The QT fields are not used for DiscreteProblems
-        constvalue(tTypeNoUnits), constvalue(tTypeNoUnits)
-    else
-        typeof(DiffEqBase.value(internalnorm(u, t))), typeof(internalnorm(u, t))
-    end
-
     k = rateType[]
 
-    if uses_uprev(_alg, adaptive) || calck
+    if _uprev !== nothing
+        # SDE delegation provides a pre-built uprev (cache holds references to it).
+        # Use it directly instead of allocating a recursivecopy(u) that would
+        # immediately be discarded.
+        uprev = _uprev
+    elseif uses_uprev(_alg, adaptive) || calck
         uprev = recursivecopy(u)
     else
         # Some algorithms do not use `uprev` explicitly. In that case, we can save
@@ -341,38 +819,50 @@ function DiffEqBase.__init(
         uprev2 = uprev
     end
 
-    if prob isa DAEProblem
-        cache = alg_cache(_alg, du, u, res_prototype, rate_prototype, uEltypeNoUnits,
-            uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f, t, dt,
-            reltol_internal, p, calck, Val(isinplace(prob)))
+    _dt = if isnothing(dt)
+        isdiscretealg(alg) && isempty(tstops) ?
+            eltype(prob.tspan)(1) : eltype(prob.tspan)(0)
     else
-        cache = alg_cache(_alg, u, rate_prototype, uEltypeNoUnits, uBottomEltypeNoUnits,
-            tTypeNoUnits, uprev, uprev2, f, t, dt, reltol_internal, p, calck,
-            Val(isinplace(prob)))
+        tType(dt)
+    end
+    if _cache !== nothing
+        cache = _cache
+    elseif prob isa DAEProblem
+        cache = alg_cache(
+            _alg, du, u, res_prototype, rate_prototype, uEltypeNoUnits,
+            uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f, t, _dt,
+            reltol_internal, p, calck, Val(isinplace(prob)), verbose_spec
+        )
+    else
+        cache = alg_cache(
+            _alg, u, rate_prototype, uEltypeNoUnits, uBottomEltypeNoUnits,
+            tTypeNoUnits, uprev, uprev2, f, t, _dt, reltol_internal, p, calck,
+            Val(isinplace(prob)), verbose_spec
+        )
     end
 
-    # Setting up the step size controller
-    if (beta1 !== nothing || beta2 !== nothing) && controller !== nothing
-        throw(ArgumentError("Setting both the legacy PID parameters `beta1, beta2 = $((beta1, beta2))` and the `controller = $controller` is not allowed."))
-    end
-
-    if (beta1 !== nothing || beta2 !== nothing)
-        message = "Providing the legacy PID parameters `beta1, beta2` is deprecated. Use the keyword argument `controller` instead."
-        Base.depwarn(message, :init)
-        Base.depwarn(message, :solve)
-    end
+    QT = determine_controller_datatype(u, internalnorm, tspan)
 
     if controller === nothing
-        controller = default_controller(_alg, cache, qoldinit, beta1, beta2)
+        controller = default_controller(QT, alg)
+    end
+
+    EEstT = if tTypeNoUnits <: Integer
+        QT
+    elseif prob isa SciMLBase.AbstractDiscreteProblem
+        constvalue(tTypeNoUnits)
+    else
+        typeof(internalnorm(u, t))
     end
 
     save_end_user = save_end
     save_end = save_end === nothing ?
-               save_everystep || isempty(saveat) || saveat isa Number ||
-               prob.tspan[2] in saveat : save_end
+        save_everystep || isempty(saveat) || saveat isa Number ||
+        prob.tspan[2] in saveat : save_end
 
-    opts = DEOptions{typeof(abstol_internal), typeof(reltol_internal),
-        QT, tType, typeof(controller),
+    opts = DEOptions{
+        typeof(abstol_internal), typeof(reltol_internal),
+        QT, tType,
         typeof(internalnorm), typeof(internalopnorm),
         typeof(save_end_user),
         typeof(callbacks_internal),
@@ -381,24 +871,21 @@ function DiffEqBase.__init(
         typeof(tstops_internal),
         typeof(d_discontinuities_internal), typeof(userdata),
         typeof(save_idxs),
-        typeof(maxiters), typeof(tstops),
-        typeof(saveat), typeof(d_discontinuities)}(maxiters, save_everystep,
+        typeof(maxiters), typeof(_tstops_cache),
+        typeof(saveat), typeof(d_discontinuities), typeof(verbose_spec),
+        typeof(delta), typeof(stage_limiter!), typeof(step_limiter!),
+    }(
+        maxiters, save_everystep,
         adaptive, abstol_internal,
         reltol_internal,
-        QT(gamma), QT(qmax),
-        QT(qmin),
-        QT(qsteady_max),
-        QT(qsteady_min),
-        QT(qoldinit),
         QT(failfactor),
         tType(dtmax), tType(dtmin),
-        controller,
         internalnorm,
         internalopnorm,
         save_idxs, tstops_internal,
         saveat_internal,
         d_discontinuities_internal,
-        tstops, saveat,
+        _tstops_cache, saveat,
         d_discontinuities,
         userdata, progress,
         progress_steps,
@@ -406,53 +893,82 @@ function DiffEqBase.__init(
         progress_message,
         progress_id,
         timeseries_errors,
-        dense_errors, dense,
+        dense_errors, delta, stage_limiter!, step_limiter!, dense,
         save_on, save_start,
-        save_end, save_end_user,
+        save_end, save_noise, save_discretes, save_end_user,
         callbacks_internal,
         isoutofdomain,
         unstable_check,
-        verbose, calck, force_dtmin,
+        verbose_spec, calck, force_dtmin,
         advance_to_tstop,
-        stop_at_next_tstop)
+        stop_at_next_tstop
+    )
 
     stats = SciMLBase.DEStats(0)
-    differential_vars = prob isa DAEProblem ? prob.differential_vars :
-                        get_differential_vars(f, u)
-
-    id = InterpolationData(
-        f, timeseries, ts, ks, alg_choice, dense, cache, differential_vars, false)
-    sol = DiffEqBase.build_solution(prob, _alg, ts, timeseries,
-        dense = dense, k = ks, interp = id, alg_choice = alg_choice,
-        calculate_error = false, stats = stats)
-
-    if recompile_flag == true
-        FType = typeof(f)
-        SolType = typeof(sol)
-        cacheType = typeof(cache)
+    differential_vars = if prob isa DAEProblem
+        prob.differential_vars
+    elseif !isnothing(W)
+        nothing
     else
-        FType = Function
-        if _alg isa OrdinaryDiffEqAlgorithm
-            SolType = DiffEqBase.AbstractODESolution
-            cacheType = OrdinaryDiffEqCache
-        else
-            SolType = DiffEqBase.AbstractDAESolution
-            cacheType = DAECache
-        end
+        get_differential_vars(f, u)
     end
+
+    # SDE/RODE solvers never populate derivative stages (ks) — RODESolution has
+    # no .k field, so _has_ks returns false and save_dense_at_t! is a no-op.
+    # Force dense=false so ode_interpolation uses linear interpolation instead
+    # of trying to access the empty ks vector.
+    if !isnothing(W)
+        dense = false
+    end
+
+    # Select the interval-search strategy for scalar interpolation from what
+    # the solve options already guarantee about the saved time grid: fixed-dt
+    # stepping and pure range-`saveat` saving produce (near-)uniform grids
+    # where interpolation search is optimal and no re-probing is needed.
+    # Fully adaptive grids start on the robust hinted gallop and re-select on
+    # grid growth and at the ending phase (`_finalize_ts_hint!`).
+    ts_hint = if !adaptive || (saveat isa AbstractRange && length(saveat) > 1 && !save_everystep)
+        TsSearchHint(ts, 0, KIND_INTERPOLATION_SEARCH, typemax(Int))
+    else
+        TsSearchHint(ts)
+    end
+    id = InterpolationData(
+        f, timeseries, ts, ks, alg_choice, dense, cache, differential_vars, false,
+        ts_hint
+    )
+
+    _sol_kwargs = if !isnothing(W)
+        (;
+            W, seed, interp = id, dense, alg_choice,
+            calculate_error = false, stats, saved_subsystem,
+        )
+    else
+        (;
+            dense, k = ks, interp = id, alg_choice,
+            calculate_error = false, stats, saved_subsystem,
+        )
+    end
+    sol = SciMLBase.build_solution(prob, _alg, ts, timeseries; _sol_kwargs...)
+
+    FType = typeof(f)
+    SolType = typeof(sol)
+    cacheType = typeof(cache)
 
     # rate/state = (state/time)/state = 1/t units, internalnorm drops units
     # we don't want to differentiate through eigenvalue estimation
     eigen_est = inv(one(tType))
     tprev = t
-    dtcache = tType(dt)
-    dtpropose = tType(dt)
+    dtcache = tType(_dt)
+    dtpropose = tType(_dt)
     iter = 0
     kshortsize = 0
     reeval_fsal = false
-    u_modified = false
-    EEst = EEstT(1)
+    derivative_discontinuity = false
+    EEst = oneunit(EEstT) # https://github.com/JuliaPhysics/Measurements.jl/pull/135
     just_hit_tstop = false
+    next_step_tstop = false
+    tstop_target = zero(t)
+    dt_before_tstop = tType(_dt)
     isout = false
     accept_step = false
     force_stepfail = false
@@ -460,48 +976,112 @@ function DiffEqBase.__init(
     do_error_check = true
     event_last_time = 0
     vector_event_last_time = 1
-    last_event_error = prob isa DiscreteProblem ? false : zero(uBottomEltypeNoUnits)
+    last_event_error = prob isa SciMLBase.AbstractDiscreteProblem ? false :
+        (
+            Base.isbitstype(uBottomEltypeNoUnits) ? zero(uBottomEltypeNoUnits) :
+            0.0
+        )
     dtchangeable = isdtchangeable(_alg)
-    q11 = QT(1)
     success_iter = 0
-    erracc = QT(1)
-    dtacc = tType(1)
-    reinitiailize = true
+    reinitialize = true
     saveiter = 0 # Starts at 0 so first save is at 1
     saveiter_dense = 0
-    faslfirst, fsallast = get_fsalfirstlast(cache, rate_prototype)
+    fsalfirst, fsallast = _cache !== nothing ? (nothing, nothing) :
+        get_fsalfirstlast(cache, rate_prototype)
 
-    integrator = ODEIntegrator{typeof(_alg), isinplace(prob), uType, typeof(du),
-        tType, typeof(p),
-        typeof(eigen_est), typeof(EEst),
-        QT, typeof(tdir), typeof(k), SolType,
+    _rng = rng === nothing ? Random.default_rng() : rng
+
+    num_probs = 0
+    for i in callbacks_internal.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            num_probs += 1
+        end
+    end
+    # Concrete even when empty: the erased callback vector means the discontinuity loop
+    # is compiled whether or not a callback uses it, and an abstract problem type there
+    # would leave abstract call edges into the bracketing solver. The type is inferred
+    # rather than built, so no problem is constructed for a solve that has no use for it.
+    # The zero function reads everything, `p` included, from its own state, so the
+    # problem carries no parameters and its type does not depend on `p`.
+    disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
+    disco_prob_type = Base.promote_op(
+        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
+        SciMLBase.NullParameters
+    )
+    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
+    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
+    # the wrapper, so the storage stays concrete.
+    cbs = callbacks_internal.continuous_callbacks
+    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
+    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
+    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
+        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
+    if direct
+        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
+        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
+        direct && (disco_prob_type = direct_prob_type)
+    end
+    make_f = direct ? direct_f : disco_zero_wrapper
+    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
+    disco_probs = Vector{disco_prob_type}(undef, num_probs)
+    idx = 1
+    for i in callbacks_internal.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
+            idx += 1
+        end
+    end
+
+    controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs)
+
+    is_disco_step = false
+    disco_checkpoint = zero(t)
+    # Seed the initial EEst on the controller cache (was previously
+    # `integrator.EEst = oneunit(EEstT)`).
+    set_EEst!(controller_cache, EEst)
+
+    integrator = ODEIntegrator{
+        typeof(_alg), isinplace(prob), uType, typeof(du),
+        tType, typeof(p), typeof(eigen_est),
+        typeof(tdir), typeof(k), SolType,
         FType, cacheType,
-        typeof(opts), typeof(faslfirst),
-        typeof(last_event_error), typeof(callback_cache),
-        typeof(initializealg), typeof(differential_vars)}(
-        sol, u, du, k, t, tType(dt), f, p,
+        typeof(opts), typeof(fsalfirst),
+        typeof(last_event_error), callback_cache_type,
+        typeof(initializealg), typeof(differential_vars),
+        typeof(controller_cache), typeof(_rng),
+        typeof(W), typeof(P), typeof(sqdt),
+        typeof(noise), typeof(c), typeof(rate_constants),
+    }(
+        sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev,
         _alg, dtcache, dtchangeable,
-        dtpropose, tdir, eigen_est, EEst,
-        QT(qoldinit), q11,
-        erracc, dtacc, success_iter,
+        dtpropose, tdir, eigen_est,
+        controller_cache,
+        success_iter,
         iter, saveiter, saveiter_dense, cache,
         callback_cache,
         kshortsize, force_stepfail,
         last_stepfail,
-        just_hit_tstop, do_error_check,
+        just_hit_tstop, next_step_tstop, tstop_target, dt_before_tstop,
+        resume_dt_after_tstop, do_error_check,
         event_last_time,
         vector_event_last_time,
         last_event_error, accept_step,
         isout, reeval_fsal,
-        u_modified, reinitiailize, isdae,
+        derivative_discontinuity, reinitialize, isdae,
         opts, stats, initializealg, differential_vars,
-        faslfirst, fsallast)
+        fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
+        W, P, sqdt,
+        noise, c, rate_constants
+    )
+
+    _despecialize_callbacks!(integrator)
 
     if initialize_integrator
-        if isdae || SciMLBase.has_initializeprob(prob.f)
-            DiffEqBase.initialize_dae!(integrator)
-            update_uprev!(integrator)
+        if isdae || SciMLBase.has_initializeprob(prob.f) ||
+                prob isa SciMLBase.ImplicitDiscreteProblem
+            SciMLBase.initialize_dae!(integrator)
+            !isnothing(integrator.u) && update_uprev!(integrator)
         end
 
         if save_start
@@ -511,10 +1091,14 @@ function DiffEqBase.__init(
             # N.B.: integrator.u can be modified by initialized_dae!
             if save_idxs === nothing
                 copyat_or_push!(timeseries, 1, integrator.u)
-                copyat_or_push!(ks, 1, [rate_prototype])
+                if isnothing(W)
+                    copyat_or_push!(ks, 1, [rate_prototype])
+                end
             else
                 copyat_or_push!(timeseries, 1, integrator.u[save_idxs], Val{false})
-                copyat_or_push!(ks, 1, [ks_prototype])
+                if isnothing(W)
+                    copyat_or_push!(ks, 1, [ks_prototype])
+                end
             end
         else
             integrator.saveiter = 0 # Starts at 0 so first save is at 1
@@ -527,30 +1111,94 @@ function DiffEqBase.__init(
         if _alg isa OrdinaryDiffEqCompositeAlgorithm
             # in case user mixes adaptive and non-adaptive algorithms
             ensure_behaving_adaptivity!(integrator, integrator.cache)
-
-            if save_start
-                # Loop to get all of the extra possible saves in callback initialization
-                for i in 1:(integrator.saveiter)
-                    copyat_or_push!(alg_choice, i, integrator.cache.current)
-                end
+        end
+        if alg_choice !== nothing && save_start
+            # Loop to get all of the extra possible saves in callback initialization
+            for i in 1:(integrator.saveiter)
+                copyat_or_push!(alg_choice, i, integrator.cache.current)
             end
         end
     end
 
-    handle_dt!(integrator)
-    integrator
+    if !(_tstops_cache isa AbstractArray || _tstops_cache isa Tuple || _tstops_cache isa Number)
+        # Match initialize_tstops / reinit_tstops!: drop endpoints so a callable
+        # that returns tspan[1] cannot zero dt via the SDE init modify_dt_for_tstops!
+        # path (SciML/OrdinaryDiffEq.jl#3165).
+        t0, tf = prob.tspan
+        tdir = sign(tf - t0)
+        tdir_t0 = tdir * t0
+        tdir_tf = tdir * tf
+        tstops = _tstops_cache(parameter_values(integrator), prob.tspan)
+        for tstop in tstops
+            tdir_t = tdir * tstop
+            if tdir_t0 < tdir_t < tdir_tf
+                add_tstop!(integrator, tstop)
+            end
+        end
+    end
+
+    handle_dt!(integrator, dt)
+
+    # Noise process initialization for SDE/RODE integrators
+    if !isnothing(integrator.W)
+        modify_dt_for_tstops!(integrator)
+        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+        integrator.W.dt = integrator.dt
+        !isnothing(integrator.P) && (integrator.P.dt = integrator.dt)
+    end
+
+    # Starting-time discontinuity: if `d_discontinuities` names `t0`, advance
+    # past it so the first step's RHS evaluations are on the post-discontinuity
+    # side of `t`-dependent branches in `f` (e.g. `if t > t0`). The regular
+    # `update_fsal!` mechanism only fires at iter > 0, so handle the iter==0
+    # case explicitly here. Interior/end discontinuities are handled normally
+    # via the tstops heap and `update_fsal!`. Gated on `initialize_integrator`
+    # because otherwise the FSAL cache is not yet populated.
+    if initialize_integrator
+        handle_starting_time_discontinuity!(integrator)
+    end
+
+    return integrator
 end
 
-function DiffEqBase.solve!(integrator::ODEIntegrator)
-    @inbounds while !isempty(integrator.opts.tstops)
-        while integrator.tdir * integrator.t < first(integrator.opts.tstops)
+"""
+    handle_starting_time_discontinuity!(integrator)
+
+If `integrator.opts.d_discontinuities` has an entry at exactly `integrator.t`
+(i.e. at `t0`), pop it, shift `t` by one ULP in the `tdir` direction, and
+re-evaluate the FSAL cache on the post-discontinuity side. No-op otherwise.
+"""
+function handle_starting_time_discontinuity!(integrator)
+    if has_discontinuity(integrator) &&
+            first_discontinuity(integrator) == integrator.tdir * integrator.t
+        handle_discontinuities!(integrator)
+        shift_past_discontinuity!(integrator)
+        get_current_isfsal(integrator.alg, integrator.cache) &&
+            reset_fsal!(integrator)
+    end
+    return nothing
+end
+
+function SciMLBase.solve!(integrator::ODEIntegrator)
+    while !isempty(integrator.opts.tstops)
+        first_tstop = first(integrator.opts.tstops)
+        while integrator.tdir * integrator.t < first_tstop
             loopheader!(integrator)
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
                 return integrator.sol
             end
-            perform_step!(integrator, integrator.cache)
+
+            # Use special tstop handling if flag is set, otherwise normal stepping
+            if integrator.next_step_tstop
+                handle_tstop_step!(integrator)
+            else
+                perform_step!(integrator, integrator.cache)
+            end
+
+            should_exit = integrator.next_step_tstop
+
             loopfooter!(integrator)
-            if isempty(integrator.opts.tstops)
+            if isempty(integrator.opts.tstops) || should_exit
                 break
             end
         end
@@ -559,41 +1207,97 @@ function DiffEqBase.solve!(integrator::ODEIntegrator)
     postamble!(integrator)
 
     f = integrator.sol.prob.f
+    # SDE split problems may store f as a Tuple; unwrap to check for analytic solution
+    f = f isa Tuple ? f[1] : f
 
-    if DiffEqBase.has_analytic(f)
-        DiffEqBase.calculate_solution_errors!(integrator.sol;
-            timeseries_errors = integrator.opts.timeseries_errors,
-            dense_errors = integrator.opts.dense_errors)
+    if SciMLBase.has_analytic(f)
+        SciMLBase.calculate_solution_errors!(
+            integrator.sol;
+            integrator.opts.timeseries_errors,
+            integrator.opts.dense_errors
+        )
     end
     if integrator.sol.retcode != ReturnCode.Default
         return integrator.sol
     end
-    integrator.sol = DiffEqBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+    return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
 end
 
 # Helpers
 
 function handle_dt!(integrator)
-    if iszero(integrator.dt) && integrator.opts.adaptive
+    return if iszero(integrator.dt) && integrator.opts.adaptive
         auto_dt_reset!(integrator)
         if sign(integrator.dt) != integrator.tdir && !iszero(integrator.dt) &&
-           !isnan(integrator.dt)
+                !isnan(integrator.dt)
             error("Automatic dt setting has the wrong sign. Exiting. Please report this error.")
         end
         if isnan(integrator.dt)
-            if integrator.opts.verbose
-                @warn("Automatic dt set the starting dt as NaN, causing instability. Exiting.")
-            end
+            @SciMLMessage(
+                "Automatic dt set the starting dt as NaN, causing instability. Exiting.",
+                integrator.opts.verbose, :dt_NaN
+            )
         end
     elseif integrator.opts.adaptive && integrator.dt > zero(integrator.dt) &&
-           integrator.tdir < 0
+            integrator.tdir < 0
+        integrator.dt *= integrator.tdir # Allow positive dt, but auto-convert
+    end
+end
+function handle_dt!(integrator, dt)
+    return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive
+        auto_dt_reset!(integrator)
+        if sign(integrator.dt) != integrator.tdir && !iszero(integrator.dt) &&
+                !isnan(integrator.dt)
+            error("Automatic dt setting has the wrong sign. Exiting. Please report this error.")
+        end
+        if isnan(integrator.dt)
+            @SciMLMessage(
+                "Automatic dt set the starting dt as NaN, causing instability. Exiting.",
+                integrator.opts.verbose, :dt_NaN
+            )
+        end
+    elseif integrator.opts.adaptive && integrator.dt > zero(integrator.dt) &&
+            integrator.tdir < 0
         integrator.dt *= integrator.tdir # Allow positive dt, but auto-convert
     end
 end
 
-# time stops
+"""
+    initialize_tstops(::Type{T}, tstops, d_discontinuities, tspan) -> BinaryHeap{T}
+
+Build the internal directional time-stop queue for a solver integrator.
+
+# Arguments
+
+- `T::Type`: Element type of the queue.
+- `tstops`: Iterable of requested stopping times.
+- `d_discontinuities`: Iterable of derivative-discontinuity times.
+- `tspan::Tuple`: Integration start and end times.
+
+# Returns
+
+- `BinaryHeap{T}`: Directional times strictly inside `tspan`, followed by the final time.
+
+# Rules
+
+- Times are stored multiplied by the integration direction, so `pop!` visits the next
+  physical time for both forward and reverse integrations.
+- Entries at or outside the initial and final bounds are discarded; the final bound is
+  inserted exactly once.
+- Solver authors implementing a custom `init` path must use this helper so `tstops`
+  and derivative discontinuities preserve the standard ordering semantics.
+
+!!! warning "Developer API, not user API"
+    Application code should pass `tstops` and `d_discontinuities` to `solve` or
+    `init`; it must not construct this queue directly.
+
+# Example
+```julia
+tstops_internal = initialize_tstops(Float64, (0.25, 0.75), (), (0.0, 1.0))
+```
+"""
 @inline function initialize_tstops(::Type{T}, tstops, d_discontinuities, tspan) where {T}
-    tstops_internal = BinaryHeap{T}(DataStructures.FasterForward())
+    tstops_internal = BinaryHeap{T}(FasterForward())
 
     t0, tf = tspan
     tdir = sign(tf - t0)
@@ -602,20 +1306,80 @@ end
 
     for t in tstops
         tdir_t = tdir * t
-        tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
+        tdir_t0 < tdir_t < tdir_tf && push!(tstops_internal, tdir_t)
     end
     for t in d_discontinuities
         tdir_t = tdir * t
-        tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
+        tdir_t0 < tdir_t < tdir_tf && push!(tstops_internal, tdir_t)
     end
     push!(tstops_internal, tdir_tf)
 
     return tstops_internal
 end
 
-# saving time points
+function reinit_tstops!(
+        ::Type{T}, tstops_internal, tstops, d_discontinuities, tspan; p = nothing
+    ) where {T}
+    empty!(tstops_internal)
+
+    # Evaluate callable tstops
+    _tstops = if tstops isa AbstractArray || tstops isa Tuple || tstops isa Number
+        tstops
+    elseif p !== nothing
+        tstops(p, tspan)
+    else
+        ()
+    end
+
+    t0, tf = tspan
+    tdir = sign(tf - t0)
+    tdir_t0 = tdir * t0
+    tdir_tf = tdir * tf
+
+    for t in _tstops
+        tdir_t = tdir * t
+        tdir_t0 < tdir_t < tdir_tf && push!(tstops_internal, tdir_t)
+    end
+    for t in d_discontinuities
+        tdir_t = tdir * t
+        tdir_t0 < tdir_t < tdir_tf && push!(tstops_internal, tdir_t)
+    end
+    return push!(tstops_internal, tdir_tf)
+end
+
+"""
+    initialize_saveat(::Type{T}, saveat, tspan) -> BinaryHeap{T}
+
+Build the internal directional queue of output times for a solver integrator.
+
+# Arguments
+
+- `T::Type`: Element type of the queue.
+- `saveat`: A positive output interval or iterable of requested output times.
+- `tspan::Tuple`: Integration start and end times.
+
+# Returns
+
+- `BinaryHeap{T}`: Directional output times accepted by the standard `saveat` rules.
+
+# Rules
+
+- A scalar `saveat` is treated as a positive interval in the integration direction.
+- An iterable `saveat` contributes only times strictly after the initial bound and at or
+  before the final bound.
+- Solver authors implementing a custom `init` path must use this helper to preserve
+  forward and reverse integration semantics.
+
+!!! warning "Developer API, not user API"
+    Application code should set the `saveat` keyword on `solve` or `init`.
+
+# Example
+```julia
+saveat_internal = initialize_saveat(Float64, 0.1, (0.0, 1.0))
+```
+"""
 function initialize_saveat(::Type{T}, saveat, tspan) where {T}
-    saveat_internal = BinaryHeap{T}(DataStructures.FasterForward())
+    saveat_internal = BinaryHeap{T}(FasterForward())
 
     t0, tf = tspan
     tdir = sign(tf - t0)
@@ -637,32 +1401,90 @@ function initialize_saveat(::Type{T}, saveat, tspan) where {T}
     return saveat_internal
 end
 
-# discontinuities
-function initialize_d_discontinuities(::Type{T}, d_discontinuities, tspan) where {T}
-    d_discontinuities_internal = BinaryHeap{T}(DataStructures.FasterForward())
-    sizehint!(d_discontinuities_internal, length(d_discontinuities))
+function reinit_saveat!(::Type{T}, saveat_internal, saveat, tspan) where {T}
+    empty!(saveat_internal)
 
     t0, tf = tspan
     tdir = sign(tf - t0)
+    tdir_t0 = tdir * t0
+    tdir_tf = tdir * tf
+
+    return if saveat isa Number
+        directional_saveat = tdir * abs(saveat)
+        for t in (t0 + directional_saveat):directional_saveat:tf
+            push!(saveat_internal, tdir * t)
+        end
+    elseif !isempty(saveat)
+        for t in saveat
+            tdir_t = tdir * t
+            tdir_t0 < tdir_t ≤ tdir_tf && push!(saveat_internal, tdir_t)
+        end
+    end
+end
+
+"""
+    initialize_d_discontinuities(::Type{T}, d_discontinuities, tspan) -> BinaryHeap{T}
+
+Build the internal directional queue of derivative-discontinuity times.
+
+# Arguments
+
+- `T::Type`: Element type of the queue.
+- `d_discontinuities`: Iterable of derivative-discontinuity times.
+- `tspan::Tuple`: Integration start and end times; its direction determines queue order.
+
+# Returns
+
+- `BinaryHeap{T}`: Requested discontinuities at or after the initial time in the
+  integration direction, stored directionally.
+
+# Rules
+
+- Entries before the initial time in the integration direction are discarded. Entries
+  at the initial time and beyond the final time are retained.
+- Solver authors use this queue only when their initialization path supports the
+  `d_discontinuities` solve keyword.
+
+!!! warning "Developer API, not user API"
+    Application code should supply `d_discontinuities` to `solve` or `init`.
+
+# Example
+```julia
+discontinuities = initialize_d_discontinuities(Float64, (0.5,), (0.0, 1.0))
+```
+"""
+function initialize_d_discontinuities(::Type{T}, d_discontinuities, tspan) where {T}
+    d_discontinuities_internal = BinaryHeap{T}(FasterForward())
+    sizehint!(d_discontinuities_internal, length(d_discontinuities))
+    reinit_d_discontinuities!(T, d_discontinuities_internal, d_discontinuities, tspan)
+    return d_discontinuities_internal
+end
+
+function reinit_d_discontinuities!(::Type{T}, d_discontinuities_internal, d_discontinuities, tspan) where {T}
+    empty!(d_discontinuities_internal)
+
+    t0, tf = tspan
+    tdir = sign(tf - t0)
+    tdir_t0 = tdir * t0
 
     for t in d_discontinuities
-        push!(d_discontinuities_internal, tdir * t)
+        tdir_t = tdir * t
+        tdir_t0 ≤ tdir_t && push!(d_discontinuities_internal, tdir_t)
     end
-
-    return d_discontinuities_internal
+    return
 end
 
 function initialize_callbacks!(integrator, initialize_save = true)
     t = integrator.t
     u = integrator.u
     callbacks = integrator.opts.callback
-    integrator.u_modified = true
+    integrator.derivative_discontinuity = true
 
-    u_modified = initialize!(callbacks, u, t, integrator)
+    derivative_discontinuity = initialize!(callbacks, u, t, integrator)
 
     # if the user modifies u, we need to fix previous values before initializing
     # FSAL in order for the starting derivatives to be correct
-    if u_modified
+    if derivative_discontinuity
         if isinplace(integrator.sol.prob)
             recursivecopy!(integrator.uprev, integrator.u)
         else
@@ -678,12 +1500,19 @@ function initialize_callbacks!(integrator, initialize_save = true)
         end
 
         if initialize_save &&
-           (any((c) -> c.save_positions[2], callbacks.discrete_callbacks) ||
-            any((c) -> c.save_positions[2], callbacks.continuous_callbacks))
+                (
+                any((c) -> c.save_positions[2]::Bool, callbacks.discrete_callbacks) ||
+                    any((c) -> c.save_positions[2]::Bool, callbacks.continuous_callbacks)
+            )
             savevalues!(integrator, true)
         end
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
-    integrator.u_modified = false
+    integrator.derivative_discontinuity = false
+
+    return if initialize_save &&
+            (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
+        SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+    end
 end

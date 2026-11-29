@@ -1,40 +1,71 @@
-@doc differentiation_rk_docstring(
-    "A 2 processor 4th order diagonally non-adaptive implicit method.",
-    "PDIRK44",
-    "Parallel Diagonally Implicit Runge-Kutta Method.";
-    references = """"@article{iserles1990theory,
-    title={On the theory of parallel Runge—Kutta methods},
-    author={Iserles, Arieh and Norrsett, SP},
-    journal={IMA Journal of numerical Analysis},
-    volume={10},
-    number={4},
-    pages={463--488},
-    year={1990},
-    publisher={Oxford University Press}}""",
-    extra_keyword_description = """
-    - `nlsolve`: TBD,
-    - `extrapolant`: TBD,
-    - `thread`: determines whether internal broadcasting on appropriate CPU arrays should be serial (`thread = OrdinaryDiffEq.False()`) or use multiple threads (`thread = OrdinaryDiffEq.True()`) when Julia is started with multiple threads.
-    """,
-    extra_keyword_default = """
-    nlsolve = NLNewton(),
-    extrapolant = :constant,
-    thread = OrdinaryDiffEq.True(),
-    """)
-struct PDIRK44{CS, AD, F, F2, P, FDT, ST, CJ, TO} <:
-       OrdinaryDiffEqNewtonAlgorithm{CS, AD, FDT, ST, CJ}
+"""
+    PDIRK44(;
+        autodiff = AutoForwardDiff(), concrete_jac = nothing, linsolve = nothing,
+        nlsolve = NLNewton(), extrapolant = :constant, threading = true
+    )
+
+Fourth-order, parallel diagonally implicit Runge-Kutta method. It evaluates the
+independent diagonal stages concurrently when `threading = true`, making it useful
+when stage solves are expensive and the problem can use CPU parallelism.
+
+`PDIRK44` is non-adaptive. Supply `dt` when solving an `ODEProblem`.
+
+# Fields
+
+  - `linsolve`: optional linear solver configuration used by the implicit stages.
+  - `nlsolve`: nonlinear solver algorithm used for the stage equations.
+  - `extrapolant`: initial-stage extrapolation strategy.
+  - `threading`: whether eligible internal stage work uses threaded execution.
+  - `autodiff`: automatic-differentiation backend used to form Jacobians.
+  - `concrete_jac`: controls whether a concrete Jacobian is cached when supported.
+
+# Keywords
+
+  - `autodiff = AutoForwardDiff()`: ADTypes backend for Jacobian construction.
+  - `concrete_jac = nothing`: retain the default Jacobian-concretization policy. Set a
+    boolean value to request or disable a concrete Jacobian where the problem supports it.
+  - `linsolve = nothing`: linear solver algorithm or configuration. `nothing` selects
+    the OrdinaryDiffEq default.
+  - `nlsolve = NLNewton()`: nonlinear solver for each implicit stage.
+  - `extrapolant = :constant`: extrapolation strategy used to initialize stage solves.
+  - `threading = true`: enable threaded independent stage work. Set to `false` for
+    serial execution.
+
+# Examples
+
+```julia
+using OrdinaryDiffEqPDIRK
+using SciMLBase: ODEProblem, solve
+
+prob = ODEProblem((u, p, t) -> -10u, 1.0, (0.0, 1.0))
+sol = solve(prob, PDIRK44(), dt = 0.1)
+```
+
+# References
+
+A. Iserles and S. P. Norsett, "On the theory of parallel Runge-Kutta methods,"
+*IMA Journal of Numerical Analysis* 10 (1990), pp. 463-488.
+"""
+struct PDIRK44{AD, F, F2, TO, CJ} <:
+    OrdinaryDiffEqNewtonAlgorithm
     linsolve::F
     nlsolve::F2
-    precs::P
     extrapolant::Symbol
     threading::TO
+    autodiff::AD
+    concrete_jac::CJ
 end
-function PDIRK44(; chunk_size = Val{0}(), autodiff = true, standardtag = Val{true}(),
-        concrete_jac = nothing, diff_type = Val{:forward},
-        linsolve = nothing, precs = DEFAULT_PRECS, nlsolve = NLNewton(),
-        extrapolant = :constant, threading = true)
-    PDIRK44{_unwrap_val(chunk_size), _unwrap_val(autodiff), typeof(linsolve),
-        typeof(nlsolve), typeof(precs), diff_type, _unwrap_val(standardtag),
-        _unwrap_val(concrete_jac), typeof(threading)}(linsolve, nlsolve, precs,
-        extrapolant, threading)
+function PDIRK44(;
+        autodiff = AutoForwardDiff(),
+        concrete_jac = nothing,
+        linsolve = nothing, nlsolve = NLNewton(),
+        extrapolant = :constant, threading = true
+    )
+    autodiff = _fixup_ad(autodiff)
+
+    return PDIRK44(
+        linsolve, nlsolve,
+        extrapolant, threading, autodiff,
+        _unwrap_val(concrete_jac)
+    )
 end

@@ -1,62 +1,195 @@
-default_nlsolve(alg, isinplace, u, initprob, autodiff = false) = alg
-
-function default_nlsolve(
-        ::Nothing, isinplace, u::Nothing, ::NonlinearProblem, autodiff = false)
-    nothing
-end
-function default_nlsolve(::Nothing, isinplace, u, ::NonlinearProblem, autodiff = false)
-    FastShortcutNonlinearPolyalg(;
-        autodiff = autodiff ? AutoForwardDiff() : AutoFiniteDiff())
-end
-function default_nlsolve(::Nothing, isinplace::Val{false}, u::StaticArray,
-        ::NonlinearProblem, autodiff = false)
-    SimpleTrustRegion(autodiff = autodiff ? AutoForwardDiff() : AutoFiniteDiff())
-end
-
-function default_nlsolve(
-        ::Nothing, isinplace, u::Nothing, ::NonlinearLeastSquaresProblem, autodiff = false)
-    nothing
-end
-function default_nlsolve(
-        ::Nothing, isinplace, u, ::NonlinearLeastSquaresProblem, autodiff = false)
-    FastShortcutNLLSPolyalg(; autodiff = autodiff ? AutoForwardDiff() : AutoFiniteDiff())
-end
-function default_nlsolve(::Nothing, isinplace::Val{false}, u::StaticArray,
-        ::NonlinearLeastSquaresProblem, autodiff = false)
-    SimpleGaussNewton(autodiff = autodiff ? AutoForwardDiff() : AutoFiniteDiff())
-end
-
-## OverrideInit
-
-function _initialize_dae!(integrator, prob::Union{ODEProblem, DAEProblem},
-        alg::OverrideInit, isinplace::Union{Val{true}, Val{false}})
-    initializeprob = prob.f.initializeprob
-
-    # If it doesn't have autodiff, assume it comes from symbolic system like ModelingToolkit
-    # Since then it's the case of not a DAE but has initializeprob
-    # In which case, it should be differentiable
-    isAD = if initializeprob.u0 === nothing
-        AutoForwardDiff
-    elseif has_autodiff(integrator.alg)
-        alg_autodiff(integrator.alg) isa AutoForwardDiff
+# Optimized tolerance checking that avoids allocations
+@inline function check_dae_tolerance(integrator, err, abstol, t, ::Val{true})
+    if abstol isa Number
+        return integrator.opts.internalnorm(err, t) / abstol <= 1
     else
-        true
+        @. err = err / abstol  # Safe for in-place functions
+        return integrator.opts.internalnorm(err, t) <= 1
     end
+end
 
-    alg = default_nlsolve(alg.nlsolve, isinplace, initializeprob.u0, initializeprob, isAD)
-    nlsol = solve(initializeprob, alg)
-    if isinplace === Val{true}()
-        integrator.u .= prob.f.initializeprobmap(nlsol)
-    elseif isinplace === Val{false}()
-        integrator.u = prob.f.initializeprobmap(nlsol)
+@inline function check_dae_tolerance(integrator, err, abstol, t, ::Val{false})
+    if abstol isa Number
+        return integrator.opts.internalnorm(err, t) / abstol <= 1
     else
-        error("Unreachable reached. Report this error.")
+        return integrator.opts.internalnorm(err ./ abstol, t) <= 1  # Allocates for out-of-place
     end
+end
 
-    if nlsol.retcode != ReturnCode.Success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
-    end
+# A `jac_prototype` makes `prepare_alg` wrap the AD choice in `AutoSparse`, so ask the dense
+# type underneath whether the initialization residual will be called with Duals.
+_isforwarddiff_alg(alg) = ADTypes.dense_ad(alg_autodiff(alg)) isa AutoForwardDiff
+
+_tagged_autodiff(u, ::Val{nothing}) = _tagged_autodiff(u, Val(1))
+_tagged_autodiff(u, ::Val{0}) = _tagged_autodiff(u, Val(1))
+function _tagged_autodiff(u, ::Val{CS} = Val(1)) where {CS}
+    return AutoForwardDiff{CS}(ForwardDiff.Tag(OrdinaryDiffEqTag(), eltype(u)))
+end
+
+function default_nlsolve(
+        ::Nothing, isinplace::Val{true}, u, ::AbstractNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return FastShortcutNonlinearPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{true}, u, ::NonlinearLeastSquaresProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return FastShortcutNLLSPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u, ::AbstractNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return FastShortcutNonlinearPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u, ::NonlinearLeastSquaresProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return FastShortcutNLLSPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u::StaticArray,
+        ::AbstractNonlinearProblem, autodiff = false, chunksize = Val(1)
+    )
+    return SimpleTrustRegion(
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u::StaticArray,
+        ::NonlinearLeastSquaresProblem, autodiff = false, chunksize = Val(1)
+    )
+    return SimpleGaussNewton(
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+
+# A `SciMLBase.HomotopyProblem` is initialized by continuation, not by a Newton
+# polyalgorithm: build a `HomotopyPolyAlgorithm` (sweep, then pseudo-arclength) that sweeps
+# λ from the `simplified` form to the target. The `autodiff` signal is honored by threading
+# it into the continuation's *inner corrector* — that is the differentiation the sweep and
+# the (secant-predictor) arclength stage actually use, and it is where a finite-diff
+# initialization must avoid dual-numbering a residual that is not ForwardDiff-safe. A high
+# level `autodiff` knob on `HomotopyPolyAlgorithm` itself cannot do this: it lives in
+# NonlinearSolveBase, which cannot construct the concrete inner solver, so the AD rides on
+# the inner `FastShortcutNonlinearPolyalg` built here.
+#
+# This is exactly `NonlinearSolve.FastShortcutHomotopyPolyalg(; autodiff)`
+# (SciML/NonlinearSolve.jl#1105, released in NonlinearSolve 4.23). Collapsing this body to a
+# call to it is blocked, though: 4.23 pulls NonlinearSolveBase 2.37 → LinearSolve 5, while
+# OrdinaryDiffEq is capped at LinearSolve "3.75.0, 4" (so it is currently pinned to
+# NonlinearSolve ≤ 4.21). The collapse waits on the OrdinaryDiffEq LinearSolve-5 migration;
+# until then this hand-rolled equivalent (valid on NonlinearSolveBase 2.35) stays.
+function _homotopy_init_alg(u, autodiff, chunksize)
+    inner = FastShortcutNonlinearPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+    return HomotopyPolyAlgorithm((HomotopySweep(; inner), ArcLengthContinuation(; inner)))
+end
+function default_nlsolve(
+        ::Nothing, ::Val{true}, u, ::SciMLBase.HomotopyProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return _homotopy_init_alg(u, autodiff, chunksize)
+end
+function default_nlsolve(
+        ::Nothing, ::Val{false}, u, ::SciMLBase.HomotopyProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return _homotopy_init_alg(u, autodiff, chunksize)
+end
+function default_nlsolve(
+        ::Nothing, ::Val{false}, u::StaticArray, ::SciMLBase.HomotopyProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return _homotopy_init_alg(u, autodiff, chunksize)
+end
+# A stateless `initializeprob` (`state_values(...) === nothing`) needs no solver at all;
+# OrdinaryDiffEqCore answers `nothing` for every `AbstractNonlinearProblem` with `u::Nothing`.
+# That method is more specific in `u` while the ones above are more specific in the problem
+# type, so the pair is ambiguous unless the intersection is spelled out here.
+function default_nlsolve(
+        ::Nothing, ::Val{true}, u::Nothing, ::SciMLBase.HomotopyProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return nothing
+end
+function default_nlsolve(
+        ::Nothing, ::Val{false}, u::Nothing, ::SciMLBase.HomotopyProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return nothing
+end
+
+# An `SCCNonlinearProblem` that contains `HomotopyProblem` blocks must be solved with
+# `nothing` so each block picks its own default: its `HomotopyProblem` blocks continue (via
+# `solve(::HomotopyProblem, ::Nothing)`) while the plain blocks use the standard nonlinear
+# default. A pure-`NonlinearProblem` SCC keeps the `FastShortcutNonlinearPolyalg` default.
+#
+# NOTE (autodiff): unlike the whole-system `HomotopyProblem` branch above, the `autodiff`
+# signal is NOT threaded here — with `nothing` each block picks its own default, so the
+# continuation runs its default inner corrector rather than the requested AD backend.
+# SciML/NonlinearSolve.jl#1104 (SCCNonlinearSolve 1.14) makes `SCCNonlinearSolve` route by
+# block type (continuation for homotopy blocks, the block algorithm applied directly
+# otherwise) with that algorithm threaded in as the inner corrector, which would let these
+# methods return `FastShortcutNonlinearPolyalg(; autodiff)` to honor `autodiff` per block.
+# That flip is blocked on two counts: (1) SCCNonlinearSolve 1.14 → NonlinearSolveBase 2.37 →
+# LinearSolve 5, incompatible with OrdinaryDiffEq's LinearSolve "3.75.0, 4" cap; and (2)
+# SCCNonlinearSolve is a *reverse* dependency of NonlinearSolve, so its per-block routing is
+# not loaded by `using NonlinearSolve` — a direct SCCNonlinearSolve dep would be needed too.
+# Both wait on the OrdinaryDiffEq LinearSolve-5 migration. Until then, returning `nothing`
+# keeps the homotopy blocks on continuation (correct branch) at their ForwardDiff defaults.
+function default_nlsolve(
+        ::Nothing, isinplace::Val{true}, u, prob::SciMLBase.SCCNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    any(p -> p isa SciMLBase.HomotopyProblem, prob.probs) && return nothing
+    return FastShortcutNonlinearPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u, prob::SciMLBase.SCCNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    any(p -> p isa SciMLBase.HomotopyProblem, prob.probs) && return nothing
+    return FastShortcutNonlinearPolyalg(;
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u::StaticArray, prob::SciMLBase.SCCNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    any(p -> p isa SciMLBase.HomotopyProblem, prob.probs) && return nothing
+    return SimpleTrustRegion(
+        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+    )
+end
+# Disambiguates against OrdinaryDiffEqCore's `u::Nothing` methods, as for `HomotopyProblem`
+# above.
+function default_nlsolve(
+        ::Nothing, isinplace::Val{true}, u::Nothing, ::SciMLBase.SCCNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return nothing
+end
+function default_nlsolve(
+        ::Nothing, isinplace::Val{false}, u::Nothing, ::SciMLBase.SCCNonlinearProblem,
+        autodiff = false, chunksize = Val(1)
+    )
+    return nothing
 end
 
 ## ShampineCollocationInit
@@ -67,52 +200,64 @@ The method:
 du = (u-u0)/h
 Solve for `u`
 
+Same as BrownFullBasicInit: do not assign `integrator.uprev` here (#4485).
+
 =#
 
-function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocationInit,
-        isinplace::Val{true})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator,
+        prob::ODEProblem, alg::DiffEqBase.ShampineCollocationInit,
+        isinplace::Val{true}
+    )
+    (; p, t, f) = integrator
+    # Unwrap FunctionWrappersWrapper so the closure works with any argument types.
+    # NonlinearSolve may call the closure with types that don't match the
+    # pre-compiled FunctionWrapper variants (e.g., during nested AD).
+    f = SciMLBase.unwrapped_f(f)
     M = integrator.f.mass_matrix
     dtmax = integrator.opts.dtmax
     tmp = first(get_tmp_cache(integrator))
     u0 = integrator.u
 
-    dt = if alg.initdt === nothing
-        integrator.dt != 0 ? min(integrator.dt / 5, dtmax) :
-        (prob.tspan[end] - prob.tspan[begin]) / 1000 # Haven't implemented norm reduction
+    initdt = alg.initdt
+    dt = if initdt === nothing
+        integrator.dt != 0 ?
+            copysign(min(abs(integrator.dt) / 5, abs(dtmax)), integrator.dt) :
+            (prob.tspan[end] - prob.tspan[begin]) / 1000 # Haven't implemented norm reduction
     else
-        alg.initdt
+        initdt
     end
 
-    algebraic_vars = [all(iszero, x) for x in eachcol(M)]
-    algebraic_eqs = [all(iszero, x) for x in eachrow(M)]
+    algebraic_vars, algebraic_eqs = find_algebraic_vars_eqs(M)
     (iszero(algebraic_vars) || iszero(algebraic_eqs)) && return
     update_coefficients!(M, u0, p, t)
     f(tmp, u0, p, t)
     tmp .= ArrayInterface.restructure(tmp, algebraic_eqs .* _vec(tmp))
 
-    integrator.opts.internalnorm(tmp, t) <= integrator.opts.abstol && return
+    check_dae_tolerance(integrator, tmp, integrator.opts.abstol, t, isinplace) && return
 
     if isdefined(integrator.cache, :nlsolver) && !isnothing(alg.nlsolve)
         # backward Euler
         nlsolver = integrator.cache.nlsolver
-        oldγ, oldc, oldmethod, olddt = nlsolver.γ, nlsolver.c, nlsolver.method,
-        integrator.dt
+        oldγ, oldc, oldmethod,
+            olddt = nlsolver.γ, nlsolver.c, nlsolver.method,
+            integrator.dt
         nlsolver.tmp .= integrator.uprev
         nlsolver.γ, nlsolver.c = 1, 1
         nlsolver.method = DIRK
         integrator.dt = dt
         z = nlsolve!(nlsolver, integrator, integrator.cache)
-        nlsolver.γ, nlsolver.c, nlsolver.method, integrator.dt = oldγ, oldc, oldmethod,
-        olddt
+        nlsolver.γ, nlsolver.c, nlsolver.method,
+            integrator.dt = oldγ, oldc, oldmethod,
+            olddt
         failed = nlsolvefail(nlsolver)
-        @.. broadcast=false integrator.u=integrator.uprev + z
+        @.. broadcast = false integrator.u = integrator.uprev + z
     else
 
         # _u0 should be non-dual since NonlinearSolve does not differentiate the solver
         # These non-dual values are thus used to make the caches
-        #_du = DiffEqBase.value.(du)
-        _u0 = DiffEqBase.value.(u0)
+        #_du = SciMLBase.value.(du)
+        _u0 = SciMLBase.value.(u0)
 
         # If not doing auto-diff of the solver, save an allocation
         if typeof(u0) === typeof(_u0)
@@ -121,17 +266,16 @@ function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocation
             tmp = copy(_u0)
         end
 
-        isAD = alg_autodiff(integrator.alg) isa AutoForwardDiff ||
-               typeof(u0) !== typeof(_u0)
+        isAD = _isforwarddiff_alg(integrator.alg) || typeof(u0) !== typeof(_u0)
         if isAD
             chunk = ForwardDiff.pickchunksize(length(tmp))
-            _tmp = PreallocationTools.dualcache(tmp, chunk)
+            _tmp = DiffCache(tmp, chunk)
         else
             _tmp = tmp
         end
 
         nlequation! = @closure (out, u, p) -> begin
-            TP = DiffEqBase.anyeltypedual(p)
+            TP = SciMLBase.anyeltypedual(p)
             if TP <: Dual
                 T = Base.promote_type(eltype(u), TP)
             else
@@ -139,7 +283,7 @@ function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocation
             end
             update_coefficients!(M, u, p, t)
             # f(u,p,t) + M * (u0 - u)/dt
-            tmp = isAD ? PreallocationTools.get_tmp(_tmp, T) : _tmp
+            tmp = isAD ? get_tmp(_tmp, T) : _tmp
             @. tmp = (_u0 - u) / dt
             mul!(_vec(out), M, _vec(tmp))
             f(tmp, u, p, t)
@@ -159,66 +303,80 @@ function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocation
             end
         end
 
-        nlfunc = NonlinearFunction(nlequation!;
-            jac_prototype = f.jac_prototype,
-            jac = jac)
+        nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
+            nlequation!;
+            f.jac_prototype,
+            jac
+        )
         nlprob = NonlinearProblem(nlfunc, integrator.u, p)
-        nlsolve = default_nlsolve(alg.nlsolve, isinplace, u0, nlprob, isAD)
-        nlsol = solve(nlprob, nlsolve; abstol = integrator.opts.abstol,
-            reltol = integrator.opts.reltol)
+        nlsolve = default_nlsolve(
+            alg.nlsolve, isinplace, u0, nlprob, isAD,
+            SciMLBase.forwarddiff_chunksize(integrator.alg)
+        )
+        nlsol = solve(
+            nlprob, nlsolve; integrator.opts.abstol,
+            integrator.opts.reltol, verbose = integrator.opts.verbose.nonlinear_verbosity
+        )
         integrator.u .= nlsol.u
         failed = nlsol.retcode != ReturnCode.Success
     end
-    recursivecopy!(integrator.uprev, integrator.u)
-    if alg_extrapolates(integrator.alg)
-        recursivecopy!(integrator.uprev2, integrator.uprev)
-    end
 
     if failed
-        @warn "ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`."
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        @SciMLMessage(
+            lazy"ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`.",
+            integrator.opts.verbose, :shampine_dt
+        )
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocationInit,
-        isinplace::Val{false})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator,
+        prob::ODEProblem, alg::DiffEqBase.ShampineCollocationInit,
+        isinplace::Val{false}
+    )
+    (; p, t, f) = integrator
     u0 = integrator.u
     M = integrator.f.mass_matrix
     dtmax = integrator.opts.dtmax
 
-    dt = if alg.initdt === nothing
-        integrator.dt != 0 ? min(integrator.dt / 5, dtmax) :
-        (prob.tspan[end] - prob.tspan[begin]) / 1000 # Haven't implemented norm reduction
+    initdt = alg.initdt
+    dt = if initdt === nothing
+        integrator.dt != 0 ?
+            copysign(min(abs(integrator.dt) / 5, abs(dtmax)), integrator.dt) :
+            (prob.tspan[end] - prob.tspan[begin]) / 1000 # Haven't implemented norm reduction
     else
-        alg.initdt
+        initdt
     end
 
-    algebraic_vars = [all(iszero, x) for x in eachcol(M)]
-    algebraic_eqs = [all(iszero, x) for x in eachrow(M)]
+    algebraic_vars, algebraic_eqs = find_algebraic_vars_eqs(M)
     (iszero(algebraic_vars) || iszero(algebraic_eqs)) && return
     update_coefficients!(M, u0, p, t)
     du = f(u0, p, t)
     resid = _vec(du)[algebraic_eqs]
 
-    integrator.opts.internalnorm(resid, t) <= integrator.opts.abstol && return
+    check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
 
     if isdefined(integrator.cache, :nlsolver) && !isnothing(alg.nlsolve)
         # backward Euler
         nlsolver = integrator.cache.nlsolver
-        oldγ, oldc, oldmethod, olddt = nlsolver.γ, nlsolver.c, nlsolver.method,
-        integrator.dt
+        oldγ, oldc, oldmethod,
+            olddt = nlsolver.γ, nlsolver.c, nlsolver.method,
+            integrator.dt
         nlsolver.tmp .= integrator.uprev
         nlsolver.γ, nlsolver.c = 1, 1
         nlsolver.method = DIRK
         integrator.dt = dt
         z = nlsolve!(nlsolver, integrator, integrator.cache)
-        nlsolver.γ, nlsolver.c, nlsolver.method, integrator.dt = oldγ, oldc, oldmethod,
-        olddt
+        nlsolver.γ, nlsolver.c, nlsolver.method,
+            integrator.dt = oldγ, oldc, oldmethod,
+            olddt
         failed = nlsolvefail(nlsolver)
-        @.. broadcast=false integrator.u=integrator.uprev + z
+        @.. broadcast = false integrator.u = integrator.uprev + z
     else
         nlequation_oop = @closure (u, _) -> begin
             update_coefficients!(M, u, p, t)
@@ -233,34 +391,45 @@ function _initialize_dae!(integrator, prob::ODEProblem, alg::ShampineCollocation
             end
         end
 
-        nlfunc = NonlinearFunction(nlequation_oop;
-            jac_prototype = f.jac_prototype,
-            jac = jac)
+        nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
+            nlequation_oop;
+            f.jac_prototype,
+            jac
+        )
         nlprob = NonlinearProblem(nlfunc, u0)
-        nlsolve = default_nlsolve(alg.nlsolve, isinplace, nlprob, u0)
+        isAD = _isforwarddiff_alg(integrator.alg)
+        nlsolve = default_nlsolve(
+            alg.nlsolve, isinplace, u0, nlprob, isAD,
+            SciMLBase.forwarddiff_chunksize(integrator.alg)
+        )
 
-        nlsol = solve(nlprob, nlsolve; abstol = integrator.opts.abstol,
-            reltol = integrator.opts.reltol)
+        nlsol = solve(
+            nlprob, nlsolve; integrator.opts.abstol,
+            integrator.opts.reltol, verbose = integrator.opts.verbose.nonlinear_verbosity
+        )
         integrator.u = nlsol.u
         failed = nlsol.retcode != ReturnCode.Success
     end
 
-    integrator.uprev = copy(integrator.u)
-    if alg_extrapolates(integrator.alg)
-        integrator.uprev2 = copy(integrator.uprev)
-    end
 
     if failed
-        @warn "ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`."
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        @SciMLMessage(
+            lazy"ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`.",
+            integrator.opts.verbose, :shampine_dt
+        )
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::DAEProblem,
-        alg::ShampineCollocationInit, isinplace::Val{true})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::DAEProblem,
+        alg::ShampineCollocationInit, isinplace::Val{true}
+    )
+    (; p, t, f) = integrator
     u0 = integrator.u
 
     dtmax = integrator.opts.dtmax
@@ -269,12 +438,12 @@ function _initialize_dae!(integrator, prob::DAEProblem,
     dt = t != 0 ? min(t / 1000, dtmax / 10) : dtmax / 10 # Haven't implemented norm reduction
 
     f(resid, integrator.du, u0, p, t)
-    integrator.opts.internalnorm(resid, t) <= integrator.opts.abstol && return
+    check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
 
     # _du and _u should be non-dual since NonlinearSolve does not differentiate the solver
     # These non-dual values are thus used to make the caches
-    #_du = DiffEqBase.value.(du)
-    _u0 = DiffEqBase.value.(u0)
+    #_du = SciMLBase.value.(du)
+    _u0 = SciMLBase.value.(u0)
 
     # If not doing auto-diff of the solver, save an allocation
     if typeof(u0) === typeof(_u0)
@@ -283,22 +452,22 @@ function _initialize_dae!(integrator, prob::DAEProblem,
         tmp = copy(_u0)
     end
 
-    isAD = alg_autodiff(integrator.alg) isa AutoForwardDiff || typeof(u0) !== typeof(_u0)
+    isAD = _isforwarddiff_alg(integrator.alg) || typeof(u0) !== typeof(_u0)
     if isAD
         chunk = ForwardDiff.pickchunksize(length(tmp))
-        _tmp = PreallocationTools.dualcache(tmp, chunk)
+        _tmp = DiffCache(tmp, chunk)
     else
         _tmp = tmp
     end
 
     nlequation! = @closure (out, u, p) -> begin
-        TP = DiffEqBase.anyeltypedual(p)
+        TP = SciMLBase.anyeltypedual(p)
         if TP <: Dual
             T = Base.promote_type(eltype(u), TP)
         else
             T = eltype(u)
         end
-        tmp = isAD ? PreallocationTools.get_tmp(_tmp, T) : _tmp
+        tmp = isAD ? get_tmp(_tmp, T) : _tmp
         #M * (u-u0)/dt - f(u,p,t)
         @. tmp = (u - _u0) / dt
         f(out, tmp, u, p, t)
@@ -314,30 +483,40 @@ function _initialize_dae!(integrator, prob::DAEProblem,
         end
     end
 
-    nlfunc = NonlinearFunction(nlequation!;
-        jac_prototype = f.jac_prototype,
-        jac = jac)
+    nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
+        nlequation!;
+        f.jac_prototype,
+        jac
+    )
     nlprob = NonlinearProblem(nlfunc, u0, p)
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u0, nlprob, isAD)
-    nlsol = solve(nlprob, nlsolve; abstol = integrator.opts.abstol,
-        reltol = integrator.opts.reltol)
+    nlsolve = default_nlsolve(
+        alg.nlsolve, isinplace, u0, nlprob, isAD,
+        SciMLBase.forwarddiff_chunksize(integrator.alg)
+    )
+    nlsol = solve(
+        nlprob, nlsolve; integrator.opts.abstol, integrator.opts.reltol,
+        verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
 
     integrator.u = nlsol.u
-    recursivecopy!(integrator.uprev, integrator.u)
-    if alg_extrapolates(integrator.alg)
-        recursivecopy!(integrator.uprev2, integrator.uprev)
-    end
     if nlsol.retcode != ReturnCode.Success
-        @warn "ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`."
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        @SciMLMessage(
+            lazy"ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`.",
+            integrator.opts.verbose, :shampine_dt
+        )
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::DAEProblem,
-        alg::ShampineCollocationInit, isinplace::Val{false})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::DAEProblem,
+        alg::ShampineCollocationInit, isinplace::Val{false}
+    )
+    (; p, t, f) = integrator
     u0 = integrator.u
     dtmax = integrator.opts.dtmax
 
@@ -350,7 +529,7 @@ function _initialize_dae!(integrator, prob::DAEProblem,
     nlequation = (u, _) -> nlequation_oop(u)
 
     resid = f(integrator.du, u0, p, t)
-    integrator.opts.internalnorm(resid, t) <= integrator.opts.abstol && return
+    check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
 
     jac = if isnothing(f.jac)
         f.jac
@@ -359,26 +538,37 @@ function _initialize_dae!(integrator, prob::DAEProblem,
             return f.jac(u, p, inv(dt), t)
         end
     end
-    nlfunc = NonlinearFunction(nlequation; jac_prototype = f.jac_prototype,
-        jac = jac)
+    nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
+        nlequation; f.jac_prototype,
+        jac
+    )
     nlprob = NonlinearProblem(nlfunc, u0)
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, nlprob, u0)
+    isAD = _isforwarddiff_alg(integrator.alg)
+    nlsolve = default_nlsolve(
+        alg.nlsolve, isinplace, u0, nlprob, isAD,
+        SciMLBase.forwarddiff_chunksize(integrator.alg)
+    )
 
-    nlfunc = NonlinearFunction(nlequation; jac_prototype = f.jac_prototype)
+    nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
+        nlequation; f.jac_prototype
+    )
     nlprob = NonlinearProblem(nlfunc, u0)
-    nlsol = solve(nlprob, nlsolve; abstol = integrator.opts.abstol,
-        reltol = integrator.opts.reltol)
+    nlsol = solve(
+        nlprob, nlsolve; integrator.opts.abstol,
+        integrator.opts.reltol, verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
 
     integrator.u = nlsol.u
 
-    integrator.uprev = copy(integrator.u)
-    if alg_extrapolates(integrator.alg)
-        integrator.uprev2 = copy(integrator.uprev)
-    end
     if nlsol.retcode != ReturnCode.Success
-        @warn "ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`."
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        @SciMLMessage(
+            lazy"ShampineCollocationInit DAE initialization algorithm failed with dt=$dt. Try to adjust initdt like `ShampineCollocationInit(initdt)`.",
+            integrator.opts.verbose, :shampine_dt
+        )
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
@@ -391,67 +581,87 @@ The method:
 Keep differential variables constant
 Solve for the algebraic variables
 
+Do not assign `integrator.uprev` here. Callback truncation reinitializes the
+right endpoint while `uprev` must still be the left endpoint of the shortened
+step (see #4466 / #4485). Initial `uprev` sync happens in `solve` via
+`update_uprev!` after `initialize_dae!`.
+
 =#
 
 algebraic_jacobian(::Nothing, algebraic_eqs, algebraic_vars) = nothing
-function algebraic_jacobian(jac_prototype::T, algebraic_eqs,
-        algebraic_vars) where {T <: AbstractMatrix}
-    jac_prototype[algebraic_eqs, algebraic_vars]
+function algebraic_jacobian(
+        jac_prototype::T, algebraic_eqs,
+        algebraic_vars
+    ) where {T <: AbstractMatrix}
+    return jac_prototype[algebraic_eqs, algebraic_vars]
 end
 
-function _initialize_dae!(integrator, prob::ODEProblem,
-        alg::BrownFullBasicInit, isinplace::Val{true})
-    @unpack p, t, f = integrator
+# `abstol = nothing` makes Brown follow the solver's abstol. NonlinearSolve only takes scalar
+# tolerances, so a per-state tolerance is reduced to the tightest entry among the states the
+# nonlinear solve works on.
+function _brown_tols(alg, integrator, idxs)
+    abstol = _scalar_tol(something(alg.abstol, integrator.opts.abstol), idxs)
+    reltol = _scalar_tol(integrator.opts.reltol, idxs)
+    return abstol, reltol
+end
+_scalar_tol(tol::Number, idxs) = tol
+_scalar_tol(tol, idxs) = minimum(tol[idxs])
+
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::ODEProblem,
+        alg::DiffEqBase.BrownFullBasicInit, isinplace::Val{true}
+    )
+    (; p, t) = integrator
+    f = SciMLBase.unwrapped_f(integrator.f)
     u = integrator.u
     M = integrator.f.mass_matrix
     M isa UniformScaling && return
     update_coefficients!(M, u, p, t)
-    algebraic_vars = [all(iszero, x) for x in eachcol(M)]
-    algebraic_eqs = [all(iszero, x) for x in eachrow(M)]
+    algebraic_vars, algebraic_eqs = find_algebraic_vars_eqs(M)
+
     (iszero(algebraic_vars) || iszero(algebraic_eqs)) && return
+
+    abstol, reltol = _brown_tols(alg, integrator, algebraic_vars)
     tmp = get_tmp_cache(integrator)[1]
 
     f(tmp, u, p, t)
 
     tmp .= ArrayInterface.restructure(tmp, algebraic_eqs .* _vec(tmp))
 
-    integrator.opts.internalnorm(tmp, t) <= alg.abstol && return
+    check_dae_tolerance(integrator, tmp, abstol, t, isinplace) && return
     alg_u = @view u[algebraic_vars]
 
     # These non-dual values are thus used to make the caches
-    _u = DiffEqBase.value.(u)
+    _u = SciMLBase.value.(u)
 
     # If auto-diff of the solver, should be non-dual since NonlinearSolve does not differentiate the solver
     if typeof(u) !== typeof(_u)
-        tmp = DiffEqBase.value.(tmp)
+        tmp = SciMLBase.value.(tmp)
     end
 
-    isAD = alg_autodiff(integrator.alg) isa AutoForwardDiff || typeof(u) !== typeof(_u)
+    isAD = _isforwarddiff_alg(integrator.alg) || typeof(u) !== typeof(_u)
     if isAD
-        csize = count(algebraic_vars)
-        if !(p isa SciMLBase.NullParameters) && typeof(_u) !== typeof(u)
-            if isscimlstructure(p)
-                csize = max(csize, length(canonicalize(Tunable(), p)[1]))
-            else
-                csize = max(csize, length(p))
-            end
-        end
-        chunk = ForwardDiff.pickchunksize(csize)
-        _tmp = PreallocationTools.dualcache(tmp, chunk)
-        _du_tmp = PreallocationTools.dualcache(similar(tmp), chunk)
+        # A larger chunksize, calibrated according to count(algebraic_vars),
+        # would be more efficient but cannot be inferred from types
+        # chunk = ForwardDiff.pickchunksize(count(algebraic_vars))
+        chunk = 1
+        _tmp = DiffCache(tmp, chunk)
+        _du_tmp = DiffCache(similar(tmp), chunk)
+        nlchunk = Val(chunk)
     else
         _tmp, _du_tmp = tmp, similar(tmp)
+        nlchunk = SciMLBase.forwarddiff_chunksize(integrator.alg)
     end
 
     nlequation! = @closure (out, x, p) -> begin
-        TP = DiffEqBase.anyeltypedual(p)
+        TP = SciMLBase.anyeltypedual(p)
         if TP <: Dual
             T = Base.promote_type(eltype(x), TP)
         else
             T = eltype(x)
         end
-        uu = isAD ? PreallocationTools.get_tmp(_tmp, T) : _tmp
-        du_tmp = isAD ? PreallocationTools.get_tmp(_du_tmp, T) : _du_tmp
+        uu = isAD ? get_tmp(_tmp, T) : _tmp
+        du_tmp = isAD ? get_tmp(_du_tmp, T) : _du_tmp
         copyto!(uu, _u)
         alg_uu = @view uu[algebraic_vars]
         alg_uu .= x
@@ -461,104 +671,120 @@ function _initialize_dae!(integrator, prob::ODEProblem,
     end
 
     J = algebraic_jacobian(f.jac_prototype, algebraic_eqs, algebraic_vars)
-    nlfunc = NonlinearFunction(nlequation!; jac_prototype = J)
-    nlprob = NonlinearProblem(nlfunc, alg_u, p)
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u, nlprob, isAD)
+    # Set nonlinear function to operate in-place since the ODE function is in-place
+    nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
+        nlequation!; jac_prototype = J
+    )
+    # A dense copy of the algebraic variables, so the nonlinear cache has one concrete
+    # iterate type whether or not the solver aliases `u0`; the solution is written back below.
+    nlprob = NonlinearProblem(nlfunc, u[algebraic_vars], p)
+    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u, nlprob, isAD, nlchunk)
 
-    nlsol = solve(nlprob, nlsolve; abstol = alg.abstol, reltol = integrator.opts.reltol)
-    alg_u .= nlsol
+    nlsol = solve(
+        nlprob, nlsolve; abstol, reltol,
+        verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
+    alg_u .= nlsol.u
 
-    recursivecopy!(integrator.uprev, integrator.u)
-    if alg_extrapolates(integrator.alg)
-        recursivecopy!(integrator.uprev2, integrator.uprev)
-    end
 
     if nlsol.retcode != ReturnCode.Success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::ODEProblem,
-        alg::BrownFullBasicInit, isinplace::Val{false})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::ODEProblem,
+        alg::DiffEqBase.BrownFullBasicInit, isinplace::Val{false}
+    )
+    (; p, t, f) = integrator
 
     u0 = integrator.u
     M = integrator.f.mass_matrix
     update_coefficients!(M, u0, p, t)
-    algebraic_vars = [all(iszero, x) for x in eachcol(M)]
-    algebraic_eqs = [all(iszero, x) for x in eachrow(M)]
+    algebraic_vars, algebraic_eqs = find_algebraic_vars_eqs(M)
     (iszero(algebraic_vars) || iszero(algebraic_eqs)) && return
+    abstol, reltol = _brown_tols(alg, integrator, algebraic_vars)
 
     du = f(u0, p, t)
     resid = _vec(du)[algebraic_eqs]
 
-    integrator.opts.internalnorm(resid, t) <= alg.abstol && return
+    check_dae_tolerance(integrator, resid, abstol, t, isinplace) && return
 
-    isAD = alg_autodiff(integrator.alg) isa AutoForwardDiff
+    isAD = _isforwarddiff_alg(integrator.alg)
     if isAD
-        chunk = ForwardDiff.pickchunksize(count(algebraic_vars))
-        _tmp = PreallocationTools.dualcache(similar(u0), chunk)
+        # A larger chunksize, calibrated according to count(algebraic_vars),
+        # would be more efficient but cannot be inferred from types
+        # chunk = ForwardDiff.pickchunksize(count(algebraic_vars))
+        chunk = 1
+        _tmp = DiffCache(similar(u0), chunk)
+        nlchunk = Val(chunk)
     else
         _tmp = similar(u0)
-    end
-
-    if u0 isa Number
-        # This doesn't fix static arrays!
-        u = [u0]
-    else
-        u = u0
+        # This was called anyway as an argument to default_nlsolve
+        nlchunk = SciMLBase.forwarddiff_chunksize(integrator.alg)
     end
 
     nlequation = @closure (x, _) -> begin
-        uu = isAD ? PreallocationTools.get_tmp(_tmp, x) : _tmp
+        uu = isAD ? get_tmp(_tmp, x) : _tmp
         copyto!(uu, integrator.u)
-        alg_u = @view uu[algebraic_vars]
-        alg_u .= x
-        du = f(uu, p, t)
-        @views du[algebraic_eqs]
+        alg_uu = @view uu[algebraic_vars]
+        alg_uu .= x
+        _du = f(uu, p, t)
+        _du[algebraic_eqs]
     end
 
     J = algebraic_jacobian(f.jac_prototype, algebraic_eqs, algebraic_vars)
-    nlfunc = NonlinearFunction(nlequation; jac_prototype = J)
+    # Operate out of place since the ODE function is out of place
+    nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
+        nlequation; jac_prototype = J
+    )
     nlprob = NonlinearProblem(nlfunc, u0[algebraic_vars])
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u0, nlprob, isAD)
+    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u0, nlprob, isAD, nlchunk)
 
-    nlsol = solve(nlprob, nlsolve)
-
-    u[algebraic_vars] .= nlsol.u
+    nlsol = solve(
+        nlprob, nlsolve; abstol, reltol,
+        verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
 
     if u0 isa Number
-        # This doesn't fix static arrays!
-        integrator.u = first(u)
+        integrator.u = first(nlsol.u)
+    elseif ArrayInterface.ismutable(u0)
+        u0[algebraic_vars] .= nlsol.u
     else
-        integrator.u = u
+        u = similar(u0)
+        copyto!(u, u0)
+        u[algebraic_vars] .= nlsol.u
+        integrator.u = convert(typeof(u0), u)
     end
 
-    integrator.uprev = copy(integrator.u)
-    if alg_extrapolates(integrator.alg)
-        integrator.uprev2 = copy(integrator.uprev)
-    end
 
     if nlsol.retcode != ReturnCode.Success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::DAEProblem,
-        alg::BrownFullBasicInit, isinplace::Val{true})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::DAEProblem,
+        alg::DiffEqBase.BrownFullBasicInit, isinplace::Val{true}
+    )
+    (; p, t, f) = integrator
+    abstol, reltol = _brown_tols(alg, integrator, :)
     differential_vars = prob.differential_vars
     u = integrator.u
     du = integrator.du
 
     # _du and _u should be non-dual since NonlinearSolve does not differentiate the solver
     # These non-dual values are thus used to make the caches
-    _du = DiffEqBase.value.(du)
-    _u = DiffEqBase.value.(u)
+    _du = SciMLBase.value.(du)
+    _u = SciMLBase.value.(u)
 
     # If not doing auto-diff of the solver, save an allocation
     if typeof(u) === typeof(_u)
@@ -573,30 +799,30 @@ function _initialize_dae!(integrator, prob::DAEProblem,
     normtmp = get_tmp_cache(integrator)[1]
     f(normtmp, du, u, p, t)
 
-    if integrator.opts.internalnorm(normtmp, t) <= alg.abstol
+    if check_dae_tolerance(integrator, normtmp, abstol, t, isinplace)
         return
     elseif differential_vars === nothing
         error("differential_vars must be set for DAE initialization to occur. Either set consistent initial conditions, differential_vars, or use a different initialization algorithm.")
     end
 
-    isAD = alg_autodiff(integrator.alg) isa AutoForwardDiff || typeof(u) !== typeof(_u)
+    isAD = _isforwarddiff_alg(integrator.alg) || typeof(u) !== typeof(_u)
     if isAD
         chunk = ForwardDiff.pickchunksize(length(tmp))
-        _tmp = PreallocationTools.dualcache(tmp, chunk)
-        _du_tmp = PreallocationTools.dualcache(du_tmp, chunk)
+        _tmp = DiffCache(tmp, chunk)
+        _du_tmp = DiffCache(du_tmp, chunk)
     else
         _tmp, _du_tmp = tmp, du_tmp
     end
 
     nlequation! = @closure (out, x, p) -> begin
-        TP = DiffEqBase.anyeltypedual(p)
+        TP = SciMLBase.anyeltypedual(p)
         if TP <: Dual
             T = Base.promote_type(eltype(x), TP)
         else
             T = eltype(x)
         end
-        du_tmp = isAD ? PreallocationTools.get_tmp(_du_tmp, T) : _du_tmp
-        uu = isAD ? PreallocationTools.get_tmp(_tmp, T) : _tmp
+        du_tmp = isAD ? get_tmp(_du_tmp, T) : _du_tmp
+        uu = isAD ? get_tmp(_tmp, T) : _tmp
 
         @. du_tmp = ifelse(differential_vars, x, _du)
         @. uu = ifelse(differential_vars, _u, x)
@@ -604,37 +830,46 @@ function _initialize_dae!(integrator, prob::DAEProblem,
         f(out, du_tmp, uu, p, t)
     end
 
-    if alg.nlsolve !== nothing
-        nlsolve = alg.nlsolve
+    nlsolve_alg = alg.nlsolve
+    if nlsolve_alg !== nothing
+        nlsolve = nlsolve_alg
     else
-        nlsolve = NewtonRaphson(autodiff = alg_autodiff(integrator.alg))
+        nlsolve = NewtonRaphson(autodiff = ADTypes.dense_ad(alg_autodiff(integrator.alg)))
     end
 
-    nlfunc = NonlinearFunction(nlequation!; jac_prototype = f.jac_prototype)
+    nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
+        nlequation!; f.jac_prototype
+    )
     nlprob = NonlinearProblem(nlfunc, ifelse.(differential_vars, du, u), p)
-    nlsol = solve(nlprob, nlsolve; abstol = alg.abstol, reltol = integrator.opts.reltol)
+    nlsol = solve(
+        nlprob, nlsolve; abstol, reltol,
+        verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
 
     @. du = ifelse(differential_vars, nlsol.u, du)
     @. u = ifelse(differential_vars, u, nlsol.u)
 
-    recursivecopy!(integrator.uprev, integrator.u)
-    if alg_extrapolates(integrator.alg)
-        recursivecopy!(integrator.uprev2, integrator.uprev)
-    end
 
     if nlsol.retcode != ReturnCode.Success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end
 
-function _initialize_dae!(integrator, prob::DAEProblem,
-        alg::BrownFullBasicInit, isinplace::Val{false})
-    @unpack p, t, f = integrator
+function _initialize_dae!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator, prob::DAEProblem,
+        alg::DiffEqBase.BrownFullBasicInit, isinplace::Val{false}
+    )
+    (; p, t, f) = integrator
+    abstol, reltol = _brown_tols(alg, integrator, :)
     differential_vars = prob.differential_vars
 
-    if integrator.opts.internalnorm(f(integrator.du, integrator.u, p, t), t) <= alg.abstol
+    if check_dae_tolerance(
+            integrator, f(integrator.du, integrator.u, p, t), abstol, t, isinplace
+        )
         return
     elseif differential_vars === nothing
         error("differential_vars must be set for DAE initialization to occur. Either set consistent initial conditions, differential_vars, or use a different initialization algorithm.")
@@ -650,17 +885,26 @@ function _initialize_dae!(integrator, prob::DAEProblem,
     end
 
     nlequation = @closure (x, _) -> begin
-        du = ifelse.(differential_vars, x, du)
-        u = ifelse.(differential_vars, u, x)
-        f(du, u, p, t)
+        du_ = ifelse.(differential_vars, x, du)
+        u_ = ifelse.(differential_vars, u, x)
+        f.f(du_, u_, p, t)
     end
 
-    nlfunc = NonlinearFunction(nlequation; jac_prototype = f.jac_prototype)
+    nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
+        nlequation; f.jac_prototype
+    )
     nlprob = NonlinearProblem(nlfunc, ifelse.(differential_vars, du, u))
 
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, nlprob, integrator.u)
+    isAD = _isforwarddiff_alg(integrator.alg)
+    nlsolve = default_nlsolve(
+        alg.nlsolve, isinplace, integrator.u, nlprob, isAD,
+        SciMLBase.forwarddiff_chunksize(integrator.alg)
+    )
 
-    nlsol = solve(nlprob, nlsolve)
+    nlsol = solve(
+        nlprob, nlsolve; abstol, reltol,
+        verbose = integrator.opts.verbose.nonlinear_verbosity
+    )
 
     du = ifelse.(differential_vars, nlsol.u, du)
     u = ifelse.(differential_vars, u, nlsol.u)
@@ -674,14 +918,12 @@ function _initialize_dae!(integrator, prob::DAEProblem,
         integrator.du = du
     end
 
-    integrator.uprev = copy(integrator.u)
-    if alg_extrapolates(integrator.alg)
-        integrator.uprev2 = copy(integrator.uprev)
-    end
 
     if nlsol.retcode != ReturnCode.Success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
     return
 end

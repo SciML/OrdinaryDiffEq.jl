@@ -1,35 +1,35 @@
 const FIRST_AUTODIFF_TGRAD_MESSAGE = """
-                               First call to automatic differentiation for time gradient
-                               failed. This means that the user `f` function is not compatible
-                               with automatic differentiation. Methods to fix this include:
+First call to automatic differentiation for time gradient
+failed. This means that the user `f` function is not compatible
+with automatic differentiation. Methods to fix this include:
 
-                               1. Turn off automatic differentiation (e.g. Rosenbrock23() becomes
-                                  Rosenbrock23(autodiff=false)). More details can be found at
-                                  https://docs.sciml.ai/DiffEqDocs/stable/features/performance_overloads/
-                               2. Improving the compatibility of `f` with ForwardDiff.jl automatic
-                                  differentiation (using tools like PreallocationTools.jl). More details
-                                  can be found at https://docs.sciml.ai/DiffEqDocs/stable/basics/faq/#Autodifferentiation-and-Dual-Numbers
-                               3. Defining analytical Jacobians and time gradients. More details can be
-                                  found at https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODEFunction
+1. Turn off automatic differentiation (e.g. Rosenbrock23() becomes
+   Rosenbrock23(autodiff=AutoFiniteDiff())). More details can be found at
+   https://docs.sciml.ai/DiffEqDocs/stable/features/performance_overloads/
+2. Improving the compatibility of `f` with ForwardDiff.jl automatic
+   differentiation (using tools like PreallocationTools.jl). More details
+   can be found at https://docs.sciml.ai/DiffEqDocs/stable/basics/faq/#Autodifferentiation-and-Dual-Numbers
+3. Defining analytical Jacobians and time gradients. More details can be
+   found at https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODEFunction
 
-                               Note 1: this failure occurred inside of the time gradient function. These
-                               time gradients are only required by Rosenbrock methods (`Rosenbrock23`,
-                               `Rodas4`, etc.) are are done by automatic differentiation w.r.t. the
-                               argument `t`. If your function is compatible with automatic differentiation
-                               w.r.t. `u`, i.e. for Jacobian generation, another way to work around this
-                               issue is to switch to a non-Rosenbrock method.
+Note 1: this failure occurred inside of the time gradient function. These
+time gradients are only required by Rosenbrock methods (`Rosenbrock23`,
+`Rodas4`, etc.) and are done by automatic differentiation w.r.t. the
+argument `t`. If your function is compatible with automatic differentiation
+w.r.t. `u`, i.e. for Jacobian generation, another way to work around this
+issue is to switch to a non-Rosenbrock method.
 
-                               Note 2: turning off automatic differentiation tends to have a very minimal
-                               performance impact (for this use case, because it's forward mode for a
-                               square Jacobian. This is different from optimization gradient scenarios).
-                               However, one should be careful as some methods are more sensitive to
-                               accurate gradients than others. Specifically, Rodas methods like `Rodas4`
-                               and `Rodas5P` require accurate Jacobians in order to have good convergence,
-                               while many other methods like BDF (`QNDF`, `FBDF`), SDIRK (`KenCarp4`),
-                               and Rosenbrock-W (`Rosenbrock23`) do not. Thus if using an algorithm which
-                               is sensitive to autodiff and solving at a low tolerance, please change the
-                               algorithm as well.
-                               """
+Note 2: turning off automatic differentiation tends to have a very minimal
+performance impact (for this use case, because it's forward mode for a
+square Jacobian. This is different from optimization gradient scenarios).
+However, one should be careful as some methods are more sensitive to
+accurate gradients than others. Specifically, Rodas methods like `Rodas4`
+and `Rodas5P` require accurate Jacobians in order to have good convergence,
+while many other methods like BDF (`QNDF`, `FBDF`), SDIRK (`KenCarp4`),
+and Rosenbrock-W (`Rosenbrock23`) do not. Thus if using an algorithm which
+is sensitive to autodiff and solving at a low tolerance, please change the
+algorithm as well.
+"""
 
 struct FirstAutodiffTgradError <: Exception
     e::Any
@@ -41,30 +41,30 @@ function Base.showerror(io::IO, e::FirstAutodiffTgradError)
 end
 
 const FIRST_AUTODIFF_JAC_MESSAGE = """
-                               First call to automatic differentiation for the Jacobian
-                               failed. This means that the user `f` function is not compatible
-                               with automatic differentiation. Methods to fix this include:
+First call to automatic differentiation for the Jacobian
+failed. This means that the user `f` function is not compatible
+with automatic differentiation. Methods to fix this include:
 
-                               1. Turn off automatic differentiation (e.g. Rosenbrock23() becomes
-                                  Rosenbrock23(autodiff=false)). More details can befound at
-                                  https://docs.sciml.ai/DiffEqDocs/stable/features/performance_overloads/
-                               2. Improving the compatibility of `f` with ForwardDiff.jl automatic
-                                  differentiation (using tools like PreallocationTools.jl). More details
-                                  can be found at https://docs.sciml.ai/DiffEqDocs/stable/basics/faq/#Autodifferentiation-and-Dual-Numbers
-                               3. Defining analytical Jacobians. More details can be
-                                  found at https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODEFunction
+1. Turn off automatic differentiation (e.g. Rosenbrock23() becomes
+   Rosenbrock23(autodiff = AutoFiniteDiff())). More details can befound at
+   https://docs.sciml.ai/DiffEqDocs/stable/features/performance_overloads/
+2. Improving the compatibility of `f` with ForwardDiff.jl automatic
+   differentiation (using tools like PreallocationTools.jl). More details
+   can be found at https://docs.sciml.ai/DiffEqDocs/stable/basics/faq/#Autodifferentiation-and-Dual-Numbers
+3. Defining analytical Jacobians. More details can be
+   found at https://docs.sciml.ai/DiffEqDocs/stable/types/ode_types/#SciMLBase.ODEFunction
 
-                               Note: turning off automatic differentiation tends to have a very minimal
-                               performance impact (for this use case, because it's forward mode for a
-                               square Jacobian. This is different from optimization gradient scenarios).
-                               However, one should be careful as some methods are more sensitive to
-                               accurate gradients than others. Specifically, Rodas methods like `Rodas4`
-                               and `Rodas5P` require accurate Jacobians in order to have good convergence,
-                               while many other methods like BDF (`QNDF`, `FBDF`), SDIRK (`KenCarp4`),
-                               and Rosenbrock-W (`Rosenbrock23`) do not. Thus if using an algorithm which
-                               is sensitive to autodiff and solving at a low tolerance, please change the
-                               algorithm as well.
-                               """
+Note: turning off automatic differentiation tends to have a very minimal
+performance impact (for this use case, because it's forward mode for a
+square Jacobian. This is different from optimization gradient scenarios).
+However, one should be careful as some methods are more sensitive to
+accurate gradients than others. Specifically, Rodas methods like `Rodas4`
+and `Rodas5P` require accurate Jacobians in order to have good convergence,
+while many other methods like BDF (`QNDF`, `FBDF`), SDIRK (`KenCarp4`),
+and Rosenbrock-W (`Rosenbrock23`) do not. Thus if using an algorithm which
+is sensitive to autodiff and solving at a low tolerance, please change the
+algorithm as well.
+"""
 
 struct FirstAutodiffJacError <: Exception
     e::Any
@@ -75,337 +75,393 @@ function Base.showerror(io::IO, e::FirstAutodiffJacError)
     Base.showerror(io, e.e)
 end
 
-function derivative!(df::AbstractArray{<:Number}, f,
-        x::Union{Number, AbstractArray{<:Number}}, fx::AbstractArray{<:Number},
-        integrator, grad_config)
+function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
     alg = unwrap_alg(integrator, true)
-    tmp = length(x) # We calculate derivative for all elements in gradient
-    if alg_autodiff(alg) isa AutoForwardDiff
-        T = if standardtag(alg)
-            typeof(ForwardDiff.Tag(OrdinaryDiffEqTag(), eltype(df)))
-        else
-            typeof(ForwardDiff.Tag(f, eltype(df)))
-        end
 
-        xdual = Dual{T, eltype(df), 1}(convert(eltype(df), x),
-            ForwardDiff.Partials((one(eltype(df)),)))
+    # Update stats.nf
 
-        if integrator.iter == 1
-            try
-                f(grad_config, xdual)
-            catch e
-                throw(FirstAutodiffTgradError(e))
-            end
-        else
-            f(grad_config, xdual)
-        end
+    dense = ADTypes.dense_ad(alg_autodiff(alg))
 
-        df .= first.(ForwardDiff.partials.(grad_config))
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    elseif alg_autodiff(alg) isa AutoFiniteDiff
-        FiniteDiff.finite_difference_gradient!(df, f, x, grad_config,
-            dir = diffdir(integrator))
-        fdtype = alg_difftype(alg)
-        if fdtype == Val{:forward} || fdtype == Val{:central}
-            tmp *= 2
-            if eltype(df) <: Complex
-                tmp *= 2
-            end
-        end
-        integrator.stats.nf += tmp
-    else
-        error("$alg_autodiff not yet supported in derivative! function")
-    end
-    nothing
-end
-
-function derivative(f, x::Union{Number, AbstractArray{<:Number}},
-        integrator)
-    local d
-    tmp = length(x) # We calculate derivative for all elements in gradient
-    alg = unwrap_alg(integrator, true)
-    if alg_autodiff(alg) isa AutoForwardDiff
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        if integrator.iter == 1
-            try
-                d = ForwardDiff.derivative(f, x)
-            catch e
-                throw(FirstAutodiffTgradError(e))
-            end
-        else
-            d = ForwardDiff.derivative(f, x)
-        end
-    elseif alg_autodiff(alg) isa AutoFiniteDiff
-        d = FiniteDiff.finite_difference_derivative(f, x, alg_difftype(alg),
-            dir = diffdir(integrator))
-        if alg_difftype(alg) === Val{:central} || alg_difftype(alg) === Val{:forward}
-            tmp *= 2
-        end
-        integrator.stats.nf += tmp
-        d
-    else
-        error("$alg_autodiff not yet supported in derivative function")
-    end
-end
-
-jacobian_autodiff(f, x, odefun, alg) = (ForwardDiff.derivative(f, x), 1, alg)
-function jacobian_autodiff(f, x::AbstractArray, odefun, alg)
-    jac_prototype = odefun.jac_prototype
-    sparsity, colorvec = sparsity_colorvec(odefun, x)
-    maxcolor = maximum(colorvec)
-    chunk_size = get_chunksize(alg) === Val(0) ? nothing : get_chunksize(alg)
-    num_of_chunks = chunk_size === nothing ?
-                    Int(ceil(maxcolor / getsize(ForwardDiff.pickchunksize(maxcolor)))) :
-                    Int(ceil(maxcolor / _unwrap_val(chunk_size)))
-    (
-        forwarddiff_color_jacobian(f, x, colorvec = colorvec, sparsity = sparsity,
-            jac_prototype = jac_prototype, chunksize = chunk_size),
-        num_of_chunks)
-end
-
-function _nfcount(N, ::Type{diff_type}) where {diff_type}
-    if diff_type === Val{:complex}
-        tmp = N
-    elseif diff_type === Val{:forward}
-        tmp = N + 1
-    else
-        tmp = 2N
-    end
-    tmp
-end
-
-function jacobian_finitediff(f, x, ::Type{diff_type}, dir, colorvec, sparsity,
-        jac_prototype) where {diff_type}
-    (FiniteDiff.finite_difference_derivative(f, x, diff_type, eltype(x), dir = dir), 2)
-end
-function jacobian_finitediff(f, x::AbstractArray, ::Type{diff_type}, dir, colorvec,
-        sparsity, jac_prototype) where {diff_type}
-    f_in = diff_type === Val{:forward} ? f(x) : similar(x)
-    ret_eltype = eltype(f_in)
-    J = FiniteDiff.finite_difference_jacobian(f, x, diff_type, ret_eltype, f_in,
-        dir = dir, colorvec = colorvec,
-        sparsity = sparsity,
-        jac_prototype = jac_prototype)
-    return J, _nfcount(maximum(colorvec), diff_type)
-end
-function jacobian(f, x, integrator)
-    alg = unwrap_alg(integrator, true)
-    local tmp
-    if alg_autodiff(alg) isa AutoForwardDiff
-        if integrator.iter == 1
-            try
-                J, tmp = jacobian_autodiff(f, x, integrator.f, alg)
-            catch e
-                throw(FirstAutodiffJacError(e))
-            end
-        else
-            J, tmp = jacobian_autodiff(f, x, integrator.f, alg)
-        end
-    elseif alg_autodiff(alg) isa AutoFiniteDiff
-        jac_prototype = integrator.f.jac_prototype
+    if dense isa AutoForwardDiff
         sparsity, colorvec = sparsity_colorvec(integrator.f, x)
-        dir = diffdir(integrator)
-        J, tmp = jacobian_finitediff(f, x, alg_difftype(alg), dir, colorvec, sparsity,
-            jac_prototype)
+        maxcolor = maximum(colorvec)
+        chunk_size = (get_chunksize(alg) == Val(0) || get_chunksize(alg) == Val(nothing)) ?
+            nothing : get_chunksize(alg)
+        num_of_chunks = div(
+            maxcolor,
+            isnothing(chunk_size) ?
+                getsize(ForwardDiff.pickchunksize(maxcolor)) : _unwrap_val(chunk_size),
+            RoundUp
+        )
+
+        integrator.stats.nf += num_of_chunks
+
+    elseif dense isa AutoFiniteDiff
+        sparsity, colorvec = sparsity_colorvec(integrator.f, x)
+        if dense.fdtype == Val(:forward)
+            integrator.stats.nf += maximum(colorvec) + 1
+        elseif dense.fdtype == Val(:central)
+            integrator.stats.nf += 2 * maximum(colorvec)
+        elseif dense.fdtype == Val(:complex)
+            integrator.stats.nf += maximum(colorvec)
+        end
     else
-        bleh
+        integrator.stats.nf += 1
     end
-    integrator.stats.nf += tmp
-    J
+
+    # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
+    dense = gpu_safe_autodiff(dense, x)
+
+    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+
+    if alg_autodiff(alg) isa AutoSparse
+        autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
+    else
+        autodiff_alg = dense
+    end
+
+    if integrator.iter == 1
+        try
+            jac = DI.jacobian(f, autodiff_alg, x)
+        catch e
+            throw(FirstAutodiffJacError(e))
+        end
+    else
+        jac = DI.jacobian(f, autodiff_alg, x)
+    end
+
+    return jac
 end
 
-function jacobian_finitediff_forward!(J, f, x, jac_config, forwardcache, integrator)
-    (FiniteDiff.finite_difference_jacobian!(J, f, x, jac_config, forwardcache,
-        dir = diffdir(integrator));
-    maximum(jac_config.colorvec))
-end
-function jacobian_finitediff!(J, f, x, jac_config, integrator)
-    (FiniteDiff.finite_difference_jacobian!(J, f, x, jac_config,
-        dir = diffdir(integrator));
-    2 * maximum(jac_config.colorvec))
-end
-
-function jacobian!(J::AbstractMatrix{<:Number}, f, x::AbstractArray{<:Number},
-        fx::AbstractArray{<:Number}, integrator::DiffEqBase.DEIntegrator,
-        jac_config)
+# fallback for scalar x, is needed for calc_J to work
+function jacobian(f::F, x, integrator) where {F}
     alg = unwrap_alg(integrator, true)
-    if alg_autodiff(alg) isa AutoForwardDiff
-        if integrator.iter == 1
-            try
-                forwarddiff_color_jacobian!(J, f, x, jac_config)
-            catch e
-                throw(FirstAutodiffJacError(e))
-            end
-        else
-            forwarddiff_color_jacobian!(J, f, x, jac_config)
+
+    dense = ADTypes.dense_ad(alg_autodiff(alg))
+
+    if dense isa AutoForwardDiff
+        integrator.stats.nf += 1
+    elseif dense isa AutoFiniteDiff
+        if dense.fdtype == Val(:forward)
+            integrator.stats.nf += 2
+        elseif dense.fdtype == Val(:central)
+            integrator.stats.nf += 2
+        elseif dense.fdtype == Val(:complex)
+            integrator.stats.nf += 1
         end
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    elseif alg_autodiff(alg) isa AutoFiniteDiff
-        isforward = alg_difftype(alg) === Val{:forward}
-        if isforward
-            forwardcache = get_tmp_cache(integrator, alg, unwrap_cache(integrator, true))[2]
-            f(forwardcache, x)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-            tmp = jacobian_finitediff_forward!(J, f, x, jac_config, forwardcache,
-                integrator)
-        else # not forward difference
-            tmp = jacobian_finitediff!(J, f, x, jac_config, integrator)
-        end
-        integrator.stats.nf += tmp
     else
-        error("$alg_autodiff not yet supported in jacobian! function")
+        integrator.stats.nf += 1
     end
-    nothing
+
+    # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
+    dense = gpu_safe_autodiff(dense, x)
+
+    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+
+    if autodiff_alg isa AutoSparse
+        autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
+    else
+        autodiff_alg = dense
+    end
+
+    if integrator.iter == 1
+        try
+            jac = DI.derivative(f, autodiff_alg, x)
+        catch e
+            throw(FirstAutodiffJacError(e))
+        end
+    else
+        jac = DI.derivative(f, autodiff_alg, x)
+    end
+
+    return jac
 end
 
-function build_jac_config(alg, f::F1, uf::F2, du1, uprev, u, tmp, du2,
-        ::Val{transform} = Val(true)) where {transform, F1, F2}
+"""
+    jacobian!(J, f, x, fx, integrator, jac_config)
+
+Compute the Jacobian of `f` at `x` into `J` in place, using the AD backend or
+finite differences configured in `jac_config` (respecting the finite-difference
+direction). `fx` is a preallocated RHS buffer. No-op for an empty state.
+"""
+function jacobian!(
+        J::AbstractMatrix{<:Number}, f::F, x::AbstractArray{<:Number},
+        fx::AbstractArray{<:Number}, integrator::SciMLBase.DEIntegrator,
+        jac_config
+    ) where {F}
+    # Handle empty state vector - nothing to compute
+    if isempty(x)
+        return nothing
+    end
+
+    return _jacobian!(unwrap_alg(integrator, true), integrator, J, f, x, fx, jac_config)
+end
+
+function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
+    if isempty(x)
+        return nothing
+    end
+
+    dense = ADTypes.dense_ad(alg_autodiff(alg))
+
+    if dense isa AutoForwardDiff
+        if alg_autodiff(alg) isa AutoSparse
+            integrator.stats.nf += maximum(ncolors(jac_config[1]))
+        else
+            sparsity, colorvec = sparsity_colorvec(integrator.f, x)
+            maxcolor = maximum(colorvec)
+            chunk_size = (
+                    get_chunksize(alg) == Val(0) ||
+                    get_chunksize(alg) == Val(nothing)
+                ) ? nothing : get_chunksize(alg)
+            num_of_chunks = chunk_size === nothing ?
+                Int(
+                    ceil(
+                        maxcolor /
+                        getsize(ForwardDiff.pickchunksize(maxcolor))
+                    )
+                ) :
+                Int(ceil(maxcolor / _unwrap_val(chunk_size)))
+
+            integrator.stats.nf += num_of_chunks
+        end
+
+    elseif dense isa AutoFiniteDiff
+        sparsity, colorvec = sparsity_colorvec(integrator.f, x)
+        if dense.fdtype == Val(:forward)
+            integrator.stats.nf += maximum(colorvec) + 1
+        elseif dense.fdtype == Val(:central)
+            integrator.stats.nf += 2 * maximum(colorvec)
+        elseif dense.fdtype == Val(:complex)
+            integrator.stats.nf += maximum(colorvec)
+        end
+    else
+        integrator.stats.nf += 1
+    end
+
+    config = jac_config[1]
+
+    if integrator.iter == 1
+        try
+            DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+        catch e
+            throw(FirstAutodiffJacError(e))
+        end
+    else
+        DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+    end
+
+    return nothing
+end
+
+"""
+    build_jac_config(alg, f, uf, du1, uprev, u, tmp, du2)
+
+Construct the differentiation configuration used to compute the state Jacobian of
+`f` via [`jacobian!`](@ref) (a DifferentiationInterface preparation, or `nothing`
+when the problem supplies its own `jac`/`Wfact`). The state Jacobian perturbs
+`u`, not `t`, so the finite-difference direction does not depend on the
+integration direction; the returned tuple holds the same config twice.
+"""
+function build_jac_config(
+        alg, f::F1, uf::F2, du1, uprev,
+        u, tmp, du2
+    ) where {F1, F2}
     haslinsolve = hasfield(typeof(alg), :linsolve)
 
-    if !DiffEqBase.has_jac(f) && # No Jacobian if has analytical solution
-       (transform || !DiffEqBase.has_Wfact(f)) && # No Jacobian if has_Wfact and Wfact is the one that's used
-       (!transform || !DiffEqBase.has_Wfact_t(f)) && # No Jacobian has_Wfact and Wfact_t is the one that's used
-       ((concrete_jac(alg) === nothing && (!haslinsolve || (haslinsolve && # No Jacobian if linsolve doesn't want it
-           (alg.linsolve === nothing || LinearSolve.needs_concrete_A(alg.linsolve))))) ||
-        (concrete_jac(alg) !== nothing && concrete_jac(alg))) # Jacobian if explicitly asked for
+    if !SciMLBase.has_jac(f) &&
+            (!SciMLBase.has_Wfact_t(f)) &&
+            (
+            (
+                concrete_jac(alg) === nothing && (
+                    !haslinsolve || (
+                        haslinsolve &&
+                            (alg.linsolve === nothing || LinearSolve.needs_concrete_A(alg.linsolve))
+                    )
+                )
+            ) ||
+                (concrete_jac(alg) !== nothing && concrete_jac(alg))
+        )
         jac_prototype = f.jac_prototype
 
-        if jac_prototype isa SparseMatrixCSC
+        if is_sparse_csc(jac_prototype) && has_mass_matrix(f)
             if f.mass_matrix isa UniformScaling
                 idxs = diagind(jac_prototype)
                 @. @view(jac_prototype[idxs]) = 1
             else
-                idxs = findall(!iszero, f.mass_matrix)
-                @. @view(jac_prototype[idxs]) = @view(f.mass_matrix[idxs])
+                mm = concrete_mass_matrix(f.mass_matrix)
+                idxs = findall(!iszero, mm)
+                @. @view(jac_prototype[idxs]) = @view(mm[idxs])
             end
         end
 
-        sparsity, colorvec = sparsity_colorvec(f, u)
+        autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), u)
+        dense = autodiff_alg isa AutoSparse ? ADTypes.dense_ad(autodiff_alg) : autodiff_alg
 
-        if alg_autodiff(alg) isa AutoForwardDiff
-            _chunksize = get_chunksize(alg) === Val(0) ? nothing : get_chunksize(alg) # SparseDiffEq uses different convection...
-            T = if standardtag(alg)
-                typeof(ForwardDiff.Tag(OrdinaryDiffEqTag(), eltype(u)))
-            else
-                typeof(ForwardDiff.Tag(uf, eltype(u)))
-            end
-            jac_config = ForwardColorJacCache(uf, uprev, _chunksize; colorvec = colorvec,
-                sparsity = sparsity, tag = T)
-        elseif alg_autodiff(alg) isa AutoFiniteDiff
-            if alg_difftype(alg) !== Val{:complex}
-                jac_config = FiniteDiff.JacobianCache(tmp, du1, du2, alg_difftype(alg),
-                    colorvec = colorvec,
-                    sparsity = sparsity)
-            else
-                jac_config = FiniteDiff.JacobianCache(Complex{eltype(tmp)}.(tmp),
-                    Complex{eltype(du1)}.(du1), nothing,
-                    alg_difftype(alg), eltype(u),
-                    colorvec = colorvec,
-                    sparsity = sparsity)
-            end
-        else
-            error("$alg_autodiff not yet supported in build_jac_config function")
-        end
+        jac_config1 = DI.prepare_jacobian(uf, du1, autodiff_alg, u, strict = Val(false))
+        jac_config = (jac_config1, jac_config1)
+
     else
-        jac_config = nothing
+        jac_config = (nothing, nothing)
     end
-    jac_config
+
+    return jac_config
 end
 
-function get_chunksize(jac_config::ForwardDiff.JacobianConfig{
-        T,
-        V,
-        N,
-        D
-}) where {T, V, N, D
-}
-    Val(N)
+function get_chunksize(
+        jac_config::ForwardDiff.JacobianConfig{
+            T,
+            V,
+            N,
+            D,
+        }
+    ) where {
+        T, V, N, D,
+    }
+    return Val(N)
 end # don't degrade compile time information to runtime information
 
-function resize_jac_config!(jac_config::SparseDiffTools.ForwardColorJacCache, i)
-    resize!(jac_config.fx, i)
-    resize!(jac_config.dx, i)
-    resize!(jac_config.t, i)
-    ps = SparseDiffTools.adapt.(DiffEqBase.parameterless_type(jac_config.dx),
-        SparseDiffTools.generate_chunked_partials(jac_config.dx,
-            1:length(jac_config.dx),
-            Val(ForwardDiff.npartials(jac_config.t[1]))))
-    resize!(jac_config.p, length(ps))
-    jac_config.p .= ps
-end
+"""
+    resize_jac_config!(cache, integrator)
 
-function resize_jac_config!(jac_config::FiniteDiff.JacobianCache, i)
-    resize!(jac_config, i)
-    jac_config
-end
+Resize the Jacobian differentiation configuration on `cache` to match a changed
+state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference
+configs for the new size.
+"""
+function resize_jac_config!(cache, integrator)
+    if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
+        uf = cache.uf
+        uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
 
-function resize_grad_config!(grad_config::AbstractArray, i)
-    resize!(grad_config, i)
-    grad_config
-end
-
-function resize_grad_config!(grad_config::ForwardDiff.DerivativeConfig, i)
-    resize!(grad_config.duals, i)
-    grad_config
-end
-
-function resize_grad_config!(grad_config::FiniteDiff.GradientCache, i)
-    @unpack fx, c1, c2 = grad_config
-    fx !== nothing && resize!(fx, i)
-    c1 !== nothing && resize!(c1, i)
-    c2 !== nothing && resize!(c2, i)
-    grad_config
-end
-
-function build_grad_config(alg, f::F1, tf::F2, du1, t) where {F1, F2}
-    if !DiffEqBase.has_tgrad(f)
-        if alg_autodiff(alg) isa AutoForwardDiff
-            T = if standardtag(alg)
-                typeof(ForwardDiff.Tag(OrdinaryDiffEqTag(), eltype(du1)))
-            else
-                typeof(ForwardDiff.Tag(f, eltype(du1)))
-            end
-
-            if du1 isa Array
-                dualt = Dual{T, eltype(du1), 1}(first(du1) * t,
-                    ForwardDiff.Partials((one(eltype(du1)),)))
-                grad_config = similar(du1, typeof(dualt))
-                fill!(grad_config, false)
-            else
-                grad_config = ArrayInterface.restructure(du1,
-                    Dual{
-                        T,
-                        eltype(du1),
-                        1
-                    }.(du1,
-                        (ForwardDiff.Partials((one(eltype(du1)),)),)) .*
-                    false)
-            end
-        elseif alg_autodiff(alg) isa AutoFiniteDiff
-            grad_config = FiniteDiff.GradientCache(du1, t, alg_difftype(alg))
+        # for correct FiniteDiff dirs
+        autodiff_alg = alg_autodiff(integrator.alg)
+        if autodiff_alg isa AutoFiniteDiff
+            ad_right = SciMLBase.@set autodiff_alg.dir = 1
+            ad_left = SciMLBase.@set autodiff_alg.dir = -1
         else
-            error("$alg_autodiff not yet supported in build_grad_config function")
+            ad_right = autodiff_alg
+            ad_left = autodiff_alg
         end
-    else
-        grad_config = nothing
+
+        cache.jac_config = (
+            [
+                DI.prepare!_jacobian(
+                    uf, cache.du1, config, ad, integrator.u
+                )
+                    for (ad, config) in zip(
+                        (ad_right, ad_left), cache.jac_config
+                    )
+            ]...,
+        )
     end
-    grad_config
+    return cache.jac_config
 end
 
-function sparsity_colorvec(f, x)
+"""
+    resize_grad_config!(cache, integrator)
+
+Resize the time-derivative differentiation configuration on `cache` to match a
+changed state length.
+"""
+function resize_grad_config!(cache, integrator)
+    if !isnothing(cache.grad_config) && !isnothing(cache.grad_config[1])
+
+        # for correct FiniteDiff dirs
+        autodiff_alg = ADTypes.dense_ad(alg_autodiff(integrator.alg))
+        if autodiff_alg isa AutoFiniteDiff
+            ad_right = SciMLBase.@set autodiff_alg.dir = 1
+            ad_left = SciMLBase.@set autodiff_alg.dir = -1
+        else
+            ad_right = autodiff_alg
+            ad_left = autodiff_alg
+        end
+
+        cache.grad_config = (
+            [
+                DI.prepare!_derivative(
+                    cache.tf, cache.du1, config, ad, integrator.t
+                )
+                    for (ad, config) in zip(
+                        (ad_right, ad_left), cache.grad_config
+                    )
+            ]...,
+        )
+    end
+    return cache.grad_config
+end
+
+"""
+    gpu_safe_autodiff(backend, u)
+
+Automatically wrap AutoForwardDiff with AutoForwardFromPrimitive for GPU arrays
+that don't support fast scalar indexing (e.g., GPU arrays).
+"""
+function gpu_safe_autodiff(backend::AutoForwardDiff, u)
+    if ArrayInterface.fast_scalar_indexing(u)
+        # CPU arrays with fast scalar indexing - use original backend
+        return backend
+    else
+        # GPU arrays or arrays without fast scalar indexing - use primitive wrapper
+        return DI.AutoForwardFromPrimitive(backend)
+    end
+end
+
+# Fallback for other AD backends
+gpu_safe_autodiff(backend, u) = backend
+
+"""
+    build_grad_config(alg, f, tf, du1, t)
+
+Construct the differentiation configuration used to compute the time derivative
+`∂f/∂t` (needed by Rosenbrock methods) via the `tf` time-gradient wrapper. Returns
+`nothing` when `f` provides an analytic `tgrad`; for finite differencing it returns
+forward/backward-direction configs.
+"""
+function build_grad_config(alg, f::F1, tf::F2, du1, t) where {F1, F2}
+    if !SciMLBase.has_tgrad(f)
+        ad = ADTypes.dense_ad(alg_autodiff(alg))
+
+        # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
+        ad = gpu_safe_autodiff(ad, du1)
+
+        if ad isa AutoFiniteDiff
+            dir_true = @set ad.dir = 1
+            dir_false = @set ad.dir = -1
+
+            grad_config_true = DI.prepare_derivative(tf, du1, dir_true, t)
+            grad_config_false = DI.prepare_derivative(tf, du1, dir_false, t)
+
+            grad_config = (grad_config_true, grad_config_false)
+        elseif ad isa AutoForwardDiff
+            grad_config1 = DI.prepare_derivative(tf, du1, ad, convert(eltype(du1), t))
+            grad_config = (grad_config1, grad_config1)
+        else
+            grad_config1 = DI.prepare_derivative(tf, du1, ad, t)
+            grad_config = (grad_config1, grad_config1)
+        end
+        return grad_config
+    else
+        return (nothing, nothing)
+    end
+end
+
+function sparsity_colorvec(f::F, x) where {F}
     sparsity = f.sparsity
 
-    if sparsity isa SparseMatrixCSC
+    if is_sparse_csc(sparsity) && has_mass_matrix(f)
         if f.mass_matrix isa UniformScaling
             idxs = diagind(sparsity)
             @. @view(sparsity[idxs]) = 1
         else
-            idxs = findall(!iszero, f.mass_matrix)
-            @. @view(sparsity[idxs]) = @view(f.mass_matrix[idxs])
+            mm = concrete_mass_matrix(f.mass_matrix)
+            idxs = findall(!iszero, mm)
+            @. @view(sparsity[idxs]) = @view(mm[idxs])
         end
     end
 
-    colorvec = DiffEqBase.has_colorvec(f) ? f.colorvec :
-               (isnothing(sparsity) ? (1:length(x)) : matrix_colors(sparsity))
-    sparsity, colorvec
+    col_alg = GreedyColoringAlgorithm()
+    col_prob = ColoringProblem()
+    colorvec = SciMLBase.has_colorvec(f) ? f.colorvec :
+        (isnothing(sparsity) ? (1:length(x)) : column_colors(coloring(sparsity, col_prob, col_alg)))
+    return sparsity, colorvec
 end

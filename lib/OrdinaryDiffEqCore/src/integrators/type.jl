@@ -1,21 +1,45 @@
-mutable struct DEOptions{absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
-    F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
-    disccache}
+"""
+    DEOptions
+
+Mutable container of resolved common solver options, stored on a running
+integrator as `integrator.opts`.
+
+# Fields
+
+- `abstol`, `reltol`, `internalnorm`, and `internalopnorm` control error tests.
+- `dtmin`, `dtmax`, `failfactor`, `force_dtmin`, `advance_to_tstop`, and
+  `stop_at_next_tstop` control time-step selection.
+- `tstops`, `saveat`, `d_discontinuities`, and their corresponding caches manage
+  scheduled times.
+- `save_everystep`, `save_idxs`, `dense`, `save_on`, `save_start`, `save_end`,
+  `save_noise`, `save_discretes`, and `save_end_user` control output.
+- `callback`, `isoutofdomain`, and `unstable_check` configure step checks.
+- `maxiters`, `verbose`, and the `progress` fields configure reporting.
+
+# Rules
+
+Solver implementations may read or update these fields while stepping, but must
+preserve the queue invariants maintained by the initialization and time-stop
+hooks. Application code should configure these options through `solve` or
+`init`, rather than constructing `DEOptions` directly.
+
+!!! warning "Developer API"
+    `DEOptions` is a versioned interface for solver implementations. It is not a
+    user-facing solver configuration type.
+"""
+mutable struct DEOptions{
+        absType, relType, QT, tType, F1, F2, F3, F4, F5, F6,
+        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
+        disccache, verbType, DType, StageLimiter, StepLimiter,
+    }
     maxiters::MI
     save_everystep::Bool
     adaptive::Bool
     abstol::absType
     reltol::relType
-    gamma::QT
-    qmax::QT
-    qmin::QT
-    qsteady_max::QT
-    qsteady_min::QT
-    qoldinit::QT
     failfactor::QT
     dtmax::tType
     dtmin::tType
-    controller::Controller
     internalnorm::F1
     internalopnorm::F2
     save_idxs::SType
@@ -33,19 +57,67 @@ mutable struct DEOptions{absType, relType, QT, tType, Controller, F1, F2, F3, F4
     progress_id::Symbol
     timeseries_errors::Bool
     dense_errors::Bool
+    delta::DType
+    stage_limiter!::StageLimiter
+    step_limiter!::StepLimiter
     dense::Bool
     save_on::Bool
     save_start::Bool
     save_end::Bool
+    save_noise::Bool
+    save_discretes::Bool
     save_end_user::F3
     callback::F4
     isoutofdomain::F5
     unstable_check::F7
-    verbose::Bool
+    verbose::verbType
     calck::Bool
     force_dtmin::Bool
     advance_to_tstop::Bool
     stop_at_next_tstop::Bool
+end
+
+# Legacy constructor for backwards compatibility with packages (e.g. DelayDiffEq)
+# that construct DEOptions without the delta, save_noise, stage_limiter!, and step_limiter!
+# fields and without the DType/StageLimiter/StepLimiter type parameters. Accepts 21 type
+# params and 46 positional args.
+function DEOptions{
+        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
+        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
+        disccache, verbType,
+    }(
+        maxiters, save_everystep, adaptive, abstol, reltol,
+        gamma, qmax, qmin, qsteady_max, qsteady_min, qoldinit,
+        failfactor, dtmax, dtmin, controller, internalnorm, internalopnorm,
+        save_idxs, tstops, saveat, d_discontinuities,
+        tstops_cache, saveat_cache, d_discontinuities_cache, userdata,
+        progress, progress_steps, progress_name, progress_message, progress_id,
+        timeseries_errors, dense_errors,
+        dense, save_on, save_start, save_end, save_discretes,
+        save_end_user, callback, isoutofdomain, unstable_check,
+        verbose, calck, force_dtmin, advance_to_tstop, stop_at_next_tstop,
+    ) where {
+        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
+        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
+        disccache, verbType,
+    }
+    return DEOptions{
+        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
+        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
+        disccache, verbType, typeof(nothing), typeof(trivial_limiter!),
+        typeof(trivial_limiter!),
+    }(
+        maxiters, save_everystep, adaptive, abstol, reltol,
+        gamma, qmax, qmin, qsteady_max, qsteady_min, qoldinit,
+        failfactor, dtmax, dtmin, controller, internalnorm, internalopnorm,
+        save_idxs, tstops, saveat, d_discontinuities,
+        tstops_cache, saveat_cache, d_discontinuities_cache, userdata,
+        progress, progress_steps, progress_name, progress_message, progress_id,
+        timeseries_errors, dense_errors,
+        nothing, trivial_limiter!, trivial_limiter!, dense, save_on, save_start, save_end,
+        false, save_discretes, save_end_user, callback, isoutofdomain, unstable_check,
+        verbose, calck, force_dtmin, advance_to_tstop, stop_at_next_tstop,
+    )
 end
 
 """
@@ -53,11 +125,11 @@ end
 
 Fundamental `struct` allowing interactively stepping through the numerical solving of a differential equation.
 The full documentation is hosted here:
-[https://diffeq.sciml.ai/latest/basics/integrator/](https://diffeq.sciml.ai/latest/basics/integrator/).
+[https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/](https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/).
 This docstring describes basic functionality only!
 
 Initialize using `integrator = init(prob::ODEProblem, alg; kwargs...)`. The keyword args which are accepted are the same
-[common solver options](https://diffeq.sciml.ai/latest/basics/common_solver_opts/)
+[common solver options](https://docs.sciml.ai/DiffEqDocs/stable/basics/common_solver_opts/)
 used by `solve`.
 
 For reference, relevant fields of the `ODEIntegrator` are:
@@ -75,16 +147,19 @@ For reference, relevant fields of the `ODEIntegrator` are:
 For example, to modify the absolute tolerance for the future timesteps, one can do:
 
 ```julia
-integrator.opts.abstol = 1e-9
+integrator.opts.abstol = 1.0e-9
 ```
 
 For more info see the linked documentation page.
 """
-mutable struct ODEIntegrator{algType <: Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}, IIP,
-    uType, duType, tType, pType, eigenType, EEstT, QT, tdirType,
-    ksEltype, SolType, F, CacheType, O, FSALType, EventErrorType,
-    CallbackCacheType, IA, DV} <:
-               DiffEqBase.AbstractODEIntegrator{algType, IIP, uType, tType}
+mutable struct ODEIntegrator{
+        algType, IIP,
+        uType, duType, tType, pType, eigenType, tdirType,
+        ksEltype, SolType, F, CacheType, O, FSALType, EventErrorType,
+        CallbackCacheType, IA, DV, CC, RNGType, WType, PType, SqdtType,
+        NoiseType, CType, RCType,
+    } <:
+    SciMLBase.AbstractODEIntegrator{algType, IIP, uType, tType}
     sol::SolType
     u::uType
     du::duType
@@ -103,11 +178,7 @@ mutable struct ODEIntegrator{algType <: Union{OrdinaryDiffEqAlgorithm, DAEAlgori
     dtpropose::tType
     tdir::tdirType
     eigen_est::eigenType
-    EEst::EEstT
-    qold::QT
-    q11::QT
-    erracc::QT
-    dtacc::tType
+    controller_cache::CC
     success_iter::Int
     iter::Int
     saveiter::Int
@@ -118,6 +189,10 @@ mutable struct ODEIntegrator{algType <: Union{OrdinaryDiffEqAlgorithm, DAEAlgori
     force_stepfail::Bool
     last_stepfail::Bool
     just_hit_tstop::Bool
+    next_step_tstop::Bool
+    tstop_target::tType
+    dt_before_tstop::tType
+    resume_dt_after_tstop::Bool
     do_error_check::Bool
     event_last_time::Int
     vector_event_last_time::Int
@@ -125,7 +200,7 @@ mutable struct ODEIntegrator{algType <: Union{OrdinaryDiffEqAlgorithm, DAEAlgori
     accept_step::Bool
     isout::Bool
     reeval_fsal::Bool
-    u_modified::Bool
+    derivative_discontinuity::Bool
     reinitialize::Bool
     isdae::Bool
     opts::O
@@ -134,4 +209,14 @@ mutable struct ODEIntegrator{algType <: Union{OrdinaryDiffEqAlgorithm, DAEAlgori
     differential_vars::DV
     fsalfirst::FSALType
     fsallast::FSALType
+    rng::RNGType
+    is_disco_step::Bool
+    disco_checkpoint::tType
+    W::WType
+    P::PType
+    sqdt::SqdtType
+    # SDE/RODE fields: populated by SDE packages, Nothing for pure ODE.
+    noise::NoiseType
+    c::CType
+    rate_constants::RCType
 end

@@ -3,90 +3,20 @@ on:
   pull_request:
     branches:
       - master
+      - v7
   push:
     branches:
       - master
+      - v7
+concurrency:
+  # Skip intermediate builds: always.
+  # Cancel intermediate builds: only if it is a pull request build.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.group == 'Downstream' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group:
-          - InterfaceI
-          - InterfaceII
-          - InterfaceIII
-          - Integrators_I
-          - AlgConvergence_I
-          - AlgConvergence_II
-          - AlgConvergence_III
-          - Downstream
-          - ODEInterfaceRegression
-          - Multithreading
-
-          - OrdinaryDiffEqAdamsBashforthMoulton
-          - OrdinaryDiffEqBDF
-          - OrdinaryDiffEqCore
-          - OrdinaryDiffEqDefault
-          - OrdinaryDiffEqDifferentiation
-          - OrdinaryDiffEqExplicitRK
-          - OrdinaryDiffEqExponentialRK
-          - OrdinaryDiffEqExtrapolation
-          - OrdinaryDiffEqFIRK
-          - OrdinaryDiffEqFeagin
-          - OrdinaryDiffEqFunctionMap
-          - OrdinaryDiffEqHighOrderRK
-          - OrdinaryDiffEqIMEXMultistep
-          - OrdinaryDiffEqLinear
-          - OrdinaryDiffEqLowOrderRK
-          - OrdinaryDiffEqLowStorageRK
-          - OrdinaryDiffEqNordsieck
-          - OrdinaryDiffEqPDIRK
-          - OrdinaryDiffEqPRK
-          - OrdinaryDiffEqQPRK
-          - OrdinaryDiffEqRKN
-          - OrdinaryDiffEqRosenbrock
-          - OrdinaryDiffEqSDIRK
-          - OrdinaryDiffEqSSPRK
-          - OrdinaryDiffEqStabilizedIRK
-          - OrdinaryDiffEqStabilizedRK
-          - OrdinaryDiffEqSymplecticRK
-          - OrdinaryDiffEqTsit5
-          - OrdinaryDiffEqVerner
-
-        version:
-          - '1'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: ${{ matrix.version }}
-      - uses: actions/cache@v4
-        env:
-          cache-name: cache-artifacts
-        with:
-          path: ~/.julia/artifacts
-          key: ${{ runner.os }}-test-${{ env.cache-name }}-${{ hashFiles('**/Project.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-test-${{ env.cache-name }}-
-            ${{ runner.os }}-test-
-            ${{ runner.os }}-
-      # Explicitly develop the libraries first before running the tests for now.
-      # This is necessary since the tests are likely to fail otherwise, given that all
-      # the libs haven't been registered yet.
-      - name: "Develop the libraries since they haven't been registered yet"
-        run: |
-          julia --project=. -e '
-              using Pkg;
-              Pkg.develop(map(path ->Pkg.PackageSpec.(;path="$(@__DIR__)/lib/$(path)"), readdir("./lib")));
-          '
-      - uses: julia-actions/julia-runtest@v1
-        env:
-          GROUP: ${{ matrix.group }}
-      - uses: julia-actions/julia-processcoverage@v1
-      - uses: codecov/codecov-action@v4
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          file: lcov.info
-          fail_ci_if_error: true
+  tests:
+    uses: "SciML/.github/.github/workflows/grouped-tests.yml@v1"
+    with:
+      check-bounds: auto
+      coverage: false
+    secrets: "inherit"

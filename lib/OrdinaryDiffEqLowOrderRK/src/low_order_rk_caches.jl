@@ -14,40 +14,48 @@ end
     fsalfirst::rateType
 end
 
-function alg_cache(alg::SplitEuler, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::SplitEuler, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    SplitEulerCache(u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype))
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return SplitEulerCache(u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype))
 end
 
 struct SplitEulerConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::SplitEuler, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::SplitEuler, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    SplitEulerConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return SplitEulerConstantCache()
 end
 
-function alg_cache(alg::Euler, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Euler, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    EulerCache(u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype))
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return EulerCache(u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype))
 end
 
 struct EulerConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::Euler, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Euler, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    EulerConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return EulerConstantCache()
 end
 
 @cache struct HeunCache{uType, rateType, uNoUnitsType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -60,13 +68,13 @@ end
 end
 
 @cache struct RalstonCache{
-    uType,
-    rateType,
-    uNoUnitsType,
-    StageLimiter,
-    StepLimiter,
-    Thread
-} <: OrdinaryDiffEqMutableCache
+        uType,
+        rateType,
+        uNoUnitsType,
+        StageLimiter,
+        StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -78,52 +86,64 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Heun, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Heun, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    HeunCache(u, uprev, zero(u), atmp, zero(rate_prototype),
-        zero(rate_prototype), alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return HeunCache(
+        u, uprev, zero(u), atmp, zero(rate_prototype),
+        zero(rate_prototype), alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::Ralston, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Ralston, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    RalstonCache(u, uprev, zero(u), atmp, zero(rate_prototype),
-        zero(rate_prototype), alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return RalstonCache(
+        u, uprev, zero(u), atmp, zero(rate_prototype),
+        zero(rate_prototype), alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 struct HeunConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::Heun, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Heun, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    HeunConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return HeunConstantCache()
 end
 
 struct RalstonConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::Ralston, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Ralston, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    RalstonConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return RalstonConstantCache()
 end
 
 @cache struct MidpointCache{
-    uType,
-    rateType,
-    uNoUnitsType,
-    StageLimiter,
-    StepLimiter,
-    Thread
-} <: OrdinaryDiffEqMutableCache
+        uType,
+        rateType,
+        uNoUnitsType,
+        StageLimiter,
+        StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k::rateType
@@ -137,28 +157,34 @@ end
 
 struct MidpointConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::Midpoint, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Midpoint, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     k = zero(rate_prototype)
     fsalfirst = zero(rate_prototype)
-    MidpointCache(u, uprev, k, tmp, atmp, fsalfirst, alg.stage_limiter!, alg.step_limiter!,
-        alg.thread)
+    return MidpointCache(
+        u, uprev, k, tmp, atmp, fsalfirst, alg.stage_limiter!, alg.step_limiter!,
+        alg.thread
+    )
 end
 
-function alg_cache(alg::Midpoint, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Midpoint, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    MidpointConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return MidpointConstantCache()
 end
 
 @cache struct RK4Cache{uType, rateType, uNoUnitsType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     fsalfirst::rateType
@@ -173,12 +199,31 @@ end
     thread::Thread
 end
 
+# `@cache struct` expands to the struct plus a `full_cache` method, which a docstring
+# on the macrocall cannot wrap, so the docstring attaches to the type binding here.
+"""
+    RK4Cache <: OrdinaryDiffEqMutableCache
+
+In-place solver cache for the classical 4th-order Runge–Kutta method (`RK4`),
+holding its four stage buffers, error/temporary buffers, and the stage/step
+limiters and threading option.
+"""
+RK4Cache
+
+"""
+    RK4ConstantCache <: OrdinaryDiffEqConstantCache
+
+Out-of-place solver cache for the classical 4th-order Runge–Kutta method (`RK4`).
+Carries no state (the coefficients are compile-time constants).
+"""
 struct RK4ConstantCache <: OrdinaryDiffEqConstantCache end
 
-function alg_cache(alg::RK4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RK4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k₁ = zero(rate_prototype)
     k₂ = zero(rate_prototype)
     k₃ = zero(rate_prototype)
@@ -187,19 +232,25 @@ function alg_cache(alg::RK4, u, rate_prototype, ::Type{uEltypeNoUnits},
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    RK4Cache(u, uprev, k₁, k₂, k₃, k₄, k, tmp, atmp, alg.stage_limiter!, alg.step_limiter!,
-        alg.thread)
+    return RK4Cache(
+        u, uprev, k₁, k₂, k₃, k₄, k, tmp, atmp, alg.stage_limiter!, alg.step_limiter!,
+        alg.thread
+    )
 end
 
-function alg_cache(alg::RK4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RK4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    RK4ConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return RK4ConstantCache()
 end
 
-@cache struct BS3Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
-    Thread} <: OrdinaryDiffEqMutableCache
+@cache struct BS3Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     fsalfirst::rateType
@@ -215,10 +266,24 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::BS3, u, rate_prototype, ::Type{uEltypeNoUnits},
+# `@cache struct` expands to the struct plus a `full_cache` method, which a docstring
+# on the macrocall cannot wrap, so the docstring attaches to the type binding here.
+"""
+    BS3Cache <: OrdinaryDiffEqMutableCache
+
+In-place solver cache for the Bogacki–Shampine 3(2) method (`BS3`), holding its
+stage buffers, embedded-error temporaries, tableau ([`BS3ConstantCache`](@ref)),
+and the stage/step limiters and threading option. Declared public because other
+sublibraries (e.g. the Adams–Bashforth–Moulton starters) reuse the `BS3` step.
+"""
+BS3Cache
+
+function alg_cache(
+        alg::BS3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = BS3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -228,20 +293,26 @@ function alg_cache(alg::BS3, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    BS3Cache(u, uprev, k1, k2, k3, k4, utilde, tmp, atmp, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return BS3Cache(
+        u, uprev, k1, k2, k3, k4, utilde, tmp, atmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::BS3, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::BS3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    BS3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return BS3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-@cache struct OwrenZen3Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter,
-    StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+@cache struct OwrenZen3Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter,
+        StepLimiter, Thread,
+    } <:
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -257,10 +328,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::OwrenZen3, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = OwrenZen3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -270,20 +343,26 @@ function alg_cache(alg::OwrenZen3, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    OwrenZen3Cache(u, uprev, k1, k2, k3, k4, utilde, tmp, atmp, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return OwrenZen3Cache(
+        u, uprev, k1, k2, k3, k4, utilde, tmp, atmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::OwrenZen3, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    OwrenZen3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return OwrenZen3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-@cache struct OwrenZen4Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter,
-    StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+@cache struct OwrenZen4Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter,
+        StepLimiter, Thread,
+    } <:
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -301,10 +380,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::OwrenZen4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = OwrenZen4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -316,20 +397,26 @@ function alg_cache(alg::OwrenZen4, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    OwrenZen4Cache(u, uprev, k1, k2, k3, k4, k5, k6, utilde, tmp, atmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return OwrenZen4Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, utilde, tmp, atmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::OwrenZen4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    OwrenZen4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return OwrenZen4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-@cache struct OwrenZen5Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter,
-    StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+@cache struct OwrenZen5Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter,
+        StepLimiter, Thread,
+    } <:
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -349,10 +436,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::OwrenZen5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = OwrenZen5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -366,19 +455,25 @@ function alg_cache(alg::OwrenZen5, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    OwrenZen5Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return OwrenZen5Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::OwrenZen5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::OwrenZen5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    OwrenZen5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return OwrenZen5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-@cache struct BS5Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
-    Thread} <: OrdinaryDiffEqMutableCache
+@cache struct BS5Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -398,10 +493,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::BS5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::BS5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = BS5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -415,19 +512,25 @@ function alg_cache(alg::BS5, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    BS5Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return BS5Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
-function alg_cache(alg::BS5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::BS5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    BS5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return BS5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-@cache struct DP5Cache{uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
-    Thread} <: OrdinaryDiffEqMutableCache
+@cache struct DP5Cache{
+        uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -449,10 +552,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::DP5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::DP5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -476,29 +581,33 @@ function alg_cache(alg::DP5, u, rate_prototype, ::Type{uEltypeNoUnits},
         atmp = k3
     end
 
-    cache = DP5Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, dense_tmp3, dense_tmp4, update,
+    cache = DP5Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, dense_tmp3, dense_tmp4, update,
         bspl, utilde, tmp, atmp, alg.stage_limiter!, alg.step_limiter!,
-        alg.thread)
-    cache
+        alg.thread
+    )
+    return cache
 end
 
-function alg_cache(alg::DP5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::DP5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    DP5ConstantCache()
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return DP5ConstantCache()
 end
 
 @cache struct Anas5Cache{
-    uType,
-    rateType,
-    uNoUnitsType,
-    TabType,
-    StageLimiter,
-    StepLimiter,
-    Thread
-} <:
-              OrdinaryDiffEqMutableCache
+        uType,
+        rateType,
+        uNoUnitsType,
+        TabType,
+        StageLimiter,
+        StepLimiter,
+        Thread,
+    } <:
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -517,10 +626,12 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = Anas5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -533,7 +644,8 @@ function alg_cache(alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    Anas5Cache(u,
+    return Anas5Cache(
+        u,
         uprev,
         k1,
         k2,
@@ -548,18 +660,21 @@ function alg_cache(alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
         tab,
         alg.stage_limiter!,
         alg.step_limiter!,
-        alg.thread)
+        alg.thread
+    )
 end
 
-function alg_cache(alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Anas5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    Anas5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return Anas5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
 @cache struct RKO65Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k::rateType
@@ -613,7 +728,7 @@ struct RKO65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
     c5::T2
     c6::T2
 
-    function RKO65ConstantCache(T1, T2)
+    function RKO65ConstantCache(::Type{T1}, ::Type{T2}) where {T1, T2}
         # elements of Butcher Table
         α21 = T1(1 // 6)
         α31 = T1(-15 // 8)
@@ -646,22 +761,28 @@ struct RKO65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
         c4 = T2(1 // 1)
         c5 = T2(4 // 5)
         c6 = T2(1 // 1)
-        new{T1, T2}(α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65,
-            β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6)
+        return new{T1, T2}(
+            α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65,
+            β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6
+        )
     end
 end
 
-function alg_cache(alg::RKO65, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RKO65, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    RKO65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)) # why not real(tTypeNoUnits)?
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return RKO65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)) # why not real(tTypeNoUnits)?
 end
 
-function alg_cache(alg::RKO65, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RKO65, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tmp = zero(u)
 
     k = zero(rate_prototype)
@@ -675,14 +796,17 @@ function alg_cache(alg::RKO65, u, rate_prototype, ::Type{uEltypeNoUnits},
     fsalfirst = zero(rate_prototype)
 
     tab = RKO65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    RKO65Cache(
+    return RKO65Cache(
         u, uprev, k, k1, k2, k3, k4, k5, k6, tmp, fsalfirst, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+        alg.step_limiter!, alg.thread
+    )
 end
 
-@cache struct FRK65Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
-    Thread} <:
-              OrdinaryDiffEqMutableCache
+@cache struct FRK65Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        Thread,
+    } <:
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     utilde::uType
@@ -803,7 +927,7 @@ struct FRK65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
     f10::T1
     f11::T1
 
-    function FRK65ConstantCache(T1, T2)
+    function FRK65ConstantCache(::Type{T1}, ::Type{T2}) where {T1, T2}
 
         # elements of Butcher Table
         α21 = T1(1 // 89)
@@ -850,13 +974,13 @@ struct FRK65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
         β7 = T1(1822809703 // 7599996644)
         β8 = T1(79524953 // 2351253316)
 
-        β1tilde = T1(413034411 // 13925408836)
+        β1tilde = T1(big(1026331676) // 33222204855 - 413034411 // 13925408836)
         β4tilde = T1(1865954212 // 7538591735)
         β5tilde = T1(4451980162 // 16576017119)
         β6tilde = T1(1157843020 // 6320223511)
-        β7tilde = T1(802708729 // 3404369569)
-        β8tilde = T1(-251398161 // 17050111121)
-        β9tilde = T1(1 // 20)
+        β7tilde = T1(big(1822809703) // 7599996644 - 802708729 // 3404369569)
+        β8tilde = T1(big(79524953) // 2351253316 + 251398161 // 17050111121)
+        β9tilde = T1(-1 // 20)
 
         c2 = T2(1 // 89)
         c3 = T2(34 // 377)
@@ -905,26 +1029,32 @@ struct FRK65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
         f10 = T1(-711049 // 7105160932)
         f11 = T1(267 // 333462710)
 
-        new{T1, T2}(α21, α31, α41, α51, α61, α71, α81, α91, α32, α43, α53, α63, α73, α83,
+        return new{T1, T2}(
+            α21, α31, α41, α51, α61, α71, α81, α91, α32, α43, α53, α63, α73, α83,
             α54, α64, α74, α84, α94, α65, α75, α85, α95, α76, α86, α96, α87, α97,
             α98, β1, β7, β8, β1tilde, β4tilde, β5tilde, β6tilde, β7tilde, β8tilde,
             β9tilde, c2, c3, c4, c5, c6, c7, c8, c9, d1, d2, d3, d4, d5, d6, d7, d8,
             d9, d10, d11, d12, d13, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11,
-            f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11)
+            f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11
+        )
     end
 end
 
-function alg_cache(alg::FRK65, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::FRK65, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    FRK65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return FRK65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::FRK65, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::FRK65, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = FRK65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
@@ -939,12 +1069,14 @@ function alg_cache(alg::FRK65, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    FRK65Cache(u, uprev, utilde, k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, atmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return FRK65Cache(
+        u, uprev, utilde, k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, atmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct RKMCache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k::rateType
@@ -1002,31 +1134,35 @@ struct RKMConstantCache{T, T2} <: OrdinaryDiffEqConstantCache
         α5 = T(0.082069535961948)
         α6 = T(0.853923000035347)
         β1 = T(-0.028289441132839)
-        β2 = T(0.463968918564710)
+        β2 = T(0.46396891856471)
         β3 = T(-0.434414348751899)
         β4 = T(0.693796229087598)
-        β6 = T(0.304938642232430)
+        β6 = T(0.30493864223243)
         c2 = T2(0.167266187050662)
         c3 = T2(0.484574582244783)
         c4 = T2(0.536909403373491)
         c5 = T2(0.082069535961948)
         c6 = T2(0.853923000035347)
 
-        new{T, T2}(α2, α3, α4, α5, α6, β1, β2, β3, β4, β6, c2, c3, c4, c5, c6)
+        return new{T, T2}(α2, α3, α4, α5, α6, β1, β2, β3, β4, β6, c2, c3, c4, c5, c6)
     end
 end
 
-function alg_cache(alg::RKM, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RKM, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    RKMConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return RKMConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::RKM, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::RKM, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = RKMConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k = zero(rate_prototype)
     k1 = zero(rate_prototype)
@@ -1037,12 +1173,14 @@ function alg_cache(alg::RKM, u, rate_prototype, ::Type{uEltypeNoUnits},
     k6 = zero(rate_prototype)
     tmp = zero(u)
     fsalfirst = zero(rate_prototype)
-    RKMCache(u, uprev, k, k1, k2, k3, k4, k5, k6, tmp, fsalfirst, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return RKMCache(
+        u, uprev, k, k1, k2, k3, k4, k5, k6, tmp, fsalfirst, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct MSRK5Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -1063,17 +1201,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::MSRK5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::MSRK5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return MSRK5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::MSRK5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::MSRK5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1087,12 +1229,14 @@ function alg_cache(alg::MSRK5, u, rate_prototype, ::Type{uEltypeNoUnits},
     tmp = zero(u)
     fsalfirst = zero(u)
     tab = MSRK5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    MSRK5Cache(u, uprev, tmp, fsalfirst, k1, k2, k3, k4, k5, k6, k7, k8, k9, k, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return MSRK5Cache(
+        u, uprev, tmp, fsalfirst, k1, k2, k3, k4, k5, k6, k7, k8, k9, k, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct MSRK6Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -1113,17 +1257,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::MSRK6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::MSRK6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return MSRK6ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::MSRK6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::MSRK6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1137,12 +1285,14 @@ function alg_cache(alg::MSRK6, u, rate_prototype, ::Type{uEltypeNoUnits},
     tmp = zero(u)
     fsalfirst = zero(u)
     tab = MSRK6ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    MSRK6Cache(u, uprev, tmp, fsalfirst, k1, k2, k3, k4, k5, k6, k7, k8, k9, k, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return MSRK6Cache(
+        u, uprev, tmp, fsalfirst, k1, k2, k3, k4, k5, k6, k7, k8, k9, k, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct PSRK4p7q6Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -1158,18 +1308,23 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::PSRK4p7q6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK4p7q6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return PSRK4p7q6ConstantCache(
-        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)
+    )
 end
 
-function alg_cache(alg::PSRK4p7q6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK4p7q6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1178,12 +1333,14 @@ function alg_cache(alg::PSRK4p7q6, u, rate_prototype, ::Type{uEltypeNoUnits},
     k6 = zero(rate_prototype)
     tmp = zero(u)
     tab = PSRK4p7q6ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    PSRK4p7q6Cache(u, uprev, k1, k2, k3, k4, k5, k6, tmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return PSRK4p7q6Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, tmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct PSRK3p6q5Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -1198,18 +1355,23 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::PSRK3p6q5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK3p6q5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return PSRK3p6q5ConstantCache(
-        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)
+    )
 end
 
-function alg_cache(alg::PSRK3p6q5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK3p6q5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1217,12 +1379,14 @@ function alg_cache(alg::PSRK3p6q5, u, rate_prototype, ::Type{uEltypeNoUnits},
     k5 = zero(rate_prototype)
     tmp = zero(u)
     tab = PSRK3p6q5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    PSRK3p6q5Cache(u, uprev, tmp, k1, k2, k3, k4, k5, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return PSRK3p6q5Cache(
+        u, uprev, tmp, k1, k2, k3, k4, k5, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct PSRK3p5q4Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -1236,30 +1400,37 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::PSRK3p5q4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK3p5q4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return PSRK3p5q4ConstantCache(
-        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)
+    )
 end
 
-function alg_cache(alg::PSRK3p5q4, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::PSRK3p5q4, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
     k4 = zero(rate_prototype)
     tmp = zero(u)
     tab = PSRK3p5q4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    PSRK3p5q4Cache(u, uprev, tmp, k1, k2, k3, k4, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return PSRK3p5q4Cache(
+        u, uprev, tmp, k1, k2, k3, k4, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct Stepanov5Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -1278,18 +1449,24 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    return Stepanov5ConstantCache(constvalue(uBottomEltypeNoUnits),
-        constvalue(tTypeNoUnits))
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return Stepanov5ConstantCache(
+        constvalue(uBottomEltypeNoUnits),
+        constvalue(tTypeNoUnits)
+    )
 end
 
-function alg_cache(alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1301,7 +1478,8 @@ function alg_cache(alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
     tmp = zero(u)
     fsalfirst = zero(u)
     tab = Stepanov5ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    Stepanov5Cache(u,
+    return Stepanov5Cache(
+        u,
         uprev,
         tmp,
         fsalfirst,
@@ -1316,11 +1494,14 @@ function alg_cache(alg::Stepanov5, u, rate_prototype, ::Type{uEltypeNoUnits},
         tab,
         alg.stage_limiter!,
         alg.step_limiter!,
-        alg.thread)
+        alg.thread
+    )
 end
 
-@cache struct SIR54Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
-    Thread} <: OrdinaryDiffEqMutableCache
+@cache struct SIR54Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -1340,17 +1521,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::SIR54, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::SIR54, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return SIR54ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::SIR54, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::SIR54, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1364,12 +1549,16 @@ function alg_cache(alg::SIR54, u, rate_prototype, ::Type{uEltypeNoUnits},
     recursivefill!(atmp, false)
     tmp = zero(u)
     tab = SIR54ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    SIR54Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
-        alg.stage_limiter!, alg.step_limiter!, alg.thread)
+    return SIR54Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, tab,
+        alg.stage_limiter!, alg.step_limiter!, alg.thread
+    )
 end
 
-@cache struct Alshina2Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter,
-    StepLimiter, Thread} <: OrdinaryDiffEqMutableCache
+@cache struct Alshina2Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter,
+        StepLimiter, Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     utilde::uType
@@ -1383,17 +1572,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Alshina2, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina2, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return Alshina2ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::Alshina2, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina2, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     utilde = zero(u)
@@ -1401,12 +1594,16 @@ function alg_cache(alg::Alshina2, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tab = Alshina2ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    Alshina2Cache(u, uprev, utilde, k1, k2, atmp, tmp, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return Alshina2Cache(
+        u, uprev, utilde, k1, k2, atmp, tmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
 
-@cache struct Alshina3Cache{uType, rateType, uNoUnitsType, TabType, StageLimiter,
-    StepLimiter, Thread} <: OrdinaryDiffEqMutableCache
+@cache struct Alshina3Cache{
+        uType, rateType, uNoUnitsType, TabType, StageLimiter,
+        StepLimiter, Thread,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     utilde::uType
@@ -1421,17 +1618,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Alshina3, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return Alshina3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::Alshina3, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina3, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1440,12 +1641,14 @@ function alg_cache(alg::Alshina3, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tab = Alshina3ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    Alshina3Cache(u, uprev, utilde, k1, k2, k3, atmp, tmp, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return Alshina3Cache(
+        u, uprev, utilde, k1, k2, k3, atmp, tmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
 
 @cache struct Alshina6Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
-              OrdinaryDiffEqMutableCache
+    OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     k1::rateType
@@ -1462,17 +1665,21 @@ end
     thread::Thread
 end
 
-function alg_cache(alg::Alshina6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return Alshina6ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
 end
 
-function alg_cache(alg::Alshina6, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::Alshina6, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = zero(rate_prototype)
@@ -1482,6 +1689,52 @@ function alg_cache(alg::Alshina6, u, rate_prototype, ::Type{uEltypeNoUnits},
     k7 = zero(rate_prototype)
     tmp = zero(u)
     tab = Alshina6ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    Alshina6Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, tmp, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread)
+    return Alshina6Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, tmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
+end
+
+@cache struct Ralston4Cache{uType, rateType, TabType, StageLimiter, StepLimiter, Thread} <:
+    OrdinaryDiffEqMutableCache
+    u::uType
+    uprev::uType
+    fsalfirst::rateType
+    k2::rateType
+    k3::rateType
+    k4::rateType
+    k::rateType
+    tmp::uType
+    tab::TabType
+    stage_limiter!::StageLimiter
+    step_limiter!::StepLimiter
+    thread::Thread
+end
+
+function alg_cache(
+        alg::Ralston4, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
+        dt, reltol, p, calck,
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return Ralston4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+end
+
+function alg_cache(
+        alg::Ralston4, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
+        dt, reltol, p, calck,
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    tab = Ralston4ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+    fsalfirst = zero(rate_prototype)
+    k2 = zero(rate_prototype)
+    k3 = zero(rate_prototype)
+    k4 = zero(rate_prototype)
+    k = zero(rate_prototype)
+    tmp = zero(u)
+    return Ralston4Cache(
+        u, uprev, fsalfirst, k2, k3, k4, k, tmp, tab, alg.stage_limiter!,
+        alg.step_limiter!, alg.thread
+    )
 end
