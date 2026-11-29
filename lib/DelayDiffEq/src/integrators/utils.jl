@@ -39,6 +39,19 @@ function get_current_cache(cache, current)
     end
 end
 
+function current_history_alg(integrator)
+    (; alg, cache) = integrator
+    return iscomposite(alg) ? alg.algs[cache.current] : alg
+end
+
+function refresh_history_derivatives!(integrator, alg, always_calc_begin)
+    (; f, u, t, p, k, dt, uprev, cache) = integrator
+    history_cache = iscomposite(integrator.alg) ? get_current_cache(cache, cache.current) : cache
+    return OrdinaryDiffEqCore._ode_addsteps!(
+        k, t, uprev, u, dt, f, p, history_cache, always_calc_begin, true, true
+    )
+end
+
 """
     advance_ode_integrator!(integrator::DDEIntegrator[, always_calc_begin = false])
 
@@ -47,7 +60,7 @@ and interpolation data with the current values and a full set of interpolation d
 `integrator`.
 """
 function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = false)
-    (; f, u, t, p, k, dt, uprev, alg, cache) = integrator
+    (; u, t, k, dt, alg, cache) = integrator
     ode_integrator = integrator.integrator
 
     # algorithm only works if current time of DDE integrator equals final time point
@@ -60,17 +73,7 @@ function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = 
     # and copy it to ODE integrator
     # has to be done before updates to ODE integrator, otherwise history function
     # is incorrect
-    if iscomposite(alg)
-        OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, get_current_cache(cache, cache.current),
-            always_calc_begin, true, true
-        )
-    else
-        OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, cache, always_calc_begin,
-            true, true
-        )
-    end
+    refresh_history_derivatives!(integrator, current_history_alg(integrator), always_calc_begin)
     @inbounds for i in 1:length(k)
         copyat_or_push!(ode_integrator.k, i, k[i])
     end
@@ -104,24 +107,14 @@ Update the ODE integrator of `integrator` by updating its values and interpolati
 with the current values and a full set of interpolation data of `integrator`.
 """
 function update_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = false)
-    (; f, u, t, p, k, dt, uprev, alg, cache) = integrator
+    (; u, t, k, dt) = integrator
     ode_integrator = integrator.integrator
 
     # algorithm only works if the ODE integrator is already moved to the current integration
     # interval
     ode_integrator.t != t + dt && error("cannot update ODE integrator")
 
-    if iscomposite(alg)
-        OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, get_current_cache(cache, cache.current),
-            always_calc_begin, true, true
-        )
-    else
-        OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, cache,
-            always_calc_begin, true, true
-        )
-    end
+    refresh_history_derivatives!(integrator, current_history_alg(integrator), always_calc_begin)
     @inbounds for i in 1:length(k)
         copyat_or_push!(ode_integrator.k, i, k[i])
     end

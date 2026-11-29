@@ -74,6 +74,8 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
 
+history_residual(residual, integrator, alg) = residual
+
 function compute_step_fixedpoint!(
         fpsolver::FPSolver{
             <:Union{NLFunctional, NLAnderson},
@@ -101,7 +103,8 @@ function compute_step_fixedpoint!(
         cache.dz = dz
     end
 
-    return opts.internalnorm(atmp, t)
+    residual = opts.internalnorm(atmp, t)
+    return history_residual(residual, integrator, current_history_alg(integrator))
 end
 
 function compute_step_fixedpoint!(
@@ -126,7 +129,7 @@ function compute_step_fixedpoint!(
         opts.abstol, opts.reltol, opts.internalnorm, t
     )
 
-    residual = opts.internalnorm(atmp, t)
+    residual = history_residual(opts.internalnorm(atmp, t), integrator, current_history_alg(integrator))
     @SciMLMessage(
         lazy"Fixed-point iteration residual = $residual at t = $t",
         opts.verbose, :residual_control
