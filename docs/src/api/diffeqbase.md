@@ -41,9 +41,12 @@ Filter = x -> x === SciMLBase.AutoRespecialize
 ### What each level reuses
 
 The table varies one input type at a time for an in-place `ODEProblem` solved with the
-same OrdinaryDiffEq algorithm. "Reused" means the integrator type stays the same.
-"Recompiles" means the second problem requires a distinct solver specialization, which
-Julia may already have compiled.
+same OrdinaryDiffEq algorithm. It assumes the promoted state and time types stay the
+same. Changing the parameter type can promote the state or time to a different type,
+which can require a different integrator type even when the parameter container type
+is reused. "Reused" means the integrator type stays the same. "Recompiles" means the
+second problem requires a distinct solver specialization, which Julia may already
+have compiled.
 
 | Level | New RHS callable type | New parameter type | New callback type | New `sys` type |
 |---|---|---|---|---|
