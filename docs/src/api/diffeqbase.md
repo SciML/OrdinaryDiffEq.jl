@@ -49,7 +49,7 @@ compiled for the first. "Recompiles" means the second problem compiles a new sol
 | `FullSpecialize` | recompiles | recompiles | recompiles | recompiles |
 | `AutoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
 | `AutoDespecialize` | reused | reused | reused on Julia 1.12+ | recompiles |
-| `AutoRespecialize` | reused | reused among `isbits` types and among other types | recompiles | recompiles |
+| `AutoRespecialize` | reused | reused within each packed parameter category | recompiles | recompiles |
 | `FunctionWrapperSpecialize` | reused | recompiles | recompiles | recompiles |
 | `NoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
 
@@ -59,15 +59,40 @@ ForwardDiff, such as `Tsit5`, `f` must also have no analytic `jac`. Other proble
 specialize on `f` as `FullSpecialize` does, and under `AutoRespecialize` on the parameter
 type as well.
 
-`AutoRespecialize` packs `isbits` parameters into one container type and all other
-parameters into another, so a change from one kind to the other compiles a new solver. It
-leaves the parameters alone when `f` has a `sys`, where every new parameter type
-recompiles.
+On supported paths, `AutoRespecialize` packs eligible `isbits` parameters into one container
+type and eligible non-`isbits` parameters into another. Switching between the two categories
+changes the integrator type. Omitting `p` leaves it as `SciMLBase.NullParameters`, with an
+integrator type distinct from either packed category. When `f` has a `sys`, parameters keep
+their concrete type and each new parameter type recompiles.
+
+For this in-place `Tsit5` example, omitting `p` gives a different integrator type from passing
+a `Float64`. The explicit `Float64` and named tuple share an integrator type.
+
+```@example
+using OrdinaryDiffEq
+
+function decay!(du, u, p, t)
+    du[1] = -u[1]
+    return nothing
+end
+
+function integrator_type(p...)
+    prob = ODEProblem{true, AutoRespecialize}(decay!, [1.0], (0.0, 1.0), p...)
+    return typeof(init(prob, Tsit5()))
+end
+
+(
+    omitted_matches_scalar = integrator_type() === integrator_type(1.0),
+    scalar_matches_named_tuple = integrator_type(1.0) === integrator_type((rate = 1.0,)),
+)
+```
 
 Callback types are erased only on Julia 1.12 and later. On older versions every level
-compiles a new solver for each new callback type. Where callbacks are erased, the first
-solve with a callback still compiles the callback handling once, and later callback types
-compile only their own condition and affect functions.
+compiles a new solver for each new callback type. Erasure lets different callback types
+share the integrator loop. Callback-specific methods may still compile. `AutoSpecialize`
+and `AutoDespecialize` wrap supported callbacks with default `initialize` and `finalize`
+hooks. Callbacks with custom hooks and callback entries under `NoSpecialize` keep their
+concrete types.
 
 A new `sys` type, the symbolic container used for symbolic indexing, compiles a new solver
 at every level.

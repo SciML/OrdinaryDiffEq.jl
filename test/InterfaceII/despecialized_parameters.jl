@@ -53,6 +53,19 @@ function callback_constant_rhs!(du, u, p, t)
     return nothing
 end
 
+@testset "AutoRespecialize keeps omitted parameters distinct" begin
+    function integrator_type(p...)
+        problem = ODEProblem{true, AutoRespecialize}(
+            callback_constant_rhs!, [0.0], (0.0, 1.0), p...
+        )
+        return typeof(init(problem, Tsit5()))
+    end
+
+    scalar_type = integrator_type(1.0)
+    @test integrator_type() !== scalar_type
+    @test integrator_type((rate = 1.0,)) === scalar_type
+end
+
 function method_instance_count(method)
     return count(instance -> instance isa Core.MethodInstance, Base.specializations(method))
 end
@@ -328,7 +341,15 @@ end
         condition(u, t, integrator) = iszero(u[1])
         affect!(integrator) = (integrator.u[1] = 1.0)
         plain = DiscreteCallback(condition, affect!)
-        hooked = DiscreteCallback(condition, affect!; initialize = (cb, u, t, integrator) -> nothing)
+        first_initialized = Ref(false)
+        second_initialized = Ref(false)
+        hooked = DiscreteCallback(
+            condition, affect!; initialize = (cb, u, t, integrator) -> (first_initialized[] = true)
+        )
+        second_hooked = DiscreteCallback(
+            condition, integrator -> (integrator.u[1] = 2.0);
+            initialize = (cb, u, t, integrator) -> (second_initialized[] = true)
+        )
 
         # NoSpecialize erases the container but leaves the entries alone, as it does `f`.
         no_specialize_problem = ODEProblem{true, SciMLBase.NoSpecialize}(
@@ -341,8 +362,18 @@ end
         hooked_problem = ODEProblem{true, SciMLBase.AutoSpecialize}(
             callback_constant_rhs!, [0.0], (0.0, 1.0); callback = hooked
         )
-        @test only(init(hooked_problem, Tsit5()).opts.callback.discrete_callbacks) === hooked
-        @test solve(hooked_problem, Tsit5()).u[end] == [1.0]
+        second_hooked_problem = ODEProblem{true, SciMLBase.AutoSpecialize}(
+            callback_constant_rhs!, [0.0], (0.0, 1.0); callback = second_hooked
+        )
+        hooked_integrator = init(hooked_problem, Tsit5())
+        second_hooked_integrator = init(second_hooked_problem, Tsit5())
+        @test typeof(hooked_integrator) === typeof(second_hooked_integrator)
+        @test only(hooked_integrator.opts.callback.discrete_callbacks) === hooked
+        @test only(second_hooked_integrator.opts.callback.discrete_callbacks) === second_hooked
+        @test first_initialized[]
+        @test second_initialized[]
+        @test solve!(hooked_integrator).u[end] == [1.0]
+        @test solve!(second_hooked_integrator).u[end] == [2.0]
 
         # Wrapping builds a new callback set; the problem's own stays unwrapped.
         wrapped_problem = ODEProblem{true, SciMLBase.AutoSpecialize}(
