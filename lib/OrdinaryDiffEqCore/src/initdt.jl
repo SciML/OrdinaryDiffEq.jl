@@ -351,6 +351,13 @@ function Base.showerror(io::IO, e::TypeNotConstantError)
     return println(io, e.f₀)
 end
 
+# A scalar rate of the primal type of a Dual `u/t` (e.g. a constant rate once a Dual
+# tstop promotes time) is lifted with zero partials; other mismatches still error.
+function _lift_primal_rate(::Type{T}, f₀::Number) where {T <: Number}
+    return f₀ isa T || SciMLBase.value(T) !== typeof(f₀) ? f₀ : convert(T, f₀)
+end
+_lift_primal_rate(::Type, f₀) = f₀
+
 @muladd function _ode_initdt_oop(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, order, integrator
@@ -377,7 +384,8 @@ end
     sk = @.. broadcast = false abstol + internalnorm(u0, t) * reltol
     d₀ = internalnorm(u0 ./ sk, t)
 
-    f₀ = f(u0, p, t)
+    inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
+    f₀ = _lift_primal_rate(inferredtype, f(u0, p, t))
 
     # Use the overloadable DiffEqBase.NAN_CHECK hook (same intent as the IIP
     # isnan(d₁) path) rather than nested any(isnan, ·), which custom array /
@@ -390,7 +398,6 @@ end
         return tdir * dtmin
     end
 
-    inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
     if !(f₀ isa inferredtype)
         throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
@@ -432,7 +439,7 @@ end
     dt₀_tdir = tdir * dt₀
 
     u₁ = @.. broadcast = false u0 + dt₀_tdir * f₀
-    f₁ = f(u₁, p, t + dt₀_tdir)
+    f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + dt₀_tdir))
 
     # Constant zone before callback
     # Just return first guess

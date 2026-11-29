@@ -1,6 +1,5 @@
-using OrdinaryDiffEq, DiffEqBase, Test, ForwardDiff
+using OrdinaryDiffEq, Test, ForwardDiff
 
-# Dual tstops with a Float64 tspan used to throw a MethodError
 # https://github.com/SciML/OrdinaryDiffEq.jl/issues/4989
 @testset "Dual tstops with Float64 tspan" begin
     prob = ODEProblem((u, p, t) -> -p[1] * u, 1.0, (0.0, 2.0), [0.5])
@@ -47,7 +46,44 @@ end
             @test sol.u == control.u
         end
     end
-    @test (@inferred DiffEqBase.promote_tspan_tstops((0.0f0, 1.0f0), [0.5])) === (0.0f0, 1.0f0)
+end
+
+@testset "Dual tstops on a bound after `dt` promotion are inactive" begin
+    rhs(u, p, t::Float64) = -u
+    for (tspan, stop) in (((1 // 10, 1 // 1), 0.1), ((0 // 1, 1 // 3), 1 / 3))
+        prob = ODEProblem(rhs, 1.0, tspan)
+        control = solve(prob, Tsit5(); dt = 0.01)
+        ts = [ForwardDiff.Dual(stop, 0.0)]
+        integrator = init(prob, Tsit5(); dt = 0.01, tstops = ts)
+        solve!(integrator)
+        for sol in (solve(prob, Tsit5(); dt = 0.01, tstops = ts), integrator.sol)
+            @test sol.retcode == ReturnCode.Success
+            @test eltype(sol.t) === Float64
+            @test eltype(sol.u) === Float64
+            @test sol.t == control.t
+            @test sol.u == control.u
+        end
+    end
+
+    stopped(ts) = solve(
+        ODEProblem((u, p, t) -> -u, 1.0, (1 // 10, 1 // 1)), Tsit5();
+        dt = 0.01, abstol = 1.0e-10, reltol = 1.0e-10, tstops = [ts],
+        callback = DiscreteCallback((u, t, i) -> t == ts, terminate!)
+    )
+    # u(ts) = exp(1/10 - ts), so d/dts u(ts) = -u(ts)
+    @test stopped(ForwardDiff.Dual(0.5, 1.0)).retcode == ReturnCode.Terminated
+    @test ForwardDiff.derivative(ts -> stopped(ts).u[end], 0.5) ≈ -exp(0.1 - 0.5) rtol = 1.0e-6
+end
+
+@testset "Constant out-of-place rate with a Dual tstop and automatic dt" begin
+    function constant_rate(ts)
+        cb = DiscreteCallback((u, t, integrator) -> t == ts, integrator -> (integrator.p = zero(integrator.p)))
+        return solve(ODEProblem((u, p, t) -> p, 0.0, (0.0, 1.0), 2.0), Tsit5(); callback = cb, tstops = [ts])
+    end
+    sol = constant_rate(ForwardDiff.Dual(0.5, 1.0))
+    @test sol.retcode == ReturnCode.Success
+    @test ForwardDiff.value(sol(1.0)) ≈ 1
+    @test ForwardDiff.derivative(ts -> constant_rate(ts)(1.0), 0.5) ≈ 2
 end
 
 @testset "Dual tstops from problem keywords and mixed collections" begin

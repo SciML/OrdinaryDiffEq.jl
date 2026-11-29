@@ -215,12 +215,15 @@ function promote_tspan(
 end
 _precludes_dual(::Type{T}) where {T} = T === Union{} || (isconcretetype(T) && !(T <: ForwardDiff.Dual))
 
-promote_tspan_tstops(tspan::Tuple, tstops::Number) = promote_tspan_tstops(tspan, (tstops,))
-function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple})
+function promote_tspan_tstops(tspan::Tuple, tstops::Number, kwargs)
+    return promote_tspan_tstops(tspan, (tstops,), kwargs)
+end
+function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple}, kwargs)
     _precludes_dual(eltype(tstops)) && return tspan
     any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
-    # Only stops that `initialize_tstops` keeps (strictly inside tspan) set the time type.
-    t0, tf = tspan
+    # Only stops that `initialize_tstops` keeps (strictly inside the `dt`-promoted
+    # span the integrator sees) set the time type.
+    t0, tf = _promote_tspan(tspan, kwargs)
     tdir = sign(tf - t0)
     Tdual = Union{}
     for t in tstops
@@ -229,8 +232,8 @@ function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple})
         end
     end
     Tdual === Union{} && return tspan
-    T = promote_type(Tdual, typeof.(tspan)...)
-    return map(t -> convert(T, t), tspan)
+    T = promote_type(Tdual, typeof(t0), typeof(tf))
+    return (convert(T, t0), convert(T, tf))
 end
 # Copy of the other prob2dtmin dispatch, just for optionality
 function prob2dtmin(tspan, ::ForwardDiff.Dual, use_end_time)
