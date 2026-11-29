@@ -62,7 +62,7 @@ function initialize!(
         # Same `do_newJW` split as the in-place `initialize!` below: a fresh `J` only on
         # first use, failure, retry, or non-adaptive integration; a `γΔt` drift or an
         # error-test rejection only reassembles `W` from the stored `J`.
-        new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
+        new_jac = first_call || alg.always_new || nlsolver.refactorize_W || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
         new_w = new_jac ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
@@ -185,7 +185,7 @@ function initialize!(
             # `do_newJW` refuses to freeze `J` there and this must too. `TryAgain` is
             # `nlsolve!` re-entering to retry a stale-Jacobian divergence, which must get a
             # fresh `J` — and hence a fresh `J_t` — or it would loop.
-            new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
+            new_jac = first_call || alg.always_new || nlsolver.refactorize_W || nlsolver.status === Divergence ||
                 nlsolver.status === TryAgain ||
                 !integrator.opts.adaptive
             # `oftype`: `new_W_dt_cutoff` defaults to a `Rational`, and comparing a `Float64`
