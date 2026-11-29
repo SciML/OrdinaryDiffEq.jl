@@ -595,6 +595,41 @@ end
     end
 end
 
+# A row whose linear residual is exactly zero is resolved, however small its size estimate or
+# however its probe overflows or underflows: these exact initial states threw.
+@testset "Rows with an exactly zero linear residual are resolved" begin
+    function fixed_step(F!, u0; kw...)
+        T = eltype(u0)
+        prob = DAEProblem(
+            F!, zero(u0), u0, (zero(T), T(0.1)), copy(u0);
+            differential_vars = falses(length(u0))
+        )
+        return solve(
+            prob, DFBDF(; linsolve = KrylovJL_GMRES()); initializealg = SciMLBase.NoInit(),
+            dt = T(0.1), adaptive = false, kw...
+        )
+    end
+    @testset "Subnormal row size estimate" begin
+        F! = (r, du, u, p, t) -> (r[1] = floatmin(Float64) * (u[1] - 1); nothing)
+        sol = fixed_step(F!, [1.0])
+        @test successful_retcode(sol)
+        @test sol.u[end] == [1.0]
+    end
+    @testset "Weights at disparate scales underflow a probe" begin
+        F! = (r, du, u, p, t) -> (@.(r = du + u); nothing)
+        sol = fixed_step(F!, [0.0, 0.0]; abstol = [1.0e-300, 1.0e20])
+        @test successful_retcode(sol)
+        @test sol.u[end] == [0.0, 0.0]
+    end
+    @testset "Float32 weights overflow a probe" begin
+        u0 = Float32[1.0e30, 1.0e-20]
+        F! = (r, du, u, p, t) -> (@.(r = u - p); nothing)
+        sol = fixed_step(F!, u0; reltol = 1.0f-3, abstol = 1.0f-25)
+        @test successful_retcode(sol)
+        @test sol.u[end] == u0
+    end
+end
+
 # Complex states are supported with centered finite differences (ForwardDiff cannot dual a
 # complex number, and throws).
 @testset "Complex states on the matrix-free DAE path" begin
