@@ -590,10 +590,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     isfreshJ = isJcurrent(nlsolver, integrator) && !integrator.derivative_discontinuity
     iszero(nlsolver.fast_convergence_cutoff) && return isfs && !isfreshJ, isfs
     isdae = alg isa DAEAlgorithm
-    if !isdae
-        mm = integrator.f.mass_matrix
-        is_varying_mm = !isconstant(mm)
-    end
+    is_varying_mm = !isdae && !isconstant(integrator.f.mass_matrix)
     if isfreshJ
         jbad = false
         smallstepchange = true

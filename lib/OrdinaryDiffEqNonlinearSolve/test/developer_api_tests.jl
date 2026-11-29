@@ -126,11 +126,13 @@ end
             @test !ExternalClient.nlsolvefail(solver)
             @test solver.cache.W_γdt == previous
 
+            njacs = integrator.stats.njacs
             @test refactorize_next_solve!(solver) === nothing
             z = ExternalClient.nlsolve!(solver, integrator, integrator.cache)
             @test !ExternalClient.nlsolvefail(solver)
             @test solver.cache.W_γdt ≈ required
             @test z ≈ -integrator.dt * solver.tmp / (1 + required)
+            @test integrator.stats.njacs == njacs
         end
     end
 end
