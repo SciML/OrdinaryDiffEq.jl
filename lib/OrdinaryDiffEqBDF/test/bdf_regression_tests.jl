@@ -1,5 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
-using OrdinaryDiffEqCore: DEVerbosity
+using OrdinaryDiffEqCore: CompositeAlgorithm, DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
@@ -371,5 +371,41 @@ end
         before = integrator.dt
         @test_throws ErrorException step!(integrator)
         @test integrator.dt == before
+    end
+end
+
+@testset "FBDF uses the represented interval for interpolation" begin
+    f!(du, u, p, t) = (du[1] = 1.0; nothing)
+    f(u, p, t) = [1.0]
+    t0 = 2.0^40
+    algorithms = (FBDF(), CompositeAlgorithm((QNDF(), FBDF()), _ -> 2))
+    for alg in algorithms, rhs in (f!, f), direction in (1, -1), adaptive in (false, true)
+        dt = direction * 0.03
+        tsave = t0 + dt / 2
+        tend = t0 + dt
+        @test tend - t0 != dt
+        integrator = init(
+            ODEProblem(rhs, [0.0], (t0, t0 + direction)), alg;
+            adaptive, dt, dtmax = abs(dt), saveat = [tsave], save_everystep = false
+        )
+
+        step!(integrator)
+        @test integrator.t == tend
+        @test only(integrator.u) ≈ tend - t0 rtol = 8eps(Float64)
+        @test integrator.sol.t[end] == tsave
+        @test only(integrator.sol.u[end]) ≈ tsave - t0 rtol = 8eps(Float64)
+        @test only(integrator(tsave)) ≈ tsave - t0 rtol = 8eps(Float64)
+        out = similar(integrator.u)
+        integrator(out, tsave)
+        @test only(out) ≈ tsave - t0 rtol = 8eps(Float64)
+        @test only(get_du(integrator)) ≈ 1.0 rtol = 8eps(Float64)
+        get_du!(out, integrator)
+        @test only(out) ≈ 1.0 rtol = 8eps(Float64)
+
+        if !adaptive
+            step!(integrator)
+            @test integrator.t == tend + dt
+            @test only(integrator.u) ≈ integrator.t - t0 rtol = 8eps(Float64)
+        end
     end
 end
