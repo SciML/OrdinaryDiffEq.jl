@@ -307,6 +307,22 @@ end
     end
 end
 
+@testset "CayleyEuler state shape on zero-duration intervals" begin
+    A = MatrixOperator([0.0 -1.0; 1.0 0.0])
+    expected_error = ArgumentError("CayleyEuler requires a square matrix state for its two-sided Cayley update.")
+    @testset "in-place: $iip, shape: $(size(u0)), start: $t0" for iip in (true, false),
+            u0 in (ones(2), ones(2, 3)), t0 in (0.0, 1.0)
+        initial_state = copy(u0)
+        prob = ODEProblem{iip}(A, u0, (t0, t0 + 1.0))
+        @test_throws expected_error init(prob, CayleyEuler(); dt = 0.1)
+
+        zero_duration_prob = remake(prob; tspan = (t0, t0))
+        sol = solve(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] == initial_state
+    end
+end
+
 η = diagm([1.0, 2, 3, 4, 5])
 A = MatrixOperator(
     Matrix{eltype(η)}(I(size(η, 1))); update_func,

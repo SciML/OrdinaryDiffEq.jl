@@ -941,7 +941,9 @@ function check_cayley_state(u)
 end
 
 function initialize!(integrator, cache::CayleyEulerConstantCache)
-    check_cayley_state(integrator.uprev)
+    if !iszero(integrator.tdir)
+        check_cayley_state(integrator.uprev)
+    end
     # Pre-start fsal
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -978,7 +980,9 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
 end
 
 function initialize!(integrator, cache::CayleyEulerCache)
-    check_cayley_state(integrator.uprev)
+    if !iszero(integrator.tdir)
+        check_cayley_state(integrator.uprev)
+    end
     integrator.kshortsize = 2
 
     resize!(integrator.k, integrator.kshortsize)
