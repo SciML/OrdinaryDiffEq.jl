@@ -422,7 +422,7 @@ function relax!(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
 
         @unpack uprev, t, p, dt, opts, isdae = integrator
         @unpack z, tmp, ztmp, γ, iter, α, cache, method = nlsolver
-        @unpack ustep, atmp, tstep, k, invγdt, tstep, k, invγdt = cache
+        @unpack ustep, atmp, tstep, k, invγdt = cache
         function resid(z)
             # recompute residual (rhs)
             if isdae
@@ -438,10 +438,15 @@ function relax!(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
             ndz = opts.internalnorm(atmp, t)
             return ndz
         end
+        α0 = one(eltype(ustep))
+        full_merit = Ref{Any}(nothing)
         function ϕ(α)
             local z = @.. atmp = nlsolver.z - dz * α
-            res = resid(z)
-            return res
+            merit = resid(z)
+            if α == α0
+                full_merit[] = merit
+            end
+            return merit
         end
         function dϕ(α)
             ϵ = sqrt(eps())
@@ -454,12 +459,20 @@ function relax!(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = one(eltype(ustep))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        # Check whether relaxation is better than the full step
-        if ϕα < ϕ(1)
-            @.. dz = dz * α
+        step_size, merit = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        full = full_merit[]
+        if full !== nothing && isfinite(full) && !(merit < full)
+            step_size = α0
+        end
+        @.. dz = dz * step_size
+
+        # The Newton convergence norm scales the correction at the current iterate.
+        if isdae
+            _uprev = get_dae_uprev(integrator, uprev)
+            @.. ustep = _uprev + z
+        else
+            compute_ustep!(ustep, tmp, γ, z, method)
         end
         return dz
     end
@@ -513,11 +526,8 @@ function relax(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
         end
         α0 = one(eltype(dz))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        # Check whether relaxation is better than the full step
-        if ϕα < ϕ(1)
-            dz = dz * α
-        end
+        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        dz = dz * α
         return dz
     end
 end
