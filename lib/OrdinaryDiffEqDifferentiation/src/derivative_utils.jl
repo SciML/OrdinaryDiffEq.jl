@@ -925,19 +925,14 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     # calculate W
     if isdae && W isa Union{JVPCache, DAEWOperator}
-        # Matrix-free: compute_step! sets the point at each Newton iterate. For a `JVPCache`
-        # `cj` costs nothing to refresh, so the operator is never stale; `new_W` only
-        # schedules the `precs` refresh. A `DAEWOperator` also keeps its concrete form
-        # current for `precs`.
-        if W isa DAEWOperator && new_jac
-            calc_J_dae!(J, lcache.dae_jacobians.J_du, integrator, lcache)
-        end
-        if W isa JVPCache
-            set_dae_jvp_cj!(W, dae_cj(nlsolver, integrator))
-        elseif new_W
-            cj = dae_cj(nlsolver, integrator)
-            set_dae_jvp_cj!(W, cj)
-            dae_jacobian2W!(W._concrete_form, J, lcache.dae_jacobians.J_du, cj)
+        # Matrix-free: compute_step! sets the point at each Newton iterate. `cj` costs nothing
+        # to refresh, so the operator is never stale; `new_W` only schedules the `precs`
+        # refresh, and with it that of the assembled form a `DAEWOperator` exposes to `precs`.
+        cj = dae_cj(nlsolver, integrator)
+        set_dae_jvp_cj!(W, cj)
+        if W isa DAEWOperator
+            new_jac && calc_J_dae!(J, lcache.dae_jacobians.J_du, integrator, lcache)
+            new_W && dae_jacobian2W!(W._concrete_form, J, lcache.dae_jacobians.J_du, cj)
         end
     elseif W isa WOperator
         if isnewton(nlsolver)

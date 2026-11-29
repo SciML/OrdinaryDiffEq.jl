@@ -854,11 +854,14 @@ end
 # `cj` is a scalar, so the matrix-free `W` takes the current one every stage rather than when
 # the step size moves past the cutoff that schedules a `precs` refresh. It once kept the
 # first step's `cj` on a 10% step-size change.
+# Under `concrete_jac = true` only the assembled matrix for `precs` lags.
 @testset "Matrix-free W takes the current BDF coefficient" begin
-    for autodiff in (AutoForwardDiff(), centered_fd)
+    lu_precs = (W, p) -> (lu(convert(AbstractMatrix, W)), I)
+    for autodiff in (AutoForwardDiff(), centered_fd), concrete_jac in (nothing, true)
+        precs = concrete_jac === nothing ? nothing : lu_precs
         prob = DAEProblem(decay!, [-1.0], [1.0], (0.0, 1.0))
         integrator = init(
-            prob, DFBDF(; linsolve = KrylovJL_GMRES(), autodiff, max_order = Val(1));
+            prob, DFBDF(; linsolve = KrylovJL_GMRES(; precs), autodiff, concrete_jac, max_order = Val(1));
             dt = 1.0e-3, initializealg = SciMLBase.NoInit()
         )
         rtol = autodiff isa AutoFiniteDiff ? 1.0e-8 : 1.0e-12
@@ -869,7 +872,7 @@ end
             W = integrator.cache.nlsolver.cache.W
             @test only(mul!([0.0], W, [1.0])) ≈ 1 + 1 / (integrator.t - integrator.tprev) rtol = rtol
         end
-        @test integrator.stats.njacs == 0
+        @test (integrator.stats.njacs == 0) == (concrete_jac === nothing)
     end
 end
 
