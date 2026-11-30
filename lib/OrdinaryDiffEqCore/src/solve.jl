@@ -823,8 +823,7 @@ Base.@constprop :aggressive function _ode_init(
 
     save_end_user = save_end
     save_end = save_end === nothing ?
-        save_everystep || isempty(saveat) || saveat isa Number ||
-        prob.tspan[2] in saveat : save_end
+        default_save_end(save_everystep, saveat, prob.tspan[2]) : save_end
 
     opts = DEOptions{
         typeof(abstol_internal), typeof(reltol_internal),
@@ -1032,7 +1031,7 @@ Base.@constprop :aggressive function _ode_init(
         isout, reeval_fsal,
         derivative_discontinuity, reinitialize, isdae,
         opts, stats, initializealg, differential_vars,
-        fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
+        fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint, tType(prob.tspan[2]),
         W, P, sqdt,
         noise, c, rate_constants
     )
@@ -1361,6 +1360,10 @@ function initialize_saveat(::Type{T}, saveat, tspan) where {T}
     end
 
     return saveat_internal
+end
+
+function default_save_end(save_everystep, saveat, tf)
+    return save_everystep || isempty(saveat) || saveat isa Number || tf in saveat
 end
 
 function reinit_saveat!(::Type{T}, saveat_internal, saveat, tspan) where {T}
