@@ -311,7 +311,7 @@ end
     aug = [Amat b; zeros(1, 2N + 1)]
     exact(t) = (exp(t * aug) * [zeros(2N); 1.0])[1:(2N)]
 
-    for Alg in (ETDRK2, ETDRK3, ETDRK4, HochOst4), krylov in (false, true)
+    for Alg in (ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli), krylov in (false, true)
         prob_partial = SplitODEProblem(A, f2_partial!, u0, tspan)
         prob_full = SplitODEProblem(A, f2_full!, u0, tspan)
         sol_partial = solve(prob_partial, Alg(; krylov); dt = 0.1)
@@ -333,5 +333,28 @@ end
         @test sol_partial.t == sol_full.t
         @test sol_partial.u[end] ≈ sol_full.u[end]
         @test norm(sol_partial.u[end] - exact(1.0), Inf) < 1.0e-10
+    end
+
+    # A forcing term can also move which component it writes from one step to the next, so
+    # a component that was written earlier has to go back to zero. With a zero linear part
+    # LawsonEuler is Euler on a piecewise constant forcing, which makes the answer exact.
+    Z = MatrixOperator(zeros(2, 2))
+    switch_partial!(du, u, p, t) = t < 0.5 ? (du[1] = 1.0) : (du[2] = 1.0)
+    function switch_full!(du, u, p, t)
+        fill!(du, false)
+        return t < 0.5 ? (du[1] = 1.0) : (du[2] = 1.0)
+    end
+
+    for krylov in (false, true)
+        sol_partial = solve(
+            SplitODEProblem(Z, switch_partial!, zeros(2), tspan),
+            LawsonEuler(; krylov); dt = 0.25
+        )
+        sol_full = solve(
+            SplitODEProblem(Z, switch_full!, zeros(2), tspan),
+            LawsonEuler(; krylov); dt = 0.25
+        )
+        @test sol_partial.u[end] ≈ sol_full.u[end]
+        @test sol_partial.u[end] ≈ [0.5, 0.5]
     end
 end
