@@ -1,4 +1,6 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, OffsetArrays, Test
+using ADTypes: AutoFiniteDiff
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
 
 const A = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
@@ -50,6 +52,41 @@ end
     end
 end
 
+const ACTIVE = Ref([1, 3])
+f_active!(du, u, p, t) = (mul!(du, view(A, ACTIVE[], ACTIVE[]), u); nothing)
+
+@testset "BDF deleteat!/addat! mid-solve" begin
+    # Each case starts on the state components `before`, edits the integrator at t = TG,
+    # and continues on `after`. `addat!` on arrays appends, so the new component is last.
+    cases = (
+        ([1, 3], [1, 3, 2], integ -> (addat!(integ, [2]); integ.u[3] = UNEW)),
+        ([1, 2, 3], [1, 3], integ -> deleteat!(integ, [2])),
+    )
+    for alg in (FBDF(), QNDF()), (before, after, edit!) in cases
+        ACTIVE[] = before
+        integ = init(
+            ODEProblem(f_active!, [1.0, -0.5, 0.2][1:length(before)], (0.0, TF)), alg;
+            tstops = [TG], reltol = 1.0e-10, abstol = 1.0e-12
+        )
+        while integ.t < TG
+            step!(integ)
+        end
+        edit!(integ)
+        ACTIVE[] = after
+        u_edit = copy(integ.u)
+        @test length(u_edit) == length(after)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+
+        fresh = solve(
+            ODEProblem(f_active!, u_edit, (TG, TF)), alg;
+            reltol = 1.0e-10, abstol = 1.0e-12
+        )
+        @test integ.u ≈ fresh.u[end] rtol = 1.0e-7 atol = 1.0e-10
+        @test integ.u ≈ exp(A[after, after] * (TF - TG)) * u_edit rtol = 1.0e-7 atol = 1.0e-10
+    end
+end
+
 # Shrinking a vector with `resize!` keeps its trailing memory, so growing it back exposes the old
 # values. QNDF keeps its difference history across a resize when the derivative discontinuity is
 # cleared, so the rows a resize adds to that history must not carry such values.
@@ -73,6 +110,33 @@ end
 end
 
 decay!(du, u, p, t) = (du .= -u; nothing)
+
+@testset "Composite FBDF state edits" begin
+    @testset "$edit!" for (edit!, second) in ((deleteat!, FBDF()), (addat!, FBDF(autodiff = AutoFiniteDiff())))
+        choice = Ref(1)
+        alg = CompositeAlgorithm((FBDF(), second), _ -> choice[])
+        u0 = [0.2, 0.4, 0.8, 1.2]
+        integ = init(ODEProblem(decay!, copy(u0), (0.0, TF)), alg; reltol = 1.0e-10, abstol = 1.0e-12)
+        edit!(integ, [2])
+        if edit! === deleteat!
+            expected = u0[[1, 3, 4]]
+            @test integ.u == expected
+            @test integ.uprev == expected
+        else
+            for state in (integ.u, integ.uprev)
+                @test length(state) == length(u0) + 1
+                @test state[1:length(u0)] == u0
+            end
+            integ.u[end] = UNEW
+            expected = [u0; UNEW]
+        end
+        choice[] = 2
+        solve!(integ)
+        @test integ.cache.current == 2
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ exp(-TF) .* expected rtol = 1.0e-7
+    end
+end
 
 @testset "QNDF history resize with offset axes ($offset)" for offset in (-2, 2)
     prob = ODEProblem(decay!, OffsetArray(collect(1.0:5.0), offset), (0.0, 1.0))

@@ -1411,12 +1411,20 @@ end
 ## resize
 
 function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, i::Int)
-    isdefined(integrator.cache, :nlsolver) || return
+    return resize_nlsolver!(integrator, integrator.cache, i, integrator.alg)
+end
 
-    (; nlsolver) = integrator.cache
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache, i::Int, alg)
+    isdefined(cache, :nlsolver) || return
+
+    (; nlsolver) = cache
 
     for nls in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
-        resize!(nls, integrator, i)
+        if alg === integrator.alg
+            resize!(nls, integrator, i)
+        else
+            resize!(nls, integrator, i, alg)
+        end
         nls.alg isa NLNewton && resize!(nls.cache.linsolve, i)
 
         # make it reset everything since the caches changed size!
@@ -1426,12 +1434,16 @@ function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, i::Int)
     return nothing
 end
 
-function Base.resize!(nlsolver::AbstractNLSolver, integrator, i::Int)
+function Base.resize!(nlsolver::AbstractNLSolver, integrator, i::Int, alg...)
     resize!(nlsolver.z, i)
     resize!(nlsolver.tmp, i)
     resize!(nlsolver.ztmp, i)
 
-    return resize!(nlsolver.cache, nlsolver, integrator, i)
+    return resize!(nlsolver.cache, nlsolver, integrator, i, alg...)
+end
+
+function Base.resize!(cache::AbstractNLSolverCache, nlsolver, integrator, i::Int, alg)
+    return resize!(cache, nlsolver, integrator, i)
 end
 
 ## default: dispatch only on the cache
