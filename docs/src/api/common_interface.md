@@ -118,6 +118,7 @@ Filter = x -> nameof(x) in (
     :AutoFiniteDiff,
     :AutoForwardDiff,
     :AutoSparse,
+    :NoAutoDiff,
     :AbstractADType,
     :AbstractSparsityDetector,
     :AbstractColoringAlgorithm,
