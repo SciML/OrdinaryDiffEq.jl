@@ -444,7 +444,9 @@ function SciMLBase.__init(
         typeof(internalnorm(u, t0))
     end
 
-    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(alg.alg, cache, controller, EEstT)
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, SciMLBase.IntervalNonlinearProblem[]
+    )
 
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and
