@@ -12,6 +12,27 @@ end
 
 DiffEqBase.stripunits(x::UnionAbstractQuantity) = ustrip(x)
 
+@static if pkgversion(DynamicQuantities) < v"1.12.0"
+    import RecursiveArrayTools: recursive_unitless_bottom_eltype, recursive_unitless_eltype
+    import SciMLBase: value
+
+    value(q::UnionAbstractQuantity) = value(ustrip(q))
+    value(::Type{<:UnionAbstractQuantity{T}}) where {T} = value(T)
+
+    recursive_unitless_bottom_eltype(::Type{<:UnionAbstractQuantity{T}}) where {T} = recursive_unitless_bottom_eltype(T)
+    recursive_unitless_eltype(::Type{<:UnionAbstractQuantity{T}}) where {T} = recursive_unitless_eltype(T)
+end
+
+@static if pkgversion(DynamicQuantities) < v"1.12.1"
+    # Fast-math division attempts to promote a quantity and its measurement tolerance.
+    @inline function DiffEqBase.calculate_residuals(
+            err::Union{AbstractQuantity, AbstractRealQuantity},
+            u0::Number, u1::Number, abstol, reltol, internalnorm, t
+        )
+        return err / (abstol + max(internalnorm(u0, t), internalnorm(u1, t)) * reltol)
+    end
+end
+
 DiffEqBase._rate_prototype(u, t::UnionAbstractQuantity, onet) = u / oneunit(t)
 DiffEqBase.timedepentdtmin(t::UnionAbstractQuantity, dtmin) =
     abs(ustrip(dtmin / oneunit(t)) * oneunit(t))
