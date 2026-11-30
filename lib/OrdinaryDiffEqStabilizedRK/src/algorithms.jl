@@ -80,10 +80,12 @@ function ROCK4(; min_stages = 0, max_stages = 152, eigen_est = nothing, eigen_es
 end
 
 @doc generic_solver_docstring(
-    """High stability for real eigenvalues. Third order method with an embedded second order
-    error estimate. The optimal third order stability polynomial is realized as a composition
-    of three-stage substeps, using the tabulated degrees 3, 6, 9, 15, 21, 27, 36, 48, 63, 81
-    and 135.""",
+    """High stability for real eigenvalues. Third order method. The optimal third order
+    stability polynomial is realized as a composition of three-stage substeps, using the
+    tabulated degrees 3, 6, 9, 15, 21, 27, 36, 48, 63, 81 and 135. Adaptive control uses a
+    second-order defect accumulated over every substep. The DUMKA3 tableau uses fixed-precision
+    coefficients, which limit accuracy even with BigFloat arithmetic. Fixed steps must satisfy
+    `|dt| * eigen_est` within the real stability interval of the largest allowed degree.""",
     "DUMKA3",
     "Stabilized Explicit Method.",
     """Alexei A. Medovikov. High order explicit methods for parabolic equations.
@@ -92,7 +94,8 @@ end
     - `min_stages`: The minimum degree of the stability polynomial; the smallest tabulated
         degree that is at least `min_stages` is used as the lower bound.
     - `max_stages`: The maximum degree of the stability polynomial; the largest tabulated
-        degree that is at most `max_stages` (and at least 3) is used as the upper bound.
+        degree that is at most `max_stages` is used as the upper bound. An `ArgumentError` is
+        thrown when no tabulated degree lies in `[min_stages, max_stages]`.
     - `eigen_est`: function of the form
         `(integrator) -> integrator.eigen_est = upper_bound`,
         where `upper_bound` is an estimated upper bound on the spectral radius of the Jacobian matrix.

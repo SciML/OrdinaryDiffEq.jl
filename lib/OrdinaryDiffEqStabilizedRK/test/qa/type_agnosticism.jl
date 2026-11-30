@@ -49,3 +49,35 @@ using Test
         end
     end
 end
+
+# Float64 state with a Float32 clock: stage times must stay Float32.
+@testset "DUMKA3 mixed Float64 state / Float32 time" begin
+    # typed out-of-place RHS
+    begin
+        t_ok = Ref(true)
+        f = (u, p, t::Float32) -> -20 * u
+        limiter! = (u, integrator, p, t) -> (t isa Float32 || (t_ok[] = false); nothing)
+        sol = solve(
+            ODEProblem(f, 1.0, (0.0f0, 1.0f0)), DUMKA3();
+            dt = 0.1f0, adaptive = false, stage_limiter = limiter!
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test t_ok[]
+    end
+    # untyped in-place RHS (default specialization)
+    begin
+        t_ok = Ref(true)
+        f! = (du, u, p, t) -> begin
+            t isa Float32 || (t_ok[] = false)
+            du[1] = -20 * u[1]
+            nothing
+        end
+        limiter! = (u, integrator, p, t) -> (t isa Float32 || (t_ok[] = false); nothing)
+        sol = solve(
+            ODEProblem(f!, [1.0], (0.0f0, 1.0f0)), DUMKA3();
+            dt = 0.1f0, adaptive = false, stage_limiter = limiter!
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test t_ok[]
+    end
+end

@@ -474,6 +474,9 @@ end
     (; coef) = cache
     alg = unwrap_alg(integrator, true)
     maybe_maxeig!(integrator, cache, alg)
+    if dumka3_reject_oversize!(integrator, alg)
+        return
+    end
     choosedeg_DUMKA3!(integrator, cache)
     r₁, r₂ = DUMKA3_first[cache.deg_index], DUMKA3_last[cache.deg_index]
     # each row is a three-stage substep starting from u with z0 = f(u):
@@ -483,38 +486,43 @@ end
     tₛ = t
     τ₁ = τ₂ = zero(dt)
     tmp = zero(u)
+    eest = zero(integrator.opts.internalnorm(one(eltype(u)), t))
     for row in r₁:r₂
         c = coef[row]
         a₂₁, a₃₁, a₃₂, a₄₃ = dt * c[1], dt * c[2], dt * c[3], dt * c[6]
         c₂, c₃, c₄ = a₂₁, a₃₁ + a₃₂, dt * (c[4] + c[5] + c[6])
+        t₂ = oftype(t, tₛ + c₂)
+        t₃ = oftype(t, tₛ + c₃)
         Y = u + a₂₁ * z0
-        z1 = f(Y, p, tₛ + c₂)
+        z1 = f(Y, p, t₂)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         Y = u + a₃₁ * z0 + a₃₂ * z1
-        # embedded second order estimate, built from the stages of the last substep
-        if row == r₂ && integrator.opts.adaptive
+        # per-substep second-order defect from the four derivative values
+        if integrator.opts.adaptive
             τ₁, τ₂ = c₃ / 2, (c₄ - c₂) / 2
             tmp = τ₁ * z1 - τ₂ * z0
         end
-        z0 = f(Y, p, tₛ + c₃)
+        z0 = f(Y, p, t₃)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        if row == r₂ && integrator.opts.adaptive
+        if integrator.opts.adaptive
             tmp += τ₂ * z0
         end
         u = Y + a₄₃ * z0
-        tₛ = row == r₂ ? t + dt : tₛ + c₄
+        tₛ = row == r₂ ? t + dt : oftype(t, tₛ + c₄)
         z0 = f(u, p, tₛ)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        if integrator.opts.adaptive
+            tmp -= τ₁ * z0
+            atmp = calculate_residuals(
+                tmp, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            eest += integrator.opts.internalnorm(atmp, t)
+        end
     end
 
-    #Error estimate (embedded method of order 2)
     if integrator.opts.adaptive
-        tmp -= τ₁ * z0
-        atmp = calculate_residuals(
-            tmp, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t
-        )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, eest)
     end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast = z0
@@ -543,6 +551,9 @@ end
     stage_limiter! = integrator.opts.stage_limiter!
     alg = unwrap_alg(integrator, true)
     maybe_maxeig!(integrator, cache, alg)
+    if dumka3_reject_oversize!(integrator, alg)
+        return
+    end
     choosedeg_DUMKA3!(integrator, cache)
     r₁, r₂ = DUMKA3_first[ccache.deg_index], DUMKA3_last[ccache.deg_index]
     # each row is a three-stage substep starting from u with z0 = f(u):
@@ -551,41 +562,46 @@ end
     @.. broadcast = false z0 = fsalfirst
     tₛ = t
     τ₁ = τ₂ = zero(dt)
+    eest = zero(integrator.opts.internalnorm(one(eltype(u)), t))
     for row in r₁:r₂
         c = coef[row]
         a₂₁, a₃₁, a₃₂, a₄₃ = dt * c[1], dt * c[2], dt * c[3], dt * c[6]
         c₂, c₃, c₄ = a₂₁, a₃₁ + a₃₂, dt * (c[4] + c[5] + c[6])
+        t₂ = oftype(t, tₛ + c₂)
+        t₃ = oftype(t, tₛ + c₃)
         @.. broadcast = false ustage = u + a₂₁ * z0
-        stage_limiter!(ustage, integrator, p, tₛ + c₂)
-        f(z1, ustage, p, tₛ + c₂)
+        stage_limiter!(ustage, integrator, p, t₂)
+        f(z1, ustage, p, t₂)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false ustage = u + a₃₁ * z0 + a₃₂ * z1
-        # embedded second order estimate, built from the stages of the last substep
-        if row == r₂ && integrator.opts.adaptive
+        # per-substep second-order defect from the four derivative values
+        if integrator.opts.adaptive
             τ₁, τ₂ = c₃ / 2, (c₄ - c₂) / 2
             @.. broadcast = false tmp = τ₁ * z1 - τ₂ * z0
         end
-        stage_limiter!(ustage, integrator, p, tₛ + c₃)
-        f(z0, ustage, p, tₛ + c₃)
+        stage_limiter!(ustage, integrator, p, t₃)
+        f(z0, ustage, p, t₃)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        if row == r₂ && integrator.opts.adaptive
+        if integrator.opts.adaptive
             @.. broadcast = false tmp += τ₂ * z0
         end
         @.. broadcast = false u = ustage + a₄₃ * z0
-        tₛ = row == r₂ ? t + dt : tₛ + c₄
+        tₛ = row == r₂ ? t + dt : oftype(t, tₛ + c₄)
         stage_limiter!(u, integrator, p, tₛ)
         f(row == r₂ ? k : z0, u, p, tₛ)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        if integrator.opts.adaptive
+            @.. broadcast = false tmp -= τ₁ * (row == r₂ ? k : z0)
+            calculate_residuals!(
+                atmp, tmp, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            eest += integrator.opts.internalnorm(atmp, t)
+        end
     end
 
-    #Error estimate (embedded method of order 2)
     if integrator.opts.adaptive
-        @.. broadcast = false tmp -= τ₁ * k
-        calculate_residuals!(
-            atmp, tmp, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t
-        )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, eest)
     end
     @.. broadcast = false integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst

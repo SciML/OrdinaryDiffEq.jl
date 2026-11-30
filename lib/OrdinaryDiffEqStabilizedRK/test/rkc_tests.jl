@@ -637,4 +637,73 @@ end
     # max_stages limits the degree, and so the step through dtnew_modification
     sol = solve(prob, DUMKA3(max_stages = 15); reltol = 1.0e-6, abstol = 1.0e-8)
     @test norm(sol.u[end] - exact, Inf) < 1.0e-5
+
+    # per-substep defect rejects a degree-6 step whose first substep has a root
+    λ_root = 2.56875667425211
+    u_exact_root = exp(-λ_root)
+    for (f_root, u0_root, pick) in (
+            ((u, p, t) -> -λ_root * u, 1.0, sol -> sol.u[end]),
+            ((du, u, p, t) -> (du[1] = -λ_root * u[1]), [1.0], sol -> sol.u[end][1]),
+        )
+        sol = solve(
+            ODEProblem(f_root, u0_root, (0.0, 1.0)),
+            DUMKA3(eigen_est = i -> (i.eigen_est = λ_root));
+            dt = 1.0, abstol = 1.0e-8, reltol = 1.0e-8, save_everystep = false
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.nreject >= 1
+        @test abs(pick(sol) - u_exact_root) < 1.0e-6
+    end
+
+    # oversize adaptive steps are rejected before stages; fixed steps error
+    λ_cap = 2.6776506988040625
+    stab3 = 2.5005127005
+    u_exact_cap = exp(-λ_cap)
+    for (tspan, rhs_oop, rhs_iip) in (
+            ((0.0, 1.0), (u, p, t) -> -λ_cap * u, (du, u, p, t) -> (du[1] = -λ_cap * u[1])),
+            ((1.0, 0.0), (u, p, t) -> λ_cap * u, (du, u, p, t) -> (du[1] = λ_cap * u[1])),
+        )
+        for (rhs, u0, pick) in (
+                (rhs_oop, 1.0, sol -> sol.u[end]),
+                (rhs_iip, [1.0], sol -> sol.u[end][1]),
+            )
+            alg = DUMKA3(max_stages = 3, eigen_est = i -> (i.eigen_est = λ_cap))
+            sol = solve(
+                ODEProblem(rhs, u0, tspan), alg;
+                dt = tspan[2] - tspan[1], abstol = 1.0e-8, reltol = 1.0e-8,
+                save_everystep = true
+            )
+            @test sol.retcode == ReturnCode.Success
+            @test sol.stats.nreject >= 1
+            @test all(abs(sol.t[i] - sol.t[i - 1]) * λ_cap <= stab3 + 1.0e-12 for i in 2:length(sol.t))
+            @test abs(pick(sol) - u_exact_cap) < 1.0e-6
+            err = try
+                solve(
+                    ODEProblem(rhs, u0, tspan), alg;
+                    dt = tspan[2] - tspan[1], adaptive = false
+                )
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test occursin("stability bound", sprint(showerror, err))
+        end
+    end
+
+    # empty stage range is rejected at init; [4, 8] selects degree 6
+    @test_throws ArgumentError init(
+        ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0)),
+        DUMKA3(min_stages = 4, max_stages = 5)
+    )
+    nf = Ref(0)
+    f_count = (u, p, t) -> (nf[] += 1; -u)
+    integ = init(
+        ODEProblem(f_count, 1.0, (0.0, 1.0)),
+        DUMKA3(min_stages = 4, max_stages = 8, eigen_est = i -> (i.eigen_est = 1.0));
+        dt = 1.0, adaptive = false
+    )
+    nf0 = nf[]
+    step!(integ)
+    @test nf[] - nf0 == 6
 end

@@ -84,16 +84,22 @@ alg_order(alg::DUMKA3) = 3
 
 # indices into DUMKA3_degrees allowed by min_stages and max_stages (the degrees are sorted)
 function _dumka3_index_range(alg::DUMKA3)
-    imax = max(count(<=(alg.max_stages), DUMKA3_degrees), 1)
-    imin = min(count(<(alg.min_stages), DUMKA3_degrees) + 1, imax)
+    imax = count(<=(alg.max_stages), DUMKA3_degrees)
+    imin = count(<(alg.min_stages), DUMKA3_degrees) + 1
+    if imax < 1 || imin > imax
+        throw(ArgumentError(
+            "DUMKA3: no tabulated degree lies in [min_stages, max_stages] = [$(alg.min_stages), $(alg.max_stages)]; available degrees are $(DUMKA3_degrees)"
+        ))
+    end
     return imin, imax
 end
+
+_dumka3_stability_bound(alg::DUMKA3) = DUMKA3_stab_reg[last(_dumka3_index_range(alg))]
 
 # cap dt so that the largest allowed degree still covers dt * eigen_est
 has_dtnew_modification(alg::DUMKA3) = true
 function dtnew_modification(integrator, alg::DUMKA3, dtnew)
-    _, imax = _dumka3_index_range(alg)
-    return _cap(dtnew, typeof(dtnew)(DUMKA3_stab_reg[imax] / integrator.eigen_est))
+    return _cap(dtnew, typeof(dtnew)(_dumka3_stability_bound(alg) / integrator.eigen_est))
 end
 
 alg_order(alg::RKL1) = 1
