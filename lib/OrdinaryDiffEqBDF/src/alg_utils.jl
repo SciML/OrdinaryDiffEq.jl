@@ -48,6 +48,11 @@ isfsal(alg::DImplicitEuler) = false
 
 has_stiff_interpolation(::Union{QNDF, FBDF, DFBDF}) = true
 
+function OrdinaryDiffEqCore.step_interpolation_dt(::FBDF, dt, tprev, t)
+    represented_dt = t - tprev
+    return iszero(represented_dt) ? dt : represented_dt
+end
+
 ############################################ NordsieckBDF / DNordsieckBDF
 alg_order(alg::NordsieckBDF) = 1  # dummy: the running order lives in the cache
 alg_order(alg::DNordsieckBDF) = 1

@@ -182,8 +182,14 @@ function apply_step!(integrator)
     #Update dt if adaptive or if fixed and the dt is allowed to change
     if integrator.opts.adaptive || integrator.dtchangeable
         integrator.dt = integrator.dtpropose
-    elseif integrator.dt != integrator.dtpropose && !integrator.dtchangeable
-        error("The current setup does not allow for changing dt.")
+    elseif integrator.dt != integrator.dtpropose
+        dt = integrator.dtpropose
+        if integrator.dt != step_interpolation_dt(
+                integrator.alg, integrator.cache, dt, integrator.tprev, integrator.tprev + dt
+            )
+            error("The current setup does not allow for changing dt.")
+        end
+        integrator.dt = dt
     end
     _set_dt_before_tstop!(integrator, integrator.dt)
 
@@ -633,6 +639,23 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
+"""
+    step_interpolation_dt(alg, dt, tprev, t)
+
+Return the width used to build the accepted-step interpolant. `t` is the trial
+endpoint before any tstop adjustment. Solver packages can specialize this hook
+for methods that use the represented increment. The default returns `dt`.
+"""
+step_interpolation_dt(alg, dt, tprev, t) = dt
+
+function step_interpolation_dt(alg, cache, dt, tprev, t)
+    return step_interpolation_dt(alg, dt, tprev, t)
+end
+
+function step_interpolation_dt(alg::CompositeAlgorithm, cache, dt, tprev, t)
+    return _eval_index(step_interpolation_dt, alg.algs, cache.current, dt, tprev, t)
+end
+
 function _loopfooter!(integrator)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
@@ -681,7 +704,9 @@ function _loopfooter!(integrator)
                 dtnew = _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
             end
             calc_dt_propose!(integrator, dtnew)
-            integrator.dt = accepted_dt
+            integrator.dt = step_interpolation_dt(
+                integrator.alg, integrator.cache, accepted_dt, integrator.tprev, ttmp
+            )
             handle_callbacks!(integrator)
         else # Reject
             increment_reject!(integrator.stats)
@@ -694,6 +719,9 @@ function _loopfooter!(integrator)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
+        integrator.dt = step_interpolation_dt(
+            integrator.alg, integrator.cache, integrator.dt, integrator.tprev, ttmp
+        )
         handle_callbacks!(integrator)
     end
     if integrator.opts.progress && integrator.iter % integrator.opts.progress_steps == 0

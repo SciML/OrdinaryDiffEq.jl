@@ -1,5 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
-using OrdinaryDiffEqCore: DEVerbosity
+using OrdinaryDiffEqCore: CompositeAlgorithm, DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
@@ -332,5 +332,80 @@ end
         @test sol.t[end] == 1.0e3
         @test all(isapprox(u[4], t; rtol = 1.0e-10) for (t, u) in zip(sol.t, sol.u))
         @test all(isapprox(sum(u[1:3]), 1; atol = 1.0e-8) for u in sol.u)
+    end
+end
+
+@testset "FBDF steps by the increment it commits at large t (#4909)" begin
+    λ = 1.0e4
+    f!(du, u, p, t) = (du[1] = -λ * (u[1] - cos(t - p)); du[2] = cos(t - p) - u[2] + u[1]; nothing)
+    f(u, p, t) = [-λ * (u[1] - cos(t - p)), cos(t - p) - u[2] + u[1]]
+    a = (2λ^2 + 1) / (λ^2 + 1)
+    b = λ / (λ^2 + 1)
+    c = 1 / ((λ^2 + 1) * (1 - λ))
+    exact = [
+        (λ^2 * cos(1) + λ * sin(1) + exp(-λ)) / (λ^2 + 1),
+        (a - b) / 2 * (cos(1) - exp(-1)) + (a + b) / 2 * sin(1) + c * (exp(-λ) - exp(-1)),
+    ]
+    for rhs in (f!, f)
+        ref = solve(ODEProblem(rhs, [1.0, 0.0], (0.0, 1.0), 0.0), FBDF(); reltol = 1.0e-10, abstol = 1.0e-12)
+        t0 = 1.0e6
+        sol = solve(ODEProblem(rhs, [1.0, 0.0], (t0, t0 + 1), t0), FBDF(); reltol = 1.0e-10, abstol = 1.0e-12)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-8
+        @test sol.u[end] ≈ exact rtol = 1.0e-8
+        @test ref.u[end] ≈ exact rtol = 1.0e-8
+    end
+end
+
+@testset "FBDF restores dt after an RHS exception" begin
+    t0 = 3600.0
+    dt = 1.5eps(t0)
+    f!(du, u, p, t) = t > t0 ? error("RHS failure") : (du[1] = 1.0; nothing)
+    f(u, p, t) = t > t0 ? error("RHS failure") : [1.0]
+    for rhs in (f!, f)
+        integrator = init(
+            ODEProblem(rhs, [0.0], (t0, t0 + 1)), FBDF();
+            adaptive = false, dt, dtmax = dt, abstol = 1.0e-12, reltol = 1.0e-9,
+            save_everystep = false, dense = false
+        )
+        before = integrator.dt
+        @test_throws ErrorException step!(integrator)
+        @test integrator.dt == before
+    end
+end
+
+@testset "FBDF uses the represented interval for interpolation" begin
+    f!(du, u, p, t) = (du[1] = 1.0; nothing)
+    f(u, p, t) = [1.0]
+    t0 = 2.0^40
+    algorithms = (FBDF(), CompositeAlgorithm((QNDF(), FBDF()), _ -> 2))
+    for alg in algorithms, rhs in (f!, f), direction in (1, -1), adaptive in (false, true)
+        dt = direction * 0.03
+        tsave = t0 + dt / 2
+        tend = t0 + dt
+        @test tend - t0 != dt
+        integrator = init(
+            ODEProblem(rhs, [0.0], (t0, t0 + direction)), alg;
+            adaptive, dt, dtmax = abs(dt), saveat = [tsave], save_everystep = false
+        )
+
+        step!(integrator)
+        @test integrator.t == tend
+        @test only(integrator.u) ≈ tend - t0 rtol = 8eps(Float64)
+        @test integrator.sol.t[end] == tsave
+        @test only(integrator.sol.u[end]) ≈ tsave - t0 rtol = 8eps(Float64)
+        @test only(integrator(tsave)) ≈ tsave - t0 rtol = 8eps(Float64)
+        out = similar(integrator.u)
+        integrator(out, tsave)
+        @test only(out) ≈ tsave - t0 rtol = 8eps(Float64)
+        @test only(get_du(integrator)) ≈ 1.0 rtol = 8eps(Float64)
+        get_du!(out, integrator)
+        @test only(out) ≈ 1.0 rtol = 8eps(Float64)
+
+        if !adaptive
+            step!(integrator)
+            @test integrator.t == tend + dt
+            @test only(integrator.u) ≈ integrator.t - t0 rtol = 8eps(Float64)
+        end
     end
 end
