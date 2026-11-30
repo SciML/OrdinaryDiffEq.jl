@@ -4,16 +4,16 @@ function with_current_cache(f::F, cache::CompositeCache, args...) where {F}
 end
 
 function step_accept_controller!(
-        integrator, ccache::PredictiveControllerCache, alg::AdaptiveRadau, q
+        integrator, ccache::PredictiveControllerCache, alg::AdaptiveRadau
     )
-    return with_current_cache(firk_step_accept_controller!, integrator.cache, integrator, ccache, alg, q)
+    return with_current_cache(firk_step_accept_controller!, integrator.cache, integrator, ccache, alg)
 end
 
 function firk_step_accept_controller!(
-        cache, integrator, ccache::PredictiveControllerCache, alg::AdaptiveRadau, q
+        cache, integrator, ccache::PredictiveControllerCache, alg::AdaptiveRadau
     )
-    (; controller) = ccache
-    (; qmin, qmax, gamma, qsteady_min, qsteady_max) = controller.basic
+    (; controller, dt_factor) = ccache
+    (; qmin, qmax, gamma, dt_deadband_min, dt_deadband_max) = controller.basic
     qmax = get_current_qmax(integrator, qmax)
     (; num_stages, step, iter, hist_iter, index) = cache
 
@@ -21,15 +21,12 @@ function firk_step_accept_controller!(
 
     if integrator.success_iter > 0
         expo = 1 / (get_current_adaptive_order(alg, cache) + 1)
-        qgus = (ccache.dtacc / integrator.dt) *
-            fastpower((EEst^2) / ccache.erracc, expo)
-        qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
-        qacc = max(q, qgus)
-    else
-        qacc = q
+        fac_gus = gamma * (integrator.dt / ccache.dtacc) *
+            fastpower(ccache.erracc / EEst^2, expo)
+        dt_factor = min(dt_factor, clamp(fac_gus, qmin, qmax))
     end
-    if qsteady_min <= qacc <= qsteady_max
-        qacc = one(qacc)
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
+        dt_factor = one(dt_factor)
     end
     cache.step = step + 1
     hist_iter = hist_iter * 0.8 + iter * 0.2
@@ -58,9 +55,9 @@ function firk_step_accept_controller!(
     ccache.erracc = max(1.0e-2, EEst)
     if controller.basic.discontinuity_detection && integrator.is_disco_step
         integrator.is_disco_step = false
-        return min((integrator.disco_checkpoint - integrator.t) / 4, integrator.dt / qacc)
+        return min((integrator.disco_checkpoint - integrator.t) / 4, integrator.dt * dt_factor)
     end
-    return integrator.dt / qacc
+    return integrator.dt * dt_factor
 end
 
 function step_reject_controller!(
@@ -77,7 +74,7 @@ function firk_step_reject_controller!(
     (; discontinuity_detection) = controller.basic
     (; dt, success_iter) = integrator
     (; num_stages, step, iter, hist_iter) = cache
-    integrator.dt = success_iter == 0 ? 0.1 * dt : dt / ccache.qold
+    integrator.dt = success_iter == 0 ? 0.1 * dt : dt * ccache.dt_factor
     cache.step = step + 1
     hist_iter = hist_iter * 0.8 + iter * 0.2
     cache.hist_iter = hist_iter

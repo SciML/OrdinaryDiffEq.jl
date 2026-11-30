@@ -1,9 +1,10 @@
 name = "OrdinaryDiffEqExtrapolation"
 uuid = "becaefa8-8ca2-5cf9-886d-c06f3d2bd2c4"
 authors = ["Chris Rackauckas <accounts@chrisrackauckas.com>", "Yingbo Ma <mayingbo5@gmail.com>"]
-version = "2.6.5"
+version = "2.6.6"
 
 [deps]
+Accessors = "7d9f7c33-5ae7-4f3b-8dc6-eff91059b697"
 Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
 CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 FastBroadcast = "7034ab61-46d4-4ed7-9d0f-46aef9175898"
@@ -36,6 +37,7 @@ Polyester = "f517fe37-dbe3-4b94-8317-1923a5111588"
 OrdinaryDiffEqExtrapolationPolyesterExt = "Polyester"
 
 [compat]
+Accessors = "0.1.42"
 Reexport = "1.2.2"
 CommonSolve = "0.2.6"
 SciMLTesting = "2.4"
@@ -48,7 +50,7 @@ MuladdMacro = "0.2.4"
 LinearSolve = "5.1"
 OrdinaryDiffEqDifferentiation = "3.3"
 SciMLBase = "3.39"
-OrdinaryDiffEqCore = "4.6"
+OrdinaryDiffEqCore = "5"
 julia = "1.10"
 ADTypes = "1.22.0"
 RecursiveArrayTools = "4.2.0"

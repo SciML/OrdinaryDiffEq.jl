@@ -505,7 +505,7 @@ nordsieck_qmax(alg) = is_bdf(alg) ? 5 : 12
 
 # `η` is `dtₙ₊₁/dtₙ`
 function setη!(integrator, cache::T) where {T}
-    if cache.η < get_qsteady_max(integrator)
+    if cache.η < get_dt_deadband_max(integrator)
         cache.η = 1
     else
         # TODO: Not the same with SUNDIALS
@@ -520,7 +520,7 @@ function chooseη!(integrator, cache::T) where {T}
     isconst = T <: OrdinaryDiffEqConstantCache
     (; ηq, η₋₁, η₊₁, order, z, Δ) = cache
     η = max(ηq, η₋₁, η₊₁)
-    if η < get_qsteady_max(integrator)
+    if η < get_dt_deadband_max(integrator)
         cache.η = 1
         cache.nextorder = order
         is_bdf(integrator.alg) && return nothing

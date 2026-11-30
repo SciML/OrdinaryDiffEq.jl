@@ -385,8 +385,8 @@ struct QNDF{MO, AD, F, F2, K, T, κType, StepLimiter, CJ, QT} <:
     autodiff::AD
     concrete_jac::CJ
     qmax::QT
-    qsteady_min::QT
-    qsteady_max::QT
+    dt_deadband_min::QT
+    dt_deadband_max::QT
 end
 
 function QNDF(;
@@ -398,14 +398,19 @@ function QNDF(;
             -37 // 200, -1 // 9, -823 // 10000, -83 // 2000, 0 // 1,
         ),
         step_limiter! = trivial_limiter!,
-        qsteady_min = 1 // 1, qsteady_max = 2 // 1, qmax = 10 // 1,
+        dt_deadband_min = nothing, dt_deadband_max = nothing, qmax = 10 // 1,
+        qsteady_min = nothing, qsteady_max = nothing,
     ) where {MO}
     autodiff = _fixup_ad(autodiff)
+    dt_deadband_min, dt_deadband_max = deprecated_qsteady(
+        dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
+    )
 
     return QNDF(
         max_order, linsolve, nlsolve, κ, tol,
         extrapolant, kappa, step_limiter!, autodiff,
-        _unwrap_val(concrete_jac), qmax, qsteady_min, qsteady_max,
+        _unwrap_val(concrete_jac), qmax,
+        something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1),
     )
 end
 
@@ -534,8 +539,8 @@ struct FBDF{MO, AD, F, F2, K, T, StepLimiter, CJ, QT} <:
     stald_tiny::Float64
     concrete_jac::CJ
     qmax::QT
-    qsteady_min::QT
-    qsteady_max::QT
+    dt_deadband_min::QT
+    dt_deadband_max::QT
     time_filter::Bool
 end
 
@@ -552,10 +557,13 @@ function FBDF(;
         stald_sqtol = 1.0e-3,
         stald_rrtol = 1.0e-2,
         stald_tiny = 1.0e-90,
-        qsteady_min = 9 // 10, qsteady_max = 2 // 1, qmax = 10 // 1,
-        time_filter = false,
+        dt_deadband_min = nothing, dt_deadband_max = nothing, qmax = 10 // 1,
+        time_filter = false, qsteady_min = nothing, qsteady_max = nothing,
     ) where {MO}
     autodiff = _fixup_ad(autodiff)
+    dt_deadband_min, dt_deadband_max = deprecated_qsteady(
+        dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
+    )
 
     return FBDF(
         max_order, linsolve, nlsolve, κ, tol, extrapolant,
@@ -563,7 +571,7 @@ function FBDF(;
         stald, Float64(stald_rrcut), Float64(stald_vrrtol), Float64(stald_vrrt2),
         Float64(stald_sqtol), Float64(stald_rrtol), Float64(stald_tiny),
         _unwrap_val(concrete_jac),
-        qmax, qsteady_min, qsteady_max,
+        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 10 // 9),
         time_filter,
     )
 end
@@ -759,8 +767,8 @@ struct DFBDF{MO, AD, F, F2, K, T, CJ, QT} <: DAEAlgorithm
     autodiff::AD
     concrete_jac::CJ
     qmax::QT
-    qsteady_min::QT
-    qsteady_max::QT
+    dt_deadband_min::QT
+    dt_deadband_max::QT
 end
 function DFBDF(;
         max_order::Val{MO} = Val{5}(),
@@ -768,15 +776,19 @@ function DFBDF(;
         linsolve = nothing, nlsolve = NLNewton(), κ = nothing,
         tol = nothing,
         extrapolant = :linear,
-        qsteady_min = 1 // 1, qsteady_max = 2 // 1, qmax = 10 // 1,
+        dt_deadband_min = nothing, dt_deadband_max = nothing, qmax = 10 // 1,
+        qsteady_min = nothing, qsteady_max = nothing,
     ) where {MO}
     autodiff = _fixup_ad(autodiff)
+    dt_deadband_min, dt_deadband_max = deprecated_qsteady(
+        dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
+    )
 
     return DFBDF(
         max_order, linsolve, nlsolve, κ, tol, extrapolant,
         autodiff,
         _unwrap_val(concrete_jac),
-        qmax, qsteady_min, qsteady_max,
+        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1),
     )
 end
 
@@ -845,8 +857,8 @@ struct NordsieckBDF{MO, AD, F, F2, T, StepLimiter, CJ, QT} <:
     concrete_jac::CJ
     stald::Bool
     qmax::QT
-    qsteady_min::QT
-    qsteady_max::QT
+    dt_deadband_min::QT
+    dt_deadband_max::QT
 end
 
 function NordsieckBDF(;
@@ -854,12 +866,17 @@ function NordsieckBDF(;
         autodiff = AutoForwardDiff(), concrete_jac = nothing,
         linsolve = nothing, nlsolve = NLNewton(max_iter = 3), tol = nothing,
         extrapolant = :linear, step_limiter! = trivial_limiter!, stald = false,
-        qsteady_min = 1 // 1, qsteady_max = 1 // 1, qmax = 10 // 1
+        dt_deadband_min = nothing, dt_deadband_max = nothing, qmax = 10 // 1,
+        qsteady_min = nothing, qsteady_max = nothing,
     ) where {MO}
     autodiff = _fixup_ad(autodiff)
+    dt_deadband_min, dt_deadband_max = deprecated_qsteady(
+        dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
+    )
     return NordsieckBDF(
         max_order, linsolve, nlsolve, tol, extrapolant, step_limiter!,
-        autodiff, _unwrap_val(concrete_jac), stald, qmax, qsteady_min, qsteady_max
+        autodiff, _unwrap_val(concrete_jac), stald, qmax,
+        something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
     )
 end
 
@@ -902,8 +919,8 @@ struct DNordsieckBDF{MO, AD, F, F2, T, CJ, QT} <: DAEAlgorithm
     concrete_jac::CJ
     stald::Bool
     qmax::QT
-    qsteady_min::QT
-    qsteady_max::QT
+    dt_deadband_min::QT
+    dt_deadband_max::QT
 end
 
 function DNordsieckBDF(;
@@ -911,12 +928,17 @@ function DNordsieckBDF(;
         autodiff = AutoForwardDiff(), concrete_jac = nothing,
         linsolve = nothing, nlsolve = NLNewton(max_iter = 3), tol = nothing,
         extrapolant = :linear, stald = false,
-        qsteady_min = 1 // 1, qsteady_max = 1 // 1, qmax = 10 // 1
+        dt_deadband_min = nothing, dt_deadband_max = nothing, qmax = 10 // 1,
+        qsteady_min = nothing, qsteady_max = nothing,
     ) where {MO}
     autodiff = _fixup_ad(autodiff)
+    dt_deadband_min, dt_deadband_max = deprecated_qsteady(
+        dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
+    )
     return DNordsieckBDF(
         max_order, linsolve, nlsolve, tol, extrapolant, autodiff,
-        _unwrap_val(concrete_jac), stald, qmax, qsteady_min, qsteady_max
+        _unwrap_val(concrete_jac), stald, qmax,
+        something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
     )
 end
 

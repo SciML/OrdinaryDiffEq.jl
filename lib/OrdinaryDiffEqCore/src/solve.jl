@@ -439,7 +439,6 @@ Base.@constprop :aggressive function _ode_init(
         reltol = nothing,
         controller = nothing,
         fullnormalize = true,
-        failfactor = 2,
         maxiters = anyadaptive(alg) ? 1000000 : typemax(Int),
         internalnorm = ODE_DEFAULT_NORM,
         internalopnorm = opnorm,
@@ -861,8 +860,7 @@ Base.@constprop :aggressive function _ode_init(
         prob.tspan[2] in saveat : save_end
 
     opts = DEOptions{
-        typeof(abstol_internal), typeof(reltol_internal),
-        QT, tType,
+        typeof(abstol_internal), typeof(reltol_internal), tType,
         typeof(internalnorm), typeof(internalopnorm),
         typeof(save_end_user),
         typeof(callbacks_internal),
@@ -878,7 +876,6 @@ Base.@constprop :aggressive function _ode_init(
         maxiters, save_everystep,
         adaptive, abstol_internal,
         reltol_internal,
-        QT(failfactor),
         tType(dtmax), tType(dtmin),
         internalnorm,
         internalopnorm,

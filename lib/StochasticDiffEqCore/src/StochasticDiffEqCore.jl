@@ -22,8 +22,8 @@ import OrdinaryDiffEqCore: ODEIntegrator,
     StochasticDiffEqJumpNewtonDiffusionAdaptiveAlgorithm,
     StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMutableCache,
     CompositeCache, beta2_default, beta1_default,
-    qmin_default, qmax_default, qsteady_min_default,
-    qsteady_max_default, issplit,
+    qmin_default, qmax_default, dt_deadband_min_default,
+    dt_deadband_max_default, controller_order, issplit,
     is_composite_algorithm, perform_step!, handle_callback_modifiers!
 
 using RecursiveArrayTools: RecursiveArrayTools, ArrayPartition,

@@ -1,6 +1,6 @@
 """
     BDFController(;
-        qmin, qmax, qsteady_min, qsteady_max, gamma, qmax_first_step, failfactor
+        qmin, qmax, dt_deadband_min, dt_deadband_max, gamma, qmax_first_step, failfactor
     )
 
 Step-size controller for the variable-order BDF family (`QNDF`, `FBDF`,
@@ -40,8 +40,8 @@ end
 # controller cache just delegates back, mirroring how DummyControllerCache did.
 @inline OrdinaryDiffEqCore.stepsize_controller!(integrator, ::BDFControllerCache, alg) =
     stepsize_controller!(integrator, alg)
-@inline OrdinaryDiffEqCore.step_accept_controller!(integrator, ::BDFControllerCache, alg, q) =
-    step_accept_controller!(integrator, alg, q)
+@inline OrdinaryDiffEqCore.step_accept_controller!(integrator, ::BDFControllerCache, alg) =
+    step_accept_controller!(integrator, alg)
 @inline OrdinaryDiffEqCore.step_reject_controller!(integrator, ::BDFControllerCache, alg) =
     step_reject_controller!(integrator, alg)
 @inline OrdinaryDiffEqCore.post_newton_controller!(integrator, ::BDFControllerCache, alg) =
@@ -52,12 +52,12 @@ end
 
 # Per-algorithm defaults for `CommonControllerOptions` knobs that don't match the
 # generic IController defaults. These match the historical alg-struct kwargs
-# `QNDF(qmax=5//1, qsteady_min=9//10, qsteady_max=12//10)` etc. and the formerly
+# `QNDF(qmax=5//1, dt_deadband_min=5//6, dt_deadband_max=10//9)` etc. and the formerly
 # hard-coded `zₛ = 1.2` step-size safety factor in the BDF stepsize logic.
 qmax_default(::Union{QNDF, FBDF, DFBDF}) = 5 // 1
-qsteady_min_default(::Union{QNDF, QNDF1, QNDF2, FBDF, DFBDF}) = 9 // 10
-qsteady_max_default(::Union{QNDF, QNDF1, QNDF2, FBDF, DFBDF}) = 12 // 10
-gamma_default(::Union{QNDF, FBDF, DFBDF}) = 12 // 10
+dt_deadband_min_default(::Union{QNDF, QNDF1, QNDF2, FBDF, DFBDF}) = 5 // 6
+dt_deadband_max_default(::Union{QNDF, QNDF1, QNDF2, FBDF, DFBDF}) = 10 // 9
+gamma_default(::Union{QNDF, FBDF, DFBDF}) = 5 // 6
 
 function default_controller(QT, alg::Union{QNDF, FBDF, DFBDF})
     # Thread the alg-level kwargs through to the CommonControllerOptions so that
@@ -65,8 +65,8 @@ function default_controller(QT, alg::Union{QNDF, FBDF, DFBDF})
     return BDFController(
         QT, alg;
         alg.qmax,
-        alg.qsteady_min,
-        alg.qsteady_max
+        alg.dt_deadband_min,
+        alg.dt_deadband_max
     )
 end
 
@@ -77,11 +77,11 @@ stepsize_controller!(integrator, alg::QNDF) = nothing
 # Implementation of an Adaptive BDF2 Formula and Comparison with the MATLAB Ode15s paper
 # E. Alberdi Celaya, J. J. Anza Aguirrezabala, and P. Chatzipantelidis
 
-function step_accept_controller!(integrator, alg::QNDF, q)
-    return step_accept_controller!(integrator, integrator.cache, alg, q)
+function step_accept_controller!(integrator, alg::QNDF)
+    return step_accept_controller!(integrator, integrator.cache, alg)
 end
 
-function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstantCache}, alg::QNDF{max_order}, q) where {max_order}
+function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstantCache}, alg::QNDF{max_order}) where {max_order}
     #step is accepted, reset count of consecutive failed steps
     cache.consfailcnt = 0
     is_disco = integrator.is_disco_step
@@ -102,7 +102,7 @@ function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstan
         h = abs(integrator.dt)
         k = cache.order
         prefer_const_step = cache.nconsteps < cache.order + 2
-        zₛ = get_gamma(integrator)
+        zₛ = inv(get_gamma(integrator))
         zᵤ = 0.1
         Fᵤ = 10
         expo = 1 / (k + 1)
@@ -155,14 +155,14 @@ function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstan
             end
         end
         cache.order = kₙ
-        q = h / hₙ
+        dt_factor = hₙ / h
 
-        hnew = if prefer_const_step && 0.6 < q < 1.2
+        hnew = if prefer_const_step && 5 // 6 < dt_factor < 5 // 3
             h
-        elseif q <= get_qsteady_max(integrator) && q >= get_qsteady_min(integrator)
+        elseif get_dt_deadband_min(integrator) <= dt_factor <= get_dt_deadband_max(integrator)
             h
         else
-            h / q
+            hₙ
         end
         integrator.tdir * hnew
     end
@@ -217,7 +217,7 @@ function bdf_step_reject_controller!(integrator, cache, EEst1, error_order = cac
     if cache.consfailcnt > 1
         h = h / 2
     end
-    zₛ = get_gamma(integrator)
+    zₛ = inv(get_gamma(integrator))
     expo = 1 / (error_order + 1)
     z = zₛ * ((OrdinaryDiffEqCore.get_EEst(integrator))^expo)
     F = inv(z)
@@ -265,7 +265,7 @@ function post_newton_controller!(integrator, alg::QNDF)
     return post_newton_controller!(integrator, integrator.cache, alg)
 end
 function post_newton_controller!(integrator, cache::Union{QNDFCache, QNDFConstantCache}, ::QNDF)
-    integrator.dt = integrator.dt / get_failfactor(integrator)
+    integrator.dt = integrator.dt * get_failfactor(integrator)
     return nothing
 end
 
@@ -286,7 +286,7 @@ function post_newton_controller!(integrator, cache::Union{FBDFCache, FBDFConstan
     if cache.order > 1 && cache.nlsolver.nfails >= 3
         cache.order -= 1
     end
-    integrator.dt = integrator.dt / get_failfactor(integrator)
+    integrator.dt = integrator.dt * get_failfactor(integrator)
     cache.consfailcnt += 1
     cache.nconsteps = 0
     return nothing
@@ -403,8 +403,9 @@ function stepsize_controller!(
     cache.prev_order = cache.order
     if cache.filter_order > 0
         stald_reset!(cache.stald)
-        q = get_gamma(integrator) / _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
-        return clamp(q, inv(get_current_qmax(integrator, get_qmax(integrator))), inv(get_qmin(integrator)))
+        dt_factor = get_gamma(integrator) * _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
+        cache.dt_factor = clamp(dt_factor, get_qmin(integrator), get_current_qmax(integrator, get_qmax(integrator)))
+        return nothing
     end
 
     # CVODE-style Stability Limit Detection (STALD)
@@ -436,26 +437,26 @@ function stepsize_controller!(
     end
 
     if iszero(terk)
-        q = inv(get_current_qmax(integrator, get_qmax(integrator)))
+        cache.dt_factor = get_current_qmax(integrator, get_qmax(integrator))
     else
         # CVODE-style step size formula: eta = 1 / (BIAS2 * dsm)^(1/(k+1))
         # where dsm = terk / (alpha0 * (k+1)) and alpha0 is the BDF leading coefficient.
         # FBDF uses fixed leading coefficients, so alpha0 = bdf_coeffs[k, 1].
         # BIAS2 = 6 matches CVODE (cvode_impl.h).
         alpha0 = cache.bdf_coeffs[k, 1]
-        q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
+        cache.dt_factor = (6 * terk / (alpha0 * (k + 1)))^(-1 / (k + 1))
     end
-    return q
+    return nothing
 end
 
-function step_accept_controller!(integrator, alg::FBDF, q)
-    return step_accept_controller!(integrator, integrator.cache, alg, q)
+function step_accept_controller!(integrator, alg::FBDF)
+    return step_accept_controller!(integrator, integrator.cache, alg)
 end
 
 function step_accept_controller!(
-        integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order},
-        q
+        integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order}
     ) where {max_order}
+    (; dt_factor) = cache
     cache.consfailcnt = 0
     if cache.filter_order > cache.order
         cache.order = min(cache.filter_order, max_order)
@@ -466,8 +467,8 @@ function step_accept_controller!(
         integrator.is_disco_step = false
         cache.nconsteps = 0
     end
-    if q <= get_qsteady_max(integrator) && q >= get_qsteady_min(integrator)
-        q = one(q)
+    if get_dt_deadband_min(integrator) <= dt_factor <= get_dt_deadband_max(integrator)
+        dt_factor = one(dt_factor)
     end
     cache.nconsteps += 1
     cache.iters_from_event += 1
@@ -477,7 +478,7 @@ function step_accept_controller!(
     elseif cache.qwait > 0
         cache.qwait -= 1 # countdown
     end
-    new_dt = integrator.dt / q
+    new_dt = integrator.dt * dt_factor
     if is_disco
         bdf_restart_estimates!(cache)
         return min((integrator.disco_checkpoint - integrator.t) / 4, new_dt)
@@ -499,7 +500,7 @@ function post_newton_controller!(integrator, cache::Union{DFBDFCache, DFBDFConst
     if cache.order > 1 && cache.nlsolver.nfails >= 3
         cache.order -= 1
     end
-    integrator.dt = integrator.dt / get_failfactor(integrator)
+    integrator.dt = integrator.dt * get_failfactor(integrator)
     cache.consfailcnt += 1
     cache.nconsteps = 0
     return nothing
@@ -616,31 +617,31 @@ function stepsize_controller!(
         cache.order = k
     end
     if iszero(terk)
-        q = inv(get_current_qmax(integrator, get_qmax(integrator)))
+        cache.dt_factor = get_current_qmax(integrator, get_qmax(integrator))
     else
         # CVODE-style step size formula matching FBDF change
         alpha0 = cache.bdf_coeffs[k, 1]
-        q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
+        cache.dt_factor = (6 * terk / (alpha0 * (k + 1)))^(-1 / (k + 1))
     end
-    return q
+    return nothing
 end
 
-function step_accept_controller!(integrator, alg::DFBDF, q)
-    return step_accept_controller!(integrator, integrator.cache, alg, q)
+function step_accept_controller!(integrator, alg::DFBDF)
+    return step_accept_controller!(integrator, integrator.cache, alg)
 end
 
 function step_accept_controller!(
-        integrator, cache::Union{DFBDFCache, DFBDFConstantCache}, alg::DFBDF{max_order},
-        q
+        integrator, cache::Union{DFBDFCache, DFBDFConstantCache}, alg::DFBDF{max_order}
     ) where {max_order}
+    (; dt_factor) = cache
     cache.consfailcnt = 0
     is_disco = integrator.is_disco_step
     if is_disco
         integrator.is_disco_step = false
         cache.nconsteps = 0
     end
-    if q <= get_qsteady_max(integrator) && q >= get_qsteady_min(integrator)
-        q = one(q)
+    if get_dt_deadband_min(integrator) <= dt_factor <= get_dt_deadband_max(integrator)
+        dt_factor = one(dt_factor)
     end
     cache.nconsteps += 1
     cache.iters_from_event += 1
@@ -650,7 +651,7 @@ function step_accept_controller!(
     elseif cache.qwait > 0
         cache.qwait -= 1 # countdown
     end
-    new_dt = integrator.dt / q
+    new_dt = integrator.dt * dt_factor
     if is_disco
         bdf_restart_estimates!(cache)
         return min((integrator.disco_checkpoint - integrator.t) / 4, new_dt)
@@ -670,7 +671,7 @@ _nordsieck_iip(::Union{NordsieckBDFConstantCache, DNordsieckBDFConstantCache}) =
 
 stepsize_controller!(integrator, alg::NordsieckBDFAlgs) = nothing
 
-function step_accept_controller!(integrator, alg::NordsieckBDFAlgs, q)
+function step_accept_controller!(integrator, alg::NordsieckBDFAlgs)
     cache = integrator.cache
     iip = _nordsieck_iip(cache)
     (; dt, u, uprev) = integrator
@@ -774,16 +775,16 @@ function post_newton_controller!(integrator, alg::NordsieckBDFAlgs)
     return nothing
 end
 
-# generic qsteady band must not also clamp it.
+# generic deadband must not also clamp it.
 qmax_default(::NordsieckBDFAlgs) = 10 // 1
-qsteady_min_default(::NordsieckBDFAlgs) = 1 // 1
-qsteady_max_default(::NordsieckBDFAlgs) = 1 // 1
+dt_deadband_min_default(::NordsieckBDFAlgs) = 1 // 1
+dt_deadband_max_default(::NordsieckBDFAlgs) = 1 // 1
 gamma_default(::NordsieckBDFAlgs) = 1 // 1
 
 function default_controller(QT, alg::NordsieckBDFAlgs)
     return BDFController(
         QT, alg; alg.qmax,
-        alg.qsteady_min, alg.qsteady_max
+        alg.dt_deadband_min, alg.dt_deadband_max
     )
 end
 

@@ -16,13 +16,13 @@ this controller automatically; solver users should not construct or dispatch on 
 
 # Keywords
 
-- `qmin`: lower bound on the step-size reduction factor.
-- `qmax`: upper bound on the step-size growth factor.
+- `qmin`: lower bound on the step-size factor `dt_new / dt`.
+- `qmax`: upper bound on the step-size factor `dt_new / dt`.
 - `qmax_first_step`: upper growth bound after the first accepted step.
-- `gamma`: safety factor applied to a proposed step-size change.
-- `qsteady_min`: lower edge of the interval in which the step size is unchanged.
-- `qsteady_max`: upper edge of the interval in which the step size is unchanged.
-- `failfactor`: step-size reduction factor after a nonlinear-solver failure.
+- `gamma`: safety factor `≤ 1` multiplying a proposed step-size factor.
+- `dt_deadband_min`: lower edge of the interval of `dt_new / dt` in which the step size is unchanged.
+- `dt_deadband_max`: upper edge of the interval of `dt_new / dt` in which the step size is unchanged.
+- `failfactor`: factor `< 1` multiplying the step size after a nonlinear-solver failure.
 - `discontinuity_detection`: enable autonomous discontinuity detection when `true`.
 
 Omitted keywords use the defaults associated with `alg` when the controller cache is
@@ -106,7 +106,7 @@ stepsize_predictor!(integrator, alg, n_new) = stepsize_predictor!(integrator, in
     # ExtrapolationMidpointDeuflhard's stepsize scaling is stored in the cache;
     # it is computed by  stepsize_controller_internal! (in perform_step!) resp. stepsize_predictor!
     # (in step_accept_controller! and step_reject_controller!)
-    return zero(typeof(get_qmax(integrator)))
+    return nothing
 end
 
 function stepsize_controller_internal!(
@@ -181,7 +181,7 @@ function step_accept_controller!(
         alg::Union{
             ExtrapolationMidpointDeuflhard,
             ImplicitDeuflhardExtrapolation,
-        }, q
+        }
     )
     # Compute new order and stepsize, return new stepsize
     (; min_order, max_order) = alg
@@ -325,7 +325,7 @@ function step_accept_controller!(
             ImplicitHairerWannerExtrapolation,
             ImplicitEulerExtrapolation,
             ImplicitEulerBarycentricExtrapolation,
-        }, q
+        }
     )
     # Compute new order and stepsize, return new stepsize
     (; min_order, max_order) = alg

@@ -8,7 +8,7 @@ of user-supplied overrides (unresolved, awaiting [`resolve_basic`](@ref))
 plus any controller-specific scalars (like `PIController`'s `beta1` /
 `beta2`).
 
-Per-solve mutable state (`q11`, `qold`, `dtacc`, `erracc`, the scalar
+Per-solve mutable state (`q11`, `dt_factor`, `dtacc`, `erracc`, the scalar
 error estimate, …) lives on the cache subtype, not on the controller
 itself. See [`AbstractControllerCache`](@ref).
 
@@ -29,20 +29,26 @@ adaptive controller uses. All seven fields have concrete element type `T`
 (no `Union{Nothing, T}`), so reads in the hot path
 (`stepsize_controller!`, accessors like [`get_qmin`](@ref)) are inferable.
 
-The fields are:
+Every step-size knob is expressed as a factor `dt_new / dt` (or a
+multiplier on one), with the same meaning in every controller. The fields are:
 
-- `qmin` / `qmax`: lower / upper bounds on the per-step shrink/grow factor.
+- `qmin` / `qmax`: lower / upper bounds on the step-size factor `dt_new / dt`.
 - `qmax_first_step`: looser `qmax` applied to the very first accepted step
   (mirrors Sundials CVODE — the initial dt from automatic step-size
   selection is approximate, so a much larger growth is allowed once).
-- `gamma`: safety factor applied to the controller's predicted dt change
-  (used by `IController`, `PIController`, `PredictiveController`, and the
-  algorithm-specific BDF/JVODE controllers; `PIDController` ignores `gamma`
-  and limits dt via its `limiter` / `accept_safety` instead).
-- `qsteady_min` / `qsteady_max`: deadband — if the proposed factor lies
-  inside this interval, dt is held constant.
-- `failfactor`: post-Newton-failure shrink factor used by
-  [`post_newton_controller!`](@ref).
+- `gamma`: safety factor `≤ 1` multiplying the controller's predicted
+  step-size factor (used by `IController`, `PIController`,
+  `PredictiveController`, and the BDF controllers; `PIDController` ignores
+  `gamma` and limits dt via its `limiter` / `accept_safety` instead).
+- `dt_deadband_min` / `dt_deadband_max`: deadband — if the proposed factor
+  `dt_new / dt` lies inside this interval, dt is held constant.
+- `failfactor`: factor `< 1` multiplying `dt` after a failed nonlinear solve,
+  used by [`post_newton_controller!`](@ref).
+
+The deprecated keywords `qsteady_min` / `qsteady_max` (a deadband on
+`dt / dt_new`) are converted to `dt_deadband_max = 1 / qsteady_min` and
+`dt_deadband_min = 1 / qsteady_max`. Values of `gamma` or `failfactor` greater
+than one, which used to be divisors, are inverted.
 - 'discontinuity_detection': If `discontinuity_detection` is set to true, the algorithm will run the autonomous
     discontinuity detection to predict the best next timestep after step rejection. 
     Otherwise, it follows the default step rejection algorithm. This feature is currently
@@ -57,7 +63,7 @@ keyword arguments (whatever subset the user passed). At
 `CommonControllerOptions{QT}` by filling in unset entries from the
 algorithm-specific defaults (`qmin_default(alg)`, `qmax_default(alg)`, …).
 So a user-constructed `BDFController()` picks up BDF-tuned defaults
-(`qmax = 5`, `qsteady_min = 9//10`, `qsteady_max = 12//10`, …) while a
+(`qmax = 5`, `dt_deadband_min = 5//6`, `dt_deadband_max = 10//9`, …) while a
 user-constructed `IController()` falls back to the generic defaults
 (`qmin = 1//5`, `qmax = 10`, …). This matches the historical behavior of
 the per-algorithm step-size knobs that used to live on the
@@ -68,8 +74,8 @@ struct CommonControllerOptions{T, NLPType}
     qmax::T
     qmax_first_step::T
     gamma::T
-    qsteady_min::T
-    qsteady_max::T
+    dt_deadband_min::T
+    dt_deadband_max::T
     failfactor::T
     discontinuity_detection::Bool
     disco_probs::Vector{NLPType}
@@ -88,12 +94,14 @@ end
 
 Return a fully-resolved `CommonControllerOptions{QT}` by combining the
 user-supplied `overrides` (a NamedTuple containing whatever subset of
-`qmin`, `qmax`, `qmax_first_step`, `gamma`, `qsteady_min`, `qsteady_max`,
-`failfactor` the user passed) with the algorithm-specific defaults
-(`qmin_default(alg)`, `qmax_default(alg)`, …). Each entry is converted to
-`QT`. Called from each controller's `setup_controller_cache` method so
+`qmin`, `qmax`, `qmax_first_step`, `gamma`, `dt_deadband_min`,
+`dt_deadband_max`, `failfactor` the user passed) with the algorithm-specific
+defaults (`qmin_default(alg)`, `qmax_default(alg)`, …). Each entry is converted
+to `QT`. Called from each controller's `setup_controller_cache` method so
 that user-constructed controllers (e.g. `BDFController(qmax = 20)`) get
-sensible per-algorithm defaults for the knobs they didn't set.
+sensible per-algorithm defaults for the knobs they didn't set. Deprecated
+spellings (`qsteady_min` / `qsteady_max`, and `gamma` / `failfactor` given as
+divisors `> 1`) are converted with a deprecation warning.
 
 The `CommonControllerOptions`-input form lets already-resolved controllers
 be re-resolved against a (possibly new) element type `QT` without going
@@ -108,12 +116,48 @@ function resolve_basic(
         QT(_override_or_default(overrides, Val(:qmin), qmin_default(alg))),
         QT(_override_or_default(overrides, Val(:qmax), qmax_default(alg))),
         QT(_override_or_default(overrides, Val(:qmax_first_step), qmax_first_step_default(alg))),
-        QT(_override_or_default(overrides, Val(:gamma), gamma_default(alg))),
-        QT(_override_or_default(overrides, Val(:qsteady_min), qsteady_min_default(alg))),
-        QT(_override_or_default(overrides, Val(:qsteady_max), qsteady_max_default(alg))),
-        QT(_override_or_default(overrides, Val(:failfactor), failfactor_default(alg))),
+        QT(_multiplier(:gamma, _override_or_default(overrides, Val(:gamma), gamma_default(alg)))),
+        QT(_deadband_bound(overrides, Val(:dt_deadband_min), Val(:qsteady_max), dt_deadband_min_default(alg))),
+        QT(_deadband_bound(overrides, Val(:dt_deadband_max), Val(:qsteady_min), dt_deadband_max_default(alg))),
+        QT(_multiplier(:failfactor, _override_or_default(overrides, Val(:failfactor), failfactor_default(alg)))),
         Bool(_override_or_default(overrides, Val(:discontinuity_detection), false)),
         disco_probs
+    )
+end
+
+# `gamma` and `failfactor` used to be divisors (`gamma = 6//5` for BDF,
+# `failfactor = 2`); a value `> 1` can only mean the old convention.
+function _multiplier(name::Symbol, v)
+    v > 1 || return v
+    Base.depwarn(
+        "`$name = $v` uses the old divisor convention; `$name` is now a factor ≤ 1 " *
+            "multiplying the step size. Interpreting it as `$name = $(inv(v))`.",
+        :resolve_basic
+    )
+    return inv(v)
+end
+
+# The deprecated `qsteady_min` / `qsteady_max` bound `dt / dt_new`, so each maps
+# to the reciprocal of the opposite `dt_deadband_*` bound.
+function _deadband_bound(overrides::NamedTuple, new::Val{key}, old::Val{oldkey}, default) where {key, oldkey}
+    v = _override_or_default(overrides, new, nothing)
+    v === nothing || return v
+    v = _override_or_default(overrides, old, nothing)
+    v === nothing && return default
+    Base.depwarn(
+        "`$oldkey` is deprecated; use `$key = $(inv(v))` (the deadband is now on `dt_new / dt`).",
+        :resolve_basic
+    )
+    return inv(v)
+end
+
+# Same conversion for algorithm constructors (`QNDF(; qsteady_min, ...)`) that
+# take the deadband as keyword arguments.
+function deprecated_qsteady(dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max)
+    overrides = (; dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max)
+    return (
+        _deadband_bound(overrides, Val(:dt_deadband_min), Val(:qsteady_max), nothing),
+        _deadband_bound(overrides, Val(:dt_deadband_max), Val(:qsteady_min), nothing),
     )
 end
 
@@ -131,7 +175,7 @@ function resolve_basic(
     ) where {QT}
     return CommonControllerOptions{QT, eltype(disco_probs)}(
         QT(opts.qmin), QT(opts.qmax), QT(opts.qmax_first_step),
-        QT(opts.gamma), QT(opts.qsteady_min), QT(opts.qsteady_max),
+        QT(opts.gamma), QT(opts.dt_deadband_min), QT(opts.dt_deadband_max),
         QT(opts.failfactor), opts.discontinuity_detection, disco_probs
     )
 end
@@ -187,21 +231,16 @@ differently can override this method.
     set_EEst!(getfield(integrator, :controller_cache), val)
 
 """
-    setup_controller_cache(alg, algcache, controller::AbstractController, ::Type{EEstT})::AbstractControllerCache
+    setup_controller_cache(alg, algcache, controller::AbstractController, ::Type{EEstT}, disco_probs)::AbstractControllerCache
 
 This function takes a controller together with the time stepping algorithm to
 construct and initialize the respective cache for the controller. The
 `EEstT` type parameter is the element type of the error estimate stored on
-the returned cache (matches what used to live on `get_EEst(integrator)`).
+the returned cache (matches what used to live on `get_EEst(integrator)`), and
+`disco_probs` holds the discontinuity-detection problems to pass on to
+[`resolve_basic`](@ref).
 """
 setup_controller_cache
-
-# Back-compat dispatch for any 3-arg or 4-arg implementation still in the ecosystem.
-# New code should pass the `EEstT` type parameter and `disco_probs` explicitly.
-setup_controller_cache(alg, cache, controller::AbstractController) =
-    setup_controller_cache(alg, cache, controller, Float64, IntervalNonlinearProblem[])
-setup_controller_cache(alg, cache, controller::AbstractController, ::Type{E}) where {E} =
-    setup_controller_cache(alg, cache, controller, E, IntervalNonlinearProblem[])
 
 """
     accept_step_controller(integrator, alg)::Bool
@@ -218,13 +257,15 @@ accept_step_controller
 
 Update the cache to compute the new order of the time marching algorithm and prepare
 for an update of the time step. The update can be either due to a rejection or acceptance
-of the current time step.
+of the current time step. Any state needed by [`step_accept_controller!`](@ref) or
+[`step_reject_controller!`](@ref) (e.g. the step size factor) must be stored in a cache;
+the return value is ignored.
 """
 stepsize_controller!
 
 """
-    step_accept_controller!(integrator, alg, q)
-    step_accept_controller!(integrator, controller_cache::AbstractControllerCache, alg, q)
+    step_accept_controller!(integrator, alg)
+    step_accept_controller!(integrator, controller_cache::AbstractControllerCache, alg)
 
 This function gets called in case of an accepted time step right after [`stepsize_controller!`](@ref).
 It returns the proposed new time step length. Please note that the time step length might not be
@@ -257,8 +298,8 @@ end
     return stepsize_controller!(integrator, integrator.controller_cache, alg)
 end
 
-@inline function step_accept_controller!(integrator, alg, q)
-    return step_accept_controller!(integrator, integrator.controller_cache, alg, q)
+@inline function step_accept_controller!(integrator, alg)
+    return step_accept_controller!(integrator, integrator.controller_cache, alg)
 end
 
 @inline function step_reject_controller!(integrator, alg)
@@ -358,7 +399,7 @@ Read the safety factor from the integrator's active controller.
 function get_gamma end
 
 """
-    get_qsteady_min(integrator) -> Real
+    get_dt_deadband_min(integrator) -> Real
 
 Read the lower edge of the steady-step deadband from the active controller.
 
@@ -368,13 +409,13 @@ Read the lower edge of the steady-step deadband from the active controller.
 
 # Returns
 
-- `Real`: The lower edge of the interval in which proposed `dt` changes are
-    suppressed.
+- `Real`: The lower edge of the interval of proposed factors `dt_new / dt` for
+    which `dt` is held constant.
 """
-function get_qsteady_min end
+function get_dt_deadband_min end
 
 """
-    get_qsteady_max(integrator) -> Real
+    get_dt_deadband_max(integrator) -> Real
 
 Read the upper edge of the steady-step deadband from the active controller.
 
@@ -384,10 +425,10 @@ Read the upper edge of the steady-step deadband from the active controller.
 
 # Returns
 
-- `Real`: The upper edge of the interval in which proposed `dt` changes are
-    suppressed.
+- `Real`: The upper edge of the interval of proposed factors `dt_new / dt` for
+    which `dt` is held constant.
 """
-function get_qsteady_max end
+function get_dt_deadband_max end
 
 """
     get_failfactor(integrator) -> Real
@@ -403,7 +444,7 @@ after a nonlinear solver failure.
 
 # Returns
 
-- `Real`: The factor used to shrink `dt` after a nonlinear solve failure.
+- `Real`: The factor `< 1` multiplying `dt` after a nonlinear solve failure.
 """
 function get_failfactor end
 
@@ -415,10 +456,10 @@ function get_failfactor end
     get_qmax_first_step(integrator, integrator.controller_cache)
 @inline get_gamma(integrator::SciMLBase.DEIntegrator) =
     get_gamma(integrator, integrator.controller_cache)
-@inline get_qsteady_min(integrator::SciMLBase.DEIntegrator) =
-    get_qsteady_min(integrator, integrator.controller_cache)
-@inline get_qsteady_max(integrator::SciMLBase.DEIntegrator) =
-    get_qsteady_max(integrator, integrator.controller_cache)
+@inline get_dt_deadband_min(integrator::SciMLBase.DEIntegrator) =
+    get_dt_deadband_min(integrator, integrator.controller_cache)
+@inline get_dt_deadband_max(integrator::SciMLBase.DEIntegrator) =
+    get_dt_deadband_max(integrator, integrator.controller_cache)
 @inline get_failfactor(integrator::SciMLBase.DEIntegrator) =
     get_failfactor(integrator, integrator.controller_cache)
 
@@ -431,10 +472,10 @@ function get_failfactor end
     cache.controller.basic.qmax_first_step
 @inline get_gamma(integrator, cache::AbstractControllerCache) =
     cache.controller.basic.gamma
-@inline get_qsteady_min(integrator, cache::AbstractControllerCache) =
-    cache.controller.basic.qsteady_min
-@inline get_qsteady_max(integrator, cache::AbstractControllerCache) =
-    cache.controller.basic.qsteady_max
+@inline get_dt_deadband_min(integrator, cache::AbstractControllerCache) =
+    cache.controller.basic.dt_deadband_min
+@inline get_dt_deadband_max(integrator, cache::AbstractControllerCache) =
+    cache.controller.basic.dt_deadband_max
 @inline get_failfactor(integrator, cache::AbstractControllerCache) =
     cache.controller.basic.failfactor
 
@@ -451,7 +492,7 @@ reset_alg_dependent_opts!(controller::AbstractControllerCache, alg1, alg2) = not
     reinit_controller!(integrator, cache::AbstractControllerCache)
 
 Hook called from `reinit!(integrator)` so the controller can reset its
-per-solve state (`q11`, `qold`, `dtacc`, `erracc`, error history, …) to
+per-solve state (`q11`, `dt_factor`, `dtacc`, `erracc`, error history, …) to
 the same values it would have at `init`. Default is a no-op.
 """
 reinit_controller!(integrator::SciMLBase.DEIntegrator, controller::AbstractControllerCache) = nothing
@@ -462,7 +503,7 @@ reinit_controller!(integrator::SciMLBase.DEIntegrator, controller::AbstractContr
 Copy per-solve state from `cache_src` to `cache_dst`. Used by
 [`CompositeController`](@ref) when the active branch changes so the new
 branch's controller starts from the previous branch's state (e.g.
-copying `qold` and `q11` from a `PIController` to a fresh
+copying `errold` and `q11` from a `PIController` to a fresh
 `IController`). Default is a no-op; override when your controller
 carries scratch state worth preserving across switches.
 """
@@ -507,7 +548,7 @@ end
     post_newton_controller!(integrator, cache::AbstractControllerCache, alg)
 
 Hook called by implicit-solver perform-step routines after a Newton
-iteration fails to converge. The default behavior is to shrink
+iteration fails to converge. The default behavior is to multiply
 `integrator.dt` by [`get_failfactor`](@ref)`(integrator)` so the step is
 retried with a smaller dt. BDF / Nordsieck controllers override this to
 also reduce the working order on repeated Newton failures.
@@ -516,7 +557,7 @@ function post_newton_controller!(integrator, alg)
     return post_newton_controller!(integrator, integrator.controller_cache, alg)
 end
 function post_newton_controller!(integrator, controller, alg)
-    integrator.dt = integrator.dt / get_failfactor(integrator)
+    integrator.dt = integrator.dt * get_failfactor(integrator)
     return nothing
 end
 
@@ -581,8 +622,8 @@ end
 # (`DummyControllerCache`) explicitly, so fall back to the alg-level method.
 @inline stepsize_controller!(integrator, ::DummyControllerCache, alg) =
     stepsize_controller!(integrator, alg)
-@inline step_accept_controller!(integrator, ::DummyControllerCache, alg, q) =
-    step_accept_controller!(integrator, alg, q)
+@inline step_accept_controller!(integrator, ::DummyControllerCache, alg) =
+    step_accept_controller!(integrator, alg)
 @inline step_reject_controller!(integrator, ::DummyControllerCache, alg) =
     step_reject_controller!(integrator, alg)
 @inline post_newton_controller!(integrator, ::DummyControllerCache, alg) =
@@ -599,8 +640,8 @@ for (accessor, default) in (
         (:get_qmax, :(qmax_default(integrator.alg))),
         (:get_qmax_first_step, :(qmax_first_step_default(integrator.alg))),
         (:get_gamma, :(gamma_default(integrator.alg))),
-        (:get_qsteady_min, :(qsteady_min_default(integrator.alg))),
-        (:get_qsteady_max, :(qsteady_max_default(integrator.alg))),
+        (:get_dt_deadband_min, :(dt_deadband_min_default(integrator.alg))),
+        (:get_dt_deadband_max, :(dt_deadband_max_default(integrator.alg))),
         (:get_failfactor, :(failfactor_default(integrator.alg))),
     )
     field = Symbol(string(accessor)[5:end]) # strip leading "get_"
@@ -677,12 +718,12 @@ IController(::Type{QT}, alg; kwargs...) where {QT} =
     IControllerCache <: AbstractControllerCache
 
 Per-solve cache for the integral ([`IController`](@ref)) step-size controller. It
-holds the resolved `controller`, the last rejected step size `dtreject`, and the
-scalar error estimate `EEst`.
+holds the resolved `controller`, the step size factor `dt_factor` proposed by the
+last [`stepsize_controller!`](@ref) call, and the scalar error estimate `EEst`.
 """
 mutable struct IControllerCache{T, E, NLPType} <: AbstractControllerCache
     controller::IController{CommonControllerOptions{T, NLPType}}
-    dtreject::T
+    dt_factor::T
     EEst::E
 end
 
@@ -690,7 +731,7 @@ function setup_controller_cache(alg, cache, controller::IController, ::Type{E}, 
     QT = _resolved_QT(controller.basic)
     resolved = IController(resolve_basic(controller.basic, alg, QT; disco_probs))
     T = QT
-    return IControllerCache{T, E, eltype(disco_probs)}(resolved, T(1 // 10^4), oneunit(E))
+    return IControllerCache{T, E, eltype(disco_probs)}(resolved, one(T), oneunit(E))
 end
 
 @inline function stepsize_controller!(integrator, cache::IControllerCache, alg)
@@ -699,45 +740,44 @@ end
     EEst = SciMLBase.value(get_EEst(integrator))
 
     if iszero(EEst)
-        q = inv(qmax)
+        dt_factor = qmax
     else
         expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-        qtmp = fastpower(EEst, expo) / gamma
-        @fastmath q = SciMLBase.value(max(inv(qmax), min(inv(qmin), qtmp)))
-        # TODO: Shouldn't this be in `step_accept_controller!` as for the PI controller?
-        cache.dtreject = SciMLBase.value(integrator.dt) / q
+        dt_factor = gamma * fastpower(EEst, -expo)
+        @fastmath dt_factor = SciMLBase.value(clamp(dt_factor, qmin, qmax))
     end
-    return q
+    cache.dt_factor = dt_factor
+    return nothing
 end
 
-# TODO change signature to remove the q input
-function step_accept_controller!(integrator, cache::IControllerCache, alg, q)
-    (; qsteady_min, qsteady_max) = cache.controller.basic
+function step_accept_controller!(integrator, cache::IControllerCache, alg)
+    (; dt_deadband_min, dt_deadband_max) = cache.controller.basic
+    (; dt_factor) = cache
 
     t = integrator.t
     dt = integrator.dt
-    if qsteady_min <= q <= qsteady_max
-        q = one(q)
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
+        dt_factor = one(dt_factor)
     end
-    return handle_disco_accept!(integrator, cache.controller.basic, t, dt / q)
+    return handle_disco_accept!(integrator, cache.controller.basic, t, dt * dt_factor)
 end
 
 function step_reject_controller!(integrator, cache::IControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = cache.dtreject # TODO this does not look right.
+    return integrator.dt *= cache.dt_factor
 end
 
 reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::IControllerCache) = nothing
 
 function sync_controllers!(cache1::IControllerCache, cache2::IControllerCache)
-    cache1.dtreject = cache2.dtreject
+    cache1.dt_factor = cache2.dt_factor
     return nothing
 end
 
-snapshot_controller(cache::IControllerCache) = (; dtreject = cache.dtreject)
+snapshot_controller(cache::IControllerCache) = (; dt_factor = cache.dt_factor)
 
 function restore_controller!(cache::IControllerCache, snapshot::NamedTuple)
-    cache.dtreject = snapshot.dtreject
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -752,22 +792,29 @@ This controller is the default for most algorithms in OrdinaryDiffEq.jl.
 Construct a PI step size controller adapting the time step based on the formula
 
 ```
-Δtₙ₊₁ = εₙ₊₁^β₁ * εₙ^β₂ * Δtₙ
+Δtₙ₊₁ = γ * εₙ₊₁^(β₁/k) * εₙ^(β₂/k) * Δtₙ
 ```
 
 where `εᵢ` are inverses of the error estimates scaled by the tolerance
-(Hairer, Nørsett, Wanner, 2010, Section IV.2).
+(Hairer, Nørsett, Wanner, 2010, Section IV.2) and
+`k = min(alg_order(alg), alg_adaptive_order(alg)) + 1`.
+The coefficients follow the same convention as [`PIDController`](@ref):
+`PIController(β₁, β₂)` uses the same exponents as `PIDController(β₁, β₂, 0)`,
+and the usual choice is `β₁ > 0`, `β₂ < 0` (e.g. `(7//10, -2//5)`).
 The step size factor is multiplied by the safety factor `gamma` and clipped to
 the interval `[qmin, qmax]`.
 A step will be accepted whenever the estimated error `get_EEst(integrator)` is
 less than or equal to unity. Otherwise, the step is rejected and re-tried with
 the predicted step size.
 
+The keyword `erroldinit` (formerly `qoldinit`) sets the initial value of the
+previous error estimate `1/εₙ`.
+
 !!! note
 
-    The coefficients `beta1, beta2` are not scaled by the order of the method,
-    in contrast to the [`PIDController`](@ref). For the `PIController`, this
-    scaling by the order must be done when the controller is constructed.
+    Before OrdinaryDiffEqCore 5, `beta1, beta2` were unscaled exponents with
+    `β₂ > 0`. A positive `beta2` is still interpreted in that old convention
+    (converted to `β₁ * k`, `-β₂ * k`) with a deprecation warning.
 
 ## References
 
@@ -778,37 +825,60 @@ the predicted step size.
     Solving Ordinary Differential Equations I Nonstiff Problems
     [DOI: 10.1007/978-3-540-78862-1](https://doi.org/10.1007/978-3-540-78862-1)
 """
-mutable struct PIController{B <: Union{NamedTuple, CommonControllerOptions}, T} <: AbstractController # TODO remove the mutable once AitkenNeville is fixed
+struct PIController{B <: Union{NamedTuple, CommonControllerOptions}, T} <: AbstractController
     basic::B
     beta1::T
     beta2::T
-    qoldinit::T
+    erroldinit::T
+end
+
+function _erroldinit(erroldinit, qoldinit)
+    qoldinit === nothing && return erroldinit
+    Base.depwarn("`qoldinit` is deprecated; use `erroldinit`.", :PIController)
+    return qoldinit
+end
+
+# Before OrdinaryDiffEqCore 5 the PI exponents were unscaled with `beta2 > 0`;
+# a positive `beta2` can only mean that convention.
+function _pi_betas(alg, beta1, beta2)
+    beta2 > 0 || return beta1, beta2
+    k = controller_order(alg)
+    Base.depwarn(
+        "`PIController(beta1, beta2)` with `beta2 > 0` uses the pre-v5 convention; " *
+            "the exponents are now `beta/k` as in `PIDController`, with `beta2 < 0`. " *
+            "Interpreting it as `beta1 = $(beta1 * k), beta2 = $(-beta2 * k)`.",
+        :PIController
+    )
+    return beta1 * k, -beta2 * k
 end
 
 # Two-positional-arg form (beta1, beta2 explicit). Keyword-only knobs ride
 # along as a `NamedTuple` of overrides until `setup_controller_cache`
 # resolves them against the algorithm into a `CommonControllerOptions`.
-function PIController(beta1::Real, beta2::Real; qoldinit = 1 // 10^4, kwargs...)
+function PIController(beta1::Real, beta2::Real; erroldinit = 1 // 10^4, qoldinit = nothing, kwargs...)
     T = typeof(beta1)
     basic = NamedTuple(kwargs)
-    return PIController{typeof(basic), T}(basic, T(beta1), T(beta2), T(qoldinit))
+    return PIController{typeof(basic), T}(
+        basic, T(beta1), T(beta2), T(_erroldinit(erroldinit, qoldinit))
+    )
 end
 
-# alg-aware forms: resolve immediately, default beta1/beta2/qoldinit.
+# alg-aware forms: resolve immediately, default beta1/beta2/erroldinit.
 function PIController(alg; kwargs...)
     return PIController(Float64, alg; kwargs...)
 end
 
 function PIController(
         ::Type{QT}, alg;
-        beta1 = nothing, beta2 = nothing, qoldinit = nothing,
+        beta1 = nothing, beta2 = nothing, erroldinit = 1 // 10^4, qoldinit = nothing,
         kwargs...
     ) where {QT}
     beta2 = beta2 === nothing ? beta2_default(alg) : beta2
     beta1 = beta1 === nothing ? beta1_default(alg, beta2) : beta1
-    qoldinit = qoldinit === nothing ? 1 // 10^4 : qoldinit
+    beta1, beta2 = _pi_betas(alg, beta1, beta2)
+    erroldinit = _erroldinit(erroldinit, qoldinit)
     basic = resolve_basic(NamedTuple(kwargs), alg, QT)
-    return PIController{typeof(basic), QT}(basic, QT(beta1), QT(beta2), QT(qoldinit))
+    return PIController{typeof(basic), QT}(basic, QT(beta1), QT(beta2), QT(erroldinit))
 end
 
 """
@@ -816,7 +886,8 @@ end
 
 Per-solve cache for the PI ([`PIController`](@ref)) step-size controller. In
 addition to the resolved `controller` and the scalar `EEst`, it stores the cached
-`q11 = εₙ^β₁` factor and the previous error `errold` used by the PI update.
+`q11 = εₙ^β₁` factor, the previous error `errold` used by the PI update, and the
+step size factor `dt_factor` proposed by the last [`stepsize_controller!`](@ref) call.
 """
 mutable struct PIControllerCache{T, E, NLPType} <: AbstractControllerCache
     controller::PIController{CommonControllerOptions{T, NLPType}, T}
@@ -824,18 +895,20 @@ mutable struct PIControllerCache{T, E, NLPType} <: AbstractControllerCache
     q11::T
     # Previous EEst
     errold::T
+    dt_factor::T
     EEst::E
 end
 
 function setup_controller_cache(alg, cache, controller::PIController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
+    beta1, beta2 = _pi_betas(alg, controller.beta1, controller.beta2)
     resolved = PIController{typeof(basic), QT}(
-        basic, QT(controller.beta1), QT(controller.beta2), QT(controller.qoldinit)
+        basic, QT(beta1), QT(beta2), QT(controller.erroldinit)
     )
     T = QT
     return PIControllerCache{T, E, eltype(disco_probs)}(
-        resolved, one(T), T(resolved.qoldinit), oneunit(E),
+        resolved, one(T), T(resolved.erroldinit), one(T), oneunit(E),
     )
 end
 
@@ -847,54 +920,58 @@ end
     EEst = SciMLBase.value(get_EEst(integrator))
 
     if iszero(EEst)
-        q = inv(qmax)
+        dt_factor = qmax
     else
-        q11 = fastpower(EEst, beta1)
-        q = q11 / fastpower(errold, beta2)
+        k = controller_order(alg)
+        q11 = fastpower(EEst, -beta1 / k)
         cache.q11 = q11
-        @fastmath q = clamp(q / gamma, inv(qmax), inv(qmin))
+        @fastmath dt_factor = clamp(gamma * q11 * fastpower(errold, -beta2 / k), qmin, qmax)
     end
-    return q
+    cache.dt_factor = dt_factor
+    return nothing
 end
 
-function step_accept_controller!(integrator, cache::PIControllerCache, alg, q)
-    (; controller) = cache
-    (; qsteady_min, qsteady_max) = controller.basic
-    qoldinit = controller.qoldinit
+function step_accept_controller!(integrator, cache::PIControllerCache, alg)
+    (; controller, dt_factor) = cache
+    (; dt_deadband_min, dt_deadband_max) = controller.basic
     EEst = SciMLBase.value(get_EEst(integrator))
 
     t = integrator.t
     dt = integrator.dt
-    if qsteady_min <= q <= qsteady_max
-        q = one(q)
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
+        dt_factor = one(dt_factor)
     end
-    cache.errold = max(EEst, qoldinit)
-    return handle_disco_accept!(integrator, controller.basic, t, dt / q)
+    cache.errold = max(EEst, controller.erroldinit)
+    return handle_disco_accept!(integrator, controller.basic, t, dt * dt_factor)
 end
 
 function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
     (; qmin, gamma) = controller.basic
     handle_disco_reject!(integrator, controller.basic) && return integrator.dt
-    return integrator.dt /= min(inv(qmin), q11 / gamma)
+    return integrator.dt *= max(qmin, gamma * q11)
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PIControllerCache{T}) where {T}
     cache.q11 = one(T)
-    return cache.errold = T(cache.controller.qoldinit)
+    return cache.errold = T(cache.controller.erroldinit)
 end
 
 function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
     cache1.q11 = cache2.q11
     cache1.errold = cache2.errold
+    cache1.dt_factor = cache2.dt_factor
     return nothing
 end
 
-snapshot_controller(cache::PIControllerCache) = (; q11 = cache.q11, errold = cache.errold)
+function snapshot_controller(cache::PIControllerCache)
+    return (; q11 = cache.q11, errold = cache.errold, dt_factor = cache.dt_factor)
+end
 
 function restore_controller!(cache::PIControllerCache, snapshot::NamedTuple)
     cache.q11 = snapshot.q11
     cache.errold = snapshot.errold
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -1069,45 +1146,41 @@ end
     #
     # `EEst_min` is smaller than PETSC_SMALL used in the equivalent logic in PETSc.
     # For example, `eps(Float64) ≈ 2.2e-16` but `PETSC_SMALL ≈ 1.0e-10` for `double`.
-    EEst_min = eps(typeof(EEst))
-    # The code below is a bit more robust than
-    # ```
-    # if iszero(EEst)
-    #   EEst = eps(typeof(EEst))
-    # end
-    # ```
-    EEst = max(EEst, EEst_min)
+    # The 2^-100 floor (and matching cap) keeps `inv(EEst)` within Float32 range for
+    # `fastpower` with wide types like BigFloat; the default limiter saturates well before either bound.
+    EEst_min = max(eps(typeof(EEst)), typeof(EEst)(2)^-100)
+    EEst = clamp(EEst, EEst_min, inv(EEst_min))
 
     cache.err[1] = inv(EEst)
     err1, err2, err3 = cache.err
 
-    k = min(alg_order(alg), alg_adaptive_order(alg)) + 1
-    dt_factor = err1^(beta1 / k) * err2^(beta2 / k) * err3^(beta3 / k)
+    k = controller_order(alg)
+    dt_factor = fastpower(err1, beta1 / k) * fastpower(err2, beta2 / k) * fastpower(err3, beta3 / k)
     if isnan(dt_factor)
         @warn "unlimited dt_factor" dt_factor err1 err2 err3 beta1 beta2 beta3 k
     end
     cache.dt_factor = controller.limiter(dt_factor)
 
     # Note: No additional limiting of the form
-    #   dt_factor = max(qmin, min(qmax, dt_factor))
+    #   dt_factor = clamp(dt_factor, qmin, qmax)
     # is necessary since the `limiter` should take care of that. The default limiter
     # ensures
     #   0.21 ≈ limiter(0) <= dt_factor <= limiter(Inf) ≈ 2.57
     # See Söderlind, Wang (2006), Section 6.
-    return cache.dt_factor
+    return nothing
 end
 
 @inline function accept_step_controller(integrator, cache::PIDControllerCache, alg)
     return cache.dt_factor >= cache.controller.accept_safety
 end
 
-function step_accept_controller!(integrator, cache::PIDControllerCache, alg, dt_factor)
-    (; controller) = cache
-    (; qsteady_min, qsteady_max) = controller.basic
+function step_accept_controller!(integrator, cache::PIDControllerCache, alg)
+    (; controller, dt_factor) = cache
+    (; dt_deadband_min, dt_deadband_max) = controller.basic
 
     t = integrator.t
     dt = integrator.dt
-    if qsteady_min <= inv(dt_factor) <= qsteady_max
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
         dt_factor = one(dt_factor)
     end
     @inbounds begin
@@ -1146,9 +1219,9 @@ end
     PredictiveController()
 
 The Gustafsson acceleration algorithm accelerates changes so that way algorithms
-can more swiftly change to handle quick transients. This algorithm is thus
-well-suited for stiff solvers where this can be expected, and is the default
-for algorithms like the (E)SDIRK methods.
+can more swiftly change to handle quick transients. It is the default for the
+Radau methods (`RadauIIA3`, `RadauIIA5`, `RadauIIA9`, `AdaptiveRadau`) and the
+stabilized explicit RK methods.
 
 ```julia
 (; qmin, qmax, gamma) = controller
@@ -1160,10 +1233,8 @@ fac = min(
         (niters + 2 * integrator.cache.nlsolver.maxiters)
 )
 expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-qtmp = fastpower(get_EEst(integrator), expo) / fac
-@fastmath q = max(inv(qmax), min(inv(qmin), qtmp))
-cache.qold = q
-q
+dt_factor = fac * fastpower(get_EEst(integrator), -expo)
+@fastmath cache.dt_factor = clamp(dt_factor, qmin, qmax)
 ```
 
 where `controller` and `cache` are the controller and its cache stored in
@@ -1173,23 +1244,21 @@ these values are used differently depending on acceptance and rejectance.
 When the step is accepted, the following logic is applied:
 
 ```julia
-(; dtacc, erracc) = cache
-(; qmin, qmax, gamma, qsteady_min, qsteady_max) = controller
+(; dtacc, erracc, dt_factor) = cache
+(; qmin, qmax, gamma, dt_deadband_min, dt_deadband_max) = controller
 qmax = get_current_qmax(integrator, qmax)
 if integrator.success_iter > 0
     expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-    qgus = (dtacc / integrator.dt) * fastpower((get_EEst(integrator)^2) / erracc, expo)
-    qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
-    qacc = max(q, qgus)
-else
-    qacc = q
+    fac_gus = gamma * (integrator.dt / dtacc) *
+        fastpower(erracc / get_EEst(integrator)^2, expo)
+    dt_factor = min(dt_factor, clamp(fac_gus, qmin, qmax))
 end
-if qsteady_min <= qacc <= qsteady_max
-    qacc = one(qacc)
+if dt_deadband_min <= dt_factor <= dt_deadband_max
+    dt_factor = one(dt_factor)
 end
 cache.dtacc = integrator.dt
 cache.erracc = max(1.0e-2, get_EEst(integrator))
-integrator.dt / qacc
+integrator.dt * dt_factor
 ```
 
 When it rejects, it's the same as the [`IController`](@ref):
@@ -1197,7 +1266,7 @@ When it rejects, it's the same as the [`IController`](@ref):
 if integrator.success_iter == 0
     integrator.dt *= 0.1
 else
-    integrator.dt = integrator.dt / cache.qold
+    integrator.dt = integrator.dt * cache.dt_factor
 end
 ```
 """
@@ -1222,32 +1291,32 @@ mutable struct PredictiveControllerCache{T, E, NLPType} <: AbstractControllerCac
     controller::PredictiveController{CommonControllerOptions{T, NLPType}}
     dtacc::T
     erracc::T
-    qold::T
+    dt_factor::T
     EEst::E
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PredictiveControllerCache{T}) where {T}
     cache.dtacc = one(T)
     cache.erracc = one(T)
-    cache.qold = one(T)
+    cache.dt_factor = one(T)
     return nothing
 end
 
 function sync_controllers!(cache1::PredictiveControllerCache, cache2::PredictiveControllerCache)
     cache1.dtacc = cache2.dtacc
     cache1.erracc = cache2.erracc
-    cache1.qold = cache2.qold
+    cache1.dt_factor = cache2.dt_factor
     return nothing
 end
 
 function snapshot_controller(cache::PredictiveControllerCache)
-    return (; dtacc = cache.dtacc, erracc = cache.erracc, qold = cache.qold)
+    return (; dtacc = cache.dtacc, erracc = cache.erracc, dt_factor = cache.dt_factor)
 end
 
 function restore_controller!(cache::PredictiveControllerCache, snapshot::NamedTuple)
     cache.dtacc = snapshot.dtacc
     cache.erracc = snapshot.erracc
-    cache.qold = snapshot.qold
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -1275,7 +1344,7 @@ end
     qmax = get_current_qmax(integrator, qmax)
     EEst = SciMLBase.value(get_EEst(integrator))
     if iszero(EEst)
-        q = inv(qmax)
+        dt_factor = qmax
     else
         if fac_default_gamma(alg)
             fac = gamma
@@ -1289,43 +1358,39 @@ end
             fac = min(gamma, (1 + 2 * maxiters) * gamma / (iter + 2 * maxiters))
         end
         expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-        qtmp = fastpower(EEst, expo) / fac
-        @fastmath q = SciMLBase.value(max(inv(qmax), min(inv(qmin), qtmp)))
-        cache.qold = q
+        dt_factor = fac * fastpower(EEst, -expo)
+        @fastmath dt_factor = SciMLBase.value(clamp(dt_factor, qmin, qmax))
     end
-    return q
+    cache.dt_factor = dt_factor
+    return nothing
 end
 
-function step_accept_controller!(integrator, cache::PredictiveControllerCache, alg, q)
-    (; dtacc, erracc, controller) = cache
-    (; qmin, qmax, gamma, qsteady_min, qsteady_max) = controller.basic
+function step_accept_controller!(integrator, cache::PredictiveControllerCache, alg)
+    (; dtacc, erracc, controller, dt_factor) = cache
+    (; qmin, qmax, gamma, dt_deadband_min, dt_deadband_max) = controller.basic
     qmax = get_current_qmax(integrator, qmax)
 
     EEst = SciMLBase.value(get_EEst(integrator))
 
     if integrator.success_iter > 0
         expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-        qgus = (dtacc / integrator.dt) *
-            fastpower((EEst^2) / erracc, expo)
-        qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
-        qacc = max(q, qgus)
-    else
-        qacc = q
+        fac_gus = gamma * (integrator.dt / dtacc) * fastpower(erracc / EEst^2, expo)
+        dt_factor = min(dt_factor, clamp(fac_gus, qmin, qmax))
     end
-    if qsteady_min <= qacc <= qsteady_max
-        qacc = one(qacc)
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
+        dt_factor = one(dt_factor)
     end
     cache.dtacc = SciMLBase.value(integrator.dt)
     cache.erracc = max(1.0e-2, EEst)
 
-    return handle_disco_accept!(integrator, cache.controller.basic, integrator.t, integrator.dt / qacc)
+    return handle_disco_accept!(integrator, cache.controller.basic, integrator.t, integrator.dt * dt_factor)
 end
 
 function step_reject_controller!(integrator, cache::PredictiveControllerCache, alg)
     (; dt, success_iter) = integrator
-    (; qold) = cache
+    (; dt_factor) = cache
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    return integrator.dt = success_iter == 0 ? 0.1 * dt : dt * dt_factor
 end
 
 """
@@ -1362,17 +1427,13 @@ end
 # Unrolled dispatch over the heterogeneous `caches` tuple. Runtime indexing
 # `caches[current]` is type-unstable and allocates on every composite / default
 # step (see `composite_ode_interpolant` and `DefaultCache` perform_step!).
-for (fname, extra_args) in (
-        (:accept_step_controller, ()),
-        (:stepsize_controller!, ()),
-        (:step_accept_controller!, (:q,)),
-        (:step_reject_controller!, ()),
-        (:post_newton_controller!, ()),
+for fname in (
+        :accept_step_controller, :stepsize_controller!, :step_accept_controller!,
+        :step_reject_controller!, :post_newton_controller!,
     )
     @eval begin
         @generated function $fname(
-                integrator, cache::CompositeControllerCache{T}, alg::CompositeAlgorithm,
-                $(extra_args...)
+                integrator, cache::CompositeControllerCache{T}, alg::CompositeAlgorithm
             ) where {T}
             expr = Expr(:block)
             for i in 1:length(T.types)
@@ -1382,9 +1443,6 @@ for (fname, extra_args) in (
                     :(@inbounds(cache.caches[$i])),
                     :(@inbounds(alg.algs[$i])),
                 )
-                for a in $(QuoteNode(extra_args))
-                    push!(callexpr.args, a)
-                end
                 push!(
                     expr.args,
                     quote
@@ -1403,7 +1461,7 @@ for (fname, extra_args) in (
             return expr
         end
         @generated function $fname(
-                integrator, cache::CompositeControllerCache{T}, alg, $(extra_args...)
+                integrator, cache::CompositeControllerCache{T}, alg
             ) where {T}
             expr = Expr(:block)
             for i in 1:length(T.types)
@@ -1413,9 +1471,6 @@ for (fname, extra_args) in (
                     :(@inbounds(cache.caches[$i])),
                     :(alg),
                 )
-                for a in $(QuoteNode(extra_args))
-                    push!(callexpr.args, a)
-                end
                 push!(
                     expr.args,
                     quote
@@ -1443,9 +1498,9 @@ end
     current_idx = integrator.cache.current
     return stepsize_controller!(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
-@inline function step_accept_controller!(integrator, cache::CompositeCache, alg, q)
+@inline function step_accept_controller!(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
-    return step_accept_controller!(integrator, @inbounds(cache.caches[current_idx]), alg, q)
+    return step_accept_controller!(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
 @inline function step_reject_controller!(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
@@ -1458,7 +1513,7 @@ end
 
 for accessor in (
         :get_qmin, :get_qmax, :get_qmax_first_step,
-        :get_gamma, :get_qsteady_min, :get_qsteady_max,
+        :get_gamma, :get_dt_deadband_min, :get_dt_deadband_max,
         :get_failfactor,
     )
     @eval @generated function $accessor(integrator, cache::CompositeControllerCache{T}) where {T}
@@ -1518,19 +1573,19 @@ function stepsize_controller!(integrator, cache::DefaultCache, alg)
     end
 end
 
-function step_accept_controller!(integrator, cache::DefaultCache, alg, q)
+function step_accept_controller!(integrator, cache::DefaultCache, alg)
     return if cache.current == 1
-        step_accept_controller!(integrator, @inbounds(cache.cache1), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache1), alg)
     elseif cache.current == 2
-        step_accept_controller!(integrator, @inbounds(cache.cache2), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache2), alg)
     elseif cache.current == 3
-        step_accept_controller!(integrator, @inbounds(cache.cache3), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache3), alg)
     elseif cache.current == 4
-        step_accept_controller!(integrator, @inbounds(cache.cache4), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache4), alg)
     elseif cache.current == 5
-        step_accept_controller!(integrator, @inbounds(cache.cache5), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache5), alg)
     elseif cache.current == 6
-        step_accept_controller!(integrator, @inbounds(cache.cache6), alg, q)
+        step_accept_controller!(integrator, @inbounds(cache.cache6), alg)
     end
 end
 

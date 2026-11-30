@@ -184,10 +184,8 @@ end
             saved_EEst = OrdinaryDiffEqCore.get_EEst(integrator)
             snap = snapshot_controller(integrator.controller_cache)
             OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
-            dtpropose = step_accept_controller!(
-                integrator, alg,
-                stepsize_controller!(integrator, alg)
-            )
+            stepsize_controller!(integrator, alg)
+            dtpropose = step_accept_controller!(integrator, alg)
             restore_controller!(integrator.controller_cache, snap)
             OrdinaryDiffEqCore.set_EEst!(integrator, saved_EEst)
 
@@ -248,10 +246,8 @@ end
             saved_EEst = OrdinaryDiffEqCore.get_EEst(integrator)
             snap = snapshot_controller(integrator.controller_cache)
             OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
-            dtpropose = step_accept_controller!(
-                integrator, alg,
-                stepsize_controller!(integrator, alg)
-            )
+            stepsize_controller!(integrator, alg)
+            dtpropose = step_accept_controller!(integrator, alg)
             restore_controller!(integrator.controller_cache, snap)
             OrdinaryDiffEqCore.set_EEst!(integrator, saved_EEst)
 
