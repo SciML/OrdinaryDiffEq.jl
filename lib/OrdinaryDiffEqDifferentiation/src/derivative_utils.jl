@@ -493,11 +493,20 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
         du1 = cache.du1
 
+        # The colorings are fixed to `J`'s stored pattern, so an automatically detected
+        # pattern that grew since `J` was built would be decompressed into the wrong
+        # entries. Fail instead of returning a wrong Jacobian. A partial the check had to
+        # compute uncompressed is already filled and is not differentiated again.
+        # Mirrors `build_J_W`: storage comes from the user's `jac_prototype` or `sparsity`.
+        explicit = integrator.f.jac_prototype !== nothing || integrator.f.sparsity !== nothing
+
         # Compute J_u = dF/du at (du_fixed, uprev)
-        _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
+        check_pattern_stored(alg_member, uf_u, du1, uprev, J_u, explicit) ||
+            _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
 
         # Compute J_du = dF/d(du) at (du_eval, u_fixed)
-        _jacobian!(alg_member, integrator, J_du, uf_du, uf_u.du_fixed, du1, jac_config_du)
+        check_pattern_stored(alg_member, uf_du, du1, uf_u.du_fixed, J_du, explicit) ||
+            _jacobian!(alg_member, integrator, J_du, uf_du, uf_u.du_fixed, du1, jac_config_du)
     end
 
     integrator.stats.njacs += 1
@@ -1300,6 +1309,17 @@ as-is.
 end
 @inline _dtgamma_prototype(t, dt, ::Type{T}) where {T} = promote(t, dt)[2]
 
+# The stored values of a freshly allocated sparse W are undefined. LinearSolve
+# inspects them at init to decide whether to drop stored zeros, so leaving them
+# uninitialized makes results depend on previous memory contents. Fill with zeros
+# (not ones) so LinearSolve defers that decision until it sees the computed matrix
+# and can still drop stored zeros of an overestimated sparsity pattern.
+function _similar_W(J)
+    W = similar(J)
+    is_sparse(W) && set_all_nzval!(W, zero(eltype(W)))
+    return W
+end
+
 """
     build_J_W(alg, u, uprev, p, t, dt, f, jac_config, ::Type{uEltypeNoUnits}, ::Val{iip}) -> (J, W)
 
@@ -1359,7 +1379,7 @@ function build_J_W(
         W = similar(J)
         if is_sparse(J)
             set_all_nzval!(J, one(eltype(J)))
-            set_all_nzval!(W, one(eltype(W)))
+            set_all_nzval!(W, zero(eltype(W)))
         else
             fill_stored!(J, one(eltype(J)))
             fill_stored!(W, one(eltype(W)))
@@ -1386,12 +1406,10 @@ function build_J_W(
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
                     !isnothing(jac_config) ?
-                        convert.(
-                            eltype(u), sparsity_pattern(jac_config[1])
-                        ) :
+                        jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1421,10 +1439,10 @@ function build_J_W(
         elseif f.jac_prototype === nothing
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
-                    !isnothing(jac_config) ? convert.(eltype(u), sparsity_pattern(jac_config[1])) :
+                    !isnothing(jac_config) ? jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1438,14 +1456,14 @@ function build_J_W(
             # DAE W is not built from J - M/(dt·γ) (calc_W returns J or a
             # cj-scaled combination), so no dtgamma promotion applies.
             if IIP
-                similar(J)
+                _similar_W(J)
             elseif J isa StaticMatrix
                 StaticWOperator(J, false)
             else
                 ArrayInterface.lu_instance(J)
             end
         elseif IIP
-            similar(J)
+            _similar_W(J)
         elseif J isa StaticMatrix
             StaticWOperator(J - f.mass_matrix * invdtgamma_prototype, false)
         elseif f.mass_matrix isa MatrixOperator

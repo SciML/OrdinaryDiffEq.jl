@@ -53,13 +53,11 @@ import SciMLBase
 using SciMLBase: @def, DEIntegrator, AbstractDEProblem,
     AbstractDiffEqInterpolation,
     DECallback, DECache, AbstractContinuousCallback,
-    AbstractDiscreteCallback, AbstractLinearProblem,
-    AbstractNonlinearProblem,
-    AbstractSteadyStateProblem,
+    AbstractDiscreteCallback,
     AbstractJumpProblem,
     AbstractNoiseProblem, AbstractEnsembleProblem,
     AbstractDynamicalODEProblem,
-    AbstractDEAlgorithm, StandardODEProblem, AbstractIntegralProblem,
+    AbstractDEAlgorithm, StandardODEProblem,
     AbstractSensitivityAlgorithm, AbstractODEAlgorithm,
     AbstractSDEAlgorithm, AbstractDDEAlgorithm, AbstractDAEAlgorithm,
     AbstractRODEAlgorithm, AbstractBVPAlgorithm,
@@ -123,10 +121,15 @@ import SciMLStructures
 using Reexport: @reexport
 @reexport using SciMLBase
 
+const AbstractLinearProblem = SciMLBase.AbstractLinearProblem
+const AbstractNonlinearProblem = SciMLBase.AbstractNonlinearProblem
+const AbstractIntegralProblem = SciMLBase.AbstractIntegralProblem
+const AbstractSteadyStateProblem = SciMLBase.AbstractSteadyStateProblem
+
 SciMLBase.isfunctionwrapper(x::FunctionWrapper) = true
 
 # Rootfinder for callbacks
-using BracketingNonlinearSolve: ModAB
+using BracketingNonlinearSolve: ModAB, NonlinearVerbosity
 
 import SymbolicIndexingInterface as SII
 
@@ -229,7 +232,7 @@ export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
             # Error-estimate residual hooks solvers call/extend
             :calculate_residuals, :calculate_residuals!,
             # Algorithm/dt setup hooks solvers specialize
-            :prepare_alg, :prob2dtmin, :timedepentdtmin, :check_prob_alg_pairing,
+            :prepare_alg, :solver_specific_kwargs, :prob2dtmin, :timedepentdtmin, :check_prob_alg_pairing,
             :default_factorize, :stripunits, Symbol("@tight_loop_macros"),
             # Solver-author wrapper/tag types and convergence-testing entry type
             :EvalFunc, :OrdinaryDiffEqTag, :ConvergenceSetup,
