@@ -1,234 +1,142 @@
 """
-$(DocStringExtensions.README)
+    OrdinaryDiffEq
+
+OrdinaryDiffEq.jl provides ordinary differential-equation solvers and the
+common SciML interfaces needed to construct and solve ODE, DAE, and ensemble
+problems. Solver-author extension points are documented separately in the
+developer API.
+
+See the package documentation for installation instructions, solver selection,
+and the user-facing API.
 """
 module OrdinaryDiffEq
 
-using Reexport
-@reexport using DiffEqBase
+# Load packages (no blanket @reexport)
 
-import OrdinaryDiffEqCore: OrdinaryDiffEqCore,
-                           trivial_limiter!, CompositeAlgorithm, alg_order,
-                           ShampineCollocationInit, BrownFullBasicInit, NoInit,
-                           set_new_W!, set_W_γdt!, get_W, isfirstcall, isfirststage,
-                           isJcurrent, get_new_W_γdt_cutoff,
-                           DIRK, COEFFICIENT_MULTISTEP, NORDSIECK_MULTISTEP, GLM,
-                           MethodType, Divergence, VerySlowConvergence,
-                           SlowConvergence, Convergence, FastConvergence, NLStatus,
-                           TryAgain, AbstractNLSolverCache,
-                           AbstractNLSolverAlgorithm, AbstractNLSolver,
-                           handle_discontinuities!, copyat_or_push!,
-                           du_cache, full_cache, isfsal, ode_interpolant, u_cache,
-                           AutoSwitch, has_discontinuity,
-                           first_discontinuity, pop_discontinuity!, _vec, loopfooter!,
-                           _reshape, perform_step!,
-                           _ode_addsteps!, get_current_alg_autodiff, default_controller,
-                           isstandard,
-                           ispredictive, beta2_default, beta1_default, gamma_default,
-                           qmin_default,
-                           qmax_default, qsteady_min_default, qsteady_max_default,
-                           stepsize_controller!,
-                           accept_step_controller, step_accept_controller!,
-                           step_reject_controller!,
-                           DummyController, issplit, calculate_residuals,
-                           calculate_residuals!,
-                           nlsolve_f, unwrap_cache, ode_addsteps!, get_chunksize,
-                           handle_callback_modifiers!,
-                           unwrap_alg, apply_step!, initialize_tstops, uses_uprev,
-                           initialize_saveat,
-                           isimplicit, initialize_d_discontinuities, isdtchangeable,
-                           _searchsortedfirst,
-                           _searchsortedlast,
-                           @unpack, ismultistep, DEFAULT_PRECS, isautoswitch,
-                           get_chunksize_int,
-                           _unwrap_val, alg_autodiff, concrete_jac, alg_difftype,
-                           standardtag,
-                           alg_extrapolates, alg_maximum_order, alg_adaptive_order,
-                           OrdinaryDiffEqCompositeAlgorithm, initialize_callbacks!,
-                           PredictiveController,
-                           get_differential_vars, alg_cache, AutoSwitchCache,
-                           InterpolationData,
-                           DEOptions, OrdinaryDiffEqAlgorithm, @cache, fsal_typeof,
-                           OrdinaryDiffEqCache,
-                           OrdinaryDiffEqAdaptiveAlgorithm, handle_dt!,
-                           ode_determine_initdt,
-                           loopheader!, OrdinaryDiffEqConstantCache, _loopfooter!,
-                           isadaptive,
-                           OrdinaryDiffEqMutableCache, current_interpolant!,
-                           is_mass_matrix_alg,
-                           False, True, _savevalues!, postamble!, recursivefill!,
-                           _change_t_via_interpolation!, ODEIntegrator, _ode_interpolant!,
-                           current_interpolant, resize_nlsolver!, _ode_interpolant,
-                           handle_tstop!, _postamble!, update_uprev!, resize_J_W!,
-                           DAEAlgorithm, get_fsalfirstlast, strip_cache,
-                           Sequential, BaseThreads, PolyesterThreads
+# Import specific algorithms from OrdinaryDiffEqDefault's dependencies
+using OrdinaryDiffEqTsit5: Tsit5, AutoTsit5
+using OrdinaryDiffEqVerner: Vern6, Vern7, Vern8, Vern9,
+    AutoVern6, AutoVern7, AutoVern8, AutoVern9
+using OrdinaryDiffEqRosenbrock: Rosenbrock23, Rodas5P
+using OrdinaryDiffEqBDF: FBDF
 
-export CompositeAlgorithm, ShampineCollocationInit, BrownFullBasicInit, NoInit
-AutoSwitch
+# Import ODE-relevant types from SciMLBase
+using SciMLBase: SciMLBase,
+    ODEProblem, ODEFunction, ODESolution,
+    SplitODEProblem, SplitFunction,
+    SecondOrderODEProblem, DynamicalODEProblem,
+    DAEProblem, DAEFunction, DAESolution, EnsembleProblem,
+    CallbackSet, ContinuousCallback, DiscreteCallback, VectorContinuousCallback,
+    ReturnCode, set_proposed_dt!,
+    remake, successful_retcode, reinit!, terminate!,
+    derivative_discontinuity!, add_tstop!, ODEAliasSpecifier
 
-import OrdinaryDiffEqDifferentiation
-using OrdinaryDiffEqDifferentiation: _alg_autodiff, resize_grad_config!, dolinsolve,
-                                     wrapprecs, UJacobianWrapper, build_jac_config,
-                                     WOperator, FirstAutodiffJacError, calc_J!, calc_W!,
-                                     calc_J, calc_W, jacobian2W!, isnewton
+using SciMLLogging: SciMLLogging
 
-using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NLNewton, NLAnderson, NLFunctional, nlsolvefail,
-                                    initial_η, NonlinearSolveAlg, compute_step!, NLSolver,
-                                    nlsolve!, resize_jac_config!, anderson!, build_nlsolver,
-                                    markfirststage!, anderson
-export NLNewton, NLAnderson, NLFunctional, NonlinearSolveAlg
+"""
+    AutoDespecialize
 
-using OrdinaryDiffEqExtrapolation
-export AitkenNeville, ExtrapolationMidpointDeuflhard, ExtrapolationMidpointHairerWanner,
-       ImplicitEulerExtrapolation,
-       ImplicitDeuflhardExtrapolation, ImplicitHairerWannerExtrapolation,
-       ImplicitEulerBarycentricExtrapolation
+Use a stable dynamic parameter container so compiled solver code can be shared across
+different concrete parameter layouts. The original parameter is recovered at the SciML
+function call barrier.
+"""
+const AutoDespecialize = SciMLBase.AutoDespecialize
 
-using OrdinaryDiffEqStabilizedRK
-export ROCK2, ROCK4, RKC, ESERK4, ESERK5, SERK2
+"""
+    AutoRespecialize
 
-using OrdinaryDiffEqStabilizedIRK
-export IRKC
+Use the constrained non-dynamic parameter policy, which recovers the original concrete
+parameter type from an opaque container on supported solver paths.
+"""
+const AutoRespecialize = SciMLBase.AutoRespecialize
 
-using OrdinaryDiffEqLowStorageRK
-export ORK256, CarpenterKennedy2N54, SHLDDRK64, HSLDDRK64, DGLDDRK73_C, DGLDDRK84_C,
-       DGLDDRK84_F, NDBLSRK124, NDBLSRK134, NDBLSRK144,
-       CFRLDDRK64, TSLDDRK74, CKLLSRK43_2, CKLLSRK54_3C, CKLLSRK95_4S, CKLLSRK95_4C,
-       CKLLSRK95_4M,
-       CKLLSRK54_3C_3R, CKLLSRK54_3M_3R, CKLLSRK54_3N_3R, CKLLSRK85_4C_3R, CKLLSRK85_4M_3R,
-       CKLLSRK85_4P_3R,
-       CKLLSRK54_3N_4R, CKLLSRK54_3M_4R, CKLLSRK65_4M_4R, CKLLSRK85_4FM_4R, CKLLSRK75_4M_5R,
-       ParsaniKetchesonDeconinck3S32, ParsaniKetchesonDeconinck3S82,
-       ParsaniKetchesonDeconinck3S53, ParsaniKetchesonDeconinck3S173,
-       ParsaniKetchesonDeconinck3S94, ParsaniKetchesonDeconinck3S184,
-       ParsaniKetchesonDeconinck3S105, ParsaniKetchesonDeconinck3S205,
-       RDPK3Sp35, RDPK3SpFSAL35, RDPK3Sp49, RDPK3SpFSAL49, RDPK3Sp510, RDPK3SpFSAL510,
-       RK46NL, SHLDDRK_2N, SHLDDRK52
+"""
+    AutoDePSpecialize
 
-using OrdinaryDiffEqSSPRK
-export SSPRK53_2N2, SSPRK22, SSPRK53, SSPRK63, SSPRK83, SSPRK43, SSPRK432, SSPRKMSVS32,
-       SSPRK54, SSPRK53_2N1, SSPRK104, SSPRK932, SSPRKMSVS43, SSPRK73, SSPRK53_H,
-       SSPRK33, KYKSSPRK42, KYK2014DGSSPRK_3S2
+Deprecated alias for [`AutoRespecialize`](@ref).
+"""
+const AutoDePSpecialize = SciMLBase.AutoDePSpecialize
 
-using OrdinaryDiffEqFeagin
-export Feagin10, Feagin12, Feagin14
+# Verbosity specifier owned by DiffEqBase (exported there). The umbrella package
+# imports and exports it directly so `verbose = DEVerbosity(...)` is reachable from
+# a plain `using OrdinaryDiffEq`.
+using DiffEqBase: DEVerbosity
 
-using OrdinaryDiffEqSymplecticRK
-export SymplecticEuler, VelocityVerlet, VerletLeapfrog, LeapfrogDriftKickDrift,
-       PseudoVerletLeapfrog, McAte2, Ruth3, McAte3, CandyRoz4, McAte4, McAte42, McAte5,
-       CalvoSanz4, Yoshida6, KahanLi6, McAte8, KahanLi8, SofSpa10
+# Import ADTypes for autodiff specification
+using ADTypes: ADTypes, AutoForwardDiff, AutoFiniteDiff, AutoSparse
 
-using OrdinaryDiffEqRKN
-export Nystrom4, FineRKN4, FineRKN5, Nystrom4VelocityIndependent,
-       Nystrom5VelocityIndependent,
-       IRKN3, IRKN4, DPRKN4, DPRKN5, DPRKN6, DPRKN6FM, DPRKN8, DPRKN12, ERKN4, ERKN5, ERKN7,
-       RKN4
+# Import from OrdinaryDiffEqCore
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 
-using OrdinaryDiffEqVerner
-export Vern6, Vern7, Vern8, Vern9
+"""
+    Sequential() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-using OrdinaryDiffEqSDIRK
-import OrdinaryDiffEqSDIRK: ImplicitEulerConstantCache, ImplicitEulerCache
-export ImplicitEuler, ImplicitMidpoint, Trapezoid, TRBDF2, SDIRK2, SDIRK22,
-       Kvaerno3, KenCarp3, Cash4, Hairer4, Hairer42, SSPSDIRK2, Kvaerno4,
-       Kvaerno5, KenCarp4, KenCarp47, KenCarp5, KenCarp58, ESDIRK54I8L2SA, SFSDIRK4,
-       SFSDIRK5, CFNLIRK3, SFSDIRK6, SFSDIRK7, SFSDIRK8, Kvaerno5, KenCarp4, KenCarp5,
-       SFSDIRK4, SFSDIRK5, CFNLIRK3, SFSDIRK6,
-       SFSDIRK7, SFSDIRK8, ESDIRK436L2SA2, ESDIRK437L2SA, ESDIRK547L2SA2, ESDIRK659L2SA
+Use one thread for solver work that can otherwise be executed in parallel.
+This is the default threading option for deterministic execution.
+"""
+const Sequential = OrdinaryDiffEqCore.Sequential
 
-using OrdinaryDiffEqBDF
-export ABDF2, QNDF1, QBDF1, QNDF2, QBDF2, QNDF, QBDF, FBDF,
-       SBDF2, SBDF3, SBDF4, MEBDF2, IMEXEuler, IMEXEulerARK,
-       DImplicitEuler, DABDF2, DFBDF
+"""
+    BaseThreads() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-using OrdinaryDiffEqTsit5
-export Tsit5, AutoTsit5
-import OrdinaryDiffEqTsit5: Tsit5ConstantCache, Tsit5Cache
+Use Julia's built-in `Threads.@threads` for solver work that can be executed in
+parallel. The active Julia process must have more than one thread for this to
+provide parallelism.
+"""
+const BaseThreads = OrdinaryDiffEqCore.BaseThreads
 
-using OrdinaryDiffEqRosenbrock
-export Rosenbrock23, Rosenbrock32, RosShamp4, Veldd4, Velds4, GRK4T, GRK4A,
-       Ros4LStab, ROS3P, Rodas3, Rodas23W, Rodas3P, Rodas4, Rodas42, Rodas4P, Rodas4P2,
-       Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr,
-       RosenbrockW6S4OS, ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3, ROS34PRw, ROS3PRL,
-       ROS3PRL2, ROK4a,
-       ROS2, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7
-import OrdinaryDiffEqRosenbrock: RosenbrockMutableCache
+"""
+    PolyesterThreads() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-using OrdinaryDiffEqDefault
-export DefaultODEAlgorithm
+Use Polyester.jl's low-overhead threaded execution for solver work that can be
+executed in parallel. Load `Polyester` before selecting this option.
+"""
+const PolyesterThreads = OrdinaryDiffEqCore.PolyesterThreads
 
-using OrdinaryDiffEqFIRK
-export RadauIIA3, RadauIIA5, RadauIIA9
+# Import from OrdinaryDiffEqDefault
+using OrdinaryDiffEqDefault: DefaultODEAlgorithm
 
-using OrdinaryDiffEqQPRK
-export QPRK98
+import CommonSolve: init, solve, solve!, step!
 
-using OrdinaryDiffEqPDIRK
-export PDIRK44
+# --- Exports ---
 
-using OrdinaryDiffEqPRK
-export KuttaPRK2p5
-
-using OrdinaryDiffEqHighOrderRK
-export TanYam7, DP8, PFRK87, TsitPap8
-using OrdinaryDiffEqHighOrderRK: DP8ConstantCache, DP8Cache
-
-using OrdinaryDiffEqLowOrderRK
-export Euler, SplitEuler, Heun, Ralston, Midpoint, RK4,
-       BS3, OwrenZen3, OwrenZen4, OwrenZen5, BS5,
-       DP5, Anas5, RKO65, FRK65, RKM, MSRK5, MSRK6,
-       PSRK4p7q6, PSRK3p5q4, PSRK3p6q5, Stepanov5, SIR54,
-       Alshina2, Alshina3, Alshina6, AutoDP5
-using OrdinaryDiffEqLowOrderRK: BS3Cache, BS3ConstantCache, RK4ConstantCache, RK4Cache
-
-using OrdinaryDiffEqFunctionMap
-export FunctionMap
-
-using OrdinaryDiffEqAdamsBashforthMoulton
-export AB3, AB4, AB5, ABM32, ABM43, ABM54, VCAB3,
-       VCAB4, VCAB5, VCABM3, VCABM4, VCABM5, VCABM
-
-using OrdinaryDiffEqNordsieck
-export AN5, JVODE, JVODE_Adams, JVODE_BDF
-
-using OrdinaryDiffEqExplicitRK
-using OrdinaryDiffEqExplicitRK: constructDormandPrince
-export ExplicitRK
-
-using OrdinaryDiffEqLinear
-export MagnusMidpoint, LinearExponential, MagnusLeapfrog, LieEuler, CayleyEuler,
-       MagnusGauss4, MagnusNC6, MagnusGL6, MagnusGL8, MagnusNC8, MagnusGL4,
-       MagnusAdapt4, RKMK2, RKMK4, LieRK4, CG2, CG3, CG4a
-
-using OrdinaryDiffEqIMEXMultistep
-export CNAB2, CNLF2
-
-using OrdinaryDiffEqExponentialRK
-export LawsonEuler, NorsettEuler, ETD1, ETDRK2, ETDRK3, ETDRK4, HochOst4, Exp4, EPIRK4s3A,
-       EPIRK4s3B,
-       EPIRK5s3, EXPRB53s3, EPIRK5P1, EPIRK5P2, ETD2, Exprb32, Exprb43
-
-import PrecompileTools
-import Preferences
-import DocStringExtensions
-
-const DEPRECATED_ADDSTEPS = true
-
-#General Functions
+# General Functions
 export solve, solve!, init, step!
 
-#Callback Necessary
-export addsteps!, ode_interpolant, terminate!, savevalues!, copyat_or_push!, isfsal
+# Problem types
+export ODEProblem, ODEFunction, ODESolution
+export SplitODEProblem, SplitFunction
+export SecondOrderODEProblem, DynamicalODEProblem
+export DAEProblem, DAEFunction, EnsembleProblem, DAESolution
 
-export constructDormandPrince
+# Callbacks
+export CallbackSet, ContinuousCallback, DiscreteCallback, VectorContinuousCallback
 
-# Reexport the Alg Types
+# Utilities
+export ReturnCode, derivative_discontinuity!, add_tstop!, ODEAliasSpecifier
+export SciMLBase, SciMLLogging, remake, successful_retcode, reinit!, set_proposed_dt!, terminate!
 
-export CompositeAlgorithm
+# Verbosity
+export DEVerbosity
 
-export AutoSwitch, AutoTsit5, AutoDP5,
-       AutoVern6, AutoVern7, AutoVern8, AutoVern9
+# Specialization levels
+export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
 
-import OrdinaryDiffEqCore: IController, PIController, PIDController
-export IController, PIController, PIDController
+# ADTypes
+export AutoForwardDiff, AutoFiniteDiff, AutoSparse
+
+# Default algorithm
+export DefaultODEAlgorithm
+
+# Widely-used algorithms
+export Tsit5, AutoTsit5
+export Vern6, Vern7, Vern8, Vern9, AutoVern6, AutoVern7, AutoVern8, AutoVern9
+export Rosenbrock23, Rodas5P
+export FBDF
+
+# Reachable as `OrdinaryDiffEq.PolyesterThreads()`, the spelling v6 supported.
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Expr(:public, :Sequential, :BaseThreads, :PolyesterThreads))
+end
+
 end # module

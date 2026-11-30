@@ -1,24 +1,29 @@
 module ImplicitDiscreteSolve
 
-using SciMLBase
-using SimpleNonlinearSolve
-using UnPack
-using SymbolicIndexingInterface: parameter_symbols
-import OrdinaryDiffEqCore: OrdinaryDiffEqAlgorithm, alg_cache, OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache, get_fsalfirstlast, isfsal, initialize!, perform_step!, isdiscretecache, isdiscretealg, alg_order, beta2_default, beta1_default, dt_required, _initialize_dae!, DefaultInit, BrownFullBasicInit, OverrideInit
+using SciMLBase: SciMLBase, ImplicitDiscreteProblem, NonlinearFunction,
+    NonlinearLeastSquaresProblem, NonlinearProblem, ReturnCode, isinplace,
+    OverrideInit
+import SciMLBase: alg_order, isadaptive
+using NonlinearSolveBase: NonlinearSolveBase
+using NonlinearSolveFirstOrder: NewtonRaphson
+using CommonSolve: init, solve!
+using DiffEqBase: DefaultInit
+import DiffEqBase: initialize!
+using SymbolicIndexingInterface: state_values
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore, OrdinaryDiffEqAlgorithm,
+    OrdinaryDiffEqMutableCache, AbstractController, AbstractControllerCache
+import OrdinaryDiffEqCore: alg_cache, get_fsalfirstlast, isfsal, perform_step!,
+    isdiscretecache, isdiscretealg, beta2_default, beta1_default, dt_required,
+    _initialize_dae!, allows_null_u0
 
-using Reexport
-@reexport using DiffEqBase
+using Reexport: Reexport, @reexport
+@reexport using SciMLBase
 
-"""
-    IDSolve()
-
-Simple solver for `ImplicitDiscreteSystems`. Uses `SimpleNewtonRaphson` to solve for the next state at every timestep.
-"""
-struct IDSolve <: OrdinaryDiffEqAlgorithm end
-
+include("algorithms.jl")
 include("cache.jl")
 include("solve.jl")
 include("alg_utils.jl")
+include("controller.jl")
 
 export IDSolve
 

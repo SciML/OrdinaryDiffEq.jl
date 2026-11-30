@@ -4,27 +4,41 @@
     "Explicit Runge-Kutta Method.",
     """E. Hairer, S.P. Norsett, G. Wanner, (1993) Solving Ordinary Differential Equations I.
     Nonstiff Problems. 2nd Edition. Springer Series in Computational Mathematics,
-    Springer-Verlag.""", "", "")
-struct Euler <: OrdinaryDiffEqAlgorithm end
+    Springer-Verlag.""",
+    """
+    - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    """,
+    """
+    stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    step_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    """
+)
+Base.@kwdef struct Euler{StageLimiter, StepLimiter} <: OrdinaryDiffEqAlgorithm
+    stage_limiter!::StageLimiter = trivial_limiter!
+    step_limiter!::StepLimiter = trivial_limiter!
+end
 
-struct SplitEuler <:
-       OrdinaryDiffEqExponentialAlgorithm{0, false, Val{:forward}, Val{true}, nothing} end
+@doc generic_solver_docstring(
+    "1st order fully explicit method for testing split accuracy",
+    "SplitEuler",
+    "Split Method.",
+    "", "", ""
+)
+struct SplitEuler <: OrdinaryDiffEqExponentialAlgorithm end
 
 @doc explicit_rk_docstring(
     "The second order Heun's method. Uses embedded Euler method for adaptivity.",
     "Heun",
     references = """E. Hairer, S.P. Norsett, G. Wanner, (1993) Solving Ordinary Differential Equations I.
     Nonstiff Problems. 2nd Edition. Springer Series in Computational Mathematics,
-    Springer-Verlag.""")
+    Springer-Verlag."""
+)
 Base.@kwdef struct Heun{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Heun(stage_limiter!, step_limiter! = trivial_limiter!)
-    Heun(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -32,16 +46,13 @@ end
     "Ralston",
     references = """E. Hairer, S.P. Norsett, G. Wanner, (1993) Solving Ordinary Differential Equations I.
     Nonstiff Problems. 2nd Edition. Springer Series in Computational Mathematics,
-    Springer-Verlag.""")
+    Springer-Verlag."""
+)
 Base.@kwdef struct Ralston{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Ralston(stage_limiter!, step_limiter! = trivial_limiter!)
-    Ralston(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -49,20 +60,17 @@ end
     "Midpoint",
     references = """E. Hairer, S.P. Norsett, G. Wanner, (1993) Solving Ordinary Differential Equations I.
     Nonstiff Problems. 2nd Edition. Springer Series in Computational Mathematics,
-    Springer-Verlag.""")
+    Springer-Verlag."""
+)
 Base.@kwdef struct Midpoint{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Midpoint(stage_limiter!, step_limiter! = trivial_limiter!)
-    Midpoint(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("The canonical Runge-Kutta Order 4 method.
-Uses a defect control for adaptive stepping using maximum error over the whole interval.",
+@doc explicit_rk_docstring(
+    "The canonical Runge-Kutta Order 4 method. Uses a defect control for adaptive stepping using maximum error over the whole interval. Classic fourth-order method. Good for medium accuracy calculations.",
     "RK4",
     references = "@article{shampine2005solving,
       title={Solving ODEs and DDEs with residual control},
@@ -73,20 +81,16 @@ Uses a defect control for adaptive stepping using maximum error over the whole i
       pages={113--127},
       year={2005},
       publisher={Elsevier}
-      }")
+      }"
+)
 Base.@kwdef struct RK4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RK4(stage_limiter!, step_limiter! = trivial_limiter!)
-    RK4(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
-    "A third-order, four-stage FSAL method with embedded error
-estimator of Bogacki and Shampine.",
+    "Bogacki-Shampine 3/2 method. Third-order adaptive method using embedded Euler method for adaptivity. Recommended for non-stiff problems at moderate tolerances.",
     "BS3",
     references = "@article{bogacki19893,
     title={A 3 (2) pair of Runge-Kutta formulas},
@@ -97,15 +101,12 @@ estimator of Bogacki and Shampine.",
     pages={321--325},
     year={1989},
     publisher={Elsevier}
-    }")
+    }"
+)
 Base.@kwdef struct BS3{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function BS3(stage_limiter!, step_limiter! = trivial_limiter!)
-    BS3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -120,16 +121,13 @@ end
     pages={1488--1501},
     year={1992},
     publisher={SIAM}
-    }")
+    }"
+)
 Base.@kwdef struct OwrenZen3{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen3(stage_limiter!, step_limiter! = trivial_limiter!)
-    OwrenZen3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -144,16 +142,13 @@ end
     pages={1488--1501},
     year={1992},
     publisher={SIAM}
-    }")
+    }"
+)
 Base.@kwdef struct OwrenZen4{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen4(stage_limiter!, step_limiter! = trivial_limiter!)
-    OwrenZen4(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -168,16 +163,13 @@ end
     pages={1488--1501},
     year={1992},
     publisher={SIAM}
-    }")
+    }"
+)
 Base.@kwdef struct OwrenZen5{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen5(stage_limiter!, step_limiter! = trivial_limiter!)
-    OwrenZen5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -194,16 +186,13 @@ end
     publisher={Elsevier}
     }",
     extra_keyword_description = """- `lazy`: determines if the lazy interpolant is used.""",
-    extra_keyword_default = "lazy = true")
-Base.@kwdef struct BS5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
+    extra_keyword_default = "lazy = Val{true}()"
+)
+Base.@kwdef struct BS5{StageLimiter, StepLimiter, Thread, L} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-    lazy::Bool = true
-end
-# for backwards compatibility
-function BS5(stage_limiter!, step_limiter! = trivial_limiter!; lazy = true)
-    BS5(stage_limiter!, step_limiter!, False(), lazy)
+    thread::Thread = Serial()
+    lazy::L = Val{true}()
 end
 
 @doc explicit_rk_docstring(
@@ -218,23 +207,44 @@ end
     pages={19--26},
     year={1980},
     publisher={Elsevier}
-    }")
+    }"
+)
 Base.@kwdef struct DP5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function DP5(stage_limiter!, step_limiter! = trivial_limiter!)
-    DP5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
+"""
+    AutoDP5(alg; kwargs...)
+
+Construct an automatic solver switch that starts with `DP5()` and changes to
+`alg` when the problem becomes stiff.
+
+# Arguments
+
+- `alg`: Stiff solver algorithm to use after the switch.
+
+# Keywords
+
+- `kwargs...`: Forwarded to [`AutoAlgSwitch`](@ref), including its switching
+  criterion and stiffness-detection options.
+
+# Examples
+
+```julia
+sol = solve(prob, AutoDP5(Rodas5P()))
+```
+
+See [`AutoAlgSwitch`](@ref) for the switching options accepted through `kwargs`.
+"""
 AutoDP5(alg; kwargs...) = AutoAlgSwitch(DP5(), alg; kwargs...)
 
-@doc explicit_rk_docstring("4th order Runge-Kutta method designed for periodic problems.",
+@doc explicit_rk_docstring(
+    "4th order Runge-Kutta method designed for periodic problems.",
     "Anas5",
     extra_keyword_description = """- `w`: a periodicity estimate, which when accurate the method becomes 5th order
-                              (and is otherwise 4th order with less error for better estimates).""",
+    (and is otherwise 4th order with less error for better estimates).""",
     extra_keyword_default = "w = 1",
     references = """@article{anastassi2005optimized,
     title={An optimized Runge--Kutta method for the solution of orbital problems},
@@ -244,35 +254,31 @@ AutoDP5(alg; kwargs...) = AutoAlgSwitch(DP5(), alg; kwargs...)
     number={1},
     pages={1--9},
     year={2005},
-    publisher={Elsevier}}""")
+    publisher={Elsevier}}"""
+)
 Base.@kwdef struct Anas5{StageLimiter, StepLimiter, Thread, T} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
     w::T = 1
 end
-# for backwards compatibility
-function Anas5(stage_limiter!, step_limiter! = trivial_limiter!; w = 1)
-    Anas5(stage_limiter!, step_limiter!, False(), w)
-end
 
-@doc explicit_rk_docstring("5th order method.", "RKO65",
+@doc explicit_rk_docstring(
+    "Tsitouras' Runge-Kutta-Oliver 6 stage 5th order method.", "RKO65",
     references = "Tsitouras, Ch. \"Explicit Runge–Kutta methods for starting integration of
     Lane–Emden problem.\" Applied Mathematics and Computation 354 (2019): 353-364.
-    doi: https://doi.org/10.1016/j.amc.2019.02.047")
+    doi: https://doi.org/10.1016/j.amc.2019.02.047"
+)
 Base.@kwdef struct RKO65{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RKO65(stage_limiter!, step_limiter! = trivial_limiter!)
-    RKO65(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("Zero Dissipation Runge-Kutta of 6th order.", "FRK65",
+@doc explicit_rk_docstring(
+    "Zero Dissipation Runge-Kutta of 6th order.", "FRK65",
     extra_keyword_description = """- `omega`: a periodicity phase estimate,
-                                   when accurate this method results in zero numerical dissipation.""",
+    when accurate this method results in zero numerical dissipation.""",
     extra_keyword_default = "omega = 0.0",
     references = """@article{medvedev2018fitted,
     title={Fitted modifications of Runge-Kutta pairs of orders 6 (5)},
@@ -282,69 +288,80 @@ end
     number={16},
     pages={6184--6194},
     year={2018},
-    publisher={Wiley Online Library}}""")
+    publisher={Wiley Online Library}}"""
+)
 Base.@kwdef struct FRK65{StageLimiter, StepLimiter, Thread, T} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
     omega::T = 0.0
 end
 
-# for backwards compatibility
-function FRK65(stage_limiter!, step_limiter! = trivial_limiter!; omega = 0.0)
-    FRK65(stage_limiter!, step_limiter!, False(), omega)
-end
 
-@doc explicit_rk_docstring("""Method designed to have good stability properties
+@doc explicit_rk_docstring(
+    """Method designed to have good stability properties
     when applied to pseudospectral discretizations
     of hyperbolic partial differential equaitons.""",
     "RKM",
     references = """@article{mead1999optimal,
-    title={Optimal Runge--Kutta methods for first order pseudospectral operators},
-    author={Mead, JL and Renaut, RA},
-    journal={Journal of Computational Physics},
-    volume={152},
-    number={1},
-    pages={404--419},
-    year={1999},
-    publisher={Elsevier}
-  }""")
+      title={Optimal Runge--Kutta methods for first order pseudospectral operators},
+      author={Mead, JL and Renaut, RA},
+      journal={Journal of Computational Physics},
+      volume={152},
+      number={1},
+      pages={404--419},
+      year={1999},
+      publisher={Elsevier}
+    }"""
+)
 Base.@kwdef struct RKM{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RKM(stage_limiter!, step_limiter! = trivial_limiter!)
-    RKM(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("5th order method.", "MSRK5",
-    references = "Misha Stepanov - https://arxiv.org/pdf/2202.08443.pdf : Figure 3.")
+@doc explicit_rk_docstring(
+    "4th order Ralston method with minimum truncation error for 4-stage explicit Runge-Kutta.",
+    "Ralston4",
+    references = "@article{ralston1962runge,
+    title={Runge-Kutta methods with minimum error bounds},
+    author={Ralston, Anthony},
+    journal={Mathematics of Computation},
+    volume={16},
+    number={80},
+    pages={431--437},
+    year={1962}
+    }"
+)
+Base.@kwdef struct Ralston4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
+    stage_limiter!::StageLimiter = trivial_limiter!
+    step_limiter!::StepLimiter = trivial_limiter!
+    thread::Thread = Serial()
+end
+
+@doc explicit_rk_docstring(
+    "5th order method.", "MSRK5",
+    references = "Misha Stepanov - https://arxiv.org/pdf/2202.08443.pdf : Figure 3."
+)
 Base.@kwdef struct MSRK5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function MSRK5(stage_limiter!, step_limiter! = trivial_limiter!)
-    MSRK5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("6th order method.", "MSRK6",
-    references = "Misha Stepanov - https://arxiv.org/pdf/2202.08443.pdf : Table4")
+@doc explicit_rk_docstring(
+    "6th order method.", "MSRK6",
+    references = "Misha Stepanov - https://arxiv.org/pdf/2202.08443.pdf : Table4"
+)
 Base.@kwdef struct MSRK6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function MSRK6(stage_limiter!, step_limiter! = trivial_limiter!)
-    MSRK6(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("6-stage Pseudo-Symplectic method.", "PSRK4p7q6",
+@doc explicit_rk_docstring(
+    "6-stage Pseudo-Symplectic method.", "PSRK4p7q6",
     references = "@article{Aubry1998,
     author = {A. Aubry and P. Chartier},
     journal = {BIT Numer. Math.},
@@ -361,14 +378,16 @@ end
     year = {2017},
     issn = {0021-9991},
     doi = {https://doi.org/10.1016/j.jcp.2016.10.040},
-    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}")
+    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}"
+)
 Base.@kwdef struct PSRK4p7q6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("4-stage Pseudo-Symplectic method.", "PSRK3p5q4",
+@doc explicit_rk_docstring(
+    "4-stage Pseudo-Symplectic method.", "PSRK3p5q4",
     references = "@article{Aubry1998,
     author = {A. Aubry and P. Chartier},
     journal = {BIT Numer. Math.},
@@ -379,14 +398,16 @@ end
     title = {Explicit {R}unge–{K}utta schemes for incompressible flow with improved energy-conservation properties},
     journal = {J. Comput. Phys.},
     year = {2017},
-    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}")
+    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}"
+)
 Base.@kwdef struct PSRK3p5q4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("5-stage Pseudo-Symplectic method.", "PSRK3p6q5",
+@doc explicit_rk_docstring(
+    "5-stage Pseudo-Symplectic method.", "PSRK3p6q5",
     references = "@article{Aubry1998,
     author = {A. Aubry and P. Chartier},
     journal = {BIT Numer. Math.},
@@ -397,14 +418,16 @@ end
     title = {Explicit {R}unge–{K}utta schemes for incompressible flow with improved energy-conservation properties},
     journal = {J. Comput. Phys.},
     year = {2017},
-    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}")
+    author = {F. Capuano and G. Coppola and L. Rández and L. {de Luca}},}"
+)
 Base.@kwdef struct PSRK3p6q5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("5th order method.",
+@doc explicit_rk_docstring(
+    "5th order method.",
     "Stepanov5",
     references = "@article{Stepanov2021Embedded5,
     title={Embedded (4, 5) pairs of explicit 7-stage Runge–Kutta methods with FSAL property},
@@ -412,19 +435,17 @@ end
     journal={Calcolo},
     year={2021},
     volume={59}
-    }")
+    }"
+)
 Base.@kwdef struct Stepanov5{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Stepanov5(stage_limiter!, step_limiter! = trivial_limiter!)
-    Stepanov5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("5th order method suited for SIR-type epidemic models.",
+@doc explicit_rk_docstring(
+    "5th order method suited for SIR-type epidemic models.",
     "SIR54",
     references = "@article{Kovalnogov2020RungeKuttaPS,
     title={Runge–Kutta pairs suited for SIR‐type epidemic models},
@@ -433,19 +454,17 @@ end
     year={2020},
     volume={44},
     pages={5210 - 5216}
-    }")
+    }"
+)
 Base.@kwdef struct SIR54{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function SIR54(stage_limiter!, step_limiter! = trivial_limiter!)
-    SIR54(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("2nd order, 2-stage Method with optimal parameters.",
+@doc explicit_rk_docstring(
+    "2nd order, 2-stage Method with optimal parameters.",
     "Alshina2",
     references = "@article{Alshina2008,
     doi = {10.1134/s0965542508030068},
@@ -459,19 +478,17 @@ end
     author = {E. A. Alshina and E. M. Zaks and N. N. Kalitkin},
     title = {Optimal first- to sixth-order accurate Runge-Kutta schemes},
     journal = {Computational Mathematics and Mathematical Physics}
-    }")
+    }"
+)
 Base.@kwdef struct Alshina2{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Alshina2(stage_limiter!, step_limiter! = trivial_limiter!)
-    Alshina2(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("3rd order, 3-stage Method with optimal parameters.",
+@doc explicit_rk_docstring(
+    "3rd order, 3-stage Method with optimal parameters.",
     "Alshina3",
     references = "@article{Alshina2008,
     doi = {10.1134/s0965542508030068},
@@ -485,19 +502,17 @@ end
     author = {E. A. Alshina and E. M. Zaks and N. N. Kalitkin},
     title = {Optimal first- to sixth-order accurate Runge-Kutta schemes},
     journal = {Computational Mathematics and Mathematical Physics}
-    }")
+    }"
+)
 Base.@kwdef struct Alshina3{StageLimiter, StepLimiter, Thread} <:
-                   OrdinaryDiffEqAdaptiveAlgorithm
+    OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Alshina3(stage_limiter!, step_limiter! = trivial_limiter!)
-    Alshina3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
-@doc explicit_rk_docstring("6th order, 7-stage Method with optimal parameters.",
+@doc explicit_rk_docstring(
+    "6th order, 7-stage Method with optimal parameters.",
     "Alshina6",
     references = "@article{Alshina2008,
     doi = {10.1134/s0965542508030068},
@@ -511,13 +526,18 @@ end
     author = {E. A. Alshina and E. M. Zaks and N. N. Kalitkin},
     title = {Optimal first- to sixth-order accurate Runge-Kutta schemes},
     journal = {Computational Mathematics and Mathematical Physics}
-    }")
+    }"
+)
 Base.@kwdef struct Alshina6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
-# for backwards compatibility
-function Alshina6(stage_limiter!, step_limiter! = trivial_limiter!)
-    Alshina6(stage_limiter!, step_limiter!, False())
-end
+
+OrdinaryDiffEqCore.has_stage_limiter(
+    ::Union{
+        Alshina2, Alshina3, Alshina6, Anas5, BS3, BS5, DP5, Euler, FRK65, Heun,
+        MSRK5, MSRK6, Midpoint, OwrenZen3, OwrenZen4, OwrenZen5, PSRK3p5q4, PSRK3p6q5,
+        PSRK4p7q6, RK4, RKM, RKO65, Ralston, Ralston4, SIR54, Stepanov5,
+    },
+) = true

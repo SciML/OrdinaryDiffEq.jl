@@ -1,25 +1,3 @@
-struct DefaultInit <: DiffEqBase.DAEInitializationAlgorithm end
-
-struct ShampineCollocationInit{T, F} <: DiffEqBase.DAEInitializationAlgorithm
-    initdt::T
-    nlsolve::F
-end
-function ShampineCollocationInit(; initdt = nothing, nlsolve = nothing)
-    ShampineCollocationInit(initdt, nlsolve)
-end
-function ShampineCollocationInit(initdt)
-    ShampineCollocationInit(; initdt = initdt, nlsolve = nothing)
-end
-
-struct BrownFullBasicInit{T, F} <: DiffEqBase.DAEInitializationAlgorithm
-    abstol::T
-    nlsolve::F
-end
-function BrownFullBasicInit(; abstol = 1e-10, nlsolve = nothing)
-    BrownFullBasicInit(abstol, nlsolve)
-end
-BrownFullBasicInit(abstol) = BrownFullBasicInit(; abstol = abstol, nlsolve = nothing)
-
 ## Notes
 
 #=
@@ -35,103 +13,124 @@ variable, then the system is not Index 1!
 
 ## Expansion
 
-function DiffEqBase.initialize_dae!(integrator::ODEIntegrator,
-        initializealg = integrator.initializealg)
-    _initialize_dae!(integrator, integrator.sol.prob,
+function SciMLBase.initialize_dae!(
+        integrator::ODEIntegrator,
+        initializealg = integrator.initializealg
+    )
+    return _initialize_dae!(
+        integrator, integrator.sol.prob,
         initializealg,
-        Val(DiffEqBase.isinplace(integrator.sol.prob)))
+        Val(SciMLBase.isinplace(integrator.sol.prob))
+    )
 end
 
-## Default algorithms
+## Default algorithm is CheckInit
+## Changed in v7--previously was BrownFullBasicInit or ShampineCollocationInit
 
-function _initialize_dae!(integrator, prob::ODEProblem,
-        alg::DefaultInit, x::Union{Val{true}, Val{false}})
-    if SciMLBase.has_initializeprob(prob.f)
-        _initialize_dae!(integrator, prob,
-            OverrideInit(integrator.opts.abstol), x)
-    elseif !applicable(_initialize_dae!, integrator, prob,
-        BrownFullBasicInit(integrator.opts.abstol), x)
-        error("`OrdinaryDiffEqNonlinearSolve` is not loaded, which is required for the default initialization algorithm (`BrownFullBasicInit` or `ShampineCollocationInit`). To solve this problem, either do `using OrdinaryDiffEqNonlinearSolve` or pass `initializealg = CheckInit()` to the `solve` function. This second option requires consistent `u0`.")
+"""
+    _initialize_dae!(integrator, prob, alg, ::Val{iip})
+
+Run the DAE / mass-matrix initialization: adjust `u0` (and `du0`) so the algebraic
+constraints and initialization equations of `prob` are satisfied to tolerance,
+using the initialization algorithm `alg` (e.g. `CheckInit`, `BrownFullBasicInit`,
+`OverrideInit`). `Val{iip}` selects the in-place branch.
+"""
+function _initialize_dae!(
+        integrator::ODEIntegrator, prob::Union{ODEProblem, DAEProblem},
+        alg::DefaultInit, x::Union{Val{true}, Val{false}}
+    )
+    return if SciMLBase.has_initializeprob(prob.f)
+        _initialize_dae!(
+            integrator, prob,
+            OverrideInit(integrator.opts.abstol), x
+        )
     else
-        _initialize_dae!(integrator, prob,
-            BrownFullBasicInit(integrator.opts.abstol), x)
+        _initialize_dae!(
+            integrator, prob,
+            CheckInit(), x
+        )
     end
 end
 
-function _initialize_dae!(integrator, prob::DAEProblem,
-        alg::DefaultInit, x::Union{Val{true}, Val{false}})
-    if SciMLBase.has_initializeprob(prob.f)
-        _initialize_dae!(integrator, prob,
-            OverrideInit(integrator.opts.abstol), x)
-    elseif !applicable(_initialize_dae!, integrator, prob,
-        BrownFullBasicInit(), x) &&
-           !applicable(_initialize_dae!,
-        integrator, prob, ShampineCollocationInit(), x)
-        error("`OrdinaryDiffEqNonlinearSolve` is not loaded, which is required for the default initialization algorithm (`BrownFullBasicInit` or `ShampineCollocationInit`). To solve this problem, either do `using OrdinaryDiffEqNonlinearSolve` or pass `initializealg = CheckInit()` to the `solve` function. This second option requires consistent `u0`.")
-    elseif prob.differential_vars === nothing
-        _initialize_dae!(integrator, prob,
-            ShampineCollocationInit(), x)
-    else
-        _initialize_dae!(integrator, prob,
-            BrownFullBasicInit(integrator.opts.abstol), x)
-    end
-end
-
-function _initialize_dae!(integrator, prob::DiscreteProblem,
-        alg::DefaultInit, x::Union{Val{true}, Val{false}})
-    if SciMLBase.has_initializeprob(prob.f)
+function _initialize_dae!(
+        integrator, prob::DiscreteProblem,
+        alg::DefaultInit, x::Union{Val{true}, Val{false}}
+    )
+    return if SciMLBase.has_initializeprob(prob.f)
         # integrator.opts.abstol is `false` for `DiscreteProblem`.
-        _initialize_dae!(integrator, prob, OverrideInit(one(eltype(prob.u0)) * 1e-12), x)
+        _initialize_dae!(integrator, prob, OverrideInit(one(eltype(prob.u0)) * 1.0e-12), x)
     end
 end
 
 ## Nonlinear Solver Defaulting
 
 ## If an alg is given use it
-default_nlsolve(alg, isinplace, u, initprob, autodiff = false) = alg
+default_nlsolve(alg, isinplace, u, initprob, autodiff = false, chunksize = Val(0)) = alg
 
 ## If the initialization is trivial just use nothing alg
+"""
+    default_nlsolve(alg, isinplace, u, initprob, autodiff = false, chunksize = Val(0))
+
+Return the nonlinear solver to use for a DAE-initialization problem `initprob`. If
+`alg` is already a concrete nonlinear-solve algorithm it is returned as-is;
+otherwise a sensible default is constructed from the arguments.
+"""
 function default_nlsolve(
-        ::Nothing, isinplace::Val{true}, u::Nothing, ::AbstractNonlinearProblem, autodiff = false)
-    nothing
+        ::Nothing, isinplace::Val{true}, u::Nothing, ::AbstractNonlinearProblem,
+        autodiff = false, chunksize = Val(0)
+    )
+    return nothing
 end
 
 function default_nlsolve(
-        ::Nothing, isinplace::Val{true}, u::Nothing, ::NonlinearLeastSquaresProblem, autodiff = false)
-    nothing
+        ::Nothing, isinplace::Val{true}, u::Nothing, ::NonlinearLeastSquaresProblem,
+        autodiff = false, chunksize = Val(0)
+    )
+    return nothing
 end
 
 function default_nlsolve(
-        ::Nothing, isinplace::Val{false}, u::Nothing, ::AbstractNonlinearProblem, autodiff = false)
-    nothing
+        ::Nothing, isinplace::Val{false}, u::Nothing, ::AbstractNonlinearProblem,
+        autodiff = false, chunksize = Val(0)
+    )
+    return nothing
 end
 
 function default_nlsolve(
         ::Nothing, isinplace::Val{false}, u::Nothing,
-        ::NonlinearLeastSquaresProblem, autodiff = false)
-    nothing
+        ::NonlinearLeastSquaresProblem, autodiff = false, chunksize = Val(0)
+    )
+    return nothing
 end
 
 function OrdinaryDiffEqCore.default_nlsolve(
-        ::Nothing, isinplace, u, ::AbstractNonlinearProblem, autodiff = false)
+        ::Nothing, isinplace, u, ::AbstractNonlinearProblem, autodiff = false,
+        chunksize = Val(0)
+    )
     error("This ODE requires a DAE initialization and thus a nonlinear solve but no nonlinear solve has been loaded. To solve this problem, do `using OrdinaryDiffEqNonlinearSolve` or pass a custom `nlsolve` choice into the `initializealg`.")
 end
 
 function OrdinaryDiffEqCore.default_nlsolve(
-        ::Nothing, isinplace, u, ::NonlinearLeastSquaresProblem, autodiff = false)
+        ::Nothing, isinplace, u, ::NonlinearLeastSquaresProblem, autodiff = false,
+        chunksize = Val(0)
+    )
     error("This ODE requires a DAE initialization and thus a nonlinear solve but no nonlinear solve has been loaded. To solve this problem, do `using OrdinaryDiffEqNonlinearSolve` or pass a custom `nlsolve` choice into the `initializealg`.")
 end
 
 ## NoInit
 
-function _initialize_dae!(integrator, prob::AbstractDEProblem,
-        alg::NoInit, x::Union{Val{true}, Val{false}})
+function _initialize_dae!(
+        integrator, prob::AbstractDEProblem,
+        alg::NoInit, x::Union{Val{true}, Val{false}}
+    )
 end
 
 ## OverrideInit
 
-function _initialize_dae!(integrator, prob::AbstractDEProblem,
-        alg::OverrideInit, isinplace::Union{Val{true}, Val{false}})
+function _initialize_dae!(
+        integrator, prob::AbstractDEProblem,
+        alg::OverrideInit, isinplace::Union{Val{true}, Val{false}}
+    )
     initializeprob = prob.f.initialization_data.initializeprob
 
     # If it doesn't have autodiff, assume it comes from symbolic system like ModelingToolkit
@@ -148,9 +147,11 @@ function _initialize_dae!(integrator, prob::AbstractDEProblem,
 
     nlsolve_alg = default_nlsolve(alg.nlsolve, isinplace, iu0, initializeprob, isAD)
 
-    u0, p, success = SciMLBase.get_initial_values(
+    u0, p,
+        success = SciMLBase.get_initial_values(
         prob, integrator, prob.f, alg, isinplace; nlsolve_alg,
-        abstol = integrator.opts.abstol, reltol = integrator.opts.reltol)
+        integrator.opts.abstol, integrator.opts.reltol
+    )
 
     if isinplace === Val{true}()
         integrator.u .= u0
@@ -164,15 +165,20 @@ function _initialize_dae!(integrator, prob::AbstractDEProblem,
     @reset sol.prob.p = integrator.p
     integrator.sol = sol
 
-    if !success
-        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol,
-            ReturnCode.InitialFailure)
+    return if !success
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
     end
 end
 
 ## CheckInit
-function _initialize_dae!(integrator, prob::AbstractDEProblem, alg::CheckInit,
-        isinplace::Union{Val{true}, Val{false}})
-    SciMLBase.get_initial_values(
-        prob, integrator, prob.f, alg, isinplace; abstol = integrator.opts.abstol)
+function _initialize_dae!(
+        integrator, prob::AbstractDEProblem, alg::CheckInit,
+        isinplace::Union{Val{true}, Val{false}}
+    )
+    return SciMLBase.get_initial_values(
+        prob, integrator, prob.f, alg, isinplace; integrator.opts.abstol
+    )
 end

@@ -1,26 +1,29 @@
 function initialize!(integrator, cache::DImplicitEulerConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    integrator.k[1] = integrator.du
+    return integrator.k[1] = integrator.du
 end
 
 function initialize!(integrator, cache::DImplicitEulerCache)
     integrator.kshortsize = 2
-    @unpack k₁, k₂ = cache
+    (; k₁, k₂) = cache
     resize!(integrator.k, integrator.kshortsize)
     integrator.k .= [k₁, k₂]
     integrator.k[1] .= integrator.du
-    nothing
+    return nothing
 end
 
-@muladd function perform_step!(integrator, cache::DImplicitEulerConstantCache,
-        repeat_step = false)
-    @unpack t, dt, uprev, u, f, p = integrator
-    @unpack nlsolver = cache
+@muladd function perform_step!(
+        integrator, cache::DImplicitEulerConstantCache,
+        repeat_step = false
+    )
+    (; t, dt, uprev, u, f, p) = integrator
+    (; nlsolver) = cache
 
     nlsolver.z = zero(u)
     nlsolver.tmp = zero(u)
     nlsolver.γ = 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     u = uprev + z
@@ -39,12 +42,14 @@ end
         r = c * dt^2 # by mean value theorem 2nd DD equals y''(s)/2 for some s
 
         tmp = r *
-              integrator.opts.internalnorm.((u - uprev) / dt1 - (uprev - uprev2) / dt2, t)
-        atmp = calculate_residuals(tmp, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+            integrator.opts.internalnorm.((u - uprev) / dt1 - (uprev - uprev2) / dt2, t)
+        atmp = calculate_residuals(
+            tmp, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     else
-        integrator.EEst = 1
+        OrdinaryDiffEqCore.set_EEst!(integrator, 1)
     end
 
     integrator.u = u
@@ -57,17 +62,18 @@ end
 end
 
 @muladd function perform_step!(integrator, cache::DImplicitEulerCache, repeat_step = false)
-    @unpack t, dt, uprev, du, u, f, p = integrator
-    @unpack atmp, nlsolver = cache
-    @unpack tmp = nlsolver
+    (; t, dt, uprev, du, u, f, p) = integrator
+    (; atmp, nlsolver) = cache
+    (; tmp) = nlsolver
 
     @. nlsolver.z = false
     @. nlsolver.tmp = false
     nlsolver.γ = 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
-    @.. broadcast=false u=uprev + z
-    @.. broadcast=false du=z * inv(dt)
+    @.. broadcast = false u = uprev + z
+    @.. broadcast = false du = z * inv(dt)
 
     if integrator.opts.adaptive && integrator.success_iter > 0
         # local truncation error (LTE) bound by dt^2/2*max|y''(t)|
@@ -82,14 +88,17 @@ end
         c = 7 / 12 # default correction factor in SPICE (LTE overestimated by DD)
         r = c * dt^2 # by mean value theorem 2nd DD equals y''(s)/2 for some s
 
-        @.. broadcast=false tmp=r * integrator.opts.internalnorm(
+        @.. broadcast = false tmp = r * integrator.opts.internalnorm(
             (u - uprev) / dt1 -
-            (uprev - uprev2) / dt2, t)
-        calculate_residuals!(atmp, tmp, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+                (uprev - uprev2) / dt2, t
+        )
+        calculate_residuals!(
+            atmp, tmp, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     else
-        integrator.EEst = 1
+        OrdinaryDiffEqCore.set_EEst!(integrator, 1)
     end
 
     if integrator.opts.calck
@@ -101,18 +110,22 @@ end
 function initialize!(integrator, cache::DABDF2ConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    integrator.k[1] = integrator.du
+    return integrator.k[1] = integrator.du
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
-    @unpack t, f, p = integrator
-    @unpack dtₙ₋₁, nlsolver = cache
+    (; t, f, p) = integrator
+    (; dtₙ₋₁, nlsolver) = cache
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
-    if integrator.iter == 1 && !integrator.u_modified
+    if integrator.iter == 1 && !integrator.derivative_discontinuity
         cache.dtₙ₋₁ = dtₙ
         perform_step!(integrator, cache.eulercache, repeat_step)
-        integrator.fsalfirst = @.. broadcast=false (integrator.u - integrator.uprev)/dtₙ
+        integrator.fsalfirst = @.. broadcast = false (integrator.u - integrator.uprev) / dtₙ
+        # DImplicitEuler is not FSAL and leaves integrator.fsallast stale, but DABDF2 is
+        # FSAL: the next step copies fsallast into fsalfirst. Seed fsallast with the
+        # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
+        integrator.fsallast = integrator.fsalfirst
         cache.fsalfirstprev = integrator.fsalfirst
         return
     end
@@ -122,7 +135,8 @@ end
     c1 = ρ^2 / (1 + 2ρ)
 
     nlsolver.γ = (1 + ρ) / (1 + 2ρ)
-    nlsolver.α = 1 // 1
+    nlsolver.α = Int64(1) // 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
 
     nlsolver.z = zero(uₙ)
 
@@ -131,26 +145,30 @@ end
     nlsolvefail(nlsolver) && return
 
     uₙ = uₙ₋₁ + z
-    integrator.fsallast = @.. broadcast=false z/dtₙ
+    integrator.du = du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dtₙ)
+    # fsallast is the BDF2 derivative duₙ (matching fsalfirst = duₙ₋₁), not the chord
+    # slope z/dtₙ; the latter makes the LTE second-difference estimate inconsistent.
+    integrator.fsallast = du
 
     if integrator.opts.adaptive
         tmp = integrator.fsallast - (1 + dtₙ / dtₙ₋₁) * integrator.fsalfirst +
-              (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
+            (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
         est = (dtₙ₋₁ + dtₙ) / 6 * tmp
-        atmp = calculate_residuals(est, uₙ₋₁, uₙ, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        atmp = calculate_residuals(
+            est, uₙ₋₁, uₙ, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     ################################### Finalize
 
-    if integrator.EEst < one(integrator.EEst)
+    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.fsalfirstprev = integrator.fsalfirst
         cache.dtₙ₋₁ = dtₙ
     end
 
     integrator.u = uₙ
-    integrator.du = du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dtₙ)
 
     if integrator.opts.calck
         integrator.k[2] = integrator.k[1]
@@ -161,23 +179,27 @@ end
 
 function initialize!(integrator, cache::DABDF2Cache)
     integrator.kshortsize = 2
-    @unpack k₁, k₂ = cache.eulercache
+    (; k₁, k₂) = cache.eulercache
     resize!(integrator.k, integrator.kshortsize)
     integrator.k .= [k₁, k₂]
     integrator.k[1] .= integrator.du
-    nothing
+    return nothing
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2Cache, repeat_step = false)
-    @unpack t, dt, du, f, p = integrator
-    @unpack atmp, dtₙ₋₁, nlsolver = cache
-    @unpack z, tmp = nlsolver
+    (; t, dt, du, f, p) = integrator
+    (; atmp, dtₙ₋₁, nlsolver) = cache
+    (; z, tmp) = nlsolver
     uₙ, uₙ₋₁, uₙ₋₂, dtₙ = integrator.u, integrator.uprev, integrator.uprev2, integrator.dt
 
-    if integrator.iter == 1 && !integrator.u_modified
+    if integrator.iter == 1 && !integrator.derivative_discontinuity
         cache.dtₙ₋₁ = dtₙ
         perform_step!(integrator, cache.eulercache, repeat_step)
-        @.. broadcast=false integrator.fsalfirst=(uₙ - uₙ₋₁) / dt
+        @.. broadcast = false integrator.fsalfirst = (uₙ - uₙ₋₁) / dt
+        # DImplicitEuler is not FSAL and leaves integrator.fsallast stale, but DABDF2 is
+        # FSAL: the next step copies fsallast into fsalfirst. Seed fsallast with the
+        # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
+        @.. broadcast = false integrator.fsallast = integrator.fsalfirst
         cache.fsalfirstprev .= integrator.fsalfirst
         return
     end
@@ -187,106 +209,130 @@ end
     c1 = ρ^2 / (1 + 2ρ)
 
     nlsolver.γ = (1 + ρ) / (1 + 2ρ)
-    nlsolver.α = 1 // 1
-    @.. broadcast=false nlsolver.tmp=-c1 * uₙ₋₁ + c1 * uₙ₋₂
+    nlsolver.α = Int64(1) // 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
+    @.. broadcast = false nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
     nlsolver.z .= zero(eltype(z))
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
 
-    @.. broadcast=false uₙ=uₙ₋₁ + z
-    @.. broadcast=false du=(nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
+    @.. broadcast = false uₙ = uₙ₋₁ + z
+    @.. broadcast = false du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
 
-    @.. broadcast=false integrator.fsallast=du
+    @.. broadcast = false integrator.fsallast = du
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
-        btilde0 = (dtₙ₋₁ + dtₙ) * 1 // 6
+        btilde0 = (dtₙ₋₁ + dtₙ) * Int64(1) // 6
         btilde1 = 1 + ρ
         btilde2 = ρ
-        @.. broadcast=false tmp=btilde0 *
-                                (integrator.fsallast - btilde1 * integrator.fsalfirst +
-                                 btilde2 * cache.fsalfirstprev)
-        calculate_residuals!(atmp, tmp, uₙ₋₁, uₙ, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        @.. broadcast = false tmp = btilde0 *
+            (
+            integrator.fsallast - btilde1 * integrator.fsalfirst +
+                btilde2 * cache.fsalfirstprev
+        )
+        calculate_residuals!(
+            atmp, tmp, uₙ₋₁, uₙ, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     ################################### Finalize
 
-    if integrator.EEst < one(integrator.EEst)
-        @.. broadcast=false cache.fsalfirstprev=integrator.fsalfirst
+    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
+        @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
         cache.dtₙ₋₁ = dtₙ
     end
     return
 end
 
-function initialize!(integrator, cache::DFBDFConstantCache)
-    integrator.kshortsize = 2
+function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {max_order}
+    integrator.kshortsize = max_order + 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    integrator.fsalfirst = integrator.f(integrator.du, integrator.uprev, integrator.p,
-        integrator.t) # Pre-start fsal
+    integrator.fsalfirst = integrator.f(
+        integrator.du, integrator.uprev, integrator.p,
+        integrator.t
+    ) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    # Avoid undefined entries if k is an array of arrays
+    # k[1..max_order+1] = solution values at fixed Chebyshev reference nodes
     integrator.fsallast = zero(integrator.fsalfirst)
-    integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast
+    for i in 1:(max_order + 1)
+        integrator.k[i] = zero(integrator.fsalfirst)
+    end
 
-    u_modified = integrator.u_modified
-    integrator.u_modified = true
+    derivative_discontinuity = integrator.derivative_discontinuity
+    integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    integrator.u_modified = u_modified
+    return integrator.derivative_discontinuity = derivative_discontinuity
 end
 
-function perform_step!(integrator, cache::DFBDFConstantCache{max_order},
-        repeat_step = false) where {max_order}
-    @unpack ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, weights, ts_tmp, iters_from_event, nconsteps = cache
-    @unpack t, dt, u, f, p, uprev = integrator
+function perform_step!(
+        integrator, cache::DFBDFConstantCache{max_order},
+        repeat_step = false
+    ) where {max_order}
+    (;
+        ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
+        ts_tmp, iters_from_event, nconsteps,
+    ) = cache
+    (; t, dt, u, f, p, uprev) = integrator
 
     k = order
     reinitFBDF!(integrator, cache)
+
+    # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
+    # using actual (variable) theta nodes. No need to fill integrator.k.
+    n_pred = k + 1
+    pred_thetas = Vector{typeof(t)}(undef, n_pred)
     cache.u₀ = zero(u)
     if iters_from_event >= 1
-        cache.u₀ = calc_Lagrange_interp(k, weights, t + dt, ts, u_history, cache.u₀)
+        for j in 1:n_pred
+            pred_thetas[j] = (ts[j] - t) / dt
+        end
+        cache.u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     else
         cache.u₀ = u
     end
     markfirststage!(nlsolver)
-    equi_ts = zeros(k - 1)
-    for i in 1:(k - 1)
-        equi_ts[i] = t - dt * i
-    end
 
-    fill!(u_corrector, zero(eltype(u)))
+    # Corrector: evaluate Lagrange interpolant at equidistant past points
     if u isa Number
-        for i in 1:(k - 1)
-            u_corrector[i] = calc_Lagrange_interp(k, weights, equi_ts[i], ts, u_history,
-                u_corrector[i])
+        fill!(u_corrector, zero(eltype(u)))
+    else
+        for i in eachindex(u_corrector)
+            u_corrector[i] = zero(u_corrector[i])
+        end
+    end
+    if u isa Number
+        if iters_from_event >= 1
+            for i in 1:(k - 1)
+                u_corrector[i] = _eval_lagrange_oop(
+                    oftype(t, -i), pred_thetas, u_history, n_pred
+                )
+            end
         end
         tmp = uprev * bdf_coeffs[k, 2]
         for i in 1:(k - 1)
             tmp += u_corrector[i] * bdf_coeffs[k, i + 2]
         end
     else
-        for i in 1:(k - 1)
-            @.. broadcast=false @views u_corrector[:, i] = $calc_Lagrange_interp(
-                k, weights,
-                equi_ts[i],
-                ts,
-                u_history,
-                u_corrector[:,
-                    i])
+        if iters_from_event >= 1
+            for i in 1:(k - 1)
+                u_corrector[i] = _eval_lagrange_oop(
+                    oftype(t, -i), pred_thetas, u_history, n_pred
+                )
+            end
         end
         tmp = uprev * bdf_coeffs[k, 2]
-        vc = _vec(tmp)
         for i in 1:(k - 1)
-            vc += @.. broadcast=false u_corrector[:, i]*bdf_coeffs[k, i + 2]
+            tmp = @.. broadcast = false tmp + u_corrector[i] * bdf_coeffs[k, i + 2]
         end
-        tmp = reshape(vc, size(tmp))
     end
 
     nlsolver.tmp = tmp + cache.u₀
     nlsolver.z = zero(nlsolver.z)
     nlsolver.γ = bdf_coeffs[k, 1]
-    nlsolver.α = 1 // 1
+    nlsolver.α = Int64(1) // 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     u = z + cache.u₀
@@ -314,34 +360,43 @@ function perform_step!(integrator, cache::DFBDFConstantCache{max_order},
             ts_tmp[i + 1] = ts[i]
         end
         ts_tmp[1] = t + dt
-        atmp = calculate_residuals(_vec(lte), _vec(uprev), _vec(u), integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        atmp = calculate_residuals(
+            lte, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
 
         terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
         atmp = calculate_residuals(
-            _vec(terk), _vec(uprev), _vec(u), integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t)
+            terk, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
         cache.terk = integrator.opts.internalnorm(atmp, t)
 
         if k > 1
             terkm1 = estimate_terk(integrator, cache, k, Val(max_order), u)
-            atmp = calculate_residuals(_vec(terkm1), _vec(uprev), _vec(u),
+            atmp = calculate_residuals(
+                terkm1, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkm1 = integrator.opts.internalnorm(atmp, t)
         end
         if k > 2
             terkm2 = estimate_terk(integrator, cache, k - 1, Val(max_order), u)
-            atmp = calculate_residuals(_vec(terkm2), _vec(uprev), _vec(u),
+            atmp = calculate_residuals(
+                terkm2, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkm2 = integrator.opts.internalnorm(atmp, t)
         end
-        if nconsteps > k + 1 && k < max_order
-            atmp = calculate_residuals(_vec(terkp1), _vec(uprev), _vec(u),
+        if cache.qwait == 0 && k < max_order
+            atmp = calculate_residuals(
+                terkp1, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkp1 = integrator.opts.internalnorm(atmp, t)
         else
             cache.terkp1 = zero(cache.terk)
@@ -349,62 +404,92 @@ function perform_step!(integrator, cache::DFBDFConstantCache{max_order},
     end
     integrator.u = u
     integrator.fsallast = integrator.du = (nlsolver.α * z + nlsolver.tmp) *
-                                          inv(nlsolver.γ * dt)
+        inv(nlsolver.γ * dt)
+    if integrator.opts.calck
+        # Store dense output: resample Lagrange interpolant at Chebyshev nodes
+        n = min(k + 1, max_order + 1)
+        calck_thetas = Vector{typeof(t)}(undef, n)
+        calck_thetas[1] = one(t)
+        for j in 1:min(k, max_order)
+            calck_thetas[1 + j] = (ts[j] - t) / dt
+        end
+        calck_values = Vector{typeof(u)}(undef, n)
+        calck_values[1] = u isa Number ? u : copy(u)
+        for j in 1:min(k, max_order)
+            calck_values[1 + j] = u isa Number ? u_history[j] : copy(u_history[j])
+        end
+        _resample_at_chebyshev!(integrator.k, calck_values, calck_thetas, n)
+        for j in (n + 1):(max_order + 1)
+            integrator.k[j] = zero(u)
+        end
+    end
+    return nothing
 end
 
-function initialize!(integrator, cache::DFBDFCache)
-    integrator.kshortsize = 2
+function initialize!(integrator, cache::DFBDFCache{max_order}) where {max_order}
+    integrator.kshortsize = max_order + 1
 
     resize!(integrator.k, integrator.kshortsize)
-    integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast
-    #integrator.f(integrator.fsalfirst, integrator.du, integrator.uprev, integrator.p, integrator.t) # For the interpolation, needs k at the updated point
-    #OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    for i in 1:(max_order + 1)
+        integrator.k[i] = cache.dense[i]
+    end
 
-    u_modified = integrator.u_modified
-    integrator.u_modified = true
+    derivative_discontinuity = integrator.derivative_discontinuity
+    integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    integrator.u_modified = u_modified
+    return integrator.derivative_discontinuity = derivative_discontinuity
 end
 
-function perform_step!(integrator, cache::DFBDFCache{max_order},
-        repeat_step = false) where {max_order}
-    @unpack ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, weights, terk_tmp, terkp1_tmp, atmp, tmp, equi_ts, u₀, ts_tmp = cache
-    @unpack t, dt, u, f, p, uprev = integrator
+function perform_step!(
+        integrator, cache::DFBDFCache{max_order},
+        repeat_step = false
+    ) where {max_order}
+    (;
+        ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
+        terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
+    ) = cache
+    (; t, dt, u, f, p, uprev) = integrator
 
     reinitFBDF!(integrator, cache)
     k = order
-    @.. broadcast=false u₀=zero(u)
+
+    # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
+    # using actual (variable) theta nodes. No need to fill integrator.k.
+    n_pred = k + 1
+    @.. broadcast = false u₀ = zero(u)
     if cache.iters_from_event >= 1
-        calc_Lagrange_interp!(k, weights, t + dt, ts, u_history, u₀)
+        for j in 1:n_pred
+            equi_ts[j] = (ts[j] - t) / dt
+        end
+        _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     else
-        @.. broadcast=false u₀=u
+        @.. broadcast = false u₀ = u
     end
     markfirststage!(nlsolver)
 
-    for i in 1:(k - 1)
-        equi_ts[i] = t - dt * i
+    # Corrector: evaluate Lagrange interpolant at equidistant past points
+    for h in u_corrector
+        fill!(h, zero(eltype(h)))
+    end
+    if cache.iters_from_event >= 1
+        for i in 1:(k - 1)
+            _eval_lagrange_iip!(u_corrector[i], oftype(t, -i), equi_ts, u_history, n_pred)
+        end
     end
 
-    fill!(u_corrector, zero(eltype(u)))
+    @.. broadcast = false tmp = uprev * bdf_coeffs[k, 2]
     for i in 1:(k - 1)
-        @views calc_Lagrange_interp!(k, weights, equi_ts[i], ts, u_history,
-            u_corrector[:, i])
+        @.. broadcast = false tmp += u_corrector[i] * bdf_coeffs[k, i + 2]
     end
 
-    @.. broadcast=false tmp=uprev * bdf_coeffs[k, 2]
-    vc = _vec(tmp)
-    for i in 1:(k - 1)
-        @.. broadcast=false @views vc += u_corrector[:, i] * bdf_coeffs[k, i + 2]
-    end
-
-    @.. broadcast=false nlsolver.tmp=tmp + u₀
-    @.. broadcast=false nlsolver.z=zero(eltype(nlsolver.z))
+    @.. broadcast = false nlsolver.tmp = tmp + u₀
+    @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
     nlsolver.γ = bdf_coeffs[k, 1]
-    nlsolver.α = 1 // 1
+    nlsolver.α = Int64(1) // 1
+    nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
-    @.. broadcast=false u=z + u₀
+    @.. broadcast = false u = z + u₀
 
     for j in 2:k
         r[j] = (1 - j)
@@ -413,54 +498,209 @@ function perform_step!(integrator, cache::DFBDFCache{max_order},
         end
     end
 
-    @.. broadcast=false terkp1_tmp=z
+    @.. broadcast = false terkp1_tmp = z
     for j in 1:(k + 1)
-        @.. broadcast=false terkp1_tmp*=j * dt / (t + dt - ts[j])
+        @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
     end
 
     lte = -1 / (1 + k)
     for j in 2:k
         lte -= (bdf_coeffs[k, j] // bdf_coeffs[k, 1]) * r[j]
     end
-    @.. broadcast=false terk_tmp=lte * terkp1_tmp
+    @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
-        @unpack abstol, reltol, internalnorm = integrator.opts
+        (; abstol, reltol, internalnorm) = integrator.opts
         for i in 1:(k + 1)
             ts_tmp[i + 1] = ts[i]
         end
         ts_tmp[1] = t + dt
-        calculate_residuals!(atmp, _vec(terk_tmp), _vec(uprev), _vec(u), abstol, reltol,
-            internalnorm, t)
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        calculate_residuals!(
+            atmp, terk_tmp, uprev, u, abstol, reltol,
+            internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         estimate_terk!(integrator, cache, k + 1, Val(max_order))
-        calculate_residuals!(atmp, _vec(terk_tmp), _vec(uprev), _vec(u), abstol, reltol,
-            internalnorm, t)
+        calculate_residuals!(
+            atmp, terk_tmp, uprev, u, abstol, reltol,
+            internalnorm, t
+        )
         cache.terk = integrator.opts.internalnorm(atmp, t)
 
         if k > 1
             estimate_terk!(integrator, cache, k, Val(max_order))
-            calculate_residuals!(atmp, _vec(terk_tmp), _vec(uprev), _vec(u),
+            calculate_residuals!(
+                atmp, terk_tmp, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkm1 = integrator.opts.internalnorm(atmp, t)
         end
         if k > 2
             estimate_terk!(integrator, cache, k - 1, Val(max_order))
-            calculate_residuals!(atmp, _vec(terk_tmp), _vec(uprev), _vec(u),
+            calculate_residuals!(
+                atmp, terk_tmp, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkm2 = integrator.opts.internalnorm(atmp, t)
         end
-        if cache.nconsteps > k + 1 && k < max_order
-            calculate_residuals!(atmp, _vec(terkp1_tmp), _vec(uprev), _vec(u),
+        if cache.qwait == 0 && k < max_order
+            calculate_residuals!(
+                atmp, terkp1_tmp, uprev, u,
                 integrator.opts.abstol, integrator.opts.reltol,
-                integrator.opts.internalnorm, t)
+                integrator.opts.internalnorm, t
+            )
             cache.terkp1 = integrator.opts.internalnorm(atmp, t)
         else
             cache.terkp1 = zero(cache.terkp1)
         end
     end
-    @.. broadcast=false integrator.fsallast=integrator.du = (nlsolver.α * z +
-                                                             nlsolver.tmp) *
-                                                            inv(nlsolver.γ * dt) #TODO Lorenz plot seems not smooth
+    @.. broadcast = false integrator.fsallast = integrator.du = (
+        nlsolver.α * z +
+            nlsolver.tmp
+    ) *
+        inv(nlsolver.γ * dt)
+    if integrator.opts.calck
+        # Store dense output: resample Lagrange interpolant at Chebyshev nodes.
+        # Use _resample_at_chebyshev_direct_iip! to read from u and u_history
+        # directly, avoiding scratch buffer type mismatches during AD.
+        n = min(k + 1, max_order + 1)
+        equi_ts[1] = one(eltype(equi_ts))
+        for j in 1:min(k, max_order)
+            equi_ts[1 + j] = (ts[j] - t) / dt
+        end
+        _resample_at_chebyshev_direct_iip!(integrator.k, u, u_history, equi_ts, n)
+        for j in (n + 1):(max_order + 1)
+            fill!(integrator.k[j], zero(eltype(u)))
+        end
+    end
+    return nothing
+end
+
+############################################ DNordsieckBDF
+# ================================================================= DAE stepping
+# The corrector solves  f((zn[1] + l1*acor)/dt, ypred + acor, p, t+dt) = 0.
+# `_compute_rhs!` for a `DAEFunction` forms `du = (tmp + α*z)*invγdt` and
+# `u = cache.u₀ + z`, so with α = 1, γ = 1/l1 (invγdt = l1/dt) it is enough to set
+# `tmp = zn[1]/l1` and `u₀ = ypred`; then `cj = l1/dt`, exactly IDA's leading
+# coefficient.
+function initialize!(integrator, cache::DNordsieckBDFCache)
+    reset_nordsieck_history!(cache)
+    integrator.kshortsize = cache.max_order_int + 1
+    resize!(integrator.k, integrator.kshortsize)
+    @inbounds for i in 1:(integrator.kshortsize)
+        integrator.k[i] = zero(integrator.u)
+    end
+    copyto!(integrator.fsalfirst, integrator.du)
+    return nothing
+end
+
+function initialize!(integrator, cache::DNordsieckBDFConstantCache)
+    reset_nordsieck_history!(cache)
+    integrator.kshortsize = cache.max_order_int + 1
+    integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
+    @inbounds for i in 1:(integrator.kshortsize)
+        integrator.k[i] = zero(integrator.u)
+    end
+    integrator.fsalfirst = integrator.du
+    return nothing
+end
+
+# For a DAE the derivative history comes from `integrator.du`, not from f.
+function nordsieck_start_dae!(integrator, cache, iip::Val{true})
+    (; uprev, dt) = integrator
+    zn = cache.zn
+    copyto!(zn[1], uprev)
+    @.. broadcast = false zn[2] = dt * integrator.du
+    @inbounds for j in 3:length(zn)
+        fill!(zn[j], zero(eltype(uprev)))
+    end
+    return _nordsieck_start_common!(cache, dt)
+end
+function nordsieck_start_dae!(integrator, cache, iip::Val{false})
+    (; uprev, dt) = integrator
+    zn = cache.zn
+    zn[1] = uprev
+    zn[2] = dt * integrator.du
+    @inbounds for j in 3:length(zn)
+        zn[j] = zero(uprev)
+    end
+    return _nordsieck_start_common!(cache, dt)
+end
+
+function perform_step!(integrator, cache::DNordsieckBDFCache, repeat_step = false)
+    (; t, dt, uprev, u, p) = integrator
+    iip = Val(true)
+    nlsolver = cache.nlsolver
+    nordsieck_needs_start(integrator, cache) &&
+        nordsieck_start_dae!(integrator, cache, iip)
+
+    nordsieck_prepare!(integrator, cache, iip)
+    nordsieck_predict!(cache, iip)
+    nordsieck_set_coeffs!(cache, dt)
+
+    zn = cache.zn
+    copyto!(cache.ypred, zn[1])
+    copyto!(cache.u₀, cache.ypred)
+    l1 = cache.l[2]
+
+    @.. broadcast = false nlsolver.tmp = zn[2] / l1
+    markfirststage!(nlsolver)
+    fill!(nlsolver.z, zero(eltype(nlsolver.z)))
+    nlsolver.γ = inv(l1)
+    nlsolver.α = one(l1)
+    nlsolver.method = COEFFICIENT_MULTISTEP
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    nlsolvefail(nlsolver) && return
+
+    @.. broadcast = false cache.acor = z
+    @.. broadcast = false u = cache.ypred + z
+    if integrator.opts.adaptive
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator,
+            cache.tq[2] * _nord_wrms(integrator, cache, cache.acor, uprev, u)
+        )
+    end
+    @.. broadcast = false integrator.fsallast = (zn[2] + l1 * cache.acor) / dt
+    _nordsieck_finish_fixed!(integrator, cache, iip)
+    return nothing
+end
+
+function perform_step!(integrator, cache::DNordsieckBDFConstantCache, repeat_step = false)
+    (; t, dt, uprev, p) = integrator
+    iip = Val(false)
+    nlsolver = cache.nlsolver
+    nordsieck_needs_start(integrator, cache) &&
+        nordsieck_start_dae!(integrator, cache, iip)
+
+    nordsieck_prepare!(integrator, cache, iip)
+    nordsieck_predict!(cache, iip)
+    nordsieck_set_coeffs!(cache, dt)
+
+    zn = cache.zn
+    cache.ypred = zn[1]
+    cache.u₀ = cache.ypred
+    l1 = cache.l[2]
+
+    nlsolver.tmp = @.. zn[2] / l1
+    markfirststage!(nlsolver)
+    nlsolver.z = zero(cache.ypred)
+    nlsolver.γ = inv(l1)
+    nlsolver.α = one(l1)
+    nlsolver.method = COEFFICIENT_MULTISTEP
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    nlsolvefail(nlsolver) && return
+
+    cache.acor = z
+    u = @.. cache.ypred + z
+    if integrator.opts.adaptive
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator,
+            cache.tq[2] * _nord_wrms(integrator, cache, cache.acor, uprev, u)
+        )
+    end
+    integrator.fsallast = @.. (zn[2] + l1 * cache.acor) / dt
+    integrator.u = u
+    _nordsieck_finish_fixed!(integrator, cache, iip)
+    return nothing
 end

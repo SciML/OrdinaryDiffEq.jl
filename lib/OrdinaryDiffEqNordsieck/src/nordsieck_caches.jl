@@ -1,6 +1,6 @@
 # TODO: Optimize cache size
 mutable struct AN5ConstantCache{zType, lType, dtsType, dType, tsit5Type} <:
-               OrdinaryDiffEqConstantCache
+    OrdinaryDiffEqConstantCache
     # `z` is the Nordsieck vector
     z::zType
     # `l` is used for the corrector iteration
@@ -19,10 +19,12 @@ mutable struct AN5ConstantCache{zType, lType, dtsType, dType, tsit5Type} <:
     order::Int
 end
 
-function alg_cache(alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     N = 5
     z = [zero(rate_prototype) for i in 1:(N + 1)]
     Δ = u
@@ -31,17 +33,18 @@ function alg_cache(alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
     c_LTE = c_conv = zero(tTypeNoUnits)
     dts = fill(zero(dt), 6)
     tsit5tab = Tsit5ConstantCache()
-    AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, Δ, tsit5tab, 1)
+    return AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, Δ, tsit5tab, 1)
 end
 
-mutable struct AN5Cache{uType, dType, rateType, zType, lType, dtsType, tsit5Type} <:
-               OrdinaryDiffEqMutableCache
+@cache mutable struct AN5Cache{
+        uType, uNoUnitsType, rateType, zType, lType, dtsType, tsit5Type,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
-    Δ::dType
+    Δ::uNoUnitsType
     # Error estimation
-    atmp::dType
+    atmp::uNoUnitsType
     fsalfirst::rateType
     ratetmp::rateType
     # `z` is the Nordsieck vector
@@ -58,12 +61,15 @@ mutable struct AN5Cache{uType, dType, rateType, zType, lType, dtsType, tsit5Type
     # `Tsit5` for the first step
     tsit5cache::tsit5Type
     order::Int
+    resize_restart::Bool
 end
 
-function alg_cache(alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     #################################################
     # Tsit5
     # Cannot alias pointers, since we have to use `k`s to start the Nordsieck vector
@@ -78,8 +84,10 @@ function alg_cache(alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    tsit5cache = Tsit5Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp,
-        trivial_limiter!, trivial_limiter!, False())
+    tsit5cache = Tsit5Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp,
+        trivial_limiter!, trivial_limiter!, Serial()
+    )
     #################################################
     N = 5
     Δ = similar(atmp)
@@ -95,13 +103,15 @@ function alg_cache(alg::AN5, u, rate_prototype, ::Type{uEltypeNoUnits},
     end
     ratetmp = zero(rate_prototype)
 
-    AN5Cache(u, uprev, tmp, Δ, atmp, fsalfirst, ratetmp,
+    return AN5Cache(
+        u, uprev, tmp, Δ, atmp, fsalfirst, ratetmp,
         z, l, m, c_LTE, c_conv, dts,
-        tsit5cache, 1)
+        tsit5cache, 1, false
+    )
 end
 
 mutable struct JVODEConstantCache{zType, lType, dtsType, dType, tsit5Type, etaType} <:
-               OrdinaryDiffEqConstantCache
+    OrdinaryDiffEqConstantCache
     # `z` is the Nordsieck vector
     z::zType
     # `l` is used for the corrector iteration
@@ -133,16 +143,19 @@ mutable struct JVODEConstantCache{zType, lType, dtsType, dType, tsit5Type, etaTy
     n_wait::Int
     # `η` is `dtₙ₊₁/dtₙ`
     η::etaType
+    ηold::etaType
     ηq::etaType
     η₊₁::etaType
     η₋₁::etaType
     maxη::etaType
 end
 
-function alg_cache(alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{false}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     N = 12
     z = [rate_prototype for i in 1:(N + 1)]
     Δ = u
@@ -152,21 +165,23 @@ function alg_cache(alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
     dts = fill(zero(dt), N + 1)
     tsit5tab = Tsit5ConstantCache()
     η = zero(dt / dt)
-    JVODEConstantCache(z, l, m,
+    return JVODEConstantCache(
+        z, l, m,
         c_LTE₊₁, c_LTE, c_LTE₋₁, c_conv, c_𝒟, prev_𝒟,
-        dts, Δ, tsit5tab, 2, 1, 1, 2, η, η, η, η, η)
+        dts, Δ, tsit5tab, 2, 1, 1, 2, η, η, η, η, η, η
+    )
 end
 
-mutable struct JVODECache{
-    uType,
-    rateType,
-    zType,
-    lType,
-    dtsType,
-    dType,
-    etaType,
-    tsit5Type
-} <: OrdinaryDiffEqMutableCache
+@cache mutable struct JVODECache{
+        uType,
+        rateType,
+        zType,
+        lType,
+        dtsType,
+        uNoUnitsType,
+        etaType,
+        tsit5Type,
+    } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -192,9 +207,9 @@ mutable struct JVODECache{
     # `dts` stores `dt`s
     dts::dtsType
     # `Δ` is the difference between the predictor `uₙ₀` and `uₙ`
-    Δ::dType
+    Δ::uNoUnitsType
     # Error estimation
-    atmp::dType
+    atmp::uNoUnitsType
     # `Tsit5` for the first step
     tsit5cache::tsit5Type
     L::Int
@@ -205,16 +220,20 @@ mutable struct JVODECache{
     n_wait::Int
     # `η` is `dtₙ₊₁/dtₙ`
     η::etaType
+    ηold::etaType
     ηq::etaType
     η₊₁::etaType
     η₋₁::etaType
     maxη::etaType
+    resize_restart::Bool
 end
 
-function alg_cache(alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
+function alg_cache(
+        alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
-        ::Val{true}) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     #################################################
     # Tsit5
     # Cannot alias pointers, since we have to use `k`s to start the Nordsieck vector
@@ -229,8 +248,10 @@ function alg_cache(alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
-    tsit5cache = Tsit5Cache(u, uprev, k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp,
-        trivial_limiter!, trivial_limiter!, False())
+    tsit5cache = Tsit5Cache(
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp,
+        trivial_limiter!, trivial_limiter!, Serial()
+    )
     #################################################
     fsalfirst = zero(rate_prototype)
     N = 12
@@ -259,12 +280,47 @@ function alg_cache(alg::JVODE, u, rate_prototype, ::Type{uEltypeNoUnits},
     z[13] = zero(rate_prototype)
     ratetmp = zero(rate_prototype)
     #################################################
-    JVODECache(u, uprev, tmp, fsalfirst, ratetmp,
+    return JVODECache(
+        u, uprev, tmp, fsalfirst, ratetmp,
         z, l, m,
         c_LTE₊₁, c_LTE, c_LTE₋₁, c_conv, c_𝒟, prev_𝒟,
-        dts, Δ, atmp, tsit5cache, 2, 1, 1, 2, η, η, η, η, η)
+        dts, Δ, atmp, tsit5cache, 2, 1, 1, 2, η, η, η, η, η, η, false
+    )
 end
 
 function get_fsalfirstlast(cache::Union{JVODECache, AN5Cache}, u)
-    get_fsalfirstlast(cache.tsit5cache, u)
+    return get_fsalfirstlast(cache.tsit5cache, u)
+end
+
+function _resize_nordsieck_arrays!(integrator, cache, i)
+    for zi in cache.z
+        resize!(zi, i)
+        recursivefill!(zi, false)
+    end
+    tsit5 = cache.tsit5cache
+    for buf in (
+            tsit5.k1, tsit5.k2, tsit5.k3, tsit5.k4, tsit5.k5, tsit5.k6, tsit5.k7,
+            tsit5.utilde, tsit5.tmp, tsit5.atmp, cache.Δ, cache.ratetmp, cache.fsalfirst,
+        )
+        resize!(buf, i)
+    end
+    fill!(cache.l, 0)
+    fill!(cache.m, 0)
+    cache.order = 1
+    cache.resize_restart = true
+    integrator.derivative_discontinuity = true
+    reinit_controller!(integrator, integrator.controller_cache)
+    return nothing
+end
+
+function resize_non_user_cache!(integrator::ODEIntegrator, cache::AN5Cache, i)
+    return _resize_nordsieck_arrays!(integrator, cache, i)
+end
+
+function resize_non_user_cache!(integrator::ODEIntegrator, cache::JVODECache, i)
+    _resize_nordsieck_arrays!(integrator, cache, i)
+    cache.nextorder = 1
+    cache.L = 2
+    cache.n_wait = 2
+    return nothing
 end
