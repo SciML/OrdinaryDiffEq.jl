@@ -351,10 +351,25 @@ function Base.showerror(io::IO, e::TypeNotConstantError)
     return println(io, e.f₀)
 end
 
-# A scalar rate of the primal type of a Dual `u/t` (e.g. a constant rate once a Dual
-# tstop promotes time) is lifted with zero partials; other mismatches still error.
+# A rate whose (possibly nested) Dual primal type matches a Dual `u/t` (e.g. a constant
+# rate once a Dual tstop promotes time) is lifted with zero partials; other mismatches
+# still error. `SciMLBase.value(::Type)` strips one Dual layer, hence the recursion.
+_dual_primal_type(::Type{T}) where {T} = SciMLBase.isdualtype(T) ? _dual_primal_type(SciMLBase.value(T)) : T
+function _can_lift_dual(::Type{T}, ::Type{F}) where {T, F}
+    SciMLBase.isdualtype(T) || return false
+    _dual_primal_type(T) === _dual_primal_type(F) || return false
+    return Base.promote_op(convert, Type{T}, F) === T
+end
 function _lift_primal_rate(::Type{T}, f₀::Number) where {T <: Number}
-    return f₀ isa T || SciMLBase.value(T) !== typeof(f₀) ? f₀ : convert(T, f₀)
+    return f₀ isa T || !_can_lift_dual(T, typeof(f₀)) ? f₀ : convert(T, f₀)
+end
+function _lift_primal_rate(::Type{T}, f₀::AbstractArray) where {T <: AbstractArray}
+    f₀ isa T && return f₀
+    if _can_lift_dual(eltype(T), eltype(f₀))
+        lifted = eltype(T).(f₀)
+        lifted isa T && return lifted
+    end
+    return f₀
 end
 _lift_primal_rate(::Type, f₀) = f₀
 

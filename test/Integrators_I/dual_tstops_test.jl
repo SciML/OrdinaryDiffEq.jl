@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, Test, ForwardDiff
+using OrdinaryDiffEq, Test, ForwardDiff, StaticArrays, SciMLBase
 
 # https://github.com/SciML/OrdinaryDiffEq.jl/issues/4989
 @testset "Dual tstops with Float64 tspan" begin
@@ -76,14 +76,68 @@ end
 end
 
 @testset "Constant out-of-place rate with a Dual tstop and automatic dt" begin
-    function constant_rate(ts)
+    function constant_rate(ts; kwargs...)
         cb = DiscreteCallback((u, t, integrator) -> t == ts, integrator -> (integrator.p = zero(integrator.p)))
-        return solve(ODEProblem((u, p, t) -> p, 0.0, (0.0, 1.0), 2.0), Tsit5(); callback = cb, tstops = [ts])
+        return solve(ODEProblem((u, p, t) -> p, 0.0, (0.0, 1.0), 2.0), Tsit5(); callback = cb, tstops = [ts], kwargs...)
     end
     sol = constant_rate(ForwardDiff.Dual(0.5, 1.0))
     @test sol.retcode == ReturnCode.Success
     @test ForwardDiff.value(sol(1.0)) ≈ 1
     @test ForwardDiff.derivative(ts -> constant_rate(ts)(1.0), 0.5) ≈ 2
+
+    # second order in the tstop: u(1) = 2ts, so the second derivative is 0
+    for kw in ((;), (; dt = 0.1))
+        @test ForwardDiff.hessian(v -> constant_rate(v[1]; kw...)(1.0), [0.5]) ≈ [0.0;;] atol = 1.0e-12
+        @test ForwardDiff.derivative(
+            ts -> ForwardDiff.derivative(t2 -> constant_rate(t2; kw...)(1.0), ts), 0.5
+        ) ≈ 0 atol = 1.0e-12
+    end
+
+    # u(1) = p0 * ts; nest the parameter and tstop tags in both orders
+    function mixed(p0, ts)
+        cb = DiscreteCallback((u, t, integrator) -> t == ts, integrator -> (integrator.p = zero(integrator.p)))
+        return solve(ODEProblem((u, p, t) -> p, 0.0, (0.0, 1.0), p0), Tsit5(); callback = cb, tstops = [ts])(1.0)
+    end
+    @test ForwardDiff.derivative(p0 -> ForwardDiff.derivative(ts -> mixed(p0, ts), 0.5), 2.0) ≈ 1
+    @test ForwardDiff.derivative(ts -> ForwardDiff.derivative(p0 -> mixed(p0, ts), 2.0), 0.5) ≈ 1
+
+    for wrap in (x -> SA[x], x -> [x])
+        function array_rate(ts)
+            cb = DiscreteCallback((u, t, integrator) -> t == ts, integrator -> (integrator.p = zero(integrator.p)))
+            prob = ODEProblem((u, p, t) -> wrap(p), wrap(0.0), (0.0, 1.0), 2.0)
+            return solve(prob, Tsit5(); callback = cb, tstops = [ts])(1.0)[1]
+        end
+        @test ForwardDiff.derivative(array_rate, 0.5) ≈ 2
+    end
+
+    @test_throws OrdinaryDiffEq.OrdinaryDiffEqCore.TypeNotConstantError solve(
+        ODEProblem((u, p, t) -> 2.0, 0.0f0, (0.0f0, 1.0f0)), Tsit5(); tstops = [ForwardDiff.Dual(0.5f0, 1.0f0)]
+    )
+end
+
+struct WrappedNumber{T} <: Number
+    x::T
+end
+SciMLBase.value(::Type{WrappedNumber{T}}) where {T} = T
+Base.convert(::Type{WrappedNumber{T}}, x::Number) where {T} = WrappedNumber{T}(x)
+
+@testset "Only Dual state types lift primal rates" begin
+    (; _can_lift_dual, _lift_primal_rate) = OrdinaryDiffEq.OrdinaryDiffEqCore
+    D = ForwardDiff.Dual{Nothing, Float64, 1}
+    DD = ForwardDiff.Dual{Int, D, 1}
+    @test _can_lift_dual(D, Float64)
+    @test _can_lift_dual(DD, Float64)
+    @test _can_lift_dual(DD, ForwardDiff.Dual{Int, Float64, 1})
+    @test !_can_lift_dual(D, Float32)
+    @test !_can_lift_dual(Float64, Float64)
+    @test _lift_primal_rate(DD, 2.0) === DD(2.0)
+    @test _lift_primal_rate(SVector{1, D}, SA[2.0]) === SA[D(2.0)]
+
+    # non-Dual numbers whose `value(::Type)` unwraps must not be lifted
+    @test SciMLBase.value(WrappedNumber{Float64}) === Float64
+    @test !_can_lift_dual(WrappedNumber{Float64}, Float64)
+    @test _lift_primal_rate(WrappedNumber{Float64}, 2.0) === 2.0
+    @test _lift_primal_rate(Vector{WrappedNumber{Float64}}, [2.0]) == [2.0]
 end
 
 @testset "Dual tstops from problem keywords and mixed collections" begin
