@@ -41,7 +41,7 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`, using Krylov-based `FBDF` for larger stiff
 systems.
 
-# Keyword Arguments
+# Keywords
 
   - `lazy`: controls lazy tableau construction for `Vern7`.
   - `stiffalgfirst`: start on the stiff solver branch when `true`.
@@ -51,9 +51,11 @@ systems.
 
 ```julia
 using OrdinaryDiffEqDefault
+using SciMLBase: ODEProblem, solve
 
 function f!(du, u, p, t)
     du[1] = -u[1]
+    return
 end
 
 prob = ODEProblem(f!, [1.0], (0.0, 1.0))
@@ -61,7 +63,7 @@ sol = solve(prob, DefaultODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
 ```
 """
 function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
-    nonstiff = (Tsit5(), Vern7(lazy = lazy))
+    nonstiff = (Tsit5(), Vern7(; lazy))
     stiff = (
         Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...),
         FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
@@ -79,6 +81,11 @@ end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractDAEProblem, ::Nothing) = true
+
+DiffEqBase.prepare_alg(::Nothing, u0, p, ::ODEProblem) =
+    DefaultODEAlgorithm(autodiff = AutoFiniteDiff())
+DiffEqBase.prepare_alg(::Nothing, u0, p, ::DAEProblem) =
+    DFBDF(autodiff = AutoFiniteDiff())
 
 function SciMLBase.__init(prob::ODEProblem, ::Nothing, args...; kwargs...)
     return SciMLBase.__init(
@@ -151,7 +158,7 @@ function stiffchoice(reltol, len, mass_matrix)
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
     else
-        if reltol < LOW_TOL || mass_matrix != I
+        if reltol < LOW_TOL || !_is_identity_massmatrix(mass_matrix)
             DefaultSolverChoice.Rodas5P
         else
             DefaultSolverChoice.Rosenbrock23
@@ -166,12 +173,18 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
 
     # Choose the starting method
     if AS.current == 0
-        choice = if AS.stiffalgfirst || integrator.f.mass_matrix != I
+        # A mass-matrix problem starts on the stiff branch and is never switched (see
+        # below), so record that in `is_stiffalg`, as `stiffalgfirst` does. The stiffness
+        # test and the `do_error_check` gate read it: left `false`, every step on which the
+        # test reported stiffness turned off `check_error!` (`maxiters`, `dtmin`, NaN `dt`,
+        # `unstable_check`) for that step.
+        AS.is_stiffalg = AS.stiffalgfirst ||
+            !_is_identity_massmatrix(integrator.f.mass_matrix)
+        AS.current = if AS.is_stiffalg
             stiffchoice(reltol, len, integrator.f.mass_matrix)
         else
             nonstiffchoice(reltol)
         end
-        AS.current = choice
         return AS.current
     end
 
@@ -184,7 +197,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         ) ?
         AS.count < 0 ? 1 : AS.count + 1 :
         AS.count > 0 ? -1 : AS.count - 1
-    if integrator.f.mass_matrix != I
+    if !_is_identity_massmatrix(integrator.f.mass_matrix)
         #don't change anything
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
@@ -216,7 +229,7 @@ This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 
-# Keyword Arguments
+# Keywords
 
   - `lazy`: controls lazy tableau construction for `Vern7`.
   - `stol`: stiffness-detection tolerance passed as `stifftol`.
@@ -227,9 +240,11 @@ branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 
 ```julia
 using OrdinaryDiffEqDefault
+using SciMLBase: ODEProblem, solve
 
 function f!(du, u, p, t)
     du[1] = -1000u[1]
+    return
 end
 
 prob = ODEProblem(f!, [1.0], (0.0, 1.0))
@@ -237,7 +252,7 @@ sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-8, abstol = 1.0e-
 ```
 """
 function DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
-    nonstiff = (Tsit5(), Vern7(lazy = lazy))
+    nonstiff = (Tsit5(), Vern7(; lazy))
     stiff = (
         Rosenbrock23(; kwargs...), Rodas5P(; kwargs...),
         FBDF(; kwargs...),

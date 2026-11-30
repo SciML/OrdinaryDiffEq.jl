@@ -252,15 +252,21 @@ function alg_cache(
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, wrapprecs(alg.linsolve, W, weight),
+        linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol = reltol,
+        abstol = reltol, reltol,
         assumptions = LinearSolve.OperatorAssumptions(true),
         verbose = verbose.linear_verbosity
     )
 
-    algebraic_vars = f.mass_matrix === I ? nothing :
-        find_algebraic_vars_eqs(f.mass_matrix)[1]
+    mass_matrix = f.mass_matrix
+    algebraic_vars = if mass_matrix isa UniformScaling
+        # A nonzero UniformScaling has no algebraic variables; zero scaling
+        # makes every equation algebraic. Keep the mask type stable for inference.
+        fill(iszero(mass_matrix.λ), length(u))
+    else
+        find_algebraic_vars_eqs(mass_matrix)[1]
+    end
 
     return Rosenbrock23Cache(
         u, uprev, k₁, k₂, k₃, du1, du2, f₁,
@@ -273,12 +279,27 @@ function alg_cache(
     )
 end
 
+# Rosenbrock32 amplifies algebraic constraint drift every step on DAEs (#4650).
+function _check_rosenbrock32_mass_matrix(f)
+    mm = f.mass_matrix
+    singular = mm isa UniformScaling ? iszero(mm.λ) : any(find_algebraic_vars_eqs(mm)[1])
+    if singular
+        throw(
+            ArgumentError(
+                "Rosenbrock32 is unstable on DAEs (singular mass matrix). Use Rosenbrock23 or Rodas5P instead."
+            )
+        )
+    end
+    return nothing
+end
+
 function alg_cache(
         alg::Rosenbrock32, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _check_rosenbrock32_mass_matrix(f)
     k₁ = zero(rate_prototype)
     k₂ = zero(rate_prototype)
     k₃ = zero(rate_prototype)
@@ -307,9 +328,9 @@ function alg_cache(
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, wrapprecs(alg.linsolve, W, weight),
+        linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol = reltol,
+        abstol = reltol, reltol,
         assumptions = LinearSolve.OperatorAssumptions(true),
         verbose = verbose.linear_verbosity
     )
@@ -384,6 +405,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _check_rosenbrock32_mass_matrix(f)
     tf = TimeDerivativeWrapper(f, u, p)
     uf = UDerivativeWrapper(f, t, p)
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, nothing, uEltypeNoUnits, Val(false))
@@ -408,7 +430,7 @@ end
 _get_step_limiter(alg) = trivial_limiter!
 _get_stage_limiter(alg) = trivial_limiter!
 for Alg in (
-        :Rosenbrock23, :Rosenbrock32, :ROS3P, :Rodas3, :Rodas23W, :Rodas3P,
+        :Rosenbrock23, :Rosenbrock32, :ROS3P, :Rodas3, :Rodas3d, :Rodas23W, :Rodas3P,
         :Rodas4, :Rodas42, :Rodas4P, :Rodas4P2, :Rodas4PW, :Rodas5,
         :Rodas5P, :Rodas5Pe, :Rodas5Pr, :Rodas6P,
     )
@@ -431,6 +453,7 @@ tabtype(::Rodas6P) = Rodas6PTableau
 # Consolidated methods: tableau type dispatch
 tabtype(::ROS3P) = ROS3PRodasTableau
 tabtype(::Rodas3) = Rodas3RodasTableau
+tabtype(::Rodas3d) = Rodas3dRodasTableau
 tabtype(::Rodas3P) = Rodas3PRodasTableau
 tabtype(::Rodas23W) = Rodas23WRodasTableau
 tabtype(::ROS2) = ROS2RodasTableau
@@ -459,7 +482,7 @@ tabtype(::RosenbrockW6S4OS) = RosenbrockW6S4OSRodasTableau
 const RodasTableauAlgorithms = Union{
     Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas4PW,
     Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr, Rodas6P,
-    ROS3P, Rodas3, Rodas3P, Rodas23W,
+    ROS3P, Rodas3, Rodas3d, Rodas3P, Rodas23W,
     ROS2, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7,
     ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3,
     ROS34PRw, ROS3PRL, ROS3PRL2, ROK4a,
@@ -557,9 +580,9 @@ function alg_cache(
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
 
     linsolve = init(
-        linprob, wrapprecs(alg.linsolve, W, weight),
+        linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol = reltol,
+        abstol = reltol, reltol,
         assumptions = LinearSolve.OperatorAssumptions(true),
         verbose = verbose.linear_verbosity
     )
@@ -699,9 +722,9 @@ function alg_cache(
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, wrapprecs(alg.linsolve, W, weight),
+        linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol = reltol,
+        abstol = reltol, reltol,
         assumptions = LinearSolve.OperatorAssumptions(true),
         verbose = verbose.linear_verbosity
     )
@@ -713,8 +736,7 @@ function alg_cache(
         diff_vars = collect(1:n)
         alg_vars = Int[]
     else
-        diff_vars = findall(i -> mass_matrix[i, i] != 0, 1:n)
-        alg_vars = findall(i -> mass_matrix[i, i] == 0, 1:n)
+        diff_vars, alg_vars = _diff_alg_vars(mass_matrix, n)
     end
     n_g = length(alg_vars)
     n_f = length(diff_vars)

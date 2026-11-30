@@ -2,6 +2,7 @@ using SciMLTesting, OrdinaryDiffEqLinear, Test
 
 run_qa(
     OrdinaryDiffEqLinear;
+    reexports_allow = union(public_api_names(SciMLBase), (:SciMLBase,)),
     explicit_imports = true,
     ei_kwargs = (;
         # Residual non-public names below have no public-API replacement yet.

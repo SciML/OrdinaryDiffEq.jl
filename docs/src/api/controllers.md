@@ -47,7 +47,6 @@ update lives in the algorithm-specific `stepsize_controller!` /
 ```@docs
 OrdinaryDiffEqBDF.BDFController
 OrdinaryDiffEqNordsieck.JVODEController
-OrdinaryDiffEqExtrapolation.ExtrapolationController
 ImplicitDiscreteSolve.KantorovichTypeController
 ```
 
@@ -113,6 +112,34 @@ For example, the BDF family overrides `qmax_default(::QNDF) = 5 // 1`
 and `qsteady_max_default(::QNDF) = 12 // 10` to match the historical
 `QNDF(qmax=5, qsteady_max=12//10)` defaults.
 
+## Steps after a tstop
+
+When a tstop falls inside a step, the step is shortened to land on it.
+The controller always sees the step that was actually taken: its
+accept hooks record the shortened length (Nordsieck `tau`,
+`PredictiveController`'s `dtacc`). By default, the next step uses the
+controller's proposal from the accepted step length and applies the
+usual time-step bounds. Controllers that use growth limits continue to
+apply their usual limits, including `qmax_first_step` where applicable.
+
+For adaptive OrdinaryDiffEq solves,
+`solve(prob, alg; resume_dt_after_tstop = true)` instead resumes the
+step size the controller had proposed before the shortening, clamped to
+`dtmax`. The controller's factor from the shortened step may reduce it
+but not increase it, and the result is never smaller than the
+controller's own proposal. The resumed step is not limited by `qmax`
+relative to the shortened step, so after a stop placed 1% into a step
+the next step can be about 100 times the landing step. A resumed step
+can miss a short transient after the stop. Use `dtmax` or additional
+`tstops` when that interval requires finer resolution.
+
+The keyword is accepted only by OrdinaryDiffEq algorithms; other solvers,
+such as DelayDiffEq's `MethodOfSteps`, reject it under the usual keyword
+checks. Algorithms opt out through
+[`resumes_dt_after_tstop`](@ref OrdinaryDiffEqCore.resumes_dt_after_tstop);
+the Nordsieck BDF methods and `AN5` do, and for a `CompositeAlgorithm` the
+currently active member decides.
+
 ## Implementing a custom controller
 
 To plug in a new step-size strategy, you implement two types — the
@@ -167,6 +194,8 @@ OrdinaryDiffEqCore.accept_step_controller
 OrdinaryDiffEqCore.post_newton_controller!
 OrdinaryDiffEqCore.reinit_controller!
 OrdinaryDiffEqCore.sync_controllers!
+OrdinaryDiffEqCore.snapshot_controller
+OrdinaryDiffEqCore.restore_controller!
 OrdinaryDiffEqCore.reset_alg_dependent_opts!
 ```
 
@@ -176,6 +205,7 @@ OrdinaryDiffEqCore.reset_alg_dependent_opts!
 | `post_newton_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
 | `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `qold`, `dtacc`, etc. on `reinit!`. |
 | `sync_controllers!(cache1, cache2)` | no-op | Composite-alg switching, when state must transfer between sub-controllers. |
+| `snapshot_controller(cache)` / `restore_controller!(cache, snapshot)` | `deepcopy(cache)`, restored with `sync_controllers!` | Caches that can save and restore their state without allocating. Solvers such as `ExplicitTaylorAdaptiveOrder` pseudo-step the controller once per candidate order and roll it back with this pair. |
 | `reset_alg_dependent_opts!(cache, alg1, alg2)` | no-op | Re-derive `beta1` / `beta2` etc. when a composite algorithm switches between branches. |
 | `get_qmin(integrator, cache)` (and `get_qmax` / `get_gamma` / `get_qsteady_min` / `get_qsteady_max` / `get_qmax_first_step` / `get_failfactor`) | Reads `cache.controller.basic.X` | Controllers that don't embed a [`CommonControllerOptions`](@ref) or store the knobs somewhere other than `cache.controller.basic`. |
 | `get_EEst(cache)` / `set_EEst!(cache, val)` | Read/write the `EEst` field on the cache | Caches that store the error differently (vector, per-stage, …). |
@@ -197,11 +227,11 @@ controllers should too so they compose with each other and with
 ```julia
 using OrdinaryDiffEqCore
 using OrdinaryDiffEqCore: AbstractController, AbstractControllerCache,
-                         CommonControllerOptions, resolve_basic,
-                         _resolved_QT, get_EEst, get_current_adaptive_order,
-                         get_current_qmax, fastpower
+    CommonControllerOptions, resolve_basic,
+    _resolved_QT, get_EEst, get_current_adaptive_order,
+    get_current_qmax, fastpower
 import OrdinaryDiffEqCore: setup_controller_cache, stepsize_controller!,
-                          step_accept_controller!, step_reject_controller!
+    step_accept_controller!, step_reject_controller!
 
 # Type-stability trick: `basic` is either a `NamedTuple` of user-supplied
 # overrides (before setup_controller_cache resolves it) or a fully-resolved

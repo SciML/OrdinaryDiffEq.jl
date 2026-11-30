@@ -2,6 +2,7 @@ using SciMLTesting, OrdinaryDiffEqStabilizedIRK, Test
 
 run_qa(
     OrdinaryDiffEqStabilizedIRK;
+    reexports_allow = union(public_api_names(SciMLBase), (:SciMLBase,)),
     explicit_imports = true,
     ei_kwargs = (;
         all_explicit_imports_are_public = (;

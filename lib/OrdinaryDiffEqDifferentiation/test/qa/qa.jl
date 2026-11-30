@@ -35,8 +35,11 @@ run_qa(
                 Symbol("@set"),          # Accessors macro re-exported by SciMLBase
                 :AbstractSciMLOperator,  # SciMLOperators
                 # LinearSolve internals
-                :DefaultLinearSolver, :InvPreconditioner, :LinearCache,
+                :DefaultLinearSolver, :LinearCache,
                 :init_cacheval, :needs_concrete_A,
+                # documented in the LinearSolve manual but not yet declared
+                # `public` there (SciML/LinearSolve.jl make-public follow-up)
+                Symbol("update_tolerances!"),
                 # ForwardDiff internals
                 :JacobianConfig, :Tag, :pickchunksize,
                 # OrdinaryDiffEqCore internal not yet in its public block
@@ -47,8 +50,8 @@ run_qa(
                 Symbol("prepare!_derivative"), Symbol("prepare!_jacobian"),
                 # this sublib's own internal sparse-handling API, accessed
                 # qualified from OrdinaryDiffEqDifferentiationSparseArraysExt
-                :get_nzval, :is_sparse, :is_sparse_csc, :nonzeros,
-                Symbol("set_all_nzval!"), :spzeros,
+                :check_pattern_stored, :get_nzval, :is_sparse, :is_sparse_csc, :jac_from_pattern, :nonzeros,
+                Symbol("set_all_nzval!"), :spzeros, :_update_sparse_diagonal!,
             ),
         ),
     ),

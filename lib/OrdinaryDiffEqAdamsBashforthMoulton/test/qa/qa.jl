@@ -2,6 +2,7 @@ using SciMLTesting, OrdinaryDiffEqAdamsBashforthMoulton, Test
 
 run_qa(
     OrdinaryDiffEqAdamsBashforthMoulton;
+    reexports_allow = union(public_api_names(SciMLBase), (:SciMLBase,)),
     explicit_imports = true,
     ei_kwargs = (
         all_explicit_imports_are_public = (;

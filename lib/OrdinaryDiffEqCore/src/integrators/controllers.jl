@@ -43,6 +43,13 @@ The fields are:
   inside this interval, dt is held constant.
 - `failfactor`: post-Newton-failure shrink factor used by
   [`post_newton_controller!`](@ref).
+- 'discontinuity_detection': If `discontinuity_detection` is set to true, the algorithm will run the autonomous
+    discontinuity detection to predict the best next timestep after step rejection. 
+    Otherwise, it follows the default step rejection algorithm. This feature is currently
+    defaulted off. 
+- `disco_probs`: If `discontinuity_detection` is set to true, this field holds the vector of 
+`IntervalNonlinearProblem`s used for discontinuity detection. Otherwise, it can be left empty.
+
 
 User-supplied overrides flow through controllers as a `NamedTuple` of
 keyword arguments (whatever subset the user passed). At
@@ -466,6 +473,36 @@ reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::OrdinaryDiffEqCach
 sync_controllers!(::OrdinaryDiffEqCache, ::OrdinaryDiffEqCache) = nothing
 
 """
+    snapshot_controller(cache)
+
+Capture the per-solve state of the controller cache `cache` so that
+[`restore_controller!`](@ref) can put it back. Solvers use the pair to
+pseudo-step the controller, e.g. to compare the step size each candidate
+order would get, without leaking that state into the real step.
+
+The default returns `deepcopy(cache)`, which `restore_controller!` writes
+back with [`sync_controllers!`](@ref), so a custom controller only has to
+implement `sync_controllers!` for its state to be restored. The built-in
+`IController`, `PIController`, `PIDController` and `PredictiveController`
+caches return an allocation-free `NamedTuple` of the fields their
+`sync_controllers!` copies. Override both methods together when a custom
+cache can snapshot its state more cheaply than `deepcopy`.
+"""
+snapshot_controller(cache) = deepcopy(cache)
+
+"""
+    restore_controller!(cache, snapshot)
+
+Write `snapshot`, taken from `cache` by [`snapshot_controller`](@ref), back
+into `cache`. The default calls `sync_controllers!(cache, snapshot)`.
+Returns `nothing`.
+"""
+function restore_controller!(cache, snapshot)
+    sync_controllers!(cache, snapshot)
+    return nothing
+end
+
+"""
     post_newton_controller!(integrator, alg)
     post_newton_controller!(integrator, cache::AbstractControllerCache, alg)
 
@@ -488,7 +525,7 @@ end
 
 Placeholder controller for algorithms that manage step-size selection
 themselves (BDF, Nordsieck, Leaping, …). Selecting it makes
-[`setup_controller_cache`](@ref) hand back a [`DummyControllerCache`](@ref)
+[`setup_controller_cache`](@ref) hand back a `DummyControllerCache`
 whose dispatch methods fall through to the algorithm-level
 `stepsize_controller!` / `step_accept_controller!` / `step_reject_controller!`
 methods that own the actual logic. The per-knob accessors
@@ -499,6 +536,16 @@ New code should prefer dedicated controllers like
 [`OrdinaryDiffEqBDF.BDFController`](@ref) or
 [`OrdinaryDiffEqNordsieck.JVODEController`](@ref), which expose the
 knobs as real, settable controller fields.
+
+# Rules
+
+Extend the controller dispatch hooks for an algorithm that owns its step-size
+logic. Do not select `DummyController` for new algorithms when a dedicated
+controller can represent their parameters.
+
+!!! warning "Developer API"
+    This transitional controller is intended for solver implementations, not
+    application code.
 """
 struct DummyController <: AbstractController
 end
@@ -564,6 +611,22 @@ for (accessor, default) in (
     end
 end
 
+# Discontinuity-detection helpers
+# Shared logic in every step_accept/reject_controller! below.
+
+function handle_disco_accept!(integrator, controller_basic, t, nominal_new_dt)
+    controller_basic.discontinuity_detection && integrator.is_disco_step || return nominal_new_dt
+    integrator.is_disco_step = false
+    return min((integrator.disco_checkpoint - t) / 4, nominal_new_dt)
+end
+
+function handle_disco_reject!(integrator, controller_basic)
+    controller_basic.discontinuity_detection || return false
+    disco_dt = set_discontinuity(integrator)
+    disco_dt > zero(disco_dt) || return false
+    integrator.dt = disco_dt
+    return true
+end
 
 # Standard integral (I) step size controller
 """
@@ -589,10 +652,6 @@ the interval `[qmin, qmax]`.
 A step will be accepted whenever the estimated error `get_EEst(integrator)` is
 less than or equal to unity. Otherwise, the step is rejected and re-tried with
 the predicted step size.
-If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
-Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
 
 ## References
 
@@ -655,21 +714,16 @@ end
 function step_accept_controller!(integrator, cache::IControllerCache, alg, q)
     (; qsteady_min, qsteady_max) = cache.controller.basic
 
+    t = integrator.t
+    dt = integrator.dt
     if qsteady_min <= q <= qsteady_max
         q = one(q)
     end
-    return integrator.dt / q # new dt
+    return handle_disco_accept!(integrator, cache.controller.basic, t, dt / q)
 end
 
 function step_reject_controller!(integrator, cache::IControllerCache, alg)
-    discontinuity_detection = cache.controller.basic.discontinuity_detection
-    if discontinuity_detection
-        disco_dt = set_discontinuity(integrator.u, integrator.uprev, integrator)
-        if disco_dt > zero(disco_dt)
-            integrator.dt = disco_dt
-            return integrator.dt
-        end
-    end
+    handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
     return integrator.dt = cache.dtreject # TODO this does not look right.
 end
 
@@ -677,6 +731,13 @@ reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::IControllerCache) 
 
 function sync_controllers!(cache1::IControllerCache, cache2::IControllerCache)
     cache1.dtreject = cache2.dtreject
+    return nothing
+end
+
+snapshot_controller(cache::IControllerCache) = (; dtreject = cache.dtreject)
+
+function restore_controller!(cache::IControllerCache, snapshot::NamedTuple)
+    cache.dtreject = snapshot.dtreject
     return nothing
 end
 
@@ -701,10 +762,7 @@ the interval `[qmin, qmax]`.
 A step will be accepted whenever the estimated error `get_EEst(integrator)` is
 less than or equal to unity. Otherwise, the step is rejected and re-tried with
 the predicted step size.
-If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
-Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
+
 !!! note
 
     The coefficients `beta1, beta2` are not scaled by the order of the method,
@@ -805,23 +863,19 @@ function step_accept_controller!(integrator, cache::PIControllerCache, alg, q)
     qoldinit = controller.qoldinit
     EEst = SciMLBase.value(get_EEst(integrator))
 
+    t = integrator.t
+    dt = integrator.dt
     if qsteady_min <= q <= qsteady_max
         q = one(q)
     end
     cache.errold = max(EEst, qoldinit)
-    return integrator.dt / q # new dt
+    return handle_disco_accept!(integrator, controller.basic, t, dt / q)
 end
 
 function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
-    (; qmin, gamma, discontinuity_detection) = controller.basic
-    if discontinuity_detection
-        disco_dt = set_discontinuity(integrator.u, integrator.uprev, integrator)
-        if disco_dt > zero(disco_dt)
-            integrator.dt = disco_dt
-            return integrator.dt
-        end
-    end
+    (; qmin, gamma) = controller.basic
+    handle_disco_reject!(integrator, controller.basic) && return integrator.dt
     return integrator.dt /= min(inv(qmin), q11 / gamma)
 end
 
@@ -836,11 +890,21 @@ function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
     return nothing
 end
 
+snapshot_controller(cache::PIControllerCache) = (; q11 = cache.q11, errold = cache.errold)
+
+function restore_controller!(cache::PIControllerCache, snapshot::NamedTuple)
+    cache.q11 = snapshot.q11
+    cache.errold = snapshot.errold
+    return nothing
+end
+
 # PID step size controller
 """
-    PIDController(beta1, beta2, beta3=zero(beta1);
-                  limiter=default_dt_factor_limiter,
-                  accept_safety=0.81)
+    PIDController(
+        beta1, beta2, beta3 = zero(beta1);
+        limiter = default_dt_factor_limiter,
+        accept_safety = 0.81
+    )
 
 The proportional-integral-derivative (PID) controller is a generalization of the
 [`PIController`](@ref) and can have improved stability and efficiency properties.
@@ -873,11 +937,6 @@ Some standard controller parameters suggested in the literature are
 | PI34       | `0.70`  | `-0.40` | `0`     |
 | H211PI     | `1//6`  | `1//6`  | `0`     |
 | H312PID    | `1//18` | `1//9`  | `1//18` |
-
-If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
-Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
 
 !!! note
 
@@ -1046,6 +1105,8 @@ function step_accept_controller!(integrator, cache::PIDControllerCache, alg, dt_
     (; controller) = cache
     (; qsteady_min, qsteady_max) = controller.basic
 
+    t = integrator.t
+    dt = integrator.dt
     if qsteady_min <= inv(dt_factor) <= qsteady_max
         dt_factor = one(dt_factor)
     end
@@ -1053,24 +1114,30 @@ function step_accept_controller!(integrator, cache::PIDControllerCache, alg, dt_
         cache.err[3] = cache.err[2]
         cache.err[2] = cache.err[1]
     end
-    return integrator.dt * dt_factor # new dt
+    return handle_disco_accept!(integrator, controller.basic, t, dt * dt_factor)
 end
 
 function step_reject_controller!(integrator, cache::PIDControllerCache, alg)
-    discontinuity_detection = cache.controller.basic.discontinuity_detection
-    if discontinuity_detection
-        disco_dt = set_discontinuity(integrator.u, integrator.uprev, integrator)
-        if disco_dt > zero(disco_dt)
-            integrator.dt = disco_dt
-            return integrator.dt
-        end
-    end
+    handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
     return integrator.dt *= cache.dt_factor
 end
 
 function sync_controllers!(cache1::PIDControllerCache, cache2::PIDControllerCache)
     cache1.err = cache2.err
     cache1.dt_factor = cache2.dt_factor
+    return nothing
+end
+
+# `err` always has the three entries allocated by `setup_controller_cache` / `reinit_controller!`.
+function snapshot_controller(cache::PIDControllerCache)
+    (; err) = cache
+    return (; err = (err[1], err[2], err[3]), dt_factor = cache.dt_factor)
+end
+
+function restore_controller!(cache::PIDControllerCache, snapshot::NamedTuple)
+    (; err) = cache
+    err[1], err[2], err[3] = snapshot.err
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -1087,9 +1154,11 @@ for algorithms like the (E)SDIRK methods.
 (; qmin, qmax, gamma) = controller
 qmax = get_current_qmax(integrator, qmax)
 niters = integrator.cache.nlsolver.iter
-fac = min(gamma,
+fac = min(
+    gamma,
     (1 + 2 * integrator.cache.nlsolver.maxiters) * gamma /
-    (niters + 2 * integrator.cache.nlsolver.maxiters))
+        (niters + 2 * integrator.cache.nlsolver.maxiters)
+)
 expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
 qtmp = fastpower(get_EEst(integrator), expo) / fac
 @fastmath q = max(inv(qmax), min(inv(qmin), qtmp))
@@ -1119,15 +1188,11 @@ if qsteady_min <= qacc <= qsteady_max
     qacc = one(qacc)
 end
 cache.dtacc = integrator.dt
-cache.erracc = max(1e-2, get_EEst(integrator))
+cache.erracc = max(1.0e-2, get_EEst(integrator))
 integrator.dt / qacc
 ```
 
 When it rejects, it's the same as the [`IController`](@ref):
-If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
-Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
 ```julia
 if integrator.success_iter == 0
     integrator.dt *= 0.1
@@ -1175,6 +1240,17 @@ function sync_controllers!(cache1::PredictiveControllerCache, cache2::Predictive
     return nothing
 end
 
+function snapshot_controller(cache::PredictiveControllerCache)
+    return (; dtacc = cache.dtacc, erracc = cache.erracc, qold = cache.qold)
+end
+
+function restore_controller!(cache::PredictiveControllerCache, snapshot::NamedTuple)
+    cache.dtacc = snapshot.dtacc
+    cache.erracc = snapshot.erracc
+    cache.qold = snapshot.qold
+    return nothing
+end
+
 function setup_controller_cache(alg, cache, controller::PredictiveController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
@@ -1183,6 +1259,15 @@ function setup_controller_cache(alg, cache, controller::PredictiveController, ::
     return PredictiveControllerCache{T, E, eltype(disco_probs)}(
         resolved, one(T), one(T), one(T), oneunit(E),
     )
+end
+
+current_newton_iter(cache) = cache.iter
+function current_newton_iter(cache::CompositeCache)
+    return _eval_index(current_newton_iter, cache.caches, cache.current)::Int
+end
+current_nlsolver_iters(cache) = (cache.nlsolver.iter, cache.nlsolver.maxiters)
+function current_nlsolver_iters(cache::CompositeCache)
+    return _eval_index(current_nlsolver_iters, cache.caches, cache.current)::Tuple{Int, Int}
 end
 
 @inline function stepsize_controller!(integrator, cache::PredictiveControllerCache, alg)
@@ -1196,10 +1281,10 @@ end
             fac = gamma
         else
             if isfirk(alg)
-                (; iter) = integrator.cache
+                iter = current_newton_iter(integrator.cache)
                 (; maxiters) = alg
             else
-                (; iter, maxiters) = integrator.cache.nlsolver
+                iter, maxiters = current_nlsolver_iters(integrator.cache)
             end
             fac = min(gamma, (1 + 2 * maxiters) * gamma / (iter + 2 * maxiters))
         end
@@ -1233,20 +1318,13 @@ function step_accept_controller!(integrator, cache::PredictiveControllerCache, a
     cache.dtacc = SciMLBase.value(integrator.dt)
     cache.erracc = max(1.0e-2, EEst)
 
-    return integrator.dt / qacc
+    return handle_disco_accept!(integrator, cache.controller.basic, integrator.t, integrator.dt / qacc)
 end
 
 function step_reject_controller!(integrator, cache::PredictiveControllerCache, alg)
     (; dt, success_iter) = integrator
     (; qold) = cache
-    discontinuity_detection = cache.controller.basic.discontinuity_detection
-    if discontinuity_detection
-        disco_dt = set_discontinuity(integrator.u, integrator.uprev, integrator)
-        if disco_dt > zero(disco_dt)
-            integrator.dt = disco_dt
-            return integrator.dt
-        end
-    end
+    handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
     return integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
 end
 
@@ -1281,47 +1359,99 @@ function setup_controller_cache(alg::CompositeAlgorithm, caches::CompositeCache,
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
 end
 
-@inline function accept_step_controller(integrator, cache::CompositeControllerCache, alg::CompositeAlgorithm)
-    current_idx = integrator.cache.current
-    return accept_step_controller(integrator, @inbounds(cache.caches[current_idx]), @inbounds(alg.algs[current_idx]))
+# Unrolled dispatch over the heterogeneous `caches` tuple. Runtime indexing
+# `caches[current]` is type-unstable and allocates on every composite / default
+# step (see `composite_ode_interpolant` and `DefaultCache` perform_step!).
+for (fname, extra_args) in (
+        (:accept_step_controller, ()),
+        (:stepsize_controller!, ()),
+        (:step_accept_controller!, (:q,)),
+        (:step_reject_controller!, ()),
+        (:post_newton_controller!, ()),
+    )
+    @eval begin
+        @generated function $fname(
+                integrator, cache::CompositeControllerCache{T}, alg::CompositeAlgorithm,
+                $(extra_args...)
+            ) where {T}
+            expr = Expr(:block)
+            for i in 1:length(T.types)
+                callexpr = Expr(
+                    :call, $(QuoteNode(fname)),
+                    :(integrator),
+                    :(@inbounds(cache.caches[$i])),
+                    :(@inbounds(alg.algs[$i])),
+                )
+                for a in $(QuoteNode(extra_args))
+                    push!(callexpr.args, a)
+                end
+                push!(
+                    expr.args,
+                    quote
+                        if integrator.cache.current == $i
+                            return $(callexpr)
+                        end
+                    end
+                )
+            end
+            push!(
+                expr.args,
+                quote
+                    throw("Cache $(integrator.cache.current) is not available. There are only $(length(cache.caches)) caches.")
+                end
+            )
+            return expr
+        end
+        @generated function $fname(
+                integrator, cache::CompositeControllerCache{T}, alg, $(extra_args...)
+            ) where {T}
+            expr = Expr(:block)
+            for i in 1:length(T.types)
+                callexpr = Expr(
+                    :call, $(QuoteNode(fname)),
+                    :(integrator),
+                    :(@inbounds(cache.caches[$i])),
+                    :(alg),
+                )
+                for a in $(QuoteNode(extra_args))
+                    push!(callexpr.args, a)
+                end
+                push!(
+                    expr.args,
+                    quote
+                        if integrator.cache.current == $i
+                            return $(callexpr)
+                        end
+                    end
+                )
+            end
+            push!(
+                expr.args,
+                quote
+                    throw("Cache $(integrator.cache.current) is not available. There are only $(length(cache.caches)) caches.")
+                end
+            )
+            return expr
+        end
+    end
 end
-@inline function accept_step_controller(integrator, cache::Union{CompositeCache, CompositeControllerCache}, alg)
+@inline function accept_step_controller(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
     return accept_step_controller(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
-
-@inline function stepsize_controller!(integrator, cache::CompositeControllerCache, alg::CompositeAlgorithm)
-    current_idx = integrator.cache.current
-    return stepsize_controller!(integrator, @inbounds(cache.caches[current_idx]), @inbounds(alg.algs[current_idx]))
-end
-@inline function stepsize_controller!(integrator, cache::Union{CompositeCache, CompositeControllerCache}, alg)
+@inline function stepsize_controller!(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
     return stepsize_controller!(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
-
-@inline function step_accept_controller!(integrator, cache::CompositeControllerCache, alg::CompositeAlgorithm, q)
-    current_idx = integrator.cache.current
-    return step_accept_controller!(integrator, @inbounds(cache.caches[current_idx]), @inbounds(alg.algs[current_idx]), q)
-end
-@inline function step_accept_controller!(integrator, cache::Union{CompositeCache, CompositeControllerCache}, alg, q)
+@inline function step_accept_controller!(integrator, cache::CompositeCache, alg, q)
     current_idx = integrator.cache.current
     return step_accept_controller!(integrator, @inbounds(cache.caches[current_idx]), alg, q)
 end
-
-@inline function step_reject_controller!(integrator, cache::CompositeControllerCache, alg::CompositeAlgorithm)
-    current_idx = integrator.cache.current
-    return step_reject_controller!(integrator, @inbounds(cache.caches[current_idx]), @inbounds(alg.algs[current_idx]))
-end
-@inline function step_reject_controller!(integrator, cache::Union{CompositeCache, CompositeControllerCache}, alg)
+@inline function step_reject_controller!(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
     return step_reject_controller!(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
-
-@inline function post_newton_controller!(integrator, cache::CompositeControllerCache, alg::CompositeAlgorithm)
-    current_idx = integrator.cache.current
-    return post_newton_controller!(integrator, @inbounds(cache.caches[current_idx]), @inbounds(alg.algs[current_idx]))
-end
-@inline function post_newton_controller!(integrator, cache::Union{CompositeCache, CompositeControllerCache}, alg)
+@inline function post_newton_controller!(integrator, cache::CompositeCache, alg)
     current_idx = integrator.cache.current
     return post_newton_controller!(integrator, @inbounds(cache.caches[current_idx]), alg)
 end
@@ -1331,9 +1461,25 @@ for accessor in (
         :get_gamma, :get_qsteady_min, :get_qsteady_max,
         :get_failfactor,
     )
-    @eval @inline function $accessor(integrator, cache::CompositeControllerCache)
-        current_idx = integrator.cache.current
-        return $accessor(integrator, @inbounds(cache.caches[current_idx]))
+    @eval @generated function $accessor(integrator, cache::CompositeControllerCache{T}) where {T}
+        expr = Expr(:block)
+        for i in 1:length(T.types)
+            push!(
+                expr.args,
+                quote
+                    if integrator.cache.current == $i
+                        return $($accessor)(integrator, @inbounds(cache.caches[$i]))
+                    end
+                end
+            )
+        end
+        push!(
+            expr.args,
+            quote
+                throw("Cache $(integrator.cache.current) is not available. There are only $(length(cache.caches)) caches.")
+            end
+        )
+        return expr
     end
 end
 
@@ -1347,6 +1493,12 @@ function setup_controller_cache(alg::CompositeAlgorithm, caches::DefaultCache, c
         setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs),
     )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
+end
+
+function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::CompositeControllerCache)
+    foreach(c -> reinit_controller!(integrator, c), cache.caches)
+    cache.EEst = oneunit(cache.EEst)
+    return nothing
 end
 
 # Default alg

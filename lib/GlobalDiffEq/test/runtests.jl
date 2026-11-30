@@ -3,13 +3,22 @@ using Test
 using SciMLTesting
 
 run_tests(;
-    env = "ODEDIFFEQ_TEST_GROUP",
+    env = "GROUP",
     core = function ()
         @safetestset "Basic functionality" begin
             include("basic_functionality_tests.jl")
         end
         @safetestset "Algorithm traits forwarding" begin
             include("algorithm_traits_tests.jl")
+        end
+        @safetestset "Companion error estimators" begin
+            include("companion_tests.jl")
+        end
+        @safetestset "Adjoint error estimation and control" begin
+            include("adjoint_tests.jl")
+        end
+        @safetestset "GLEE solvers" begin
+            include("glee_tests.jl")
         end
         return @safetestset "BigFloat support" begin
             include("bigfloat_tests.jl")

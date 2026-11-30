@@ -11,7 +11,8 @@ import FunctionWrappersWrappers
 import DiffEqBase
 
 import LinearAlgebra
-import LinearAlgebra: Diagonal, I, UniformScaling, diagind, opnorm
+import LinearAlgebra: Bidiagonal, Diagonal, I, SymTridiagonal, Tridiagonal,
+    UniformScaling, diagind, opnorm
 import LinearAlgebra: LowerTriangular
 import ArrayInterface
 
@@ -21,8 +22,9 @@ import StaticArraysCore: StaticArray, StaticMatrix
 # SciMLBase (OrdinaryDiffEqCore/DiffEqBase only re-export them), so import them
 # from the owner to satisfy `all_explicit_imports_via_owners`.
 using SciMLBase: UJacobianWrapper, UDerivativeWrapper, _vec, _unwrap_val
-import SciMLBase: SciMLBase, @set, DEIntegrator, ODEFunction, SplitFunction, DAEFunction, islinear, remake, solve!, isconstant
-import SciMLOperators: SciMLOperators, update_coefficients, update_coefficients!, MatrixOperator, AbstractSciMLOperator
+import SciMLBase: SciMLBase, @set, DEIntegrator, ODEFunction, SplitFunction, DAEFunction, remake, solve!
+import SciMLOperators: SciMLOperators, update_coefficients, update_coefficients!, MatrixOperator, AbstractSciMLOperator,
+    islinear, isconstant, ScalarOperator
 import SparseMatrixColorings: ConstantColoringAlgorithm, GreedyColoringAlgorithm, ColoringProblem,
     ncolors, column_colors, coloring, sparsity_pattern
 import OrdinaryDiffEqCore
@@ -36,11 +38,11 @@ using OrdinaryDiffEqCore: OrdinaryDiffEqAlgorithm, OrdinaryDiffEqAdaptiveImplici
     isnewton,
     set_new_W!, set_W_γdt!, diffdir,
     get_W, isfirstcall, isfirststage, isJcurrent,
-    get_new_W_γdt_cutoff, isWmethod,
+    get_new_W_γdt_cutoff, isWmethod, _current_alg,
     TryAgain,
     Divergence, constvalue, @SciMLMessage
 
-import OrdinaryDiffEqCore: get_chunksize, resize_J_W!, alg_autodiff
+import OrdinaryDiffEqCore: get_chunksize, resize_J_W!, alg_autodiff, get_fresh_jacobian
 
 import ConstructionBase
 
@@ -57,6 +59,35 @@ import DiffEqBase: OrdinaryDiffEqTag
 is_sparse(::Any) = false
 is_sparse_csc(::Any) = false
 
+# Validates the sparse `J` against the sparsity `alg`'s detector finds in `f` (at `x`, with
+# output `fx`), throwing a `DimensionMismatch` for an entry `J` does not store; `explicit`
+# marks user-supplied storage. When the detector cannot trace `f` for automatically derived
+# storage, `J` is instead filled from validated uncompressed derivatives and `true` is
+# returned, so the caller must not overwrite it with a compressed computation. Overloaded by
+# the extension.
+check_pattern_stored(alg, f, fx, x, J, explicit) = false
+
+# Allocate a Jacobian with `pattern`'s structure. A known pattern may hold stored zeros,
+# which are structural entries the coloring decompresses into, but broadcasting drops them.
+jac_from_pattern(::Type{T}, pattern) where {T} = convert.(T, pattern)
+
+# Seeding a sparsity pattern from the mass matrix uses `findall`/`getindex`, which a
+# SciMLOperator does not support. `convert` reads the operator's currently-cached array
+# rather than re-evaluating it, which is what is wanted here: only the structural
+# pattern matters, and this runs before `init`.
+concrete_mass_matrix(mm) = mm
+concrete_mass_matrix(mm::AbstractSciMLOperator) = convert(AbstractMatrix, mm)
+
+"""
+    has_mass_matrix(f)
+
+Whether `f` is a function type that carries a `mass_matrix` field. `DAEFunction` is fully
+implicit — its residual already contains the `du` coefficients — so it has none, and the
+mass-matrix seeding below is skipped for it entirely: a DAE `jac_prototype` must already
+be the complete pattern of `∂F/∂u + γ ∂F/∂(du)`.
+"""
+has_mass_matrix(f) = hasfield(typeof(f), :mass_matrix)
+
 # These will error if called without the extension, but should never be called
 # on non-sparse types due to the is_sparse checks
 function nonzeros end
@@ -69,6 +100,15 @@ nonzeros(A) = error("SparseArrays extension not loaded. Please load SparseArrays
 spzeros(args...) = error("SparseArrays extension not loaded. Please load SparseArrays to use sparse matrix functionality.")
 get_nzval(A) = error("SparseArrays extension not loaded. Please load SparseArrays to use sparse matrix functionality.")
 set_all_nzval!(A, val) = error("SparseArrays extension not loaded. Please load SparseArrays to use sparse matrix functionality.")
+
+# `fill!` on LinearAlgebra's banded structured matrices throws for nonzero
+# values since the off-band entries are constrained to zero, so write the
+# stored bands directly instead.
+fill_stored!(A, v) = fill!(A, v)
+fill_stored!(A::Diagonal, v) = (fill!(A.diag, v); A)
+fill_stored!(A::Bidiagonal, v) = (fill!(A.dv, v); fill!(A.ev, v); A)
+fill_stored!(A::Tridiagonal, v) = (fill!(A.dl, v); fill!(A.d, v); fill!(A.du, v); A)
+fill_stored!(A::SymTridiagonal, v) = (fill!(A.dv, v); fill!(A.ev, v); A)
 
 include("alg_utils.jl")
 include("linsolve_utils.jl")
@@ -88,7 +128,8 @@ include("operators.jl")
             :calc_rosenbrock_differentiation, :calc_rosenbrock_differentiation!,
             :jacobian!, :jacobian2W!, :update_W!,
             :resize_grad_config!, :resize_jac_config!,
-            :dolinsolve, :wrapprecs, :is_always_new, :islinearfunction, :issuccess_W
+            :dolinsolve, :wrapprecs, :is_always_new, :islinearfunction, :issuccess_W,
+            :drain_jvp_count!, :jvp_counter, :set_linear_reltol!
         )
     )
 end
