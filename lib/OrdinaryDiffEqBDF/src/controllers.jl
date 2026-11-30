@@ -102,30 +102,18 @@ function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstan
         h = abs(integrator.dt)
         k = cache.order
         prefer_const_step = cache.nconsteps < cache.order + 2
-        zₛ = inv(get_gamma(integrator))
-        zᵤ = 0.1
-        Fᵤ = 10
-        expo = 1 / (k + 1)
-        z = zₛ * ((est)^expo)
-        F = inv(z)
+        # Step-size factors for orders k, k - 1, k + 1, each capped at 10. The
+        # neighboring orders use the safety factors 1/1.3 and 1/1.4 and are only
+        # viable when their error estimate is within tolerance.
+        hₖ = min(get_gamma(integrator) * est^(-1 / (k + 1)), 10) * h
         hₙ = h
         kₙ = k
-        if z <= zᵤ
-            hₖ = Fᵤ * h
-        else
-            hₖ = F * h
-        end
-        hₖ₋₁ = 0.0
-        hₖ₊₁ = 0.0
+        hₖ₋₁ = zero(h)
+        hₖ₊₁ = zero(h)
 
         if k > 1
-            expo = 1 / k
-            zₖ₋₁ = 1.3 * ((estₖ₋₁)^expo)
-            Fₖ₋₁ = inv(zₖ₋₁)
-            if zₖ₋₁ <= 0.1
-                hₖ₋₁ = 10 * h
-            elseif zₖ₋₁ <= 1.3
-                hₖ₋₁ = Fₖ₋₁ * h
+            if estₖ₋₁ <= 1
+                hₖ₋₁ = min(estₖ₋₁^(-1 / k) / 1.3, 10) * h
             end
             if hₖ₋₁ > hₖ
                 hₙ = hₖ₋₁
@@ -140,14 +128,8 @@ function step_accept_controller!(integrator, cache::Union{QNDFCache, QNDFConstan
         end
 
         if k < max_order
-            expo = 1 / (k + 2)
-            zₖ₊₁ = 1.4 * ((estₖ₊₁)^expo)
-            Fₖ₊₁ = inv(zₖ₊₁)
-
-            if zₖ₊₁ <= 0.1
-                hₖ₊₁ = 10 * h
-            elseif 0.1 < zₖ₊₁ <= 1.4
-                hₖ₊₁ = Fₖ₊₁ * h
+            if estₖ₊₁ <= 1
+                hₖ₊₁ = min(estₖ₊₁^(-1 / (k + 2)) / 1.4, 10) * h
             end
             if hₖ₊₁ > hₙ
                 hₙ = hₖ₊₁
@@ -217,26 +199,14 @@ function bdf_step_reject_controller!(integrator, cache, EEst1, error_order = cac
     if cache.consfailcnt > 1
         h = h / 2
     end
-    zₛ = inv(get_gamma(integrator))
-    expo = 1 / (error_order + 1)
-    z = zₛ * ((OrdinaryDiffEqCore.get_EEst(integrator))^expo)
-    F = inv(z)
-    if z <= 10
-        hₖ = F * h
-    else # z > 10
-        hₖ = 0.1 * h
-    end
+    # Shrink factors for orders k and k - 1, never below 1/10 (also for a NaN estimate).
+    shrink(dt_factor) = dt_factor >= 1 // 10 ? dt_factor : 1 // 10
+    EEst = OrdinaryDiffEqCore.get_EEst(integrator)
+    hₖ = shrink(get_gamma(integrator) * EEst^(-1 / (error_order + 1))) * h
     hₙ = hₖ
     kₙ = k
     if k > 1
-        expo = 1 / k
-        zₖ₋₁ = 1.3 * (EEst1^expo)
-        Fₖ₋₁ = inv(zₖ₋₁)
-        if zₖ₋₁ <= 10
-            hₖ₋₁ = Fₖ₋₁ * h
-        else # zₖ₋₁ > 10
-            hₖ₋₁ = 0.1 * h
-        end
+        hₖ₋₁ = shrink(EEst1^(-1 / k) / 1.3) * h
         if cache.consfailcnt > 2 || abs(hₖ₋₁) > abs(hₖ)
             hₙ = sign(h) * min(abs(h), abs(hₖ₋₁))
             kₙ = k - 1
