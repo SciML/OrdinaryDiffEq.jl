@@ -113,6 +113,17 @@ end
     @test_throws OrdinaryDiffEq.OrdinaryDiffEqCore.TypeNotConstantError solve(
         ODEProblem((u, p, t) -> 2.0, 0.0f0, (0.0f0, 1.0f0)), Tsit5(); tstops = [ForwardDiff.Dual(0.5f0, 1.0f0)]
     )
+
+    # abstract Dual or `Union{}` rate eltypes are type errors, not lifts
+    d = ForwardDiff.Dual(1.0, 1.0)
+    for prob in (
+            ODEProblem((u, p, t) -> ForwardDiff.Dual[p], [0.0], (0.0, 1.0), d),
+            ODEProblem((u, p, t) -> ForwardDiff.Dual[u[1]], [d], (0.0, 1.0)),
+            ODEProblem((u, p, t) -> ForwardDiff.Dual{Nothing}[u[1]], [d], (0.0, 1.0)),
+            ODEProblem((u, p, t) -> Union{}[], [d], (0.0, 1.0)),
+        )
+        @test_throws OrdinaryDiffEq.OrdinaryDiffEqCore.TypeNotConstantError solve(prob, Tsit5())
+    end
 end
 
 struct WrappedNumber{T} <: Number
@@ -130,6 +141,10 @@ Base.convert(::Type{WrappedNumber{T}}, x::Number) where {T} = WrappedNumber{T}(x
     @test _can_lift_dual(DD, ForwardDiff.Dual{Int, Float64, 1})
     @test !_can_lift_dual(D, Float32)
     @test !_can_lift_dual(Float64, Float64)
+    @test !_can_lift_dual(D, ForwardDiff.Dual)
+    @test !_can_lift_dual(D, Union{})
+    @test !_can_lift_dual(ForwardDiff.Dual, Float64)
+    @test !_can_lift_dual(ForwardDiff.Dual{Nothing, ForwardDiff.Dual, 1}, Float64)
     @test _lift_primal_rate(DD, 2.0) === DD(2.0)
     @test _lift_primal_rate(SVector{1, D}, SA[2.0]) === SA[D(2.0)]
 

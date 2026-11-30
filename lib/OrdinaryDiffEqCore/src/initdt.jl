@@ -354,9 +354,13 @@ end
 # A rate whose (possibly nested) Dual primal type matches a Dual `u/t` (e.g. a constant
 # rate once a Dual tstop promotes time) is lifted with zero partials; other mismatches
 # still error. `SciMLBase.value(::Type)` strips one Dual layer, hence the recursion.
-_dual_primal_type(::Type{T}) where {T} = SciMLBase.isdualtype(T) ? _dual_primal_type(SciMLBase.value(T)) : T
+function _dual_primal_type(::Type{T}) where {T}
+    SciMLBase.isdualtype(T) || return T
+    V = SciMLBase.value(T)
+    return V === T ? T : _dual_primal_type(V)
+end
 function _can_lift_dual(::Type{T}, ::Type{F}) where {T, F}
-    SciMLBase.isdualtype(T) || return false
+    isconcretetype(T) && isconcretetype(F) && SciMLBase.isdualtype(T) || return false
     _dual_primal_type(T) === _dual_primal_type(F) || return false
     return Base.promote_op(convert, Type{T}, F) === T
 end
