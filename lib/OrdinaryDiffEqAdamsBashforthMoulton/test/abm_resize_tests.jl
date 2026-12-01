@@ -150,3 +150,24 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test maximum(abs, sol.u[end] .- exact) < 1.0e-7
 end
+
+@testset "resize! restarts the history: $(nameof(typeof(alg)))" for alg in (
+        VCAB3(), VCAB4(), VCAB5(), VCABM3(), VCABM4(), VCABM5(), VCABM(),
+    )
+    integrator = init(
+        ODEProblem(f_resize!, copy(u0_resize), tspan_resize), alg;
+        abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    for _ in 1:10
+        step!(integrator)
+    end
+    cache = integrator.cache
+    # VCABM varies `order`; the fixed-order methods count startup steps in `step`.
+    counter = alg isa VCABM ? :order : :step
+    @test getproperty(cache, counter) > 1
+    resize!(integrator, 2)
+    @test getproperty(cache, counter) == 1
+    names = filter(in(propertynames(cache)), (:ϕstar_nm1, :ϕ_n, :ϕ_np1, :ϕstar_n))
+    history = [x for name in names for x in getproperty(cache, name)]
+    @test all(x -> length(x) == 2 && iszero(x), history)
+end
