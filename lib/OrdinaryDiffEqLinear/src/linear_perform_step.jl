@@ -916,9 +916,11 @@ function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = 
             E = exp_matrix_cache.matrix
             if !exp_matrix_cache.valid || exp_matrix_cache.dt != dt
                 E = exponential!(dt * A, exp_method, exp_cache)
-                exp_matrix_cache.matrix = E
-                exp_matrix_cache.dt = dt
-                exp_matrix_cache.valid = true
+                if E isa typeof(exp_matrix_cache.matrix)
+                    exp_matrix_cache.matrix = E
+                    exp_matrix_cache.dt = dt
+                    exp_matrix_cache.valid = true
+                end
             end
         else
             E = exponential!(dt * A, exp_method, exp_cache)

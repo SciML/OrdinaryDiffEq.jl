@@ -723,9 +723,9 @@ function alg_cache(
 
     if alg.krylov == :off
         KsCache = nothing
-        matrix_type = Matrix{eltype(dt * convert(AbstractMatrix, f.f))}
+        matrix_eltype = typeof(dt * zero(eltype(f.f)))
         exp_matrix_cache = LinearExponentialMatrixCache(
-            dt, matrix_type(undef, 0, 0), false
+            dt, Matrix{matrix_eltype}(undef, 0, 0), false
         )
     elseif alg.krylov == :simple
         Ks = KrylovSubspace{T, T, typeof(similar(u, size(u, 1), 2))}(n, m)

@@ -33,6 +33,24 @@ let
 end
 
 let
+    A = MatrixOperator(randn(MersenneTwister(1), 100, 100))
+    prob = ODEProblem(A, ones(100), (0.0, 1.0))
+    alg = LinearExponential(krylov = :off)
+    init(prob, alg; dt = 0.01)
+    bytes = @allocated init(prob, alg; dt = 0.01)
+    @test bytes < 50_000
+end
+
+let
+    A = MatrixOperator(Float32[100;;])
+    prob = ODEProblem(A, [1.0e-30], (0.0f0, 2.0f0))
+    integrator = init(prob, LinearExponential(krylov = :off); dt = 1.0f0)
+    step!(integrator)
+    step!(integrator)
+    @test integrator.u[1] ≈ 1.0e-30 * exp(200.0) rtol = 1.0e-12
+end
+
+let
     A = MatrixOperator([0.0 1.0; -1.0 0.0])
     u0 = [1.0, 0.0]
     prob = ODEProblem(A, u0, (0.0, 1.0))
