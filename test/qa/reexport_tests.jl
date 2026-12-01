@@ -6,7 +6,8 @@ using SciMLBase, Test
 
     documented = Symbol[]
     for line in eachline(joinpath(repo_dir, "docs", "src", "api", "reexports.md"))
-        occursin(r"^[A-Za-z_][A-Za-z0-9_!]*(?:, [A-Za-z_][A-Za-z0-9_!]*)*,?$", line) || continue
+        # Runic indents continuation lines inside the ```julia blocks, so allow leading whitespace.
+        occursin(r"^\s*[A-Za-z_][A-Za-z0-9_!]*(?:, [A-Za-z_][A-Za-z0-9_!]*)*,?$", line) || continue
         append!(documented, Symbol.(filter(!isempty, strip.(split(line, ",")))))
     end
     @test allunique(documented)
