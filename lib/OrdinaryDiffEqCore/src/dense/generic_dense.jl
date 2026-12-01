@@ -139,6 +139,14 @@ end
     return _searchsortedlast(v, x, lo, forward)
 end
 
+# Θ of t on the step from t₋ to t₊. Only t == t₊ maps to Θ == 1, so an interpolant
+# that is discontinuous at its right knot never takes the endpoint value for an
+# earlier t that rounds up to it.
+@inline function _interpolation_theta(t, t₋, t₊, dt)
+    Θ = (t - t₋) / dt
+    return Θ isa AbstractFloat && isone(Θ) && t != t₊ ? prevfloat(Θ) : Θ
+end
+
 # Collapse :left zero-width duplicated knots at t to i₋ (pre-jump); skip when t ≠ knot (past-end).
 @inline function _collapse_left_duplicate_knot(i₋::Integer, i₊::Integer, ts, t)
     if i₋ == i₊ || @inbounds(ts[i₋] != ts[i₊]) || t != @inbounds(ts[i₋])
@@ -911,7 +919,7 @@ function ode_interpolation(
         id.sensitivitymode && error(SENSITIVITY_INTERP_MESSAGE)
         i₋₊ref[] = (i₋, i₊)
         dt = ts[i₊] - ts[i₋]
-        Θ = iszero(dt) ? oneunit(t) / oneunit(dt) : (t - ts[i₋]) / dt
+        Θ = iszero(dt) ? oneunit(t) / oneunit(dt) : _interpolation_theta(t, ts[i₋], ts[i₊], dt)
         evaluate_interpolant(
             f, Θ, dt, timeseries, i₋, i₊, cache, idxs,
             deriv, ks, ts, id, p, differential_vars
@@ -1012,7 +1020,7 @@ function ode_interpolation!(
         end
 
         dt = ts[i₊] - ts[i₋]
-        Θ = iszero(dt) ? oneunit(t) / oneunit(dt) : (t - ts[i₋]) / dt
+        Θ = iszero(dt) ? oneunit(t) / oneunit(dt) : _interpolation_theta(t, ts[i₋], ts[i₊], dt)
 
         if i₋ == i₊ && deriv === Val{0}
             if _vals_eltype(vals) <: AbstractArray
@@ -1226,7 +1234,7 @@ function ode_interpolation(
 
     @inbounds begin
         dt = ts[i₊] - ts[i₋]
-        Θ = iszero(dt) ? oneunit(tval) / oneunit(dt) : (tval - ts[i₋]) / dt
+        Θ = iszero(dt) ? oneunit(tval) / oneunit(dt) : _interpolation_theta(tval, ts[i₋], ts[i₊], dt)
 
         if i₋ == i₊ && deriv === Val{0}
             val = linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
@@ -1351,7 +1359,7 @@ function ode_interpolation!(
 
     @inbounds begin
         dt = ts[i₊] - ts[i₋]
-        Θ = iszero(dt) ? oneunit(tval) / oneunit(dt) : (tval - ts[i₋]) / dt
+        Θ = iszero(dt) ? oneunit(tval) / oneunit(dt) : _interpolation_theta(tval, ts[i₋], ts[i₊], dt)
 
         if i₋ == i₊ && deriv === Val{0}
             linear_interpolant!(out, Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)

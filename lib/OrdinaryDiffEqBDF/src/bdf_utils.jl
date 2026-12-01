@@ -164,9 +164,9 @@ end
 #     gives no split for any other structure, which keeps the full error test);
 #   - an algebraic equation is discontinuous at the tstop itself, as seen by
 #     evaluating it at the step's solution just before the step's end. A smooth
-#     problem, including a boundary layer at the tstop that is wider than about a
-#     hundred rounding units of t, or one whose jump lies inside the step rather
-#     than on the tstop, keeps the full error test;
+#     problem, including a boundary layer at the tstop that is wider than one
+#     rounding unit of t, or one whose jump lies inside the step rather than on the
+#     tstop, keeps the full error test;
 #   - the linearized jump of some algebraic variable exceeds its tolerance.
 # Returns the mask of those variables when the step qualifies, otherwise `nothing`.
 function _algebraic_jump_at_tstop(integrator, u, predictor)
@@ -184,12 +184,15 @@ end
 # Evaluate f at the step's end t₀ and at t₀ - δ and t₀ - 2δ. On a smooth algebraic
 # equation the two differences agree to first order; a jump at t₀ makes the first
 # one dominate both the second and the residual left by the nonlinear solve. A smooth
-# layer narrower than δ looks the same, so the jump must also persist at t₀ - δₛ, a
-# hundred rounding units of t before t₀, where such a layer has nearly vanished.
+# layer narrower than δ looks the same, so the jump must also persist at tₛ, the
+# representable time just before the tstop: only a jump that no step size can
+# resolve is exempt from the error test.
 function _algebraic_jump_mask(integrator, u, predictor, algebraic)
     (; t, dt, tdir, p, f) = integrator
     t isa AbstractFloat || return nothing
     t₀ = t + dt
+    tstop = tdir * SciMLBase.first_tstop(integrator)
+    tₛ = tdir > 0 ? prevfloat(min(t₀, tstop)) : nextfloat(max(t₀, tstop))
     δ = min(abs(dt) / 4, sqrt(eps(typeof(t))) * max(abs(t₀), one(t)))
     g₀ = _eval_rhs(integrator, f, u, p, t₀)
     g₁ = _eval_rhs(integrator, f, u, p, t₀ - tdir * δ)
@@ -197,15 +200,14 @@ function _algebraic_jump_mask(integrator, u, predictor, algebraic)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     jumps(i) = algebraic[i] && abs(g₁[i] - g₀[i]) > 100 * (abs(g₂[i] - g₁[i]) + abs(g₀[i]))
     any(jumps, eachindex(g₀, algebraic)) || return nothing
-    δₛ = min(δ / 2, 100 * eps(max(abs(t), abs(t₀))))
-    gₛ = _eval_rhs(integrator, f, u, p, t₀ - tdir * δₛ)
+    gₛ = _eval_rhs(integrator, f, u, p, tₛ)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     rows = [
         i for i in eachindex(g₀, algebraic)
             if jumps(i) && 2 * abs(gₛ[i] - g₀[i]) > abs(g₁[i] - g₀[i])
     ]
     isempty(rows) && return nothing
-    _algebraic_predictor_is_accurate(integrator, predictor, algebraic, t₀, t₀ - tdir * δₛ) ||
+    _algebraic_predictor_is_accurate(integrator, predictor, algebraic, t₀, tₛ) ||
         return nothing
     return _algebraic_vars_moved(integrator, u, algebraic, g₀, gₛ, rows, t₀)
 end
@@ -295,6 +297,8 @@ function _eval_rhs(integrator, f, u, p, t)
     f(du, u, p, t)
     return du
 end
+
+_jump_landing_accepted(integrator, cache) = cache.restart_at_tstop && integrator.accept_step
 
 # Whether the current step ends on the next tstop, within the rounding window
 # `modify_dt_for_tstops!` uses when it shortens a step onto a tstop.
@@ -823,6 +827,7 @@ function reset_qndf1_history!(integrator, cache)
 end
 
 function reset_qndf_history!(cache)
+    cache.restart_at_tstop = false
     cache.order = 1
     cache.prevorder = 1
     cache.dtprev = one(cache.dtprev)

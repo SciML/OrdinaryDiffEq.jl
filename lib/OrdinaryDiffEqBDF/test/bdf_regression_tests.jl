@@ -334,6 +334,51 @@ end
     end
 end
 
+@testset "Algebraic tstop jumps keep the pre-jump value up to the endpoint of a long step" begin
+    # The first step goes from -1 straight onto the tstop at 1, where
+    # (prevfloat(1.0) + 1) / 2 rounds to Θ = 1.
+    f(u, p, t) = [0.0, u[2] - (t < 1.0 ? 0.0 : 1.0)]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    times = [prevfloat(1.0), 1.0]
+    for alg in (FBDF(), QNDF()), rhs in (f, f!)
+        prob = ODEProblem(
+            ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), zeros(2), (-1.0, 2.0)
+        )
+        kw = (; dt = 2.0, tstops = [1.0], reltol = 1.0e-6, abstol = 1.0e-8)
+        sol = solve(prob, alg; kw...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[1:2] == [-1.0, 1.0]
+        @test [sol(t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [sol(t; idxs = 2) for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [sol(zeros(2), t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        for d in (0.0, 1.0)
+            @test ForwardDiff.value(sol(ForwardDiff.Dual(1.0, d))[2]) ≈ 1.0 atol = 1.0e-9
+        end
+        saved = solve(prob, alg; kw..., saveat = times)
+        @test saved.t == times
+        @test [u[2] for u in saved.u] ≈ [0.0, 1.0] atol = 1.0e-9
+    end
+end
+
+@testset "A continuous layer wider than one rounding unit of t is not a tstop jump" begin
+    # y = exp(-((1 - t) / w)²) before t = 1 rises from 0 to 1 within a few w of the
+    # tstop: a jump to every probe but the one a rounding unit before the tstop.
+    for w in (3.0e-15, 5.0e-15), alg in (FBDF(), QNDF()), iip in (true, false)
+        y = t -> exp(-(max(1 - t, 0.0) / w)^2)
+        f = (u, p, t) -> [0.0, u[2] - y(t)]
+        f! = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+        prob = ODEProblem(
+            ODEFunction(iip ? f! : f; mass_matrix = Diagonal([1.0, 0.0])), zeros(2), (0.0, 2.0)
+        )
+        sol = solve(
+            prob, alg; dt = 0.1, tstops = [1.0], reltol = 1.0e-6, abstol = 1.0e-8,
+            verbose = DEVerbosity(SciMLLogging.None())
+        )
+        err = maximum(abs(sol(1 - k * w)[2] - y(1 - k * w)) for k in (0.5, 1, 2))
+        @test sol.retcode != ReturnCode.Success || err < 1.0e-5
+    end
+end
+
 @testset "History restart after an algebraic jump at a high-order tstop landing" begin
     # x' = y, 0 = y - sin(t) - 2 * (t >= 3): smooth until t = 3, so the solvers reach
     # high order before the jump lands on the tstop.
@@ -344,20 +389,34 @@ end
     M = [1.0 0.0; 0.0 0.0]
     used_order(c) = hasproperty(c, :prevorder) ? c.prevorder : c.prev_order
     maxerr(sol) = maximum(abs(u[1] - xex(t)) for (t, u) in zip(sol.t, sol.u))
-    for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-5, 1.0e-7)
+    for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-6, 1.0e-8)
         kw = (; reltol, abstol = reltol / 100)
         prob = ODEProblem(ODEFunction(rhs; mass_matrix = M), [0.0, 0.0], (0.0, 5.0))
         integ = init(prob, alg; tstops = [3.0], kw...)
-        order_before = 0
         while integ.t < 3
             step!(integ)
-            order_before = max(order_before, used_order(integ.cache))
         end
         @test integ.t == 3
         @test integ.u[2] ≈ sin(3) + 2
-        @test order_before > 1
+        @test used_order(integ.cache) > 1
         step!(integ)
         @test used_order(integ.cache) == 1
+
+        # A landing rejected by `isoutofdomain` is retried short of the tstop with the
+        # history intact, which a restart would reset to order one.
+        rejected = Ref(false)
+        reject_landing = (u, p, t) -> t == 3 && !rejected[] && (rejected[] = true)
+        integ = init(prob, alg; tstops = [3.0], isoutofdomain = reject_landing, kw...)
+        while !rejected[]
+            step!(integ)
+        end
+        @test integ.t < 3
+        @test used_order(integ.cache) > 1
+        while integ.t < 3
+            step!(integ)
+        end
+        reinit!(integ)
+        @test !integ.cache.restart_at_tstop
 
         sol = solve(prob, alg; tstops = [3.0], kw...)
         @test sol.retcode == ReturnCode.Success

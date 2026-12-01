@@ -240,14 +240,7 @@ end
 # each kernel on a literal Val(1)..Val(6), giving it a statically known
 # order so the table lookups constant-fold to concrete NTuple types.
 # Orders above 6 throw BoundsError.
-function _ode_interpolant(
-        Θ, dt, y₀, y₁, k,
-        cache::FBDF_CACHES,
-        idxs, T::Type{Val{D}}, differential_vars
-    ) where {D}
-    if D == 0 && Θ isa AbstractFloat && Θ == 1
-        return idxs === nothing ? copy(y₁) : y₁[idxs]
-    end
+function _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp(Val(1), Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -266,15 +259,7 @@ function _ode_interpolant(
     end
 end
 
-function _ode_interpolant!(
-        out, Θ, dt, y₀, y₁, k,
-        cache::FBDF_CACHES,
-        idxs, T::Type{Val{D}}, differential_vars
-    ) where {D}
-    if D == 0 && Θ isa AbstractFloat && Θ == 1
-        out .= idxs === nothing ? y₁ : @view(y₁[idxs])
-        return out
-    end
+function _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp!(Val(1), out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -291,6 +276,39 @@ function _ode_interpolant!(
     else
         throw(BoundsError(_CHEB_NODES, n))
     end
+end
+
+# The polynomial ends at the pre-jump values when the step lands on an algebraic
+# jump, so the endpoint Θ == 1 takes the stored y₁. A dual Θ keeps the
+# polynomial's derivative there.
+function _ode_interpolant(
+        Θ, dt, y₀, y₁, k,
+        cache::FBDF_CACHES,
+        idxs, T::Type{Val{D}}, differential_vars
+    ) where {D}
+    if D == 0 && Θ == 1
+        y = idxs === nothing ? copy(y₁) : y₁[idxs]
+        Θ isa AbstractFloat && return y
+        p = _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+        p₁ = _fbdf_interp_active(one(Θ), dt, y₀, y₁, k, idxs, T, differential_vars)
+        return @. y + (p - p₁)
+    end
+    return _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+end
+
+function _ode_interpolant!(
+        out, Θ, dt, y₀, y₁, k,
+        cache::FBDF_CACHES,
+        idxs, T::Type{Val{D}}, differential_vars
+    ) where {D}
+    if D == 0 && Θ == 1
+        y = idxs === nothing ? y₁ : @view(y₁[idxs])
+        Θ isa AbstractFloat && return (out .= y)
+        _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+        p₁ = _fbdf_interp_active(one(Θ), dt, y₀, y₁, k, idxs, T, differential_vars)
+        return @. out = y + (out - p₁)
+    end
+    return _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
 end
 
 # Keep DerivativeOrderNotPossibleError for derivative orders without a kernel

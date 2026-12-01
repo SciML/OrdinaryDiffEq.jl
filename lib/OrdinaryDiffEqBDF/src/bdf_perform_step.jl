@@ -845,8 +845,9 @@ function perform_step!(
     (; dtprev, order, D, U, nlsolver, γₖ) = cache
     alg = unwrap_alg(integrator, true)
 
-    if integrator.derivative_discontinuity || cache.restart_at_tstop
-        cache.restart_at_tstop = false
+    restart = integrator.derivative_discontinuity || _jump_landing_accepted(integrator, cache)
+    cache.restart_at_tstop = false
+    if restart
         dtprev = one(dt)
         order = cache.order = 1
         cache.nconsteps = 0
@@ -993,8 +994,9 @@ function perform_step!(
     (; dtprev, order, D, nlsolver, γₖ, dd, atmp, atmpm1, atmpp1, utilde, utildem1, utildep1, ϕ, u₀) = cache
     alg = unwrap_alg(integrator, true)
 
-    if integrator.derivative_discontinuity || cache.restart_at_tstop
-        cache.restart_at_tstop = false
+    restart = integrator.derivative_discontinuity || _jump_landing_accepted(integrator, cache)
+    cache.restart_at_tstop = false
+    if restart
         dtprev = one(dt)
         order = cache.order = 1
         cache.nconsteps = 0
@@ -1292,6 +1294,7 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
         integrator.k[i] = zero(integrator.fsalfirst)
     end
 
+    cache.restart_at_tstop = false
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
@@ -1302,7 +1305,7 @@ function perform_step!(
         integrator, cache::FBDFConstantCache{max_order},
         repeat_step = false
     ) where {max_order}
-    restart = integrator.derivative_discontinuity || cache.restart_at_tstop
+    restart = integrator.derivative_discontinuity || _jump_landing_accepted(integrator, cache)
     cache.restart_at_tstop = false
     reinitFBDF!(integrator, cache, restart)
     (;
@@ -1529,6 +1532,7 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
+    cache.restart_at_tstop = false
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
@@ -1539,7 +1543,7 @@ function perform_step!(
         integrator, cache::FBDFCache{max_order},
         repeat_step = false
     ) where {max_order}
-    restart = integrator.derivative_discontinuity || cache.restart_at_tstop
+    restart = integrator.derivative_discontinuity || _jump_landing_accepted(integrator, cache)
     cache.restart_at_tstop = false
     reinitFBDF!(integrator, cache, restart)
     (; ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense) = cache
