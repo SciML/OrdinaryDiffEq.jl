@@ -978,10 +978,10 @@ function initialize!(integrator, cache::QNDFCache{max_order}) where {max_order}
     integrator.kshortsize = max_order + 1
 
     resize!(integrator.k, integrator.kshortsize)
-    for i in 1:max_order
+    for i in 1:(max_order + 1)
         integrator.k[i] = cache.dense[i]
     end
-    integrator.k[max_order + 1] = zero(integrator.fsalfirst)
+    fill!(cache.dense[max_order + 1], zero(eltype(integrator.u)))
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # For the interpolation, needs k at the updated point
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
