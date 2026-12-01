@@ -1180,38 +1180,35 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
+    _solve_loop_with_exception_finalization!(integrator) || return integrator.sol
+    postamble!(integrator)
+
+    f = integrator.sol.prob.f
+    # SDE split problems may store f as a Tuple; unwrap to check for analytic solution
+    f = f isa Tuple ? f[1] : f
+
+    if SciMLBase.has_analytic(f)
+        SciMLBase.calculate_solution_errors!(
+            integrator.sol;
+            integrator.opts.timeseries_errors,
+            integrator.opts.dense_errors
+        )
+    end
+    if integrator.sol.retcode != ReturnCode.Default
+        return integrator.sol
+    end
+    return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+end
+
+function _solve_loop_with_exception_finalization!(integrator::ODEIntegrator)
     finalization_started = false
     try
-        while !isempty(integrator.opts.tstops)
-            first_tstop = first(integrator.opts.tstops)
-            while integrator.tdir * integrator.t < first_tstop
-                loopheader!(integrator)
-                if integrator.do_error_check
-                    code = SciMLBase.check_error(integrator)
-                    integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, code)
-                    if code != ReturnCode.Success
-                        finalization_started = true
-                        postamble!(integrator)
-                        return integrator.sol
-                    end
-                end
-
-                # Use special tstop handling if flag is set, otherwise normal stepping
-                if integrator.next_step_tstop
-                    handle_tstop_step!(integrator)
-                else
-                    perform_step!(integrator, integrator.cache)
-                end
-
-                should_exit = integrator.next_step_tstop
-
-                loopfooter!(integrator)
-                if isempty(integrator.opts.tstops) || should_exit
-                    break
-                end
-            end
-            handle_tstop!(integrator)
+        if _solve_loop!(integrator)
+            return true
         end
+        finalization_started = true
+        postamble!(integrator)
+        return false
     catch
         if !finalization_started
             # Each finalizer gets a cleanup attempt. Cleanup errors are reported
@@ -1231,23 +1228,38 @@ function SciMLBase.solve!(integrator::ODEIntegrator)
         end
         rethrow()
     end
-    postamble!(integrator)
+end
 
-    f = integrator.sol.prob.f
-    # SDE split problems may store f as a Tuple; unwrap to check for analytic solution
-    f = f isa Tuple ? f[1] : f
+function _solve_loop!(integrator::ODEIntegrator)
+    while !isempty(integrator.opts.tstops)
+        first_tstop = first(integrator.opts.tstops)
+        while integrator.tdir * integrator.t < first_tstop
+            loopheader!(integrator)
+            if integrator.do_error_check
+                code = SciMLBase.check_error(integrator)
+                integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, code)
+                if code != ReturnCode.Success
+                    return false
+                end
+            end
 
-    if SciMLBase.has_analytic(f)
-        SciMLBase.calculate_solution_errors!(
-            integrator.sol;
-            integrator.opts.timeseries_errors,
-            integrator.opts.dense_errors
-        )
+            # Use special tstop handling if flag is set, otherwise normal stepping
+            if integrator.next_step_tstop
+                handle_tstop_step!(integrator)
+            else
+                perform_step!(integrator, integrator.cache)
+            end
+
+            should_exit = integrator.next_step_tstop
+
+            loopfooter!(integrator)
+            if isempty(integrator.opts.tstops) || should_exit
+                break
+            end
+        end
+        handle_tstop!(integrator)
     end
-    if integrator.sol.retcode != ReturnCode.Default
-        return integrator.sol
-    end
-    return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+    return true
 end
 
 # Helpers

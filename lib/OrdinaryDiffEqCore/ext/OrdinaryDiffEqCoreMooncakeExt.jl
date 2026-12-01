@@ -68,6 +68,18 @@ Mooncake.@zero_adjoint Mooncake.MinimalCtx Tuple{
     typeof(OrdinaryDiffEqCore.SciMLBase.check_error), Vararg,
 }
 
+# The cleanup wrapper is transparent unless stepping throws. Mooncake cannot lower
+# try/catch, so differentiate the normal-path body directly.
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._solve_loop_with_exception_finalization!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator
+    )
+    if OrdinaryDiffEqCore._solve_loop!(integrator)
+        return true
+    end
+    OrdinaryDiffEqCore.postamble!(integrator)
+    return false
+end
+
 # initialize_saveat builds its result from TwicePrecision ranges, and there's no
 # forward-mode getfield rule for that type yet (SciML/SciMLSensitivity.jl#1427). Safe to
 # zero here: the returned heap is only ever used for control flow (isempty/length/in,
