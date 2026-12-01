@@ -92,6 +92,7 @@ function interface_v()
 end
 
 function integrators_i()
+    @time @safetestset "Exception finalization" include("Integrators_I/exception_finalization.jl")
     is_APPVEYOR && return
     @time @safetestset "Reinit Tests" include("Integrators_I/reinit_test.jl")
     @time @safetestset "Events Tests" include("Integrators_I/ode_event_tests.jl")

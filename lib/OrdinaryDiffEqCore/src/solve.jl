@@ -1180,29 +1180,56 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
-    while !isempty(integrator.opts.tstops)
-        first_tstop = first(integrator.opts.tstops)
-        while integrator.tdir * integrator.t < first_tstop
-            loopheader!(integrator)
-            if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
-                return integrator.sol
+    finalization_started = false
+    try
+        while !isempty(integrator.opts.tstops)
+            first_tstop = first(integrator.opts.tstops)
+            while integrator.tdir * integrator.t < first_tstop
+                loopheader!(integrator)
+                if integrator.do_error_check
+                    code = SciMLBase.check_error(integrator)
+                    integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, code)
+                    if code != ReturnCode.Success
+                        finalization_started = true
+                        postamble!(integrator)
+                        return integrator.sol
+                    end
+                end
+
+                # Use special tstop handling if flag is set, otherwise normal stepping
+                if integrator.next_step_tstop
+                    handle_tstop_step!(integrator)
+                else
+                    perform_step!(integrator, integrator.cache)
+                end
+
+                should_exit = integrator.next_step_tstop
+
+                loopfooter!(integrator)
+                if isempty(integrator.opts.tstops) || should_exit
+                    break
+                end
             end
-
-            # Use special tstop handling if flag is set, otherwise normal stepping
-            if integrator.next_step_tstop
-                handle_tstop_step!(integrator)
-            else
-                perform_step!(integrator, integrator.cache)
-            end
-
-            should_exit = integrator.next_step_tstop
-
-            loopfooter!(integrator)
-            if isempty(integrator.opts.tstops) || should_exit
-                break
+            handle_tstop!(integrator)
+        end
+    catch
+        if !finalization_started
+            # Each finalizer gets a cleanup attempt. Cleanup errors are reported
+            # while the original solve exception and its backtrace are preserved.
+            for callbacks in (
+                    integrator.opts.callback.continuous_callbacks,
+                    integrator.opts.callback.discrete_callbacks,
+                )
+                for callback in callbacks
+                    try
+                        callback.finalize(callback, integrator.u, integrator.t, integrator)
+                    catch err
+                        @error "Callback finalization failed while handling a solve exception" exception = (err, catch_backtrace())
+                    end
+                end
             end
         end
-        handle_tstop!(integrator)
+        rethrow()
     end
     postamble!(integrator)
 
