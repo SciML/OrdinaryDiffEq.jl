@@ -1193,15 +1193,20 @@ end
         sample_error_runs = 10^7, parallel_type = :none, kwargs...
     )
 
-Estimate an approximate 95% confidence half-width for the sampling error of an RODE
-solver setup. `numruns` may be one sample count or a collection of counts; the return
-value is respectively a scalar or a collection of sampling-error estimates.
-`solution_runs` controls the number of independent sample means of the endpoint that
-are drawn for each count; the half-width is `1.96` times their standard deviation (the
-square root of the summed componentwise variances for array-valued states), so it
-scales like `1/sqrt(numruns)` and does not include the discretization bias of `setup`.
-`sample_error_runs` is accepted for compatibility and does not affect the result. Set
-`parallel_type = :threads` to parallelize the solution samples.
+Estimate the sampling error of an RODE solver setup. `numruns` may be one sample count
+or a collection of counts; the return value is respectively a scalar or a collection of
+sampling-error estimates. `solution_runs` controls the number of independent sample
+means of the endpoint that are drawn for each count.
+
+  - For scalar states, the estimate is `1.96` times the standard deviation of the sample
+    means: the half-width of a normal-approximation 95% confidence interval.
+  - For array-valued states, it is `1.96` times the root-mean-square spread of the sample
+    means in the Euclidean norm (the square root of the summed componentwise variances).
+    It is not a joint 95% confidence bound.
+
+The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
+of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
+result. Set `parallel_type = :threads` to parallelize the solution samples.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
@@ -1253,7 +1258,8 @@ function get_sample_errors(
 end
 
 function _sample_mean_spread(means)
-    return sqrt(sum(var(getindex.(means, k)) for k in eachindex(first(means))))
+    center = mean(means)
+    return sqrt(sum(m -> norm(m - center)^2, means) / (length(means) - 1))
 end
 
 ## Tagging and filtering

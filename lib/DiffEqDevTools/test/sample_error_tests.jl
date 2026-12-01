@@ -39,3 +39,16 @@ se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200
         @test errors == expected
     end
 end
+
+@testset "Empty endpoints" begin
+    zero_rhs(u, p, t) = zero(u)
+    @testset "u0 = $u0" for (u0, save_kwargs) in (
+            (Float64[], (;)), (zeros(2), (; save_idxs = Int[])),
+        )
+        prob = SDEProblem(zero_rhs, zero_rhs, u0, (0.0, T))
+        @test get_sample_errors(
+            prob, setup, T / 4; appxsol_setup = Dict(:alg => EM()), dt = T / 4,
+            numruns = 2, solution_runs = 4, save_kwargs...
+        ) == 0.0
+    end
+end
