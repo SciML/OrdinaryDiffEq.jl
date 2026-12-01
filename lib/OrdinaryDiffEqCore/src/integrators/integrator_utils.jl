@@ -84,7 +84,9 @@ end
 function loopheader!(integrator)
     # Apply right after iterators / callbacks
 
-    _has_ks(integrator) && length(integrator.k) > integrator.kshortsize &&
+    # `DDEIntegrator` recomputes its extra stages into the existing buffers each step
+    integrator isa ODEIntegrator && _has_ks(integrator) &&
+        length(integrator.k) > integrator.kshortsize &&
         resize!(integrator.k, integrator.kshortsize)
 
     # Manual derivative_discontinuity! (any iter, including after the first step)
