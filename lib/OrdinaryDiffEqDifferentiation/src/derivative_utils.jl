@@ -970,7 +970,12 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
-            new_W && jacobian2W!(W, mass_matrix, dtgamma, J)
+            if new_W
+                # `jacobian2W!` broadcasts the mass matrix into W, which a SciMLOperator
+                # does not support, so read the array it holds after refreshing it.
+                update_coefficients!(mass_matrix, uprev, p, t)
+                jacobian2W!(W, concrete_mass_matrix(mass_matrix), dtgamma, J)
+            end
         end
     end
     if isnewton(nlsolver)
