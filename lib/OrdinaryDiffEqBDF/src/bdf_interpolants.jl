@@ -240,7 +240,7 @@ end
 # each kernel on a literal Val(1)..Val(6), giving it a statically known
 # order so the table lookups constant-fold to concrete NTuple types.
 # Orders above 6 throw BoundsError.
-function _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+function _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T::Type{Val{D}}, differential_vars) where {D}
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp(Val(1), Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -259,7 +259,7 @@ function _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
     end
 end
 
-function _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+function _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T::Type{Val{D}}, differential_vars) where {D}
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp!(Val(1), out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
