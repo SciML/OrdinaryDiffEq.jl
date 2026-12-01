@@ -136,11 +136,13 @@ end
     fdk = Rosenbrock23(autodiff = AutoFiniteDiff(), linsolve = KrylovJL_GMRES())
     adk = Rosenbrock23(linsolve = KrylovJL_GMRES())
     for algs in ((fd, Rosenbrock23()), (Rosenbrock23(), fd), (fdk, adk), (adk, fdk))
-        integ = init(prob, MethodOfSteps(CompositeAlgorithm(algs, _ -> 1)))
+        integ = init(prob, MethodOfSteps(CompositeAlgorithm(algs, i -> length(i.u))))
         step!(integ)
         resize!(integ, 2)
         integ.u[2] = 1.0
         u_modified!(integ, true)
+        step!(integ)
+        @test integ.cache.current == 2
         solve!(integ)
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u ≈ [0.5, 0.5]
@@ -172,7 +174,49 @@ end
     @test integ.sol.retcode == ReturnCode.Success
     @test integ.u[1] ≈ exp(-0.5) rtol = 1.0e-6
 
-    integ = init(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    integ = init(
+        prob, MethodOfSteps(CompositeAlgorithm((Tsit5(), Rosenbrock23()), i -> length(i.u) == 1 ? 2 : 1));
+        reltol = 1.0e-8, abstol = 1.0e-10
+    )
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 0.375
+    integ.uprev[2] = 0.375
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
+
+    integ = init(prob, MethodOfSteps(CompositeAlgorithm((Tsit5(), Rosenbrock23()), _ -> 2)))
+    step!(integ)
+    resize!(integ, 2)
+    integ.u[2] = 1.0
+    u_modified!(integ, true)
+    @test_throws DimensionMismatch step!(integ)
+
+    integ = init(prob, MethodOfSteps(Rosenbrock23()))
     step!(integ)
     @test_throws ArgumentError resize!(integ, 2)
+end
+
+@testset "resize! with an inactive BigFloat concrete_jac Krylov member" begin
+    f!(du, u, h, p, t) = (du .= -u; nothing)
+    prob = DDEProblem(
+        f!, BigFloat[1], (p, t) -> BigFloat[1], (big"0.0", big"0.5"); constant_lags = [big"1.0"]
+    )
+    krylov = Rosenbrock23(linsolve = KrylovJL_GMRES(), concrete_jac = true)
+    alg = MethodOfSteps(CompositeAlgorithm((Tsit5(), krylov), _ -> 1))
+    for n in (1, 2)
+        integ = init(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        resize!(integ, n)
+        integ.u[2:n] .= 1
+        integ.uprev[2:n] .= 1
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))][1:n] rtol = 1.0e-6
+    end
 end

@@ -1,6 +1,8 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using PreallocationTools: get_tmp
+using LinearAlgebra: I
+using SciMLOperators: FunctionOperator
 using OrdinaryDiffEqCore: CompositeAlgorithm
 import OrdinaryDiffEqDifferentiation.DI
 
@@ -263,12 +265,14 @@ end
     fdk = Rosenbrock23(autodiff = AutoFiniteDiff(), linsolve = KrylovJL_GMRES())
     adk = Rosenbrock23(linsolve = KrylovJL_GMRES())
     for algs in ((fd, Rosenbrock23()), (Rosenbrock23(), fd), (fdk, adk), (adk, fdk))
-        integ = init(prob, CompositeAlgorithm(algs, _ -> 1))
+        integ = init(prob, CompositeAlgorithm(algs, i -> length(i.u)))
         step!(integ)
         resize!(integ, 2)
         integ.u[2] = 1.0
         integ.uprev[2] = 1.0
         u_modified!(integ, true)
+        step!(integ)
+        @test integ.cache.current == 2
         solve!(integ)
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u ≈ [0.5, 0.5]
@@ -292,6 +296,72 @@ end
     @test_throws ArgumentError resize!(integ, 2)
 end
 
+@testset "resize! of a composite with a fixed-size operator Jacobian" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (foreach(k -> J[k, k] = -1, axes(J, 1)); nothing)
+    operator_problem(n) = ODEProblem(
+        ODEFunction(f!; jac = jac!, jac_prototype = MatrixOperator(Matrix(-1.0I, n, n))),
+        ones(n), (0.0, 0.5)
+    )
+
+    alg = CompositeAlgorithm((Tsit5(), Rosenbrock23()), i -> length(i.u) == 1 ? 2 : 1)
+    integ = init(operator_problem(1), alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 0.375
+    integ.uprev[2] = 0.375
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
+
+    for (n, m) in ((1, 2), (2, 1))
+        integ = init(operator_problem(n), CompositeAlgorithm((Tsit5(), Rosenbrock23()), _ -> 2))
+        step!(integ)
+        resize!(integ, m)
+        integ.u .= 1
+        integ.uprev .= 1
+        u_modified!(integ, true)
+        @test_throws DimensionMismatch step!(integ)
+    end
+end
+
+@testset "resize! with a resizable operator Jacobian" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jv!(w, v, u, p, t) = (w .= .-v; nothing)
+    J = FunctionOperator(
+        jv!, [1.0], [1.0]; u = [1.0], p = SciMLBase.NullParameters(), t = 0.0,
+        islinear = true, isconstant = true
+    )
+    prob = ODEProblem(ODEFunction(f!; jac_prototype = J), [1.0], (0.0, 0.5))
+    alg = Rosenbrock23(linsolve = KrylovJL_GMRES())
+    integ = init(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 0.375
+    integ.uprev[2] = 0.375
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-5
+end
+
+@testset "batched operator Jacobian on a matrix state" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jv!(w, v, u, p, t) = (w .= .-v; nothing)
+    u0 = [1.0 2.0 3.0; 4.0 5.0 6.0]
+    J = FunctionOperator(
+        jv!, u0, u0; u = u0, p = SciMLBase.NullParameters(), t = 0.0,
+        islinear = true, isconstant = true
+    )
+    prob = ODEProblem(ODEFunction(f!; jac_prototype = J), u0, (0.0, 0.5))
+    sol = solve(prob, Rosenbrock23(linsolve = KrylovJL_GMRES()); reltol = 1.0e-8, abstol = 1.0e-10)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ exp(-0.5) * u0 rtol = 1.0e-5
+end
+
 @testset "resize! with a Krylov linsolve and concrete_jac" begin
     f!(du, u, p, t) = (du .= -u; nothing)
     prob = ODEProblem(f!, [1.0], (0.0, 0.5))
@@ -306,4 +376,19 @@ end
     solve!(integ)
     @test integ.sol.retcode == ReturnCode.Success
     @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))] rtol = 1.0e-5
+
+    # `BigFloat` entries of a freshly allocated matrix are undefined references.
+    big_prob = ODEProblem(f!, BigFloat[1], (big"0.0", big"0.5"))
+    for n in (1, 2)
+        integ = init(big_prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        resize!(integ, n)
+        integ.u[2:n] .= 1
+        integ.uprev[2:n] .= 1
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))][1:n] rtol = 1.0e-5
+    end
 end
