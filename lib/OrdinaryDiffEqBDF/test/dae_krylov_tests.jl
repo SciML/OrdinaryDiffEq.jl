@@ -2,7 +2,9 @@ using OrdinaryDiffEqBDF, LinearSolve, ADTypes, SciMLBase, Test
 import IterativeSolvers
 import OrdinaryDiffEqDifferentiation
 using SciMLOperators: MatrixOperator
-using LinearAlgebra: I, Diagonal, SymTridiagonal, mul!
+using LinearAlgebra: LinearAlgebra, I, Diagonal, SymTridiagonal, mul!
+using Random: Random
+import ForwardDiff
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 
 # Forward differences destabilize stiff DAEs through the matrix-free operator, so the
@@ -173,6 +175,54 @@ end
     end
 end
 
+# `precs` is refreshed against the unscaled Newton matrix, and the residual is normalized with
+# the refreshed left preconditioner.
+@testset "Matrix-free DAE solve with a refreshed preconditioner" begin
+    F! = (r, du, u, p, t) -> (r[1] = du[1] + u[1] - 1000t; r[2] = u[2] - 1000t; nothing)
+    prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 0.04); differential_vars = [true, false])
+    opts = (;
+        dt = 0.01, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-8,
+        initializealg = SciMLBase.NoInit(),
+    )
+    reference = solve(prob, DFBDF(); opts...)
+    precs = (A, p) -> (p[4] == 0 ? Diagonal(fill(1.0e-9, 2)) : Diagonal(ones(2)), I)
+    for warm_start in (LinearSolve.WarmStart.None, LinearSolve.WarmStart.Auto)
+        sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES(; precs, warm_start)); opts...)
+        @test successful_retcode(sol)
+        @test sol.t[end] == 0.04
+        @test sol.u[end][2] ≈ 40
+        @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-8
+        @test sol.stats.njacs == 0
+    end
+
+    G! = (r, du, u, p, t) -> (r .= u .- 1 .- t; nothing)
+    prob = DAEProblem(G!, zeros(2), fill(1.0e-3, 2), (0.0, 1.0); differential_vars = [false, false])
+    actions = Vector{Float64}[]
+    precs = (A, p) -> (push!(actions, mul!(zeros(2), A, ones(2))); (I, I))
+    sol = solve(
+        prob, DFBDF(; linsolve = KrylovJL_GMRES(; precs)); initializealg = SciMLBase.NoInit()
+    )
+    @test successful_retcode(sol)
+    @test length(actions) > 1
+    @test all(==(ones(2)), actions)
+
+    throw_in_jvp = Ref(false)
+    H! = function (r, du, u, p, t)
+        throw_in_jvp[] && eltype(u) <: ForwardDiff.Dual && error("JVP failure")
+        r .= u .- 1 .- t
+        return nothing
+    end
+    prob = DAEProblem(H!, zeros(2), fill(1.0e-3, 2), (0.0, 1.0); differential_vars = [false, false])
+    integrator = init(
+        prob, DFBDF(; linsolve = KrylovJL_GMRES()); initializealg = SciMLBase.NoInit()
+    )
+    step!(integrator)
+    throw_in_jvp[] = true
+    @test_throws ErrorException step!(integrator)
+    throw_in_jvp[] = false
+    @test mul!(zeros(2), integrator.cache.nlsolver.cache.W, ones(2)) == ones(2)
+end
+
 # Forward differences destabilize the matrix-free operator on stiff DAEs, so finite
 # differences are limited to the centered stencil (issue #1673's Robertson DAE).
 function robertson!(r, du, u, p, t)
@@ -211,23 +261,36 @@ end
     end
 end
 
-# `IterativeSolversJL_BICGSTAB` needs LinearSolve's BiCGStab tolerance update,
-# https://github.com/SciML/LinearSolve.jl/pull/1484. IterativeSolvers' `bicgstabl` breaks
-# down on three-state systems such as Robertson's, so it is tested on a larger one.
+# IterativeSolvers backends need LinearSolve's tolerance update,
+# https://github.com/SciML/LinearSolve.jl/pull/1484; earlier releases throw from
+# `update_tolerances!`. `bicgstabl` draws a random shadow residual, so every seed is checked.
 const coupling = SymTridiagonal(fill(2.5, 20), fill(-1.0, 19))
 coupled!(r, du, u, p, t) = (mul!(r, coupling, u); r .+= du; nothing)
-if pkgversion(LinearSolve) >= v"5.19.1"
-    @testset "IterativeSolvers BiCGStab on the matrix-free DAE path" begin
-        u0 = ones(20)
-        prob = DAEProblem(coupled!, -coupling * u0, u0, (0.0, 1.0))
-        sol = solve(
-            prob, DFBDF(; linsolve = IterativeSolversJL_BICGSTAB()); abstol = 1.0e-8,
-            reltol = 1.0e-8
-        )
-        @test successful_retcode(sol)
-        @test sol.t[end] == 1.0
-        @test sol.stats.njacs == 0
-        @test sol.u[end] ≈ exp(-Matrix(coupling)) * u0 rtol = 1.0e-6
+struct TwoArgLdiv{V}
+    d::V
+end
+LinearAlgebra.ldiv!(P::TwoArgLdiv, x::AbstractVector) = (x ./= P.d; x)
+const iterativesolvers_supported = pkgversion(LinearSolve) >= v"5.19.1"
+@testset "IterativeSolvers backends on the matrix-free DAE path" begin
+    u0 = collect(range(0.4, 2.0; length = 20))
+    prob = DAEProblem(coupled!, -coupling * u0, u0, (0.0, 0.2))
+    exact = exp(-0.2 * Matrix(coupling)) * u0
+    twoarg = Returns((TwoArgLdiv(fill(2.0, 20)), I))
+    linsolves = (
+        IterativeSolversJL_BICGSTAB(), IterativeSolversJL_BICGSTAB(; precs = twoarg),
+        IterativeSolversJL_GMRES(; precs = twoarg),
+    )
+    if iterativesolvers_supported
+        for linsolve in linsolves, seed in 1:12
+            Random.seed!(seed)
+            sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-9, reltol = 1.0e-6)
+            @test successful_retcode(sol)
+            @test sol.t[end] == 0.2
+            @test sol.stats.njacs == 0
+            @test maximum(abs, sol.u[end] - exact) < 1.0e-6
+        end
+    else
+        @test_skip successful_retcode(solve(prob, DFBDF(; linsolve = first(linsolves))))
     end
 end
 

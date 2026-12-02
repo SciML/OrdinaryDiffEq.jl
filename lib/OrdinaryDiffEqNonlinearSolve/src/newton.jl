@@ -795,17 +795,6 @@ end
         reltol = eps(real(one(eltype(dz))))
     end
 
-    # The Krylov stopping and breakdown tests have absolute floors, so a residual `F` of small
-    # units would pass them with no correction. The matrix-free DAE system is solved divided
-    # by the norm of its left preconditioned residual, the one Krylov tests, which leaves `dz`
-    # unchanged. `atmp` is free until the correction is measured below.
-    if matrix_free_dae
-        bscale = norm(ldiv!(_vec(atmp), linsolve.Pl, b))
-        bscale = iszero(bscale) || !isfinite(bscale) ? one(bscale) : bscale
-        rmul!(b, inv(bscale))
-        set_dae_jvp_scale!(W, inv(bscale))
-    end
-
     if is_always_new(nlsolver) || (iter == 1 && new_W)
         linres = dolinsolve(
             integrator, linsolve; A = W, b = _vec(b), linu = _vec(dz),
@@ -817,7 +806,6 @@ end
             reltol
         )
     end
-    matrix_free_dae && set_dae_jvp_scale!(W, one(eltype(dz)))
 
     if !SciMLBase.successful_retcode(linres.retcode) &&
             linres.retcode != SciMLBase.ReturnCode.Default

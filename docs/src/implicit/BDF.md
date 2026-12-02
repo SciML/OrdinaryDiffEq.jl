@@ -52,17 +52,19 @@ uses the assembled Newton matrix. Complex states are supported with
 
 The linear solves work as on the ODE Krylov path: without `precs` the error-weight
 preconditioner is installed, the tolerances are set the same way, and a linear solve that
-does not converge rejects the step. Each Newton system is divided by the norm of its left
-preconditioned residual before the Krylov solve, so the solver's absolute stopping floors do
-not depend on the units of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14`
-and `1e-16`. A zero correction for a nonzero residual rejects the step.
+does not converge rejects the step. Before each Krylov solve, `precs` is refreshed against the
+unscaled Newton matrix when it is due, and the Newton system is then divided by the norm of
+its residual under the refreshed left preconditioner, applied as the Krylov backend applies it. The solver's absolute stopping floors therefore do not depend on the units
+of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14` and `1e-16`. A zero
+correction for a nonzero residual rejects the step.
 
 On the stiff Robertson DAE, use `AutoForwardDiff()` with `KrylovJL_BICGSTAB()`, or centered
 finite differences with `KrylovJL_GMRES()` when using tight tolerances.
-`IterativeSolversJL_BICGSTAB()` needs a LinearSolve release with its tolerance update
+The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
+release with its tolerance update
 ([LinearSolve.jl#1484](https://github.com/SciML/LinearSolve.jl/pull/1484)); earlier releases
-throw a `FieldError`. IterativeSolvers' `bicgstabl` also breaks down and throws on systems of
-three states, such as Robertson's.
+throw from `update_tolerances!`. IterativeSolvers' `bicgstabl` draws a random shadow residual
+and can break down on Robertson's DAE, throwing during its iteration.
 
 !!! warning "Badly row-scaled residuals"
 

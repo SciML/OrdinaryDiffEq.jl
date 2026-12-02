@@ -476,6 +476,43 @@ function set_dae_jvp_scale!(J::JVPCache, scale)
     return nothing
 end
 
+const DAEJVPCache = JVPCache{<:Any, <:Union{DAEPushforward, DAESplitPushforward}}
+
+# `precs` is otherwise called lazily inside `solve!`, the way LinearSolve's Krylov backends do.
+function refresh_precs!(linsolve)
+    alg = linsolve.alg
+    if linsolve.precsisfresh && hasproperty(alg, :precs) && !isnothing(alg.precs)
+        linsolve.Pl, linsolve.Pr = alg.precs(linsolve.A, linsolve.p)
+        linsolve.precsisfresh = false
+    end
+    return linsolve
+end
+
+function left_preconditioned_norm(alg, Pl, b, buf)
+    isnothing(Pl) && return LinearAlgebra.norm(b)
+    if alg isa LinearSolve.IterativeSolversJL
+        LinearAlgebra.ldiv!(Pl, copyto!(buf, b))
+    else
+        LinearAlgebra.ldiv!(buf, Pl, b)
+    end
+    return LinearAlgebra.norm(buf)
+end
+
+function solve_linear_system!(linsolve, W::DAEJVPCache)
+    refresh_precs!(linsolve)
+    b = linsolve.b
+    nb = left_preconditioned_norm(linsolve.alg, linsolve.Pl, b, _vec(W.jvp_op.v_buf))
+    (iszero(nb) || !isfinite(nb)) && return solve!(linsolve)
+    LinearAlgebra.rmul!(b, inv(nb))
+    set_dae_jvp_scale!(W, inv(nb))
+    try
+        return solve!(linsolve)
+    finally
+        set_dae_jvp_scale!(W, one(nb))
+        LinearAlgebra.rmul!(b, nb)
+    end
+end
+
 function prepare_jvp(f::SciMLBase.AbstractDiffEqFunction, du, u, p, t, autodiff)
     SciMLBase.has_jvp(f) && return f.jvp
     autodiff = autodiff isa AutoSparse ? ADTypes.dense_ad(autodiff) : autodiff
