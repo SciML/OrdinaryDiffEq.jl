@@ -524,7 +524,10 @@ the noise process, and emit any remaining progress/log messages. Extended for
 `DDEIntegrator`; the `ODEIntegrator` method delegates to the internal
 `_postamble!`.
 """
-postamble!(integrator::ODEIntegrator) = _postamble!(integrator)
+function postamble!(integrator::ODEIntegrator)
+    integrator.callback_finalization_started = true
+    return _postamble!(integrator)
+end
 
 function _postamble!(integrator)
     DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
