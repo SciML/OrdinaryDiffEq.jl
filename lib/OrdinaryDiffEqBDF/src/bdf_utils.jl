@@ -434,11 +434,20 @@ function reset_moose_history!(cache)
 end
 
 function reinitMOOSE!(integrator, cache)
+    need_fsal_refresh = integrator.derivative_discontinuity
     integrator.derivative_discontinuity && reset_moose_history!(cache)
     (; ts, u_history, iters_from_event) = cache
     (; t, uprev) = integrator
 
     iters_from_event > 0 && t == ts[1] && return nothing
+    if integrator.iter > 0 && (need_fsal_refresh || (iters_from_event == 0 && t != ts[1]))
+        if cache isa OrdinaryDiffEqMutableCache
+            integrator.f(integrator.fsalfirst, uprev, integrator.p, t)
+        else
+            integrator.fsalfirst = integrator.f(uprev, integrator.p, t)
+        end
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
     n = min(iters_from_event + 1, 4)
     for i in n:-1:2
         ts[i] = ts[i - 1]

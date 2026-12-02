@@ -38,6 +38,7 @@ BDF methods are recommended for:
 `MOOSE234()` is a variable-stepsize, variable-order method with embedded solutions
 at orders 2, 3, and 4. It requires adaptive stepping (`adaptive = true`, the default).
 Calling `init` or `solve` with `adaptive = false` throws an `ArgumentError`.
+Pass step limiting via `solve(...; step_limiter = ...)`.
 
 ## Optional FBDF time filtering
 

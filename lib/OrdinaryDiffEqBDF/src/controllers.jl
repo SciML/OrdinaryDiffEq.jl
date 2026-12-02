@@ -46,9 +46,17 @@ end
     step_reject_controller!(integrator, alg)
 @inline OrdinaryDiffEqCore.post_newton_controller!(integrator, ::BDFControllerCache, alg) =
     post_newton_controller!(integrator, alg)
+@inline OrdinaryDiffEqCore.stepsize_controller!(integrator, cc::BDFControllerCache, alg::MOOSE234) =
+    stepsize_controller!(integrator, cc.cache, alg)
+@inline OrdinaryDiffEqCore.step_accept_controller!(integrator, cc::BDFControllerCache, alg::MOOSE234, q) =
+    step_accept_controller!(integrator, cc.cache, alg, q)
+@inline OrdinaryDiffEqCore.step_reject_controller!(integrator, cc::BDFControllerCache, alg::MOOSE234) =
+    step_reject_controller!(integrator, cc.cache, alg)
+@inline OrdinaryDiffEqCore.post_newton_controller!(integrator, cc::BDFControllerCache, alg::MOOSE234) =
+    post_newton_controller!(integrator, cc.cache, alg)
 @inline OrdinaryDiffEqCore.accept_step_controller(
-    integrator, cache::BDFControllerCache, alg,
-) = get_EEst(cache) <= 1
+    integrator, ::BDFControllerCache, alg,
+) = get_EEst(integrator) <= 1
 
 # Per-algorithm defaults for `CommonControllerOptions` knobs that don't match the
 # generic IController defaults. These match the historical alg-struct kwargs
@@ -828,6 +836,10 @@ function choose_order_moose!(
     k = cache.order
     gamma = get_gamma(integrator)
     n_hist = cache.iters_from_event + 1
+    if n_hist < 3
+        est = OrdinaryDiffEqCore.get_EEst(integrator)
+        return k, (est / gamma)^(1 / (n_hist + 1))
+    end
     est2 = cache.terkm1
     est3 = cache.terkp1
     can_estimate_order4 = n_hist >= 4 && zero(est3) < est3 < est2
@@ -915,58 +927,76 @@ end
 # On repeated failures: drop order, halve step size.
 # On consfailcnt > 3 at min order: restart (clear history).
 # --------------------------------------------------------------------------
-function step_reject_controller!(integrator, ::MOOSE234)
-    k = integrator.cache.order
-    h = abs(integrator.dt)
-    integrator.cache.consfailcnt += 1
-    integrator.cache.nconsteps = 0
+function step_reject_controller!(integrator, alg::MOOSE234)
+    return step_reject_controller!(integrator, integrator.cache, alg)
+end
 
-    if integrator.cache.consfailcnt > 1
+function step_reject_controller!(
+        integrator,
+        cache::Union{MOOSE234Cache, MOOSE234ConstantCache},
+        ::MOOSE234
+    )
+    k = cache.order
+    h = abs(integrator.dt)
+    cache.consfailcnt += 1
+    cache.nconsteps = 0
+
+    if cache.consfailcnt > 1
         h = h / 2
     end
 
+    n_hist = cache.iters_from_event + 1
+    eff_order = n_hist < 3 ? n_hist : k
+
     # Candidate step at current order
-    expo = 1 / (k + 1)
+    expo = 1 / (eff_order + 1)
     z = 1.2 * OrdinaryDiffEqCore.get_EEst(integrator)^expo
     hₖ = z <= 10 ? h / z : 0.1 * h
 
     hₙ = hₖ
     kₙ = k
 
-    if k > 2
+    if n_hist >= 3 && k > 2
         # Error at one order below:
         #   k = 3 → order 2 error (terkm1)
         #   k = 4 → order 3 error (terkp1)
-        est_lower = k == 4 ? integrator.cache.terkp1 : integrator.cache.terkm1
+        est_lower = k == 4 ? cache.terkp1 : cache.terkm1
         expo_lower = 1 / k  # 1 / ((k-1) + 1)
         zₖ₋₁ = 1.3 * est_lower^expo_lower
         hₖ₋₁ = zₖ₋₁ <= 10 ? h / zₖ₋₁ : 0.1 * h
 
-        if integrator.cache.consfailcnt > 2 || hₖ₋₁ > hₖ
+        if cache.consfailcnt > 2 || hₖ₋₁ > hₖ
             hₙ = min(h, hₖ₋₁)
             kₙ = k - 1
         end
     end
 
     # Restart from order 2 (clear history) when stuck at minimum order
-    if kₙ == 2 && integrator.cache.consfailcnt > 3
+    if kₙ == 2 && cache.consfailcnt > 3
         integrator.derivative_discontinuity = true
     end
 
     integrator.dt = integrator.tdir * hₙ
-    return integrator.cache.order = kₙ
+    return cache.order = kₙ
 end
 
 # --------------------------------------------------------------------------
 # Post-Newton failure controller
 # --------------------------------------------------------------------------
 function post_newton_controller!(integrator, alg::MOOSE234)
-    (; cache) = integrator
+    return post_newton_controller!(integrator, integrator.cache, alg)
+end
+
+function post_newton_controller!(
+        integrator,
+        cache::Union{MOOSE234Cache, MOOSE234ConstantCache},
+        alg::MOOSE234
+    )
     if cache.order > 2 && cache.nlsolver.nfails >= 3
         cache.order -= 1
     end
     integrator.dt = integrator.dt / get_failfactor(integrator)
-    integrator.cache.consfailcnt += 1
-    integrator.cache.nconsteps = 0
+    cache.consfailcnt += 1
+    cache.nconsteps = 0
     return nothing
 end

@@ -1047,7 +1047,7 @@ end
 
 @cache mutable struct MOOSE234Cache{
         N, rateType, uNoUnitsType, tsType, uType, uuType,
-        EEstType, coeffType, ddType, StepLimiter,
+        EEstType, coeffType, ddType,
     } <:
     BDFMutableCache
     fsalfirst::rateType
@@ -1074,7 +1074,6 @@ end
     equi_ts::tsType
     iters_from_event::Int
     dense::Vector{uType}
-    step_limiter!::StepLimiter
 end
 
 @truncate_stacktrace MOOSE234Cache 1
@@ -1124,6 +1123,6 @@ function alg_cache(
     return MOOSE234Cache(
         fsalfirst, nlsolver, ts, ts_tmp, bdf_coeffs, dd_c, dd_D, u_history, order, prev_order,
         u₀, nconsteps, consfailcnt, qwait, tmp, atmp, terkm1, terk, terkp1,
-        terk_tmp, terkp1_tmp, equi_ts, iters_from_event, dense, alg.step_limiter!
+        terk_tmp, terkp1_tmp, equi_ts, iters_from_event, dense
     )
 end

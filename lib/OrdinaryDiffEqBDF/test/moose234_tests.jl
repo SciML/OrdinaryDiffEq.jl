@@ -1,5 +1,5 @@
 using OrdinaryDiffEqBDF, Test
-using OrdinaryDiffEqCore: set_EEst!
+using OrdinaryDiffEqCore: CompositeAlgorithm, post_newton_controller!, set_EEst!
 using LinearAlgebra: Diagonal, Hermitian, Symmetric
 
 @testset "MOOSE234 variable-step order-four update" begin
@@ -110,7 +110,8 @@ end
             f = iip ? ((du, u, p, t) -> (du .= -u)) : ((u, p, t) -> -u)
             u0 = [1.0, 1.0]
             prob = ODEProblem(ODEFunction(f; mass_matrix = wrap(mass_matrix)), u0, (0.0, 1.0))
-            sol = solve(prob, MOOSE234(); dt = 0.001, abstol = 1.0e-8, reltol = 1.0e-8)
+            # Local tolerances 1e-9 keep global endpoint error well below 1e-8.
+            sol = solve(prob, MOOSE234(); dt = 0.001, abstol = 1.0e-9, reltol = 1.0e-9)
             @test sol.retcode == ReturnCode.Success
             @test sol.u[end] ≈ exp(-1) .* u0 atol = 1.0e-8 rtol = 0
         end
@@ -132,5 +133,94 @@ end
         aggressive = solve(prob, MOOSE234(); opts..., controller = OrdinaryDiffEqBDF.BDFController(gamma = 0.9))
         @test cautious.retcode == aggressive.retcode == ReturnCode.Success
         @test cautious.t[5] < aggressive.t[5]
+    end
+end
+
+@testset "MOOSE234 in CompositeAlgorithm" begin
+    alg = CompositeAlgorithm((MOOSE234(), QNDF()), _ -> 1)
+    for iip in (false, true)
+        f = iip ? ((du, u, p, t) -> (du .= .-u; nothing)) : ((u, p, t) -> -u)
+        u0 = iip ? [1.0] : 1.0
+        scalar = iip ? only : identity
+        prob = ODEProblem(f, u0, (0.0, 0.2))
+        sol = solve(prob, alg; dt = 1.0e-4, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.nreject >= 1
+        @test abs(scalar(sol.u[end]) - exp(-0.2)) < 1.0e-6
+
+        integ = init(prob, alg; dt = 1.0e-4, abstol = 1.0e-8, reltol = 1.0e-8)
+        dt0 = integ.dt
+        post_newton_controller!(integ, integ.alg)
+        @test abs(integ.dt) < abs(dt0)
+        @test integ.cache.caches[1].consfailcnt == 1
+    end
+end
+
+@testset "MOOSE234 solve step_limiter and dense output" begin
+    for iip in (false, true)
+        calls = Ref(0)
+        function limiter!(u, integrator, p, t)
+            calls[] += 1
+            u .*= 0.5
+            return nothing
+        end
+        f = iip ? ((du, u, p, t) -> (du .= 0.0; nothing)) : ((u, p, t) -> zero(u))
+        prob = ODEProblem(f, [1.0], (0.0, 1.0))
+        sol = solve(
+            prob, MOOSE234(); step_limiter = limiter!,
+            dt = 1.0, abstol = 1.0e-6, reltol = 1.0e-6
+        )
+        @test calls[] == 1
+        @test sol.u[end] == [0.5]
+        @test sol(sol.t[end]) ≈ sol.u[end]
+    end
+end
+
+@testset "MOOSE234 translated affine startup and curved decay" begin
+    t0 = 1.0e8
+    for iip in (false, true)
+        f_aff = iip ? ((du, u, p, t) -> (du .= 1.0; nothing)) : ((u, p, t) -> 1.0)
+        scalar = iip ? only : identity
+        prob_aff = ODEProblem(f_aff, iip ? [0.0] : 0.0, (t0, t0 + 1.0))
+        sol_aff = solve(
+            prob_aff, MOOSE234();
+            dt = 1 / 64, dtmax = 1 / 64, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test sol_aff.retcode == ReturnCode.Success
+        @test sol_aff.t[end] == t0 + 1.0
+        @test abs(scalar(sol_aff.u[end]) - 1.0) < 1.0e-9
+
+        # Refresh startup derivative after a mid-solve discontinuity modifying parameters.
+        f_param = iip ? ((du, u, p, t) -> (du .= p; nothing)) : ((u, p, t) -> p)
+        prob_cb = ODEProblem(f_param, iip ? [0.0] : 0.0, (t0, t0 + 1.0), 1.0)
+        cb = DiscreteCallback((u, t, integ) -> t == t0 + 0.5, integ -> (integ.p = 2.0))
+        sol_cb = solve(
+            prob_cb, MOOSE234();
+            callback = cb, tstops = [t0 + 0.5],
+            dt = 1 / 64, dtmax = 1 / 64, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test sol_cb.retcode == ReturnCode.Success
+        @test sol_cb.stats.nreject == 0
+        @test abs(scalar(sol_cb.u[end]) - 1.5) < 1.0e-9
+
+        # Non-identity mass matrix affine startup.
+        M = [0.0 1.0; 1.0 0.0]
+        f_mm = iip ? ((du, u, p, t) -> (du .= (2.0, 1.0); nothing)) : ((u, p, t) -> [2.0, 1.0])
+        prob_mm = ODEProblem(ODEFunction(f_mm; mass_matrix = M), [0.0, 0.0], (t0, t0 + 1.0))
+        sol_mm = solve(
+            prob_mm, MOOSE234();
+            dt = 1 / 64, dtmax = 1 / 64, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test sol_mm.retcode == ReturnCode.Success
+        @test sol_mm.t[end] == t0 + 1.0
+        @test sol_mm.u[end] ≈ [1.0, 2.0] atol = 1.0e-9 rtol = 0
+
+        # Curved decay with an oversized first step still rejects.
+        f_decay = iip ? ((du, u, p, t) -> (du .= .-u; nothing)) : ((u, p, t) -> -u)
+        prob_decay = ODEProblem(f_decay, iip ? [1.0] : 1.0, (0.0, 1.0))
+        sol_decay = solve(prob_decay, MOOSE234(); dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol_decay.retcode == ReturnCode.Success
+        @test sol_decay.stats.nreject >= 1
+        @test abs(scalar(sol_decay.u[end]) - exp(-1.0)) < 1.0e-6
     end
 end

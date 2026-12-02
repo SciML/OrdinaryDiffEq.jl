@@ -931,19 +931,24 @@ function perform_step!(integrator, cache::MOOSE234ConstantCache, repeat_step = f
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
 
-        # FBDF-style error for the BDF solve (predictor-corrector difference)
-        if u isa Number
-            bdf_err = y3 - u₀
-            for j in 1:min(bdf_order + 1, n_hist)
-                bdf_err *= j * dt / (tdt - ts[j])
-            end
-            bdf_lte = bdf_err * (-1 / (1 + bdf_order))
+        if cache.iters_from_event == 0
+            d0 = mass_matrix === I ? integrator.fsalfirst : mass_matrix \ integrator.fsalfirst
+            bdf_lte = u isa Number ? -(y3 - uprev - dt * d0) / 2 : @.. -(y3 - uprev - dt * d0) / 2
         else
-            bdf_err = @.. y3 - u₀
-            for j in 1:min(bdf_order + 1, n_hist)
-                bdf_err = @.. bdf_err * (j * dt / (tdt - ts[j]))
+            # FBDF-style error for the BDF solve (predictor-corrector difference)
+            if u isa Number
+                bdf_err = y3 - u₀
+                for j in 1:min(bdf_order + 1, n_hist)
+                    bdf_err *= j * dt / (tdt - ts[j])
+                end
+                bdf_lte = bdf_err * (-1 / (1 + bdf_order))
+            else
+                bdf_err = @.. y3 - u₀
+                for j in 1:min(bdf_order + 1, n_hist)
+                    bdf_err = @.. bdf_err * (j * dt / (tdt - ts[j]))
+                end
+                bdf_lte = @.. bdf_err * (-1 / (1 + bdf_order))
             end
-            bdf_lte = @.. bdf_err * (-1 / (1 + bdf_order))
         end
 
         # Error estimate for the current order: est2 at order 2 (and at order 3
@@ -1012,7 +1017,7 @@ end
 function perform_step!(integrator, cache::MOOSE234Cache, repeat_step = false)
     (;
         ts, u_history, nlsolver, ts_tmp, bdf_coeffs,
-        equi_ts, step_limiter!, u₀, tmp, atmp, terk_tmp, terkp1_tmp,
+        equi_ts, u₀, tmp, atmp, terk_tmp, terkp1_tmp,
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
@@ -1065,8 +1070,6 @@ function perform_step!(integrator, cache::MOOSE234Cache, repeat_step = false)
     nlsolvefail(nlsolver) && return
     @.. broadcast = false u = z
 
-    step_limiter!(u, integrator, p, t + dt)
-
     @.. broadcast = false terkp1_tmp = u
     if can_stab_filter
         _filt_divided_diff!(tmp, c, 4, n, u, u_history)
@@ -1104,12 +1107,21 @@ function perform_step!(integrator, cache::MOOSE234Cache, repeat_step = false)
         end
 
         # FBDF-style predictor-corrector error for startup → u₀
-        @.. broadcast = false u₀ = u - u₀
-        for j in 1:min(bdf_order + 1, n_hist)
-            factor = j * dt / (tdt - ts[j])
-            @.. broadcast = false u₀ *= factor
+        if cache.iters_from_event == 0
+            if mass_matrix === I
+                @.. broadcast = false u₀ = -(u - uprev - dt * integrator.fsalfirst) / 2
+            else
+                d0 = mass_matrix \ integrator.fsalfirst
+                @.. broadcast = false u₀ = -(u - uprev - dt * d0) / 2
+            end
+        else
+            @.. broadcast = false u₀ = u - u₀
+            for j in 1:min(bdf_order + 1, n_hist)
+                factor = j * dt / (tdt - ts[j])
+                @.. broadcast = false u₀ *= factor
+            end
+            @.. broadcast = false u₀ *= (-1 / (1 + bdf_order))
         end
-        @.. broadcast = false u₀ *= (-1 / (1 + bdf_order))
 
         # Select the error estimate based on active order
         if k == 2 && can_stab_filter
