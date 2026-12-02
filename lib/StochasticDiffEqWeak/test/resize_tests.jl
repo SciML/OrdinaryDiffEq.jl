@@ -111,7 +111,7 @@ function grow_to_four!(integ, grow!)
     return nothing
 end
 
-function channel_noise_problem(inplace, memory)
+function channel_noise_problem(inplace, memory; distribution = nothing)
     zero_drift!(du, u, p, t) = fill!(du, 0.0)
     unit_diffusion!(du, u, p, t) = fill!(du, 1.0)
     function dist!(out::Vector{Float64}, W, dt, u, p, t, rng)
@@ -124,9 +124,9 @@ function channel_noise_problem(inplace, memory)
     bridge!(out, W, W0, Wh, q, h, u, p, t, rng) = (out .= q .* Wh)
     rswm = RSWM(; adaptivealg = memory)
     noise = if inplace
-        NoiseProcess{true}(0.0, zeros(3), zeros(2), dist!, bridge!; rswm)
+        NoiseProcess{true}(0.0, zeros(3), zeros(2), something(distribution, dist!), bridge!; rswm)
     else
-        NoiseProcess{false}(0.0, zeros(3), zeros(2), dist, bridge; rswm)
+        NoiseProcess{false}(0.0, zeros(3), zeros(2), something(distribution, dist), bridge; rswm)
     end
     return SDEProblem(zero_drift!, unit_diffusion!, zeros(3), (0.0, 1.0); noise)
 end
@@ -293,5 +293,87 @@ end
         integ.u[4:n] .= 1.0
         integ.uprev[4:n] .= 1.0
         step_and_check!(integ, n)
+    end
+end
+
+@testset "PL1WM retains surviving channel pairs" begin
+    drift!(du, u, p, t) = fill!(du, 0.0)
+    function diffusion!(du, u, p, t)
+        fill!(du, 1.0)
+        du[end - 1] = u[end]
+        return nothing
+    end
+    make_integrator(u0) = init(
+        SDEProblem(drift!, diffusion!, u0, (0.0, 1.0)), PL1WM(); dt = 0.1, adaptive = false
+    )
+    integ = make_integrator([0.0, 1.0, 2.0])
+    control = make_integrator([1.0, 2.0])
+    W = integ.W
+    W.dt = 2integ.dt
+    setup_next_step!(W, integ.u, integ.p)
+    reject_step!(W, integ.dt, integ.u, integ.p)
+    W.dZ = only(W.S₂)[3]
+    for z in (W.dZ, W.curZ, W.dZtmp, W.dZtilde, integ.cache._dZ)
+        z .= (1.0, 1.0, -1.0)
+    end
+    fill!(W.dW, 0.0)
+    for stack in (W.S₁, W.S₂)
+        entry = only(stack)
+        entry[3] .= (1.0, 1.0, -1.0)
+        push!(stack, entry)
+        pop!(stack)
+    end
+
+    deleteat!(integ, 1)
+
+    for z in (W.dZ, W.curZ, W.dZtmp, W.dZtilde, integ.cache._dZ)
+        @test z == [-1.0]
+    end
+    for stack in (W.S₁, W.S₂)
+        @test only(stack)[3] == [-1.0]
+        @test all(item -> item[3] == [-1.0], stack.data)
+    end
+    fill!(control.W.dW, 0.0)
+    fill!(control.W.dZ, -1.0)
+    step!(control)
+    step!(integ)
+    @test control.u ≈ [0.741886117, 1.741886117]
+    @test integ.u == control.u
+end
+
+@testset "W2Ito1 state-aware distribution on $grow!, inplace = $inplace" for grow! in (resize!, addat!), inplace in (true, false)
+    dt = 0.1
+    function current(out, W, u)
+        @test length(W.curW) == length(u)
+        @test length(W.curZ) == 2
+        return length(out) == 2 ? W.curZ : W.curW
+    end
+    function dist!(out, W, h, u, p, t, rng)
+        out .= (4 .+ current(out, W, u)) .* sqrt(h)
+    end
+    function dist(out, W, h, u, p, t, rng)
+        cur = current(out, W, u)
+        return [(4 + cur[i]) * sqrt(h) for i in eachindex(out)]
+    end
+    @testset "$memory" for memory in (:RSwM0, :RSwM3)
+        sde = channel_noise_problem(inplace, memory; distribution = inplace ? dist! : dist)
+        integ = init(sde, W2Ito1(); dt, adaptive = false)
+        W = integ.W
+        if memory == :RSwM3
+            reject_step!(W, dt / 2, integ.u, integ.p)
+            W.dt = dt
+            setup_next_step!(W, integ.u, integ.p)
+            @test !isempty(W.S₂)
+        end
+        W.curW .= (1.0, 2.0, 3.0)
+        old_w, old_z = copy(W.dW), copy(W.dZ)
+        grow_to_four!(integ, grow!)
+        @test W.curW == [1.0, 2.0, 3.0, 0.0]
+        @test W.dW[1:3] == old_w
+        @test W.dZ == old_z
+        @test all(dw[4] == 4sqrt(width) for (width, dw, _) in W.S₂)
+        @test W.dW[4] == (isempty(W.S₂) ? 4sqrt(dt) : sum(item -> item[2][4], W.S₂))
+        step!(integ)
+        @test integ.u[4] ≈ sqrt(0.3)
     end
 end

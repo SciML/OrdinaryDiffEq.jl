@@ -26,12 +26,14 @@ function Ihat2(cache::Union{RSConstantCache, RSCache}, _dW, _dZ, sqdt, k, l)
     end
 end
 
+pl1wm_pair_index(i, j) = (j - 1) * (j - 2) ÷ 2 + i
+
 function Ihat2(cache::Union{PL1WMConstantCache, PL1WMCache}, _dW, _dZ, sqdt, k, l)
     # compute elements of I^_(k,l) which is a mxm matrix
     if k < l
-        return -_dZ[Int(1 + 1 // 2 * (l - 3) * l + k)]
+        return -_dZ[pl1wm_pair_index(k, l)]
     elseif l < k
-        return _dZ[Int(1 + 1 // 2 * (k - 3) * k + l)]
+        return _dZ[pl1wm_pair_index(l, k)]
     else
         # l == k
         return -sqdt^2
@@ -157,7 +159,7 @@ function separate_noise_buffers!(W)
     return nothing
 end
 
-function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
+function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache; deleted = nothing)
     seen = Base.IdSet{Any}()
     function mutate_once!(f, buffer)
         buffer in seen && return 1:0
@@ -168,8 +170,23 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
         (; W) = integrator
         n = length(integrator.u)
         nz = z_noise_length(cache, n)
-        resize_z!(z) = resize_noise_buffer!(z, nz)
+        pair_slots = if cache isa PL1WMCache && deleted !== nothing
+            keep = deleteat!(collect(eachindex(W.curW)), deleted)
+            [pl1wm_pair_index(keep[i], keep[j]) for j in eachindex(keep) for i in 1:(j - 1)]
+        end
+        function resize_z!(z)
+            pair_slots === nothing && return resize_noise_buffer!(z, nz)
+            for (dest, src) in enumerate(pair_slots)
+                z[dest] = z[src]
+            end
+            resize!(z, nz)
+            return 1:0
+        end
         separate_noise_buffers!(W)
+        for (cur, change!) in ((W.curW, mutate!), (W.curZ, resize_z!))
+            idxs = mutate_once!(change!, cur)
+            fill!(view(cur, idxs), zero(eltype(cur)))
+        end
         for stack in (W.S₁, W.S₂), (dt, dw, dz) in stack
             sample_noise_slots!(dw, mutate_once!(mutate!, dw), integrator, dt)
             sample_noise_slots!(dz, mutate_once!(resize_z!, dz), integrator, dt)
@@ -181,11 +198,11 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
         end
 
         extend_pending_noise!(integrator, mutate_once!(mutate!, W.dW), mutate_once!(resize_z!, W.dZ))
-        for w in (W.dWtilde, W.dWtmp, W.curW)
+        for w in (W.dWtilde, W.dWtmp)
             idxs = mutate_once!(mutate!, w)
             fill!(view(w, idxs), zero(eltype(w)))
         end
-        for z in (W.dZtilde, W.dZtmp, W.curZ, cache._dZ)
+        for z in (W.dZtilde, W.dZtmp, cache._dZ)
             idxs = mutate_once!(resize_z!, z)
             fill!(view(z, idxs), zero(eltype(z)))
         end
@@ -202,7 +219,7 @@ function SciMLBase.resize_non_user_cache!(integrator::SDEIntegrator, cache::NonI
 end
 
 function SciMLBase.deleteat_non_user_cache!(integrator::SDEIntegrator, cache::NonIndexedZCache, idxs)
-    return mutate_nonindexed_noise!(integrator, cache) do v
+    return mutate_nonindexed_noise!(integrator, cache; deleted = idxs) do v
         deleteat!(v, idxs)
         return 1:0
     end
