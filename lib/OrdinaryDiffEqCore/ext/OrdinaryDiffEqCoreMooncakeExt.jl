@@ -70,10 +70,22 @@ Mooncake.@zero_adjoint Mooncake.MinimalCtx Tuple{
 
 # Differentiate the successful body, including initialization and stepping. The
 # exception boundary has no effect on that path; its derivatives must flow through.
-Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._with_callback_cleanup(
-        f, integrator::OrdinaryDiffEqCore.ODEIntegrator, args...
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
     )
-    return f(integrator, args...)
+    return OrdinaryDiffEqCore.finish_init!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+end
+
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._solve_loop_with_callback_cleanup!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator
+    )
+    return OrdinaryDiffEqCore._solve_loop!(integrator)
 end
 
 # initialize_saveat builds its result from TwicePrecision ranges, and there's no

@@ -1054,7 +1054,7 @@ Base.@constprop :aggressive function _ode_init(
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev,
-        _alg, dtcache, dtchangeable,
+        _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
         success_iter,
@@ -1072,13 +1072,13 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants, 0, false
+        noise, c, rate_constants
     )
 
     _despecialize_callbacks!(integrator)
 
-    return _with_callback_cleanup(
-        finish_init!, integrator, prob, initialize_integrator, initialize_save,
+    return _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save,
         save_start, save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
         alg_choice, _tstops_cache, dt
     )
@@ -1196,7 +1196,7 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
-    _with_callback_cleanup(_solve_loop!, integrator) || return integrator.sol
+    _solve_loop_with_callback_cleanup!(integrator) || return integrator.sol
     postamble!(integrator)
 
     f = integrator.sol.prob.f
@@ -1216,9 +1216,28 @@ function SciMLBase.solve!(integrator::ODEIntegrator)
     return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
 end
 
-function _with_callback_cleanup(f, integrator::ODEIntegrator, args...)
+function _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
     try
-        return f(integrator, args...)
+        return finish_init!(
+            integrator, prob, initialize_integrator, initialize_save, save_start,
+            save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+            alg_choice, _tstops_cache, dt
+        )
+    catch
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
+        end
+        rethrow()
+    end
+end
+
+function _solve_loop_with_callback_cleanup!(integrator::ODEIntegrator)
+    try
+        return _solve_loop!(integrator)
     catch
         if !integrator.callback_finalization_started
             finalize_callbacks_on_exception!(integrator)

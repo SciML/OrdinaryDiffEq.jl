@@ -175,6 +175,8 @@ mutable struct ODEIntegrator{
     alg::algType
     dtcache::tType
     dtchangeable::Bool
+    callback_finalization_started::Bool
+    callback_initialization_count::Int32
     dtpropose::tType
     tdir::tdirType
     eigen_est::eigenType
@@ -219,6 +221,4 @@ mutable struct ODEIntegrator{
     noise::NoiseType
     c::CType
     rate_constants::RCType
-    callback_initialization_count::Int
-    callback_finalization_started::Bool
 end

@@ -126,18 +126,32 @@ end
 end
 
 @testset "Finalization state after reinit" begin
-    finalized = Ref(0)
-    cb = DiscreteCallback(
-        (u, t, i) -> false, identity;
-        finalize = (c, u, t, i) -> (finalized[] += 1)
-    )
-    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
-    integrator = init(prob, Tsit5(); callback = cb)
-    solve!(integrator)
-    @test finalized[] == 1
-    reinit!(integrator)
-    solve!(integrator)
-    @test finalized[] == 2
+    for reinit_callbacks in (false, true), failure in (:none, :rhs, :callback)
+        finalized = Ref(0)
+        initialized = Ref(0)
+        armed = Ref(false)
+        original = ErrorException("step failure after reinit")
+        cb = DiscreteCallback(
+            (u, t, i) -> armed[] && failure == :callback && t > 0.2,
+            i -> throw(original);
+            initialize = (c, u, t, i) -> (initialized[] += 1),
+            finalize = (c, u, t, i) -> (finalized[] += 1)
+        )
+        rhs(u, p, t) = armed[] && failure == :rhs && t > 0.2 ? throw(original) : -u
+        prob = ODEProblem(rhs, 1.0, (0.0, 1.0))
+        integrator = init(prob, Tsit5(); callback = cb, dt = 0.1, adaptive = false)
+        solve!(integrator)
+        @test finalized[] == 1
+        reinit!(integrator; reinit_callbacks)
+        @test initialized[] == (reinit_callbacks ? 2 : 1)
+        armed[] = true
+        if failure == :none
+            @test solve!(integrator).retcode == ReturnCode.Success
+        else
+            @test_throws original solve!(integrator)
+        end
+        @test finalized[] == 2
+    end
 end
 
 @testset "Initializer state arguments" begin
