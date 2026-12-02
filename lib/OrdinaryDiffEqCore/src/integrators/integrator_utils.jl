@@ -1393,6 +1393,7 @@ function reset_fsal!(integrator, _cache)
         else
             integrator.fsalfirst = integrator.f(integrator.u, integrator.p, integrator.t)
         end
+        integrator.f isa SplitFunction && (integrator.stats.nf2 += 1)
     end
 
     # Do not set false here so it can be checked in the algorithm

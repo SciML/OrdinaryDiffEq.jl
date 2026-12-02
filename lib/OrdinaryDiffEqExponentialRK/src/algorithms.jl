@@ -11,7 +11,10 @@ doi:10.1016/j.aml.2024.109036.
 
 EXPRK6S16_DESCRIPTION = """
 6th order exponential-RK scheme with stiff order 6, using 15 internal stages. It
-takes fixed steps of the nominal `dt`, shortened only to land on `tstops` and the
+treats the linear part of a split problem as constant; time- or state-dependent
+split linear operators are not supported. Use a non-split problem in Krylov mode
+for a varying Jacobian. The solver takes fixed steps of the nominal `dt`,
+shortened only to land on `tstops` and the
 final time, and evaluates off-grid `saveat` values and dense output by cubic
 Hermite interpolation between steps. The default cached mode requires a
 `SplitODEProblem`; `krylov = true` also accepts an unsplit `ODEProblem`, using

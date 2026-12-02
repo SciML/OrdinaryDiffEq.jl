@@ -38,6 +38,13 @@ function _exprk6s16_check_split(f)
     return nothing
 end
 
+function _exprk6s16_check_operator(f)
+    if f isa SplitFunction && !isconstant(f.f1.f)
+        throw(ArgumentError("ExpRK6s16 requires a constant split linear operator"))
+    end
+    return nothing
+end
+
 mutable struct ExpRK6s16ConstantCache{OpType, FType, tType} <: ExpRKConstantCache
     ops::OpType
     uf::FType
@@ -62,6 +69,7 @@ function alg_cache(
         ::Val{false},
         verbose,
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _exprk6s16_check_operator(f)
     ops =
         alg.krylov ? nothing :
         begin
@@ -111,6 +119,7 @@ function alg_cache(
         ::Val{true},
         verbose,
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _exprk6s16_check_operator(f)
     alg.krylov || _exprk6s16_check_split(f)
     tmp, dz = (zero(u) for _ in 1:2)
     rtmp, g1, Au, du1 = (zero(rate_prototype) for _ in 1:4)
