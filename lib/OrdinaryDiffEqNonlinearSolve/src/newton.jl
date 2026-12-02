@@ -553,7 +553,7 @@ The Newton step `W \\ fu` of an inner solver whose Jacobian is the reused `W` (a
 struct ReusedWCorrection{W}
     W::W
 end
-(c::ReusedWCorrection{<:Base.RefValue})(fu, x) = c.W[] \ fu
+(c::ReusedWCorrection{<:Base.RefValue})(fu, x) = reshape(c.W[] \ _vec(fu), axes(fu))
 (c::ReusedWCorrection)(fu, x) = reshape(c.W \ _vec(fu), size(fu))
 
 """
@@ -583,6 +583,8 @@ function stage_convergence_correction(nlsolver, residual)
     W isa Base.RefValue && return ReusedWCorrection(W)
     W isa AbstractMatrix && !(W isa AbstractSciMLOperator) && return ReusedWCorrection(W)
     W === nothing && residual !== nothing || return nothing
+    # The inner solve can select finite differences for complex states.
+    eltype(nlsolver.z) <: Real || return nothing
     ad = nlcache.cache.alg.autodiff
     (ad === nothing || ad isa AutoForwardDiff) || return nothing
     return ForwardDiffCorrection(residual...)

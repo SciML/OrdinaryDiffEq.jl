@@ -11,6 +11,7 @@ using NonlinearSolve: NewtonRaphson
 using SimpleNonlinearSolve
 using NonlinearSolveBase
 using SciMLBase, LinearAlgebra
+using StaticArrays: SMatrix
 using Test
 
 @testset "ForwardDiff Newton correction shapes" begin
@@ -25,6 +26,26 @@ using Test
 end
 
 prob_scalar = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+
+@testset "out-of-place no-init Newton state types" begin
+    f(u, p, t) = -u
+    jac(u, p, t) = -one(SMatrix{4, 4, Float64})
+    for (rhs, u0) in (
+            (f, 1.0 + 1.0im),
+            (f, [1.0 + 1.0im]),
+            (ODEFunction(f; jac), SMatrix{2, 2}(1.0, 2.0, 3.0, 4.0)),
+        )
+        @testset "$(typeof(u0))" begin
+            prob = ODEProblem(rhs, u0, (0.0, 1.0))
+            sol = solve(
+                prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+                dt = 1.0, adaptive = false
+            )
+            @test SciMLBase.successful_retcode(sol.retcode)
+            @test sol.u[end] ≈ u0 / 2
+        end
+    end
+end
 
 function vdp!(du, u, p, t)
     du[1] = u[2]
