@@ -257,6 +257,26 @@ end
     @test successful_retcode(sol)
     @test only(sol.u[end]) ≈ exp(-1) rtol = 1.0e-5
     @test calls[] == 0
+
+    # `Wfact` and `Wfact_t` are not called either, and `W` still takes the step's `cj`.
+    for kw in ((; Wfact_t = (W, u, p, γ, t) -> (calls[] += 1; nothing)), (; Wfact = (W, u, p, γ, t) -> (calls[] += 1; nothing)))
+        calls[] = 0
+        prob = DAEProblem(DAEFunction(decay!; kw...), [-1.0], [1.0], (0.0, 1.0))
+        integrator = init(
+            prob, DFBDF(; linsolve, max_order = Val(1)); dt = 1.0e-3, abstol = 1.0e-8,
+            reltol = 1.0e-8, initializealg = SciMLBase.NoInit()
+        )
+        step!(integrator)
+        W = integrator.cache.nlsolver.cache.W
+        @test only(mul!([0.0], W, [1.0])) ≈ 1 + 1 / (integrator.t - integrator.tprev) rtol = 1.0e-12
+        sol = solve(
+            prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = 1.0e-8,
+            initializealg = SciMLBase.NoInit()
+        )
+        @test successful_retcode(sol)
+        @test only(sol.u[end]) ≈ exp(-1) rtol = 1.0e-5
+        @test calls[] == 0
+    end
 end
 
 # `cj` is a scalar, so the matrix-free `W` takes the current one every stage rather than when

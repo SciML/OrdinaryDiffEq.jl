@@ -874,8 +874,8 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
     is_compos = integrator.alg isa CompositeAlgorithm
 
-    # handle Wfact
-    if SciMLBase.has_Wfact_t(f)
+    # handle Wfact; the matrix-free DAE `W` is never formed, so it takes no `Wfact_t`
+    if SciMLBase.has_Wfact_t(f) && !(isdae && W isa JVPCache)
         f.Wfact_t(W, u, p, dtgamma, t)
         isnewton(nlsolver) && set_W_γdt!(nlsolver, dtgamma)
         is_compos && (

@@ -41,9 +41,9 @@ it when given a Krylov `linsolve` with `concrete_jac` unset or false, for exampl
 `DFBDF(; linsolve = KrylovJL_GMRES())`. The matrix is applied as a Jacobian-vector product
 with the selected `autodiff` backend (also when `DAEFunction.jvp` is supplied), the current
 step's `cj = α/(γ h)` is used at every stage, and `stats.njacs` stays zero. The `DAEFunction`
-fields `jac`, `jac_u`, `jac_du`, `vjp`, `jac_prototype`, `sparsity` and `colorvec` are not used
-for it (`jac` and `jac_prototype` still serve the DAE initialization); a SciMLOperator
-`jac_prototype` and `Wfact_t` are not supported. Finite differences must be centered,
+fields `jac`, `jac_u`, `jac_du`, `vjp`, `Wfact`, `Wfact_t`, `jac_prototype`, `sparsity` and
+`colorvec` are not used for it (`jac` and `jac_prototype` still serve the DAE initialization);
+a SciMLOperator `jac_prototype` is not supported. Finite differences must be centered,
 `AutoFiniteDiff(; fdtype = Val(:central))`; other finite-difference backends throw an
 `ArgumentError`. A Krylov `linsolve` with `concrete_jac = true` or with an out-of-place
 `DAEProblem` throws an `ArgumentError`; `concrete_jac = true` with a factorization `linsolve`
