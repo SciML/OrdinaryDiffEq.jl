@@ -218,3 +218,54 @@ end
     solve(ODEProblem(ball!, [0.25, 0.0], (0.0, 0.6)), Tsit5(); dt = 0.5, adaptive = false, callback = cb)
     @test times[1:2] ≈ [0.5, 0.50045]
 end
+
+# The short flight is resolved at the first candidate offset only, not at twice that offset
+@testset "Short flight past the doubled offset, vector = $vector, interp_points = $ip" for vector in (false, true),
+        ip in (0, 10)
+
+    function ball!(du, u, p, t)
+        du[1] = u[2]
+        du[2] = -2
+        return
+    end
+    times = Float64[]
+    affect!(integrator) = (push!(times, integrator.t); integrator.u[2] *= -0.00056)
+    cb = if vector
+        VectorContinuousCallback(
+            (out, u, t, integrator) -> (out[1] = u[1]),
+            (integrator, idx) -> integrator.u[2] < 0 && affect!(integrator), 1;
+            abstol = 2.8e-8, interp_points = ip
+        )
+    else
+        ContinuousCallback(
+            (u, t, integrator) -> u[1], nothing, affect!; abstol = 2.8e-8, interp_points = ip
+        )
+    end
+    solve(ODEProblem(ball!, [0.25, 0.0], (0.0, 1.0)), Tsit5(); dt = 0.5, adaptive = false, callback = cb)
+    @test length(times) >= 2
+    @test times[1:2] ≈ [0.5, 0.50056] atol = 1.0e-10
+end
+
+# `NoRootFind` applies its effect at the step endpoint, never inside the nudge window
+@testset "NoRootFind keeps step endpoint timing, vector = $vector" for vector in (false, true)
+    times = Float64[]
+    g(t) = (t - 0.5) * (t - 0.502) * (t - 0.506)
+    function affect!(integrator)
+        push!(times, integrator.t)
+        length(times) == 2 && terminate!(integrator)
+        return
+    end
+    cb = if vector
+        VectorContinuousCallback(
+            (out, u, t, integrator) -> (out[1] = g(t)),
+            (integrator, idx) -> affect!(integrator), 1;
+            rootfind = SciMLBase.NoRootFind, interp_points = 0
+        )
+    else
+        ContinuousCallback(
+            (u, t, integrator) -> g(t), affect!; rootfind = SciMLBase.NoRootFind, interp_points = 0
+        )
+    end
+    solve(ODEProblem(still!, [0.0], (0.0, 1.0)), Tsit5(); dt = 0.5, adaptive = false, callback = cb)
+    @test times ≈ [0.5, 1.0]
+end

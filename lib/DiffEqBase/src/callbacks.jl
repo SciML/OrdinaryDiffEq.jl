@@ -563,10 +563,13 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
     end
     # We are still close to the root
     right_t = integrator.tprev + integrator.dt * callback.repeat_nudge
+    # `NoRootFind` applies its effect at the step endpoint, so there is no window to search
+    callback.rootfind == SciMLBase.NoRootFind && return right_t, integrator.t
     right_sign = nudge_sign(integrator, callback, right_t)
     # The condition can cross zero again before `right_t` (e.g. a short excursion right
     # after the event). Sample closer to `tprev` until the condition is back near the root.
-    # A flip seen at one sample only can be rounding noise, so it must hold at twice the offset.
+    # A flip seen at one sample only can be rounding noise, so it must hold at twice the
+    # offset or, when that lies past the excursion, at half of it.
     tol = abs(integrator.last_event_error) + callback.abstol
     offset = integrator.dt * callback.repeat_nudge
     while true
@@ -575,9 +578,14 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
         (t == integrator.tprev || integrator.dt + offset == integrator.dt) && break
         crossed = nudge_crossed(integrator, callback, t, right_sign, tol, conditions_tprev)
         crossed === nothing && break
-        crossed && nudge_crossed(
-            integrator, callback, integrator.tprev + 2offset, right_sign, tol, conditions_tprev
-        ) === true && return t, right_t
+        if crossed > 0
+            for factor in (2, 1 // 2)
+                confirm_t = integrator.tprev + factor * offset
+                nudge_crossed(
+                    integrator, callback, confirm_t, right_sign, tol, conditions_tprev, crossed
+                ) == crossed && return t, right_t
+            end
+        end
     end
     return right_t, integrator.t
 end
@@ -590,28 +598,30 @@ function nudge_sign(integrator, callback::VectorContinuousCallback, t)
     return right_sign
 end
 
-# `nothing` when back near the root, otherwise whether the sign differs from `right_sign`
-function nudge_crossed(integrator, callback::ContinuousCallback, t, right_sign, tol, _)
+# `nothing` when back near the root, otherwise the index of the first component whose sign
+# differs from `right_sign` (`0` if none does). A nonzero `only` restricts the check to that component.
+function nudge_crossed(integrator, callback::ContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0)
     condition = get_condition(integrator, callback, t)
     abs(condition) <= tol && return nothing
-    return sign(condition) != right_sign
+    return Int(sign(condition) != right_sign)
 end
 
 # Only the components that fired last step and sat on their root at `tprev` are checked
 function nudge_crossed(
-        integrator, callback::VectorContinuousCallback, t, right_sign, tol, conditions_tprev
+        integrator, callback::VectorContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0
     )
     condition = get_condition(integrator, callback, t)
     near_root = true
     for idx in 1:callback.len
+        (only == 0 || idx == only) || continue
         integrator.callback_cache.prev_simultaneous_events[idx] || continue
         abs(ArrayInterface.allowed_getindex(conditions_tprev, idx)) <= tol || continue
         cond_val = ArrayInterface.allowed_getindex(condition, idx)
         abs(cond_val) <= tol && continue
-        sign(cond_val) != ArrayInterface.allowed_getindex(right_sign, idx) && return true
+        sign(cond_val) != ArrayInterface.allowed_getindex(right_sign, idx) && return idx
         near_root = false
     end
-    return near_root ? nothing : false
+    return near_root ? nothing : 0
 end
 
 """
