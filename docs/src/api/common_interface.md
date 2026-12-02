@@ -70,7 +70,7 @@ discrete condition returns a Boolean. Callback effects mutate only through the
 integrator interface, and termination should use the generic `terminate!`
 operation rather than a solver-specific field update.
 
-For ODE problems, `solve` and `solve!` finalize callbacks when initialization or
+For ODE and SDE problems, `solve` and `solve!` finalize callbacks when initialization or
 stepping throws. A callback becomes eligible for cleanup as soon as its
 `initialize` hook is entered, including when that hook throws. Its `finalize`
 hook must therefore tolerate partially initialized state and release only
