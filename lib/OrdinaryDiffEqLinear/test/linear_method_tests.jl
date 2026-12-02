@@ -301,9 +301,12 @@ end
 
 @testset "CayleyEuler requires a square matrix state" begin
     A = MatrixOperator([0.0 -1.0; 1.0 0.0])
-    for u0 in (ones(2), ones(2, 3))
-        prob = ODEProblem(A, u0, (0.0, 1.0))
-        @test_throws "CayleyEuler requires a square matrix state" solve(prob, CayleyEuler(); dt = 0.1)
+    for u0 in (ones(2), ones(2, 3)), isinplace in (false, true), t0 in (0.0, 1.0)
+        prob = ODEProblem{isinplace}(A, u0, (t0, t0 + 1.0))
+        @test_throws ArgumentError("CayleyEuler requires a square matrix state for its two-sided Cayley update.") init(prob, CayleyEuler(); dt = 0.1)
+        sol = solve(remake(prob; tspan = (t0, t0)), CayleyEuler(); dt = 0.1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] == u0
     end
 end
 
