@@ -794,78 +794,26 @@ end
     else
         reltol = eps(real(one(eltype(dz))))
     end
-    # A Krylov solve has one scalar tolerance: the smallest component is the conservative one,
-    # floored at working precision because a zero component would make both of its stopping
-    # tolerances zero.
-    # The matrix-free fixed-step solve uses the requested tolerance as well: a machine-epsilon
-    # forcing tolerance is beyond what Krylov can reach.
-    linreltol = if matrix_free_dae
-        requested = integrator.opts.reltol
-        max(requested isa Number ? requested : minimum(requested), eps(real(one(eltype(dz)))))
-    else
-        reltol
-    end
-
-    # Inexact Newton for the matrix-free DAE `W`: a Krylov solve stops at
-    # `‖P(b - W dz)‖ ≤ reltol * ‖P b‖ + abstol`, where `b` is the current Newton residual, `P`
-    # the left preconditioner the solve uses and `abstol = reltol * ‖P b₁‖` an allowance taken
-    # from the step's first residual `b₁`. Both terms scale with `F`, so a rescaled residual
-    # gets the same `dz`. The allowance keeps a late iterate, whose `b` is near the roundoff
-    # floor of `W * dz`, from being held to `reltol` of that floor, which it cannot reach. It
-    # is a stopping tolerance only: whether the correction is accepted is judged below against
-    # the current iterate alone. `P` can change when `precs` is called for the solve, so
-    # `dolinsolve` measures `b₁` in it once installed.
-    linabstol = if matrix_free_dae
-        iter == 1 && copyto!(cache.b₁, b)
-        (; abstol = ScaledResidualTolerance(_vec(cache.b₁), _vec(atmp), linreltol, true))
-    else
-        (;)
-    end
 
     if is_always_new(nlsolver) || (iter == 1 && new_W)
         linres = dolinsolve(
             integrator, linsolve; A = W, b = _vec(b), linu = _vec(dz),
-            reltol = linreltol, linabstol...
+            reltol
         )
     else
         linres = dolinsolve(
             integrator, linsolve; A = nothing, b = _vec(b), linu = _vec(dz),
-            reltol = linreltol, linabstol...
+            reltol
         )
     end
 
-    if matrix_free_dae
-        # Every linear solve is charged as it returns, a retry that is rejected included.
-        if SciMLBase.has_stats(integrator)
-            integrator.stats.nsolve += 1
-        end
-        # The correction is accepted only if its true residual meets the tolerance relative to
-        # this iterate's own residual (plus roundoff). Otherwise one cold retry without the
-        # allowance decides, and the step is rejected unless the retry supplies a nonzero
-        # correction that clearly reduced the residual. The solver's return code is not
-        # consulted: Krylov.jl reports breakdowns as failures with a correct iterate.
-        ok = linear_residual_converged!(integrator, linsolve, _vec(cache.rlin), _vec(atmp))
-        if !ok
-            fill!(dz, zero(eltype(dz)))
-            dolinsolve(
-                integrator, linsolve; A = nothing, b = _vec(b), linu = _vec(dz),
-                reltol = linreltol, abstol = zero(linreltol)
-            )
-            if SciMLBase.has_stats(integrator)
-                integrator.stats.nsolve += 1
-            end
-            ok = linear_residual_converged!(
-                integrator, linsolve, _vec(cache.rlin), _vec(atmp); evidence = true
-            )
-        end
-        ok || return convert(eltype(atmp), Inf)
-    else
-        if !linsolve_succeeded(linres)
-            return convert(eltype(atmp), Inf)
-        end
-        if SciMLBase.has_stats(integrator)
-            integrator.stats.nsolve += 1
-        end
+    if !SciMLBase.successful_retcode(linres.retcode) &&
+            linres.retcode != SciMLBase.ReturnCode.Default
+        return convert(eltype(atmp), Inf)
+    end
+
+    if SciMLBase.has_stats(integrator)
+        integrator.stats.nsolve += 1
     end
 
     # relaxed Newton
@@ -895,77 +843,6 @@ end
     @.. broadcast = false ztmp = z - dz
 
     ndz
-end
-
-linsolve_succeeded(linres) = SciMLBase.successful_retcode(linres.retcode) ||
-    linres.retcode == SciMLBase.ReturnCode.Default
-
-"""
-    check_dae_rows(nlcache, integrator)
-
-Throw if a converged matrix-free DAE Newton solve without user `precs` left a row of `F`
-unresolved. Every Krylov and acceptance test measures the residual in one norm, which sees
-the rows of `F` only at the scale of the largest: in `[1e20 * (u₁ - 1 - t), u₂ - 1 - t]` the
-roundoff of the first row hides the second, and the solve converges with `u₂` unchanged.
-
-Row `i` of the last linear residual `r = b - W dz` (`rlin`) still needs a correction `δ` with
-`|rᵢ| = |(W δ)ᵢ| ≤ eᵢ ‖weight .* δ‖∞`, where `eᵢ` is the size of row `i` of
-`W * Diagonal(1 ./ weight)`, so `|rᵢ| / eᵢ` estimates in units of the error tolerance how far
-the iterate is from solving that row. `eᵢ` is estimated as `maxₖ |(W zₖ)ᵢ| s` for up to three
-fixed pseudorandom `zₖ = ξₖ ./ (weight s)`, `ξₖ` uniform in `[-1, 1]` and `s = ‖1 ./ weight‖`.
-Each probe only raises the estimate, so the check stops at the first probe that passes: one
-product of `W` per converged solve unless a row looks unresolved. A row with `rᵢ` exactly zero
-is resolved whatever its estimate, a residual that underflowed to zero included. For any other
-row, a defect above one tolerance after three probes, or a zero, subnormal or nonfinite row
-estimate, throws.
-"""
-check_dae_rows(nlcache, integrator) = nothing
-function check_dae_rows(nlcache::NLNewtonCache, integrator)
-    (; W, rlin, rowscale, atmp, b₁, weight) = nlcache
-    rowscale === atmp && return nothing
-    z, Wz, e, r, w = _vec(atmp), _vec(b₁), _vec(rowscale), _vec(rlin), _vec(weight)
-    @. z = inv(w)
-    s = LinearAlgebra.norm(z)
-    fill!(e, zero(eltype(e)))
-    defect, row = zero(s), 0
-    for k in 1:3
-        @. z = dae_probe(k, $(1:length(z))) / (w * s)
-        LinearAlgebra.mul!(Wz, W, z)
-        OrdinaryDiffEqDifferentiation.drain_jvp_count!(
-            integrator, OrdinaryDiffEqCore.unwrap_alg(integrator, true), W
-        )
-        @. e = max(real(e), abs(Wz))
-        @. Wz = row_defect(r, real(e), s)
-        defect, row = findmax(real, Wz)
-        defect <= 1 && return nothing
-    end
-    throw(
-        ErrorException(
-            "The matrix-free Krylov solve of the DAE Newton system converged with row " *
-                "$row of the residual unresolved (it needs a correction of about $defect " *
-                "error tolerances). A residual norm sees the rows of `F` only at the scale " *
-                "of the largest, so rows scaled orders of magnitude below it are not solved. " *
-                "Pass a `precs` to the Krylov `linsolve` that equilibrates the rows of `F`, or " *
-                "use a factorization `linsolve` such as the default."
-        )
-    )
-end
-
-# `|r| / (e s)`, zero for `r == 0`, otherwise infinite for a zero, subnormal or nonfinite row
-# size `e`; `NaN` propagates.
-function row_defect(r, e, s)
-    iszero(r) && return zero(e)
-    (isfinite(e) && e >= floatmin(e)) || return oftype(e, Inf)
-    return abs(r) / e / s
-end
-
-# Uniform in `[-1, 1]`, a fixed value for each probe `k` and index `j` (SplitMix64).
-function dae_probe(k, j)
-    x = UInt64(k) * 0x9e3779b97f4a7c15 + UInt64(j) * 0xbf58476d1ce4e5b9
-    x = (x ⊻ (x >> 30)) * 0xbf58476d1ce4e5b9
-    x = (x ⊻ (x >> 27)) * 0x94d049bb133111eb
-    x = x ⊻ (x >> 31)
-    return 2 * ((x >> 11) * exp2(-53)) - 1
 end
 
 function get_dae_uprev(integrator, uprev)
@@ -1269,10 +1146,6 @@ function Base.resize!(nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i:
     resize!(nlcache.atmp, i)
     resize!(nlcache.dz, i)
     resize!(nlcache.du1, i)
-    # Aliased to `atmp` unless the DAE `W` is matrix-free.
-    nlcache.b₁ === nlcache.atmp || resize!(nlcache.b₁, i)
-    nlcache.rlin === nlcache.atmp || resize!(nlcache.rlin, i)
-    nlcache.rowscale === nlcache.atmp || resize!(nlcache.rowscale, i)
 
     resize_jac_config!(nlcache, integrator)
     resize!(nlcache.weight, i)
