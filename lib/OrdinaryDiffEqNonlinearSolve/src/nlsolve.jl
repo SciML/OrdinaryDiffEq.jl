@@ -11,15 +11,44 @@
 # exactly or failed, and `compute_step!` turns failures into `Inf`). A displacement that is
 # merely below roundoff is not self-evidently either, so `compute_step!` puts the question to
 # the residual — see `stalled_inner_step`.
-_uninformative_step(nlsolver, ndz) = false
-function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
+_uninformative_step(nlsolver, integrator, ndz) = false
+function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, ndz)
     nlcache = nlsolver.cache.cache
     # A no-init cache is `solve!`-driven, so it has no trial-step state to reject (and no
     # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
     # complete inner solve returned the iterate unchanged, which is genuine convergence.
     nlcache isa NonlinearSolveNoInitCache && return false
-    return (iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)) ||
-        nlsolver.cache.stalled
+    nlsolver.cache.stalled && return true
+    iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache) || return false
+    check_div(nlsolver) && return true
+    return !_current_stage_at_roundoff(nlsolver, integrator)
+end
+
+function _current_stage_at_roundoff(nlsolver, integrator)
+    (; precondition, postcondition) = nlsolver.alg
+    (precondition === nothing && postcondition === nothing) || return false
+    nlcache = nlsolver.cache.cache
+    sync_inner_residual!(nlcache)
+    residual = get_fu(nlcache)
+    f = integrator.f
+    if !(f isa SciMLBase.ODEFunction) || get_mass_matrix(f) !== I || get_nlstep_data(f) !== nothing
+        return iszero(residual)
+    end
+    γΔt = residual_to_z_scale(nlsolver, false)
+    return _stage_at_roundoff(get_u(nlcache), residual, γΔt)
+end
+
+function _stage_at_roundoff(u::Number, fu::Number, γΔt)
+    residual = γΔt * fu
+    scale = max(abs(u), abs(u + residual))
+    return isfinite(scale) && abs(residual) <= roundoff_level(typeof(abs(residual))) * scale
+end
+
+_stage_at_roundoff(u, fu, γΔt) = all(_stage_at_roundoff.(u, fu, Ref(γΔt)))
+
+_is_stepped_inner_solver(nlsolver) = false
+function _is_stepped_inner_solver(nlsolver::NLSolver{<:NonlinearSolveAlg})
+    return !(nlsolver.cache.cache isa NonlinearSolveNoInitCache)
 end
 
 """
@@ -136,7 +165,9 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    nlsolver.status = check_div′ ? Divergence : Convergence
+    wrapped = nlsolver.alg isa NonlinearSolveAlg
+    complete_inner = wrapped && !_is_stepped_inner_solver(nlsolver)
+    nlsolver.status = (check_div′ || wrapped) ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
@@ -170,7 +201,7 @@ function nlsolve!(
             break
         end
 
-        if _uninformative_step(nlsolver, ndz)
+        if _uninformative_step(nlsolver, integrator, ndz)
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
                 integrator.opts.verbose, :newton_convergence
@@ -231,6 +262,10 @@ function nlsolve!(
         end
 
         apply_step!(nlsolver, integrator)
+        if complete_inner && !check_div′
+            nlsolver.status = Convergence
+            nlsolver.nfails = 0
+        end
 
         # check for convergence
         η = SciMLBase.value(θ / (1 - θ))
@@ -250,7 +285,11 @@ function nlsolve!(
             )
         )
         if (iter == 1 && ndz < 1.0e-5) ||
-                (check_η_convergence && η >= zero(η) && η * ndz < κ)
+                (check_η_convergence && η >= zero(η) && η * ndz < κ) ||
+                (
+                iter == maxiters && !check_div′ && _is_stepped_inner_solver(nlsolver) &&
+                    _current_stage_at_roundoff(nlsolver, integrator)
+            )
             @SciMLMessage(
                 lazy"Newton iteration converged in $(iter) iterations: η = $(η), ndz = $(ndz)",
                 integrator.opts.verbose, :newton_iterations

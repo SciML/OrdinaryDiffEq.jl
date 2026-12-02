@@ -1,7 +1,9 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqCore: loopheader!, perform_step!
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using NonlinearSolve: DFSane, NewtonRaphson, Broyden
+using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
+using SimpleNonlinearSolve: SimpleNewtonRaphson
 using LineSearch: BackTracking
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
@@ -78,5 +80,127 @@ end
         )
         @test SciMLBase.successful_retcode(sol)
         @test relerr(sol, ref) < 1.0e-4
+    end
+end
+
+@testset "iteration exhaustion with early divergence detection disabled" begin
+    @testset "a stale Jacobian is refreshed before accepting a stage" begin
+        function rhs!(du, u, p, t)
+            du .= (3 - 4t) .* u
+            return nothing
+        end
+        prob = ODEProblem(rhs!, [1.0], (0.0, 2.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); check_div = false
+            )
+        )
+        integ = init(prob, alg; dt = 1.0, dtmax = 1.0, abstol = 1.0, reltol = 1.0e-3)
+        step!(integ)
+        @test integ.t == 1.0
+        @test only(integ.u) ≈ 1 / 2
+
+        # Inspect the second unit step before the adaptive controller can reduce dt.
+        set_proposed_dt!(integ, 1.0)
+        loopheader!(integ)
+        @test integ.dt == 1.0
+        perform_step!(integ, integ.cache)
+        @test !integ.force_stepfail
+        @test only(integ.u) ≈ 1 / 12
+        @test integ.stats.njacs == 2
+    end
+
+    @testset "an out-of-place stage without a root fails within the budget" begin
+        # A unit backward Euler step from zero requires u = 1 + u².
+        prob = ODEProblem((u, p, t) -> 1 .+ u .^ 2, [0.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+        @test sol.stats.nnonliniter == 1
+    end
+
+    @testset "an unmoved iterate at a root still converges" begin
+        rhs(u, p, t) = t <= 1 ? 1 .- 2 .* u : 1 .+ u .^ 2
+        prob = ODEProblem(rhs, [0.0], (0.0, 2.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter = 5, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) ≈ 1 / 3
+    end
+end
+
+@testset "Complete and iterative inner solver convergence" begin
+    @testset "a complete inner solver can use the entire outer budget" begin
+        prob = ODEProblem((u, p, t) -> one(u), 0.0, (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson(); max_iter = 1, check_div = false)
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] == 1.0
+
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson(); max_iter = 0, check_div = false)
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+    end
+
+    @testset "an unchanged trust-region trial must solve every component" begin
+        rhs(u, p, t) = [2.0^60, 1 - 17u[2]^2 + 20u[2]^3]
+        predict(uprev, p, t, dt) = [2.0^60, 0.0]
+        prob = ODEProblem(rhs, [0.0, 0.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(; initial_trust_radius = 1); check_div = false, predictor = predict
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end][2] ≈ 0.25
+        @test sol.u[end][2] ≈ rhs(sol.u[end], nothing, 1.0)[2]
+    end
+end
+
+@testset "Algebraic equation scaling cannot establish convergence" begin
+    for scale in (1.0, 1.0e-18)
+        rhs(u, p, t) = [zero(u[1]), scale * (u[2]^2 - (1 + 3t))]
+        prob = ODEProblem(ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 1.0], (0.0, 1.0))
+        predict(uprev, p, t, dt) = [0.0, 0.25]
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, check_div = false, predictor = predict)
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+    end
+end
+
+@testset "Residual conditioning cannot establish convergence" begin
+    for scale in (1.0, 1.0e-18)
+        prob = ODEProblem((u, p, t) -> 1 + u^2, 0.0, (0.0, 1.0))
+        predict(uprev, p, t, dt) = 0.25
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoFiniteDiff()); max_iter = 1, check_div = false,
+                predictor = predict, precondition = (fu, u, p) -> scale * fu
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
     end
 end
