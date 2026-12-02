@@ -333,10 +333,28 @@ end
 @testset "ImplicitEuler step size control matches its O(dt^2) error estimate (#4808)" begin
     alg = ImplicitEuler()
     @test OrdinaryDiffEqCore.alg_adaptive_order(alg) == 1
-    # u1 = 1/(1 - t): a mismatched controller gain gives nreject ≈ naccept / 2 here.
+    # Exact: u1(t) = 1 / (1 - t), u2(t) = t; O(dt^2) error estimate gives dt ~ sqrt(tol) and relerr(u1) ~ 16 * sqrt(tol).
     f! = (du, u, p, t) -> (du[1] = u[1]^2; du[2] = 1.0; nothing)
     prob = ODEProblem(f!, [1.0, 0.0], (0.0, 0.9))
-    sol = solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-8)
-    @test sol.retcode == ReturnCode.Success
-    @test sol.stats.nreject < sol.stats.naccept / 100
+    tols = (1.0e-4, 1.0e-6, 1.0e-8)
+    u1_rel_errs = Float64[]
+    sol_tight = nothing
+    for tol in tols
+        sol = solve(prob, alg; reltol = tol, abstol = tol)
+        @test sol.retcode == ReturnCode.Success
+        u1_rel = maximum(
+            abs(u[1] - 1.0 / (1.0 - t)) / (1.0 / (1.0 - t))
+                for (t, u) in zip(sol.t, sol.u)
+        )
+        u2_abs = maximum(abs(u[2] - t) for (t, u) in zip(sol.t, sol.u))
+        @test u1_rel < 25 * sqrt(tol)
+        @test u2_abs < 100 * tol
+        push!(u1_rel_errs, u1_rel)
+        sol_tight = sol
+    end
+    for k in 1:(length(tols) - 1)
+        rate = log(u1_rel_errs[k] / u1_rel_errs[k + 1]) / log(tols[k] / tols[k + 1])
+        @test rate ≈ 0.5 atol = 0.1
+    end
+    @test sol_tight.stats.nreject < sol_tight.stats.naccept / 100
 end
