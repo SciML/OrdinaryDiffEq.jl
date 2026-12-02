@@ -108,7 +108,28 @@ function sample_noise_slots!(buffer, idxs, integrator, dt)
     if SciMLBase.isinplace(W)
         W.dist(slots, W, dt, u, p, t, W.rng)
     else
-        slots .= integrator.noise(length(idxs), integrator, dt)
+        slots .= W.dist(similar(slots), W, dt, u, p, t, W.rng)
+    end
+    return nothing
+end
+
+function extend_pending_noise!(integrator, w_idxs, z_idxs)
+    isempty(w_idxs) && isempty(z_idxs) && return nothing
+    (; W, t) = integrator
+    w_slots, z_slots = view(W.dW, w_idxs), view(W.dZ, z_idxs)
+    fill!(w_slots, zero(eltype(w_slots)))
+    fill!(z_slots, zero(eltype(z_slots)))
+    # An accepted step can still be waiting for its noise to be committed.
+    (W.curt == t && !iszero(W.dt)) || return nothing
+
+    remaining_dt = W.dt - sum(first, W.S₂; init = zero(W.dt))
+    if isempty(W.S₂) || sign(W.dt) * remaining_dt > W.rswm.discard_length
+        sample_noise_slots!(W.dW, w_idxs, integrator, remaining_dt)
+        sample_noise_slots!(W.dZ, z_idxs, integrator, remaining_dt)
+    end
+    for (_, dw, dz) in W.S₂
+        w_slots .+= view(dw, w_idxs)
+        z_slots .+= view(dz, z_idxs)
     end
     return nothing
 end
@@ -118,6 +139,13 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
         (; W) = integrator
         n = length(integrator.u)
         nz = z_noise_length(cache, n)
+        if !SciMLBase.isinplace(W)
+            # Rejection can share these buffers with each other or with the stacks.
+            W.dW = copy(W.dW)
+            W.dZ = copy(W.dZ)
+            W.dWtilde = copy(W.dWtilde)
+            W.dZtilde = copy(W.dZtilde)
+        end
         for stack in (W.S₁, W.S₂)
             for (dt, dw, dz) in stack
                 sample_noise_slots!(dw, mutate!(dw), integrator, dt)
@@ -130,11 +158,12 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
             end
         end
 
-        for w in (W.dW, W.dWtilde, W.dWtmp, W.curW)
+        extend_pending_noise!(integrator, mutate!(W.dW), resize_noise_buffer!(W.dZ, nz))
+        for w in (W.dWtilde, W.dWtmp, W.curW)
             idxs = mutate!(w)
             fill!(view(w, idxs), zero(eltype(w)))
         end
-        for z in (W.dZ, W.dZtilde, W.dZtmp, W.curZ, cache._dZ)
+        for z in (W.dZtilde, W.dZtmp, W.curZ, cache._dZ)
             idxs = resize_noise_buffer!(z, nz)
             fill!(view(z, idxs), zero(eltype(z)))
         end
