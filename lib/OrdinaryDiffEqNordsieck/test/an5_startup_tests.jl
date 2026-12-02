@@ -109,18 +109,35 @@ end
                 (du, u, p, t) -> (du .= (1 + 20t^4) .* u),
             )
         prob = ODEProblem(f, [1.0], (0.0, 0.5))
-        integ = init(
-            prob, alg; dt = 1 / 16, reltol = 1.0e-6, abstol = 1.0e-8,
-            controller = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = one)
-        )
-        step!(integ)
-        step!(integ)
-        @test integ.t == 1 / 8
-        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
-        @test SciMLBase.unwrap_cache(integ, false).z[1] ≈ integ.u rtol = 8eps(Float64)
-        sol = solve!(integ)
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.u[end][1] ≈ exp(5 / 8) rtol = 5.0e-5
+        @testset "Constant step accuracy" begin
+            integ = init(
+                prob, alg; dt = 1 / 16, reltol = 1.0e-6, abstol = 1.0e-8,
+                controller = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = one)
+            )
+            step!(integ)
+            step!(integ)
+            @test integ.t == 1 / 8
+            @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+            cache = alg isa AN5 ? integ.cache : integ.cache.caches[2]
+            @test cache.z[1] ≈ integ.u rtol = 8eps(Float64)
+            sol = solve!(integ)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end][1] ≈ exp(5 / 8) rtol = 5.0e-5
+        end
+
+        @testset "Variable step history" begin
+            integ = init(
+                prob, alg; dt = 1 / 16, reltol = 1.0e-6, abstol = 1.0e-8,
+                controller = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = _ -> 1.25)
+            )
+            step!(integ)
+            step!(integ)
+            @test integ.t == 9 / 64
+            @test integ.dt == 5 / 64
+            @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+            cache = alg isa AN5 ? integ.cache : integ.cache.caches[2]
+            @test cache.dts[1:2] == [5 / 64, 1 / 16]
+        end
     end
 end
 
@@ -128,11 +145,25 @@ end
     for inplace in (false, true)
         f = inplace ? ((du, u, p, t) -> (du .= (1 + 20t^4) .* u)) :
             ((u, p, t) -> (1 + 20t^4) .* u)
-        sol = solve(
-            ODEProblem(f, [1.0], (0.0, 0.4)), AN5(); dt = 0.05, dtmin = 0.05,
-            force_dtmin = true, reltol = 1.0e-8, abstol = 1.0e-10
-        )
-        @test SciMLBase.successful_retcode(sol)
-        @test isapprox(sol.u[end][1], exp(0.4 + 4 * 0.4^5); rtol = 1.0e-4)
+        prob = ODEProblem(f, [1.0], (0.0, 0.4))
+        @testset "Startup order" begin
+            integ = init(
+                prob, AN5(); dt = 1 / 8, dtmin = 1 / 8,
+                force_dtmin = true, reltol = 1.0e-9, abstol = 1.0e-11
+            )
+            step!(integ)
+            @test integ.t == 1 / 8
+            @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+            @test integ.cache.order == 4
+        end
+
+        @testset "Endpoint accuracy" begin
+            sol = solve(
+                prob, AN5(); dt = 0.05, dtmin = 0.05,
+                force_dtmin = true, reltol = 1.0e-8, abstol = 1.0e-10
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test isapprox(sol.u[end][1], exp(0.4 + 4 * 0.4^5); rtol = 1.0e-4)
+        end
     end
 end
