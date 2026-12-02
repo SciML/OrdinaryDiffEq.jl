@@ -89,3 +89,77 @@ for f in (:resize_non_user_cache!, :deleteat_non_user_cache!, :addat_non_user_ca
         return fit_noise_stages!(integrator, cache)
     end
 end
+
+const NonIndexedZCache = Union{PL1WMCache, W2Ito1Cache}
+
+z_noise_length(::PL1WMCache, n::Int) = (n * (n - 1)) ÷ 2
+z_noise_length(::W2Ito1Cache, n::Int) = 2
+
+function resize_noise_buffer!(buffer, n)
+    old_n = length(buffer)
+    resize!(buffer, n)
+    return (old_n + 1):n
+end
+
+function sample_noise_slots!(buffer, idxs, integrator, dt)
+    isempty(idxs) && return nothing
+    (; W, u, p, t) = integrator
+    slots = view(buffer, idxs)
+    if SciMLBase.isinplace(W)
+        W.dist(slots, W, dt, u, p, t, W.rng)
+    else
+        slots .= integrator.noise(length(idxs), integrator, dt)
+    end
+    return nothing
+end
+
+function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
+    if is_diagonal_noise(integrator.sol.prob)
+        (; W) = integrator
+        n = length(integrator.u)
+        nz = z_noise_length(cache, n)
+        for stack in (W.S₁, W.S₂)
+            for (dt, dw, dz) in stack
+                sample_noise_slots!(dw, mutate!(dw), integrator, dt)
+                sample_noise_slots!(dz, resize_noise_buffer!(dz, nz), integrator, dt)
+            end
+            for j in (length(stack) + 1):length(stack.data)
+                _, dw, dz = stack.data[j]
+                resize!(dw, n)
+                resize!(dz, nz)
+            end
+        end
+
+        for w in (W.dW, W.dWtilde, W.dWtmp, W.curW)
+            idxs = mutate!(w)
+            fill!(view(w, idxs), zero(eltype(w)))
+        end
+        for z in (W.dZ, W.dZtilde, W.dZtmp, W.curZ, cache._dZ)
+            idxs = resize_noise_buffer!(z, nz)
+            fill!(view(z, idxs), zero(eltype(z)))
+        end
+        for c in rand_cache(integrator)
+            c !== nothing && mutate!(c)
+        end
+    end
+    foreach(mutate!, ratenoise_cache(integrator))
+    return fit_noise_stages!(integrator, cache)
+end
+
+function SciMLBase.resize_non_user_cache!(integrator::SDEIntegrator, cache::NonIndexedZCache, n)
+    return mutate_nonindexed_noise!(v -> resize_noise_buffer!(v, n), integrator, cache)
+end
+
+function SciMLBase.deleteat_non_user_cache!(integrator::SDEIntegrator, cache::NonIndexedZCache, idxs)
+    return mutate_nonindexed_noise!(integrator, cache) do v
+        deleteat!(v, idxs)
+        return 1:0
+    end
+end
+
+function SciMLBase.addat_non_user_cache!(integrator::SDEIntegrator, cache::NonIndexedZCache, idxs)
+    return mutate_nonindexed_noise!(integrator, cache) do v
+        SciMLBase.addat!(v, idxs)
+        return idxs
+    end
+end

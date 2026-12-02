@@ -121,7 +121,7 @@ end
 # IRI1Cache: Mutable cache for the IRI1 (Implicit Rößler 1) method (in-place version).
 # Contains all the working arrays needed for the implicit weak order 2 SRK method.
 @cache mutable struct IRI1Cache{
-        uType, randType, rateNoiseType, rateType, noUnitsType,
+        uType, randType, rateNoiseType, rateType, uNoUnitsType,
         N <: OrdinaryDiffEqCore.AbstractNLSolver, T, T2,
     } <:
     StochasticDiffEqMutableCache
@@ -145,7 +145,7 @@ end
     H23::Vector{uType}
     tmp::uType
     tmpg::rateNoiseType
-    resids::noUnitsType
+    resids::uNoUnitsType
     nlsolver::N
     a021::T
     a031::T
