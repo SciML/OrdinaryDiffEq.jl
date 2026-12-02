@@ -65,6 +65,29 @@ does not converge rejects the step.
     `DFBDF(; linsolve = KrylovJL_GMRES())` returns `Success` with `u₂ ≈ 1.0` at `t = 1` (truth 2);
     `KrylovJL_GMRES(precs = Returns((Diagonal([1e16, 1.0]), I)))` returns `[2.0, 2.0]`.
 
+When rejected steps drive the step size very small, `cj = α/(γ h)` scales the rows of the Newton
+matrix that contain `du` far above the algebraic rows, the same separation as a badly row-scaled
+`F`, even when `F` itself is of ordinary scale. The Newton iteration can then accept a step with
+a wrong `du`, and the solve can return `Success` with a wrong solution:
+
+```julia
+using OrdinaryDiffEqBDF, LinearSolve
+function F!(r, du, u, p, t)
+    r[1] = (du[1] + u[1]) * (1 + du[1]^2 + u[2]^2)
+    r[2] = u[2] - u[1]^2
+    return nothing
+end
+prob = DAEProblem(F!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
+sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-8, reltol = 1e-8)
+sol.retcode  # Success
+maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t))  # 8.8e263
+solve(prob, DFBDF(); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
+```
+
+The exact solution is `[exp(-t), exp(-2t)]`. Here the step size falls from `1e-6` to about
+`4.6e-107` before a step is accepted; the assembled `DFBDF()` rejects every step and stops with
+`Unstable`.
+
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
 as `ldiv = false`, `M` or `atol`, are passed through and can return a wrong `Success`, as
