@@ -44,6 +44,34 @@ prob_ode_2Dlinear = ODEProblem(
     end
 end
 
+@testset "Tsit5 tableau weights and convergence order (#5132)" begin
+    # u(t) = 1 / (1 + 9exp(-t))
+    f_logistic(u, p, t) = u * (1 - u)
+    for T in (Float64, BigFloat)
+        tab = constructTsit5ExplicitRK(T)
+        tol = T === Float64 ? 1.0e-14 : 1.0e-70
+        # FSAL: the solution is advanced with the last row of A
+        @test tab.α == tab.A[end, :]
+        @test maximum(abs, vec(sum(tab.A; dims = 2)) .- tab.c) < tol
+        @test abs(sum(tab.α) - 1) < tol
+        @test abs(sum(tab.αEEst) - 1) < tol
+        # the interpolant at θ = 1 is the step that was taken
+        @test maximum(abs, vec(sum(tab.B_interp; dims = 2)) .- tab.α) < 1.0e-14
+
+        prob = ODEProblem(f_logistic, T(1) / 10, (T(0), T(1)))
+        exact = 1 / (1 + 9exp(-big(1)))
+        errs = [
+            abs(
+                solve(
+                    prob, ExplicitRK(tableau = tab); dt = T(1) / n, adaptive = false
+                ).u[end] - exact
+            ) for n in (8, 16, 32, 64)
+        ]
+        orders = Float64.(log2.(errs[1:(end - 1)] ./ errs[2:end]))
+        @test all(>(4.7), orders)
+    end
+end
+
 @testset "Float32 in-place ExplicitRK" begin
     function f32!(du, u, p, t)
         du[1] = 1.01f0 * u[1]
