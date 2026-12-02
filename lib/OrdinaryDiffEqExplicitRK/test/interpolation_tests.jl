@@ -103,6 +103,25 @@ end
     @test sol.u[end] ≈ 1 / 5
 end
 
+@testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin
+    # Non-FSAL tableau: the estimate keeps the step result in the denominator.
+    # On u' = t the two midpoint stage states coincide on the first step.
+    tab = DiffEqBase.ExplicitRKTableau(
+        [0.0 0.0; 0.5 0.0], [0.0, 0.5], [0.0, 1.0], 2; stability_size = 2.0
+    )
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = tab), ExplicitRK())
+    dt = 1 / 16
+    integ = init(ODEProblem((u, p, t) -> t, 0.0, (0.0, 1.0)), alg; dt, adaptive = false)
+    step!(integ)
+    @test integ.eigen_est ≈ 16
+    @test integ.eigen_est * dt / tab.stability_size < 9 // 10
+    sol = solve(
+        ODEProblem((u, p, t) -> sinpi(16t), 0.0, (0.0, 1.0)), alg; dt, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test all(==(1), sol.alg_choice)
+end
+
 @testset "Float32 in-place ExplicitRK" begin
     function f32!(du, u, p, t)
         du[1] = 1.01f0 * u[1]

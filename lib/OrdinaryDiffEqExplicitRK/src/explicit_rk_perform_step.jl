@@ -61,11 +61,15 @@ end
     u = uprev + dt * accum
 
     if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm: the derivative
-        # difference of the last two stages over the difference of the states
-        # they were evaluated at. With FSAL weights `u == u_beforefinal`, so
-        # the denominator must not use the step result.
-        n = maximum(abs.((kk[end] .- kk[end - 1]) / (u_beforefinal .- u_penultimate)))
+        # Hairer II, page 22 modified to use Inf norm. An FSAL tableau whose
+        # last two stages share a time has `u == u_beforefinal`, so divide by
+        # the difference of the states those two stages were evaluated at.
+        Δu = if isfsal(alg.tableau) && c[end] == c[end - 1]
+            u_beforefinal .- u_penultimate
+        else
+            u .- u_beforefinal
+        end
+        n = maximum(abs.((kk[end] .- kk[end - 1]) / Δu))
         integrator.eigen_est = integrator.opts.internalnorm(n, t)
     end
 
