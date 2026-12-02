@@ -122,9 +122,9 @@ variable: for the same `F` with all variables algebraic, `u = [1, 1]`,
 and `initializealg = NoInit()`, the step returns `Success` at `[1.1, 1.0]` (truth
 `[1.1, 1.1]`). A user `precs` must equilibrate the rows of `F` itself. Complex states are
 supported with `AutoFiniteDiff(; fdtype = Val(:central))` (ForwardDiff cannot differentiate
-complex numbers). On the matrix-free path the state dimension is
-fixed at initialization: `resize!`, `deleteat!` and `addat!` of a `DImplicitEuler`, `DABDF2`,
-`DFBDF` or `DNordsieckBDF` integrator throw an `ArgumentError` before changing any state.
+complex numbers).
+Changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on the matrix-free
+path.
 
 ## Optional FBDF time filtering
 
