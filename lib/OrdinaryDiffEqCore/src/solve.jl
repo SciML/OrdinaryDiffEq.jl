@@ -37,7 +37,7 @@ end
 
 parameter_values(z::zero_func_struct) = z.p
 
-# The zero function is reached through a `FunctionWrapper`, whose payload is untyped;
+# The zero function may be reached through a `FunctionWrapper`, whose payload is untyped;
 # loading the step state through one typed call keeps the field writes off the
 # dynamic `setproperty!` path.
 function _load_disco_state!(z::zero_func_struct, dt, uprev, u, k, tprev, p)
@@ -51,7 +51,37 @@ function _load_disco_state!(z::zero_func_struct, dt, uprev, u, k, tprev, p)
 end
 _set_disco_index!(z::zero_func_struct, ind) = (z.ind = ind; nothing)
 
-function (z::zero_func_struct)(θ, p)
+_disco_zero(prob::IntervalNonlinearProblem) = _disco_zero(prob.f.f)
+_disco_zero(z::zero_func_struct) = z
+_disco_zero(w::FunctionWrapper) = w.obj.x
+
+function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p) where {F, T}
+    u₁ = (u isa AbstractArray) ? similar(u) : zero(u)
+    out, out_low, out_high = if i isa VectorContinuousCallback
+        arr = (u isa AbstractArray) ? similar(u, i.len) : zeros(typeof(u), i.len)
+        arr, similar(arr), similar(arr)
+    else
+        nothing, zeros(Float64, 1), zeros(Float64, 1)
+    end
+    zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
+    return IntervalNonlinearProblem{false}(F(zero_func), [zero(T), one(T)], SciMLBase.NullParameters())
+end
+
+# One problem type per callback type in the set: `maybe_discontinuity` is a run-time field, so this
+# also covers ineligible callbacks; a few callback types give a small `Union` that calls split on.
+# A callback vector gives its element type's problem type when that is concrete; other sets give
+# the abstract type, and their problems keep the `FunctionWrapper`.
+_disco_problem_type(::Type{F}, ::Type{T}, cbs::Tuple, args) where {F, T} =
+    Union{map(cb -> Base.promote_op(_disco_problem, Type{F}, Type{T}, typeof(cb), map(typeof, args)...), cbs)...}
+_disco_problem_type(::Type{F}, ::Type{T}, ::AbstractVector{C}, args) where {F, T, C} =
+    isconcretetype(C) ? Base.promote_op(_disco_problem, Type{F}, Type{T}, C, map(typeof, args)...) :
+    IntervalNonlinearProblem
+_disco_problem_type(F, T, cbs, args) = IntervalNonlinearProblem
+
+# Float64 in and out, as through the `FunctionWrapper`, also when a problem holds the zero function directly.
+(z::zero_func_struct)(θ, p) = convert(Float64, _disco_zero_value(z, convert(Float64, θ)))
+
+function _disco_zero_value(z::zero_func_struct, θ)
     iszero(θ) && return z.out_low[z.ind]
     isone(θ) && return z.out_high[z.ind]
     u = _disco_interpolant(z, θ)
@@ -204,6 +234,9 @@ function _build_callback_cache(u, max_len, ::Val{false}, ::Type{uBottomEltype}) 
     T = real(uBottomEltype)
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
+
+DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
+    (:resume_dt_after_tstop,)
 
 Base.@constprop :aggressive function SciMLBase.__init(
         prob::Union{
@@ -419,6 +452,7 @@ Base.@constprop :aggressive function _ode_init(
         dense_errors = false,
         advance_to_tstop = false,
         stop_at_next_tstop = false,
+        resume_dt_after_tstop = false,
         initialize_save = true,
         progress = false,
         progress_steps = 1000,
@@ -934,6 +968,7 @@ Base.@constprop :aggressive function _ode_init(
     just_hit_tstop = false
     next_step_tstop = false
     tstop_target = zero(t)
+    dt_before_tstop = tType(_dt)
     isout = false
     accept_step = false
     force_stepfail = false
@@ -973,24 +1008,26 @@ Base.@constprop :aggressive function _ode_init(
         IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
         SciMLBase.NullParameters
     )
-    isconcretetype(disco_prob_type) || (disco_prob_type = IntervalNonlinearProblem)
+    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
+    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
+    # the wrapper, so the storage stays concrete.
+    cbs = callbacks_internal.continuous_callbacks
+    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
+    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
+    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
+        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
+    if direct
+        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
+        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
+        direct && (disco_prob_type = direct_prob_type)
+    end
+    make_f = direct ? direct_f : disco_zero_wrapper
+    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
     disco_probs = Vector{disco_prob_type}(undef, num_probs)
     idx = 1
     for i in callbacks_internal.continuous_callbacks
         if i.maybe_discontinuity::Bool
-            u₁ = (u isa AbstractArray) ? similar(u) : zero(u)
-            out, out_low, out_high = if i isa VectorContinuousCallback
-                arr = (u isa AbstractArray) ? similar(u, i.len) : zeros(typeof(u), i.len)
-                arr, similar(arr), similar(arr)
-            else
-                nothing, zeros(Float64, 1), zeros(Float64, 1)
-            end
-            zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
-            zero_func_wrapped = disco_zero_wrapper(zero_func)
-            disco_prob = IntervalNonlinearProblem{false}(
-                zero_func_wrapped, [zero(tType), one(tType)], SciMLBase.NullParameters()
-            )
-            disco_probs[idx] = disco_prob
+            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
             idx += 1
         end
     end
@@ -1017,7 +1054,7 @@ Base.@constprop :aggressive function _ode_init(
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev,
-        _alg, dtcache, dtchangeable,
+        _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
         success_iter,
@@ -1025,7 +1062,8 @@ Base.@constprop :aggressive function _ode_init(
         callback_cache,
         kshortsize, force_stepfail,
         last_stepfail,
-        just_hit_tstop, next_step_tstop, tstop_target, do_error_check,
+        just_hit_tstop, next_step_tstop, tstop_target, dt_before_tstop,
+        resume_dt_after_tstop, do_error_check,
         event_last_time,
         vector_event_last_time,
         last_event_error, accept_step,
@@ -1039,6 +1077,22 @@ Base.@constprop :aggressive function _ode_init(
 
     _despecialize_callbacks!(integrator)
 
+    return _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save,
+        save_start, save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+end
+
+function finish_init!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    t = integrator.t
+    W = integrator.W
+    _alg = integrator.alg
+    isdae = integrator.isdae
     if initialize_integrator
         if isdae || SciMLBase.has_initializeprob(prob.f) ||
                 prob isa SciMLBase.ImplicitDiscreteProblem
@@ -1142,12 +1196,83 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
+    _solve_loop_with_callback_cleanup!(integrator) || return integrator.sol
+    postamble!(integrator)
+
+    f = integrator.sol.prob.f
+    # SDE split problems may store f as a Tuple; unwrap to check for analytic solution
+    f = f isa Tuple ? f[1] : f
+
+    if SciMLBase.has_analytic(f)
+        SciMLBase.calculate_solution_errors!(
+            integrator.sol;
+            integrator.opts.timeseries_errors,
+            integrator.opts.dense_errors
+        )
+    end
+    if integrator.sol.retcode != ReturnCode.Default
+        return integrator.sol
+    end
+    return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+end
+
+function _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    try
+        return finish_init!(
+            integrator, prob, initialize_integrator, initialize_save, save_start,
+            save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+            alg_choice, _tstops_cache, dt
+        )
+    catch
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
+        end
+        rethrow()
+    end
+end
+
+function _solve_loop_with_callback_cleanup!(integrator::ODEIntegrator)
+    try
+        return _solve_loop!(integrator)
+    catch
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
+        end
+        rethrow()
+    end
+end
+
+function finalize_callbacks_on_exception!(integrator::ODEIntegrator)
+    integrator.callback_finalization_started = true
+    index = 0
+    for callbacks in (
+            integrator.opts.callback.continuous_callbacks,
+            integrator.opts.callback.discrete_callbacks,
+        )
+        for callback in callbacks
+            index += 1
+            index > integrator.callback_initialization_count && return nothing
+            try
+                callback.finalize(callback, integrator.u, integrator.t, integrator)
+            catch err
+                @error "Callback finalization failed while handling a solve exception" exception = (err, catch_backtrace())
+            end
+        end
+    end
+    return nothing
+end
+
+function _solve_loop!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
             loopheader!(integrator)
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
-                return integrator.sol
+                return false
             end
 
             # Use special tstop handling if flag is set, otherwise normal stepping
@@ -1166,23 +1291,7 @@ function SciMLBase.solve!(integrator::ODEIntegrator)
         end
         handle_tstop!(integrator)
     end
-    postamble!(integrator)
-
-    f = integrator.sol.prob.f
-    # SDE split problems may store f as a Tuple; unwrap to check for analytic solution
-    f = f isa Tuple ? f[1] : f
-
-    if SciMLBase.has_analytic(f)
-        SciMLBase.calculate_solution_errors!(
-            integrator.sol;
-            integrator.opts.timeseries_errors,
-            integrator.opts.dense_errors
-        )
-    end
-    if integrator.sol.retcode != ReturnCode.Default
-        return integrator.sol
-    end
-    return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+    return true
 end
 
 # Helpers
@@ -1442,7 +1551,14 @@ function initialize_callbacks!(integrator, initialize_save = true)
     callbacks = integrator.opts.callback
     integrator.derivative_discontinuity = true
 
-    derivative_discontinuity = initialize!(callbacks, u, t, integrator)
+    integrator.callback_initialization_count = 0
+    integrator.callback_finalization_started = false
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, false, callbacks.continuous_callbacks
+    )
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, derivative_discontinuity, callbacks.discrete_callbacks
+    )
 
     # if the user modifies u, we need to fix previous values before initializing
     # FSAL in order for the starting derivatives to be correct
@@ -1477,4 +1593,25 @@ function initialize_callbacks!(integrator, initialize_save = true)
             (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
         SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
     end
+end
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
+    callback = first(callbacks)
+    # Arm cleanup before entry: an initializer can acquire a resource and then throw.
+    integrator.callback_initialization_count += 1
+    callback.initialize(callback, u, t, integrator)
+    return initialize_callbacks_tracked!(
+        integrator, u, t, modified || integrator.derivative_discontinuity, Base.tail(callbacks)
+    )
+end
+
+initialize_callbacks_tracked!(integrator, u, t, modified, ::Tuple{}) = modified
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::AbstractVector)
+    for callback in callbacks
+        integrator.callback_initialization_count += 1
+        callback.initialize(callback, u, t, integrator)
+        modified |= integrator.derivative_discontinuity
+    end
+    return modified
 end
