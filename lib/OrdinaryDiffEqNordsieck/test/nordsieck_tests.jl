@@ -212,19 +212,21 @@ end
     @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
 end
 
-@testset "JVODEController rational retry ($(alg.algorithm), factor = $factor)" for
+@testset "JVODEController rational retry ($(alg.algorithm), h = $h, factor = $factor)" for
     alg in (JVODE_Adams(), JVODE_BDF()),
-        (h, factor, retry, bounds) in (
-            (1 // 10001, Float64(32768 // 10001), 1 // 32768, (; qsteady_min = 0.0, qsteady_max = Inf)),
-            (9 // 5, 1.8, 1 // 1, NamedTuple()),
-            (1 // 1, Float16(2.5), 2 // 5, map(Float16, (; qsteady_min = 0, qsteady_max = Inf))),
-            (1 // 1, 2.5, 2 // 5, (; qsteady_min = 0.0, qsteady_max = Inf)),
-            (1 // 10, 2.5f0, 1 // 25, NamedTuple()),
+        (h, factor, ratio, solve_tol, bounds) in (
+            (1 // 10001, Float64(32768 // 10001), 10001 // 32768, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
+            (9 // 5, 1.8, 5 // 9, 0.1, NamedTuple()),
+            (1 // 1, Float16(2.5), 2 // 5, 0.1, map(Float16, (; qsteady_min = 0, qsteady_max = Inf))),
+            (1 // 1, 2.5, 2 // 5, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
+            (1 // 10, 2.5f0, 2 // 5, 0.1, NamedTuple()),
+            ((2^32 - 1) // 2^32, 2.5, 2 // 5, 1 / 16, NamedTuple()),
+            (617283945 // 1073741824, 2.5, 2 // 5, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
         )
     prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
-    tol = 0.1
+    retry = h * ratio
     controller = JVODEController(; failfactor = factor, bounds...)
-    opts = (; dt = h, controller, abstol = tol, reltol = tol)
+    opts = (; dt = h, controller, abstol = solve_tol, reltol = solve_tol)
 
     @testset "Direct failure hook" begin
         integrator = init(prob, alg; opts...)
@@ -234,10 +236,10 @@ end
 
     @testset "Solve" begin
         sol = solve(prob, alg; opts...)
-        @test SciMLBase.successful_retcode(sol)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
         @test sol.t[2] == retry
         @test sol.t[end] == h
-        @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
+        @test sol.u[end] ≈ exp(-1) atol = 0.1 rtol = 0
     end
 end
 

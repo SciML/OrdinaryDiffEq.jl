@@ -64,13 +64,18 @@ end
 
 _jvode_failed_dt(dt, factor) = dt / factor
 
-function _jvode_failed_dt(dt::Rational, factor::AbstractFloat)
-    if isinteger(factor)
-        divisor = typemin(Int) <= factor <= typemax(Int) ? Int(factor) : BigInt(factor)
-        try
-            return oftype(dt, dt / divisor)
-        catch err
-            err isa InexactError || err isa OverflowError || rethrow()
+function _jvode_failed_dt(dt::Rational{I}, factor::AbstractFloat) where {I}
+    if isfinite(factor)
+        # Rescaling raises the ratio of successive steps to powers of the method order.
+        divisor = isinteger(factor) ? BigInt(factor) : rationalize(BigInt, factor)
+        if convert(typeof(factor), divisor) == factor
+            quotient = big(dt) / divisor
+            if I === BigInt || (
+                    typemin(I) <= numerator(quotient) <= typemax(I) &&
+                        denominator(quotient) <= typemax(I)
+                )
+                return oftype(dt, quotient)
+            end
         end
     end
     # Take the simplest rational within one ulp; `rationalize` stops short on overflow.
