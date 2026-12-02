@@ -111,11 +111,24 @@ function _erase_problem_callback_types(prob)
     return @set prob.kwargs = merge((; prob.kwargs...), (; callback))
 end
 
-const ORDINARYDIFFEQ_LIMITER_KWARGS = NamedTuple{
-    (:stage_limiter, :step_limiter),
-}
-checkkwargs_allowing_limiter_kwargs(kwargshandle; kwargs...) =
-    checkkwargs(kwargshandle; Base.structdiff(values(kwargs), ORDINARYDIFFEQ_LIMITER_KWARGS)...)
+"""
+    solver_specific_kwargs(alg) -> Tuple{Vararg{Symbol}}
+
+Return the names of the keyword arguments that `alg` consumes beyond the common solver
+keywords. `solve` and `init` exempt these names from the `kwargshandle` keyword check
+only when `alg` is the selected algorithm. The fallback returns `()`; solver packages
+specialize it for their algorithm types.
+"""
+solver_specific_kwargs(alg) = ()
+
+const ORDINARYDIFFEQ_LIMITER_KWARGS = (:stage_limiter, :step_limiter)
+
+_selected_alg(args, kwargs) = isempty(args) ? get(kwargs, :alg, nothing) : first(args)
+
+function checkkwargs_for_alg(kwargshandle, alg; kwargs...)
+    exempt = NamedTuple{(ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)...)}
+    return checkkwargs(kwargshandle; Base.structdiff(values(kwargs), exempt)...)
+end
 
 function init_call(
         _prob, args...; merge_callbacks = true, kwargshandle = nothing,
@@ -128,7 +141,7 @@ function init_call(
     # Merge problem kwargs with passed kwargs
     kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
 
-    checkkwargs_allowing_limiter_kwargs(kwargshandle; kwargs...)
+    checkkwargs_for_alg(kwargshandle, _selected_alg(args, kwargs); kwargs...)
 
     return if _prob isa Union{ODEProblem, DAEProblem} && isnothing(_prob.u0) &&
             !has_callbacks(kwargs)
@@ -201,7 +214,7 @@ function solve_call(
     # Merge problem kwargs with passed kwargs
     kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
 
-    checkkwargs_allowing_limiter_kwargs(kwargshandle; kwargs...)
+    checkkwargs_for_alg(kwargshandle, _selected_alg(args, kwargs); kwargs...)
     if isdefined(_prob, :u0)
         if _prob.u0 isa Array
             if !isconcretetype(RecursiveArrayTools.recursive_unitless_eltype(_prob.u0))
@@ -746,6 +759,7 @@ function get_concrete_problem(prob, isadapt; alg = nothing, kwargs...)
     p = get_concrete_p(prob, kwargs)
     tspan = get_concrete_tspan(prob, isadapt, kwargs, p)
     u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
+    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
     u0_promote = promote_u0(u0, p, tspan[1])
     tspan_promote = promote_tspan(u0_promote, p, tspan, prob, kwargs)
     f_promote, p_promote = _promote_f(
@@ -801,6 +815,7 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, kwargs..
     u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
     du0 = get_concrete_du0(prob, isadapt, tspan[1], kwargs)
 
+    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
     u0_promote = promote_u0(u0, p, tspan[1])
     du0_promote = promote_u0(du0, p, tspan[1])
     tspan_promote = promote_tspan(u0_promote, p, tspan, prob, kwargs)
@@ -850,6 +865,14 @@ end
 
 # Most are extensions
 promote_tspan(u0, p, tspan, prob, kwargs) = _promote_tspan(tspan, kwargs)
+promote_tspan_tstops(tspan, tstops, kwargs) = tspan
+
+function effective_tstops(prob, kwargs)
+    haskey(kwargs, :tstops) && return kwargs[:tstops]
+    has_kwargs(prob) && haskey(prob.kwargs, :tstops) && return prob.kwargs[:tstops]
+    return nothing
+end
+
 function _promote_tspan(tspan, kwargs)
     if (dt = get(kwargs, :dt, nothing)) !== nothing
         tspan1, tspan2, _ = promote(tspan..., dt)
