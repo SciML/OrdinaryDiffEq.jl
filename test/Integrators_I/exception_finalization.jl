@@ -18,7 +18,6 @@ using OrdinaryDiffEq, Test
         end
         @test caught === original
         @test finalized[] == 1
-        println("entry=$entry failure=$failure finalizations=$(finalized[])")
     end
 end
 
@@ -72,4 +71,94 @@ end
         @test_throws original solve(prob, Tsit5(); callback = callbacks)
     end
     @test counts == [1, 1]
+end
+
+@testset "Initialization abort finalization" begin
+    for kind in (:discrete, :continuous), failure in (1, 2, 3, :rhs), cleanup_error in (false, true), erased in (false, true)
+        entered = Int[]
+        finalized = Int[]
+        original = ErrorException("initialization failure")
+        armed = Ref(false)
+        fail_initialization() = throw(original)
+        rhs(u, p, t) = armed[] ? fail_initialization() : -u
+        callbacks = map(1:3) do n
+            initialize = (c, u, t, i) -> begin
+                push!(entered, n)
+                n == failure && fail_initialization()
+                n == 3 && (armed[] = true)
+            end
+            finalize = (c, u, t, i) -> begin
+                push!(finalized, n)
+                cleanup_error && n == 1 && error("initialization cleanup failure")
+            end
+            if kind == :discrete
+                DiscreteCallback((u, t, i) -> false, identity; initialize, finalize)
+            else
+                ContinuousCallback((u, t, i) -> 1.0, identity; initialize, finalize)
+            end
+        end
+        callback = if erased
+            kind == :discrete ? CallbackSet(Any[], Any[callbacks...]) :
+                CallbackSet(Any[callbacks...], Any[])
+        else
+            CallbackSet(callbacks...)
+        end
+        prob = ODEProblem(rhs, 1.0, (0.0, 1.0))
+        function run_failure()
+            err, bt = try
+                solve(prob, Tsit5(); callback, dt = 0.1, adaptive = false)
+                (nothing, nothing)
+            catch err
+                (err, catch_backtrace())
+            end
+            @test err === original
+            @test any(frame -> frame.func == :fail_initialization, stacktrace(bt))
+        end
+        if cleanup_error
+            @test_logs (:error, "Callback finalization failed while handling a solve exception") run_failure()
+        else
+            run_failure()
+        end
+        expected = collect(1:(failure == :rhs ? 3 : failure))
+        @test entered == expected
+        @test finalized == expected
+    end
+end
+
+@testset "Finalization state after reinit" begin
+    finalized = Ref(0)
+    cb = DiscreteCallback(
+        (u, t, i) -> false, identity;
+        finalize = (c, u, t, i) -> (finalized[] += 1)
+    )
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    integrator = init(prob, Tsit5(); callback = cb)
+    solve!(integrator)
+    @test finalized[] == 1
+    reinit!(integrator)
+    solve!(integrator)
+    @test finalized[] == 2
+end
+
+@testset "Initializer state arguments" begin
+    for erased in (false, true)
+        seen = Float64[]
+        first_callback = ContinuousCallback(
+            (u, t, i) -> 1.0, identity;
+            initialize = (c, u, t, i) -> begin
+                push!(seen, u)
+                i.u = 2.0
+            end
+        )
+        second_callback = DiscreteCallback(
+            (u, t, i) -> false, identity;
+            initialize = (c, u, t, i) -> push!(seen, u)
+        )
+        callback = erased ? CallbackSet(Any[first_callback], Any[second_callback]) :
+            CallbackSet(first_callback, second_callback)
+        prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+        sol = solve(prob, Tsit5(); callback, abstol = 1.0e-10, reltol = 1.0e-10)
+        @test seen == [1.0, 1.0]
+        @test sol.u[end] ≈ 2exp(-1) rtol = 1.0e-8
+    end
 end

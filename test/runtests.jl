@@ -192,7 +192,8 @@ function ad_group()
     activate_ad_env()
     @time @safetestset "AD Tests" include("AD/ad_tests.jl")
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
-    return @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 
 function odeinterface_group()

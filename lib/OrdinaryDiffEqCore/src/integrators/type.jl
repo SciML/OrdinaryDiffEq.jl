@@ -219,4 +219,6 @@ mutable struct ODEIntegrator{
     noise::NoiseType
     c::CType
     rate_constants::RCType
+    callback_initialization_count::Int
+    callback_finalization_started::Bool
 end

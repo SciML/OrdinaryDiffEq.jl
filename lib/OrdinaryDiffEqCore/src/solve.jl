@@ -1072,11 +1072,27 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants
+        noise, c, rate_constants, 0, false
     )
 
     _despecialize_callbacks!(integrator)
 
+    return _with_callback_cleanup(
+        finish_init!, integrator, prob, initialize_integrator, initialize_save,
+        save_start, save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+end
+
+function finish_init!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    t = integrator.t
+    W = integrator.W
+    _alg = integrator.alg
+    isdae = integrator.isdae
     if initialize_integrator
         if isdae || SciMLBase.has_initializeprob(prob.f) ||
                 prob isa SciMLBase.ImplicitDiscreteProblem
@@ -1180,7 +1196,7 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
-    _solve_loop_with_exception_finalization!(integrator) || return integrator.sol
+    _with_callback_cleanup(_solve_loop!, integrator) || return integrator.sol
     postamble!(integrator)
 
     f = integrator.sol.prob.f
@@ -1200,34 +1216,35 @@ function SciMLBase.solve!(integrator::ODEIntegrator)
     return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
 end
 
-function _solve_loop_with_exception_finalization!(integrator::ODEIntegrator)
-    finalization_started = false
+function _with_callback_cleanup(f, integrator::ODEIntegrator, args...)
     try
-        if _solve_loop!(integrator)
-            return true
-        end
-        finalization_started = true
-        postamble!(integrator)
-        return false
+        return f(integrator, args...)
     catch
-        if !finalization_started
-            # Each finalizer gets a cleanup attempt. Cleanup errors are reported
-            # while the original solve exception and its backtrace are preserved.
-            for callbacks in (
-                    integrator.opts.callback.continuous_callbacks,
-                    integrator.opts.callback.discrete_callbacks,
-                )
-                for callback in callbacks
-                    try
-                        callback.finalize(callback, integrator.u, integrator.t, integrator)
-                    catch err
-                        @error "Callback finalization failed while handling a solve exception" exception = (err, catch_backtrace())
-                    end
-                end
-            end
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
         end
         rethrow()
     end
+end
+
+function finalize_callbacks_on_exception!(integrator::ODEIntegrator)
+    integrator.callback_finalization_started = true
+    index = 0
+    for callbacks in (
+            integrator.opts.callback.continuous_callbacks,
+            integrator.opts.callback.discrete_callbacks,
+        )
+        for callback in callbacks
+            index += 1
+            index > integrator.callback_initialization_count && return nothing
+            try
+                callback.finalize(callback, integrator.u, integrator.t, integrator)
+            catch err
+                @error "Callback finalization failed while handling a solve exception" exception = (err, catch_backtrace())
+            end
+        end
+    end
+    return nothing
 end
 
 function _solve_loop!(integrator::ODEIntegrator)
@@ -1235,12 +1252,8 @@ function _solve_loop!(integrator::ODEIntegrator)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
             loopheader!(integrator)
-            if integrator.do_error_check
-                code = SciMLBase.check_error(integrator)
-                integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, code)
-                if code != ReturnCode.Success
-                    return false
-                end
+            if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
+                return false
             end
 
             # Use special tstop handling if flag is set, otherwise normal stepping
@@ -1519,7 +1532,14 @@ function initialize_callbacks!(integrator, initialize_save = true)
     callbacks = integrator.opts.callback
     integrator.derivative_discontinuity = true
 
-    derivative_discontinuity = initialize!(callbacks, u, t, integrator)
+    integrator.callback_initialization_count = 0
+    integrator.callback_finalization_started = false
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, false, callbacks.continuous_callbacks
+    )
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, derivative_discontinuity, callbacks.discrete_callbacks
+    )
 
     # if the user modifies u, we need to fix previous values before initializing
     # FSAL in order for the starting derivatives to be correct
@@ -1554,4 +1574,25 @@ function initialize_callbacks!(integrator, initialize_save = true)
             (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
         SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
     end
+end
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
+    callback = first(callbacks)
+    # Arm cleanup before entry: an initializer can acquire a resource and then throw.
+    integrator.callback_initialization_count += 1
+    callback.initialize(callback, u, t, integrator)
+    return initialize_callbacks_tracked!(
+        integrator, u, t, modified || integrator.derivative_discontinuity, Base.tail(callbacks)
+    )
+end
+
+initialize_callbacks_tracked!(integrator, u, t, modified, ::Tuple{}) = modified
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::AbstractVector)
+    for callback in callbacks
+        integrator.callback_initialization_count += 1
+        callback.initialize(callback, u, t, integrator)
+        modified |= integrator.derivative_discontinuity
+    end
+    return modified
 end

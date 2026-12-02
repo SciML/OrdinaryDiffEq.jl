@@ -68,16 +68,12 @@ Mooncake.@zero_adjoint Mooncake.MinimalCtx Tuple{
     typeof(OrdinaryDiffEqCore.SciMLBase.check_error), Vararg,
 }
 
-# The cleanup wrapper is transparent unless stepping throws. Mooncake cannot lower
-# try/catch, so differentiate the normal-path body directly.
-Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._solve_loop_with_exception_finalization!(
-        integrator::OrdinaryDiffEqCore.ODEIntegrator
+# Differentiate the successful body, including initialization and stepping. The
+# exception boundary has no effect on that path; its derivatives must flow through.
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._with_callback_cleanup(
+        f, integrator::OrdinaryDiffEqCore.ODEIntegrator, args...
     )
-    if OrdinaryDiffEqCore._solve_loop!(integrator)
-        return true
-    end
-    OrdinaryDiffEqCore.postamble!(integrator)
-    return false
+    return f(integrator, args...)
 end
 
 # initialize_saveat builds its result from TwicePrecision ranges, and there's no
