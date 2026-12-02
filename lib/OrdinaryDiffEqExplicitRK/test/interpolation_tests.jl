@@ -72,6 +72,37 @@ end
     end
 end
 
+@testset "Tsit5 tableau stiffness estimate, out-of-place (#5134)" begin
+    # With the FSAL weights the step result equals the last stage state, so the
+    # estimate must use the states of the last two stages (as in-place does).
+    tsit5 = ExplicitRK(tableau = constructTsit5ExplicitRK())
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(tsit5, ExplicitRK())
+    f_time(u, p, t) = t^4
+    f_decay(u, p, t) = -u
+    function f_time!(du, u, p, t)
+        du[1] = t^4
+        return nothing
+    end
+    function f_decay!(du, u, p, t)
+        du[1] = -u[1]
+        return nothing
+    end
+    for (f, u0, expected) in (
+            (f_time, 0.0, 0.0), (f_time!, [0.0], 0.0),
+            (f_decay, 1.0, 1.0), (f_decay!, [1.0], 1.0),
+        )
+        integ = init(
+            ODEProblem(f, u0, (0.0, 1.0)), alg; dt = 1 / 16, adaptive = false
+        )
+        step!(integ)
+        @test integ.eigen_est ≈ expected atol = 1.0e-8
+    end
+    sol = solve(ODEProblem(f_time, 0.0, (0.0, 1.0)), alg; dt = 1 / 16, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test all(==(1), sol.alg_choice)
+    @test sol.u[end] ≈ 1 / 5
+end
+
 @testset "Float32 in-place ExplicitRK" begin
     function f32!(du, u, p, t)
         du[1] = 1.01f0 * u[1]
