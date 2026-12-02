@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, LinearSolve, ADTypes, SciMLBase, Test
+import IterativeSolvers
 import OrdinaryDiffEqDifferentiation
 using SciMLOperators: MatrixOperator
-using LinearAlgebra: I, Diagonal, mul!
+using LinearAlgebra: I, Diagonal, SymTridiagonal, mul!
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 
 # Forward differences destabilize stiff DAEs through the matrix-free operator, so the
@@ -61,6 +62,24 @@ end
     @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-5
 end
 
+# Krylov solvers also stop on absolute floors, which a residual in small units would pass
+# with no correction.
+@testset "Matrix-free DAE solve of a uniformly scaled residual" begin
+    opts = (; abstol = 1.0e-8, reltol = 1.0e-8)
+    for s in (1.0, 1.0e-14, 1.0e-16), autodiff in (AutoForwardDiff(), centered_fd)
+        scaled! = (r, du, u, p, t) -> (@. r = s * (du + u); nothing)
+        prob = DAEProblem(scaled!, -ones(4), ones(4), (0.0, 1.0))
+        sol = solve(prob, DFBDF(; autodiff, linsolve = KrylovJL_GMRES()); opts...)
+        @test successful_retcode(sol)
+        @test sol.stats.njacs == 0
+        @test sol.u[end] ≈ fill(exp(-1), 4) rtol = 1.0e-5
+    end
+    prob = DAEProblem(decay!, zeros(3), zeros(3), (0.0, 1.0))
+    sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); opts...)
+    @test successful_retcode(sol)
+    @test sol.u[end] == zeros(3)
+end
+
 # Nonlinear in `du`, with exact solution `[exp(-t), exp(-2t)]` (the second factor of the
 # first residual is positive).
 function manufactured!(r, d, u, p, t)
@@ -73,13 +92,16 @@ end
     prob = DAEProblem(
         manufactured!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false]
     )
+    maxerr(sol) = maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t))
     for autodiff in (AutoForwardDiff(), centered_fd)
-        sol = solve(
-            prob, DFBDF(; autodiff, linsolve = KrylovJL_GMRES()); abstol = 1.0e-7, reltol = 1.0e-7
-        )
+        alg = DFBDF(; autodiff, linsolve = KrylovJL_GMRES())
+        sol = solve(prob, alg; abstol = 1.0e-7, reltol = 1.0e-7)
         @test successful_retcode(sol)
-        @test maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t)) <
-            1.0e-6
+        @test maxerr(sol) < 1.0e-6
+        # At this tolerance the step size collapses; the solve must not report `Success`
+        # with a wrong state.
+        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test !successful_retcode(sol) || maxerr(sol) < 1.0e-6
     end
 end
 
@@ -186,6 +208,26 @@ end
     )
     for (linsolve, autodiff) in unsupported
         @test_throws ArgumentError init(prob, DFBDF(; linsolve, autodiff))
+    end
+end
+
+# `IterativeSolversJL_BICGSTAB` needs LinearSolve's BiCGStab tolerance update,
+# https://github.com/SciML/LinearSolve.jl/pull/1484. IterativeSolvers' `bicgstabl` breaks
+# down on three-state systems such as Robertson's, so it is tested on a larger one.
+const coupling = SymTridiagonal(fill(2.5, 20), fill(-1.0, 19))
+coupled!(r, du, u, p, t) = (mul!(r, coupling, u); r .+= du; nothing)
+if pkgversion(LinearSolve) >= v"5.19.1"
+    @testset "IterativeSolvers BiCGStab on the matrix-free DAE path" begin
+        u0 = ones(20)
+        prob = DAEProblem(coupled!, -coupling * u0, u0, (0.0, 1.0))
+        sol = solve(
+            prob, DFBDF(; linsolve = IterativeSolversJL_BICGSTAB()); abstol = 1.0e-8,
+            reltol = 1.0e-8
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.stats.njacs == 0
+        @test sol.u[end] ≈ exp(-Matrix(coupling)) * u0 rtol = 1.0e-6
     end
 end
 

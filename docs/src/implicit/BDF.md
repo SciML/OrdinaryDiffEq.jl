@@ -52,7 +52,17 @@ uses the assembled Newton matrix. Complex states are supported with
 
 The linear solves work as on the ODE Krylov path: without `precs` the error-weight
 preconditioner is installed, the tolerances are set the same way, and a linear solve that
-does not converge rejects the step.
+does not converge rejects the step. Each Newton system is divided by the norm of its left
+preconditioned residual before the Krylov solve, so the solver's absolute stopping floors do
+not depend on the units of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14`
+and `1e-16`. A zero correction for a nonzero residual rejects the step.
+
+On the stiff Robertson DAE, use `AutoForwardDiff()` with `KrylovJL_BICGSTAB()`, or centered
+finite differences with `KrylovJL_GMRES()` when using tight tolerances.
+`IterativeSolversJL_BICGSTAB()` needs a LinearSolve release with its tolerance update
+([LinearSolve.jl#1484](https://github.com/SciML/LinearSolve.jl/pull/1484)); earlier releases
+throw a `FieldError`. IterativeSolvers' `bicgstabl` also breaks down and throws on systems of
+three states, such as Robertson's.
 
 !!! warning "Badly row-scaled residuals"
 
@@ -67,8 +77,9 @@ does not converge rejects the step.
 
 When rejected steps drive the step size very small, `cj = α/(γ h)` scales the rows of the Newton
 matrix that contain `du` far above the algebraic rows, the same separation as a badly row-scaled
-`F`, even when `F` itself is of ordinary scale. The Newton iteration can then accept a step with
-a wrong `du`, and the solve can return `Success` with a wrong solution:
+`F`, even when `F` itself is of ordinary scale. The Newton iteration can then accept steps with
+a wrong `du` until the step size collapses, and the solve fails where a larger tolerance
+succeeds:
 
 ```julia
 using OrdinaryDiffEqBDF, LinearSolve
@@ -78,15 +89,14 @@ function F!(r, du, u, p, t)
     return nothing
 end
 prob = DAEProblem(F!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
-sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-8, reltol = 1e-8)
-sol.retcode  # Success
-maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t))  # 8.8e263
+solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-7, reltol = 1e-7).retcode  # Success
+solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
 solve(prob, DFBDF(); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
 ```
 
-The exact solution is `[exp(-t), exp(-2t)]`. Here the step size falls from `1e-6` to about
-`4.6e-107` before a step is accepted; the assembled `DFBDF()` rejects every step and stops with
-`Unstable`.
+The exact solution is `[exp(-t), exp(-2t)]`; at `1e-7` the matrix-free solve is within `1e-8`
+of it. At `1e-8` the matrix-free solve stops near `t = 1e-28` and the assembled `DFBDF()` at
+`t = 0`.
 
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such

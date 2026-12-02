@@ -235,12 +235,14 @@ function (r::DAENewtonResidual)(res, x, du_buf, du, u0, cj, p, t)
 end
 
 """
-    DAEPushforward(residual, res, du, u0, cj, du_buf, backend, prep)
+    DAEPushforward(residual, res, du, u0, cj, scale, du_buf, v_buf, backend, prep)
 
-Callable `(Jv, v, u, p, t)` applying the DAE Newton matrix `∂F/∂u + cj * ∂F/∂(du)` to `v`
-as one pushforward of a `DAENewtonResidual`. The linearization point `(du, u0)` and `cj`
-are held in place and set by `update_coefficients!(J, u, p, t; du)` and `set_dae_jvp_cj!`;
-`u0` is a copy of the point so that a backend perturbing `u` in place cannot move it.
+Callable `(Jv, v, u, p, t)` applying `scale` times the DAE Newton matrix
+`∂F/∂u + cj * ∂F/∂(du)` to `v` as one pushforward of a `DAENewtonResidual`. The
+linearization point `(du, u0)`, `cj` and `scale` are held in place and set by
+`update_coefficients!(J, u, p, t; du)`, `set_dae_jvp_cj!` and `set_dae_jvp_scale!`; `u0` is a
+copy of the point so that a backend perturbing `u` in place cannot move it. A `v` of
+another array type than `u` is copied into `v_buf` first, as the prep is specific to `u`'s.
 """
 struct DAEPushforward{F, R, U, C, B, P}
     residual::F
@@ -248,7 +250,9 @@ struct DAEPushforward{F, R, U, C, B, P}
     du::U
     u0::U
     cj::C
+    scale::C
     du_buf::U
+    v_buf::U
     backend::B
     prep::P
 end
@@ -260,13 +264,19 @@ function dae_contexts(op::DAEPushforward, p, t)
     )
 end
 
+function dae_tangent(v_buf, v, u)
+    _v = size(v) == size(u) ? v : reshape(v, size(u))
+    return _v isa typeof(u) ? _v : copyto!(v_buf, v)
+end
+
 function (op::DAEPushforward)(Jv, v, u, p, t)
     _Jv = size(Jv) == size(op.res) ? Jv : reshape(Jv, size(op.res))
-    _v = size(v) == size(u) ? v : reshape(v, size(u))
+    _v = dae_tangent(op.v_buf, v, u)
     DI.pushforward!(
         op.residual, op.res, (_Jv,), op.prep, op.backend, u, (_v,),
         dae_contexts(op, p, t)...
     )
+    isone(op.scale[]) || LinearAlgebra.rmul!(_Jv, op.scale[])
     return Jv
 end
 
@@ -276,7 +286,8 @@ function set_jvp_point!(op::DAEPushforward, u, p, t)
     )
     new_op = prep === op.prep ? op :
         DAEPushforward(
-            op.residual, op.res, op.du, op.u0, op.cj, op.du_buf, op.backend, prep
+            op.residual, op.res, op.du, op.u0, op.cj, op.scale, op.du_buf, op.v_buf,
+            op.backend, prep
         )
     return new_op, base_evals_per_jvp_point(op.backend)
 end
@@ -307,13 +318,16 @@ function (r::DAEResidualInDu)(res, y, u, p, t)
 end
 
 """
-    DAESplitPushforward(residual_u, residual_du, res, du, u0, cj, Jduv, backend, prep_u, prep_du)
+    DAESplitPushforward(
+        residual_u, residual_du, res, du, u0, cj, scale, Jduv, v_buf, backend, prep_u, prep_du
+    )
 
-Finite-difference counterpart of `DAEPushforward`, applying `∂F/∂u * v + cj * (∂F/∂(du) * v)`
-as two pushforwards, each of which steps only its own argument. One difference of a
-`DAENewtonResidual` steps `du` by `cj` times a step sized for `u`, so at a large `cj` it
-leaves the region where `F` is linear in `du` and the product is wrong by orders of
-magnitude. Differencing in `du` separately sizes that step for `du`.
+Finite-difference counterpart of `DAEPushforward`, applying
+`scale * (∂F/∂u * v + cj * (∂F/∂(du) * v))` as two pushforwards, each of which steps only
+its own argument. One difference of a `DAENewtonResidual` steps `du` by `cj` times a step
+sized for `u`, so at a large `cj` it leaves the region where `F` is linear in `du` and the
+product is wrong by orders of magnitude. Differencing in `du` separately sizes that step for
+`du`.
 """
 struct DAESplitPushforward{FU, FD, R, U, C, B, PU, PD}
     residual_u::FU
@@ -322,7 +336,9 @@ struct DAESplitPushforward{FU, FD, R, U, C, B, PU, PD}
     du::U
     u0::U
     cj::C
+    scale::C
     Jduv::U
+    v_buf::U
     backend::B
     prep_u::PU
     prep_du::PD
@@ -335,7 +351,7 @@ dae_du_contexts(op::DAESplitPushforward, p, t) =
 
 function (op::DAESplitPushforward)(Jv, v, u, p, t)
     _Jv = size(Jv) == size(op.res) ? Jv : reshape(Jv, size(op.res))
-    _v = size(v) == size(u) ? v : reshape(v, size(u))
+    _v = dae_tangent(op.v_buf, v, u)
     DI.pushforward!(
         op.residual_u, op.res, (_Jv,), op.prep_u, op.backend, u, (_v,),
         dae_u_contexts(op, p, t)...
@@ -344,7 +360,7 @@ function (op::DAESplitPushforward)(Jv, v, u, p, t)
         op.residual_du, op.res, (op.Jduv,), op.prep_du, op.backend, op.du, (_v,),
         dae_du_contexts(op, p, t)...
     )
-    @. _Jv += op.cj[] * op.Jduv
+    @. _Jv = op.scale[] * (_Jv + op.cj[] * op.Jduv)
     return Jv
 end
 
@@ -358,8 +374,8 @@ function set_jvp_point!(op::DAESplitPushforward, u, p, t)
     )
     new_op = prep_u === op.prep_u && prep_du === op.prep_du ? op :
         DAESplitPushforward(
-            op.residual_u, op.residual_du, op.res, op.du, op.u0, op.cj, op.Jduv,
-            op.backend, prep_u, prep_du
+            op.residual_u, op.residual_du, op.res, op.du, op.u0, op.cj, op.scale, op.Jduv,
+            op.v_buf, op.backend, prep_u, prep_du
         )
     return new_op, 2 * base_evals_per_jvp_point(op.backend)
 end
@@ -401,10 +417,11 @@ function dae_jvp_cache(f::DAEFunction, u, p, t; autodiff)
     )
     res = similar(u)
     cj = Ref(one(eltype(u)))
+    scale = Ref(one(eltype(u)))
     op = if autodiff isa Union{AutoFiniteDiff, ADTypes.AutoFiniteDifferences}
         op = DAESplitPushforward(
-            DAEResidualInU(f), DAEResidualInDu(f), res, zero(u), copy(u), cj, similar(u),
-            autodiff, nothing, nothing
+            DAEResidualInU(f), DAEResidualInDu(f), res, zero(u), copy(u), cj, scale, similar(u),
+            similar(u), autodiff, nothing, nothing
         )
         prep_u = DI.prepare_pushforward(
             op.residual_u, res, autodiff, u, (u,), dae_u_contexts(op, p, t)...
@@ -413,16 +430,20 @@ function dae_jvp_cache(f::DAEFunction, u, p, t; autodiff)
             op.residual_du, res, autodiff, op.du, (u,), dae_du_contexts(op, p, t)...
         )
         DAESplitPushforward(
-            op.residual_u, op.residual_du, res, op.du, op.u0, cj, op.Jduv, autodiff,
-            prep_u, prep_du
+            op.residual_u, op.residual_du, res, op.du, op.u0, cj, scale, op.Jduv, op.v_buf,
+            autodiff, prep_u, prep_du
         )
     else
         residual = DAENewtonResidual(f)
-        op = DAEPushforward(residual, res, zero(u), copy(u), cj, similar(u), autodiff, nothing)
+        op = DAEPushforward(
+            residual, res, zero(u), copy(u), cj, scale, similar(u), similar(u), autodiff, nothing
+        )
         prep = DI.prepare_pushforward(
             residual, res, autodiff, u, (u,), dae_contexts(op, p, t)...
         )
-        DAEPushforward(residual, res, op.du, op.u0, cj, op.du_buf, autodiff, prep)
+        DAEPushforward(
+            residual, res, op.du, op.u0, cj, scale, op.du_buf, op.v_buf, autodiff, prep
+        )
     end
     return JVPCache{eltype(u)}(op, f, res, u, p, t, 0, 0, true)
 end
@@ -441,6 +462,17 @@ Set the `du` coefficient `cj` of the DAE Newton matrix of `dae_jvp_cache`.
 function set_dae_jvp_cj!(J::JVPCache, cj)
     J.jvp_op.cj[] = cj
     J.stale_point = true
+    return nothing
+end
+
+"""
+    set_dae_jvp_scale!(J::JVPCache, scale)
+
+Multiply every product of the DAE Newton matrix of `dae_jvp_cache` by `scale` until it is
+set again. The linearization point is unchanged.
+"""
+function set_dae_jvp_scale!(J::JVPCache, scale)
+    J.jvp_op.scale[] = scale
     return nothing
 end
 

@@ -1,4 +1,4 @@
-using OrdinaryDiffEqDifferentiation: dae_jvp_cache, set_dae_jvp_cj!
+using OrdinaryDiffEqDifferentiation: dae_jvp_cache, set_dae_jvp_cj!, set_dae_jvp_scale!
 using SciMLOperators: update_coefficients!
 using SciMLBase: DAEFunction
 using ADTypes
@@ -25,6 +25,25 @@ end
         # tolerance rather than to one scaled by the differential component.
         @test Jv[1] ≈ 3 * (cj + 1) rtol = 1.0e-6
         @test Jv[2] ≈ -1.5 rtol = 1.0e-6
+    end
+end
+
+# IterativeSolvers' BiCGStab applies the operator to columns of a matrix; the Newton
+# iteration applies it scaled by the inverse size of its residual.
+@testset "Matrix-free DAE Newton operator on views and with a scale" begin
+    u, du, cj = [1.0, 1.0], [-1.0, -2.0], 10.0
+    for autodiff in (AutoForwardDiff(), AutoFiniteDiff(; fdtype = Val(:central)))
+        J = dae_jvp_cache(DAEFunction{true}(manufactured!), copy(u), nothing, 0.0; autodiff)
+        update_coefficients!(J, copy(u), nothing, 0.0; du = copy(du))
+        set_dae_jvp_cj!(J, cj)
+        V = [1.0 0.0; 0.5 1.0]
+        JV = zeros(2, 2)
+        mul!(view(JV, :, 1), J, view(V, :, 1))
+        @test JV[:, 1] ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
+        set_dae_jvp_scale!(J, 1.0e-16)
+        @test mul!(zeros(2), J, V[:, 1]) ≈ 1.0e-16 * [3 * (cj + 1), -1.5] rtol = 1.0e-6
+        set_dae_jvp_scale!(J, 1.0)
+        @test mul!(zeros(2), J, V[:, 1]) ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
     end
 end
 
