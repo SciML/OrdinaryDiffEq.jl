@@ -111,17 +111,30 @@ function grow_to_four!(integ, grow!)
     return nothing
 end
 
-@testset "W2Ito1 first increment after $grow!" for grow! in (resize!, addat!)
+function channel_noise_problem(inplace, memory)
     zero_drift!(du, u, p, t) = fill!(du, 0.0)
     unit_diffusion!(du, u, p, t) = fill!(du, 1.0)
-    dist!(out, W, dt, u, p, t, rng) = fill!(out, 4sqrt(dt))
+    function dist!(out::Vector{Float64}, W, dt, u, p, t, rng)
+        fill!(out, -4sqrt(dt))
+        out[1] = 4sqrt(dt)
+        return nothing
+    end
+    dist(proto, W, dt, u, p, t, rng) = [i == 1 ? 4sqrt(dt) : -4sqrt(dt) for i in eachindex(proto)]
+    bridge(out, W, W0, Wh, q, h, u, p, t, rng) = q .* Wh
     bridge!(out, W, W0, Wh, q, h, u, p, t, rng) = (out .= q .* Wh)
-    dt = 0.1
+    rswm = RSWM(; adaptivealg = memory)
+    noise = if inplace
+        NoiseProcess{true}(0.0, zeros(3), zeros(2), dist!, bridge!; rswm)
+    else
+        NoiseProcess{false}(0.0, zeros(3), zeros(2), dist, bridge; rswm)
+    end
+    return SDEProblem(zero_drift!, unit_diffusion!, zeros(3), (0.0, 1.0); noise)
+end
 
+@testset "W2Ito1 first increment after $grow!, inplace = $inplace" for grow! in (resize!, addat!), inplace in (true, false)
+    dt = 0.1
     @testset "Rejection memory = $memory" for memory in (false, true)
-        rswm = RSWM(; adaptivealg = memory ? :RSwM3 : :RSwM0)
-        noise = NoiseProcess{true}(0.0, zeros(3), zeros(2), dist!, bridge!; rswm)
-        sde = SDEProblem(zero_drift!, unit_diffusion!, zeros(3), (0.0, 1.0); noise)
+        sde = channel_noise_problem(inplace, memory ? :RSwM3 : :RSwM0)
         integ = init(sde, W2Ito1(); dt, adaptive = false)
         W = integ.W
         if memory
@@ -143,13 +156,77 @@ end
         @test iszero(W.dWtilde[4])
         @test iszero(W.dWtmp[4])
         if memory
-            @test all(dw[4] == 4sqrt(width) for (width, dw, _) in W.S₂)
+            @test all(dw[4] == -4sqrt(width) for (width, dw, _) in W.S₂)
             @test W.dW[4] == sum(dw[4] for (_, dw, _) in W.S₂)
         else
-            @test W.dW[4] == 4sqrt(dt)
+            @test W.dW[4] == -4sqrt(dt)
         end
         step!(integ)
-        @test integ.u[4] ≈ sqrt(3dt)
+        @test integ.u[4] ≈ -sqrt(3dt)
+    end
+end
+
+@testset "$memory shared rejection buffers after $op" for memory in (:RSwM3, :RSwM1), op in (resize!, addat!, deleteat!)
+    dt = 0.1
+    integ = init(channel_noise_problem(true, memory), W2Ito1(); dt, adaptive = false)
+    W = integ.W
+    reject_step!(W, dt / 2, integ.u, integ.p)
+    if memory == :RSwM3
+        _, dw, dz = only(W.S₂)
+        W.dW, W.dZ = dw, dz
+    else
+        setup_next_step!(W, integ.u, integ.p)
+        @test isempty(W.S₂)
+    end
+    # A popped entry retains references in the stack's reusable storage.
+    push!(W.S₁.data, (W.dt, W.dW, W.dZ))
+    @test last(W.S₁.data)[2] === W.dW && last(W.S₁.data)[3] === W.dZ
+    old_w, old_z = copy(W.dW), copy(W.dZ)
+
+    n = op === deleteat! ? 2 : 4
+    if op === deleteat!
+        deleteat!(integ, 2)
+    else
+        grow_to_four!(integ, op)
+    end
+
+    @test all(length(w) == n for w in (W.dW, W.dWtmp, W.dWtilde, W.curW))
+    @test all(length(z) == 2 for z in (W.dZ, W.dZtmp, W.dZtilde, W.curZ))
+    for stack in (W.S₁, W.S₂)
+        @test all(length(dw) == n && length(dz) == 2 for (_, dw, dz) in stack.data)
+    end
+    @test W.dZ == old_z
+    if op === deleteat!
+        @test W.dW == old_w[[1, 3]]
+    else
+        @test W.dW[1:3] == old_w
+        @test W.dW[4] == -4sqrt(W.dt)
+        if memory == :RSwM3
+            @test W.dW[4] == sum(dw[4] for (_, dw, _) in W.S₂)
+            @test all(dw[4] == -4sqrt(width) for (width, dw, _) in W.S₁)
+        end
+    end
+    step_and_check!(integ, n)
+end
+
+@testset "PL1WM shared primary and auxiliary increments" begin
+    integ = init(remake(prob; u0 = ones(3)), PL1WM(); dt = 0.1, adaptive = false, seed = 456)
+    W = integ.W
+    reject_step!(W, W.dt / 2, integ.u, integ.p)
+    width, dw, _ = only(W.S₂)
+    original = copy(dw)
+    entry = (width, dw, dw)
+    W.dW = W.dZ = dw
+    W.S₂.data[1] = entry
+    push!(W.S₁.data, entry)
+
+    addat!(integ, 4:4)
+
+    @test W.dW[1:3] == W.dZ[1:3] == original
+    @test W.dW == only(W.S₂)[2]
+    @test W.dZ == only(W.S₂)[3]
+    for stack in (W.S₁, W.S₂)
+        @test all(length(w) == 4 && length(z) == 6 for (_, w, z) in stack.data)
     end
 end
 

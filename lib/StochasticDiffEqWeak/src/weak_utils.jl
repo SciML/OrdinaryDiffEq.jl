@@ -104,12 +104,14 @@ end
 function sample_noise_slots!(buffer, idxs, integrator, dt)
     isempty(idxs) && return nothing
     (; W, u, p, t) = integrator
-    slots = view(buffer, idxs)
-    if SciMLBase.isinplace(W)
-        W.dist(slots, W, dt, u, p, t, W.rng)
+    prototype = similar(buffer)
+    sample = if SciMLBase.isinplace(W)
+        W.dist(prototype, W, dt, u, p, t, W.rng)
+        prototype
     else
-        slots .= W.dist(similar(slots), W, dt, u, p, t, W.rng)
+        W.dist(prototype, W, dt, u, p, t, W.rng)
     end
+    view(buffer, idxs) .= view(sample, idxs)
     return nothing
 end
 
@@ -134,44 +136,64 @@ function extend_pending_noise!(integrator, w_idxs, z_idxs)
     return nothing
 end
 
+function separate_noise_buffers!(W)
+    claimed = Base.IdSet{Any}()
+    function claim(buffer)
+        buffer in claimed && return copy(buffer)
+        push!(claimed, buffer)
+        return buffer
+    end
+    # Pending sums, current values and workspace each need independent storage.
+    for field in (:curW, :curZ, :dW, :dZ, :dWtilde, :dZtilde, :dWtmp, :dZtmp)
+        setproperty!(W, field, claim(getproperty(W, field)))
+    end
+    # Stack entries may share an increment, but W and Z have different channel mappings.
+    w_increments, z_increments = IdDict{Any, Any}(), IdDict{Any, Any}()
+    for stack in (W.S₁, W.S₂), (j, (dt, dw, dz)) in enumerate(stack.data)
+        w = get!(() -> claim(dw), w_increments, dw)
+        z = get!(() -> claim(dz), z_increments, dz)
+        stack.data[j] = (dt, w, z)
+    end
+    return nothing
+end
+
 function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache)
+    seen = Base.IdSet{Any}()
+    function mutate_once!(f, buffer)
+        buffer in seen && return 1:0
+        push!(seen, buffer)
+        return f(buffer)
+    end
     if is_diagonal_noise(integrator.sol.prob)
         (; W) = integrator
         n = length(integrator.u)
         nz = z_noise_length(cache, n)
-        if !SciMLBase.isinplace(W)
-            # Rejection can share these buffers with each other or with the stacks.
-            W.dW = copy(W.dW)
-            W.dZ = copy(W.dZ)
-            W.dWtilde = copy(W.dWtilde)
-            W.dZtilde = copy(W.dZtilde)
+        resize_z!(z) = resize_noise_buffer!(z, nz)
+        separate_noise_buffers!(W)
+        for stack in (W.S₁, W.S₂), (dt, dw, dz) in stack
+            sample_noise_slots!(dw, mutate_once!(mutate!, dw), integrator, dt)
+            sample_noise_slots!(dz, mutate_once!(resize_z!, dz), integrator, dt)
         end
-        for stack in (W.S₁, W.S₂)
-            for (dt, dw, dz) in stack
-                sample_noise_slots!(dw, mutate!(dw), integrator, dt)
-                sample_noise_slots!(dz, resize_noise_buffer!(dz, nz), integrator, dt)
-            end
-            for j in (length(stack) + 1):length(stack.data)
-                _, dw, dz = stack.data[j]
-                resize!(dw, n)
-                resize!(dz, nz)
-            end
+        for stack in (W.S₁, W.S₂), j in (length(stack) + 1):length(stack.data)
+            _, dw, dz = stack.data[j]
+            mutate_once!(v -> resize!(v, n), dw)
+            mutate_once!(resize_z!, dz)
         end
 
-        extend_pending_noise!(integrator, mutate!(W.dW), resize_noise_buffer!(W.dZ, nz))
+        extend_pending_noise!(integrator, mutate_once!(mutate!, W.dW), mutate_once!(resize_z!, W.dZ))
         for w in (W.dWtilde, W.dWtmp, W.curW)
-            idxs = mutate!(w)
+            idxs = mutate_once!(mutate!, w)
             fill!(view(w, idxs), zero(eltype(w)))
         end
         for z in (W.dZtilde, W.dZtmp, W.curZ, cache._dZ)
-            idxs = resize_noise_buffer!(z, nz)
+            idxs = mutate_once!(resize_z!, z)
             fill!(view(z, idxs), zero(eltype(z)))
         end
         for c in rand_cache(integrator)
-            c !== nothing && mutate!(c)
+            c !== nothing && mutate_once!(mutate!, c)
         end
     end
-    foreach(mutate!, ratenoise_cache(integrator))
+    foreach(c -> mutate_once!(mutate!, c), ratenoise_cache(integrator))
     return fit_noise_stages!(integrator, cache)
 end
 
