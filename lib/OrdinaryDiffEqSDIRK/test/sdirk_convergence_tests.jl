@@ -1,6 +1,7 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqSDIRK, ODEProblemLibrary, DiffEqDevTools, ADTypes
 using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NonlinearSolveAlg
+using LinearAlgebra: Diagonal, I
 using Test, Random
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 Random.seed!(100)
@@ -357,4 +358,33 @@ end
         @test rate ≈ 0.5 atol = 0.1
     end
     @test sol_tight.stats.nreject < sol_tight.stats.naccept / 100
+end
+
+@testset "ImplicitEuler backward-Euler defect" begin
+    function stiff_tracking!(du, u, p, t)
+        du[1] = -p * (u[1] - cos(t)) - sin(t)
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+
+    mass_matrices = (identity = I, singular = Diagonal([1.0, 0.0]))
+    @testset "$matrix_name, p = $p" for (matrix_name, mass_matrix) in pairs(mass_matrices),
+            (p, tol) in ((100.0, 1.0e-3), (30.0, 1.0e-2))
+        f = ODEFunction(stiff_tracking!; mass_matrix)
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 20.0), p)
+        sol = solve(prob, ImplicitEuler(); reltol = tol, abstol = tol, save_everystep = true)
+        @test sol.retcode == ReturnCode.Success
+        @test length(sol.t) == sol.stats.naccept + 1
+
+        worst_defect = maximum(2:length(sol.t)) do i
+            t = sol.t[i]
+            h = t - sol.t[i - 1]
+            u, uprev = sol.u[i], sol.u[i - 1]
+            x = (uprev[1] + h * (p * cos(t) - sin(t))) / (1 + p * h)
+            y = mass_matrix === I ? (uprev[2] + h * x) / (1 + h) : x
+            scale = @. tol + tol * max(abs(uprev), abs(u))
+            return sqrt(sum(abs2, (u .- (x, y)) ./ scale) / length(u))
+        end
+        @test worst_defect <= 1.0
+    end
 end

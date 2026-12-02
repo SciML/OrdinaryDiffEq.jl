@@ -2,6 +2,7 @@ function SDIRK_docstring(
         description::String,
         name::String;
         references::String = "",
+        nlsolve_default::String = "NLNewton()",
         extra_keyword_description::String = "",
         extra_keyword_default::String = ""
     )
@@ -9,7 +10,7 @@ function SDIRK_docstring(
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
         linsolve = nothing,
-        nlsolve = NLNewton(),
+        nlsolve = $nlsolve_default,
         """ * extra_keyword_default
 
     keyword_default_description = """
@@ -48,6 +49,7 @@ abstract type OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm <: OrdinaryDiffEqNewton
 @doc SDIRK_docstring(
     "A 1st order implicit solver. A-B-L-stable. Adaptive timestepping through a divided differences estimate. Strong-stability preserving (SSP). Good for highly stiff equations.",
     "ImplicitEuler";
+    nlsolve_default = "NLNewton(; new_W_dt_cutoff = 0)",
     references = "@book{wanner1996solving,
     title={Solving ordinary differential equations II},
     author={Wanner, Gerhard and Hairer, Ernst},
@@ -77,7 +79,7 @@ end
 function ImplicitEuler(;
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
-        linsolve = nothing, nlsolve = NLNewton(),
+        linsolve = nothing, nlsolve = NLNewton(; new_W_dt_cutoff = 0),
         predictor = Predictor.Trivial, extrapolant = nothing,
         step_limiter! = trivial_limiter!
     )
