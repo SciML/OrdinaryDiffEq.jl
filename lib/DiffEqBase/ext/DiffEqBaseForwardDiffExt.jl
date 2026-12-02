@@ -7,7 +7,7 @@ using DiffEqBase: Void, FunctionWrappersWrappers, OrdinaryDiffEqTag,
     RecursiveArrayTools, _promote_tspan, has_continuous_callback
 import DiffEqBase: hasdualpromote, wrapfun_oop, wrapfun_iip, wrapfun_dae_iip,
     wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan, ODE_DEFAULT_NORM
+    prob2dtmin, promote_tspan, promote_tspan_tstops, ODE_DEFAULT_NORM
 import SciMLBase: isdualtype, DualEltypeChecker, sse, __sum
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
@@ -212,6 +212,28 @@ function promote_tspan(
         tspan::Tuple{<:ForwardDiff.Dual, <:ForwardDiff.Dual}, prob, kwargs
     )
     return _promote_tspan(tspan, kwargs)
+end
+_precludes_dual(::Type{T}) where {T} = T === Union{} || (isconcretetype(T) && !(T <: ForwardDiff.Dual))
+
+function promote_tspan_tstops(tspan::Tuple, tstops::Number, kwargs)
+    return promote_tspan_tstops(tspan, (tstops,), kwargs)
+end
+function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple}, kwargs)
+    _precludes_dual(eltype(tstops)) && return tspan
+    any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
+    # Only stops that `initialize_tstops` keeps (strictly inside the `dt`-promoted
+    # span the integrator sees) set the time type.
+    t0, tf = _promote_tspan(tspan, kwargs)
+    tdir = sign(tf - t0)
+    Tdual = Union{}
+    for t in tstops
+        if t isa ForwardDiff.Dual && tdir * t0 < tdir * t < tdir * tf
+            Tdual = promote_type(Tdual, typeof(t))
+        end
+    end
+    Tdual === Union{} && return tspan
+    T = promote_type(Tdual, typeof(t0), typeof(tf))
+    return (convert(T, t0), convert(T, tf))
 end
 # Copy of the other prob2dtmin dispatch, just for optionality
 function prob2dtmin(tspan, ::ForwardDiff.Dual, use_end_time)
