@@ -34,11 +34,11 @@ for (Alg, Description, Ref) in [
             "Semilinear ODE solver",
             $Ref,
             """
-            - `krylov`: `false` (the default) caches exponential operators for a split problem.
+            - `krylov`: `false` (the default) caches exponential operators for a split problem with constant linear coefficients.
                 `true` uses Krylov approximation, which is recommended for large systems.
                 `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state.
                 It uses caching for concretizable split operators, including constant scalar split operators.
-                Use `false` to cache a custom convertible operator that does not declare `has_concretization`.
+                Use `false` to cache a constant custom operator that supports matrix conversion but does not declare `has_concretization`.
             - `m`: Controls the size of Krylov subspace.
             - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure (IOP).
                     Note that if the linear operator/Jacobian is hermitian, then the Lanczos algorithm will always be used and the IOP setting is ignored.
