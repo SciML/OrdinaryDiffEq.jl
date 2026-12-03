@@ -77,13 +77,33 @@ end
         end
     end
 
-    @testset "ForwardDiff retains dual increment storage" begin
-        dual_u0 = ForwardDiff.Dual.(u0, 1.0)
-        dual_sde = SDEProblem(drift!, diffusion!, dual_u0, tspan, p)
-        noise = init(dual_sde, SRIW1(); adaptive = false, dt = 1 / 64, rng = Xoshiro(14423)).W
-        @test isinplace(noise)
-        @test noise.dW isa Vector{eltype(dual_u0)}
-        @test noise.dZ isa Vector{eltype(dual_u0)}
+    @testset "ForwardDiff retains dual increments and scalar draws" begin
+        dt = 1 / 64
+        seed = 14423
+        for n in (16, 128)
+            dual_u0 = fill(ForwardDiff.Dual(first(u0), 1.0), n)
+            dual_sde = SDEProblem(drift!, diffusion!, dual_u0, tspan, p)
+            noise = init(dual_sde, SRIW1(); adaptive = false, dt, rng = Xoshiro(seed)).W
+            reference = Xoshiro(seed)
+            @test isinplace(noise)
+            for increment in (noise.dW, noise.dZ)
+                @test increment isa Vector{eltype(dual_u0)}
+                @test ForwardDiff.value.(increment) == [sqrt(dt) * randn(reference) for _ in 1:n]
+            end
+            @test rand(noise.rng, UInt64) == rand(reference, UInt64)
+        end
+    end
+
+    @testset "Irrational step width uses primal Wiener storage" begin
+        times = (0.0, 10.0)
+        tracked_u0 = collect(ReverseDiff.track(u0))
+        plain, tracked = map((u0, tracked_u0)) do state
+            prob = SDEProblem(drift!, diffusion!, state, times, p)
+            return init(prob, EM(); adaptive = false, dt = π, rng = Xoshiro(14423)).W
+        end
+        @test tracked.dW isa Vector{Float64}
+        @test tracked.dW == plain.dW
+        @test rand(tracked.rng, UInt64) == rand(plain.rng, UInt64)
     end
 
     @testset "Adaptive rejection reuses increment storage" begin

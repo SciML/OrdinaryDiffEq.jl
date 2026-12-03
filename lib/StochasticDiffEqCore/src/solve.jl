@@ -181,8 +181,49 @@ function _scaled_wiener_bridge!(out, W, W0, Wh, q, h, u, p, t, rng)
     return out
 end
 
-@inline _different_broadcast(T, P) =
-    Base.Broadcast.BroadcastStyle(T) !== Base.Broadcast.BroadcastStyle(P)
+@static if isdefined(ArrayInterface, :untracked_zero)
+    function _diagonal_rand_prototype(u::Array{T}, t, dt) where {T}
+        if T <: Real && isconcretetype(T) && !(t isa Dual || dt isa Dual)
+            primal_eltype = SciMLBase.unitfulvalue(T)
+            primal_t = SciMLBase.unitfulvalue(t)
+            primal_dt = SciMLBase.unitfulvalue(dt)
+            tracked_time = typeof(primal_t) !== typeof(t) || typeof(primal_dt) !== typeof(dt)
+            track_scale = tracked_time && primal_eltype <: AbstractFloat &&
+                primal_t isa AbstractFloat && primal_dt isa AbstractFloat
+            # ForwardDiff uses the scalar RNG stream for arrays of dual increments.
+            if track_scale || (!tracked_time && !(T <: Dual) && primal_eltype !== T)
+                state_zero = ArrayInterface.untracked_zero(T)
+                if state_zero isa primal_eltype
+                    increment_zero = state_zero / sqrt(oneunit(primal_t))
+                    return fill!(similar(u, typeof(increment_zero)), increment_zero), track_scale
+                end
+            end
+        end
+        return (u .- u) ./ sqrt(oneunit(t)), false
+    end
+else
+    @inline _different_broadcast(T, P) =
+        Base.Broadcast.BroadcastStyle(T) !== Base.Broadcast.BroadcastStyle(P)
+
+    function _diagonal_rand_prototype(u::Array, t, dt)
+        primal_eltype = SciMLBase.unitfulvalue(eltype(u))
+        primal_t = SciMLBase.unitfulvalue(t)
+        primal_dt = SciMLBase.unitfulvalue(dt)
+        track_scale = primal_eltype <: AbstractFloat &&
+            primal_t isa AbstractFloat && primal_dt isa AbstractFloat && (
+            _different_broadcast(typeof(t), typeof(primal_t)) ||
+                _different_broadcast(typeof(dt), typeof(primal_dt))
+        )
+        if track_scale || (
+                primal_t === t && primal_dt === dt && primal_eltype !== eltype(u) &&
+                    _different_broadcast(typeof(u), Array{primal_eltype, ndims(u)})
+            )
+            increment_zero = zero(primal_eltype) / sqrt(oneunit(primal_t))
+            return fill!(similar(u, typeof(increment_zero)), increment_zero), track_scale
+        end
+        return (u .- u) ./ sqrt(oneunit(t)), false
+    end
+end
 
 # Separate methods (rather than one over the Union) so they are more specific than
 # JumpProcesses' `__init(::JumpProblem, ::Union{StochasticDiffEqAlgorithm,
@@ -478,27 +519,11 @@ function _sde_init(
         if prob.f isa DynamicalSDEFunction
             rand_prototype = copy(noise_rate_prototype)
         elseif is_diagonal_noise(prob)
-            primal_eltype = SciMLBase.unitfulvalue(eltype(u))
-            primal_t = SciMLBase.unitfulvalue(t)
-            primal_dt = SciMLBase.unitfulvalue(dt)
-            tracked_time_style = primal_eltype <: AbstractFloat &&
-                primal_t isa AbstractFloat && primal_dt isa AbstractFloat && (
-                _different_broadcast(typeof(t), typeof(primal_t)) ||
-                    _different_broadcast(typeof(dt), typeof(primal_dt))
-            )
             if u isa SArray
                 rand_prototype = zero(u)
             elseif prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
-                    isinplace(prob) && u isa Array && (
-                    tracked_time_style || (
-                        primal_t === t && primal_dt === dt && primal_eltype !== eltype(u) &&
-                            _different_broadcast(typeof(u), Array{primal_eltype, ndims(u)})
-                    )
-                )
-                # Construct independent Wiener scratch outside the state array's tracked broadcast.
-                track_wiener_scale = tracked_time_style
-                increment_zero = zero(primal_eltype) / sqrt(oneunit(primal_t))
-                rand_prototype = fill!(similar(u, typeof(increment_zero)), increment_zero)
+                    isinplace(prob) && u isa Array
+                rand_prototype, track_wiener_scale = _diagonal_rand_prototype(u, t, dt)
             else
                 rand_prototype = (u .- u) ./ sqrt(oneunit(t))
             end
