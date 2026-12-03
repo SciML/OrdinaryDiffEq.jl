@@ -1,6 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqSDIRK, ODEProblemLibrary, DiffEqDevTools, ADTypes
-using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NLNewton, NonlinearSolveAlg
 using LinearAlgebra: Diagonal, I
 using Test, Random
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
@@ -361,18 +361,27 @@ end
 end
 
 @testset "ImplicitEuler backward-Euler defect" begin
+    stiffness(p, t) = p[1] + p[2] * sin(0.8 * t)
     function stiff_tracking!(du, u, p, t)
-        du[1] = -p * (u[1] - cos(t)) - sin(t)
+        du[1] = -stiffness(p, t) * (u[1] - cos(t)) - sin(t)
         du[2] = u[1] - u[2]
         return nothing
     end
+    stiff_tracking(u, p, t) = (du = similar(u); stiff_tracking!(du, u, p, t); du)
 
+    rhs_forms = (iip = stiff_tracking!, oop = stiff_tracking)
     mass_matrices = (identity = I, singular = Diagonal([1.0, 0.0]))
-    @testset "$matrix_name, p = $p" for (matrix_name, mass_matrix) in pairs(mass_matrices),
-            (p, tol) in ((100.0, 1.0e-3), (30.0, 1.0e-2))
-        f = ODEFunction(stiff_tracking!; mass_matrix)
+    algs = (
+        default = ImplicitEuler(), NLNewton = ImplicitEuler(nlsolve = NLNewton()),
+        NonlinearSolveAlg = ImplicitEuler(nlsolve = NonlinearSolveAlg()),
+    )
+    @testset "$alg_name, $form, $matrix_name, p = $p, tol = $tol" for (alg_name, alg) in pairs(algs),
+            (form, rhs) in pairs(rhs_forms), (matrix_name, mass_matrix) in pairs(mass_matrices),
+            (p, tol) in (((100.0, 0.0), 1.0e-3), ((30.0, 0.0), 1.0e-2), ((100.0, 90.0), 1.0e-4))
+
+        f = ODEFunction{form === :iip}(rhs; mass_matrix)
         prob = ODEProblem(f, [1.0, 1.0], (0.0, 20.0), p)
-        sol = solve(prob, ImplicitEuler(); reltol = tol, abstol = tol, save_everystep = true)
+        sol = solve(prob, alg; reltol = tol, abstol = tol, save_everystep = true)
         @test sol.retcode == ReturnCode.Success
         @test length(sol.t) == sol.stats.naccept + 1
 
@@ -380,7 +389,8 @@ end
             t = sol.t[i]
             h = t - sol.t[i - 1]
             u, uprev = sol.u[i], sol.u[i - 1]
-            x = (uprev[1] + h * (p * cos(t) - sin(t))) / (1 + p * h)
+            q = stiffness(p, t)
+            x = (uprev[1] + h * (q * cos(t) - sin(t))) / (1 + q * h)
             y = mass_matrix === I ? (uprev[2] + h * x) / (1 + h) : x
             scale = @. tol + tol * max(abs(uprev), abs(u))
             return sqrt(sum(abs2, (u .- (x, y)) ./ scale) / length(u))

@@ -186,7 +186,10 @@ end
         copyto!(tmp, uprev)
         nlsolver.tmp = tmp
         nlsolver.c = c[1]
-        zs[1] = nlsolve!(nlsolver, integrator, cache, repeat_step)
+        zs[1] = nlsolve!(
+            nlsolver, integrator, cache, repeat_step;
+            trust_stale_rate = !(alg isa ImplicitEuler)
+        )
         nlsolvefail(nlsolver) && return
         # All implicit stages share γ on the diagonal; reuse the W from stage 1.
         isnewton(nlsolver) && set_new_W!(nlsolver, false)
@@ -1479,7 +1482,10 @@ end
         nlsolver.z = z1
         nlsolver.tmp = uprev
         nlsolver.c = c[1]
-        z1 = nlsolve!(nlsolver, integrator, cache, repeat_step)
+        z1 = nlsolve!(
+            nlsolver, integrator, cache, repeat_step;
+            trust_stale_rate = !(alg isa ImplicitEuler)
+        )
         nlsolvefail(nlsolver) && return
         # Non-ESDIRK IMEX (e.g. IMEX-SSP, BHR): evaluate f2 at the solved stage-1
         # value uprev + γ·z1. Stage 1's explicit abscissa is t (Ae[1,:] = 0).
