@@ -145,3 +145,30 @@ end
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 1 atol = 1.0e-10 rtol = 0
 end
+
+@testset "Newton line search near a domain boundary" begin
+    function radical!(du, u, p, t)
+        y = u[1] / 10000
+        du[1] = 10000 + y^2 * (1 - y) * sqrt((u[1] - 0.05) * (u[1] - 0.1))
+        return nothing
+    end
+    function bounded!(du, u, p, t)
+        x = u[1]
+        du[1] = 1 + 500x^2 * (x - 1) * sqrt(1.000001 - x)
+        return nothing
+    end
+    # Both right-hand sides are stationary at the initial state.
+    jac!(J, u, p, t) = (J[1, 1] = 0)
+    @testset "$(nameof(typeof(linesearch)))" for (f!, linesearch, root) in (
+            (radical!, BackTracking(), 10000), (bounded!, StrongWolfe(), 1),
+        )
+        prob = ODEProblem(ODEFunction(f!; jac = jac!), [0.0], (0.0, 1.0))
+        sol = solve(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = linesearch));
+            dt = 1.0, adaptive = false, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) ≈ root atol = 1.0e-10 rtol = 0
+    end
+end

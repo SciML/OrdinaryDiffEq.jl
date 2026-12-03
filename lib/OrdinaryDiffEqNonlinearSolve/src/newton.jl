@@ -1050,12 +1050,13 @@ function relax!(
             )
         function ϕdϕ(α)
             ϕα = ϕ(α)
+            slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            # Rounding can hide descent from the short probe. A longer one can leave the
+            # domain of `f`, so it is only worth trying when the search cannot start.
             h = ϵ
-            slope = (ϕ(α + h) - ϕα) / h
-            # A long probe can overshoot the descent region or leave the domain of `f`.
-            while isfinite(ϕα) && (slope > 0 || !isfinite(slope)) && h > sqrt(eps())
-                h = max(h / 10, sqrt(eps()))
-                slope = (ϕ(α + h) - ϕα) / h
+            while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
+                slope = (ϕ(h) - ϕα) / h
+                h /= 10
             end
             return ϕα, slope
         end
@@ -1123,12 +1124,13 @@ function relax(
             )
         function ϕdϕ(α)
             ϕα = ϕ(α)
+            slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            # Rounding can hide descent from the short probe. A longer one can leave the
+            # domain of `f`, so it is only worth trying when the search cannot start.
             h = ϵ
-            slope = (ϕ(α + h) - ϕα) / h
-            # A long probe can overshoot the descent region or leave the domain of `f`.
-            while isfinite(ϕα) && (slope > 0 || !isfinite(slope)) && h > sqrt(eps())
-                h = max(h / 10, sqrt(eps()))
-                slope = (ϕ(α + h) - ϕα) / h
+            while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
+                slope = (ϕ(h) - ϕα) / h
+                h /= 10
             end
             return ϕα, slope
         end
