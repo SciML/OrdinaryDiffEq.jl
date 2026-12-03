@@ -298,3 +298,73 @@ end
         @test relerr(sol, ref) < 1.0e-4
     end
 end
+@testset "stiff stage on an RHS domain boundary" begin
+    λ, h = 1.0e14, 1 / 8
+    outside_calls = Ref(0)
+    function rhs(u, p, t)
+        if u[2] < 1
+            outside_calls[] += 1
+            throw(DomainError(u[2]))
+        end
+        return [λ * (1 - u[1]) - 1, zero(u[2])]
+    end
+    prob = ODEProblem(rhs, [1.0, 1.0], (0.0, h))
+    inner = TrustRegion(; max_trust_radius = 2.0, initial_trust_radius = 2.0)
+    sol = solve(
+        prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+        dt = h, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-8
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ [1 - h / (1 + h * λ), 1] atol = 1.0e-8 rtol = 0
+    @test outside_calls[] == 0
+end
+
+@testset "postcondition-limited stage acceptance" begin
+    function solve_limited_stage(inner, λ, δ; kwargs...)
+        predictor = (out, u, p, t, dt) -> (out[1] = 1 + 2δ; nothing)
+        function limit_step!(u, prev, p, cache)
+            if cache !== nothing
+                u[1] = max(u[1], prev[1] - δ)
+            end
+            return nothing
+        end
+        rhs! = (du, u, p, t) -> (du[1] = λ * (1 - u[1]); nothing)
+        prob = ODEProblem(rhs!, [1.0], (0.0, 1.0))
+        nlsolve = NonlinearSolveAlg(inner; predictor, postcondition = limit_step!, kwargs...)
+        return solve(
+            prob, ImplicitEuler(; nlsolve); dt = 1.0, adaptive = false,
+            abstol = 1.0e-6, reltol = 1.0e-12
+        )
+    end
+    trust_region = TrustRegion(; max_trust_radius = 2.0, initial_trust_radius = 2.0)
+    @testset "the floating-point exit returns the verified stage" begin
+        for inner in (trust_region, Broyden(; init_jacobian = Val(:true_jacobian)))
+            sol = solve_limited_stage(inner, 100, 2.0^-20)
+            @test sol.retcode == ReturnCode.Success
+            @test abs(101 * (1 - sol.u[end][1])) <= 1.0e-6
+        end
+    end
+    @testset "a stage can recover after a residual veto" begin
+        λ, δ = 1.0e7, 2.0^-38
+        for check_div in (false, true)
+            first_iter = solve_limited_stage(trust_region, λ, δ; check_div, max_iter = 1)
+            second_iter = solve_limited_stage(trust_region, λ, δ; check_div, max_iter = 2)
+            @test first_iter.retcode == ReturnCode.ConvergenceFailure
+            @test second_iter.retcode == ReturnCode.Success
+            @test abs((1 + λ) * (1 - second_iter.u[end][1])) <= 1.0e-6
+        end
+    end
+end
+
+@testset "an unverified stage exhausts its iteration budget" begin
+    prob = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+    for check_div in (false, true)
+        nlsolve = NonlinearSolveAlg(Broyden(; alpha = 1.0e12); max_iter = 1, check_div)
+        sol = solve(
+            prob, ImplicitEuler(; nlsolve); dt = 1.0, adaptive = false,
+            abstol = 1.0e-6, reltol = 1.0e-12
+        )
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+    end
+end

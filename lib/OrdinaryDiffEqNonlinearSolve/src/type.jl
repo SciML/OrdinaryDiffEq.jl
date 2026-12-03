@@ -232,6 +232,13 @@ solver constructor.
     in place, returning a guess for the stage value at stage time `t`. A
     `postcondition` corrector is applied on top of the seeded guess.
 
+For identity-mass ODE stages with an unpreconditioned residual, iterative inner
+caches that evaluate the residual at each iterate (such as Broyden and TrustRegion)
+also check the stage residual before accepting convergence. This applies to stages
+without `nlstep_data`, which measures its residual directly. A rejected residual
+can be followed by a verified iterate within `max_iter`. If the iteration budget
+expires after a rejection, the stage fails regardless of `check_div`.
+
 # Nonlinear preconditioning of the stage solve
 
 `precondition` (a left preconditioner `G` on the residual) and `postcondition` (an
