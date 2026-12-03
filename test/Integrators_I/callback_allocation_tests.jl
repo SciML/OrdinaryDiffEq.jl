@@ -4,7 +4,8 @@ using OrdinaryDiffEqCore
 # Setup a simple ODE problem with several callbacks (to test LLVM code gen)
 # We will manually trigger the first callback and check its allocations.
 function f!(du, u, p, t)
-    return du .= .-u
+    du .= .-u
+    return
 end
 
 cond_1(u, t, integrator) = u[1] - 0.5
@@ -18,7 +19,8 @@ cond_8(u, t, integrator) = u[2] + 0.11
 cond_9(u, t, integrator) = u[2] + 0.12
 
 function cb_affect!(integrator)
-    return integrator.p[1] += 1
+    integrator.p[1] += 1
+    return
 end
 
 cbs = CallbackSet(
