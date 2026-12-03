@@ -101,6 +101,24 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test all(==(1), sol.alg_choice)
     @test sol.u[end] ≈ 1 / 5
+
+    # Vector state: the quotient is componentwise, so two equal components give
+    # the decay rate (not half of it) and the solver switches branch.
+    for λ in (48, 64)
+        prob = ODEProblem((u, p, t) -> -λ .* u, [1.0, 1.0], (0.0, 1.0))
+        integ = init(prob, alg; dt = 1 / 16, adaptive = false)
+        step!(integ)
+        @test integ.eigen_est ≈ λ
+        sol = solve(prob, alg; dt = 1 / 16, adaptive = false)
+        @test 2 in sol.alg_choice
+    end
+    # A stationary component contributes zero instead of 0/0.
+    prob = ODEProblem(f_decay, [1.0, 0.0], (0.0, 1.0))
+    integ = init(prob, alg; dt = 1 / 16, adaptive = false)
+    step!(integ)
+    @test integ.eigen_est ≈ 1
+    sol = solve(prob, alg; dt = 1 / 16, adaptive = false)
+    @test all(==(1), sol.alg_choice)
 end
 
 @testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin

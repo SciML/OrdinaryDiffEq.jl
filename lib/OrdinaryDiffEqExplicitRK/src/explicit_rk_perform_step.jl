@@ -18,6 +18,14 @@ function initialize!(integrator, cache::ExplicitRKConstantCache)
     return nothing
 end
 
+# Componentwise quotient of the stiffness estimate. A component on which both
+# the stage derivatives and the stage states agree would give 0/0; it
+# contributes zero instead.
+@inline function stiffness_quotient(Δk, Δu)
+    q = Δk / Δu
+    return iszero(Δk) && iszero(Δu) ? zero(q) : q
+end
+
 @muladd function perform_step!(
         integrator, cache::ExplicitRKConstantCache,
         repeat_step = false
@@ -63,13 +71,14 @@ end
     if integrator.alg isa CompositeAlgorithm
         # Hairer II, page 22 modified to use Inf norm. An FSAL tableau whose
         # last two stages share a time has `u == u_beforefinal`, so divide by
-        # the difference of the states those two stages were evaluated at.
-        Δu = if isfsal(alg.tableau) && c[end] == c[end - 1]
-            u_beforefinal .- u_penultimate
+        # the difference of the states those two stages were evaluated at,
+        # componentwise as in the in-place path.
+        n = if isfsal(alg.tableau) && c[end] == c[end - 1]
+            Δu = u_beforefinal .- u_penultimate
+            maximum(abs.(stiffness_quotient.(kk[end] .- kk[end - 1], Δu)))
         else
-            u .- u_beforefinal
+            maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))
         end
-        n = maximum(abs.((kk[end] .- kk[end - 1]) / Δu))
         integrator.eigen_est = integrator.opts.internalnorm(n, t)
     end
 
