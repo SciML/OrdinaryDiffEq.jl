@@ -6,11 +6,9 @@
 # displacement as a perfect solve (`ndz < 1e-5` on the first iteration, `η·ndz ≈ 0 < κ` on
 # later ones) and accept the stage with no correction applied.
 #
-# Two disjoint symptoms. An exactly unmoved iterate from a cache that has not terminated has
-# decided nothing yet (a cache that terminated at zero displacement either reached the root
-# exactly or failed, and `compute_step!` turns failures into `Inf`). A displacement that is
-# merely below roundoff is not self-evidently either, so `compute_step!` puts the question to
-# the residual — see `stalled_inner_step`.
+# An unchanged inner iterate can still be an unsolved stage. A conditioned residual can vanish
+# while the raw residual remains nonzero. `stalled_inner_step` also flags displacements below
+# roundoff when the inner residual stops improving.
 _uninformative_step(nlsolver, integrator, ndz) = false
 function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, ndz)
     nlcache = nlsolver.cache.cache
@@ -18,7 +16,7 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator
     # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
     # complete inner solve returned the iterate unchanged, which is genuine convergence.
     nlcache isa NonlinearSolveNoInitCache && return false
-    unmoved = iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)
+    unmoved = iszero(ndz) && (!check_div(nlsolver) || NonlinearSolveBase.not_terminated(nlcache))
     (unmoved || nlsolver.cache.stalled) || return false
     return check_div(nlsolver) || !_current_stage_at_roundoff(nlsolver, integrator)
 end
@@ -26,35 +24,37 @@ end
 """
     _current_stage_at_roundoff(nlsolver, integrator) -> Bool
 
-Whether the inner solver's iterate solves the unpreconditioned stage equation `F(z) = 0` to
-floating-point roundoff. Rounding the root of a stiff stage moves its residual by
-`eps * abs(F'(z)) * abs(u)`, so the residual is judged against a Jacobian evaluated at that
-iterate. The Newton correction `F'(z) \\ F(z)` must also be small, because a numerically singular
-Jacobian puts a huge spurious root within roundoff of a stage that has none.
+Whether the raw stage residual is consistent with roundoff in the stage arithmetic.
+The Newton correction must also fit each component's tolerance and roundoff allowance.
 """
 function _current_stage_at_roundoff(nlsolver, integrator)
     nlcache = nlsolver.cache.cache
     f = integrator.f
-    if f isa DAEFunction || get_nlstep_data(f) !== nothing
+    if get_nlstep_data(f) !== nothing
         sync_inner_residual!(nlcache)
         return iszero(get_fu(nlcache))
     end
     z = get_u(nlcache)
-    residual, ustep = _stage_residual(nlsolver, integrator, z)
+    residual, ustep, state_scale = _stage_residual(nlsolver, integrator, z)
     iszero(residual) && return true
-    f isa SciMLBase.ODEFunction || return false
-    γΔt = residual_to_z_scale(nlsolver, false)
-    get_mass_matrix(f) === I && _stage_at_roundoff(z, residual, γΔt) && return true
+    all(isfinite, residual) || return false
+    isdae = f isa DAEFunction
+    (isdae || f isa SciMLBase.ODEFunction) || return false
+    γΔt = residual_to_z_scale(nlsolver, isdae)
     # `nlsolve!` retries a failure on a stale `J` with a fresh one, which settles this more cheaply.
     tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
     W = _stage_jacobian(nlsolver, integrator, z, residual, ustep, γΔt)
-    W === nothing && return false
-    correction = _stage_correction(W, residual)
+    if W === nothing
+        return !isdae && get_mass_matrix(f) === I && _stage_at_roundoff(z, residual, γΔt)
+    end
+    scale = isdae || nlsolver.method === COEFFICIENT_MULTISTEP ? one(nlsolver.γ) : abs(nlsolver.γ)
+    roundoff = roundoff_level(real(eltype(ustep))) .* state_scale
+    correction = _stage_roundoff_correction(W, residual, roundoff, scale, nlsolver, integrator)
     correction === nothing && return false
-    level = roundoff_level(real(eltype(ustep)))
-    scale = nlsolver.method === COEFFICIENT_MULTISTEP ? true : nlsolver.γ
-    return all(abs.(_vec(scale * residual)) .<= level .* (abs.(W) * abs.(_vec(ustep)))) &&
-        norm(scale * correction, Inf) <= sqrt(level) * norm(ustep, Inf)
+    (; abstol, reltol, internalnorm) = integrator.opts
+    t = integrator.t
+    tolerance = abstol .+ reltol .* max.(internalnorm.(integrator.uprev, Ref(t)), internalnorm.(ustep, Ref(t)))
+    return all(isfinite, correction) && all(abs.(scale .* correction) .<= roundoff .+ tolerance)
 end
 
 function _stage_at_roundoff(u::Number, fu::Number, γΔt)

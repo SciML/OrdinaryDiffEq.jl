@@ -1,11 +1,12 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
-using OrdinaryDiffEqCore: loopheader!, perform_step!
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using SimpleNonlinearSolve: SimpleNewtonRaphson
 using LineSearch: BackTracking
+using LinearSolve: KrylovJL_GMRES
 using ADTypes, LinearAlgebra, SciMLBase
+using SparseArrays: sparse
 using Test
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
@@ -100,12 +101,9 @@ end
         @test integ.t == 1.0
         @test only(integ.u) ≈ 1 / 2
 
-        # Inspect the second unit step before the adaptive controller can reduce dt.
         set_proposed_dt!(integ, 1.0)
-        loopheader!(integ)
-        @test integ.dt == 1.0
-        perform_step!(integ, integ.cache)
-        @test !integ.force_stepfail
+        step!(integ)
+        @test integ.t == 2.0
         @test only(integ.u) ≈ 1 / 12
         @test integ.stats.njacs == 2
     end
@@ -136,6 +134,37 @@ end
         @test sol.retcode == ReturnCode.ConvergenceFailure
         @test sol.t[end] == 1.0
         @test only(sol.u[end]) ≈ 1 / 3
+    end
+end
+
+@testset "Coupling cannot mask the residual of a small component" begin
+    s = 1.0e-9
+    predict(uprev, p, t, dt) = [1000.0, 0.0]
+    predict(out, uprev, p, t, dt) = (out .= (1000.0, 0.0); nothing)
+    newton_rhs(y) = s * (1 + (y / s)^2)
+    trust_rhs(y) = s * (1 - 17 * (y / s)^2 + 20 * (y / s)^3)
+    @testset "iip = $iip, inner = $name" for iip in (true, false),
+            (name, inner, polynomial, max_iter) in (
+                ("Newton", NewtonRaphson(; autodiff = AutoForwardDiff()), newton_rhs, 1),
+                ("trust region", TrustRegion(; initial_trust_radius = s), trust_rhs, 10),
+            )
+
+        rhs(u, p, t) = [1000.0, 1.0e4 * (u[1] - 1000) + polynomial(u[2])]
+        rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+        prob = ODEProblem(iip ? rhs! : rhs, zeros(2), (0.0, 1.0))
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                inner; max_iter, check_div = false, predictor = predict
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-13, reltol = 0.0)
+        if polynomial === trust_rhs && sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 1.0
+            @test abs(rhs(sol.u[end], nothing, 1.0)[2] - sol.u[end][2]) <= 1.0e-13
+        else
+            @test sol.retcode == ReturnCode.ConvergenceFailure
+            @test sol.t[end] == 0.0
+        end
     end
 end
 
@@ -249,6 +278,76 @@ end
         # `I - A` is singular at `slow = 1`, and the stage has no root.
         @test SciMLBase.successful_retcode(sol) == (slow < 0)
         slow < 0 && @test sol.u[end] ≈ (I - A) \ ones(4)
+    end
+end
+
+@testset "A stiff decay stage survives cancellation in its state" begin
+    rhs(u, k, t) = -k * u
+    rhs!(du, u, k, t) = (du .= rhs(u, k, t); nothing)
+    @testset "mass = $(typeof(M)), iip = $(f === rhs!), k = $k, max_iter = $max_iter" for
+        (f, u0, M, mass) in (
+                (rhs, 1.0, I, 1.0), (rhs, [1.0], I, 1.0), (rhs!, [1.0], I, 1.0),
+                (rhs, [1.0], Diagonal([2.0]), 2.0), (rhs!, [1.0], Diagonal([2.0]), 2.0),
+                (rhs, [1.0], sparse(Diagonal([2.0])), 2.0),
+                (rhs!, [1.0], sparse(Diagonal([2.0])), 2.0),
+            ), k in (1.0e4, 1.0e8), max_iter in (1, 5)
+
+        prob = ODEProblem(ODEFunction(f; mass_matrix = M), u0, (0.0, 1.0), k)
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-10, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test abs(only(sol.u[end]) - mass / (mass + k)) <= eps(1.0)
+    end
+end
+
+@testset "A stiff stage converges with its configured linearization" begin
+    rhs(u, k, t) = -k .* (u .- 1)
+    rhs!(du, u, k, t) = (du .= rhs(u, k, t); nothing)
+    function check_stage(prob, alg, k)
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-10, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        stage = k / (1 + k)
+        @test abs(only(sol.u[end]) - stage) <= eps(stage)
+    end
+
+    @testset "in-place left preconditioning" begin
+        k = 1.0e8
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter = 1,
+                check_div = false, precondition = (r, u, p) -> nothing
+            )
+        )
+        check_stage(ODEProblem(rhs!, [0.0], (0.0, 1.0), k), alg, k)
+    end
+
+    @testset "matrix-free, iip = $(f === rhs!), k = $k" for f in (rhs!, rhs), k in (1.0e4, 1.0e8)
+        alg = ImplicitEuler(;
+            concrete_jac = false, linsolve = KrylovJL_GMRES(),
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; concrete_jac = false); max_iter = 1, check_div = false
+            )
+        )
+        check_stage(ODEProblem(f, [0.0], (0.0, 1.0), k), alg, k)
+    end
+
+    dae(du, u, k, t) = du .- rhs(u, k, t)
+    dae!(r, du, u, k, t) = (r .= dae(du, u, k, t); nothing)
+    @testset "DAE, iip = $(f === dae!), max_iter = $max_iter" for f in (dae, dae!), max_iter in (1, 5)
+        k = 1.0e4
+        prob = DAEProblem(f, [k], [0.0], (0.0, 1.0), k; differential_vars = [true])
+        alg = DImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter, check_div = false
+            )
+        )
+        check_stage(prob, alg, k)
     end
 end
 
