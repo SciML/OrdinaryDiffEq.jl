@@ -76,6 +76,12 @@ function _jvode_failed_dt(dt::Rational{I}, factor::AbstractFloat) where {I}
                 )
                 return oftype(dt, quotient)
             end
+        else
+            native_retry = dt / factor
+            if isfinite(native_retry) && !iszero(native_retry)
+                candidate = rationalize(I, native_retry; tol = 0)
+                oftype(native_retry, candidate) == native_retry && return candidate
+            end
         end
     end
     # Take the simplest rational within one ulp; `rationalize` stops short on overflow.

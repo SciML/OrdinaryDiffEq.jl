@@ -243,6 +243,18 @@ end
     end
 end
 
+@testset "JVODEController rational time with a Float32 failure factor" begin
+    h = 1 // 1000
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
+    controller = JVODEController(; failfactor = sqrt(2.0f0))
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
+        sol = solve(prob, alg; dt = h, abstol = 0.1, reltol = 0.1, controller)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == h
+        @test abs(sol.u[end] - exp(-1)) < 0.1
+    end
+end
+
 @testset "JVODEController compact rational override ($(alg.algorithm), flag = $flag)" for
     alg in (JVODE_Adams(), JVODE_BDF()), flag in (0, false)
     prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
