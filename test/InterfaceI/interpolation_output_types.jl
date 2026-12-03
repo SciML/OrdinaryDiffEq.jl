@@ -56,7 +56,8 @@ tspan = (0.0, 2π)
 A = √(x₀[1]^2 + dx₀[1]^2)
 
 function harmonicoscillator(ddu, du, u, ω, t)
-    return ddu .= -ω^2 * u
+    ddu .= -ω^2 * u
+    return
 end
 
 prob = SecondOrderODEProblem(harmonicoscillator, dx₀, x₀, tspan, ω)
