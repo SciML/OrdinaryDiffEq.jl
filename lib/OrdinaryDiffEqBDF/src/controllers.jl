@@ -475,6 +475,9 @@ function step_accept_controller!(
         integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order},
         q
     ) where {max_order}
+    # the growth limit `stepsize_controller!` applied to q (no growth after a failed attempt)
+    growth = cache.consfailcnt > 0 ? one(q) :
+        get_current_qmax(integrator, get_qmax(integrator))
     cache.consfailcnt = 0
     if cache.filter_order > cache.order
         cache.order = min(cache.filter_order, max_order)
@@ -496,12 +499,26 @@ function step_accept_controller!(
     elseif cache.qwait > 0
         cache.qwait -= 1 # countdown
     end
-    new_dt = integrator.dt / q
+    new_dt = _fbdf_round_within_cap(integrator, integrator.dt / q, integrator.dt * growth)
     if is_disco
         bdf_restart_estimates!(cache)
         return min((integrator.disco_checkpoint - integrator.t) / 4, new_dt)
     end
     return new_dt
+end
+
+# `calc_dt_propose!` rounds the proposal to the nearest clock interval at the new `t`, which on
+# a coarse clock can exceed the growth limit by part of a tick. When nearest rounding would
+# exceed `dt_cap`, return the next shorter clock interval instead, if it is positive (else the
+# proposal is kept and the minimum step takes precedence over the cap).
+function _fbdf_round_within_cap(integrator, new_dt, dt_cap)
+    (; t, tdir) = integrator
+    (integrator.opts.adaptive && t isa AbstractFloat && new_dt isa AbstractFloat) ||
+        return new_dt
+    endpoint = t + new_dt
+    abs(endpoint - t) <= abs(dt_cap) && return new_dt
+    h = (tdir > 0 ? prevfloat(endpoint) : nextfloat(endpoint)) - t
+    return tdir * h > 0 ? h : new_dt
 end
 
 function step_reject_controller!(integrator, alg::DFBDF)

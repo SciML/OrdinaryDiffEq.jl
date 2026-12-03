@@ -399,6 +399,10 @@ function _fbdf_step_dt!(integrator)
     return integrator.dt
 end
 
+# Midpoint of two states: (a + b) / 2 keeps tiny values such as `nextfloat(0.0)` nonzero, and
+# a / 2 + b / 2 avoids overflow when the sum is not finite.
+_fbdf_midpoint(a, b) = (s = a + b; isfinite(s) ? s / 2 : a / 2 + b / 2)
+
 # terkp1 ≈ h² y″ for the first step after a (re)start (backward Euler, no history): the
 # larger, in weighted norm, of the defects r₁ = M Δu - h f(t, uprev) and
 # r₂ = 2 (M Δu - h f(t + h/2, uprev + Δu/2)), so equal endpoint slopes cannot hide interior
@@ -418,7 +422,7 @@ function _fbdf_first_step_terkp1!(integrator, cache)
     @.. broadcast = false tmp = u - uprev
     _fbdf_first_step_defect!(terkp1_tmp, tmp, fsalfirst, 1, alg_eqs, integrator, nlsolver) ||
         return nothing
-    @.. broadcast = false u₀ = uprev / 2 + u / 2
+    @.. broadcast = false u₀ = _fbdf_midpoint(uprev, u)
     integrator.f(fsallast, u₀, p, t + dt / 2)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     _fbdf_first_step_defect!(terk_tmp, tmp, fsallast, 2, alg_eqs, integrator, nlsolver) ||
@@ -471,7 +475,7 @@ end
 # keep the history-based first-step estimate.
 function _fbdf_first_step_terkp1(integrator, u)
     (; uprev, t, dt, p, fsalfirst) = integrator
-    fmid = integrator.f(uprev / 2 + u / 2, p, t + dt / 2)
+    fmid = integrator.f(_fbdf_midpoint.(uprev, u), p, t + dt / 2)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     r_endpoint = @.. u - uprev - dt * fsalfirst
     r_midpoint = @.. 2 * (u - uprev - dt * fmid)

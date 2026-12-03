@@ -415,6 +415,38 @@ end
     end
 end
 
+@testset "FBDF midpoint estimate keeps a tiny positive state" begin
+    # y′ = 0 on y > 0 at y = nextfloat(0.0): uprev / 2 + u / 2 underflows to zero.
+    pos!(du, u, p, t) = (all(>(0), u) || error("nonpositive state"); du .= 0; nothing)
+    pos(u, p, t) = (all(>(0), u) || error("nonpositive state"); zero(u))
+    for f in (pos!, pos)
+        sol = solve(ODEProblem(f, [nextfloat(0.0)], (1.0, 2.0)), FBDF(); dt = 0.25)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] == [nextfloat(0.0)]
+    end
+end
+
+@testset "FBDF clock rounding stays within the growth limit" begin
+    # Constant slope on a coarse clock (eps(t0) ≈ 2.4e-4): the error estimate is zero, so every
+    # step asks for the full growth limit, and nearest rounding of 3 ticks × 8/5 gave 5 ticks.
+    t0 = 1.5 * 2.0^40
+    tick = eps(t0)
+    slope!(du, u, p, t) = (du .= 1.0; nothing)
+    slope(u, p, t) = one.(u)
+    for f in (slope!, slope), direction in (1, -1),
+            (qmax_first, qmax) in ((1 // 1, 8 // 5), (8 // 5, 10 // 1), (4 // 1, 10 // 1))
+        controller = OrdinaryDiffEqBDF.BDFController(; qmax_first_step = qmax_first, qmax)
+        sol = solve(
+            ODEProblem(f, [0.0], (t0, t0 + direction * 200tick)), FBDF();
+            dt = direction * 2tick, controller, reltol = 1.0, abstol = 1.0
+        )
+        @test SciMLBase.successful_retcode(sol)
+        h = abs.(diff(sol.t))
+        @test h[2] <= qmax_first * h[1]
+        @test all(h[(k + 1)] <= qmax * h[k] for k in 2:(length(h) - 1))
+    end
+end
+
 @testset "FBDF steps short of a nearby time stop" begin
     # Four clock ticks of decay with time constant 100 ticks, the stop 50 ticks away.
     t0 = 1.5 * 2.0^40
