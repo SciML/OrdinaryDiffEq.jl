@@ -1,6 +1,6 @@
 using ADTypes: AutoFiniteDiff
 using CUDA: CUDA, CuArray
-using CUDA.CUSPARSE: CuSparseMatrixCSC, CuSparseMatrixCSR
+using CUDA.cuSPARSE: CuSparseMatrixCSC, CuSparseMatrixCSR
 using LinearAlgebra: Diagonal, I
 using OrdinaryDiffEqDefault: ODEFunction, ODEProblem, DefaultImplicitODEAlgorithm,
     DefaultODEAlgorithm, solve, successful_retcode

@@ -158,10 +158,11 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 
 ## Default algorithm
 
-For stiff ODE systems above 500 states, `DefaultODEAlgorithm` and
+For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm` and
 `DefaultImplicitODEAlgorithm` use `FBDF` with a storage-specific linear solver when
-the Jacobian prototype supports it. The same policy applies to `solve(prob)`.
-An explicit `linsolve` passed to either algorithm takes precedence.
+the Jacobian prototype can store the shifted Jacobian. The same policy applies to
+`solve(prob)`. For in-place problems, an explicit `linsolve` takes precedence.
+Out-of-place FBDF factors the shifted matrix directly.
 
 | Jacobian prototype | Linear solve for the stiff branch |
 |:--|:--|
@@ -176,7 +177,13 @@ An explicit `linsolve` passed to either algorithm takes precedence.
 The optional solver packages activate through extensions when loaded. Matrix-free
 GMRES remains the default for dense or missing prototypes, for `CuSparseMatrixCSC`
 and GPU CSR without CUDSS, and for storage the Jacobian or shifted-matrix cache
-cannot assemble. Examples include `Symmetric`, `Hermitian`, `SymTridiagonal`,
+cannot assemble. Fixed-band or block storage must cover the nonzero bands or
+blocks of the mass matrix as well as the Jacobian. The listed prototypes support
+`I` and scalar multiples of `I`. An unsupported or incompatible mass-matrix
+structure defaults to GMRES. For example, a `Diagonal` prototype cannot hold
+the shift from a `SymTridiagonal` mass matrix with nonzero off-diagonals.
+
+Unsupported Jacobian prototypes include `Symmetric`, `Hermitian`, `SymTridiagonal`,
 triangular wrappers such as `UpperTriangular`, fixed-pattern `FixedSparseCSC`,
 and CPU CSR from SparseMatricesCSR.jl. The CPU CSR type's `similar` produces a
 dense matrix, and the fixed CSC type's index storage cannot be resized by the

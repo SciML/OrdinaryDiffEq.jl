@@ -3,6 +3,29 @@ using OrdinaryDiffEqDefault, OrdinaryDiffEqTsit5, OrdinaryDiffEqVerner,
 using Test, LinearSolve, LinearAlgebra, SparseArrays, StaticArrays
 import SciMLBase
 
+@testset "Null ODE" begin
+    prob = ODEProblem((u, p, t) -> nothing, nothing, (0.0, 1.0))
+    for (name, args) in (
+                ("implicit argument", ()),
+                ("default algorithm", (DefaultODEAlgorithm(),)),
+                ("implicit algorithm", (DefaultImplicitODEAlgorithm(),)),
+            ), entry in (:solve, :init)
+        @testset "$name, $entry" begin
+            sol = if entry === :solve
+                solve(prob, args...)
+            else
+                integrator = init(prob, args...)
+                solve!(integrator)
+                @test integrator.t == 1.0
+                integrator.sol
+            end
+            @test sol.retcode == ReturnCode.Success
+            @test all(isempty, sol.u)
+            @test sol.t[end] == 1.0
+        end
+    end
+end
+
 f_2dlinear = (du, u, p, t) -> (@. du = p * u)
 
 prob_ode_2Dlinear = ODEProblem(f_2dlinear, rand(4, 2), (0.0, 1.0), 1.01)
@@ -91,11 +114,9 @@ function exrober(du, u, p, t)
     return
 end
 
-# Unpreconditioned Krylov FBDF drifts from the true solution after t ≈ 30, so the interval ends at 10.
-rober_tspan = (0.0, 10.0)
 rober_p = (0.04, 3.0e7, 1.0e4)
 rober_ref = solve(
-    ODEProblem(exrober, [1.0, 0.0, 0.0], rober_tspan, rober_p), Rodas5P();
+    ODEProblem(exrober, [1.0, 0.0, 0.0], (0.0, 100.0), rober_p), Rodas5P();
     abstol = 1.0e-14, reltol = 1.0e-12
 )
 sparse_rober_prototype(n) = (jp = sparse(I(n + 3)); jp[1:3, 1:3] .= 1.0; jp)
@@ -104,6 +125,7 @@ for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(
     krylov = n > 500 && !(jac_prototype isa SparseMatrixCSC)
     stiffalg = krylov ? 6 : 5
     linsolve = krylov ? KrylovJL_GMRES() : nothing
+    rober_tspan = (0.0, n == 100 && jac_prototype isa SparseMatrixCSC ? 100.0 : 10.0)
 
     prob_ex_rober = ODEProblem(
         ODEFunction(exrober; jac_prototype),
@@ -112,7 +134,8 @@ for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(
     global sol = solve(prob_ex_rober)
     fsol = solve(prob_ex_rober, AutoTsit5(FBDF(; autodiff = AutoFiniteDiff(), linsolve)))
     @test SciMLBase.successful_retcode(sol)
-    @test sol.u[end][1:3] ≈ rober_ref.u[end] rtol = 1.0e-2
+    @test sol.t[end] == rober_tspan[end]
+    @test sol.u[end][1:3] ≈ rober_ref(rober_tspan[end]) rtol = 1.0e-2
     # test that default has the same performance as AutoTsit5(FBDF()) (which we expect it to use for this).
     @test sol.stats.naccept == fsol.stats.naccept
     @test sol.stats.nf == fsol.stats.nf

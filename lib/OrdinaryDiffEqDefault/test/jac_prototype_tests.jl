@@ -63,6 +63,61 @@ using LinearSolve: DiagonalFactorization, GenericFactorization, KrylovJL_GMRES, 
     @test maximum(abs, sol.u[end] .- exp.(-rates .* 0.01 ./ 2)) < 1.0e-5
 end
 
+@testset "Mass matrix and Jacobian storage" begin
+    n = 501
+    tf = 0.02
+    u0 = sinpi.((1:n) ./ (n + 1))
+    decay!(du, u, p, t) = (@. du = -500 * u)
+    tridiagonal = SymTridiagonal(fill(2.0, n), fill(-0.2, n - 1))
+    pentadiagonal = sparse(tridiagonal) + spdiagm(-2 => fill(-0.1, n - 2), 2 => fill(-0.1, n - 2))
+    tridiagonal_ref = u0 .* exp(-500 * tf / (2 - 0.4 * cospi(1 / (n + 1))))
+    pentadiagonal_ref = exp(-500 * tf * inv(Matrix(pentadiagonal))) * u0
+    tridiagonal_jac = Tridiagonal(ones(n - 1), ones(n), ones(n - 1))
+
+    for (jac_prototype, mass_matrix, reference, slot) in (
+            (Diagonal(ones(n)), tridiagonal, tridiagonal_ref, 6),
+            (tridiagonal_jac, pentadiagonal, pentadiagonal_ref, 6),
+            (tridiagonal_jac, tridiagonal, tridiagonal_ref, 5),
+        )
+        @testset "$(typeof(jac_prototype)) with $(typeof(mass_matrix))" begin
+            f = ODEFunction(decay!; jac_prototype, mass_matrix)
+            prob = ODEProblem(f, u0, (0.0, tf))
+            sol = solve(prob; abstol = 1.0e-10, reltol = 1.0e-8)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test unique(sol.alg_choice) == [slot]
+            @test maximum(abs, sol.u[end] .- reference) < 1.0e-7
+        end
+    end
+end
+
+@testset "Mass-matrix storage eligibility" begin
+    mass = SymTridiagonal(fill(2.0, 4), fill(-0.2, 3))
+    upper = Bidiagonal(fill(2.0, 4), fill(-0.2, 3), :U)
+    lower = Bidiagonal(fill(2.0, 4), fill(-0.2, 3), :L)
+    band = BandedMatrix(mass, (1, 1))
+    almost_banded = AlmostBandedMatrix(band, ones(1, 4))
+    dense_blocks = BlockDiagonal([ones(2, 2), ones(2, 2)])
+    crossing_blocks = BlockDiagonal([ones(1, 1), ones(3, 3)])
+    for (jac_prototype, mass_matrix, compatible) in (
+            (upper, upper, true),
+            (upper, lower, false),
+            (band, mass, true),
+            (band, BandedMatrix(ones(4, 4), (2, 2)), false),
+            (almost_banded, mass, true),
+            (almost_banded, BandedMatrix(ones(4, 4), (2, 2)), false),
+            (dense_blocks, Diagonal(ones(4)), true),
+            (dense_blocks, dense_blocks, true),
+            (dense_blocks, crossing_blocks, false),
+        )
+        f = ODEFunction((du, u, p, t) -> nothing; jac_prototype, mass_matrix)
+        @test OrdinaryDiffEqDefault.has_structured_jac_prototype(jac_prototype, f) == compatible
+        if !compatible
+            @test OrdinaryDiffEqDefault.storage_linsolve(jac_prototype, f) === nothing
+        end
+    end
+end
+
 @testset "Explicit linsolve on both large-system paths" begin
     n = 501
     rates = collect(range(1.0, 1000.0; length = n))

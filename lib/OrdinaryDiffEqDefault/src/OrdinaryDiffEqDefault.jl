@@ -13,7 +13,8 @@ import ADTypes: AutoFiniteDiff
 import DiffEqBase
 import LinearSolve
 using EnumX: EnumX
-using LinearAlgebra: Bidiagonal, Diagonal, Tridiagonal, lu
+using LinearAlgebra: Bidiagonal, Diagonal, SymTridiagonal, Tridiagonal, UniformScaling,
+    istril, istriu, lu
 using SparseArrays: SparseMatrixCSC
 
 import SciMLBase
