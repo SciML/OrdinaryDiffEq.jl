@@ -146,7 +146,7 @@ using Test
         for (label, p) in (("in-place", prob), ("out-of-place", oop_prob))
             @testset "$label" begin
                 for solver in [
-                        ABM32(), ABM43(), ABM54(),
+                        AB3(), ABM32(), ABM43(), ABM54(),
                         VCAB3(), VCAB4(), VCAB5(),
                         VCABM3(), VCABM4(), VCABM5(), VCABM(),
                     ]
