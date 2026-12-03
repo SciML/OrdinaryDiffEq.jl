@@ -59,16 +59,58 @@ u5[1, 1] = NaN
     @test (@allocated INFINITE_OR_GIANT(u_mix)) == 0
 end
 
-@testset "Wide ArrayPartition INFINITE_OR_GIANT" begin
+struct LoggedPartition <: AbstractVector{Float64}
+    values::Vector{Float64}
+    id::Int
+    reads::Vector{Tuple{Int, Int}}
+end
+Base.size(x::LoggedPartition) = size(x.values)
+function Base.getindex(x::LoggedPartition, i::Int)
+    push!(x.reads, (x.id, i))
+    return x.values[i]
+end
+
+@testset "INFINITE_OR_GIANT with $N partitions" for N in (16, 17, 33, 100)
     unstable(u) = DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK(0.01, u, nothing, 0.0)
     allocations(u) = (@allocated(INFINITE_OR_GIANT(u)), @allocated(unstable(u)))
-    u_33_hom = ArrayPartition(ntuple(_ -> ones(4), 33)...)
-    u_33_het = ArrayPartition(ntuple(i -> isodd(i) ? ones(2) : ones(Float32, 3), 33)...)
-    u_33_inf = ArrayPartition(u_33_het.x[1:32]..., Float32[1.0f0, Inf32])
-    for (u, expected) in ((u_33_hom, false), (u_33_het, false), (u_33_inf, true))
+    homogeneous(last) = ArrayPartition(ntuple(i -> [1.0, i == N ? last : 1.0], N)...)
+    mixed(last) = ArrayPartition(
+        ntuple(i -> isodd(i) ? [1.0, i == N ? last : 1.0] : Float32[1, i == N ? last : 1], N)...
+    )
+    for make in (homogeneous, mixed), (last, expected) in ((1.0, false), (Inf, true))
+        u = make(last)
         @test @inferred(INFINITE_OR_GIANT(u)) === expected
         @test @inferred(unstable(u)) === expected
         allocations(u)
         @test allocations(u) == (0, 0)
     end
+
+    for mix in (false, true), bad in unique((1, 16, min(17, N), N))
+        reads = Tuple{Int, Int}[]
+        parts = ntuple(N) do i
+            x = LoggedPartition([1.0, i == bad ? Inf : 1.0, 1.0], i, reads)
+            mix && iseven(i) ? view(x, 1:3) : x
+        end
+        @test INFINITE_OR_GIANT(ArrayPartition(parts...))
+        @test reads == [(i, j) for i in 1:bad for j in 1:(i == bad ? 2 : 3)]
+    end
+end
+
+@testset "INFINITE_OR_GIANT with 33 partition types" begin
+    u = ArrayPartition(ntuple(i -> ones(SVector{i}), 33)...)
+    allocations(u) = @allocated INFINITE_OR_GIANT(u)
+    @test @inferred(INFINITE_OR_GIANT(u)) === false
+    allocations(u)
+    @test allocations(u) == 0
+end
+
+@testset "Wide ArrayPartition reductions have bounded method bodies" begin
+    xs = ntuple(i -> isodd(i) ? ones(2) : ones(Float32, 2), 100)
+    ncalls(f, args...) = count(
+        st -> Meta.isexpr(st, :call), only(code_lowered(f, Base.typesof(args...))).code
+    )
+    @test ncalls(DiffEqBase._partition_any, INFINITE_OR_GIANT, xs) < 50
+    @test ncalls(
+        DiffEqBase._partition_mapreduce, DiffEqBase.UNITLESS_ABS2, +, xs, 0.0
+    ) < 50
 end

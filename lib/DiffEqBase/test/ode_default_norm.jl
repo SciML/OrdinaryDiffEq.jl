@@ -121,6 +121,7 @@ end
         ArrayPartition(
             rand(rng, 3), ArrayPartition(rand(rng, 2), rand(rng, Float32, 2)), rand(rng, 4)
         ),
+        ArrayPartition(ntuple(i -> isodd(i) ? rand(rng, 2) : rand(rng, Float32, 3), 40)...),
     )
     for u in cases
         @test UNITLESS_ABS2(u) === mapreduce_ref(u)
