@@ -775,6 +775,7 @@ function _fbdf_algebraic_masks(mass_matrix::UniformScaling)
     alg = iszero(mass_matrix.λ)
     return (alg, alg)
 end
+_fbdf_algebraic_masks(mass_matrix::ScalarOperator) = (iszero(mass_matrix), iszero(mass_matrix))
 _fbdf_algebraic_masks(mass_matrix) = find_algebraic_vars_eqs(mass_matrix)
 
 function alg_cache(

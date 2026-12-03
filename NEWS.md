@@ -2,7 +2,7 @@
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
-FBDF sizes consecutive order-one steps from the local error estimate, limits step growth to `qmax_first_step` after the first step and to `qmax` after that (none after a rejected attempt), and predicts a retried first step from `uprev` (#5003); FBDF step sequences and numerical results change.
+FBDF sizes consecutive order-one steps from the local error estimate, limits step growth to `qmax_first_step` after the first step and to `qmax` after that, and predicts a retried first step from `uprev` (#5003); the unfiltered controller does not grow the step after a rejected attempt; FBDF step sequences and numerical results change.
 
 The first adaptive FBDF step after initialization or a restart uses a backward-Euler error estimate for `M === I` and for in-place mass-matrix problems with Newton iteration, and adaptive floating-point FBDF uses representable time increments (#5003); FBDF step sequences and numerical results change.
 

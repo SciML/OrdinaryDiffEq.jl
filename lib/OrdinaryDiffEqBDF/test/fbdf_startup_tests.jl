@@ -2,6 +2,7 @@ using OrdinaryDiffEqBDF, LinearAlgebra, Test, ODEProblemLibrary
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
 import OrdinaryDiffEqCore, LinearSolve, SciMLBase
 import OrdinaryDiffEqNonlinearSolve
+using SciMLOperators: ScalarOperator
 
 @test isdefined(OrdinaryDiffEqNonlinearSolve, :solve_state_error!)
 
@@ -427,5 +428,26 @@ end
         @test integ.stats.nreject == 0
         @test integ.t == t0 + direction * 4tick
         @test abs(integ.u[1] - exp(-0.04)) <= tol * (1 + 1.0)   # abstol + reltol * |uprev|
+    end
+end
+
+@testset "FBDF with a scalar mass matrix matches its diagonal form" begin
+    f!(du, u, p, t) = (du .= -2 .* u; nothing)
+    function scalar_mass_solve(mass_matrix, adaptive)
+        prob = ODEProblem(ODEFunction(f!; mass_matrix), [1.0, 2.0], (0.0, 1.0))
+        return solve(
+            prob, FBDF(); dt = 1.0e-3, adaptive, abstol = 1.0e-6, reltol = 1.0e-6,
+            initializealg = SciMLBase.NoInit()
+        )
+    end
+    for adaptive in (true, false)
+        diagonal = scalar_mass_solve(Diagonal([2.0, 2.0]), adaptive)
+        for M in (ScalarOperator(2.0), 2I)
+            sol = scalar_mass_solve(M, adaptive)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[2] ≈ diagonal.t[2] rtol = 1.0e-14
+            @test sol.u[2] ≈ diagonal.u[2] rtol = 1.0e-14
+            @test sol.u[end] ≈ diagonal.u[end] rtol = 1.0e-12
+        end
     end
 end

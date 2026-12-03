@@ -54,4 +54,5 @@ if (TEST_GROUP == "QA" || TEST_GROUP == "ALL") && isempty(VERSION.prerelease)
     @time @safetestset "Allocation Tests" include("qa/allocation_tests.jl")
     @time @safetestset "JET Tests" include("qa/jet.jl")
     @time @safetestset "Aqua" include("qa/qa.jl")
+    @time @safetestset "Registry Dependencies" include("qa/registry_dependencies.jl")
 end

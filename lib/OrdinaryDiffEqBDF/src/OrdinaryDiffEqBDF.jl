@@ -60,6 +60,7 @@ import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport
 import SciMLBase
+using SciMLOperators: SciMLOperators, ScalarOperator
 using SciMLBase: DAEFunction, DAEProblem, ODEProblem, ODEFunction,
     derivative_discontinuity!, solve
 @reexport using SciMLBase
