@@ -59,6 +59,48 @@ end
     end
 end
 
+@testset "QNDF near-start callback interpolation with a shifted state" begin
+    event = 2.0^-30
+    tspan = (0.0, 1.0)
+    for prob in (
+            ODEProblem((u, p, t) -> t, 1.0, tspan),
+            ODEProblem((u, p, t) -> [t], [1.0], tspan),
+            ODEProblem((du, u, p, t) -> (du[1] = t; nothing), [1.0], tspan),
+        )
+        integrator = init(
+            prob, QNDF(kappa = ntuple(_ -> 0.0, 5)); dt = 1.0, adaptive = false,
+            save_everystep = false, calck = true, save_end = false
+        )
+        step!(integrator)
+        (; cache, k) = integrator
+        # Supply the exact completed-step data for p(t) = 1 + t^2.
+        cache.prevorder = 2
+        uprev = integrator.uprev
+        unit = one.(uprev)
+        @test integrator.u == 2 .* unit
+        if uprev isa Number
+            k[1] = cache.D[1] = 1.0
+            k[2] = cache.D[2] = 2.0
+        else
+            k[1] .= cache.D[1] .= 1.0
+            k[2] .= cache.D[2] .= 2.0
+        end
+
+        SciMLBase.change_t_via_interpolation!(integrator, event)
+        @test integrator.u == unit
+        @test integrator(event, Val{1}) ≈ (2 * event) .* unit
+
+        if uprev isa Number
+            integrator.u += 0.5
+        else
+            integrator.u .+= 0.5
+        end
+        SciMLBase.reeval_internals_due_to_modification!(integrator)
+        @test integrator(0.0) == uprev
+        @test integrator(event) == 1.5 .* unit
+    end
+end
+
 # The scalar path (the constant cache with a Number state): u = exp(-t), event at 0.5
 @testset "QNDF dense output in a truncated step, scalar state" begin
     prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 2.0))

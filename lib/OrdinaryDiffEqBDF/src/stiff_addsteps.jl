@@ -27,9 +27,9 @@
 #          = Σ_{m=j}^{order} T(θ, m, j) D[m],
 #     T(θ, m, j) = Σ_{i=0}^{j} (-1)^i C(j, i) φ_m(θ (1 - i) - 1)
 # (the j-th difference of a polynomial of degree m < j vanishes; T = I at
-# θ = 1). The first difference is k[1] = u - uprev, which is p(θ) - p(0)
-# unless the callback modified u: the interpolant then passes through the
-# modified endpoint.
+# θ = 1). For j = 1, use the derivative at the start of the completed step
+# and the higher rebased differences. This groups the terms that can cancel
+# independently of θ, since φ'_m(-1) = -1 / (m * (m - 1)) for m ≥ 2.
 ####################################################################
 
 # φ_m(σ) = σ (σ+1) ⋯ (σ+m-1) / m!
@@ -65,24 +65,28 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, prevorder, dtprev) = cache
+    (; D, prevorder, dtprev, dense_endpoint) = cache
     θ = dt / dtprev
-    for j in eachindex(k)
-        if j == 1
-            # First difference must match new endpoints: k[1] = u - uprev
-            k[j] = u isa Number ? (u - uprev) : @.. u - uprev
-        elseif j <= prevorder
-            # The completed step's polynomial on the truncated step
-            kj = zero(u)
-            for m in j:prevorder
-                c = _qndf_rebase_coefficient(θ, m, j)
-                kj = u isa Number ? kj + c * D[m] : @.. kj + c * D[m]
-            end
-            k[j] = kj
-        else
-            k[j] = zero(u)
+    for j in 2:length(k)
+        kj = zero(u)
+        for m in j:prevorder
+            c = _qndf_rebase_coefficient(θ, m, j)
+            kj = @.. kj + c * D[m]
         end
+        k[j] = kj
     end
+    start_slope = D[1]
+    for m in 2:prevorder
+        start_slope = @.. start_slope - D[m] / (m * (m - 1))
+    end
+    delta = @.. θ * start_slope
+    for m in 2:prevorder
+        delta = @.. delta + k[m] / (m * (m - 1))
+    end
+    expected = _ode_interpolant(
+        θ, dtprev, uprev, dense_endpoint, view(D, 1:prevorder), cache, nothing, Val{0}, nothing
+    )
+    k[1] = @.. ifelse(u == expected, delta, u - uprev)
     return nothing
 end
 
@@ -94,18 +98,27 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, prevorder, dtprev) = cache
+    (; D, prevorder, dtprev, dense_endpoint, tmp2) = cache
     θ = dt / dtprev
-    @.. broadcast = false k[1] = u - uprev
     for j in 2:length(k)
         fill!(k[j], zero(eltype(u)))
-        j <= prevorder || continue
-        # The completed step's polynomial on the truncated step
         for m in j:prevorder
             c = _qndf_rebase_coefficient(θ, m, j)
             @.. broadcast = false k[j] += c * D[m]
         end
     end
+    @.. broadcast = false k[1] = D[1]
+    for m in 2:prevorder
+        @.. broadcast = false k[1] -= D[m] / (m * (m - 1))
+    end
+    @.. broadcast = false k[1] *= θ
+    for m in 2:prevorder
+        @.. broadcast = false k[1] += k[m] / (m * (m - 1))
+    end
+    _ode_interpolant!(
+        tmp2, θ, dtprev, uprev, dense_endpoint, view(D, 1:prevorder), cache, nothing, Val{0}, nothing
+    )
+    @.. broadcast = false k[1] = ifelse(u == tmp2, k[1], u - uprev)
     return nothing
 end
 
