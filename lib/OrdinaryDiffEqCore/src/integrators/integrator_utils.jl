@@ -770,7 +770,8 @@ function loopfooter_reset!(integrator)
     # This is set to true if derivative_discontinuity requires callback FSAL reset
     # But not set to false when reset so algorithms can check if reset occurred
     integrator.reeval_fsal = false
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 # Handle force_stepfail in adaptive mode: reduce dt after Newton failure.
@@ -783,7 +784,8 @@ handle_force_stepfail!(integrator) = post_newton_controller!(integrator, integra
 Increment the accepted-step counter `stats.naccept` by one.
 """
 function increment_accept!(stats)
-    return stats.naccept += 1
+    stats.naccept += 1
+    return
 end
 
 """
@@ -792,7 +794,8 @@ end
 Increment the rejected-step counter `stats.nreject` by one.
 """
 function increment_reject!(stats)
-    return stats.nreject += 1
+    stats.nreject += 1
+    return
 end
 
 
