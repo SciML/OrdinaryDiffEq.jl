@@ -72,6 +72,27 @@ end
     end
 end
 
+@testset "Tsit5 tableau from exact coefficients (#5134)" begin
+    # The generic method rounds the exact coefficients to the same values as the
+    # compiled Float32/Float64 literals.
+    for T in (Float32, Float64)
+        tab = constructTsit5ExplicitRK(T)
+        generic = constructTsit5ExplicitRK(T, T)
+        @test generic.A == tab.A
+        @test generic.c == tab.c
+        @test generic.α == tab.α
+        @test generic.αEEst == tab.αEEst
+        # αEEst = b + btilde, and b₇ = 0, so αEEst₇ = btilde₇ = 1/66
+        @test tab.αEEst[end] == T(1 // 66)
+    end
+    # Above 256 bits the coefficients keep the accuracy of their decimal literals.
+    setprecision(BigFloat, 512) do
+        tab = constructTsit5ExplicitRK(BigFloat)
+        @test maximum(abs, vec(sum(tab.A; dims = 2)) .- tab.c) < 1.0e-80
+        @test abs(sum(tab.α) - 1) < 1.0e-80
+    end
+end
+
 @testset "Float32 in-place ExplicitRK" begin
     function f32!(du, u, p, t)
         du[1] = 1.01f0 * u[1]
