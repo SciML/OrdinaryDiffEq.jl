@@ -8,11 +8,12 @@ values and interpolation data with the current values and a full set of interpol
 function advance_or_update_ode_integrator!(integrator, always_calc_begin = false)
     ode_integrator = integrator.integrator
 
-    return if ode_integrator.t != integrator.t + integrator.dt
+    if ode_integrator.t != integrator.t + integrator.dt
         advance_ode_integrator!(integrator, always_calc_begin)
     else
         update_ode_integrator!(integrator, always_calc_begin)
     end
+    return
 end
 
 # Helper function to get the current cache from composite algorithm caches
