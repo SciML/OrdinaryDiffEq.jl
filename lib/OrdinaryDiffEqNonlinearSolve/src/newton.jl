@@ -705,7 +705,11 @@ Equations II, Springer Series in Computational Mathematics. ISBN
 978-3-642-05221-7. Section IV.8.
 [doi:10.1007/978-3-642-05221-7](https://doi.org/10.1007/978-3-642-05221-7).
 """
-@muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
+function compute_step!(nlsolver::NLSolver{<:NLNewton}, integrator, γW)
+    return first(_compute_step_norms!(nlsolver, integrator, γW))
+end
+
+@muladd function _compute_step_norms!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, W, invγdt) = cache
@@ -752,7 +756,7 @@ Equations II, Springer Series in Computational Mathematics. ISBN
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
 
-    # A line search controls progress, while the full correction estimates stage error.
+    step_ndz = ndz
     if !fixed_relaxation
         dz = relax(dz, nlsolver, integrator, f)
         satmp = calculate_residuals(
@@ -763,18 +767,15 @@ Equations II, Springer Series in Computational Mathematics. ISBN
         if has_special_newton_error(integrator.alg)
             step_ndz *= error_constant(integrator, alg_order(integrator.alg))
         end
-        nlsolver.step_ndz = step_ndz
-    else
-        nlsolver.step_ndz = ndz
     end
 
     # compute next iterate
     nlsolver.ztmp = z .- dz
 
-    ndz
+    return ndz, step_ndz
 end
 
-@muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, true}, integrator, γW)
+@muladd function _compute_step_norms!(nlsolver::NLSolver{<:NLNewton, true}, integrator, γW)
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method) = nlsolver
     (; W_γdt, ustep, tstep, k, atmp, dz, W, new_W, invγdt, linsolve, weight) = cache
@@ -823,7 +824,8 @@ end
 
     if !SciMLBase.successful_retcode(linres.retcode) &&
             linres.retcode != SciMLBase.ReturnCode.Default
-        return convert(eltype(atmp), Inf)
+        ndz = convert(eltype(atmp), Inf)
+        return ndz, ndz
     end
 
     if SciMLBase.has_stats(integrator)
@@ -854,6 +856,7 @@ end
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
 
+    step_ndz = ndz
     if !fixed_relaxation
         relax!(dz, nlsolver, integrator, f)
         ustep = if isdae
@@ -870,15 +873,12 @@ end
         if has_special_newton_error(integrator.alg)
             step_ndz *= error_constant(integrator, alg_order(integrator.alg))
         end
-        nlsolver.step_ndz = step_ndz
-    else
-        nlsolver.step_ndz = ndz
     end
 
     # compute next iterate
     @.. broadcast = false ztmp = z - dz
 
-    ndz
+    return ndz, step_ndz
 end
 
 function get_dae_uprev(integrator, uprev)

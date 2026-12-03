@@ -9,6 +9,23 @@ using Test
 
 using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
 
+@testset "Float32 Newton with a Float64 internal norm" begin
+    rate(u) = -u + (u >= 0.75f0 ? 0.25f0 : 0.0f0)
+    rhs!(du, u, p, t) = (du[1] = rate(u[1]); nothing)
+    rhs(u, p, t) = [rate(u[1])]
+    wide_norm(u::Number, t) = abs(u)
+    wide_norm(u, t) = 1.0e40 * norm(u)
+    for iip in (true, false)
+        prob = ODEProblem{iip}(iip ? rhs! : rhs, Float32[1], (0.0f0, 1.0f0))
+        sol = solve(
+            prob, ImplicitEuler(); dt = 1.0f0, adaptive = false,
+            abstol = 1.0f0, reltol = 0.0f0, internalnorm = wide_norm
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] == Float32[0.5]
+    end
+end
+
 for prob in (prob_ode_lorenz, prob_ode_orego)
     sol1 = solve(prob, Trapezoid(), reltol = 1.0e-12, abstol = 1.0e-12)
     @test sol1.retcode == SciMLBase.ReturnCode.Success

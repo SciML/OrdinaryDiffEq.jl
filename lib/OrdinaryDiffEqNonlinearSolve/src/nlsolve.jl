@@ -50,6 +50,15 @@ this function to participate in the shared [`nlsolve!`](@ref) convergence loop.
 """
 function compute_step! end
 
+function _compute_step_norms!(nlsolver, integrator, γW)
+    ndz = if isnewton(nlsolver)
+        compute_step!(nlsolver, integrator, γW)
+    else
+        compute_step!(nlsolver, integrator)
+    end
+    return ndz, ndz
+end
+
 """
     nlsolve!(
         nlsolver::AbstractNLSolver, integrator, cache = nothing,
@@ -156,16 +165,7 @@ function nlsolve!(
         # compute next step and calculate norm of residuals
         ndzprev = ndz
         step_ndzprev = step_ndz
-        has_step_ndz = hasfield(NL, :step_ndz)
-        if has_step_ndz
-            nlsolver.step_ndz = -one(nlsolver.step_ndz)
-        end
-        if isnewton(nlsolver)
-            # Newton solve requires γW in order to update W
-            ndz = compute_step!(nlsolver, integrator, γW)
-        else
-            ndz = compute_step!(nlsolver, integrator)
-        end
+        ndz, step_ndz = _compute_step_norms!(nlsolver, integrator, γW)
         if !isfinite(ndz)
             @SciMLMessage(
                 lazy"Newton iteration diverged: residual norm is not finite (ndz = $(ndz))",
@@ -175,12 +175,6 @@ function nlsolve!(
             nlsolver.nfails += 1
             break
         end
-        step_ndz = if has_step_ndz && nlsolver.step_ndz >= zero(nlsolver.step_ndz)
-            nlsolver.step_ndz
-        else
-            ndz
-        end
-
         if _uninformative_step(nlsolver, ndz)
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
