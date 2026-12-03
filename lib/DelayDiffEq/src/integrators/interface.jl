@@ -169,7 +169,7 @@ function OrdinaryDiffEqCore.perform_step!(
     )
     algs = integrator.alg.algs
     OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, cache.current)
-    return if cache.current == 1
+    if cache.current == 1
         integrator.history.integrator.cache.cache1 = cache.cache1
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache1), repeat_step)
     elseif cache.current == 2
@@ -188,6 +188,7 @@ function OrdinaryDiffEqCore.perform_step!(
         integrator.history.integrator.cache.cache6 = cache.cache6
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache6), repeat_step)
     end
+    return
 end
 
 # initialize the integrator
@@ -216,7 +217,8 @@ any-`true`-wins merge across simultaneous callbacks; see that method for details
 function SciMLBase.derivative_discontinuity!(integrator::DDEIntegrator, bool::Bool)
     # See ODEIntegrator counterpart: plain assignment; the order-independent merge
     # lives in apply_callback! / apply_discrete_callback!.
-    return integrator.derivative_discontinuity = bool
+    integrator.derivative_discontinuity = bool
+    return
 end
 
 # return next integration time step
@@ -588,7 +590,8 @@ end
 end
 
 @inline function DiffEqBase.get_du!(out, integrator::DDEIntegrator)
-    return out .= integrator.fsallast
+    out .= integrator.fsallast
+    return
 end
 
 SciMLBase.has_stats(::DDEIntegrator) = true
@@ -687,7 +690,8 @@ function DiffEqBase.reeval_internals_due_to_modification!(
         DiffEqBase.savevalues!(ode_integrator, true, false)
     end
 
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 # perform one step
