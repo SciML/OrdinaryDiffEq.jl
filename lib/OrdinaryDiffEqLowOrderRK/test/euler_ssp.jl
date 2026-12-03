@@ -28,12 +28,11 @@ end
 
     f!(du, u, p, t) = fill!(du, 0.5)
     prob = ODEProblem(f!, fill(1.0, 65536), (0.0, 1.0))
-    err = try
-        solve(prob, Euler(thread = FastBroadcast.Threaded()); dt = 0.125)
-    catch exception
-        exception
-    end
-    @test err isa MethodError && err.f === FastBroadcast.fast_materialize_threaded!
+    serial = init(prob, Euler(); dt = 0.125)
+    step!(serial)
+    @test all(==(1.0625), serial.u)
+    threaded = init(prob, Euler(thread = FastBroadcast.Threaded()); dt = 0.125)
+    @test_throws MethodError step!(threaded)
     """
     project = dirname(Base.active_project())
     child = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $without_polyester`
@@ -42,6 +41,7 @@ end
     f!(du, u, p, t) = fill!(du, 0.5)
     u0 = fill(1.0, 65536)
     prob = ODEProblem(f!, u0, (0.0, 1.0))
+    @test (@inferred solve(prob, Euler(); dt = 0.125)).u[end] == u0 .+ 0.5
     serial = solve(prob, Euler(); dt = 0.125)
     integrator = init(prob, Euler(thread = Threaded()); dt = 0.125)
     @test integrator.cache.thread isa Threaded
@@ -53,6 +53,11 @@ end
     reinit!(integrator, 2 .* u0)
     reused = solve!(integrator)
     @test reused.u[end] == 2 .* u0 .+ 0.5
+
+    scalar_prob = ODEProblem(f!, fill(1.0), (0.0, 1.0))
+    scalar = solve(scalar_prob, Euler(thread = Threaded()); dt = 0.125)
+    @test SciMLBase.successful_retcode(scalar)
+    @test all(u[] == 1.0 + t / 2 for (u, t) in zip(scalar.u, scalar.t))
 end
 
 f_ssp = (u, p, t) -> begin
