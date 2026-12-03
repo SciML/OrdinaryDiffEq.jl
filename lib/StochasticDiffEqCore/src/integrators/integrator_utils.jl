@@ -7,7 +7,7 @@ end
 
 @inline function handle_callback_modifiers!(integrator::SDEIntegrator)
     #integrator.reeval_fsal = true
-    return if integrator.P !== nothing && integrator.opts.adaptive
+    if integrator.P !== nothing && integrator.opts.adaptive
         if integrator.cache isa StochasticDiffEqMutableCache
             oldrate = integrator.P.cache.currate
             integrator.P.cache.rate(oldrate, integrator.u, integrator.p, integrator.t)
@@ -15,6 +15,7 @@ end
             integrator.P.cache.currate = integrator.P.cache.rate(integrator.u, integrator.p, integrator.t)
         end
     end
+    return
 end
 
 @inline initialize!(integrator, cache::StochasticDiffEqCache, f = integrator.f) = nothing

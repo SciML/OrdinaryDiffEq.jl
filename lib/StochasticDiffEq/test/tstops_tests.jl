@@ -100,9 +100,10 @@ pop_last_stop = DiscreteCallback(
     initialize = (c, u, t, integrator) -> SciMLBase.pop_tstop!(integrator),
 )
 i_pop = init(probscalar, SRIW1(); callback = pop_last_stop, seed = 123)
-@test !iszero(i_pop.dt)
-@test !iszero(i_pop.W.dt)
 SciMLBase.add_tstop!(i_pop, 0.1)
+step!(i_pop)
+@test 0 < i_pop.t <= 0.1
+@test i_pop.W.dt == i_pop.dt
 solve!(i_pop)
 @test i_pop.sol.retcode == ReturnCode.Success
 @test 0.1 ∈ i_pop.sol.t
@@ -182,5 +183,21 @@ end
         @test solve!(i).retcode == ReturnCode.Success
         @test i.t == late_stop
         @test all(t -> 0 <= tdir * t <= abs(late_stop), probe_times)
+    end
+end
+
+@testset "Fresh stochastic initialization defers the first drift probe" begin
+    for tdir in (1, -1)
+        stop = tdir * 1.0e-12
+        drift(u, p, t) = tdir * t <= abs(stop) ? -10u : throw(DomainError(t))
+        prob = SDEProblem(drift, g3175, 1.0, (0.0, 1.0 * tdir))
+        cb = DiscreteCallback(
+            (u, t, i) -> false, identity;
+            initialize = (c, u, t, i) -> SciMLBase.pop_tstop!(i),
+        )
+        i = init(prob, SRIW1(); callback = cb, rng = Xoshiro(123))
+        add_tstop!(i, stop)
+        step!(i)
+        @test 0 < tdir * i.t <= abs(stop)
     end
 end
