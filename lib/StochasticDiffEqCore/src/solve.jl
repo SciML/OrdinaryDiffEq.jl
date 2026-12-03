@@ -413,6 +413,7 @@ function _sde_init(
     uprev = recursivecopy(u)
 
     # ── rand_prototype (needed for noise creation) ───────────────────────
+    noise_inplace = isinplace(prob)
     if !(uType <: AbstractArray)
         rand_prototype = zero(u ./ u)
     else
@@ -424,6 +425,13 @@ function _sde_init(
                 rand_prototype = zero(u)
             else
                 rand_prototype = (u .- u) ./ sqrt(oneunit(t))
+                # With primal time, default Wiener increments are independent of the state tape.
+                if noise === nothing &&
+                        SciMLBase.unitfulvalue(t) === t && SciMLBase.unitfulvalue(dt) === dt
+                    primal_prototype = SciMLBase.unitfulvalue(rand_prototype)
+                    noise_inplace = noise_inplace && primal_prototype === rand_prototype
+                    rand_prototype = primal_prototype
+                end
             end
         elseif prob isa SciMLBase.AbstractSDEProblem
             if issparse(u) || issparse(noise_rate_prototype)
@@ -454,7 +462,7 @@ function _sde_init(
     # ── Noise creation (WienerProcess / user noise handling) ─────────────
     if prob isa SciMLBase.AbstractRODEProblem && prob.noise === nothing
         rswm = isadaptive(alg) ? RSWM(adaptivealg = :RSwM3) : RSWM(adaptivealg = :RSwM1)
-        if isinplace(prob)
+        if noise_inplace
             if alg_needs_extra_process(alg)
                 rand_prototype2 = _z_prototype(alg, rand_prototype, true, dt)
                 W = WienerProcess!(
