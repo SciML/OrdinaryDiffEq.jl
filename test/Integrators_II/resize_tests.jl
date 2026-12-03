@@ -1,5 +1,6 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqFunctionMap: FunctionMap
 using PreallocationTools: get_tmp
 import OrdinaryDiffEqDifferentiation.DI
 
@@ -336,4 +337,25 @@ end
         end
         @test maximum(abs.(decay.u[end] .- expected)) <= bound
     end
+end
+
+@enum InfectionStatus Susceptible Infected Recovered
+
+@testset "resize! with enum-valued FunctionMap" begin
+    function recover!(next, u, p, t)
+        next .= ifelse.(u .== Infected, Recovered, u)
+        return nothing
+    end
+    callback = DiscreteCallback(
+        (u, t, integrator) -> t == 1,
+        function (integrator)
+            resize!(integrator, 3)
+            integrator.u[3] = Infected
+            return nothing
+        end
+    )
+    prob = DiscreteProblem(recover!, [Susceptible, Infected], (0, 2))
+    sol = solve(prob, FunctionMap(); callback, dt = 1)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] == [Susceptible, Recovered, Recovered]
 end

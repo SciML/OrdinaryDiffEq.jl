@@ -387,7 +387,7 @@ function resize!(integrator::ODEIntegrator, i::Int)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
     resize_non_user_cache!(integrator, cache, i)
-    fill_grown_step_history!(integrator, oldlen)
+    isdiscretecache(cache) || fill_grown_step_history!(integrator, oldlen)
     return nothing
 end
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
