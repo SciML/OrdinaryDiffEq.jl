@@ -121,8 +121,6 @@ function extend_pending_noise!(integrator, w_idxs, z_idxs)
     isempty(w_idxs) && isempty(z_idxs) && return nothing
     (; W, t) = integrator
     w_slots, z_slots = view(W.dW, w_idxs), view(W.dZ, z_idxs)
-    fill!(w_slots, zero(eltype(w_slots)))
-    fill!(z_slots, zero(eltype(z_slots)))
     # An accepted step can still be waiting for its noise to be committed.
     (W.curt == t && !iszero(W.dt)) || return nothing
 
@@ -166,6 +164,11 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache; 
         push!(seen, buffer)
         return f(buffer)
     end
+    function mutate_and_zero!(f, buffer)
+        idxs = mutate_once!(f, buffer)
+        fill!(view(buffer, idxs), zero(eltype(buffer)))
+        return idxs
+    end
     if is_diagonal_noise(integrator.sol.prob)
         (; W) = integrator
         n = length(integrator.u)
@@ -183,10 +186,10 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache; 
             return 1:0
         end
         separate_noise_buffers!(W)
-        for (cur, change!) in ((W.curW, mutate!), (W.curZ, resize_z!))
-            idxs = mutate_once!(change!, cur)
-            fill!(view(cur, idxs), zero(eltype(cur)))
-        end
+        mutate_and_zero!(mutate!, W.curW)
+        mutate_and_zero!(resize_z!, W.curZ)
+        w_idxs = mutate_and_zero!(mutate!, W.dW)
+        z_idxs = mutate_and_zero!(resize_z!, W.dZ)
         for stack in (W.S₁, W.S₂), (dt, dw, dz) in stack
             sample_noise_slots!(dw, mutate_once!(mutate!, dw), integrator, dt)
             sample_noise_slots!(dz, mutate_once!(resize_z!, dz), integrator, dt)
@@ -197,14 +200,12 @@ function mutate_nonindexed_noise!(mutate!, integrator, cache::NonIndexedZCache; 
             mutate_once!(resize_z!, dz)
         end
 
-        extend_pending_noise!(integrator, mutate_once!(mutate!, W.dW), mutate_once!(resize_z!, W.dZ))
+        extend_pending_noise!(integrator, w_idxs, z_idxs)
         for w in (W.dWtilde, W.dWtmp)
-            idxs = mutate_once!(mutate!, w)
-            fill!(view(w, idxs), zero(eltype(w)))
+            mutate_and_zero!(mutate!, w)
         end
         for z in (W.dZtilde, W.dZtmp, cache._dZ)
-            idxs = mutate_once!(resize_z!, z)
-            fill!(view(z, idxs), zero(eltype(z)))
+            mutate_and_zero!(resize_z!, z)
         end
         for c in rand_cache(integrator)
             c !== nothing && mutate_once!(mutate!, c)

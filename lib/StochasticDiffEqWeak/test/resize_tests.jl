@@ -111,7 +111,7 @@ function grow_to_four!(integ, grow!)
     return nothing
 end
 
-function channel_noise_problem(inplace, memory; distribution = nothing)
+function channel_noise_problem(inplace, memory; distribution = nothing, nz = 2)
     zero_drift!(du, u, p, t) = fill!(du, 0.0)
     unit_diffusion!(du, u, p, t) = fill!(du, 1.0)
     function dist!(out::Vector{Float64}, W, dt, u, p, t, rng)
@@ -124,9 +124,9 @@ function channel_noise_problem(inplace, memory; distribution = nothing)
     bridge!(out, W, W0, Wh, q, h, u, p, t, rng) = (out .= q .* Wh)
     rswm = RSWM(; adaptivealg = memory)
     noise = if inplace
-        NoiseProcess{true}(0.0, zeros(3), zeros(2), something(distribution, dist!), bridge!; rswm)
+        NoiseProcess{true}(0.0, zeros(3), zeros(nz), something(distribution, dist!), bridge!; rswm)
     else
-        NoiseProcess{false}(0.0, zeros(3), zeros(2), something(distribution, dist), bridge; rswm)
+        NoiseProcess{false}(0.0, zeros(3), zeros(nz), something(distribution, dist), bridge; rswm)
     end
     return SDEProblem(zero_drift!, unit_diffusion!, zeros(3), (0.0, 1.0); noise)
 end
@@ -163,6 +163,44 @@ end
         end
         step!(integ)
         @test integ.u[4] ≈ -sqrt(3dt)
+    end
+end
+
+@testset "$alg pending noise after $grow!, inplace = $inplace" for alg in (W2Ito1(), PL1WM()), grow! in (resize!, addat!), inplace in (true, false)
+    dt = 0.1
+    nz = alg isa PL1WM ? 3 : 2
+    function dist(out, W, h, u, p, t, rng)
+        n = length(u)
+        @test length(W.dW) == n
+        @test length(W.dZ) == (alg isa PL1WM ? binomial(n, 2) : 2)
+        if n == 4 && iszero(t)
+            @test iszero(W.dW[4])
+            @test all(iszero, W.dZ[(nz + 1):end])
+        end
+        pending = length(out) == n ? W.dW : W.dZ
+        return fill(4sqrt(h), length(pending))
+    end
+    dist!(out, args...) = (out .= dist(out, args...))
+    sde = channel_noise_problem(inplace, :RSwM3; distribution = inplace ? dist! : dist, nz)
+    integ = init(sde, alg; dt, adaptive = false)
+    W = integ.W
+    reject_step!(W, 0.04, integ.u, integ.p)
+    W.dt = dt
+    setup_next_step!(W, integ.u, integ.p)
+    @test sort(first.(collect(W.S₂))) ≈ [0.04, 0.06]
+    old_w, old_z = copy(W.dW), copy(W.dZ)
+
+    grow_to_four!(integ, grow!)
+
+    @test W.dW[1:3] == old_w
+    @test W.dZ[1:nz] == old_z
+    increment = 4sqrt(0.04) + 4sqrt(0.06)
+    @test W.dW[4] ≈ increment
+    @test all(x -> x ≈ increment, W.dZ[(nz + 1):end])
+    if alg isa W2Ito1
+        step!(integ)
+        @test integ.t == dt
+        @test integ.u[4] ≈ sqrt(3dt)
     end
 end
 
