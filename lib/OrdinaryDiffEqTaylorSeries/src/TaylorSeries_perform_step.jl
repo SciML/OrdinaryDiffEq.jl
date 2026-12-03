@@ -25,9 +25,6 @@ end
 end
 @inline make_taylor(all::Vararg{X, P}) where {P, X} = TaylorScalar(all)
 
-@inline match_state_eltype(u, uprev) = u
-@inline match_state_eltype(u, ::AbstractSparseArray{T}) where {T} = convert(AbstractArray{T}, u)
-
 function initialize!(integrator, cache::ExplicitTaylor2ConstantCache)
     integrator.kshortsize = 2
     return integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -96,7 +93,7 @@ end
     (; jet) = cache
     # jet now returns TaylorScalar with concrete numeric types
     utaylor = jet(uprev, t)
-    u = match_state_eltype(eval_taylor_polynomial(utaylor, dt), uprev)
+    u = eval_taylor_polynomial(utaylor, dt)
     if integrator.opts.adaptive
         utilde = TaylorDiff.get_coefficient(utaylor, P) * dt^(P + 1)
         atmp = calculate_residuals(
@@ -242,7 +239,7 @@ end
     # compute one additional order for adaptive order
     jet = jets[jet_index + 1]
     utaylor = jet(uprev, t)
-    u = match_state_eltype(eval_taylor_polynomial(utaylor, dt), uprev)
+    u = eval_taylor_polynomial(utaylor, dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, current_order[] + 1)
     # Save Taylor coefficients for dense output interpolation.
     # Coefficients above the order of this step's jet are zero.

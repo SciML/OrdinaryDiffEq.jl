@@ -108,6 +108,15 @@ function build_jet(
         f, ::Val{iip}, p, order::Val{P}, state = nothing,
         buffer_order::Val{Q} = order
     ) where {P, Q, iip}
+    if !iip && state isa AbstractSparseArray
+        # Sparse arrays of TaylorScalars drop entries whose constant coefficient is zero.
+        throw(
+            ArgumentError(
+                "`ExplicitTaylor` and `ExplicitTaylorAdaptiveOrder` do not support sparse " *
+                    "states in out-of-place problems. Use an in-place problem or a dense state."
+            )
+        )
+    end
     state_type = typeof(state)
     state_axes = isnothing(state) ? () : axes(state)
     if haskey(JET_CACHE, f)
@@ -174,9 +183,7 @@ function build_jet(
         output_slots = map(entry -> slots[entry.value], u)
         jet = (
             (u0_val, t0_val) -> begin
-                coeffs_out = match_state_eltype(
-                    array_jet_coeffs[1](jet_input(u0_val), t0_val), u0_val
-                )
+                coeffs_out = array_jet_coeffs[1](jet_input(u0_val), t0_val)
                 return map(output_slots) do i
                     taylor_from_coefficients(coeffs_out, i, order, buffer_order)
                 end

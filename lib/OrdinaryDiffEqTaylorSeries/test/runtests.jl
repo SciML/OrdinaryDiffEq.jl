@@ -16,7 +16,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
         include("jet_state_indexing.jl")
     end
 
-    @time @safetestset "Out-of-place sparse Taylor jets" begin
+    @time @safetestset "Sparse Taylor states" begin
         include("sparse_taylor_jets.jl")
     end
 
