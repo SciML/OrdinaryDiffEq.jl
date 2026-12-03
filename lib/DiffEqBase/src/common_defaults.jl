@@ -44,12 +44,12 @@ UNITLESS_ABS2(f::F, x::Number) where {F} = _norm_abs2(f(x))
 function UNITLESS_ABS2(f::F, x::AbstractArray) where {F}
     return mapreduce(
         UNITLESS_ABS2 ∘ f, abs2_and_sum, x;
-        init = _norm_zero(real(value(eltype(x))))
+        init = zero(real(value(eltype(x))))
     )
 end
 function UNITLESS_ABS2(f::F, x::RecursiveArrayTools.ArrayPartition) where {F}
     return _partition_mapreduce(
-        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, _norm_zero(real(value(eltype(x))))
+        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, zero(real(value(eltype(x))))
     )
 end
 
@@ -67,6 +67,22 @@ function recursive_length(
     return prod(Size(eltype(u))) * length(u)
 end
 
+_scalar_norm(x) = abs(x)
+@inline function _scalar_norm(z::Complex{T}) where {T <: Union{Float32, Float64}}
+    a, b = abs(real(z)), abs(imag(z))
+    m = ifelse(a > b, a, b)
+    small, large = floatmin(T), inv(floatmin(T))
+    # Power-of-two scaling keeps the sum of squares in the normal range.
+    up = m < sqrt(small)
+    rescale = up | (m >= sqrt(floatmax(T) / 2))
+    if rescale
+        z *= ifelse(up, large, small)
+    end
+    h = sqrt(abs2(z))
+    magnitude = ifelse(rescale, h * ifelse(up, small, large), h)
+    return ifelse(isinf(a) | isinf(b), T(Inf), magnitude)
+end
+
 """
     ODE_DEFAULT_NORM(u, t)
     ODE_DEFAULT_NORM(f, u, t)
@@ -81,10 +97,10 @@ via the `internalnorm` solver keyword to override it.
 optimizer fold away `isnan`/`isfinite` on the result (see SciML/NonlinearSolve.jl#1182,
 OrdinaryDiffEq.jl#4595). `@simd` supplies `reassoc`+`contract` for the Array reductions.
 """
-ODE_DEFAULT_NORM(u::Union{AbstractFloat, Complex}, t) = abs(u)
+ODE_DEFAULT_NORM(u::Union{AbstractFloat, Complex}, t) = _scalar_norm(u)
 
 function ODE_DEFAULT_NORM(f::F, u::Union{AbstractFloat, Complex}, t) where {F}
-    return abs(f(u))
+    return _scalar_norm(f(u))
 end
 
 function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: Union{AbstractFloat, Complex}}
@@ -114,10 +130,12 @@ function ODE_DEFAULT_NORM(
     ) where {F, Z <: Tuple{Vararg{Array{<:Union{AbstractFloat, Complex}}}}}
     T = eltype(first(u.is))
     x = _norm_zero(T)
-    @inbounds for ui in u
+    n = minimum(length, u.is)
+    @simd for i in 1:n
+        ui = map(a -> @inbounds(a[i]), u.is)
         x += _norm_abs2(f(ui))
     end
-    return sqrt(real(x) / max(length(u), 1))
+    return sqrt(real(x) / max(n, 1))
 end
 
 function ODE_DEFAULT_NORM(

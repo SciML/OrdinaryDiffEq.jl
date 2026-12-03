@@ -59,6 +59,11 @@ u7 = ArrayPartition(u1, ones(0))
     for u in (integers, [128.0, 128.0], SA[128.0, 128.0])
         @test ODE_DEFAULT_NORM(Int16, u, 0.0) == 128.0
     end
+    values = Int16[3, 4]
+    for u in (values, view(values, :), SVector{2}(values))
+        @test ODE_DEFAULT_NORM(Float32, u, 0.0) === sqrt(12.5f0)
+    end
+    @test ODE_DEFAULT_NORM(x -> Float32.(x), ArrayPartition(Int16[3], Int16[4]), 0.0) === sqrt(12.5f0)
     @test ODE_DEFAULT_NORM(first, zip(complex_integers), 0.0) == sqrt(16385.0)
     @test ODE_DEFAULT_NORM(>(3), Float32[3, 4], 0.0f0) === sqrt(0.5f0)
 end
@@ -89,4 +94,31 @@ r = RaggedVectorOfArray([ones(3), ones(3)])  # 6 ones
     @test !isfinite_norm([Inf, 0.5])
     @test isnan_norm(SA[NaN, 0.5])
     @test !isfinite_norm(SA[Inf, 0.5])
+end
+
+@testset "Scalar complex magnitude" begin
+    isnan_scalar(norm, z) = isnan(norm(z))
+    isfinite_scalar(norm, z) = isfinite(norm(z))
+    for T in (Float32, Float64), norm in (
+                z -> ODE_DEFAULT_NORM(z, 0.0), z -> ODE_DEFAULT_NORM(identity, z, 0.0),
+            )
+        @test isnan_scalar(norm, complex(T(NaN), one(T)))
+        @test !isfinite_scalar(norm, complex(one(T), T(Inf)))
+        @test norm(complex(T(3), T(4))) === T(5)
+        @test norm(complex(T(Inf), T(NaN))) === T(Inf)
+        for v in (zero(T), nextfloat(zero(T)), floatmin(T), floatmax(T))
+            @test norm(complex(v, zero(T))) === v
+        end
+        v = sqrt(floatmax(T) / 2)
+        @test norm(complex(v, v)) ≈ abs(complex(v, v))
+    end
+end
+
+@testset "Weighted zip norm" begin
+    @test ODE_DEFAULT_NORM(first, zip([3.0, 4.0, 999.0], zeros(2)), 0.0) == sqrt(12.5)
+    @test ODE_DEFAULT_NORM(splat(-), zip([4.0, 6.0], [1.0, 2.0]), 0.0) == sqrt(12.5)
+    isnan_zip(a, b) = isnan(ODE_DEFAULT_NORM(first, zip(a, b), 0.0))
+    isfinite_zip(a, b) = isfinite(ODE_DEFAULT_NORM(first, zip(a, b), 0.0))
+    @test isnan_zip([NaN, 0.5], zeros(2))
+    @test !isfinite_zip([Inf, 0.5], zeros(2))
 end
