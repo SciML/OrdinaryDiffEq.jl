@@ -18,30 +18,48 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator
     # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
     # complete inner solve returned the iterate unchanged, which is genuine convergence.
     nlcache isa NonlinearSolveNoInitCache && return false
-    nlsolver.cache.stalled && return true
-    iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache) || return false
-    check_div(nlsolver) && return true
-    return !_current_stage_at_roundoff(nlsolver, integrator)
+    unmoved = iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)
+    (unmoved || nlsolver.cache.stalled) || return false
+    return check_div(nlsolver) || !_current_stage_at_roundoff(nlsolver, integrator)
 end
 
+"""
+    _current_stage_at_roundoff(nlsolver, integrator) -> Bool
+
+Whether the inner solver's iterate solves the unpreconditioned stage equation `F(z) = 0` to
+floating-point roundoff, judged by the residual or by the Newton correction `F'(z) \\ F(z)`
+from a Jacobian evaluated at that iterate. The correction is what a stiff stage needs: rounding
+the root moves its residual by `eps * norm(F'(z))`, which the residual alone cannot tell from an
+unsolved stage.
+"""
 function _current_stage_at_roundoff(nlsolver, integrator)
-    (; precondition, postcondition) = nlsolver.alg
-    (precondition === nothing && postcondition === nothing) || return false
     nlcache = nlsolver.cache.cache
-    sync_inner_residual!(nlcache)
-    residual = get_fu(nlcache)
     f = integrator.f
-    if !(f isa SciMLBase.ODEFunction) || get_mass_matrix(f) !== I || get_nlstep_data(f) !== nothing
-        return iszero(residual)
+    if f isa DAEFunction || get_nlstep_data(f) !== nothing
+        sync_inner_residual!(nlcache)
+        return iszero(get_fu(nlcache))
     end
+    z = get_u(nlcache)
+    residual, ustep = _stage_residual(nlsolver, integrator, z)
+    iszero(residual) && return true
+    f isa SciMLBase.ODEFunction || return false
     γΔt = residual_to_z_scale(nlsolver, false)
-    return _stage_at_roundoff(get_u(nlcache), residual, γΔt)
+    get_mass_matrix(f) === I && _stage_at_roundoff(z, residual, γΔt) && return true
+    # `nlsolve!` retries a failure on a stale `J` with a fresh one, which settles this more cheaply.
+    tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
+    W = _stage_jacobian(nlsolver, integrator, z, residual, ustep, γΔt)
+    W === nothing && return false
+    correction = _stage_correction(W, residual)
+    correction === nothing && return false
+    return _stage_at_roundoff(
+        ustep, correction, nlsolver.method === COEFFICIENT_MULTISTEP ? true : nlsolver.γ
+    )
 end
 
 function _stage_at_roundoff(u::Number, fu::Number, γΔt)
     residual = γΔt * fu
     scale = max(abs(u), abs(u + residual))
-    return isfinite(scale) && abs(residual) <= roundoff_level(typeof(abs(residual))) * scale
+    return isfinite(scale) && abs(residual) <= roundoff_level(typeof(abs(u))) * scale
 end
 
 _stage_at_roundoff(u, fu, γΔt) = all(_stage_at_roundoff.(u, fu, Ref(γΔt)))

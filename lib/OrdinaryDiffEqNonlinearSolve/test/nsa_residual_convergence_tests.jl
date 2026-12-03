@@ -204,3 +204,48 @@ end
         @test sol.t[end] == 0.0
     end
 end
+
+@testset "A stiff linear stage converges at its rounded root" begin
+    rhs(u, k, t) = -k .* (u .- 1)
+    rhs!(du, u, k, t) = (du .= -k .* (u .- 1); nothing)
+    @testset "iip = $(f === rhs!), k = $k, max_iter = $max_iter" for f in (rhs, rhs!),
+            k in (1.0e4, 1.0e8), max_iter in (1, 5)
+
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff()); max_iter, check_div = false
+            )
+        )
+        sol = solve(ODEProblem(f, [0.0], (0.0, 1.0), k), alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        stage = k / (1 + k)
+        @test abs(only(sol.u[end]) - stage) <= eps(stage)
+    end
+
+    @testset "roundoff is measured in the precision of the state" begin
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, check_div = false)
+        )
+        prob = ODEProblem(rhs!, [0.0f0], (0.0, 1.0), 1.0e6)
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.Success
+        @test only(sol.u[end]) ≈ 1.0f6 / (1 + 1.0f6)
+    end
+end
+
+@testset "An identity conditioning hook preserves an exact root" begin
+    @testset "$(only(keys(hook)))" for hook in (
+            (; precondition = (fu, u, p) -> fu),
+            (; postcondition = (u, uprev, p, cache) -> u),
+        )
+        prob = ODEProblem((u, p, t) -> one(u), 0.0, (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, check_div = false, hook...)
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] == 1.0
+    end
+end

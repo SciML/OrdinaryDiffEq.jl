@@ -35,7 +35,7 @@ using MuladdMacro: @muladd
 using FastBroadcast: @..
 import FastClosures: @closure
 using LinearAlgebra: UniformScaling, UpperTriangular, givens, cond, dot, lmul!, axpy!,
-    I, rmul!, norm, mul!, ldiv!
+    I, rmul!, norm, mul!, ldiv!, lu, issuccess
 import LinearAlgebra
 import ArrayInterface: ArrayInterface
 import LinearSolve
