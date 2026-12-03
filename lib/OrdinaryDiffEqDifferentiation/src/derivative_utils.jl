@@ -992,7 +992,10 @@ end
     # `nothing` computes without caching; `true` caches if mutable; `false` reuses J.
     new_jac === false && return cache.J
     J = calc_J(integrator, cache, next_step)
-    new_jac === true && ismutabletype(typeof(cache)) && (cache.J = J)
+    if new_jac === true && ismutabletype(typeof(cache))
+        cache.J_valid = typeof(J) === typeof(cache.J)
+        cache.J_valid && (cache.J = J)
+    end
     return J
 end
 
@@ -1223,10 +1226,10 @@ function update_W!(
             new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step)
             t = constvalue(integrator.t)
             alg = unwrap_alg(integrator, true)
-            if !repeat_step && alg isa OrdinaryDiffEqCore.NewtonAlgorithm &&
+            if new_W && !repeat_step && alg isa OrdinaryDiffEqCore.NewtonAlgorithm &&
                     SciMLBase.alg_order(alg) > 1 && t isa AbstractFloat &&
                     abs(constvalue(integrator.dt)) <= sqrt(eps(typeof(t))) * max(abs(t), one(t))
-                new_jac, new_W = true, true
+                new_jac = true
             end
         else
             new_jac, new_W = newJW
@@ -1237,6 +1240,9 @@ function update_W!(
             new_jac = true
         end
         lcache = nlsolver.cache
+        if !isdae && new_W && !lcache.J_valid
+            new_jac = true
+        end
         if isdae
             if new_jac
                 invγdt = dae_invγdt(nlsolver, integrator)
@@ -1293,7 +1299,7 @@ function update_W!(
                 lcache.W = calc_W(integrator, nlsolver, dtgamma, repeat_step; new_jac)
             end
         end
-        new_jac && (lcache.J_t = integrator.t)
+        new_jac && (isdae || new_W) && (lcache.J_t = integrator.t)
         set_new_W!(nlsolver, new_W)
         if isdae && new_W
             set_W_γdt!(nlsolver, dae_cj(nlsolver, integrator))

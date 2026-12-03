@@ -573,6 +573,7 @@ mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: Abstrac
     tstep::tType
     J::J
     W::W
+    J_valid::Bool
     new_W::Bool
     firststage::Bool
     firstcall::Bool

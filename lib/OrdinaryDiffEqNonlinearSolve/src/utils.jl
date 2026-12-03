@@ -1230,7 +1230,7 @@ function build_nlsolver(
             end
 
             nlcache = NLNewtonConstantCache(
-                tstep, J, W, true, true, true, tType(dt), uf,
+                tstep, J, W, false, true, true, true, tType(dt), uf,
                 invγdt, tType(nlalg.new_W_dt_cutoff), t,
                 dae_jacobians
             )

@@ -163,3 +163,45 @@ end
         @test sol.stats.njacs < sol.stats.nw
     end
 end
+
+@testset "OOP Jacobian regression cases" begin
+    @testset "OOP changing Jacobian representation" begin
+        f(u, p, t) = [-u[1] + t * u[2], -u[2]]
+        jac(u, p, t) = iszero(t) ? Diagonal([-1.0, -1.0]) : [-1.0 t; 0.0 -1.0]
+        scalar_f(u, p, t) = (t - 1) * u
+        scalar_jac(u, p, t) = iszero(t) ? -1 : t - 1
+        problems = (
+            (ODEProblem(ODEFunction(f; jac, mass_matrix = Matrix{Float64}(I, 2, 2)), [1.0, 1.0], (0.0, 1.0)), [1.5, 1.0] * exp(-1)),
+            (ODEProblem(ODEFunction(scalar_f; jac = scalar_jac), 1.0, (0.0, 1.0)), exp(-0.5)),
+        )
+        for (prob, exact) in problems
+            @testset "$(typeof(prob.u0))" begin
+                errors = Float64[]
+                for dt in (1 / 128, 1 / 256)
+                    sol = solve(prob, TRBDF2(); adaptive = false, dt)
+                    @test sol.retcode == ReturnCode.Success
+                    push!(errors, norm(sol.u[end] - exact))
+                end
+                @test errors[1] / errors[2] > 3.5
+            end
+        end
+    end
+
+    @testset "OOP translated time W reuse" begin
+        f(u, p, t) = -u
+        jac(u, p, t) = -Matrix{Float64}(I, length(u), length(u))
+        for alg in (TRBDF2(), KenCarp4())
+            solutions = map((0.0, 1.7e9)) do t0
+                prob = ODEProblem(ODEFunction(f; jac), ones(8), (t0, t0 + 3))
+                solve(prob, alg; dt = 1 / 128, dtmax = 1 / 128, reltol = 1.0e-5, abstol = 1.0e-8)
+            end
+            for sol in solutions
+                @test sol.retcode == ReturnCode.Success
+                @test maximum(abs.(sol.u[end] .- exp(-3))) < 1.0e-5
+                @test sol.stats.nw < sol.stats.naccept ÷ 10
+            end
+            @test solutions[1].stats.nw == solutions[2].stats.nw
+        end
+    end
+
+end
