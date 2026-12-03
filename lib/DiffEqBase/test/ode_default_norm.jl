@@ -60,6 +60,7 @@ u7 = ArrayPartition(u1, ones(0))
         @test ODE_DEFAULT_NORM(Int16, u, 0.0) == 128.0
     end
     @test ODE_DEFAULT_NORM(first, zip(complex_integers), 0.0) == sqrt(16385.0)
+    @test ODE_DEFAULT_NORM(>(3), Float32[3, 4], 0.0f0) === sqrt(0.5f0)
 end
 
 # https://github.com/SciML/DiffEqBase.jl/issues/1023

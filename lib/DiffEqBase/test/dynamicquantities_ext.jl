@@ -11,6 +11,13 @@ using LinearAlgebra
     qc = (3.0 + 4.0im)u"m"
     @test DiffEqBase.UNITLESS_ABS2(qc) == 25.0
 
+    # Integer-valued quantities promote before squaring
+    u_int16 = fill(Quantity(Int16(200), Dimensions(length = 1)), 2)
+    @test DiffEqBase.UNITLESS_ABS2(u_int16[1]) == 40000.0
+    @test DiffEqBase.ODE_DEFAULT_NORM(u_int16, 0) == 200.0
+    qc_int16 = fill(Quantity(Complex{Int16}(128, 128), Dimensions(length = 1)), 2)
+    @test DiffEqBase.ODE_DEFAULT_NORM(qc_int16, 0) == sqrt(32768.0)
+
     r = DiffEqBase._rate_prototype(2.0u"m", 4.0u"s", 1)
     @test isapprox(ustrip(r), 2.0)
     @test oneunit(r) == oneunit(1.0u"m") / oneunit(1.0u"s")

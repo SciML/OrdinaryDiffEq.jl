@@ -1,5 +1,6 @@
 _float_if_integer(x) = x
 _float_if_integer(x::Union{Integer, Complex{<:Integer}}) = float(x)
+_norm_abs2(x::Bool) = abs2(x)
 _norm_abs2(x) = abs2(_float_if_integer(x))
 _norm_zero(T) = _float_if_integer(zero(T))
 

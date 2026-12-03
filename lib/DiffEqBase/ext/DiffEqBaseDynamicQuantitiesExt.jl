@@ -7,7 +7,7 @@ import DiffEqBase: default_factorize
 
 @inline DiffEqBase.ODE_DEFAULT_NORM(u::UnionAbstractQuantity, t) = abs(ustrip(u))
 @inline function DiffEqBase.UNITLESS_ABS2(x::UnionAbstractQuantity)
-    return real(abs2(ustrip(x)))
+    return real(DiffEqBase._norm_abs2(ustrip(x)))
 end
 
 DiffEqBase.stripunits(x::UnionAbstractQuantity) = ustrip(x)
