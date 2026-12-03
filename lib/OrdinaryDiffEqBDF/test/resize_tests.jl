@@ -83,7 +83,11 @@ decay!(du, u, p, t) = (du .= -u; nothing)
     cache = integrator.cache
     history = [x for d in (cache.D, cache.Dtmp, cache.prevD) for x in d]
     kept = map(x -> copy(parent(x)), history)
+    uprev = copy(parent(integrator.uprev))
+    uprev2 = copy(parent(integrator.uprev2))
     resize!(integrator, 6)
+    @test parent(integrator.uprev) == [uprev; 0]
+    @test parent(integrator.uprev2) == [uprev2; 0]
     @test all(parent(x)[1:5] == k for (x, k) in zip(history, kept))
     @test all(x[end] == 0 for x in history)
     integrator.u[end] = 0.0
