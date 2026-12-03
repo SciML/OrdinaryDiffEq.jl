@@ -971,12 +971,12 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             islin ? (J = isode ? f.f : f.f1.f) :
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
             if new_W
-                # `jacobian2W!` broadcasts the mass matrix into W, which a SciMLOperator
-                # does not support, so read the array it holds after refreshing it. A scalar
-                # mass matrix holds no array, and `jacobian2W!` handles it directly.
+                # `jacobian2W!` broadcasts the mass matrix into a non-dense W, which a
+                # `MatrixOperator` does not support, so read the array it holds after
+                # refreshing it. Other masses go through as is, and a dense W reads them
+                # by index.
                 update_coefficients!(mass_matrix, uprev, p, t)
-                mm = _is_scalar_massmatrix(mass_matrix) ? mass_matrix :
-                    concrete_mass_matrix(mass_matrix)
+                mm = mass_matrix isa MatrixOperator ? mass_matrix.A : mass_matrix
                 jacobian2W!(W, mm, dtgamma, J)
             end
         end

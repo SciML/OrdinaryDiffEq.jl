@@ -1,3 +1,5 @@
+using OrdinaryDiffEqCore
+using OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDefault
@@ -8,8 +10,23 @@ using LinearAlgebra
 using Random
 using Test
 
-# A `MatrixOperator` mass matrix with a concrete `jac_prototype` used to overflow the
-# stack in `jacobian2W!`, which broadcast the operator into the concrete `W`.
+# A mass operator that supports only indexing and multiplication, which is all a dense
+# W build needs. `IndexedMass{true}` can also be converted to a matrix.
+struct IndexedMass{C} <: SciMLOperators.AbstractSciMLOperator{Float64}
+    λ::Float64
+    n::Int
+end
+IndexedMass(λ, n; convertible = false) = IndexedMass{convertible}(λ, n)
+Base.size(M::IndexedMass) = (M.n, M.n)
+Base.getindex(M::IndexedMass, i::Int, j::Int) = i == j ? M.λ : 0.0
+Base.getindex(M::IndexedMass, i::Int) = M[mod1(i, M.n), cld(i, M.n)]
+Base.iterate(M::IndexedMass, i = 1) = i > length(M) ? nothing : (M[i], i + 1)
+LinearAlgebra.mul!(w::AbstractVector, M::IndexedMass, v::AbstractVector) = (w .= M.λ .* v)
+Base.:*(M::IndexedMass, v::AbstractVector) = M.λ .* v
+SciMLOperators.isconstant(::IndexedMass) = true
+OrdinaryDiffEqDifferentiation.ArrayInterface.issingular(::IndexedMass) = false
+Base.convert(::Type{AbstractMatrix}, M::IndexedMass{true}) = Matrix(M.λ * I, M.n, M.n)
+
 @testset "MatrixOperator mass matrix with a sparse jac_prototype" begin
     N = 30
     A = sprand(MersenneTwister(12), N, N, 0.5) - 5I
@@ -34,27 +51,37 @@ using Test
     end
 end
 
-# The operator's stored array starts as the identity, so the result is only right if W is
-# built from the mass matrix after `update_coefficients!`.
+# The operator's stored array starts as the identity, so W is only right if it is built
+# from the mass matrix after `update_coefficients!`.
 @testset "MatrixOperator mass matrix refreshed before building W" begin
     M = sparse(Diagonal([1.0, 2.0]))
     A = sparse([-1.0 0.0; 0.0 -1.0])
     f!(du, u, p, t) = mul!(du, A, u)
     jac!(J, u, p, t) = (J .= A; nothing)
+    # A fresh operator each time, since a solve leaves `M` in the stored array.
+    function problem()
+        mm = MatrixOperator(sparse(1.0I, 2, 2); update_func = (A, u, p, t) -> M)
+        f = ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = mm)
+        return ODEProblem(f, ones(2), (0.0, 1.0)), mm
+    end
     for alg in (Rosenbrock23(), ImplicitEuler())
-        # A fresh operator per solver, since a solve leaves `M` in the stored array.
-        seed = sparse(1.0I, 2, 2)
-        mm = MatrixOperator(seed; update_func = (A, u, p, t) -> M)
-        prob = ODEProblem(
-            ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = mm),
-            ones(2), (0.0, 1.0)
-        )
-        @test diag(seed) == [1.0, 1.0]
+        prob, mm = problem()
+        @test diag(mm.A) == [1.0, 1.0]
         sol = solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-8)
         @test SciMLBase.successful_retcode(sol)
         # M u' = -u, so u1 = exp(-t) and u2 = exp(-t / 2)
         @test sol.u[end] ≈ [exp(-1.0), exp(-0.5)] rtol = 1.0e-4
     end
+
+    # Newton still converges with a W built from the stale identity, so check
+    # ImplicitEuler's first W directly.
+    integrator = init(first(problem()), ImplicitEuler(); dt = 0.1, adaptive = false)
+    nlsolver = integrator.cache.nlsolver
+    W = OrdinaryDiffEqCore.get_W(nlsolver)
+    OrdinaryDiffEqDifferentiation.calc_W!(
+        W, integrator, nlsolver, integrator.cache, 0.1, false, (true, true)
+    )
+    @test W ≈ A - M / 0.1
 end
 
 # `ScalarOperator(λ)` is λI, which `jacobian2W!` handles directly and which has no
@@ -75,4 +102,32 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ [exp(-0.05), exp(-0.05)] rtol = 1.0e-6
     end
+end
+
+# A dense W reads a mass operator by index, so it must not need a conversion to a matrix
+# or allocate one on every rebuild.
+f_decay!(du, u, p, t) = (du .= -u; nothing)
+jac_decay!(J, u, p, t) = (J .= -I(size(J, 1)); nothing)
+function decay_problem(mm)
+    n = size(mm, 1)
+    f = ODEFunction(f_decay!; jac = jac_decay!, jac_prototype = zeros(n, n), mass_matrix = mm)
+    return ODEProblem(f, ones(n), (0.0, 1.0))
+end
+
+@testset "Indexed mass operator with a dense W" begin
+    # 3u' = -u, so u = exp(-t / 3)
+    sol = solve(decay_problem(IndexedMass(3.0, 4)), Rodas5P(); reltol = 1.0e-8, abstol = 1.0e-8)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ fill(exp(-1 / 3), 4) rtol = 1.0e-6
+end
+
+@testset "Dense W rebuild does not materialize a convertible mass operator" begin
+    integrator = init(decay_problem(IndexedMass(3.0, 64; convertible = true)), Rodas5P())
+    (; W, J) = integrator.cache
+    rebuild_W!(newJW) = OrdinaryDiffEqDifferentiation.calc_W!(
+        W, integrator, nothing, integrator.cache, 0.5, false, newJW
+    )
+    rebuild_W!((true, true))
+    @test (@allocated rebuild_W!((false, true))) < sizeof(W)
+    @test W ≈ J - 3I / 0.5
 end
