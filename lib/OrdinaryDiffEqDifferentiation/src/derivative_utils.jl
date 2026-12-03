@@ -1336,6 +1336,13 @@ function _similar_W(J)
     return W
 end
 
+# `zeromatrix` of a tape-tracked state is a tracked array, while differentiating `f` yields a
+# matrix of tracked numbers. Subtracting a `UniformScaling` produces the latter.
+function oop_jacobian_prototype(u)
+    J = ArrayInterface.zeromatrix(u)
+    return J isa Union{Number, StaticMatrix} || ArrayInterface.ismutable(J) ? J : J - false * I
+end
+
 """
     build_J_W(alg, u, uprev, p, t, dt, f, jac_config, ::Type{uEltypeNoUnits}, ::Val{iip}) -> (J, W)
 
@@ -1463,7 +1470,7 @@ function build_J_W(
                     f.sparsity
                 end
             else
-                ArrayInterface.zeromatrix(u)
+                IIP ? ArrayInterface.zeromatrix(u) : oop_jacobian_prototype(u)
             end
         else
             deepcopy(f.jac_prototype)

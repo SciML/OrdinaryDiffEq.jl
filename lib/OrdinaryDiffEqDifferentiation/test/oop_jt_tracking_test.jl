@@ -1,7 +1,9 @@
 using OrdinaryDiffEqSDIRK, Test, SparseArrays, LinearAlgebra
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqCore: CompositeAlgorithm
-using ForwardDiff
+using ForwardDiff, ReverseDiff
+using ArrayInterface: aos_to_soa
+using DiffEqBase: SensitivityADPassThrough
 
 f_oop(u, p, t) = -1000 * u
 prob = ODEProblem(f_oop, 1.0, (0.0, 1.0))
@@ -97,6 +99,24 @@ end
             return sum(sol.u[end])
         end
         @test abs(mass_derivative) < 1.0e-6
+    end
+end
+
+@testset "OOP Jacobian reuse with tape-tracked state" begin
+    decay(u, p, t) = aos_to_soa([-p[1] * u[1], -p[2] * u[2]])
+    p = [1.0, 2.0]
+    for alg in (TRBDF2(), KenCarp4())
+        grad = ReverseDiff.gradient(p) do p
+            prob = ODEProblem{false}(decay, p ./ p, (0.0, 1.0), p)
+            sol = solve(
+                prob, alg; sensealg = SensitivityADPassThrough(),
+                abstol = 1.0e-10, reltol = 1.0e-10
+            )
+            @test sol.retcode == ReturnCode.Success
+            @test 0 < sol.stats.njacs < sol.stats.nw
+            return sum(sol.u[end])
+        end
+        @test grad ≈ -exp.(-p) rtol = 1.0e-5
     end
 end
 
