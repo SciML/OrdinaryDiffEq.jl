@@ -4,6 +4,7 @@ using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, Klement, TrustRegion
 using LineSearch: BackTracking
 using ADTypes, LinearAlgebra, SciMLBase
+using SparseArrays: sparse
 using Test
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
@@ -284,6 +285,38 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ (I - A) \ u0 atol = 1.0e-8
+end
+
+@testset "Float32 stiff stage component roundoff" begin
+    h = 0.125f0
+    u0 = Float32[1, 1]
+    function coupled!(du, u, p, t)
+        return fill!(du, 1000.0f0 * (2 - (u[1] + u[2])) - 1)
+    end
+    jac! = (J, u, p, t) -> fill!(J, -1000.0f0)
+    coupled = ODEFunction(coupled!; jac = jac!)
+    coupled_sparse = ODEFunction(coupled!; jac = jac!, jac_prototype = sparse(ones(Float32, 2, 2)))
+    coupled_inner = TrustRegion(; max_trust_radius = 2.0, initial_trust_radius = 2.0)
+    independent(u, p, t) = [1.0f4 * (1 - u[1]) - 1, -u[2]]
+    independent_fd(u::Vector{Float32}, p, t) = independent(u, p, t)
+    finite_diff = TrustRegion(; autodiff = AutoFiniteDiff(), max_trust_radius = 10.0, initial_trust_radius = 10.0)
+    coupled_exact = fill(1 - Float64(h) / (1 + 2h * 1000), 2)
+    independent_exact = [1 - Float64(h) / (1 + h * 10000), 1 / (1 + Float64(h))]
+    for (rhs, inner, exact) in (
+            (coupled, coupled_inner, coupled_exact),
+            (coupled_sparse, coupled_inner, coupled_exact),
+            (independent, TrustRegion(; max_trust_radius = 10.0, initial_trust_radius = 10.0), independent_exact),
+            (independent, Broyden(; init_jacobian = Val(:true_jacobian)), independent_exact),
+            (independent_fd, finite_diff, independent_exact),
+        )
+        sol = solve(
+            ODEProblem(rhs, u0, (0.0f0, h)), ImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+            dt = h, adaptive = false, abstol = 1.0f-6, reltol = 1.0f-6
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == h
+        @test all(abs.(sol.u[end] .- exact) .<= eps.(Float32.(exact)))
+    end
 end
 
 @testset "a solvable stage still converges" begin

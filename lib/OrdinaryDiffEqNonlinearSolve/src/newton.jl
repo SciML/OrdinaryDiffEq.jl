@@ -454,7 +454,7 @@ has_concrete_stage_jacobian(cache) = cache.J isa AbstractMatrix && !(cache.J isa
 
 stage_roundoff_reference(::AbstractNLSolver, ::SciMLBase.DEIntegrator) = nothing
 function stage_roundoff_reference(
-        nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator::SciMLBase.DEIntegrator
+        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator::SciMLBase.DEIntegrator
     )
     checks_stage_residual(nlsolver, integrator) || return nothing
     has_concrete_stage_jacobian(nlsolver.cache) && return nothing
@@ -479,19 +479,32 @@ function unconverged_nlsolvealg_stage(
     isfinite(maxabs(z)) || return true
     _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, nothing) <= 1 &&
         return false
-    d = stage_roundoff_change(nlsolver, γΔt, z, fu, reference)
+    d = stage_roundoff_change(nlsolver, integrator, γΔt, z, fu, reference)
     d === nothing && return true
     return !(_weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d) <= 1)
 end
 
-function stage_roundoff_change(nlsolver, γΔt, z, fu, reference)
+function stage_roundoff_change(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, γΔt, z, fu, reference
+    )
+    (; tmp, γ, cache, method) = nlsolver
+    u = compute_ustep(tmp, γ, z, method)
+    stats = SciMLBase.has_stats(integrator) ? integrator.stats : nothing
+    J = cache.roundoff_jac(u, integrator.p, cache.tstep, stats)
+    stats === nothing || (stats.njacs += 1)
+    shift = @.. broadcast = false _roundoff_shift(z, tmp, γ, method)
+    z isa Number && return abs(γΔt * J - 1) * shift
+    return _reshape(abs.(γΔt * J - I) * _vec(shift), size(z))
+end
+
+function stage_roundoff_change(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, γΔt, z, fu, reference
+    )
     (; tmp, γ, cache, method) = nlsolver
     if has_concrete_stage_jacobian(cache)
-        δz, d = cache.atmp, cache.dz
-        @.. broadcast = false δz = _roundoff_shift(z, tmp, γ, method)
-        _alternate_signs!!(δz)
-        mul!(_vec(d), cache.J, _vec(δz))
-        @.. broadcast = false d = γΔt * d - δz
+        shift, d = cache.atmp, cache.dz
+        @.. broadcast = false shift = _roundoff_shift(z, tmp, γ, method)
+        stage_roundoff_mul!(_vec(d), cache.J, γΔt, _vec(shift))
         return d
     end
     reference === nothing && return nothing
@@ -550,15 +563,18 @@ function _stage_resid_or_zero(r, z, d = zero(r))
         ) ? zero(r) : r
 end
 
-# A shift of one sign is smooth, and a difference operator nearly cancels it; alternating
-# signs is the shift such an operator amplifies most.
-_alternate_signs!!(δz) = δz
-function _alternate_signs!!(δz::DenseArray)
-    ArrayInterface.ismutable(δz) || return δz
-    v = vec(δz)
-    @views v[2:2:end] .*= -1
-    return δz
+# Independent rounding errors can reinforce one another in each row of γΔt·J - I.
+function stage_roundoff_mul!(d, J::StridedMatrix, γΔt, shift)
+    fill!(d, zero(eltype(d)))
+    for j in axes(J, 2)
+        for i in axes(J, 1)
+            d[i] += abs(γΔt * J[i, j] - (i == j)) * shift[j]
+        end
+    end
+    return d
 end
+
+stage_roundoff_mul!(d, J, γΔt, shift) = mul!(d, abs.(γΔt * J - I), shift)
 
 # The stage state `tmp + γ·z` resolves `z` no finer than the larger of its terms allows.
 function _roundoff_shift(z, tmp, γ, method)
