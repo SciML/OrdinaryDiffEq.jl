@@ -6,9 +6,15 @@ using DiffEqBase: UNITLESS_ABS2, recursive_length, ODE_DEFAULT_NORM, abs2_and_su
 
 @testset "Nested ArrayPartition norm in a fresh process" begin
     code = """
-    using Test, DiffEqBase, RecursiveArrayTools
+    using Test, DiffEqBase, RecursiveArrayTools, StaticArrays
     u = ArrayPartition(ones(3), ArrayPartition(ones(2), ones(Float32, 2)), ones(4))
+    u_voa = ArrayPartition(
+        ones(3), [SA[1.0 1.0; 1.0 1.0] for _ in 1:3], VectorOfArray([ones(5), ones(5)])
+    )
     allocated_norm(u) = @allocated DiffEqBase.ODE_DEFAULT_NORM(u, 0.0)
+    @test @inferred(DiffEqBase.ODE_DEFAULT_NORM(u_voa, 0.0)) == 1.0
+    allocated_norm(u_voa)
+    @test allocated_norm(u_voa) == 0
     allocated_norm(u)
     @test allocated_norm(u) == 0
     """
@@ -124,5 +130,23 @@ end
         allocated_ode_default_norm(u)
         @test allocated_unitless_abs2(u) == 0
         @test allocated_ode_default_norm(u) == 0
+    end
+end
+
+@testset "Wide ArrayPartition norm" begin
+    allocations(u) = (
+        @allocated(UNITLESS_ABS2(u)),
+        @allocated(recursive_length(u)),
+        @allocated(ODE_DEFAULT_NORM(u, 0.0)),
+    )
+    u_33_hom = ArrayPartition(ntuple(_ -> ones(4), 33)...)
+    u_33_het = ArrayPartition(ntuple(i -> isodd(i) ? ones(2) : ones(Float32, 3), 33)...)
+    u_33_sv = ArrayPartition(ntuple(i -> @SVector(ones(i)), 33)...)
+    for (u, n) in ((u_33_hom, 132), (u_33_het, 82), (u_33_sv, 561))
+        @test @inferred(UNITLESS_ABS2(u)) == n
+        @test @inferred(recursive_length(u)) == n
+        @test @inferred(ODE_DEFAULT_NORM(u, 0.0)) == 1.0
+        allocations(u)
+        @test allocations(u) == (0, 0, 0)
     end
 end

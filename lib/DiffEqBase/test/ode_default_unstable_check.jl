@@ -58,3 +58,17 @@ u5[1, 1] = NaN
     @test (@allocated INFINITE_OR_GIANT(u_hom)) == 0
     @test (@allocated INFINITE_OR_GIANT(u_mix)) == 0
 end
+
+@testset "Wide ArrayPartition INFINITE_OR_GIANT" begin
+    unstable(u) = DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK(0.01, u, nothing, 0.0)
+    allocations(u) = (@allocated(INFINITE_OR_GIANT(u)), @allocated(unstable(u)))
+    u_33_hom = ArrayPartition(ntuple(_ -> ones(4), 33)...)
+    u_33_het = ArrayPartition(ntuple(i -> isodd(i) ? ones(2) : ones(Float32, 3), 33)...)
+    u_33_inf = ArrayPartition(u_33_het.x[1:32]..., Float32[1.0f0, Inf32])
+    for (u, expected) in ((u_33_hom, false), (u_33_het, false), (u_33_inf, true))
+        @test @inferred(INFINITE_OR_GIANT(u)) === expected
+        @test @inferred(unstable(u)) === expected
+        allocations(u)
+        @test allocations(u) == (0, 0)
+    end
+end

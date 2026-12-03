@@ -15,13 +15,19 @@ function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractVectorOfArray)
     return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.u, init = zero(real(value(eltype(x)))))
 end
 
-@inline _tuple_map_sum(f::F, ::Tuple{}, acc) where {F} = acc
-@inline function _tuple_map_sum(f::F, xs::Tuple, acc) where {F}
-    return _tuple_map_sum(f, Base.tail(xs), acc + f(xs[1]))
+@generated function _partition_mapreduce(f, op, xs::T, init) where {T <: Tuple}
+    N = length(T.parameters)
+    expr = :(init)
+    for i in 1:N
+        expr = :(op($expr, f(xs[$i])))
+    end
+    return expr
 end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.ArrayPartition)
-    return _tuple_map_sum(UNITLESS_ABS2, x.x, zero(real(value(eltype(x)))))
+    return _partition_mapreduce(
+        UNITLESS_ABS2, abs2_and_sum, x.x, zero(real(value(eltype(x))))
+    )
 end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractRaggedVectorOfArray)
@@ -36,13 +42,15 @@ function UNITLESS_ABS2(f::F, x::AbstractArray) where {F}
     )
 end
 function UNITLESS_ABS2(f::F, x::RecursiveArrayTools.ArrayPartition) where {F}
-    return _tuple_map_sum(UNITLESS_ABS2 ∘ f, x.x, zero(real(value(eltype(x)))))
+    return _partition_mapreduce(
+        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, zero(real(value(eltype(x))))
+    )
 end
 
 recursive_length(u::AbstractArray{<:Number}) = length(u)
 recursive_length(u::Number) = length(u)
 recursive_length(u::AbstractArray{<:AbstractArray}) = sum(recursive_length, u)
-recursive_length(u::RecursiveArrayTools.ArrayPartition) = _tuple_map_sum(recursive_length, u.x, 0)
+recursive_length(u::RecursiveArrayTools.ArrayPartition) = _partition_mapreduce(recursive_length, +, u.x, 0)
 recursive_length(u::RecursiveArrayTools.VectorOfArray) = sum(recursive_length, u.u)
 recursive_length(u::RecursiveArrayTools.AbstractRaggedVectorOfArray) = sum(recursive_length, u.u; init = 0)
 function recursive_length(
@@ -201,15 +209,17 @@ function INFINITE_OR_GIANT(
     )
 end
 
-@inline _tuple_any(f::F, ::Tuple{}) where {F} = false
-@inline _tuple_any(f::F, xs::Tuple{Any}) where {F} = f(xs[1])
-@inline function _tuple_any(f::F, xs::Tuple) where {F}
-    return f(xs[1]) || _tuple_any(f, Base.tail(xs))
+@generated function _partition_any(f, xs::T) where {T <: Tuple}
+    N = length(T.parameters)
+    N == 0 && return :(false)
+    expr = :(f(xs[$N]))
+    for i in (N - 1):-1:1
+        expr = :(f(xs[$i]) || $expr)
+    end
+    return expr
 end
 
-function INFINITE_OR_GIANT(x::RecursiveArrayTools.ArrayPartition)
-    return _tuple_any(INFINITE_OR_GIANT, x.x)
-end
+INFINITE_OR_GIANT(x::RecursiveArrayTools.ArrayPartition) = _partition_any(INFINITE_OR_GIANT, x.x)
 
 """
     ODE_DEFAULT_UNSTABLE_CHECK(dt, u, p, t) -> Bool
