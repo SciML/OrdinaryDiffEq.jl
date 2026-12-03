@@ -1,0 +1,127 @@
+using LinearAlgebra: I, issuccess, ldiv!, lu!
+using OrdinaryDiffEqCore: solve_batched
+using OrdinaryDiffEqRosenbrock: Rodas5P
+using SciMLBase: ODEFunction, ODEProblem, ReturnCode, solve
+using Test
+
+struct TestBatchLU
+    fail_column::Int
+    nfactor::Base.RefValue{Int}
+end
+
+function (::TestBatchLU)(::Val{:init}, W)
+    n = size(W, 1)
+    return [lu!(Matrix{eltype(W)}(I, n, n)) for _ in axes(W, 3)]
+end
+
+function (backend::TestBatchLU)(::Val{:factor}, factors, W, active, failed)
+    backend.nfactor[] += 1
+    for i in eachindex(active)
+        active[i] || continue
+        if backend.nfactor[] == 1 && i == backend.fail_column
+            failed[i] = true
+        else
+            factors[i] = lu!(W[:, :, i]; check = false)
+            failed[i] = !issuccess(factors[i])
+        end
+    end
+    return nothing
+end
+
+function (::TestBatchLU)(::Val{:solve}, factors, dest, W, rhs, active, failed)
+    for i in eachindex(active)
+        x = @view dest[:, i]
+        if active[i] && !failed[i]
+            ldiv!(x, factors[i], @view(rhs[:, i]))
+        else
+            fill!(x, zero(eltype(x)))
+        end
+    end
+    return nothing
+end
+
+function stiff_rhs!(du, u, rate, t)
+    coefficient = rate + t
+    du[1] = -coefficient * (u[1] - sin(t)) + cos(t)
+    du[2] = -2coefficient * (u[2] - cos(t)) - sin(t)
+    return nothing
+end
+
+function stiff_tgrad!(dT, u, rate, t)
+    coefficient = rate + t
+    dT[1] = -(u[1] - sin(t)) + coefficient * cos(t) - sin(t)
+    dT[2] = -2 * (u[2] - cos(t)) - 2coefficient * sin(t) - cos(t)
+    return nothing
+end
+
+function stiff_jac!(J, u, rate, t)
+    coefficient = rate + t
+    J[1, 1] = -coefficient
+    J[1, 2] = 0
+    J[2, 1] = 0
+    J[2, 2] = -2coefficient
+    return nothing
+end
+
+function batch_stiff_rhs!(du, u, rates, t)
+    for i in eachindex(rates)
+        @views stiff_rhs!(du[:, i], u[:, i], rates[i], t.values[i])
+    end
+    return nothing
+end
+
+function batch_stiff_tgrad!(dT, u, rates, t)
+    for i in eachindex(rates)
+        @views stiff_tgrad!(dT[:, i], u[:, i], rates[i], t.values[i])
+    end
+    return nothing
+end
+
+function batch_stiff_jac!(J, u, rates, t)
+    for i in eachindex(rates)
+        @views stiff_jac!(J[:, :, i], u[:, i], rates[i], t.values[i])
+    end
+    return nothing
+end
+
+@testset "Independent physical clocks for batched Rodas5P" begin
+    t0 = [0.0, 0.3, 0.32]
+    tf = [0.8, 0.9, 0.3]
+    dt = [0.07, 0.09, 0.005]
+    rates = [3.0, 120.0, 15.0]
+    u0 = [sin.(t0)' .+ 0.1; cos.(t0)' .- 0.05]
+    rhs = ODEFunction(batch_stiff_rhs!; jac = batch_stiff_jac!, tgrad = batch_stiff_tgrad!)
+    integral = @. (rates + (t0 + tf) / 2) * (tf - t0)
+    expected = [sin.(tf)' .+ 0.1 .* exp.(-integral)'; cos.(tf)' .- 0.05 .* exp.(-2 .* integral)']
+    options = (; abstol = 1.0e-9, reltol = 1.0e-7)
+    backend = TestBatchLU(0, Ref(0))
+    result = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, options...)
+    @test result.retcode == fill(ReturnCode.Success, 3)
+    @test result.t == tf
+    @test result.u ≈ expected atol = 2.0e-7
+    @test result.naccept[1] != result.naccept[2]
+    @test result.nreject[2] > 0
+    @test result.stats.nsolve == 8 * backend.nfactor[]
+
+    scalar_rhs = ODEFunction(stiff_rhs!; jac = stiff_jac!, tgrad = stiff_tgrad!)
+    for i in eachindex(t0)
+        prob = ODEProblem(scalar_rhs, u0[:, i], (t0[i], tf[i]), rates[i])
+        reference = solve(prob, Rodas5P(); dt = copysign(dt[i], tf[i] - t0[i]), options...)
+        @test result.u[:, i] ≈ last(reference.u) atol = 2.0e-7
+    end
+
+    backend = TestBatchLU(3, Ref(0))
+    retried = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, options...)
+    @test retried.retcode == fill(ReturnCode.Success, 3)
+    @test retried.u ≈ expected atol = 2.0e-7
+    @test retried.u[:, 1] == result.u[:, 1]
+    @test retried.naccept[1] == result.naccept[1]
+    @test retried.nreject[1] == result.nreject[1]
+    @test retried.nreject[3] > result.nreject[3]
+
+    @test_throws ArgumentError solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt)
+    @test_throws ArgumentError solve_batched(
+        rhs, Rodas5P(; step_limiter! = (args...) -> nothing), u0, rates, t0, tf;
+        dt, linsolve = backend
+    )
+end

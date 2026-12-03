@@ -141,6 +141,7 @@ include("interp_func.jl")
 include("rosenbrock_interpolants.jl")
 include("stiff_addsteps.jl")
 include("rosenbrock_perform_step.jl")
+include("batched_rosenbrock.jl")
 include("integrator_interface.jl")
 
 import PrecompileTools

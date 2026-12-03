@@ -752,15 +752,60 @@ _dense_row!(kj, H, j::Int, ks) = _dense_row_fallback!(kj, H, j, ks)
     return nothing
 end
 
+@inline _rosenbrock_stage_time!(cache::RosenbrockCache, integrator, t, dt, c) =
+    muladd(c, dt, t)
+
+@inline @muladd function _rosenbrock_stage_rhs!(cache::RosenbrockCache, dt, mass_matrix, stage)
+    (; du, du1, du2, dT, dtC, dtd, ks, linsolve_tmp) = cache
+    if mass_matrix === I
+        _stage_rhs!(linsolve_tmp, du, dtd[stage], dT, dtC, ks, stage)
+    else
+        fill!(du1, zero(eltype(du1)))
+        _stage_accum!(du1, du1, dtC, ks, stage)
+        mul!(_vec(du2), mass_matrix, _vec(du1))
+        @.. linsolve_tmp = du + dtd[stage] * dT + du2
+    end
+    return nothing
+end
+
+@inline function _rosenbrock_solve_stage!(integrator, cache::RosenbrockCache, stage)
+    (; ks, linsolve_tmp) = cache
+    linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    @.. $(_vec(ks[stage])) = -linres.u
+    integrator.stats.nsolve += 1
+    return nothing
+end
+
+@inline function _rosenbrock_stages!(integrator, cache, t, dt, mass_matrix, stage_limiter!)
+    (; uprev, u, f, p) = integrator
+    (; du, ks) = cache
+    (; A, c, b) = cache.tab
+
+    for stage in 2:length(ks)
+        _stage_accum!(u, uprev, A, ks, stage)
+        stage_time = _rosenbrock_stage_time!(cache, integrator, t, dt, c[stage])
+        stage_limiter!(u, integrator, p, stage_time)
+        # Rosenbrock4 stages with equal states and nodes share the RHS value.
+        if !(
+                stage > 2 && c[stage] == c[stage - 1] &&
+                    all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
+            )
+            f(du, u, p, stage_time)
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        end
+        _rosenbrock_stage_rhs!(cache, dt, mass_matrix, stage)
+        _rosenbrock_solve_stage!(integrator, cache, stage)
+    end
+
+    _weighted_sum!(u, uprev, b, ks)
+    return nothing
+end
+
 @muladd function perform_step!(integrator, cache::RosenbrockCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; du, du1, du2, dT, dtC, dtd, J, W, uf, tf, ks, linsolve_tmp, jac_config, atmp, weight) = cache
+    (; du, du1, du2, dtC, dtd, W, ks, linsolve_tmp, atmp, weight) = cache
     stage_limiter! = integrator.opts.stage_limiter!
-    (; A, C, gamma, c, d, H) = cache.tab
-
-    # Assignments
-    sizeu = size(u)
-    uidx = eachindex(integrator.uprev)
+    (; C, gamma, d, H) = cache.tab
     mass_matrix = integrator.f.mass_matrix
 
     # Precalculations
@@ -791,38 +836,8 @@ end
     @.. $(_vec(ks[1])) = -linres.u
     integrator.stats.nsolve += 1
 
-    for stage in 2:length(ks)
-        _stage_accum!(u, uprev, A, ks, stage)
-
-        stage_limiter!(u, integrator, p, t + c[stage] * dt)
-        # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
-        # (Rosenbrock4 methods: stage 4 reuses du from stage 3)
-        if stage > 2 && c[stage] == c[stage - 1] &&
-                all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
-            # du is already correct from previous stage
-        else
-            f(du, u, p, t + c[stage] * dt)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        end
-
-        if mass_matrix === I
-            _stage_rhs!(linsolve_tmp, du, dtd[stage], dT, dtC, ks, stage)
-        else
-            fill!(du1, zero(eltype(du1)))
-            _stage_accum!(du1, du1, dtC, ks, stage)
-            mul!(_vec(du2), mass_matrix, _vec(du1))
-            @.. linsolve_tmp = du + dtd[stage] * dT + du2
-        end
-
-        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
-        @.. $(_vec(ks[stage])) = -linres.u
-        integrator.stats.nsolve += 1
-    end
-
-    # Solution update using explicit b weights
+    _rosenbrock_stages!(integrator, cache, t, dt, mass_matrix, stage_limiter!)
     tab = cache.tab
-    _weighted_sum!(u, uprev, tab.b, ks)
-
 
     if integrator.opts.adaptive && tab.btilde !== nothing
         # Error estimate using explicit btilde weights
