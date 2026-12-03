@@ -1,5 +1,5 @@
 using ADTypes: AutoFiniteDiff, AutoForwardDiff
-using OrdinaryDiffEqBDF
+using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqCore: CompositeAlgorithm
 using Test
@@ -12,10 +12,10 @@ end
 
 @testset "Composite nonlinear resize algorithm context" begin
     algorithms = (
-        (FBDF(), Tsit5()),
-        (Tsit5(), FBDF()),
-        (FBDF(autodiff = AutoForwardDiff()), FBDF(autodiff = AutoFiniteDiff())),
-        (FBDF(autodiff = AutoFiniteDiff()), FBDF(autodiff = AutoForwardDiff())),
+        (TRBDF2(), Tsit5()),
+        (Tsit5(), TRBDF2()),
+        (TRBDF2(autodiff = AutoForwardDiff()), TRBDF2(autodiff = AutoFiniteDiff())),
+        (TRBDF2(autodiff = AutoFiniteDiff()), TRBDF2(autodiff = AutoForwardDiff())),
     )
     @testset "case=$case, active=$initial, $operation" for (case, components) in enumerate(algorithms),
             initial in 1:2, operation in (:resize, :delete, :add)
