@@ -83,7 +83,7 @@ end
     # b5 =       convert(T,-2.7077123499835256)
     # b6 =       convert(T,1.866628418170587)
     # b7 =       convert(T,0.015151515151515152)
-    btilde1 = convert(T, -0.00178001105222577714)
+    btilde1 = convert(T, -0.0017800110522257714)
     btilde2 = convert(T, -0.0008164344596567469)
     btilde3 = convert(T, 0.007880878010261995)
     btilde4 = convert(T, -0.1447110071732629)
