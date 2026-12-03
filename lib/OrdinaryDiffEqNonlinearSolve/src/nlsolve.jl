@@ -27,10 +27,10 @@ end
     _current_stage_at_roundoff(nlsolver, integrator) -> Bool
 
 Whether the inner solver's iterate solves the unpreconditioned stage equation `F(z) = 0` to
-floating-point roundoff, judged by the residual or by the Newton correction `F'(z) \\ F(z)`
-from a Jacobian evaluated at that iterate. The correction is what a stiff stage needs: rounding
-the root moves its residual by `eps * norm(F'(z))`, which the residual alone cannot tell from an
-unsolved stage.
+floating-point roundoff. Rounding the root of a stiff stage moves its residual by
+`eps * abs(F'(z)) * abs(u)`, so the residual is judged against a Jacobian evaluated at that
+iterate. The Newton correction `F'(z) \\ F(z)` must also be small, because a numerically singular
+Jacobian puts a huge spurious root within roundoff of a stage that has none.
 """
 function _current_stage_at_roundoff(nlsolver, integrator)
     nlcache = nlsolver.cache.cache
@@ -51,9 +51,10 @@ function _current_stage_at_roundoff(nlsolver, integrator)
     W === nothing && return false
     correction = _stage_correction(W, residual)
     correction === nothing && return false
-    return _stage_at_roundoff(
-        ustep, correction, nlsolver.method === COEFFICIENT_MULTISTEP ? true : nlsolver.γ
-    )
+    level = roundoff_level(real(eltype(ustep)))
+    scale = nlsolver.method === COEFFICIENT_MULTISTEP ? true : nlsolver.γ
+    return all(abs.(_vec(scale * residual)) .<= level .* (abs.(W) * abs.(_vec(ustep)))) &&
+        norm(scale * correction, Inf) <= sqrt(level) * norm(ustep, Inf)
 end
 
 function _stage_at_roundoff(u::Number, fu::Number, γΔt)

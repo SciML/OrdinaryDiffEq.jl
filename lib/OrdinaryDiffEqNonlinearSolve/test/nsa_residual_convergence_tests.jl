@@ -234,6 +234,24 @@ end
     end
 end
 
+@testset "A coupled stiff stage converges at its backward-stable root" begin
+    rhs(u, A, t) = A * u .+ 1
+    rhs!(du, u, A, t) = (mul!(du, A, u); du .+= 1; nothing)
+    H = I - fill(0.5, 4, 4)
+    @testset "iip = $(f === rhs!), slowest rate = $slow" for f in (rhs, rhs!), slow in (-1.0, 1.0)
+        A = H * Diagonal([slow, -1.0e2, -1.0e4, -1.0e6]) * H
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(ODEProblem(f, zeros(4), (0.0, 1.0), A), alg; adaptive = false, dt = 1.0)
+        # `I - A` is singular at `slow = 1`, and the stage has no root.
+        @test SciMLBase.successful_retcode(sol) == (slow < 0)
+        slow < 0 && @test sol.u[end] ≈ (I - A) \ ones(4)
+    end
+end
+
 @testset "An identity conditioning hook preserves an exact root" begin
     @testset "$(only(keys(hook)))" for hook in (
             (; precondition = (fu, u, p) -> fu),
