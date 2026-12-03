@@ -1,5 +1,6 @@
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqDefault
 using SciMLBase
 using SciMLOperators
 using SparseArrays
@@ -37,18 +38,41 @@ end
 # built from the mass matrix after `update_coefficients!`.
 @testset "MatrixOperator mass matrix refreshed before building W" begin
     M = sparse(Diagonal([1.0, 2.0]))
-    mm = MatrixOperator(sparse(1.0I, 2, 2); update_func = (A, u, p, t) -> M)
     A = sparse([-1.0 0.0; 0.0 -1.0])
     f!(du, u, p, t) = mul!(du, A, u)
     jac!(J, u, p, t) = (J .= A; nothing)
-    prob = ODEProblem(
-        ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = mm),
-        ones(2), (0.0, 1.0)
-    )
     for alg in (Rosenbrock23(), ImplicitEuler())
+        # A fresh operator per solver, since a solve leaves `M` in the stored array.
+        seed = sparse(1.0I, 2, 2)
+        mm = MatrixOperator(seed; update_func = (A, u, p, t) -> M)
+        prob = ODEProblem(
+            ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = mm),
+            ones(2), (0.0, 1.0)
+        )
+        @test diag(seed) == [1.0, 1.0]
         sol = solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-8)
         @test SciMLBase.successful_retcode(sol)
         # M u' = -u, so u1 = exp(-t) and u2 = exp(-t / 2)
         @test sol.u[end] ≈ [exp(-1.0), exp(-0.5)] rtol = 1.0e-4
+    end
+end
+
+# `ScalarOperator(λ)` is λI, which `jacobian2W!` handles directly and which has no
+# matrix to unwrap. 2u' = -u, so u = exp(-t / 2).
+@testset "ScalarOperator mass matrix with a concrete W" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (J .= -I(2); nothing)
+    # `()` is the default algorithm.
+    cases = (
+        (zeros(2, 2), (TRBDF2(),)),
+        (sparse(1.0I, 2, 2), (TRBDF2(),)),
+        (zeros(2, 2), ()),
+    )
+    for (jac_prototype, alg) in cases
+        f = ODEFunction(f!; jac = jac!, jac_prototype, mass_matrix = ScalarOperator(2.0))
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 0.1))
+        sol = solve(prob, alg...; reltol = 1.0e-8, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ [exp(-0.05), exp(-0.05)] rtol = 1.0e-6
     end
 end

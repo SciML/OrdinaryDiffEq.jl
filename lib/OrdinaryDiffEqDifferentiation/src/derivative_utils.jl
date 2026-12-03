@@ -972,9 +972,12 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
             if new_W
                 # `jacobian2W!` broadcasts the mass matrix into W, which a SciMLOperator
-                # does not support, so read the array it holds after refreshing it.
+                # does not support, so read the array it holds after refreshing it. A scalar
+                # mass matrix holds no array, and `jacobian2W!` handles it directly.
                 update_coefficients!(mass_matrix, uprev, p, t)
-                jacobian2W!(W, concrete_mass_matrix(mass_matrix), dtgamma, J)
+                mm = _is_scalar_massmatrix(mass_matrix) ? mass_matrix :
+                    concrete_mass_matrix(mass_matrix)
+                jacobian2W!(W, mm, dtgamma, J)
             end
         end
     end
