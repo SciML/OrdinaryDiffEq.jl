@@ -227,6 +227,13 @@ end
         @test abs(tab.c5 - (BigInt(387) // BigInt(1000) - BigInt(129) // BigInt(2000) * sqrt6)) < big"1e-70"
         @test abs(tab.a0806 - (BigInt(43) // BigInt(150) + BigInt(43) // BigInt(2400) * sqrt6)) < big"1e-70"
 
+        tab_mixed = OrdinaryDiffEqVerner.Vern9Tableau(Float32, BigFloat)
+        ref_a0605 = Float32(
+            BigInt(165912282616977) // BigInt(4179075230308000) -
+                BigInt(33181894472511) // BigInt(2089537615154000) * sqrt6
+        )
+        @test tab_mixed.a0605 === ref_a0605
+
         prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
         tol = big"1e-30"
         sol = solve(prob, Vern9(); abstol = tol, reltol = tol)

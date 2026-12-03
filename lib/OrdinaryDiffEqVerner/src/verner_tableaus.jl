@@ -3742,8 +3742,8 @@ end
 end
 
 @fold function Vern9Tableau(::Type{T}, ::Type{T2}) where {T, T2}
-    sqrt6_T = sqrt(T(6))
-    sqrt6_T2 = sqrt(T2(6))
+    sqrt6_T = (T === Float16 || T === Float32) ? sqrt(6.0) : sqrt(T(6))
+    sqrt6_T2 = (T2 === Float16 || T2 === Float32) ? sqrt(6.0) : sqrt(T2(6))
     c1 = convert(T2, 1731 // 50000)
     c2 = convert(
         T2,

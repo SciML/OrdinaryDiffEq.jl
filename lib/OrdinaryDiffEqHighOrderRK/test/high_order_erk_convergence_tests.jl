@@ -37,5 +37,9 @@ end
         tab = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(BigFloat, BigFloat)
         @test abs(tab.c4 - (6 - sqrt(BigFloat(6))) / 10 * tab.c6) < big"1e-70"
         @test abs(tab.c5 - (6 + sqrt(BigFloat(6))) / 10 * tab.c6) < big"1e-70"
+
+        tab_f16 = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(BigFloat, Float16)
+        @test tab_f16.c4 === Float16((6 - sqrt(BigFloat(6))) / 30)
+        @test tab_f16.c5 === Float16((6 + sqrt(BigFloat(6))) / 30)
     end
 end
