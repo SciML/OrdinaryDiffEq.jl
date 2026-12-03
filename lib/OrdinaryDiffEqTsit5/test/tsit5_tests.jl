@@ -11,6 +11,14 @@ dts = (1 // 2) .^ (7:-1:3)
     @test abs(sim.𝒪est[:l2] - 5) < testTol + 0.2
 end
 
+# The Float64 tableau must be the correct rounding of the high-precision tableau.
+@testset "Tsit5 Float64 tableau matches the high-precision tableau" begin
+    tab64 = OrdinaryDiffEqTsit5.Tsit5ConstantCacheActual(Float64, Float64)
+    tabbig = OrdinaryDiffEqTsit5.Tsit5ConstantCacheActual(BigFloat, BigFloat)
+    mismatched = filter(n -> getfield(tab64, n) != Float64(getfield(tabbig, n)), fieldnames(typeof(tab64)))
+    @test isempty(mismatched)
+end
+
 @testset "AutoTsit5 stiffness switch" begin
     # Robertson (chemical kinetics): stiff, non-oscillatory — endpoint comparison is well-posed
     # (van der Pol limit-cycle phase makes endpoint checks brittle).
