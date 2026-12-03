@@ -38,7 +38,7 @@ StochasticDiffEqLevyArea = {path = "../StochasticDiffEqLevyArea"}
 SciMLTesting = "2.8"
 ADTypes = "1.22.0"
 Adapt = "4.3.0"
-ArrayInterface = "7.28"
+ArrayInterface = "7.31"
 CommonSolve = "0.2.6"
 DiffEqBase = "7"
 DiffEqNoiseProcess = "5.30.0"
