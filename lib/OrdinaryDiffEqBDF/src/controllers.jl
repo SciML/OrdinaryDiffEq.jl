@@ -407,8 +407,6 @@ function stepsize_controller!(
         q = get_gamma(integrator) / _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
         return clamp(q, inv(get_current_qmax(integrator, get_qmax(integrator))), inv(get_qmin(integrator)))
     end
-    q_growth_limit = inv(_fbdf_max_growth(integrator, cache))
-
     # CVODE-style Stability Limit Detection (STALD)
     # Collect data and check BEFORE order selection, using the step's order and norms.
     # BDF orders 3-5 are only alpha-stable, so eigenvalues near the imaginary axis
@@ -440,7 +438,8 @@ function stepsize_controller!(
     if k == 1 && step_order == 1 &&
             (cache.iters_from_event >= 1 || _fbdf_has_first_step_estimate(integrator, cache))
         # At order 1, `terk` is ‖h y′‖, not a local error, and sizing from it shrinks dt
-        # until the state barely moves. Size from EEst = ‖terkp1‖ / 2 (terkp1 ≈ h² y″).
+        # until the state barely moves. Size from EEst = ‖terkp1‖ / 2 (terkp1 ≈ h² y″),
+        # once the step has history or the first step has the backward-Euler estimate.
         terk = 2 * OrdinaryDiffEqCore.get_EEst(integrator)
     end
 
@@ -450,7 +449,7 @@ function stepsize_controller!(
     # BIAS2 = 6 matches CVODE (cvode_impl.h).
     alpha0 = cache.bdf_coeffs[k, 1]
     q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
-    return max(q, q_growth_limit)   # terk = 0 gives q = 0: the full growth limit
+    return max(q, inv(_fbdf_max_growth(integrator, cache)))   # terk = 0: the full growth limit
 end
 
 # Largest step growth factor: qmax (qmax_first_step after the first step), as the IController
@@ -512,7 +511,8 @@ end
 # `calc_dt_propose!` rounds the proposal to the nearest clock interval at the new `t`, which on
 # a coarse clock can exceed the growth limit by part of a tick. When nearest rounding would
 # exceed `dt_cap`, return the next shorter clock interval instead, if it is positive (else the
-# proposal is kept and the minimum step takes precedence over the cap).
+# proposal is kept and the minimum step takes precedence over the cap). The guard mirrors the
+# condition under which `calc_dt_propose!` (OrdinaryDiffEqCore) rounds.
 function _fbdf_round_within_cap(integrator, new_dt, dt_cap)
     (; t, tdir) = integrator
     (integrator.opts.adaptive && t isa AbstractFloat && new_dt isa AbstractFloat) ||

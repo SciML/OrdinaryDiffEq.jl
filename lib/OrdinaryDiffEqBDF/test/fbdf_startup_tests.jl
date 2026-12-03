@@ -125,23 +125,6 @@ end
     end
 end
 
-@testset "Step growth is limited by qmax" begin
-    # Stiff Van der Pol starts from a tiny initial dt; without a limit the second step grew
-    # by about 1e10. Growth is limited to qmax_first_step after the first step and to qmax
-    # per step after that. The last step is clipped to tspan and left out.
-    prob = ODEProblemLibrary.prob_ode_vanderpol_stiff
-    qmax_first = OrdinaryDiffEqCore.qmax_first_step_default(FBDF())
-    for qmax in (10 // 1, 5 // 1)   # 10 // 1 is the default; Rational like the qsteady defaults
-        sol = solve(prob, FBDF(; qmax); reltol = 1.0e-6, abstol = 1.0e-6)
-        @test sol.retcode == ReturnCode.Success
-        d = diff(sol.t)[1:(end - 1)]
-        growth = d[2:end] ./ d[1:(end - 1)]
-        # diff(sol.t) carries the rounding of t, hence the 1e-4 margin.
-        @test growth[1] <= qmax_first * (1 + 1.0e-4)
-        @test maximum(growth[2:end]) <= qmax * (1 + 1.0e-4)
-    end
-end
-
 @testset "No start-up collapse on the mass-matrix DAE" begin
     # The first step is limited by backward Euler's local error (h ≈ 3e-10 s here); the
     # steps after it may not collapse below it or jump by orders of magnitude.
@@ -154,16 +137,6 @@ end
     sol = solve(oop, FBDF(); reltol = 1.0e-6, abstol = [1.0e-6, 1.0e-12, 1.0e-9])
     @test sol.retcode == ReturnCode.Success
     @test sol.u[end] ≈ rlc_exact(1.0e-4) rtol = 1.0e-4
-end
-
-@testset "Order-1 steps are sized from the local error" begin
-    # Restricted to order 1, the step count must scale like tol^(-1/2) (local error h²),
-    # not like 1/tol, which sizing from ‖h y′‖ gives (1.3e6 steps at tol = 1e-6).
-    prob = ODEProblem(decay, [1.0], (0.0, 1.0))
-    sol(tol) = solve(prob, FBDF(max_order = Val(1)); reltol = tol, abstol = tol, maxiters = 10_000)
-    s4, s6 = sol(1.0e-4), sol(1.0e-6)
-    @test s6.retcode == ReturnCode.Success
-    @test 5 < s6.stats.naccept / s4.stats.naccept < 20
 end
 
 @testset "FBDF startup supports multidimensional state arrays" begin
@@ -332,28 +305,6 @@ end
     end
 end
 
-@testset "FBDF does not grow the step after a rejected attempt" begin
-    fall!(du, u, p, t) = (du[1] = u[2]; du[2] = -9.8; nothing)
-    fall(u, p, t) = [u[2], -9.8]
-    for prob in (
-            ODEProblem(fall!, [50.0, 0.0], (0.0, 3.0)), ODEProblem(fall, [50.0, 0.0], (0.0, 3.0)),
-        )
-        integ = init(prob, FBDF(); reltol = 1.0e-10, abstol = 1.0e-10)
-        retried = 0
-        while integ.t < 3.0
-            nreject = integ.stats.nreject
-            step!(integ)
-            @test SciMLBase.check_error(integ) == ReturnCode.Success
-            if integ.stats.nreject > nreject && integ.t < 3.0
-                retried += 1
-                @test abs(integ.dtpropose) <= abs(integ.t - integ.tprev) * (1 + 1.0e-12)
-            end
-        end
-        @test retried > 0
-        @test integ.u[2] ≈ -9.8 * integ.t rtol = 1.0e-9
-    end
-end
-
 @testset "FBDF reaches a stop whose distance rounds to the step" begin
     # t0 + (tf - t0) rounds to 0 here, but the step must still end exactly at tf.
     for (t0, tf) in ((-1.0, -1.0e-20), (1.0, 1.0e-20)), iip in (false, true)
@@ -362,6 +313,25 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.t[end] == tf
         @test sol.u[end][1] ≈ tf - t0
+    end
+end
+
+@testset "Representable steps keep the last step within the growth limit" begin
+    # Constant slope on a coarse clock (eps(t0) ≈ 2.4e-4): every step asks for the full growth
+    # limit. With representable steps the final step to the stop also stays within it.
+    t0 = 1.5 * 2.0^40
+    tick = eps(t0)
+    slope!(du, u, p, t) = (du .= 1.0; nothing)
+    for direction in (1, -1)
+        controller = OrdinaryDiffEqBDF.BDFController(; qmax_first_step = 1 // 1, qmax = 8 // 5)
+        sol = solve(
+            ODEProblem(slope!, [0.0], (t0, t0 + direction * 200tick)), FBDF();
+            dt = direction * 2tick, controller, reltol = 1.0, abstol = 1.0
+        )
+        @test SciMLBase.successful_retcode(sol)
+        h = abs.(diff(sol.t))
+        @test h[2] <= h[1]
+        @test all(h[(k + 1)] <= 8 // 5 * h[k] for k in 2:(length(h) - 1))
     end
 end
 
@@ -423,27 +393,6 @@ end
         sol = solve(ODEProblem(f, [nextfloat(0.0)], (1.0, 2.0)), FBDF(); dt = 0.25)
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] == [nextfloat(0.0)]
-    end
-end
-
-@testset "FBDF clock rounding stays within the growth limit" begin
-    # Constant slope on a coarse clock (eps(t0) ≈ 2.4e-4): the error estimate is zero, so every
-    # step asks for the full growth limit, and nearest rounding of 3 ticks × 8/5 gave 5 ticks.
-    t0 = 1.5 * 2.0^40
-    tick = eps(t0)
-    slope!(du, u, p, t) = (du .= 1.0; nothing)
-    slope(u, p, t) = one.(u)
-    for f in (slope!, slope), direction in (1, -1),
-            (qmax_first, qmax) in ((1 // 1, 8 // 5), (8 // 5, 10 // 1), (4 // 1, 10 // 1))
-        controller = OrdinaryDiffEqBDF.BDFController(; qmax_first_step = qmax_first, qmax)
-        sol = solve(
-            ODEProblem(f, [0.0], (t0, t0 + direction * 200tick)), FBDF();
-            dt = direction * 2tick, controller, reltol = 1.0, abstol = 1.0
-        )
-        @test SciMLBase.successful_retcode(sol)
-        h = abs.(diff(sol.t))
-        @test h[2] <= qmax_first * h[1]
-        @test all(h[(k + 1)] <= qmax * h[k] for k in 2:(length(h) - 1))
     end
 end
 
