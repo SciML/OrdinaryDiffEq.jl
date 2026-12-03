@@ -40,6 +40,7 @@ DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
+DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```
@@ -148,6 +149,7 @@ OrdinaryDiffEqCore.AutoSwitchCache
 OrdinaryDiffEqCore.isautoswitch
 OrdinaryDiffEqCore.default_autoswitch
 OrdinaryDiffEqCore.unwrap_alg
+OrdinaryDiffEqCore._current_alg
 OrdinaryDiffEqCore.isdefaultalg
 OrdinaryDiffEqCore.is_composite_algorithm
 OrdinaryDiffEqCore.is_composite_cache
@@ -179,6 +181,7 @@ OrdinaryDiffEqCore.has_autodiff
 OrdinaryDiffEqCore.has_special_newton_error
 OrdinaryDiffEqCore.has_dtnew_modification
 OrdinaryDiffEqCore.dtnew_modification
+OrdinaryDiffEqCore.resumes_dt_after_tstop
 OrdinaryDiffEqCore.has_stiff_interpolation
 OrdinaryDiffEqCore.allows_null_u0
 OrdinaryDiffEqCore.isaposteriori
