@@ -685,4 +685,5 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # Previous inner displacement of the current no-init inner solve (see
     # `StageConvergenceMode`); negative before its first step.
     inner_ndzprev::ndzType
+    inner_roundoff::Bool
 end

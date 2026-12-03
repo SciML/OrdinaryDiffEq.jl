@@ -11,7 +11,7 @@ using NonlinearSolve: NewtonRaphson
 using SimpleNonlinearSolve
 using NonlinearSolveBase
 using SciMLBase, LinearAlgebra
-using StaticArrays: SMatrix
+using StaticArrays: SMatrix, SVector
 using Test
 
 @testset "ForwardDiff Newton correction shapes" begin
@@ -27,10 +27,15 @@ end
 
 prob_scalar = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
 
-@testset "out-of-place no-init Newton state types" begin
+@testset "no-init Newton state types" begin
     f(u, p, t) = -u
     jac(u, p, t) = -one(SMatrix{4, 4, Float64})
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -1; nothing)
+    static_jac(u, p, t) = SMatrix{1, 1}(-1.0 + 0.0im)
     for (rhs, u0) in (
+            (ODEFunction(f!; jac = jac!), ComplexF64[1 + 2im]),
+            (ODEFunction(f; jac = static_jac), SVector(1.0 + 2.0im)),
             (f, 1.0 + 1.0im),
             (f, [1.0 + 1.0im]),
             (ODEFunction(f; jac), SMatrix{2, 2}(1.0, 2.0, 3.0, 4.0)),
@@ -42,9 +47,53 @@ prob_scalar = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
                 dt = 1.0, adaptive = false
             )
             @test SciMLBase.successful_retcode(sol.retcode)
-            @test sol.u[end] ≈ u0 / 2
+            @test sol.t[end] == 1.0
+            @test sol.u[end] == u0 / 2
         end
     end
+end
+
+@testset "resolved Newton cycle" begin
+    function residual(u)
+        q = 256u
+        a = (128^2 - 128 + 1) / (128^2 * 127^2)
+        return 1 - q + q^2 - a * q^2 * (q - 1)^2
+    end
+    sol = solve(
+        ODEProblem((u, p, t) -> u - residual(u), 0.0, (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        dt = 1.0, adaptive = false, abstol = 1 / 128, reltol = 1.0e-6
+    )
+    @test sol.retcode == ReturnCode.ConvergenceFailure ||
+        (sol.retcode == ReturnCode.Success && sol.t[end] == 1 && abs(residual(sol.u[end])) ≤ 1 / 128)
+end
+
+@testset "Float32 rounding ($iip, $reltol)" for iip in (true, false), reltol in (1.0f-6, 1.0f-5)
+    f(u, p, t) = @. 1 - u^2
+    f!(du, u, p, t) = (@. du = 1 - u^2; nothing)
+    abstol = 1.0f-8
+    sol = solve(
+        ODEProblem(iip ? f! : f, Float32[0.25], (0.0f0, 1.0f0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        dt = 1.0f0, adaptive = false, abstol, reltol
+    )
+    root = (sqrt(6) - 1) / 2
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 1
+    @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
+end
+
+@testset "relative scale of the candidate stage ($iip)" for iip in (true, false)
+    f(u, p, t) = @. 1 - 0.5u
+    f!(du, u, p, t) = (@. du = 1 - 0.5u; nothing)
+    sol = solve(
+        ODEProblem(iip ? f! : f, [0.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        dt = 1.0, adaptive = false, abstol = 1.0e-18, reltol = 1.0e-6
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 1
+    @test abs(only(sol.u[end]) - 2 / 3) ≤ eps(2 / 3)
 end
 
 function vdp!(du, u, p, t)
@@ -333,11 +382,12 @@ end
 # so only a first-iteration certificate can end the solve.
 mutable struct ZeroCorrectionOwner
     inner_ndzprev::Float64
+    inner_roundoff::Bool
 end
 @testset "stationary roundoff" begin
-    owner = ZeroCorrectionOwner(-1.0)
+    owner = ZeroCorrectionOwner(-1.0, false)
     norm_w = OrdinaryDiffEqNonlinearSolve.StageDisplacementNorm(
-        [3.0], 1.0e-12, 1.0e-12, (x, t) -> norm(x), 0.0
+        identity, [3.0], 1.0e-12, 1.0e-12, (x, t) -> norm(x), 0.0
     )
     newton_step(fu, x) = fu ./ cos.(x)
     mode = OrdinaryDiffEqNonlinearSolve.StageConvergenceMode(norm_w, 0.01, owner, newton_step)
