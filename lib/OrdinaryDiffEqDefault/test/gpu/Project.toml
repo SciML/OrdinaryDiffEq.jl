@@ -12,7 +12,6 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
-OrdinaryDiffEq = {path = "../../../.."}
 OrdinaryDiffEqCore = {path = "../../../OrdinaryDiffEqCore"}
 
 [sources.OrdinaryDiffEqDefault]
@@ -24,6 +23,6 @@ CUDA = "6"
 CUDSS = "0.8"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqCore = "4.17.1"
-OrdinaryDiffEqDefault = "2, 3"
+OrdinaryDiffEqDefault = "2"
 OrdinaryDiffEqLowOrderRK = "2"
 SciMLBase = "3.46"
