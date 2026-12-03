@@ -19,7 +19,14 @@ end
     end
     return TaylorArray(x, Base.tail(all))
 end
+# Mapping over sparse arrays drops entries whose constant coefficient is zero.
+@inline function make_taylor(all::Vararg{X, P}) where {P, X <: AbstractSparseArray}
+    return TaylorArray(first(all), Base.tail(all))
+end
 @inline make_taylor(all::Vararg{X, P}) where {P, X} = TaylorScalar(all)
+
+@inline match_state_eltype(u, uprev) = u
+@inline match_state_eltype(u, ::AbstractSparseArray{T}) where {T} = convert(AbstractArray{T}, u)
 
 function initialize!(integrator, cache::ExplicitTaylor2ConstantCache)
     integrator.kshortsize = 2
@@ -68,8 +75,8 @@ end
     if !(out1 isa TaylorArray)
         for i in eachindex(out1, k3, k2)
             entry = out1[i]
-            k3[i] = TaylorDiff.get_coefficient(entry, 0)
-            k2[i] = TaylorDiff.get_coefficient(entry, 1)
+            k3[i] = entry.value
+            k2[i] = entry.partials[1]
         end
     end
     @.. u = uprev + dt * k1 + dt^2 / 2 * k2
@@ -89,7 +96,7 @@ end
     (; jet) = cache
     # jet now returns TaylorScalar with concrete numeric types
     utaylor = jet(uprev, t)
-    u = eval_taylor_polynomial(utaylor, dt)
+    u = match_state_eltype(eval_taylor_polynomial(utaylor, dt), uprev)
     if integrator.opts.adaptive
         utilde = TaylorDiff.get_coefficient(utaylor, P) * dt^(P + 1)
         atmp = calculate_residuals(
@@ -235,7 +242,7 @@ end
     # compute one additional order for adaptive order
     jet = jets[jet_index + 1]
     utaylor = jet(uprev, t)
-    u = eval_taylor_polynomial(utaylor, dt)
+    u = match_state_eltype(eval_taylor_polynomial(utaylor, dt), uprev)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, current_order[] + 1)
     # Save Taylor coefficients for dense output interpolation.
     # Coefficients above the order of this step's jet are zero.

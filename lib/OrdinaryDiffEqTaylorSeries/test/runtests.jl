@@ -92,6 +92,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
             prob = ODEProblem{true, SciMLBase.FullSpecialize}(component_iip!, u0, (0.0, 0.1))
             integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
             step!(integrator)
+            @test integrator.k[2] == u0
             @test integrator.k[3] == -u0
         end
     end

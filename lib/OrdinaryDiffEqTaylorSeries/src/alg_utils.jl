@@ -174,7 +174,9 @@ function build_jet(
         output_slots = map(entry -> slots[entry.value], u)
         jet = (
             (u0_val, t0_val) -> begin
-                coeffs_out = array_jet_coeffs[1](jet_input(u0_val), t0_val)
+                coeffs_out = match_state_eltype(
+                    array_jet_coeffs[1](jet_input(u0_val), t0_val), u0_val
+                )
                 return map(output_slots) do i
                     taylor_from_coefficients(coeffs_out, i, order, buffer_order)
                 end
