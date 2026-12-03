@@ -1050,12 +1050,19 @@ function relax!(
             )
         function ϕdϕ(α)
             ϕα = ϕ(α)
-            slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            short_slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            slope = short_slope
             # Rounding can hide descent from the short probe. A longer one can leave the
             # domain of `f`, so it is only worth trying when the search cannot start.
             h = ϵ
             while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
-                slope = (ϕ(h) - ϕα) / h
+                ϕh = try
+                    ϕ(h)
+                catch err
+                    err isa DomainError || rethrow()
+                    return ϕα, short_slope
+                end
+                slope = (ϕh - ϕα) / h
                 h /= 10
             end
             return ϕα, slope
@@ -1124,12 +1131,19 @@ function relax(
             )
         function ϕdϕ(α)
             ϕα = ϕ(α)
-            slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            short_slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
+            slope = short_slope
             # Rounding can hide descent from the short probe. A longer one can leave the
             # domain of `f`, so it is only worth trying when the search cannot start.
             h = ϵ
             while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
-                slope = (ϕ(h) - ϕα) / h
+                ϕh = try
+                    ϕ(h)
+                catch err
+                    err isa DomainError || rethrow()
+                    return ϕα, short_slope
+                end
+                slope = (ϕh - ϕα) / h
                 h /= 10
             end
             return ϕα, slope

@@ -172,3 +172,19 @@ end
         @test only(sol.u[end]) ≈ root atol = 1.0e-10 rtol = 0
     end
 end
+
+@testset "Newton line search with a widened probe outside the domain" begin
+    function f!(du, u, p, t)
+        x = u[1]
+        du[1] = 10000 + 2.0e5 * x^2 * (1 - x / 10000) * sqrt((x - 0.05) * (x - 0.1))
+        return nothing
+    end
+    prob = ODEProblem(f!, [0.0], (0.0, 1.0))
+    sol = solve(
+        prob, ImplicitEuler(nlsolve = NLNewton(relax = LineSearches.Static()));
+        dt = 1.0, adaptive = false, abstol = 1.0e-10, reltol = 0.0
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1.0
+    @test only(sol.u[end]) ≈ 10000 atol = 1.0e-10 rtol = 0
+end
