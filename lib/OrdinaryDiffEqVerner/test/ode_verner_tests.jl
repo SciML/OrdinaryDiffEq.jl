@@ -219,3 +219,17 @@ for alg in (
     i = findfirst(≈(log(50.0)), sol.t)
     @test worst_interior_error(sol, sol.t[i - 1], sol.t[i]) < 1.0e-8
 end
+
+@testset "Vern9 BigFloat precision (#5133)" begin
+    setprecision(BigFloat, 256) do
+        tab = OrdinaryDiffEqVerner.Vern9Tableau(BigFloat, BigFloat)
+        sqrt6 = sqrt(BigFloat(6))
+        @test abs(tab.c5 - (BigInt(387) // BigInt(1000) - BigInt(129) // BigInt(2000) * sqrt6)) < big"1e-70"
+        @test abs(tab.a0806 - (BigInt(43) // BigInt(150) + BigInt(43) // BigInt(2400) * sqrt6)) < big"1e-70"
+
+        prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
+        tol = big"1e-30"
+        sol = solve(prob, Vern9(); abstol = tol, reltol = tol)
+        @test abs(sol.u[end] - exp(big(1.0))) < big"1e-28"
+    end
+end

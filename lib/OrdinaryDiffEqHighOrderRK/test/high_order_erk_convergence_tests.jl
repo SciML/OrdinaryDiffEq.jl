@@ -31,3 +31,11 @@ end
     end
     @test errs[2] < 1.0e-9
 end
+
+@testset "DP8 BigFloat node precision (#5133)" begin
+    setprecision(BigFloat, 256) do
+        tab = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(BigFloat, BigFloat)
+        @test abs(tab.c4 - (6 - sqrt(BigFloat(6))) / 10 * tab.c6) < big"1e-70"
+        @test abs(tab.c5 - (6 + sqrt(BigFloat(6))) / 10 * tab.c6) < big"1e-70"
+    end
+end
