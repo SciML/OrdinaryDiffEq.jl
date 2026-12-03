@@ -1,0 +1,112 @@
+using DiffEqBase: SensitivityADPassThrough
+using DiffEqNoiseProcess: reject_step!
+using ForwardDiff: ForwardDiff
+using Random: Xoshiro, rand
+using ReverseDiff: ReverseDiff
+using SciMLBase: isinplace
+using StochasticDiffEq: RODEProblem, SDEProblem, RandomEM, SRIW1, init, solve
+using Test
+
+function random_drift!(du, u, p, t, w)
+    @. du = p[1] * u * sin(w) + p[2] * cos(w)
+    return nothing
+end
+
+function drift!(du, u, p, t)
+    @. du = p[1] * u
+    return nothing
+end
+
+function diffusion!(du, u, p, t)
+    @. du = p[2] * (1 + u)
+    return nothing
+end
+
+function centered_gradient(f, x, h)
+    return map(eachindex(x)) do i
+        plus, minus = copy(x), copy(x)
+        plus[i] += h
+        minus[i] -= h
+        return (f(plus) - f(minus)) / (2h)
+    end
+end
+
+@testset "In-place default Wiener storage with ReverseDiff" begin
+    u0 = collect(range(0.7, 1.2; length = 16))
+    p = [0.8, -0.3]
+    tspan = (0.0, 0.125)
+    rode = RODEProblem(random_drift!, u0, tspan, p)
+    sde = SDEProblem(drift!, diffusion!, u0, tspan, p)
+    θ = [u0; p]
+
+    for (prob, alg, auxiliary) in ((rode, RandomEM(), false), (sde, SRIW1(), true))
+        @testset "$(nameof(typeof(alg)))" begin
+            function solve_at(x)
+                # The in-place adjoint stores tracked state scalars in a mutable vector.
+                u = [x[i] for i in eachindex(u0)]
+                parameters = [x[length(u0) + i] for i in eachindex(p)]
+                return solve(
+                    prob, alg; u0 = u, p = parameters, rng = Xoshiro(14423),
+                    dt = 1 / 64, adaptive = false, save_noise = true,
+                    sensealg = SensitivityADPassThrough()
+                )
+            end
+
+            reference = solve_at(θ)
+            @test isinplace(reference.W)
+            @test reference.W.dW isa Vector{Float64}
+            @test length(reference.W.t) > 1
+            @test auxiliary ? reference.W.dZ isa Vector{Float64} : reference.W.dZ === nothing
+            loss(sol) = sum(abs2, sol.u[end])
+            whole_loss(x) = loss(solve_at(x))
+            fd = centered_gradient(whole_loss, θ, 1.0e-5)
+            fd_half = centered_gradient(whole_loss, θ, 5.0e-6)
+            @test fd ≈ fd_half atol = 2.0e-7
+
+            gradient = ReverseDiff.gradient(θ) do x
+                sol = solve_at(x)
+                @test isinplace(sol.W)
+                @test sol.W.dW isa Vector{Float64}
+                @test auxiliary ? sol.W.dZ isa Vector{Float64} : sol.W.dZ === nothing
+                @test sol.W.t == reference.W.t
+                @test sol.W.W == reference.W.W
+                @test sol.W.Z == reference.W.Z
+                return loss(sol)
+            end
+            @test gradient ≈ fd_half atol = 2.0e-7
+        end
+    end
+
+    @testset "ForwardDiff retains dual increment storage" begin
+        dual_u0 = ForwardDiff.Dual.(u0, 1.0)
+        dual_sde = SDEProblem(drift!, diffusion!, dual_u0, tspan, p)
+        noise = init(dual_sde, SRIW1(); adaptive = false, dt = 1 / 64, rng = Xoshiro(14423)).W
+        @test isinplace(noise)
+        @test noise.dW isa Vector{eltype(dual_u0)}
+        @test noise.dZ isa Vector{eltype(dual_u0)}
+    end
+
+    @testset "Adaptive rejection reuses increment storage" begin
+        tracked_u0 = [x for x in ReverseDiff.track(u0)]
+        tracked_sde = SDEProblem(drift!, diffusion!, tracked_u0, tspan, p)
+        reference, tracked = map((sde, tracked_sde)) do prob
+            return init(prob, SRIW1(); adaptive = true, dt = 1 / 16, rng = Xoshiro(14423))
+        end
+        reference_noise, noise = reference.W, tracked.W
+        @test isinplace(noise)
+        dW, dZ = noise.dW, noise.dZ
+        @test dW == reference_noise.dW
+        @test dZ == reference_noise.dZ
+        proposed_W, proposed_Z = copy(dW), copy(dZ)
+        dt = noise.dt / 2
+        for integrator in (reference, tracked)
+            reject_step!(integrator.W, dt, integrator.u, integrator.p)
+        end
+        @test noise.dt == dt
+        @test noise.dW === dW
+        @test noise.dZ === dZ
+        @test noise.dW == reference_noise.dW != proposed_W
+        @test noise.dZ == reference_noise.dZ != proposed_Z
+        @test rand(noise.rng, UInt64) == rand(reference_noise.rng, UInt64)
+    end
+end

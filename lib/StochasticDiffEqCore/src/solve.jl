@@ -420,8 +420,17 @@ function _sde_init(
         if prob.f isa DynamicalSDEFunction
             rand_prototype = copy(noise_rate_prototype)
         elseif is_diagonal_noise(prob)
+            primal_eltype = SciMLBase.unitfulvalue(eltype(u))
             if u isa SArray
                 rand_prototype = zero(u)
+            elseif prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
+                    isinplace(prob) && u isa Array && primal_eltype !== eltype(u) &&
+                    Base.Broadcast.BroadcastStyle(typeof(u)) !==
+                    Base.Broadcast.BroadcastStyle(Array{primal_eltype, ndims(u)}) &&
+                    SciMLBase.unitfulvalue(t) === t && SciMLBase.unitfulvalue(dt) === dt
+                # Construct independent Wiener scratch outside the state array's tracked broadcast.
+                increment_zero = zero(primal_eltype) / sqrt(oneunit(t))
+                rand_prototype = fill!(similar(u, typeof(increment_zero)), increment_zero)
             else
                 rand_prototype = (u .- u) ./ sqrt(oneunit(t))
             end
