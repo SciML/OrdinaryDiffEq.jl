@@ -46,6 +46,21 @@ u7 = ArrayPartition(u1, ones(0))
 @test ODE_DEFAULT_NORM(u7, 0.0) == 1.0
 
 @test ODE_DEFAULT_NORM(Float64[], 0.0) == 0.0
+@test ODE_DEFAULT_NORM(SVector{0, Float64}(), 0.0) == 0.0
+
+@testset "Integer RMS norm" begin
+    integers = Int16[128, 128]
+    complex_integers = Complex{Int16}[128 + 128im, 1 + 1im]
+    @test ODE_DEFAULT_NORM(integers, 0.0) == 128.0
+    @test ODE_DEFAULT_NORM(complex_integers, 0.0) == sqrt(16385.0)
+    @test ODE_DEFAULT_NORM(ArrayPartition(integers, integers), 0.0) == 128.0
+    @test ODE_DEFAULT_NORM(SVector{2}(complex_integers), 0.0) == sqrt(16385.0)
+
+    for u in (integers, [128.0, 128.0], SA[128.0, 128.0])
+        @test ODE_DEFAULT_NORM(Int16, u, 0.0) == 128.0
+    end
+    @test ODE_DEFAULT_NORM(first, zip(complex_integers), 0.0) == sqrt(16385.0)
+end
 
 # https://github.com/SciML/DiffEqBase.jl/issues/1023
 u8 = ForwardDiff.Dual{:b}.(ForwardDiff.Dual{:a}.([1.0, 2.0, 3.0], true), true)

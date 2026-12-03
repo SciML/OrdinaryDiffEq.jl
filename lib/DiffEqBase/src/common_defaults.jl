@@ -1,18 +1,23 @@
+_float_if_integer(x) = x
+_float_if_integer(x::Union{Integer, Complex{<:Integer}}) = float(x)
+_norm_abs2(x) = abs2(_float_if_integer(x))
+_norm_zero(T) = _float_if_integer(zero(T))
+
 function abs2_and_sum(x, y)
     return reduce(+, x, init = zero(real(value(eltype(x))))) +
         reduce(+, y, init = zero(real(value(eltype(y)))))
 end
-UNITLESS_ABS2(x::Number) = abs2(x)
+UNITLESS_ABS2(x::Number) = _norm_abs2(x)
 
 function UNITLESS_ABS2(x::AbstractArray{<:Number})
-    return mapreduce(UNITLESS_ABS2, +, x, init = zero(real(value(eltype(x)))))
+    return mapreduce(UNITLESS_ABS2, +, x, init = _norm_zero(real(value(eltype(x)))))
 end
 
 function UNITLESS_ABS2(x::AbstractArray)
-    return mapreduce(UNITLESS_ABS2, abs2_and_sum, x, init = zero(real(value(eltype(x)))))
+    return mapreduce(UNITLESS_ABS2, abs2_and_sum, x, init = _norm_zero(real(value(eltype(x)))))
 end
 function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractVectorOfArray)
-    return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.u, init = zero(real(value(eltype(x)))))
+    return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.u, init = _norm_zero(real(value(eltype(x)))))
 end
 
 @generated function _partition_mapreduce(f, op, xs::T, init) where {T <: Tuple}
@@ -26,24 +31,24 @@ end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.ArrayPartition)
     return _partition_mapreduce(
-        UNITLESS_ABS2, abs2_and_sum, x.x, zero(real(value(eltype(x))))
+        UNITLESS_ABS2, abs2_and_sum, x.x, _norm_zero(real(value(eltype(x))))
     )
 end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractRaggedVectorOfArray)
-    return mapreduce(UNITLESS_ABS2, +, x.u; init = zero(real(eltype(x))))
+    return mapreduce(UNITLESS_ABS2, +, x.u; init = _norm_zero(real(eltype(x))))
 end
 
-UNITLESS_ABS2(f::F, x::Number) where {F} = abs2(f(x))
+UNITLESS_ABS2(f::F, x::Number) where {F} = _norm_abs2(f(x))
 function UNITLESS_ABS2(f::F, x::AbstractArray) where {F}
     return mapreduce(
         UNITLESS_ABS2 ∘ f, abs2_and_sum, x;
-        init = zero(real(value(eltype(x))))
+        init = _norm_zero(real(value(eltype(x))))
     )
 end
 function UNITLESS_ABS2(f::F, x::RecursiveArrayTools.ArrayPartition) where {F}
     return _partition_mapreduce(
-        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, zero(real(value(eltype(x))))
+        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, _norm_zero(real(value(eltype(x))))
     )
 end
 
@@ -82,9 +87,9 @@ function ODE_DEFAULT_NORM(f::F, u::Union{AbstractFloat, Complex}, t) where {F}
 end
 
 function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: Union{AbstractFloat, Complex}}
-    x = zero(T)
+    x = _norm_zero(T)
     @inbounds @simd for ui in u
-        x += abs2(ui)
+        x += _norm_abs2(ui)
     end
     return sqrt(real(x) / max(length(u), 1))
 end
@@ -94,9 +99,9 @@ function ODE_DEFAULT_NORM(
         u::Array{T},
         t
     ) where {F, T <: Union{AbstractFloat, Complex}}
-    x = zero(T)
+    x = _norm_zero(T)
     @inbounds @simd for ui in u
-        x += abs2(f(ui))
+        x += _norm_abs2(f(ui))
     end
     return sqrt(real(x) / max(length(u), 1))
 end
@@ -107,9 +112,9 @@ function ODE_DEFAULT_NORM(
         t
     ) where {F, Z <: Tuple{Vararg{Array{<:Union{AbstractFloat, Complex}}}}}
     T = eltype(first(u.is))
-    x = zero(T)
+    x = _norm_zero(T)
     @inbounds for ui in u
-        x += abs2(f(ui))
+        x += _norm_abs2(f(ui))
     end
     return sqrt(real(x) / max(length(u), 1))
 end
@@ -118,14 +123,15 @@ function ODE_DEFAULT_NORM(
         u::StaticArraysCore.StaticArray{<:Tuple, T},
         t
     ) where {T <: Union{AbstractFloat, Complex}}
-    return sqrt(real(sum(abs2, u)) / max(length(u), 1))
+    x = isempty(u) ? _norm_abs2(zero(T)) : sum(_norm_abs2, u)
+    return sqrt(real(x) / max(length(u), 1))
 end
 
 function ODE_DEFAULT_NORM(
         f::F, u::StaticArraysCore.StaticArray{<:Tuple, T},
         t
     ) where {F, T <: Union{AbstractFloat, Complex}}
-    return sqrt(real(sum(abs2 ∘ f, u)) / max(length(u), 1))
+    return sqrt(real(sum(_norm_abs2 ∘ f, u)) / max(length(u), 1))
 end
 
 function ODE_DEFAULT_NORM(

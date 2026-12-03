@@ -88,4 +88,16 @@ end
         integrator = init(prob_int)
         @test is_functionmap(integrator.alg)
     end
+
+    @testset "DiscreteProblem with Int16 state" begin
+        prob = DiscreteProblem((u, p, t) -> u .+ Int16(1), Int16[128, 128], (0, 2))
+        for (name, args) in ("default" => (), "FunctionMap" => (FunctionMap(),))
+            @testset "$name" begin
+                sol = solve(prob, args...)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t == [0, 1, 2]
+                @test sol.u[end] == Int16[130, 130]
+            end
+        end
+    end
 end
