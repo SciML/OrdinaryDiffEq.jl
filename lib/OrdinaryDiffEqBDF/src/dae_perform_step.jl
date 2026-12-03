@@ -1,7 +1,8 @@
 function initialize!(integrator, cache::DImplicitEulerConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    return integrator.k[1] = integrator.du
+    integrator.k[1] = integrator.du
+    return
 end
 
 function initialize!(integrator, cache::DImplicitEulerCache)
@@ -110,7 +111,8 @@ end
 function initialize!(integrator, cache::DABDF2ConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    return integrator.k[1] = integrator.du
+    integrator.k[1] = integrator.du
+    return
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
@@ -263,7 +265,8 @@ function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {ma
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
@@ -437,7 +440,8 @@ function initialize!(integrator, cache::DFBDFCache{max_order}) where {max_order}
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
