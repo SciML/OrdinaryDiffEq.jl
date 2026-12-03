@@ -6,7 +6,8 @@ import DifferentiationInterface as DI
 import OrdinaryDiffEqCore: alg_autodiff
 import SparseArrays
 import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix, nnz
-import LinearAlgebra: Diagonal, UniformScaling
+import LinearSolve
+import LinearAlgebra: Diagonal, UniformScaling, lu
 import SciMLOperators: ScalarOperator
 
 # Override the sparse checking functions
@@ -288,9 +289,9 @@ function _merge_sorted!(out, a, b)
     la = lastindex(a)
     j = firstindex(b)
     lb = lastindex(b)
-    @inbounds while i <= la || j <= lb
-        ra = i <= la ? a[i] : typemax(eltype(a))
-        rb = j <= lb ? b[j] : typemax(eltype(b))
+    @inbounds while i <= la && j <= lb
+        ra = a[i]
+        rb = b[j]
         if ra == rb
             push!(out, ra)
             i += 1
@@ -303,13 +304,14 @@ function _merge_sorted!(out, a, b)
             j += 1
         end
     end
+    append!(out, @view a[i:la])
+    append!(out, @view b[j:lb])
     return out
 end
 
-# Give `W` the pattern `W ∪ ⋃ srcs ∪ {j : diag_needed(j)}`, preserving its
-# stored values. Runs once per solve; afterwards the pattern is fixed.
+# Give `W` the pattern `W ∪ ⋃ srcs ∪ {j : diag_needed(j)}`.
 @noinline function _widen_pattern!(
-        W::SparseMatrixCSC{Tv, Ti}, srcs::Tuple, diag_needed
+        W::SparseMatrixCSC{Tv, Ti}, srcs::Tuple, diag_needed; preserve_values::Bool
     ) where {Tv, Ti}
     m, n = size(W)
     Wrows = rowvals(W)
@@ -336,7 +338,7 @@ end
             k = searchsortedfirst(wcol, r)
             push!(
                 vals,
-                k <= length(wcol) && wcol[k] == r ?
+                preserve_values && k <= length(wcol) && wcol[k] == r ?
                     Wnz[first(wrange) + k - 1] : zero(Tv)
             )
         end
@@ -485,6 +487,50 @@ function _fill_combine!(
     return W
 end
 
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, cached::SparseMatrixCSC,
+        ::LinearSolve.GenericFactorization{typeof(lu)}
+    )
+    if A === cached
+        return SparseArrays.dropzeros!(copy(A))
+    end
+    rows, values = rowvals(A), nonzeros(A)
+    crows, cvalues = rowvals(cached), nonzeros(cached)
+    same = size(A) == size(cached)
+    if same
+        for j in axes(A, 2)
+            k = first(nzrange(cached, j))
+            lastk = last(nzrange(cached, j))
+            for p in nzrange(A, j)
+                if !iszero(values[p])
+                    if k > lastk || rows[p] != crows[k]
+                        same = false
+                        break
+                    end
+                    k += 1
+                end
+            end
+            if !same || k <= lastk
+                same = false
+                break
+            end
+        end
+    end
+    if same
+        k = 1
+        for value in values
+            if !iszero(value)
+                cvalues[k] = value
+                k += 1
+            end
+        end
+    else
+        copyto!(cached, A)
+        SparseArrays.dropzeros!(cached)
+    end
+    return cached
+end
+
 function OrdinaryDiffEqDifferentiation.jacobian2W!(
         W::SparseMatrixCSC, mass_matrix::_ScalarOrDiagonalMassMatrix,
         dtgamma::Number, J::SparseMatrixCSC
@@ -503,7 +549,7 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
         end
         diag_needed = _diag_needed(mass_matrix)
         _pattern_covers(W, (J,), diag_needed) ||
-            _widen_pattern!(W, (J,), diag_needed)
+            _widen_pattern!(W, (J,), diag_needed; preserve_values = W === J)
         _fill_J_minus_M!(W, mass_matrix, invdtgamma, J)
     end
     return nothing
@@ -521,7 +567,7 @@ function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
             return nothing
         end
         _pattern_covers(W, (J_u, J_du), Returns(false)) ||
-            _widen_pattern!(W, (J_u, J_du), Returns(false))
+            _widen_pattern!(W, (J_u, J_du), Returns(false); preserve_values = W === J_u || W === J_du)
         _fill_combine!(W, J_u, J_du) do vu, vdu
             muladd(cj, vdu, vu)
         end
@@ -542,7 +588,7 @@ function OrdinaryDiffEqDifferentiation._sparse_pattern_stable_sub!(
             return true
         end
         _pattern_covers(A, (B,), Returns(false)) ||
-            _widen_pattern!(A, (B,), Returns(false))
+            _widen_pattern!(A, (B,), Returns(false); preserve_values = true)
         _fill_combine!(-, A, A, B)
     end
     return true

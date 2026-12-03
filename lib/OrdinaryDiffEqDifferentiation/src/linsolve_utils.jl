@@ -57,6 +57,8 @@ function dolinsolve(
     return _dolinsolve(alg, integrator, linsolve, A, reltol)
 end
 
+_factorization_matrix(A, cached, alg) = A
+
 function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     if !isnothing(A)
         if integrator isa DEIntegrator
@@ -64,7 +66,8 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
             du = hasproperty(integrator, :du) ? integrator.du : nothing
             linsolve.p = (du, u, p, t)
         end
-        LinearSolve.reinit!(linsolve; A)
+        factorization_A = _factorization_matrix(A, linsolve.A, linsolve.alg)
+        LinearSolve.reinit!(linsolve; A = factorization_A)
     end
 
     set_linear_reltol!(

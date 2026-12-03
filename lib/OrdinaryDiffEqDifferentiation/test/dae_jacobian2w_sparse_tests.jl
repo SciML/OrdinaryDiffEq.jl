@@ -49,3 +49,18 @@ A2 = sparse([1, 1, 2], [1, 2, 2], [4.0, 0.0, 0.5], 2, 2)
 # with GPU nonzeros storage and take the allocating path (covered on GPU CI).
 @test !OrdinaryDiffEqDifferentiation._use_allocating_sparse_W_path(W)
 @test !OrdinaryDiffEqDifferentiation._use_allocating_sparse_W_path(ones(2, 2))
+
+@testset "Sparse BigFloat destinations and aliases" begin
+    Ju = sparse([1], [1], BigFloat[4], 2, 2)
+    Jdu = sparse([2], [2], BigFloat[5], 2, 2)
+    expected = BigFloat[4 0; 0 10]
+    W = similar(Ju)
+    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, Ju, Jdu, 2)
+    @test Matrix(W) == expected
+    for alias in (1, 2)
+        u, du = copy(Ju), copy(Jdu)
+        W = alias == 1 ? u : du
+        OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, u, du, 2)
+        @test Matrix(W) == expected
+    end
+end

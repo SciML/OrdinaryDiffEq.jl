@@ -1,8 +1,10 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
+using OrdinaryDiffEqNonlinearSolve: NLNewton
+using LinearSolve: GenericFactorization
 using LinearAlgebra
 using SparseArrays
-using SciMLBase: successful_retcode
+using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init
 using Test
 
 # `jacobian2W!` forms W = J - M/dtgamma. With a scalar mass matrix it writes the
@@ -173,7 +175,7 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wd, I, dtgamma, Jd)
             (
                 "FBDF",
                 FBDF(;
-                    nlsolve = OrdinaryDiffEqBDF.NLNewton(always_new = true)
+                    nlsolve = NLNewton(always_new = true)
                 ),
                 integ -> integ.cache.nlsolver.cache.W,
             ),
@@ -188,5 +190,66 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wd, I, dtgamma, Jd)
             @test length(nnzs) > 1
             @test allequal(nnzs)
         end
+    end
+end
+
+@testset "Sparse index and value types" begin
+    Jbig = sparse([1, 2], [2, 1], BigFloat[4, 5], 2, 2)
+    for mm in (I, Diagonal(BigFloat[1, 0]))
+        Wbig = similar(Jbig)
+        OrdinaryDiffEqDifferentiation.jacobian2W!(Wbig, mm, big"0.5", Jbig)
+        @test Matrix(Wbig) == Matrix(Jbig) - 2 * mm
+        Wbig = copy(Jbig)
+        OrdinaryDiffEqDifferentiation.jacobian2W!(Wbig, mm, big"0.5", Wbig)
+        @test Matrix(Wbig) == Matrix(Jbig) - 2 * mm
+    end
+    Jindex = sparse(BigInt[1, 2], BigInt[2, 1], [4.0, 5.0], 2, 2)
+    Windex = copy(Jindex)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(Windex, I, 0.5, Jindex)
+    @test Matrix(Windex) == [-2.0 4.0; 5.0 -2.0]
+    @test nnz(Windex) == 4
+end
+
+@testset "Compact sparse LU input" begin
+    n = 5
+    J = spzeros(n, n)
+    for i in 1:n
+        J[i, i] = -2.0
+        i < n && (J[i, i + 1] = 1.0; J[i + 1, i] = 1.0)
+    end
+    W = copy(J)
+    b = collect(1.0:n)
+    cache = init(
+        LinearProblem(W, b), GenericFactorization(lu);
+        alias = LinearAliasSpecifier(alias_A = true)
+    )
+    full_rows = copy(rowvals(W))
+    full_ranges = [collect(nzrange(W, j)) for j in 1:n]
+    compact = nothing
+    compact_rows = nothing
+    compact_values = nothing
+    last_coupling = nothing
+    for coupling in (0.0, 0.0, 1.0, 2.0, 0.0)
+        for i in 1:(n - 1)
+            J[i, i + 1] = coupling
+        end
+        OrdinaryDiffEqDifferentiation.jacobian2W!(W, I, 0.5, J)
+        result = OrdinaryDiffEqDifferentiation.dolinsolve(nothing, cache; A = W, b = b)
+        @test rowvals(W) == full_rows
+        @test [collect(nzrange(W, j)) for j in 1:n] == full_ranges
+        @test Matrix(cache.A) == Matrix(W)
+        @test nnz(cache.A) == count(!iszero, nonzeros(W))
+        @test result.u ≈ Matrix(W) \ b
+        if compact !== nothing
+            @test cache.A === compact
+            if iszero(coupling) == iszero(last_coupling)
+                @test rowvals(cache.A) === compact_rows
+                @test nonzeros(cache.A) === compact_values
+            end
+        end
+        compact = cache.A
+        compact_rows = rowvals(compact)
+        compact_values = nonzeros(compact)
+        last_coupling = coupling
     end
 end

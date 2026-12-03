@@ -52,7 +52,7 @@ run_qa(
                 # qualified from OrdinaryDiffEqDifferentiationSparseArraysExt
                 :check_pattern_stored, :get_nzval, :is_sparse, :is_sparse_csc, :jac_from_pattern, :nonzeros,
                 Symbol("set_all_nzval!"), :spzeros,
-                :_sparse_pattern_stable_sub!, :_is_scalar_massmatrix,
+                :_sparse_pattern_stable_sub!, :_is_scalar_massmatrix, :_factorization_matrix,
                 :_scalar_massmatrix_λ, :_throwWJerror, :_throwWMerror,
                 :jacobian2W!, :dae_jacobian2W!,
             ),

@@ -659,10 +659,9 @@ _sparse_pattern_stable_sub!(A, B) = false
 """
     jacobian2W!(W, mass_matrix, dtgamma, J) -> nothing
 
-Form the linear-system matrix `W = M/dtgamma - J` in place from the Jacobian `J`
-and mass matrix `M` (with `M = I` handled specially), using scalar-indexed,
-broadcast, or allocating paths depending on the array type (dense, sparse, GPU).
-CPU `SparseMatrixCSC` takes a pattern-stable path in the SparseArrays extension.
+Form the linear-system matrix `W = J - M/dtgamma` in place. When W and J are
+CPU `SparseMatrixCSC` matrices and M is a `UniformScaling`, `ScalarOperator`,
+or `Diagonal`, assembly retains stored positions and adds any required positions.
 """
 function jacobian2W!(
         W::AbstractMatrix, mass_matrix, dtgamma::Number, J::AbstractMatrix
