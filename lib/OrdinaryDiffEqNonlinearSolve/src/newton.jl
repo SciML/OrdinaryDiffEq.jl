@@ -1052,8 +1052,8 @@ function relax!(
             ϕα = ϕ(α)
             h = ϵ
             slope = (ϕ(α + h) - ϕα) / h
-            # Resolve curvature at a smaller forward step before rejecting descent.
-            while slope > 0 && h > sqrt(eps())
+            # A long probe can overshoot the descent region or leave the domain of `f`.
+            while isfinite(ϕα) && (slope > 0 || !isfinite(slope)) && h > sqrt(eps())
                 h = max(h / 10, sqrt(eps()))
                 slope = (ϕ(α + h) - ϕα) / h
             end
@@ -1125,8 +1125,8 @@ function relax(
             ϕα = ϕ(α)
             h = ϵ
             slope = (ϕ(α + h) - ϕα) / h
-            # Resolve curvature at a smaller forward step before rejecting descent.
-            while slope > 0 && h > sqrt(eps())
+            # A long probe can overshoot the descent region or leave the domain of `f`.
+            while isfinite(ϕα) && (slope > 0 || !isfinite(slope)) && h > sqrt(eps())
                 h = max(h / 10, sqrt(eps()))
                 slope = (ϕ(α + h) - ϕα) / h
             end

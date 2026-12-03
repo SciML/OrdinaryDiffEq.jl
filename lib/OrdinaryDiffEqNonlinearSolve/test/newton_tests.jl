@@ -119,3 +119,29 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test only(sol.u[end]) ≈ reference rtol = 1.0e-12
 end
+
+@testset "Newton line search with a nonfinite derivative probe" begin
+    function f!(du, u, p, t)
+        x = u[1]
+        du[1] = x < 2 ? 1 + 4.0e5 * (1 - x^2 / sqrt(2 - x)) : NaN
+        return nothing
+    end
+    function jac!(J, u, p, t)
+        x = u[1]
+        J[1, 1] = x < 2 ? -4.0e5 * x * (8 - 3x) / (2 * sqrt(2 - x)^3) : NaN
+        return nothing
+    end
+    prob = ODEProblem(ODEFunction(f!; jac = jac!), [0.0], (0.0, 1.0))
+    sol = solve(
+        prob, ImplicitEuler(
+            nlsolve = NLNewton(
+                relax = BackTracking(), always_new = true,
+                max_iter = 100, check_div = false
+            )
+        );
+        dt = 1.0, adaptive = false, abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1.0
+    @test only(sol.u[end]) ≈ 1 atol = 1.0e-10 rtol = 0
+end
