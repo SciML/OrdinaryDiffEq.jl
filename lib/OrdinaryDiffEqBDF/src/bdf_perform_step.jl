@@ -1298,8 +1298,8 @@ function perform_step!(
         ts_tmp, iters_from_event, nconsteps,
     ) = cache
     (; t, u, f, p, uprev) = integrator
-    dt = _fbdf_step_dt!(integrator)
-    isnothing(dt) && return nothing
+    OrdinaryDiffEqCore.fix_representable_dt!(integrator) || return nothing
+    dt = integrator.dt
 
     tdt = t + dt
     k = order
@@ -1549,8 +1549,8 @@ function perform_step!(
     reinitFBDF!(integrator, cache)
     (; ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense) = cache
     (; t, u, f, p, uprev) = integrator
-    dt = _fbdf_step_dt!(integrator)
-    isnothing(dt) && return nothing
+    OrdinaryDiffEqCore.fix_representable_dt!(integrator) || return nothing
+    dt = integrator.dt
 
     k = order
     tdt = t + dt

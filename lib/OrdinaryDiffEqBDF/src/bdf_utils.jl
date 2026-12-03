@@ -394,10 +394,6 @@ end
 OrdinaryDiffEqCore.uses_representable_step(integrator, ::FBDF) =
     integrator.opts.adaptive && integrator.t isa AbstractFloat && integrator.dt isa AbstractFloat
 
-function _fbdf_step_dt!(integrator)
-    OrdinaryDiffEqCore.fix_representable_dt!(integrator) || return nothing
-    return integrator.dt
-end
 
 # Midpoint of two states: (a + b) / 2 keeps tiny values such as `nextfloat(0.0)` nonzero, and
 # a / 2 + b / 2 avoids overflow when the sum is not finite.
@@ -406,23 +402,31 @@ _fbdf_midpoint(a, b) = (s = a + b; isfinite(s) ? s / 2 : a / 2 + b / 2)
 # terkp1 ≈ h² y″ for the first step after a (re)start (backward Euler, no history): the
 # larger, in weighted norm, of the defects r₁ = M Δu - h f(t, uprev) and
 # r₂ = 2 (M Δu - h f(t + h/2, uprev + Δu/2)), so equal endpoint slopes cannot hide interior
-# variation. With Newton each is filtered as (M - h γ J)⁻¹ r after zeroing its algebraic rows,
-# which hold the constraint residual rather than an error that shrinks with h; the filter
-# damps stiff components and gives index-1 algebraic unknowns the error their differential
-# rows imply. EEst = ‖terkp1‖ / 2 as on later order-1 steps, independent of the absolute time.
+# variation. With Newton each is filtered as (M - h γ J)⁻¹ r (`solve_state_error!`) after
+# zeroing its algebraic rows, which hold the constraint residual rather than an error that
+# shrinks with h. For DAEs uprev's algebraic unknowns are first projected onto the constraint
+# (`_fbdf_project_algebraic!`): otherwise an initialization residual, or an inconsistent start
+# as in adjoint solves, enters the defects at O(h). EEst = ‖terkp1‖ / 2 as on later order-1
+# steps, independent of the absolute time.
 function _fbdf_first_step_terkp1!(integrator, cache)
-    (; nlsolver, terkp1_tmp, terk_tmp, atmp, tmp, u₀) = cache
+    (; nlsolver, terkp1_tmp, terk_tmp, atmp, tmp, u₀, alg_masks) = cache
     (; u, uprev, t, dt, p, fsalfirst, fsallast) = integrator
-    mass_matrix = integrator.f.mass_matrix
-    alg_eqs = if mass_matrix isa UniformScaling
-        iszero(mass_matrix.λ) ? true : nothing
-    else
-        OrdinaryDiffEqCore.find_algebraic_vars_eqs(mass_matrix)[2]
-    end
     @.. broadcast = false tmp = u - uprev
-    _fbdf_first_step_defect!(terkp1_tmp, tmp, fsalfirst, 1, alg_eqs, integrator, nlsolver) ||
+    @.. broadcast = false u₀ = uprev
+    f_start = fsalfirst
+    alg_vars, alg_eqs = alg_masks
+    if !any(alg_eqs)
+        alg_eqs = nothing
+    elseif isnewton(nlsolver)
+        if _fbdf_project_algebraic!(u₀, terk_tmp, alg_vars, alg_eqs, integrator, nlsolver)
+            integrator.f(fsallast, u₀, p, t)
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+            f_start = fsallast
+        end
+    end
+    _fbdf_first_step_defect!(terkp1_tmp, tmp, f_start, 1, alg_eqs, integrator, nlsolver) ||
         return nothing
-    @.. broadcast = false u₀ = _fbdf_midpoint(uprev, u)
+    @.. broadcast = false u₀ = _fbdf_midpoint(u₀, u)
     integrator.f(fsallast, u₀, p, t + dt / 2)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     _fbdf_first_step_defect!(terk_tmp, tmp, fsallast, 2, alg_eqs, integrator, nlsolver) ||
@@ -435,6 +439,21 @@ function _fbdf_first_step_terkp1!(integrator, cache)
         copyto!(terkp1_tmp, terk_tmp)
     end
     return nothing
+end
+
+# Move dest's (= uprev's) algebraic unknowns by one linearized Newton correction for
+# g(t, uprev) = 0: the state error of r = -h g on the algebraic rows satisfies J δ = g / γ
+# there, so the correction is -γ δ. Return false (dest unchanged) if g is zero or the solve
+# fails.
+function _fbdf_project_algebraic!(dest, r, alg_vars, alg_eqs, integrator, nlsolver)
+    (; dt, fsalfirst) = integrator
+    rv = vec(r)
+    @. rv = ifelse(alg_eqs, -dt * $vec(fsalfirst), zero(eltype(rv)))
+    all(iszero, rv) && return false
+    solve_state_error!(r, nlsolver, integrator) || return false
+    dv = vec(dest)
+    @. dv = ifelse(alg_vars, dv - nlsolver.γ * rv, dv)
+    return true
 end
 
 # r = scale (M Δu - h fval), filtered with Newton's matrix. Return false, with the step

@@ -447,6 +447,23 @@ end
     end
 end
 
+@testset "FBDF starts from inconsistent algebraic values" begin
+    # y′ = z, 0 = z - 2y started with z = 0 instead of 2y and no DAE initialization, as adjoint
+    # solves start. The first Newton solve makes z consistent; the first-step estimate must not
+    # read the O(1) slope error at uprev as an O(h) local error (that rejected down to eps(t)).
+    inconsistent!(du, u, p, t) = (du[1] = u[2]; du[2] = u[2] - 2u[1]; nothing)
+    f = ODEFunction(inconsistent!; mass_matrix = Diagonal([1.0, 0.0]))
+    for (t0, t1) in ((0.0, 1.0), (1000.0, 1001.0), (5.0, 4.0))
+        sol = solve(
+            ODEProblem(f, [1.0, 0.0], (t0, t1)), FBDF();
+            abstol = 1.0e-10, reltol = 1.0e-10, initializealg = SciMLBase.NoInit()
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][1] ≈ exp(2 * (sol.t[end] - t0)) rtol = 1.0e-8
+        @test sol.u[end][2] ≈ 2 * sol.u[end][1] rtol = 1.0e-8
+    end
+end
+
 @testset "FBDF steps short of a nearby time stop" begin
     # Four clock ticks of decay with time constant 100 ticks, the stop 50 ticks away.
     t0 = 1.5 * 2.0^40

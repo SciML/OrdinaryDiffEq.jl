@@ -401,14 +401,12 @@ function stepsize_controller!(
         max_order,
     }
     cache.prev_order = cache.order
-    # Growth per step is limited to qmax (qmax_first_step after the first step), as the
-    # IController does.
-    q_growth_limit = inv(get_current_qmax(integrator, get_qmax(integrator)))
     if cache.filter_order > 0
         stald_reset!(cache.stald)
         q = get_gamma(integrator) / _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
-        return clamp(q, q_growth_limit, inv(get_qmin(integrator)))
+        return clamp(q, inv(get_current_qmax(integrator, get_qmax(integrator))), inv(get_qmin(integrator)))
     end
+    q_growth_limit = inv(_fbdf_max_growth(integrator, cache))
 
     # CVODE-style Stability Limit Detection (STALD)
     # Collect data and check BEFORE order selection, using the step's order and norms.
@@ -451,11 +449,16 @@ function stepsize_controller!(
     # BIAS2 = 6 matches CVODE (cvode_impl.h).
     alpha0 = cache.bdf_coeffs[k, 1]
     q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
-    # After a failed attempt the accepted step may not grow (CVODE sets etamax = 1 after an
-    # error test failure). Without this, the qmax limit turns each regrowth into a
-    # grow-reject cycle whose extrapolated-history roundoff accumulates.
-    cache.consfailcnt > 0 && return max(q, one(q))
     return max(q, q_growth_limit)   # terk = 0 gives q = 0: the full growth limit
+end
+
+# Largest step growth factor: qmax (qmax_first_step after the first step), as the IController
+# uses; none after a failed attempt (CVODE sets etamax = 1 after an error test failure),
+# otherwise the cap turns each regrowth into a grow-reject cycle whose extrapolated-history
+# roundoff accumulates.
+function _fbdf_max_growth(integrator, cache)
+    qmax = get_current_qmax(integrator, get_qmax(integrator))
+    return cache.consfailcnt > 0 ? one(qmax) : qmax
 end
 
 # Whether the first step after a (re)start gets the h² y″ estimate `_fbdf_first_step_terkp1(!)`.
@@ -475,9 +478,7 @@ function step_accept_controller!(
         integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order},
         q
     ) where {max_order}
-    # the growth limit `stepsize_controller!` applied to q (no growth after a failed attempt)
-    growth = cache.consfailcnt > 0 ? one(q) :
-        get_current_qmax(integrator, get_qmax(integrator))
+    growth = _fbdf_max_growth(integrator, cache)   # before consfailcnt is reset
     cache.consfailcnt = 0
     if cache.filter_order > cache.order
         cache.order = min(cache.filter_order, max_order)
