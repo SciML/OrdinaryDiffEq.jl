@@ -80,7 +80,7 @@ rosensol = solve(
 function exrober(du, u, p, t)
     y₁, y₂, y₃ = u
     k₁, k₂, k₃ = p
-    return du .= vcat(
+    du .= vcat(
         [
             -k₁ * y₁ + k₃ * y₂ * y₃,
             k₁ * y₁ - k₃ * y₂ * y₃ - k₂ * y₂^2,
@@ -88,6 +88,7 @@ function exrober(du, u, p, t)
         ],
         fill(t, length(u) - 3)
     )
+    return
 end
 
 for n in (100, 600)
