@@ -1179,24 +1179,24 @@ end
         stage_limiter!(u, integrator, p, t + dt)
         if cache.step == 1
             cache.u_3 .= uprev
-            cache.k3 .= fsalfirst
+            recursivecopy!(k3, fsalfirst)
         end
         if cache.step == 2
             cache.u_2 .= uprev
-            cache.k2 .= fsalfirst
+            recursivecopy!(k2, fsalfirst)
         end
         if cache.step == 3
             cache.u_1 .= uprev
-            cache.k1 .= fsalfirst
+            recursivecopy!(k1, fsalfirst)
         end
         # u
     else
         @.. broadcast = false thread = thread u = (16 / 27) * (uprev + 3 * dt * fsalfirst) +
             (11 / 27) * (u_3 + (12 / 11) * dt * k3)
         stage_limiter!(u, integrator, p, t + dt)
-        cache.k3 .= k2
-        cache.k2 .= k1
-        cache.k1 .= fsalfirst
+        recursivecopy!(k3, k2)
+        recursivecopy!(k2, k1)
+        recursivecopy!(k1, fsalfirst)
         cache.u_3 .= u_2
         cache.u_2 .= u_1
         cache.u_1 .= uprev
