@@ -522,13 +522,14 @@ Return a nudged (if necessary) value of `integrator.tprev` to avoid repeat event
 """
 function nudge_tprev(integrator, callback, condition_tprev)
     # Assume the previous event might affect the condition/root
-    return if abs(condition_tprev - integrator.last_event_error) <= callback.abstol
+    if abs(condition_tprev - integrator.last_event_error) <= callback.abstol
         # We are still close to the root
         right_t = integrator.tprev + integrator.dt * callback.repeat_nudge
     else
         # We are far away from the root, keep the current sign
         right_t = integrator.tprev
     end
+    return right_t
 end
 
 """
