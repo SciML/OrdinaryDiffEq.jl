@@ -133,6 +133,11 @@ end
             @test solver.cache.W_γdt ≈ required
             @test z ≈ -integrator.dt * solver.tmp / (1 + required)
             @test integrator.stats.njacs == njacs
+
+            solver.γ *= 1.05
+            ExternalClient.nlsolve!(solver, integrator, integrator.cache)
+            @test !ExternalClient.nlsolvefail(solver)
+            @test solver.cache.W_γdt ≈ required
         end
     end
 end

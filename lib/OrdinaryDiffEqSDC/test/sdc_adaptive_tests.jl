@@ -2,7 +2,9 @@ using OrdinaryDiffEqSDC
 using SciMLBase
 using Test
 import OrdinaryDiffEqCore: AbstractNLSolver, AbstractNLSolverAlgorithm
-import OrdinaryDiffEqNonlinearSolve: build_nlsolver, markfirststage!, nlsolve!, nlsolvefail
+using OrdinaryDiffEqCore: Divergence
+import OrdinaryDiffEqNonlinearSolve: build_nlsolver, markfirststage!, nlsolve!, nlsolvefail,
+    refactorize_next_solve!
 
 rotation!(du, u, p, t) = (du[1] = -u[2]; du[2] = u[1]; nothing)
 const ROTATION = ODEProblem(rotation!, [1.0, 0.0], (0.0, 2 * π))
@@ -128,8 +130,14 @@ end
 
 struct ReadOnlyStatusNewton <: AbstractNLSolverAlgorithm end
 
-struct ReadOnlyStatusSolver{A, IIP, S <: AbstractNLSolver{A, IIP}} <: AbstractNLSolver{A, IIP}
+mutable struct NodeRefreshTrace
+    events::Vector{Tuple{Symbol, UInt}}
+    solves_to_failure::Int
+end
+
+struct ReadOnlyStatusSolver{T, A, IIP, S <: AbstractNLSolver{A, IIP}} <: AbstractNLSolver{A, IIP}
     inner::S
+    trace::T
 end
 
 Base.getproperty(solver::ReadOnlyStatusSolver, name::Symbol) =
@@ -149,13 +157,34 @@ function build_nlsolver(
         alg, OrdinaryDiffEqSDC.NLNewton(), u, uprev, p, t, dt, f, rate_prototype,
         uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose
     )
-    return ReadOnlyStatusSolver(inner)
+    trace = p isa NodeRefreshTrace ? p : nothing
+    return ReadOnlyStatusSolver(inner, trace)
 end
 
 markfirststage!(solver::ReadOnlyStatusSolver) = markfirststage!(getfield(solver, :inner))
 nlsolvefail(solver::ReadOnlyStatusSolver) = nlsolvefail(getfield(solver, :inner))
-function nlsolve!(solver::ReadOnlyStatusSolver, integrator::SciMLBase.DEIntegrator, cache, repeat_step)
-    return nlsolve!(getfield(solver, :inner), integrator, cache, repeat_step)
+function nlsolve!(
+        solver::ReadOnlyStatusSolver, integrator::SciMLBase.DEIntegrator, cache, repeat_step
+    )
+    inner = getfield(solver, :inner)
+    z = nlsolve!(inner, integrator, cache, repeat_step)
+    trace = getfield(solver, :trace)
+    if trace isa NodeRefreshTrace
+        trace.solves_to_failure -= 1
+        failed = iszero(trace.solves_to_failure)
+        push!(trace.events, (failed ? :fail : :solve, objectid(inner)))
+        if failed
+            inner.status = Divergence
+            integrator.force_stepfail = true
+        end
+    end
+    return z
+end
+
+function refactorize_next_solve!(solver::ReadOnlyStatusSolver{NodeRefreshTrace})
+    inner = getfield(solver, :inner)
+    push!(getfield(solver, :trace).events, (:refresh, objectid(inner)))
+    return refactorize_next_solve!(inner)
 end
 
 @testset "SDC supports a nonlinear solver with read-only status" begin
@@ -172,6 +201,27 @@ end
             @test SciMLBase.successful_retcode(sol)
             @test abs(only(sol.u[end]) - exp(-1)) < 1.0e-7
         end
+    end
+end
+
+@testset "SDC refreshes every solver before retrying a failed node" begin
+    decay(u, p, t) = -u
+    decay!(du, u, p, t) = (du .= -u; nothing)
+    alg = SDC(num_nodes = 3, num_sweeps = 4, nlsolve = ReadOnlyStatusNewton())
+    for f in (decay!, decay)
+        trace = NodeRefreshTrace(Tuple{Symbol, UInt}[], 0)
+        integrator = init(ODEProblem(f, [1.0], (0.0, 1.0), trace), alg; dt = 0.1)
+        solvers = integrator.cache.nlsolvers
+        trace.solves_to_failure = length(solvers)
+        step!(integrator)
+        after_failure = Iterators.dropwhile(event -> first(event) !== :fail, trace.events)
+        before_retry = Iterators.takewhile(
+            event -> first(event) !== :solve, Iterators.drop(after_failure, 1)
+        )
+        refreshed = [id for (event, id) in before_retry if event === :refresh]
+        expected = [objectid(getfield(solver, :inner)) for solver in solvers]
+        @test sort(refreshed) == sort(expected)
+        @test integrator.t > 0
     end
 end
 
