@@ -1,6 +1,7 @@
 using StochasticDiffEq, Test, Random
 using DiffEqNoiseProcess: NoiseGrid, WienerProcess, RSWM
 using SDEProblemLibrary: prob_sde_linear
+using SciMLBase: first_tstop, pop_tstop!, set_proposed_dt!
 Random.seed!(100)
 prob = prob_sde_linear
 
@@ -28,6 +29,51 @@ end
         advance(integrator)
         @test integrator.t == 0.003
         @test integrator.u ≈ 0.06
+    end
+end
+
+@testset "Fixed-step NoiseGrid reinit after callback initialization" begin
+    W = NoiseGrid([0.0, 0.01, 0.02, 0.1], [0.0, 0.2, 0.15, 0.3])
+    prob = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 0.02); noise = W)
+
+    @testset "Remove the first tstop" begin
+        cb = DiscreteCallback(
+            (u, t, integrator) -> false, identity;
+            initialize = (_, u, t, integrator) -> begin
+                first_tstop(integrator) == 0.003 && pop_tstop!(integrator)
+                return nothing
+            end
+        )
+        for (advance!, expected_t, expected_u) in ((step!, 0.01, 0.2), (solve!, 0.02, 0.15))
+            integrator = init(prob, EM(); dt = 0.01, callback = cb)
+            reinit!(integrator; tstops = [0.003])
+            @test integrator.W.dt == 0.01
+
+            advance!(integrator)
+            @test integrator.t == expected_t
+            @test integrator.u ≈ expected_u
+            if advance! === step!
+                @test integrator.W.dt == 0.01
+            else
+                @test integrator.W.curt == expected_t
+            end
+        end
+    end
+
+    @testset "Restore the proposed step" begin
+        cb = DiscreteCallback(
+            (u, t, integrator) -> false, identity;
+            initialize = (_, u, t, integrator) -> set_proposed_dt!(integrator, 0.01)
+        )
+        integrator = init(prob, EM(); dt = 0.01, callback = cb)
+        set_proposed_dt!(integrator, 0.003)
+        reinit!(integrator)
+        @test integrator.W.dt == 0.01
+
+        step!(integrator)
+        @test integrator.t == 0.01
+        @test integrator.W.dt == 0.01
+        @test integrator.u ≈ 0.2
     end
 end
 

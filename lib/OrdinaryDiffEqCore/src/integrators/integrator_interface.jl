@@ -682,13 +682,6 @@ function SciMLBase.reinit!(
     # one of them set it or terminated the integration
     if reset_dt
         integrator.dt = zero(integrator.dt)
-    elseif !integrator.opts.adaptive && !iszero(integrator.dtcache)
-        integrator.dt = integrator.tdir * abs(integrator.dtcache)
-        integrator.dtpropose = integrator.dt
-        if !isnothing(_get_W(integrator))
-            modify_dt_for_tstops!(integrator)
-            integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
-        end
     end
 
     if reinit_dae && !implicit_discrete &&
@@ -720,6 +713,10 @@ function SciMLBase.reinit!(
 
     W = _get_W(integrator)
     if !isnothing(W) && !integrator.opts.adaptive && !iszero(integrator.dtcache)
+        integrator.dt = integrator.tdir * abs(integrator.dtcache)
+        integrator.dtpropose = integrator.dt
+        modify_dt_for_tstops!(integrator)
+        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
         reinit_noise!(W, integrator.dt, integrator.u, integrator.p)
     else
         reinit_noise!(W, integrator.dt)
