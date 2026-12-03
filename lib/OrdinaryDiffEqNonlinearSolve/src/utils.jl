@@ -85,7 +85,7 @@ check_div(alg) = isdefined(alg, :check_div) ? alg.check_div : true
 isJcurrent(nlsolver::AbstractNLSolver, integrator) = integrator.t == nlsolver.cache.J_t
 # Whether `W` was built from an older Jacobian or a different `γΔt` than the current step's.
 function is_W_stale(nlsolver::AbstractNLSolver, integrator)
-    tracks_J_age(nlsolver) || return false
+    (tracks_J_age(nlsolver) && !is_always_new(nlsolver)) || return false
     (; α, γ, cache) = nlsolver
     γdt = nlsolve_f(integrator) isa DAEFunction ? α * cache.invγdt : γ * integrator.dt
     return !isJcurrent(nlsolver, integrator) || !(cache.W_γdt ≈ γdt)

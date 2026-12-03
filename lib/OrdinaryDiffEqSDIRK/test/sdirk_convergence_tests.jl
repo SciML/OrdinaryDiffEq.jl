@@ -398,3 +398,15 @@ end
         @test worst_defect <= 1.0
     end
 end
+
+@testset "ImplicitEuler accepts a first iterate from an always_new W" begin
+    tracking(u, p, t) = -100 .* (u .- cos(t)) .- sin(t)
+    tracking!(du, u, p, t) = (du .= -100 .* (u .- cos(t)) .- sin(t); nothing)
+    alg = ImplicitEuler(nlsolve = NLNewton(always_new = true))
+    iip, oop = map((true, false), (tracking!, tracking)) do inplace, f
+        solve(ODEProblem{inplace}(f, [1.0], (0.0, 20.0)), alg; abstol = 1.0e-3, reltol = 1.0e-3)
+    end
+    @test iip.retcode == ReturnCode.Success
+    @test iip.stats.naccept == oop.stats.naccept
+    @test iip.stats.nw == oop.stats.nw
+end

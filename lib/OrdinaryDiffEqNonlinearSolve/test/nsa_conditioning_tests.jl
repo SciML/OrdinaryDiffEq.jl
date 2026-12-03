@@ -1,6 +1,7 @@
 using OrdinaryDiffEqNonlinearSolve, OrdinaryDiffEqSDIRK, OrdinaryDiffEqBDF
 using NonlinearSolve, NonlinearSolveBase, SciMLBase, Test
 using ADTypes: AutoFiniteDiff, AutoForwardDiff
+using OrdinaryDiffEqCore: PIController
 using StaticArrays
 
 const NSA = OrdinaryDiffEqNonlinearSolve.NonlinearSolveAlg
@@ -186,7 +187,9 @@ end
     # SPICE-style limiting: clip each accepted move relative to the previous iterate of the
     # same stage. The clip is inactive at a root, so the converged answer is unchanged.
     prob = scalar_prob(10.0)
-    ref = solve(prob, ImplicitEuler(nlsolve = NSA()); abstol = 1.0e-6, reltol = 1.0e-6)
+    # These gains overshoot the step size, and the tight limit binds on the overshooting steps.
+    kwargs = (; abstol = 1.0e-6, reltol = 1.0e-6, controller = PIController(7 // 10, 4 // 10))
+    ref = solve(prob, ImplicitEuler(nlsolve = NSA()); kwargs...)
 
     function limited(δ, counter)
         return function (u, uprev, p, cache)
@@ -200,7 +203,7 @@ end
     loose = Ref(0)
     sol_loose = solve(
         prob, ImplicitEuler(nlsolve = NSA(; postcondition = limited(1.0e-2, loose)));
-        abstol = 1.0e-6, reltol = 1.0e-6
+        kwargs...
     )
     @test loose[] == 0
     @test sol_loose.u == ref.u
@@ -209,7 +212,7 @@ end
     tight = Ref(0)
     sol_tight = solve(
         prob, ImplicitEuler(nlsolve = NSA(; postcondition = limited(2.0e-3, tight)));
-        abstol = 1.0e-6, reltol = 1.0e-6
+        kwargs...
     )
     @test SciMLBase.successful_retcode(sol_tight)
     @test tight[] > 0
@@ -225,7 +228,10 @@ end
         prob, ImplicitEuler(nlsolve = NSA(; precondition = Gscale!));
         abstol = 1.0e-10, reltol = 1.0e-10
     )
-    ref = solve(prob, ImplicitEuler(nlsolve = NSA()); abstol = 1.0e-10, reltol = 1.0e-10)
+    # A precondition disables `W` reuse, so the reference rebuilds `W` for every stage too.
+    ref = solve(
+        prob, ImplicitEuler(nlsolve = NSA(; always_new = true)); abstol = 1.0e-10, reltol = 1.0e-10
+    )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
 
