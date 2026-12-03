@@ -37,7 +37,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u + 2
+    integrator.u = integrator.u + 2
+    return
 end
 
 rootfind = true
