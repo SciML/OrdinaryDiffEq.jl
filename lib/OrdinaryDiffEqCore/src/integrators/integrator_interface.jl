@@ -690,6 +690,7 @@ function SciMLBase.reinit!(
         integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Default)
     end
 
+    integrator.callback_finalization_started = false
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end
