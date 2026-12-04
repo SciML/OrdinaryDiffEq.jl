@@ -10,7 +10,7 @@ Random.seed!(100)
 @testset "Tstops Tests on the Interval [0, 1]" begin
     prob = prob_ode_linear
 
-    sol = solve(prob, Tsit5(), dt = 1 // 2^(6), tstops = [1 / 2])
+    sol = solve(prob, Tsit5(), dt = 1 // 2^6, tstops = [1 / 2])
     @test 1 // 2 ∈ sol.t
 
     sol = solve(prob, RK4(), dt = 1 // 3, tstops = [1 / 2], adaptive = false)
