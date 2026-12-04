@@ -92,11 +92,13 @@ function interface_v()
 end
 
 function integrators_i()
+    @time @safetestset "Exception finalization" include("Integrators_I/exception_finalization.jl")
     is_APPVEYOR && return
     @time @safetestset "Reinit Tests" include("Integrators_I/reinit_test.jl")
     @time @safetestset "Events Tests" include("Integrators_I/ode_event_tests.jl")
     @time @safetestset "Alg Events Tests" include("Integrators_I/alg_events_tests.jl")
     @time @safetestset "Discrete Callback Dual Tests" include("Integrators_I/discrete_callback_dual_test.jl")
+    @time @safetestset "Dual tstops with Float64 tspan" include("Integrators_I/dual_tstops_test.jl")
     @time @safetestset "Callback Allocation Tests" include("Integrators_I/callback_allocation_tests.jl")
     @time @safetestset "Iterator Tests" include("Integrators_I/iterator_tests.jl")
     @time @safetestset "Integrator Interface Tests" include("Integrators_I/integrator_interface_tests.jl")
@@ -190,7 +192,8 @@ function ad_group()
     activate_ad_env()
     @time @safetestset "AD Tests" include("AD/ad_tests.jl")
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
-    return @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 
 function odeinterface_group()

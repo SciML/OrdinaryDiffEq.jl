@@ -69,7 +69,8 @@ end
 condition(u, t, integrator) = t == 192.0
 function affect!(integrator)
     integrator.u[1] += 14000
-    return integrator.u[2] += 14000
+    integrator.u[2] += 14000
+    return
 end
 A = [
     -0.027671669470584172 -0.0 -0.0 -0.0 -0.0 -0.0;
