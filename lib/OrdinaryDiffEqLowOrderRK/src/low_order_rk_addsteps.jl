@@ -680,13 +680,9 @@ const LowOrderHermiteCache = Union{
 function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
     (; opts, k, tdir, tprev) = integrator
     saveat_in_step = !isempty(opts.saveat) && tdir * tprev < first(opts.saveat) < tdir * t
-    if (opts.save_on && (opts.dense || saveat_in_step)) ||
-            !isempty(opts.callback.continuous_callbacks)
-        slope = evaluate_endpoint_derivative!(integrator, cache, t)
+    if opts.dense || (opts.save_on && saveat_in_step)
+        store_endpoint_derivative!(integrator, integrator.f, cache, t)
         integrator.kshortsize = 2
-        resize!(k, 2)
-        k[2] = slope
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats)
     else
         # One slope leaves the endpoint available to addsteps! on demand.
         integrator.kshortsize = 1
@@ -695,13 +691,31 @@ function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
     return nothing
 end
 
-function evaluate_endpoint_derivative!(integrator, ::OrdinaryDiffEqConstantCache, t)
-    (; f, u, p) = integrator
+function _ode_addsteps!(integrator, f, cache::LowOrderHermiteCache, always_calc_begin, allow_calc_end, force_calc_end)
+    (; k, tprev, uprev, u, dt, p) = integrator
+    if always_calc_begin || isempty(k)
+        _ode_addsteps!(k, tprev, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end)
+    elseif force_calc_end || (allow_calc_end && length(k) < 2)
+        store_endpoint_derivative!(integrator, f, cache, integrator.t)
+    end
+    return nothing
+end
+
+function store_endpoint_derivative!(integrator, f, cache, t)
+    slope = evaluate_endpoint_derivative!(integrator, f, cache, t)
+    resize!(integrator.k, 2)
+    integrator.k[2] = slope
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats)
+    return nothing
+end
+
+function evaluate_endpoint_derivative!(integrator, f, ::OrdinaryDiffEqConstantCache, t)
+    (; u, p) = integrator
     return integrator.fsallast = f(u, p, t)
 end
 
-function evaluate_endpoint_derivative!(integrator, ::OrdinaryDiffEqMutableCache, t)
-    (; f, fsallast, u, p) = integrator
+function evaluate_endpoint_derivative!(integrator, f, ::OrdinaryDiffEqMutableCache, t)
+    (; fsallast, u, p) = integrator
     f(fsallast, u, p, t)
     return fsallast
 end

@@ -218,6 +218,35 @@ end
             @test SciMLBase.successful_retcode(sol)
             @test sol.t[end] == 0.01
             @test sol.u[end][1] ≈ 1.01 rtol = 0 atol = 4eps(1.01)
+
+            integrator = init(
+                prob, Alshina3(); dt = 1.01, adaptive = false, dense = false, calck = true
+            )
+            step!(integrator)
+            @test integrator.t == 0.01
+            nf = integrator.stats.nf
+            @test integrator(-0.495)[1] ≈ 0.505 rtol = 0 atol = 4eps(0.505)
+            @test integrator(-0.495)[1] ≈ 0.505 rtol = 0 atol = 4eps(0.505)
+            @test integrator.stats.nf == nf + 1
+        end
+
+        @testset "Dense saving resumes after an RHS parameter change" begin
+            rhs!(du, u, p, t) = (du[1] = p[]; nothing)
+            rhs(u, p, t) = [p[]]
+            callback = DiscreteCallback(
+                (u, t, integrator) -> t == 1.0,
+                integrator -> (integrator.opts.save_on = true; integrator.p[] = 8.0);
+                save_positions = (false, true)
+            )
+            prob = ODEProblem(iip ? rhs! : rhs, [0.0], (0.0, 1.0), Ref(1.0))
+            sol = solve(
+                prob, Alshina3(); dt = 1.0, adaptive = false,
+                dense = true, save_on = false, save_start = true, callback
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end][1] == 1.0
+            @test sol(0.25)[1] ≈ 0.25 rtol = 0 atol = 4eps(0.25)
+            @test sol(0.75)[1] ≈ 0.75 rtol = 0 atol = 4eps(0.75)
         end
 
         @testset "Save at a step endpoint without interpolation" begin
@@ -248,6 +277,28 @@ end
                 dense = false, save_everystep = false, callback
             )
             @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] == [0.0]
+        end
+
+        @testset "Endpoint-only continuous callback projects a step endpoint" begin
+            rhs!(du, u, p, t) = (du[1] = -sqrt(u[1]); nothing)
+            rhs(u, p, t) = [-sqrt(u[1])]
+            projections = Ref(0)
+            function project!(integrator)
+                projections[] += 1
+                return integrator.u[1] = 0.0
+            end
+            callback = ContinuousCallback(
+                (u, t, integrator) -> u[1], nothing, project!;
+                interp_points = 0, rootfind = SciMLBase.NoRootFind, save_positions = (false, false)
+            )
+            prob = ODEProblem(iip ? rhs! : rhs, [1.0], (0.0, 1.7))
+            sol = solve(
+                prob, Alshina3(); dt = 1.7, adaptive = false,
+                dense = false, save_everystep = false, callback
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test projections[] == 1
             @test sol.u[end] == [0.0]
         end
     end

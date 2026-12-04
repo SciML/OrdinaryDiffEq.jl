@@ -148,12 +148,14 @@ end
 end
 
 """
-    ode_addsteps!(k, integrator, ...)
-    ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
+    ode_addsteps!(integrator, f = integrator.f, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
 
 Ensure the stage-derivative array `k` for the current step is fully populated so
-the dense-output interpolant can be evaluated. Solver sublibraries add methods
-that compute their method-specific extra `k` stages on demand.
+the dense-output interpolant can be evaluated. This calls
+`_ode_addsteps!(integrator, f, cache, always_calc_begin, allow_calc_end, force_calc_end)`
+with the active cache. Solver sublibraries can specialize that overload to use
+the exact accepted endpoint `integrator.t` when filling a missing slope on
+demand. By default it forwards to the stage-array overload of [`_ode_addsteps!`](@ref).
 """
 @inline function ode_addsteps!(
         integrator, f = integrator.f, always_calc_begin = false,
@@ -164,27 +166,18 @@ that compute their method-specific extra `k` stages on demand.
         cache_current = cache.current
         if cache_current == 1
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[1],
+                integrator, f, cache.caches[1],
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 2
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[2],
+                integrator, f, cache.caches[2],
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         else
             @assert length(integrator.cache.caches) >= cache_current
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[cache_current],
+                integrator, f, cache.caches[cache_current],
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         end
@@ -192,62 +185,51 @@ that compute their method-specific extra `k` stages on demand.
         cache_current = cache.current
         if cache_current == 1
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache1,
+                integrator, f, cache.cache1,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 2
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache2,
+                integrator, f, cache.cache2,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 3
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache3,
+                integrator, f, cache.cache3,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 4
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache4,
+                integrator, f, cache.cache4,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 5
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache5,
+                integrator, f, cache.cache5,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 6
             _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache6,
+                integrator, f, cache.cache6,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         end
     else
         _ode_addsteps!(
-            integrator.k, integrator.tprev, integrator.uprev, integrator.u,
-            integrator.dt, f, integrator.p, cache,
-            always_calc_begin, allow_calc_end, force_calc_end
+            integrator, f, cache, always_calc_begin, allow_calc_end, force_calc_end
         )
     end
     return nothing
 end
+
+@inline function _ode_addsteps!(integrator, f, cache, always_calc_begin, allow_calc_end, force_calc_end)
+    return _ode_addsteps!(
+        integrator.k, integrator.tprev, integrator.uprev, integrator.u,
+        integrator.dt, f, integrator.p, cache,
+        always_calc_begin, allow_calc_end, force_calc_end
+    )
+end
+
 @inline function SciMLBase.addsteps!(integrator::ODEIntegrator, args...)
     return ode_addsteps!(integrator, args...)
 end
