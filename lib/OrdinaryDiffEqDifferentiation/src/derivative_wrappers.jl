@@ -240,15 +240,26 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     end
 
     config = jac_config[1]
+    backend = gpu_safe_autodiff(alg_autodiff(alg), x)
+    # Resizing a ForwardDiff preparation keeps its original chunk type.
+    if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
+            config.config isa ForwardDiff.JacobianConfig &&
+            length(x) < _unwrap_val(get_chunksize(config.config))
+        backend = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+        if f isa UJacobianWrapper
+            f = SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)
+        end
+        config = DI.prepare_jacobian(f, fx, backend, x; strict = Val(false))
+    end
 
     if integrator.iter == 1
         try
-            DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+            DI.jacobian!(f, fx, J, config, backend, x)
         catch e
             throw(FirstAutodiffJacError(e))
         end
     else
-        DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+        DI.jacobian!(f, fx, J, config, backend, x)
     end
 
     return nothing
@@ -321,20 +332,53 @@ function get_chunksize(
     return Val(N)
 end # don't degrade compile time information to runtime information
 
+# Composite differentiation defaults describe one child, so use the cache's owner.
+function cache_algorithm(integrator, cache)
+    isdefined(integrator, :cache) || return integrator.alg
+    return something(find_cache_algorithm(cache, integrator.cache, integrator.alg), integrator.alg)
+end
+
+function find_cache_algorithm(target, cache, alg)
+    cache === target && return alg
+    if cache isa OrdinaryDiffEqCore.CompositeCache
+        for (subcache, subalg) in zip(cache.caches, alg.algs)
+            owner = find_cache_algorithm(target, subcache, subalg)
+            owner === nothing || return owner
+        end
+    elseif cache isa OrdinaryDiffEqCore.DefaultCache
+        for i in 1:6
+            name = Symbol(:cache, i)
+            isdefined(cache, name) || continue
+            owner = find_cache_algorithm(target, getfield(cache, name), alg.algs[i])
+            owner === nothing || return owner
+        end
+    else
+        for name in (:nlsolver, :nlsolvers)
+            isdefined(cache, name) || continue
+            solvers = getfield(cache, name)
+            for solver in (solvers isa Union{AbstractArray, Tuple} ? solvers : (solvers,))
+                solver === target && return alg
+                isdefined(solver, :cache) && solver.cache === target && return alg
+            end
+        end
+    end
+    return nothing
+end
+
 """
     resize_jac_config!(cache, integrator)
 
-Resize the Jacobian differentiation configuration on `cache` to match a changed
-state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference
-configs for the new size.
+Resize the Jacobian differentiation configuration on `cache` to match a changed state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference configs for the new size.
+Use the differentiation settings of the algorithm that owns the cache.
 """
 function resize_jac_config!(cache, integrator)
     if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
+        alg = cache_algorithm(integrator, cache)
         uf = cache.uf
         uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
 
         # for correct FiniteDiff dirs
-        autodiff_alg = alg_autodiff(integrator.alg)
+        autodiff_alg = alg_autodiff(alg)
         if autodiff_alg isa AutoFiniteDiff
             ad_right = SciMLBase.@set autodiff_alg.dir = 1
             ad_left = SciMLBase.@set autodiff_alg.dir = -1
@@ -360,14 +404,15 @@ end
 """
     resize_grad_config!(cache, integrator)
 
-Resize the time-derivative differentiation configuration on `cache` to match a
-changed state length.
+Resize the time-derivative differentiation configuration on `cache` to match a changed state length.
+Use the differentiation settings of the algorithm that owns the cache.
 """
 function resize_grad_config!(cache, integrator)
     if !isnothing(cache.grad_config) && !isnothing(cache.grad_config[1])
+        alg = cache_algorithm(integrator, cache)
 
         # for correct FiniteDiff dirs
-        autodiff_alg = ADTypes.dense_ad(alg_autodiff(integrator.alg))
+        autodiff_alg = ADTypes.dense_ad(alg_autodiff(alg))
         if autodiff_alg isa AutoFiniteDiff
             ad_right = SciMLBase.@set autodiff_alg.dir = 1
             ad_left = SciMLBase.@set autodiff_alg.dir = -1

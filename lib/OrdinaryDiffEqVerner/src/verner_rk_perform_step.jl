@@ -1,3 +1,13 @@
+# The eager extra stages live in integrator.k rather than the solver cache.
+@inline function resize_verner_extra_stages!(k, stages, rate)
+    if axes(k[first(stages)]) != axes(rate)
+        for stage in stages
+            k[stage] = similar(rate)
+        end
+    end
+    return nothing
+end
+
 function initialize!(integrator, cache::Vern6ConstantCache)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -209,6 +219,7 @@ end
                 accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 10:12, cache.k1)
         (; c10, a1001, a1004, a1005, a1006, a1007, a1008, a1009, c11, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, c12, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab.extra
         (; tmp) = cache
         @.. broadcast = false thread = thread tmp = uprev +
@@ -506,6 +517,7 @@ end
                 accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 11:16, cache.k1)
         (; tmp) = cache
         @OnDemandTableauExtract Vern7ExtraStages T T2
         @.. broadcast = false thread = thread tmp = uprev +
@@ -912,6 +924,7 @@ end
                 accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 14:21, cache.k1)
         (; c14, a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, c15, a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514, c16, a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615, c17, a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716, c18, a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817, c19, a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917, c20, a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017, c21, a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117) = cache.tab.extra
         (; tmp) = cache
         @.. broadcast = false thread = thread tmp = uprev +
@@ -1415,6 +1428,7 @@ end
                 accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 11:20, cache.k1)
         (; tmp) = cache
         @OnDemandTableauExtract Vern9ExtraStages T T2
         @.. broadcast = false thread = thread tmp = uprev +

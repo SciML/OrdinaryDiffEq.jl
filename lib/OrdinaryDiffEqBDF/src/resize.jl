@@ -15,21 +15,13 @@ function resize_bdf_buffers_zeroed!(buffers, i)
     return nothing
 end
 
-function resize_fbdf_nlsolver!(integrator, cache::FBDFCache, i)
-    nlsolver = cache.nlsolver
-    resize!(nlsolver, integrator, i)
-    nlsolver.alg isa NLNewton && resize!(nlsolver.cache.linsolve, i)
-    isnewton(nlsolver) && (nlsolver.cache.firstcall = true)
-    return nothing
-end
-
 function resize_non_user_cache!(
         integrator::OrdinaryDiffEqCore.ODEIntegrator,
         cache::FBDFCache, i::Int
     )
     resize!(integrator.u, i)
     resize!(integrator.uprev, i)
-    resize_fbdf_nlsolver!(integrator, cache, i)
+    resize_nlsolver!(integrator, cache, i)
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)
     resize_bdf_buffers!(cache.dense, i)
@@ -56,6 +48,14 @@ function resize_non_user_cache!(
     cache.prevorder = 1
     cache.nconsteps = 0
     cache.consfailcnt = 0
+    integrator.derivative_discontinuity = true
+    return nothing
+end
+
+function resize_non_user_cache!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator,
+        cache::SBDFCache, i::Int
+    )
     integrator.derivative_discontinuity = true
     return nothing
 end

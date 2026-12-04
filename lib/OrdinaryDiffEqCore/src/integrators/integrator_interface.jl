@@ -313,18 +313,23 @@ for AlgType in (StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm)
 end
 
 function full_cache(integrator::ODEIntegrator)
-    # for DefaultCache, we need to make sure to initialize all the caches in case they get switched to later
-    if integrator.cache isa DefaultCache
-        (; alg, cache) = integrator
-        algs = alg.algs
-        init_ith_default_cache(cache, algs, 1)
-        init_ith_default_cache(cache, algs, 2)
-        init_ith_default_cache(cache, algs, 3)
-        init_ith_default_cache(cache, algs, 4)
-        init_ith_default_cache(cache, algs, 5)
-        init_ith_default_cache(cache, algs, 6)
-    end
-    return full_cache(integrator.cache)
+    return full_cache_for_alg(integrator.cache, integrator.alg)
+end
+full_cache_for_alg(cache, alg) = full_cache(cache)
+full_cache_for_alg(cache::Union{CompositeCache, DefaultCache}, alg) = full_cache(cache, alg)
+function full_cache(cache::CompositeCache, alg::CompositeAlgorithm)
+    return Iterators.flatten(map(full_cache_for_alg, cache.caches, alg.algs))
+end
+function full_cache(cache::DefaultCache, alg::CompositeAlgorithm)
+    algs = alg.algs
+    init_ith_default_cache(cache, algs, 1)
+    init_ith_default_cache(cache, algs, 2)
+    init_ith_default_cache(cache, algs, 3)
+    init_ith_default_cache(cache, algs, 4)
+    init_ith_default_cache(cache, algs, 5)
+    init_ith_default_cache(cache, algs, 6)
+    caches = (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+    return Iterators.flatten(map(full_cache_for_alg, caches, algs))
 end
 function full_cache(cache::CompositeCache)
     return Iterators.flatten(full_cache(c) for c in cache.caches)
@@ -355,13 +360,7 @@ end
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator
 
-    for c in full_cache(integrator)
-        # Skip nothings which may exist in the cache since extra variables
-        # may be required for things like units
-        c !== nothing && resize!(c, i)
-    end
-    !isnothing(integrator.fsalfirst) && resize!(integrator.fsalfirst, i)
-    !isnothing(integrator.fsallast) && resize!(integrator.fsallast, i)
+    foreach_unique_state_buffer(c -> resize!(c, i), integrator)
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
@@ -426,7 +425,6 @@ function addat_non_user_cache!(integrator::ODEIntegrator, cache::CompositeCache,
     return
 end
 
-# `full_cache(integrator)` builds every sub-cache before any resize reaches these.
 function default_subcaches(cache::DefaultCache)
     return ntuple(Val(6)) do i
         field = Symbol(:cache, i)
@@ -434,8 +432,21 @@ function default_subcaches(cache::DefaultCache)
     end
 end
 
-# Only the default solver's composite algorithm builds a `DefaultCache`. Restricting the
-# integrator type keeps these methods from overlapping the SDE integrator methods.
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache::CompositeCache, i::Int)
+    for subcache in cache.caches
+        resize_nlsolver!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache::DefaultCache, i::Int)
+    for subcache in default_subcaches(cache)
+        subcache === nothing || resize_nlsolver!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+# Restricting the integrator type keeps these methods from overlapping the SDE integrator methods.
 const DefaultSolverIntegrator = ODEIntegrator{<:OrdinaryDiffEqCompositeAlgorithm}
 
 function resize_non_user_cache!(integrator::DefaultSolverIntegrator, cache::DefaultCache, i)
@@ -478,7 +489,10 @@ end
 function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
     seen = Any[]
     for c in Iterators.flatten(
-            (full_cache(integrator), (integrator.fsalfirst, integrator.fsallast))
+            (
+                full_cache(integrator),
+                (integrator.u, integrator.uprev, integrator.uprev2, integrator.fsalfirst, integrator.fsallast),
+            )
         )
         (c === nothing || any(s -> s === c, seen)) && continue
         push!(seen, c)
@@ -505,29 +519,61 @@ end
 function appended_range(integrator, idxs)
     n = length(integrator.u)
     r = (n + 1):(n + length(idxs))
-    vec(collect(idxs)) == r ||
-        throw(ArgumentError("`addat!` appends components, so `idxs` must be $r, got $idxs"))
+    valid = all(zip(idxs, r)) do (idx, expected)
+        return idx isa Integer && !(idx isa Bool) && idx == expected
+    end
+    valid || throw(ArgumentError("`addat!` appends components, so `idxs` must be $r, got $idxs"))
     return r
 end
 
 # The next step starts from the step history, so it gets `val` as well.
 function set_added_components!(integrator, r, val)
-    cache = integrator.cache
-    uprev3 = hasfield(typeof(cache), :uprev3) ? cache.uprev3 : nothing
-    for v in (integrator.u, integrator.uprev, integrator.uprev2, uprev3)
+    for v in (integrator.u, integrator.uprev, integrator.uprev2)
+        v isa AbstractArray && (v[r] .= val)
+    end
+    set_added_step_history!(integrator.cache, r, val)
+    return nothing
+end
+
+function set_added_step_history!(cache, r, val)
+    for name in (:uprev2, :uprev3, :uprev4)
+        isdefined(cache, name) || continue
+        v = getfield(cache, name)
         v isa AbstractArray && (v[r] .= val)
     end
     return nothing
 end
 
-"""
-    addat!(integrator::ODEIntegrator, idxs, val = zero(eltype(integrator.u)))
+function set_added_step_history!(cache::CompositeCache, r, val)
+    for subcache in cache.caches
+        set_added_step_history!(subcache, r, val)
+    end
+    return nothing
+end
 
-Append `length(idxs)` components at the contiguous range immediately after the current state.
-`val` may be a scalar or an array broadcastable to the new entries. The state and step
-history are updated before solver caches are rebuilt.
+function set_added_step_history!(cache::DefaultCache, r, val)
+    for subcache in default_subcaches(cache)
+        subcache === nothing || set_added_step_history!(subcache, r, val)
+    end
+    return nothing
+end
+
 """
-function addat!(integrator::ODEIntegrator, idxs, val = zero(eltype(integrator.u)))
+    addat!(integrator::ODEIntegrator, idxs)
+    addat!(integrator::ODEIntegrator, idxs, val)
+
+Append `length(idxs)` components to a resizable integrator.
+With two arguments, only the number of indices is used and the new components start at zero.
+With three arguments, `idxs` must name the consecutive integer indices immediately after the current state.
+`val` may be a scalar or an array broadcastable to the new entries.
+The state and step history are updated before solver caches are rebuilt.
+"""
+function addat!(integrator::ODEIntegrator, idxs)
+    n = length(integrator.u)
+    return addat!(integrator, (n + 1):(n + length(idxs)), zero(eltype(integrator.u)))
+end
+
+function addat!(integrator::ODEIntegrator, idxs, val)
     r = appended_range(integrator, idxs)
     isempty(r) && return nothing
     # Converting first means a bad `val` throws before any buffer is grown.

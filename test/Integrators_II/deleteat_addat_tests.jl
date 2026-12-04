@@ -1,7 +1,9 @@
 using OrdinaryDiffEq, OrdinaryDiffEqSDIRK, Test
-using OrdinaryDiffEqBDF: FBDFCache
-using OrdinaryDiffEqCore: default_subcaches, full_cache
-using ADTypes: AutoForwardDiff, AutoSparse
+using OrdinaryDiffEqBDF: FBDFCache, SBDF2, SBDF4
+using OrdinaryDiffEqCore: CompositeAlgorithm, default_subcaches, full_cache
+using ADTypes: AutoForwardDiff, AutoFiniteDiff, AutoSparse
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
+using NonlinearSolve: NewtonRaphson
 using SparseConnectivityTracer: TracerLocalSparsityDetector
 using SparseMatrixColorings: GreedyColoringAlgorithm
 
@@ -99,15 +101,15 @@ end
 @testset "addat! only appends" begin
     integ = init(ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0), [1.0, 2.0]), Tsit5())
     step!(integ)
-    @test_throws ArgumentError addat!(integ, 1:1)
-    @test_throws ArgumentError addat!(integ, [3, 5])
+    @test_throws ArgumentError addat!(integ, 1:1, 2.0)
+    @test_throws ArgumentError addat!(integ, [3, 5], 2.0)
     @test_throws DimensionMismatch addat!(integ, 3:4, [1.0, 2.0, 3.0])
     @test_throws DimensionMismatch addat!(integ, 3:4, [1.0 2.0])
     @test_throws InexactError addat!(integ, 3:3, 1.0im)
     @test length(integ.u) == 2
     addat!(integ, Int[])
     @test length(integ.u) == 2
-    addat!(integ, 3)
+    addat!(integ, 1)
     @test length(integ.u) == 3
 end
 
@@ -123,7 +125,7 @@ end
     @test iszero(sol.u[end][7:8])
 end
 
-@testset "addat! writes values before sparse Jacobian preparation" begin
+@testset "addat! writes values before sparse Jacobian preparation with $nalgs methods" for nalgs in (0, 2, 6)
     checked_f!(du, u, p, t) = (
         any(x -> x <= 0, u) && throw(DomainError(u));
         du .= -u;
@@ -136,12 +138,18 @@ end
             coloring_algorithm = GreedyColoringAlgorithm()
         )
     )
-    integ = init(ODEProblem(checked_f!, [1.0, 1.0, 1.0], (0.0, 1.0)), alg)
+    if nalgs != 0
+        alg = CompositeAlgorithm(ntuple(k -> k == 1 ? alg : k == nalgs ? Rodas5P(autodiff = AutoFiniteDiff()) : Tsit5(), nalgs), integ -> 1)
+    end
+    integ = init(ODEProblem(checked_f!, [1.0, 1.0, 1.0], (0.0, 1.0)), alg; abstol = 1.0e-10, reltol = 1.0e-10)
     integ.u[3] = -99.0
     deleteat!(integ, 3)
     addat!(integ, 3, 2.0)
     @test integ.u == [1.0, 1.0, 2.0]
     @test all(v -> v[3] == 2.0, step_history(integ))
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [1.0, 1.0, 2.0] .* exp(-1) rtol = 1.0e-7
 end
 
 @testset "default cache hooks tolerate uninitialized sub-caches" begin
@@ -195,18 +203,127 @@ end
         ("resize!", 52, 54, integ -> (resize!(integ, 54); integ.u[53:54] .= 1.0)),
         ("deleteat!", 54, 52, integ -> deleteat!(integ, 53:54)),
     )
-    p = fill(0.5, n + 2)
-    p[(end - 1):end] .= 2000.0
-    prob = ODEProblem(decay_prefix!, ones(n), (0.0, 0.002), p)
+    p = fill(2000.0, n + 2)
+    prob = ODEProblem(decay_prefix!, ones(n), (0.0, 0.2), p)
     cb = DiscreteCallback(
-        (u, t, integ) -> t >= 0.001 && length(u) == n,
+        (u, t, integ) -> t >= 0.1 && length(u) == n,
         integ -> change!(integ);
         save_positions = (false, false)
     )
     sol = solve(
         prob, DefaultODEAlgorithm(stiffalgfirst = true);
-        callback = cb, tstops = [0.001], abstol = 1.0e-8, reltol = 1.0e-8
+        callback = cb, tstops = [0.1], abstol = 1.0e-8, reltol = 1.0e-8
     )
     @test sol.retcode == ReturnCode.Success
     @test length(sol.u[end]) == target
+    @test any(k -> sol.t[k] > 0.1 && sol.alg_choice[k] in (5, 6), eachindex(sol.t))
+end
+
+@testset "addat! grows the direct FBDF state" begin
+    integ = init(ODEProblem(decay!, ones(3), (0.0, 1.0), 1.0), FBDF(); abstol = 1.0e-10, reltol = 1.0e-10)
+    addat!(integ, 4, 2.0)
+    @test integ.u == integ.uprev == [1.0, 1.0, 1.0, 2.0]
+    solve!(integ)
+    @test integ.u ≈ [1.0, 1.0, 1.0, 2.0] .* exp(-1) rtol = 1.0e-7
+end
+
+@testset "addat! initializes step history with $(nameof(typeof(subalg))) and $nalgs methods" for (subalg, nalgs) in ((Trapezoid(), 2), (Trapezoid(), 6), (SBDF4(), 0))
+    choice = Ref(2)
+    alg = subalg isa Trapezoid ? CompositeAlgorithm(ntuple(k -> k == 6 ? Trapezoid(autodiff = AutoFiniteDiff()) : isodd(k) ? Tsit5() : subalg, nalgs), integ -> choice[]) : subalg
+    zero_rate!(du, u, p, t) = fill!(du, 0)
+    integ = init(SplitODEProblem(decay!, zero_rate!, ones(3), (0.0, 1.0), 1.0), alg; dt = 1 / 64, adaptive = false)
+    full_cache(integ)
+    history = nalgs == 2 ? (integ.cache.caches[2].uprev3,) :
+        nalgs == 6 ? (integ.cache.cache2.uprev3, integ.cache.cache4.uprev3, integ.cache.cache6.uprev3) :
+        (integ.cache.uprev2, integ.cache.uprev3, integ.cache.uprev4)
+    foreach(v -> v[3] = -99.0, history)
+    deleteat!(integ, 3)
+    addat!(integ, 3:4, [2.0, 3.0])
+    @test all(v -> v[3:4] == [2.0, 3.0], history)
+    if subalg isa Trapezoid
+        if nalgs == 6
+            step!(integ)
+            choice[] = 6
+        end
+        solve!(integ)
+        @test integ.u ≈ [1.0, 1.0, 2.0, 3.0] .* exp(-1) rtol = 1.0e-3
+    end
+end
+
+@testset "composite nonlinear resize with $(nameof(typeof(nlsolve)))" for nlsolve in (NLNewton(), NonlinearSolveAlg(NewtonRaphson()))
+    ad = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = TracerLocalSparsityDetector(),
+        coloring_algorithm = GreedyColoringAlgorithm()
+    )
+    alg = CompositeAlgorithm(
+        (Trapezoid(autodiff = ad, nlsolve = nlsolve), Trapezoid(autodiff = AutoFiniteDiff(), nlsolve = nlsolve)),
+        integ -> 1
+    )
+    integ = init(ODEProblem(decay!, ones(3), (0.0, 0.1), 1.0), alg; dt = 0.001, adaptive = false, abstol = 1.0e-10, reltol = 1.0e-10)
+    resize!(integ, length(integ.u))
+    step!(integ)
+    @test integ.t == 0.001
+    added_at = integ.t
+    addat!(integ, 4, 2.0)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [fill(exp(-0.1), 3); 2exp(-(0.1 - added_at))] rtol = 1.0e-6
+end
+
+@testset "SBDF restarts its explicit derivative and multistep history after append" begin
+    dt = 1 / 64
+    for alg in (SBDF2(), SBDF4()), warm_steps in (0, 4)
+        prob = SplitODEProblem(decay!, decay!, [1.0, 1.0, 1.0, 100.0], (0.0, 8dt), 1.0)
+        integ = init(prob, alg; dt, adaptive = false)
+        for _ in 1:warm_steps
+            step!(integ)
+        end
+        deleteat!(integ, 4)
+        addat!(integ, 4, 2.0)
+        reference = init(remake(prob; u0 = copy(integ.u), tspan = (integ.t, 8dt)), alg; dt, adaptive = false)
+        step!(integ)
+        step!(reference)
+        @test integ.u ≈ reference.u rtol = 1.0e-9
+        solve!(integ)
+        solve!(reference)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ reference.u rtol = 1.0e-9
+    end
+end
+
+@testset "Shrinking below the original ForwardDiff chunk size" begin
+    implicit!(du, u, p, t) = (du .= -u .^ 2; nothing)
+    dt = 1 / 64
+    alg = SBDF4()
+    prob = SplitODEProblem(implicit!, decay!, [0.25, 0.5], (0.0, 6dt), 1.0)
+    integ = init(prob, alg; dt, adaptive = false)
+    for _ in 1:4
+        step!(integ)
+    end
+    deleteat!(integ, 2)
+    reference = solve(remake(prob; u0 = copy(integ.u), tspan = (integ.t, 6dt)), alg; dt, adaptive = false)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ reference.u[end] rtol = 1.0e-9
+
+    callback = DiscreteCallback((u, t, integ) -> t == 0.25, integ -> deleteat!(integ, 2:4))
+    prob = ODEProblem(implicit!, ones(4), (0.0, 0.5))
+    sol = solve(
+        prob, Rodas5P(autodiff = AutoForwardDiff(chunksize = 4));
+        callback, tstops = [0.25], abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ [1 / 1.5] rtol = 1.0e-8
+end
+
+@testset "Vern7 interpolates saved intervals across an append" for lazy in (Val(true), Val(false))
+    callback = DiscreteCallback(
+        (u, t, integ) -> t == 0.5 && length(u) == 2,
+        integ -> addat!(integ, 3, 3.0)
+    )
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0), 1.0)
+    sol = solve(prob, Vern7(; lazy); callback, tstops = [0.5], abstol = 1.0e-10, reltol = 1.0e-10)
+    @test sol.retcode == ReturnCode.Success
+    @test sol(0.25) ≈ [1.0, 2.0] .* exp(-0.25) rtol = 1.0e-8
+    @test sol(0.75) ≈ exp(-0.75) .* [1.0, 2.0, 3exp(0.5)] rtol = 1.0e-8
 end

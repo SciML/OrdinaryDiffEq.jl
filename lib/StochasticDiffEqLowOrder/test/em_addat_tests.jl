@@ -11,9 +11,10 @@ new_integrator(u0 = [1.0, 2.0]) = init(SDEProblem(f!, g!, u0, (0.0, 1.0)), EM();
     integ = new_integrator()
     addat!(integ, 3:3, [1.0])
     @test integ.u[3] == integ.uprev[3] == 1.0
+    drifted = 1.0 - 0.5 * integ.dt
+    expected = drifted + 0.1 * drifted * integ.W.dW[3]
     step!(integ)
-    # One EM step: u = uprev + dt * f(uprev) + g(uprev) * dW
-    @test abs(integ.u[3] - (1.0 - 0.5 / 64)) < 0.1
+    @test integ.u[3] ≈ expected
 end
 
 @testset "EM keeps a zero added component at zero" begin
@@ -21,7 +22,9 @@ end
     step!(integ)
     # Shrinking keeps a Vector's contents, so without a fill the old value comes back.
     deleteat!(integ, 3)
-    addat!(integ, 3:3)
+    pending_noise = copy(integ.W.dW)
+    addat!(integ, 1)
+    @test integ.W.dW[1:2] == pending_noise
     @test integ.u[3] == integ.uprev[3] == 0.0
     solve!(integ)
     @test integ.u[3] == 0.0
