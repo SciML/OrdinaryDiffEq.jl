@@ -1,5 +1,58 @@
 using SciMLTesting, DiffEqBase, Aqua, Test
 
+# Internal (non-`public`) names of upstream packages that DiffEqBase genuinely
+# needs and that have no public replacement yet.
+const QUALIFIED_NONPUBLIC = (
+    # Base / Base.Experimental / Base.FastMath / Base.Iterators internals
+    :Experimental, Symbol("@max_methods"), :_nt_names, :diff_names,
+    :promote_op, :structdiff, :FastMath, :sqrt_fast, :Zip,
+    # StaticArraysCore — owner-internal, no public alternative
+    :StaticArray,
+    # SciMLBase internals with no public replacement yet
+    :diagnose_symbolic_instability, :has_mtk_sys,
+    :log_numerical_instability, :report_integrator_failure,
+    # DiffEqBase's own hooks, which its extensions overload and call
+    :NoRecompileArgumentError, :UNITLESS_ABS2, :_rate_prototype,
+    :_solve_adjoint, :_solve_forward, :solve_up,
+    # AD, array and unit types and rule APIs that the extensions dispatch on or
+    # call; their owners declare no public equivalent
+    :Dual, :Partials, :Tag, :partials, :value,
+    Symbol("@grad"), :TrackedArray, :TrackedReal, :data, :track,
+    :AbstractSparseMatrixCSC, :AbstractQuantity,
+)
+
+# Internal (non-`public`) names imported from upstream packages.
+const IMPORTED_NONPUBLIC = (
+    # SciMLBase internals genuinely needed by solve/remake
+    # machinery, plus the error types it throws; many are
+    # additionally part of the downstream `DiffEqBase.X` namespace
+    # contract (see above).
+    :__sum, :_reshape, :_vec, :allowedkeywords, :anyeltypedual,
+    :checkkwargs, :eltypedual,
+    :extract_alg, :get_concrete_du0, :has_Wfact, :has_Wfact_t,
+    :has_colorvec, :has_kwargs, :isconcretedu0,
+    :plot_indices, :solution_new_tslocation, :sse, :totallength,
+    :undefined_exports, :unwrap_cache, :DualEltypeChecker,
+    :ComplexSupportError, :ComplexTspanError,
+    :DISCRETE_INPLACE_DEFAULT, :DISCRETE_OUTOFPLACE_DEFAULT,
+    :DirectAutodiffError,
+    :GenericNumberTypeError,
+    :LateBindingTstopsNotSupportedError,
+    :NaNTspanError, :NoDefaultAlgorithmError,
+    :NoTspanError, :NoiseSizeIncompatibilityError,
+    :NonConcreteEltypeError, :NonNumberEltypeError, :NonSolverError,
+    :ProblemSolverPairingError,
+    # SciMLOperators — owner-internal, imported downstream via
+    # `using DiffEqBase: DEFAULT_UPDATE_FUNC`
+    :DEFAULT_UPDATE_FUNC,
+    # FunctionWrappers — owner-internal, no public alternative
+    :FunctionWrapper,
+    # DiffEqBase's own hooks and bindings, imported by its extensions
+    :FunctionWrappersWrappers, :INFINITE_OR_GIANT, :_promote_tspan,
+    :has_continuous_callback, :hasdualpromote, :promote_tspan_tstops,
+    :solve_up, :wrapfun_dae_iip, :wrapfun_iip_opaque,
+)
+
 run_qa(
     DiffEqBase;
     # `@reexport using SciMLBase` deliberately reexports SciMLBase's public API.
@@ -72,49 +125,8 @@ run_qa(
                 :MessageLevel, :Standard,
             ),
         ),
-        # Internal (non-`public`) names of upstream packages that DiffEqBase
-        # genuinely needs and that have no public replacement yet.
-        all_qualified_accesses_are_public = (;
-            ignore = (
-                # Base / Base.Experimental / Base.FastMath / Base.Iterators internals
-                :Experimental, Symbol("@max_methods"), :_nt_names, :diff_names,
-                :promote_op, :structdiff, :FastMath, :sqrt_fast, :Zip,
-                # StaticArraysCore — owner-internal, no public alternative
-                :StaticArray,
-                # SciMLBase internals with no public replacement yet
-                :diagnose_symbolic_instability, :has_mtk_sys,
-                :log_numerical_instability, :report_integrator_failure,
-            ),
-        ),
-        # Internal (non-`public`) names imported from upstream packages.
-        all_explicit_imports_are_public = (;
-            ignore = (
-                # SciMLBase internals genuinely needed by solve/remake
-                # machinery, plus the error types it throws; many are
-                # additionally part of the downstream `DiffEqBase.X` namespace
-                # contract (see above).
-                :__sum, :_reshape, :_vec, :allowedkeywords, :anyeltypedual,
-                :checkkwargs, :eltypedual,
-                :extract_alg, :get_concrete_du0, :has_Wfact, :has_Wfact_t,
-                :has_colorvec, :has_kwargs, :isconcretedu0,
-                :plot_indices, :solution_new_tslocation, :sse, :totallength,
-                :undefined_exports, :unwrap_cache, :DualEltypeChecker,
-                :ComplexSupportError, :ComplexTspanError,
-                :DISCRETE_INPLACE_DEFAULT, :DISCRETE_OUTOFPLACE_DEFAULT,
-                :DirectAutodiffError,
-                :GenericNumberTypeError,
-                :LateBindingTstopsNotSupportedError,
-                :NaNTspanError, :NoDefaultAlgorithmError,
-                :NoTspanError, :NoiseSizeIncompatibilityError,
-                :NonConcreteEltypeError, :NonNumberEltypeError, :NonSolverError,
-                :ProblemSolverPairingError,
-                # SciMLOperators — owner-internal, imported downstream via
-                # `using DiffEqBase: DEFAULT_UPDATE_FUNC`
-                :DEFAULT_UPDATE_FUNC,
-                # FunctionWrappers — owner-internal, no public alternative
-                :FunctionWrapper,
-            ),
-        ),
+        all_qualified_accesses_are_public = (; ignore = QUALIFIED_NONPUBLIC),
+        all_explicit_imports_are_public = (; ignore = IMPORTED_NONPUBLIC),
     ),
 )
 
@@ -144,11 +156,17 @@ end
 
 # The weak dependencies are loaded after the package-wide checks so that those
 # see DiffEqBase without extensions.
-import ChainRulesCore, Measurements, Tracker
+import ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+    GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
+    SparseArrays, Tracker, Unitful
 using ExplicitImports
 
 @testset "Extension import ownership" begin
-    @testset "$(nameof(pkg))" for pkg in (ChainRulesCore, Measurements, Tracker)
+    @testset "$(nameof(pkg))" for pkg in (
+            ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+            GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
+            SparseArrays, Tracker, Unitful,
+        )
         ext = Base.get_extension(DiffEqBase, Symbol(:DiffEqBase, nameof(pkg), :Ext))
         @test ext !== nothing
         @test check_no_implicit_imports(ext) === nothing
@@ -157,6 +175,11 @@ using ExplicitImports
         @test check_all_qualified_accesses_via_owners(ext) === nothing
         if pkg === Measurements
             @test check_all_qualified_accesses_are_public(ext; from = (Measurements,)) === nothing
+        end
+        # Julia 1.10 has no `public` declarations to check against.
+        @static if VERSION >= v"1.11"
+            @test check_all_qualified_accesses_are_public(ext; ignore = QUALIFIED_NONPUBLIC) === nothing
+            @test check_all_explicit_imports_are_public(ext; ignore = IMPORTED_NONPUBLIC) === nothing
         end
     end
 end

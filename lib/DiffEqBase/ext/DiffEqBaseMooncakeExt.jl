@@ -1,6 +1,7 @@
 module DiffEqBaseMooncakeExt
 
-using DiffEqBase, Mooncake
+import DiffEqBase
+import Mooncake
 using DiffEqBase: SciMLBase
 using SciMLBase: ADOriginator, ChainRulesOriginator, MooncakeOriginator
 import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
@@ -12,8 +13,8 @@ import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
     MinimalCtx,
     Tuple{
         typeof(DiffEqBase.solve_up),
-        DiffEqBase.AbstractDEProblem,
-        Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm},
+        SciMLBase.AbstractDEProblem,
+        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
         Any,
         Any,
         Any,
@@ -26,8 +27,8 @@ import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
     MinimalCtx,
     Tuple{
         typeof(DiffEqBase.solve_up),
-        DiffEqBase.AbstractDEProblem,
-        Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm},
+        SciMLBase.AbstractDEProblem,
+        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
         Any,
         Any,
     },
