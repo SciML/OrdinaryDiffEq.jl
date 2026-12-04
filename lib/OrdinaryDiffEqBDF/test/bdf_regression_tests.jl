@@ -403,13 +403,14 @@ end
 
 @testset "DFBDF cold start: differential state whose increment vanishes (#4791)" begin
     # du = t - c + ϵ: the BDF1 step from t₁ to c has u - uprev = (c - t₁)ϵ ≈ 0, but a
-    # local error of (c - t₁)²/2, which the explicit-Euler correction z/2 equals. The
-    # nonlinear residual has the same solution; at t = 0 it also vanishes at du = ϵ.
+    # local error of (c - t₁)²/2, which is half the explicit-Euler defect.
+    # The nonlinear residual is strictly increasing in du and has the same root.
     tol = 1.0e-6
     c = 1.0
     for ϵ in (2.0^-19, 0.0)
         turn(du, t) = du - ϵ - (t - c)
-        residuals = (turn, (du, t) -> turn(du, t) * ((c - t) * (du - ϵ) - t))
+        nonlinear_turn(du, t) = turn(du, t) + turn(du, t)^3 / 100
+        residuals = (turn, nonlinear_turn)
         U(t) = t^2 / 2 - (c - ϵ) * t
         for r in residuals, iip in (true, false), differential_vars in ([true], nothing),
                 restart in (false, true)

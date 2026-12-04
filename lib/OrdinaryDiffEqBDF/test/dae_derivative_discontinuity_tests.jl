@@ -93,9 +93,9 @@ step!(int4)
     @test int6.u[1] + int6.u[2] + int6.u[3] ≈ 1.0 atol = 1.0e-10
 
     # Callback path after the first step still reinitializes (and must not
-    # double-count in the following loopheader!). CheckInit checks the BDF du, whose
-    # residual is only at the Newton tolerance, so it runs with a tight one.
+    # double-count in the following loopheader!).
     for (alg, initalg) in (
+            (DFBDF(), DiffEqBase.CheckInit()),
             (DFBDF(), BrownFullBasicInit()),
             (DFBDF(nlsolve = NLNewton(κ = 1.0e-6)), DiffEqBase.CheckInit()),
         )
