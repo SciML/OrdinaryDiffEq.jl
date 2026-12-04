@@ -117,6 +117,8 @@ function nlsolve!(
     ) where {NL <: AbstractNLSolver}
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
+    uses_linesearch = nlsolver isa NLSolver{<:NLNewton} &&
+        !(relax(nlsolver) isa Union{Nothing, Number})
     @label REDO
     # Initialize γW for JET
     γW = one(integrator.dt)
@@ -145,7 +147,7 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    nlsolver.status = check_div′ ? Divergence : Convergence
+    nlsolver.status = check_div′ || uses_linesearch ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
@@ -258,8 +260,13 @@ function nlsolve!(
                 )
             )
         )
-        if (iter == 1 && ndz < 1.0e-5) ||
-                (check_η_convergence && η >= zero(η) && η * ndz < κ)
+        converged = (iter == 1 && ndz < 1.0e-5) ||
+            (check_η_convergence && η >= zero(η) && η * ndz < κ)
+        # The damped ratio bounds the full ratio when the numerator grows and the denominator shrinks.
+        if converged && (
+                !uses_linesearch || ndz <= one(ndz) ||
+                    (step_ndz >= ndz && step_ndzprev <= ndzprev)
+            )
             @SciMLMessage(
                 lazy"Newton iteration converged in $(iter) iterations: η = $(η), ndz = $(ndz)",
                 integrator.opts.verbose, :newton_iterations

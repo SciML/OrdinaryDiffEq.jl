@@ -858,6 +858,24 @@ end
 
     step_ndz = ndz
     if !fixed_relaxation
+        if ndz <= one(ndz)
+            trial = cache.lsweight
+            @.. trial = z - dz
+            if trial == z
+                # A rank-deficient solve can return a zero correction to a nonzero stage RHS.
+                stage_rhs = _restructure_state(trial, b)
+                @.. trial = stage_rhs / invγdt
+                calculate_residuals!(
+                    atmp, trial, uprev, ustep, opts.abstol, opts.reltol,
+                    opts.internalnorm, t
+                )
+                defect = opts.internalnorm(atmp, t)
+                if !(defect <= one(defect))
+                    failure = oftype(ndz, Inf)
+                    return failure, failure
+                end
+            end
+        end
         relax!(dz, nlsolver, integrator, f)
         ustep = if isdae
             _uprev = get_dae_uprev(integrator, uprev)

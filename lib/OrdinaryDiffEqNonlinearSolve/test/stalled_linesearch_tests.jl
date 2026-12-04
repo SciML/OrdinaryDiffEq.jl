@@ -2,6 +2,49 @@ using OrdinaryDiffEqNonlinearSolve: NLNewton
 using OrdinaryDiffEqSDIRK, DiffEqBase, LineSearches, LinearAlgebra, Test
 using OrdinaryDiffEqBDF: DImplicitEuler, QNDF, QBDF
 
+@testset "Rank-deficient Newton correction" begin
+    rhs!(du, u, p, t) = (du[1] = u[1] - p - (1 + u[1]^2))
+    jac!(J, u, p, t) = (J[1, 1] = 1 - 2u[1])
+    alg = ImplicitEuler(
+        nlsolve = NLNewton(relax = BackTracking(), always_new = true, max_iter = 50)
+    )
+    for x in (0.2, 0.1)
+        prob = ODEProblem(ODEFunction(rhs!; jac = jac!), [x], (0.0, 1.0), x)
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol = 0.0)
+        @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure
+    end
+
+    linear!(du, u, p, t) = (du[1] = -u[1])
+    predictor!(u, uprev, p, t, dt) = (u[1] = uprev[1] / 2)
+    prob = ODEProblem(linear!, [1.0], (0.0, 1.0))
+    alg = ImplicitEuler(
+        nlsolve = NLNewton(relax = BackTracking(), always_new = true, predictor = predictor!)
+    )
+    sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol = 0.0)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] == [0.5]
+end
+
+@testset "Shrinking Newton line-search steps" begin
+    rhs!(du, u, p, t) = (du[1] = -u[1])
+    rhs(u, p, t) = -u
+    for iip in (true, false), check_div in (true, false)
+        next_step = Ref(0.1)
+        function linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+            α = next_step[]
+            next_step[] *= 1.0e-9
+            return BackTracking()(ϕ, dϕ, ϕdϕ, α, ϕ0, dϕ0)
+        end
+        prob = ODEProblem{iip}(iip ? rhs! : rhs, [1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NLNewton(relax = linesearch, max_iter = 25, check_div = check_div)
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol = 0.0)
+        @test sol.retcode != SciMLBase.ReturnCode.Success ||
+            abs(2 * only(sol.u[end]) - 1) <= 1.0e-6
+    end
+end
+
 @testset "Stalled Newton line search" begin
     ϵ = 1.0e-5
     Bmat = [1.0 2 / ϵ; 0.0 1.0]
