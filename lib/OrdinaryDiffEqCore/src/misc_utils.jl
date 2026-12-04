@@ -44,9 +44,9 @@ numeric value, taking the real part for `Complex` so that a scalar constant can 
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
 """
 function constvalue(::Type{T}) where {T}
-    _T = SciMLBase.value(T)
-    _T = _T <: Complex ? real(_T) : _T
-    return _T === T ? T : constvalue(_T)
+    V = SciMLBase.value(T)
+    R = V <: Complex ? real(V) : V
+    return R === T ? T : constvalue(R)
 end
 function constvalue(x)
     _x = SciMLBase.value(x)

@@ -291,19 +291,6 @@ end
     end
 end
 
-# `constvalue` strips all dual layers from types, which e.g. determine the type of `eigen_est` (#4996)
-@testset "constvalue strips nested dual types" begin
-    for B in (Float32, Float64)
-        D1 = Dual{typeof(Tag(identity, B)), B, 1}
-        D2 = Dual{typeof(Tag(abs, D1)), D1, 1}
-        D3 = Dual{typeof(Tag(sin, D2)), D2, 1}
-        for T in (B, D1, D2, D3), S in (T, Complex{T})
-            @test OrdinaryDiffEqCore.constvalue(S) === B
-            @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
-        end
-    end
-end
-
 # A user-supplied estimate can be assigned to `integrator.eigen_est` if `t` is a dual number
 @testset "Callback for eigen_est with dual time" begin
     alg = ROCK2(eigen_est = integrator -> integrator.eigen_est = inv(integrator.dt))
@@ -315,5 +302,42 @@ end
             return solve(prob, alg; dt = T / 100, adaptive = false).u[end][1]
         end
         @test ForwardDiff.derivative(endpoint, 1.0) ≈ -exp(-1) rtol = 1.0e-3
+    end
+end
+
+# The stiffness estimate pairs each stage derivative with the stage value at which it is
+# evaluated (in-place Vern7: #4778, ExplicitRK: #4995)
+@testset "Stiffness estimate pairs stage derivatives and values" begin
+    stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
+    algs = (
+        AutoVern7(stiffalg),
+        # FSAL (`DormandPrince`) and non-FSAL tableau
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(), stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(
+            ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7()), stiffalg
+        ),
+    )
+    # Decoupled components, so every component gives exactly its eigenvalue
+    λ = [-0.25, -0.1]
+    prob_iip = ODEProblem((du, u, λ, t) -> (du .= λ .* u), ones(2), (0.0, 40.0), λ)
+    prob_oop = ODEProblem((u, λ, t) -> λ .* u, ones(2), (0.0, 40.0), λ)
+    for prob in (prob_iip, prob_oop), alg in algs
+        sol = solve(prob, alg; abstol = 1.0e-12, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
+        @test all(==(1), sol.alg_choice)
+    end
+end
+
+# `constvalue` strips all dual layers from types (#4996)
+@testset "constvalue strips nested dual types" begin
+    for B in (Float32, Float64)
+        D1 = Dual{typeof(Tag(identity, B)), B, 1}
+        D2 = Dual{typeof(Tag(abs, D1)), D1, 1}
+        D3 = Dual{typeof(Tag(sin, D2)), D2, 1}
+        for T in (B, D1, D2, D3), S in (T, Complex{T})
+            @test OrdinaryDiffEqCore.constvalue(S) === B
+            @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
+        end
     end
 end
