@@ -51,7 +51,7 @@ using OrdinaryDiffEqRosenbrockTableaus: OrdinaryDiffEqRosenbrockTableaus,
     Scholz4_7RodasTableau, Veldd4RodasTableau, Velds4RodasTableau
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase
-using SciMLBase: SciMLBase, LinearProblem, ODEProblem, init, solve,
+using SciMLBase: SciMLBase, LinearProblem, ODEProblem, ODEFunction, init, solve,
     TimeDerivativeWrapper, TimeGradientWrapper, UDerivativeWrapper, UJacobianWrapper
 # alg_order is owned by and public in SciMLBase; import (not using) so methods can be extended
 import SciMLBase: alg_order, full_cache, resize_non_user_cache!
