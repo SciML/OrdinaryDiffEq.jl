@@ -16,6 +16,12 @@ documented under the API section.
 
 ## DiffEqBase solver hooks
 
+`DiffEqBase.find_first_continuous_callback(integrator, callbacks, Val(true))` provides
+concrete callback bookkeeping for integrators that store callbacks in an `AbstractVector`.
+Its crossing sign is an `Int8` and its event index is an `Int`; vector callback directions
+are read from `integrator.callback_cache.simultaneous_events`. The two-argument method
+preserves each callback's crossing sign and event index types.
+
 ```@docs
 DiffEqBase.CallbackCache
 DiffEqBase.EvalFunc
@@ -40,6 +46,7 @@ DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
+DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```
@@ -148,6 +155,7 @@ OrdinaryDiffEqCore.AutoSwitchCache
 OrdinaryDiffEqCore.isautoswitch
 OrdinaryDiffEqCore.default_autoswitch
 OrdinaryDiffEqCore.unwrap_alg
+OrdinaryDiffEqCore._current_alg
 OrdinaryDiffEqCore.isdefaultalg
 OrdinaryDiffEqCore.is_composite_algorithm
 OrdinaryDiffEqCore.is_composite_cache
@@ -179,6 +187,7 @@ OrdinaryDiffEqCore.has_autodiff
 OrdinaryDiffEqCore.has_special_newton_error
 OrdinaryDiffEqCore.has_dtnew_modification
 OrdinaryDiffEqCore.dtnew_modification
+OrdinaryDiffEqCore.resumes_dt_after_tstop
 OrdinaryDiffEqCore.has_stiff_interpolation
 OrdinaryDiffEqCore.allows_null_u0
 OrdinaryDiffEqCore.isaposteriori
