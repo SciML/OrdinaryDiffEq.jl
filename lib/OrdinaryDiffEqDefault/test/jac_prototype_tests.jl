@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDefault, Test, LinearAlgebra, SparseArrays
 using ADTypes: AutoFiniteDiff, AutoSparse, KnownJacobianSparsityDetector
 using LinearSolve: KrylovJL_GMRES, LUFactorization, SupernodalLUFactorization
+import SciMLBase
 using SparseMatrixColorings: ConstantColoringAlgorithm
 
 @testset "Default stiff Jacobian storage" begin
@@ -167,6 +168,31 @@ end
                 @test sol.t[end] == tf
                 @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-5
                 @test sol.stats.njacs == 0
+            end
+        end
+    end
+end
+
+@testset "Large sparse Jacobian prototype with a supplied JVP" begin
+    n = 501
+    rhs!(du::Vector{Float64}, u::Vector{Float64}, p, t) = (du .= -60 .* u; nothing)
+    jvp!(Jv, v, u, p, t) = (Jv .= -60 .* v; nothing)
+    jac!(J, u, p, t) = (fill!(nonzeros(J), -60); nothing)
+    for (jac, slot) in ((nothing, 6), (jac!, 5))
+        f = ODEFunction{true, SciMLBase.FullSpecialize}(
+            rhs!; jvp = jvp!, jac, jac_prototype = spdiagm(0 => ones(n))
+        )
+        prob = ODEProblem(f, ones(n), (0.0, 0.02))
+        for (constructor, alg) in (
+                (DefaultODEAlgorithm, DefaultODEAlgorithm(; stiffalgfirst = true)),
+                (DefaultImplicitODEAlgorithm, DefaultImplicitODEAlgorithm()),
+            )
+            @testset "$constructor with Jacobian callback $(jac !== nothing)" begin
+                sol = solve(prob, alg; reltol = 1.0e-7, abstol = 1.0e-9)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == 0.02
+                @test first(sol.alg_choice) == slot
+                @test maximum(abs, sol.u[end] .- exp(-1.2)) < 1.0e-6
             end
         end
     end

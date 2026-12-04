@@ -44,7 +44,8 @@ storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
 available for the scalar type. Otherwise, the default is GMRES. For generated
 Jacobians, a supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects
 GMRES because the mass-matrix shift can add entries that invalidate the supplied
-pattern or coloring.
+pattern or coloring. With a `jvp` callback and no `jac` callback, the default
+uses matrix-free GMRES with the supplied Jacobian–vector product.
 Set `concrete_jac = false` to select the matrix-free route with the default linear
 solver. For in-place problems, an explicit `linsolve` takes precedence.
 See [Default algorithm](@ref) for supported mass matrices.
@@ -104,7 +105,9 @@ function DiffEqBase.prepare_alg(
     fbdf = algs[slot]
     explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
     if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing &&
-            concrete_jac(fbdf) !== false && has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
+            concrete_jac(fbdf) !== false &&
+            (!SciMLBase.has_jvp(prob.f) || SciMLBase.has_jac(prob.f)) &&
+            has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
         linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
         if linsolve !== nothing
             algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
@@ -291,8 +294,10 @@ automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. An explicit `linsolve`
-takes precedence for in-place problems.
+entries that invalidate the supplied pattern or coloring. With a `jvp` callback
+and no `jac` callback, the default uses matrix-free GMRES with the supplied
+Jacobian–vector product. An explicit `linsolve` takes precedence for in-place
+problems.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
