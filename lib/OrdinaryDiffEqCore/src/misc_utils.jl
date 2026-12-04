@@ -61,16 +61,33 @@ where `k`, `kprev` are the derivatives at the stage values `g`, `gprev`. This is
 componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hairer & Wanner,
 Solving Ordinary Differential Equations II, Section IV.2.
 
-Only primal values are used. Components with identical stage values are skipped.
+Differences `kᵢ - kprevᵢ` at the level of the rounding errors of the derivatives are treated
+as zero, and components in which both differences are zero are skipped.
+
+With ForwardDiff dual numbers, the stages are those of the forward sensitivity system. Its
+Jacobian has the same eigenvalues as the Jacobian `J` of the primal problem, but the
+differences of partials of order `n` (number of partials taken) include terms that depend on
+the values of lower orders. These terms vanish if all values of lower orders are identical
+(e.g., at an equilibrium). Therefore the estimate uses the lowest order with values that are
+not all identical: the primal values, otherwise the first-order partials, which then satisfy
+`k - kprev = J (g - gprev)`, and so on.
 """
 function eigen_est_from_stages(k, kprev, g, gprev)
+    T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
+    return _eigen_est_from_stages(T, k, kprev, g, gprev)
+end
+
+function _eigen_est_from_stages(::Type{T}, k, kprev, g, gprev) where {T}
     bc = Broadcast.instantiate(Broadcast.broadcasted(_eigen_est_quotient, k, kprev, g, gprev))
-    init = zero(_eigen_est_quotient(map(oneunit ∘ recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...))
+    init = zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
     return maximum(bc; init)
 end
 
 function _eigen_est_quotient(k, kprev, g, gprev)
-    Δk = abs(_value(k) - _value(kprev))
+    a, b = _value(k), _value(kprev)
+    Δk = abs(a - b)
+    # Rounding errors of `k` hide `J (g - gprev)` at their level
+    Δk = Δk <= 100 * eps(max(abs(a), abs(b))) ? zero(Δk) : Δk
     Δg = abs(_value(g) - _value(gprev))
     return iszero(Δk) && iszero(Δg) ? zero(Δk / oneunit(Δg)) : Δk / Δg
 end

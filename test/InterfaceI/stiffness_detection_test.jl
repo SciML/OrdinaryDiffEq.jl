@@ -106,8 +106,9 @@ for (i, prob) in enumerate(probArr)
     @test is_switching_fb(sol)
 end
 
-# Stiffness detection must not depend on the partials of dual numbers (#4776):
-# the forward sensitivity system has the same eigenvalues as the primal problem
+# Stiffness detection must not depend on the partials of dual numbers if the primal stage
+# values differ (#4776): the forward sensitivity system has the same eigenvalues as the primal
+# problem
 @testset "Stiffness detection ignores dual partials" begin
     stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
     algs = (
@@ -136,6 +137,54 @@ end
             sol = solve(prob; abstol = 1.0e-12, reltol = 1.0e-8)
             @test SciMLBase.successful_retcode(sol)
             @test allequal(sol.alg_choice)
+        end
+    end
+end
+
+# Partials of the lowest order with nonzero stage differences determine the estimate
+@testset "Stiffness estimate of dual numbers" begin
+    D1(v, p...) = Dual{typeof(Tag(identity, Float64))}(v, p...)
+    D2(v, p...) = Dual{typeof(Tag(abs, typeof(D1(0.0, 0.0))))}(v, p...)
+    z1 = [D1(0.0, 0.0)]
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0e3)], z1, [D1(4.0, 1.0)], z1) == 0.25
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0e3)], z1, [D1(1.0, 1.0)], z1) == 0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0e3)], z1, [D1(0.0, 4.0)], z1) == 250
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(z1, z1, z1, z1) === 0.0
+    # Only `g` is dual
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([0.0], [0.0], [D1(0.0, 4.0)], z1) == 0
+    # Differences at the level of rounding errors of `k` do not resolve `J (g - gprev)`
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0], [nextfloat(1.0)], [1.0], [2.0]) == 0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, nextfloat(1.0))], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 0
+    c1 = complex.(z1)
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([complex(D1(0.0, 600.0), D1(0.0, 800.0))], c1, [complex(D1(0.0, 4.0))], c1) == 250
+    z2 = [D2(D1(0.0, 0.0), D1(0.0, 0.0))]
+    # First order: partials of the value and value of the partials
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(1.0, 1.0))], z2) == 5
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(0.0, 1.0))], z2) == 3
+    # Second order
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 0.0), D1(0.0, 1.0))], z2) == 1.0e3
+end
+
+# At a primal equilibrium, only the partials carry stage differences. The fast mode of
+# `x' = a (x - y)`, `y' = a (y - x)` (eigenvalue `2a`) is excited by the partials only.
+@testset "Stiffness detection at a primal equilibrium" begin
+    stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
+    algs = (
+        AutoTsit5(stiffalg), AutoDP5(stiffalg), AutoVern6(stiffalg),
+        AutoVern7(stiffalg), AutoVern8(stiffalg), AutoVern9(stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(), stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7()), stiffalg),
+    )
+    δ = Dual{typeof(Tag(identity, Float64))}(0.0, 1.0)
+    u0 = [1 + δ, 1 - δ]
+    for a in (-500.0, -0.5)
+        prob_iip = ODEProblem((du, u, a, t) -> (du .= a .* (u .- reverse(u))), u0, (0.0, 10.0), a)
+        prob_oop = ODEProblem((u, a, t) -> a .* (u .- reverse(u)), u0, (0.0, 10.0), a)
+        for prob in (prob_iip, prob_oop), alg in algs
+            sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8, maxiters = 1000)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.maxeig ≈ 2 * abs(a) rtol = 1.0e-2
+            @test any(==(2), sol.alg_choice) == (a == -500)
         end
     end
 end
