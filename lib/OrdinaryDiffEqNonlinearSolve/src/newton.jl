@@ -705,44 +705,7 @@ Equations II, Springer Series in Computational Mathematics. ISBN
 978-3-642-05221-7. Section IV.8.
 [doi:10.1007/978-3-642-05221-7](https://doi.org/10.1007/978-3-642-05221-7).
 """
-function compute_step!(nlsolver::NLSolver{<:NLNewton}, integrator, γW)
-    _, step_ndz = _compute_step_norms!(nlsolver, integrator, γW)
-    return step_ndz
-end
-
-function _newton_linear_solve_consistent(cache, integrator, dz, b)
-    dz_norm = norm(dz, Inf)
-    iszero(dz_norm) && return false
-    A = cache.linsolve.A
-    f = integrator.f
-    residual = similar(b)
-    if A isa AbstractMatrix
-        SciMLBase.has_Wfact_t(f) && return false
-        # An aliased factorization can overwrite A. Assemble W from the cached linearization.
-        if f isa DAEFunction
-            jac = cache.dae_jacobians
-            W = jac === nothing ? cache.J : @. muladd(cache.W_γdt, jac.J_du, cache.J)
-        else
-            f.mass_matrix isa AbstractSciMLOperator && return false
-            W = similar(A)
-            jacobian2W!(W, f.mass_matrix, cache.W_γdt, cache.J)
-        end
-        mul!(residual, W, dz)
-        product_scale = LinearAlgebra.opnorm(W, Inf) * dz_norm
-    else
-        mul!(residual, A, dz)
-        alg = OrdinaryDiffEqCore.unwrap_alg(integrator, true)
-        OrdinaryDiffEqDifferentiation.drain_jvp_count!(integrator, alg, A)
-        product_scale = norm(residual, Inf)
-    end
-    scale = max(product_scale, norm(b, Inf))
-    @.. residual = residual - b
-    ϵ = eps(real(one(eltype(dz))))
-    tol = min(max(8, length(b)) * ϵ, sqrt(ϵ))
-    return isfinite(scale) && norm(residual, Inf) <= tol * scale
-end
-
-@muladd function _compute_step_norms!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
+@muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, W, invγdt) = cache
@@ -770,12 +733,9 @@ end
         )
     end
     dz = _restructure_state(ztmp, W \ _vec(ztmp))
+    dz = relax(dz, nlsolver, integrator, f)
     if SciMLBase.has_stats(integrator)
         integrator.stats.nsolve += 1
-    end
-    fixed_relaxation = relax(nlsolver) isa Union{Nothing, Number}
-    if fixed_relaxation
-        dz = relax(dz, nlsolver, integrator, f)
     end
 
     atmp = calculate_residuals(
@@ -789,26 +749,13 @@ end
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
 
-    step_ndz = ndz
-    if !fixed_relaxation
-        dz = relax(dz, nlsolver, integrator, f)
-        satmp = calculate_residuals(
-            dz, uprev, ustep, opts.abstol, opts.reltol,
-            opts.internalnorm, t
-        )
-        step_ndz = opts.internalnorm(satmp, t)
-        if has_special_newton_error(integrator.alg)
-            step_ndz *= error_constant(integrator, alg_order(integrator.alg))
-        end
-    end
-
     # compute next iterate
     nlsolver.ztmp = z .- dz
 
-    return ndz, step_ndz
+    ndz
 end
 
-@muladd function _compute_step_norms!(nlsolver::NLSolver{<:NLNewton, true}, integrator, γW)
+@muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, true}, integrator, γW)
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method) = nlsolver
     (; W_γdt, ustep, tstep, k, atmp, dz, W, new_W, invγdt, linsolve, weight) = cache
@@ -857,8 +804,7 @@ end
 
     if !SciMLBase.successful_retcode(linres.retcode) &&
             linres.retcode != SciMLBase.ReturnCode.Default
-        ndz = convert(eltype(atmp), Inf)
-        return ndz, ndz
+        return convert(eltype(atmp), Inf)
     end
 
     if SciMLBase.has_stats(integrator)
@@ -871,23 +817,11 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    fixed_relaxation = relax(nlsolver) isa Union{Nothing, Number}
-    rescale = !(W_γdt ≈ γdt)
-    w_scale = rescale ? 2 / (1 + γdt / W_γdt) : one(γ)
-    correction = dz
-    if rescale
-        if fixed_relaxation
-            rmul!(dz, w_scale)
-        else
-            correction = @.. cache.lsweight = dz * w_scale
-        end
-    end
-    if fixed_relaxation
-        relax!(dz, nlsolver, integrator, f)
-    end
+    !(W_γdt ≈ γdt) && (rmul!(dz, 2 / (1 + γdt / W_γdt)))
+    relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
-        atmp, correction, uprev, ustep, opts.abstol, opts.reltol,
+        atmp, dz, uprev, ustep, opts.abstol, opts.reltol,
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
@@ -898,49 +832,10 @@ end
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
 
-    step_ndz = ndz
-    if !fixed_relaxation
-        if ndz <= one(ndz)
-            trial = cache.lsweight
-            @.. trial = z - correction
-            if trial == z
-                # A rank-deficient solve can return a zero correction to a nonzero stage RHS.
-                stage_rhs = _restructure_state(trial, b)
-                @.. trial = stage_rhs / invγdt
-                calculate_residuals!(
-                    atmp, trial, uprev, ustep, opts.abstol, opts.reltol,
-                    opts.internalnorm, t
-                )
-                defect = opts.internalnorm(atmp, t)
-                if !(defect <= one(defect)) &&
-                        !_newton_linear_solve_consistent(cache, integrator, _vec(dz), b)
-                    failure = oftype(ndz, Inf)
-                    return failure, failure
-                end
-            end
-        end
-        rescale && rmul!(dz, w_scale)
-        relax!(dz, nlsolver, integrator, f)
-        ustep = if isdae
-            _uprev = get_dae_uprev(integrator, uprev)
-            @.. broadcast = false ustep = _uprev + z
-        else
-            compute_ustep!(ustep, tmp, γ, z, method)
-        end
-        calculate_residuals!(
-            atmp, dz, uprev, ustep, opts.abstol, opts.reltol,
-            opts.internalnorm, t
-        )
-        step_ndz = opts.internalnorm(atmp, t)
-        if has_special_newton_error(integrator.alg)
-            step_ndz *= error_constant(integrator, alg_order(integrator.alg))
-        end
-    end
-
     # compute next iterate
     @.. broadcast = false ztmp = z - dz
 
-    return ndz, step_ndz
+    ndz
 end
 
 function get_dae_uprev(integrator, uprev)

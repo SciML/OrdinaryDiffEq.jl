@@ -38,11 +38,11 @@ module ExternalNonlinearSolverClient
         return integrator.u
     end
 
-    function damped_newton_step()
-        prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0))
+    function damped_newton_step(rate, reltol)
+        prob = ODEProblem((du, u, p, t) -> (du .= rate .* u), [1.0], (0.0, 1.0))
         half_step(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0) = BackTracking()(ϕ, dϕ, ϕdϕ, α0 / 2, ϕ0, dϕ0)
         alg = ImplicitEuler(nlsolve = NLNewton(relax = half_step))
-        integrator = init(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol = 0.0)
+        integrator = init(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol)
         (; cache) = integrator
         (; nlsolver) = cache
         nlsolver.tmp .= prob.u0
@@ -117,9 +117,13 @@ const ExternalClient = ExternalNonlinearSolverClient
 end
 
 @testset "Callable Newton candidate norm" begin
-    candidate, increment_norm = ExternalClient.damped_newton_step()
+    candidate, increment_norm = ExternalClient.damped_newton_step(-1.0, 0.0)
     @test candidate == [-0.25]
     @test increment_norm == 250_000.0
+
+    candidate, increment_norm = ExternalClient.damped_newton_step(0.5, 1.0e-3)
+    @test candidate == [0.5]
+    @test increment_norm == 0.5 / (1.0e-6 + 1.0e-3 * 1.5)
 end
 
 @testset "resize_nlsolver! with a solver array" begin

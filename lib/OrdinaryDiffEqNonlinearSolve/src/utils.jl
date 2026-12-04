@@ -850,9 +850,7 @@ function build_nlsolver(
 
         # TODO: check if the solver is iterative
         weight = zero(u)
-        # Independent of `weight` above, which is aliased into the linear solve's
-        # preconditioner (`_WeightPreconditioner`/`wrapprecs`) and must not change
-        # mid-solve; `relax!`/`relax` recompute this one in place every call.
+        # The preconditioner aliases `weight`, so the line search uses its own weights.
         lsweight = zero(u)
 
         if islinear(f) || SciMLBase.has_jac(f) ||

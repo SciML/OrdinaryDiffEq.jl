@@ -1,30 +1,16 @@
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqBDF: DImplicitEuler, QNDF
 using DiffEqDevTools
 using DiffEqBase
 using LineSearches
 using LinearAlgebra
+using LinearSolve: LUFactorization
+using SciMLOperators: MatrixOperator
 using Test
 
 using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
-
-@testset "Float32 Newton with a Float64 internal norm" begin
-    rate(u) = -u + (u >= 0.75f0 ? 0.25f0 : 0.0f0)
-    rhs!(du, u, p, t) = (du[1] = rate(u[1]); nothing)
-    rhs(u, p, t) = [rate(u[1])]
-    wide_norm(u::Number, t) = abs(u)
-    wide_norm(u, t) = 1.0e40 * norm(u)
-    for iip in (true, false)
-        prob = ODEProblem{iip}(iip ? rhs! : rhs, Float32[1], (0.0f0, 1.0f0))
-        sol = solve(
-            prob, ImplicitEuler(); dt = 1.0f0, adaptive = false,
-            abstol = 1.0f0, reltol = 0.0f0, internalnorm = wide_norm
-        )
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.u[end] == Float32[0.5]
-    end
-end
 
 for prob in (prob_ode_lorenz, prob_ode_orego)
     sol1 = solve(prob, Trapezoid(), reltol = 1.0e-12, abstol = 1.0e-12)
@@ -46,12 +32,16 @@ end
 # The full Newton step solves this linear stage despite the overshooting predictor.
 let
     decay!(du, u, p, t) = (du .= -100 .* u)
+    decay(u, p, t) = -100 .* u
     overshoot_predictor!(u, uprev, p, t, dt) = (u .= -2 .* uprev)
+    overshoot_predictor(uprev, p, t, dt) = -2 .* uprev
     exact = 1 / 11
-    for adaptive in (false, true)
-        alg = ImplicitEuler(nlsolve = NLNewton(relax = BackTracking(), predictor = overshoot_predictor!))
+    for iip in (true, false), adaptive in (false, true)
+        prob = ODEProblem{iip}(iip ? decay! : decay, [1.0], (0.0, 0.1))
+        predictor = iip ? overshoot_predictor! : overshoot_predictor
+        alg = ImplicitEuler(nlsolve = NLNewton(relax = BackTracking(), predictor = predictor))
         sol = solve(
-            ODEProblem(decay!, [1.0], (0.0, 0.1)), alg;
+            prob, alg;
             dt = 0.1, adaptive, abstol = 1.0e-9, reltol = 1.0e-6
         )
         @test sol.retcode == SciMLBase.ReturnCode.Success
@@ -140,7 +130,78 @@ let
     @test sol.u[end][1] ≈ log(2) rtol = 1.0e-6
 end
 
-include("stalled_linesearch_tests.jl")
+@testset "Nonfinite Newton line search" begin
+    rhs!(du, u, p, t) = (du[1] = -2.0e-9 * u[1])
+    failed_search(args...) = (NaN, Inf)
+    prob = ODEProblem(rhs!, [1.0], (0.0, 1.0))
+    for (relax, retcode, time, state) in (
+            (failed_search, SciMLBase.ReturnCode.ConvergenceFailure, 0.0, [1.0]),
+            (BackTracking(), SciMLBase.ReturnCode.Success, 1.0, [1 / (1 + 2.0e-9)]),
+        )
+        alg = ImplicitEuler(nlsolve = NLNewton(; relax, always_new = true))
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 0.0)
+        @test sol.retcode == retcode
+        @test sol.t[end] == time
+        @test sol.u[end] ≈ state rtol = 1.0e-15
+    end
+end
+@testset "Stiff Newton stage with supplied W or operator mass matrix" begin
+    rate = 1.0e8
+    equilibrium = 0.1
+    rhs!(du, u, p, t) = (du[1] = -rate * (u[1] - equilibrium))
+    jac!(J, u, p, t) = (J[1, 1] = -rate)
+    wfact!(W, u, p, γdt, t) = (W[1, 1] = -rate - inv(γdt))
+    exact = (1 + rate * equilibrium) / (1 + rate)
+    for (label, f) in (
+                ("Wfact_t", ODEFunction(rhs!; jac = jac!, Wfact_t = wfact!, jac_prototype = zeros(1, 1))),
+                ("MatrixOperator", ODEFunction(rhs!; jac = jac!, mass_matrix = MatrixOperator(ones(1, 1)))),
+            ), relax in (BackTracking(), LineSearches.Static())
+        alg = ImplicitEuler(
+            nlsolve = NLNewton(; relax, always_new = true, max_iter = 50),
+            linsolve = LUFactorization()
+        )
+        sol = solve(ODEProblem(f, [1.0], (0.0, 1.0)), alg; dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 0.0)
+        stage_error = abs(only(sol.u[end]) - exact)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test stage_error <= 3eps(exact)
+    end
+end
+
+@testset "Out-of-place line-search residuals" begin
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 0.1))
+    for alg in (ImplicitEuler, QNDF)
+        reference = solve(prob, alg(); dt = 0.1, adaptive = false)
+        sol = solve(
+            prob, alg(nlsolve = NLNewton(relax = BackTracking()));
+            dt = 0.1, adaptive = false
+        )
+        @test reference.retcode == sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-12
+    end
+    dae = DAEProblem{false}((du, u, p, t) -> du .+ u, [-1.0], [1.0], (0.0, 0.1))
+    sol = solve(
+        dae, DImplicitEuler(nlsolve = NLNewton(relax = BackTracking()));
+        dt = 0.1, adaptive = false
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end][1] ≈ 1 / 1.1 rtol = 1.0e-12
+end
+
+@testset "Multidimensional in-place line search" begin
+    rhs!(du, u, p, t) = (du .= -u; du)
+    rhs(u, p, t) = -u
+    for dims in ((2, 2), (2, 1, 2)), iip in (true, false)
+        u0 = reshape(collect(1.0:prod(dims)), dims)
+        prob = ODEProblem{iip}(iip ? rhs! : rhs, u0, (0.0, 0.1))
+        sol = solve(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = BackTracking()));
+            dt = 0.1, adaptive = false
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ u0 ./ 1.1 rtol = 1.0e-12
+    end
+end
 
 # Exact linear corrections include zero steps and steps below the predictor's ULP.
 let

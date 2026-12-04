@@ -50,15 +50,6 @@ this function to participate in the shared [`nlsolve!`](@ref) convergence loop.
 """
 function compute_step! end
 
-function _compute_step_norms!(nlsolver, integrator, γW)
-    ndz = if isnewton(nlsolver)
-        compute_step!(nlsolver, integrator, γW)
-    else
-        compute_step!(nlsolver, integrator)
-    end
-    return ndz, ndz
-end
-
 """
     nlsolve!(
         nlsolver::AbstractNLSolver, integrator, cache = nothing,
@@ -117,8 +108,6 @@ function nlsolve!(
     ) where {NL <: AbstractNLSolver}
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
-    uses_linesearch = nlsolver isa NLSolver{<:NLNewton} &&
-        !(relax(nlsolver) isa Union{Nothing, Number})
     @label REDO
     # Initialize γW for JET
     γW = one(integrator.dt)
@@ -147,11 +136,10 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    nlsolver.status = check_div′ || uses_linesearch ? Divergence : Convergence
+    nlsolver.status = check_div′ ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
-    step_ndz = one(η)
     for iter in 1:maxiters
         if always_new && isnewton(nlsolver)
             # An out-of-place integrator's `u` may alias `uprev`, so it is rebound, never written.
@@ -166,8 +154,12 @@ function nlsolve!(
 
         # compute next step and calculate norm of residuals
         ndzprev = ndz
-        step_ndzprev = step_ndz
-        ndz, step_ndz = _compute_step_norms!(nlsolver, integrator, γW)
+        if isnewton(nlsolver)
+            # Newton solve requires γW in order to update W
+            ndz = compute_step!(nlsolver, integrator, γW)
+        else
+            ndz = compute_step!(nlsolver, integrator)
+        end
         if !isfinite(ndz)
             @SciMLMessage(
                 lazy"Newton iteration diverged: residual norm is not finite (ndz = $(ndz))",
@@ -177,6 +169,7 @@ function nlsolve!(
             nlsolver.nfails += 1
             break
         end
+
         if _uninformative_step(nlsolver, ndz)
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
@@ -187,7 +180,6 @@ function nlsolve!(
             # `θ`) and let the inner solver retry with its shrunken trust region. If
             # it never moves, the loop runs out and the step fails as unconverged.
             ndz = ndzprev
-            step_ndz = step_ndzprev
             continue
         end
 
@@ -196,10 +188,7 @@ function nlsolve!(
 
         # check divergence (not in initial step)
         if iter > 1
-            # Contraction is measured on the displacement actually taken; the
-            # undamped `ndz` below guards convergence on damped steps.
-            θ = prev_θ = has_prev_θ ? max(0.3 * prev_θ, step_ndz / step_ndzprev) :
-                step_ndz / step_ndzprev
+            θ = prev_θ = has_prev_θ ? max(0.3 * prev_θ, ndz / ndzprev) : ndz / ndzprev
 
             # When one Newton iteration basically does nothing, it's likely that we
             # are at the precision limit of floating point number. Thus, we just call
@@ -223,7 +212,7 @@ function nlsolve!(
             # divergence
             if check_div′ && θ > 2
                 @SciMLMessage(
-                    lazy"Newton iteration diverging: θ = $(θ) > 2, ndz = $(step_ndz), ndzprev = $(step_ndzprev)",
+                    lazy"Newton iteration diverging: θ = $(θ) > 2, ndz = $(ndz), ndzprev = $(ndzprev)",
                     integrator.opts.verbose, :newton_convergence
                 )
                 nlsolver.status = Divergence
@@ -260,13 +249,8 @@ function nlsolve!(
                 )
             )
         )
-        converged = (iter == 1 && ndz < 1.0e-5) ||
-            (check_η_convergence && η >= zero(η) && η * ndz < κ)
-        # The damped ratio bounds the full ratio when the numerator grows and the denominator shrinks.
-        if converged && (
-                !uses_linesearch || ndz <= one(ndz) ||
-                    (step_ndz >= ndz && step_ndzprev <= ndzprev)
-            )
+        if (iter == 1 && ndz < 1.0e-5) ||
+                (check_η_convergence && η >= zero(η) && η * ndz < κ)
             @SciMLMessage(
                 lazy"Newton iteration converged in $(iter) iterations: η = $(η), ndz = $(ndz)",
                 integrator.opts.verbose, :newton_iterations
