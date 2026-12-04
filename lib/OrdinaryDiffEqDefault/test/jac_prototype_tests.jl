@@ -1,4 +1,5 @@
 using OrdinaryDiffEqDefault, Test, LinearAlgebra, SparseArrays
+using ADTypes: AutoFiniteDiff
 using LinearSolve: KrylovJL_GMRES, LUFactorization
 
 @testset "Default stiff Jacobian storage" begin
@@ -47,6 +48,33 @@ using LinearSolve: KrylovJL_GMRES, LUFactorization
     @test successful_retcode(sol)
     @test all(==(5), sol.alg_choice)
     @test maximum(abs, sol.u[end] .- exp.(-rates .* 0.01 ./ 2)) < 1.0e-5
+end
+
+@testset "Matrix-free FBDF with a sparse Jacobian prototype" begin
+    n = 501
+    tf = 0.002
+    decay!(du, u, p, t) = (@. du = -500u; nothing)
+    function decay_jac!(J, u, p, t)
+        fill!(nonzeros(J), -500)
+        return nothing
+    end
+    jac_prototype = spdiagm(0 => ones(n))
+    algs = (
+        DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff(), concrete_jac = false),
+        DefaultODEAlgorithm(; stiffalgfirst = true, autodiff = AutoFiniteDiff(), concrete_jac = false),
+    )
+    for jac in (nothing, decay_jac!)
+        prob = ODEProblem(ODEFunction(decay!; jac, jac_prototype), ones(n), (0.0, tf))
+        for (constructor, alg) in zip((DefaultImplicitODEAlgorithm, DefaultODEAlgorithm), algs)
+            @testset "$constructor with Jacobian callback $(jac !== nothing)" begin
+                sol = solve(prob, alg; abstol = 1.0e-7, reltol = 1.0e-5)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == tf
+                @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-5
+                @test sol.stats.njacs == 0
+            end
+        end
+    end
 end
 
 @testset "Mass matrix and Jacobian storage" begin

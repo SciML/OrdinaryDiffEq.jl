@@ -41,7 +41,9 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
 storage selects sparse factorization through `FBDF`. Otherwise, the default is
-matrix-free GMRES. For in-place problems, an explicit `linsolve` takes precedence.
+matrix-free GMRES. With the default linear solver, set `concrete_jac = false` to
+use matrix-free GMRES even with a compatible sparse prototype. For in-place
+problems, an explicit `linsolve` takes precedence.
 See [Default algorithm](@ref) for supported mass matrices.
 
 # Keywords
@@ -163,8 +165,8 @@ function has_sparse_jacobian_storage(f)
     }
 end
 
-function stiffchoice(reltol, len, f)
-    x = if len > MEDIUMSIZE && !has_sparse_jacobian_storage(f)
+function stiffchoice(reltol, len, f, concrete_jac)
+    x = if len > MEDIUMSIZE && (concrete_jac === false || !has_sparse_jacobian_storage(f))
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
@@ -181,6 +183,7 @@ end
 function default_autoswitch(AS::AutoSwitchCache, integrator)
     len = length(integrator.u)
     reltol = integrator.opts.reltol
+    fbdf_concrete_jac = concrete_jac(integrator.alg.algs[Int(DefaultSolverChoice.FBDF)])
 
     # Choose the starting method
     if AS.current == 0
@@ -192,7 +195,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f)
+            stiffchoice(reltol, len, integrator.f, fbdf_concrete_jac)
         else
             nonstiffchoice(reltol)
         end
@@ -213,7 +216,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f)
+        AS.current = stiffchoice(reltol, len, integrator.f, fbdf_concrete_jac)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -245,6 +248,9 @@ branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
   - `lazy`: controls lazy tableau construction for `Vern7`.
   - `stol`: stiffness-detection tolerance passed as `stifftol`.
   - `ntol`: nonstiff-detection tolerance passed as `nonstifftol`.
+  - `concrete_jac`: set to `false` to use matrix-free GMRES for in-place systems
+    above 500 states with the default linear solver, even with a compatible
+    sparse Jacobian prototype.
   - `kwargs...`: forwarded to the stiff solver constructors.
 
 # Examples
