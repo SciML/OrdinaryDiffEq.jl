@@ -1,5 +1,7 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, OffsetArrays, Test
+using ADTypes: AutoForwardDiff
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
+using SciMLBase: addat_non_user_cache!, deleteat_non_user_cache!, full_cache
 
 const A = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
 const U0 = [1.0, -0.5]
@@ -107,6 +109,54 @@ end
 end
 
 decay!(du, u, p, t) = (du .= -u; nothing)
+
+@testset "FBDF direct state edit hook: $hook!" for (edit!, hook!, expected) in (
+        (deleteat!, deleteat_non_user_cache!, [1.0, 3.0, 4.0, 5.0]),
+        (addat!, addat_non_user_cache!, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+    )
+    u0 = [1.0, 2.0, 3.0, 4.0, 5.0]
+    integrator = init(ODEProblem(decay!, u0, (0.0, 1.0)), FBDF())
+    (; u, uprev, cache, fsalfirst, fsallast) = integrator
+    uprev .= 2 .* u0
+    buffers = Base.IdSet()
+    union!(buffers, (u, uprev, full_cache(integrator)..., fsalfirst, fsallast))
+    delete!(buffers, nothing)
+    for buffer in buffers
+        edit!(buffer, [2])
+        edit! === addat! && (buffer[end] = buffer === uprev ? 12.0 : 6.0)
+    end
+
+    hook!(integrator, [2])
+    @test u == expected
+    @test uprev == 2 .* expected
+    history = Iterators.flatten((cache.u_history, cache.u_corrector, cache.dense))
+    @test all(buffer -> length(buffer) == length(expected), buffers)
+    @test all(buffer -> length(buffer) == length(expected), history)
+end
+
+half_decay!(du, u, p, t) = (du .= -u ./ 2; nothing)
+
+@testset "FBDF split RHS state edit: $(edit!)" for edit! in (deleteat!, addat!, resize!)
+    dt = 1 / 64
+    prob = SplitODEProblem(half_decay!, half_decay!, [1.0, 2.0, 3.0], (0.0, 1.0))
+    # Keep the ForwardDiff chunk size valid across the state edits.
+    integrator = init(prob, FBDF(autodiff = AutoForwardDiff(chunksize = 1)); dt, adaptive = false)
+    step!(integrator)
+    u_before = copy(integrator.u)
+
+    if edit! === deleteat!
+        edit!(integrator, [2])
+        expected = u_before[[1, 3]]
+    else
+        edit!(integrator, edit! === resize! ? 4 : [2])
+        integrator.u[4] = UNEW
+        expected = [u_before; UNEW]
+    end
+
+    @test integrator.u == expected
+    step!(integrator)
+    @test integrator.u ≈ expected ./ (1 + dt)
+end
 
 @testset "QNDF history resize with offset axes ($offset)" for offset in (-2, 2)
     prob = ODEProblem(decay!, OffsetArray(collect(1.0:5.0), offset), (0.0, 1.0))
