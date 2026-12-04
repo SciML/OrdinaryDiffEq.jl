@@ -1020,6 +1020,24 @@ function _replace_dae_residual(f::DAEFunction{iip, specialize}, residual) where 
     return _widen_type_parameter(replaced, Val(:ID))
 end
 
+function _supports_auto_wrapping(u0, t)
+    # Opt-out SubArrays since they would create type mismatches with the integrator's internal Arrays
+    return !(u0 isa SubArray) && eltype(u0) !== Any &&
+        RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
+        one(t) === oneunit(t)
+end
+
+# An `f` wrapped by an earlier concretization (e.g. the `f` of `sol.prob`) is reused when
+# its wrapper has every signature the current algorithm calls. Otherwise, e.g. for the
+# duals of another ForwardDiff chunk size, it is unwrapped and wrapped again.
+function _is_reusable_wrapper_candidate(f::ODEFunction, u0, ::Val{specialize}) where {specialize}
+    auto = specialize === SciMLBase.AutoSpecialize ||
+        specialize === SciMLBase.AutoDespecialize
+    return auto && u0 isa AbstractArray &&
+        f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
+end
+_is_reusable_wrapper_candidate(f, u0, ::Val) = false
+
 _promote_parameters(::Val{SciMLBase.AutoDespecialize}, p) =
     SciMLBase.DespecializedParameters(p)
 _promote_parameters(::Val, p) = p
@@ -1037,7 +1055,14 @@ function promote_f(
     if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
         f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
     end
-    despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
+    rewrap = _is_reusable_wrapper_candidate(f, u0, Val(specialize))
+    if rewrap
+        if !(isinplace(f) && _supports_auto_wrapping(u0, t) && hasdualpromote(u0, t))
+            return (f, p_out)
+        end
+        covers_iip_signatures(f.f, (u0, u0, p_out, t), Val(CS)) && return (f, p_out)
+    end
+    despecialize && (rewrap || !_is_concretized(f)) && (f = _despecialize_auxiliary_functions(f))
     # Stochastic implicit methods use function-derived ForwardDiff tags that cannot be
     # represented by the fixed dual signatures installed below.
     f isa SDEFunction && return (f, p_out)
@@ -1056,8 +1081,6 @@ function promote_f(
 
     wrap_path = f isa Union{ODEFunction, SDEFunction} && isinplace(f) &&
         !(f.f isa AbstractSciMLOperator) &&
-        # Opt-out SubArrays since they would create type mismatches with the integrator's internal Arrays
-        !(u0 isa SubArray) &&
         (
         (
             (
@@ -1065,20 +1088,19 @@ function promote_f(
                     specialize === SciMLBase.AutoDespecialize ||
                     specialize === AutoDePSpecialize
             ) &&
-                eltype(u0) !== Any &&
-                RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
-                one(t) === oneunit(t) &&
+                _supports_auto_wrapping(u0, t) &&
                 hasdualpromote(u0, t)
         ) ||
             (
             specialize === SciMLBase.FunctionWrapperSpecialize &&
+                !(u0 isa SubArray) &&
                 !(f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper)
         )
     )
 
     if !wrap_path ||
             (
-            despecialize && !(f isa SDEFunction) &&
+            despecialize && !rewrap && !(f isa SDEFunction) &&
                 f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
         ) ||
             (
@@ -1169,7 +1191,8 @@ function promote_f(
     wrapped_iip = if opaque
         wrapfun_iip_opaque(f.f, P, (u0, u0, p, t), Val(CS))
     else
-        rhs = despecialize ? ParameterDespecializationWrapper(f.f) : f.f
+        rhs = rewrap ? unwrapped_f(f.f) : f.f
+        rhs = despecialize ? ParameterDespecializationWrapper(rhs) : rhs
         wrapfun_iip(rhs, (u0, u0, p_out, t), Val(CS))
     end
     promoted_p = opaque ? RespecializeParams.pack_auto(p) : p_out
@@ -1201,6 +1224,13 @@ function promote_f(
     if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
         f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
     end
+    if _is_reusable_wrapper_candidate(f, u0, Val(specialize))
+        if !(isinplace(f) && f.jac === nothing && _supports_auto_wrapping(u0, t))
+            return (f, p_out)
+        end
+        _has_signature(f.f, typeof((u0, u0, p_out, t))) && return (f, p_out)
+        f = unwrapped_f(f)
+    end
     despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
 
     dae_wrap_path = despecialize && f isa DAEFunction && isinplace(f) &&
@@ -1218,7 +1248,6 @@ function promote_f(
     wrap_path = f isa Union{ODEFunction, SDEFunction} && isinplace(f) &&
         !(f.f isa AbstractSciMLOperator) &&
         f.jac === nothing &&
-        !(u0 isa SubArray) &&
         (
         (
             (
@@ -1226,12 +1255,11 @@ function promote_f(
                     specialize === SciMLBase.AutoDespecialize ||
                     specialize === AutoDePSpecialize
             ) &&
-                eltype(u0) !== Any &&
-                RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
-                one(t) === oneunit(t)
+                _supports_auto_wrapping(u0, t)
         ) ||
             (
             specialize === SciMLBase.FunctionWrapperSpecialize &&
+                !(u0 isa SubArray) &&
                 !(f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper)
         )
     )

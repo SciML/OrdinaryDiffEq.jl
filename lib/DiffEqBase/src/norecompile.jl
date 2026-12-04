@@ -37,6 +37,20 @@ end
 # 3-arg fallback: when ForwardDiff extension is not loaded, ignore chunk size
 wrapfun_iip(ff, inputs, ::Val) = wrapfun_iip(ff, inputs)
 
+# Recursion lets inference resolve the lookup at compile time, which keeps `promote_f` type stable.
+_contains_signature(::Type{S}, ::Tuple{}) where {S} = false
+function _contains_signature(::Type{S}, signatures::Tuple) where {S}
+    return first(signatures) === S || _contains_signature(S, Base.tail(signatures))
+end
+
+function _has_signature(w::FunctionWrappersWrappers.FunctionWrappersWrapper, ::Type{S}) where {S}
+    return _contains_signature(S, FunctionWrappersWrappers.wrapped_signatures(w))
+end
+
+# Whether the wrapper `w` has every signature that `wrapfun_iip(ff, inputs, Val(CS))`
+# would install, so that `w` can be reused instead of wrapping again.
+covers_iip_signatures(w, inputs, ::Val) = _has_signature(w, typeof(inputs))
+
 function wrapfun_dae_iip(ff, inputs)
     return FunctionWrappersWrappers.FunctionWrappersWrapper(
         Void(ff), (typeof(inputs),), (Nothing,)
