@@ -2,12 +2,14 @@ module ExternalNonlinearSolverClient
 
     using CommonSolve: init, step!
     using DiffEqBase: DEVerbosity
+    using LineSearches: BackTracking
     using OrdinaryDiffEqCore:
         AbstractNLSolver, Convergence, Divergence, FastConvergence, SlowConvergence,
         VerySlowConvergence, isfirststage
+    using OrdinaryDiffEqDifferentiation: update_W!
     using OrdinaryDiffEqNonlinearSolve:
         NLAnderson, NLFunctional, NLNewton, anderson, anderson!, build_nlsolver,
-        can_smooth_est, compute_step!, du_alias_or_new, initial_η, markfirststage!,
+        can_smooth_est, compute_step!, du_alias_or_new, initial_η, initialize!, markfirststage!,
         nlsolve!, nlsolvefail
     using OrdinaryDiffEqSDIRK: ImplicitEuler
     using SciMLBase: ODEProblem
@@ -34,6 +36,22 @@ module ExternalNonlinearSolverClient
         integrator = init(prob, ImplicitEuler(nlsolve = nlalg); dt, adaptive = false)
         step!(integrator)
         return integrator.u
+    end
+
+    function damped_newton_step()
+        prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0))
+        half_step(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0) = BackTracking()(ϕ, dϕ, ϕdϕ, α0 / 2, ϕ0, dϕ0)
+        alg = ImplicitEuler(nlsolve = NLNewton(relax = half_step))
+        integrator = init(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-6, reltol = 0.0)
+        (; cache) = integrator
+        (; nlsolver) = cache
+        nlsolver.tmp .= prob.u0
+        fill!(nlsolver.z, 0)
+        nlsolver.iter = 1
+        update_W!(nlsolver, integrator, cache, 1.0, false)
+        initialize!(nlsolver, integrator)
+        increment_norm = compute_step!(nlsolver, integrator, 1.0)
+        return nlsolver.ztmp, increment_norm
     end
 
 end
@@ -96,6 +114,12 @@ const ExternalClient = ExternalNonlinearSolverClient
 
     @test ExternalClient.solve_integrator_step(iip_prob, anderson_alg) ≈ [10 / 11] atol =
         1.0e-10
+end
+
+@testset "Callable Newton candidate norm" begin
+    candidate, increment_norm = ExternalClient.damped_newton_step()
+    @test candidate == [-0.25]
+    @test increment_norm == 250_000.0
 end
 
 @testset "resize_nlsolver! with a solver array" begin

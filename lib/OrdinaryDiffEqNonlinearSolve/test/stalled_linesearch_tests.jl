@@ -25,6 +25,22 @@ using OrdinaryDiffEqBDF: DImplicitEuler, QNDF, QBDF
     @test sol.u[end] == [0.5]
 end
 
+@testset "Stiff Newton correction at roundoff" begin
+    rate = 1.0e8
+    equilibrium = 0.1
+    rhs!(du, u, p, t) = (du[1] = -rate * (u[1] - equilibrium))
+    jac!(J, u, p, t) = (J[1, 1] = -rate)
+    prob = ODEProblem(ODEFunction(rhs!; jac = jac!), [1.0], (0.0, 1.0))
+    exact = (1 + rate * equilibrium) / (1 + rate)
+    for relax in (BackTracking(), LineSearches.Static())
+        alg = ImplicitEuler(nlsolve = NLNewton(; relax, always_new = true, max_iter = 50))
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 0.0)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test abs(only(sol.u[end]) - exact) <= 1.0e-9
+    end
+end
+
 @testset "Shrinking Newton line-search steps" begin
     rhs!(du, u, p, t) = (du[1] = -u[1])
     rhs(u, p, t) = -u
