@@ -41,5 +41,9 @@ end
         tab_f16 = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(BigFloat, Float16)
         @test tab_f16.c4 === Float16((6 - sqrt(BigFloat(6))) / 30)
         @test tab_f16.c5 === Float16((6 + sqrt(BigFloat(6))) / 30)
+
+        tab_f64 = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(BigFloat, Float64)
+        @test tab_f64.c4 === Float64((6 - sqrt(BigFloat(6))) / 30)
+        @test tab_f64.c5 === Float64((6 + sqrt(BigFloat(6))) / 30)
     end
 end

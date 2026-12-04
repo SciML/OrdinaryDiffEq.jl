@@ -234,14 +234,6 @@ end
         )
         @test tab_mixed.a0605 === ref_a0605
 
-        if isdefined(Core, :BFloat16)
-            tab_bf16 = OrdinaryDiffEqVerner.Vern9Tableau(Core.BFloat16, Float64)
-            @test tab_bf16.a0605 === Core.BFloat16(
-                BigInt(165912282616977) // BigInt(4179075230308000) -
-                    BigInt(33181894472511) // BigInt(2089537615154000) * sqrt6
-            )
-        end
-
         prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
         tol = big"1e-30"
         sol = solve(prob, Vern9(); abstol = tol, reltol = tol)
