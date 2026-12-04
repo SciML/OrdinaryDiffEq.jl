@@ -237,7 +237,13 @@ end
 DiffEqBase.user_cache(integrator::DDEIntegrator) = user_cache(integrator.cache)
 DiffEqBase.u_cache(integrator::DDEIntegrator) = u_cache(integrator.cache)
 DiffEqBase.du_cache(integrator::DDEIntegrator) = du_cache(integrator.cache)
-DiffEqBase.full_cache(integrator::DDEIntegrator) = full_cache(integrator.cache)
+DiffEqBase.full_cache(integrator::DDEIntegrator) = full_cache(integrator, integrator.cache)
+function DiffEqBase.full_cache(integrator::DDEIntegrator, cache)
+    if cache isa Union{OrdinaryDiffEqCore.CompositeCache, OrdinaryDiffEqCore.DefaultCache}
+        return full_cache(cache, integrator.alg)
+    end
+    return full_cache(cache)
+end
 
 # Each distinct array is visited once: buffers alias and `deleteat!`/`addat!` are not idempotent.
 function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.cache)
@@ -245,7 +251,8 @@ function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.c
     seen = Any[]
     for c in Iterators.flatten(
             (
-                (ode_integrator.u,), ode_integrator.k, integrator.k, full_cache(cache),
+                (integrator.u, integrator.uprev, integrator.uprev2, ode_integrator.u),
+                ode_integrator.k, integrator.k, full_cache(integrator, cache),
                 (integrator.fsalfirst, integrator.fsallast),
             )
         )
@@ -257,17 +264,35 @@ function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.c
 end
 
 # The next step reads the step history, so grown entries must not keep leftover memory.
-function fill_grown_step_history!(integrator::DDEIntegrator, cache, oldlen)
-    uprev3 = hasfield(typeof(cache), :uprev3) ? cache.uprev3 : nothing
-    for v in (integrator.uprev, integrator.uprev2, uprev3)
+function fill_grown_step_history!(
+        integrator::DDEIntegrator, cache, oldlen, val = zero(eltype(integrator.u))
+    )
+    if cache isa OrdinaryDiffEqCore.CompositeCache
+        for subcache in cache.caches
+            fill_grown_step_history!(integrator, subcache, oldlen, val)
+        end
+        return nothing
+    end
+    if cache isa OrdinaryDiffEqCore.DefaultCache
+        for i in 1:6
+            name = Symbol(:cache, i)
+            isdefined(cache, name) || continue
+            fill_grown_step_history!(integrator, getfield(cache, name), oldlen, val)
+        end
+        return nothing
+    end
+    uprev2 = isdefined(cache, :uprev2) ? cache.uprev2 : nothing
+    uprev3 = isdefined(cache, :uprev3) ? cache.uprev3 : nothing
+    uprev4 = isdefined(cache, :uprev4) ? cache.uprev4 : nothing
+    for v in (integrator.uprev, integrator.uprev2, uprev2, uprev3, uprev4)
         (v isa AbstractArray && v !== integrator.u && length(v) > oldlen) || continue
-        fill!(view(v, (oldlen + 1):length(v)), zero(eltype(v)))
+        view(v, (oldlen + 1):length(v)) .= val
     end
     return nothing
 end
 
 function resize_solver_internals!(integrator::DDEIntegrator, cache, i)
-    OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
+    OrdinaryDiffEqCore.resize_nlsolver!(integrator, cache, i)
     OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
     resize_fpsolver!(integrator, i)
     return nothing
@@ -287,22 +312,36 @@ end
 
 DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache, i) = nothing
 
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
+    for subcache in cache.caches
+        resize_non_user_cache!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.DefaultCache, i)
+    for k in 1:6
+        name = Symbol(:cache, k)
+        isdefined(cache, name) || continue
+        resize_non_user_cache!(integrator, getfield(cache, name), i)
+    end
+    return nothing
+end
+
 function DiffEqBase.resize_non_user_cache!(
         integrator::DDEIntegrator,
         cache::RosenbrockMutableCache, i
     )
-    cache.J = similar(cache.J, i, i)
-    cache.W = similar(cache.W, i, i)
-
     # jac and grad configs after DI integration are Tuples, and resizing needs cache
     # before DI integration, these just need the config and the integrator
-    if cache.jac_config isa Tuple
+    if cache.jac_config isa Tuple || cache.jac_config === nothing
         OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator)
         OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator)
     else
         OrdinaryDiffEqDifferentiation.resize_jac_config!(cache.jac_config, i)
         OrdinaryDiffEqDifferentiation.resize_grad_config!(cache.grad_config, i)
     end
+    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
 
     return nothing
 end
@@ -321,12 +360,37 @@ function DiffEqBase.deleteat_non_user_cache!(integrator::DDEIntegrator, cache, i
 end
 
 # add component(s)
-function DiffEqBase.addat!(integrator::DDEIntegrator, idxs)
+"""
+    SciMLBase.addat!(integrator::DDEIntegrator, idxs)
+    SciMLBase.addat!(integrator::DDEIntegrator, idxs, val)
+
+Append `length(idxs)` components to a resizable integrator.
+With two arguments, only the number of indices is used and the new components start at zero.
+With three arguments, `idxs` must name the consecutive integer indices immediately after the current state.
+`val` may be a scalar or an array broadcastable to the new entries.
+The state and step history are updated before solver caches are rebuilt.
+"""
+function SciMLBase.addat!(integrator::DDEIntegrator, idxs)
+    n = length(integrator.u)
+    return SciMLBase.addat!(integrator, (n + 1):(n + length(idxs)), zero(eltype(integrator.u)))
+end
+
+function SciMLBase.addat!(integrator::DDEIntegrator, idxs, val)
     oldlen = length(integrator.u)
-    foreach_state_buffer(c -> addat!(c, idxs), integrator)
+    r = (oldlen + 1):(oldlen + length(idxs))
+    valid = all(zip(idxs, r)) do (idx, expected)
+        return idx isa Integer && !(idx isa Bool) && idx == expected
+    end
+    valid || throw(ArgumentError("`addat!` appends components, so `idxs` must be $r, got $idxs"))
+    isempty(r) && return nothing
+    # Converting first means a bad `val` throws before any buffer is grown.
+    added = similar(integrator.u, length(r)) .= val
+    foreach_state_buffer(c -> addat!(c, r), integrator)
+    integrator.u[r] .= added
+    fill_grown_step_history!(integrator, integrator.cache, oldlen, added)
     resize_solver_internals!(integrator, integrator.cache, length(integrator.u))
-    addat_non_user_cache!(integrator, integrator.cache, idxs)
-    fill_grown_step_history!(integrator, integrator.cache, oldlen)
+    addat_non_user_cache!(integrator, integrator.cache, r)
+    SciMLBase.derivative_discontinuity!(integrator, true)
     return nothing
 end
 

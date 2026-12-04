@@ -1541,14 +1541,15 @@ function resize_J_W!(cache, integrator, i)
     (isdefined(cache, :J) && isdefined(cache, :W)) || return
 
     (; f) = integrator
+    alg = cache_algorithm(integrator, cache)
 
     if cache.W isa WOperator
-        nf = nlsolve_f(f, integrator.alg)
+        nf = nlsolve_f(f, alg)
         islin = f isa Union{ODEFunction, SplitFunction} && islinear(nf.f)
         if !islin
             if cache.J isa AbstractSciMLOperator
                 resize_JVPCache!(
-                    cache.J, f, cache.du1, integrator.u, alg_autodiff(integrator.alg)
+                    cache.J, f, cache.du1, integrator.u, alg_autodiff(alg)
                 )
             elseif f.jac_prototype !== nothing
                 J = similar(f.jac_prototype, i, i)
@@ -1557,7 +1558,7 @@ function resize_J_W!(cache, integrator, i)
             if cache.W.jacvec isa AbstractSciMLOperator
                 resize_JVPCache!(
                     cache.W.jacvec, f, cache.du1, integrator.u,
-                    alg_autodiff(integrator.alg)
+                    alg_autodiff(alg)
                 )
             end
             cache.W = WOperator{SciMLBase.isinplace(integrator.sol.prob)}(
@@ -1571,7 +1572,14 @@ function resize_J_W!(cache, integrator, i)
         end
     else
         if cache.J !== nothing
-            cache.J = similar(cache.J, i, i)
+            cache.J = if is_sparse(cache.J) && isdefined(cache, :jac_config) &&
+                    cache.jac_config !== nothing && alg_autodiff(alg) isa AutoSparse &&
+                    cache.jac_config[1] !== nothing &&
+                    size(sparsity_pattern(cache.jac_config[1])) == (i, i)
+                convert.(eltype(cache.J), sparsity_pattern(cache.jac_config[1]))
+            else
+                similar(cache.J, i, i)
+            end
         end
         cache.W = similar(cache.W, i, i)
     end
