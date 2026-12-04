@@ -7,7 +7,8 @@ function initialize!(integrator, cache::ABDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ABDF2ConstantCache, repeat_step = false)
@@ -199,7 +200,8 @@ function initialize!(integrator, cache::SBDFConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false)
@@ -285,7 +287,8 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
     integrator.fsallast = cache.du₁ + cache.du₂
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::SBDFCache)
@@ -300,7 +303,8 @@ function initialize!(integrator, cache::SBDFCache)
     f2(cache.du₂, uprev, p, t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    return
 end
 
 function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
@@ -376,7 +380,8 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     f2(du₂, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.fsallast = du₁ + du₂
+    @.. broadcast = false integrator.fsallast = du₁ + du₂
+    return
 end
 
 # QNDF1
@@ -391,7 +396,8 @@ function initialize!(integrator, cache::QNDF1ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = false)
@@ -575,7 +581,8 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
@@ -965,7 +972,8 @@ function perform_step!(
             end
         end
     end
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::QNDFCache{max_order}) where {max_order}
@@ -1125,7 +1133,8 @@ function initialize!(integrator, cache::MEBDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::MEBDF2ConstantCache, repeat_step = false)
@@ -1285,7 +1294,8 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
@@ -1456,7 +1466,8 @@ function perform_step!(
         end
     end
     _fbdf_finish_fixed_step!(integrator, cache)
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function _fbdf_time_filter!(
@@ -1531,7 +1542,8 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
