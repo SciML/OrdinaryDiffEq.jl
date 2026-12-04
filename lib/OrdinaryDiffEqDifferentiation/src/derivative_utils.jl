@@ -972,11 +972,15 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
             if new_W
                 # `jacobian2W!` broadcasts the mass matrix into a non-dense W, which a
-                # `MatrixOperator` does not support, so read the array it holds after
-                # refreshing it. Other masses go through as is, and a dense W reads them
-                # by index.
-                update_coefficients!(mass_matrix, uprev, p, t)
-                mm = mass_matrix isa MatrixOperator ? mass_matrix.A : mass_matrix
+                # `MatrixOperator` does not support, so read the array it holds. Mutable
+                # storage is refreshed in place first. Immutable storage cannot be, and the
+                # stages use the stored array, so W uses it too. Other masses go through
+                # as is, and a dense W reads them by index.
+                mm = mass_matrix
+                if mm isa MatrixOperator
+                    ArrayInterface.ismutable(mm.A) && update_coefficients!(mm, uprev, p, t)
+                    mm = mm.A
+                end
                 jacobian2W!(W, mm, dtgamma, J)
             end
         end
