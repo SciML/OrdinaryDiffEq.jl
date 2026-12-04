@@ -766,13 +766,12 @@ function stage_residual_allows_convergence(
     (; uprev, t, p, dt, opts) = integrator
     f = nlsolve_f(integrator)
     f isa DAEFunction && return true
-    mass_matrix = f.mass_matrix
+    (; mass_matrix_solve, mass_matrix_invertible) = nlsolver.cache
     # Without a state-increment bound from the mass matrix, retry with fresh J and W.
-    (mass_matrix isa UniformScaling && !iszero(mass_matrix.λ)) || return false
-    residual_scale = mass_matrix === I ? γW : γW / mass_matrix.λ
+    mass_matrix_invertible || return false
 
     residual, ustep, z = stage_residual
-    residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
+    residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
     residual_norm <= nlsolver.κ && return true
     nlsolver.z === z && return false
     (; tstep, invγdt) = nlsolver.cache
@@ -785,13 +784,28 @@ function stage_residual_allows_convergence(
     end
     # A contracting stiff stage can have a small state error and a large residual.
     # Require meaningful residual reduction when it is still above the stage budget.
-    updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
+    updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
     return updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm)
 end
 
-function scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
+function stage_residual_increment(residual, γW, M::UniformScaling)
+    return (M === I ? γW : γW / M.λ) * residual
+end
+
+function stage_residual_increment(residual, γW, M::LinearAlgebra.Diagonal)
+    flat_residual = _vec(residual)
+    increment = @. γW * (flat_residual / M.diag)
+    return _restructure_state(residual, increment)
+end
+
+function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.LU)
+    return _restructure_state(residual, γW * (mass_factorization \ _vec(residual)))
+end
+
+function scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
+    increment = stage_residual_increment(residual, γW, mass_matrix_solve)
     scaled = calculate_residuals(
-        residual_scale * residual, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+        increment, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
     )
     return opts.internalnorm(scaled, t)
 end

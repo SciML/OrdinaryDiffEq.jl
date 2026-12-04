@@ -47,6 +47,44 @@ sol_sparse = solve(prob_sparse, TRBDF2(); reltol = 1.0e-7, abstol = 1.0e-9)
 @test 0 < sol_sparse.stats.njacs < sol_sparse.stats.nw
 @test abs(sol_sparse.u[end][2] - exp(-1)) < 5.0e-5
 
+@testset "OOP Jacobian reuse with constant mass matrices" begin
+    n = 128
+    rates = range(0.5, 1.5; length = n)
+    diagonal_mass = Diagonal(collect(range(1.5, 2.5; length = n)))
+    dense_mass = Matrix(SymTridiagonal(fill(2.0, n), fill(0.25, n - 1)))
+    exact = exp.(-2 .* rates)
+    rhs(u, A, t) = A * u
+    jac(u, A, t) = copy(A)
+
+    for (name, mass_matrix, alg, sparse_jac) in (
+            ("TRBDF2 with diagonal mass", diagonal_mass, TRBDF2(), false),
+            ("KenCarp4 with diagonal mass", diagonal_mass, KenCarp4(), false),
+            ("FBDF with dense mass", dense_mass, FBDF(), false),
+            ("Default with dense mass", dense_mass, nothing, false),
+            ("TRBDF2 with sparse Jacobian", diagonal_mass, TRBDF2(), true),
+        )
+        @testset "$name" begin
+            A = -(mass_matrix * Diagonal(rates))
+            if sparse_jac
+                A = sparse(A)
+            end
+            f = if sparse_jac
+                ODEFunction(rhs; mass_matrix, jac, jac_prototype = A)
+            else
+                ODEFunction(rhs; mass_matrix)
+            end
+            prob = ODEProblem(f, ones(n), (0.0, 2.0), A)
+            opts = (; dt = 1 / 128, dtmax = 1 / 128, reltol = 1.0e-6, abstol = 1.0e-8, save_everystep = false)
+            sol = alg === nothing ? OrdinaryDiffEqDefault.solve(prob; opts...) : solve(prob, alg; opts...)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 2.0
+            @test maximum(abs, sol.u[end] - exact) < 1.0e-5
+            @test 0 < sol.stats.njacs < sol.stats.naccept / 10
+            @test 0 < sol.stats.nw < sol.stats.naccept / 10
+        end
+    end
+end
+
 vdp_oop(u, μ, t) = [μ * ((1 - u[2]^2) * u[1] - u[2]), u[1]]
 vdp_iip!(du, u, μ, t) = (du .= vdp_oop(u, μ, t); nothing)
 vdp_u0 = [sqrt(3.0), 0.0]

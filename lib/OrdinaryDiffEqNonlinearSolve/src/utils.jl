@@ -2,6 +2,15 @@
 # This allows nlsolver to work with DiscreteFunction which lacks mass_matrix
 get_mass_matrix(f) = hasproperty(f, :mass_matrix) ? f.mass_matrix : I
 
+# Operators can update their coefficients during a stage and need the fresh-J retry.
+stage_residual_mass_solve(M) = nothing, false
+stage_residual_mass_solve(M::UniformScaling) = M, !iszero(M.λ)
+stage_residual_mass_solve(M::LinearAlgebra.Diagonal) = M, !any(iszero, M.diag)
+function stage_residual_mass_solve(M::DenseMatrix)
+    factorization = LinearAlgebra.lu(M; check = false)
+    return factorization, LinearAlgebra.issuccess(factorization)
+end
+
 # Not every `AbstractSciMLFunction` has an `nlstep_data` field: a `DynamicalODEFunction`
 # has none, so reading it outright threw before the first step. Mirrors the field check
 # `get_mass_matrix` already uses for `DiscreteFunction`; it constant-folds on a concrete
@@ -1229,10 +1238,12 @@ function build_nlsolver(
                 dae_jacobians = nothing
             end
 
+            mass_matrix_solve, mass_matrix_invertible = isdae ? (nothing, false) :
+                stage_residual_mass_solve(get_mass_matrix(nf))
             nlcache = NLNewtonConstantCache(
                 tstep, J, W, false, true, true, true, tType(dt), uf,
                 invγdt, tType(nlalg.new_W_dt_cutoff), t,
-                dae_jacobians
+                dae_jacobians, mass_matrix_solve, mass_matrix_invertible
             )
         end
     elseif nlalg isa NLFunctional
