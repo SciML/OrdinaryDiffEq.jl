@@ -1,5 +1,6 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqFunctionMap: FunctionMap
 using PreallocationTools: get_tmp
 import OrdinaryDiffEqDifferentiation.DI
@@ -355,7 +356,9 @@ end
         end
     )
     prob = DiscreteProblem(recover!, [Susceptible, Infected], (0, 2))
-    sol = solve(prob, FunctionMap(); callback, dt = 1)
-    @test sol.retcode == ReturnCode.Success
-    @test sol.u[end] == [Susceptible, Recovered, Recovered]
+    for alg in (FunctionMap(), CompositeAlgorithm((FunctionMap(), FunctionMap()), _ -> 1))
+        sol = solve(prob, alg; callback, dt = 1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] == [Susceptible, Recovered, Recovered]
+    end
 end

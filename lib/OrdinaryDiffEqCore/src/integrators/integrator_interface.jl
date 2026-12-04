@@ -372,6 +372,9 @@ function fill_grown_step_history!(integrator, oldlen)
     return nothing
 end
 
+_isdiscrete_resize_cache(cache) = isdiscretecache(cache)
+_isdiscrete_resize_cache(cache::CompositeCache) = all(_isdiscrete_resize_cache, cache.caches)
+
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator
     oldlen = integrator.u isa AbstractArray ? length(integrator.u) : 0
@@ -387,7 +390,7 @@ function resize!(integrator::ODEIntegrator, i::Int)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
     resize_non_user_cache!(integrator, cache, i)
-    isdiscretecache(cache) || fill_grown_step_history!(integrator, oldlen)
+    _isdiscrete_resize_cache(cache) || fill_grown_step_history!(integrator, oldlen)
     return nothing
 end
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
