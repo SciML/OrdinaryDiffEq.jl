@@ -51,6 +51,27 @@ end
     @test 5 < s6.stats.naccept / s4.stats.naccept < 20
 end
 
+# The proposed next step is no longer than the step just taken.
+no_growth(integ) = abs(integ.dtpropose) <= abs(integ.t - integ.tprev) * (1 + 1.0e-12)
+
+# Steps `integ` to `tf` and checks that every accepted step that followed a rejected attempt
+# proposes no growth. Returns the number of such steps.
+function check_no_growth_after_rejection!(integ, tf)
+    retried = 0
+    while integ.tdir * (tf - integ.t) > 0
+        nreject = integ.stats.nreject
+        step!(integ)
+        ok = SciMLBase.check_error(integ) == ReturnCode.Success
+        @test ok
+        ok || break
+        if integ.stats.nreject > nreject && integ.t != tf
+            retried += 1
+            @test no_growth(integ)
+        end
+    end
+    return retried
+end
+
 @testset "FBDF does not grow the step after a rejected attempt" begin
     fall!(du, u, p, t) = (du[1] = u[2]; du[2] = -9.8; nothing)
     fall(u, p, t) = [u[2], -9.8]
@@ -58,34 +79,74 @@ end
             ODEProblem(fall!, [50.0, 0.0], (0.0, 3.0)), ODEProblem(fall, [50.0, 0.0], (0.0, 3.0)),
         )
         integ = init(prob, FBDF(); reltol = 1.0e-10, abstol = 1.0e-10)
-        retried = 0
-        while integ.t < 3.0
-            nreject = integ.stats.nreject
-            step!(integ)
-            @test SciMLBase.check_error(integ) == ReturnCode.Success
-            if integ.stats.nreject > nreject && integ.t < 3.0
-                retried += 1
-                @test abs(integ.dtpropose) <= abs(integ.t - integ.tprev) * (1 + 1.0e-12)
-            end
-        end
-        @test retried > 0
+        @test check_no_growth_after_rejection!(integ, 3.0) > 0
         @test integ.u[2] ≈ -9.8 * integ.t rtol = 1.0e-9
     end
 end
 
+@testset "FBDF does not grow the step after an isoutofdomain rejection" begin
+    # `isoutofdomain` rejections shrink dt in OrdinaryDiffEqCore without FBDF's reject controller.
+    drain!(du, u, p, t) = (du[1] = -1.0; nothing)
+    drain(u, p, t) = [-1.0]
+    for f in (drain!, drain)
+        integ = init(
+            ODEProblem(f, [0.05], (0.0, 1.0)), FBDF(); isoutofdomain = (u, p, t) -> u[1] < 0,
+            dt = 1 / 1024, reltol = 1.0e-3, abstol = 1.0e-3
+        )
+        step!(integ)
+        set_proposed_dt!(integ, 0.125)   # overshoots u = 0
+        step!(integ)
+        @test integ.stats.nreject == 1
+        @test integ.u[1] > 0
+        @test no_growth(integ)
+    end
+end
+
+@testset "FBDF does not grow the step after rejections that restart the history" begin
+    # A sharp onset rejects the large initial dt four times, which restarts the history and
+    # resets FBDF's failure counter; the step after the accepted retry grew by 1e4.
+    onset(t) = -(1 + tanh((t - 1.0e-4) / 1.0e-6)) / 2
+    onset!(du, u, p, t) = (du[1] = onset(t); nothing)
+    onset_oop(u, p, t) = [onset(t)]
+    for f in (onset!, onset_oop)
+        integ = init(
+            ODEProblem(f, [1.0], (0.0, 1.0)), FBDF(); dt = 0.5, reltol = 1.0e-8, abstol = 1.0e-8
+        )
+        step!(integ)
+        @test integ.stats.nreject >= 4
+        @test no_growth(integ)
+    end
+end
+
+@testset "Time-filtered FBDF does not grow the step after a rejected attempt" begin
+    for (f, tf, alg, kwargs) in (
+            # zero error estimate on the accepted retry, so the filter asked for full growth
+            (
+                (u, p, t) -> [max(0.0, t - 0.2)^2], 2.0, FBDF(; max_order = Val(1), time_filter = true),
+                (; dt = 0.05, dtmax = 0.5, reltol = 1.0e-6, abstol = 1.0e-6),
+            ),
+            ((u, p, t) -> [t^3], 8.0, FBDF(; time_filter = true), (; dt = 0.1, reltol = 1.0e-3, abstol = 1.0e-3)),
+        )
+        integ = init(ODEProblem(f, [0.0], (0.0, tf)), alg; kwargs...)
+        @test check_no_growth_after_rejection!(integ, tf) > 0
+    end
+end
+
 @testset "FBDF clock rounding stays within the growth limit" begin
-    # Constant slope on a coarse clock (eps(t0) ≈ 2.4e-4): the error estimate is zero, so every
-    # step asks for the full growth limit, and nearest rounding of 3 ticks × 8/5 gave 5 ticks.
-    t0 = 1.5 * 2.0^40
-    tick = eps(t0)
+    # Constant slope on a coarse clock (eps(t0) ≈ 2.4e-4 for Float64, 4.9e-4 for Float32): the
+    # error estimate is zero, so every step asks for the full growth limit, and nearest rounding
+    # of 3 ticks × 8/5 gave 5 ticks. A Float32 time is not rounded by `calc_dt_propose!`, and a
+    # first dt of 2.49 ticks takes 2, so the limit must follow the clock's steps.
     slope!(du, u, p, t) = (du .= 1.0; nothing)
     slope(u, p, t) = one.(u)
-    for f in (slope!, slope), direction in (1, -1),
+    for (t0, f) in ((1.5 * 2.0^40, slope!), (1.5 * 2.0^40, slope), (Float32(6144), slope!)),
+            direction in (1, -1), dt_ticks in (2, 2.49),
             (qmax_first, qmax) in ((1 // 1, 8 // 5), (8 // 5, 10 // 1), (4 // 1, 10 // 1))
+        tick = eps(t0)
         controller = OrdinaryDiffEqBDF.BDFController(; qmax_first_step = qmax_first, qmax)
         sol = solve(
             ODEProblem(f, [0.0], (t0, t0 + direction * 200tick)), FBDF();
-            dt = direction * 2tick, controller, reltol = 1.0, abstol = 1.0
+            dt = direction * dt_ticks * tick, controller, reltol = 1.0, abstol = 1.0
         )
         @test SciMLBase.successful_retcode(sol)
         h = abs.(diff(sol.t))[1:(end - 1)]   # the last step is set by the stop, not the controller

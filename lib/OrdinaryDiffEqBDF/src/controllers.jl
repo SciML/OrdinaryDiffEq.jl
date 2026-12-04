@@ -405,7 +405,7 @@ function stepsize_controller!(
     if cache.filter_order > 0
         stald_reset!(cache.stald)
         q = get_gamma(integrator) / _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
-        return clamp(q, inv(get_current_qmax(integrator, get_qmax(integrator))), inv(get_qmin(integrator)))
+        return clamp(q, inv(_fbdf_max_growth(integrator, cache)), inv(get_qmin(integrator)))
     end
     # CVODE-style Stability Limit Detection (STALD)
     # Collect data and check BEFORE order selection, using the step's order and norms.
@@ -454,10 +454,12 @@ end
 # Largest step growth factor: qmax (qmax_first_step after the first step), as the IController
 # uses; none after a failed attempt (CVODE sets etamax = 1 after an error test failure),
 # otherwise the cap turns each regrowth into a grow-reject cycle whose extrapolated-history
-# roundoff accumulates.
+# roundoff accumulates. `consfailcnt` records Newton failures; `stats.nreject` also records
+# rejections that bypass FBDF's controller (`isoutofdomain`) or precede a history restart.
 function _fbdf_max_growth(integrator, cache)
     qmax = get_current_qmax(integrator, get_qmax(integrator))
-    return cache.consfailcnt > 0 ? one(qmax) : qmax
+    failed = cache.consfailcnt > 0 || integrator.stats.nreject > cache.nreject_at_accept
+    return failed ? one(qmax) : qmax
 end
 
 function step_accept_controller!(integrator, alg::FBDF, q)
@@ -468,8 +470,9 @@ function step_accept_controller!(
         integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order},
         q
     ) where {max_order}
-    growth = _fbdf_max_growth(integrator, cache)   # before consfailcnt is reset
+    growth = _fbdf_max_growth(integrator, cache)   # before the failure records are reset
     cache.consfailcnt = 0
+    cache.nreject_at_accept = integrator.stats.nreject
     if cache.filter_order > cache.order
         cache.order = min(cache.filter_order, max_order)
         cache.nconsteps = 0
@@ -490,7 +493,10 @@ function step_accept_controller!(
     elseif cache.qwait > 0
         cache.qwait -= 1 # countdown
     end
-    new_dt = _fbdf_round_within_cap(integrator, integrator.dt / q, integrator.dt * growth)
+    # The cap is relative to the step the clock took, which differs from `dt` when `dt` is not a
+    # clock interval (a user-supplied first `dt`, or a `Float32` time; see below).
+    taken = integrator.t - integrator.tprev
+    new_dt = _fbdf_round_within_cap(integrator, integrator.dt / q, taken * growth)
     if is_disco
         bdf_restart_estimates!(cache)
         return min((integrator.disco_checkpoint - integrator.t) / 4, new_dt)
@@ -499,18 +505,24 @@ function step_accept_controller!(
 end
 
 # `calc_dt_propose!` rounds the proposal to the nearest clock interval at the new `t`, which on
-# a coarse clock can exceed the growth limit by part of a tick. When nearest rounding would
-# exceed `dt_cap`, return the next shorter clock interval instead, if it is positive (else the
-# proposal is kept and the minimum step takes precedence over the cap). The guard mirrors the
-# condition under which `calc_dt_propose!` (OrdinaryDiffEqCore) rounds.
+# a coarse clock can exceed the growth limit by part of a tick. When the clock would take a
+# step longer than `dt_cap`, return the longest clock interval within it instead, if it is
+# positive (else the proposal is kept and the minimum step takes precedence over the cap).
+# The guard mirrors the condition under which `calc_dt_propose!` (OrdinaryDiffEqCore) rounds.
+# Endpoints are rounded in the type of `t`: `calc_dt_propose!` adds a `Float64` proposal to a
+# `Float32` time in `Float64`, so it does not round such proposals to the clock.
 function _fbdf_round_within_cap(integrator, new_dt, dt_cap)
     (; t, tdir) = integrator
     (integrator.opts.adaptive && t isa AbstractFloat && new_dt isa AbstractFloat) ||
         return new_dt
-    endpoint = t + new_dt
-    abs(endpoint - t) <= abs(dt_cap) && return new_dt
-    h = (tdir > 0 ? prevfloat(endpoint) : nextfloat(endpoint)) - t
-    return tdir * h > 0 ? h : new_dt
+    T = typeof(t)
+    abs((t + convert(T, new_dt)) - t) <= abs(dt_cap) && return new_dt
+    endpoint = t + convert(T, dt_cap)
+    if abs(endpoint - t) > abs(dt_cap)
+        endpoint = tdir > 0 ? prevfloat(endpoint) : nextfloat(endpoint)
+    end
+    h = endpoint - t
+    return tdir * h > 0 ? oftype(new_dt, h) : new_dt
 end
 
 function step_reject_controller!(integrator, alg::DFBDF)

@@ -1295,6 +1295,7 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
+    cache.nreject_at_accept = integrator.stats.nreject
     return
 end
 
@@ -1545,6 +1546,7 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
+    cache.nreject_at_accept = integrator.stats.nreject
     return
 end
 
