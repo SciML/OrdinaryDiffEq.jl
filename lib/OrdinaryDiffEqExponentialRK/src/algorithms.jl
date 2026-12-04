@@ -34,8 +34,11 @@ for (Alg, Description, Ref) in [
             "Semilinear ODE solver",
             $Ref,
             """
-            - `krylov`: Determines whether Krylov approximation or operator caching is used, the latter only available for semilinear problems.
-                `krylov=true` is much faster for larger systems and is thus recommended whenever there are >100 ODEs.
+            - `krylov`: `false` (the default) caches exponential operators for a split problem with constant linear coefficients.
+                `true` uses Krylov approximation, which is recommended for large systems.
+                `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state.
+                It uses caching for concretizable split operators, including constant scalar split operators.
+                Use `false` to cache a constant custom operator that supports matrix conversion but does not declare `has_concretization`.
             - `m`: Controls the size of Krylov subspace.
             - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure (IOP).
                     Note that if the linear operator/Jacobian is hermitian, then the Lanczos algorithm will always be used and the IOP setting is ignored.
@@ -46,10 +49,10 @@ for (Alg, Description, Ref) in [
             iop = 0,
             """
         )
-        struct $Alg{StepLimiter, AD, CJ} <:
+        struct $Alg{StepLimiter, AD, CJ, K <: Union{Bool, Val{:auto}}} <:
             OrdinaryDiffEqExponentialAlgorithm
             step_limiter!::StepLimiter
-            krylov::Bool
+            krylov::K
             m::Int
             iop::Int
             autodiff::AD
@@ -66,6 +69,11 @@ for (Alg, Description, Ref) in [
         )
         autodiff = _fixup_ad(autodiff)
         step_limiter = _resolve_step_limiter_keyword(step_limiter, kwargs)
+        krylov = if krylov === :auto || krylov isa Val{:auto}
+            Val(:auto)
+        else
+            convert(Bool, krylov)
+        end
 
         return $Alg(
             step_limiter,
