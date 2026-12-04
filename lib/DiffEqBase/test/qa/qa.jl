@@ -11,14 +11,6 @@ const QUALIFIED_NONPUBLIC = (
     # SciMLBase internals with no public replacement yet
     :diagnose_symbolic_instability, :has_mtk_sys,
     :log_numerical_instability, :report_integrator_failure,
-    # DiffEqBase's own hooks, which its extensions overload and call
-    :NoRecompileArgumentError, :UNITLESS_ABS2, :_rate_prototype,
-    :_solve_adjoint, :_solve_forward, :solve_up,
-    # AD, array and unit types and rule APIs that the extensions dispatch on or
-    # call; their owners declare no public equivalent
-    :Dual, :Partials, :Tag, :partials, :value,
-    Symbol("@grad"), :TrackedArray, :TrackedReal, :data, :track,
-    :AbstractSparseMatrixCSC, :AbstractQuantity,
 )
 
 # Internal (non-`public`) names imported from upstream packages.
@@ -47,10 +39,6 @@ const IMPORTED_NONPUBLIC = (
     :DEFAULT_UPDATE_FUNC,
     # FunctionWrappers — owner-internal, no public alternative
     :FunctionWrapper,
-    # DiffEqBase's own hooks and bindings, imported by its extensions
-    :FunctionWrappersWrappers, :INFINITE_OR_GIANT, :_promote_tspan,
-    :has_continuous_callback, :hasdualpromote, :promote_tspan_tstops,
-    :solve_up, :wrapfun_dae_iip, :wrapfun_iip_opaque,
 )
 
 run_qa(
@@ -161,6 +149,51 @@ import ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
     SparseArrays, Tracker, Unitful
 using ExplicitImports
 
+# Non-`public` names each extension needs, keyed by the extension and the module
+# it takes them from. Their owners declare no public equivalent.
+const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
+    (:DiffEqBaseChainRulesCoreExt, DiffEqBase) =>
+        (:_solve_adjoint, :_solve_forward, :solve_up),
+    (:DiffEqBaseDynamicQuantitiesExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
+    (:DiffEqBaseFlexUnitsExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
+    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (:NoRecompileArgumentError,),
+    (:DiffEqBaseForwardDiffExt, ForwardDiff) => (:Dual, :Partials, :Tag, :partials, :value),
+    # A check `from` a module also covers its submodules.
+    (:DiffEqBaseGTPSAExt, Base) => (:FastMath, :sqrt_fast),
+    (:DiffEqBaseGTPSAExt, Base.FastMath) => (:sqrt_fast,),
+    (:DiffEqBaseReverseDiffExt, DiffEqBase) => (:_solve_adjoint, :solve_up),
+    (:DiffEqBaseReverseDiffExt, ReverseDiff) =>
+        (Symbol("@grad"), :TrackedArray, :TrackedReal, :track, :value),
+    (:DiffEqBaseSparseArraysExt, SparseArrays) => (:AbstractSparseMatrixCSC,),
+    (:DiffEqBaseTrackerExt, DiffEqBase) => (:_solve_adjoint, :solve_up),
+    (:DiffEqBaseTrackerExt, Tracker) => (Symbol("@grad"), :TrackedReal, :data, :track),
+    (:DiffEqBaseUnitfulExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
+    (:DiffEqBaseUnitfulExt, Unitful) => (:AbstractQuantity,),
+)
+const EXTENSION_IMPORTED_NONPUBLIC = Dict(
+    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (
+        :FunctionWrappersWrappers, :_promote_tspan, :has_continuous_callback,
+        :hasdualpromote, :promote_tspan_tstops, :wrapfun_dae_iip, :wrapfun_iip_opaque,
+    ),
+    (:DiffEqBaseForwardDiffExt, SciMLBase) => (:__sum, :sse, :totallength),
+    (:DiffEqBaseForwardDiffExt, parentmodule(DiffEqBase.FunctionWrapper)) => (:FunctionWrapper,),
+    (:DiffEqBaseReverseDiffExt, DiffEqBase) => (:solve_up,),
+    (:DiffEqBaseSparseArraysExt, DiffEqBase) => (:INFINITE_OR_GIANT,),
+)
+
+# An extension's exception must not carry over to the package-wide checks.
+include("exception_scope_fixture.jl")
+
+@testset "Package-wide exceptions exclude extension exceptions" begin
+    fixture = joinpath(@__DIR__, "exception_scope_fixture.jl")
+    @test_throws ExplicitImports.NonPublicQualifiedAccessException check_all_qualified_accesses_are_public(
+        ExceptionScopeFixture, fixture; ignore = QUALIFIED_NONPUBLIC
+    )
+    @test_throws ExplicitImports.NonPublicExplicitImportsException check_all_explicit_imports_are_public(
+        ExceptionScopeFixture, fixture; ignore = IMPORTED_NONPUBLIC
+    )
+end
+
 @testset "Extension import ownership" begin
     @testset "$(nameof(pkg))" for pkg in (
             ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
@@ -178,8 +211,16 @@ using ExplicitImports
         end
         # Julia 1.10 has no `public` declarations to check against.
         @static if VERSION >= v"1.11"
-            @test check_all_qualified_accesses_are_public(ext; ignore = QUALIFIED_NONPUBLIC) === nothing
-            @test check_all_explicit_imports_are_public(ext; ignore = IMPORTED_NONPUBLIC) === nothing
+            accesses = improper_qualified_accesses(ext; skip = ())
+            for from in unique(row.accessing_from for (_, rows) in accesses for row in rows)
+                ignore = get(EXTENSION_QUALIFIED_NONPUBLIC, (nameof(ext), from), ())
+                @test check_all_qualified_accesses_are_public(ext; from = (from,), ignore) === nothing
+            end
+            imports = improper_explicit_imports(ext; skip = ())
+            for from in unique(row.importing_from for (_, rows) in imports for row in rows)
+                ignore = get(EXTENSION_IMPORTED_NONPUBLIC, (nameof(ext), from), ())
+                @test check_all_explicit_imports_are_public(ext; from = (from,), ignore) === nothing
+            end
         end
     end
 end

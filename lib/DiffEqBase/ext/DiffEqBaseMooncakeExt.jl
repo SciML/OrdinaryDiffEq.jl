@@ -2,12 +2,10 @@ module DiffEqBaseMooncakeExt
 
 import DiffEqBase
 import Mooncake
-using DiffEqBase: SciMLBase
-using SciMLBase: ADOriginator, ChainRulesOriginator, MooncakeOriginator
-import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
-    @from_rrule, @zero_adjoint, @mooncake_overlay, MinimalCtx,
-    NoPullback, NoRData, primal, tangent, fdata,
-    zero_tangent, instantiate, lazy_zero_rdata
+import SciMLBase
+import Mooncake: rrule!!, frule!!, CoDual, Dual, @is_primitive, @from_rrule,
+    MinimalCtx, NoRData, primal, tangent, fdata, zero_tangent, instantiate,
+    lazy_zero_rdata
 
 @from_rrule(
     MinimalCtx,
