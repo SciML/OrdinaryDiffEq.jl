@@ -349,8 +349,10 @@ function WorkPrecision(
 end
 
 """
-    WorkPrecisionSet(prob, abstols, reltols, setups; error_estimates = nothing,
-        timeout = nothing, kwargs...)
+    WorkPrecisionSet(
+        prob, abstols, reltols, setups; error_estimates = nothing,
+        timeout = nothing, kwargs...
+    )
 
 Build one [`WorkPrecision`](@ref) result for each solver configuration in `setups` so
 their work-precision curves can be compared. Each setup is a dictionary containing an
