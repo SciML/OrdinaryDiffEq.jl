@@ -9,6 +9,20 @@ function initialize!(cb::CallbackSet, u, t, integrator::DEIntegrator)
         cb.discrete_callbacks...
     )
 end
+
+function initialize!(
+        cb::CallbackSet{<:AbstractVector, <:AbstractVector},
+        u, t, integrator::DEIntegrator
+    )
+    any_modified = false
+    for callbacks in (cb.continuous_callbacks, cb.discrete_callbacks)
+        for callback in callbacks
+            callback.initialize(callback, u, t, integrator)
+            any_modified |= integrator.derivative_discontinuity
+        end
+    end
+    return any_modified
+end
 initialize!(cb::CallbackSet{Tuple{}, Tuple{}}, u, t, integrator::DEIntegrator) = false
 function initialize!(
         u, t, integrator::DEIntegrator, any_modified::Bool,
@@ -32,6 +46,20 @@ Recursively apply `finalize!` and return whether any modified u
 """
 function finalize!(cb::CallbackSet, u, t, integrator::DEIntegrator)
     return finalize!(u, t, integrator, false, cb.continuous_callbacks..., cb.discrete_callbacks...)
+end
+
+function finalize!(
+        cb::CallbackSet{<:AbstractVector, <:AbstractVector},
+        u, t, integrator::DEIntegrator
+    )
+    any_modified = false
+    for callbacks in (cb.continuous_callbacks, cb.discrete_callbacks)
+        for callback in callbacks
+            callback.finalize(callback, u, t, integrator)
+            any_modified |= integrator.derivative_discontinuity
+        end
+    end
+    return any_modified
 end
 finalize!(cb::CallbackSet{Tuple{}, Tuple{}}, u, t, integrator::DEIntegrator) = false
 function finalize!(
@@ -61,6 +89,28 @@ has_continuous_callback(cb::ContinuousCallback) = true
 has_continuous_callback(cb::VectorContinuousCallback) = true
 has_continuous_callback(cb::CallbackSet) = !isempty(cb.continuous_callbacks)
 has_continuous_callback(cb::Nothing) = false
+
+_erase_callback_types(cb::CallbackSet{Vector{Any}, Vector{Any}}) = cb
+function _erase_callback_types(callback)
+    Base.@nospecialize callback
+    callbacks = callback isa CallbackSet ? callback : CallbackSet(callback)
+    return CallbackSet(
+        collect(Any, callbacks.continuous_callbacks),
+        collect(Any, callbacks.discrete_callbacks)
+    )
+end
+
+function _merge_erased_callbacks(
+        pcb::CallbackSet{Vector{Any}, Vector{Any}},
+        callback
+    )
+    Base.@nospecialize callback
+    erased = _erase_callback_types(callback)
+    return CallbackSet(
+        vcat(pcb.continuous_callbacks, erased.continuous_callbacks),
+        vcat(pcb.discrete_callbacks, erased.discrete_callbacks)
+    )
+end
 
 rightfloat(t, tdir) = isone(tdir) ? nextfloat(t) : prevfloat(t)
 
@@ -139,11 +189,18 @@ end
 # Use a generated function for type stability even when many callbacks are given
 """
     find_first_continuous_callback(integrator, callbacks...)
+    find_first_continuous_callback(integrator, callbacks::AbstractVector, concrete::Val = Val(false))
 
 Scan the given continuous `callbacks` and return the bookkeeping for the one whose event
 fires earliest in the current step: the event time, crossing sign, whether an event occurred,
 the (vector-callback) event index, the identified callback index, and the number of callbacks.
 A generated method keeps the result type-stable for an arbitrary number of callbacks.
+
+For an `AbstractVector`, `Val(false)` preserves the callback's crossing sign and event
+index types, including a sign view for vector callbacks. `Val(true)` returns a concrete
+`Tuple{typeof(integrator.t), Int8, Bool, Int, Int, Int}`: scalar crossing signs are
+normalized to -1, 0 or 1 (unordered values map to 0), and vector crossing signs are 0.
+Vector event directions are stored in `integrator.callback_cache.simultaneous_events`.
 """
 @inline function find_first_continuous_callback(
         integrator,
@@ -226,6 +283,89 @@ end
         return tmin, upcrossing, event_occurred, event_idx, identified_idx, $N
     end
     return ex
+end
+
+
+@inline function _crossing_int8(s)
+    return s < 0 ? Int8(-1) : s > 0 ? Int8(1) : Int8(0)
+end
+
+# A type-erased callback is called through `Base.invokelatest`, so the compiled loop holds
+# a plain dynamic dispatch instead of a method instance specialised on `Any` whose
+# abstract call edges a later-loaded extension (such as `value(::Dual)`) would invalidate.
+function _find_callback_time_erased(integrator, callback, callback_idx, ::Val{C}) where {C}
+    tmin, upcrossing, event_occurred, event_idx, residual =
+        find_callback_time(integrator, callback, callback_idx)
+    if C
+        upcrossing = upcrossing isa Number ? _crossing_int8(value(upcrossing)) : Int8(0)
+        event_idx = Int(event_idx)
+    end
+    return (
+        convert(typeof(integrator.t), tmin), upcrossing, event_occurred::Bool, event_idx,
+        convert(typeof(integrator.last_event_error), value(residual)),
+    )
+end
+
+function find_first_continuous_callback(
+        integrator, callbacks::AbstractVector, concrete::Val{C} = Val(false)
+    ) where {C}
+    callback_count = length(callbacks)
+    callback_count > 0 || throw(ArgumentError("at least one continuous callback is required"))
+    tType = typeof(integrator.t)
+    errType = typeof(integrator.last_event_error)
+    crossingType = C ? Int8 : Any
+    indexType = C ? Int : Any
+
+    has_vector_callback = any(callback -> callback isa VectorContinuousCallback, callbacks)
+    if has_vector_callback
+        cache = integrator.callback_cache
+        @. cache.prev_simultaneous_events = !iszero(cache.simultaneous_events)
+        fill!(cache.winning_simultaneous_events, Int8(0))
+    end
+
+    tmin, upcrossing, event_occurred, event_idx, residual =
+        Base.invokelatest(_find_callback_time_erased, integrator, callbacks[1], 1, concrete)::Tuple{tType, crossingType, Bool, indexType, errType}
+    identified_idx = 1
+    if has_vector_callback && event_occurred && callbacks[1] isa VectorContinuousCallback
+        copyto!(
+            integrator.callback_cache.winning_simultaneous_events,
+            integrator.callback_cache.simultaneous_events
+        )
+    end
+
+    for callback_idx in 2:callback_count
+        callback = callbacks[callback_idx]
+        tmin2, upcrossing2, event_occurred2, event_idx2, residual2 =
+            Base.invokelatest(_find_callback_time_erased, integrator, callback, callback_idx, concrete)::Tuple{tType, crossingType, Bool, indexType, errType}
+        if event_occurred2 &&
+                (!event_occurred || integrator.tdir * tmin2 < integrator.tdir * tmin)
+            tmin = tmin2
+            upcrossing = upcrossing2
+            event_occurred = true
+            event_idx = event_idx2
+            identified_idx = callback_idx
+            residual = residual2
+            if has_vector_callback && callback isa VectorContinuousCallback
+                copyto!(
+                    integrator.callback_cache.winning_simultaneous_events,
+                    integrator.callback_cache.simultaneous_events
+                )
+            end
+        end
+    end
+
+    if has_vector_callback && event_occurred
+        copyto!(
+            integrator.callback_cache.simultaneous_events,
+            integrator.callback_cache.winning_simultaneous_events
+        )
+    end
+    if event_occurred
+        integrator.last_event_error = residual
+    end
+    return (tmin, upcrossing, event_occurred, event_idx, identified_idx, callback_count)::Tuple{
+        tType, crossingType, Bool, indexType, Int, Int,
+    }
 end
 
 """
@@ -312,7 +452,7 @@ per-component event mask. The event time is found by rootfinding on the callback
                 if min_event_idx < 0
                     min_event_idx = i
                 end
-                simultaneous_events[i] = Int8(-sign(value(ArrayInterface.allowed_getindex(bottom_sign, i))))
+                simultaneous_events[i] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, i)))
             end
         end
         residual = zero(eltype(bottom_condition))
@@ -334,9 +474,9 @@ per-component event mask. The event time is found by rootfinding on the callback
                     cbi_t = top_t
                 else
                     if integrator.event_last_time == callback_idx && prev_simultaneous_events[idx]
-                        cbi_t = find_root(zero_func, (nudged_t, top_t), callback.rootfind)
+                        cbi_t = find_root(zero_func, (nudged_t, top_t), callback.rootfind; root_verbosity(integrator)...)
                     else
-                        cbi_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind)
+                        cbi_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
                     end
                 end
                 if integrator.tdir * cbi_t < integrator.tdir * callback_t
@@ -346,7 +486,7 @@ per-component event mask. The event time is found by rootfinding on the callback
                     min_event_idx = idx
                     callback_t = cbi_t
                     residual = zero_func(cbi_t)
-                    simultaneous_events[idx] = Int8(-sign(value(ArrayInterface.allowed_getindex(bottom_sign, idx))))
+                    simultaneous_events[idx] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, idx)))
                 end
             end
         end
@@ -398,7 +538,7 @@ end
     else
         # Find callback time
         zero_func(abst, p = nothing) = get_condition(integrator, callback, abst)
-        callback_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind)
+        callback_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
         residual = zero_func(callback_t)
     end
 
@@ -413,13 +553,14 @@ Return a nudged (if necessary) value of `integrator.tprev` to avoid repeat event
 """
 function nudge_tprev(integrator, callback, condition_tprev)
     # Assume the previous event might affect the condition/root
-    return if abs(condition_tprev - integrator.last_event_error) <= callback.abstol
+    if abs(condition_tprev - integrator.last_event_error) <= callback.abstol
         # We are still close to the root
         right_t = integrator.tprev + integrator.dt * callback.repeat_nudge
     else
         # We are far away from the root, keep the current sign
         right_t = integrator.tprev
     end
+    return right_t
 end
 
 """
@@ -481,10 +622,10 @@ Assumes that:
  - `tup[1] > tup[2]` for a backward integration
  - The nonlinear solver return left/right roots in the same order as `tup[1]`/`tup[2]`
 """
-function find_root(f, tup, rootfind::SciMLBase.RootfindOpt)
+function find_root(f::F, tup, rootfind::SciMLBase.RootfindOpt; kwargs...) where {F}
     sol = solve(
         IntervalNonlinearProblem{false}(f, tup),
-        ModAB(), abstol = 0.0, reltol = 0.0
+        ModAB(); abstol = 0.0, reltol = 0.0, kwargs...
     )
     if rootfind == SciMLBase.LeftRootFind
         return sol.left
@@ -492,6 +633,26 @@ function find_root(f, tup, rootfind::SciMLBase.RootfindOpt)
         return sol.right
     end
 end
+
+"""
+    root_verbosity(integrator)
+
+Keyword arguments giving a callback's root solve the integrator's nonlinear verbosity:
+`(; verbose = NonlinearVerbosity(integrator.opts.verbose.nonlinear_verbosity))` when the
+integrator's options hold a `DEVerbosity` whose `nonlinear_verbosity` is a preset or a
+`NonlinearVerbosity` (passed through as is), otherwise none (the root solver's default).
+"""
+function root_verbosity(integrator)
+    v = _options_verbose(integrator)
+    v isa DEVerbosity || return (;)
+    nv = _nonlinear_verbosity(v.nonlinear_verbosity)
+    return nv === nothing ? (;) : (; verbose = nv)
+end
+_nonlinear_verbosity(v::NonlinearVerbosity) = v
+_nonlinear_verbosity(v::AbstractVerbosityPreset) = NonlinearVerbosity(v)
+_nonlinear_verbosity(_) = nothing
+_options_verbose(integrator) = hasproperty(integrator, :opts) ? _verbose_field(integrator.opts) : nothing
+_verbose_field(opts) = hasproperty(opts, :verbose) ? opts.verbose : nothing
 
 """
 findall_events!(next_sign, prev_sign)
@@ -719,6 +880,24 @@ end
     return discrete_modified || bool, saved_in_cb || saved_in_cb2
 end
 
+
+function _apply_discrete_packed(integrator, callback)
+    m, sv = apply_discrete_callback!(integrator, callback)
+    return UInt8(m) | (UInt8(sv) << 1)
+end
+function apply_discrete_callback!(integrator, callbacks::AbstractVector)
+    discrete_modified = false
+    saved_in_cb = false
+    for callback in callbacks
+        packed = Base.invokelatest(_apply_discrete_packed, integrator, callback)::UInt8
+        modified = (packed & 0x01) != 0x00
+        saved = (packed & 0x02) != 0x00
+        discrete_modified |= modified
+        saved_in_cb |= saved
+    end
+    return discrete_modified, saved_in_cb
+end
+
 """
     max_vector_callback_length_int(cs::CallbackSet)
     max_vector_callback_length_int(callbacks...)
@@ -728,7 +907,15 @@ Return the largest `len` among vector continuous callbacks.
 Returns `nothing` when no vector continuous callback is present.
 """
 function max_vector_callback_length_int(cs::CallbackSet)
-    return max_vector_callback_length_int(cs.continuous_callbacks...)
+    continuous_callbacks = cs.continuous_callbacks
+    all(cb -> cb isa ContinuousCallback, continuous_callbacks) && return nothing
+    maxlen = -1
+    for callback in continuous_callbacks
+        if callback isa VectorContinuousCallback && callback.len > maxlen
+            maxlen = callback.len
+        end
+    end
+    return maxlen
 end
 max_vector_callback_length_int() = nothing
 function max_vector_callback_length_int(continuous_callbacks...)

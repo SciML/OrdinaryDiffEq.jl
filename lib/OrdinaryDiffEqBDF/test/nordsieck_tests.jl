@@ -3,6 +3,7 @@ using SciMLBase: DAEProblem, ODEProblem, ODEFunction, successful_retcode, remake
     DiscreteCallback, ContinuousCallback, NoInit
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using LinearAlgebra, Test
+using OrdinaryDiffEqCore: get_qmax, get_qmax_first_step
 
 @testset "NordsieckBDF / DNordsieckBDF: default max_iter matches CVODE MAXCOR" begin
     @test NordsieckBDF().nlsolve.max_iter == 3
@@ -302,4 +303,61 @@ end
         callback = cb_iip, abstol = tol, reltol = tol, initializealg = NoInit()
     )
     check_event_step(sol, first)
+end
+
+@testset "NordsieckBDF: mid-step interpolation still sees committed data" begin
+    # step_limiter! runs inside perform_step!, while the Nordsieck array is in
+    # the predicted (uncommitted) state. Evaluating the integrator or the
+    # partially built solution there must still return the committed
+    # interpolation, and must not overwrite the saved columns.
+    tol = 1.0e-8
+    exact(t) = exp(-t)
+    scalar(u) = u isa Number ? u : u[1]
+    f_oop(u, p, t) = -u
+    f_iip(du, u, p, t) = (du[1] = -u[1]; nothing)
+    for (nm, prob) in (
+            ("out-of-place", ODEProblem(f_oop, 1.0, (0.0, 1.0))),
+            ("in-place", ODEProblem(f_iip, [1.0], (0.0, 1.0))),
+        )
+        nprobes = Ref(0)
+        maxerr = Ref(0.0)
+        function probe!(u, integrator, p, t)
+            t_old = (integrator.tprev + integrator.t) / 2
+            if integrator.t > 0.5 && nprobes[] < 4
+                maxerr[] = max(
+                    maxerr[], abs(scalar(integrator(t_old)) - exact(t_old)),
+                    abs(scalar(integrator.sol(t_old)) - exact(t_old))
+                )
+                nprobes[] += 1
+            end
+        end
+        sol = solve(
+            prob, NordsieckBDF();
+            step_limiter = probe!, abstol = tol, reltol = tol
+        )
+        @testset "$nm" begin
+            @test nprobes[] > 0
+            @test maxerr[] < 1.0e-6
+            @test maximum(
+                t -> abs(scalar(sol(t)) - exact(t)), range(0.01, 0.99, 99)
+            ) < 1.0e-6
+        end
+    end
+end
+
+@testset "NordsieckBDF: a step shortened onto a tstop is recorded at its accepted length" begin
+    prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    for tstop in (2.0^-14, 0.125 + 2.0^-14), resume_dt_after_tstop in (false, true)
+        integ = init(
+            prob, NordsieckBDF(); dt = 0.125, dtmax = 0.125, tstops = [tstop],
+            resume_dt_after_tstop
+        )
+        while integ.t < tstop
+            step!(integ)
+        end
+        @test integ.t == tstop
+        @test integ.cache.tau[1] == integ.t - integ.tprev
+        growth_bound = integ.tprev == 0 ? get_qmax_first_step(integ) : get_qmax(integ)
+        @test get_proposed_dt(integ) <= growth_bound * (integ.t - integ.tprev)
+    end
 end

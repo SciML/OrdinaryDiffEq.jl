@@ -16,7 +16,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u + 2
+    integrator.u = integrator.u + 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -63,7 +64,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u .+ 2
+    integrator.u = integrator.u .+ 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -109,7 +111,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)
@@ -134,7 +137,8 @@ affect! = function (integrator, events)
     return
 end
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 vcb = VectorContinuousCallback(condition, affect!, 1, interp_points = 100)
@@ -147,7 +151,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback_single = ContinuousCallback(
@@ -161,6 +166,10 @@ prob = ODEProblem(f, u0, tspan)
 
 sol = solve(prob, Tsit5(), callback = callback_single, adaptive = false, dt = 1 / 4)
 sol = solve(prob, Tsit5(), callback = callback_single, save_everystep = false)
+# Find the event time with a scalar `saveat` so that this solve and the `saveat` solves below
+# share one integrator type, and hence one compiled method. `@muladd` may fuse differently in
+# code compiled for different CPU targets (pkgimage vs JIT), which moves the root by ULPs.
+sol = solve(prob, Tsit5(), callback = callback_single, saveat = tspan[2])
 t = sol.t[end ÷ 2] # this is the callback time point
 sol = solve(prob, Tsit5(), callback = callback_single, saveat = t)
 @test count(x -> x == t, sol.t) == 2
@@ -193,6 +202,7 @@ callback_single = VectorContinuousCallback(
 
 sol = solve(prob, Tsit5(), callback = callback_single, adaptive = false, dt = 1 / 4)
 sol = solve(prob, Tsit5(), callback = callback_single, save_everystep = false)
+sol = solve(prob, Tsit5(), callback = callback_single, saveat = tspan[2])
 t = sol.t[end ÷ 2] # this is the callback time point
 sol = solve(prob, Tsit5(), callback = callback_single, saveat = t)
 @test count(x -> x == t, sol.t) == 2
@@ -323,11 +333,12 @@ sol5_1 = solve(prob2, Tsit5(), callback = vcustom_retcode_callback)
 @test sol5.t[end] ≈ sqrt(50 * 2 / 9.81)
 
 affect2! = function (integrator)
-    return if integrator.t >= 3.5
+    if integrator.t >= 3.5
         terminate!(integrator)
     else
         integrator.u[2] = -integrator.u[2]
     end
+    return
 end
 
 vaffect2! = function (integrator, events)
@@ -395,7 +406,11 @@ sol = solve(prob, Tsit5(), callback = cb, adaptive = false, dt = 10.0)
 ode = ODEProblem((du, u, p, t) -> (@. du .= -u), ones(5), (0.0, 100.0))
 sol = solve(ode, AutoTsit5(Rosenbrock23()), callback = TerminateSteadyState())
 sol1 = solve(ode, Tsit5(), callback = TerminateSteadyState())
-@test sol.u == sol1.u
+# The two algorithms run different compiled code, where `@muladd` may fuse differently, so
+# the adaptive step sequences can drift apart at the rounding level (observed up to 7e-7
+# relative per step, against the solver's reltol of 1e-3).
+@test length(sol) == length(sol1)
+@test all(isapprox.(sol.u, sol1.u; rtol = 1.0e-5))
 
 # DiscreteCallback
 f = function (du, u, p, t)
@@ -449,7 +464,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = nothingf = affect_neg! = function (integrator)
-    return integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)
