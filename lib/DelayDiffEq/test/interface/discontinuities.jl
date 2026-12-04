@@ -109,6 +109,32 @@ end
     @test sol(1.0)[1] ≈ 0.5 rtol = 1.0e-7
 end
 
+@testset "discontinuity detection with a crossing in the history" begin
+    # u(t - 0.05) = 0.8 at t = 0.3, and only the rejected step's history reaches past t = 0.05
+    f(du, u, h, p, t) = (du[1] = -h(p, t - 1)[1] * u[1]^2; nothing)
+    dde = DDEProblem(f, [1.0], (p, t) -> [1.0], (0.0, 2.0); constant_lags = [1.0])
+    cb = ContinuousCallback(
+        (u, t, integrator) -> integrator.f.h(integrator.p, t - 0.05)[1] - 0.8,
+        integrator -> nothing
+    )
+    alg = Tsit5()
+    controller = PIController(alg; discontinuity_detection = true)
+    integrator = init(
+        dde, MethodOfSteps(alg); callback = cb, controller, dt = 0.6,
+        abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    OrdinaryDiffEqCore.loopheader!(integrator)
+    OrdinaryDiffEqCore.perform_step!(integrator)
+    OrdinaryDiffEqCore.loopfooter!(integrator)
+    @test !integrator.accept_step
+
+    # the rejection finds the root and shortens the step to about it
+    OrdinaryDiffEqCore.loopheader!(integrator)
+    @test integrator.is_disco_step
+    @test integrator.disco_checkpoint == 0.6
+    @test integrator.dt ≈ 0.3 rtol = 1.0e-2
+end
+
 # additional discontinuities
 @testset "DDE with discontinuities" begin
     integrator = init(
