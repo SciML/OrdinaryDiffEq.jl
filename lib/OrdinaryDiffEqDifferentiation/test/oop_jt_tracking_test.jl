@@ -1,4 +1,5 @@
 using OrdinaryDiffEqSDIRK, Test, SparseArrays, LinearAlgebra
+using OrdinaryDiffEqBDF: FBDF
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqCore: CompositeAlgorithm
 using ForwardDiff, ReverseDiff
@@ -165,6 +166,29 @@ end
 end
 
 @testset "OOP Jacobian regression cases" begin
+    @testset "OOP stiffness drop" begin
+        g(t) = max(t - 0.1, 0.0)^2
+        a(t) = 1 + 1.0e9 * exp(-1000 * t)
+        f(u, p, t) = 2 * max(t - 0.1, 0.0) - a(t) * (u - g(t))
+        jac(u, p, t) = -a(t)
+        prob = ODEProblem(ODEFunction(f; jac), 0.0, (0.0, 1.0))
+        opts = (; dt = 1 / 4096, dtmax = 1 / 16, tstops = [0.1], reltol = 1.0e-6, abstol = 1.0e-8)
+        for alg in (TRBDF2(), KenCarp4(), FBDF())
+            sol = solve(prob, alg; opts...)
+            @test sol.retcode == ReturnCode.Success
+            @test abs(sol.u[end] - g(1.0)) < 1.0e-5
+        end
+
+        mass_f(u, p, t) = 2 .* f.(u, Ref(p), t)
+        mass_jac(u, p, t) = Diagonal(fill(2 * jac(0.0, p, t), length(u)))
+        mass_prob = ODEProblem(
+            ODEFunction(mass_f; jac = mass_jac, mass_matrix = 2I), zeros(64), (0.0, 1.0)
+        )
+        sol = solve(mass_prob, FBDF(); opts...)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(abs.(sol.u[end] .- g(1.0))) < 1.0e-5
+    end
+
     @testset "OOP changing Jacobian representation" begin
         f(u, p, t) = [-u[1] + t * u[2], -u[2]]
         jac(u, p, t) = iszero(t) ? Diagonal([-1.0, -1.0]) : [-1.0 t; 0.0 -1.0]

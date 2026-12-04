@@ -50,6 +50,11 @@ this function to participate in the shared [`nlsolve!`](@ref) convergence loop.
 """
 function compute_step! end
 
+compute_newton_step!(nlsolver, integrator, γW) =
+    compute_step!(nlsolver, integrator, γW), nothing
+
+stage_residual_allows_convergence(nlsolver, integrator, γW, ::Nothing) = true
+
 """
     nlsolve!(
         nlsolver::AbstractNLSolver, integrator, cache = nothing,
@@ -108,6 +113,7 @@ function nlsolve!(
     ) where {NL <: AbstractNLSolver}
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
+    retry_fresh_W = false
     @label REDO
     # Initialize γW for JET
     γW = one(integrator.dt)
@@ -129,7 +135,11 @@ function nlsolve!(
         else
             γW = nlsolver.γ * integrator.dt / nlsolver.α
         end
-        always_new || update_W!(nlsolver, integrator, cache, γW, repeat_step)
+        if retry_fresh_W
+            update_W!(nlsolver, integrator, cache, γW, repeat_step, (true, true))
+        elseif !always_new
+            update_W!(nlsolver, integrator, cache, γW, repeat_step)
+        end
     end
 
     (; maxiters, κ, fast_convergence_cutoff) = nlsolver
@@ -140,6 +150,9 @@ function nlsolve!(
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
+    stage_residual = nothing
+    converged = false
+    converged_at_limit = false
     for iter in 1:maxiters
         if always_new && isnewton(nlsolver)
             # An out-of-place integrator's `u` may alias `uprev`, so it is rebound, never written.
@@ -156,7 +169,7 @@ function nlsolve!(
         ndzprev = ndz
         if isnewton(nlsolver)
             # Newton solve requires γW in order to update W
-            ndz = compute_step!(nlsolver, integrator, γW)
+            ndz, stage_residual = compute_newton_step!(nlsolver, integrator, γW)
         else
             ndz = compute_step!(nlsolver, integrator)
         end
@@ -195,12 +208,8 @@ function nlsolve!(
             # it convergence/divergence according to `ndz` directly.
             if abs(θ - one(θ)) <= eps_around_one(θ)
                 if ndz <= one(ndz)
-                    @SciMLMessage(
-                        lazy"Newton iteration converged at floating point limit: θ ≈ 1.0, ndz = $(ndz)",
-                        integrator.opts.verbose, :convergence_limit
-                    )
-                    nlsolver.status = Convergence
-                    nlsolver.nfails = 0
+                    converged = true
+                    converged_at_limit = true
                     break
                 elseif check_div′
                     nlsolver.status = Divergence
@@ -251,24 +260,41 @@ function nlsolve!(
         )
         if (iter == 1 && ndz < 1.0e-5) ||
                 (check_η_convergence && η >= zero(η) && η * ndz < κ)
-            @SciMLMessage(
-                lazy"Newton iteration converged in $(iter) iterations: η = $(η), ndz = $(ndz)",
-                integrator.opts.verbose, :newton_iterations
-            )
-            nlsolver.status = Convergence
-            nlsolver.nfails = 0
+            converged = true
             break
         end
     end
 
-    if tracks_J_age(nlsolver) && nlsolver.status == Divergence &&
-            !isJcurrent(nlsolver, integrator)
+    residual_failed = converged && !retry_fresh_W &&
+        !stage_residual_allows_convergence(nlsolver, integrator, γW, stage_residual)
+    if converged && !residual_failed
+        if converged_at_limit
+            @SciMLMessage(
+                lazy"Newton iteration converged at floating point limit: θ ≈ 1.0, ndz = $(ndz)",
+                integrator.opts.verbose, :convergence_limit
+            )
+        else
+            @SciMLMessage(
+                lazy"Newton iteration converged in $(nlsolver.iter) iterations: η = $(η), ndz = $(ndz)",
+                integrator.opts.verbose, :newton_iterations
+            )
+        end
+        nlsolver.status = Convergence
+        nlsolver.nfails = 0
+    end
+
+    if residual_failed ||
+            (
+            !retry_fresh_W && tracks_J_age(nlsolver) && nlsolver.status == Divergence &&
+                !isJcurrent(nlsolver, integrator)
+        )
         @SciMLMessage(
             lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",
             integrator.opts.verbose, :newton_convergence
         )
         nlsolver.status = TryAgain
         nlsolver.nfails += 1
+        retry_fresh_W = residual_failed
         always_new || @goto REDO
     end
 
