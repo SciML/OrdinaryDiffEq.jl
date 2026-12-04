@@ -154,8 +154,9 @@ Ensure the stage-derivative array `k` for the current step is fully populated so
 the dense-output interpolant can be evaluated. This calls
 `_ode_addsteps!(integrator, f, cache, always_calc_begin, allow_calc_end, force_calc_end)`
 with the active cache. Solver sublibraries can specialize that overload to use
-the exact accepted endpoint `integrator.t` when filling a missing slope on
-demand. By default it forwards to the stage-array overload of [`_ode_addsteps!`](@ref).
+the exact accepted times `integrator.tprev` and `integrator.t` for on-demand
+endpoint fills and forced rebuilds. By default it forwards to the stage-array
+overload of [`_ode_addsteps!`](@ref).
 """
 @inline function ode_addsteps!(
         integrator, f = integrator.f, always_calc_begin = false,
@@ -234,6 +235,9 @@ end
     return ode_addsteps!(integrator, args...)
 end
 
+interpolation_endpoint(integrator) = integrator.u
+interpolation_endpoint(integrator::ODEIntegrator) = something(integrator.interpolant_u, integrator.u)
+
 @inline function ode_interpolant(
         Θ, integrator::SciMLBase.DEIntegrator, idxs, ::Type{deriv}
     ) where {deriv}
@@ -250,7 +254,7 @@ end
         )
     else
         val = ode_interpolant(
-            Θ, integrator.dt, integrator.uprev, integrator.u,
+            Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
             integrator.k, integrator.cache, idxs, deriv, integrator.differential_vars
         )
     end
@@ -263,37 +267,37 @@ function default_ode_interpolant(
     if alg_choice == 1
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache1, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache1, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 2
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache2, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache2, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 3
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache3, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache3, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 4
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache4, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache4, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 5
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache5, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache5, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 6
         return ode_interpolant(
             Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache6, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache6, idxs,
             deriv, integrator.differential_vars
         )
     else
@@ -313,7 +317,7 @@ end
                 if $i == current
                     return ode_interpolant(
                         Θ, integrator.dt, integrator.uprev,
-                        integrator.u, integrator.k, caches[$i], idxs,
+                        interpolation_endpoint(integrator), integrator.k, caches[$i], idxs,
                         deriv, integrator.differential_vars
                     )
                 end
@@ -332,10 +336,10 @@ end
 @inline function ode_interpolant!(val, Θ, integrator::SciMLBase.DEIntegrator, idxs, deriv)
     SciMLBase.addsteps!(integrator)
     _check_interpolant_idxs_out(integrator.uprev, val, idxs)
-    _check_interpolant_idxs_out(integrator.u, val, idxs)
+    _check_interpolant_idxs_out(interpolation_endpoint(integrator), val, idxs)
     return if integrator.cache isa CompositeCache
         ode_interpolant!(
-            val, Θ, integrator.dt, integrator.uprev, integrator.u,
+            val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
             integrator.k, integrator.cache.caches[integrator.cache.current],
             idxs, deriv, integrator.differential_vars
         )
@@ -343,37 +347,37 @@ end
         alg_choice = integrator.cache.current
         if alg_choice == 1
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache1,
                 idxs, deriv, integrator.differential_vars
             )
         elseif alg_choice == 2
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache2,
                 idxs, deriv, integrator.differential_vars
             )
         elseif alg_choice == 3
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache3,
                 idxs, deriv, integrator.differential_vars
             )
         elseif alg_choice == 4
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache4,
                 idxs, deriv, integrator.differential_vars
             )
         elseif alg_choice == 5
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache5,
                 idxs, deriv, integrator.differential_vars
             )
         elseif alg_choice == 6
             ode_interpolant!(
-                val, Θ, integrator.dt, integrator.uprev, integrator.u,
+                val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
                 integrator.k, integrator.cache.cache6,
                 idxs, deriv, integrator.differential_vars
             )
@@ -382,7 +386,7 @@ end
         end
     else
         ode_interpolant!(
-            val, Θ, integrator.dt, integrator.uprev, integrator.u,
+            val, Θ, integrator.dt, integrator.uprev, interpolation_endpoint(integrator),
             integrator.k, integrator.cache, idxs, deriv, integrator.differential_vars
         )
     end
@@ -394,37 +398,37 @@ function default_ode_interpolant!(
     if alg_choice == 1
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache1, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache1, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 2
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache2, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache2, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 3
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache3, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache3, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 4
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache4, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache4, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 5
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache5, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache5, idxs,
             deriv, integrator.differential_vars
         )
     elseif alg_choice == 6
         return ode_interpolant!(
             val, Θ, integrator.dt, integrator.uprev,
-            integrator.u, integrator.k, cache.cache6, idxs,
+            interpolation_endpoint(integrator), integrator.k, cache.cache6, idxs,
             deriv, integrator.differential_vars
         )
     else
@@ -444,7 +448,7 @@ end
                 if $i == current
                     return ode_interpolant!(
                         val, Θ, integrator.dt, integrator.uprev,
-                        integrator.u, integrator.k, caches[$i], idxs,
+                        interpolation_endpoint(integrator), integrator.k, caches[$i], idxs,
                         deriv
                     )
                 end

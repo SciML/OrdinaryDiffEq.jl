@@ -228,6 +228,17 @@ end
             @test integrator(-0.495)[1] ≈ 0.505 rtol = 0 atol = 4eps(0.505)
             @test integrator(-0.495)[1] ≈ 0.505 rtol = 0 atol = 4eps(0.505)
             @test integrator.stats.nf == nf + 1
+
+            calls = Ref(0)
+            callback = ContinuousCallback(
+                (u, t, integrator) -> t - 0.01, integrator -> (calls[] += 1);
+                interp_points = 0, rootfind = SciMLBase.NoRootFind, save_positions = (false, false)
+            )
+            snapped = solve(prob, Alshina3(); dt = 1.01, adaptive = false, dense = false, callback)
+            @test snapped.retcode == SciMLBase.ReturnCode.Success
+            @test calls[] == 1
+            @test snapped.t[end] == 0.01
+            @test snapped.u[end][1] ≈ 1.01 rtol = 0 atol = 4eps(1.01)
         end
 
         @testset "Dense saving resumes after an RHS parameter change" begin
@@ -247,6 +258,46 @@ end
             @test sol.u[end][1] == 1.0
             @test sol(0.25)[1] ≈ 0.25 rtol = 0 atol = 4eps(0.25)
             @test sol(0.75)[1] ≈ 0.75 rtol = 0 atol = 4eps(0.75)
+        end
+
+        @testset "Interior interpolation across a discrete affect!" begin
+            rhs!(du, u, p, t) = (du[1] = p[]; nothing)
+            rhs(u, p, t) = [p[]]
+            algs = (Alshina2(), Alshina3(), Alshina6(), PSRK3p5q4(), PSRK3p6q5(), PSRK4p7q6())
+            @testset "$(nameof(typeof(alg))), state change=$change_u" for alg in algs,
+                    change_u in (false, true)
+                function affect!(integrator)
+                    integrator.p[] = 8.0
+                    change_u && (integrator.u[1] += 2.0)
+                    integrator.opts.save_on = true
+                    return nothing
+                end
+                # PSRK3p6q5's rounded weights accumulate a larger error over a unit step.
+                dt = alg isa PSRK3p6q5 ? 0.25 : 1.0
+                callback = DiscreteCallback(
+                    (u, t, integrator) -> t == dt, affect!; save_positions = (false, true)
+                )
+                prob = ODEProblem(iip ? rhs! : rhs, [0.0], (0.0, dt), Ref(1.0))
+                saveat = [0.25, 0.75, 1.0] .* dt
+                final_state = dt + (change_u ? 2.0 : 0.0)
+                sol = solve(
+                    prob, alg; dt, adaptive = false, dense = false, save_on = false,
+                    saveat, callback
+                )
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test sol.t[1:3] == saveat
+                @test only.(sol.u[1:2]) ≈ saveat[1:2] rtol = 0 atol = 16eps()
+                @test sol.u[end][1] ≈ final_state rtol = 0 atol = 16eps()
+
+                prob.p[] = 1.0
+                integrator = init(prob, alg; dt, adaptive = false, dense = false, callback)
+                step!(integrator)
+                @test [only(integrator(t)) for t in saveat[1:2]] ≈ saveat[1:2] rtol = 0 atol = 16eps()
+                out = similar(integrator.u)
+                integrator(out, first(saveat))
+                @test only(out) ≈ first(saveat) rtol = 0 atol = 16eps()
+                @test integrator.u[1] ≈ final_state rtol = 0 atol = 16eps()
+            end
         end
 
         @testset "Save at a step endpoint without interpolation" begin
@@ -280,7 +331,7 @@ end
             @test sol.u[end] == [0.0]
         end
 
-        @testset "Endpoint-only continuous callback projects a step endpoint" begin
+        @testset "Endpoint-only continuous callback projects a step endpoint, dense=$dense" for dense in (false, true)
             rhs!(du, u, p, t) = (du[1] = -sqrt(u[1]); nothing)
             rhs(u, p, t) = [-sqrt(u[1])]
             projections = Ref(0)
@@ -295,11 +346,16 @@ end
             prob = ODEProblem(iip ? rhs! : rhs, [1.0], (0.0, 1.7))
             sol = solve(
                 prob, Alshina3(); dt = 1.7, adaptive = false,
-                dense = false, save_everystep = false, callback
+                dense, save_everystep = false, save_on = !dense, save_start = !dense,
+                save_end = !dense, callback
             )
             @test SciMLBase.successful_retcode(sol)
             @test projections[] == 1
-            @test sol.u[end] == [0.0]
+            if dense
+                @test isempty(sol.t)
+            else
+                @test sol.u[end] == [0.0]
+            end
         end
     end
 end

@@ -671,32 +671,79 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
   nothing
 end
 =#
+const Alshina2HermiteCache = Union{Alshina2Cache, Alshina2ConstantCache}
 const LowOrderHermiteCache = Union{
+    Alshina2HermiteCache,
     Alshina3Cache, Alshina3ConstantCache, Alshina6Cache, Alshina6ConstantCache,
     PSRK3p5q4Cache, PSRK3p5q4ConstantCache, PSRK3p6q5Cache, PSRK3p6q5ConstantCache,
     PSRK4p7q6Cache, PSRK4p7q6ConstantCache,
 }
 
-function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
+function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t, interpolate_step = false)
     (; opts, k, tdir, tprev) = integrator
-    saveat_in_step = !isempty(opts.saveat) && tdir * tprev < first(opts.saveat) < tdir * t
-    if opts.dense || (opts.save_on && saveat_in_step)
+    next_save = isempty(opts.saveat) ? nothing : first(opts.saveat)
+    saveat_in_step = next_save !== nothing && next_save < tdir * t
+    has_callbacks = false
+    if integrator isa ODEIntegrator
+        (; continuous_callbacks, discrete_callbacks) = opts.callback
+        has_callbacks = !isempty(continuous_callbacks) || !isempty(discrete_callbacks)
+        cache isa Alshina2HermiteCache && !has_callbacks && return nothing
+        dense_save = opts.dense && saves_dense_endpoint(integrator, next_save, t)
+        needs_endpoint = dense_save || (saveat_in_step && (opts.save_on || has_callbacks)) ||
+            (interpolate_step && opts.calck && has_callbacks)
+    elseif cache isa Alshina2HermiteCache
+        return nothing
+    else
+        needs_endpoint = opts.dense || (opts.save_on && saveat_in_step && tdir * tprev < next_save)
+    end
+    if needs_endpoint
         store_endpoint_derivative!(integrator, integrator.f, cache, t)
+        if integrator isa ODEIntegrator && has_callbacks
+            integrator.interpolant_u = recursivecopy(integrator.u)
+        end
         integrator.kshortsize = 2
     else
-        # One slope leaves the endpoint available to addsteps! on demand.
         integrator.kshortsize = 1
         resize!(k, 1)
     end
     return nothing
 end
 
+function saves_dense_endpoint(integrator, next_save, t)
+    (; opts, tdir, sol) = integrator
+    if t == sol.prob.tspan[2]
+        opts.save_end && return true
+    elseif opts.save_on && (opts.save_everystep || next_save == tdir * t)
+        return true
+    end
+    saves_endpoint(cb) = (opts.save_on && cb.save_positions[1]) || cb.save_positions[2]
+    return any(saves_endpoint, opts.callback.continuous_callbacks) ||
+        any(saves_endpoint, opts.callback.discrete_callbacks)
+end
+
 function _ode_addsteps!(integrator, f, cache::LowOrderHermiteCache, always_calc_begin, allow_calc_end, force_calc_end)
-    (; k, tprev, uprev, u, dt, p) = integrator
-    if always_calc_begin || isempty(k)
-        _ode_addsteps!(k, tprev, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end)
-    elseif force_calc_end || (allow_calc_end && length(k) < 2)
+    # The saved state and slopes describe the same interval through a callback affect.
+    integrator isa ODEIntegrator && integrator.interpolant_u !== nothing && return nothing
+    (; k, tprev, uprev, p) = integrator
+    rebuild = always_calc_begin || isempty(k)
+    if rebuild
+        left = if cache isa OrdinaryDiffEqMutableCache
+            f(integrator.fsalfirst, uprev, p, tprev)
+            integrator.fsalfirst
+        else
+            f(uprev, p, tprev)
+        end
+        isempty(k) && resize!(k, 1)
+        k[1] = left
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats)
+    end
+    if rebuild || force_calc_end || (allow_calc_end && length(k) < 2)
         store_endpoint_derivative!(integrator, f, cache, integrator.t)
+        if !rebuild && !force_calc_end && integrator isa ODEIntegrator &&
+                !integrator.derivative_discontinuity && !isempty(integrator.opts.callback.continuous_callbacks)
+            integrator.interpolant_u = recursivecopy(integrator.u)
+            integrator.kshortsize = 2
+        end
     end
     return nothing
 end

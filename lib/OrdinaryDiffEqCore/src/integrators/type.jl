@@ -170,6 +170,7 @@ mutable struct ODEIntegrator{
     p::pType
     uprev::uType
     uprev2::uType
+    interpolant_u::Union{Nothing, uType}
     duprev::duType
     tprev::tType
     alg::algType

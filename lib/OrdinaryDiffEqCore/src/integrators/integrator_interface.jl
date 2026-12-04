@@ -38,9 +38,12 @@ function _change_t_via_interpolation!(
         integrator.t = t
         integrator.dt = integrator.t - integrator.tprev
         if isnothing(W)
+            snapshot = integrator isa ODEIntegrator && integrator.interpolant_u !== nothing
+            snapshot && (integrator.interpolant_u = nothing)
             SciMLBase.reeval_internals_due_to_modification!(
                 integrator; callback_initializealg = reinitialize_alg
             )
+            snapshot && (integrator.interpolant_u = recursivecopy(integrator.u))
             # Rebuilding interpolation stages does not rebuild multistep history.
             integrator.derivative_discontinuity = true
         else
@@ -608,6 +611,7 @@ function SciMLBase.reinit!(
 
     integrator.t = t0
     integrator.tprev = t0
+    integrator.interpolant_u = nothing
 
     # Initialization changes the ImplicitDiscrete start state, so run it before
     # save_start and preserve any InitialFailure instead of resetting it below.
@@ -771,6 +775,7 @@ function SciMLBase.set_t!(integrator::ODEIntegrator, t::Real)
             reinit_controller = false
         )
     else
+        integrator.interpolant_u = nothing
         integrator.t = t
     end
 end

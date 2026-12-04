@@ -1965,7 +1965,7 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
     integrator.fsallast = k2
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
+    length(integrator.k) > 1 && (integrator.k[2] = k2)
     integrator.u = u
     return
 end

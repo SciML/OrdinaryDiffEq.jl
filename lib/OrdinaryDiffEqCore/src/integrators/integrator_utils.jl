@@ -82,6 +82,7 @@ function save_idxsinitialize(
 end
 
 function loopheader!(integrator)
+    integrator isa ODEIntegrator && (integrator.interpolant_u = nothing)
     # Apply right after iterators / callbacks
 
     # Manual derivative_discontinuity! (any iter, including after the first step)
@@ -221,39 +222,43 @@ end
 end
 
 """
-    update_endpoint_derivative!(integrator, cache, t)
+    update_endpoint_derivative!(integrator, cache, t[, interpolate_step])
 
 Update the derivative data for the accepted endpoint at time `t`, including any
-stop-time snapping. Core calls this hook after the solve-level step limiter and
-before callbacks or saving.
+stop-time snapping. Use the accepted times `integrator.tprev` and `integrator.t`
+when filling or rebuilding endpoint derivatives for interpolation. Core calls
+this hook after the solve-level step limiter and before callbacks or saving.
 Solver packages can specialize it on their cache and record any RHS evaluations
-in `integrator.stats`. The default implementation is a no-op.
+in `integrator.stats`. When `interpolate_step` is true, `step!` exposes the
+accepted interval for current-step interpolation. The default implementation is a no-op.
 """
 update_endpoint_derivative!(integrator, cache, t) = nothing
+update_endpoint_derivative!(integrator, cache, t, interpolate_step) =
+    update_endpoint_derivative!(integrator, cache, t)
 
-@inline function update_endpoint_derivative!(integrator, cache::CompositeCache, t)
+@inline function update_endpoint_derivative!(integrator, cache::CompositeCache, t, interpolate_step = false)
     return if cache.current == 1
-        update_endpoint_derivative!(integrator, @inbounds(cache.caches[1]), t)
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[1]), t, interpolate_step)
     elseif cache.current == 2
-        update_endpoint_derivative!(integrator, @inbounds(cache.caches[2]), t)
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[2]), t, interpolate_step)
     else
-        update_endpoint_derivative!(integrator, @inbounds(cache.caches[cache.current]), t)
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[cache.current]), t, interpolate_step)
     end
 end
 
-@inline function update_endpoint_derivative!(integrator, cache::DefaultCache, t)
+@inline function update_endpoint_derivative!(integrator, cache::DefaultCache, t, interpolate_step = false)
     return if cache.current == 1
-        update_endpoint_derivative!(integrator, cache.cache1, t)
+        update_endpoint_derivative!(integrator, cache.cache1, t, interpolate_step)
     elseif cache.current == 2
-        update_endpoint_derivative!(integrator, cache.cache2, t)
+        update_endpoint_derivative!(integrator, cache.cache2, t, interpolate_step)
     elseif cache.current == 3
-        update_endpoint_derivative!(integrator, cache.cache3, t)
+        update_endpoint_derivative!(integrator, cache.cache3, t, interpolate_step)
     elseif cache.current == 4
-        update_endpoint_derivative!(integrator, cache.cache4, t)
+        update_endpoint_derivative!(integrator, cache.cache4, t, interpolate_step)
     elseif cache.current == 5
-        update_endpoint_derivative!(integrator, cache.cache5, t)
+        update_endpoint_derivative!(integrator, cache.cache5, t, interpolate_step)
     else
-        update_endpoint_derivative!(integrator, cache.cache6, t)
+        update_endpoint_derivative!(integrator, cache.cache6, t, interpolate_step)
     end
 end
 
@@ -673,7 +678,7 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
-function _loopfooter!(integrator)
+function _loopfooter!(integrator, interpolate_step = false)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
     ttmp = integrator.t + integrator.dt
@@ -708,7 +713,7 @@ function _loopfooter!(integrator)
             accepted_dt = integrator.dt
             dt_before_tstop = _dt_shortened_for_tstop(integrator)
             integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
-            update_endpoint_derivative!(integrator, integrator.cache, integrator.t)
+            update_endpoint_derivative!(integrator, integrator.cache, integrator.t, interpolate_step)
 
             dtnew = SciMLBase.value(
                 step_accept_controller!(
@@ -732,7 +737,7 @@ function _loopfooter!(integrator)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
         integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
-        update_endpoint_derivative!(integrator, integrator.cache, integrator.t)
+        update_endpoint_derivative!(integrator, integrator.cache, integrator.t, interpolate_step)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
