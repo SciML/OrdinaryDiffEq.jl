@@ -335,7 +335,6 @@ end
     end
 end
 
-# QNDF2 with a mass matrix and no reusable W keeps its history instead of restarting.
 @testset "d_discontinuities restart the history as a callback does" begin
     sw = [0.5, 1.0, 1.5, 2.0, 2.5]
     c(t) = isodd(count(<(t), sw))
@@ -378,4 +377,21 @@ end
             @test err(sol) < 1.0e-5
         end
     end
+end
+
+@testset "QNDF2 restarts at a discontinuity without a reusable W" begin
+    # 2u' = 2p, so u moves with slope p; at t = 0.5 set u = 4 and flip the slope.
+    f(u, p, t) = [2 * p[]]
+    prob = ODEProblem(ODEFunction(f; mass_matrix = [2.0;;]), [0.0], (0.0, 1.0), Ref(1.0))
+    integ = init(prob, QNDF2(nlsolve = NonlinearSolveAlg()); dt = 0.125, adaptive = false)
+    for _ in 1:4
+        step!(integ)
+    end
+    integ.u = [4.0]
+    integ.p[] = -1.0
+    derivative_discontinuity!(integ, true)
+    step!(integ)
+    @test integ.u[1] ≈ 3.875 atol = 1.0e-12
+    solve!(integ)
+    @test integ.u[1] ≈ 3.5 atol = 1.0e-12
 end

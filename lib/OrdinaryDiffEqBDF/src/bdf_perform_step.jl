@@ -579,9 +579,11 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
 end
 
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
-    # Without a reusable `W` a mass-matrix restart step has no error estimate, so keep the history.
+    # Without a reusable `W` an adaptive mass-matrix restart step has no error estimate,
+    # so keep the history there and let the error control handle the jump.
     if integrator.derivative_discontinuity &&
-            (integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver))
+            (integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver) ||
+            !integrator.opts.adaptive)
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,
@@ -726,9 +728,11 @@ function initialize!(integrator, cache::QNDF2Cache)
 end
 
 function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
-    # Without a reusable `W` a mass-matrix restart step has no error estimate, so keep the history.
+    # Without a reusable `W` an adaptive mass-matrix restart step has no error estimate,
+    # so keep the history there and let the error control handle the jump.
     if integrator.derivative_discontinuity &&
-            (integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver))
+            (integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver) ||
+            !integrator.opts.adaptive)
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,
