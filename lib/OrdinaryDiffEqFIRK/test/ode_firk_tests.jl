@@ -395,6 +395,19 @@ end
     end
 end
 
+@testset "Structured state with scalar tolerances" begin
+    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(4); nothing))
+    prob = ODEProblem(f, Diagonal([1.0, 2.0]), (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            adaptive in (false, true)
+
+        sol = solve(prob, alg; dt = 0.01, adaptive, reltol = 1.0e-8, abstol = 1.0e-10)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
+    end
+end
+
 @testset "Out-of-place AdaptiveRadau with a mass matrix" begin
     M = Diagonal([2.0, 0.5])
     fiip = ODEFunction((du, u, p, t) -> (du .= [-u[1] + cos(t), -u[2] + u[1]]; nothing); mass_matrix = M)

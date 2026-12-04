@@ -130,7 +130,7 @@ function alg_cache(
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? fill!(similar(u, typeof(reltol)), reltol) : zero(reltol)
+    atol = reltol isa Number ? fill!(similar(u, typeof(reltol), axes(u)), reltol) : zero(reltol)
 
     return RadauIIA3Cache(
         u, uprev,
@@ -297,7 +297,7 @@ function alg_cache(
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? fill!(similar(u, typeof(reltol)), reltol) : zero(reltol)
+    atol = reltol isa Number ? fill!(similar(u, typeof(reltol), axes(u)), reltol) : zero(reltol)
 
     return RadauIIA5Cache(
         u, uprev,
@@ -516,7 +516,7 @@ function alg_cache(
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? fill!(similar(u, typeof(reltol)), reltol) : zero(reltol)
+    atol = reltol isa Number ? fill!(similar(u, typeof(reltol), axes(u)), reltol) : zero(reltol)
 
     return RadauIIA9Cache(
         u, uprev,
@@ -739,7 +739,7 @@ function alg_cache(
     ]
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? fill!(similar(u, typeof(reltol)), reltol) : zero(reltol)
+    atol = reltol isa Number ? fill!(similar(u, typeof(reltol), axes(u)), reltol) : zero(reltol)
 
     return AdaptiveRadauCache(
         u, uprev,
@@ -904,7 +904,7 @@ function alg_cache(
     )
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? fill!(similar(u, typeof(reltol)), reltol) : zero(reltol)
+    atol = reltol isa Number ? fill!(similar(u, typeof(reltol), axes(u)), reltol) : zero(reltol)
 
     return GaussLegendreCache(
         u, uprev, z, w, c_prime, dw, ubuff, utilde, derivatives,
