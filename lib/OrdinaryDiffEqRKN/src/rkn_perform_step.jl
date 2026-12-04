@@ -81,7 +81,8 @@ function initialize!(integrator, cache::NystromCCDefaultInitialization)
     ku = integrator.f.f2(duprev, uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return integrator.fsalfirst = ArrayPartition((kdu, ku))
+    integrator.fsalfirst = ArrayPartition((kdu, ku))
+    return
 end
 
 const NystromDefaultInitialization = Union{
@@ -100,7 +101,8 @@ function initialize!(integrator, cache::NystromDefaultInitialization)
     integrator.f.f1(integrator.k[1].x[1], duprev, uprev, integrator.p, integrator.t)
     integrator.f.f2(integrator.k[1].x[2], duprev, uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return integrator.stats.nf2 += 1
+    integrator.stats.nf2 += 1
+    return
 end
 
 ## Nystrom4VelocityIndependent perform_step! kept for IRKN3/IRKN4 bootstrap use
@@ -706,7 +708,8 @@ function initialize!(integrator, cache::NystromVDConstantCache)
     integrator.fsalfirst = ArrayPartition((kdu, ku))
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::NystromVDCache)
@@ -718,7 +721,8 @@ function initialize!(integrator, cache::NystromVDCache)
     integrator.f.f1(integrator.fsalfirst.x[1], duprev, uprev, integrator.p, integrator.t)
     integrator.f.f2(integrator.fsalfirst.x[2], duprev, uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return integrator.stats.nf2 += 1
+    integrator.stats.nf2 += 1
+    return
 end
 
 @muladd function perform_step!(
