@@ -1,5 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqLowOrderRK, ODEProblemLibrary, DiffEqDevTools
+using OrdinaryDiffEqCore: isfsal
 using Test, Random
 Random.seed!(100)
 
@@ -189,9 +190,65 @@ end
         for alg in (PSRK3p5q4(), PSRK4p7q6(), PSRK3p6q5())
             integrator = init(prob, alg; dt = 0.125)
             du = similar(prob.u0)
-            @test !OrdinaryDiffEqLowOrderRK.isfsal(alg)
+            @test !isfsal(alg)
             @test get_du(integrator) == [-1.0]
             @test get_du!(du, integrator) == du == [-1.0]
+        end
+    end
+end
+
+@testset "Alshina3 fixed-step endpoint derivatives" begin
+    @testset "inplace=$iip" for iip in (false, true)
+        @testset "Snapped discontinuity" begin
+            forcing(t, cutoff) = t > cutoff ? 8.0 : 1.0
+            rhs!(du, u, p, t) = (du[1] = forcing(t, p); nothing)
+            rhs(u, p, t) = [forcing(t, p)]
+            prob = ODEProblem(iip ? rhs! : rhs, [0.0], (-1.0, 0.15), 0.01)
+            sol = solve(prob, Alshina3(); dt = 1.01, adaptive = false, d_discontinuities = [0.01])
+            @test sol(-0.495)[1] ≈ 0.505 rtol = 0 atol = 4eps(0.505)
+            @test sol(0.01, Val{1}; continuity = :left)[1] ≈ 1.0 rtol = 0 atol = 4eps()
+        end
+
+        @testset "RHS defined up to the snapped final time" begin
+            forcing(t) = -1.0 <= t <= 0.01 ? 1.0 : throw(DomainError(t))
+            rhs!(du, u, p, t) = (du[1] = forcing(t); nothing)
+            rhs(u, p, t) = [forcing(t)]
+            prob = ODEProblem(iip ? rhs! : rhs, [0.0], (-1.0, 0.01))
+            sol = solve(prob, Alshina3(); dt = 1.01, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 0.01
+            @test sol.u[end][1] ≈ 1.01 rtol = 0 atol = 4eps(1.01)
+        end
+
+        @testset "Save at a step endpoint without interpolation" begin
+            forcing(t) = 0.0 <= t < 1.0 ? 1.0 : throw(DomainError(t))
+            rhs!(du, u, p, t) = (du[1] = forcing(t); nothing)
+            rhs(u, p, t) = [forcing(t)]
+            prob = ODEProblem(iip ? rhs! : rhs, [0.0], (0.0, 1.0))
+            sol = solve(
+                prob, Alshina3(); dt = 0.25, adaptive = false,
+                dense = false, save_everystep = false, saveat = [1.0]
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t == [1.0]
+            @test sol.u == [[1.0]]
+        end
+
+        @testset "Discrete callback projects a step endpoint" begin
+            rhs!(du, u, p, t) = (du[1] = -sqrt(u[1]); nothing)
+            rhs(u, p, t) = [-sqrt(u[1])]
+            callback = DiscreteCallback(
+                (u, t, integrator) -> u[1] < 0,
+                integrator -> (integrator.u[1] = 0.0);
+                save_positions = (false, false)
+            )
+            prob = ODEProblem(iip ? rhs! : rhs, [1.0], (0.0, 1.7))
+            sol = solve(
+                prob, Alshina3(); dt = 1.7, adaptive = false,
+                dense = false, save_everystep = false, callback
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] == [0.0]
         end
     end
 end

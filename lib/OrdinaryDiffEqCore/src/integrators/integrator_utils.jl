@@ -223,8 +223,9 @@ end
 """
     update_endpoint_derivative!(integrator, cache, t)
 
-Update the derivative data for the accepted endpoint at time `t`. Core calls
-this hook after the solve-level step limiter and before callbacks or saving.
+Update the derivative data for the accepted endpoint at time `t`, including any
+stop-time snapping. Core calls this hook after the solve-level step limiter and
+before callbacks or saving.
 Solver packages can specialize it on their cache and record any RHS evaluations
 in `integrator.stats`. The default implementation is a no-op.
 """
@@ -701,13 +702,13 @@ function _loopfooter!(integrator)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
-            update_endpoint_derivative!(integrator, integrator.cache, ttmp)
             integrator.last_stepfail = false
             integrator.tprev = integrator.t
 
             accepted_dt = integrator.dt
             dt_before_tstop = _dt_shortened_for_tstop(integrator)
             integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+            update_endpoint_derivative!(integrator, integrator.cache, integrator.t)
 
             dtnew = SciMLBase.value(
                 step_accept_controller!(
@@ -729,9 +730,9 @@ function _loopfooter!(integrator)
     elseif !integrator.opts.adaptive #Not adaptive
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
-        update_endpoint_derivative!(integrator, integrator.cache, ttmp)
         integrator.tprev = integrator.t
         integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+        update_endpoint_derivative!(integrator, integrator.cache, integrator.t)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt

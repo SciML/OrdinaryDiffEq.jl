@@ -678,8 +678,10 @@ const LowOrderHermiteCache = Union{
 }
 
 function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
-    (; opts, k) = integrator
-    if opts.calck || opts.dense || !isempty(opts.saveat)
+    (; opts, k, tdir, tprev) = integrator
+    saveat_in_step = !isempty(opts.saveat) && tdir * tprev < first(opts.saveat) < tdir * t
+    if (opts.save_on && (opts.dense || saveat_in_step)) ||
+            !isempty(opts.callback.continuous_callbacks)
         slope = evaluate_endpoint_derivative!(integrator, cache, t)
         integrator.kshortsize = 2
         resize!(k, 2)
