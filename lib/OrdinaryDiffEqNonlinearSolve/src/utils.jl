@@ -1412,21 +1412,9 @@ end
 ## resize
 
 function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, i::Int)
-    return resize_nlsolver_cache!(integrator, integrator.cache, i)
-end
+    isdefined(integrator.cache, :nlsolver) || return
 
-function resize_nlsolver_cache!(integrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
-    for (subcache, alg) in zip(cache.caches, integrator.alg.algs)
-        context = (; alg, integrator.u, integrator.f, integrator.sol, integrator.dt)
-        resize_nlsolver_cache!(context, subcache, i)
-    end
-    return nothing
-end
-
-function resize_nlsolver_cache!(integrator, cache, i)
-    isdefined(cache, :nlsolver) || return
-
-    (; nlsolver) = cache
+    (; nlsolver) = integrator.cache
 
     for nls in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
         resize!(nls, integrator, i)

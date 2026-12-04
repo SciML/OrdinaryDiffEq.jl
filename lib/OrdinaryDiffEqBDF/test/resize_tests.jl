@@ -1,7 +1,4 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, OffsetArrays, Test
-using ADTypes: AutoFiniteDiff, AutoForwardDiff
-using OrdinaryDiffEqTsit5
-using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
 
 const A = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
@@ -53,37 +50,18 @@ end
     end
 end
 
-const ACTIVE = Ref([1, 3])
-const ACTIVE_A = Ref(A)
-# Every principal submatrix squares to zero, making fixed-step BDF1 exact.
-const NILPOTENT_A = [0.0 0.35 0.1; 0.0 0.0 0.0; 0.0 0.0 0.0]
-f_active!(du, u, p, t) = (mul!(du, view(ACTIVE_A[], ACTIVE[], ACTIVE[]), u); nothing)
+f_active!(du, u, active, t) = (mul!(du, view(A, active[], active[]), u); nothing)
 
 @testset "BDF deleteat!/addat! mid-solve" begin
     cases = (
         ([1, 3], [1, 3, 2], integ -> (addat!(integ, [2]); integ.u[3] = UNEW)),
         ([1, 2, 3], [1, 3], integ -> deleteat!(integ, [2])),
     )
-    algs = (
-        FBDF(), QNDF(),
-        CompositeAlgorithm((FBDF(), FBDF(time_filter = true)), i -> 1),
-        CompositeAlgorithm((FBDF(), FBDF(time_filter = true)), i -> 2),
-        CompositeAlgorithm((FBDF(), QNDF()), i -> 1),
-        CompositeAlgorithm((QNDF(), FBDF()), i -> 1),
-    )
-    @testset "$(nameof(typeof(alg))) $before => $after" for alg in algs, (before, after, edit!) in cases
-        ACTIVE[] = before
-        ACTIVE_A[] = alg isa CompositeAlgorithm ? NILPOTENT_A : A
-        stepping = if alg isa CompositeAlgorithm
-            # Fixed-step QNDF needs a finer step for the analytic comparison.
-            dt = first(alg.algs) isa QNDF ? 1 / 2^20 : 1 / 64
-            (; adaptive = false, dt, maxiters = 10^7)
-        else
-            (;)
-        end
+    @testset "$(nameof(typeof(alg))) $before => $after" for alg in (FBDF(), QNDF()), (before, after, edit!) in cases
+        active = Ref(before)
         integ = init(
-            ODEProblem(f_active!, [1.0, -0.5, 0.2][1:length(before)], (0.0, TF)), alg;
-            tstops = [TG], reltol = 1.0e-10, abstol = 1.0e-12, stepping...
+            ODEProblem(f_active!, [1.0, -0.5, 0.2][1:length(before)], (0.0, TF), active), alg;
+            tstops = [TG], reltol = 1.0e-10, abstol = 1.0e-12
         )
         step!(integ, TG, true)
         @test integ.t == TG
@@ -91,18 +69,18 @@ f_active!(du, u, p, t) = (mul!(du, view(ACTIVE_A[], ACTIVE[], ACTIVE[]), u); not
         edit!(integ)
         expected = length(after) > length(before) ? vcat(u_before, UNEW) : u_before[[1, 3]]
         @test integ.u == expected
-        ACTIVE[] = after
+        active[] = after
         u_edit = copy(integ.u)
         @test length(u_edit) == length(after)
         solve!(integ)
         @test integ.sol.retcode == ReturnCode.Success
 
         fresh = solve(
-            ODEProblem(f_active!, u_edit, (TG, TF)), alg;
-            reltol = 1.0e-10, abstol = 1.0e-12, stepping...
+            ODEProblem(f_active!, u_edit, (TG, TF), active), alg;
+            reltol = 1.0e-10, abstol = 1.0e-12
         )
         @test integ.u ≈ fresh.u[end] rtol = 1.0e-7 atol = 1.0e-10
-        @test integ.u ≈ exp(ACTIVE_A[][after, after] * (TF - TG)) * u_edit rtol = 1.0e-7 atol = 1.0e-10
+        @test integ.u ≈ exp(A[after, after] * (TF - TG)) * u_edit rtol = 1.0e-7 atol = 1.0e-10
     end
 end
 
@@ -149,52 +127,47 @@ decay!(du, u, p, t) = (du .= -u; nothing)
     @test parent(integrator.u) ≈ [exp(-1.0) .* (1:5); 0.0] rtol = 1.0e-6
 end
 
-function composite_resize_rhs!(du, u, p, t)
+function repeated_edit_rhs!(du, u, p, t)
     fill!(du, 0)
     du[1] = sum(@view u[2:end])
     return nothing
 end
 
-@testset "FBDF composite resize algorithm context" begin
-    algorithms = (
-        (FBDF(), Tsit5()),
-        (Tsit5(), FBDF()),
-        (FBDF(autodiff = AutoForwardDiff()), FBDF(autodiff = AutoFiniteDiff())),
-        (FBDF(autodiff = AutoFiniteDiff()), FBDF(autodiff = AutoForwardDiff())),
+@testset "FBDF repeated edits, time_filter=$time_filter" for time_filter in (false, true)
+    dt = 1 / 64
+    integrator = init(
+        ODEProblem(repeated_edit_rhs!, [1.0, 2.0, 3.0, 4.0, 5.0], (0.0, 1.0)),
+        FBDF(; time_filter); adaptive = false, dt
     )
-    @testset "case=$case, active=$initial, $operation" for (case, components) in enumerate(algorithms),
-            initial in 1:2, operation in (:resize, :delete, :add)
-        active = Ref(initial)
-        alg = CompositeAlgorithm(components, _ -> active[])
-        integrator = init(
-            ODEProblem(composite_resize_rhs!, [1.0, 2.0, 3.0, 4.0], (0.0, 1.0)),
-            alg; adaptive = false, dt = 1 / 64
+    step!(integrator)
+    expected = [1.0 + 14.0 * dt, 2.0, 3.0, 4.0, 5.0]
+    @test integrator.u ≈ expected
+    for (op, idxs, retained) in (
+            (:delete, [2, 4], [1, 3, 5]), (:add, [2], [1, 2, 3]),
+            (:delete, [3], [1, 2, 4]),
         )
-        step!(integrator)
-        before = copy(integrator.u)
-        if operation == :delete
-            deleteat!(integrator, [2])
-            expected = before[[1, 3, 4]]
+        expected = expected[retained]
+        if op === :add
+            addat!(integrator, idxs)
+            integrator.u[4] = 6.0
+            push!(expected, 6.0)
         else
-            operation == :resize ? resize!(integrator, 5) : addat!(integrator, [2])
-            integrator.u[5] = 5.0
-            integrator.uprev[5] = 5.0
-            expected = vcat(before, 5.0)
+            deleteat!(integrator, idxs)
         end
-        @test integrator.u == expected
-        for cache in integrator.cache.caches
-            if hasproperty(cache, :nlsolver)
-                @test length(cache.nlsolver.z) == length(expected)
-                @test length(cache.nlsolver.cache.du1) == length(expected)
-            end
-        end
-        derivative_discontinuity!(integrator, true)
-        for selection in (3 - initial, initial)
-            active[] = selection
-            step!(integrator)
-            expected[1] += sum(@view expected[2:end]) / 64
-            @test integrator.u ≈ expected rtol = 1.0e-10 atol = 1.0e-12
-            @test integrator.cache.current == selection
-        end
+        @test integrator.u ≈ expected rtol = 1.0e-10 atol = 1.0e-12
+        @test integrator.cache.order == 1
+        step!(integrator)
+        expected[1] += sum(@view expected[2:end]) * dt
+        @test integrator.u ≈ expected rtol = 1.0e-10 atol = 1.0e-12
     end
+
+    switched = solve(
+        ODEProblem(repeated_edit_rhs!, copy(integrator.u), (integrator.t, 1.0)), QNDF();
+        reltol = 1.0e-10, abstol = 1.0e-12
+    )
+    expected[1] += sum(@view expected[2:end]) * (1.0 - integrator.t)
+    solve!(integrator)
+    @test integrator.sol.retcode == switched.retcode == ReturnCode.Success
+    @test integrator.u ≈ expected rtol = 1.0e-10 atol = 1.0e-12
+    @test switched.u[end] ≈ expected rtol = 1.0e-10 atol = 1.0e-12
 end
