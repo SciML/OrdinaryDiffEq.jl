@@ -21,7 +21,7 @@ function Butcher7(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 7, stability_size = 2.6662179256363756))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 7, stability_size = 2.6662179256363756)
 end
 
 function Dverk(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
@@ -363,5 +363,5 @@ function RKO65(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 4.165854606804698))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 4.165854606804698)
 end

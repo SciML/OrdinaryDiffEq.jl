@@ -6,7 +6,7 @@ Random.seed!(100)
 for prob in (prob_sde_linear, prob_sde_2Dlinear)
     prob2 = remake(prob; tspan = (1.0, 0.0))
 
-    solEM = solve(prob2, EM(), dt = -1 // 2^(4), tstops = [0.33])
+    solEM = solve(prob2, EM(), dt = -1 // 2^4, tstops = [0.33])
     @test solEM.t[15] > solEM.t[16]
 
     solSRIW1 = solve(prob2, SRIW1(), tstops = [0.33])
@@ -20,7 +20,7 @@ end
 u₀ = 1 / 2
 f(u, p, t) = α * u
 g(u, p, t) = β * u
-dt = 1 // 2^(4)
+dt = 1 // 2^4
 tspan = (0.0, 1.0)
 prob = SDEProblem(f, g, u₀, (0.0, 1.0))
 sol = solve(prob, EulerHeun(), dt = 0.01, save_noise = true)

@@ -339,7 +339,7 @@ end
         return nothing
     end
 
-    k₁ = _restructure_state(uprev, W \ _vec((integrator.fsalfirst + dtγ * dT))) * neginvdtγ
+    k₁ = _restructure_state(uprev, W \ _vec(integrator.fsalfirst + dtγ * dT)) * neginvdtγ
     integrator.stats.nsolve += 1
     tmp = @.. uprev + dto2 * k₁
     f₁ = f(tmp, p, t + dto2)
@@ -445,7 +445,7 @@ end
         return nothing
     end
 
-    k₁ = _restructure_state(uprev, W \ -_vec((integrator.fsalfirst + dtγ * dT))) / dtγ
+    k₁ = _restructure_state(uprev, W \ -_vec(integrator.fsalfirst + dtγ * dT)) / dtγ
     integrator.stats.nsolve += 1
     tmp = @.. uprev + dto2 * k₁
     f₁ = f(tmp, p, t + dto2)

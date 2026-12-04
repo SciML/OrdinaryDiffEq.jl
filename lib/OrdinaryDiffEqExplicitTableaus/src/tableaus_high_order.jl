@@ -1247,7 +1247,7 @@ function Ono10(::Type{T} = BigFloat, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 3.381557905977185))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 3.381557905977185)
 end
 
 """
@@ -1737,7 +1737,7 @@ function Feagin10(::Type{T} = BigFloat, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 2.527944696214181))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 2.527944696214181)
 end
 
 """
@@ -2263,7 +2263,7 @@ function Hairer10(::Type{T} = BigFloat, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 2.7046790686948667))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 10, stability_size = 2.7046790686948667)
 end
 
 """
