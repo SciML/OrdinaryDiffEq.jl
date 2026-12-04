@@ -37,6 +37,31 @@ end
     @test sol.t == [1.0, 1.0, 0.5, 0.0]
 end
 
+@testset "Clipped endpoints for batched Tsit5" begin
+    t0 = [-1.0, 1.0]
+    tf = [0.1, -0.1]
+
+    @testset "Out-of-interval value: $outside" for outside in (nothing, 1.8e-6)
+        function bounded_rhs!(du, u, p, t)
+            for j in eachindex(t.values)
+                lo, hi = minmax(t0[j], tf[j])
+                inside = lo <= t.values[j] <= hi
+                inside || outside !== nothing || error("RHS time $(t.values[j]) outside [$lo, $hi]")
+                du[1, j] = inside ? 0.0 : outside
+            end
+            return nothing
+        end
+
+        sol = solve_batched(
+            ODEFunction(bounded_rhs!), Tsit5(), zeros(1, 2), nothing, t0, tf;
+            dt = 1.1, abstol = 1.0e-6, reltol = 0.0
+        )
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.t == tf
+        @test sol.u == zeros(1, 2)
+    end
+end
+
 @testset "Batch clocks and masks" begin
     function unit_rhs!(du, u, p, t)
         fill!(du, 1)

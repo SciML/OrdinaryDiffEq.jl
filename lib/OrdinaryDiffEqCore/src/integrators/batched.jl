@@ -20,9 +20,11 @@ Base.:+(x::BatchTime, y::BatchTime) = BatchTime(x.values .+ y.values)
 
 The integrator passed to `perform_step!` by [`solve_batched`](@ref). `u` is the
 trial state and `uprev` is the last accepted state, with one trajectory per
-column. `t` and `dt` are [`BatchTime`](@ref) values. `active` identifies columns
-participating in the trial. A step method can set individual entries of `failed`
-when it cannot compute a trial. Use `set_EEst!` to provide one error per column.
+column. `t`, `dt`, and `next_t` are [`BatchTime`](@ref) values. During a trial,
+`next_t` holds the selected endpoint for active columns and the last accepted
+time for inactive columns. `active` identifies columns participating in the
+trial. A step method can set individual entries of `failed` when it cannot
+compute a trial. Use `set_EEst!` to provide one error per column.
 """
 struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, A, M} <:
     SciMLBase.AbstractODEIntegrator{Alg, true, U, T}
@@ -31,6 +33,7 @@ struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, A, M} <:
     uprev::U
     t::T
     dt::T
+    next_t::T
     f::F
     p::P
     opts::O
@@ -152,7 +155,7 @@ function solve_batched(
     step = similar(t)
     fill!(failed, false)
     accepted = similar(active)
-    next_t = similar(t)
+    next_t = copyto!(similar(t), t)
     retry_limit = similar(t)
     naccept = fill!(similar(t, Int), 0)
     nreject = fill!(similar(t, Int), 0)
@@ -176,7 +179,7 @@ function solve_batched(
         stage_limiter! = trivial_limiter!,
     )
     integrator = BatchedODEIntegrator(
-        alg, copy(u0), copy(u0), BatchTime(t), BatchTime(step), f, p,
+        alg, copy(u0), copy(u0), BatchTime(t), BatchTime(step), BatchTime(next_t), f, p,
         opts, BatchErrorCache(error), active, failed, SciMLBase.DEStats(0)
     )
     cache = batched_cache(integrator, alg, linsolve)
@@ -189,7 +192,7 @@ function solve_batched(
     for _ in 1:maxiters
         any(active) || break
         @. proposed = clamp(proposed, T(dtmin), T(dtmax))
-        @. next_t = batch_trial_time(t, targets, proposed, direction, T(dtmax))
+        @. next_t = ifelse(active, batch_trial_time(t, targets, proposed, direction, T(dtmax)), t)
         @. retcode = ifelse(active & (next_t == t), ReturnCode.DtLessThanMin, retcode)
         @. active = active & (next_t != t)
         @. step = ifelse(active, next_t - t, zero(T))

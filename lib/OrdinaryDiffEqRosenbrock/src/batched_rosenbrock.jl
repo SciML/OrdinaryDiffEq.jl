@@ -64,7 +64,10 @@ end
 
 @inline function _rosenbrock_stage_time!(cache::BatchedRodasCache, integrator, t, dt, c)
     values = cache.stage_time.values
-    @. values = ifelse(integrator.active & !integrator.failed, muladd(c, dt.values, t.values), t.values)
+    (; active, failed, next_t) = integrator
+    @. values = ifelse(
+        active & !failed, ifelse(isone(c), next_t.values, muladd(c, dt.values, t.values)), t.values
+    )
     return cache.stage_time
 end
 

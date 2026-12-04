@@ -125,3 +125,30 @@ end
         dt, linsolve = backend
     )
 end
+
+@testset "Clipped endpoints for batched Rodas5P" begin
+    t0 = [-1.0, 1.0]
+    tf = [0.1, -0.1]
+    zero_derivative!(dest, u, p, t) = fill!(dest, 0)
+
+    @testset "Out-of-interval value: $outside" for outside in (nothing, 1.8e-6)
+        function bounded_rhs!(du, u, p, t)
+            for j in eachindex(t.values)
+                lo, hi = minmax(t0[j], tf[j])
+                inside = lo <= t.values[j] <= hi
+                inside || outside !== nothing || error("RHS time $(t.values[j]) outside [$lo, $hi]")
+                du[1, j] = inside ? 0.0 : outside
+            end
+            return nothing
+        end
+
+        rhs = ODEFunction(bounded_rhs!; jac = zero_derivative!, tgrad = zero_derivative!)
+        sol = solve_batched(
+            rhs, Rodas5P(), zeros(1, 2), nothing, t0, tf;
+            dt = 1.1, abstol = 1.0e-6, reltol = 0.0, linsolve = TestBatchLU(0, Ref(0))
+        )
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.t == tf
+        @test sol.u == zeros(1, 2)
+    end
+end
