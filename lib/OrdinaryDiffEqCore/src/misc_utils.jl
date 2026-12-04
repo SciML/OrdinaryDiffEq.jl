@@ -61,16 +61,19 @@ where `k`, `kprev` are the derivatives at the stage values `g`, `gprev`. This is
 componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hairer & Wanner,
 Solving Ordinary Differential Equations II, Section IV.2.
 
-Differences `kᵢ - kprevᵢ` at the level of the rounding errors of the derivatives are treated
-as zero, and components in which both differences are zero are skipped.
+A component contributes zero if both differences are zero, and infinity if only
+`gᵢ - gprevᵢ` is zero.
 
 With ForwardDiff dual numbers, the stages are those of the forward sensitivity system. Its
 Jacobian has the same eigenvalues as the Jacobian `J` of the primal problem, but the
-differences of partials of order `n` (number of partials taken) include terms that depend on
-the values of lower orders. These terms vanish if all values of lower orders are identical
-(e.g., at an equilibrium). Therefore the estimate uses the lowest order with values that are
-not all identical: the primal values, otherwise the first-order partials, which then satisfy
-`k - kprev = J (g - gprev)`, and so on.
+differences of the partials include terms that depend on the differences of the values they
+are partials of. These terms vanish if these values are identical. Therefore, if the primal
+stage values of a component are identical, the component uses the differences of its first
+partials, which then satisfy `kᵢ - kprevᵢ = (J (g - gprev))ᵢ` unless the component depends on
+components whose stage values differ. For nested dual numbers, this applies recursively to
+each layer: the values of a layer (without its partials) are used if they are not all
+identical, otherwise its partials. Differences of partials at the level of their rounding
+errors are treated as zero.
 """
 function eigen_est_from_stages(k, kprev, g, gprev)
     T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
@@ -84,11 +87,11 @@ function _eigen_est_from_stages(::Type{T}, k, kprev, g, gprev) where {T}
 end
 
 function _eigen_est_quotient(k, kprev, g, gprev)
-    a, b = _value(k), _value(kprev)
-    Δk = abs(a - b)
-    # Rounding errors of `k` hide `J (g - gprev)` at their level
-    Δk = Δk <= 100 * eps(max(abs(a), abs(b))) ? zero(Δk) : Δk
+    Δk = abs(_value(k) - _value(kprev))
     Δg = abs(_value(g) - _value(gprev))
+    return _eigen_est_quotient(Δk, Δg)
+end
+function _eigen_est_quotient(Δk, Δg)
     return iszero(Δk) && iszero(Δg) ? zero(Δk / oneunit(Δg)) : Δk / Δg
 end
 

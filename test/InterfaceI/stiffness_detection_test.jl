@@ -1,8 +1,9 @@
 using OrdinaryDiffEq, Test, ADTypes
-using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK, OrdinaryDiffEqStabilizedRK
 using OrdinaryDiffEqExplicitRK
 import OrdinaryDiffEqExplicitTableaus
 import ODEProblemLibrary: prob_ode_vanderpol
+import ForwardDiff
 using ForwardDiff: Dual, Tag
 using LinearAlgebra: mul!
 import OrdinaryDiffEqCore
@@ -141,7 +142,7 @@ end
     end
 end
 
-# Partials of the lowest order with nonzero stage differences determine the estimate
+# If the primal stage values of a component are identical, its partials determine the estimate
 @testset "Stiffness estimate of dual numbers" begin
     D1(v, p...) = Dual{typeof(Tag(identity, Float64))}(v, p...)
     D2(v, p...) = Dual{typeof(Tag(abs, typeof(D1(0.0, 0.0))))}(v, p...)
@@ -152,23 +153,57 @@ end
     @test OrdinaryDiffEqCore.eigen_est_from_stages(z1, z1, z1, z1) === 0.0
     # Only `g` is dual
     @test OrdinaryDiffEqCore.eigen_est_from_stages([0.0], [0.0], [D1(0.0, 4.0)], z1) == 0
-    # Differences at the level of rounding errors of `k` do not resolve `J (g - gprev)`
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0], [nextfloat(1.0)], [1.0], [2.0]) == 0
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, nextfloat(1.0))], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 0
+    # Partials are used if the primal stage values are identical, also if the component is moving
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], [D1(1.0, 2.0)], [D1(1.0, 1.0)], [D1(1.0, 2.0)]) == 1
+    # Differences of partials at the level of their rounding errors do not resolve
+    # `J (g - gprev)`, but all differences of primal values do
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 16eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 64eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 64eps()
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], [D1(nextfloat(1.0), 1.0)], [D1(1.0, 1.0)], [D1(2.0, 1.0)]) == eps(1.0)
+    # Partials of exact numbers
+    R1(v, p...) = Dual{typeof(Tag(identity, Rational{Int}))}(v, p...)
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([R1(0 // 1, 1 // 1)], [R1(0 // 1, 0 // 1)], [R1(0 // 1, 4 // 1)], [R1(0 // 1, 0 // 1)]) == 1 // 4
+    # Each component uses the lowest order with values that are not all identical
+    z = zero(D1(0.0, 0.0))
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 0.0), D1(0.0, 1.0e3)], [z, z], [D1(4.0, 0.0), D1(0.0, 1.0)], [z, z]) == 1.0e3
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 0.0), D1(0.0, 0.1)], [z, z], [D1(4.0, 0.0), D1(0.0, 1.0)], [z, z]) == 0.25
     c1 = complex.(z1)
     @test OrdinaryDiffEqCore.eigen_est_from_stages([complex(D1(0.0, 600.0), D1(0.0, 800.0))], c1, [complex(D1(0.0, 4.0))], c1) == 250
     z2 = [D2(D1(0.0, 0.0), D1(0.0, 0.0))]
-    # First order: partials of the value and value of the partials
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(1.0, 1.0))], z2) == 5
+    # The values of the outer layer (without its partials) take precedence over its partials
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(1.0, 1.0))], z2) == 3
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(0.0, 1.0))], z2) == 3
-    # Second order
+    # Partials of the outer layer
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 0.0), D1(1.0, 1.0))], z2) == 5
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 0.0), D1(0.0, 1.0))], z2) == 1.0e3
+end
+
+# All differences of primal values are resolved, also for exact numbers
+@testset "Stiffness estimate of primal values" begin
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0], [nextfloat(1.0)], [1.0], [2.0]) == eps(1.0)
+    ϵ = eps(1.0f0)
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0f0 + 64ϵ], [1.0f0], [ϵ], [0.0f0]) === 64.0f0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([1], [0], [4], [0]) == 0.25
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([1 // 1], [0 // 1], [4 // 1], [0 // 1]) == 1 // 4
+
+    # Implicit methods do not support rational numbers
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())
+    u0, tspan = [big(1) // 1], (big(0) // 1, big(1) // 1)
+    prob_iip = ODEProblem((du, u, p, t) -> (du .= -2 .* u), u0, tspan)
+    prob_oop = ODEProblem((u, p, t) -> -2 .* u, u0, tspan)
+    for prob in (prob_iip, prob_oop)
+        sol = solve(prob, alg; dt = big(1) // 8, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][1] ≈ exp(-2) atol = 1.0e-6
+        @test sol.stats.maxeig == 2
+    end
 end
 
 # At a primal equilibrium, only the partials carry stage differences. The fast mode of
 # `x' = a (x - y)`, `y' = a (y - x)` (eigenvalue `2a`) is excited by the partials only.
 @testset "Stiffness detection at a primal equilibrium" begin
-    stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
+    # The second-order `Rosenbrock23` needs too many steps for the tolerances below
+    stiffalg = Rodas5P(autodiff = AutoFiniteDiff())
     algs = (
         AutoTsit5(stiffalg), AutoDP5(stiffalg), AutoVern6(stiffalg),
         AutoVern7(stiffalg), AutoVern8(stiffalg), AutoVern9(stiffalg),
@@ -177,15 +212,38 @@ end
     )
     δ = Dual{typeof(Tag(identity, Float64))}(0.0, 1.0)
     u0 = [1 + δ, 1 - δ]
+    # With a decoupled component `z' = -z`, whose primal stage values differ
+    u0_z = [u0; one(δ)]
+    function f_z!(du, u, a, t)
+        du[1] = a * (u[1] - u[2])
+        du[2] = a * (u[2] - u[1])
+        du[3] = -u[3]
+        return nothing
+    end
+    f_z(u, a, t) = [a * (u[1] - u[2]), a * (u[2] - u[1]), -u[3]]
     for a in (-500.0, -0.5)
         prob_iip = ODEProblem((du, u, a, t) -> (du .= a .* (u .- reverse(u))), u0, (0.0, 10.0), a)
         prob_oop = ODEProblem((u, a, t) -> a .* (u .- reverse(u)), u0, (0.0, 10.0), a)
-        for prob in (prob_iip, prob_oop), alg in algs
+        prob_z_iip = ODEProblem(f_z!, u0_z, (0.0, 10.0), a)
+        prob_z_oop = ODEProblem(f_z, u0_z, (0.0, 10.0), a)
+        for prob in (prob_iip, prob_oop, prob_z_iip, prob_z_oop), alg in algs
             sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8, maxiters = 1000)
             @test SciMLBase.successful_retcode(sol)
             @test sol.stats.maxeig ≈ 2 * abs(a) rtol = 1.0e-2
             @test any(==(2), sol.alg_choice) == (a == -500)
         end
+    end
+
+    # Primal value at rest, slowly varying partials: `x' = -(x - θ) / 4` with `x(0) = 1 = θ`
+    θ = Dual{typeof(Tag(identity, Float64))}(1.0, 1.0)
+    u0_θ = [one(θ)]
+    prob_iip = ODEProblem((du, u, θ, t) -> (du .= -(u .- θ) ./ 4), u0_θ, (0.0, 40.0), θ)
+    prob_oop = ODEProblem((u, θ, t) -> -(u .- θ) ./ 4, u0_θ, (0.0, 40.0), θ)
+    for prob in (prob_iip, prob_oop), alg in algs
+        sol = solve(prob, alg; abstol = 1.0e-12, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
+        @test all(==(1), sol.alg_choice)
     end
 end
 
@@ -243,5 +301,19 @@ end
             @test OrdinaryDiffEqCore.constvalue(S) === B
             @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
         end
+    end
+end
+
+# A user-supplied estimate can be assigned to `integrator.eigen_est` if `t` is a dual number
+@testset "Callback for eigen_est with dual time" begin
+    alg = ROCK2(eigen_est = integrator -> integrator.eigen_est = inv(integrator.dt))
+    f_iip(du, u, p, t) = (du .= -u)
+    f_oop(u, p, t) = -u
+    for f in (f_iip, f_oop)
+        function endpoint(T)
+            prob = ODEProblem(f, [one(T)], (zero(T), T))
+            return solve(prob, alg; dt = T / 100, adaptive = false).u[end][1]
+        end
+        @test ForwardDiff.derivative(endpoint, 1.0) ≈ -exp(-1) rtol = 1.0e-3
     end
 end

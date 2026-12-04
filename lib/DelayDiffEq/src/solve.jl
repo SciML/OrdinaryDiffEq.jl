@@ -454,8 +454,7 @@ function SciMLBase.__init(
     # parameters of fixed-point iteration
     # do not initialize fsalfirst and fsallast
     # rate/state = (state/time)/state = 1/t units, internalnorm drops units
-    # we don't want to differentiate through eigenvalue estimation
-    eigen_est = inv(one(constvalue(tType)))
+    eigen_est = inv(one(tType))
     tprev = t0
     dtcache = tType(dt)
     dtpropose = tType(dt)
