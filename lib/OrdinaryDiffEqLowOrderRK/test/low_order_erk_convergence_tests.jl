@@ -128,3 +128,70 @@ end
         @test maximum(abs.(sol.u .- 1 ./ (1 .+ sol.t))) < 2.0e-4
     end
 end
+
+@testset "PSRK and Alshina step regressions" begin
+    @testset "First-stage derivative after resetting time" begin
+        rhs!(du, u, p, t) = (du[1] = t; nothing)
+        rhs(u, p, t) = [t]
+        algs = (Alshina2(), Alshina3(), Alshina6(), PSRK3p5q4(), PSRK4p7q6(), PSRK3p6q5())
+        @testset "$(nameof(typeof(alg))), inplace=$iip, $reset" for alg in algs, iip in (false, true),
+                reset in (SciMLBase.set_t!, reinit!)
+            f = iip ? rhs! : rhs
+            integrator = init(
+                ODEProblem(f, [1.0], (0.0, 1.0)), alg;
+                dt = 0.125, adaptive = false, save_everystep = false
+            )
+            if reset === SciMLBase.set_t!
+                reset(integrator, 0.5)
+            else
+                reset(integrator, [1.0]; t0 = 0.5, reset_dt = false, reinit_cache = false)
+            end
+            step!(integrator)
+            # PSRK3p6q5's rounded tableau accumulates a few ulps even for a linear RHS.
+            @test integrator.u[1] ≈ 1.0703125 rtol = 0 atol = 4eps(1.0703125)
+        end
+    end
+
+    @testset "Alshina3 evaluates the endpoint RHS after acceptance and limiting" begin
+        rhs!(du, u, p, t) = (du[1] = -sqrt(u[1]); nothing)
+        rhs(u, p, t) = [-sqrt(u[1])]
+        @testset "Domain rejection, inplace=$iip" for iip in (false, true)
+            domain_hits = Ref(0)
+            function outofdomain(u, p, t)
+                u[1] < 0 || return false
+                domain_hits[] += 1
+                return true
+            end
+            f = iip ? rhs! : rhs
+            sol = solve(
+                ODEProblem(f, [1.0], (0.0, 1.72)), Alshina3();
+                dt = 1.7, abstol = 0.35, reltol = 0.0, dense = false, calck = false,
+                isoutofdomain = outofdomain
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test domain_hits[] > 0
+            @test sol.stats.nreject >= domain_hits[]
+        end
+        @testset "Fixed-step positivity limiter" begin
+            limiter!(u, integrator, p, t) = (u[1] = max(u[1], 0.0); nothing)
+            sol = solve(
+                ODEProblem(rhs!, [1.0], (0.0, 1.7)), Alshina3();
+                dt = 1.7, adaptive = false, step_limiter = limiter!
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] == [0.0]
+            @test sol.k[end][2] == [0.0]
+        end
+    end
+
+    @testset "PSRK initial derivative" begin
+        prob = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+        for alg in (PSRK3p5q4(), PSRK4p7q6(), PSRK3p6q5())
+            integrator = init(prob, alg; dt = 0.125)
+            du = similar(prob.u0)
+            @test !OrdinaryDiffEqLowOrderRK.isfsal(alg)
+            @test get_du(integrator) == [-1.0]
+            @test get_du!(du, integrator) == du == [-1.0]
+        end
+    end
+end

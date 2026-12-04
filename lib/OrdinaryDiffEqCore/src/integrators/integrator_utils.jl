@@ -220,6 +220,42 @@ end
     return nothing
 end
 
+"""
+    update_endpoint_derivative!(integrator, cache, t)
+
+Update the derivative data for the accepted endpoint at time `t`. Core calls
+this hook after the solve-level step limiter and before callbacks or saving.
+Solver packages can specialize it on their cache and record any RHS evaluations
+in `integrator.stats`. The default implementation is a no-op.
+"""
+update_endpoint_derivative!(integrator, cache, t) = nothing
+
+@inline function update_endpoint_derivative!(integrator, cache::CompositeCache, t)
+    return if cache.current == 1
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[1]), t)
+    elseif cache.current == 2
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[2]), t)
+    else
+        update_endpoint_derivative!(integrator, @inbounds(cache.caches[cache.current]), t)
+    end
+end
+
+@inline function update_endpoint_derivative!(integrator, cache::DefaultCache, t)
+    return if cache.current == 1
+        update_endpoint_derivative!(integrator, cache.cache1, t)
+    elseif cache.current == 2
+        update_endpoint_derivative!(integrator, cache.cache2, t)
+    elseif cache.current == 3
+        update_endpoint_derivative!(integrator, cache.cache3, t)
+    elseif cache.current == 4
+        update_endpoint_derivative!(integrator, cache.cache4, t)
+    elseif cache.current == 5
+        update_endpoint_derivative!(integrator, cache.cache5, t)
+    else
+        update_endpoint_derivative!(integrator, cache.cache6, t)
+    end
+end
+
 function update_fsal!(integrator)
     if has_discontinuity(integrator) &&
             first_discontinuity(integrator) == integrator.tdir * integrator.t
@@ -665,6 +701,7 @@ function _loopfooter!(integrator)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
+            update_endpoint_derivative!(integrator, integrator.cache, ttmp)
             integrator.last_stepfail = false
             integrator.tprev = integrator.t
 
@@ -692,6 +729,7 @@ function _loopfooter!(integrator)
     elseif !integrator.opts.adaptive #Not adaptive
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
+        update_endpoint_derivative!(integrator, integrator.cache, ttmp)
         integrator.tprev = integrator.t
         integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
         integrator.last_stepfail = false

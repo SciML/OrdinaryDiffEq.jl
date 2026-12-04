@@ -671,3 +671,35 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
   nothing
 end
 =#
+const LowOrderHermiteCache = Union{
+    Alshina3Cache, Alshina3ConstantCache, Alshina6Cache, Alshina6ConstantCache,
+    PSRK3p5q4Cache, PSRK3p5q4ConstantCache, PSRK3p6q5Cache, PSRK3p6q5ConstantCache,
+    PSRK4p7q6Cache, PSRK4p7q6ConstantCache,
+}
+
+function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
+    (; opts, k) = integrator
+    if opts.calck || opts.dense || !isempty(opts.saveat)
+        slope = evaluate_endpoint_derivative!(integrator, cache, t)
+        integrator.kshortsize = 2
+        resize!(k, 2)
+        k[2] = slope
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats)
+    else
+        # One slope leaves the endpoint available to addsteps! on demand.
+        integrator.kshortsize = 1
+        resize!(k, 1)
+    end
+    return nothing
+end
+
+function evaluate_endpoint_derivative!(integrator, ::OrdinaryDiffEqConstantCache, t)
+    (; f, u, p) = integrator
+    return integrator.fsallast = f(u, p, t)
+end
+
+function evaluate_endpoint_derivative!(integrator, ::OrdinaryDiffEqMutableCache, t)
+    (; f, fsallast, u, p) = integrator
+    f(fsallast, u, p, t)
+    return fsallast
+end

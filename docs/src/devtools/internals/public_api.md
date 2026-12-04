@@ -409,6 +409,7 @@ OrdinaryDiffEqCore.current_interpolant
 OrdinaryDiffEqCore.current_extrapolant
 OrdinaryDiffEqCore.current_extrapolant!
 OrdinaryDiffEqCore.ode_addsteps!
+OrdinaryDiffEqCore.update_endpoint_derivative!
 OrdinaryDiffEqCore._ode_interpolant
 OrdinaryDiffEqCore._ode_interpolant!
 OrdinaryDiffEqCore._ode_addsteps!

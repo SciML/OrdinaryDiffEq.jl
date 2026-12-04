@@ -15,7 +15,7 @@ import OrdinaryDiffEqCore: isfsal, beta2_default, beta1_default,
     @cache, CompiledFloats, alg_cache, CompositeAlgorithm,
     AutoAlgSwitch, _ode_interpolant, _ode_interpolant!,
     accept_step_controller, DerivativeOrderNotPossibleError,
-    get_fsalfirstlast
+    get_fsalfirstlast, update_endpoint_derivative!
 using SciMLBase: SciMLBase
 import SciMLBase: alg_order, @def, _unwrap_val, du_cache, full_cache, u_cache
 import MuladdMacro: @muladd
