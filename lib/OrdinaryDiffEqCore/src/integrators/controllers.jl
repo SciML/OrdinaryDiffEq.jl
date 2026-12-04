@@ -44,10 +44,10 @@ The fields are:
 - `failfactor`: post-Newton-failure shrink factor used by
   [`post_newton_controller!`](@ref).
 - 'discontinuity_detection': If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-    discontinuity detection to predict the best next timestep after step rejection. 
+    discontinuity detection to predict the best next timestep after step rejection.
     Otherwise, it follows the default step rejection algorithm. This feature is currently
-    defaulted off. 
-- `disco_probs`: If `discontinuity_detection` is set to true, this field holds the vector of 
+    defaulted off.
+- `disco_probs`: If `discontinuity_detection` is set to true, this field holds the vector of
 `IntervalNonlinearProblem`s used for discontinuity detection. Otherwise, it can be left empty.
 
 
@@ -558,9 +558,9 @@ Controller cache used by algorithms that manage step-size selection themselves
 `get_EEst(integrator)` and a reference to the algorithm cache so existing dispatch
 on the algorithm cache continues to work.
 If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
+discontinuity detection to predict the best next timestep after step rejection.
 Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
+defaulted off.
 """
 mutable struct DummyControllerCache{T, C, NLPType} <: AbstractControllerCache
     EEst::T
