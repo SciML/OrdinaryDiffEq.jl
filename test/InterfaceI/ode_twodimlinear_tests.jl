@@ -3,20 +3,20 @@ import ODEProblemLibrary: prob_ode_2Dlinear
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 prob = prob_ode_2Dlinear
 
-integrator = init(prob, Euler(); dt = 1 // 2^(4))
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4))
+integrator = init(prob, Euler(); dt = 1 // 2^4)
+integrator = init(prob, Tsit5(); dt = 1 // 2^4)
 
 solve!(integrator)
 
-sol = solve(prob, Euler(); dt = 1 // 2^(4), maxiters = Inf)
+sol = solve(prob, Euler(); dt = 1 // 2^4, maxiters = Inf)
 sol = solve(
-    prob, Tsit5(); dt = 1 // 2^(20), progress = true, adaptive = false,
+    prob, Tsit5(); dt = 1 // 2^20, progress = true, adaptive = false,
     maxiters = Inf
 )
 
 # plot(sol,plot_analytic=true)
 
-sol = solve(prob, ExplicitRK(); dt = 1 // 2^(4))
+sol = solve(prob, ExplicitRK(); dt = 1 // 2^4)
 
 # out-of-place 2D prob to test vec & reshape
 rhs_oop(u, p, t) = u

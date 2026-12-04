@@ -566,7 +566,7 @@ end
 
     # H_1^(0)
     # H01 = uprev
-    # H_2^(0)
+    # H_2^0
     H02 = uprev + a021 * k1 * dt
 
     # H_1^(k)
@@ -776,7 +776,7 @@ end
 
     # H_1^(0)
     # H01 = uprev
-    # H_2^(0)
+    # H_2^0
     @.. H02 = uprev + a021 * k1 * dt
 
     # H_1^(k)
@@ -2490,7 +2490,7 @@ end
 
     # H_1^(0) (stage 1)
     # H01 = uprev
-    # H_2^(0) (stage 2)
+    # H_2^0 (stage 2)
     if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
         H02 = uprev + a021 * k1 * dt + b021 * g1 * _dW
     else

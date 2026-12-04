@@ -26,7 +26,7 @@ broken_CACHE_TEST_ALGS = [
 using InteractiveUtils
 
 NON_IMPLICIT_ALGS = filter(
-    (x) -> isconcretetype(x) && !OrdinaryDiffEqCore.isimplicit(x()),
+    x -> isconcretetype(x) && !OrdinaryDiffEqCore.isimplicit(x()),
     union(
         subtypes(OrdinaryDiffEqCore.OrdinaryDiffEqAlgorithm),
         subtypes(OrdinaryDiffEqCore.OrdinaryDiffEqAdaptiveAlgorithm)

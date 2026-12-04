@@ -6,31 +6,31 @@ prob = prob_sde_2Dlinear
 
 ## Solve and plot
 println("Solve and Plot")
-sol = solve(prob, EM(), dt = 1 / 2^(3))
-sol = solve(prob, LambaEM(), dt = 1 / 2^(3))
-sol = solve(prob, LambaEulerHeun(), dt = 1 / 2^(3))
-sol = solve(prob, RKMil(), dt = 1 / 2^(3))
-sol = solve(prob, RKMilCommute(), dt = 1 / 2^(3))
-sol = solve(prob, RKMilGeneral(), dt = 1 / 2^(3))
-sol = solve(prob, SRI(), dt = 1 / 2^(3))
-sol = solve(prob, SRIW1(), dt = 1 / 2^(3))
-sol = solve(prob, SRIW2(), dt = 1 / 2^(3))
-sol = solve(prob, SOSRI(), dt = 1 / 2^(3))
-sol = solve(prob, SOSRI2(), dt = 1 / 2^(3))
-sol = solve(prob, ImplicitEM(), dt = 1 / 2^(3))
-sol = solve(prob, ImplicitEM(nlsolve = StochasticDiffEq.NLFunctional()), dt = 1 / 2^(3), adaptive = false)
-sol = solve(prob, ImplicitEM(autodiff = AutoFiniteDiff()), dt = 1 / 2^(3))
-sol = solve(prob, ImplicitRKMil(), dt = 1 / 2^(3))
+sol = solve(prob, EM(), dt = 1 / 2^3)
+sol = solve(prob, LambaEM(), dt = 1 / 2^3)
+sol = solve(prob, LambaEulerHeun(), dt = 1 / 2^3)
+sol = solve(prob, RKMil(), dt = 1 / 2^3)
+sol = solve(prob, RKMilCommute(), dt = 1 / 2^3)
+sol = solve(prob, RKMilGeneral(), dt = 1 / 2^3)
+sol = solve(prob, SRI(), dt = 1 / 2^3)
+sol = solve(prob, SRIW1(), dt = 1 / 2^3)
+sol = solve(prob, SRIW2(), dt = 1 / 2^3)
+sol = solve(prob, SOSRI(), dt = 1 / 2^3)
+sol = solve(prob, SOSRI2(), dt = 1 / 2^3)
+sol = solve(prob, ImplicitEM(), dt = 1 / 2^3)
+sol = solve(prob, ImplicitEM(nlsolve = StochasticDiffEq.NLFunctional()), dt = 1 / 2^3, adaptive = false)
+sol = solve(prob, ImplicitEM(autodiff = AutoFiniteDiff()), dt = 1 / 2^3)
+sol = solve(prob, ImplicitRKMil(), dt = 1 / 2^3)
 
-sol = solve(prob, SRIW1(), dt = 1 / 2^(3), save_everystep = false)
-#sol = solve(prob,SRIW1(),dt=1/2^(3),progress=true,progress_steps=1)
+sol = solve(prob, SRIW1(), dt = 1 / 2^3, save_everystep = false)
+#sol = solve(prob,SRIW1(),dt=1/2^3,progress=true,progress_steps=1)
 
-sol = solve(prob, SRIW1(), dt = 1 / 2^(3), seed = 1)
-sol2 = solve(prob, SRI(error_terms = 2), dt = 1 / 2^(3), seed = 1, delta = 1 / 6)
+sol = solve(prob, SRIW1(), dt = 1 / 2^3, seed = 1)
+sol2 = solve(prob, SRI(error_terms = 2), dt = 1 / 2^3, seed = 1, delta = 1 / 6)
 sol.t ≈ sol2.t
 
-sol = solve(prob, SOSRI(), dt = 1 / 2^(3), seed = 1)
-sol2 = solve(prob, SRI(tableau = StochasticDiffEq.constructSRIOpt1()), dt = 1 / 2^(3), seed = 1)
+sol = solve(prob, SOSRI(), dt = 1 / 2^3, seed = 1)
+sol2 = solve(prob, SRI(tableau = StochasticDiffEq.constructSRIOpt1()), dt = 1 / 2^3, seed = 1)
 sol.t ≈ sol2.t
 
 ## Convergence Testing

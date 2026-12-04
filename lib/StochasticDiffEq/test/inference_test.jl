@@ -4,7 +4,7 @@ using Test
 u0 = 1 / 2
 f(u, p, t) = u
 g(u, p, t) = u
-dt = 1 // 2^(4)
+dt = 1 // 2^4
 tspan = (0.0, 1.0)
 prob = SDEProblem{false}(f, g, u0, (0.0, 1.0))
 sol = @inferred solve(prob, EM(); dt)
