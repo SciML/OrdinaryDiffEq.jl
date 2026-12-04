@@ -1,7 +1,7 @@
 module OrdinaryDiffEqDefault
 
 using OrdinaryDiffEqCore: alg_stability_size, beta2_default, beta1_default, AutoSwitchCache,
-    CompositeAlgorithm, AutoAlgSwitch, concrete_jac
+    CompositeAlgorithm, AutoAlgSwitch, AutoSwitch, alg_autodiff, concrete_jac
 using OrdinaryDiffEqVerner: Vern7
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23, Rodas5P
@@ -9,7 +9,7 @@ using OrdinaryDiffEqBDF: FBDF, DFBDF
 
 import OrdinaryDiffEqCore: is_mass_matrix_alg, default_autoswitch, isdefaultalg,
     _is_identity_massmatrix
-import ADTypes: AutoFiniteDiff
+import ADTypes: AutoFiniteDiff, AutoSparse
 import DiffEqBase
 import LinearSolve
 using EnumX: EnumX

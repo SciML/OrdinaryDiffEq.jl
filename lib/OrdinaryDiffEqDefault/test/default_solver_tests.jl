@@ -124,7 +124,11 @@ sparse_rober_prototype(n) = (jp = sparse(I(n + 3)); jp[1:3, 1:3] .= 1.0; jp)
 for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(n + 3, n + 3))
     krylov = n > 500 && !(jac_prototype isa SparseMatrixCSC)
     stiffalg = krylov ? 6 : 5
-    linsolve = krylov ? KrylovJL_GMRES() : nothing
+    linsolve = if krylov
+        KrylovJL_GMRES()
+    elseif n > 500
+        SupernodalLUFactorization()
+    end
     rober_tspan = (0.0, n == 100 && jac_prototype isa SparseMatrixCSC ? 100.0 : 10.0)
 
     prob_ex_rober = ODEProblem(

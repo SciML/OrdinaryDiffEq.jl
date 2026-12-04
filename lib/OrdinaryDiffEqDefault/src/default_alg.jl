@@ -40,12 +40,12 @@ an explicit algorithm for an ODE problem.
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
-storage selects sparse factorization through `FBDF`. Otherwise, the default is
-matrix-free GMRES. Sparse problems with a supplied `colorvec` and an automatically
-generated Jacobian also use matrix-free GMRES, because the mass-matrix shift can
-add entries that invalidate the supplied coloring. Set `concrete_jac = false` to
-select the matrix-free route with the default linear solver. For in-place problems,
-an explicit `linsolve` takes precedence.
+storage selects `FBDF` with `SupernodalLUFactorization()` when available for the
+scalar type. Otherwise, the default is GMRES. For generated Jacobians, a supplied
+`colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because the
+mass-matrix shift can add entries that invalidate the supplied pattern or coloring.
+Set `concrete_jac = false` to select the matrix-free route with the default linear
+solver. For in-place problems, an explicit `linsolve` takes precedence.
 See [Default algorithm](@ref) for supported mass matrices.
 
 # Keywords
@@ -69,21 +69,49 @@ prob = ODEProblem(f!, [1.0], (0.0, 1.0))
 sol = solve(prob, DefaultODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
 ```
 """
-function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
+function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, linsolve = nothing, kwargs...)
     nonstiff = (Tsit5(), Vern7(; lazy))
-    stiff = (
-        Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...),
-        FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
-    )
+    stiff = default_stiff_algorithms(linsolve; kwargs...)
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
-function isdefaultalg(
-        alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
-        }
+function default_stiff_algorithms(linsolve; kwargs...)
+    return (
+        Rosenbrock23(; linsolve, kwargs...), Rodas5P(; linsolve, kwargs...), FBDF(; linsolve, kwargs...),
+        FBDF(; linsolve = something(linsolve, LinearSolve.KrylovJL_GMRES()), kwargs...),
     )
-    return true
+end
+
+const DefaultCompositeAlgorithm = CompositeAlgorithm{
+    <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+}
+
+isdefaultalg(::DefaultCompositeAlgorithm) = true
+
+function DiffEqBase.prepare_alg(
+        alg::DefaultCompositeAlgorithm, u0, p, prob::SciMLBase.AbstractODEProblem
+    )
+    if !(
+            alg.choice_function isa AutoSwitch && prob.f.jac_prototype isa SparseMatrixCSC &&
+                u0 isa AbstractArray && length(u0) > MEDIUMSIZE
+        )
+        return invoke(DiffEqBase.prepare_alg, Tuple{CompositeAlgorithm, Any, Any, Any}, alg, u0, p, prob)
+    end
+
+    algs = alg.algs
+    slot = Int(DefaultSolverChoice.FBDF)
+    fbdf = algs[slot]
+    explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
+    if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing &&
+            concrete_jac(fbdf) !== false && has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
+        linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
+        if linsolve !== nothing
+            algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
+        end
+    end
+    prepared_algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), algs)
+    # Keep the constructor's AD choice available for switches after AD preparation.
+    return CompositeAlgorithm(prepared_algs, alg.choice_function)
 end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
@@ -159,9 +187,9 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
-function has_sparse_jacobian_storage(f)
+function has_sparse_jacobian_storage(f, explicit_sparse_ad)
     return f.jac_prototype isa SparseMatrixCSC &&
-        (f.colorvec === nothing || f.jac !== nothing) &&
+        (f.jac !== nothing || (f.colorvec === nothing && !explicit_sparse_ad)) &&
         f.mass_matrix isa Union{
         UniformScaling, SparseMatrixCSC, Diagonal{<:Any, <:StridedVector},
         Bidiagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
@@ -169,8 +197,25 @@ function has_sparse_jacobian_storage(f)
     }
 end
 
-function stiffchoice(reltol, len, f, concrete_jac)
-    x = if len > MEDIUMSIZE && (concrete_jac === false || !has_sparse_jacobian_storage(f))
+function default_sparse_linsolve(u0, prob, concrete_jac)
+    isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
+    T = SciMLBase.value(eltype(u0))
+    J = SciMLBase.value(eltype(prob.f.jac_prototype))
+    FloatTypes = Union{Float16, Float32, Float64, BigFloat}
+    # SupernodalLU writes into a workspace with the same scalar type as its factors.
+    T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return nothing
+    if concrete_jac === true
+        M = SciMLBase.value(eltype(prob.f.mass_matrix))
+        Time = SciMLBase.value(eltype(prob.tspan))
+        promote_type(J, M, Time) === T || return nothing
+    end
+    return LinearSolve.SupernodalLUFactorization()
+end
+
+function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad)
+    sparse_direct = !SciMLBase.isinplace(f) || fbdf.linsolve !== nothing
+    x = if len > MEDIUMSIZE &&
+            (concrete_jac(fbdf) === false || !sparse_direct || !has_sparse_jacobian_storage(f, explicit_sparse_ad))
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
@@ -187,7 +232,11 @@ end
 function default_autoswitch(AS::AutoSwitchCache, integrator)
     len = length(integrator.u)
     reltol = integrator.opts.reltol
-    fbdf_concrete_jac = concrete_jac(integrator.alg.algs[Int(DefaultSolverChoice.FBDF)])
+    slot = Int(DefaultSolverChoice.FBDF)
+    fbdf = integrator.alg.algs[slot]
+    configured_fbdf = AS.stiffalg[slot - NUM_NONSTIFF]
+    explicit_sparse_ad = configured_fbdf.linsolve === nothing &&
+        alg_autodiff(configured_fbdf) isa AutoSparse
 
     # Choose the starting method
     if AS.current == 0
@@ -199,7 +248,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f, fbdf_concrete_jac)
+            stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad)
         else
             nonstiffchoice(reltol)
         end
@@ -220,7 +269,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f, fbdf_concrete_jac)
+        AS.current = stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -229,14 +278,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     return AS.current
 end
 
-# hack for the default alg
-function is_mass_matrix_alg(
-        alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
-        }
-    )
-    return true
-end
+is_mass_matrix_alg(::DefaultCompositeAlgorithm) = true
 
 """
     DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
@@ -246,6 +288,10 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
+`autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
+entries that invalidate the supplied pattern or coloring. An explicit `linsolve`
+takes precedence for in-place problems.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
@@ -273,13 +319,11 @@ prob = ODEProblem(f!, [1.0], (0.0, 1.0))
 sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-8, abstol = 1.0e-10)
 ```
 """
-function DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
-    nonstiff = (Tsit5(), Vern7(; lazy))
-    stiff = (
-        Rosenbrock23(; kwargs...), Rodas5P(; kwargs...),
-        FBDF(; kwargs...),
-        FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
+function DefaultImplicitODEAlgorithm(;
+        lazy = Val{true}(), stol = 0, ntol = Inf, linsolve = nothing, kwargs...
     )
+    nonstiff = (Tsit5(), Vern7(; lazy))
+    stiff = default_stiff_algorithms(linsolve; kwargs...)
     return AutoAlgSwitch(
         nonstiff, stiff; stiffalgfirst = true, stifftol = stol, nonstifftol = ntol
     )

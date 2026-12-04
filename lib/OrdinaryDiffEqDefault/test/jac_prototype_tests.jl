@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDefault, Test, LinearAlgebra, SparseArrays
-using ADTypes: AutoFiniteDiff
-using LinearSolve: KrylovJL_GMRES, LUFactorization
+using ADTypes: AutoFiniteDiff, AutoSparse, KnownJacobianSparsityDetector
+using LinearSolve: KrylovJL_GMRES, LUFactorization, SupernodalLUFactorization
+using SparseMatrixColorings: ConstantColoringAlgorithm
 
 @testset "Default stiff Jacobian storage" begin
     for n in (500, 501)
@@ -42,10 +43,28 @@ using LinearSolve: KrylovJL_GMRES, LUFactorization
         ODEFunction(decay_mass!; jac_prototype = sparse(Diagonal(ones(n))), mass_matrix = 2I),
         ones(n), (0.0, 0.01), rates
     )
-    sol = solve(prob; abstol = 1.0e-9, reltol = 1.0e-7)
+    integrator = init(prob; abstol = 1.0e-9, reltol = 1.0e-7)
+    @test integrator.alg.algs[5].linsolve isa SupernodalLUFactorization
+    sol = solve!(integrator)
     @test successful_retcode(sol)
+    @test sol.t[end] == 0.01
     @test all(==(5), sol.alg_choice)
     @test maximum(abs, sol.u[end] .- exp.(-rates .* 0.01 ./ 2)) < 1.0e-5
+end
+
+@testset "Large CSC with mixed factorization and state types" begin
+    n = 501
+    tf = 0.004
+    decay!(du, u, p, t) = (@. du = -500u; nothing)
+    zero!(du, u, p, t) = (fill!(du, 0); nothing)
+    jac_prototype = spdiagm(0 => ones(Float32, n))
+    f = SplitFunction(decay!, zero!; jac_prototype, mass_matrix = 2I)
+    prob = SplitODEProblem(f, ones(n), (0.0, tf))
+    sol = solve(prob; abstol = 1.0e-9, reltol = 1.0e-7)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == tf
+    @test sol.stats.njacs == 0
+    @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
 end
 
 @testset "Precomputed coloring of a sparse Jacobian" begin
@@ -77,6 +96,23 @@ end
                     end
                 end
             end
+        end
+    end
+    @testset "Precomputed coloring supplied through AutoSparse" begin
+        for constructor in (DefaultODEAlgorithm, DefaultImplicitODEAlgorithm)
+            jac_prototype = sparse(1:n, cols, ones(n))
+            autodiff = AutoSparse(
+                AutoFiniteDiff();
+                sparsity_detector = KnownJacobianSparsityDetector(copy(jac_prototype)),
+                coloring_algorithm = ConstantColoringAlgorithm(copy(jac_prototype), ones(Int, n))
+            )
+            f = ODEFunction(cyclic!; jac_prototype, mass_matrix = 2I)
+            prob = ODEProblem(f, ones(n), (0.0, tf), cols)
+            sol = solve(prob, constructor(; autodiff); abstol = 1.0e-9, reltol = 1.0e-7)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test sol.stats.njacs == 0
+            @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
         end
     end
 end
