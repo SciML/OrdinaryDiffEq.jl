@@ -414,6 +414,27 @@ end
     end
 end
 
+@testset "FBDF first-step estimate sees algebraic curvature" begin
+    # x′ = 1, 0 = s (z - x²) and x′ = 0, 0 = s (z - t²): backward Euler meets z exactly at both
+    # ends of a step, but the linear interpolant does not inside it. The first accepted step
+    # must keep the saved z(0.25) accurate, however the constraint is scaled, also with a
+    # Krylov linear solver.
+    tol = 1.0e-8
+    z_of_x = (x, t) -> x^2
+    z_of_t = (x, t) -> t^2
+    krylov = LinearSolve.KrylovJL_GMRES()
+    for (v, g, s, linsolve) in (
+            (1, z_of_x, 1.0, nothing), (1, z_of_x, 1.0e3, nothing), (0, z_of_t, 1.0, nothing),
+            (1, z_of_x, 1.0, krylov),
+        )
+        dae!(du, u, p, t) = (du[1] = v; du[2] = s * (u[2] - g(u[1], t)); nothing)
+        prob = ODEProblem(ODEFunction(dae!; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 0.0], (0.0, 1.0))
+        sol = solve(prob, FBDF(; linsolve); dt = 0.5, saveat = [0.25, 0.5, 1.0], abstol = tol, reltol = tol)
+        @test SciMLBase.successful_retcode(sol)
+        @test abs(sol.u[1][2] - 0.0625) <= 10 * tol * (1 + 0.0625)
+    end
+end
+
 @testset "FBDF steps short of a nearby time stop" begin
     # Four clock ticks of decay with time constant 100 ticks, the stop 50 ticks away.
     t0 = 1.5 * 2.0^40
