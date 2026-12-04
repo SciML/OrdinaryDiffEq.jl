@@ -766,9 +766,13 @@ function stage_residual_allows_convergence(
     (; uprev, t, p, dt, opts) = integrator
     f = nlsolve_f(integrator)
     f isa DAEFunction && return true
+    mass_matrix = f.mass_matrix
+    # Without a state-increment bound from the mass matrix, retry with fresh J and W.
+    (mass_matrix isa UniformScaling && !iszero(mass_matrix.λ)) || return false
+    residual_scale = mass_matrix === I ? γW : γW / mass_matrix.λ
 
     residual, ustep, z = stage_residual
-    residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, opts, t)
+    residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
     residual_norm <= nlsolver.κ && return true
     nlsolver.z === z && return false
     (; tstep, invγdt) = nlsolver.cache
@@ -781,13 +785,13 @@ function stage_residual_allows_convergence(
     end
     # A contracting stiff stage can have a small state error and a large residual.
     # Require meaningful residual reduction when it is still above the stage budget.
-    updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, opts, t)
+    updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
     return updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm)
 end
 
-function scaled_stage_residual_norm(residual, ustep, uprev, γW, opts, t)
+function scaled_stage_residual_norm(residual, ustep, uprev, residual_scale, opts, t)
     scaled = calculate_residuals(
-        γW * residual, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+        residual_scale * residual, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
     )
     return opts.internalnorm(scaled, t)
 end

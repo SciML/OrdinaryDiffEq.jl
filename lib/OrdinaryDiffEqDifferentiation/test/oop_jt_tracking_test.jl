@@ -1,5 +1,6 @@
 using OrdinaryDiffEqSDIRK, Test, SparseArrays, LinearAlgebra
 using OrdinaryDiffEqBDF: FBDF
+import OrdinaryDiffEqDefault
 using OrdinaryDiffEqTsit5: AutoTsit5
 using OrdinaryDiffEqCore: CompositeAlgorithm
 using ForwardDiff, ReverseDiff
@@ -179,14 +180,28 @@ end
             @test abs(sol.u[end] - g(1.0)) < 1.0e-5
         end
 
-        mass_f(u, p, t) = 2 .* f.(u, Ref(p), t)
-        mass_jac(u, p, t) = Diagonal(fill(2 * jac(0.0, p, t), length(u)))
-        mass_prob = ODEProblem(
-            ODEFunction(mass_f; jac = mass_jac, mass_matrix = 2I), zeros(64), (0.0, 1.0)
-        )
-        sol = solve(mass_prob, FBDF(); opts...)
-        @test sol.retcode == ReturnCode.Success
-        @test maximum(abs.(sol.u[end] .- g(1.0))) < 1.0e-5
+        mass_f(u, λ, t) = λ .* f.(u, Ref(λ), t)
+        mass_jac(u, λ, t) = Diagonal(fill(λ * jac(0.0, λ, t), length(u)))
+        for alg in (TRBDF2(), KenCarp4(), FBDF(), nothing)
+            name = alg === nothing ? "default solver" : nameof(typeof(alg))
+            small_scale = alg === nothing ? 1.0e-7 : 1.0e-8
+            for λ in (2.0, small_scale)
+                @testset "$name with mass scale $λ" begin
+                    mass_prob = ODEProblem(
+                        ODEFunction(mass_f; jac = mass_jac, mass_matrix = λ * I),
+                        zeros(64), (0.0, 1.0), λ
+                    )
+                    sol = if alg === nothing
+                        OrdinaryDiffEqDefault.solve(mass_prob; opts..., dtmax = 1 / 256)
+                    else
+                        solve(mass_prob, alg; opts...)
+                    end
+                    @test sol.retcode == ReturnCode.Success
+                    @test sol.t[end] == 1.0
+                    @test maximum(abs.(sol.u[end] .- g(1.0))) < 1.0e-5
+                end
+            end
+        end
     end
 
     @testset "OOP changing Jacobian representation" begin
