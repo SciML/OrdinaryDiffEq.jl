@@ -3,6 +3,7 @@ using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
 using DiffEqBase
+using LinearAlgebra: Symmetric, cholesky
 using LineSearches
 using Test
 
@@ -16,6 +17,7 @@ for prob in (prob_ode_lorenz, prob_ode_orego)
         reltol = 1.0e-12, abstol = 1.0e-12
     )
     @test sol2.retcode == SciMLBase.ReturnCode.Success
+    @test sol2.t[end] == last(prob.tspan)
     @test sol2.stats.nf <= sol1.stats.nf + 20
 end
 
@@ -68,18 +70,20 @@ end
     @test u > 0
     @test u ≈ 0.01 * (1 + u * sqrt(u)) atol = 1.0e-10 rtol = 0
 end
-@testset "Newton line search accuracy" begin
+@testset "Newton line search accuracy at a clock stop" begin
     f!(du, u, p, t) = (du[1] = u[1]^2)
-    prob = ODEProblem(f!, [1.0], (0.0, 0.0103))
+    tstop = 0.0103
+    prob = ODEProblem(f!, [1.0], (0.0, 0.1))
     sol = solve(
         prob, ImplicitEuler(nlsolve = NLNewton(relax = BackTracking()));
-        dt = 0.0103, adaptive = false, abstol = 1.0e-12, reltol = 1.0e-12
+        dt = 0.1, tstops = [tstop], adaptive = false, abstol = 1.0e-12, reltol = 1.0e-12
     )
     reference = setprecision(256) do
-        2 / (1 + sqrt(1 - 4big(0.0103)))
+        2 / (1 + sqrt(1 - 4big(tstop)))
     end
     @test SciMLBase.successful_retcode(sol)
-    @test only(sol.u[end]) ≈ reference atol = 1.0e-12 rtol = 0
+    @test sol.t[2] == tstop
+    @test only(sol.u[2]) ≈ reference atol = 1.0e-12 rtol = 0
 end
 
 @testset "Local Newton line-search slope" begin
@@ -187,4 +191,22 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 10000 atol = 1.0e-10 rtol = 0
+end
+
+@testset "Newton line search with a positive-definite RHS factorization" begin
+    function f!(du, u, p, t)
+        x = u[1]
+        L = cholesky(Symmetric(fill((x - 0.05) * (x - 0.1), 1, 1))).U[1, 1]
+        du[1] = 10000 + 2.0e5 * x^2 * (1 - x / 10000) * L
+        return nothing
+    end
+    jac!(J, u, p, t) = (J[1, 1] = 0)
+    prob = ODEProblem(ODEFunction(f!; jac = jac!), [0.0], (0.0, 1.0))
+    sol = solve(
+        prob, ImplicitEuler(nlsolve = NLNewton(relax = LineSearches.Static(), check_div = false));
+        dt = 1.0, adaptive = false, abstol = 1.0e-10, reltol = 0.0
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.t[end] == 1.0
+    @test abs(only(sol.u[end]) - 10000) <= 1.0e-10
 end

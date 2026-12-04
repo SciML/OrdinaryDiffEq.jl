@@ -1044,28 +1044,22 @@ function relax!(
             res = resid(z)
             return res
         end
-        normdz = norm(dz, Inf)
-        ϵ = iszero(normdz) ? cbrt(eps()) : clamp(
-                sqrt(eps()) * norm(z, Inf) / normdz, cbrt(eps()), 0.1
-            )
+        ϵ = sqrt(eps())
         function ϕdϕ(α)
             ϕα = ϕ(α)
-            short_slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
-            slope = short_slope
-            # Rounding can hide descent from the short probe. A longer one can leave the
-            # domain of `f`, so it is only worth trying when the search cannot start.
-            h = ϵ
-            while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
-                ϕh = try
-                    ϕ(h)
-                catch err
-                    err isa DomainError || rethrow()
-                    return ϕα, short_slope
+            short_slope = (ϕ(α + ϵ) - ϕα) / ϵ
+            if iszero(α) && !isdae && isfinite(ϕα) && !(-Inf < short_slope <= 0)
+                multistep = method === COEFFICIENT_MULTISTEP
+                stage_scale = norm(multistep ? z : ustep, Inf)
+                stage_displacement = (multistep ? ϵ : ϵ * abs(γ)) * norm(dz, Inf)
+                if stage_displacement <= 4eps(stage_scale)
+                    for h in (10ϵ, 100ϵ)
+                        slope = (ϕ(h) - ϕα) / h
+                        -Inf < slope <= 0 && return ϕα, slope
+                    end
                 end
-                slope = (ϕh - ϕα) / h
-                h /= 10
             end
-            return ϕα, slope
+            return ϕα, short_slope
         end
         dϕ(α) = last(ϕdϕ(α))
         α0 = one(eltype(ustep))
@@ -1125,30 +1119,17 @@ function relax(
             local z = @.. nlsolver.z - dz * α
             return resid(z)
         end
-        normdz = norm(dz, Inf)
-        ϵ = iszero(normdz) ? cbrt(eps()) : clamp(
-                sqrt(eps()) * norm(z, Inf) / normdz, cbrt(eps()), 0.1
-            )
-        function ϕdϕ(α)
-            ϕα = ϕ(α)
-            short_slope = (ϕ(α + sqrt(eps())) - ϕα) / sqrt(eps())
-            slope = short_slope
-            # Rounding can hide descent from the short probe. A longer one can leave the
-            # domain of `f`, so it is only worth trying when the search cannot start.
-            h = ϵ
-            while iszero(α) && isfinite(ϕα) && !(-Inf < slope <= 0) && h > sqrt(eps())
-                ϕh = try
-                    ϕ(h)
-                catch err
-                    err isa DomainError || rethrow()
-                    return ϕα, short_slope
-                end
-                slope = (ϕh - ϕα) / h
-                h /= 10
-            end
-            return ϕα, slope
+        function dϕ(α)
+            ϵ = sqrt(eps())
+            return (ϕ(α + ϵ) - ϕ(α)) / ϵ
         end
-        dϕ(α) = last(ϕdϕ(α))
+        function ϕdϕ(α)
+            ϵ = sqrt(eps())
+            ϕ_1 = ϕ(α)
+            ϕ_2 = ϕ(α + ϵ)
+            ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
+            return ϕ_1, ∂ϕ∂α
+        end
         α0 = one(eltype(dz))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
         α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
