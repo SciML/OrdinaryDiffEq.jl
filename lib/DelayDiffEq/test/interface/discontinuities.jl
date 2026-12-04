@@ -2,7 +2,7 @@ using DelayDiffEq, DDEProblemLibrary
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqTsit5
-using OrdinaryDiffEqCore: PIController
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore, PIController
 using SciMLBase: ReturnCode, get_proposed_dt, CommonKwargError, KeywordArgError
 using Test
 
@@ -81,6 +81,32 @@ end
     reinit!(integrator)
     @test !integrator.is_disco_step
     @test iszero(integrator.disco_checkpoint)
+end
+
+@testset "discontinuity detection with a continuous callback" begin
+    # u(t) = 1 / (1 + t) on [0, 1]
+    f(du, u, h, p, t) = (du[1] = -h(p, t - 1)[1] * u[1]^2; nothing)
+    dde = DDEProblem(f, [1.0], (p, t) -> [1.0], (0.0, 2.0); constant_lags = [1.0])
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.3, integrator -> nothing)
+    alg = BS3()
+    controller = PIController(alg; discontinuity_detection = true)
+
+    integrator = init(dde, MethodOfSteps(alg); callback = cb, controller, dt = 0.1)
+    integrator.dt = 1.0
+    @test OrdinaryDiffEqCore.find_discontinuity(integrator) ≈ 0.3
+    @test integrator.is_disco_step
+    @test integrator.disco_checkpoint == 1.0
+
+    # a first step of dt = 1 is rejected, and the rejection searches for the root
+    integrator = init(
+        dde, MethodOfSteps(alg); callback = cb, controller, dt = 1.0,
+        abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    step!(integrator)
+    @test integrator.stats.nreject > 0
+    sol = solve!(integrator)
+    @test sol.retcode == ReturnCode.Success
+    @test sol(1.0)[1] ≈ 0.5 rtol = 1.0e-7
 end
 
 # additional discontinuities

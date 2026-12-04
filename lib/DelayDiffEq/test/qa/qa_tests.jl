@@ -23,7 +23,7 @@ const QUALIFIED_INTERNAL = (
     # OrdinaryDiffEqCore DDE-specific integrator stepping / discontinuity /
     # tstop / saveat hooks — reached by the DDE integrator but not part of the
     # OrdinaryDiffEqCore public extension surface declared on this branch.
-    :_change_t_via_interpolation!, :current_interpolant!,
+    :_change_t_via_interpolation!, :current_interpolant!, :_disco_problems,
     :determine_controller_datatype, :first_discontinuity, :get_chunksize_int,
     :_get_next_step_tstop, :_get_tstop_target, :handle_discontinuities!,
     :handle_dt!, :handle_starting_time_discontinuity!, :handle_tstop!,
