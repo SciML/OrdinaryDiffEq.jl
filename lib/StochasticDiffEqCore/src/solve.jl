@@ -127,78 +127,20 @@ function _z_prototype(alg, rand_prototype, iip::Bool, dt)
     return _z_prototype(alg, rand_prototype, iip)
 end
 
-mutable struct WienerDrawCache{W, Z}
-    primary::W
-    auxiliary::Z
-end
-
-@inline function _scaled_wiener_prototype(draws, time)
-    increment_zero = sqrt(oneunit(time)) * zero(eltype(draws))
-    return fill!(similar(draws, typeof(increment_zero)), increment_zero)
-end
-@inline _scaled_wiener_prototype(::Nothing, time) = nothing
-
-@inline _wiener_draws!(out, W, rng, T) = nothing
-
-@inline function _wiener_draws!(out::Array, W, rng, T)
-    cache = W.cache
-    dims = size(out)
-    if dims == size(W.dW) && T === eltype(cache.primary)
-        if size(cache.primary) != dims
-            cache.primary = similar(cache.primary, dims)
-        end
-        return Random.randn!(rng, cache.primary)
-    elseif cache.auxiliary !== nothing && dims == size(W.dZ) && T === eltype(cache.auxiliary)
-        if size(cache.auxiliary) != dims
-            cache.auxiliary = similar(cache.auxiliary, dims)
-        end
-        return Random.randn!(rng, cache.auxiliary)
-    end
-    return nothing
-end
-
-@inline _wiener_draw(draws::Nothing, rng, T, i) = Base.randn(rng, T)
-@inline _wiener_draw(draws::Array, rng, T, i) = @inbounds draws[i]
-
-function _scaled_wiener_dist!(out, W, dt, u, p, t, rng)
-    T = SciMLBase.unitfulvalue(eltype(out))
-    draws = _wiener_draws!(out, W, rng, T)
-    scale = @fastmath sqrt(abs(dt))
-    # Scalar operations let the tape capture the sampled values by value.
-    @inbounds for i in eachindex(out)
-        out[i] = scale * _wiener_draw(draws, rng, T, i)
-    end
-    return out
-end
-
-function _scaled_wiener_bridge!(out, W, W0, Wh, q, h, u, p, t, rng)
-    T = SciMLBase.unitfulvalue(eltype(out))
-    draws = _wiener_draws!(out, W, rng, T)
-    scale = @fastmath sqrt((1 - q) * q * abs(h))
-    @inbounds for i in eachindex(out, Wh)
-        out[i] = scale * _wiener_draw(draws, rng, T, i) + q * Wh[i]
-    end
-    return out
-end
-
 function _diagonal_rand_prototype(u::Array{T}, t, dt) where {T}
-    if T <: Real && isconcretetype(T) && !(t isa Dual || dt isa Dual)
+    # ForwardDiff uses the scalar RNG stream for arrays of dual increments.
+    if T <: Real && isconcretetype(T) && !(T <: Dual || t isa Dual || dt isa Dual)
         primal_eltype = SciMLBase.unitfulvalue(T)
-        primal_t = SciMLBase.unitfulvalue(t)
-        primal_dt = SciMLBase.unitfulvalue(dt)
-        tracked_time = typeof(primal_t) !== typeof(t) || typeof(primal_dt) !== typeof(dt)
-        track_scale = tracked_time && primal_eltype <: AbstractFloat &&
-            primal_t isa AbstractFloat && primal_dt isa AbstractFloat
-        # ForwardDiff uses the scalar RNG stream for arrays of dual increments.
-        if track_scale || (!tracked_time && !(T <: Dual) && primal_eltype !== T)
+        if primal_eltype !== T && typeof(SciMLBase.unitfulvalue(t)) === typeof(t) &&
+                typeof(SciMLBase.unitfulvalue(dt)) === typeof(dt)
             state_zero = ArrayInterface.untracked_zero(T)
             if state_zero isa primal_eltype
-                increment_zero = state_zero / sqrt(oneunit(primal_t))
-                return fill!(similar(u, typeof(increment_zero)), increment_zero), track_scale
+                increment_zero = state_zero / sqrt(oneunit(t))
+                return fill!(similar(u, typeof(increment_zero)), increment_zero)
             end
         end
     end
-    return (u .- u) ./ sqrt(oneunit(t)), false
+    return (u .- u) ./ sqrt(oneunit(t))
 end
 
 # Separate methods (rather than one over the Union) so they are more specific than
@@ -487,7 +429,6 @@ function _sde_init(
     uprev = recursivecopy(u)
 
     # ── rand_prototype (needed for noise creation) ───────────────────────
-    track_wiener_scale = false
     if !(uType <: AbstractArray)
         rand_prototype = zero(u ./ u)
     else
@@ -499,7 +440,7 @@ function _sde_init(
                 rand_prototype = zero(u)
             elseif prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
                     isinplace(prob) && u isa Array
-                rand_prototype, track_wiener_scale = _diagonal_rand_prototype(u, t, dt)
+                rand_prototype = _diagonal_rand_prototype(u, t, dt)
             else
                 rand_prototype = (u .- u) ./ sqrt(oneunit(t))
             end
@@ -533,20 +474,16 @@ function _sde_init(
     if prob isa SciMLBase.AbstractRODEProblem && prob.noise === nothing
         rswm = isadaptive(alg) ? RSWM(adaptivealg = :RSwM3) : RSWM(adaptivealg = :RSwM1)
         if isinplace(prob)
-            width = track_wiener_scale ? SciMLBase.unitfulvalue(dt) : dt
-            rand_prototype2 = alg_needs_extra_process(alg) ? _z_prototype(alg, rand_prototype, true, width) : nothing
-            if track_wiener_scale
-                time = SciMLBase.unitfulvalue(t) === t ? dt : t
-                draws = WienerDrawCache(rand_prototype, rand_prototype2)
-                W = NoiseProcess{true}(
-                    t, _scaled_wiener_prototype(rand_prototype, time),
-                    _scaled_wiener_prototype(rand_prototype2, time),
-                    _scaled_wiener_dist!, _scaled_wiener_bridge!;
-                    save_everystep = save_noise, rng = _rng, cache = draws
+            if alg_needs_extra_process(alg)
+                rand_prototype2 = _z_prototype(alg, rand_prototype, true, dt)
+                W = WienerProcess!(
+                    t, rand_prototype, rand_prototype2,
+                    save_everystep = save_noise,
+                    rng = _rng
                 )
             else
                 W = WienerProcess!(
-                    t, rand_prototype, rand_prototype2,
+                    t, rand_prototype,
                     save_everystep = save_noise,
                     rng = _rng
                 )

@@ -4,7 +4,7 @@ using ForwardDiff: ForwardDiff
 using Random: Xoshiro
 using ReverseDiff: ReverseDiff
 using SciMLBase: isinplace
-using StochasticDiffEq: RODEProblem, SDEProblem, RandomEM, EM, SRIW1, init, solve
+using StochasticDiffEq: RODEProblem, SDEProblem, RandomEM, SRIW1, init, solve
 using Test
 
 function random_drift!(du, u, p, t, w)
@@ -83,34 +83,44 @@ end
         for n in (16, 128)
             dual_u0 = fill(ForwardDiff.Dual(first(u0), 1.0), n)
             dual_sde = SDEProblem(drift!, diffusion!, dual_u0, tspan, p)
-            noise = init(dual_sde, SRIW1(); adaptive = false, dt, rng = Xoshiro(seed)).W
+            rng = Xoshiro(seed)
+            noise = init(dual_sde, SRIW1(); adaptive = false, dt, rng).W
             reference = Xoshiro(seed)
             @test isinplace(noise)
             for increment in (noise.dW, noise.dZ)
                 @test increment isa Vector{eltype(dual_u0)}
                 @test ForwardDiff.value.(increment) == [sqrt(dt) * randn(reference) for _ in 1:n]
             end
-            @test rand(noise.rng, UInt64) == rand(reference, UInt64)
+            @test rand(rng, UInt64) == rand(reference, UInt64)
         end
     end
 
-    @testset "Irrational step width uses primal Wiener storage" begin
-        times = (0.0, 10.0)
-        tracked_u0 = collect(ReverseDiff.track(u0))
-        plain, tracked = map((u0, tracked_u0)) do state
-            prob = SDEProblem(drift!, diffusion!, state, times, p)
-            return init(prob, EM(); adaptive = false, dt = π, rng = Xoshiro(14423)).W
+    @testset "State-only tracking preserves the bulk Wiener stream" begin
+        wide_u0 = collect(range(0.7, 1.2; length = 128))
+        tracked_u0 = collect(ReverseDiff.track(wide_u0))
+        for dt in (1 / 8, π)
+            rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
+            plain, tracked = map(((wide_u0, rng), (tracked_u0, tracked_rng))) do (state, stream)
+                prob = SDEProblem(drift!, diffusion!, state, (0.0, 4.0), p)
+                return solve(
+                    prob, SRIW1(); adaptive = false, dt, rng = stream,
+                    save_noise = true, sensealg = SensitivityADPassThrough()
+                ).W
+            end
+            @test tracked.dW isa Vector{Float64}
+            @test tracked.dZ isa Vector{Float64}
+            @test tracked.dW == plain.dW
+            @test tracked.dZ == plain.dZ
+            @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
         end
-        @test tracked.dW isa Vector{Float64}
-        @test tracked.dW == plain.dW
-        @test rand(tracked.rng, UInt64) == rand(plain.rng, UInt64)
     end
 
     @testset "Adaptive rejection reuses increment storage" begin
         tracked_u0 = [x for x in ReverseDiff.track(u0)]
         tracked_sde = SDEProblem(drift!, diffusion!, tracked_u0, tspan, p)
-        reference, tracked = map((sde, tracked_sde)) do prob
-            return init(prob, SRIW1(); adaptive = true, dt = 1 / 16, rng = Xoshiro(14423))
+        rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
+        reference, tracked = map(((sde, rng), (tracked_sde, tracked_rng))) do (prob, stream)
+            return init(prob, SRIW1(); adaptive = true, dt = 1 / 16, rng = stream)
         end
         reference_noise, noise = reference.W, tracked.W
         @test isinplace(noise)
@@ -127,95 +137,6 @@ end
         @test noise.dZ === dZ
         @test noise.dW == reference_noise.dW != proposed_W
         @test noise.dZ == reference_noise.dZ != proposed_Z
-        @test rand(noise.rng, UInt64) == rand(reference_noise.rng, UInt64)
-    end
-end
-
-function time_noise_problem(dt, tspan)
-    u0 = fill!(Vector{typeof(dt)}(undef, 16), one(dt))
-    f!(du, u, p, t) = (fill!(du, 0); nothing)
-    g!(du, u, p, t) = (fill!(du, 1); nothing)
-    return SDEProblem(f!, g!, u0, tspan)
-end
-
-@testset "Primal Wiener draws with tracked time" begin
-    @testset "Fixed-step tape replay" begin
-        for (alg, fixed_tspan) in ((EM(), true), (SRIW1(), false))
-            @testset "$(nameof(typeof(alg)))" begin
-                function loss(θ)
-                    dt = only(θ) * 1.0
-                    tspan = fixed_tspan ? (0.0, 0.125) : (zero(dt), 3.5dt)
-                    prob = time_noise_problem(dt, tspan)
-                    sol = solve(
-                        prob, alg; dt, adaptive = false, rng = Xoshiro(14423),
-                        sensealg = SensitivityADPassThrough()
-                    )
-                    return sum(abs2, sol.u[end])
-                end
-
-                θ = [0.03]
-                replay = [0.029]
-                tape = ReverseDiff.compile(ReverseDiff.GradientTape(loss, θ))
-                replay_gradient = similar(θ)
-                ReverseDiff.gradient!(replay_gradient, tape, replay)
-                for (x, gradient) in ((θ, ReverseDiff.gradient(loss, θ)), (replay, replay_gradient))
-                    fd = centered_gradient(loss, x, 1.0e-7)
-                    fd_half = centered_gradient(loss, x, 5.0e-8)
-                    @test fd ≈ fd_half atol = 2.0e-6 rtol = 2.0e-7
-                    @test gradient ≈ fd_half atol = 2.0e-6 rtol = 2.0e-7
-                end
-            end
-        end
-    end
-
-    @testset "Rejection preserves noise workspace" begin
-        function prepare(θ, alg; adaptive = true)
-            dt = θ[1] * 1.0
-            prob = time_noise_problem(dt, (zero(dt), one(dt) / 4))
-            return init(prob, alg; dt, adaptive, rng = Xoshiro(14423))
-        end
-
-        θ = [1 / 16, 3 / 128]
-        reference = prepare(θ, SRIW1())
-        active = ReverseDiff.track(θ)
-        tracked = prepare(active, SRIW1())
-        noise, reference_noise = tracked.W, reference.W
-        @test isinplace(noise)
-        @test noise.dW isa Vector{<:ReverseDiff.TrackedReal}
-        @test noise.dZ isa Vector{<:ReverseDiff.TrackedReal}
-        @test noise.cache.primary isa Vector{Float64}
-        @test noise.cache.auxiliary isa Vector{Float64}
-        @test copy(noise).cache.primary !== noise.cache.primary
-        dW, dZ = noise.dW, noise.dZ
-        draws_W, draws_Z = noise.cache.primary, noise.cache.auxiliary
-        @test map(ReverseDiff.value, dW) == reference_noise.dW
-        @test map(ReverseDiff.value, dZ) == reference_noise.dZ
-        reject_step!(reference_noise, θ[2], reference.u, reference.p)
-        reject_step!(noise, active[2], tracked.u, tracked.p)
-        @test noise.dW === dW && noise.dZ === dZ
-        @test noise.cache.primary === draws_W && noise.cache.auxiliary === draws_Z
-        @test map(ReverseDiff.value, dW) ≈ reference_noise.dW
-        @test map(ReverseDiff.value, dZ) ≈ reference_noise.dZ
-        @test rand(noise.rng, UInt64) == rand(reference_noise.rng, UInt64)
-
-        function rejected_loss(x)
-            integrator = prepare(x, SRIW1())
-            W = integrator.W
-            reject_step!(W, x[2], integrator.u, integrator.p)
-            return sum(abs2, W.dW) + sum(abs2, W.dZ)
-        end
-        @test ReverseDiff.gradient(rejected_loss, θ) ≈ centered_gradient(rejected_loss, θ, 1.0e-6)
-
-        view_integrator = prepare(active, EM(); adaptive = false)
-        W = view_integrator.W
-        draw_scratch = W.cache.primary
-        rng, scalar_rng = Xoshiro(12345), Xoshiro(12345)
-        tail = W.dW[end]
-        dt = active[1]
-        out = view(W.dW, 2:5)
-        W.dist(out, W, dt, view_integrator.u, view_integrator.p, W.curt, rng)
-        @test map(ReverseDiff.value, out) == [sqrt(θ[1]) * randn(scalar_rng) for _ in out]
-        @test rand(rng, UInt64) == rand(scalar_rng, UInt64)
-        @test W.dW[end] === tail && W.cache.primary === draw_scratch
+        @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
     end
 end
