@@ -29,8 +29,8 @@ setups = [
     Dict(:alg => Midpoint()); Dict(:alg => BS5()); Dict(:alg => DP5())
 ]
 
-t1 = @elapsed sol = solve(prob, RK4(), dt = 1 / 2^(4))
-t2 = @elapsed sol2 = solve(prob, setups[1][:alg], dt = 1 / 2^(4))
+t1 = @elapsed sol = solve(prob, RK4(), dt = 1 / 2^4)
+t2 = @elapsed sol2 = solve(prob, setups[1][:alg], dt = 1 / 2^4)
 
 @test (sol2.u[end] == sol.u[end])
 
@@ -54,14 +54,14 @@ test_sol_lotka = TestSolution(
 @testset "Shootout Tests" begin
     println("Shootout Tests")
 
-    shoot = Shootout(prob, setups, dt = 1 / 2^(4))
+    shoot = Shootout(prob, setups, dt = 1 / 2^4)
 
     #show(shoot)
     #println(shoot)
     shoot[end]
     @test shoot.names == ["RK4", "Euler", "BS3", "Midpoint", "BS5", "DP5"]
 
-    set = ShootoutSet(probs, setups; dt = 1 / 2^(4))
+    set = ShootoutSet(probs, setups; dt = 1 / 2^4)
 
     #println(set[1])
     #println(set[:])

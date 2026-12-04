@@ -101,7 +101,7 @@ function RungeFirst5(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.2170478666401054))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.2170478666401054)
 end
 
 """
@@ -141,7 +141,7 @@ function Cassity5(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 2.1686021275264866))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 2.1686021275264866)
 end
 
 """
@@ -185,7 +185,7 @@ function Lawson5(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.7343596072347225))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.7343596072347225)
 end
 
 """
@@ -228,7 +228,7 @@ function LutherKonen5(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.217047866640106))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.217047866640106)
 end
 
 """
@@ -271,7 +271,7 @@ function LutherKonen52(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 2.6515956444339794))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 2.6515956444339794)
 end
 
 """
@@ -314,7 +314,7 @@ function LutherKonen53(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.679935798458283))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 5, stability_size = 3.679935798458283)
 end
 
 """

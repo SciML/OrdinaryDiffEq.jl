@@ -13,7 +13,7 @@ function Butcher63(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 2.856108978668386))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 2.856108978668386)
 end
 
 """
@@ -66,7 +66,7 @@ function Butcher6(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 2.865620537276994))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 2.865620537276994)
 end
 
 """
@@ -119,7 +119,7 @@ function Butcher62(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 2.8561089786683866))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 2.8561089786683866)
 end
 
 """
@@ -1085,7 +1085,7 @@ function Lawson6(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 6.463163498924733))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 6.463163498924733)
 end
 
 """
@@ -1779,7 +1779,7 @@ function Chummund6(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 2.9052272747717307))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 2.9052272747717307)
 end
 
 """
@@ -1917,7 +1917,7 @@ function Chummund62(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 2.87113148977662))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 2.87113148977662)
 end
 
 """
@@ -1981,7 +1981,7 @@ function Huta62(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 4.042886866789528))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 4.042886866789528)
 end
 
 """
@@ -2045,7 +2045,7 @@ function Huta6(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 6, stability_size = 3.8400244379056505))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 6; stability_size = 3.8400244379056505)
 end
 
 """
