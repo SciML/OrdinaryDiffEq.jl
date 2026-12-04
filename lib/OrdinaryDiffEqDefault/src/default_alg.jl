@@ -39,11 +39,10 @@ an explicit algorithm for an ODE problem.
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
-states, `FBDF` uses LinearSolve's storage-specific solver when the Jacobian prototype
-can store both the Jacobian and its mass-matrix shift. Other combinations default
-to matrix-free GMRES. For in-place problems, an explicit `linsolve` takes precedence.
-Out-of-place FBDF factors the shifted matrix directly. See [Default algorithm](@ref)
-for the supported storage.
+states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
+storage selects sparse factorization through `FBDF`. Otherwise, the default is
+matrix-free GMRES. For in-place problems, an explicit `linsolve` takes precedence.
+See [Default algorithm](@ref) for supported mass matrices.
 
 # Keywords
 
@@ -75,8 +74,13 @@ function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
-const DefaultAlgorithmTuple = Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF}
-isdefaultalg(::CompositeAlgorithm{<:Any, <:DefaultAlgorithmTuple}) = true
+function isdefaultalg(
+        alg::CompositeAlgorithm{
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+        }
+    )
+    return true
+end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractDAEProblem, ::Nothing) = true
@@ -151,67 +155,16 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
-jacobian_storage_bandwidths(A) = nothing
-jacobian_storage_bandwidths(A::SparseMatrixCSC) = (size(A, 1) - 1, size(A, 2) - 1)
-jacobian_storage_bandwidths(::Diagonal{<:Any, <:StridedVector}) = (0, 0)
-jacobian_storage_bandwidths(A::Bidiagonal{<:Any, <:StridedVector}) =
-    A.uplo == 'U' ? (0, 1) : (1, 0)
-jacobian_storage_bandwidths(::Tridiagonal{<:Any, <:StridedVector}) = (1, 1)
-
-mass_matrix_within_bands(M, lower, upper) = false
-mass_matrix_within_bands(::UniformScaling, lower, upper) = true
-
-function mass_matrix_within_bands(
-        M::Union{
-            SparseMatrixCSC, Bidiagonal{<:Any, <:StridedVector},
-            Diagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
-            SymTridiagonal{<:Any, <:StridedVector},
-        }, lower, upper
-    )
-    return istriu(M, -lower) && istril(M, upper)
-end
-
-function has_structured_jac_prototype(jac_prototype, f)
-    bands = jacobian_storage_bandwidths(jac_prototype)
-    return bands !== nothing && all(>=(0), bands) &&
-        mass_matrix_within_bands(f.mass_matrix, bands...)
-end
-
-storage_linsolve(jac_prototype, f) = nothing
-
-@static if VERSION < v"1.11"
-    function storage_linsolve(A::Bidiagonal{<:Any, <:StridedVector}, f)
-        return has_structured_jac_prototype(A, f) ?
-            LinearSolve.GenericFactorization(; fact_alg = W -> lu(W; check = false)) : nothing
-    end
-end
-
-function DiffEqBase.prepare_alg(
-        alg::CompositeAlgorithm{CS, <:DefaultAlgorithmTuple, <:AutoSwitch}, u0, p, prob
-    ) where {CS}
-    fbdf_slot = Int(DefaultSolverChoice.FBDF)
-    if u0 !== nothing && length(u0) > MEDIUMSIZE && alg.algs[fbdf_slot].linsolve === nothing
-        linsolve = storage_linsolve(prob.f.jac_prototype, prob.f)
-        if linsolve !== nothing
-            switch = alg.choice_function
-            fbdf = SciMLBase.remake(alg.algs[fbdf_slot]; linsolve)
-            nonstiff = alg.algs[1:NUM_NONSTIFF]
-            stiff = (alg.algs[(NUM_NONSTIFF + 1):(fbdf_slot - 1)]..., fbdf, alg.algs[(fbdf_slot + 1):end]...)
-            alg = CompositeAlgorithm(
-                (nonstiff..., stiff...),
-                AutoSwitch(
-                    nonstiff, stiff,
-                    switch.maxstiffstep, switch.maxnonstiffstep, switch.nonstifftol,
-                    switch.stifftol, switch.dtfac, switch.stiffalgfirst, switch.switch_max
-                )
-            )
-        end
-    end
-    return invoke(DiffEqBase.prepare_alg, Tuple{CompositeAlgorithm, Any, Any, Any}, alg, u0, p, prob)
+function has_sparse_jacobian_storage(f)
+    return f.jac_prototype isa SparseMatrixCSC && f.mass_matrix isa Union{
+        UniformScaling, SparseMatrixCSC, Diagonal{<:Any, <:StridedVector},
+        Bidiagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
+        SymTridiagonal{<:Any, <:StridedVector},
+    }
 end
 
 function stiffchoice(reltol, len, f)
-    x = if len > MEDIUMSIZE && !has_structured_jac_prototype(f.jac_prototype, f)
+    x = if len > MEDIUMSIZE && !has_sparse_jacobian_storage(f)
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
@@ -270,7 +223,13 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
 end
 
 # hack for the default alg
-is_mass_matrix_alg(::CompositeAlgorithm{<:Any, <:DefaultAlgorithmTuple}) = true
+function is_mass_matrix_alg(
+        alg::CompositeAlgorithm{
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+        }
+    )
+    return true
+end
 
 """
     DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)

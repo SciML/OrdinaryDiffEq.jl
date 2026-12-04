@@ -1,7 +1,7 @@
 module OrdinaryDiffEqDefault
 
 using OrdinaryDiffEqCore: alg_stability_size, beta2_default, beta1_default, AutoSwitchCache,
-    CompositeAlgorithm, AutoAlgSwitch, AutoSwitch
+    CompositeAlgorithm, AutoAlgSwitch
 using OrdinaryDiffEqVerner: Vern7
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23, Rodas5P
@@ -13,8 +13,7 @@ import ADTypes: AutoFiniteDiff
 import DiffEqBase
 import LinearSolve
 using EnumX: EnumX
-using LinearAlgebra: Bidiagonal, Diagonal, SymTridiagonal, Tridiagonal, UniformScaling,
-    istril, istriu, lu
+using LinearAlgebra: Bidiagonal, Diagonal, SymTridiagonal, Tridiagonal, UniformScaling
 using SparseArrays: SparseMatrixCSC
 
 import SciMLBase

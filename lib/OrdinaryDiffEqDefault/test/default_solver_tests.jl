@@ -142,7 +142,7 @@ for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(
     @test unique(sol.alg_choice) == [1, stiffalg]
 end
 
-@testset "Default large FBDF uses sparse and structured jac_prototype" begin
+@testset "Default large FBDF uses sparse jac_prototype" begin
     n = 600
     dx = 1 / (n + 1)
     function heat!(du, u, p, t)
@@ -157,16 +157,21 @@ end
     x = (1:n) .* dx
     λ(k) = -4 / dx^2 * sin(k * π * dx / 2)^2
     heat_exact(t) = exp(λ(1) * t) .* sin.(π .* x) .+ exp(λ(2) * t) .* sin.(2π .* x)
-    tridiag = Tridiagonal(ones(n - 1), ones(n), ones(n - 1))
+    jacobian = sparse(Tridiagonal(ones(n - 1), fill(-2.0, n), ones(n - 1))) / dx^2
+    heat_jac!(J, u, p, t) = copyto!(J, jacobian)
+    jac_prototype = copy(jacobian)
 
-    for jac_prototype in (sparse(tridiag), tridiag)
-        prob = ODEProblem(ODEFunction(heat!; jac_prototype), heat_exact(0.0), (0.0, 0.05))
-        sol = solve(prob, DefaultODEAlgorithm(); abstol = 1.0e-10, reltol = 1.0e-8)
-        @test SciMLBase.successful_retcode(sol)
-        @test unique(sol.alg_choice) == [2, 5]
-        @test sol.stats.njacs > 0
-        # FBDF inside the composite does not reject steps (#4854), which limits accuracy here.
-        @test maximum(abs, sol.u[end] .- heat_exact(0.05)) < 1.0e-5
+    for (name, jac) in (("Finite differences", nothing), ("Analytic Jacobian", heat_jac!))
+        @testset "$name" begin
+            prob = ODEProblem(ODEFunction(heat!; jac_prototype, jac), heat_exact(0.0), (0.0, 0.05))
+            alg = DefaultODEAlgorithm(; autodiff = AutoFiniteDiff())
+            sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 0.05
+            @test unique(sol.alg_choice) == [2, 5]
+            @test sol.stats.njacs > 0
+            @test maximum(abs, sol.u[end] .- heat_exact(0.05)) < 1.0e-5
+        end
     end
 end
 
