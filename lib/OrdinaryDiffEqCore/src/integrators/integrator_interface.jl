@@ -361,15 +361,29 @@ function fill_grown_history_slots!(v, oldlen)
     return nothing
 end
 
+function fill_grown_cache_history!(cache, oldlen)
+    hasfield(typeof(cache), :uprev3) && fill_grown_history_slots!(cache.uprev3, oldlen)
+    return nothing
+end
+
+function fill_grown_cache_history!(cache::CompositeCache, oldlen)
+    return foreach(c -> fill_grown_cache_history!(c, oldlen), cache.caches)
+end
+
+function fill_grown_cache_history!(cache::DefaultCache, oldlen)
+    for field in (:cache1, :cache2, :cache3, :cache4, :cache5, :cache6)
+        isdefined(cache, field) && fill_grown_cache_history!(getfield(cache, field), oldlen)
+    end
+    return nothing
+end
+
 function fill_grown_step_history!(integrator, oldlen)
     fill_grown_history_slots!(integrator.uprev, oldlen)
     fill_grown_history_slots!(integrator.uprev2, oldlen)
     if integrator.alg isa DAEAlgorithm
         fill_grown_history_slots!(integrator.duprev, oldlen)
     end
-    cache = integrator.cache
-    hasfield(typeof(cache), :uprev3) && fill_grown_history_slots!(cache.uprev3, oldlen)
-    return nothing
+    return fill_grown_cache_history!(integrator.cache, oldlen)
 end
 
 _isdiscrete_resize_cache(cache) = isdiscretecache(cache)

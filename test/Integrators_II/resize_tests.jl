@@ -342,6 +342,31 @@ end
     end
 end
 
+@testset "resize! initializes composite Trapezoid history ($n)" for n in (2, 6)
+    f!(du, u, p, t) = (du .= -50 .* u; nothing)
+    prob = ODEProblem(f!, ones(10), (0.0, 1.0))
+    algs = ntuple(i -> i == 2 ? Trapezoid() : Tsit5(), n)
+    alg = CompositeAlgorithm(algs, _ -> 2)
+    integ = init(prob, alg; reltol = 1.0e-5, abstol = 1.0e-26, dtmax = 0.001)
+    for _ in 1:4
+        step!(integ)
+    end
+    @test integ.cache.current == 2
+    uprev3 = n == 2 ? integ.cache.caches[2].uprev3 : integ.cache.cache2.uprev3
+    prefix = uprev3[1:5]
+    uprev3[6:10] .= 2.4e77
+    resize!(integ, 5)
+    resize!(integ, 10)
+    @test uprev3[1:5] == prefix
+    @test all(iszero, uprev3[6:10])
+
+    integ.u[6:10] .= integ.u[1]
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.t == last(prob.tspan)
+    @test integ.u ≈ fill(exp(-50 * last(prob.tspan)), 10) rtol = 0.012
+end
+
 @enum Health Susceptible Infected Recovered
 
 @testset "resize! with enum-valued FunctionMap" begin
