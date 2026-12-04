@@ -156,6 +156,7 @@ function SciMLBase.__init(
     dtmax > zero(dtmax) && tdir < zero(tdir) && (dtmax *= tdir)
 
     # constrained algorithms take steps no longer than the minimal lag
+    fixed_step_lag = zero(tType)
     if isconstrained(alg) && has_constant_lags(prob)
         min_lag = minimum(abs, Iterators.filter(!iszero, constant_lags); init = abs(dtmax))
         old_dtmax = abs(dtmax)
@@ -173,6 +174,7 @@ function SciMLBase.__init(
         if !adaptive && !isempty(nonzero_lags)
             old_dt = abs(dt)
             dt_lag = minimum(abs, nonzero_lags)
+            fixed_step_lag = tType(dt_lag)
             if iszero(old_dt) || dt_lag < old_dt
                 dt = tdir * dt_lag
                 @SciMLMessage(
@@ -551,6 +553,7 @@ function SciMLBase.__init(
         just_hit_tstop,
         next_step_tstop,
         tstop_target,
+        fixed_step_lag,
         do_error_check,
         event_last_time,
         vector_event_last_time,

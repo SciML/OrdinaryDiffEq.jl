@@ -116,3 +116,27 @@ end
         @test maximum(abs(sol(t) - (2 + tdir * t)) for t in range(-tdir * 1.0, endpoint; length = 5)) <= 104 * e
     end
 end
+
+@testset "tstop just beyond the lag" begin
+    @testset "t0 = $t0, tdir = $tdir, dt = $dt" for (t0, lag) in (
+                (1.0f0, 2.0f0^-14), (2.0^30, 2.0^-13),
+            ),
+            tdir in (1, -1), dt in (nothing, 2 * tdir * lag)
+
+        tf = t0 + tdir * (lag + 50 * eps(t0))
+        exact(t) = 1 + tdir * (t - t0) / lag
+        f(u, h, p, t) = tdir * (1 + (h(p, t - tdir * lag) - exact(t - tdir * lag)) / 128) / lag
+        # a smooth start leaves `tf` as the only tstop
+        prob = DDEProblem(
+            f, one(t0), (p, t) -> exact(t), (t0, tf);
+            constant_lags = [tdir * lag], order_discontinuity_t0 = 6
+        )
+        kwargs = dt === nothing ? (;) : (; dt)
+        sol = solve(prob, MethodOfSteps(Tsit5(); constrained = true); adaptive = false, kwargs...)
+
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test all(tdir * b <= tdir * (a + tdir * lag) for (a, b) in zip(sol.t, sol.t[2:end]))
+        @test sol.u[end] ≈ exact(tf)
+    end
+end

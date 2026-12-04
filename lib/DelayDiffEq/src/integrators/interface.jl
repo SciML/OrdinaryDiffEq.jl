@@ -647,10 +647,14 @@ OrdinaryDiffEqCore._get_tstop_target(integrator::DDEIntegrator) = integrator.tst
 function OrdinaryDiffEqCore._set_tstop_flag!(
         integrator::DDEIntegrator, is_tstop::Bool, target = nothing
     )
-    integrator.next_step_tstop = is_tstop
+    (; t, tdir, fixed_step_lag) = integrator
     if is_tstop && target !== nothing
         integrator.tstop_target = target
+        # Snapping to a stop that a lag-sized step cannot reach would skip the remaining interval.
+        is_tstop = iszero(fixed_step_lag) ||
+            tdir * target <= tdir * (t + tdir * fixed_step_lag)
     end
+    integrator.next_step_tstop = is_tstop
     return nothing
 end
 

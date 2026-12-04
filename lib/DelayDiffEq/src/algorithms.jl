@@ -14,6 +14,8 @@ where `alg` is an ODE algorithm from OrdinaryDiffEq.jl upon which the calculatio
 steps is based.
 
 If the algorithm is `constrained`, steps are at most the smallest nonzero constant lag, both for adaptive and fixed time steps.
+A fixed step from `t` ends no later than `t` plus this lag, rounded to the precision of `t`.
+An adaptive step can exceed the lag by up to 100 floating-point spacings of `t` to end at a time stop.
 Fixed-point iteration `fpsolve` is applied to every step that needs the solution after the start of the step, for example a step longer than a dependent lag.
 `fpsolve` can be `NLFunctional()` or `NLAnderson()`.
 
