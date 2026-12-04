@@ -666,6 +666,7 @@ function SciMLBase.reinit!(
     integrator.iter = 0
     integrator.success_iter = 0
     integrator.derivative_discontinuity = false
+    integrator.restart_noise_pending = false
 
     # full re-initialize the controller in timestepping
     if reinit_controller
@@ -712,12 +713,14 @@ function SciMLBase.reinit!(
     end
 
     W = _get_W(integrator)
-    if !isnothing(W) && !integrator.opts.adaptive && !iszero(integrator.dtcache)
+    if !isnothing(W) && !integrator.opts.adaptive && !iszero(integrator.dtcache) &&
+            has_tstop(integrator)
         integrator.dt = integrator.tdir * abs(integrator.dtcache)
         integrator.dtpropose = integrator.dt
         modify_dt_for_tstops!(integrator)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
         reinit_noise!(W, integrator.dt, integrator.u, integrator.p)
+        integrator.restart_noise_pending = true
     else
         reinit_noise!(W, integrator.dt)
     end

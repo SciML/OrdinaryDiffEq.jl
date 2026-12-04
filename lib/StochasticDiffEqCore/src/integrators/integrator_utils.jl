@@ -123,9 +123,14 @@ function OrdinaryDiffEqCore.reinit_noise!(W::SciMLBase.AbstractNoiseProcess, dt)
     return SciMLBase.reinit!(W, dt)
 end
 
-function OrdinaryDiffEqCore.reinit_noise!(W::SciMLBase.AbstractNoiseProcess, dt, u, p)
-    SciMLBase.reinit!(W, dt)
-    return DiffEqNoiseProcess.setup_next_step!(W, u, p)
+function OrdinaryDiffEqCore.reinit_noise!(W::SciMLBase.AbstractNoiseProcess, dt, u, p; reset = true)
+    # Restore the initial bridge stack or rewind the auxiliary integrators.
+    if reset || W isa Union{NoiseProcess, DiffEqNoiseProcess.NoiseApproximation}
+        SciMLBase.reinit!(W, dt)
+        return DiffEqNoiseProcess.setup_next_step!(W, u, p)
+    end
+    DiffEqNoiseProcess.calculate_step!(W, dt, u, p)
+    return nothing
 end
 
 # _determine_initdt: SDE extension (called from ODE's auto_dt_reset!)

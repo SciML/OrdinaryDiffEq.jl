@@ -77,6 +77,47 @@ end
     end
 end
 
+@testset "Fixed-step NoiseGrid reinit with a larger proposal" begin
+    W = NoiseGrid([0.0, 0.01, 0.02, 0.1], [0.0, 0.2, 0.15, 0.3])
+    prob = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 0.02); noise = W)
+    for advance! in (step!, solve!)
+        i = init(prob, EM(); dt = 0.01)
+        set_proposed_dt!(i, 0.003)
+        reinit!(i)
+        set_proposed_dt!(i, 0.01)
+        advance!(i)
+        if advance! === step!
+            @test i.t == 0.01
+            @test i.u ≈ 0.2
+            @test i.W.dt == 0.01
+        else
+            @test i.sol.retcode == ReturnCode.Success
+            @test i.t == 0.02
+            @test i.u ≈ 0.15
+            @test i.W.curt == 0.02
+        end
+    end
+end
+
+@testset "Fixed-step NoiseGrid reinit terminated by initializer" begin
+    stop = Ref(false)
+    cb = DiscreteCallback(
+        (u, t, i) -> false, identity;
+        initialize = (_, u, t, i) -> begin
+            stop[] && terminate!(i)
+            nothing
+        end
+    )
+    W = NoiseGrid([0.0, 0.003], [0.0, 0.06])
+    prob = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 0.003); noise = W)
+    i = init(prob, EM(); dt = 0.01, callback = cb)
+    stop[] = true
+    @test reinit!(i) === nothing
+    solve!(i)
+    @test i.sol.retcode == ReturnCode.Terminated
+    @test i.t == i.u == i.W.curt == 0.0
+end
+
 sol = solve(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])
 
 @test 0.33 ∈ sol.t

@@ -39,37 +39,40 @@ Return whether the noise process `W` supports saving its trajectory
 is_noise_saveable(::Nothing) = false
 """
     reinit_noise!(W, dt)
-    reinit_noise!(W, dt, u, p)
+    reinit_noise!(W, dt, u, p; reset = true)
 
 Reset the noise process `W` to its initial state for a fresh integration with step
 `dt` (used by `reinit!`). No-op when `W` is `nothing`.
 
 The four-argument form also prepares the pending increment using the current
 state `u` and parameters `p`, so it can be consumed or bridged to a shorter step.
+Use `reset = false` to prepare a wider increment for the first step of an
+already reset process at the same origin.
 """
 reinit_noise!(::Nothing, dt) = nothing
-reinit_noise!(W, dt, u, p) = reinit_noise!(W, dt)
+reinit_noise!(W, dt, u, p; reset = true) = reinit_noise!(W, dt)
 
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
 @inline _get_W(integrator) = hasfield(typeof(integrator), :W) ? getfield(integrator, :W) : nothing
 @inline _get_P(integrator) = hasfield(typeof(integrator), :P) ? getfield(integrator, :P) : nothing
 
-# `fix_dt_at_bounds!`/`modify_dt_for_tstops!` can shorten `dt` after the pending
-# noise increment was already drawn for the longer step (e.g. `add_tstop!` called
-# between `init` and the first `step!`). Shrinking the step from the same start
-# time is exactly the situation a step rejection describes, so reuse the rejection
-# path: it bridges the drawn increment down to `dt` and keeps the remainder of the
-# path on the RSWM stack. Growing the step cannot be bridged, so the increment is
-# left alone; `perform_step!` then sees the noise the process was already
-# committed to.
-function shrink_noise_to_integrator_dt!(integrator)
+# Rejection bridges a pending increment down to a shorter step and retains the
+# remaining path. A restart can also refill a longer increment at its origin.
+function sync_noise_to_integrator_dt!(integrator)
     W = _get_W(integrator)
     isnothing(W) && return nothing
-    if abs(integrator.dt) < abs(W.dt)
-        reject_noise!(W, integrator.dt, integrator.u, integrator.p)
-        reject_noise!(_get_P(integrator), integrator.dt, integrator.u, integrator.p)
-        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+    dt = integrator.dt
+    if abs(dt) < abs(W.dt)
+        reject_noise!(W, dt, integrator.u, integrator.p)
+        reject_noise!(_get_P(integrator), dt, integrator.u, integrator.p)
+        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    elseif integrator isa ODEIntegrator && integrator.restart_noise_pending && abs(dt) > abs(W.dt)
+        reinit_noise!(W, dt, integrator.u, integrator.p; reset = false)
+        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    end
+    if integrator isa ODEIntegrator
+        integrator.restart_noise_pending = false
     end
     return nothing
 end
@@ -130,7 +133,7 @@ function loopheader!(integrator)
     # `apply_step!` already recorded it for an accepted step, before shortening `dt`.
     accepted || _set_dt_before_tstop!(integrator, integrator.dt)
     modify_dt_for_tstops!(integrator)
-    shrink_noise_to_integrator_dt!(integrator)
+    sync_noise_to_integrator_dt!(integrator)
     integrator.force_stepfail = false
     return nothing
 end
