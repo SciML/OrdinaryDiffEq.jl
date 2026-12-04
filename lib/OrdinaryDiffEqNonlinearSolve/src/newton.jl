@@ -1007,6 +1007,20 @@ function relax!(
     return dz
 end
 
+function _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
+    α0 = convert(promote_type(typeof(αone), Float64), αone)
+    descends = isfinite(dϕ0) && dϕ0 < zero(dϕ0)
+    # Roundoff can hide the descent of a short correction; the Newton model has slope -ϕ0.
+    α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, descends ? dϕ0 : -ϕ0)
+    α = oftype(αone, α)
+    # A step inside the slope's probe interval made no resolvable progress. Its tiny
+    # increment would read as convergence, so a large correction fails the iteration.
+    if !descends && α <= sqrt(eps(float(real(αone))))
+        return correction_norm > one(correction_norm) ? oftype(αone, NaN) : αone
+    end
+    return α
+end
+
 function relax!(
         dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
         linesearch
@@ -1067,17 +1081,17 @@ function relax!(
                 (ϕ(α + ϵ) - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = convert(promote_type(typeof(αone), Float64), αone)
-        ϕ0 = ϕ(zero(α0))
+        @.. atmp = stage * lsweight
+        stage_norm = opts.internalnorm(atmp, t)
+        @.. atmp = dz * lsweight
+        correction_norm = opts.internalnorm(atmp, t)
+        isfinite(correction_norm) || return dz
+        ϕ0, dϕ0 = ϕdϕ(zero(αone))
         # At the representable floor the merit cannot decrease; the full
         # correction is judged by the outer convergence test instead.
-        ϕ(α0) == ϕ0 && iszero(dϕ(zero(α0))) && return dz
-        @.. atmp = stage * lsweight
-        ϕ0 <= 4 * eps(float(real(αone))) * opts.internalnorm(atmp, t) && return dz
-        # The Newton model has norm derivative -ϕ0; a stale W can disagree with it.
-        dϕ0 = -ϕ0
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        α = oftype(αone, α)
+        ϕ(αone) == ϕ0 && iszero(dϕ0) && return dz
+        ϕ0 <= 4 * eps(float(real(αone))) * stage_norm && return dz
+        α = _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
         @.. dz = dz * α
         return dz
     end
@@ -1152,16 +1166,15 @@ function relax(
                 (ϕ(α + ϵ) - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = convert(promote_type(typeof(αone), Float64), αone)
-        ϕ0 = ϕ(zero(α0))
+        correction_norm = opts.internalnorm(dz .* weight, t)
+        isfinite(correction_norm) || return dz
+        ϕ0, dϕ0 = ϕdϕ(zero(αone))
         # See the matching representable-floor check in `relax!`.
-        ϕ(α0) == ϕ0 && iszero(dϕ(zero(α0))) && return dz
+        ϕ(αone) == ϕ0 && iszero(dϕ0) && return dz
         ϕ0 <= 4 * eps(float(real(αone))) * opts.internalnorm(ustep .* weight, t) &&
             return dz
-        # See the matching Newton model in `relax!`.
-        dϕ0 = -ϕ0
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        dz = dz * oftype(αone, α)
+        α = _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
+        dz = dz * α
         return dz
     end
 end

@@ -70,6 +70,42 @@ let
     end
 end
 
+@testset "Line-search slope with a stale Newton matrix" begin
+    function stage_solve(F, predicted)
+        f!(du, u, p, t) = (du[1] = u[1] - 1 - F(u[1]))
+        predictor!(u, uprev, p, t, dt) = fill!(u, predicted)
+        alg = ImplicitEuler(
+            nlsolve = NLNewton(; relax = BackTracking(), predictor = predictor!, max_iter = 50)
+        )
+        return solve(
+            ODEProblem(f!, [1.0], (0.0, 1.0)), alg;
+            dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 0.0
+        )
+    end
+
+    # The direction descends 1e5 times more slowly than the Newton model predicts.
+    δ = 1.0e-5
+    weak_descent(x) = 1 + δ * x - max(-x - 1, 0)^2 + (1 - δ) / 2 * max(x, 0)^2
+    sol = stage_solve(weak_descent, 0.0)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.t[end] == 1.0
+    @test sol.u[end][1] ≈ -2 + δ atol = 1.0e-9
+    @test abs(weak_descent(sol.u[end][1])) <= 1.0e-9
+
+    # The merit increases along the direction, so no step length makes progress.
+    ascent(x) = x^3 + 2x^2 - x + 1
+    sol = stage_solve(ascent, 0.0)
+    @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure
+    @test sol.u[end] == [1.0]
+
+    # An exactly singular Newton matrix gives a nonfinite correction.
+    sol = solve(
+        ODEProblem((u, p, t) -> u, [1.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NLNewton(relax = BackTracking())); dt = 1.0, adaptive = false
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure
+end
+
 # Per-solve line-search overhead stays constant as the state size grows.
 let
     function alloc_for(n, relax)
