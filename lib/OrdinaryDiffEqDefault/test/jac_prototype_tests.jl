@@ -1,8 +1,64 @@
 using OrdinaryDiffEqDefault, Test, LinearAlgebra, SparseArrays
 using ADTypes: AutoFiniteDiff, AutoSparse, KnownJacobianSparsityDetector
+using DiffEqBase: prepare_alg
+using ForwardDiff: derivative
 using LinearSolve: KrylovJL_GMRES, LUFactorization, SupernodalLUFactorization
 import SciMLBase
+using SciMLOperators: MatrixOperator
 using SparseMatrixColorings: ConstantColoringAlgorithm
+
+@testset "Large linear operators with a CSC Jacobian prototype" begin
+    n = 501
+    tf = 0.04
+    jac_prototype = spdiagm(0 => ones(n))
+    sparse_operator = -50.0 * jac_prototype
+    alg = DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff())
+    for (A, slot) in ((Matrix(sparse_operator), 6), (sparse_operator, 5)), args in ((), (alg,))
+        @testset "$(typeof(A)), implicit default = $(!isempty(args))" begin
+            f = ODEFunction(MatrixOperator(A); jac_prototype, mass_matrix = 2I)
+            prob = ODEProblem(f, ones(n), (0.0, tf))
+            sol = solve(prob, args...; reltol = 1.0e-7, abstol = 1.0e-9)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test all(==(slot), sol.alg_choice)
+            @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
+        end
+    end
+end
+
+@testset "Explicit automatic linear solver for large FBDF" begin
+    n = 501
+    tf = 0.04
+    decay!(du, u, p, t) = (@. du = -50 * u; nothing)
+    function jac!(J, u, p, t)
+        fill!(J, 0)
+        for i in axes(J, 1)
+            J[i, i] = -50
+        end
+        return nothing
+    end
+    f = ODEFunction(decay!; jac = jac!, mass_matrix = 2I)
+    sparse_f = ODEFunction(decay!; jac = jac!, mass_matrix = 2I, jac_prototype = spdiagm(0 => ones(n)))
+    sparse_prob = ODEProblem(sparse_f, ones(n), (0.0, tf))
+    for (constructor, options) in (
+            (DefaultODEAlgorithm, (; stiffalgfirst = true)),
+            (DefaultImplicitODEAlgorithm, (;)),
+        )
+        @testset "$constructor" begin
+            alg = constructor(; options..., autodiff = AutoFiniteDiff(), linsolve = nothing)
+            prepared = prepare_alg(alg, sparse_prob.u0, sparse_prob.p, sparse_prob)
+            @test all(member -> member.linsolve === nothing, prepared.algs[3:end])
+            function endpoint(a)
+                prob = ODEProblem(f, fill(a, n), (0.0, tf))
+                sol = solve(prob, alg; reltol = 1.0e-7, abstol = 1.0e-9)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == tf
+                return sol.u[end][1]
+            end
+            @test abs(derivative(endpoint, 1.0) - exp(-1)) < 1.0e-6
+        end
+    end
+end
 
 @testset "Default stiff Jacobian storage" begin
     for n in (500, 501)

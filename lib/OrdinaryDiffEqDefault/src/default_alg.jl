@@ -30,6 +30,8 @@ const DEFAULTBETA1S = (
 callbacks_exists(integrator) = !isempty(integrator.opts.callbacks)
 current_nonstiff(current) = ifelse(current <= NUM_NONSTIFF, current, current - NUM_STIFF)
 
+struct DefaultLinearSolve end
+
 """
     DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
 
@@ -41,13 +43,16 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
 storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
-available for the scalar type. Otherwise, the default is GMRES. For generated
+available for the scalar type. If the RHS is a linear operator, the shifted
+matrix must also have known CSC storage, as with a CSC-backed `MatrixOperator`
+and a compatible mass matrix. Otherwise, the default is GMRES. For generated
 Jacobians, a supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects
 GMRES because the mass-matrix shift can add entries that invalidate the supplied
 pattern or coloring. With a `jvp` callback and no `jac` callback, the default
 uses matrix-free GMRES with the supplied Jacobian–vector product.
 Set `concrete_jac = false` to select the matrix-free route with the default linear
-solver. For in-place problems, an explicit `linsolve` takes precedence.
+solver. For in-place problems, an explicit `linsolve` takes precedence. Passing
+`linsolve = nothing` lets each stiff method select its own linear solver.
 See [Default algorithm](@ref) for supported mass matrices.
 
 # Keywords
@@ -71,16 +76,21 @@ prob = ODEProblem(f!, [1.0], (0.0, 1.0))
 sol = solve(prob, DefaultODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
 ```
 """
-function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, linsolve = nothing, kwargs...)
+function DefaultODEAlgorithm(;
+        lazy = Val{true}(), stiffalgfirst = false, linsolve = DefaultLinearSolve(), kwargs...
+    )
     nonstiff = (Tsit5(), Vern7(; lazy))
     stiff = default_stiff_algorithms(linsolve; kwargs...)
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
 function default_stiff_algorithms(linsolve; kwargs...)
+    omitted = linsolve isa DefaultLinearSolve
+    large_linsolve = omitted ? LinearSolve.KrylovJL_GMRES() : linsolve
+    linsolve = omitted ? nothing : linsolve
     return (
         Rosenbrock23(; linsolve, kwargs...), Rodas5P(; linsolve, kwargs...), FBDF(; linsolve, kwargs...),
-        FBDF(; linsolve = something(linsolve, LinearSolve.KrylovJL_GMRES()), kwargs...),
+        FBDF(; linsolve = large_linsolve, kwargs...),
     )
 end
 
@@ -104,7 +114,7 @@ function DiffEqBase.prepare_alg(
     slot = Int(DefaultSolverChoice.FBDF)
     fbdf = algs[slot]
     explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
-    if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing &&
+    if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
             concrete_jac(fbdf) !== false &&
             (!SciMLBase.has_jvp(prob.f) || SciMLBase.has_jac(prob.f)) &&
             has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
@@ -203,13 +213,24 @@ end
 
 function default_sparse_linsolve(u0, prob, concrete_jac)
     isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
+    f = prob.f
+    # For linear ODEFunctions, build_J_W takes the Jacobian from the RHS operator.
+    linear_ode = f isa ODEFunction && islinear(f.f)
+    jacobian_storage = if linear_ode
+        f.f isa MatrixOperator || return nothing
+        convert(AbstractMatrix, f.f)
+    else
+        f.jac_prototype
+    end
+    jacobian_storage isa SparseMatrixCSC || return nothing
+
     T = SciMLBase.value(eltype(u0))
-    J = SciMLBase.value(eltype(prob.f.jac_prototype))
+    J = SciMLBase.value(eltype(jacobian_storage))
     FloatTypes = Union{Float16, Float32, Float64, BigFloat}
     # SupernodalLU writes into a workspace with the same scalar type as its factors.
     T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return nothing
-    if concrete_jac === true
-        M = SciMLBase.value(eltype(prob.f.mass_matrix))
+    if linear_ode || concrete_jac === true
+        M = SciMLBase.value(eltype(f.mass_matrix))
         Time = SciMLBase.value(eltype(prob.tspan))
         promote_type(J, M, Time) === T || return nothing
     end
@@ -292,12 +313,16 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+For a linear RHS operator, the sparse direct route requires known CSC storage
+for the shifted matrix. Dense operators and operators with unknown shifted
+storage use GMRES by default.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
 entries that invalidate the supplied pattern or coloring. With a `jvp` callback
 and no `jac` callback, the default uses matrix-free GMRES with the supplied
 Jacobian–vector product. An explicit `linsolve` takes precedence for in-place
-problems.
+problems. Passing `linsolve = nothing` lets each stiff method select its own
+linear solver.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
@@ -326,7 +351,7 @@ sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-8, abstol = 1.0e-
 ```
 """
 function DefaultImplicitODEAlgorithm(;
-        lazy = Val{true}(), stol = 0, ntol = Inf, linsolve = nothing, kwargs...
+        lazy = Val{true}(), stol = 0, ntol = Inf, linsolve = DefaultLinearSolve(), kwargs...
     )
     nonstiff = (Tsit5(), Vern7(; lazy))
     stiff = default_stiff_algorithms(linsolve; kwargs...)

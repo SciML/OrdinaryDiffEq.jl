@@ -170,6 +170,10 @@ requires matching state and factorization scalar types among `Float16`, `Float32
 factorization is unavailable or the scalar types are incompatible, the default
 uses GMRES.
 
+For an ODE backed by a linear operator, the shifted matrix must also have known
+CSC storage, as with a CSC-backed `MatrixOperator` and a compatible mass
+matrix. Linear operators with dense or unknown shifted storage use GMRES.
+
 Dense or missing Jacobian prototypes and unsupported Jacobian or mass-matrix
 storage use matrix-free GMRES at this size. For a generated CSC Jacobian, a
 supplied `ODEFunction.colorvec` or explicit `autodiff = AutoSparse(...)` also
@@ -181,8 +185,9 @@ supplied Jacobian–vector product.
 Set `concrete_jac = false` on either default algorithm constructor to use
 matrix-free GMRES with the default linear solver even when the sparse prototype
 and mass matrix support factorization.
-An explicit `linsolve` takes precedence for in-place problems. Out-of-place FBDF
-factors the shifted matrix directly.
+An explicit `linsolve` takes precedence for in-place problems. Passing
+`linsolve = nothing` lets each stiff method select its own linear solver.
+Out-of-place FBDF factors the shifted matrix directly.
 
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
