@@ -584,7 +584,7 @@ mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC, MS} <: Abs
     J_t::tType
     dae_jacobians::DC
     mass_matrix_solve::MS
-    mass_matrix_invertible::Bool
+    check_stage_residual::Bool
 end
 
 mutable struct NLFunctionalCache{uType, tType, rateType} <: AbstractNLSolverCache

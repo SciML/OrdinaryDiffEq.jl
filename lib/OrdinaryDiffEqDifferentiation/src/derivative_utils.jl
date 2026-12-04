@@ -1250,7 +1250,9 @@ function update_W!(
             new_jac = true
         end
         lcache = nlsolver.cache
-        reuse_jac = hasfield(typeof(lcache), :J_valid)
+        reuse_jac = hasfield(typeof(lcache), :J_valid) &&
+            hasfield(typeof(lcache), :check_stage_residual) && lcache.check_stage_residual &&
+            !(lcache.W isa StaticWOperator && integrator.t isa Dual)
         if !isdae && new_W && (!reuse_jac || !lcache.J_valid)
             new_jac = true
         end

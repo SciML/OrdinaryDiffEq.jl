@@ -89,6 +89,50 @@ sol_sparse = solve(prob_sparse, TRBDF2(); reltol = 1.0e-7, abstol = 1.0e-9)
     end
 end
 
+@testset "OOP Jacobian reuse with triangular and dual sparse masses" begin
+    n = 128
+    rates = range(0.5, 1.5; length = n)
+    diagonal = fill(2.0, n)
+    off_diagonal = fill(0.25, n - 1)
+    upper = Bidiagonal(diagonal, off_diagonal, :U)
+    lower = Bidiagonal(diagonal, off_diagonal, :L)
+    opts = (; dt = 1 / 128, dtmax = 1 / 128, reltol = 1.0e-6, abstol = 1.0e-8, save_everystep = false)
+    endpoint = exp.(-2 .* rates)
+
+    rhs(u, A, t) = A * u
+    jac(u, A, t) = copy(A)
+    for mass_matrix in (upper, UpperTriangular(Matrix(upper)), lower, LowerTriangular(Matrix(lower)))
+        @testset "$(nameof(typeof(mass_matrix)))" begin
+            A = -Matrix(mass_matrix * Diagonal(rates))
+            f = ODEFunction(rhs; mass_matrix, jac)
+            prob = ODEProblem(f, ones(n), (0.0, 2.0), A)
+            sol = OrdinaryDiffEqDefault.solve(prob; opts...)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 2.0
+            @test maximum(abs, sol.u[end] - endpoint) < 1.0e-5
+            @test 0 < sol.stats.nw < sol.stats.naccept / 10
+        end
+    end
+
+    @testset "FBDF sparse mass sensitivity" begin
+        mass_matrix = sparse(SymTridiagonal(diagonal, off_diagonal))
+        A = -Matrix(mass_matrix * Diagonal(rates))
+        forcing = mass_matrix * rates
+        sensitivity_rhs(u, p, t) = A * u + p * forcing
+        sensitivity_jac(u, p, t) = copy(A)
+        f = ODEFunction(sensitivity_rhs; mass_matrix, jac = sensitivity_jac)
+        gradient = ForwardDiff.derivative(0.0) do p
+            prob = ODEProblem(f, ones(n), (0.0, 2.0), p)
+            sol = solve(prob, FBDF(); opts...)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 2.0
+            @test 0 < sol.stats.nw < sol.stats.naccept / 10
+            return sum(sol.u[end])
+        end
+        @test abs(gradient - sum(1 .- endpoint)) < 1.0e-5
+    end
+end
+
 vdp_oop(u, μ, t) = [μ * ((1 - u[2]^2) * u[1] - u[2]), u[1]]
 vdp_iip!(du, u, μ, t) = (du .= vdp_oop(u, μ, t); nothing)
 vdp_u0 = [sqrt(3.0), 0.0]

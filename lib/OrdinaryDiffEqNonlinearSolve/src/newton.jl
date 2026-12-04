@@ -766,13 +766,15 @@ function stage_residual_allows_convergence(
     (; uprev, t, p, dt, opts) = integrator
     f = nlsolve_f(integrator)
     f isa DAEFunction && return true
-    (; mass_matrix_solve, mass_matrix_invertible) = nlsolver.cache
-    # Without a state-increment bound from the mass matrix, retry with fresh J and W.
-    mass_matrix_invertible || return false
+    (; mass_matrix_solve, check_stage_residual) = nlsolver.cache
+    check_stage_residual || return true
 
     residual, ustep, z = stage_residual
     residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
-    residual_norm === nothing && return false
+    if residual_norm === nothing
+        nlsolver.cache.check_stage_residual = false
+        return false
+    end
     residual_norm <= nlsolver.κ && return true
     nlsolver.z === z && return false
     (; tstep, invγdt) = nlsolver.cache
@@ -786,8 +788,11 @@ function stage_residual_allows_convergence(
     # A contracting stiff stage can have a small state error and a large residual.
     # Require meaningful residual reduction when it is still above the stage budget.
     updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
-    return updated_norm !== nothing &&
-        (updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm))
+    if updated_norm === nothing
+        nlsolver.cache.check_stage_residual = false
+        return false
+    end
+    return updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm)
 end
 
 function stage_residual_increment(residual, γW, M::UniformScaling)
@@ -800,17 +805,28 @@ function stage_residual_increment(residual, γW, M::LinearAlgebra.Diagonal)
     return _restructure_state(residual, increment)
 end
 
+function stage_residual_increment(residual, γW, M::TriangularStageMassMatrix)
+    return _restructure_state(residual, γW * (M \ _vec(residual)))
+end
+
 function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.LU)
     return _restructure_state(residual, γW * (mass_factorization \ _vec(residual)))
 end
 
 function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.Factorization)
     flat_residual = _vec(residual)
-    T = promote_type(eltype(mass_factorization), eltype(flat_residual))
-    # Sparse LU requires a SuiteSparse-compatible right-hand side.
-    T <: Union{Float64, ComplexF64} || return nothing
+    T = sparse_stage_residual_type(mass_factorization, eltype(flat_residual))
+    T === nothing && return nothing
     increment = ldiv!(mass_factorization, Vector{T}(flat_residual))
     return _restructure_state(residual, γW * increment)
+end
+
+function stage_residual_increment(residual, γW, M::SparseStageResidualSolve)
+    (; lower, upper, row_permutation, inverse_column_permutation, row_scale) = M
+    # UMFPACK factors the row-scaled and permuted mass matrix.
+    scaled_rhs = row_scale .* _vec(residual)
+    increment = upper \ (lower \ scaled_rhs[row_permutation])
+    return _restructure_state(residual, γW * increment[inverse_column_permutation])
 end
 
 function scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
