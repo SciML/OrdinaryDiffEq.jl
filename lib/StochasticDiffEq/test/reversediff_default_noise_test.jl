@@ -6,6 +6,7 @@ using ReverseDiff: ReverseDiff
 using SciMLBase: isinplace
 using StochasticDiffEq: RODEProblem, SDEProblem, RandomEM, SRIW1, init, solve
 using Test
+using Tracker: Tracker
 
 function random_drift!(du, u, p, t, w)
     @. du = p[1] * u * sin(w) + p[2] * cos(w)
@@ -29,6 +30,19 @@ function centered_gradient(f, x, h)
         minus[i] -= h
         return (f(plus) - f(minus)) / (2h)
     end
+end
+
+@testset "Tracker retains scalar Wiener draws" begin
+    u0 = Tracker.param.(collect(range(1.0, 2.0; length = 128)))
+    prob = SDEProblem(drift!, diffusion!, u0, (0.0, 0.5), [0.8, -0.3])
+    dt = 1 / 8
+    rng, reference = Xoshiro(14423), Xoshiro(14423)
+    integrator = init(prob, SRIW1(); dt, adaptive = false, rng)
+    dW = [sqrt(dt) * randn(reference) for _ in eachindex(u0)]
+    dZ = [sqrt(dt) * randn(reference) for _ in eachindex(u0)]
+    @test first(integrator.W.dW) == first(dW)
+    @test first(integrator.W.dZ) == first(dZ)
+    @test rand(rng, UInt64) == rand(reference, UInt64)
 end
 
 @testset "In-place default Wiener storage with ReverseDiff" begin
@@ -97,46 +111,51 @@ end
 
     @testset "State-only tracking preserves the bulk Wiener stream" begin
         wide_u0 = collect(range(0.7, 1.2; length = 128))
-        tracked_u0 = collect(ReverseDiff.track(wide_u0))
-        for dt in (1 / 8, π)
-            rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
-            plain, tracked = map(((wide_u0, rng), (tracked_u0, tracked_rng))) do (state, stream)
-                prob = SDEProblem(drift!, diffusion!, state, (0.0, 4.0), p)
-                return solve(
-                    prob, SRIW1(); adaptive = false, dt, rng = stream,
-                    save_noise = true, sensealg = SensitivityADPassThrough()
-                ).W
+        ReverseDiff.gradient(wide_u0) do x
+            tracked_u0 = collect(x)
+            for dt in (1 / 8, π)
+                rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
+                plain, tracked = map(((wide_u0, rng), (tracked_u0, tracked_rng))) do (state, stream)
+                    prob = SDEProblem(drift!, diffusion!, state, (0.0, 4.0), p)
+                    return solve(
+                        prob, SRIW1(); adaptive = false, dt, rng = stream,
+                        save_noise = true, sensealg = SensitivityADPassThrough()
+                    ).W
+                end
+                @test tracked.dW isa Vector{Float64}
+                @test tracked.dZ isa Vector{Float64}
+                @test tracked.dW == plain.dW
+                @test tracked.dZ == plain.dZ
+                @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
             end
-            @test tracked.dW isa Vector{Float64}
-            @test tracked.dZ isa Vector{Float64}
-            @test tracked.dW == plain.dW
-            @test tracked.dZ == plain.dZ
-            @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
+            return sum(x)
         end
     end
 
     @testset "Adaptive rejection reuses increment storage" begin
-        tracked_u0 = [x for x in ReverseDiff.track(u0)]
-        tracked_sde = SDEProblem(drift!, diffusion!, tracked_u0, tspan, p)
-        rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
-        reference, tracked = map(((sde, rng), (tracked_sde, tracked_rng))) do (prob, stream)
-            return init(prob, SRIW1(); adaptive = true, dt = 1 / 16, rng = stream)
+        ReverseDiff.gradient(u0) do x
+            tracked_sde = SDEProblem(drift!, diffusion!, collect(x), tspan, p)
+            rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
+            reference, tracked = map(((sde, rng), (tracked_sde, tracked_rng))) do (prob, stream)
+                return init(prob, SRIW1(); adaptive = true, dt = 1 / 16, rng = stream)
+            end
+            reference_noise, noise = reference.W, tracked.W
+            @test isinplace(noise)
+            dW, dZ = noise.dW, noise.dZ
+            @test dW == reference_noise.dW
+            @test dZ == reference_noise.dZ
+            proposed_W, proposed_Z = copy(dW), copy(dZ)
+            dt = noise.dt / 2
+            for integrator in (reference, tracked)
+                reject_step!(integrator.W, dt, integrator.u, integrator.p)
+            end
+            @test noise.dt == dt
+            @test noise.dW === dW
+            @test noise.dZ === dZ
+            @test noise.dW == reference_noise.dW != proposed_W
+            @test noise.dZ == reference_noise.dZ != proposed_Z
+            @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
+            return sum(x)
         end
-        reference_noise, noise = reference.W, tracked.W
-        @test isinplace(noise)
-        dW, dZ = noise.dW, noise.dZ
-        @test dW == reference_noise.dW
-        @test dZ == reference_noise.dZ
-        proposed_W, proposed_Z = copy(dW), copy(dZ)
-        dt = noise.dt / 2
-        for integrator in (reference, tracked)
-            reject_step!(integrator.W, dt, integrator.u, integrator.p)
-        end
-        @test noise.dt == dt
-        @test noise.dW === dW
-        @test noise.dZ === dZ
-        @test noise.dW == reference_noise.dW != proposed_W
-        @test noise.dZ == reference_noise.dZ != proposed_Z
-        @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
     end
 end

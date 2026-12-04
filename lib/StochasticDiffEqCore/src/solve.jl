@@ -135,7 +135,10 @@ function _diagonal_rand_prototype(u::Array{T}, t, dt) where {T}
                 typeof(SciMLBase.unitfulvalue(dt)) === typeof(dt)
             state_zero = ArrayInterface.untracked_zero(T)
             if state_zero isa primal_eltype
-                increment_zero = state_zero / sqrt(oneunit(t))
+                scale = sqrt(oneunit(t))
+                proto = (u .- u) ./ scale
+                ArrayInterface.can_setindex(proto) && return proto
+                increment_zero = state_zero / scale
                 return fill!(similar(u, typeof(increment_zero)), increment_zero)
             end
         end
