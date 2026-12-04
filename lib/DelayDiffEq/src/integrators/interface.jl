@@ -140,6 +140,13 @@ end
 function OrdinaryDiffEqCore.perform_step!(integrator::DDEIntegrator)
     (; cache, history) = integrator
 
+    if !integrator.opts.adaptive && !iszero(integrator.fixed_step_lag) &&
+            isnothing(integrator.W) && isnothing(integrator.P)
+        (; t, dt, next_step_tstop, tstop_target) = integrator
+        endpoint = next_step_tstop ? tstop_target : t + dt
+        integrator.dt = lag_limited_endpoint(integrator, endpoint) - t
+    end
+
     # reset boolean which indicates if the history function was evaluated at a time point
     # past the final point of the current solution
     history.isout = false
@@ -644,15 +651,19 @@ end
 # OrdinaryDiffEq.jl#3636.
 OrdinaryDiffEqCore._get_next_step_tstop(integrator::DDEIntegrator) = integrator.next_step_tstop
 OrdinaryDiffEqCore._get_tstop_target(integrator::DDEIntegrator) = integrator.tstop_target
+
+function lag_limited_endpoint(integrator::DDEIntegrator, endpoint)
+    (; t, tdir, fixed_step_lag) = integrator
+    return tdir * min(tdir * endpoint, tdir * (t + tdir * fixed_step_lag))
+end
+
 function OrdinaryDiffEqCore._set_tstop_flag!(
         integrator::DDEIntegrator, is_tstop::Bool, target = nothing
     )
-    (; t, tdir, fixed_step_lag) = integrator
     if is_tstop && target !== nothing
         integrator.tstop_target = target
-        # Snapping to a stop that a lag-sized step cannot reach would skip the remaining interval.
-        is_tstop = iszero(fixed_step_lag) ||
-            tdir * target <= tdir * (t + tdir * fixed_step_lag)
+        is_tstop = iszero(integrator.fixed_step_lag) ||
+            target == lag_limited_endpoint(integrator, target)
     end
     integrator.next_step_tstop = is_tstop
     return nothing

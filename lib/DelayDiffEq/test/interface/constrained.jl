@@ -140,3 +140,39 @@ end
         @test sol.u[end] ≈ exact(tf)
     end
 end
+
+@testset "decimal lag fixed steps" begin
+    @testset "t0 = $t0, tdir = $tdir, span = $span, dt = $dt" for (t0, lag) in (
+                (2.0^30, 1.0e-4), (1.0f0, 1.0f-4),
+            ),
+            tdir in (1, -1), span in (1.1, 20), dt in (nothing, 2 * tdir * lag)
+
+        tf = typeof(t0)(t0 + tdir * span * lag)
+        exact(t) = 1 + Float64(tdir * (t - t0)) / lag
+        function f(u, h, p, t)
+            # Match the interpolation precision to the state precision.
+            delayed_t = Float64(t - tdir * lag)
+            return tdir * (1 + (h(p, delayed_t) - exact(delayed_t)) / 128) / lag
+        end
+        prob = DDEProblem(
+            f, 1.0, (p, t) -> exact(t), (t0, tf);
+            constant_lags = [tdir * lag], order_discontinuity_t0 = 6
+        )
+        kwargs = dt === nothing ? (;) : (; dt)
+        method = MethodOfSteps(Tsit5(); constrained = true)
+
+        @testset "step! = $use_step" for use_step in (false, true)
+            integ = init(prob, method; adaptive = false, advance_to_tstop = use_step, kwargs...)
+            if use_step
+                step!(integ)
+                @test integ.t == tf
+            end
+            sol = solve!(integ)
+
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test all(tdir * b <= tdir * (a + tdir * lag) for (a, b) in zip(sol.t, sol.t[2:end]))
+            @test maximum(abs.(sol.u .- exact.(sol.t))) <= 1.0e-8
+        end
+    end
+end
