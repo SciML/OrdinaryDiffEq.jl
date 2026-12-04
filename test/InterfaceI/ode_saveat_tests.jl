@@ -228,7 +228,8 @@ function SIR!(du, u, pars, t)
     dS = -β * S * I
     dI = β * S * I - γ * I
     dR = γ * I
-    return du .= [dS, dI, dR]
+    du .= [dS, dI, dR]
+    return
 end
 
 t_obs = collect(0:1.0:218)
