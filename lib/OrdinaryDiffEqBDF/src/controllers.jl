@@ -48,7 +48,7 @@ end
     post_newton_controller!(integrator, alg)
 @inline OrdinaryDiffEqCore.accept_step_controller(
     integrator, cache::BDFControllerCache, alg,
-) = get_EEst(cache) <= 1
+) = get_EEst(integrator) <= 1
 
 # Per-algorithm defaults for `CommonControllerOptions` knobs that don't match the
 # generic IController defaults. These match the historical alg-struct kwargs
@@ -247,7 +247,8 @@ function bdf_step_reject_controller!(integrator, cache, EEst1, error_order = cac
         derivative_discontinuity!(integrator, true)
     end
     integrator.dt = integrator.tdir * hₙ
-    return cache.order = kₙ
+    cache.order = kₙ
+    return
 end
 
 function step_reject_controller!(integrator, alg::QNDF)
