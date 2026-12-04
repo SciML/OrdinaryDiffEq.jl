@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, Test
+using OrdinaryDiffEq, OrdinaryDiffEqFunctionMap, Test
 
 f(u, p, t) = u
 prob = ODEProblem(f, 1.0, (0.0, 100eps(1.0)))
@@ -268,4 +268,25 @@ end
     end
     solve(ODEProblem(still!, [0.0], (0.0, 1.0)), Tsit5(); dt = 0.5, adaptive = false, callback = cb)
     @test times ≈ [0.5, 1.0]
+end
+
+# Discrete algorithms apply effects at step endpoints, never inside the nudge window
+@testset "FunctionMap keeps step endpoint timing, vector = $vector" for vector in (false, true)
+    times = Float64[]
+    g(t) = (t - 0.5) * (t - 0.502) * (t - 0.506)
+    function affect!(integrator)
+        push!(times, integrator.t)
+        length(times) == 2 && terminate!(integrator)
+        return
+    end
+    cb = if vector
+        VectorContinuousCallback(
+            (out, u, t, integrator) -> (out[1] = g(t)), (integrator, idx) -> affect!(integrator), 1;
+            interp_points = 0
+        )
+    else
+        ContinuousCallback((u, t, integrator) -> g(t), affect!; interp_points = 0)
+    end
+    solve(DiscreteProblem((u, p, t) -> u, [0.0], (0.0, 1.0)), FunctionMap(); dt = 0.5, callback = cb)
+    @test times == [0.5, 1.0]
 end
