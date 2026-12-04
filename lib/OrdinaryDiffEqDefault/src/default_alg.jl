@@ -40,10 +40,11 @@ an explicit algorithm for an ODE problem.
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
-storage selects `FBDF` with `SupernodalLUFactorization()` when available for the
-scalar type. Otherwise, the default is GMRES. For generated Jacobians, a supplied
-`colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because the
-mass-matrix shift can add entries that invalidate the supplied pattern or coloring.
+storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
+available for the scalar type. Otherwise, the default is GMRES. For generated
+Jacobians, a supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects
+GMRES because the mass-matrix shift can add entries that invalidate the supplied
+pattern or coloring.
 Set `concrete_jac = false` to select the matrix-free route with the default linear
 solver. For in-place problems, an explicit `linsolve` takes precedence.
 See [Default algorithm](@ref) for supported mass matrices.
@@ -209,7 +210,7 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
         Time = SciMLBase.value(eltype(prob.tspan))
         promote_type(J, M, Time) === T || return nothing
     end
-    return LinearSolve.SupernodalLUFactorization()
+    return LinearSolve.SupernodalLUFactorization(; matching = true)
 end
 
 function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad)

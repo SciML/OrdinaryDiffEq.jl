@@ -127,7 +127,7 @@ for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(
     linsolve = if krylov
         KrylovJL_GMRES()
     elseif n > 500
-        SupernodalLUFactorization()
+        SupernodalLUFactorization(; matching = true)
     end
     rober_tspan = (0.0, n == 100 && jac_prototype isa SparseMatrixCSC ? 100.0 : 10.0)
 

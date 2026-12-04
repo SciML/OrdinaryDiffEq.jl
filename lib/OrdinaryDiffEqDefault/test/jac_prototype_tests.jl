@@ -52,6 +52,34 @@ using SparseMatrixColorings: ConstantColoringAlgorithm
     @test maximum(abs, sol.u[end] .- exp.(-rates .* 0.01 ./ 2)) < 1.0e-5
 end
 
+@testset "Large sparse Jacobian with separated time scales" begin
+    n = 501
+    function rhs!(du, u, rate, t)
+        @. du = -rate * u
+        du[end] = 1 + t - u[end]
+        return nothing
+    end
+    function jac!(J, u, rate, t)
+        fill!(nonzeros(J), -rate)
+        nonzeros(J)[end] = -1
+        return nothing
+    end
+    f = ODEFunction(rhs!; jac = jac!, jac_prototype = spdiagm(0 => ones(n)))
+    prob = ODEProblem(f, zeros(n), (0.0, 1.0), 1.0e10)
+    for options in ((adaptive = false, dt = 0.25), (adaptive = true,))
+        @testset "adaptive = $(options.adaptive)" begin
+            sol = solve(
+                prob, DefaultImplicitODEAlgorithm();
+                options..., maxiters = 300, reltol = 1.0e-7, abstol = 1.0e-9
+            )
+            endpoint_error = maximum(abs, sol.u[end] .- [zeros(n - 1); 1.0])
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 1.0
+            @test endpoint_error < 1.0e-7
+        end
+    end
+end
+
 @testset "Large CSC with mixed factorization and state types" begin
     n = 501
     tf = 0.004
