@@ -60,7 +60,8 @@ function resize_noise!(integrator, cache, bot_idx, i)
     integrator.W.dWtmp[end] = zero(eltype(integrator.u))
     resize!(integrator.W.curW, i)
     integrator.W.curW[end] = zero(eltype(integrator.u))
-    DiffEqNoiseProcess.resize_stack!(integrator.W, i)
+    # `resize_stack!` sizes `ΔZ` like `ΔW`
+    (!extra || zindexed) && DiffEqNoiseProcess.resize_stack!(integrator.W, i)
 
     if zindexed
         resize!(integrator.W.dZ, i)
@@ -72,7 +73,7 @@ function resize_noise!(integrator, cache, bot_idx, i)
         resize!(integrator.W.curZ, i)
         integrator.W.curZ[end] = zero(eltype(integrator.u))
     elseif extra
-        resize_extra_process!(integrator, extra_process_length(integrator, i))
+        resize_extra_process!(integrator, i)
     end
     return if i >= bot_idx # fill in rands
         fill!(@view(integrator.W.curW[bot_idx:i]), zero(eltype(integrator.u)))
@@ -95,24 +96,25 @@ function extra_process_length(integrator, i)
 end
 
 """
-    resize_extra_process!(integrator, zlen) -> nothing
+    resize_extra_process!(integrator, i) -> nothing
 
-Resize every buffer of the extra noise process `Z` to `zlen` entries.
+Size the interpolation stacks and the extra noise process `Z` for an `i`-dimensional `W`
+when `Z` is not indexed like `W`.
 
-Entries are kept or dropped at the end. New entries of the cached increments in the
-interpolation stacks are sampled fresh, and new entries of `dZ`, `dZtilde`, `dZtmp` and
-`curZ` start at zero.
+`Z` entries are kept or dropped at the end. New `Z` entries of the cached increments are
+sampled fresh, and new entries of `dZ`, `dZtilde`, `dZtmp` and `curZ` start at zero.
 """
-function resize_extra_process!(integrator, zlen)
+function resize_extra_process!(integrator, i)
     W = integrator.W
+    zlen = extra_process_length(integrator, i)
     zidxs = (length(W.dZ) + 1):zlen
-    for S in (W.S₁, W.S₂), c in S
+    # Unused stack slots are copied into when reused, so they are resized too.
+    for S in (W.S₁, W.S₂), c in S.data
+        resize!(c[2], i)
         resize!(c[3], zlen)
-        fill_new_noise_caches!(integrator, c, c[1], 1:0, zidxs)
     end
-    # Unused stack slots are copied into when reused, so they need the new length too.
-    for c in W.S₂.data
-        c[3] === nothing || resize!(c[3], zlen)
+    for S in (W.S₁, W.S₂), c in S
+        fill_new_noise_caches!(integrator, c, c[1], 1:0, zidxs)
     end
     for Z in (W.dZ, W.dZtilde, W.dZtmp, W.curZ)
         resize!(Z, zlen)
@@ -252,7 +254,7 @@ function deleteat_noise!(integrator, cache, idxs)
     deleteat!(integrator.W.dWtilde, idxs)
     deleteat!(integrator.W.dWtmp, idxs)
     deleteat!(integrator.W.curW, idxs)
-    DiffEqNoiseProcess.resize_stack!(integrator.W, i)
+    (!extra || zindexed) && DiffEqNoiseProcess.resize_stack!(integrator.W, i)
 
     if zindexed
         deleteat!(integrator.W.curZ, idxs)
@@ -260,7 +262,7 @@ function deleteat_noise!(integrator, cache, idxs)
         deleteat!(integrator.W.dZtilde, idxs)
         deleteat!(integrator.W.dZ, idxs)
     elseif extra
-        resize_extra_process!(integrator, extra_process_length(integrator, i))
+        resize_extra_process!(integrator, i)
     end
     return nothing
 end
@@ -298,12 +300,12 @@ function addat_noise!(integrator, cache, idxs)
 
     resize!(integrator.W.dWtilde, i)
     resize!(integrator.W.dWtmp, i)
-    DiffEqNoiseProcess.resize_stack!(integrator.W, i)
+    (!extra || zindexed) && DiffEqNoiseProcess.resize_stack!(integrator.W, i)
     if zindexed
         resize!(integrator.W.dZtmp, i)
         resize!(integrator.W.dZtilde, i)
     elseif extra
-        resize_extra_process!(integrator, extra_process_length(integrator, i))
+        resize_extra_process!(integrator, i)
     end
 
     # fill in rands

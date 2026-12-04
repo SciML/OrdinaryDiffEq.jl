@@ -74,6 +74,40 @@ end
     adaptive && @test all(c -> length(c[3]) == zlen(2), integ.W.S₂.data)
 end
 
+# `BigFloat` makes a truncated and regrown increment unassigned instead of stale memory.
+@testset "$(nameof(typeof(alg))) keeps cached Z increments through resize!/deleteat!/addat!" for (alg, zlen) in (
+        (PL1WM(), m -> m * (m - 1) ÷ 2), (W2Ito1(), m -> 2),
+    )
+    integ = init(remake(prob; u0 = big.(ones(4))), alg; dt = 0.01, adaptive = false)
+    stacks = (integ.W.S₁, integ.W.S₂)
+    # Resizing mutates the cached arrays in place, so these stay the active entries.
+    sentinels = map(stacks) do S
+        ΔW, ΔZ = BigFloat.(1:4), BigFloat.(1:zlen(4))
+        push!(S, (0.01, ΔW, ΔZ))
+        push!(S, (0.01, BigFloat.(1:4), BigFloat.(1:zlen(4))))
+        pop!(S) # leaves an unused slot, which the noise process later copies into
+        (ΔW, ΔZ)
+    end
+    kept_w, kept_z = 4, zlen(4)
+    for (n, change!) in (
+            (5, i -> resize!(i, 5)), (4, i -> resize!(i, 4)), (5, i -> addat!(i, 5:5)),
+            (4, i -> deleteat!(i, 5)), (1, i -> resize!(i, 1)), (3, i -> resize!(i, 3)),
+        )
+        change!(integ)
+        integ.u .= 1
+        nz = zlen(n)
+        kept_w, kept_z = min(kept_w, n), min(kept_z, nz)
+        for (S, (ΔW, ΔZ)) in zip(stacks, sentinels)
+            @test length(ΔW) == n
+            @test ΔW[1:kept_w] == 1:kept_w
+            @test length(ΔZ) == nz
+            @test all(i -> isassigned(ΔZ, i), 1:nz)
+            @test all(i -> isassigned(ΔZ, i) && ΔZ[i] == i, 1:kept_z)
+            @test all(c -> length(c[2]) == n && length(c[3]) == nz, S.data)
+        end
+    end
+end
+
 function seeded_resize_run(alg)
     integ = init(prob, alg; dt = 0.01, adaptive = false, seed = 99)
     foreach(_ -> step!(integ), 1:3)
