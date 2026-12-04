@@ -252,8 +252,8 @@ end
     _dfbdf_consistent_start(integrator, resid, t)
 
 Whether the residual `resid = f(duprev, uprev, p, t)` passes the `CheckInit` test.
-Only then does the first-step error estimate use the explicit-Euler defect
-`(u - uprev) - dt*duprev`. Inconsistent starts keep the `ts`-scaled estimate.
+For a consistent start with a supplied mask, the first-step error estimate
+uses the explicit-Euler defect `(u - uprev) - dt*duprev` on differential states.
 """
 function _dfbdf_consistent_start(integrator, resid, t)
     (; abstol, internalnorm) = integrator.opts
@@ -270,19 +270,28 @@ end
 # converged iterate without changing the Newton tolerance or the initial seed.
 function _dfbdf_check_startup_residual(integrator, iters_from_event)
     (; adaptive, callback) = integrator.opts
-    return adaptive && iters_from_event <= 1 &&
+    return integrator.differential_vars !== nothing && adaptive && iters_from_event <= 1 &&
         !(isempty(callback.discrete_callbacks) && isempty(callback.continuous_callbacks))
 end
 
 function _dfbdf_error_solve!(nlsolver, integrator, cache, repeat_step)
+    (; status, nfails, iter, ηold) = nlsolver
+    has_prev_θ = hasfield(typeof(nlsolver), :prev_θ)
+    prev_θ = has_prev_θ ? nlsolver.prev_θ : nothing
     try
-        return nlsolve!(nlsolver, integrator, cache, repeat_step)
+        nlsolve!(nlsolver, integrator, cache, repeat_step)
+        !nlsolvefail(nlsolver) && return true
     catch err
         err isa DomainError || rethrow()
-        # The corrected history can put the trial derivative outside its domain.
-        integrator.force_stepfail = true
-        return nlsolver.z
     end
+    # Keep the primary solve's convergence state when the estimate fails.
+    integrator.force_stepfail = false
+    nlsolver.status = status
+    nlsolver.nfails = nfails
+    nlsolver.iter = iter
+    nlsolver.ηold = ηold
+    has_prev_θ && (nlsolver.prev_θ = prev_θ)
+    return false
 end
 
 """
@@ -298,16 +307,22 @@ algebraic states, whose initial derivatives need not be consistent tangents.
 Shift the predictor and its increment in opposite directions to start the
 error solve at the converged state while keeping `tmp` and the Jacobian's
 derivative evaluation point unchanged. Multiply the algebraic correction by
--2 before the common BDF1 factor of -1/2.
+-2 before the common BDF1 factor of -1/2. If the error solve fails, retain
+the primary increment for the history-based estimate.
 """
 function _dfbdf_cold_start_error(integrator, cache, z, Δu, repeat_step)
     (; differential_vars, dt, duprev) = integrator
-    (; nlsolver) = cache
+    (; nlsolver, u₀) = cache
     defect = @.. broadcast = false Δu - dt * duprev
     shift = @.. broadcast = false ifelse(differential_vars, defect / 2, zero(defect))
-    cache.u₀ -= shift
+    cache.u₀ = u₀ - shift
     nlsolver.z = z + shift
-    corrected = _dfbdf_error_solve!(nlsolver, integrator, cache, repeat_step)
+    if !_dfbdf_error_solve!(nlsolver, integrator, cache, repeat_step)
+        cache.u₀ = u₀
+        nlsolver.z = z
+        return nothing
+    end
+    corrected = nlsolver.z
     return @.. broadcast = false ifelse(differential_vars, defect, -2 * (corrected - z))
 end
 
@@ -316,19 +331,27 @@ function _dfbdf_cold_start_error!(terkp1, integrator, cache, z, repeat_step)
     (; nlsolver, u₀, tmp, terk_tmp) = cache
     invγdt = inv(nlsolver.γ * dt)
     @.. broadcast = false du = (nlsolver.α * z + nlsolver.tmp) * invγdt
-    @.. broadcast = false terkp1 = ifelse(
-        differential_vars, nlsolver.α * z + nlsolver.tmp - dt * duprev, z
+    @.. broadcast = false terk_tmp = ifelse(
+        differential_vars, (nlsolver.α * z + nlsolver.tmp - dt * duprev) / 2, zero(z)
     )
-    @.. broadcast = false terk_tmp = ifelse(differential_vars, terkp1 / 2, zero(terkp1))
+    copyto!(terkp1, z)
     copyto!(tmp, u)
     @.. broadcast = false u₀ -= terk_tmp
     @.. broadcast = false nlsolver.z = z + terk_tmp
-    corrected = _dfbdf_error_solve!(nlsolver, integrator, cache, repeat_step)
+    success = _dfbdf_error_solve!(nlsolver, integrator, cache, repeat_step)
     copyto!(u, tmp)
     # fsallast can alias the nonlinear solver's derivative workspace.
     copyto!(integrator.fsallast, du)
-    @.. broadcast = false terkp1 = ifelse(differential_vars, terkp1, -2 * (corrected - terkp1))
-    return nothing
+    if success
+        @.. broadcast = false terkp1 = ifelse(
+            differential_vars, nlsolver.α * terkp1 + nlsolver.tmp - dt * duprev,
+            -2 * (nlsolver.z - terkp1)
+        )
+    else
+        copyto!(u₀, integrator.uprev)
+        copyto!(nlsolver.z, terkp1)
+    end
+    return success
 end
 
 function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {max_order}
@@ -373,7 +396,7 @@ function _dfbdf_perform_step!(
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
     ) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, dt, u, f, p, uprev, differential_vars) = integrator
 
     k = order
 
@@ -382,13 +405,12 @@ function _dfbdf_perform_step!(
     n_pred = k + 1
     pred_thetas = Vector{typeof(t)}(undef, n_pred)
     cache.u₀ = zero(u)
-    cold_start = false
-    if integrator.opts.adaptive && iters_from_event == 0
+    use_euler_defect = false
+    if differential_vars !== nothing && integrator.opts.adaptive && iters_from_event == 0
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_consistent_start(integrator, f(integrator.duprev, uprev, p, t), t)
+        use_euler_defect = _dfbdf_consistent_start(integrator, f(integrator.duprev, uprev, p, t), t)
     end
-    (; differential_vars) = integrator
-    estimate_algebraic = cold_start && differential_vars !== nothing && any(!, differential_vars)
+    estimate_algebraic = use_euler_defect && any(!, differential_vars)
     if iters_from_event >= 1
         for j in 1:n_pred
             pred_thetas[j] = (ts[j] - t) / dt
@@ -461,13 +483,13 @@ function _dfbdf_perform_step!(
     end
 
     Δu = nlsolver.α * z + nlsolver.tmp
-    terkp1 = z
-    if estimate_algebraic
-        terkp1 = _dfbdf_cold_start_error(integrator, cache, z, Δu, repeat_step)
-        integrator.force_stepfail && return
-    elseif cold_start
-        terkp1 = @.. broadcast = false Δu - dt * integrator.duprev
-    else
+    terkp1 = if estimate_algebraic
+        _dfbdf_cold_start_error(integrator, cache, z, Δu, repeat_step)
+    elseif use_euler_defect
+        @.. broadcast = false Δu - dt * integrator.duprev
+    end
+    if terkp1 === nothing
+        terkp1 = z
         for j in 1:(k + 1)
             terkp1 *= j * dt / (t + dt - ts[j])
         end
@@ -584,7 +606,7 @@ function _dfbdf_perform_step!(
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
     ) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, dt, u, f, p, uprev, differential_vars) = integrator
 
     k = order
 
@@ -592,14 +614,13 @@ function _dfbdf_perform_step!(
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
     @.. broadcast = false u₀ = zero(u)
-    cold_start = false
-    if integrator.opts.adaptive && cache.iters_from_event == 0
+    use_euler_defect = false
+    if differential_vars !== nothing && integrator.opts.adaptive && cache.iters_from_event == 0
         f(tmp, integrator.duprev, uprev, p, t)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_consistent_start(integrator, tmp, t)
+        use_euler_defect = _dfbdf_consistent_start(integrator, tmp, t)
     end
-    (; differential_vars) = integrator
-    estimate_algebraic = cold_start && differential_vars !== nothing && any(!, differential_vars)
+    estimate_algebraic = use_euler_defect && any(!, differential_vars)
     if cache.iters_from_event >= 1
         for j in 1:n_pred
             equi_ts[j] = (ts[j] - t) / dt
@@ -654,12 +675,13 @@ function _dfbdf_perform_step!(
     end
 
     if estimate_algebraic
-        _dfbdf_cold_start_error!(terkp1_tmp, integrator, cache, z, repeat_step)
-        integrator.force_stepfail && return
-    elseif cold_start
+        use_euler_defect = _dfbdf_cold_start_error!(terkp1_tmp, integrator, cache, z, repeat_step)
+    elseif use_euler_defect
         @.. broadcast = false terkp1_tmp = nlsolver.α * z + nlsolver.tmp - dt * integrator.duprev
     else
         @.. broadcast = false terkp1_tmp = z
+    end
+    if !use_euler_defect
         for j in 1:(k + 1)
             @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
         end

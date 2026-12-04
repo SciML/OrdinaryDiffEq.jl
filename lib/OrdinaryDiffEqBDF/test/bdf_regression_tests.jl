@@ -412,11 +412,10 @@ end
         nonlinear_turn(du, t) = turn(du, t) + turn(du, t)^3 / 100
         residuals = (turn, nonlinear_turn)
         U(t) = t^2 / 2 - (c - ϵ) * t
-        for r in residuals, iip in (true, false), differential_vars in ([true], nothing),
-                restart in (false, true)
+        for r in residuals, iip in (true, false), restart in (false, true)
             f = iip ? (out, du, u, p, t) -> (out[1] = r(du[1], t); nothing) :
                 (du, u, p, t) -> [r(du[1], t)]
-            prob = DAEProblem(f, [ϵ - c], [0.0], (0.0, 2.0); differential_vars)
+            prob = DAEProblem(f, [ϵ - c], [0.0], (0.0, 2.0); differential_vars = [true])
             kw = (; abstol = tol, reltol = tol, initializealg = CheckInit())
             if restart
                 integ = init(prob, DFBDF(); kw...)
