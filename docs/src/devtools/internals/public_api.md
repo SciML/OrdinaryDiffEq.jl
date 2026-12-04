@@ -45,6 +45,7 @@ DiffEqBase.max_vector_callback_length
 DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
+DiffEqBase.prepare_callback_affect!
 DiffEqBase.prob2dtmin
 DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits

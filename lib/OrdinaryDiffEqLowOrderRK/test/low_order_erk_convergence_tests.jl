@@ -260,10 +260,31 @@ end
             @test sol(0.75)[1] ≈ 0.75 rtol = 0 atol = 4eps(0.75)
         end
 
+        @testset "Dense endpoint after early termination" begin
+            rhs!(du, u, p, t) = (du[1] = p[]; nothing)
+            rhs(u, p, t) = [p[]]
+            function stop!(integrator)
+                integrator.p[] = 8.0
+                return terminate!(integrator)
+            end
+            callback = DiscreteCallback(
+                (u, t, integrator) -> t == 0.5, stop!; save_positions = (false, false)
+            )
+            prob = ODEProblem(iip ? rhs! : rhs, [0.0], (0.0, 1.0), Ref(1.0))
+            sol = solve(
+                prob, Alshina3(); dt = 0.5, adaptive = false, dense = true,
+                save_on = false, save_start = true, save_end = true, callback
+            )
+            @test sol.retcode == SciMLBase.ReturnCode.Terminated
+            @test sol.t == [0.0, 0.5]
+            @test sol(0.125)[1] ≈ 0.125
+            @test sol(0.375)[1] ≈ 0.375
+        end
+
         @testset "Interior interpolation across a discrete affect!" begin
             rhs!(du, u, p, t) = (du[1] = p[]; nothing)
             rhs(u, p, t) = [p[]]
-            algs = (Alshina2(), Alshina3(), Alshina6(), PSRK3p5q4(), PSRK3p6q5(), PSRK4p7q6())
+            algs = (Alshina3(), Alshina6(), PSRK3p5q4(), PSRK3p6q5(), PSRK4p7q6())
             @testset "$(nameof(typeof(alg))), state change=$change_u" for alg in algs,
                     change_u in (false, true)
                 function affect!(integrator)
@@ -314,13 +335,13 @@ end
             @test sol.u == [[1.0]]
         end
 
-        @testset "Discrete callback projects a step endpoint" begin
+        @testset "Discrete callback projects a step endpoint, post-save=$save_after" for save_after in (false, true)
             rhs!(du, u, p, t) = (du[1] = -sqrt(u[1]); nothing)
             rhs(u, p, t) = [-sqrt(u[1])]
             callback = DiscreteCallback(
                 (u, t, integrator) -> u[1] < 0,
                 integrator -> (integrator.u[1] = 0.0);
-                save_positions = (false, false)
+                save_positions = (false, save_after)
             )
             prob = ODEProblem(iip ? rhs! : rhs, [1.0], (0.0, 1.7))
             sol = solve(
@@ -355,7 +376,41 @@ end
                 @test isempty(sol.t)
             else
                 @test sol.u[end] == [0.0]
+
+                projections[] = 0
+                integrator = init(
+                    prob, Alshina3(); dt = 1.7, adaptive = false,
+                    dense = false, calck = true, save_everystep = false, callback
+                )
+                step!(integrator)
+                @test integrator.t == 1.7
+                @test integrator.u == [0.0]
+                @test projections[] == 1
             end
         end
+    end
+
+    @testset "Dormant discrete callback uses no extra endpoint RHS calls" begin
+        function count_rhs_calls(callback)
+            calls = Ref(0)
+            function rhs!(du, u, p, t)
+                calls[] += 1
+                du .= -u
+                return nothing
+            end
+            prob = ODEProblem(rhs!, ones(65_536), (0.0, 1.0))
+            integrator = init(
+                prob, Alshina3(); dt = 1 / 32, adaptive = false, dense = false,
+                calck = true, save_on = false, save_start = false, save_end = false, callback
+            )
+            for _ in 1:32
+                step!(integrator)
+            end
+            @test integrator.t == 1.0
+            @test integrator.stats.nf == calls[]
+            return calls[]
+        end
+        callback = DiscreteCallback((u, t, integrator) -> false, terminate!)
+        @test count_rhs_calls(callback) == count_rhs_calls(nothing)
     end
 end

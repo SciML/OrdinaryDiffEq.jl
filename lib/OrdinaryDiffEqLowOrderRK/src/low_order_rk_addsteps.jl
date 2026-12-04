@@ -671,54 +671,56 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
   nothing
 end
 =#
-const Alshina2HermiteCache = Union{Alshina2Cache, Alshina2ConstantCache}
 const LowOrderHermiteCache = Union{
-    Alshina2HermiteCache,
     Alshina3Cache, Alshina3ConstantCache, Alshina6Cache, Alshina6ConstantCache,
     PSRK3p5q4Cache, PSRK3p5q4ConstantCache, PSRK3p6q5Cache, PSRK3p6q5ConstantCache,
     PSRK4p7q6Cache, PSRK4p7q6ConstantCache,
 }
 
-function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t, interpolate_step = false)
-    (; opts, k, tdir, tprev) = integrator
-    next_save = isempty(opts.saveat) ? nothing : first(opts.saveat)
-    saveat_in_step = next_save !== nothing && next_save < tdir * t
-    has_callbacks = false
-    if integrator isa ODEIntegrator
-        (; continuous_callbacks, discrete_callbacks) = opts.callback
-        has_callbacks = !isempty(continuous_callbacks) || !isempty(discrete_callbacks)
-        cache isa Alshina2HermiteCache && !has_callbacks && return nothing
-        dense_save = opts.dense && saves_dense_endpoint(integrator, next_save, t)
-        needs_endpoint = dense_save || (saveat_in_step && (opts.save_on || has_callbacks)) ||
-            (interpolate_step && opts.calck && has_callbacks)
-    elseif cache isa Alshina2HermiteCache
-        return nothing
-    else
-        needs_endpoint = opts.dense || (opts.save_on && saveat_in_step && tdir * tprev < next_save)
-    end
-    if needs_endpoint
+function update_endpoint_derivative!(integrator, cache::LowOrderHermiteCache, t)
+    if needs_hermite_endpoint(integrator, t)
         store_endpoint_derivative!(integrator, integrator.f, cache, t)
-        if integrator isa ODEIntegrator && has_callbacks
-            integrator.interpolant_u = recursivecopy(integrator.u)
-        end
         integrator.kshortsize = 2
     else
         integrator.kshortsize = 1
-        resize!(k, 1)
+        resize!(integrator.k, 1)
     end
     return nothing
 end
 
-function saves_dense_endpoint(integrator, next_save, t)
+function needs_hermite_endpoint(integrator, t, callback = nothing)
+    (; opts, tdir, tprev) = integrator
+    next_save = isempty(opts.saveat) ? nothing : first(opts.saveat)
+    saveat_in_step = next_save !== nothing && next_save < tdir * t
+    if integrator isa ODEIntegrator
+        dense_save = opts.dense && saves_dense_endpoint(integrator, next_save, t, callback)
+        return dense_save || (saveat_in_step && (opts.save_on || callback !== nothing))
+    end
+    return opts.dense || (opts.save_on && saveat_in_step && tdir * tprev < next_save)
+end
+
+function saves_dense_endpoint(integrator, next_save, t, callback)
     (; opts, tdir, sol) = integrator
     if t == sol.prob.tspan[2]
         opts.save_end && return true
     elseif opts.save_on && (opts.save_everystep || next_save == tdir * t)
         return true
     end
-    saves_endpoint(cb) = (opts.save_on && cb.save_positions[1]) || cb.save_positions[2]
-    return any(saves_endpoint, opts.callback.continuous_callbacks) ||
-        any(saves_endpoint, opts.callback.discrete_callbacks)
+    # A callback can terminate the solve and make this the saved final endpoint.
+    return callback !== nothing &&
+        (opts.save_end || (opts.save_on && callback.save_positions[1]) || callback.save_positions[2])
+end
+
+function prepare_callback_affect!(integrator::ODEIntegrator, cache::LowOrderHermiteCache, callback, interpolate_step)
+    (; k, opts, t) = integrator
+    interpolates_discrete_step = interpolate_step && callback isa SciMLBase.DiscreteCallback && opts.calck &&
+        opts.save_on && callback.save_positions[2]
+    if length(k) < 2
+        (interpolates_discrete_step || needs_hermite_endpoint(integrator, t, callback)) || return false
+        store_endpoint_derivative!(integrator, integrator.f, cache, t)
+    end
+    integrator.kshortsize = 2
+    return true
 end
 
 function _ode_addsteps!(integrator, f, cache::LowOrderHermiteCache, always_calc_begin, allow_calc_end, force_calc_end)
@@ -739,11 +741,6 @@ function _ode_addsteps!(integrator, f, cache::LowOrderHermiteCache, always_calc_
     end
     if rebuild || force_calc_end || (allow_calc_end && length(k) < 2)
         store_endpoint_derivative!(integrator, f, cache, integrator.t)
-        if !rebuild && !force_calc_end && integrator isa ODEIntegrator &&
-                !integrator.derivative_discontinuity && !isempty(integrator.opts.callback.continuous_callbacks)
-            integrator.interpolant_u = recursivecopy(integrator.u)
-            integrator.kshortsize = 2
-        end
     end
     return nothing
 end

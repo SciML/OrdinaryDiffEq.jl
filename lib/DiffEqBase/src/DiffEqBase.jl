@@ -220,7 +220,7 @@ export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
             :get_tstops, :get_tstops_array, :get_tstops_max,
             :ExplicitRKTableau, :ImplicitRKTableau, :DECostFunction, :merge_problem_kwargs,
             # Callback API (DiffEqBase-owned shared functionality used by downstream solvers)
-            :apply_callback!, :apply_discrete_callback!, :CallbackCache,
+            :apply_callback!, :apply_discrete_callback!, :prepare_callback_affect!, :CallbackCache,
             :find_first_continuous_callback, :find_callback_time,
             :findall_events!, :max_vector_callback_length, :max_vector_callback_length_int,
             :get_condition,

@@ -693,6 +693,20 @@ function is_event_occurrence(prev_sign::Number, next_sign::Number)
 end
 
 """
+    prepare_callback_affect!(integrator, callback)
+    prepare_callback_affect!(integrator, cache, callback, interpolate_step)
+
+Prepare the accepted interval for a triggered callback before callback saves and
+the affect. For a continuous callback, the integrator is at the event time.
+Integrators can forward to the cache-dispatched form with `interpolate_step`
+set when `step!` exposes the accepted interval. A solver can return `true`
+from that form to request a snapshot of the right endpoint for interpolation.
+The default methods do nothing and the cache-dispatched default returns `false`.
+"""
+prepare_callback_affect!(integrator, callback) = nothing
+prepare_callback_affect!(integrator, cache, callback, interpolate_step) = false
+
+"""
     apply_callback!(integrator, callback, cb_time, prev_sign, event_idx)
 
 Apply a continuous callback at the determined event time.
@@ -735,6 +749,7 @@ function apply_callback!(
     change_t_via_interpolation!(
         integrator, cb_time, Val{:false}, callback.initializealg
     )
+    prepare_callback_affect!(integrator, callback)
 
     # handle saveat
     _, savedexactly = savevalues!(integrator)
@@ -812,6 +827,7 @@ performed inside a callback, recursing over multiple callbacks while staying typ
     saved_in_cb = false
     did_modify = false
     if callback.condition(integrator.u, integrator.t, integrator)
+        prepare_callback_affect!(integrator, callback)
         # handle saveat
         _, savedexactly = savevalues!(integrator)
         saved_in_cb = true

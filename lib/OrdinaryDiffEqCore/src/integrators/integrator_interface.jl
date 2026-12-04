@@ -43,7 +43,7 @@ function _change_t_via_interpolation!(
             SciMLBase.reeval_internals_due_to_modification!(
                 integrator; callback_initializealg = reinitialize_alg
             )
-            snapshot && (integrator.interpolant_u = recursivecopy(integrator.u))
+            snapshot && snapshot_interpolation_endpoint!(integrator)
             # Rebuilding interpolation stages does not rebuild multistep history.
             integrator.derivative_discontinuity = true
         else
