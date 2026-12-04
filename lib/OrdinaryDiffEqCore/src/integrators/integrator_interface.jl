@@ -374,6 +374,12 @@ end
 
 _isdiscrete_resize_cache(cache) = isdiscretecache(cache)
 _isdiscrete_resize_cache(cache::CompositeCache) = all(_isdiscrete_resize_cache, cache.caches)
+function _isdiscrete_resize_cache(cache::DefaultCache)
+    return all(
+        _isdiscrete_resize_cache,
+        (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+    )
+end
 
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator

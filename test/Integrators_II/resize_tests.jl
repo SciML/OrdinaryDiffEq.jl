@@ -340,7 +340,7 @@ end
     end
 end
 
-@enum InfectionStatus Susceptible Infected Recovered
+@enum Health Susceptible Infected Recovered
 
 @testset "resize! with enum-valued FunctionMap" begin
     function recover!(next, u, p, t)
@@ -355,10 +355,15 @@ end
             return nothing
         end
     )
-    prob = DiscreteProblem(recover!, [Susceptible, Infected], (0, 2))
-    for alg in (FunctionMap(), CompositeAlgorithm((FunctionMap(), FunctionMap()), _ -> 1))
+    prob = DiscreteProblem(recover!, Health[Susceptible, Infected], (0, 2))
+    for alg in (
+            FunctionMap(),
+            CompositeAlgorithm((FunctionMap(), FunctionMap()), _ -> 1),
+            CompositeAlgorithm(ntuple(_ -> FunctionMap(), 3), _ -> 1),
+            CompositeAlgorithm(ntuple(_ -> FunctionMap(), 6), _ -> 1),
+        )
         sol = solve(prob, alg; callback, dt = 1)
         @test sol.retcode == ReturnCode.Success
-        @test sol.u[end] == [Susceptible, Recovered, Recovered]
+        @test sol.u[end] == Health[Susceptible, Recovered, Recovered]
     end
 end
