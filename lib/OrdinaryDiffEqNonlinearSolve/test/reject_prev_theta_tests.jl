@@ -1,7 +1,5 @@
 using OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK, Test
 
-# Issue #5145: after a rejected step, `step_reject_controller!` resets the Newton
-# contraction-rate estimate `prev_θ` of the cache's nonlinear solver to 1.
 function vdp!(du, u, p, t)
     du[1] = u[2]
     du[2] = p * ((1 - u[1]^2) * u[2] - u[1])
