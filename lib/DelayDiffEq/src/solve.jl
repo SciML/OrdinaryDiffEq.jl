@@ -447,7 +447,13 @@ function SciMLBase.__init(
         typeof(internalnorm(u, t0))
     end
 
-    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(alg.alg, cache, controller, EEstT)
+    disco_probs = OrdinaryDiffEqCore._disco_problems(
+        callback_set, tType, u, tType(dt), uprev, k, cache, nothing, differential_vars,
+        f_with_history, t0, p
+    )
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, disco_probs
+    )
 
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and

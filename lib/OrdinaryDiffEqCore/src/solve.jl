@@ -78,6 +78,54 @@ _disco_problem_type(::Type{F}, ::Type{T}, ::AbstractVector{C}, args) where {F, T
     IntervalNonlinearProblem
 _disco_problem_type(F, T, cbs, args) = IntervalNonlinearProblem
 
+# The problems `find_discontinuity` solves, one per continuous callback with
+# `maybe_discontinuity`; built at init and held by the controller cache.
+function _disco_problems(
+        callbacks, ::Type{tType}, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p
+    ) where {tType}
+    num_probs = 0
+    for i in callbacks.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            num_probs += 1
+        end
+    end
+    # Concrete even when empty: the erased callback vector means the discontinuity loop
+    # is compiled whether or not a callback uses it, and an abstract problem type there
+    # would leave abstract call edges into the bracketing solver. The type is inferred
+    # rather than built, so no problem is constructed for a solve that has no use for it.
+    # The zero function reads everything, `p` included, from its own state, so the
+    # problem carries no parameters and its type does not depend on `p`.
+    disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
+    disco_prob_type = Base.promote_op(
+        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
+        SciMLBase.NullParameters
+    )
+    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
+    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
+    # the wrapper, so the storage stays concrete.
+    cbs = callbacks.continuous_callbacks
+    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
+    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
+    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
+        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
+    if direct
+        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
+        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
+        direct && (disco_prob_type = direct_prob_type)
+    end
+    make_f = direct ? direct_f : disco_zero_wrapper
+    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
+    disco_probs = Vector{disco_prob_type}(undef, num_probs)
+    idx = 1
+    for i in callbacks.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
+            idx += 1
+        end
+    end
+    return disco_probs
+end
+
 # Float64 in and out, as through the `FunctionWrapper`, also when a problem holds the zero function directly.
 (z::zero_func_struct)(θ, p) = convert(Float64, _disco_zero_value(z, convert(Float64, θ)))
 
@@ -991,46 +1039,9 @@ Base.@constprop :aggressive function _ode_init(
 
     _rng = rng === nothing ? Random.default_rng() : rng
 
-    num_probs = 0
-    for i in callbacks_internal.continuous_callbacks
-        if i.maybe_discontinuity::Bool
-            num_probs += 1
-        end
-    end
-    # Concrete even when empty: the erased callback vector means the discontinuity loop
-    # is compiled whether or not a callback uses it, and an abstract problem type there
-    # would leave abstract call edges into the bracketing solver. The type is inferred
-    # rather than built, so no problem is constructed for a solve that has no use for it.
-    # The zero function reads everything, `p` included, from its own state, so the
-    # problem carries no parameters and its type does not depend on `p`.
-    disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
-    disco_prob_type = Base.promote_op(
-        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
-        SciMLBase.NullParameters
+    disco_probs = _disco_problems(
+        callbacks_internal, tType, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p
     )
-    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
-    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
-    # the wrapper, so the storage stays concrete.
-    cbs = callbacks_internal.continuous_callbacks
-    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
-    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
-    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
-        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
-    if direct
-        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
-        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
-        direct && (disco_prob_type = direct_prob_type)
-    end
-    make_f = direct ? direct_f : disco_zero_wrapper
-    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
-    disco_probs = Vector{disco_prob_type}(undef, num_probs)
-    idx = 1
-    for i in callbacks_internal.continuous_callbacks
-        if i.maybe_discontinuity::Bool
-            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
-            idx += 1
-        end
-    end
 
     controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs)
 
