@@ -17,10 +17,8 @@ using LinearSolve: KrylovJL_GMRES, LUFactorization
                 (Diagonal(ones(n)), 6),
                 (Bidiagonal(ones(n), ones(n - 1), :U), 6),
                 (Tridiagonal(ones(n - 1), ones(n), ones(n - 1)), 6),
+                (Symmetric(sparse(Diagonal(ones(n)))), 6),
             )
-            if isdefined(SparseArrays, :fixed)
-                prototypes = (prototypes..., (SparseArrays.fixed(sparse(Diagonal(ones(n)))), 6))
-            end
         end
         for (jac_prototype, slot) in prototypes
             @testset "n=$n, $(typeof(jac_prototype))" begin
@@ -48,6 +46,39 @@ using LinearSolve: KrylovJL_GMRES, LUFactorization
     @test successful_retcode(sol)
     @test all(==(5), sol.alg_choice)
     @test maximum(abs, sol.u[end] .- exp.(-rates .* 0.01 ./ 2)) < 1.0e-5
+end
+
+@testset "Precomputed coloring of a sparse Jacobian" begin
+    n = 501
+    tf = 0.004
+    cols = [2:n; 1]
+    function cyclic!(du, u, p, t)
+        for i in eachindex(u)
+            du[i] = -500 * u[p[i]]
+        end
+        return nothing
+    end
+    alg = DefaultImplicitODEAlgorithm()
+    for mass_matrix in (I, 2I)
+        reference = exp(-500 * tf / mass_matrix.λ)
+        @testset "mass_matrix = $(Int(mass_matrix.λ))I" begin
+            for (colorvec, stiff_slot) in ((ones(Int, n), 6), (nothing, 5))
+                for (algs, slot) in (((alg,), stiff_slot), ((), mass_matrix == I ? 2 : stiff_slot))
+                    @testset "precomputed coloring = $(colorvec !== nothing), implicit default = $(!isempty(algs))" begin
+                        jac_prototype = sparse(1:n, cols, ones(n))
+                        f = ODEFunction(cyclic!; jac_prototype, mass_matrix, colorvec)
+                        prob = ODEProblem(f, ones(n), (0.0, tf), cols)
+                        sol = solve(prob, algs...; abstol = 1.0e-9, reltol = 1.0e-7)
+                        @test sol.retcode == ReturnCode.Success
+                        @test sol.t[end] == tf
+                        @test maximum(abs, sol.u[end] .- reference) < 1.0e-6
+                        @test unique(sol.alg_choice) == [slot]
+                        @test (slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0)
+                    end
+                end
+            end
+        end
+    end
 end
 
 @testset "Matrix-free FBDF with a sparse Jacobian prototype" begin

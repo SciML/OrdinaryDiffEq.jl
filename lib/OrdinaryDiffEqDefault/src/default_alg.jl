@@ -41,9 +41,11 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
 storage selects sparse factorization through `FBDF`. Otherwise, the default is
-matrix-free GMRES. With the default linear solver, set `concrete_jac = false` to
-use matrix-free GMRES even with a compatible sparse prototype. For in-place
-problems, an explicit `linsolve` takes precedence.
+matrix-free GMRES. Sparse problems with a supplied `colorvec` and an automatically
+generated Jacobian also use matrix-free GMRES, because the mass-matrix shift can
+add entries that invalidate the supplied coloring. Set `concrete_jac = false` to
+select the matrix-free route with the default linear solver. For in-place problems,
+an explicit `linsolve` takes precedence.
 See [Default algorithm](@ref) for supported mass matrices.
 
 # Keywords
@@ -158,7 +160,9 @@ function nonstiffchoice(reltol)
 end
 
 function has_sparse_jacobian_storage(f)
-    return f.jac_prototype isa SparseMatrixCSC && f.mass_matrix isa Union{
+    return f.jac_prototype isa SparseMatrixCSC &&
+        (f.colorvec === nothing || f.jac !== nothing) &&
+        f.mass_matrix isa Union{
         UniformScaling, SparseMatrixCSC, Diagonal{<:Any, <:StridedVector},
         Bidiagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
         SymTridiagonal{<:Any, <:StridedVector},
@@ -242,6 +246,7 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
 

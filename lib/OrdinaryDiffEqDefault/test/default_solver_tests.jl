@@ -160,16 +160,22 @@ end
     jacobian = sparse(Tridiagonal(ones(n - 1), fill(-2.0, n), ones(n - 1))) / dx^2
     heat_jac!(J, u, p, t) = copyto!(J, jacobian)
     jac_prototype = copy(jacobian)
+    colorvec = mod1.(1:n, 3)
 
-    for (name, jac) in (("Finite differences", nothing), ("Analytic Jacobian", heat_jac!))
+    for (name, jac, coloring, slot) in (
+            ("Finite differences", nothing, nothing, 5),
+            ("Analytic Jacobian with coloring", heat_jac!, colorvec, 5),
+            ("Finite differences with coloring", nothing, colorvec, 6),
+        )
         @testset "$name" begin
-            prob = ODEProblem(ODEFunction(heat!; jac_prototype, jac), heat_exact(0.0), (0.0, 0.05))
+            f = ODEFunction(heat!; jac_prototype, jac, colorvec = coloring)
+            prob = ODEProblem(f, heat_exact(0.0), (0.0, 0.05))
             alg = DefaultODEAlgorithm(; autodiff = AutoFiniteDiff())
             sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8)
             @test SciMLBase.successful_retcode(sol)
             @test sol.t[end] == 0.05
-            @test unique(sol.alg_choice) == [2, 5]
-            @test sol.stats.njacs > 0
+            @test unique(sol.alg_choice) == [2, slot]
+            @test (slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0)
             @test maximum(abs, sol.u[end] .- heat_exact(0.05)) < 1.0e-5
         end
     end
