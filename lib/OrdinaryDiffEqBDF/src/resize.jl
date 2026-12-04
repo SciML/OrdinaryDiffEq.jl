@@ -73,12 +73,22 @@ function edit_fbdf_history!(edit!, integrator, cache)
     return nothing
 end
 
+function deleteat_non_user_cache!(integrator::OrdinaryDiffEqCore.ODEIntegrator{<:FBDF, true}, idxs)
+    resize_nlsolver!(integrator, length(integrator.u))
+    return deleteat_non_user_cache!(integrator, integrator.cache, idxs)
+end
+
 function deleteat_non_user_cache!(
         integrator::OrdinaryDiffEqCore.ODEIntegrator{<:FBDF},
         cache::FBDFCache, idxs
     )
     edit_fbdf_history!(a -> deleteat!(a, idxs), integrator, cache)
     return restart_fbdf_after_resize!(integrator, cache)
+end
+
+function addat_non_user_cache!(integrator::OrdinaryDiffEqCore.ODEIntegrator{<:FBDF, true}, idxs)
+    resize_nlsolver!(integrator, length(integrator.u))
+    return addat_non_user_cache!(integrator, integrator.cache, idxs)
 end
 
 function addat_non_user_cache!(

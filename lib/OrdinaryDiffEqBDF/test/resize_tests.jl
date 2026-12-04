@@ -110,28 +110,43 @@ end
 
 decay!(du, u, p, t) = (du .= -u; nothing)
 
-@testset "FBDF direct state edit hook: $hook!" for (edit!, hook!, expected) in (
-        (deleteat!, deleteat_non_user_cache!, [1.0, 3.0, 4.0, 5.0]),
-        (addat!, addat_non_user_cache!, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+@testset "FBDF direct state edit hook: $hook!" for (edit!, hook!, idxs, retained, added) in (
+        (deleteat!, deleteat_non_user_cache!, [2, 4], [1, 3, 5], Float64[]),
+        (addat!, addat_non_user_cache!, [6, 7], 1:5, [6.0, 7.0]),
     )
-    u0 = [1.0, 2.0, 3.0, 4.0, 5.0]
-    integrator = init(ODEProblem(decay!, u0, (0.0, 1.0)), FBDF())
+    dt = 1 / 64
+    prob = ODEProblem(decay!, collect(1.0:5.0), (0.0, 1.0))
+    # Keep the ForwardDiff chunk size valid across the state edits.
+    integrator = init(prob, FBDF(autodiff = AutoForwardDiff(chunksize = 1)); dt, adaptive = false)
+    step!(integrator)
     (; u, uprev, cache, fsalfirst, fsallast) = integrator
-    uprev .= 2 .* u0
+    expected = [u[retained]; added]
+    uprev .= 2 .* u
     buffers = Base.IdSet()
     union!(buffers, (u, uprev, full_cache(integrator)..., fsalfirst, fsallast))
     delete!(buffers, nothing)
     for buffer in buffers
-        edit!(buffer, [2])
-        edit! === addat! && (buffer[end] = buffer === uprev ? 12.0 : 6.0)
+        edit!(buffer, idxs)
+        if edit! === addat!
+            buffer[idxs] .= buffer === uprev ? 2 .* added : added
+        end
     end
 
-    hook!(integrator, [2])
+    hook!(integrator, idxs)
     @test u == expected
     @test uprev == 2 .* expected
+    n = length(expected)
     history = Iterators.flatten((cache.u_history, cache.u_corrector, cache.dense))
-    @test all(buffer -> length(buffer) == length(expected), buffers)
-    @test all(buffer -> length(buffer) == length(expected), history)
+    @test all(buffer -> length(buffer) == n, buffers)
+    @test all(buffer -> length(buffer) == n, history)
+    (; nlsolver) = cache
+    (; z, tmp, ztmp) = nlsolver
+    (; ustep, k, atmp, dz, du1, weight, J, W) = nlsolver.cache
+    @test all(buffer -> length(buffer) == n, (z, tmp, ztmp, ustep, k, atmp, dz, du1, weight))
+    @test size(J) == (n, n)
+    @test size(W) == (n, n)
+    step!(integrator)
+    @test integrator.u ≈ expected ./ (1 + dt)
 end
 
 half_decay!(du, u, p, t) = (du .= -u ./ 2; nothing)
