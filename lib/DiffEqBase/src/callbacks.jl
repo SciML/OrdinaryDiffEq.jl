@@ -563,8 +563,10 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
     end
     # We are still close to the root
     right_t = integrator.tprev + integrator.dt * callback.repeat_nudge
-    # `NoRootFind` applies its effect at the step endpoint, so there is no window to search
-    callback.rootfind == SciMLBase.NoRootFind && return right_t, integrator.t
+    # `NoRootFind` and discrete algorithms apply effects at the step endpoint, so there is
+    # no window to search
+    (isdiscrete(integrator.alg) || callback.rootfind == SciMLBase.NoRootFind) &&
+        return right_t, integrator.t
     right_sign = nudge_sign(integrator, callback, right_t)
     # The condition can cross zero again before `right_t` (e.g. a short excursion right
     # after the event). Sample closer to `tprev` until the condition is back near the root.
