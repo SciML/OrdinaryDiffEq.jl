@@ -51,7 +51,8 @@ sol_sparse = solve(prob_sparse, TRBDF2(); reltol = 1.0e-7, abstol = 1.0e-9)
     n = 128
     rates = range(0.5, 1.5; length = n)
     diagonal_mass = Diagonal(collect(range(1.5, 2.5; length = n)))
-    dense_mass = Matrix(SymTridiagonal(fill(2.0, n), fill(0.25, n - 1)))
+    tridiagonal_mass = SymTridiagonal(fill(2.0, n), fill(0.25, n - 1))
+    dense_mass = Matrix(tridiagonal_mass)
     exact = exp.(-2 .* rates)
     rhs(u, A, t) = A * u
     jac(u, A, t) = copy(A)
@@ -61,6 +62,9 @@ sol_sparse = solve(prob_sparse, TRBDF2(); reltol = 1.0e-7, abstol = 1.0e-9)
             ("KenCarp4 with diagonal mass", diagonal_mass, KenCarp4(), false),
             ("FBDF with dense mass", dense_mass, FBDF(), false),
             ("Default with dense mass", dense_mass, nothing, false),
+            ("Default with symmetric mass", Symmetric(dense_mass), nothing, false),
+            ("Default with tridiagonal mass", tridiagonal_mass, nothing, false),
+            ("FBDF with sparse mass", sparse(tridiagonal_mass), FBDF(), true),
             ("TRBDF2 with sparse Jacobian", diagonal_mass, TRBDF2(), true),
         )
         @testset "$name" begin

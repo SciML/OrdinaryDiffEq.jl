@@ -1240,7 +1240,8 @@ function update_W!(
             new_jac = true
         end
         lcache = nlsolver.cache
-        if !isdae && new_W && !lcache.J_valid
+        reuse_jac = hasfield(typeof(lcache), :J_valid)
+        if !isdae && new_W && (!reuse_jac || !lcache.J_valid)
             new_jac = true
         end
         if isdae
@@ -1296,7 +1297,10 @@ function update_W!(
             end
         else
             if new_W
-                lcache.W = calc_W(integrator, nlsolver, dtgamma, repeat_step; new_jac)
+                lcache.W = calc_W(
+                    integrator, nlsolver, dtgamma, repeat_step;
+                    new_jac = reuse_jac ? new_jac : nothing
+                )
             end
         end
         new_jac && (isdae || new_W) && (lcache.J_t = integrator.t)

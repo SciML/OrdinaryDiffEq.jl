@@ -6,7 +6,33 @@ get_mass_matrix(f) = hasproperty(f, :mass_matrix) ? f.mass_matrix : I
 stage_residual_mass_solve(M) = nothing, false
 stage_residual_mass_solve(M::UniformScaling) = M, !iszero(M.λ)
 stage_residual_mass_solve(M::LinearAlgebra.Diagonal) = M, !any(iszero, M.diag)
-function stage_residual_mass_solve(M::DenseMatrix)
+stage_residual_mass_solve(M::Union{DenseMatrix, LinearAlgebra.Tridiagonal}) =
+    checked_stage_residual_lu(M)
+stage_residual_mass_solve(M::Union{LinearAlgebra.SymTridiagonal, LinearAlgebra.Bidiagonal}) =
+    checked_stage_residual_lu(LinearAlgebra.Tridiagonal(M))
+
+const SymmetricStageMassMatrix{T, S} = Union{
+    LinearAlgebra.Symmetric{T, S}, LinearAlgebra.Hermitian{T, S},
+}
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:StridedMatrix}) =
+    checked_stage_residual_lu(Matrix(M))
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:SparseMatrixCSC}) =
+    stage_residual_mass_solve(sparse(M))
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:LinearAlgebra.Tridiagonal}) =
+    checked_stage_residual_lu(LinearAlgebra.Tridiagonal(M))
+
+function stage_residual_mass_solve(M::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    Ti <: Union{Int32, Int} || return nothing, false
+    if T <: Union{Float16, Float32, Float64, ComplexF16, ComplexF32, ComplexF64}
+        return checked_stage_residual_lu(M)
+    end
+    if T <: Integer && isbitstype(T)
+        return checked_stage_residual_lu(float(M))
+    end
+    return nothing, false
+end
+
+function checked_stage_residual_lu(M)
     factorization = LinearAlgebra.lu(M; check = false)
     return factorization, LinearAlgebra.issuccess(factorization)
 end

@@ -772,6 +772,7 @@ function stage_residual_allows_convergence(
 
     residual, ustep, z = stage_residual
     residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
+    residual_norm === nothing && return false
     residual_norm <= nlsolver.κ && return true
     nlsolver.z === z && return false
     (; tstep, invγdt) = nlsolver.cache
@@ -785,7 +786,8 @@ function stage_residual_allows_convergence(
     # A contracting stiff stage can have a small state error and a large residual.
     # Require meaningful residual reduction when it is still above the stage budget.
     updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
-    return updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm)
+    return updated_norm !== nothing &&
+        (updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm))
 end
 
 function stage_residual_increment(residual, γW, M::UniformScaling)
@@ -802,8 +804,18 @@ function stage_residual_increment(residual, γW, mass_factorization::LinearAlgeb
     return _restructure_state(residual, γW * (mass_factorization \ _vec(residual)))
 end
 
+function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.Factorization)
+    flat_residual = _vec(residual)
+    T = promote_type(eltype(mass_factorization), eltype(flat_residual))
+    # Sparse LU requires a SuiteSparse-compatible right-hand side.
+    T <: Union{Float64, ComplexF64} || return nothing
+    increment = ldiv!(mass_factorization, Vector{T}(flat_residual))
+    return _restructure_state(residual, γW * increment)
+end
+
 function scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
     increment = stage_residual_increment(residual, γW, mass_matrix_solve)
+    increment === nothing && return nothing
     scaled = calculate_residuals(
         increment, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
     )
