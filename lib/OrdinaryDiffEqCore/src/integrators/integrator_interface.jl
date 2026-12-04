@@ -357,6 +357,7 @@ end
 function fill_grown_history_slots!(v, oldlen)
     v isa AbstractArray || return nothing
     length(v) > oldlen || return nothing
+    applicable(zero, eltype(v)) || return nothing
     fill!(view(v, (firstindex(v) + oldlen):lastindex(v)), zero(eltype(v)))
     return nothing
 end

@@ -3,7 +3,7 @@ using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqFunctionMap: FunctionMap
 using PreallocationTools: get_tmp
-using LinearAlgebra: I
+using LinearAlgebra: I, norm
 using SciMLOperators: FunctionOperator
 import OrdinaryDiffEqDifferentiation.DI
 
@@ -257,6 +257,32 @@ runSim(Rosenbrock23(autodiff = AutoFiniteDiff()))
     u_modified!(integrator, true)
     @test_nowarn step!(integrator)
     @test length(integrator.u) == 2
+end
+
+@testset "resize! with nested vector state" begin
+    function rhs!(du, u, p, t)
+        for j in eachindex(u)
+            du[j] = ones(length(u[j]))
+        end
+        return nothing
+    end
+
+    i = init(
+        ODEProblem(rhs!, [[1.0, 2.0], [3.0, 4.0]], (0.0, 1.0)), Euler();
+        dt = 0.125, save_everystep = false, internalnorm = (x, t) -> norm(x)
+    )
+    step!(i)
+    resize!(i, 3)
+    for c in SciMLBase.full_cache(i)
+        if c isa Vector{Vector{Float64}} && !isassigned(c, 3)
+            c[3] = zeros(3)
+        end
+    end
+    i.u[3] = [5.0, 6.0, 7.0]
+    derivative_discontinuity!(i, true)
+    solve!(i)
+    @test i.sol.retcode == ReturnCode.Success
+    @test i.u == [[2.0, 3.0], [4.0, 5.0], [5.875, 6.875, 7.875]]
 end
 
 # Grown history slots must be defined; leftover Array capacity is treated as poison.
