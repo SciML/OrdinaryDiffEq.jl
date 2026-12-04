@@ -12,6 +12,8 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
 
+can_accelerate_history(cache, alg) = true
+
 function OrdinaryDiffEqNonlinearSolve.compute_step!(
         fpsolver::FPSolver{<:NLAnderson, false},
         integrator::DDEIntegrator
@@ -21,11 +23,13 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
 
     # perform Anderson acceleration
     previter = iter - 1
-    if previter == aa_start
+    accelerate = previter > aa_start && can_accelerate_history(cache, current_history_alg(integrator))
+    if previter >= aa_start && !accelerate
         # update cached values for next step of Anderson acceleration
         cache.dzold = cache.dz
         cache.z₊old = integrator.u
-    elseif previter > aa_start
+        previter > aa_start && (cache.history = 0)
+    elseif accelerate
         # actually perform Anderson acceleration
         integrator.u = OrdinaryDiffEqNonlinearSolve.anderson(integrator.u, cache)
         integrator.stats.nsolve += 1
@@ -36,7 +40,7 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
         advance_ode_integrator!(integrator)
     else
         # force recomputation of all interpolation data if Anderson acceleration was performed
-        update_ode_integrator!(integrator, previter > aa_start)
+        update_ode_integrator!(integrator, accelerate)
     end
 
     # compute next step
@@ -52,11 +56,13 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
 
     # perform Anderson acceleration
     previter = iter - 1
-    if previter == aa_start
+    accelerate = previter > aa_start && can_accelerate_history(cache, current_history_alg(integrator))
+    if previter >= aa_start && !accelerate
         # update cached values for next step of Anderson acceleration
         @.. cache.dzold = cache.dz
         @.. cache.z₊old = integrator.u
-    elseif previter > aa_start
+        previter > aa_start && (cache.history = 0)
+    elseif accelerate
         # actually perform Anderson acceleration
         OrdinaryDiffEqNonlinearSolve.anderson!(integrator.u, cache)
         integrator.stats.nsolve += 1
@@ -67,12 +73,14 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
         advance_ode_integrator!(integrator)
     else
         # force recomputation of all interpolation data if Anderson acceleration was performed
-        update_ode_integrator!(integrator, previter > aa_start)
+        update_ode_integrator!(integrator, accelerate)
     end
 
     # compute next step
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
+
+history_residual(residual, integrator, alg) = residual
 
 function compute_step_fixedpoint!(
         fpsolver::FPSolver{
@@ -86,7 +94,7 @@ function compute_step_fixedpoint!(
     ode_integrator = integrator.integrator
 
     # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
 
     # compute residuals
     dz = integrator.u .- ode_integrator.u
@@ -101,7 +109,8 @@ function compute_step_fixedpoint!(
         cache.dz = dz
     end
 
-    return opts.internalnorm(atmp, t)
+    residual = opts.internalnorm(atmp, t)
+    return history_residual(residual, integrator, current_history_alg(integrator))
 end
 
 function compute_step_fixedpoint!(
@@ -117,7 +126,7 @@ function compute_step_fixedpoint!(
     ode_integrator = integrator.integrator
 
     # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
 
     # compute residuals
     @.. dz = integrator.u - ode_integrator.u
@@ -126,7 +135,7 @@ function compute_step_fixedpoint!(
         opts.abstol, opts.reltol, opts.internalnorm, t
     )
 
-    residual = opts.internalnorm(atmp, t)
+    residual = history_residual(opts.internalnorm(atmp, t), integrator, current_history_alg(integrator))
     @SciMLMessage(
         lazy"Fixed-point iteration residual = $residual at t = $t",
         opts.verbose, :residual_control

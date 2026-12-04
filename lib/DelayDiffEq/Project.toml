@@ -26,10 +26,12 @@ SymbolicIndexingInterface = "2efcf032-c050-4f8e-a9bb-153293bab1f5"
 
 [weakdeps]
 DiffEqNoiseProcess = "77a26b50-5914-5dd7-bc55-306e6241c503"
+OrdinaryDiffEqSSPRK = "669c94d9-1f4b-4b64-b377-1aa079aa2388"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StochasticDiffEqCore = "19c5a474-6cd1-4a5f-be79-46dc34e54d7f"
 
 [extensions]
+DelayDiffEqOrdinaryDiffEqSSPRKExt = "OrdinaryDiffEqSSPRK"
 DelayDiffEqStochasticDiffEqCoreExt = ["StochasticDiffEqCore", "DiffEqNoiseProcess", "Random"]
 
 [sources]
