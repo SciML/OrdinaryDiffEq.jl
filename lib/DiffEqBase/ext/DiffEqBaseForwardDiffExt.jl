@@ -168,7 +168,11 @@ end
 function covers_iip_signatures(
         w::FunctionWrappersWrappers.FunctionWrappersWrapper, inputs::Tuple, ::Val{CS}
     ) where {CS}
-    return all(S -> DiffEqBase._has_signature(w, S), _iip_signatures(inputs, Val(CS)))
+    primal, jacobian, time_derivative, jacobian_and_time = _iip_signatures(inputs, Val(CS))
+    return DiffEqBase._has_signature(w, primal) &&
+        DiffEqBase._has_signature(w, jacobian) &&
+        DiffEqBase._has_signature(w, time_derivative) &&
+        DiffEqBase._has_signature(w, jacobian_and_time)
 end
 
 # Opaque-p variant of the 3-arg wrapfun_iip: same matrix of (du, u, p, t)

@@ -1053,14 +1053,14 @@ function promote_f(
     if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
         f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
     end
-    if _is_reusable_wrapper_candidate(f, u0, Val(specialize))
+    rewrap = _is_reusable_wrapper_candidate(f, u0, Val(specialize))
+    if rewrap
         if !(isinplace(f) && _supports_auto_wrapping(u0, t) && hasdualpromote(u0, t))
             return (f, p_out)
         end
         covers_iip_signatures(f.f, (u0, u0, p_out, t), Val(CS)) && return (f, p_out)
-        f = unwrapped_f(f)
     end
-    despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
+    despecialize && (rewrap || !_is_concretized(f)) && (f = _despecialize_auxiliary_functions(f))
     # Stochastic implicit methods use function-derived ForwardDiff tags that cannot be
     # represented by the fixed dual signatures installed below.
     f isa SDEFunction && return (f, p_out)
@@ -1098,7 +1098,7 @@ function promote_f(
 
     if !wrap_path ||
             (
-            despecialize && !(f isa SDEFunction) &&
+            despecialize && !rewrap && !(f isa SDEFunction) &&
                 f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
         ) ||
             (
@@ -1189,7 +1189,8 @@ function promote_f(
     wrapped_iip = if opaque
         wrapfun_iip_opaque(f.f, P, (u0, u0, p, t), Val(CS))
     else
-        rhs = despecialize ? ParameterDespecializationWrapper(f.f) : f.f
+        rhs = rewrap ? unwrapped_f(f.f) : f.f
+        rhs = despecialize ? ParameterDespecializationWrapper(rhs) : rhs
         wrapfun_iip(rhs, (u0, u0, p_out, t), Val(CS))
     end
     promoted_p = opaque ? RespecializeParams.pack_auto(p) : p_out

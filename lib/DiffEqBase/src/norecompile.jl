@@ -37,9 +37,8 @@ end
 # 3-arg fallback: when ForwardDiff extension is not loaded, ignore chunk size
 wrapfun_iip(ff, inputs, ::Val) = wrapfun_iip(ff, inputs)
 
-_signature(::FunctionWrapper{R, A}) where {R, A} = A
 function _has_signature(w::FunctionWrappersWrappers.FunctionWrappersWrapper, ::Type{S}) where {S}
-    return any(fw -> _signature(fw) === S, w.fw)
+    return any(signature -> signature === S, FunctionWrappersWrappers.wrapped_signatures(w))
 end
 
 # Whether the wrapper `w` has every signature that `wrapfun_iip(ff, inputs, Val(CS))`
