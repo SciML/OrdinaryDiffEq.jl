@@ -27,13 +27,17 @@ EXPRK_KRYLOV_ARNOLDI_HELP = """
 """
 
 EXPRK_KRYLOV_HELP = """
-    - `krylov`: Determines whether Krylov approximation or operator caching is used, the latter only available for semilinear problems.
-        `krylov=true` is much faster for larger systems and is thus recommended whenever there are >100 ODEs.
+    - `krylov`: `false` (the default) caches exponential operators for a split problem with constant linear coefficients.
+        `true` uses Krylov approximation, which is recommended for large systems.
+        `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state.
+        It uses caching for concretizable split operators, including constant scalar split operators.
+        Use `false` to cache a constant custom operator that supports matrix conversion but does not declare `has_concretization`.
     """ * EXPRK_KRYLOV_ARNOLDI_HELP
 
 EXPRK6S16_KRYLOV_HELP = """
-    - `krylov`: Krylov mode computes φ-function actions with matrix-vector products.
-        Cached mode requires a `SplitODEProblem` and reuses the precomputed operators.
+    - `krylov`: `false` (the default) caches exponential operators and requires a `SplitODEProblem`.
+        `true` computes φ-function actions with Krylov matrix-vector products.
+        `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state, and caching for concretizable or scalar split operators.
         Performance depends on operator structure and the number of steps.
     """ * EXPRK_KRYLOV_ARNOLDI_HELP
 
@@ -76,10 +80,10 @@ for (Alg, Description, Ref) in [
             iop = 0,
             """
         )
-        struct $Alg{StepLimiter, AD, CJ} <:
+        struct $Alg{StepLimiter, AD, CJ, K <: Union{Bool, Val{:auto}}} <:
             OrdinaryDiffEqExponentialAlgorithm
             step_limiter!::StepLimiter
-            krylov::Bool
+            krylov::K
             m::Int
             iop::Int
             autodiff::AD
@@ -96,6 +100,11 @@ for (Alg, Description, Ref) in [
         )
         autodiff = _fixup_ad(autodiff)
         step_limiter = _resolve_step_limiter_keyword(step_limiter, kwargs)
+        krylov = if krylov === :auto || krylov isa Val{:auto}
+            Val(:auto)
+        else
+            convert(Bool, krylov)
+        end
 
         return $Alg(
             step_limiter,
