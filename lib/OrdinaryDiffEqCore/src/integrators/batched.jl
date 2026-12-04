@@ -24,7 +24,7 @@ column. `t` and `dt` are [`BatchTime`](@ref) values. `active` identifies columns
 participating in the trial. A step method can set individual entries of `failed`
 when it cannot compute a trial. Use `set_EEst!` to provide one error per column.
 """
-struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, M} <:
+struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, A, M} <:
     SciMLBase.AbstractODEIntegrator{Alg, true, U, T}
     alg::Alg
     u::U
@@ -35,7 +35,7 @@ struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, M} <:
     p::P
     opts::O
     controller_cache::E
-    active::M
+    active::A
     failed::M
     stats::SciMLBase.DEStats
 end
@@ -105,14 +105,15 @@ end
 
 Advance one integrator with independent adaptive trajectories in the columns of
 `u0`. `f` accepts the full state and a [`BatchTime`](@ref), and `t0` and `tf`
-are vectors on the same backend as `u0`. `dt` is a scalar or vector of initial
-step magnitudes. An omitted `dt` starts each trajectory at one hundredth of its
-interval. Each column uses the algorithm's default PI controller.
+are vectors on the same backend as `u0`. Full-batch callbacks receive the last
+accepted time for each inactive column. `dt` is a scalar or vector of initial
+step magnitudes. An omitted `dt` starts each trajectory at one hundredth of
+its interval. Each column uses the algorithm's default PI controller.
 
 The optional `observer(integrator, accepted, targets)` runs after each trial.
 It can read accepted states from `integrator.uprev` and set the next physical
 stop of each accepted column in `targets`. The next stop must advance toward
-`tf` and may equal `tf`. `targets` defaults to a copy of `tf`. The optional
+`tf` and may equal `tf`. `targets` defaults to a writable copy of `tf`. The optional
 `active` and `failed` masks are updated in place and may be shared with the
 batched RHS.
 
@@ -122,7 +123,7 @@ Return the final accepted `u` and `t`, per-column `naccept`, `nreject`, and
 function solve_batched(
         f, alg, u0::AbstractMatrix, p, t0::AbstractVector{T}, tf::AbstractVector{T};
         dt = nothing, abstol = 1.0e-6, reltol = 1.0e-3, dtmin = zero(T),
-        dtmax = T(Inf), maxiters::Integer = 100_000, targets = copy(tf),
+        dtmax = T(Inf), maxiters::Integer = 100_000, targets = copyto!(similar(tf), tf),
         active = similar(t0, Bool), failed = similar(active), observer = nothing, linsolve = nothing
     ) where {T <: AbstractFloat}
     isempty(u0) && throw(ArgumentError("Batched ODE states must be nonempty."))
@@ -136,7 +137,7 @@ function solve_batched(
     dt isa AbstractVector && length(dt) != length(t0) &&
         throw(DimensionMismatch("Pass one initial step size per trajectory."))
 
-    t = copy(t0)
+    t = copyto!(similar(t0), t0)
     span = tf .- t
     direction = sign.(span)
     proposed = similar(t)
@@ -191,7 +192,7 @@ function solve_batched(
         @. next_t = batch_trial_time(t, targets, proposed, direction, T(dtmax))
         @. retcode = ifelse(active & (next_t == t), ReturnCode.DtLessThanMin, retcode)
         @. active = active & (next_t != t)
-        @. step = ifelse(active, next_t - t, one(T))
+        @. step = ifelse(active, next_t - t, zero(T))
         fill!(failed, false)
         perform_step!(integrator, cache)
 

@@ -98,7 +98,8 @@ function perform_step!(integrator::BatchedODEIntegrator, cache::BatchedRodasCach
     (; gamma, btilde) = tab
 
     dt_row = Base.broadcastable(dt)
-    @. inv_dt = inv(dt_row)
+    active_row = transpose(active)
+    @. inv_dt = inv(ifelse(active_row, dt_row, one(gamma)))
     fill!(W, zero(eltype(W)))
     f.jac(W, uprev, p, t)
     @. diagonal -= inv_dt / gamma

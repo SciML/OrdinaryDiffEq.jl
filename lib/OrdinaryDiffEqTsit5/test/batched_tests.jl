@@ -36,3 +36,75 @@ end
     @test issorted(grids[4]; rev = true)
     @test sol.t == [1.0, 1.0, 0.5, 0.0]
 end
+
+@testset "Batch clocks and masks" begin
+    function unit_rhs!(du, u, p, t)
+        fill!(du, 1)
+        return nothing
+    end
+
+    @testset "Inactive clocks with final time $short_stop" for short_stop in (0.03, 0.0)
+        function bounded_rhs!(du, u, final, t)
+            all((0 .<= t.values) .& (t.values .<= final)) ||
+                error("RHS times $(t.values) outside column intervals ending at $final")
+            return unit_rhs!(du, u, final, t)
+        end
+
+        tf = [short_stop, 1.0]
+        sol = solve_batched(ODEFunction(bounded_rhs!), Tsit5(), zeros(1, 2), tf, zeros(2), tf; dt = 0.05)
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.t == tf
+        @test isapprox(vec(sol.u), tf; atol = 8eps(Float64), rtol = 0)
+    end
+
+    @testset "Range clocks" begin
+        t0 = range(0.0, 0.2; length = 3)
+        tf = [0.3, 0.4, 0.5]
+        sol = solve_batched(ODEFunction(unit_rhs!), Tsit5(), zeros(1, 3), nothing, t0, tf)
+        @test sol.retcode == fill(ReturnCode.Success, 3)
+        @test sol.t == tf
+        @test isapprox(vec(sol.u), tf .- t0; atol = 8eps(Float64), rtol = 0)
+    end
+
+    @testset "Range targets" begin
+        tf = range(0.3, 0.4; length = 2)
+        accepted_times = Float64[]
+        intermediate = 0.125
+        function observe(integrator, accepted, targets)
+            accepted[1] || return nothing
+            push!(accepted_times, integrator.t.values[1])
+            targets[1] = last(accepted_times) < intermediate ? intermediate : tf[1]
+            return nothing
+        end
+
+        sol = solve_batched(
+            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, zeros(2), tf;
+            dt = 0.05, observer = observe
+        )
+        @test intermediate in accepted_times
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.t == tf
+        @test isapprox(vec(sol.u), tf; atol = 8eps(Float64), rtol = 0)
+    end
+
+    @testset "Independent mask types" begin
+        active = trues(2)
+        failed = fill(false, 2)
+        observed = Ref(false)
+        function observe(integrator, accepted, targets)
+            @test integrator.active === active
+            @test integrator.failed === failed
+            observed[] = true
+            return nothing
+        end
+
+        tf = [0.3, 0.4]
+        sol = solve_batched(
+            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, zeros(2), tf;
+            dt = 0.05, active, failed, observer = observe
+        )
+        @test observed[]
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test !any(active)
+    end
+end
