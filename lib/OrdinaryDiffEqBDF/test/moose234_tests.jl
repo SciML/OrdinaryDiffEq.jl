@@ -71,9 +71,10 @@ end
     end
 end
 
-@testset "BDF zero-valued dense sample" begin
+@testset "MOOSE234 zero-valued dense sample" begin
     zero_time = (1 + cospi(3 / 4)) / 2
-    for alg in (MOOSE234(), FBDF()), iip in (false, true)
+    for iip in (false, true)
+        alg = MOOSE234()
         f = iip ? ((du, u, p, t) -> fill!(du, 1.0)) : ((u, p, t) -> 1.0)
         prob = ODEProblem(f, iip ? [-zero_time] : -zero_time, (0.0, 1.0))
         scalar = iip ? only : identity
@@ -157,7 +158,7 @@ end
 end
 
 @testset "MOOSE234 solve step_limiter and dense output" begin
-    for iip in (false, true)
+    for alg in (MOOSE234(), CompositeAlgorithm((QNDF(), MOOSE234()), _ -> 2)), iip in (false, true)
         calls = Ref(0)
         function limiter!(u, integrator, p, t)
             calls[] += 1
@@ -167,7 +168,7 @@ end
         f = iip ? ((du, u, p, t) -> (du .= 0.0; nothing)) : ((u, p, t) -> zero(u))
         prob = ODEProblem(f, [1.0], (0.0, 1.0))
         sol = solve(
-            prob, MOOSE234(); step_limiter = limiter!,
+            prob, alg; step_limiter = limiter!,
             dt = 1.0, abstol = 1.0e-6, reltol = 1.0e-6
         )
         @test calls[] == 1

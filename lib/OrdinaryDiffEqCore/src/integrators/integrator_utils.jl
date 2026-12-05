@@ -479,11 +479,13 @@ end
 end
 
 # Skip saveat at tspan end when save_end=false.
-# ODE: skip saving at tspan[2] when save_end=false.
+# ODE: use the active endpoint, including after reinit!.
 # SDE: always save at explicit saveat times (never skip).
+@inline _get_tspan_end(integrator::ODEIntegrator) = integrator.tspan_end
+@inline _get_tspan_end(integrator) = integrator.sol.prob.tspan[2]
 function skip_saveat_at_tspan_end(integrator, curt)
-    return isnothing(_get_W(integrator)) && curt == integrator.sol.prob.tspan[2] &&
-        !integrator.opts.save_end
+    return isnothing(_get_W(integrator)) && !integrator.opts.save_end &&
+        curt == _get_tspan_end(integrator)
 end
 
 # Save dense output when saving at exact time t.
@@ -576,6 +578,12 @@ function final_progress(integrator)
     )
 end
 
+@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
+function _saveat_admits_endpoint(saveat, t)::Bool
+    return saveat isa Number || t ∈ saveat || isempty(saveat)
+end
+
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
             (
@@ -583,10 +591,8 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    integrator.opts.saveat_cache isa Number ||
-                    integrator.t ∈ integrator.opts.saveat_cache ||
-                    integrator.t == integrator.sol.prob.tspan[2] ||
-                    isempty(integrator.opts.saveat_cache)
+                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    integrator.t == _get_tspan_end(integrator)
             )
         )
         integrator.saveiter += 1
@@ -633,8 +639,30 @@ function finalize_endpoint!(integrator)
     end
 end
 
+@inline function refresh_step_limiter_interpolation!(integrator)
+    if integrator.opts.calck && integrator.opts.step_limiter! !== trivial_limiter! &&
+            get_current_needs_step_limiter_interpolation_refresh(integrator.alg, integrator.cache)
+        ode_addsteps!(integrator, integrator.f, true, false, false)
+    end
+    return nothing
+end
+
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
+
+"""
+    finalize_step!(integrator, cache, accepted)
+
+Commit or restore algorithm state staged by [`perform_step!`](@ref) according to
+the integrator's acceptance decision. The default implementation does nothing.
+Composite caches forward the decision to the active cache.
+
+The integrator calls this hook once per completed attempt, with the attempted
+timestep still in `integrator.dt` and before step limiters and callbacks.
+Algorithms that set `integrator.force_stepfail` must restore their own state
+before returning from `perform_step!`.
+"""
+@inline finalize_step!(integrator, cache, accepted) = nothing
 
 function _loopfooter!(integrator)
     loopfooter_reset!(integrator)
@@ -662,6 +690,7 @@ function _loopfooter!(integrator)
             integrator.opts.force_dtmin &&
                 abs(integrator.dt) <= timedepentdtmin(integrator)
         )
+        finalize_step!(integrator, integrator.cache, integrator.accept_step)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
@@ -685,15 +714,13 @@ function _loopfooter!(integrator)
             end
             calc_dt_propose!(integrator, dtnew)
             integrator.dt = accepted_dt
-            if integrator.opts.calck && integrator.opts.step_limiter! !== trivial_limiter! &&
-                    get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
-                ode_addsteps!(integrator, integrator.f, true, false, false)
-            end
+            refresh_step_limiter_interpolation!(integrator)
             handle_callbacks!(integrator)
         else # Reject
             increment_reject!(integrator.stats)
         end
     elseif !integrator.opts.adaptive #Not adaptive
+        finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
@@ -701,10 +728,7 @@ function _loopfooter!(integrator)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
-        if integrator.opts.calck && integrator.opts.step_limiter! !== trivial_limiter! &&
-                get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
-            ode_addsteps!(integrator, integrator.f, true, false, false)
-        end
+        refresh_step_limiter_interpolation!(integrator)
         handle_callbacks!(integrator)
     end
     if integrator.opts.progress && integrator.iter % integrator.opts.progress_steps == 0
@@ -773,7 +797,8 @@ function loopfooter_reset!(integrator)
     # This is set to true if derivative_discontinuity requires callback FSAL reset
     # But not set to false when reset so algorithms can check if reset occurred
     integrator.reeval_fsal = false
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 # Handle force_stepfail in adaptive mode: reduce dt after Newton failure.
@@ -786,7 +811,8 @@ handle_force_stepfail!(integrator) = post_newton_controller!(integrator, integra
 Increment the accepted-step counter `stats.naccept` by one.
 """
 function increment_accept!(stats)
-    return stats.naccept += 1
+    stats.naccept += 1
+    return
 end
 
 """
@@ -795,7 +821,8 @@ end
 Increment the rejected-step counter `stats.nreject` by one.
 """
 function increment_reject!(stats)
-    return stats.nreject += 1
+    stats.nreject += 1
+    return
 end
 
 
@@ -1153,7 +1180,9 @@ function handle_callbacks!(integrator)
     if !isempty(continuous_callbacks)
         time, upcrossing, event_occurred, event_idx, idx, counter =
         if continuous_callbacks isa AbstractVector
-            DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks)
+            DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks, Val(true))::Tuple{
+                typeof(integrator.t), Int8, Bool, Int, Int, Int,
+            }
         else
             DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks...)
         end

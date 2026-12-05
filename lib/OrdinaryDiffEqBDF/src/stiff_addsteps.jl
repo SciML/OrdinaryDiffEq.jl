@@ -78,6 +78,8 @@ end
 #   2. Resampling at fixed Chebyshev nodes via _resample_at_chebyshev!
 ####################################################################
 
+needs_step_limiter_interpolation_refresh(::MOOSE234) = true
+
 function initialize_bdf_interpolation!(integrator, sample)
     integrator.kshortsize = 1
     resize!(integrator.k, 1)

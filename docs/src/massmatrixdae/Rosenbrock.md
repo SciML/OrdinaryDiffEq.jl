@@ -28,7 +28,7 @@ These methods are recommended for:
   - **DAEs with moderate nonlinearity** where W-methods are efficient
   - **Electrical circuits** and **mechanical systems** with constraints
 
-!!! warn
+!!! warning
     
     In order to use OrdinaryDiffEqRosenbrock with DAEs that require a non-trivial
     consistent initialization, a nonlinear solver is required and thus
