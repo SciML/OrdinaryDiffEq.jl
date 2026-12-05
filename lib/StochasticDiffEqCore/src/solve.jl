@@ -423,14 +423,7 @@ function _sde_init(
             if u isa SArray
                 rand_prototype = zero(u)
             else
-                rand_prototype = (u .- u) ./ sqrt(oneunit(t))
-                if prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
-                        isinplace(prob) && u isa Array &&
-                        !ArrayInterface.can_setindex(rand_prototype) &&
-                        typeof(SciMLBase.unitfulvalue(t)) === typeof(t) &&
-                        typeof(SciMLBase.unitfulvalue(dt)) === typeof(dt)
-                    rand_prototype = ArrayInterface.untracked_zero(rand_prototype)
-                end
+                rand_prototype = ArrayInterface.untracked_zero(u) ./ sqrt(oneunit(t))
             end
         elseif prob isa SciMLBase.AbstractSDEProblem
             if issparse(u) || issparse(noise_rate_prototype)

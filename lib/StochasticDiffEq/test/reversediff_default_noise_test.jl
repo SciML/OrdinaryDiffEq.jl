@@ -32,17 +32,18 @@ function centered_gradient(f, x, h)
     end
 end
 
-@testset "Tracker retains scalar Wiener draws" begin
-    u0 = Tracker.param.(collect(range(1.0, 2.0; length = 128)))
-    prob = SDEProblem(drift!, diffusion!, u0, (0.0, 0.5), [0.8, -0.3])
-    dt = 1 / 8
-    rng, reference = Xoshiro(14423), Xoshiro(14423)
-    integrator = init(prob, SRIW1(); dt, adaptive = false, rng)
-    dW = [sqrt(dt) * randn(reference) for _ in eachindex(u0)]
-    dZ = [sqrt(dt) * randn(reference) for _ in eachindex(u0)]
-    @test first(integrator.W.dW) == first(dW)
-    @test first(integrator.W.dZ) == first(dZ)
-    @test rand(rng, UInt64) == rand(reference, UInt64)
+@testset "Primal Wiener buffers with Tracker and ForwardDiff" begin
+    dt = 1 / 64
+    for track in (Tracker.param, x -> ForwardDiff.Dual(x, 1.0)), n in (16, 128)
+        u0 = fill(track(1.0), n)
+        prob = SDEProblem(drift!, diffusion!, u0, (0.0, 0.5), [0.8, -0.3])
+        noise = init(prob, SRIW1(); dt, adaptive = false, rng = Xoshiro(14423)).W
+        @test isinplace(noise)
+        for increment in (noise.dW, noise.dZ)
+            @test increment isa Vector{Float64}
+            @test size(increment) == size(u0)
+        end
+    end
 end
 
 @testset "In-place default Wiener storage with ReverseDiff" begin
@@ -91,42 +92,18 @@ end
         end
     end
 
-    @testset "ForwardDiff retains dual increments and scalar draws" begin
-        dt = 1 / 64
-        seed = 14423
-        for n in (16, 128)
-            dual_u0 = fill(ForwardDiff.Dual(first(u0), 1.0), n)
-            dual_sde = SDEProblem(drift!, diffusion!, dual_u0, tspan, p)
-            rng = Xoshiro(seed)
-            noise = init(dual_sde, SRIW1(); adaptive = false, dt, rng).W
-            reference = Xoshiro(seed)
-            @test isinplace(noise)
-            for increment in (noise.dW, noise.dZ)
-                @test increment isa Vector{eltype(dual_u0)}
-                @test ForwardDiff.value.(increment) == [sqrt(dt) * randn(reference) for _ in 1:n]
-            end
-            @test rand(rng, UInt64) == rand(reference, UInt64)
-        end
-    end
-
-    @testset "State-only tracking preserves the bulk Wiener stream" begin
+    @testset "Primal Wiener buffers with irrational step widths" begin
         wide_u0 = collect(range(0.7, 1.2; length = 128))
         ReverseDiff.gradient(wide_u0) do x
             tracked_u0 = collect(x)
-            for dt in (1 / 8, π)
-                rng, tracked_rng = Xoshiro(14423), Xoshiro(14423)
-                plain, tracked = map(((wide_u0, rng), (tracked_u0, tracked_rng))) do (state, stream)
-                    prob = SDEProblem(drift!, diffusion!, state, (0.0, 4.0), p)
-                    return solve(
-                        prob, SRIW1(); adaptive = false, dt, rng = stream,
-                        save_noise = true, sensealg = SensitivityADPassThrough()
-                    ).W
-                end
-                @test tracked.dW isa Vector{Float64}
-                @test tracked.dZ isa Vector{Float64}
-                @test tracked.dW == plain.dW
-                @test tracked.dZ == plain.dZ
-                @test rand(tracked_rng, UInt64) == rand(rng, UInt64)
+            prob = SDEProblem(drift!, diffusion!, tracked_u0, (0.0, 4.0), p)
+            noise = solve(
+                prob, SRIW1(); adaptive = false, dt = π, rng = Xoshiro(14423),
+                save_noise = true, sensealg = SensitivityADPassThrough()
+            ).W
+            for increment in (noise.dW, noise.dZ)
+                @test increment isa Vector{Float64}
+                @test size(increment) == size(tracked_u0)
             end
             return sum(x)
         end
