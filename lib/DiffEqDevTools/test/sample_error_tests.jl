@@ -102,9 +102,37 @@ function replay_sample_error(endpoints)
     )
 end
 
+@testset "Float32 replay coordinate order" begin
+    v = [1.0f0; fill(2.0f0^-12, 65_535)]
+    expected = 1.96 * sqrt(2 * (1 + 65_535 * 2.0^-24))
+    for sample in (v, reverse(v))
+        @test replay_sample_error([-sample, sample]) ≈ expected rtol = 8eps(Float32)
+    end
+end
+
 @testset "Float16 replay" begin
     endpoints = repeat(Float16[-1, 1], 500)
     @test replay_sample_error(endpoints) ≈ 1.96 * sqrt(1000 / 999) atol = 2eps(Float16) rtol = 0
+end
+
+@testset "Float16 replay derivatives" begin
+    @testset "Wide vectors" begin
+        endpoints = repeat([fill(Float16(-0.25), 256), fill(Float16(0.25), 256)], 128)
+        slope = ForwardDiff.derivative(s -> replay_sample_error(map(x -> s * x, endpoints)), Float16(1))
+        expected = 1.96 * sqrt(256^2 / 255) / 4
+        @test isfinite(slope)
+        @test slope ≈ expected rtol = 4eps(Float16)
+    end
+    @testset "Scalars" begin
+        slope = ForwardDiff.derivative(Float16(1)) do s
+            a = Float16(1 / 64) + Float16(2048) * (s - Float16(1))
+            b = oftype(a, 1 / 128)
+            return replay_sample_error([-a, a, -b, b])
+        end
+        expected = 1.96 * 2048 * sqrt(2 / (3 * 1.25))
+        @test isfinite(slope)
+        @test slope ≈ expected rtol = 4eps(Float16)
+    end
 end
 
 @testset "BigFloat replay" begin

@@ -1259,13 +1259,25 @@ function get_sample_errors(
         map(i -> sample_error(numruns[i]), 1:length(numruns))
 end
 
+function _sample_mean_type(::Type{T}) where {T}
+    # Keep exact arithmetic for the shift when the sample type is exact.
+    promote_type(T, Float16) === T || return T
+    S = promote_type(T, Float32)
+    return isconcretetype(S) ? S : T
+end
+
 _widen_sample_mean(x) = x
-_widen_sample_mean(x::Union{Float16, Complex{Float16}}) = widen(x)
-_widen_sample_mean(x::AbstractArray{<:Union{Float16, Complex{Float16}}}) = widen.(x)
+_widen_sample_mean(x::T) where {T <: Number} = convert(_sample_mean_type(T), x)
+function _widen_sample_mean(x::AbstractArray{T}) where {T <: Number}
+    S = _sample_mean_type(T)
+    return S === T ? x : map(value -> convert(S, value), x)
+end
 
 _scaled_sample_abs2(x::Number, scale) = abs2(x / scale)
+_scaled_sample_abs2(x::Union{Float32, Complex{Float32}}, scale::Float32) = abs2(widen(x / scale))
 function _scaled_sample_abs2(x, scale)
-    return sum(value -> _scaled_sample_abs2(value, scale), x; init = zero(one(scale)))
+    isempty(x) && return zero(one(scale))
+    return sum(value -> _scaled_sample_abs2(value, scale), x)
 end
 
 function _sample_mean_spread(means)
