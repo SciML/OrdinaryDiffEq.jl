@@ -64,7 +64,10 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
+        linres = dolinsolve(
+            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
+            mass_matrix, factorization_workspace = cache.linsolve.A
+        )
     end
 
     vecu = _vec(linres.u)
@@ -179,7 +182,10 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
+        linres = dolinsolve(
+            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
+            mass_matrix, factorization_workspace = cache.linsolve.A
+        )
     end
 
     vecu = _vec(linres.u)
@@ -785,7 +791,10 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
+        linres = dolinsolve(
+            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
+            mass_matrix, factorization_workspace = cache.linsolve.A
+        )
     end
 
     @.. $(_vec(ks[1])) = -linres.u

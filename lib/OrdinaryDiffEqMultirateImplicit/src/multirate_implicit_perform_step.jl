@@ -232,7 +232,10 @@ function perform_step!(integrator, cache::MREILCache, repeat_step = false)
                 @.. broadcast = false linsolve_tmp = -(k_slow + k_fast)
                 linres = if refactorize
                     refactorize = false
-                    dolinsolve(integrator, cache.linsolve; A = W, b = _vec(linsolve_tmp))
+                    dolinsolve(
+                        integrator, cache.linsolve; A = W, b = _vec(linsolve_tmp),
+                        mass_matrix = f.mass_matrix, factorization_workspace = cache.linsolve.A
+                    )
                 else
                     dolinsolve(integrator, cache.linsolve; b = _vec(linsolve_tmp))
                 end
