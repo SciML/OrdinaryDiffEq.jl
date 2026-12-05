@@ -2,6 +2,8 @@
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
+FBDF sizes consecutive order-one steps from the local error estimate, limits step growth to `qmax_first_step` after the first step and to `qmax` after that (none after a rejected attempt), and predicts a retried first step from `uprev` (#5003); FBDF step sequences and numerical results change.
+
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes
 
 This release bumps to **SciMLBase v3**, **RecursiveArrayTools v4**, and includes breaking changes across **DiffEqBase**, **OrdinaryDiffEqCore**, and all solver sublibraries. It also coincides with the **DifferentialEquations.jl v8** umbrella release, which is itself a breaking change to the user-facing meta-package.

@@ -1295,6 +1295,7 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
+    cache.nreject_at_accept = integrator.stats.nreject
     return
 end
 
@@ -1323,7 +1324,9 @@ function perform_step!(
         end
         u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     else
-        u₀ = u
+        # First step after a (re)start. `integrator.u` is not reset on a rejected step,
+        # so it may hold the rejected trial solution: predict from `uprev`.
+        u₀ = uprev
     end
     markfirststage!(nlsolver)
 
@@ -1543,6 +1546,7 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
+    cache.nreject_at_accept = integrator.stats.nreject
     return
 end
 
@@ -1567,7 +1571,9 @@ function perform_step!(
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     else
-        @.. broadcast = false u₀ = u
+        # First step after a (re)start. `integrator.u` is not reset on a rejected step,
+        # so it may hold the rejected trial solution: predict from `uprev`.
+        @.. broadcast = false u₀ = uprev
     end
     markfirststage!(nlsolver)
     @.. broadcast = false nlsolver.z = u₀
