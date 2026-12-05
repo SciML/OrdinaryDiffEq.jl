@@ -479,11 +479,13 @@ end
 end
 
 # Skip saveat at tspan end when save_end=false.
-# ODE: skip saving at tspan[2] when save_end=false.
+# ODE: use the active endpoint, including after reinit!.
 # SDE: always save at explicit saveat times (never skip).
+@inline _get_tspan_end(integrator::ODEIntegrator) = integrator.tspan_end
+@inline _get_tspan_end(integrator) = integrator.sol.prob.tspan[2]
 function skip_saveat_at_tspan_end(integrator, curt)
-    return isnothing(_get_W(integrator)) && curt == integrator.sol.prob.tspan[2] &&
-        !integrator.opts.save_end
+    return isnothing(_get_W(integrator)) && !integrator.opts.save_end &&
+        curt == _get_tspan_end(integrator)
 end
 
 # Save dense output when saving at exact time t.
@@ -576,6 +578,12 @@ function final_progress(integrator)
     )
 end
 
+@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
+function _saveat_admits_endpoint(saveat, t)::Bool
+    return saveat isa Number || t ∈ saveat || isempty(saveat)
+end
+
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
             (
@@ -583,10 +591,8 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    integrator.opts.saveat_cache isa Number ||
-                    integrator.t ∈ integrator.opts.saveat_cache ||
-                    integrator.t == integrator.sol.prob.tspan[2] ||
-                    isempty(integrator.opts.saveat_cache)
+                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    integrator.t == _get_tspan_end(integrator)
             )
         )
         integrator.saveiter += 1
@@ -636,6 +642,20 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
+"""
+    finalize_step!(integrator, cache, accepted)
+
+Commit or restore algorithm state staged by [`perform_step!`](@ref) according to
+the integrator's acceptance decision. The default implementation does nothing.
+Composite caches forward the decision to the active cache.
+
+The integrator calls this hook once per completed attempt, with the attempted
+timestep still in `integrator.dt` and before step limiters and callbacks.
+Algorithms that set `integrator.force_stepfail` must restore their own state
+before returning from `perform_step!`.
+"""
+@inline finalize_step!(integrator, cache, accepted) = nothing
+
 function _loopfooter!(integrator)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
@@ -662,6 +682,7 @@ function _loopfooter!(integrator)
             integrator.opts.force_dtmin &&
                 abs(integrator.dt) <= timedepentdtmin(integrator)
         )
+        finalize_step!(integrator, integrator.cache, integrator.accept_step)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
@@ -690,6 +711,7 @@ function _loopfooter!(integrator)
             increment_reject!(integrator.stats)
         end
     elseif !integrator.opts.adaptive #Not adaptive
+        finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
