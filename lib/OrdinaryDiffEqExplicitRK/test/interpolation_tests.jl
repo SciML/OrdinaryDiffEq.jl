@@ -142,6 +142,62 @@ end
     @test all(==(1), sol.alg_choice)
 end
 
+@testset "FSAL stiffness estimate with an exact rational state (#5134)" begin
+    # The stationary second component gives 0//1 for both differences, which must
+    # contribute zero instead of throwing. The trapezoid rule as a three-stage FSAL
+    # tableau has its last two stages at the same time, like Tsit5.
+    Q = Rational{BigInt}
+    trapezoid = DiffEqBase.ExplicitRKTableau(
+        Q[0 0 0; 1 0 0; 1 // 2 1 // 2 0], Q[0, 1, 1], Q[1 // 2, 1 // 2, 0], 2;
+        fsal = true, stability_size = 2
+    )
+    prob = ODEProblem((u, p, t) -> -u, Q[1, 0], (Q(0), Q(1)))
+    @testset "$name" for (name, tab) in (
+            ("trapezoid", trapezoid), ("Tsit5", constructTsit5ExplicitRK(Q)),
+        )
+        alg = OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = tab), ExplicitRK())
+        integ = init(prob, alg; dt = Q(1, 16), adaptive = false)
+        step!(integ)
+        @test integ.eigen_est == 1
+        @test integ.u[2] == 0
+        if tab === trapezoid
+            @test integ.u == Q[481 // 512, 0]
+        end
+    end
+end
+
+@testset "FSAL stiffness estimate with a rounded-zero state difference (#5134)" begin
+    # On u' = [u₂, -u₂] from Float32[1024, 1] the last two stage states round to the
+    # same u₁ while both derivatives change with u₂. The Jacobian has eigenvalues 0
+    # and -1, so the estimate must stay near 1 and the solver must not switch.
+    f_coupled(u, p, t) = [u[2], -u[2]]
+    prob = ODEProblem(f_coupled, Float32[1024, 1], (0.0f0, 1.0f0))
+    for tab in (constructTsit5ExplicitRK(Float32), constructDormandPrince(Float32))
+        alg = OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = tab), ExplicitRK())
+        integ = init(prob, alg; dt = 1.0f0 / 32, adaptive = false)
+        step!(integ)
+        @test isfinite(integ.eigen_est)
+        @test integ.eigen_est ≈ 1
+        sol = solve(prob, alg; dt = 1.0f0 / 32, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test all(==(1), sol.alg_choice)
+    end
+end
+
+@testset "FSAL stiffness estimate with a rounded coupled component (#5134)" begin
+    # u' = [200u₂, -u₂] from Float32[1e6, 1]: the Jacobian has eigenvalues 0 and -1.
+    # The first state difference rounds to zero; unrounded it would be -200Δu₂.
+    prob = ODEProblem((u, p, t) -> [200.0f0 * u[2], -u[2]], Float32[1.0f6, 1], (0.0f0, 1.0f0))
+    for tab in (constructTsit5ExplicitRK(Float32), constructDormandPrince(Float32))
+        alg = OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = tab), ExplicitRK())
+        integ = init(prob, alg; dt = 1.0f0 / 32, adaptive = false)
+        step!(integ)
+        @test integ.eigen_est ≈ 1
+        sol = solve(prob, alg; dt = 1.0f0 / 32, adaptive = false)
+        @test all(==(1), sol.alg_choice)
+    end
+end
+
 @testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin
     # Non-FSAL tableau: the estimate keeps the step result in the denominator.
     # On u' = t the two midpoint stage states coincide on the first step.

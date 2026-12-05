@@ -18,12 +18,15 @@ function initialize!(integrator, cache::ExplicitRKConstantCache)
     return nothing
 end
 
-# Componentwise quotient of the stiffness estimate. A component on which both
-# the stage derivatives and the stage states agree would give 0/0; it
-# contributes zero instead.
+# Componentwise quotient of the stiffness estimate. A component whose stage states
+# agree contributes zero: either both differences vanish (0/0), or its state
+# difference rounded to zero while its derivative moved with another component,
+# whose own quotient carries the estimate. A non-finite derivative difference
+# still propagates. The check comes before the division, which throws for 0//0
+# with exact types such as `Rational`.
 @inline function stiffness_quotient(Δk, Δu)
-    q = Δk / Δu
-    return iszero(Δk) && iszero(Δu) ? zero(q) : q
+    iszero(Δu) || return Δk / Δu
+    return (isfinite(Δk) ? zero(Δk) : Δk) / oneunit(Δu)
 end
 
 @muladd function perform_step!(
