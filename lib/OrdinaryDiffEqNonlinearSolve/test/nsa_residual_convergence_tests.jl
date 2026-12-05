@@ -141,31 +141,80 @@ end
     s = 1.0e-9
     predict(uprev, p, t, dt) = [1000.0, 0.0]
     predict(out, uprev, p, t, dt) = (out .= (1000.0, 0.0); nothing)
-    newton_rhs(y) = s * (1 + (y / s)^2)
-    trust_rhs(y) = s * (1 - 17 * (y / s)^2 + 20 * (y / s)^3)
-    @testset "iip = $iip, inner = $name" for iip in (true, false),
-            (name, inner, polynomial, max_iter) in (
-                ("Newton", NewtonRaphson(; autodiff = AutoForwardDiff()), newton_rhs, 1),
-                ("trust region", TrustRegion(; initial_trust_radius = s), trust_rhs, 10),
-            )
-
-        rhs(u, p, t) = [1000.0, 1.0e4 * (u[1] - 1000) + polynomial(u[2])]
+    @testset "iip = $iip" for iip in (true, false)
+        rhs(u, p, t) = [1000.0, 1.0e4 * (u[1] - 1000) + s * (1 + (u[2] / s)^2)]
         rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
         prob = ODEProblem(iip ? rhs! : rhs, zeros(2), (0.0, 1.0))
         alg = ImplicitEuler(;
             nlsolve = NonlinearSolveAlg(
-                inner; max_iter, check_div = false, predictor = predict
+                NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1,
+                check_div = false, predictor = predict
             )
         )
         sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-13, reltol = 0.0)
-        if polynomial === trust_rhs && sol.retcode == ReturnCode.Success
-            @test sol.t[end] == 1.0
-            @test abs(rhs(sol.u[end], nothing, 1.0)[2] - sol.u[end][2]) <= 1.0e-13
-        else
-            @test sol.retcode == ReturnCode.ConvergenceFailure
-            @test sol.t[end] == 0.0
-        end
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
     end
+end
+
+@testset "A small incompatible row prevents exhaustion convergence" begin
+    rhs(u, p, t) = [-1.0e8 * (u[1] - 1), u[2] + 1.0e-12]
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    for f in (rhs, rhs!)
+        prob = ODEProblem(f, zeros(2), (0.0, 1.0))
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-14, reltol = 0.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+    end
+end
+
+@testset "An exhausted Newton solve checks the equation at its current iterate" begin
+    rhs(u, p, t) = [only(u) < 5.0e-13 ? 1 - 1.0e12 * only(u) : 0.5]
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    for f in (rhs, rhs!)
+        prob = ODEProblem(f, [0.0], (0.0, 1.0))
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-8, reltol = 0.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+    end
+end
+
+@testset "A zero conditioned residual does not certify the raw stage" begin
+    prob = ODEProblem((u, p, t) -> 1 + u^2, 0.0, (0.0, 1.0))
+    alg = ImplicitEuler(;
+        nlsolve = NonlinearSolveAlg(
+            NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1, check_div = false,
+            precondition = (r, u, p) -> 1.0e-12 * (u - 0.5)
+        )
+    )
+    sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-8, reltol = 0.0)
+    @test sol.retcode == ReturnCode.ConvergenceFailure
+    @test sol.t[end] == 0.0
+end
+
+@testset "TrustRegion stays inside the RHS domain at exhaustion" begin
+    function rhs(u, p, t)
+        only(u) <= 0.3 || throw(DomainError(only(u)))
+        return [one(only(u))]
+    end
+    prob = ODEProblem(rhs, [0.0], (0.0, 1.0))
+    alg = ImplicitEuler(;
+        nlsolve = NonlinearSolveAlg(
+            TrustRegion(; initial_trust_radius = 0.1); max_iter = 1, check_div = false
+        )
+    )
+    sol = solve(prob, alg; adaptive = false, dt = 1.0)
+    @test sol.stats.nnonliniter == 1
 end
 
 @testset "Complete and iterative inner solver convergence" begin

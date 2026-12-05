@@ -22,120 +22,135 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
         nlsolver.cache.stalled
 end
 
-"""
-    exhausted_stage_solved(nlsolver, integrator, ndz) -> Bool
-
-Whether the iterate left by an exhausted iteration budget solves the stage equation. The next
-Newton correction estimates its error, so every component of that correction must fit within
-the nonlinear tolerance or the roundoff of the terms that form the stage. `ndz` is the norm of
-the last step taken, from which the contraction rate `θ` follows.
-"""
-function exhausted_stage_solved(nlsolver, integrator, ndz)
-    # Every iteration of a no-init cache is a complete inner solve that succeeded.
+checks_exhausted_stage(nlsolver, integrator) = false
+function checks_exhausted_stage(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
     nlsolver.cache.cache isa NonlinearSolveNoInitCache && return true
-    # A final step vetoed by `_uninformative_step` has not reached `z` yet.
-    apply_step!(nlsolver, integrator)
-    dz = newton_correction(nlsolver, integrator)
-    dz === nothing && return false
-    (; z, tmp, γ, κ, method) = nlsolver
-    (; uprev, t, opts) = integrator
-    (; abstol, reltol, internalnorm) = opts
-    isdae = integrator.f isa DAEFunction
-    u = _stage_of_z(nlsolver, integrator)
-    base = isdae ? get_dae_uprev(integrator, uprev) : tmp
-    nlstep_data = get_nlstep_data(integrator.f)
-    if nlstep_data !== nothing
-        idx = nlstep_data.u0perm
-        z, u, uprev, base = view(z, idx), view(u, idx), view(uprev, idx), view(base, idx)
-    end
-    ndznext = internalnorm(
-        calculate_residuals(dz, uprev, u, abstol, reltol, internalnorm, t), t
-    )
-    if has_special_newton_error(integrator.alg)
-        ndznext *= error_constant(integrator, alg_order(integrator.alg))
-    end
-    θ = iszero(ndznext) ? zero(ndznext) : ndznext / ndz
-    slack = κ * max(zero(θ), one(θ) - θ)
-    z_is_stage = !isdae && method === COEFFICIENT_MULTISTEP
-    scale = isdae || z_is_stage ? one(γ) : γ
-    terms = z_is_stage ? abs.(z) : abs.(base) .+ abs.(scale .* z)
-    tolerance = abstol .+ reltol .* max.(internalnorm.(uprev, t), internalnorm.(u, t))
-    return all(
-        abs.(scale .* dz) .<= roundoff_level(real(eltype(u))) .* terms .+ slack .* tolerance
-    )
+    alg = nlsolver.alg.alg
+    alg isa GeneralizedFirstOrderAlgorithm && alg.descent isa NewtonDescent || return false
+    alg.linesearch isa Union{Missing, Nothing} && alg.trustregion isa Union{Missing, Nothing} ||
+        return false
+    linsolve = alg.descent.linsolve
+    linsolve === nothing && (linsolve = unwrap_alg(integrator, true).linsolve)
+    return linsolve === nothing || NonlinearSolveBase.needs_concrete_A(linsolve)
 end
 
-# The Newton correction at the current iterate, or `nothing` when the linear system has no
-# solution. A globalized or quasi-Newton inner solver holds no factorized stage Jacobian, so a
-# plain Newton iteration on the same equation supplies it.
-function newton_correction(nlsolver, integrator)
+function exhausted_stage_solved(nlsolver, integrator)
     nlcache = nlsolver.cache.cache
-    if takes_newton_steps(nlcache)
+    nlcache isa NonlinearSolveNoInitCache && return true
+    (; ztmp, tmp, γ, κ, method, cache) = nlsolver
+    (; f, uprev, t, opts, stats) = integrator
+    nlstep = get_nlstep_data(f)
+    if cache.precondition === nothing
         sync_inner_residual!(nlcache)
         fu = get_fu(nlcache)
     else
-        nlcache = plain_newton_cache(nlsolver, integrator)
-        fu = copy(get_fu(nlcache))
-        step!(nlcache)
+        prob = raw_stage_problem(nlsolver, integrator)
+        fu = evaluate_raw_stage(prob)
+        stats.nf += 1
     end
-    inner_solve_failed(nlcache) && return nothing
-    iszero(fu) && return zero(fu)
+    all(isfinite, fu) || return false
+    iszero(fu) && return true
+    nlstep === nothing || return false
+
+    isdae = f isa DAEFunction
+    multistep = method === COEFFICIENT_MULTISTEP
+    scale = isdae || multistep ? one(γ) : γ
+    base = isdae ? get_dae_uprev(integrator, uprev) : tmp
+    u = isdae ? base .+ ztmp : compute_ustep(tmp, γ, ztmp, method)
+    terms = !isdae && multistep ? abs.(ztmp) : abs.(base) .+ abs.(scale .* ztmp)
+    (; abstol, reltol, internalnorm) = opts
+    tolerance = κ .* (abstol .+ reltol .* max.(internalnorm.(uprev, t), internalnorm.(u, t)))
+    roundoff = roundoff_level(real(eltype(ztmp)))
+    bound = tolerance .+ roundoff .* terms
     b = _vec(fu)
-    J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    linsolve = get_linear_cache(nlcache)
-    dz = if linsolve === nothing
-        J \ b
+
+    # A residual already small in increment units needs no new linearization.
+    small_defect = !isdae && f.mass_matrix === I && all(
+        abs.(scale * residual_to_z_scale(nlsolver, false) .* b) .<=
+            _vec(tolerance .+ roundoff .* abs.(scale .* ztmp))
+    )
+    lincache = cache.precondition === nothing ? get_linear_cache(nlcache) : nothing
+    lincache === nothing && small_defect && return true
+    stats.nsolve += 1
+    if lincache === nothing
+        J = current_stage_jacobian(nlsolver, integrator, fu)
+        dz = solve_stage_defect(J, b)
     else
-        # Normalized so that an iterative solver's absolute tolerance cannot end it at zero.
-        bnorm = maxabs(b)
-        linsolve.b = b ./ bnorm
-        linsolve.u = zero(linsolve.u)
-        solve!(linsolve).u .* bnorm
+        lincache.b = copy(b)
+        correction = solve!(lincache)
+        SciMLBase.successful_retcode(correction) || return false
+        dz = correction.u
     end
-    integrator.stats.nsolve += 1
-    all(isfinite, dz) || return nothing
-    # A singular system can come back as a least-squares solution that leaves `fu` in place.
-    Jdz = b isa Union{Number, StaticArray} ? J * dz : mul!(similar(b), J, dz)
-    maxabs(Jdz .- b) <= maxabs(b) / 2 || return nothing
-    return _restructure_state(fu, dz)
+    dz === nothing && return false
+    all(isfinite, dz) && all(abs.(scale .* dz) .<= _vec(bound)) || return false
+    small_defect && return true
+
+    # The factorization may represent a chord iteration. Check its correction against
+    # the current raw equation, in each row and at the iterate that will be accepted.
+    lincache === nothing || (J = current_stage_jacobian(nlsolver, integrator, fu))
+    return resolves_stage_defect(J, dz, b, roundoff)
 end
 
-function takes_newton_steps(nlcache)
-    alg = nlcache.alg
-    return alg isa GeneralizedFirstOrderAlgorithm && alg.descent isa NewtonDescent &&
-        alg.linesearch isa Union{Missing, Nothing} &&
-        alg.trustregion isa Union{Missing, Nothing}
+solve_stage_defect(J::Number, b::Number) = b / J
+function solve_stage_defect(J, b)
+    correction = solve(LinearProblem(J, b))
+    return SciMLBase.successful_retcode(correction) ? correction.u : nothing
 end
 
-function plain_newton_cache(nlsolver::NLSolver{<:Any, iip}, integrator) where {iip}
-    (; z, tmp, γ, α, method, cache) = nlsolver
+function resolves_stage_defect(J::Number, dz::Number, b::Number, roundoff)
+    return abs(J * dz - b) <= abs(b) / 2
+end
+function resolves_stage_defect(J, dz, b, roundoff)
+    predicted = J * dz
+    return all(eachindex(b)) do i
+        allowance = roundoff * sum(j -> abs(J[i, j] * dz[j]), axes(J, 2))
+        isfinite(allowance) && abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + allowance
+    end
+end
+
+function current_stage_jacobian(nlsolver, integrator, fu)
+    prob = raw_stage_problem(nlsolver, integrator)
+    alg = nlsolver.alg.alg
+    autodiff = NonlinearSolveBase.select_jacobian_autodiff(prob, alg.autodiff)
+    stats = SciMLBase.NLStats(0, 0, 0, 0, 0)
+    jac = NonlinearSolveBase.construct_jacobian_cache(prob, alg, prob.f, fu; stats, autodiff)
+    J = jac(prob.u0)
+    integrator.stats.njacs += stats.njacs
+    return J
+end
+
+function raw_stage_problem(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, integrator) where {iip}
+    (; ztmp, tmp, γ, α, method, cache) = nlsolver
     (; f, p, dt, uprev) = integrator
-    (; ustep, tstep, k, invγdt) = cache
-    nlstep_data = get_nlstep_data(f)
-    prob = if nlstep_data !== nothing
-        nlprob = nlstep_data.nlprob
-        NonlinearProblem(nlprob.f, z[nlstep_data.u0perm], nlprob.p)
-    else
-        buffers = iip ? (ustep,) : ()
-        rates = iip ? (k,) : ()
-        params = if f isa DAEFunction
-            (tmp, buffers..., α, tstep, rates..., invγdt, p, get_dae_uprev(integrator, uprev), f)
-        else
-            (tmp, buffers..., γ, α, tstep, rates..., invγdt, method, p, dt, f)
-        end
-        NonlinearProblem(cache.prob.f, copy(z), params)
+    (; tstep, invγdt) = cache
+    f = SciMLBase.unwrapped_f(f)
+    if f isa DAEFunction
+        base = get_dae_uprev(integrator, uprev)
+        params = (tmp, α, tstep, invγdt, p, base, f)
+        return NonlinearProblem{iip}(iip ? raw_daenlf! : oopdaenlf, ztmp, params)
     end
-    inner = cache.cache.alg
-    autodiff = hasproperty(inner, :autodiff) ? inner.autodiff : nothing
-    alg = _nlalg_with_linsolve(
-        NewtonRaphson(; autodiff), unwrap_alg(integrator, true).linsolve
-    )
-    uT = real(eltype(z))
-    return init(
-        prob, alg; verbose = integrator.opts.verbose.nonlinear_verbosity,
-        abstol = zero(uT), reltol = zero(uT), termination_condition = _inner_termination(),
-        linsolve_kwargs = (; abstol = _inner_lintol(uT), reltol = _inner_lintol(uT))
-    )
+    params = (tmp, γ, α, tstep, invγdt, method, p, dt, f)
+    return NonlinearProblem{iip}(iip ? raw_odenlf! : oopodenlf, ztmp, params)
+end
+
+function raw_odenlf!(out, z, p)
+    tmp, γ, α, tstep, invγdt, method, ode_p, dt, f = p
+    return _compute_rhs!(
+        tmp, out, similar(out), γ, α, tstep, similar(out), invγdt, method, ode_p, dt, f, z
+    )[1]
+end
+
+function raw_daenlf!(out, z, p)
+    tmp, α, tstep, invγdt, dae_p, uprev, f = p
+    _compute_rhs!(tmp, similar(out), similar(out), α, tstep, out, invγdt, dae_p, uprev, f, z)
+    return out
+end
+
+evaluate_raw_stage(prob::NonlinearProblem{<:Any, false}) = prob.f(prob.u0, prob.p)
+function evaluate_raw_stage(prob::NonlinearProblem{<:Any, true})
+    fu = similar(prob.u0)
+    prob.f(fu, prob.u0, prob.p)
+    return fu
 end
 
 """
@@ -252,10 +267,9 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    # `VerySlowConvergence` marks a wrapped solve that spends its budget without a verdict.
     nlsolver.status = if check_div′
         Divergence
-    elseif nlsolver.alg isa NonlinearSolveAlg
+    elseif checks_exhausted_stage(nlsolver, integrator)
         VerySlowConvergence
     else
         Convergence
@@ -385,7 +399,8 @@ function nlsolve!(
     end
 
     if nlsolver.status == VerySlowConvergence
-        if maxiters > 0 && exhausted_stage_solved(nlsolver, integrator, ndz)
+        if maxiters > 0 && exhausted_stage_solved(nlsolver, integrator)
+            apply_step!(nlsolver, integrator)
             nlsolver.status = Convergence
             nlsolver.nfails = 0
         else
