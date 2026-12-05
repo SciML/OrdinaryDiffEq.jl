@@ -47,16 +47,45 @@ function hasinterp(
     }
     return hi
 end
+function aligned_test_samples(reference, times)
+    stored = reference
+    while stored isa TestSolution && (stored.t === nothing || stored.u === nothing)
+        stored = stored.interp
+    end
+    reverse = stored.t[end] < stored.t[1]
+    lt = (a, b) -> a != b && isless(a, b)
+    occurrence = 0
+    return map(eachindex(times)) do i
+        t = times[i]
+        occurrence = i > firstindex(times) && t == times[i - 1] ? occurrence + 1 : 1
+        first = searchsortedfirst(stored.t, t; lt, rev = reverse)
+        if first <= lastindex(stored.t) && stored.t[first] == t
+            last = searchsortedlast(stored.t, t; lt, rev = reverse)
+            stored.u[min(first + occurrence - 1, last)]
+        else
+            reference(t)
+        end
+    end
+end
+
 """
 `appxtrue(sol::AbstractODESolution,sol2::TestSolution)`
 
-Uses the interpolant from the higher order solution sol2 to approximate
-errors for sol. If sol2 has no interpolant, only the final error is
-calculated.
+Approximates errors for sol using the reference sol2. Wrapped nondense references
+are aligned to sol.t: exact saved times use stored states, pairing repeated times
+in saved order and clamping extra occurrences to the last reference occurrence.
+Times between saved points use the reference interpolant. The aligned samples
+also determine the final error. Dense references retain interpolated sampling.
+
+Sampled errors (:l∞, :l2) are included when the reference can be sampled on sol.t,
+or when a reference without an interpolant has the same saved times as sol.
+Dense errors (:L∞, :L2) are included only for dense references. The :final error
+is always included.
 """
 function appxtrue(sol::AbstractODESolution, sol2::TestSolution)
-    if sol2.u == nothing && hasinterp(sol2)
-        _sol = TestSolution(sol.t, sol2(sol.t).u, sol2)
+    if sol2.u === nothing && hasinterp(sol2)
+        samples = sol2.dense ? sol2(sol.t).u : aligned_test_samples(sol2.interp, sol.t)
+        _sol = TestSolution(sol.t, samples, sol2)
     else
         _sol = sol2
     end
@@ -64,15 +93,18 @@ function appxtrue(sol::AbstractODESolution, sol2::TestSolution)
     errors = Dict(:final => recursive_mean(abs.(sol.u[end] - _sol.u[end])))
     if _sol.dense
         timeseries_analytic = _sol(sol.t)
-        errors[:l∞] = maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic))
-        errors[:l2] = sqrt(
-            recursive_mean(
-                vecvecapply(
-                    (x) -> float(x) .^ 2,
-                    sol - timeseries_analytic
+        sampled_errors = Dict(
+            :l∞ => maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic)),
+            :l2 => sqrt(
+                recursive_mean(
+                    vecvecapply(
+                        (x) -> abs2.(float(x)),
+                        sol - timeseries_analytic
+                    )
                 )
             )
         )
+        errors = merge(errors, sampled_errors)
         densetimes = collect(range(sol.t[1], stop = sol.t[end], length = 100))
         interp_u = sol(densetimes)
         interp_analytic = _sol(densetimes)
@@ -86,7 +118,7 @@ function appxtrue(sol::AbstractODESolution, sol2::TestSolution)
             :L2 => sqrt(
                 recursive_mean(
                     vecvecapply(
-                        (x) -> float(x) .^ 2,
+                        (x) -> abs2.(float(x)),
                         interp_u -
                             interp_analytic
                     )
@@ -95,17 +127,20 @@ function appxtrue(sol::AbstractODESolution, sol2::TestSolution)
         )
         errors = merge(errors, interp_errors)
     else
-        timeseries_analytic = sol2.u
-        if sol.t == sol2.t
-            errors[:l∞] = maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic))
-            errors[:l2] = sqrt(
-                recursive_mean(
-                    vecvecapply(
-                        (x) -> float(x) .^ 2,
-                        sol - timeseries_analytic
+        timeseries_analytic = _sol.u
+        if sol.t == _sol.t
+            sampled_errors = Dict(
+                :l∞ => maximum(vecvecapply((x) -> abs.(x), sol.u - timeseries_analytic)),
+                :l2 => sqrt(
+                    recursive_mean(
+                        vecvecapply(
+                            (x) -> abs2.(float(x)),
+                            sol.u - timeseries_analytic
+                        )
                     )
                 )
             )
+            errors = merge(errors, sampled_errors)
         end
     end
     return SciMLBase.build_solution(sol, timeseries_analytic, errors)
@@ -125,15 +160,18 @@ function appxtrue(
     errors = Dict(:final => recursive_mean(abs.(sol.u[end] - sol2.u[end])))
     if sol2.dense
         timeseries_analytic = sol2(sol.t)
-        errors[:l∞] = maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic))
-        errors[:l2] = sqrt(
-            recursive_mean(
-                vecvecapply(
-                    (x) -> float(x) .^ 2,
-                    sol - timeseries_analytic
+        sampled_errors = Dict(
+            :l∞ => maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic)),
+            :l2 => sqrt(
+                recursive_mean(
+                    vecvecapply(
+                        (x) -> abs2.(float(x)),
+                        sol - timeseries_analytic
+                    )
                 )
             )
         )
+        errors = merge(errors, sampled_errors)
         if dense_errors
             densetimes = collect(range(sol.t[1], stop = sol.t[end], length = 100))
             interp_u = sol(densetimes)
@@ -148,7 +186,7 @@ function appxtrue(
                 :L2 => sqrt(
                     recursive_mean(
                         vecvecapply(
-                            (x) -> float(x) .^ 2,
+                            (x) -> abs2.(float(x)),
                             interp_u -
                                 interp_analytic
                         )
@@ -160,15 +198,18 @@ function appxtrue(
     else
         timeseries_analytic = sol2.u
         if timeseries_errors && sol.t == sol2.t
-            errors[:l∞] = maximum(vecvecapply((x) -> abs.(x), sol - timeseries_analytic))
-            errors[:l2] = sqrt(
-                recursive_mean(
-                    vecvecapply(
-                        (x) -> float(x) .^ 2,
-                        sol - timeseries_analytic
+            sampled_errors = Dict(
+                :l∞ => maximum(vecvecapply((x) -> abs.(x), sol.u - timeseries_analytic)),
+                :l2 => sqrt(
+                    recursive_mean(
+                        vecvecapply(
+                            (x) -> abs2.(float(x)),
+                            sol.u - timeseries_analytic
+                        )
                     )
                 )
             )
+            errors = merge(errors, sampled_errors)
         end
     end
     return SciMLBase.build_solution(sol, timeseries_analytic, errors)
