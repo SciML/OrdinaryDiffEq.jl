@@ -136,20 +136,17 @@ end
     end
 end
 
-# A dense W must refresh a time-dependent mass matrix like a sparse W does.
-@testset "Time-dependent MatrixOperator mass matrix with a dense W" begin
-    jac_diag!(J, u, p, t) = (fill!(J, 0); J[1, 1] = J[2, 2] = -1; nothing)
-    function endpoint(alg, jac_prototype)
-        mm = MatrixOperator(
-            Matrix(1.0I, 2, 2); update_func! = (A, u, p, t) -> (A .= (1 + t) .* I(2); nothing)
-        )
-        f = ODEFunction(f_decay!; jac = jac_diag!, jac_prototype, mass_matrix = mm)
-        sol = solve(ODEProblem(f, ones(2), (0.0, 1.0)), alg; reltol = 1.0e-8, abstol = 1.0e-8)
+# A dense W reads a `MatrixOperator` by index, so storage that rejects writes, like a
+# `Symmetric` wrapper, must still work. P u' = -u, so u = exp(-inv(P) t) u0.
+@testset "MatrixOperator mass matrix over structured storage with a dense W" begin
+    P = [2.0 0.25; 0.25 3.0]
+    exact = exp(-inv(P)) * ones(2)
+    for wrap in (Symmetric, Hermitian), alg in (Rodas5P(), Rosenbrock23())
+        mm = MatrixOperator(wrap(P); update_func = (A, u, p, t) -> copy(p))
+        sol = solve(decay_problem(mm, P), alg; reltol = 1.0e-8, abstol = 1.0e-8)
         @test SciMLBase.successful_retcode(sol)
-        return sol.u[end]
-    end
-    for alg in (Rodas5P(), Rosenbrock23())
-        @test endpoint(alg, zeros(2, 2)) ≈ endpoint(alg, sparse(1.0I, 2, 2)) rtol = 1.0e-10
+        @test sol.t[end] == 1.0
+        @test maximum(abs, sol.u[end] - exact) < 1.0e-6
     end
 end
 
