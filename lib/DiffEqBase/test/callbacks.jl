@@ -210,3 +210,25 @@ end
         @test concrete[1] == expected[1]
     end
 end
+
+struct Int32LengthCallbacks{T} <: AbstractVector{T}
+    callbacks::Vector{T}
+end
+Base.size(v::Int32LengthCallbacks) = size(v.callbacks)
+Base.getindex(v::Int32LengthCallbacks, i::Int) = v.callbacks[i]
+Base.length(v::Int32LengthCallbacks) = Int32(length(v.callbacks))
+
+@testset "Non-Int callback collection length" begin
+    integ = ErasedReturnIntegrator(
+        0.0, 1, 0.0, DiffEqBase.CallbackCache(2, Float64, Float64), -1.0
+    )
+    cbs = Int32LengthCallbacks(collect(callbacks[1:2]))
+    for args in ((), (Val(false),))
+        native = DiffEqBase.find_first_continuous_callback(integ, cbs, args...)
+        @test native isa Tuple{Float64, Float64, Bool, Float64, Int, Int32}
+        @test native == (2.0, -1.0, true, 1.0, 1, 2)
+    end
+    concrete = DiffEqBase.find_first_continuous_callback(integ, cbs, Val(true))
+    @test concrete isa Tuple{Float64, Int8, Bool, Int, Int, Int}
+    @test concrete == (2.0, -1, true, 1, 1, 2)
+end
