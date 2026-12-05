@@ -325,13 +325,27 @@ function init_vector_time(
     sol = SciMLBase.build_solution(
         prob, alg, typeof(t)[], typeof(u)[]; stats, interp = VectorTimeInterpolation(), calculate_error = false
     )
-    integrator = make_ode_integrator(
-        Val(true), typeof(t_batch);
-        sol, u, t = t_batch, dt = dt_batch, f, p, uprev, alg, tdir = direction, k = typeof(u)[],
-        dtpropose = BatchTime(proposed), tprev = BatchTime(copyto!(similar(t), t)),
-        eigen_est = zero(T), controller_cache, cache, opts, stats, fsalfirst, fsallast,
-        last_event_error = zero(T), tstop_target = BatchTime(target_storage), tspan_end, disco_checkpoint = t_batch,
-        do_error_check = false,
+    k = typeof(u)[]
+    tprev = BatchTime(copyto!(similar(t), t))
+    dtpropose = BatchTime(proposed)
+    tstop_target = BatchTime(target_storage)
+    eigen_est = last_event_error = zero(T)
+    integrator = ODEIntegrator{
+        typeof(alg), true, typeof(u), Nothing, typeof(t_batch), typeof(p), T,
+        typeof(direction), typeof(k), typeof(sol), typeof(f), typeof(cache), typeof(opts),
+        typeof(fsalfirst), T, Nothing, Nothing, Nothing, typeof(controller_cache),
+        Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing,
+    }(
+        sol, u, nothing, k, t_batch, dt_batch, f, p,
+        uprev, uprev, nothing, tprev, tspan_end, nothing,
+        alg, dt_batch, isdtchangeable(alg), false, 0,
+        dtpropose, direction, eigen_est, controller_cache,
+        0, 0, 0, 0, cache, nothing,
+        0, false, false, false, false, tstop_target, dt_batch,
+        false, false, 0, 1, last_event_error, false, false, false,
+        false, true, false, opts, stats, nothing, nothing,
+        fsalfirst, fsallast, nothing, false, t_batch, nothing, nothing, nothing,
+        nothing, nothing, nothing,
     )
     any(active) && initialize!(integrator, cache)
 

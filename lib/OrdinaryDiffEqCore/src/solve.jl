@@ -950,17 +950,42 @@ Base.@constprop :aggressive function _ode_init(
     end
     sol = SciMLBase.build_solution(prob, _alg, ts, timeseries; _sol_kwargs...)
 
+    FType = typeof(f)
+    SolType = typeof(sol)
+    cacheType = typeof(cache)
+
     # rate/state = (state/time)/state = 1/t units, internalnorm drops units
     # we don't want to differentiate through eigenvalue estimation
     eigen_est = inv(one(tType))
     tprev = t
+    dtcache = tType(_dt)
+    dtpropose = tType(_dt)
+    iter = 0
+    kshortsize = 0
+    reeval_fsal = false
+    derivative_discontinuity = false
     EEst = oneunit(EEstT) # https://github.com/JuliaPhysics/Measurements.jl/pull/135
+    just_hit_tstop = false
+    next_step_tstop = false
     tstop_target = zero(t)
+    dt_before_tstop = tType(_dt)
+    isout = false
+    accept_step = false
+    force_stepfail = false
+    last_stepfail = false
+    do_error_check = true
+    event_last_time = 0
+    vector_event_last_time = 1
     last_event_error = prob isa SciMLBase.AbstractDiscreteProblem ? false :
         (
             Base.isbitstype(uBottomEltypeNoUnits) ? zero(uBottomEltypeNoUnits) :
             0.0
         )
+    dtchangeable = isdtchangeable(_alg)
+    success_iter = 0
+    reinitialize = true
+    saveiter = 0 # Starts at 0 so first save is at 1
+    saveiter_dense = 0
     fsalfirst, fsallast = _cache !== nothing ? (nothing, nothing) :
         get_fsalfirstlast(cache, rate_prototype)
 
@@ -1009,19 +1034,45 @@ Base.@constprop :aggressive function _ode_init(
 
     controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs)
 
+    is_disco_step = false
     disco_checkpoint = zero(t)
     # Seed the initial EEst on the controller cache (was previously
     # `integrator.EEst = oneunit(EEstT)`).
     set_EEst!(controller_cache, EEst)
 
-    integrator = make_ode_integrator(
-        Val(isinplace(prob)), tType;
-        sol, u, du, k, t, dt = tType(_dt), f, p, uprev, uprev2, duprev, tprev,
-        tspan_end = tType(tspan[end]), saveat_active = saveat,
-        alg = _alg, tdir, eigen_est, controller_cache, cache, callback_cache,
-        callback_cache_type, tstop_target, last_event_error, isdae, opts, stats,
-        initializealg, differential_vars, fsalfirst, fsallast, rng = _rng, disco_checkpoint,
-        W, P, sqdt, noise, c, rate_constants, resume_dt_after_tstop,
+    integrator = ODEIntegrator{
+        typeof(_alg), isinplace(prob), uType, typeof(du),
+        tType, typeof(p), typeof(eigen_est),
+        typeof(tdir), typeof(k), SolType,
+        FType, cacheType,
+        typeof(opts), typeof(fsalfirst),
+        typeof(last_event_error), callback_cache_type,
+        typeof(initializealg), typeof(differential_vars),
+        typeof(controller_cache), typeof(_rng),
+        typeof(W), typeof(P), typeof(sqdt),
+        typeof(noise), typeof(c), typeof(rate_constants),
+    }(
+        sol, u, du, k, t, tType(_dt), f, p,
+        uprev, uprev2, duprev, tprev, tType(tspan[end]), saveat,
+        _alg, dtcache, dtchangeable, false, 0,
+        dtpropose, tdir, eigen_est,
+        controller_cache,
+        success_iter,
+        iter, saveiter, saveiter_dense, cache,
+        callback_cache,
+        kshortsize, force_stepfail,
+        last_stepfail,
+        just_hit_tstop, next_step_tstop, tstop_target, dt_before_tstop,
+        resume_dt_after_tstop, do_error_check,
+        event_last_time,
+        vector_event_last_time,
+        last_event_error, accept_step,
+        isout, reeval_fsal,
+        derivative_discontinuity, reinitialize, isdae,
+        opts, stats, initializealg, differential_vars,
+        fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
+        W, P, sqdt,
+        noise, c, rate_constants
     )
 
     _despecialize_callbacks!(integrator)
