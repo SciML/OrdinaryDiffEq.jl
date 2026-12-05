@@ -244,3 +244,16 @@ SciMLBase.__solve(::DAEProblem, ::ErasureDAEAlg{true}; kwargs...) = owning_hook(
         end
     end
 end
+
+@testset "has_callbacks API" begin
+    @static if VERSION >= v"1.11"
+        @test Base.ispublic(DiffEqBase, :has_callbacks)
+    end
+    @test !DiffEqBase.has_callbacks((;))
+    @test !DiffEqBase.has_callbacks((; abstol = 1.0e-6))
+    @test !DiffEqBase.has_callbacks((; callback = nothing))
+    @test !DiffEqBase.has_callbacks((; callback = CallbackSet()))
+    cb = DiscreteCallback((u, t, integrator) -> false, integrator -> nothing)
+    @test DiffEqBase.has_callbacks((; callback = cb))
+    @test DiffEqBase.has_callbacks((; callback = CallbackSet(cb)))
+end
