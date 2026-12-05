@@ -127,25 +127,6 @@ function _z_prototype(alg, rand_prototype, iip::Bool, dt)
     return _z_prototype(alg, rand_prototype, iip)
 end
 
-function _diagonal_rand_prototype(u::Array{T}, t, dt) where {T}
-    # ForwardDiff uses the scalar RNG stream for arrays of dual increments.
-    if T <: Real && isconcretetype(T) && !(T <: Dual || t isa Dual || dt isa Dual)
-        primal_eltype = SciMLBase.unitfulvalue(T)
-        if primal_eltype !== T && typeof(SciMLBase.unitfulvalue(t)) === typeof(t) &&
-                typeof(SciMLBase.unitfulvalue(dt)) === typeof(dt)
-            state_zero = ArrayInterface.untracked_zero(T)
-            if state_zero isa primal_eltype
-                scale = sqrt(oneunit(t))
-                proto = (u .- u) ./ scale
-                ArrayInterface.can_setindex(proto) && return proto
-                increment_zero = state_zero / scale
-                return fill!(similar(u, typeof(increment_zero)), increment_zero)
-            end
-        end
-    end
-    return (u .- u) ./ sqrt(oneunit(t))
-end
-
 # Separate methods (rather than one over the Union) so they are more specific than
 # JumpProcesses' `__init(::JumpProblem, ::Union{StochasticDiffEqAlgorithm,
 # StochasticDiffEqRODEAlgorithm})`, which merges `prob.kwargs` a second time after
@@ -441,11 +422,15 @@ function _sde_init(
         elseif is_diagonal_noise(prob)
             if u isa SArray
                 rand_prototype = zero(u)
-            elseif prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
-                    isinplace(prob) && u isa Array
-                rand_prototype = _diagonal_rand_prototype(u, t, dt)
             else
                 rand_prototype = (u .- u) ./ sqrt(oneunit(t))
+                if prob isa SciMLBase.AbstractRODEProblem && noise === nothing &&
+                        isinplace(prob) && u isa Array &&
+                        !ArrayInterface.can_setindex(rand_prototype) &&
+                        typeof(SciMLBase.unitfulvalue(t)) === typeof(t) &&
+                        typeof(SciMLBase.unitfulvalue(dt)) === typeof(dt)
+                    rand_prototype = ArrayInterface.untracked_zero(rand_prototype)
+                end
             end
         elseif prob isa SciMLBase.AbstractSDEProblem
             if issparse(u) || issparse(noise_rate_prototype)
