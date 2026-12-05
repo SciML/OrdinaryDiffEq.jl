@@ -1044,17 +1044,24 @@ function relax!(
             res = resid(z)
             return res
         end
-        function dϕ(α)
-            ϵ = sqrt(eps())
-            return (ϕ(α + ϵ) - ϕ(α)) / ϵ
-        end
+        ϵ = sqrt(eps())
         function ϕdϕ(α)
-            ϵ = sqrt(eps())
-            ϕ_1 = ϕ(α)
-            ϕ_2 = ϕ(α + ϵ)
-            ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
-            return ϕ_1, ∂ϕ∂α
+            ϕα = ϕ(α)
+            short_slope = (ϕ(α + ϵ) - ϕα) / ϵ
+            if iszero(α) && !isdae && isfinite(ϕα) && !(-Inf < short_slope <= 0)
+                multistep = method === COEFFICIENT_MULTISTEP
+                stage_scale = norm(multistep ? z : ustep, Inf)
+                stage_displacement = (multistep ? ϵ : ϵ * abs(γ)) * norm(dz, Inf)
+                if stage_displacement <= 4eps(stage_scale)
+                    for h in (10ϵ, 100ϵ)
+                        slope = (ϕ(h) - ϕα) / h
+                        -Inf < slope <= 0 && return ϕα, slope
+                    end
+                end
+            end
+            return ϕα, short_slope
         end
+        dϕ(α) = last(ϕdϕ(α))
         α0 = one(eltype(ustep))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
         α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
