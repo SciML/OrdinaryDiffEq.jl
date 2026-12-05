@@ -686,7 +686,7 @@ function SciMLBase.reinit!(
 
     # as in `__init`, the callbacks and the cache are initialized with dt = 0, and the initial dt is
     # chosen after them (for a composite algorithm, with the algorithm `initialize!` selects) unless
-    # one of them set it or terminated the integration
+    # one of them set it or terminated the integration with a failure code
     reset_dt && (integrator.dt = zero(integrator.dt))
 
     if reinit_dae && !implicit_discrete &&
@@ -712,7 +712,7 @@ function SciMLBase.reinit!(
         initialize!(integrator, integrator.cache)
     end
 
-    if reset_dt && iszero(integrator.dt) && !isempty(integrator.opts.tstops)
+    if reset_dt && iszero(integrator.dt)
         auto_dt_reset!(integrator)
     end
 
@@ -734,12 +734,15 @@ Convenience wrapper that calls [`ode_determine_initdt`](@ref) with the fields of
 """
 function _determine_initdt(integrator)
     tdir = integrator.tdir
-    dtmax = tdir * min(
-        abs(integrator.opts.dtmax), abs(first_tstop(integrator) - tdir * integrator.t)
-    )
+    # An empty stop queue (e.g. a callback popped the last stop during
+    # `initialize`) has no stop to bound the first step against.
+    dtmax = abs(integrator.opts.dtmax)
+    if has_tstop(integrator)
+        dtmax = min(dtmax, abs(first_tstop(integrator) - tdir * integrator.t))
+    end
     return ode_determine_initdt(
         integrator.u, integrator.t,
-        tdir, dtmax,
+        tdir, tdir * dtmax,
         integrator.opts.abstol, integrator.opts.reltol,
         integrator.opts.internalnorm, integrator.sol.prob,
         integrator
@@ -747,6 +750,14 @@ function _determine_initdt(integrator)
 end
 
 function SciMLBase.auto_dt_reset!(integrator::ODEIntegrator)
+    # After `terminate!` with a failure code `solve!` cannot take a step, so the RHS
+    # is not evaluated to size one. `Default` is not a successful retcode, but with
+    # it the integrator was not terminated (e.g. a callback popped the last stop).
+    retcode = integrator.sol.retcode
+    if !has_tstop(integrator) && retcode != ReturnCode.Default &&
+            !SciMLBase.successful_retcode(retcode)
+        return nothing
+    end
     integrator.dt = _determine_initdt(integrator)
     integrator.dtpropose = integrator.dt
     return increment_nf!(integrator.stats, 2)
