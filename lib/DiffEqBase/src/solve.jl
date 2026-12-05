@@ -55,9 +55,21 @@ solver hook forwards it to the inner problem's `init` or `solve`, which then dec
 whether its own specialization erases callbacks. The inner problem is never read while
 merging. When `P <: SciMLBase.AbstractDiscreteProblem` the keyword is consumed instead,
 so solvers that reject unknown keywords (e.g. `SSAStepper`) never receive it.
+
+An algorithm that lists `:erase_callbacks` in [`solver_specific_kwargs`](@ref) owns the
+name. The value is then neither validated nor interpreted here: it is returned as is,
+with passed kwargs taking precedence over `prob.kwargs` (including a passed `nothing`),
+and callback erasure follows the default. `merge_problem_kwargs` identifies the algorithm
+from the `alg` keyword, passed or stored in `prob.kwargs`; `solve` and `init` use the
+selected algorithm.
 """
-function merge_problem_kwargs(prob; merge_callbacks = true, erase_callbacks = nothing, kwargs...)
-    explicit_erase = _explicit_callback_erasure(prob, kwargs, erase_callbacks)
+function merge_problem_kwargs(prob; merge_callbacks = true, kwargs...)
+    alg = _selected_alg(prob, (), kwargs)
+    return _merge_problem_kwargs(prob, alg; merge_callbacks, kwargs...)
+end
+
+function _merge_problem_kwargs(prob, alg; merge_callbacks, kwargs...)
+    explicit_erase = _explicit_callback_erasure(prob, kwargs, alg)
     supports_erasure = _erases_callback_types(prob)
     erases = explicit_erase !== false && supports_erasure
 
@@ -82,7 +94,7 @@ function merge_problem_kwargs(prob; merge_callbacks = true, erase_callbacks = no
     end
 
 
-    if haskey(kwargs, :erase_callbacks)
+    if !_solver_owns_erase_callbacks(alg) && haskey(kwargs, :erase_callbacks)
         kwargs = Base.structdiff((; kwargs...), (; erase_callbacks = nothing))
     end
     if explicit_erase !== nothing && !supports_erasure && _forwards_callback_erasure(prob)
@@ -105,9 +117,10 @@ function _resolve_erase_callbacks_value(val)
     throw(ArgumentError("`erase_callbacks` must be a `Bool` or `nothing`, got $(repr(val))"))
 end
 
-function _explicit_callback_erasure(prob, kwargs, erase_callbacks = nothing)
-    resolved = _resolve_erase_callbacks_value(erase_callbacks)
-    resolved !== nothing && return resolved
+_solver_owns_erase_callbacks(alg) = :erase_callbacks in solver_specific_kwargs(alg)
+
+function _explicit_callback_erasure(prob, kwargs, alg)
+    _solver_owns_erase_callbacks(alg) && return nothing
     if haskey(kwargs, :erase_callbacks)
         kw_val = _resolve_erase_callbacks_value(kwargs[:erase_callbacks])
         kw_val !== nothing && return kw_val
@@ -119,8 +132,8 @@ function _explicit_callback_erasure(prob, kwargs, erase_callbacks = nothing)
     return nothing
 end
 
-function _callback_erasure_enabled(prob, kwargs, erase_callbacks = nothing)
-    resolved = _explicit_callback_erasure(prob, kwargs, erase_callbacks)
+function _callback_erasure_enabled(prob, kwargs, alg)
+    resolved = _explicit_callback_erasure(prob, kwargs, alg)
     return resolved === nothing ? true : resolved
 end
 
@@ -178,7 +191,11 @@ solver_specific_kwargs(alg) = ()
 
 const ORDINARYDIFFEQ_LIMITER_KWARGS = (:stage_limiter, :step_limiter, :erase_callbacks)
 
-_selected_alg(args, kwargs) = isempty(args) ? get(kwargs, :alg, nothing) : first(args)
+function _selected_alg(prob, args, kwargs)
+    isempty(args) || return first(args)
+    haskey(kwargs, :alg) && return kwargs[:alg]
+    return has_kwargs(prob) ? get(prob.kwargs, :alg, nothing) : nothing
+end
 
 function checkkwargs_for_alg(kwargshandle, alg; kwargs...)
     exempt = NamedTuple{(ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)...)}
@@ -194,9 +211,10 @@ function init_call(
         _prob.kwargs[:kwargshandle] : kwargshandle
 
     # Merge problem kwargs with passed kwargs
-    kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
+    alg = _selected_alg(_prob, args, kwargs)
+    kwargs = _merge_problem_kwargs(_prob, alg; merge_callbacks, kwargs...)
 
-    checkkwargs_for_alg(kwargshandle, _selected_alg(args, kwargs); kwargs...)
+    checkkwargs_for_alg(kwargshandle, alg; kwargs...)
 
     return if _prob isa Union{ODEProblem, DAEProblem} && isnothing(_prob.u0) &&
             !has_callbacks(kwargs)
@@ -267,9 +285,10 @@ function solve_call(
         _prob.kwargs[:kwargshandle] : kwargshandle
 
     # Merge problem kwargs with passed kwargs
-    kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
+    alg = _selected_alg(_prob, args, kwargs)
+    kwargs = _merge_problem_kwargs(_prob, alg; merge_callbacks, kwargs...)
 
-    checkkwargs_for_alg(kwargshandle, _selected_alg(args, kwargs); kwargs...)
+    checkkwargs_for_alg(kwargshandle, alg; kwargs...)
     if isdefined(_prob, :u0)
         if _prob.u0 isa Array
             if !isconcretetype(RecursiveArrayTools.recursive_unitless_eltype(_prob.u0))
@@ -831,12 +850,12 @@ function get_concrete_problem(prob, isadapt; alg = nothing, kwargs...)
             typeof(u0_promote) === typeof(prob.u0) &&
             prob.tspan == tspan && typeof(prob.tspan) === typeof(tspan_promote) &&
             p === prob.p && p_promote === prob.p && f_promote === prob.f
-        return _callback_erasure_enabled(prob, kwargs) ? _erase_problem_callback_types(prob) : prob
+        return _callback_erasure_enabled(prob, kwargs, alg) ? _erase_problem_callback_types(prob) : prob
     else
         promoted_prob = _remake_with_promoted_function(
             prob, f_promote; u0 = u0_promote, p = p_promote, tspan = tspan_promote
         )
-        return _callback_erasure_enabled(prob, kwargs) ? _erase_problem_callback_types(promoted_prob) : promoted_prob
+        return _callback_erasure_enabled(prob, kwargs, alg) ? _erase_problem_callback_types(promoted_prob) : promoted_prob
     end
 end
 
@@ -886,13 +905,13 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, kwargs..
             isconcretedu0(prob, tspan[1], kwargs) && typeof(du0_promote) === typeof(prob.du0) &&
             prob.tspan == tspan && typeof(prob.tspan) === typeof(tspan_promote) &&
             p === prob.p && p_promote === prob.p && f_promote === prob.f
-        return _callback_erasure_enabled(prob, kwargs) ? _erase_problem_callback_types(prob) : prob
+        return _callback_erasure_enabled(prob, kwargs, alg) ? _erase_problem_callback_types(prob) : prob
     else
         promoted_prob = remake(
             prob; f = f_promote, du0 = du0_promote, u0 = u0_promote, p = p_promote,
             tspan = tspan_promote
         )
-        return _callback_erasure_enabled(prob, kwargs) ? _erase_problem_callback_types(promoted_prob) : promoted_prob
+        return _callback_erasure_enabled(prob, kwargs, alg) ? _erase_problem_callback_types(promoted_prob) : promoted_prob
     end
 end
 
@@ -1543,8 +1562,8 @@ function _solve_adjoint(
         _prob = get_concrete_problem(prob, isadaptive(alg); alg, u0, p, kwargs...)
     end
 
-    explicit_erase = _explicit_callback_erasure(prob, kwargs)
-    kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
+    explicit_erase = _explicit_callback_erasure(prob, kwargs, alg)
+    kwargs = _merge_problem_kwargs(_prob, alg; merge_callbacks, kwargs...)
     if explicit_erase !== nothing
         kwargs = merge((; kwargs...), (; erase_callbacks = explicit_erase))
     end
@@ -1573,8 +1592,8 @@ function _solve_forward(
         _prob = get_concrete_problem(prob, isadaptive(alg); alg, u0, p, kwargs...)
     end
 
-    explicit_erase = _explicit_callback_erasure(prob, kwargs)
-    kwargs = merge_problem_kwargs(_prob; merge_callbacks, kwargs...)
+    explicit_erase = _explicit_callback_erasure(prob, kwargs, alg)
+    kwargs = _merge_problem_kwargs(_prob, alg; merge_callbacks, kwargs...)
     if explicit_erase !== nothing
         kwargs = merge((; kwargs...), (; erase_callbacks = explicit_erase))
     end

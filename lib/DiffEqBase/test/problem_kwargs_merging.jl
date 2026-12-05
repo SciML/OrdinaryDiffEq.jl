@@ -163,3 +163,58 @@ end
     unset = ODEProblem(f, 1.0, (0.0, 1.0); callback = cb, erase_callbacks = nothing)
     @test !haskey(DiffEqBase.merge_problem_kwargs(unset), :erase_callbacks)
 end
+
+struct ErasureOwningAlg <: SciMLBase.AbstractODEAlgorithm end
+SciMLBase.isadaptive(::ErasureOwningAlg) = true
+DiffEqBase.solver_specific_kwargs(::ErasureOwningAlg) = (:erase_callbacks,)
+owning_hook(; erase_callbacks = :default, callback = nothing, kwargs...) = (erase_callbacks, callback)
+SciMLBase.__init(::ODEProblem, ::ErasureOwningAlg; kwargs...) = owning_hook(; kwargs...)
+SciMLBase.__solve(::ODEProblem, ::ErasureOwningAlg; kwargs...) = owning_hook(; kwargs...)
+
+struct OwningSenseAlg end
+function SciMLBase._concrete_solve_adjoint(prob, alg, ::OwningSenseAlg, u0, p, originator; kwargs...)
+    return owning_hook(; kwargs...)
+end
+function SciMLBase._concrete_solve_forward(prob, alg, ::OwningSenseAlg, u0, p, originator; kwargs...)
+    return owning_hook(; kwargs...)
+end
+
+@testset "solver-owned erase_callbacks" begin
+    f(u, p, t) = -u
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    alg = ErasureOwningAlg()
+    problem(; kwargs...) = ODEProblem(f, 1.0, (0.0, 1.0); callback = cb, kwargs...)
+    sensitivity(run) = (prob; kwargs...) -> run(
+        prob, OwningSenseAlg(), prob.u0, prob.p, nothing, alg; kwargs...
+    )
+    entry_points = (
+        "init" => (prob; kwargs...) -> init(prob, alg; kwargs...),
+        "solve" => (prob; kwargs...) -> solve(prob, alg; kwargs...),
+        "init with alg keyword" => (prob; kwargs...) -> init(prob; alg, kwargs...),
+        "solve with stored alg" => (prob; kwargs...) -> solve(remake(prob; kwargs = (; prob.kwargs..., alg)); kwargs...),
+        "adjoint" => sensitivity(DiffEqBase._solve_adjoint),
+        "forward" => sensitivity(DiffEqBase._solve_forward),
+    )
+    # (stored kwargs, passed kwargs, value the hook receives)
+    cases = (
+        ((;), (;), :default),
+        ((;), (; erase_callbacks = true), true),
+        ((;), (; erase_callbacks = false), false),
+        ((;), (; erase_callbacks = :raw), :raw),
+        ((; erase_callbacks = true), (;), true),
+        ((; erase_callbacks = :stored), (;), :stored),
+        ((; erase_callbacks = :stored), (; erase_callbacks = :passed), :passed),
+        ((; erase_callbacks = true), (; erase_callbacks = nothing), nothing),
+    )
+    @testset "$name" for (name, run) in entry_points
+        for (stored, passed, expected) in cases
+            value, callback = run(problem(; stored...); passed...)
+            @test value === expected
+            if VERSION >= v"1.12"
+                @test callback.continuous_callbacks isa Vector{Any}
+            end
+        end
+    end
+    merged = DiffEqBase.merge_problem_kwargs(problem(; erase_callbacks = :stored); alg)
+    @test merged[:erase_callbacks] === :stored
+end
