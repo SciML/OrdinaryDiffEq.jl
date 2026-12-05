@@ -197,7 +197,8 @@ the (vector-callback) event index, the identified callback index, and the number
 A generated method keeps the result type-stable for an arbitrary number of callbacks.
 
 For an `AbstractVector`, `Val(false)` preserves the callback's crossing sign and event
-index types, including a sign view for vector callbacks. `Val(true)` returns a concrete
+index types, including a sign view for vector callbacks, and returns the number of callbacks
+in the type of `length(callbacks)`. `Val(true)` returns a concrete
 `Tuple{typeof(integrator.t), Int8, Bool, Int, Int, Int}`: scalar crossing signs are
 normalized to -1, 0 or 1 (unordered values map to 0), and vector crossing signs are 0.
 Vector event directions are stored in `integrator.callback_cache.simultaneous_events`.
@@ -363,9 +364,11 @@ function find_first_continuous_callback(
     if event_occurred
         integrator.last_event_error = residual
     end
-    return (tmin, upcrossing, event_occurred, event_idx, identified_idx, callback_count)::Tuple{
-        tType, crossingType, Bool, indexType, Int, Int,
-    }
+    result = (tmin, upcrossing, event_occurred, event_idx, identified_idx, callback_count)
+    C || return result
+    return (
+        tmin, upcrossing, event_occurred, event_idx, Int(identified_idx), Int(callback_count),
+    )::Tuple{tType, Int8, Bool, Int, Int, Int}
 end
 
 """
