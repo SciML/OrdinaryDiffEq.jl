@@ -228,6 +228,14 @@ end
 
     for direction in (1.0, -1.0)
         problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, direction))
+        integrator = init(problem, Tsit5(); saveat = 0.25, save_start = true)
+        solve!(integrator)
+        reinit!(integrator; saveat = [0.5 * direction])
+        solve!(integrator)
+        fresh = solve(problem, Tsit5(); saveat = [0.5 * direction], save_start = true)
+        @test integrator.sol.t == fresh.t
+        @test integrator.sol.u ≈ fresh.u
+
         integrator = init(
             problem, Tsit5(); saveat = [0.5] .* direction, save_start = true
         )

@@ -578,7 +578,7 @@ function final_progress(integrator)
     )
 end
 
-@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active[1]
 @inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
 function _saveat_admits_endpoint(saveat, t)::Bool
     return saveat isa Number || t ∈ saveat || isempty(saveat)
