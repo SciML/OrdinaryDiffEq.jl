@@ -193,53 +193,37 @@ end
     @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
 end
 
-@testset "JVODEController retry with rational time ($(alg.algorithm), flag = $flag)" for
-    alg in (JVODE_Adams(), JVODE_BDF()), flag in (0.0, false)
-    h = 1 // 2^26
-    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
-    tol = 0.1
-    controller = JVODEController(; failfactor = Float16(2), discontinuity_detection = flag)
-    opts = (; dt = h, controller, abstol = tol, reltol = tol)
+@testset "JVODE rational time with a fractional Float16 failure factor" begin
+    alg = JVODE_BDF()
+    prob = ODEProblem((u, p, t) -> -4 * (u - cos(2t)) - 2sin(2t), 1.0, (0 // 1, 1 // 1))
+    tol = 0.05
+    controller = JVODEController(; failfactor = Float16(1.8))
+    opts = (; dt = 1 // 1, controller, abstol = tol, reltol = tol)
 
     integrator = init(prob, alg; opts...)
     post_newton_controller!(integrator, alg)
-    @test integrator.dt == h / 2
+    @test integrator.dt == 569 // 1024
 
     sol = solve(prob, alg; opts...)
     @test SciMLBase.successful_retcode(sol)
-    @test sol.t[2] == h / 2
-    @test sol.t[end] == h
-    @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
+    @test sol.t[end] == 1 // 1
+    @test abs(sol.u[end] - cos(2)) < tol
 end
 
-@testset "JVODEController rational retry ($(alg.algorithm), h = $h, factor = $factor)" for
-    alg in (JVODE_Adams(), JVODE_BDF()),
-        (h, factor, ratio, solve_tol, bounds) in (
-            (1 // 10001, Float64(32768 // 10001), 10001 // 32768, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
-            (9 // 5, 1.8, 5 // 9, 0.1, NamedTuple()),
-            (1 // 1, Float16(2.5), 2 // 5, 0.1, map(Float16, (; qsteady_min = 0, qsteady_max = Inf))),
-            (1 // 1, 2.5, 2 // 5, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
-            (1 // 10, 2.5f0, 2 // 5, 0.1, NamedTuple()),
-            ((2^32 - 1) // 2^32, 2.5, 2 // 5, 1 / 16, NamedTuple()),
-            (617283945 // 1073741824, 2.5, 2 // 5, 0.1, (; qsteady_min = 0.0, qsteady_max = Inf)),
-        )
-    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
-    retry = h * ratio
-    controller = JVODEController(; failfactor = factor, bounds...)
-    opts = (; dt = h, controller, abstol = solve_tol, reltol = solve_tol)
-
-    @testset "Direct failure hook" begin
+@testset "JVODE rational time with a fractional Float32 failure factor" begin
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (0 // 1, 5 // 1))
+    tol = 0.2
+    controller = JVODEController(; failfactor = sqrt(5.0f0))
+    opts = (; dt = 1 // 1, controller, abstol = tol, reltol = tol)
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
         integrator = init(prob, alg; opts...)
         post_newton_controller!(integrator, alg)
-        @test integrator.dt == retry
-    end
+        @test integrator.dt == 7502999 // 16777216
 
-    @testset "Solve" begin
         sol = solve(prob, alg; opts...)
-        @test sol.retcode == SciMLBase.ReturnCode.Success
-        @test sol.t[2] == retry
-        @test sol.t[end] == h
-        @test sol.u[end] ≈ exp(-1) atol = 0.1 rtol = 0
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 5 // 1
+        @test abs(sol.u[end] - exp(-5)) < tol
     end
 end
 

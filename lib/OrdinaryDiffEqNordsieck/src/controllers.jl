@@ -53,43 +53,13 @@ function setup_controller_cache(
 end
 
 function post_newton_controller!(integrator, cache::DummyControllerCache, ::JVODE)
-    integrator.dt = _jvode_failed_dt(integrator.dt, get_failfactor(integrator, cache))
+    integrator.dt /= get_failfactor(integrator, cache)
     return nothing
 end
 
 function post_newton_controller!(integrator, cache::JVODEControllerCache, ::JVODE)
-    integrator.dt = _jvode_failed_dt(integrator.dt, get_failfactor(integrator, cache))
+    integrator.dt /= get_failfactor(integrator, cache)
     return nothing
-end
-
-_jvode_failed_dt(dt, factor) = dt / factor
-
-function _jvode_failed_dt(dt::Rational{I}, factor::AbstractFloat) where {I}
-    if isfinite(factor)
-        # Rescaling raises the ratio of successive steps to powers of the method order.
-        divisor = isinteger(factor) ? BigInt(factor) : rationalize(BigInt, factor)
-        if convert(typeof(factor), divisor) == factor
-            quotient = big(dt) / divisor
-            if I === BigInt || (
-                    typemin(I) <= numerator(quotient) <= typemax(I) &&
-                        denominator(quotient) <= typemax(I)
-                )
-                return oftype(dt, quotient)
-            end
-        else
-            native_retry = dt / factor
-            if isfinite(native_retry) && !iszero(native_retry)
-                candidate = rationalize(I, native_retry; tol = 0)
-                oftype(native_retry, candidate) == native_retry && return candidate
-            end
-        end
-    end
-    # Take the simplest rational within one ulp; `rationalize` stops short on overflow.
-    T = promote_type(Float64, float(typeof(dt)), typeof(factor))
-    retry = T(dt) / T(factor)
-    isfinite(retry) || return oftype(dt, retry)
-    candidate = rationalize(typeof(numerator(dt)), retry; tol = eps(retry))
-    return abs(T(candidate) - retry) <= eps(retry) ? candidate : oftype(dt, retry)
 end
 
 # The controller cache delegates step-size selection to the algorithm.
