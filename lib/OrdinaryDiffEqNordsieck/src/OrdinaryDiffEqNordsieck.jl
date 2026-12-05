@@ -14,7 +14,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order,
     OrdinaryDiffEqAdamsVarOrderVarStepAlgorithm,
     alg_cache, OrdinaryDiffEqMutableCache,
     OrdinaryDiffEqConstantCache,
-    perform_step!, stepsize_controller!,
+    perform_step!, finalize_step!, stepsize_controller!,
     step_accept_controller!, step_reject_controller!,
     accept_step_controller, post_newton_controller!,
     setup_controller_cache, get_qmin, get_qmax, get_failfactor, get_qsteady_min,
@@ -23,7 +23,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order,
     get_current_adaptive_order, get_fsalfirstlast,
     ode_interpolant, ode_interpolant!, trivial_limiter!,
     generic_solver_docstring, default_controller,
-    @cache, ODEIntegrator, reinit_controller!
+    @cache, ODEIntegrator, reinit_controller!, resumes_dt_after_tstop
 using MuladdMacro: @muladd
 using FastBroadcast: @.., Serial
 using RecursiveArrayTools: recursivefill!
