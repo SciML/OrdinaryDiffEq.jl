@@ -119,6 +119,10 @@ The pre-v5 spellings — `qsteady_min` / `qsteady_max` (a deadband on `dt / dt_n
 `gamma` / `failfactor` as divisors `> 1`, `PIController` betas with `beta2 > 0`,
 and `qoldinit` — are still accepted and converted with a deprecation warning.
 
+```@docs
+OrdinaryDiffEqCore.deprecated_qsteady
+```
+
 ## Steps after a tstop
 
 When a tstop falls inside a step, the step is shortened to land on it.

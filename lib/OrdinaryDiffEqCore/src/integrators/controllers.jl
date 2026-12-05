@@ -151,8 +151,14 @@ function _deadband_bound(overrides::NamedTuple, new::Val{key}, old::Val{oldkey},
     return inv(v)
 end
 
-# Same conversion for algorithm constructors (`QNDF(; qsteady_min, ...)`) that
-# take the deadband as keyword arguments.
+"""
+    deprecated_qsteady(dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max)
+
+Return `(dt_deadband_min, dt_deadband_max)` for algorithm constructors that take the
+deadband as keyword arguments. A bound that is `nothing` is filled in from the reciprocal
+of the opposite deprecated `qsteady_*` bound, with a deprecation warning, and stays
+`nothing` if that is not given either.
+"""
 function deprecated_qsteady(dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max)
     overrides = (; dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max)
     return (
@@ -1149,16 +1155,20 @@ end
     #
     # `EEst_min` is smaller than PETSC_SMALL used in the equivalent logic in PETSc.
     # For example, `eps(Float64) ≈ 2.2e-16` but `PETSC_SMALL ≈ 1.0e-10` for `double`.
-    # The 2^-100 floor (and matching cap) keeps `inv(EEst)` within Float32 range for
-    # `fastpower` with wide types like BigFloat; the default limiter saturates well before either bound.
-    EEst_min = max(eps(typeof(EEst)), typeof(EEst)(2)^-100)
-    EEst = clamp(EEst, EEst_min, inv(EEst_min))
+    EEst_min = eps(typeof(EEst))
+    # The code below is a bit more robust than
+    # ```
+    # if iszero(EEst)
+    #   EEst = eps(typeof(EEst))
+    # end
+    # ```
+    EEst = max(EEst, EEst_min)
 
     cache.err[1] = inv(EEst)
     err1, err2, err3 = cache.err
 
     k = controller_order(alg)
-    dt_factor = fastpower(err1, beta1 / k) * fastpower(err2, beta2 / k) * fastpower(err3, beta3 / k)
+    dt_factor = err1^(beta1 / k) * err2^(beta2 / k) * err3^(beta3 / k)
     if isnan(dt_factor)
         @warn "unlimited dt_factor" dt_factor err1 err2 err3 beta1 beta2 beta3 k
     end
