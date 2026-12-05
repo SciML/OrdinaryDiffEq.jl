@@ -407,5 +407,25 @@ end
             @test sol.retcode == ReturnCode.Success
             @test abs(first(sol.u[end]) - 0.1875) < 1.0e-5
         end
+        # u' = 0 then 1 after a callback at T: the restart step is exact.
+        cb = DiscreteCallback((u, t, i) -> t == T, i -> nothing)
+        sol = solve(
+            ODEProblem((u, p, t) -> t <= T ? 0.0 : 1.0, 0.0, (t0, T + 0.125)), FBDF();
+            callback = cb, tstops = [T], dt = 0.125, dtmax = 0.125, abstol = 1.0e-4, reltol = 1.0e-3
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ 0.125 atol = 1.0e-10
+    end
+    # Out-of-place DFBDF reads its order before the reset; the restarted history must
+    # not hand its predictor a slope. u(3) = 1 + (2^2 - 1^2) / 4 = 1.75, both directions.
+    for (tspan, h, g) in (
+            ((1.0, 3.0), 1.0, t -> t <= 2 ? 0.0 : (t - 1) / 2),
+            ((3.0, 1.0), -1.0, t -> t >= 2 ? 0.0 : (t - 3) / 2),
+        )
+        prob = DAEProblem((du, u, p, t) -> du .- g(t), [0.0], [1.0], tspan; differential_vars = [true])
+        cb = DiscreteCallback((u, t, i) -> t == 2.0, i -> nothing; save_positions = (false, false))
+        sol = solve(prob, DFBDF(); callback = cb, tstops = [2.0], dt = h, dtmax = 1.0, abstol = 1.0e-6, reltol = 1.0e-3)
+        @test sol.retcode == ReturnCode.Success
+        @test first(sol.u[end]) ≈ 1.75 atol = 1.0e-4
     end
 end
