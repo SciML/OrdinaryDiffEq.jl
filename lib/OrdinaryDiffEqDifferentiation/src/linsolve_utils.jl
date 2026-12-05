@@ -36,7 +36,7 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
 end
 
 """
-    dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …) -> linres
+    dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …, factorization_workspace = nothing) -> linres
 
 Solve the linear system with the LinearSolve.jl cache `linsolve`, optionally
 resetting its matrix `A`, unknown `linu`, right-hand side `b`, and tolerance
@@ -45,28 +45,33 @@ algorithm; callers holding a cache that stores it (e.g. `cache.alg`) should
 pass it so the call stays a static dispatch. Charges `stats.nf` for the
 Jacobian-vector products the solve applied (see `drain_jvp_count!`) and
 returns the LinearSolve result.
+
+For sparse LU, callers may pass privately owned CSC storage as
+`factorization_workspace`. The solve may overwrite that workspace with the
+compact factorization input. A workspace of a different size is replaced.
 """
 function dolinsolve(
         integrator, linsolve;
         alg = integrator === nothing ? nothing : unwrap_alg(integrator, true),
         A = nothing, linu = nothing, b = nothing,
-        reltol = integrator === nothing ? nothing : integrator.opts.reltol
+        reltol = integrator === nothing ? nothing : integrator.opts.reltol,
+        factorization_workspace = nothing
     )
     b !== nothing && (linsolve.b = b)
     linu !== nothing && (linsolve.u = linu)
-    return _dolinsolve(alg, integrator, linsolve, A, reltol)
+    return _dolinsolve(alg, integrator, linsolve, A, reltol, factorization_workspace)
 end
 
-_factorization_matrix(A, cached, alg) = A
+_factorization_matrix(A, workspace, alg) = A
 
-function _dolinsolve(_alg, integrator, linsolve, A, reltol)
+function _dolinsolve(_alg, integrator, linsolve, A, reltol, factorization_workspace)
     if !isnothing(A)
         if integrator isa DEIntegrator
             (; u, p, t) = integrator
             du = hasproperty(integrator, :du) ? integrator.du : nothing
             linsolve.p = (du, u, p, t)
         end
-        factorization_A = _factorization_matrix(A, linsolve.A, linsolve.alg)
+        factorization_A = _factorization_matrix(A, factorization_workspace, linsolve.alg)
         LinearSolve.reinit!(linsolve; A = factorization_A)
     end
 

@@ -488,47 +488,48 @@ function _fill_combine!(
 end
 
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
-        A::SparseMatrixCSC, cached::SparseMatrixCSC,
+        A::SparseMatrixCSC, workspace,
+        alg::LinearSolve.LUFactorization
+    )
+    # Unchecked symbolic reuse requires keeping the input pattern fixed.
+    if alg.reuse_symbolic && !alg.check_pattern
+        return A
+    end
+    return _compact_lu_matrix(A, workspace)
+end
+
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, workspace,
         ::LinearSolve.GenericFactorization{typeof(lu)}
     )
-    if A === cached
-        return SparseArrays.dropzeros!(copy(A))
+    return _compact_lu_matrix(A, workspace)
+end
+
+_compact_lu_matrix(A, workspace) = SparseArrays.dropzeros(A)
+
+function _compact_lu_matrix(A::SparseMatrixCSC{T, Ti}, workspace::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    if A === workspace || size(A) != size(workspace)
+        return SparseArrays.dropzeros(A)
     end
     rows, values = rowvals(A), nonzeros(A)
-    crows, cvalues = rowvals(cached), nonzeros(cached)
-    same = size(A) == size(cached)
-    if same
-        for j in axes(A, 2)
-            k = first(nzrange(cached, j))
-            lastk = last(nzrange(cached, j))
-            for p in nzrange(A, j)
-                if !iszero(values[p])
-                    if k > lastk || rows[p] != crows[k]
-                        same = false
-                        break
-                    end
-                    k += 1
+    compact_rows, compact_values = rowvals(workspace), nonzeros(workspace)
+    for j in axes(A, 2)
+        k = first(nzrange(workspace, j))
+        lastk = last(nzrange(workspace, j))
+        for p in nzrange(A, j)
+            if !iszero(values[p])
+                if k > lastk || rows[p] != compact_rows[k]
+                    return SparseArrays.dropzeros!(copyto!(workspace, A))
                 end
-            end
-            if !same || k <= lastk
-                same = false
-                break
-            end
-        end
-    end
-    if same
-        k = 1
-        for value in values
-            if !iszero(value)
-                cvalues[k] = value
+                compact_values[k] = values[p]
                 k += 1
             end
         end
-    else
-        copyto!(cached, A)
-        SparseArrays.dropzeros!(cached)
+        if k <= lastk
+            return SparseArrays.dropzeros!(copyto!(workspace, A))
+        end
     end
-    return cached
+    return workspace
 end
 
 function OrdinaryDiffEqDifferentiation.jacobian2W!(

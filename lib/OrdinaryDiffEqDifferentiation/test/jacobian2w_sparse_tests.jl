@@ -1,7 +1,7 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton
-using LinearSolve: GenericFactorization
+using LinearSolve: GenericFactorization, LUFactorization
 using LinearAlgebra
 using SparseArrays
 using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init
@@ -159,36 +159,49 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wd, I, dtgamma, Jd)
     )
     prob = ODEProblem(f, [1.0, 0.0, 1.0], (0.0, 1.0))
 
-    function nnz_over_steps(alg, get_W)
+    function nnz_over_steps(alg, get_cache)
         integrator = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
         nnzs = Int[]
+        compact = nothing
+        compact_patterns_ok = true
         for _ in integrator
-            push!(nnzs, nnz(get_W(integrator)))
+            cache = get_cache(integrator)
+            push!(nnzs, nnz(cache.W))
+            if alg.linsolve isa LUFactorization
+                active = cache.linsolve.A
+                compact_patterns_ok &= active !== cache.W &&
+                    (compact === nothing || active === compact) &&
+                    Matrix(active) == Matrix(cache.W) &&
+                    nnz(active) == count(!iszero, nonzeros(cache.W))
+                compact = active
+            end
         end
-        return nnzs, integrator.sol
+        return nnzs, integrator.sol, compact_patterns_ok
     end
 
     # `always_new` forces FBDF to rebuild W on every nonlinear solve so its
     # sparse broadcast (or lack of one) is actually exercised.
-    for (name, alg, get_W) in (
-            ("Rodas5P", Rodas5P(), integ -> integ.cache.W),
-            (
-                "FBDF",
-                FBDF(;
-                    nlsolve = NLNewton(always_new = true)
+    for linsolve in (nothing, LUFactorization())
+        for (name, alg, get_cache) in (
+                ("Rodas5P", Rodas5P(; linsolve), integ -> integ.cache),
+                (
+                    "FBDF", FBDF(; linsolve, nlsolve = NLNewton(always_new = true)),
+                    integ -> integ.cache.nlsolver.cache,
                 ),
-                integ -> integ.cache.nlsolver.cache.W,
-            ),
-        )
-        nnzs, sol = nnz_over_steps(alg, get_W)
-        @testset "$name" begin
-            @test successful_retcode(sol)
-            @test sol.t[end] == last(prob.tspan)
-            u2 = -sin(0.5) * exp(0.5)
-            u1 = cos(0.5) - sin(0.5) * (exp(0.5) - 1)
-            @test sol.u[end] ≈ [u1, u2, u1 + u2] rtol = 1.0e-6
-            @test length(nnzs) > 1
-            @test allequal(nnzs)
+            )
+            nnzs, sol, compact_patterns_ok = nnz_over_steps(alg, get_cache)
+            @testset "$name ($(typeof(linsolve)))" begin
+                @test successful_retcode(sol)
+                @test sol.t[end] == last(prob.tspan)
+                u2 = -sin(0.5) * exp(0.5)
+                u1 = cos(0.5) - sin(0.5) * (exp(0.5) - 1)
+                @test sol.u[end] ≈ [u1, u2, u1 + u2] rtol = 1.0e-6
+                @test length(nnzs) > 1
+                @test allequal(nnzs)
+                if linsolve !== nothing
+                    @test compact_patterns_ok
+                end
+            end
         end
     end
 end
@@ -211,45 +224,90 @@ end
 end
 
 @testset "Compact sparse LU input" begin
-    n = 5
-    J = spzeros(n, n)
-    for i in 1:n
-        J[i, i] = -2.0
-        i < n && (J[i, i + 1] = 1.0; J[i + 1, i] = 1.0)
-    end
-    W = copy(J)
-    b = collect(1.0:n)
-    cache = init(
-        LinearProblem(W, b), GenericFactorization(lu);
-        alias = LinearAliasSpecifier(alias_A = true)
-    )
-    full_rows = copy(rowvals(W))
-    full_ranges = [collect(nzrange(W, j)) for j in 1:n]
-    compact = nothing
-    compact_rows = nothing
-    compact_values = nothing
-    last_coupling = nothing
-    for coupling in (0.0, 0.0, 1.0, 2.0, 0.0)
-        for i in 1:(n - 1)
-            J[i, i + 1] = coupling
+    for alg in (GenericFactorization(lu), LUFactorization())
+        n = 5
+        J = spzeros(n, n)
+        for i in 1:n
+            J[i, i] = -2.0
+            i < n && (J[i, i + 1] = 1.0; J[i + 1, i] = 1.0)
         end
-        OrdinaryDiffEqDifferentiation.jacobian2W!(W, I, 0.5, J)
-        result = OrdinaryDiffEqDifferentiation.dolinsolve(nothing, cache; A = W, b = b)
-        @test rowvals(W) == full_rows
-        @test [collect(nzrange(W, j)) for j in 1:n] == full_ranges
-        @test Matrix(cache.A) == Matrix(W)
-        @test nnz(cache.A) == count(!iszero, nonzeros(W))
-        @test result.u ≈ Matrix(W) \ b
-        if compact !== nothing
-            @test cache.A === compact
-            if iszero(coupling) == iszero(last_coupling)
-                @test rowvals(cache.A) === compact_rows
-                @test nonzeros(cache.A) === compact_values
+        W = copy(J)
+        b = collect(1.0:n)
+        cache = init(
+            LinearProblem(W, b), alg;
+            alias = LinearAliasSpecifier(alias_A = true)
+        )
+        full_rows = copy(rowvals(W))
+        full_ranges = [collect(nzrange(W, j)) for j in 1:n]
+        compact = nothing
+        compact_rows = nothing
+        compact_values = nothing
+        last_coupling = nothing
+        for coupling in (0.0, 0.0, 1.0, 2.0, 0.0)
+            for i in 1:(n - 1)
+                J[i, i + 1] = coupling
+            end
+            OrdinaryDiffEqDifferentiation.jacobian2W!(W, I, 0.5, J)
+            result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                nothing, cache; A = W, b, factorization_workspace = compact
+            )
+            @test rowvals(W) == full_rows
+            @test [collect(nzrange(W, j)) for j in 1:n] == full_ranges
+            @test cache.A !== W
+            @test Matrix(cache.A) == Matrix(W)
+            @test nnz(cache.A) == count(!iszero, nonzeros(W))
+            @test result.u ≈ Matrix(W) \ b
+            if compact !== nothing
+                @test cache.A === compact
+                if iszero(coupling) == iszero(last_coupling)
+                    @test rowvals(cache.A) === compact_rows
+                    @test nonzeros(cache.A) === compact_values
+                end
+            end
+            compact = cache.A
+            compact_rows = rowvals(compact)
+            compact_values = nonzeros(compact)
+            last_coupling = coupling
+        end
+    end
+end
+
+@testset "Sparse LU matrix replacement" begin
+    for alg in (GenericFactorization(lu), LUFactorization())
+        @testset "$(typeof(alg))" begin
+            A0 = sparse([2.0 1.0; 0.0 3.0])
+            cache = init(
+                LinearProblem(A0, ones(2)), alg;
+                alias = LinearAliasSpecifier(alias_A = true)
+            )
+            for coupling in (0.0, 2.0)
+                A = sparse([1, 1, 2], [1, 2, 2], [5.0, coupling, 7.0], 2, 2)
+                original = copy(A)
+                result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                    nothing, cache; A, b = ones(2)
+                )
+                @test A0 == [2.0 1.0; 0.0 3.0]
+                @test nnz(A0) == 3
+                @test A == original
+                @test rowvals(A) == rowvals(original)
+                @test nnz(cache.A) == count(!iszero, nonzeros(A))
+                @test result.u ≈ Matrix(A) \ ones(2)
             end
         end
-        compact = cache.A
-        compact_rows = rowvals(compact)
-        compact_values = nonzeros(compact)
-        last_coupling = coupling
+        @testset "$(typeof(alg)) $n×$n replacement" for n in (1, 3)
+            A0 = spdiagm([2.0, 3.0])
+            cache = init(
+                LinearProblem(A0, ones(2)), alg;
+                alias = LinearAliasSpecifier(alias_A = true)
+            )
+            A = spdiagm(fill(4.0, n))
+            result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                nothing, cache; A, b = ones(n), linu = zeros(n)
+            )
+            @test size(cache.A) == (n, n)
+            @test result.u == fill(0.25, n)
+            @test A0 == Diagonal([2.0, 3.0])
+            @test nnz(A0) == 2
+        end
     end
 end

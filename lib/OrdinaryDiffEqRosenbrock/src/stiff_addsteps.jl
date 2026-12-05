@@ -166,7 +166,8 @@ function _ode_addsteps!(
         linsolve = cache.linsolve
 
         linres = dolinsolve(
-            cache, linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp), cache.reltol
+            cache, linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp), cache.reltol,
+            factorization_workspace = linsolve.A
         )
         @.. $(_vec(ks[1])) = -linres.u
         # Last stage affect's ks for Rodas5,5P,6P
