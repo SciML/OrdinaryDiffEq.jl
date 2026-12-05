@@ -724,7 +724,7 @@ end
 
 @cache mutable struct FBDFCache{
         MO, N, rateType, uNoUnitsType, tsType, tType, uType, uuType,
-        coeffType, EEstType, rType, wType, StepLimiter, fdWeightsType, staldType,
+        coeffType, EEstType, rType, wType, StepLimiter, fdWeightsType, staldType, algMaskType,
     } <:
     BDFMutableCache
     fsalfirst::rateType
@@ -764,9 +764,20 @@ end
     α_bar::tsType
     dd_c::fdWeightsType
     dd_D::fdWeightsType
+    alg_masks::algMaskType   # (algebraic vars, algebraic eqs) of M
 end
 
 @truncate_stacktrace FBDFCache 1
+
+# FBDF's first-step estimate treats algebraic rows and unknowns separately (bdf_utils.jl).
+# The masks are computed once, here, so they assume a mass matrix whose zero pattern does not
+# change. One return type per mass-matrix type, so that the cache type stays inferable.
+function _fbdf_algebraic_masks(mass_matrix::UniformScaling)
+    alg = iszero(mass_matrix.λ)
+    return (alg, alg)
+end
+_fbdf_algebraic_masks(mass_matrix::ScalarOperator) = (iszero(mass_matrix), iszero(mass_matrix))
+_fbdf_algebraic_masks(mass_matrix) = find_algebraic_vars_eqs(mass_matrix)
 
 function alg_cache(
         alg::FBDF{MO}, u, rate_prototype, ::Type{uEltypeNoUnits},
@@ -845,7 +856,7 @@ function alg_cache(
         u_corrector, u₀, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, tmp, atmp,
         terkm2, terkm1, terk, terkp1, terk_tmp, terkp1_tmp, r, weights, equi_ts,
         iters_from_event, dense, alg.step_limiter!, fd_weights, stald,
-        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D
+        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D, _fbdf_algebraic_masks(f.mass_matrix)
     )
 end
 
