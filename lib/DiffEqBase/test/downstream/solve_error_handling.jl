@@ -7,7 +7,8 @@ prob = ODEProblem(f_oop, u0, tspan)
 sol = solve(prob, Tsit5())
 
 function f_iip(du, u, p, t)
-    return du .= 2.0 * u
+    du .= 2.0 * u
+    return
 end
 prob = ODEProblem(f_iip, u0, tspan)
 @test_throws SciMLBase.IncompatibleInitialConditionError solve(prob, Tsit5())
