@@ -69,13 +69,43 @@ function do_newJ(integrator, alg, cache, repeat_step)::Bool # for FIRK
     return !fastconvergence
 end
 
-function do_newW(integrator, nlsolver, new_jac, W_dt)::Bool # for FIRK
+# Relative change in dt that a tstop landing on a regular grid causes through the roundoff
+# in t.
+function tstop_roundoff(t, dt)
+    tv, dtv = float(value(t)), float(value(dt))
+    ϵ = eps(one(dtv / dtv))
+    return min(4ϵ * (abs(tv) + abs(dtv)) / abs(dtv), sqrt(ϵ))
+end
+
+# By default a factored W is used only at its own dt: up to tstop roundoff, or for Dual time
+# at an equal dt, partials included, since W has to follow them. A lazy W, whose shift is
+# always current, keeps its preconditioner for dt changes up to 20%.
+firk_W_fits(cutoff, lazy_W, t, dt, W_dt) = abs((dt - W_dt) / W_dt) <= cutoff
+function firk_W_fits(::Nothing, lazy_W, t, dt, W_dt)
+    lazy_W && return firk_W_fits(1 // 5, lazy_W, t, dt, W_dt)
+    value(dt) === dt || return dt == W_dt
+    return firk_W_fits(tstop_roundoff(t, dt), lazy_W, t, dt, W_dt)
+end
+
+# Core takes a step ending up to 100 ulps of t short of a tstop as reaching it without
+# integrating the gap, which a held dt can do at every stop of a grid: step to the tstop.
+# The 5% bound keeps a retry after a rejection from stretching again.
+function firk_land_on_tstop!(integrator)
+    (integrator.opts.adaptive && integrator.t isa AbstractFloat && has_tstop(integrator)) ||
+        return nothing
+    tdir_t, tdir_tstop = integrator.tdir * integrator.t, first_tstop(integrator)
+    distance = tdir_tstop - tdir_t
+    short = distance - abs(integrator.dt)
+    tol = min(100 * eps(max(abs(tdir_t), abs(tdir_tstop))), abs(integrator.dt) / 20)
+    zero(short) < short <= tol && (integrator.dt = integrator.tdir * distance)
+    return nothing
+end
+
+function do_newW(integrator, nlsolver, new_jac, W_dt, lazy_W = false)::Bool # for FIRK
     nlsolver === nothing && return true
     new_jac && return true
     # reuse W when the change in stepsize is small enough
-    dt = integrator.dt
-    smallstepchange = abs((dt - W_dt) / W_dt) <= get_new_W_γdt_cutoff(nlsolver)
-    return !smallstepchange
+    return !firk_W_fits(nlsolver.new_W_γdt_cutoff, lazy_W, integrator.t, integrator.dt, W_dt)
 end
 
 function firk_W!(W, J, mass_matrix, scale)
@@ -346,6 +376,7 @@ function initialize!(integrator, cache::AdaptiveRadauCache)
 end
 
 @muladd function perform_step!(integrator, cache::RadauIIA3ConstantCache)
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, k) = integrator
     (; T11, T12, T21, T22, TI11, TI12, TI21, TI22) = cache.tab
     (; c1, c2, α, β, e1, e2) = cache.tab
@@ -489,6 +520,7 @@ end
 end
 
 @muladd function perform_step!(integrator, cache::RadauIIA3Cache, repeat_step = false)
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
     (; T11, T12, T21, T22, TI11, TI12, TI21, TI22) = cache.tab
     (; c1, c2, α, β, e1, e2) = cache.tab
@@ -502,7 +534,7 @@ end
     αdt, βdt = α / dt, β / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -670,6 +702,7 @@ end
         integrator, cache::RadauIIA5ConstantCache,
         repeat_step = false
     )
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, k) = integrator
     (;
         T11, T12, T13, T21, T22, T23, T31, TI11, TI12, TI13,
@@ -873,6 +906,7 @@ end
 end
 
 @muladd function perform_step!(integrator, cache::RadauIIA5Cache, repeat_step = false)
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
     (;
         T11, T12, T13, T21, T22, T23, T31, TI11, TI12, TI13,
@@ -894,7 +928,7 @@ end
     γdt, αdt, βdt = γ / dt, α / dt, β / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache, W2); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -1151,6 +1185,7 @@ end
         integrator, cache::RadauIIA9ConstantCache,
         repeat_step = false
     )
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, k) = integrator
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
@@ -1448,6 +1483,7 @@ end
 end
 
 @muladd function perform_step!(integrator, cache::RadauIIA9Cache, repeat_step = false)
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
@@ -1486,7 +1522,7 @@ end
     γdt, α1dt, β1dt, α2dt, β2dt = γ / dt, α1 / dt, β1 / dt, α2 / dt, β2 / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache, W2, W3); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -1851,6 +1887,7 @@ end
         integrator, cache::AdaptiveRadauConstantCache,
         repeat_step = false
     )
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, k) = integrator
     (; tabs, num_stages, index) = cache
     tab = tabs[index]
@@ -2127,6 +2164,7 @@ end
 end
 
 @muladd function perform_step!(integrator, cache::AdaptiveRadauCache, repeat_step = false)
+    firk_land_on_tstop!(integrator)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
     (; num_stages, tabs, index) = cache
     tab = tabs[index]
@@ -2171,7 +2209,7 @@ end
     lazy_W = is_lazy_W(W1)
     # Fixed-step stage preconditioners must follow shifts when a tstop changes dt.
     new_W = cache.W_index != index || (!adaptive && lazy_W && dt != cache.W_γdt) ||
-        do_newW(integrator, alg, new_jac, cache.W_γdt)
+        do_newW(integrator, alg, new_jac, cache.W_γdt, lazy_W)
     if new_W
         cache.W_γdt = dt
         cache.W_index = index

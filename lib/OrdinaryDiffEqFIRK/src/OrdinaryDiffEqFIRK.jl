@@ -22,7 +22,7 @@ import OrdinaryDiffEqCore: unwrap_alg,
 import SciMLBase
 import SciMLBase: alg_order, isadaptive, _vec, _reshape, _unwrap_val, LinearAliasSpecifier,
     UDerivativeWrapper, UJacobianWrapper, value,
-    LinearProblem, get_tmp_cache, init
+    LinearProblem, get_tmp_cache, init, has_tstop, first_tstop
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
 using MuladdMacro: @muladd
 using RecursiveArrayTools: recursivefill!

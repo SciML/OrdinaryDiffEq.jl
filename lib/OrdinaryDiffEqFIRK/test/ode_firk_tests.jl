@@ -534,3 +534,83 @@ end
         @test sol.stats.nsolve == linalg.calls[]
     end
 end
+
+@testset "In-place Radau uses W only at the dt it was factored for" begin
+    # A W kept from another dt slows Newton, which then stops at its own tolerance:
+    # RadauIIA5 ended 12 times reltol off here when W was reused for dt changes up to 20%.
+    for (alg, λ, reltol) in (
+            (RadauIIA5(), 0.5, 1.0e-12), (RadauIIA9(), 40.0, 1.0e-10), (AdaptiveRadau(), 40.0, 1.0e-10),
+        )
+        f!(du, u, p, t) = (du[1] = 1 - λ * u[1]; nothing)
+        sol = solve(ODEProblem(f!, [0.0], (0.0, 1.0)), alg; reltol, abstol = reltol / 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs(u[1] + expm1(-λ * t) / λ) for (t, u) in zip(sol.t, sol.u)) < reltol / λ
+    end
+
+    # Linear with a constant Jacobian, so W is rebuilt mostly for dt changes; holding dt on
+    # small proposed increases keeps most RadauIIA5 steps on the factored W.
+    n = 16
+    A = fill(100.0 / n, n, n) - 101.0 * I
+    u0 = [1 + 0.1 * (-1)^(i - 1) for i in 1:n]
+    exact = sum(u0) / n * exp(-10.0)
+    f = ODEFunction((du, u, p, t) -> mul!(du, A, u); jac = (J, u, p, t) -> copyto!(J, A))
+    for alg in (RadauIIA5(), RadauIIA9(), AdaptiveRadau())
+        sol = solve(ODEProblem(f, u0, (0.0, 10.0)), alg; reltol = 1.0e-8, abstol = 1.0e-11)
+        @test SciMLBase.successful_retcode(sol)
+        @test norm(sol.u[end] .- exact) / norm(sol.u[end]) < 1.0e-7
+        alg isa RadauIIA5 && @test sol.stats.nw < (sol.stats.naccept + sol.stats.nreject) / 2
+    end
+end
+
+@testset "Radau's default W cutoff still reads as a number" begin
+    for alg in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau)
+        @test iszero(OrdinaryDiffEqCore.get_new_W_γdt_cutoff(alg()))
+        @test OrdinaryDiffEqCore.get_new_W_γdt_cutoff(alg(new_W_γdt_cutoff = 1 // 5)) == 1 // 5
+    end
+end
+
+import ForwardDiff
+@testset "Radau refactors W when only the partials of a Dual dt change" begin
+    # Both steps have dt = 1e-3, with partials of opposite signs. u(2e-3) does not depend on
+    # the interior stop, and for this linear problem neither does the Radau solution.
+    f = ODEFunction((du, u, p, t) -> (du[1] = -u[1]); jac = (J, u, p, t) -> (J[1, 1] = -1))
+    for alg in (RadauIIA3, RadauIIA5, RadauIIA9), sgn in (-1, 1)
+        nw = Ref(0)
+        g = ForwardDiff.derivative(0.0) do s
+            prob = ODEProblem(f, [one(s)], (zero(s), 2.0e-3 * one(s)))
+            sol = solve(
+                prob, alg(extrapolant = :constant); tstops = [1.0e-3 + sgn * 1.0e-6 * s],
+                dt = 1.5e-3, dtmax = 1.5e-3, abstol = 0.01, reltol = 0.01
+            )
+            nw[] = sol.stats.nw
+            sol.u[end][1]
+        end
+        @test abs(g) < 1.0e-12
+        @test nw[] == 2
+    end
+end
+
+@testset "Radau integrates all of each tstop interval on a large clock" begin
+    # Near t = 1.7e9 Core reaches a tstop from up to 100 ulps (24 μs) short. A held dt fell
+    # that short at every stop here, losing 113 μs in total and raising the error to 2.6e-7.
+    t0, δ = 1.7e9, 0.002
+    tstops = [t0 + i * δ for i in 1:100]
+    span = last(tstops) - t0
+    f = ODEFunction((du, u, p, t) -> (du[1] = -50 * u[1]); jac = (J, u, p, t) -> (J[1, 1] = -50))
+    sol = solve(
+        ODEProblem(f, [1.0], (t0, last(tstops))), RadauIIA5(); dt = 1.1δ, dtmax = 1.1δ,
+        tstops, reltol = 1.0e-10, abstol = 1.0e-13, save_everystep = false
+    )
+    @test abs(sol.u[end][1] - exp(-50 * span)) < 1.0e-8
+
+    # One step per interval, held 1 ulp short of every other stop: 2.5e-5 off (master 1.6e-10)
+    prob = ODEProblem((du, u, p, t) -> (du[1] = -40 * u[1]), [1.0], (t0, last(tstops)))
+    sol = solve(prob, RadauIIA5(); tstops, reltol = 1.0e-8, abstol = 1.0e-11)
+    @test maximum(abs(u[1] - exp(-40 * (t - t0))) for (t, u) in zip(sol.t, sol.u)) < 1.0e-9
+
+    # The Radau arm of a composite as well: 3.1e-7 off at the end (master 5.2e-8)
+    stiff!(du, u, p, t) = (du[1] = -50 * u[1]; du[2] = -1.0e5 * u[2]; nothing)
+    prob = ODEProblem(stiff!, [1.0, 1.0], (t0, last(tstops)))
+    sol = solve(prob, AutoTsit5(RadauIIA5()); tstops, reltol = 1.0e-10, abstol = 1.0e-13)
+    @test abs(sol.u[end][1] - exp(-50 * span)) < 1.0e-8
+end
