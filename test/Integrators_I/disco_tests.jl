@@ -327,6 +327,20 @@ end
         @test maximum(abs.(first.(sol.(tmid)) .- first.(fresh.(tmid)))) < 1.0e-12
     end
 
+    # Eager Vern7 reserves stages 11-16 and fills them only for an accepted step; u[1] = t.
+    prob_lin = ODEProblem((u, p, t) -> [1.0, 4u[2]], [0.0, 1.0], (0.0, 0.8))
+    cb_lin = ContinuousCallback((u, t, integrator) -> u[1] - 0.3, default_affect!)
+    for alg in (Vern7(lazy = Val(false)), OrdinaryDiffEqCore.CompositeAlgorithm((Vern7(lazy = Val(false)), Tsit5()), integrator -> 1))
+        controller = alg isa OrdinaryDiffEqCore.CompositeAlgorithm ?
+            OrdinaryDiffEqCore.CompositeController(map(PI_disco_controller, alg.algs)) : PI_disco_controller(alg)
+        integ = init(prob_lin, alg; callback = cb_lin, controller, dt = 0.6, abstol = 1.0e-10, reltol = 1.0e-10)
+        OrdinaryDiffEqCore.loopheader!(integ)
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+        OrdinaryDiffEqCore.loopfooter!(integ)
+        @test !integ.accept_step
+        @test 0.6 * OrdinaryDiffEqCore.find_discontinuity(integ) ≈ 0.3 atol = 1.0e-12
+    end
+
     # The condition sees the whole state when only part of it is saved: u[2] = t exactly.
     f_two!(du, u, p, t) = (du[1] = -u[1]^2; du[2] = 1.0; nothing)
     prob_two = ODEProblem(f_two!, [1.0, 0.0], (0.0, 2.0))

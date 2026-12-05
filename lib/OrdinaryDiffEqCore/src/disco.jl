@@ -47,8 +47,9 @@ function _with_step_cache(f::F, cache::DefaultCache, args::Vararg{Any, N}) where
 end
 
 _disco_addsteps!(z) = _with_step_cache(_disco_addsteps!, z.cache, z)
+# Forced: an eager method reserves its extra stages but fills them only on acceptance.
 function _disco_addsteps!(cache, z)
-    return _ode_addsteps!(z.k, z.tprev, z.uprev, z.u, z.dt, z.f, z.p, cache, false, true, false)
+    return _ode_addsteps!(z.k, z.tprev, z.uprev, z.u, z.dt, z.f, z.p, cache, false, true, true)
 end
 
 function find_discontinuity(integrator)
