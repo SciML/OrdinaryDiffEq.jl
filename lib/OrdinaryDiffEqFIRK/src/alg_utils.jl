@@ -5,10 +5,11 @@ alg_order(alg::RadauIIA5) = 5
 alg_order(alg::RadauIIA9) = 9
 alg_order(alg::AdaptiveRadau) = 5 #dummy value
 
-default_controller(QT, alg::RadauIIA3) = PredictiveController(QT, alg)
-default_controller(QT, alg::RadauIIA5) = PredictiveController(QT, alg)
-default_controller(QT, alg::RadauIIA9) = PredictiveController(QT, alg)
-default_controller(QT, alg::AdaptiveRadau) = PredictiveController(QT, alg)
+# Keep dt when the controller proposes growing it by at most 20%, so the factored W stays
+# valid at the next step (RADAU5's QUOT1/QUOT2 = 1, 1.2).
+function default_controller(QT, alg::Union{RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau})
+    return PredictiveController(QT, alg; qsteady_min = 5 // 6)
+end
 
 isfirk(alg::RadauIIA3) = true
 isfirk(alg::RadauIIA5) = true

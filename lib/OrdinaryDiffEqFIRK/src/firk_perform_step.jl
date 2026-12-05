@@ -69,12 +69,27 @@ function do_newJ(integrator, alg, cache, repeat_step)::Bool # for FIRK
     return !fastconvergence
 end
 
-function do_newW(integrator, nlsolver, new_jac, W_dt)::Bool # for FIRK
+# Relative change in dt that a tstop landing on a regular grid causes through the roundoff
+# in t. Zero for Dual time, whose partials W has to follow.
+function tstop_roundoff(t, dt)
+    tv, dtv = float(value(t)), float(value(dt))
+    ϵ = eps(one(dtv / dtv))
+    roundoff = min(4ϵ * (abs(tv) + abs(dtv)) / abs(dtv), sqrt(ϵ))
+    return value(dt) === dt ? roundoff : zero(roundoff)
+end
+
+# By default a factored W is used only at its own dt, up to tstop roundoff, while a lazy W,
+# whose shift is always current, keeps its preconditioner for dt changes up to 20%.
+firk_W_cutoff(cutoff, lazy_W, t, dt) = cutoff
+firk_W_cutoff(::Nothing, lazy_W, t, dt) = lazy_W ? 1 // 5 : tstop_roundoff(t, dt)
+
+function do_newW(integrator, nlsolver, new_jac, W_dt, lazy_W = false)::Bool # for FIRK
     nlsolver === nothing && return true
     new_jac && return true
     # reuse W when the change in stepsize is small enough
     dt = integrator.dt
-    smallstepchange = abs((dt - W_dt) / W_dt) <= get_new_W_γdt_cutoff(nlsolver)
+    cutoff = firk_W_cutoff(get_new_W_γdt_cutoff(nlsolver), lazy_W, integrator.t, dt)
+    smallstepchange = abs((dt - W_dt) / W_dt) <= cutoff
     return !smallstepchange
 end
 
@@ -502,7 +517,7 @@ end
     αdt, βdt = α / dt, β / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -894,7 +909,7 @@ end
     γdt, αdt, βdt = γ / dt, α / dt, β / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache, W2); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -1486,7 +1501,7 @@ end
     γdt, α1dt, β1dt, α2dt, β2dt = γ / dt, α1 / dt, β1 / dt, α2 / dt, β2 / dt
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache, W2, W3); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
+    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt, is_lazy_W(W1))
     new_W && (cache.W_γdt = dt)
     operator_changed = new_jac || new_W
     if is_lazy_W(W1)
@@ -2171,7 +2186,7 @@ end
     lazy_W = is_lazy_W(W1)
     # Fixed-step stage preconditioners must follow shifts when a tstop changes dt.
     new_W = cache.W_index != index || (!adaptive && lazy_W && dt != cache.W_γdt) ||
-        do_newW(integrator, alg, new_jac, cache.W_γdt)
+        do_newW(integrator, alg, new_jac, cache.W_γdt, lazy_W)
     if new_W
         cache.W_γdt = dt
         cache.W_index = index

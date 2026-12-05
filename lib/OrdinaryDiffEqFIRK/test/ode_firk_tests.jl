@@ -535,15 +535,29 @@ end
     end
 end
 
-@testset "In-place FIRK stays accurate after a callback" begin
-    f!(du, u, p, t) = (du[1] = -3u[1] + 1; nothing)
-    exact(t) = (1 - exp(-3t)) / 3
-    callback = DiscreteCallback((u, t, integrator) -> t == 0.5, integrator -> nothing)
-    for alg in (RadauIIA5(), RadauIIA9(), AdaptiveRadau())
-        sol = solve(
-            ODEProblem(f!, [0.0], (0.0, 1.0)), alg; reltol = 1.0e-8, abstol = 1.0e-11,
-            callback, tstops = [0.5]
+@testset "In-place Radau uses W only at the dt it was factored for" begin
+    # A W kept from another dt slows Newton, which then stops at its own tolerance:
+    # RadauIIA5 ended 12 times reltol off here when W was reused for dt changes up to 20%.
+    for (alg, λ, reltol) in (
+            (RadauIIA5(), 0.5, 1.0e-12), (RadauIIA9(), 40.0, 1.0e-10), (AdaptiveRadau(), 40.0, 1.0e-10),
         )
-        @test maximum(abs(u[1] - exact(t)) for (t, u) in zip(sol.t, sol.u)) < 1.0e-8
+        f!(du, u, p, t) = (du[1] = 1 - λ * u[1]; nothing)
+        sol = solve(ODEProblem(f!, [0.0], (0.0, 1.0)), alg; reltol, abstol = reltol / 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs(u[1] + expm1(-λ * t) / λ) for (t, u) in zip(sol.t, sol.u)) < reltol / λ
+    end
+
+    # Linear with a constant Jacobian, so W is rebuilt mostly for dt changes; holding dt on
+    # small proposed increases keeps most RadauIIA5 steps on the factored W.
+    n = 16
+    A = fill(100.0 / n, n, n) - 101.0 * I
+    u0 = [1 + 0.1 * (-1)^(i - 1) for i in 1:n]
+    exact = sum(u0) / n * exp(-10.0)
+    f = ODEFunction((du, u, p, t) -> mul!(du, A, u); jac = (J, u, p, t) -> copyto!(J, A))
+    for alg in (RadauIIA5(), RadauIIA9(), AdaptiveRadau())
+        sol = solve(ODEProblem(f, u0, (0.0, 10.0)), alg; reltol = 1.0e-8, abstol = 1.0e-11)
+        @test SciMLBase.successful_retcode(sol)
+        @test norm(sol.u[end] .- exact) / norm(sol.u[end]) < 1.0e-7
+        alg isa RadauIIA5 && @test sol.stats.nw < (sol.stats.naccept + sol.stats.nreject) / 2
     end
 end

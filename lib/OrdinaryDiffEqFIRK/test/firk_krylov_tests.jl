@@ -285,3 +285,42 @@ end
     @test threaded[1].u[end] ≈ serial.u[end] rtol = 1.0e-6
     @test threaded[1].stats.nf == serial.stats.nf
 end
+
+@testset "Radau keeps stage preconditioners through small fixed-step dt changes" begin
+    n = 12
+    A = -50 * Matrix(SymTridiagonal(fill(2.0, n), fill(-1.0, n - 1)))
+    u0 = ones(n)
+    tspan = (0.0, 0.5)
+    exact = exp(A * last(tspan)) * u0
+    prob = ODEProblem(ODEFunction(MatrixOperator(A)), u0, tspan)
+    # dt = 0.011 lands on every tstop in one step: on the regular grid dt = tstop - t
+    # differs from 0.01 only by roundoff, the second grid alternates 0.0095 and 0.0105
+    grids = (0.01:0.01:0.5, cumsum(repeat([0.0095, 0.0105], 25))[1:(end - 1)])
+    for alg in (RadauIIA3, RadauIIA5, RadauIIA9), tstops in grids
+        precs_calls = Ref(0)
+        function precs(W, p)
+            precs_calls[] += 1
+            return I, I
+        end
+        integ = init(
+            prob, alg(linsolve = KrylovJL_GMRES(; precs)); dt = 0.011, adaptive = false,
+            tstops, reltol = 1.0e-10, abstol = 1.0e-10
+        )
+        step!(integ)
+        calls_after_first_step = precs_calls[]
+        sol = solve!(integ)
+        @test SciMLBase.successful_retcode(sol)
+        @test integ.stats.naccept == 50
+        @test precs_calls[] == calls_after_first_step
+        @test norm(integ.u - exact, Inf) < 1.0e-6
+
+        # a step that halves dt still refreshes them
+        precs_calls[] = 0
+        sol = solve(
+            prob, alg(linsolve = KrylovJL_GMRES(; precs)); dt = 0.01, adaptive = false,
+            tstops = [0.01:0.01:0.5; 0.255], reltol = 1.0e-10, abstol = 1.0e-10
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test precs_calls[] > calls_after_first_step
+    end
+end
