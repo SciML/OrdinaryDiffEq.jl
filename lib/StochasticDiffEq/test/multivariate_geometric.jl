@@ -45,11 +45,13 @@ B = [
 
 function f_iip(du, u, p, t)
     mul!(du, A, u)
-    return du .+= 1.01u
+    du .+= 1.01u
+    return
 end
 function σ_iip(du, u, p, t)
     mul!(@view(du[:, 1]), B, u)
-    return mul!(@view(du[:, 2]), B, u)
+    mul!(@view(du[:, 2]), B, u)
+    return
 end
 
 function f_analytic_iip(u0, p, t, W)

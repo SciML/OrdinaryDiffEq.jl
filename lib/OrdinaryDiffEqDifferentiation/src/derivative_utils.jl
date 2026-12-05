@@ -240,7 +240,8 @@ Out-of-place counterpart of [`calc_tderivative!`](@ref): compute and return the
 time derivative `∂f/∂t` at the current step.
 """
 function calc_tderivative(integrator, cache)
-    (; t, dt, uprev, u, f, p, alg) = integrator
+    (; t, dt, uprev, u, f, p) = integrator
+    alg = unwrap_alg(integrator, true)
 
     # Time derivative
     if SciMLBase.has_tgrad(f)
@@ -861,6 +862,15 @@ end
 
 function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, newJW)
     (; t, dt, uprev, u, f, p) = integrator
+    # A factorization of a stale-size operator solves only part of the system without erroring.
+    # Matrix states are exempt: a batched operator is smaller than `length(u)`.
+    if W isa WOperator && u isa AbstractVector && mismatched_jac_operator(W.J, length(u))
+        throw(
+            DimensionMismatch(
+                "the jac_prototype operator has size $(size(W.J, 1)) but the state has length $(length(u))"
+            )
+        )
+    end
     lcache = nlsolver === nothing ? cache : nlsolver.cache
     next_step = is_always_new(nlsolver)
     if next_step
@@ -1539,27 +1549,52 @@ for alg in [
     end
 end
 
-function resize_J_W!(cache, integrator, i)
+function mismatched_jac_operator(J, n)
+    return J isa AbstractSciMLOperator &&
+        !(J isa Union{JVPCache, SciMLOperators.AbstractSciMLScalarOperator}) &&
+        size(J, 1) != n
+end
+
+# `AbstractSciMLOperator` has a `resize!` fallback that only throws.
+function has_resize_method(op)
+    return which(resize!, Tuple{typeof(op), Int}) !==
+        which(resize!, Tuple{AbstractSciMLOperator, Int})
+end
+
+function resize_J_W!(cache, integrator, i, alg = integrator.alg)
     (isdefined(cache, :J) && isdefined(cache, :W)) || return
 
     (; f) = integrator
 
     if cache.W isa WOperator
-        nf = nlsolve_f(f, integrator.alg)
+        nf = nlsolve_f(f, alg)
         islin = f isa Union{ODEFunction, SplitFunction} && islinear(nf.f)
         if !islin
-            if cache.J isa AbstractSciMLOperator
+            if cache.J isa JVPCache
                 resize_JVPCache!(
-                    cache.J, f, cache.du1, integrator.u, alg_autodiff(integrator.alg)
+                    cache.J, f, cache.du1, integrator.u, alg_autodiff(alg)
                 )
-            elseif f.jac_prototype !== nothing
-                J = similar(f.jac_prototype, i, i)
-                J = MatrixOperator(J; update_func! = f.jac)
+            elseif mismatched_jac_operator(cache.J, i)
+                if has_resize_method(cache.J)
+                    resize!(cache.J, i)
+                elseif integrator.cache isa OrdinaryDiffEqCore.CompositeCache
+                    # Another member may be the only one to run at this length.
+                    return nothing
+                else
+                    throw(
+                        ArgumentError(
+                            "cannot resize a user-supplied $(nameof(typeof(cache.J))) jac_prototype from size $(size(cache.J, 1)) to $i"
+                        )
+                    )
+                end
+            elseif cache.J isa AbstractMatrix && size(cache.J) != (i, i)
+                # `WOperator` reads `J` before the first Jacobian evaluation fills it.
+                cache.J = fill!(similar(cache.J, i, i), false)
             end
             if cache.W.jacvec isa AbstractSciMLOperator
                 resize_JVPCache!(
                     cache.W.jacvec, f, cache.du1, integrator.u,
-                    alg_autodiff(integrator.alg)
+                    alg_autodiff(alg)
                 )
             end
             cache.W = WOperator{SciMLBase.isinplace(integrator.sol.prob)}(
