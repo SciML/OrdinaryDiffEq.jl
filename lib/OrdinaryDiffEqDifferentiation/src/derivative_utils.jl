@@ -934,7 +934,17 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
 
     # calculate W
-    if W isa WOperator
+    if isdae && W isa Union{JVPCache, DAEWOperator}
+        # Matrix-free: compute_step! sets the point at each Newton iterate. `cj` costs nothing
+        # to refresh, so the operator is never stale; `new_W` only schedules the `precs`
+        # refresh, and with it that of the assembled form a `DAEWOperator` exposes to `precs`.
+        cj = dae_cj(nlsolver, integrator)
+        set_dae_jvp_cj!(W, cj)
+        if W isa DAEWOperator
+            new_jac && calc_J_dae!(J, lcache.dae_jacobians.J_du, integrator, lcache)
+            new_W && dae_jacobian2W!(W._concrete_form, J, lcache.dae_jacobians.J_du, cj)
+        end
+    elseif W isa WOperator
         if isnewton(nlsolver)
             # we will call `update_coefficients!` for u/p/t in NLNewton
             update_coefficients!(W; gamma = dtgamma)
@@ -1366,6 +1376,13 @@ function build_J_W(
         W = f.W_prototype
         J = f.jac_prototype
     elseif f.jac_prototype isa AbstractSciMLOperator
+        # The `WOperator` below is the ODE form `M/(γΔt) - J`; a `DAEFunction` has no mass matrix.
+        f isa DAEFunction && throw(
+            ArgumentError(
+                "A `DAEFunction` `jac_prototype` cannot be a SciMLOperator. For a matrix-free " *
+                    "Newton matrix pass a Krylov `linsolve` instead."
+            )
+        )
         J = deepcopy(f.jac_prototype)
         if J isa AbstractMatrix
             @assert SciMLBase.has_jac(f) "f needs to have an associated jacobian"
@@ -1402,15 +1419,31 @@ function build_J_W(
         # If the user has chosen GMRES but no sparse Jacobian, assume that the dense
         # Jacobian is a bad idea and create a fully matrix-free solver. This can
         # be overridden with concrete_jac.
-        jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
+        if f isa DAEFunction
+            J = W = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg))
+        else
+            jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
 
-        J = jacvec
-        W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
+            J = jacvec
+            W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
+        end
+    elseif !IIP && f isa DAEFunction && alg.linsolve !== nothing &&
+            !LinearSolve.needs_concrete_A(alg.linsolve)
+        # The matrix-free DAE Newton matrix (`dae_jvp_cache`, `DAEWOperator`) is in place only.
+        throw(
+            ArgumentError(
+                "A `linsolve` that does not need a concrete matrix, such as a Krylov solver, " *
+                    "is supported for a `DAEProblem` only in place. Use an in-place " *
+                    "`DAEProblem`, or a factorization `linsolve` such as the default."
+            )
+        )
     elseif alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
-            concrete_jac(alg) !== nothing && concrete_jac(alg)
+            !(f isa DAEFunction) && concrete_jac(alg) !== nothing && concrete_jac(alg)
         # The linear solver does not need a concrete Jacobian, but the user has
         # asked for one. This will happen when the Jacobian is used in the preconditioner
-        # Thus setup JacVec and a concrete J, using sparsity when possible
+        # Thus setup JacVec and a concrete J, using sparsity when possible. A `DAEFunction`
+        # gets here only in place with a Krylov `linsolve` and `concrete_jac = true`; with a
+        # factorization, `concrete_jac = true` takes the assembled DAE matrix below.
         _f = islin ? (isode ? f.f : f.f1.f) : f
         J = if f.jac_prototype === nothing
             if alg_autodiff(alg) isa AutoSparse
@@ -1429,7 +1462,23 @@ function build_J_W(
         else
             deepcopy(f.jac_prototype)
         end
-        W = if J isa StaticMatrix
+        W = if f isa DAEFunction
+            # `calc_W!` assembles the first `W` only after `precs` has been called once, at
+            # linear-cache initialization, so the concrete form starts as a placeholder in
+            # `J`'s pattern, which must therefore be known before the first assembly.
+            is_sparse(J) && isempty(get_nzval(J)) && throw(
+                ArgumentError(
+                    "`concrete_jac = true` with a Krylov `linsolve` for a `DAEProblem` needs " *
+                        "the sparsity pattern of the Newton matrix before its first assembly, " *
+                        "and none is known here. Pass `jac_prototype` or `sparsity` to the " *
+                        "`DAEFunction`, or let a sparsity detector find the pattern (no " *
+                        "analytic `jac`)."
+                )
+            )
+            concrete_form = dae_W_placeholder(J)
+            jvp = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg))
+            DAEWOperator(jvp, concrete_form)
+        elseif J isa StaticMatrix
             # callinv = false skips inverting the seed-valued matrix while
             # producing the same concrete type as calc_W's
             # `StaticWOperator(J - mass_matrix * inv(dtgamma))`.
