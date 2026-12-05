@@ -134,6 +134,22 @@ function full_cache(c::RosenbrockCache)
     ]
 end
 
+struct RosenbrockColumnCache{Tab, State, Time, Row, Blocks, Diagonal, Solver, SolverCache, Derivatives}
+    tab::Tab
+    ks::Vector{State}
+    du::State
+    dT::State
+    rhs::State
+    atmp::State
+    stage_time::Time
+    inv_dt::Row
+    W::Blocks
+    diagonal::Diagonal
+    linsolve::Solver
+    lincache::SolverCache
+    derivatives::Derivatives
+end
+
 struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
     tf::TF

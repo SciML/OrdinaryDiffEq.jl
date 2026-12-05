@@ -308,7 +308,7 @@ function init_vector_time(
     controller_cache = BatchControllerCache(similar(t), (; beta1, beta2, qoldinit, settings), lanes)
     opts = (;
         adaptive = true, abstol, reltol, internalnorm = batch_norm, dtmin = T(dtmin), dtmax = T(dtmax), maxiters, observer,
-        stage_limiter! = trivial_limiter!, save_end = save_on && save_end,
+        stage_limiter! = trivial_limiter!, calck = false, save_end = save_on && save_end,
         save_everystep = save_on && save_everystep,
     )
     u = copy(u0)

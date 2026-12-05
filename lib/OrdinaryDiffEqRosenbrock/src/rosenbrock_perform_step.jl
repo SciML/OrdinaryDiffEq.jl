@@ -801,12 +801,10 @@ end
     return nothing
 end
 
-@muladd function perform_step!(integrator, cache::RosenbrockCache, repeat_step = false)
+@muladd function _rosenbrock_prepare_trial!(integrator, cache::RosenbrockCache, repeat_step)
     (; t, dt, uprev, u, f, p) = integrator
-    (; du, du1, du2, dtC, dtd, W, ks, linsolve_tmp, atmp, weight) = cache
-    stage_limiter! = integrator.opts.stage_limiter!
-    (; C, gamma, d, H) = cache.tab
-    mass_matrix = integrator.f.mass_matrix
+    (; dtC, dtd, W, ks, linsolve_tmp, weight) = cache
+    (; C, gamma, d) = cache.tab
 
     # Precalculations
     @. dtC = C * inv(dt)
@@ -835,56 +833,74 @@ end
 
     @.. $(_vec(ks[1])) = -linres.u
     integrator.stats.nsolve += 1
+    return nothing
+end
 
-    _rosenbrock_stages!(integrator, cache, t, dt, mass_matrix, stage_limiter!)
-    tab = cache.tab
+@inline function _rosenbrock_residuals!(cache::RosenbrockCache, integrator)
+    (; uprev, u, opts, t) = integrator
+    return calculate_residuals!(
+        cache.atmp, cache.du, uprev, u, opts.abstol, opts.reltol, opts.internalnorm, t
+    )
+end
 
-    if integrator.opts.adaptive && tab.btilde !== nothing
-        # Error estimate using explicit btilde weights
-        _weighted_sum!(du, nothing, tab.btilde, ks)
-        calculate_residuals!(
-            atmp, du, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t
-        )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
-    end
-
-    if integrator.opts.calck
-        if size(H, 1) > 0
-            for j in eachindex(integrator.k)
-                _dense_row!(integrator.k[j], H, j, ks)
-            end
-            if (integrator.alg isa Rodas5Pr) && integrator.opts.adaptive &&
-                    (OrdinaryDiffEqCore.get_EEst(integrator) < 1.0)
-                ks[2] = 0.5 * (
-                    uprev + u +
-                        0.5 *
-                        (
-                        integrator.k[1] +
-                            0.5 * (integrator.k[2] + 0.5 * integrator.k[3])
-                    )
-                )
-                du1 = (0.25 * (integrator.k[2] + integrator.k[3]) - uprev + u) / dt
-                f(du, ks[2], p, t + dt / 2)
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                if mass_matrix === I
-                    @.. du2 = du1 - du
-                else
-                    mul!(_vec(du2), mass_matrix, _vec(du1))
-                    @.. du2 -= du
-                end
-                EEst = norm(du2) /
-                    norm(integrator.opts.abstol .+ integrator.opts.reltol .* ks[2])
-                OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
-            end
-        else
-            # No H matrix: set k[1]=fsalfirst, k[2]=f(u_new) for interpolation
-            integrator.k[1] .= cache.fsalfirst
-            f(du, u, p, t + dt)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-            integrator.k[2] .= du
+@muladd function _rosenbrock_dense!(integrator, cache::RosenbrockCache, mass_matrix)
+    (; t, dt, uprev, u, f, p) = integrator
+    (; du, du1, du2, ks) = cache
+    (; H) = cache.tab
+    if size(H, 1) > 0
+        for j in eachindex(integrator.k)
+            _dense_row!(integrator.k[j], H, j, ks)
         end
+        if (integrator.alg isa Rodas5Pr) && integrator.opts.adaptive &&
+                (OrdinaryDiffEqCore.get_EEst(integrator) < 1.0)
+            ks[2] = 0.5 * (
+                uprev + u +
+                    0.5 *
+                    (
+                    integrator.k[1] +
+                        0.5 * (integrator.k[2] + 0.5 * integrator.k[3])
+                )
+            )
+            du1 = (0.25 * (integrator.k[2] + integrator.k[3]) - uprev + u) / dt
+            f(du, ks[2], p, t + dt / 2)
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+            if mass_matrix === I
+                @.. du2 = du1 - du
+            else
+                mul!(_vec(du2), mass_matrix, _vec(du1))
+                @.. du2 -= du
+            end
+            EEst = norm(du2) /
+                norm(integrator.opts.abstol .+ integrator.opts.reltol .* ks[2])
+            OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
+        end
+    else
+        # No H matrix: set k[1]=fsalfirst, k[2]=f(u_new) for interpolation
+        integrator.k[1] .= cache.fsalfirst
+        f(du, u, p, t + dt)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        integrator.k[2] .= du
     end
+    return nothing
+end
+
+function perform_step!(
+        integrator, cache::Union{RosenbrockCache, RosenbrockColumnCache}, repeat_step = false
+    )
+    (; t, dt, opts) = integrator
+    (; du, ks, atmp, tab) = cache
+    mass_matrix = integrator.f.mass_matrix
+    _rosenbrock_prepare_trial!(integrator, cache, repeat_step)
+    _rosenbrock_stages!(integrator, cache, t, dt, mass_matrix, opts.stage_limiter!)
+
+    if opts.adaptive && tab.btilde !== nothing
+        _weighted_sum!(du, nothing, tab.btilde, ks)
+        _rosenbrock_residuals!(cache, integrator)
+        OrdinaryDiffEqCore.set_EEst!(integrator, opts.internalnorm(atmp, t))
+    end
+
+    opts.calck && _rosenbrock_dense!(integrator, cache, mass_matrix)
+    return nothing
 end
 
 

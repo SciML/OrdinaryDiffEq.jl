@@ -6,6 +6,7 @@ entry per column and uses the same array backend as the floating-point state
 matrix. The two endpoints have a common vector type. The in-place right-hand
 side receives the state matrix and a [`BatchTime`](@ref OrdinaryDiffEqCore.BatchTime),
 whose broadcast shape aligns times with the columns.
+Each output column depends on its own state and time.
 
 ```julia
 using OrdinaryDiffEq
@@ -48,7 +49,9 @@ for each inactive column. A step method can mark a failure in `failed` and set
 per-column errors with `set_EEst!`.
 
 `Rodas5P` uses dense per-column Jacobians, time gradients, and a
-backend-provided linear solver.
+backend-provided linear solver. Its default `AutoForwardDiff()` evaluates the
+right-hand side on dual numbers on the state array's backend. `jac` and `tgrad`
+callbacks can supply either derivative independently.
 
 A Rosenbrock linear solver is a callable with three operations.
 

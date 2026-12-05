@@ -1,25 +1,10 @@
 import OrdinaryDiffEqCore: BatchTime, batched_cache
 
-struct BatchedRodasCache{Tab, State, Time, Row, Blocks, Diagonal, Solver, SolverCache}
-    tab::Tab
-    ks::Vector{State}
-    du::State
-    dT::State
-    rhs::State
-    atmp::State
-    stage_time::Time
-    inv_dt::Row
-    W::Blocks
-    diagonal::Diagonal
-    linsolve::Solver
-    lincache::SolverCache
-end
-
 """
     batched_cache(alg::Rodas5P, state, linsolve)
 
-Construct a batched Rodas5P cache for identity mass matrices with analytic
-Jacobians and time gradients. Each block `W[:, :, i]` is `Jᵢ - I / (γ * dtᵢ)`.
+Construct a batched Rodas5P cache for identity mass matrices. Each block
+`W[:, :, i]` is `Jᵢ - I / (γ * dtᵢ)`.
 The linear solver provides these calls.
 
   - `linsolve(Val(:init), W)` returns its workspace.
@@ -31,12 +16,10 @@ The factor and solve calls flag any unsuccessful active block in `failed`.
 Factors are shared by all stages of a trial.
 """
 function batched_cache(alg::Rodas5P, state, linsolve)
-    (; u, t, f) = state
+    (; u, t, f, p) = state
     f isa ODEFunction{true} && eltype(u) <: AbstractFloat ||
         throw(ArgumentError("Batched Rodas5P requires an in-place ODEFunction and floating-point states."))
     f.mass_matrix === I || throw(ArgumentError("Batched Rodas5P requires an identity mass matrix."))
-    SciMLBase.has_jac(f) && SciMLBase.has_tgrad(f) ||
-        throw(ArgumentError("Batched Rodas5P requires analytic jac and tgrad callbacks."))
     f.jac_prototype === nothing && f.sparsity === nothing &&
         (!hasproperty(f, :W_prototype) || f.W_prototype === nothing) ||
         throw(ArgumentError("Batched Rodas5P uses dense Jacobian blocks with its own buffers."))
@@ -55,14 +38,17 @@ function batched_cache(alg::Rodas5P, state, linsolve)
     n, cols = size(u)
     W = similar(u, promote_type(eltype(u), time_type), n, n, cols)
     diagonal = view(reshape(W, n * n, cols), 1:(n + 1):(n * n), :)
-    return BatchedRodasCache(
+    du = similar(u)
+    derivatives = prepare_column_derivatives(alg, f, p, u, t, du)
+    return RosenbrockColumnCache(
         tab, [similar(u) for _ in axes(tab.A, 1)],
-        similar(u), similar(u), similar(u), similar(u), BatchTime(similar(t.values)),
-        reshape(similar(t.values), 1, cols), W, diagonal, linsolve, linsolve(Val(:init), W)
+        du, similar(u), similar(u), similar(u), BatchTime(similar(t.values)),
+        reshape(similar(t.values), 1, cols), W, diagonal, linsolve, linsolve(Val(:init), W),
+        derivatives
     )
 end
 
-@inline function _rosenbrock_stage_time!(cache::BatchedRodasCache, integrator, t, dt, c)
+@inline function _rosenbrock_stage_time!(cache::RosenbrockColumnCache, integrator, t, dt, c)
     values = cache.stage_time.values
     (; active, failed, next_t) = integrator.controller_cache.lanes
     @. values = ifelse(
@@ -71,7 +57,7 @@ end
     return cache.stage_time
 end
 
-@inline function _rosenbrock_stage_rhs!(cache::BatchedRodasCache, dt, mass_matrix, stage)
+@inline function _rosenbrock_stage_rhs!(cache::RosenbrockColumnCache, dt, mass_matrix, stage)
     (; rhs, du, dT, inv_dt, ks) = cache
     (; C, d) = cache.tab
     d_stage = d[stage]
@@ -86,7 +72,7 @@ end
     return nothing
 end
 
-@inline function _rosenbrock_solve_stage!(integrator, cache::BatchedRodasCache, stage)
+@inline function _rosenbrock_solve_stage!(integrator, cache::RosenbrockColumnCache, stage)
     (; linsolve, lincache, ks, W, rhs) = cache
     (; active, failed) = integrator.controller_cache.lanes
     k = ks[stage]
@@ -95,37 +81,32 @@ end
     return nothing
 end
 
-function perform_step!(integrator::ODEIntegrator, cache::BatchedRodasCache)
-    (; t, dt, uprev, u, f, p, opts) = integrator
+function _rosenbrock_prepare_trial!(integrator, cache::RosenbrockColumnCache, repeat_step)
+    (; t, dt, uprev, f, p) = integrator
     (; active, failed) = integrator.controller_cache.lanes
-    (; tab, du, dT, inv_dt, ks, W, diagonal, linsolve, lincache) = cache
-    (; gamma, btilde) = tab
+    (; tab, du, dT, inv_dt, W, diagonal, linsolve, lincache, derivatives) = cache
+    (; gamma) = tab
 
     dt_row = Base.broadcastable(dt)
     active_row = transpose(active)
     @. inv_dt = inv(ifelse(active_row, dt_row, one(gamma)))
-    fill!(W, zero(eltype(W)))
-    f.jac(W, uprev, p, t)
+    column_jacobian!(W, integrator, du, derivatives)
     @. diagonal -= inv_dt / gamma
-    integrator.stats.njacs += 1
     linsolve(Val(:factor), lincache, W, active, failed)
     integrator.stats.nw += 1
 
     f(du, uprev, p, t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    fill!(dT, zero(eltype(dT)))
-    f.tgrad(dT, uprev, p, t)
+    column_tgradient!(dT, integrator, du, derivatives)
     _rosenbrock_stage_rhs!(cache, dt, I, 1)
     _rosenbrock_solve_stage!(integrator, cache, 1)
-    _rosenbrock_stages!(integrator, cache, t, dt, I, opts.stage_limiter!)
-
-    if opts.adaptive
-        _weighted_sum!(du, nothing, btilde, ks)
-        broadcast!(
-            calculate_residuals, cache.atmp, du, uprev, u, opts.abstol, opts.reltol,
-            Ref(opts.internalnorm), t
-        )
-        OrdinaryDiffEqCore.set_EEst!(integrator, opts.internalnorm(cache.atmp, t))
-    end
     return nothing
+end
+
+function _rosenbrock_residuals!(cache::RosenbrockColumnCache, integrator)
+    (; uprev, u, opts, t) = integrator
+    return broadcast!(
+        calculate_residuals, cache.atmp, cache.du, uprev, u, opts.abstol, opts.reltol,
+        Ref(opts.internalnorm), t
+    )
 end

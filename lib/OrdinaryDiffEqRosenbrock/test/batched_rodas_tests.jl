@@ -1,3 +1,5 @@
+using ADTypes: AutoForwardDiff
+using ForwardDiff: Dual, partials, value
 using LinearAlgebra: I, issuccess, ldiv!, lu!
 using OrdinaryDiffEqCore: ODEIntegrator, batch_stats
 using OrdinaryDiffEqRosenbrock: Rodas5P
@@ -42,14 +44,14 @@ end
 
 function stiff_rhs!(du, u, rate, t)
     coefficient = rate + t
-    du[1] = -coefficient * (u[1] - sin(t)) + cos(t)
+    du[1] = -coefficient * (u[1] - sin(t) + u[2] - cos(t)) + cos(t)
     du[2] = -2coefficient * (u[2] - cos(t)) - sin(t)
     return nothing
 end
 
 function stiff_tgrad!(dT, u, rate, t)
     coefficient = rate + t
-    dT[1] = -(u[1] - sin(t)) + coefficient * cos(t) - sin(t)
+    dT[1] = -(u[1] - sin(t) + u[2] - cos(t)) + coefficient * (cos(t) - sin(t)) - sin(t)
     dT[2] = -2 * (u[2] - cos(t)) - 2coefficient * sin(t) - cos(t)
     return nothing
 end
@@ -57,7 +59,7 @@ end
 function stiff_jac!(J, u, rate, t)
     coefficient = rate + t
     J[1, 1] = -coefficient
-    J[1, 2] = 0
+    J[1, 2] = -coefficient
     J[2, 1] = 0
     J[2, 2] = -2coefficient
     return nothing
@@ -93,7 +95,8 @@ end
     rhs = ODEFunction(batch_stiff_rhs!; jac = batch_stiff_jac!, tgrad = batch_stiff_tgrad!)
     batch_problem = ODEProblem(rhs, u0, (t0, tf), rates)
     integral = @. (rates + (t0 + tf) / 2) * (tf - t0)
-    expected = [sin.(tf)' .+ 0.1 .* exp.(-integral)'; cos.(tf)' .- 0.05 .* exp.(-2 .* integral)']
+    fast_transient = 0.05 .* exp.(-2 .* integral)
+    expected = [sin.(tf)' .+ 0.15 .* exp.(-integral)' .- fast_transient'; cos.(tf)' .- fast_transient']
     options = (; abstol = 1.0e-9, reltol = 1.0e-7)
     backend = TestBatchLU(0, Ref(0))
     observed = Any[]
@@ -136,6 +139,43 @@ end
     @test_throws ArgumentError solve(
         batch_problem, Rodas5P(; step_limiter! = (args...) -> nothing); dt, linsolve = backend
     )
+
+    derivative_cases = (
+        ("default", nothing, nothing, nothing),
+        ("analytic Jacobian", batch_stiff_jac!, nothing, nothing),
+        ("analytic time gradient", nothing, batch_stiff_tgrad!, nothing),
+        ("chunk size 1", nothing, nothing, 1),
+    )
+    @testset "ForwardDiff with $label" for (label, jac, tgrad, chunksize) in derivative_cases
+        state_chunk_sizes = Set{Int}()
+        seeded_time = Ref(false)
+        seeded_time_after_start = Ref(false)
+        function traced_rhs!(du, u, p, t)
+            if eltype(u) <: Dual && any(x -> any(!iszero, partials(x)), u)
+                push!(state_chunk_sizes, length(partials(first(u))))
+            end
+            if eltype(t.values) <: Dual && any(x -> any(!iszero, partials(x)), t.values)
+                seeded_time[] = true
+                seeded_time_after_start[] |= value(first(t.values)) != first(t0)
+            end
+            return batch_stiff_rhs!(du, u, p, t)
+        end
+
+        prob = ODEProblem(ODEFunction(traced_rhs!; jac, tgrad), u0, (t0, tf), rates)
+        alg = isnothing(chunksize) ? Rodas5P() : Rodas5P(; autodiff = AutoForwardDiff(; chunksize))
+        integrator = init(prob, alg; dt, linsolve = TestBatchLU(0, Ref(0)), options...)
+        sol = solve!(integrator)
+        @test sol.retcode == ReturnCode.Success
+        @test batch_stats(integrator).retcode == fill(ReturnCode.Success, 3)
+        @test last(sol.t) == tf
+        @test last(sol.u) ≈ expected atol = 2.0e-7
+        @test isempty(state_chunk_sizes) == !isnothing(jac)
+        @test seeded_time[] == isnothing(tgrad)
+        @test seeded_time_after_start[] == isnothing(tgrad)
+        if !isnothing(chunksize)
+            @test state_chunk_sizes == Set([chunksize])
+        end
+    end
 end
 
 @testset "Clipped endpoints for batched Rodas5P" begin
