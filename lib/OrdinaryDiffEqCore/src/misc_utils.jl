@@ -64,16 +64,10 @@ Solving Ordinary Differential Equations II, Section IV.2.
 A component contributes zero if both differences are zero, and infinity if only
 `gᵢ - gprevᵢ` is zero.
 
-With ForwardDiff dual numbers, the stages are those of the forward sensitivity system. Its
-Jacobian has the same eigenvalues as the Jacobian `J` of the primal problem, but the
-differences of the partials include terms that depend on the differences of the values they
-are partials of. These terms vanish if these values are identical. Therefore, if the primal
-stage values of a component are identical, the component uses the differences of its first
-partials, which then satisfy `kᵢ - kprevᵢ = (J (g - gprev))ᵢ` unless the component depends on
-components whose stage values differ. For nested dual numbers, this applies recursively to
-each layer: the values of a layer (without its partials) are used if they are not all
-identical, otherwise its partials. Differences of partials at the level of their rounding
-errors are treated as zero.
+With ForwardDiff dual numbers, the stages are those of the forward sensitivity system, and
+the estimate is that of the sensitivity system written out by hand: the value and each
+partial of a component are separate components. For nested dual numbers, this applies
+recursively to each layer.
 """
 function eigen_est_from_stages(k, kprev, g, gprev)
     T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)

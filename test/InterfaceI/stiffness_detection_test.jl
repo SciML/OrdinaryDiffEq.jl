@@ -107,10 +107,9 @@ for (i, prob) in enumerate(probArr)
     @test is_switching_fb(sol)
 end
 
-# Stiffness detection must not depend on the partials of dual numbers if the primal stage
-# values differ (#4776): the forward sensitivity system has the same eigenvalues as the primal
-# problem
-@testset "Stiffness detection ignores dual partials" begin
+# The stiffness estimate of the forward sensitivity system does not scale with the seeds of the
+# dual numbers (#4776)
+@testset "Stiffness detection with large dual seeds" begin
     stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
     algs = (
         AutoTsit5(stiffalg), AutoDP5(stiffalg), AutoVern6(stiffalg),
@@ -130,7 +129,6 @@ end
             for alg in algs
                 sol = solve(prob, alg; abstol = 1.0e-12, reltol = 1.0e-8)
                 @test SciMLBase.successful_retcode(sol)
-                @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
                 @test all(==(1), sol.alg_choice)
             end
 
@@ -142,40 +140,98 @@ end
     end
 end
 
-# If the primal stage values of a component are identical, its partials determine the estimate
+# The value and each partial of a dual number are separate components of the sensitivity system
 @testset "Stiffness estimate of dual numbers" begin
     D1(v, p...) = Dual{typeof(Tag(identity, Float64))}(v, p...)
     D2(v, p...) = Dual{typeof(Tag(abs, typeof(D1(0.0, 0.0))))}(v, p...)
     z1 = [D1(0.0, 0.0)]
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0e3)], z1, [D1(4.0, 1.0)], z1) == 0.25
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0e3)], z1, [D1(1.0, 1.0)], z1) == 0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0e3)], z1, [D1(4.0, 1.0)], z1) == 1.0e3
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], z1, [D1(4.0, 1.0e3)], z1) == 0.25
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0e3)], z1, [D1(0.0, 4.0)], z1) == 250
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0e3)], z1, [D1(0.0, 4.0)], z1) == Inf
     @test OrdinaryDiffEqCore.eigen_est_from_stages(z1, z1, z1, z1) === 0.0
     # Only `g` is dual
     @test OrdinaryDiffEqCore.eigen_est_from_stages([0.0], [0.0], [D1(0.0, 4.0)], z1) == 0
-    # Partials are used if the primal stage values are identical, also if the component is moving
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], [D1(1.0, 2.0)], [D1(1.0, 1.0)], [D1(1.0, 2.0)]) == 1
-    # Differences of partials at the level of their rounding errors do not resolve
-    # `J (g - gprev)`, but all differences of primal values do
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 16eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 0
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 64eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 64eps()
+    # All differences are resolved
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 16eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 16eps()
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], [D1(nextfloat(1.0), 1.0)], [D1(1.0, 1.0)], [D1(2.0, 1.0)]) == eps(1.0)
     # Partials of exact numbers
     R1(v, p...) = Dual{typeof(Tag(identity, Rational{Int}))}(v, p...)
     @test OrdinaryDiffEqCore.eigen_est_from_stages([R1(0 // 1, 1 // 1)], [R1(0 // 1, 0 // 1)], [R1(0 // 1, 4 // 1)], [R1(0 // 1, 0 // 1)]) == 1 // 4
-    # Each component uses the lowest order with values that are not all identical
     z = zero(D1(0.0, 0.0))
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 0.0), D1(0.0, 1.0e3)], [z, z], [D1(4.0, 0.0), D1(0.0, 1.0)], [z, z]) == 1.0e3
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 0.0), D1(0.0, 0.1)], [z, z], [D1(4.0, 0.0), D1(0.0, 1.0)], [z, z]) == 0.25
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 2.0), D1(0.0, 0.0)], [z, z], [D1(4.0, 1.0), D1(0.0, 0.0)], [z, z]) == 2
     c1 = complex.(z1)
     @test OrdinaryDiffEqCore.eigen_est_from_stages([complex(D1(0.0, 600.0), D1(0.0, 800.0))], c1, [complex(D1(0.0, 4.0))], c1) == 250
+    # Nested dual numbers: all layers
     z2 = [D2(D1(0.0, 0.0), D1(0.0, 0.0))]
-    # The values of the outer layer (without its partials) take precedence over its partials
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(1.0, 1.0))], z2) == 3
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(0.0, 1.0))], z2) == 3
-    # Partials of the outer layer
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 0.0), D1(1.0, 1.0))], z2) == 5
-    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(0.0, 1.0e3))], z2, [D2(D1(0.0, 0.0), D1(0.0, 1.0))], z2) == 1.0e3
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(5.0, 1.0e3))], z2, [D2(D1(0.0, 1.0), D1(1.0, 1.0))], z2) == 1.0e3
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(2.0, 0.0), D1(0.0, 0.0))], z2, [D2(D1(1.0, 0.0), D1(0.0, 0.0))], z2) == 2
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 3.0), D1(0.0, 0.0))], z2, [D2(D1(0.0, 1.0), D1(0.0, 0.0))], z2) == 3
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(5.0, 0.0))], z2, [D2(D1(0.0, 0.0), D1(1.0, 0.0))], z2) == 5
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(0.0, 7.0))], z2, [D2(D1(0.0, 0.0), D1(0.0, 1.0))], z2) == 7
+    # Layers are matched by their tags
+    @test OrdinaryDiffEqCore.eigen_est_from_stages([D2(D1(0.0, 0.0), D1(0.0, 7.0))], z1, [D2(D1(0.0, 0.0), D1(0.0, 1.0))], z1) == 7
+end
+
+# With dual numbers, the stiffness estimate equals that of the forward sensitivity system written
+# out by hand
+@testset "Stiffness estimate of the hand-written sensitivity system" begin
+    algs = (
+        Tsit5(), DP5(), Vern6(), Vern7(), Vern8(), Vern9(),
+        # FSAL (`DormandPrince`) and non-FSAL tableau
+        ExplicitRK(), ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7()),
+    )
+    function eigen_ests(prob, alg; dt)
+        ests = Float64[]
+        cb = DiscreteCallback(
+            (u, t, integrator) -> true,
+            integrator -> (push!(ests, integrator.eigen_est); u_modified!(integrator, false));
+            save_positions = (false, false)
+        )
+        solve(prob, OrdinaryDiffEqCore.AutoAlgSwitch(alg, alg); dt, adaptive = false, callback = cb)
+        return ests
+    end
+    T = typeof(Tag(identity, Float64))
+
+    # `u' = -p u` with seed `c`: `S' = -p S - c u`
+    for c in (1.0, 1.0e3)
+        p = Dual{T}(0.25, c)
+        dual_iip = ODEProblem((du, u, p, t) -> (du .= -p .* u), [one(p)], (0.0, 40.0), p)
+        dual_oop = ODEProblem((u, p, t) -> -p .* u, [one(p)], (0.0, 40.0), p)
+        function f!(dz, z, p, t)
+            dz[1] = -p * z[1]
+            dz[2] = -p * z[2] - c * z[1]
+            return nothing
+        end
+        f(z, p, t) = [-p * z[1], -p * z[2] - c * z[1]]
+        prob_iip = ODEProblem(f!, [1.0, 0.0], (0.0, 40.0), 0.25)
+        prob_oop = ODEProblem(f, [1.0, 0.0], (0.0, 40.0), 0.25)
+        for alg in algs, (dual, prob) in ((dual_iip, prob_iip), (dual_oop, prob_oop))
+            @test isequal(eigen_ests(dual, alg; dt = 0.1), eigen_ests(prob, alg; dt = 0.1))
+        end
+    end
+
+    # `u' = a (u - reverse(u))` at a primal equilibrium, perturbed by the seeds of `u0`
+    δ = Dual{T}(0.0, 1.0)
+    dual_iip = ODEProblem((du, u, a, t) -> (du .= a .* (u .- reverse(u))), [1 + δ, 1 - δ], (0.0, 0.01), -500.0)
+    dual_oop = ODEProblem((u, a, t) -> a .* (u .- reverse(u)), [1 + δ, 1 - δ], (0.0, 0.01), -500.0)
+    function g!(dz, z, a, t)
+        dz[1] = a * (z[1] - z[2])
+        dz[2] = a * (z[2] - z[1])
+        dz[3] = a * (z[3] - z[4])
+        dz[4] = a * (z[4] - z[3])
+        return nothing
+    end
+    g(z, a, t) = [a * (z[1] - z[2]), a * (z[2] - z[1]), a * (z[3] - z[4]), a * (z[4] - z[3])]
+    prob_iip = ODEProblem(g!, [1.0, 1.0, 1.0, -1.0], (0.0, 0.01), -500.0)
+    prob_oop = ODEProblem(g, [1.0, 1.0, 1.0, -1.0], (0.0, 0.01), -500.0)
+    for alg in algs, (dual, prob) in ((dual_iip, prob_iip), (dual_oop, prob_oop))
+        ests = eigen_ests(dual, alg; dt = 1.0e-3)
+        @test maximum(ests) ≈ 1000
+        @test isequal(ests, eigen_ests(prob, alg; dt = 1.0e-3))
+    end
 end
 
 # All differences of primal values are resolved, also for exact numbers
@@ -232,6 +288,41 @@ end
             @test sol.stats.maxeig ≈ 2 * abs(a) rtol = 1.0e-2
             @test any(==(2), sol.alg_choice) == (a == -500)
         end
+    end
+
+    # Two modes with eigenvalues `-1` and `-1000`, each excited by the seeds of one of two
+    # nested tags
+    A = [-500.5 499.5; 499.5 -500.5]
+    TI = typeof(Tag(identity, Float64))
+    TO = typeof(Tag(abs, Dual{TI, Float64, 1}))
+    for (inner, outer) in (([1.0, 1.0], [1.0, -1.0]), ([1.0, -1.0], [1.0, 1.0]))
+        u0_A = [Dual{TO}(Dual{TI}(0.0, inner[i]), Dual{TI}(outer[i], 0.0)) for i in 1:2]
+        prob_iip = ODEProblem((du, u, A, t) -> mul!(du, A, u), u0_A, (0.0, 10.0), A)
+        prob_oop = ODEProblem((u, A, t) -> A * u, u0_A, (0.0, 10.0), A)
+        for prob in (prob_iip, prob_oop), alg in algs
+            sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8, maxiters = 1000)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.maxeig ≈ 1000 rtol = 1.0e-2
+            @test any(==(2), sol.alg_choice)
+        end
+    end
+
+    # `x' = -x`, `y' = p x^16 - y` with `p = 0`: the partials of the primal equilibrium `y = 0`
+    # are forced by `x`
+    p = Dual{typeof(Tag(identity, Float64))}(0.0, 1.0e-5)
+    function f_x16!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = p * u[1]^16 - u[2]
+        return nothing
+    end
+    f_x16(u, p, t) = [-u[1], p * u[1]^16 - u[2]]
+    u0_x16 = [one(p), zero(p)]
+    prob_iip = ODEProblem(f_x16!, u0_x16, (0.0, 40.0), p)
+    prob_oop = ODEProblem(f_x16, u0_x16, (0.0, 40.0), p)
+    for prob in (prob_iip, prob_oop), alg in algs
+        sol = solve(prob, alg; abstol = 1.0e-9, reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test all(==(1), sol.alg_choice)
     end
 
     # Primal value at rest, slowly varying partials: `x' = -(x - θ) / 4` with `x(0) = 1 = θ`
