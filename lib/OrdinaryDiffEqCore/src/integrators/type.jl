@@ -223,4 +223,5 @@ mutable struct ODEIntegrator{
     noise::NoiseType
     c::CType
     rate_constants::RCType
+    initdt_pending::Bool
 end
