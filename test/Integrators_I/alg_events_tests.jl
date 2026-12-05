@@ -52,7 +52,8 @@ function test_callback_adaptive_multistep(alg; kwargs...)
         return u[1]
     end
     function affect!(integrator)
-        return integrator.u[2] = -integrator.u[2]
+        integrator.u[2] = -integrator.u[2]
+        return
     end
     cb = ContinuousCallback(condition, affect!)
     u0 = [50.0, 0.0]
