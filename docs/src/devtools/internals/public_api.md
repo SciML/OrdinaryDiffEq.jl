@@ -45,7 +45,6 @@ DiffEqBase.max_vector_callback_length
 DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
-DiffEqBase.prepare_callback_affect!
 DiffEqBase.prob2dtmin
 DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits
@@ -413,7 +412,6 @@ OrdinaryDiffEqCore.current_interpolant
 OrdinaryDiffEqCore.current_extrapolant
 OrdinaryDiffEqCore.current_extrapolant!
 OrdinaryDiffEqCore.ode_addsteps!
-OrdinaryDiffEqCore.update_endpoint_derivative!
 OrdinaryDiffEqCore._ode_interpolant
 OrdinaryDiffEqCore._ode_interpolant!
 OrdinaryDiffEqCore._ode_addsteps!

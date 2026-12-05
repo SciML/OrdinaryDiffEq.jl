@@ -26,12 +26,4 @@ function _step!(integrator)
     return integrator.sol.retcode
 end
 
-function step!(integrator::ODEIntegrator)
-    interpolate_step = integrator.interpolate_step
-    integrator.interpolate_step = true
-    try
-        return _step!(integrator)
-    finally
-        integrator.interpolate_step = interpolate_step
-    end
-end
+step!(integrator::ODEIntegrator) = _step!(integrator)
