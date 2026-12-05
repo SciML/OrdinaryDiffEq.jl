@@ -770,7 +770,8 @@ end
 @truncate_stacktrace FBDFCache 1
 
 # FBDF's first-step estimate treats algebraic rows and unknowns separately (bdf_utils.jl).
-# one return type per mass-matrix type, so that the cache type stays inferable
+# The masks are computed once, here, so they assume a mass matrix whose zero pattern does not
+# change. One return type per mass-matrix type, so that the cache type stays inferable.
 function _fbdf_algebraic_masks(mass_matrix::UniformScaling)
     alg = iszero(mass_matrix.λ)
     return (alg, alg)

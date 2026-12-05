@@ -55,7 +55,7 @@ else
 end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
-    nlsolve!, nlsolvefail, markfirststage!, solve_state_error!
+    nlsolve!, nlsolvefail, markfirststage!, solve_state_error!, get_W_γdt
 import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport

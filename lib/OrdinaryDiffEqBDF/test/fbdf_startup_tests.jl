@@ -5,6 +5,7 @@ import OrdinaryDiffEqNonlinearSolve
 using SciMLOperators: ScalarOperator
 
 @test isdefined(OrdinaryDiffEqNonlinearSolve, :solve_state_error!)
+@test isdefined(OrdinaryDiffEqNonlinearSolve, :get_W_γdt)
 
 # Start-up of FBDF (https://github.com/SciML/OrdinaryDiffEq.jl/issues/5003): the first step
 # after a (re)start has no history, and order-1 steps used to be sized from ‖h y′‖.
@@ -476,6 +477,24 @@ end
             @test abs(u[1] - x) <= 10 * tol * (1 + abs(x))
             @test abs(u[2] - (x + t^2)) <= 10 * tol * (1 + abs(x + t^2))
         end
+    end
+end
+
+@testset "FBDF algebraic correction with a reused Newton matrix" begin
+    # Newton keeps W after a small step change, so the factorization's step differs from dt.
+    # The correction must still put a linear constraint 0 = z - x - t² exactly on g = 0.
+    dae!(du, u, p, t) = (du[1] = -u[1]; du[2] = u[2] - u[1] - t^2; nothing)
+    prob = ODEProblem(ODEFunction(dae!; mass_matrix = Diagonal([1.0, 0.0])), [1.0, 1.0], (0.0, 1.0))
+    integ = init(prob, FBDF(); dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-8)
+    step!(integ)
+    cache, nlsolver = integ.cache, integ.cache.nlsolver
+    alg_eqs = cache.alg_masks[2]
+    for ratio in (1.0, 1.1, 0.9)
+        integ.dt = ratio * OrdinaryDiffEqNonlinearSolve.get_W_γdt(nlsolver) / nlsolver.γ
+        fval = [0.7, 0.3]   # g = 0.3 on the constraint row
+        c = similar(fval)
+        @test OrdinaryDiffEqBDF._fbdf_algebraic_correction!(c, fval, alg_eqs, integ, nlsolver)
+        @test c[2] - c[1] ≈ 0.3 rtol = 1.0e-12   # J_alg c = g with J_alg = [-1 1]
     end
 end
 

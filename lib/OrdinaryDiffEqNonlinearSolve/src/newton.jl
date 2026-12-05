@@ -1187,3 +1187,13 @@ function solve_state_error!(dest, nlsolver::NLSolver{<:NLNewton, true}, integrat
     @.. broadcast = false dest = c * dz
     return all(isfinite, dest)
 end
+
+"""
+    get_W_γdt(nlsolver)
+
+Return the `γdt` that the current Newton matrix `W = J - M / γdt` was built for, which is
+also the scaling [`solve_state_error!`](@ref) applies. It can differ from `γ * dt` of the
+current step, because Newton keeps `W` across small step-size changes.
+"""
+get_W_γdt(nlsolver::AbstractNLSolver) = get_W_γdt(nlsolver.cache)
+get_W_γdt(cache::Union{NLNewtonCache, NLNewtonConstantCache}) = cache.W_γdt

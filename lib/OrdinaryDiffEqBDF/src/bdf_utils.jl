@@ -427,7 +427,9 @@ end
 # correction c that puts the chord's sample point on the constraint enters as a third defect,
 # 2 c / (θ (1 - θ)) ≈ h² y″. c keeps its differential part, which carries the curvature when the
 # constraint feeds back into the dynamics. A failed solve of either correction rejects the step.
-# EEst = ‖terkp1‖ / 2 as on later order-1 steps, independent of the absolute time.
+# EEst = ‖terkp1‖ / 2 as on later order-1 steps, independent of the absolute time. M is taken as
+# constant: a time-varying mass operator is used as stored and the algebraic masks are fixed at
+# cache construction (`_fbdf_algebraic_masks`), so its first-step estimate is only approximate.
 function _fbdf_first_step_terkp1!(integrator, cache)
     (; nlsolver, terkp1_tmp, terk_tmp, atmp, tmp, u₀, alg_masks) = cache
     (; u, uprev, t, dt, p, fsalfirst, fsallast) = integrator
@@ -490,13 +492,14 @@ end
 
 # c = one linearized Newton correction of the state for g = 0, where g is the algebraic rows of
 # fval: the state error δ of r = -h g on those rows (zero on the others) satisfies J δ = g / γ
-# on the constraint rows, so subtracting c = γ δ moves the state onto the constraint. It does not
-# depend on how the constraint equations are scaled. Return false if g is zero; if the solve
-# fails, mark the step failed and return false.
+# on the constraint rows, so subtracting c = γ δ moves the state onto the constraint. h is the
+# step the factorization was built for (`get_W_γdt` / γ), which differs from dt when Newton
+# reuses W after a small step change. c does not depend on how the constraint equations are
+# scaled. Return false if g is zero; if the solve fails, mark the step failed and return false.
 function _fbdf_algebraic_correction!(c, fval, alg_eqs, integrator, nlsolver)
-    (; dt) = integrator
+    h = get_W_γdt(nlsolver) / nlsolver.γ
     cv = vec(c)
-    @. cv = ifelse(alg_eqs, -dt * $vec(fval), zero(eltype(cv)))
+    @. cv = ifelse(alg_eqs, -h * $vec(fval), zero(eltype(cv)))
     all(iszero, cv) && return false
     if !solve_state_error!(c, nlsolver, integrator)
         integrator.force_stepfail = true

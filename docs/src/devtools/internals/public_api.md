@@ -287,6 +287,7 @@ OrdinaryDiffEqNonlinearSolve.markfirststage!
 OrdinaryDiffEqNonlinearSolve.du_alias_or_new
 OrdinaryDiffEqNonlinearSolve.can_smooth_est
 OrdinaryDiffEqNonlinearSolve.solve_state_error!
+OrdinaryDiffEqNonlinearSolve.get_W_γdt
 OrdinaryDiffEqNonlinearSolve.compute_step!
 OrdinaryDiffEqNonlinearSolve.initial_η
 OrdinaryDiffEqNonlinearSolve.anderson
