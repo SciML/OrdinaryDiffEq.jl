@@ -420,8 +420,167 @@ function stage_unsolved(nlcache, γΔt)
     fu = get_fu(nlcache)
     u = get_u(nlcache)
     resid = abs(γΔt) * maxabs(fu)
+    isfinite(resid) || return true
     scale = max(maxabs_axpy(γΔt, u, fu), maxabs(u))
-    return resid > roundoff_level(typeof(resid)) * scale
+    return !(resid <= roundoff_level(typeof(resid)) * scale)
+end
+
+# Displacement-only outer tests are a Newton inference. Quasi-Newton inner steps can hold
+# `ndz` nearly constant (θ ≈ 1, ndz ≤ 1) with a residual that still misses the stage
+# equation; accepting that iterate as Convergence leaves the stage unsolved.
+# Newton caches defer the terminal residual evaluation; do not force it here — the
+# displacement is then a true Newton correction and the stats tests require the deferral.
+# The veto reads `γΔt · fu` as an increment in `z`, in the integrator's componentwise
+# weights. That reading needs the raw stage residual in state units: a `precondition`
+# composes an arbitrary root-preserving transform into `fu`, a non-identity mass matrix
+# and a DAE residual carry their own units, and the `nlstep_data` path already measures
+# its residual directly. None of those residuals is vetoed here.
+function checks_stage_residual(
+        nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator::SciMLBase.DEIntegrator
+    )
+    (; cache) = nlsolver
+    nlcache = cache.cache
+    nlcache isa NonlinearSolveNoInitCache && return false
+    defers_residual(nlcache) && return false
+    cache.precondition !== nothing && return false
+    get_nlstep_data(integrator.f) !== nothing && return false
+    f = nlsolve_f(integrator)
+    f isa DAEFunction && return false
+    mass_matrix = hasproperty(f, :mass_matrix) ? f.mass_matrix : I
+    return mass_matrix === I
+end
+
+has_concrete_stage_jacobian(cache) = cache.J isa AbstractMatrix && !(cache.J isa AbstractSciMLOperator)
+
+stage_roundoff_reference(::AbstractNLSolver, ::SciMLBase.DEIntegrator) = nothing
+function stage_roundoff_reference(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator::SciMLBase.DEIntegrator
+    )
+    checks_stage_residual(nlsolver, integrator) || return nothing
+    has_concrete_stage_jacobian(nlsolver.cache) && return nothing
+    nlcache = nlsolver.cache.cache
+    return (; z = copy(get_u(nlcache)), fu = copy(get_fu(nlcache)))
+end
+
+unconverged_nlsolvealg_stage(::AbstractNLSolver, ::SciMLBase.DEIntegrator, reference = nothing) = false
+function unconverged_nlsolvealg_stage(
+        nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator::SciMLBase.DEIntegrator,
+        reference = nothing
+    )
+    checks_stage_residual(nlsolver, integrator) || return false
+    nlcache = nlsolver.cache.cache
+    sync_inner_residual!(nlcache)
+    γΔt = residual_to_z_scale(nlsolver, false)
+    fu = get_fu(nlcache)
+    z = get_u(nlcache)
+    # A non-finite residual or iterate is never a solved stage; the weighted
+    # comparisons below would read `Inf`/`NaN` as convergence.
+    isfinite(maxabs(fu)) || return true
+    isfinite(maxabs(z)) || return true
+    _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, nothing) <= 1 &&
+        return false
+    d = stage_roundoff_change(nlsolver, integrator, γΔt, z, fu, reference)
+    d === nothing && return true
+    return !(_weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d) <= 1)
+end
+
+function stage_roundoff_change(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, γΔt, z, fu, reference
+    )
+    (; tmp, γ, cache, method) = nlsolver
+    u = compute_ustep(tmp, γ, z, method)
+    stats = SciMLBase.has_stats(integrator) ? integrator.stats : nothing
+    J = cache.roundoff_jac(u, integrator.p, cache.tstep, stats)
+    stats === nothing || (stats.njacs += 1)
+    shift = @.. broadcast = false _roundoff_shift(z, tmp, γ, method)
+    z isa Number && return abs(γΔt * J - 1) * shift
+    return _reshape(abs.(γΔt * J - I) * _vec(shift), size(z))
+end
+
+function stage_roundoff_change(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, γΔt, z, fu, reference
+    )
+    (; tmp, γ, cache, method) = nlsolver
+    if has_concrete_stage_jacobian(cache)
+        shift, d = cache.atmp, cache.dz
+        @.. broadcast = false shift = _roundoff_shift(z, tmp, γ, method)
+        stage_roundoff_mul!(_vec(d), cache.J, γΔt, _vec(shift))
+        return d
+    end
+    reference === nothing && return nothing
+    # Scale the observed residual change along the stage secant to a displacement
+    # within every component's roundoff floor.
+    fraction = @.. broadcast = false _roundoff_fraction(z, reference.z, tmp, γ, method)
+    scale = γΔt * minimum(fraction)
+    return @.. broadcast = false scale * fu - scale * reference.fu
+end
+
+function _roundoff_fraction(z, zref, tmp, γ, method)
+    shift = _roundoff_shift(z, tmp, γ, method)
+    return z == zref ? one(shift) : min(one(shift), shift / abs(z - zref))
+end
+
+# Weighted norm of `γΔt · fu` with components at their roundoff floor (see below) zeroed.
+function _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d)
+    (; tmp, γ, cache, method) = nlsolver
+    (; uprev, t, opts) = integrator
+    atmp = cache.atmp
+    if atmp === nothing
+        atmp = if d === nothing
+            @.. broadcast = false _stage_resid_or_zero(γΔt * fu, z)
+        else
+            @.. broadcast = false _stage_resid_or_zero(γΔt * fu, z, d)
+        end
+        ustep = compute_ustep(tmp, γ, z, method)
+        weighted = calculate_residuals(
+            atmp, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+        )
+        return opts.internalnorm(weighted, t)
+    end
+    if d === nothing
+        @.. broadcast = false atmp = _stage_resid_or_zero(γΔt * fu, z)
+    else
+        @.. broadcast = false atmp = _stage_resid_or_zero(γΔt * fu, z, d)
+    end
+    ustep = compute_ustep!(cache.ustep, tmp, γ, z, method)
+    calculate_residuals!(
+        atmp, atmp, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+    )
+    return opts.internalnorm(atmp, t)
+end
+
+# A residual component at the cancellation floor of the terms it is the difference of
+# (`z` and `z + r` for the stage equation in `z` units), or no larger than its change `d`
+# under a roundoff-sized change of the iterate, carries no information. A non-finite
+# component is never at that floor, and a non-finite `d` measures nothing.
+function _stage_resid_or_zero(r, z, d = zero(r))
+    level = roundoff_level(typeof(r))
+    # Scaling each term before addition keeps the cancellation floor finite.
+    return isfinite(r) &&
+        (
+            abs(r) <= max(level * abs(z), abs(level * z + level * r)) ||
+            (isfinite(d) && abs(r) <= abs(d))
+        ) ? zero(r) : r
+end
+
+# Independent rounding errors can reinforce one another in each row of γΔt·J - I.
+function stage_roundoff_mul!(d, J::StridedMatrix, γΔt, shift)
+    fill!(d, zero(eltype(d)))
+    for j in axes(J, 2)
+        for i in axes(J, 1)
+            d[i] += abs(γΔt * J[i, j] - (i == j)) * shift[j]
+        end
+    end
+    return d
+end
+
+stage_roundoff_mul!(d, J, γΔt, shift) = mul!(d, abs.(γΔt * J - I), shift)
+
+# The stage state `tmp + γ·z` resolves `z` no finer than the larger of its terms allows.
+function _roundoff_shift(z, tmp, γ, method)
+    level = roundoff_level(typeof(z))
+    method === COEFFICIENT_MULTISTEP && return level * abs(z)
+    return level * max(abs(z), abs(tmp / γ))
 end
 
 # A step that moves the iterate by no more than a handful of ulps, and a residual that small

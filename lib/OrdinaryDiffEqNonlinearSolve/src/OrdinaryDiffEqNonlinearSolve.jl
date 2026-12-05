@@ -12,6 +12,7 @@ using SciMLBase: DAEFunction, DEIntegrator, NonlinearFunction, NonlinearProblem,
     get_tmp_cache, ReturnCode,
     AbstractNonlinearProblem, LinearAliasSpecifier,
     _vec, _reshape, postamble!, alg_order
+import DifferentiationInterface as DI
 import DiffEqBase
 import DiffEqBase: OrdinaryDiffEqTag, calculate_residuals, calculate_residuals!,
     BrownFullBasicInit, ShampineCollocationInit
