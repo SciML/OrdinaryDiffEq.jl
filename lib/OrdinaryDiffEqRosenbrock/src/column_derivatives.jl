@@ -1,9 +1,12 @@
-column_chunk(::Val{0}, n) = ForwardDiff.Chunk(n)
-column_chunk(::Val{N}, n) where {N} = ForwardDiff.Chunk{min(N, n)}()
+function column_chunk(::Val{0}, n)
+    chunks = cld(n, 12)
+    return Val(cld(n, chunks))
+end
+column_chunk(::Val{N}, n) where {N} = Val(min(N, n))
 
 column_time_rhs!(du, t, f, u, p) = f(du, u, p, BatchTime(t))
 
-function prepare_column_jacobian(f, du, ad, u, p, t, ::ForwardDiff.Chunk{N}) where {N}
+function prepare_column_jacobian(f, du, ad, u, p, t, ::Val{N}) where {N}
     seeds = ntuple(_ -> fill!(similar(u), zero(eltype(u))), Val(N))
     prep = DI.prepare_pushforward(f, du, ad, u, seeds, DI.Constant(p), DI.Constant(t))
     return (; prep, seeds)
