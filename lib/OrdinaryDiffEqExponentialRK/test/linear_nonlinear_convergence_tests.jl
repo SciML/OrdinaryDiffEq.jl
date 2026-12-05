@@ -540,6 +540,44 @@ end
     end
 end
 
+@testset "Embedded ExpRK pairs with changing exact scalar rates" begin
+    for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true)
+        alg = Alg(; krylov)
+        @testset "$Alg krylov=$krylov" begin
+            for (start_rate, end_rate) in ((UInt(2), UInt(1)), (Int8(1) // Int8(17), Int8(1) // Int8(16)))
+                @testset "$(typeof(start_rate)) rate change" begin
+                    function solve_split(a, b)
+                        A = ScalarOperator(a; update_func = (a, u, p, t) -> t < 0.02 ? a : b)
+                        prob = SplitODEProblem(A, (u, p, t) -> zero(u), 1.0, (0.0, 0.1))
+                        return solve(prob, alg; adaptive = false, dt = 0.0125)
+                    end
+                    sol = solve_split(start_rate, end_rate)
+                    reference = solve_split(Float64(start_rate), Float64(end_rate))
+                    @test successful_retcode(sol)
+                    @test successful_retcode(reference)
+                    @test sol.u ≈ reference.u rtol = 1.0e-13
+                end
+            end
+
+            @testset "Decreasing unsigned rational rate" begin
+                A = ScalarOperator(
+                    UInt(2) // UInt(1);
+                    update_func = (a, u, p, t) -> UInt(2) - Rational{UInt}(t)
+                )
+                prob = SplitODEProblem(A, (u, p, t) -> zero(u), 1.0, (0.0, 1.0))
+                exact(t) = exp(2t - t^2 / 2)
+                errors = map((1 / 32, 1 / 64)) do dt
+                    sol = solve(prob, alg; adaptive = false, dt)
+                    @test successful_retcode(sol)
+                    return maximum(abs.(sol.u .- exact.(sol.t)))
+                end
+                @test errors[2] < 1.0e-6
+                @test log2(errors[1] / errors[2]) > alg_order(alg) - 0.5
+            end
+        end
+    end
+end
+
 @testset "Embedded ExpRK updating scalar cache-hit allocations" begin
     function cached_step_bytes(integrator)
         return @allocated(
@@ -553,6 +591,7 @@ end
         (complex(0.8, 0.25), complex(-1 / 4096, 1 / 16384), 0.125),
         (1.0, -1, 1 / 32768), (1.0, -3 // 17, 1 / 32768),
         (complex(1.0, 0.25), complex(-1, 1), 1 / 32768),
+        (1.0, UInt(1), 1 / 32768), (1.0, Int8(1) // Int8(17), 1 / 32768),
     )
     for Alg in (ERK32ZB, ERK43ZB), krylov in (false, true), (u0, rate, dt) in cases
         @testset "$Alg krylov=$krylov rate=$(typeof(rate))" begin

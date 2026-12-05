@@ -915,8 +915,14 @@ end
 @inline _expRK_pair_stage(f, u, p, t, Au, ::Nothing) = f.f2(u, p, t) + Au
 @inline function _expRK_pair_stage(f, u, p, t, Au, a::Number)
     # The tableau uses the coefficient frozen at the start of the step.
-    da = _expRK_updated_coefficient(f.f1.f, u, p, t) - a
-    return f.f2(u, p, t) + da * u + Au
+    stage_rate = _expRK_updated_coefficient(f.f1.f, u, p, t)
+    correction = if stage_rate isa ExpRKFixedExactScalar && a isa ExpRKFixedExactScalar
+        # Subtract the actions to avoid overflow in fixed-width coefficient arithmetic.
+        stage_rate * u - a * u
+    else
+        (stage_rate - a) * u
+    end
+    return f.f2(u, p, t) + correction + Au
 end
 
 function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = false)

@@ -592,9 +592,13 @@ end
 
 const ExpRKScalarCache = Ref{Union{Nothing, ExpRKScalarTableau}}
 const ExpRKBigScalar = Union{BigFloat, Complex{BigFloat}}
-const ExpRKStandardScalar = let
+const ExpRKFixedExactReal = let
     I = Union{Bool, Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128}
-    R = Union{I, Float16, Float32, Float64, Irrational, Rational{<:I}}
+    Union{I, Rational{<:I}}
+end
+const ExpRKFixedExactScalar = Union{ExpRKFixedExactReal, Complex{<:ExpRKFixedExactReal}}
+const ExpRKStandardScalar = let
+    R = Union{ExpRKFixedExactReal, Float16, Float32, Float64, Irrational}
     Union{R, Complex{<:R}}
 end
 
