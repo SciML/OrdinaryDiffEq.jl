@@ -484,7 +484,8 @@ Apply the integrator's κ/η criterion to each iteration of a complete no-init N
 The weighted Newton correction `ndz` must satisfy `ndz < 1e-5` on the first iteration.
 Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`. At the
 rounding limit, two successive updates can also certify convergence if each moves every
-component by at most eight local ulps and its recomputed correction is within tolerance.
+component by at most eight local ulps in the Newton iterate or the physical stage, and its
+recomputed correction is within tolerance.
 
 The displacement estimates the correction when half an ulp of the iterate is under 1% of
 the displacement in the weighted norm. Near the rounding limit, `correction(fu, uprev)`
@@ -513,11 +514,13 @@ end
 
 function (cache::StageConvergenceCache)(fu, u, uprev)
     (; norm, κ, owner, correction) = cache.mode
-    weighted_norm = norm(u)
+    stage = norm.stage_state(u)
+    weighted_norm = norm(stage)
     displacement = u .- uprev
     spacing = eps.(u)
     disp = weighted_norm(displacement)
-    at_roundoff = all(abs.(displacement) .<= 8 .* spacing)
+    at_roundoff = all(abs.(displacement) .<= 8 .* spacing) ||
+        all(abs.(stage .- norm.stage_state(uprev)) .<= 8 .* eps.(stage))
     ndz = if !at_roundoff && weighted_norm(spacing) <= disp / 50
         disp
     else
@@ -536,8 +539,8 @@ end
 """
     StageDisplacementNorm(stage_state, uprev, abstol, reltol, internalnorm, t)
 
-At each candidate iterate `z`, return the integrator's displacement norm with component
-weights `abstol + reltol⋅max(|uprev|, |stage_state(z)|)`.
+For a candidate physical stage `u`, return the integrator's displacement norm with component
+weights `abstol + reltol⋅max(|uprev|, |u|)`.
 """
 struct StageDisplacementNorm{S, U, A, R, N, T}
     stage_state::S
@@ -547,8 +550,7 @@ struct StageDisplacementNorm{S, U, A, R, N, T}
     internalnorm::N
     t::T
 end
-function (n::StageDisplacementNorm)(z)
-    u = n.stage_state(z)
+function (n::StageDisplacementNorm)(u)
     return function (dz)
         atmp = calculate_residuals(dz, n.uprev, u, n.abstol, n.reltol, n.internalnorm, n.t)
         return n.internalnorm(atmp, n.t)

@@ -83,6 +83,24 @@ end
     @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
 end
 
+@testset "near-equilibrium Float32 rounding ($iip)" for iip in (true, false)
+    f(u, p, t) = @. 1.001f0 - u
+    f!(du, u, p, t) = (@. du = 1.001f0 - u; nothing)
+    jac(u, p, t) = fill(-1.0f0, 1, 1)
+    jac!(J, u, p, t) = (J[1, 1] = -1.0f0; nothing)
+    rhs = iip ? ODEFunction(f!; jac = jac!) : ODEFunction(f; jac)
+    abstol, reltol = 1.0f-8, 1.0f-6
+    sol = solve(
+        ODEProblem(rhs, Float32[1], (0.0f0, 1.0f0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        dt = 1.0f0, adaptive = false, abstol, reltol
+    )
+    root = (1 + Float64(1.001f0)) / 2
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 1.0f0
+    @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
+end
+
 @testset "relative scale of the candidate stage ($iip)" for iip in (true, false)
     f(u, p, t) = @. 1 - 0.5u
     f!(du, u, p, t) = (@. du = 1 - 0.5u; nothing)
@@ -260,27 +278,41 @@ function rober_scaled(u, s)
         3.0e7 * y₂^2,
     ]
 end
-function rober_scaled_jac(u, s)
-    y₁, y₂, y₃ = u ./ s
-    return [
-        -0.04 1.0e4 * y₃ 1.0e4 * y₂
-        0.04 (-1.0e4 * y₃ - 6.0e7 * y₂) -1.0e4 * y₂
-        0.0 6.0e7 * y₂ 0.0
-    ]
-end
 rober_scaled!(du, u, s, t) = (du .= rober_scaled(u, s); nothing)
 rober_scaled_oop(u, s, t) = rober_scaled(u, s)
 
-# Weighted distance of an accepted ImplicitEuler step from the exact root of
-# `u = uprev + h⋅f(u)`, in the integrator's own norm.
+# Weighted distance from the nonnegative ImplicitEuler stage, in the integrator's own norm.
 function implicit_euler_stage_error(integ, s)
     uprev, u, h = collect(integ.uprev), collect(integ.u), integ.t - integ.tprev
-    x = copy(u)
-    for _ in 1:30
-        x = x .- (I - h * rober_scaled_jac(x, s)) \ (x .- uprev .- h .* rober_scaled(x, s))
+    xprev, yprev, zprev = uprev ./ s
+    mass = xprev + yprev + zprev
+    function concentrations(y)
+        z = zprev + 3.0e7 * h * y^2
+        x = (xprev + 1.0e4 * h * y * z) / (1 + 0.04 * h)
+        return x, y, z
     end
+    lo, hi = zero(mass), mass
+    for _ in 1:80
+        mid = (lo + hi) / 2
+        if sum(concentrations(mid)) < mass
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    reference = s .* concentrations((lo + hi) / 2)
     w = integ.opts.abstol .+ integ.opts.reltol .* max.(abs.(uprev), abs.(u))
-    return sqrt(sum(abs2, (u .- x) ./ w) / length(u))
+    return sqrt(sum(abs2, (u .- reference) ./ w) / length(u))
+end
+
+@testset "scaled ROBER oracle rejects the negative root (s = $s)" for s in (1.0e-10, 1.0e6)
+    uprev = [s, 0.0, 0.0]
+    u = s .* [0.9999599465471081, -5.682750423480492e-5, 9.688095712670314e-5]
+    h = 1.0e-3
+    abstol, reltol = 1.0e-8 * s, 1.0e-4
+    integ = (; uprev, u, t = h, tprev = 0.0, opts = (; abstol, reltol))
+    @test norm((u .- uprev .- h .* rober_scaled(u, s)) ./ s, Inf) ≤ eps(Float64)
+    @test implicit_euler_stage_error(integ, s) > 1
 end
 
 # The integrator's κ/η test accepts a stage once its estimated weighted error is below
