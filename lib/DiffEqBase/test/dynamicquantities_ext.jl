@@ -2,6 +2,23 @@ using Test
 using DiffEqBase
 using DynamicQuantities
 using LinearAlgebra
+import RecursiveArrayTools: recursive_unitless_bottom_eltype, recursive_unitless_eltype
+import SciMLBase: value
+
+@testset "Quantity values and unitless element types" begin
+    for T in (Float32, BigFloat)
+        payload = T(0.5)
+        t = Quantity(payload, dimension(1u"s"))
+        @test value(t) isa T
+        @test value(t) == payload
+        @test value(typeof(t)) === T
+        @test eps(value(t)) == eps(payload)
+        @test recursive_unitless_eltype(typeof(t)) === T
+        @test recursive_unitless_bottom_eltype(typeof(t)) === T
+        @test recursive_unitless_eltype([t]) === T
+        @test recursive_unitless_bottom_eltype([t]) === T
+    end
+end
 
 @testset "DiffEqBaseDynamicQuantitiesExt" begin
     # Basic quantity hooks
