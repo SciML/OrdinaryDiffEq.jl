@@ -219,3 +219,36 @@ for alg in (
     i = findfirst(≈(log(50.0)), sol.t)
     @test worst_interior_error(sol, sol.t[i - 1], sol.t[i]) < 1.0e-8
 end
+
+@testset "Vern9 BigFloat precision (#5133)" begin
+    setprecision(BigFloat, 256) do
+        tab = OrdinaryDiffEqVerner.Vern9Tableau(BigFloat, BigFloat)
+        sqrt6 = sqrt(BigFloat(6))
+        @test abs(tab.c5 - (BigInt(387) // BigInt(1000) - BigInt(129) // BigInt(2000) * sqrt6)) < big"1e-70"
+        @test abs(tab.a0806 - (BigInt(43) // BigInt(150) + BigInt(43) // BigInt(2400) * sqrt6)) < big"1e-70"
+
+        tab_mixed = OrdinaryDiffEqVerner.Vern9Tableau(Float32, BigFloat)
+        ref_a0605 = Float32(
+            BigInt(165912282616977) // BigInt(4179075230308000) -
+                BigInt(33181894472511) // BigInt(2089537615154000) * sqrt6
+        )
+        @test tab_mixed.a0605 === ref_a0605
+
+        prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
+        tol = big"1e-30"
+        sol = solve(prob, Vern9(); abstol = tol, reltol = tol)
+        @test abs(sol.u[end] - exp(big(1.0))) < big"1e-28"
+    end
+end
+
+# Promotes like a symbolic number: mixing it with a float does not give a float.
+struct NonFloatReal <: Real
+    value::Float64
+end
+Base.promote_rule(::Type{NonFloatReal}, ::Type{<:Real}) = NonFloatReal
+
+@testset "Vern9 tableau for a non-float number type (#5133)" begin
+    tab = OrdinaryDiffEqVerner.Vern9Tableau(NonFloatReal, NonFloatReal)
+    @test tab.c5.value ≈ 387 / 1000 - 129 / 2000 * sqrt(6)
+    @test tab.a0806.value ≈ 43 / 150 + 43 / 2400 * sqrt(6)
+end
