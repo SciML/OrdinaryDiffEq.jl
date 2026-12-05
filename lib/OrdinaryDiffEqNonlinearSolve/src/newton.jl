@@ -984,6 +984,22 @@ function _compute_rhs!(
     return _vec(ztmp), ustep
 end
 
+function _linesearch_α(linesearch, ϕ, dϕ, ϕdϕ, α0)
+    ϕ0, dϕ0 = ϕdϕ(zero(α0))
+    if dϕ0 > zero(dϕ0)
+        # The state-dependent tolerance weights can make a root-finding step initially uphill.
+        return ϕ(α0) < ϕ0 ? α0 : nothing
+    end
+    α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+    return α
+end
+
+function _nondescent_step!(dz)
+    fill!(dz, oftype(real(one(eltype(dz))), NaN))
+    return dz
+end
+_nondescent_step(dz) = oftype(real(one(eltype(dz))), NaN) * dz
+
 ## relax!
 function relax!(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF) where {TF}
     return relax!(dz, nlsolver, integrator, f, relax(nlsolver))
@@ -1056,8 +1072,8 @@ function relax!(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(ustep))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        α = _linesearch_α(linesearch, ϕ, dϕ, ϕdϕ, α0)
+        α === nothing && return _nondescent_step!(dz)
         @.. dz = dz * α
         return dz
     end
@@ -1124,8 +1140,8 @@ function relax(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(dz))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        α = _linesearch_α(linesearch, ϕ, dϕ, ϕdϕ, α0)
+        α === nothing && return _nondescent_step(dz)
         dz = dz * α
         return dz
     end
