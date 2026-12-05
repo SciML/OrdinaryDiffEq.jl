@@ -247,6 +247,26 @@ end
     @test integ.sol.alg_choice[3] == 1
 end
 
+@testset "FSAL stiffness estimate with a dual state (#5134)" begin
+    # Forward-mode derivative of u₁(1) with respect to K at K = 1 for u' = [K u₂, -u₂]
+    # from Float32[1024, 1], the rounded-zero control above. A state difference of the
+    # last two stages rounds to zero in value but not in its partials. It must count
+    # as zero, or the estimate divides by a zero value and the solver switches.
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = constructTsit5ExplicitRK(Float32)), ExplicitRK()
+    )
+    choices = Int[]
+    function u1(K)
+        u0 = Float32[1024, 1] .* one(K)
+        prob = ODEProblem((u, p, t) -> [p * u[2], -u[2]], u0, (0.0f0, 1.0f0), K)
+        sol = solve(prob, alg; dt = 1.0f0 / 32, adaptive = false)
+        append!(choices, sol.alg_choice)
+        return sol.u[end][1]
+    end
+    @test ForwardDiff.derivative(u1, 1.0f0) ≈ 1 - exp(-1) rtol = 1.0e-4
+    @test all(==(1), choices)
+end
+
 @testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin
     # Non-FSAL tableau: the estimate keeps the step result in the denominator.
     # On u' = t the two midpoint stage states coincide on the first step.

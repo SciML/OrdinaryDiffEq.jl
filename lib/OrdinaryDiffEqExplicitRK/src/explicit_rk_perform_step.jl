@@ -33,12 +33,17 @@ end
 # derivative difference still propagates. The checks come before any division,
 # which throws for 0//0 with exact types such as `Rational`.
 @inline function stiffness_quotient(Δk, Δu, δu, ρ, Δumax)
-    iszero(Δu) || return Δk / Δu
+    stiffness_iszero(Δu) || return Δk / Δu
     isfinite(Δk) || return Δk / oneunit(Δu)
     abs(δu) > ρ || return zero(Δk) / oneunit(Δu)
     d = abs(δu) + ρ
     return Δk / (Δumax === nothing ? d : max(d, Δumax))
 end
+
+# Whether a state difference counts as zero above. A dual number counts by its
+# value: where the value rounds to zero its partials need not, and dividing by it
+# would give an infinite rate.
+stiffness_iszero(Δu) = iszero(SciMLBase.value(Δu))
 
 # `Δumax` for `stiffness_quotient`: the largest observed state difference, for arrays
 # of one concrete number type, whose components share a unit and can be compared.
@@ -127,7 +132,7 @@ end
         # `stiffness_quotient`).
         n = if isfsal(alg.tableau) && c[end] == c[end - 1]
             Δu = u_beforefinal .- u_penultimate
-            if any(iszero, Δu)
+            if any(stiffness_iszero, Δu)
                 ρ = stiffness_roundoff(A, kk, dt, stages)
                 maximum(
                     abs.(
