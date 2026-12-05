@@ -164,6 +164,26 @@ end
     @test !haskey(DiffEqBase.merge_problem_kwargs(unset), :erase_callbacks)
 end
 
+struct CallbackCacheAlg{C} <: SciMLBase.AbstractODEAlgorithm
+    cache::C
+end
+SciMLBase.isadaptive(::CallbackCacheAlg) = true
+DiffEqBase.prepare_alg(::CallbackCacheAlg{Nothing}, u0, p, prob) = CallbackCacheAlg(Ref(prob))
+function SciMLBase.__init(prob::ODEProblem, alg::CallbackCacheAlg; kwargs...)
+    alg.cache[] = prob
+    return alg.cache[] === prob
+end
+SciMLBase.__solve(prob::ODEProblem, alg::CallbackCacheAlg; kwargs...) =
+    SciMLBase.__init(prob, alg; kwargs...)
+
+@testset "prepared algorithm caches the concrete problem" begin
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    prob = ODEProblem{false, SciMLBase.AutoSpecialize}((u, p, t) -> -u, 1.0, (0.0, 1.0); callback = cb)
+    @testset "$(nameof(run))" for run in (init, solve)
+        @test run(prob, CallbackCacheAlg(nothing))
+    end
+end
+
 struct ErasureOwningAlg <: SciMLBase.AbstractODEAlgorithm end
 SciMLBase.isadaptive(::ErasureOwningAlg) = true
 DiffEqBase.solver_specific_kwargs(::ErasureOwningAlg) = (:erase_callbacks,)
