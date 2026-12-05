@@ -1,5 +1,31 @@
 using Random, StochasticDiffEq, DiffEqDevTools, Test
 
+@testset "Estimator compatibility" begin
+    calls = Ref(0)
+    analytic(u0, p, t, W) = (calls[] += 1; u0 + t + W)
+    prob = SDEProblem(SDEFunction((u, p, t) -> 1.0, (u, p, t) -> 1.0; analytic), 0.0, (0.0, 1.0))
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    Random.seed!(321)
+    legacy = get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3)
+    calls_three = calls[]
+    calls[] = 0
+    Random.seed!(321)
+    legacy_more = get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 11)
+    @test calls[] == calls_three + 8
+    @test legacy != legacy_more
+    Random.seed!(321)
+    @test get_sample_errors(prob, setup; numruns = [4], solution_runs = 8, sample_error_runs = 3) == [legacy]
+    @test_throws ArgumentError get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, estimator = :invalid)
+    centered = SDEProblem(
+        SDEFunction((u, p, t) -> 0.0, (u, p, t) -> 1.0; analytic = (u0, p, t, W) -> 0.0),
+        0.0, (0.0, 1.0)
+    )
+    Random.seed!(322)
+    legacy_scale = get_sample_errors(centered, setup; numruns = 1, solution_runs = 200, sample_error_runs = 1)
+    @test 0.8 < legacy_scale / (1.96 * sqrt(1 - 2 / π)) < 1.2
+end
+
+
 # dX = μ dt + s dW has X(T) ~ Normal(X0 + μT, s²T), so the 95% half-width of a
 # sample mean over N paths is 1.96 s √T / √N.
 Random.seed!(100)
@@ -18,14 +44,14 @@ scalar_prob = SDEProblem(
     ), 0.0, (0.0, T)
 )
 halfwidth = 1.96 * s[1] * sqrt(T) ./ sqrt.(Ns)
-se = get_sample_errors(scalar_prob, setup, numruns = Ns, solution_runs = 200)
+se = get_sample_errors(scalar_prob, setup, numruns = Ns, solution_runs = 200, estimator = :sample_mean)
 @test all(0.8 .< se ./ halfwidth .< 1.2)
-se100 = get_sample_errors(scalar_prob, setup, numruns = 100, solution_runs = 200)
+se100 = get_sample_errors(scalar_prob, setup, numruns = 100, solution_runs = 200, estimator = :sample_mean)
 @test 0.8 < se100 / halfwidth[2] < 1.2
 
 vector_prob = SDEProblem(brownian, zeros(2), (0.0, T))
 halfwidth_vec = 1.96 * sqrt(sum(abs2, s) * T) ./ sqrt.(Ns)
-se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200)
+se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200, estimator = :sample_mean)
 @test all(0.8 .< se_vec ./ halfwidth_vec .< 1.2)
 
 @testset "Sample count containers" begin

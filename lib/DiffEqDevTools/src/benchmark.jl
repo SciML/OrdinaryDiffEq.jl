@@ -1192,23 +1192,23 @@ end
     get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
         numruns, solution_runs, appxsol_setup = nothing,
-        sample_error_runs = 10^7, parallel_type = :none, kwargs...
+        sample_error_runs = 10^7, parallel_type = :none, estimator = :legacy, kwargs...
     )
 
-Estimate the sampling error of an RODE solver setup. `numruns` may be one sample count
-or a collection of counts; the return value is respectively a scalar or a collection of
-sampling-error estimates. `solution_runs` controls the number of independent sample
-means of the endpoint that are drawn for each count.
+Estimate the sampling error of an RODE solver setup. `numruns` is a sample count
+or a collection of counts. `solution_runs` controls the number of independent sample
+means used for each estimate.
 
-  - For scalar states, the estimate is `1.96` times the standard deviation of the sample
-    means: the half-width of a normal-approximation 95% confidence interval.
-  - For array-valued states, it is `1.96` times the root-mean-square spread of the sample
-    means in the Euclidean norm (the square root of the summed componentwise variances).
-    It is not a joint 95% confidence bound.
+The default `estimator = :legacy` returns 1.96 times the standard deviation of the
+Euclidean distances from a reference endpoint, divided by `sqrt(numruns)`. For an
+analytic solution the reference is its Monte Carlo mean using `sample_error_runs`
+draws; otherwise it is the mean of the numerical sample means.
 
-The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
-of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
-result. Set `parallel_type = :threads` to parallelize the solution samples.
+Set `estimator = :sample_mean` for 1.96 times the root-mean-square spread of the
+sample means around their own mean. For scalar states this is the normal-approximation
+95% confidence half-width; for arrays it is not a joint confidence bound. This estimate
+excludes discretization bias and does not use `sample_error_runs`.
+Set `parallel_type = :threads` to parallelize the solution samples.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
@@ -1216,8 +1216,9 @@ function get_sample_errors(
         numruns, error_estimate = :final,
         sample_error_runs = Int(1.0e7),
         solution_runs,
-        parallel_type = :none, kwargs...
+        parallel_type = :none, estimator = :legacy, kwargs...
     )
+    estimator in (:legacy, :sample_mean) || throw(ArgumentError("unknown estimator: $estimator"))
     maxnumruns = findmax(numruns)[1]
 
     tmp_solutions_full = map(1:solution_runs) do i
@@ -1247,6 +1248,52 @@ function get_sample_errors(
             end
         end
         tmp_solutions = vec(tmp_solutions)
+    end
+
+    if estimator == :legacy
+        if SciMLBase.has_analytic(prob.f)
+            analytical_mean_end = mean(1:sample_error_runs) do i
+                _dt = prob.tspan[2] - prob.tspan[1]
+                if prob.u0 isa Number
+                    W = sqrt(_dt) * randn()
+                else
+                    W = sqrt(_dt) * randn(size(prob.u0))
+                end
+                prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
+            end
+        else
+            analytical_mean_end = mean(
+                mean(
+                    tmp_solutions[i].u[end]
+                        for i in 1:length(tmp_solutions)
+                )
+                    for tmp_solutions in tmp_solutions_full
+            )
+        end
+
+        if numruns isa Number
+            mean_solution_ends = [
+                mean([tmp_solutions[i].u[end] for i in 1:maxnumruns])
+                    for tmp_solutions in tmp_solutions_full
+            ]
+            return sample_error = 1.96std(
+                norm(mean_sol_end - analytical_mean_end)
+                    for mean_sol_end in mean_solution_ends
+            ) /
+                sqrt(numruns)
+        else
+            return map(1:length(numruns)) do i
+                mean_solution_ends = [
+                    mean([tmp_solutions[i].u[end] for i in 1:numruns[i]])
+                        for tmp_solutions in tmp_solutions_full
+                ]
+                sample_error = 1.96std(
+                    norm(mean_sol_end - analytical_mean_end)
+                        for mean_sol_end in mean_solution_ends
+                ) /
+                    sqrt(numruns[i])
+            end
+        end
     end
 
     sample_error(n) = 1.96 * _sample_mean_spread(
