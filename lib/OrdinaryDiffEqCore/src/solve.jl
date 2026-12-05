@@ -1071,7 +1071,7 @@ Base.@constprop :aggressive function _ode_init(
         derivative_discontinuity, reinitialize, isdae,
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
-        W, P, sqdt,
+        W, P, sqdt, false,
         noise, c, rate_constants
     )
 
