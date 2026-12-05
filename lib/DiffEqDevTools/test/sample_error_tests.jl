@@ -52,3 +52,32 @@ end
         ) == 0.0
     end
 end
+
+@testset "Float32 endpoints" begin
+    function float32_error(u0, noise)
+        f = SDEFunction(
+            (u, p, t) -> zero(u), (u, p, t) -> noise;
+            analytic = (u0, p, t, W) -> u0 .+ noise .* W
+        )
+        Random.seed!(102)
+        return get_sample_errors(
+            SDEProblem(f, u0, (0.0f0, 1.0f0)),
+            Dict(:alg => EM(), :dts => [0.25f0], :adaptive => false);
+            numruns = 1, solution_runs = 20
+        )
+    end
+
+    @testset "Constant offset" begin
+        offset, noise = Float32[100000.1, 0], Float32[0, 0.001]
+        @test float32_error(offset, zero(noise)) == 0
+        @test float32_error(offset, noise) == float32_error(zero(offset), noise) > 0
+    end
+
+    @testset "Diffusion $scale, $(typeof(noise))" for noise in (1.0f0, Float32[1, 1]),
+            scale in (1.0f-25, 1.0f20)
+
+        scaled = float32_error(zero(noise), scale * noise)
+        @test 0 < scaled < Inf
+        @test scaled ≈ scale * float32_error(zero(noise), noise) rtol = sqrt(eps(Float32))
+    end
+end

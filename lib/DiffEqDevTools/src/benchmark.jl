@@ -1260,8 +1260,11 @@ function get_sample_errors(
 end
 
 function _sample_mean_spread(means)
-    center = mean(means)
-    return sqrt(sum(m -> norm(m - center)^2, means) / (length(means) - 1))
+    # Shifting first keeps the rounding error of the center relative to the spread, not to
+    # the magnitude of the means; `hypot` avoids squaring into underflow or overflow.
+    shifted = [m - first(means) for m in means]
+    center = mean(shifted)
+    return mapreduce(m -> norm(m - center), hypot, shifted) / sqrt(length(means) - 1)
 end
 
 ## Tagging and filtering
