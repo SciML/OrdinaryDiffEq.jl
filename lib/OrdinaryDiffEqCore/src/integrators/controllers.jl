@@ -473,6 +473,36 @@ reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::OrdinaryDiffEqCach
 sync_controllers!(::OrdinaryDiffEqCache, ::OrdinaryDiffEqCache) = nothing
 
 """
+    snapshot_controller(cache)
+
+Capture the per-solve state of the controller cache `cache` so that
+[`restore_controller!`](@ref) can put it back. Solvers use the pair to
+pseudo-step the controller, e.g. to compare the step size each candidate
+order would get, without leaking that state into the real step.
+
+The default returns `deepcopy(cache)`, which `restore_controller!` writes
+back with [`sync_controllers!`](@ref), so a custom controller only has to
+implement `sync_controllers!` for its state to be restored. The built-in
+`IController`, `PIController`, `PIDController` and `PredictiveController`
+caches return an allocation-free `NamedTuple` of the fields their
+`sync_controllers!` copies. Override both methods together when a custom
+cache can snapshot its state more cheaply than `deepcopy`.
+"""
+snapshot_controller(cache) = deepcopy(cache)
+
+"""
+    restore_controller!(cache, snapshot)
+
+Write `snapshot`, taken from `cache` by [`snapshot_controller`](@ref), back
+into `cache`. The default calls `sync_controllers!(cache, snapshot)`.
+Returns `nothing`.
+"""
+function restore_controller!(cache, snapshot)
+    sync_controllers!(cache, snapshot)
+    return nothing
+end
+
+"""
     post_newton_controller!(integrator, alg)
     post_newton_controller!(integrator, cache::AbstractControllerCache, alg)
 
@@ -694,13 +724,21 @@ end
 
 function step_reject_controller!(integrator, cache::IControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = cache.dtreject # TODO this does not look right.
+    integrator.dt = cache.dtreject # TODO this does not look right.
+    return
 end
 
 reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::IControllerCache) = nothing
 
 function sync_controllers!(cache1::IControllerCache, cache2::IControllerCache)
     cache1.dtreject = cache2.dtreject
+    return nothing
+end
+
+snapshot_controller(cache::IControllerCache) = (; dtreject = cache.dtreject)
+
+function restore_controller!(cache::IControllerCache, snapshot::NamedTuple)
+    cache.dtreject = snapshot.dtreject
     return nothing
 end
 
@@ -839,17 +877,27 @@ function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
     (; qmin, gamma) = controller.basic
     handle_disco_reject!(integrator, controller.basic) && return integrator.dt
-    return integrator.dt /= min(inv(qmin), q11 / gamma)
+    integrator.dt /= min(inv(qmin), q11 / gamma)
+    return
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PIControllerCache{T}) where {T}
     cache.q11 = one(T)
-    return cache.errold = T(cache.controller.qoldinit)
+    cache.errold = T(cache.controller.qoldinit)
+    return
 end
 
 function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
     cache1.q11 = cache2.q11
     cache1.errold = cache2.errold
+    return nothing
+end
+
+snapshot_controller(cache::PIControllerCache) = (; q11 = cache.q11, errold = cache.errold)
+
+function restore_controller!(cache::PIControllerCache, snapshot::NamedTuple)
+    cache.q11 = snapshot.q11
+    cache.errold = snapshot.errold
     return nothing
 end
 
@@ -1074,12 +1122,26 @@ end
 
 function step_reject_controller!(integrator, cache::PIDControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt *= cache.dt_factor
+    integrator.dt *= cache.dt_factor
+    return
 end
 
 function sync_controllers!(cache1::PIDControllerCache, cache2::PIDControllerCache)
     cache1.err = cache2.err
     cache1.dt_factor = cache2.dt_factor
+    return nothing
+end
+
+# `err` always has the three entries allocated by `setup_controller_cache` / `reinit_controller!`.
+function snapshot_controller(cache::PIDControllerCache)
+    (; err) = cache
+    return (; err = (err[1], err[2], err[3]), dt_factor = cache.dt_factor)
+end
+
+function restore_controller!(cache::PIDControllerCache, snapshot::NamedTuple)
+    (; err) = cache
+    err[1], err[2], err[3] = snapshot.err
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -1182,6 +1244,17 @@ function sync_controllers!(cache1::PredictiveControllerCache, cache2::Predictive
     return nothing
 end
 
+function snapshot_controller(cache::PredictiveControllerCache)
+    return (; dtacc = cache.dtacc, erracc = cache.erracc, qold = cache.qold)
+end
+
+function restore_controller!(cache::PredictiveControllerCache, snapshot::NamedTuple)
+    cache.dtacc = snapshot.dtacc
+    cache.erracc = snapshot.erracc
+    cache.qold = snapshot.qold
+    return nothing
+end
+
 function setup_controller_cache(alg, cache, controller::PredictiveController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
@@ -1256,7 +1329,8 @@ function step_reject_controller!(integrator, cache::PredictiveControllerCache, a
     (; dt, success_iter) = integrator
     (; qold) = cache
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    return
 end
 
 """
@@ -1424,6 +1498,12 @@ function setup_controller_cache(alg::CompositeAlgorithm, caches::DefaultCache, c
         setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs),
     )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
+end
+
+function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::CompositeControllerCache)
+    foreach(c -> reinit_controller!(integrator, c), cache.caches)
+    cache.EEst = oneunit(cache.EEst)
+    return nothing
 end
 
 # Default alg
