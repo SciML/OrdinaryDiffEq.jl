@@ -12,7 +12,7 @@ const ts = 0:0.1:10
 noreuse = NLNewton(fast_convergence_cutoff = 0)
 const working_algs = [
     ImplicitMidpoint(), SSPSDIRK2(), KenCarp5(nlsolve = noreuse),
-    ImplicitEuler(nlsolve = noreuse), Trapezoid(nlsolve = noreuse),
+    ImplicitEuler(), ImplicitEuler(nlsolve = noreuse), Trapezoid(nlsolve = noreuse),
     TRBDF2(nlsolve = noreuse), SDIRK2(nlsolve = noreuse),
     Kvaerno3(nlsolve = noreuse), KenCarp3(nlsolve = noreuse),
     Cash4(nlsolve = noreuse), Hairer4(nlsolve = noreuse),
@@ -21,7 +21,7 @@ const working_algs = [
 ]
 
 const broken_algs = [
-    ImplicitEuler(), Trapezoid(),
+    Trapezoid(),
     TRBDF2(), SDIRK2(),
     Kvaerno3(), KenCarp3(),
     Cash4(), Hairer4(), Hairer42(), Kvaerno4(), KenCarp4(),

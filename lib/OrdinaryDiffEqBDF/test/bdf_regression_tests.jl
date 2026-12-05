@@ -334,3 +334,32 @@ end
         @test all(isapprox(sum(u[1:3]), 1; atol = 1.0e-8) for u in sol.u)
     end
 end
+
+@testset "DImplicitEuler step size control matches its O(dt^2) error estimate (#4808)" begin
+    alg = DImplicitEuler()
+    @test OrdinaryDiffEqCore.alg_adaptive_order(alg) == 1
+    # Exact: u1(t) = 1 / (1 - t), u2(t) = t; O(dt^2) error estimate gives dt ~ sqrt(tol) and relerr(u1) ~ 16 * sqrt(tol).
+    res! = (r, du, u, p, t) -> (r[1] = du[1] - u[1]^2; r[2] = du[2] - 1.0; nothing)
+    prob = DAEProblem(res!, [1.0, 1.0], [1.0, 0.0], (0.0, 0.9); differential_vars = [true, true])
+    tols = (1.0e-4, 1.0e-6, 1.0e-8)
+    u1_rel_errs = Float64[]
+    sol_tight = nothing
+    for tol in tols
+        sol = solve(prob, alg; reltol = tol, abstol = tol)
+        @test sol.retcode == ReturnCode.Success
+        u1_rel = maximum(
+            abs(u[1] - 1.0 / (1.0 - t)) / (1.0 / (1.0 - t))
+                for (t, u) in zip(sol.t, sol.u)
+        )
+        u2_abs = maximum(abs(u[2] - t) for (t, u) in zip(sol.t, sol.u))
+        @test u1_rel < 25 * sqrt(tol)
+        @test u2_abs < 100 * tol
+        push!(u1_rel_errs, u1_rel)
+        sol_tight = sol
+    end
+    for k in 1:(length(tols) - 1)
+        rate = log(u1_rel_errs[k] / u1_rel_errs[k + 1]) / log(tols[k] / tols[k + 1])
+        @test rate ≈ 0.5 atol = 0.1
+    end
+    @test sol_tight.stats.nreject < sol_tight.stats.naccept / 100
+end
