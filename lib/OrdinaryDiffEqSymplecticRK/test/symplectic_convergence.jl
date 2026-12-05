@@ -4,10 +4,12 @@ using OrdinaryDiffEqTsit5
 u0 = fill(0.0, 2)
 v0 = ones(2)
 function f1_harmonic(dv, v, u, p, t)
-    return dv .= -u
+    dv .= -u
+    return
 end
 function f2_harmonic(du, v, u, p, t)
-    return du .= v
+    du .= v
+    return
 end
 function harmonic_analytic(y0, p, x)
     v0, u0 = y0.x
@@ -222,10 +224,12 @@ println("f1 dependent on v")
 u0 = fill(0.0, 2)
 v0 = ones(2)
 function f1_v(dv, v, u, p, t)
-    return dv .= v
+    dv .= v
+    return
 end
 function f2_v(du, v, u, p, t)
-    return du .= v
+    du .= v
+    return
 end
 function f_v_analytic(y0, p, x)
     v0, u0 = y0.x
