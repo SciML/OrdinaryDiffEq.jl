@@ -13,10 +13,10 @@ function BDF_docstring(
         """ * "\n" * extra_keyword_default
 
     keyword_default_description = """
-        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/) 
+        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/)
             to specify whether to use automatic differentiation via
             [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) or finite
-            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl). 
+            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl).
             Defaults to `AutoForwardDiff()` for automatic differentiation, which by default uses
             `chunksize = 0`, and thus uses the internal ForwardDiff.jl algorithm for the choice.
             To use `FiniteDiff.jl`, the `AutoFiniteDiff()` ADType can be used, which has a keyword argument
@@ -569,6 +569,53 @@ function FBDF(;
 end
 
 @truncate_stacktrace FBDF
+
+@doc BDF_docstring(
+    "A variable-stepsize, variable-order (2/3/4) implicit method based on the MOOSE234
+(Multiple Order One Solve Embedded 234) scheme of DeCaria, Guzel, Layton, and Li.
+Performs one implicit BDF solve per step using the actual time nodes. It starts
+with orders 1 and 2 as history accumulates, then applies linear time filters to
+the BDF3 solution to produce embedded solutions at orders 2 and 4.
+After startup, the order-two and order-three embedded differences control step
+acceptance. Fourth-order step-size proposals use a heuristic extrapolation from
+those differences. Requires adaptive stepping (`adaptive = true`);
+initialization with `adaptive = false` or a singular mass matrix throws an
+`ArgumentError`. Step limiting is configured via `solve(...; step_limiter = ...)`.",
+    "MOOSE234",
+    references = """@article{decaria2018variable,
+    title={A variable stepsize, variable order family of low complexity},
+    author={DeCaria, Victor and Guzel, Abigail and Layton, William and Li, Yanghong},
+    journal={arXiv preprint arXiv:1810.06670},
+    year={2018}}""",
+    extra_keyword_description = """
+    - `nlsolve`: nonlinear solver algorithm used for the implicit BDF solve of each
+      step. The initial guess is the Lagrange extrapolation of the stored solution
+      history, or the current state on the first step after a start or restart.
+    """,
+    extra_keyword_default = """
+    nlsolve = NLNewton(),
+    """
+)
+struct MOOSE234{AD, F, F2, CJ} <:
+    OrdinaryDiffEqNewtonAdaptiveAlgorithm
+    linsolve::F
+    nlsolve::F2
+    autodiff::AD
+    concrete_jac::CJ
+end
+
+function MOOSE234(;
+        autodiff = AutoForwardDiff(), concrete_jac = nothing,
+        linsolve = nothing, nlsolve = NLNewton()
+    )
+    autodiff = _fixup_ad(autodiff)
+
+    return MOOSE234(
+        linsolve, nlsolve, autodiff, _unwrap_val(concrete_jac),
+    )
+end
+
+@truncate_stacktrace MOOSE234
 
 """
 QBDF1: Multistep Method

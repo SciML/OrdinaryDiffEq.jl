@@ -639,6 +639,14 @@ function finalize_endpoint!(integrator)
     end
 end
 
+@inline function refresh_step_limiter_interpolation!(integrator)
+    if integrator.opts.calck && integrator.opts.step_limiter! !== trivial_limiter! &&
+            get_current_needs_step_limiter_interpolation_refresh(integrator.alg, integrator.cache)
+        ode_addsteps!(integrator, integrator.f, true, false, false)
+    end
+    return nothing
+end
+
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
@@ -706,6 +714,7 @@ function _loopfooter!(integrator)
             end
             calc_dt_propose!(integrator, dtnew)
             integrator.dt = accepted_dt
+            refresh_step_limiter_interpolation!(integrator)
             handle_callbacks!(integrator)
         else # Reject
             increment_reject!(integrator.stats)
@@ -719,6 +728,7 @@ function _loopfooter!(integrator)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
+        refresh_step_limiter_interpolation!(integrator)
         handle_callbacks!(integrator)
     end
     if integrator.opts.progress && integrator.iter % integrator.opts.progress_steps == 0
