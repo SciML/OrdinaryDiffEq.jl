@@ -934,7 +934,11 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
 
     # calculate W
-    if W isa WOperator
+    if isdae && W isa JVPCache
+        # Matrix-free: compute_step! sets the point at each Newton iterate. `cj` costs nothing
+        # to refresh, so the operator is never stale; `new_W` only schedules the `precs` refresh.
+        set_dae_jvp_cj!(W, dae_cj(nlsolver, integrator))
+    elseif W isa WOperator
         if isnewton(nlsolver)
             # we will call `update_coefficients!` for u/p/t in NLNewton
             update_coefficients!(W; gamma = dtgamma)
@@ -1366,6 +1370,13 @@ function build_J_W(
         W = f.W_prototype
         J = f.jac_prototype
     elseif f.jac_prototype isa AbstractSciMLOperator
+        # The `WOperator` below is the ODE form `M/(γΔt) - J`; a `DAEFunction` has no mass matrix.
+        f isa DAEFunction && throw(
+            ArgumentError(
+                "A `DAEFunction` `jac_prototype` cannot be a SciMLOperator. For a matrix-free " *
+                    "Newton matrix pass a Krylov `linsolve` instead."
+            )
+        )
         J = deepcopy(f.jac_prototype)
         if J isa AbstractMatrix
             @assert SciMLBase.has_jac(f) "f needs to have an associated jacobian"
@@ -1402,12 +1413,34 @@ function build_J_W(
         # If the user has chosen GMRES but no sparse Jacobian, assume that the dense
         # Jacobian is a bad idea and create a fully matrix-free solver. This can
         # be overridden with concrete_jac.
-        jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
+        if f isa DAEFunction
+            calls = Ref(0)
+            matching = supports_row_matching(alg.linsolve) ?
+                dae_row_matching(f, alg, u, p, t; calls) : nothing
+            J = W = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg), matching)
+            # Charged to `stats.nf` with the first products of `W` (see `drain_jvp_count!`).
+            J.nbase_evals += calls[]
+        else
+            jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
 
-        J = jacvec
-        W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
-    elseif alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
-            concrete_jac(alg) !== nothing && concrete_jac(alg)
+            J = jacvec
+            W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
+        end
+    elseif f isa DAEFunction && alg.linsolve !== nothing &&
+            !LinearSolve.needs_concrete_A(alg.linsolve)
+        # The branch below builds the ODE form `M/(γΔt) - J`; a `DAEFunction` has no mass matrix.
+        throw(
+            ArgumentError(
+                "A `linsolve` that does not need a concrete matrix, such as a Krylov solver, " *
+                    "is supported for a `DAEProblem` only in place and with `concrete_jac` " *
+                    "unset or false (a matrix-free Newton matrix). Use an in-place " *
+                    "`DAEProblem`, or a factorization `linsolve` such as the default."
+            )
+        )
+    elseif !(f isa DAEFunction) && (
+            alg.linsolve !== nothing && !LinearSolve.needs_concrete_A(alg.linsolve) ||
+                concrete_jac(alg) !== nothing && concrete_jac(alg)
+        )
         # The linear solver does not need a concrete Jacobian, but the user has
         # asked for one. This will happen when the Jacobian is used in the preconditioner
         # Thus setup JacVec and a concrete J, using sparsity when possible
