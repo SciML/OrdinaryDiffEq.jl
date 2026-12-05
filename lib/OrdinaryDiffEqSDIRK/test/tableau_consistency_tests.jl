@@ -50,3 +50,32 @@ end
         end
     end
 end
+
+@testset "Tableau builders specialize on the element types" begin
+    # Julia does not specialize on a `Type` argument that is only passed on to other calls,
+    # so an untyped `(T, T2)` builder dispatches its array construction at run time and
+    # compiles it on the first solve instead of in the package image.
+    builders = [
+        getfield(SDIRK, name) for name in names(SDIRK; all = true)
+            if endswith(string(name), "Tableau") && name !== :ESDIRKIMEXTableau &&
+            getfield(SDIRK, name) isa Function
+    ]
+    @test !isempty(builders)
+    for builder in builders, m in methods(builder)
+        @test m.sig <: Union{Tuple{Any, Type, Type}, Tuple{Any, Any, Type, Type}}
+    end
+
+    # Disable package caches and inlining so the trace observes the builder compiled
+    # for this call, including when the package's normal workload already covers it.
+    code = """
+    using OrdinaryDiffEqSDIRK
+    OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau(Float64, Float64)
+    """
+    mktemp() do trace_path, _
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project()))
+            --compiled-modules=no --compile=yes --inline=no --trace-compile=$trace_path -e $code`
+        run(cmd)
+        expected = "precompile(Tuple{typeof(OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau), Type{Float64}, Type{Float64}})"
+        @test occursin(expected, read(trace_path, String))
+    end
+end
