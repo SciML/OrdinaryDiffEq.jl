@@ -2,6 +2,68 @@
 # This allows nlsolver to work with DiscreteFunction which lacks mass_matrix
 get_mass_matrix(f) = hasproperty(f, :mass_matrix) ? f.mass_matrix : I
 
+stage_residual_mass_solve(M) = nothing, false
+stage_residual_mass_solve(M::UniformScaling) = M, !iszero(M.λ)
+stage_residual_mass_solve(M::LinearAlgebra.Diagonal) = M, !any(iszero, M.diag)
+const TriangularStageMassMatrix = Union{UpperTriangular, LinearAlgebra.LowerTriangular}
+stage_residual_mass_solve(M::TriangularStageMassMatrix) =
+    M, !any(iszero ∘ SciMLBase.value, LinearAlgebra.diag(M))
+stage_residual_mass_solve(M::Union{DenseMatrix, LinearAlgebra.Tridiagonal}) =
+    checked_stage_residual_lu(M)
+stage_residual_mass_solve(M::Union{LinearAlgebra.SymTridiagonal, LinearAlgebra.Bidiagonal}) =
+    checked_stage_residual_lu(LinearAlgebra.Tridiagonal(M))
+
+const SymmetricStageMassMatrix{T, S} = Union{
+    LinearAlgebra.Symmetric{T, S}, LinearAlgebra.Hermitian{T, S},
+}
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:StridedMatrix}) =
+    checked_stage_residual_lu(Matrix(M))
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:SparseMatrixCSC}) =
+    stage_residual_mass_solve(sparse(M))
+stage_residual_mass_solve(M::SymmetricStageMassMatrix{<:Any, <:LinearAlgebra.Tridiagonal}) =
+    checked_stage_residual_lu(LinearAlgebra.Tridiagonal(M))
+
+function stage_residual_mass_solve(M::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    Ti <: Union{Int32, Int} || return nothing, false
+    if T <: Union{Float16, Float32, Float64, ComplexF16, ComplexF32, ComplexF64}
+        return checked_stage_residual_lu(M)
+    end
+    if T <: Integer && isbitstype(T)
+        return checked_stage_residual_lu(float(M))
+    end
+    return nothing, false
+end
+
+function checked_stage_residual_lu(M)
+    factorization = LinearAlgebra.lu(M; check = false)
+    return factorization, LinearAlgebra.issuccess(factorization)
+end
+
+struct SparseStageResidualSolve{L, U, P, Q, S}
+    lower::L
+    upper::U
+    row_permutation::P
+    inverse_column_permutation::Q
+    row_scale::S
+end
+
+prepare_stage_residual_solve(M, rate_prototype) = M, true
+prepare_stage_residual_solve(M::LinearAlgebra.LU, rate_prototype) = M, true
+function prepare_stage_residual_solve(M::LinearAlgebra.Factorization, rate_prototype)
+    T = eltype(_vec(rate_prototype))
+    if eltype(M) === Float64 && T <: Dual
+        return SparseStageResidualSolve(
+                LinearAlgebra.LowerTriangular(M.L), UpperTriangular(M.U), M.p, invperm(M.q), M.Rs
+            ), true
+    end
+    return M, sparse_stage_residual_type(M, T) !== nothing
+end
+
+function sparse_stage_residual_type(M, ::Type{T}) where {T}
+    rhs_type = promote_type(eltype(M), T)
+    return rhs_type === Float64 || rhs_type === ComplexF64 ? rhs_type : nothing
+end
+
 # Not every `AbstractSciMLFunction` has an `nlstep_data` field: a `DynamicalODEFunction`
 # has none, so reading it outright threw before the first step. Mirrors the field check
 # `get_mass_matrix` already uses for `DiscreteFunction`; it constant-folds on a concrete
@@ -1179,14 +1241,19 @@ function build_nlsolver(
             W_ref = nothing
             if cache isa NonlinearSolveNoInitCache
                 if !isdae && f.nlstep_data === nothing && precondition === nothing &&
-                        W isa StaticWOperator
-                    W_ref = Ref(W.W)
+                        (
+                        W isa StaticWOperator ||
+                            (J isa StaticArray && SciMLBase.alg_order(alg) == 1)
+                    )
+                    W_matrix = W isa StaticWOperator ? W.W :
+                        J - f.mass_matrix * inv(oneunit(γ * dt))
+                    W_ref = Ref(W_matrix)
                     nlf_jac = let W_ref = W_ref
                         (z, p) -> W_ref[]
                     end
                     prob = NonlinearProblem(
                         NonlinearFunction{false, SciMLBase.FullSpecialize}(
-                            nlf; jac = nlf_jac, jac_prototype = W.W
+                            nlf; jac = nlf_jac, jac_prototype = W_matrix
                         ),
                         copy(ztmp), nlp_params
                     )
@@ -1224,10 +1291,17 @@ function build_nlsolver(
                 dae_jacobians = nothing
             end
 
+            mass_matrix_solve, check_stage_residual = isdae ? (nothing, false) :
+                stage_residual_mass_solve(get_mass_matrix(nf))
+            if check_stage_residual
+                mass_matrix_solve, check_stage_residual = prepare_stage_residual_solve(
+                    mass_matrix_solve, rate_prototype
+                )
+            end
             nlcache = NLNewtonConstantCache(
-                tstep, J, W, true, true, true, tType(dt), uf,
+                tstep, J, W, false, true, true, true, tType(dt), uf,
                 invγdt, tType(nlalg.new_W_dt_cutoff), t,
-                dae_jacobians
+                dae_jacobians, mass_matrix_solve, check_stage_residual
             )
         end
     elseif nlalg isa NLFunctional
