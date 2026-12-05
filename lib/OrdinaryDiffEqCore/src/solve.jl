@@ -322,8 +322,9 @@ Internal: replace `nothing` absolute/relative tolerances with the concrete
 defaults used by OrdinaryDiffEq (`1 // 10^6` / `1 // 10^3` in
 the state eltype, or `false` for discrete problems). A `nothing` state uses
 the scalar `Float64` defaults. User-supplied values are
-passed through `real.(...)` so complex tolerances (including from SDE callers)
-become real for residual calculations.
+passed through `unitfulvalue.(real.(...))` so complex tolerances (including from SDE
+callers) become real and AD values such as `ForwardDiff.Dual` tolerances become plain
+numbers for residual calculations, as the defaults are.
 """
 function resolve_ode_tolerances(prob, ::Nothing, abstol, reltol)
     if prob isa SciMLBase.AbstractDiscreteProblem && abstol === nothing
@@ -333,7 +334,7 @@ function resolve_ode_tolerances(prob, ::Nothing, abstol, reltol)
             real(convert(Float64, oneunit(Float64) * 1 // 10^6))
         )
     else
-        abstol_out = real.(abstol)
+        abstol_out = unitfulvalue.(real.(abstol))
     end
 
     if prob isa SciMLBase.AbstractDiscreteProblem && reltol === nothing
@@ -343,7 +344,7 @@ function resolve_ode_tolerances(prob, ::Nothing, abstol, reltol)
             real(convert(Float64, oneunit(Float64) * 1 // 10^3))
         )
     else
-        reltol_out = real.(reltol)
+        reltol_out = unitfulvalue.(real.(reltol))
     end
 
     return abstol_out, reltol_out
@@ -371,7 +372,7 @@ function resolve_ode_tolerances(prob, u, abstol, reltol)
             abstol_out = unitfulvalue.(real.(oneunit.(u) .* 1 // 10^6))
         end
     else
-        abstol_out = real.(abstol)
+        abstol_out = unitfulvalue.(real.(abstol))
     end
 
     if prob isa SciMLBase.AbstractDiscreteProblem && reltol === nothing
@@ -389,7 +390,7 @@ function resolve_ode_tolerances(prob, u, abstol, reltol)
             reltol_out = unitfulvalue.(real.(oneunit.(u) .* 1 // 10^3))
         end
     else
-        reltol_out = real.(reltol)
+        reltol_out = unitfulvalue.(real.(reltol))
     end
 
     return abstol_out, reltol_out
@@ -400,7 +401,7 @@ end
 
 Public entry for ODE/DAE/SDE/RODE integrator construction. Accepts optional
 `abstol`/`reltol` (default `nothing`): missing/`nothing` become the problem's
-concrete defaults, and supplied values are normalized with `real.(...)`.
+concrete defaults, and supplied values are normalized with `unitfulvalue.(real.(...))`.
 Prefer `init`/`solve` for normal use. `SciMLBase.__init` and
 StochasticDiffEqCore pre-resolve tolerances to concrete types before calling so
 the heavy keyword body does not specialize on `Nothing` (TTFX); direct callers

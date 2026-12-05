@@ -351,6 +351,31 @@ SOLVERS_FOR_AD = (
     @test DI.gradient(g, AutoForwardDiff(), [10.0])[1] ≈ exp(-0.5) rtol = rtol
 end
 
+# A dual solve is identical to the solve of the sensitivity system `[u, S]`. With one state
+# and one partial, the error norms of both sum the squares in the same order, so the
+# solutions agree bitwise.
+logistic(u, p, t) = [p * u[1] * (1 - u[1])]
+logistic!(du, u, p, t) = (du .= logistic(u, p, t); nothing)
+const LogisticTag = typeof(ForwardDiff.Tag(logistic, Float64))
+function logistic_sensitivity(U, p, t)
+    d = only(logistic([ForwardDiff.Dual{LogisticTag}(U[1], U[2])], p, t))
+    return [ForwardDiff.value(LogisticTag, d), ForwardDiff.partials(LogisticTag, d, 1)]
+end
+logistic_sensitivity!(dU, U, p, t) = (dU .= logistic_sensitivity(U, p, t); nothing)
+
+@testset "Dual solve is identical to the sensitivity system: iip=$iip, reltol=$reltol, u0=$u0, seed=$c" for iip in (true, false),
+        reltol in (0.0, 1.0e-6, 1.0e-3), u0 in (0.01, 0.5), c in (1.0, 1.0e3)
+
+    f = iip ? logistic! : logistic
+    sens = iip ? logistic_sensitivity! : logistic_sensitivity
+    p, tspan = 2.0, (0.0, 10.0)
+    sd = solve(ODEProblem(f, [ForwardDiff.Dual{LogisticTag}(u0, c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    sh = solve(ODEProblem(sens, [u0, c], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    @test sd.t == sh.t
+    @test ForwardDiff.value.(LogisticTag, only.(sd.u)) == first.(sh.u)
+    @test ForwardDiff.partials.(LogisticTag, only.(sd.u), 1) == last.(sh.u)
+end
+
 @testset "$alg can handle ForwardDiff.Dual in t0 with rtol=$rtol when iip=$iip" for (alg, rtol) in SOLVERS_FOR_AD,
         iip in (
             true,

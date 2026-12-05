@@ -4,7 +4,27 @@
 # When g !== nothing, stochastic diffusion terms are folded into the estimate:
 #   d₁ uses max(|f₀±3g₀|)/sk instead of f₀/sk
 #   d₂ uses max(|Δf±ΔgMax|)/sk instead of Δf/sk
+# The scaling and the norms of elements are computed for each of their components
+# (`DiffEqBase.componentwise`), so that the estimate for a `ForwardDiff.Dual` state is
+# identical to the one for the corresponding sensitivity system.
 # =============================================================================
+
+# `abstol + internalnorm(u, t) * reltol`, for each component of `u`
+@muladd @inline function _initdt_scale(u, abstol, reltol, internalnorm::F, t) where {F}
+    return DiffEqBase.componentwise(u) do x
+        abstol + internalnorm(x, t) * reltol
+    end
+end
+
+# `max(internalnorm(a, t), internalnorm(b, t))`, for each component of `a` and `b`
+@inline function _initdt_maxnorm(a, b, internalnorm::F, t) where {F}
+    return DiffEqBase.componentwise(a, b) do x, y
+        max(internalnorm(x, t), internalnorm(y, t))
+    end
+end
+
+# `x / sk`, for each component of `x` and `sk`
+@inline _initdt_scaled(x, sk) = DiffEqBase.componentwise(/, x, sk)
 
 # Coerce `a == b` to a scalar `Bool`. Some array wrappers (notably PyCall
 # `PyObject` of arrays — JuliaPy/PyCall.jl#900) return `Vector{Bool}` from `==`,
@@ -67,19 +87,19 @@ end
         sk = first(cache)
         if u0 isa Array && abstol isa Number && reltol isa Number
             @inbounds @simd ivdep for i in eachindex(u0)
-                sk[i] = abstol + internalnorm(u0[i], t) * reltol
+                sk[i] = _initdt_scale(u0[i], abstol, reltol, internalnorm, t)
             end
         else
-            @.. broadcast = false sk = abstol + internalnorm(u0, t) * reltol
+            @.. broadcast = false sk = _initdt_scale(u0, abstol, reltol, internalnorm, t)
         end
     else
         if u0 isa Array && abstol isa Number && reltol isa Number
-            sk = similar(u0, typeof(internalnorm(first(u0), t) * reltol))
+            sk = similar(u0, typeof(_initdt_scale(first(u0), abstol, reltol, internalnorm, t)))
             @inbounds @simd ivdep for i in eachindex(u0)
-                sk[i] = abstol + internalnorm(u0[i], t) * reltol
+                sk[i] = _initdt_scale(u0[i], abstol, reltol, internalnorm, t)
             end
         else
-            sk = @.. broadcast = false abstol + internalnorm(u0, t) * reltol
+            sk = @.. broadcast = false _initdt_scale(u0, abstol, reltol, internalnorm, t)
         end
     end
 
@@ -112,16 +132,16 @@ end
 
     if u0 isa Array
         if length(u0) > 0
-            T = typeof(u0[1] / sk[1])
+            T = typeof(_initdt_scaled(u0[1], sk[1]))
         else
             T = promote_type(eltype(u0), eltype(sk))
         end
         tmp = similar(u0, T)
         @inbounds @simd ivdep for i in eachindex(u0)
-            tmp[i] = u0[i] / sk[i]
+            tmp[i] = _initdt_scaled(u0[i], sk[i])
         end
     else
-        tmp = @.. broadcast = false u0 / sk
+        tmp = @.. broadcast = false _initdt_scaled(u0, sk)
     end
 
     d₀ = internalnorm(tmp, t)
@@ -188,15 +208,15 @@ end
         g(g₀, u0, p, t)
         g₀ .*= 3
         d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            _initdt_scaled.(_initdt_maxnorm.(f₀ .+ g₀, f₀ .- g₀, internalnorm, t), sk), t
         )
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = f₀[i] / sk[i] * oneunit_tType
+                tmp[i] = _initdt_scaled(f₀[i], sk[i]) * oneunit_tType
             end
         else
-            @.. broadcast = false tmp = f₀ / sk * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₀, sk) * oneunit_tType
         end
         d₁ = internalnorm(tmp, t)
     end
@@ -271,18 +291,20 @@ end
         end
         g(g₁, u₁, p, t + dt₀_tdir)
         g₁ .*= 3
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+        ΔgMax = _initdt_maxnorm.(g₀ .- g₁, g₀ .+ g₁, internalnorm, t)
         d₂ = internalnorm(
-            max.(internalnorm.(f₁ .- f₀ .+ ΔgMax, t), internalnorm.(f₁ .- f₀ .- ΔgMax, t)) ./ sk,
+            _initdt_scaled.(
+                _initdt_maxnorm.(f₁ .- f₀ .+ ΔgMax, f₁ .- f₀ .- ΔgMax, internalnorm, t), sk
+            ),
             t
         ) / dt₀
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = (f₁[i] - f₀[i]) / sk[i] * oneunit_tType
+                tmp[i] = _initdt_scaled(f₁[i] - f₀[i], sk[i]) * oneunit_tType
             end
         else
-            @.. broadcast = false tmp = (f₁ - f₀) / sk * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₁ - f₀, sk) * oneunit_tType
         end
         d₂ = internalnorm(tmp, t) / dt₀ * oneunit_tType
     end
@@ -400,8 +422,8 @@ _lift_primal_rate(::Type, f₀) = f₀
         return tdir * max(smalldt, dtmin)
     end
 
-    sk = @.. broadcast = false abstol + internalnorm(u0, t) * reltol
-    d₀ = internalnorm(u0 ./ sk, t)
+    sk = @.. broadcast = false _initdt_scale(u0, abstol, reltol, internalnorm, t)
+    d₀ = internalnorm(_initdt_scaled.(u0, sk), t)
 
     inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
     f₀ = _lift_primal_rate(inferredtype, f(u0, p, t))
@@ -434,10 +456,10 @@ _lift_primal_rate(::Type, f₀) = f₀
             return tdir * dtmin
         end
         d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            _initdt_scaled.(_initdt_maxnorm.(f₀ .+ g₀, f₀ .- g₀, internalnorm, t), sk), t
         )
     else
-        d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
+        d₁ = internalnorm(_initdt_scaled.(f₀, sk) .* oneunit_tType, t)
     end
 
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
@@ -469,13 +491,15 @@ _lift_primal_rate(::Type, f₀) = f₀
     # d₂: fold in diffusion terms when g !== nothing
     if g !== nothing
         g₁ = 3g(u₁, p, t + dt₀_tdir)
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+        ΔgMax = _initdt_maxnorm.(g₀ .- g₁, g₀ .+ g₁, internalnorm, t)
         d₂ = internalnorm(
-            max.(internalnorm.(f₁ .- f₀ .+ ΔgMax, t), internalnorm.(f₁ .- f₀ .- ΔgMax, t)) ./ sk,
+            _initdt_scaled.(
+                _initdt_maxnorm.(f₁ .- f₀ .+ ΔgMax, f₁ .- f₀ .- ΔgMax, internalnorm, t), sk
+            ),
             t
         ) / dt₀
     else
-        d₂ = internalnorm((f₁ .- f₀) ./ sk .* oneunit_tType, t) / dt₀ * oneunit_tType
+        d₂ = internalnorm(_initdt_scaled.(f₁ .- f₀, sk) .* oneunit_tType, t) / dt₀ * oneunit_tType
     end
 
     max_d₁d₂ = max(d₁, d₂)

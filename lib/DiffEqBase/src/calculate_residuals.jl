@@ -1,4 +1,17 @@
 """
+    componentwise(f, xs...)
+
+Apply `f` to the scalar components of the elements `xs`.
+
+For number types whose components are separate states, such as the value and the
+partials of a `ForwardDiff.Dual`, `f` is applied to each component, and the results are
+returned as an element of the same type. Error estimates and tolerance scalings computed
+in this way are identical to the ones of the system of all components. For other elements,
+`componentwise(f, xs...) = f(xs...)`.
+"""
+@inline componentwise(f::F, xs...) where {F} = f(xs...)
+
+"""
     calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)
 
 Calculate element-wise residuals

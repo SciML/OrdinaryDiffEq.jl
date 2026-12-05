@@ -7,7 +7,8 @@ using DiffEqBase: Void, FunctionWrappersWrappers, OrdinaryDiffEqTag,
     RecursiveArrayTools, _promote_tspan, has_continuous_callback
 import DiffEqBase: hasdualpromote, wrapfun_oop, wrapfun_iip, wrapfun_dae_iip,
     wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan, promote_tspan_tstops, ODE_DEFAULT_NORM
+    prob2dtmin, promote_tspan, promote_tspan_tstops, ODE_DEFAULT_NORM,
+    calculate_residuals, componentwise
 import SciMLBase: isdualtype, DualEltypeChecker, sse, __sum
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
@@ -274,6 +275,48 @@ end
         ::ForwardDiff.Dual
     ) where {Tag, T}
     return sqrt(DiffEqBase.__sum(sse, u; init = sse(zero(T))) / DiffEqBase.totallength(u))
+end
+
+# The value and the partials of a dual are the states of the corresponding sensitivity
+# system, so their components are processed separately. Nested duals recurse.
+@inline function componentwise(
+        f::F, x::ForwardDiff.Dual{T, <:Any, N}, xs::ForwardDiff.Dual{T, <:Any, N}...
+    ) where {F, T, N}
+    ys = (x, xs...)
+    g(zs...) = componentwise(f, zs...)
+    value = g(map(y -> y.value, ys)...)
+    partials = map(g, map(y -> y.partials.values, ys)...)
+    return ForwardDiff.Dual{T}(value, ForwardDiff.Partials(partials))
+end
+
+# The residuals of a dual solve are identical to the residuals of the corresponding
+# sensitivity system: the value and each partial are scaled by their own magnitude.
+@inline function calculate_residuals(
+        ũ::ForwardDiff.Dual{T, <:Any, N}, u₀::ForwardDiff.Dual{T, <:Any, N},
+        u₁::ForwardDiff.Dual{T, <:Any, N}, α, ρ, internalnorm, t
+    ) where {T, N}
+    return componentwise(ũ, u₀, u₁) do x, y, z
+        calculate_residuals(x, y, z, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        u₀::ForwardDiff.Dual{T, <:Any, N}, u₁::ForwardDiff.Dual{T, <:Any, N},
+        α, ρ, internalnorm, t
+    ) where {T, N}
+    return componentwise(u₀, u₁) do x, y
+        calculate_residuals(x, y, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        E₁::ForwardDiff.Dual{T, <:Any, N}, E₂::ForwardDiff.Dual{T, <:Any, N},
+        u₀::ForwardDiff.Dual{T, <:Any, N}, u₁::ForwardDiff.Dual{T, <:Any, N},
+        α::Real, ρ::Real, δ::Number, scalarnorm, t
+    ) where {T, N}
+    return componentwise(E₁, E₂, u₀, u₁) do a, b, x, y
+        calculate_residuals(a, b, x, y, α, ρ, δ, scalarnorm, t)
+    end
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})
