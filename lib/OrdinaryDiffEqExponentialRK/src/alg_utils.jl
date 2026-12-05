@@ -13,6 +13,7 @@ alg_order(alg::ETDRK3) = 3
 alg_order(alg::ETDRK4) = 4
 alg_order(alg::HochOst4) = 4
 alg_order(alg::Friedli) = 4
+alg_order(alg::ExpRK6s16) = 6
 alg_order(alg::Exp4) = 4
 alg_order(alg::EPIRK4s3A) = 4
 alg_order(alg::EPIRK4s3B) = 4
@@ -38,7 +39,7 @@ function _auto_krylov(f::SplitFunction)
     return size(A) != () && !has_concretization(A)
 end
 
-for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, ExpRK6s16)
     @eval function DiffEqBase.prepare_alg(
             alg::$Alg{S, AD, CJ, Val{:auto}}, u0::AbstractArray, p, prob
         ) where {S, AD, CJ}
