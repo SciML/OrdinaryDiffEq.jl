@@ -397,18 +397,37 @@ OrdinaryDiffEqCore.uses_representable_step(integrator, ::FBDF) =
 # a / 2 + b / 2 avoids overflow when the sum is not finite.
 _fbdf_midpoint(a, b) = (s = a + b; isfinite(s) ? s / 2 : a / 2 + b / 2)
 
+# The point at fraction θ along the chord from a to b, without overflow for finite a and b:
+# a + θ (b - a) lies between them, and (1 - θ) a + θ b covers a b - a that overflows.
+function _fbdf_chord(a, b, θ)
+    θ == 1 // 2 && return _fbdf_midpoint(a, b)
+    s = a + θ * (b - a)
+    return isfinite(s) ? s : (1 - θ) * a + θ * b
+end
+
+# Interior sample time of the step from t: t + dt/2 as the clock rounds it, and its fraction θ of
+# the step, which differs from 1/2 when the step spans only a few clock ticks. `nothing` if no
+# clock tick lies strictly inside the step.
+function _fbdf_interior_sample(t, dt)
+    ts = t + dt / 2
+    θ = (ts - t) / dt
+    return zero(θ) < θ < one(θ) ? (ts, θ) : nothing
+end
+
 # terkp1 ≈ h² y″ for the first step after a (re)start (backward Euler, no history): the
 # larger, in weighted norm, of the defects r₁ = M Δu - h f(t, uprev) and
-# r₂ = 2 (M Δu - h f(t + h/2, uprev + Δu/2)), so equal endpoint slopes cannot hide interior
-# variation. With Newton each is filtered as (M - h γ J)⁻¹ r (`solve_state_error!`) after
-# zeroing its algebraic rows, which hold the constraint residual rather than an error that
-# shrinks with h. For DAEs uprev's algebraic unknowns are first projected onto the constraint
-# (`_fbdf_algebraic_correction!`): otherwise an initialization residual, or an inconsistent
-# start as in adjoint solves, enters the defects at O(h). The zeroed rows would also miss
-# curvature of the algebraic unknowns, which backward Euler can meet exactly at both ends while
-# the interpolant misses it inside the step; so the algebraic correction c that puts the chord
-# midpoint on the constraint enters as a third defect, 8 c ≈ h² z″. EEst = ‖terkp1‖ / 2 as on
-# later order-1 steps, independent of the absolute time.
+# r₂ = (M Δu - h f(t + θh, uprev + θΔu)) / (1 - θ) at the interior sample θ (1/2 unless the
+# clock rounds it), so equal endpoint slopes cannot hide interior variation. With Newton each is
+# filtered as (M - h γ J)⁻¹ r (`solve_state_error!`) after zeroing its algebraic rows, which hold
+# the constraint residual rather than an error that shrinks with h. For DAEs uprev's algebraic
+# unknowns are first projected onto the constraint (`_fbdf_algebraic_correction!`): otherwise an
+# initialization residual, or an inconsistent start as in adjoint solves, enters the defects at
+# O(h). The zeroed rows would also miss curvature of the algebraic unknowns, which backward Euler
+# can meet exactly at both ends while the interpolant misses it inside the step; so the
+# correction c that puts the chord's sample point on the constraint enters as a third defect,
+# 2 c / (θ (1 - θ)) ≈ h² y″. c keeps its differential part, which carries the curvature when the
+# constraint feeds back into the dynamics. A failed solve of either correction rejects the step.
+# EEst = ‖terkp1‖ / 2 as on later order-1 steps, independent of the absolute time.
 function _fbdf_first_step_terkp1!(integrator, cache)
     (; nlsolver, terkp1_tmp, terk_tmp, atmp, tmp, u₀, alg_masks) = cache
     (; u, uprev, t, dt, p, fsalfirst, fsallast) = integrator
@@ -419,8 +438,12 @@ function _fbdf_first_step_terkp1!(integrator, cache)
     if !any(alg_eqs)
         alg_eqs = nothing
     elseif isnewton(nlsolver)
-        if _fbdf_algebraic_correction!(terk_tmp, fsalfirst, alg_masks, integrator, nlsolver)
-            @.. broadcast = false u₀ = u₀ - terk_tmp
+        corrected = _fbdf_algebraic_correction!(terk_tmp, fsalfirst, alg_eqs, integrator, nlsolver)
+        integrator.force_stepfail && return nothing
+        if corrected
+            # move only the algebraic unknowns: the start keeps its differential values
+            u₀v = vec(u₀)
+            @. u₀v = ifelse(alg_vars, u₀v - $vec(terk_tmp), u₀v)
             integrator.f(fsallast, u₀, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             f_start = fsallast
@@ -428,23 +451,27 @@ function _fbdf_first_step_terkp1!(integrator, cache)
     end
     _fbdf_first_step_defect!(terkp1_tmp, tmp, f_start, 1, alg_eqs, integrator, nlsolver) ||
         return nothing
+    sample = _fbdf_interior_sample(t, dt)
+    sample === nothing && return nothing   # one-tick step: the endpoint defect alone
+    ts, θ = sample
     curvature = alg_eqs !== nothing && isnewton(nlsolver)
     # g at the (projected) start, whose linearized projection need not be exact
     curvature && copyto!(terk_tmp, f_start)
-    @.. broadcast = false u₀ = _fbdf_midpoint(u₀, u)
-    integrator.f(fsallast, u₀, p, t + dt / 2)
+    @.. broadcast = false u₀ = _fbdf_chord(u₀, u, θ)
+    integrator.f(fsallast, u₀, p, ts)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    # The chord's constraint residual at the midpoint, less the part that is linear along the
-    # chord (the converged endpoint is on the constraint), is its curvature. If the linear
-    # solver fails here, it fails again in the midpoint defect below, which rejects the step.
+    # The chord's constraint residual at the sample, less the part that is linear along the
+    # chord (the converged endpoint is on the constraint), is its curvature.
     if curvature
-        @.. broadcast = false terk_tmp = fsallast - terk_tmp / 2
-        if _fbdf_algebraic_correction!(terk_tmp, terk_tmp, alg_masks, integrator, nlsolver)
-            @.. broadcast = false terk_tmp = 8 * terk_tmp
+        @.. broadcast = false terk_tmp = fsallast - (1 - θ) * terk_tmp
+        corrected = _fbdf_algebraic_correction!(terk_tmp, terk_tmp, alg_eqs, integrator, nlsolver)
+        integrator.force_stepfail && return nothing
+        if corrected
+            @.. broadcast = false terk_tmp = 2 / (θ * (1 - θ)) * terk_tmp
             _fbdf_keep_larger!(terkp1_tmp, terk_tmp, atmp, integrator)
         end
     end
-    _fbdf_first_step_defect!(terk_tmp, tmp, fsallast, 2, alg_eqs, integrator, nlsolver) ||
+    _fbdf_first_step_defect!(terk_tmp, tmp, fsallast, inv(1 - θ), alg_eqs, integrator, nlsolver) ||
         return nothing
     _fbdf_keep_larger!(terkp1_tmp, terk_tmp, atmp, integrator)
     return nothing
@@ -461,18 +488,21 @@ function _fbdf_keep_larger!(dest, candidate, atmp, integrator)
     return dest
 end
 
-# c = one linearized Newton correction of the algebraic unknowns for g = 0, where g is the
-# algebraic rows of fval: the state error of r = -h g on those rows satisfies J δ = g / γ there,
-# so subtracting c = γ δ (zero on the differential unknowns) moves them onto the constraint. It
-# does not depend on how the constraint equations are scaled. Return false if g is zero or the
-# solve fails.
-function _fbdf_algebraic_correction!(c, fval, (alg_vars, alg_eqs), integrator, nlsolver)
+# c = one linearized Newton correction of the state for g = 0, where g is the algebraic rows of
+# fval: the state error δ of r = -h g on those rows (zero on the others) satisfies J δ = g / γ
+# on the constraint rows, so subtracting c = γ δ moves the state onto the constraint. It does not
+# depend on how the constraint equations are scaled. Return false if g is zero; if the solve
+# fails, mark the step failed and return false.
+function _fbdf_algebraic_correction!(c, fval, alg_eqs, integrator, nlsolver)
     (; dt) = integrator
     cv = vec(c)
     @. cv = ifelse(alg_eqs, -dt * $vec(fval), zero(eltype(cv)))
     all(iszero, cv) && return false
-    solve_state_error!(c, nlsolver, integrator) || return false
-    @. cv = ifelse(alg_vars, nlsolver.γ * cv, zero(eltype(cv)))
+    if !solve_state_error!(c, nlsolver, integrator)
+        integrator.force_stepfail = true
+        return false
+    end
+    @.. broadcast = false c = nlsolver.γ * c
     return true
 end
 
@@ -514,10 +544,13 @@ end
 # keep the history-based first-step estimate.
 function _fbdf_first_step_terkp1(integrator, u)
     (; uprev, t, dt, p, fsalfirst) = integrator
-    fmid = integrator.f(_fbdf_midpoint.(uprev, u), p, t + dt / 2)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     r_endpoint = @.. u - uprev - dt * fsalfirst
-    r_midpoint = @.. 2 * (u - uprev - dt * fmid)
+    sample = _fbdf_interior_sample(t, dt)
+    sample === nothing && return r_endpoint
+    ts, θ = sample
+    fmid = integrator.f(_fbdf_chord.(uprev, u, θ), p, ts)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    r_midpoint = @.. (u - uprev - dt * fmid) / (1 - θ)
     (; abstol, reltol, internalnorm) = integrator.opts
     err(r) = internalnorm(calculate_residuals(r, uprev, u, abstol, reltol, internalnorm, t), t)
     return err(r_midpoint) > err(r_endpoint) ? r_midpoint : r_endpoint

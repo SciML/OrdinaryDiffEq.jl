@@ -150,18 +150,20 @@ end
     end
 end
 
-# Fail only the extra error-estimator solve, after Newton has converged.
-# A failed solver is allowed to overwrite its input and output buffers.
-struct FailFBDFEstimate <: LinearSolve.AbstractSolveFunction
+# Fail only an extra error-estimator solve, after Newton has converged: one whose right-hand
+# side is the buffer `rhs` and satisfies `pick`. A failed solver is allowed to overwrite its
+# input and output buffers.
+struct FailFBDFEstimate{F} <: LinearSolve.AbstractSolveFunction
     rhs::Base.RefValue{Any}
     failures::Base.RefValue{Int}
     persistent::Bool
+    pick::F
 end
 
 LinearSolve.needs_concrete_A(::FailFBDFEstimate) = true
 
 function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::FailFBDFEstimate; kwargs...)
-    if cache.b === alg.rhs[] && (alg.persistent || alg.failures[] == 0)
+    if cache.b === alg.rhs[] && (alg.persistent || alg.failures[] == 0) && alg.pick(cache.b)
         alg.failures[] += 1
         fill!(cache.b, NaN)
         fill!(cache.u, NaN)
@@ -175,11 +177,15 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::FailFBDFEstimate;
     )
 end
 
-# An FBDF integrator whose first-step estimator solve fails (once, or every time).
-function init_failing_estimate(prob, persistent; kwargs...)
-    linsolve = FailFBDFEstimate(Ref{Any}(nothing), Ref(0), persistent)
-    integ = init(prob, FBDF(; linsolve); reltol = 1.0e-6, abstol = 1.0e-6, kwargs...)
-    linsolve.rhs[] = integ.cache.terkp1_tmp   # identifies the estimator solve
+# An FBDF integrator whose first-step estimator solve fails (once, or every time); by default
+# the solve of the endpoint defect in `terkp1_tmp`.
+function init_failing_estimate(
+        prob, persistent; buffer = :terkp1_tmp, pick = Returns(true),
+        reltol = 1.0e-6, abstol = 1.0e-6, kwargs...
+    )
+    linsolve = FailFBDFEstimate(Ref{Any}(nothing), Ref(0), persistent, pick)
+    integ = init(prob, FBDF(; linsolve); reltol, abstol, kwargs...)
+    linsolve.rhs[] = getproperty(integ.cache, buffer)   # identifies the estimator solve
     return integ, linsolve
 end
 
@@ -207,6 +213,26 @@ end
             @test true_error < 1
         end
     end
+end
+
+@testset "FBDF rejects a failed algebraic curvature solve" begin
+    # x′ = 0, 0 = z - t²: the curvature correction is the only solve whose right-hand side in
+    # `terk_tmp` is zero on x and nonzero on z. If it fails, the trial must be rejected rather
+    # than read as having no curvature (that accepted dt = 0.5 and saved z(0.25) = 0.125).
+    dae!(du, u, p, t) = (du[1] = 0; du[2] = u[2] - t^2; nothing)
+    prob = ODEProblem(ODEFunction(dae!; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 0.0], (0.0, 1.0))
+    tol = 1.0e-8
+    integ, linsolve = init_failing_estimate(
+        prob, false; buffer = :terk_tmp, pick = b -> iszero(b[1]) && !iszero(b[2]),
+        dt = 0.5, saveat = [0.25, 0.5, 1.0], reltol = tol, abstol = tol
+    )
+    step!(integ)
+    @test linsolve.failures[] == 1
+    @test integ.stats.nreject >= 1
+    @test integ.t < 0.5
+    sol = solve!(integ)
+    @test SciMLBase.successful_retcode(sol)
+    @test abs(sol.u[1][2] - 0.0625) <= 10 * tol * (1 + 0.0625)
 end
 
 @testset "FBDF falls back to the unfiltered estimate for M = I" begin
@@ -432,6 +458,56 @@ end
         sol = solve(prob, FBDF(; linsolve); dt = 0.5, saveat = [0.25, 0.5, 1.0], abstol = tol, reltol = tol)
         @test SciMLBase.successful_retcode(sol)
         @test abs(sol.u[1][2] - 0.0625) <= 10 * tol * (1 + 0.0625)
+    end
+end
+
+@testset "FBDF first-step estimate sees curvature carried by the differential state" begin
+    # x′ = -k (z - t/2), 0 = z - x - t²: the differential right-hand side vanishes at the
+    # start, middle and end of the chord, and the curvature correction falls mostly on x.
+    k = 1000.0
+    dae!(du, u, p, t) = (du[1] = -k * (u[2] - t / 2); du[2] = u[2] - u[1] - t^2; nothing)
+    x_exact(t) = -t^2 + (0.5 + 2 / k) * t - (0.5 / k + 2 / k^2) * (1 - exp(-k * t))
+    prob = ODEProblem(ODEFunction(dae!; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 0.0], (0.0, 1.0))
+    for tol in (1.0e-3, 1.0e-6)
+        sol = solve(prob, FBDF(); dt = 0.5, saveat = [0.25, 0.5, 1.0], abstol = tol, reltol = tol)
+        @test SciMLBase.successful_retcode(sol)
+        for (t, u) in zip(sol.t, sol.u)
+            x = x_exact(t)
+            @test abs(u[1] - x) <= 10 * tol * (1 + abs(x))
+            @test abs(u[2] - (x + t^2)) <= 10 * tol * (1 + abs(x + t^2))
+        end
+    end
+end
+
+@testset "FBDF first-step sample on a coarse clock" begin
+    # Three clock ticks at t0 = 1.7e9: t + dt/2 rounds to the second tick, so the sample must
+    # be taken there (θ = 2/3), not at the chord's midpoint, or an exactly linear algebraic
+    # trajectory shows a spurious half-tick residual. One tick has no interior sample (the
+    # integrator itself refuses a step of eps(t), so only the sample is checked there).
+    dae!(du, u, t0, t) = (du[1] = 0; du[2] = u[2] - (t - t0); nothing)
+    f = ODEFunction(dae!; mass_matrix = Diagonal([1.0, 0.0]))
+    t0 = 1.7e9
+    @test OrdinaryDiffEqBDF._fbdf_interior_sample(t0, eps(t0)) === nothing
+    @test OrdinaryDiffEqBDF._fbdf_interior_sample(t0, 3eps(t0)) == (t0 + 2eps(t0), 2 / 3)
+    @test OrdinaryDiffEqBDF._fbdf_interior_sample(0.0, 0.5) == (0.25, 0.5)
+    for ticks in (2, 3, 5)
+        h = ticks * eps(t0)
+        sol = solve(ODEProblem(f, zeros(2), (t0, t0 + h), t0), FBDF(); dt = h, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.naccept == 1
+        @test sol.stats.nreject == 0
+        @test sol.u[end][2] == h
+    end
+    # Out of place, M = I: u′ = c s (1 - s), s = (t - t0) / h, vanishes at both ends of the
+    # three-tick step, so r₁ = 0 and r₂ = -h f(t0 + θh) / (1 - θ) = -2hc/3 at θ = 2/3.
+    h, c = 3eps(t0), 1.0e6
+    bump(u, p, t) = c * ((t - t0) / h) * (1 - (t - t0) / h)
+    integ = init(ODEProblem(bump, 0.0, (t0, t0 + 1.0)), FBDF(); dt = h)
+    @test OrdinaryDiffEqBDF._fbdf_first_step_terkp1(integ, integ.uprev) ≈ -2h * c / 3
+    # The chord between nearly overflowing states stays finite off θ = 1/2.
+    big = floatmax(Float64)
+    for (a, b) in ((big, big), (big, prevfloat(big)), (-big, big))
+        @test isfinite(OrdinaryDiffEqBDF._fbdf_chord(a, b, 2 / 3))
     end
 end
 
