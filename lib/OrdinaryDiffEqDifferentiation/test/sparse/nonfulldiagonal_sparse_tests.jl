@@ -158,7 +158,8 @@ solve(sparseodeprob, KenCarp47(linsolve = KrylovJL_GMRES()));
 
 @testset "Sparse Jacobian caches are initialized with stored values" begin
     function sparse_cache_f!(du, u, p, t)
-        return du .= u
+        du .= u
+        return
     end
 
     N = 8

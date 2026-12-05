@@ -43,6 +43,15 @@ end
 function do_newJ(integrator, alg, cache, repeat_step)::Bool # for FIRK
     integrator.iter <= 1 && return true
     repeat_step && return false
+    if cache isa AdaptiveRadauCache && !integrator.opts.adaptive
+        f = integrator.f
+        return !(
+            !integrator.derivative_discontinuity &&
+                f isa SciMLBase.ODEFunction && f.W_prototype === nothing &&
+                cache.J isa SciMLOperators.MatrixOperator && SciMLOperators.isconstant(cache.J) &&
+                SciMLOperators.isconstant(f.mass_matrix)
+        )
+    end
     first(islinearfunction(integrator)) && return false
     integrator.opts.adaptive || return true
     alg_can_repeat_jac(alg) || return true
@@ -200,10 +209,10 @@ function initialize!(integrator, cache::RadauIIA3Cache)
     if integrator.opts.adaptive
         (; abstol, reltol) = integrator.opts
         if reltol isa Number
-            cache.rtol = reltol^(2 / 3) / 10
+            cache.rtol = reltol^(3 / 4) / 10
             cache.atol = cache.rtol * (abstol / reltol)
         else
-            @.. cache.rtol = reltol^(2 / 3) / 10
+            @.. cache.rtol = reltol^(3 / 4) / 10
             @.. cache.atol = cache.rtol * (abstol / reltol)
         end
     end
@@ -468,10 +477,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-        end
+        integrator.k[3] = z1
+        integrator.k[4] = z2
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -650,10 +657,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-        end
+        integrator.k[3] .= z1
+        integrator.k[4] .= z2
     end
 
     f(fsallast, u, p, t + dt)
@@ -854,11 +859,9 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-            integrator.k[5] = z3
-        end
+        integrator.k[3] = z1
+        integrator.k[4] = z2
+        integrator.k[5] = z3
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -1134,11 +1137,9 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-            integrator.k[5] .= z3
-        end
+        integrator.k[3] .= z1
+        integrator.k[4] .= z2
+        integrator.k[5] .= z3
     end
 
     f(fsallast, u, p, t + dt)
@@ -1431,13 +1432,11 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-            integrator.k[5] = z3
-            integrator.k[6] = z4
-            integrator.k[7] = z5
-        end
+        integrator.k[3] = z1
+        integrator.k[4] = z2
+        integrator.k[5] = z3
+        integrator.k[6] = z4
+        integrator.k[7] = z5
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -1836,13 +1835,11 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-            integrator.k[5] .= z3
-            integrator.k[6] .= z4
-            integrator.k[7] .= z5
-        end
+        integrator.k[3] .= z1
+        integrator.k[4] .= z2
+        integrator.k[5] .= z3
+        integrator.k[6] .= z4
+        integrator.k[7] .= z5
     end
 
     f(fsallast, u, p, t + dt)
@@ -2109,17 +2106,15 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            cmax = tabs[end].c
-            for j in eachindex(cmax)
-                weight = _stage_weight(c, 1, cmax[j])
-                kj = @.. weight * z[1]
-                for i in 2:num_stages
-                    weight = _stage_weight(c, i, cmax[j])
-                    kj = @.. kj + weight * z[i]
-                end
-                integrator.k[j + 2] = kj
+        cmax = tabs[end].c
+        for j in eachindex(cmax)
+            weight = _stage_weight(c, 1, cmax[j])
+            kj = @.. weight * z[1]
+            for i in 2:num_stages
+                weight = _stage_weight(c, i, cmax[j])
+                kj = @.. kj + weight * z[i]
             end
+            integrator.k[j + 2] = kj
         end
     end
 
@@ -2168,11 +2163,20 @@ end
     end
     (; rtol, atol) = cache
 
-    (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
-        (firk_new_J!(J, W1, integrator, cache, W2); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
-    new_W && (cache.W_γdt = dt)
-    if is_lazy_W(W1)
+    new_jac = do_newJ(integrator, alg, cache, repeat_step)
+    if new_jac
+        firk_new_J!(J, W1, integrator, cache, W2)
+        cache.jage = 0
+    end
+    lazy_W = is_lazy_W(W1)
+    # Fixed-step stage preconditioners must follow shifts when a tstop changes dt.
+    new_W = cache.W_index != index || (!adaptive && lazy_W && dt != cache.W_γdt) ||
+        do_newW(integrator, alg, new_jac, cache.W_γdt)
+    if new_W
+        cache.W_γdt = dt
+        cache.W_index = index
+    end
+    if lazy_W
         set_W_gamma!(W1, γdt)
         for i in 1:((num_stages - 1) ÷ 2)
             set_W_gamma!(W2[i], αdt[i] + βdt[i] * im)
@@ -2482,15 +2486,13 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            cmax = tabs[end].c
-            for j in eachindex(cmax)
-                weight = _stage_weight(c, 1, cmax[j])
-                @.. integrator.k[j + 2] = weight * z[1]
-                for i in 2:num_stages
-                    weight = _stage_weight(c, i, cmax[j])
-                    @.. integrator.k[j + 2] += weight * z[i]
-                end
+        cmax = tabs[end].c
+        for j in eachindex(cmax)
+            weight = _stage_weight(c, 1, cmax[j])
+            @.. integrator.k[j + 2] = weight * z[1]
+            for i in 2:num_stages
+                weight = _stage_weight(c, i, cmax[j])
+                @.. integrator.k[j + 2] += weight * z[i]
             end
         end
     end
@@ -2732,10 +2734,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            for i in 1:num_stages
-                integrator.k[i + 2] = z[i]
-            end
+        for i in 1:num_stages
+            integrator.k[i + 2] = z[i]
         end
     end
 
@@ -2924,10 +2924,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            for i in 1:num_stages
-                integrator.k[i + 2] .= z[i]
-            end
+        for i in 1:num_stages
+            integrator.k[i + 2] .= z[i]
         end
     end
 
