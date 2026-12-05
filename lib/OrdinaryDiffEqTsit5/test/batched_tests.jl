@@ -1,6 +1,7 @@
+using LinearAlgebra: I
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, batch_stats, get_EEst, set_EEst!
-using SciMLBase: ODEProblem, ReturnCode, init, solve, solve!, step!
+using SciMLBase: ODEFunction, ODEProblem, ReturnCode, init, solve, solve!, step!
 using Test
 
 function rhs!(du, u, rate, t)
@@ -39,6 +40,20 @@ end
     @test isempty(grids[3])
     @test issorted(grids[4]; rev = true)
     @test sol.t[end] == [1.0, 1.0, 0.5, 0.0]
+end
+
+@testset "Reject nonidentity mass matrix before evaluating the RHS" begin
+    calls = Ref(0)
+    function counted_rhs!(du, u, p, t)
+        calls[] += 1
+        fill!(du, 1)
+        return nothing
+    end
+
+    f = ODEFunction(counted_rhs!; mass_matrix = 2I)
+    prob = ODEProblem(f, zeros(1, 1), ([0.0], [1.0]))
+    @test_throws ArgumentError("Vector-time stepping requires a plain ODE with an identity mass matrix.") init(prob, Tsit5())
+    @test calls[] == 0
 end
 
 @testset "Clipped endpoints for batched Tsit5" begin

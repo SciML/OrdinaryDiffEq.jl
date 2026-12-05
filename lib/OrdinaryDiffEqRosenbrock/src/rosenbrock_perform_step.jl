@@ -752,10 +752,17 @@ _dense_row!(kj, H, j::Int, ks) = _dense_row_fallback!(kj, H, j, ks)
     return nothing
 end
 
-@muladd function _rosenbrock_prepare_trial!(integrator, cache, dt, repeat_step)
-    (; t, uprev, u, f, p) = integrator
-    (; dtC, dtd, W, ks, linsolve_tmp, weight) = cache
-    (; C, gamma, d) = cache.tab
+@muladd function perform_step!(integrator, cache::RosenbrockCache, repeat_step = false)
+    (; t, dt, uprev, u, f, p) = integrator
+    (; du, du1, du2, dT, dtC, dtd, J, W, uf, tf, ks, linsolve_tmp, jac_config, atmp, weight) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
+    (; A, C, gamma, c, d, H) = cache.tab
+
+    # Assignments
+    sizeu = size(u)
+    uidx = eachindex(integrator.uprev)
+    mass_matrix = integrator.f.mass_matrix
+
     # Precalculations
     @. dtC = C * inv(dt)
     @. dtd = dt * d
@@ -783,141 +790,48 @@ end
 
     @.. $(_vec(ks[1])) = -linres.u
     integrator.stats.nsolve += 1
-    return nothing
-end
-
-function _rosenbrock_prepare_trial!(integrator, cache, dt::BatchTime, repeat_step)
-    (; t, uprev, f, p) = integrator
-    (; tab, du, dT, W, linsolve, jac_config, grad_config) = cache
-    (; solver, workspace, diagonal, inv_dt) = linsolve
-    (; active, failed) = integrator.controller_cache.lanes
-    gamma = tab.gamma
-
-    dt_row = Base.broadcastable(dt)
-    active_row = transpose(active)
-    @. inv_dt = inv(ifelse(active_row, dt_row, one(gamma)))
-    ad = alg_autodiff(cache.alg)
-    column_jacobian!(W, integrator, du, ad, jac_config)
-    @. diagonal -= inv_dt / gamma
-    solver(Val(:factor), workspace, W, active, failed)
-    integrator.stats.nw += 1
-
-    f(du, uprev, p, t)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    column_tgradient!(dT, integrator, du, ad, grad_config)
-    _rosenbrock_stage_rhs!(cache, dt, I, 1)
-    _rosenbrock_solve_stage!(integrator, cache, dt, 1)
-    return nothing
-end
-
-@inline _rosenbrock_stage_time!(integrator, cache, t, dt, c) = muladd(c, dt, t)
-
-@inline function _rosenbrock_stage_time!(integrator, cache, t::BatchTime, dt, c)
-    stage_time = cache.linsolve.stage_time
-    values = stage_time.values
-    (; active, failed, next_t) = integrator.controller_cache.lanes
-    @. values = ifelse(
-        active & !failed, ifelse(isone(c), next_t.values, muladd(c, dt.values, t.values)), t.values
-    )
-    return stage_time
-end
-
-@inline @muladd function _rosenbrock_stage_rhs!(cache, dt, mass_matrix, stage)
-    (; du, du1, du2, dT, dtC, dtd, ks, linsolve_tmp) = cache
-    if mass_matrix === I
-        _stage_rhs!(linsolve_tmp, du, dtd[stage], dT, dtC, ks, stage)
-    else
-        fill!(du1, zero(eltype(du1)))
-        _stage_accum!(du1, du1, dtC, ks, stage)
-        mul!(_vec(du2), mass_matrix, _vec(du1))
-        @.. linsolve_tmp = du + dtd[stage] * dT + du2
-    end
-    return nothing
-end
-
-@inline function _rosenbrock_stage_rhs!(cache, dt::BatchTime, mass_matrix, stage)
-    (; linsolve_tmp, du, dT, ks) = cache
-    (; C, d) = cache.tab
-    inv_dt = cache.linsolve.inv_dt
-    d_stage = d[stage]
-    dt_row = Base.broadcastable(dt)
-    @. linsolve_tmp = -muladd(dt_row * d_stage, dT, du)
-    @inbounds for j in 1:(stage - 1)
-        coefficient = -C[stage, j]
-        iszero(coefficient) && continue
-        k = ks[j]
-        @. linsolve_tmp = muladd(coefficient * inv_dt, k, linsolve_tmp)
-    end
-    return nothing
-end
-
-@inline function _rosenbrock_solve_stage!(integrator, cache, dt, stage)
-    (; ks, linsolve_tmp) = cache
-    linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
-    @.. $(_vec(ks[stage])) = -linres.u
-    integrator.stats.nsolve += 1
-    return nothing
-end
-
-@inline function _rosenbrock_solve_stage!(integrator, cache, dt::BatchTime, stage)
-    (; linsolve, ks, W, linsolve_tmp) = cache
-    (; solver, workspace) = linsolve
-    (; active, failed) = integrator.controller_cache.lanes
-    solver(Val(:solve), workspace, ks[stage], W, linsolve_tmp, active, failed)
-    integrator.stats.nsolve += 1
-    return nothing
-end
-
-@inline function _rosenbrock_residuals!(cache, integrator, t)
-    (; uprev, u, opts) = integrator
-    return calculate_residuals!(
-        cache.atmp, cache.du, uprev, u, opts.abstol, opts.reltol, opts.internalnorm, t
-    )
-end
-
-@inline function _rosenbrock_residuals!(cache, integrator, t::BatchTime)
-    (; uprev, u, opts) = integrator
-    return broadcast!(
-        calculate_residuals, cache.atmp, cache.du, uprev, u, opts.abstol, opts.reltol,
-        Ref(opts.internalnorm), t
-    )
-end
-
-@muladd function perform_step!(integrator, cache::RosenbrockCache, repeat_step = false)
-    (; t, dt, uprev, u, f, p, opts) = integrator
-    (; du, du1, du2, ks, atmp, tab) = cache
-    (; A, c, H) = tab
-    mass_matrix = f.mass_matrix
-
-    _rosenbrock_prepare_trial!(integrator, cache, dt, repeat_step)
 
     for stage in 2:length(ks)
         _stage_accum!(u, uprev, A, ks, stage)
 
-        stage_time = _rosenbrock_stage_time!(integrator, cache, t, dt, c[stage])
-        opts.stage_limiter!(u, integrator, p, stage_time)
+        stage_limiter!(u, integrator, p, t + c[stage] * dt)
         # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
         # (Rosenbrock4 methods: stage 4 reuses du from stage 3)
         if stage > 2 && c[stage] == c[stage - 1] &&
                 all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
             # du is already correct from previous stage
         else
-            f(du, u, p, stage_time)
+            f(du, u, p, t + c[stage] * dt)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
 
-        _rosenbrock_stage_rhs!(cache, dt, mass_matrix, stage)
-        _rosenbrock_solve_stage!(integrator, cache, dt, stage)
+        if mass_matrix === I
+            _stage_rhs!(linsolve_tmp, du, dtd[stage], dT, dtC, ks, stage)
+        else
+            fill!(du1, zero(eltype(du1)))
+            _stage_accum!(du1, du1, dtC, ks, stage)
+            mul!(_vec(du2), mass_matrix, _vec(du1))
+            @.. linsolve_tmp = du + dtd[stage] * dT + du2
+        end
+
+        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+        @.. $(_vec(ks[stage])) = -linres.u
+        integrator.stats.nsolve += 1
     end
 
     # Solution update using explicit b weights
+    tab = cache.tab
     _weighted_sum!(u, uprev, tab.b, ks)
 
-    if opts.adaptive && tab.btilde !== nothing
+
+    if integrator.opts.adaptive && tab.btilde !== nothing
         # Error estimate using explicit btilde weights
         _weighted_sum!(du, nothing, tab.btilde, ks)
-        _rosenbrock_residuals!(cache, integrator, t)
-        OrdinaryDiffEqCore.set_EEst!(integrator, opts.internalnorm(atmp, t))
+        calculate_residuals!(
+            atmp, du, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     if integrator.opts.calck
