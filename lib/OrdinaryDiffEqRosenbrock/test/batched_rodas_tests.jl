@@ -2,7 +2,8 @@ using ADTypes: AutoForwardDiff
 using ForwardDiff: Dual, partials, value
 using LinearAlgebra: I, issuccess, ldiv!, lu!
 using OrdinaryDiffEqCore: ODEIntegrator, batch_stats
-using OrdinaryDiffEqRosenbrock: Rodas5P
+import OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqRosenbrock: Rodas4, Rodas5P
 using SciMLBase: ODEFunction, ODEProblem, ReturnCode, init, solve, solve!
 using Test
 
@@ -104,7 +105,7 @@ end
         push!(observed, integrator)
         return nothing
     end
-    integrator = init(batch_problem, Rodas5P(); dt, linsolve = backend, observer, options...)
+    integrator = init(batch_problem, Rodas5P(; linsolve = backend); dt, observer, options...)
     result = solve!(integrator)
     stats = batch_stats(integrator)
     @test integrator isa ODEIntegrator && !isempty(observed) && all(x -> x === integrator, observed)
@@ -124,7 +125,7 @@ end
     end
 
     backend = TestBatchLU(3, Ref(0))
-    retry_integrator = init(batch_problem, Rodas5P(); dt, linsolve = backend, options...)
+    retry_integrator = init(batch_problem, Rodas5P(; linsolve = backend); dt, options...)
     retried = solve!(retry_integrator)
     retry_stats = batch_stats(retry_integrator)
     @test retried.retcode == ReturnCode.Success
@@ -136,8 +137,9 @@ end
     @test retry_stats.nreject[3] > stats.nreject[3]
 
     @test_throws ArgumentError init(batch_problem, Rodas5P(); dt)
+    @test_throws "Rodas4 does not support independent time vectors" init(batch_problem, Rodas4())
     @test_throws ArgumentError solve(
-        batch_problem, Rodas5P(; step_limiter! = (args...) -> nothing); dt, linsolve = backend
+        batch_problem, Rodas5P(; step_limiter! = (args...) -> nothing, linsolve = backend); dt
     )
 
     derivative_cases = (
@@ -162,8 +164,10 @@ end
         end
 
         prob = ODEProblem(ODEFunction(traced_rhs!; jac, tgrad), u0, (t0, tf), rates)
-        alg = isnothing(chunksize) ? Rodas5P() : Rodas5P(; autodiff = AutoForwardDiff(; chunksize))
-        integrator = init(prob, alg; dt, linsolve = TestBatchLU(0, Ref(0)), options...)
+        linsolve = TestBatchLU(0, Ref(0))
+        alg = isnothing(chunksize) ? Rodas5P(; linsolve) : Rodas5P(; linsolve, autodiff = AutoForwardDiff(; chunksize))
+        integrator = init(prob, alg; dt, options...)
+        @test integrator.cache isa OrdinaryDiffEqRosenbrock.RosenbrockCache
         sol = solve!(integrator)
         @test sol.retcode == ReturnCode.Success
         @test batch_stats(integrator).retcode == fill(ReturnCode.Success, 3)
@@ -176,6 +180,20 @@ end
             @test state_chunk_sizes == Set([chunksize])
         end
     end
+end
+
+@testset "Matrix state with a scalar clock" begin
+    function scalar_clock_rhs!(du, u, p, t::Real)
+        @. du = t - u
+        return nothing
+    end
+
+    u0 = [1.0 2.0; 3.0 4.0]
+    prob = ODEProblem(scalar_clock_rhs!, u0, (0.0, 0.5))
+    sol = solve(prob, Rodas5P(); abstol = 1.0e-9, reltol = 1.0e-7, save_everystep = false)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t == [0.0, 0.5]
+    @test last(sol.u) ≈ (u0 .+ 1) .* exp(-0.5) .- 0.5 atol = 2.0e-7
 end
 
 @testset "Clipped endpoints for batched Rodas5P" begin
@@ -202,8 +220,8 @@ end
             return nothing
         end
         sol = solve(
-            prob, Rodas5P();
-            dt = 1.1, abstol = 1.0e-6, reltol = 0.0, linsolve = TestBatchLU(0, Ref(0)), observer
+            prob, Rodas5P(; linsolve = TestBatchLU(0, Ref(0)));
+            dt = 1.1, abstol = 1.0e-6, reltol = 0.0, observer
         )
         @test sol.retcode == ReturnCode.Success
         @test isassigned(observed) && batch_stats(observed[]).retcode == fill(ReturnCode.Success, 2)

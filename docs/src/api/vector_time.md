@@ -1,4 +1,4 @@
-# Batched ODE stepping
+# Independent trajectory clocks
 
 Pass a tuple of time vectors `(tstarts, tends)` to `ODEProblem` to step the
 columns of a state matrix on independent adaptive clocks. Each vector has one
@@ -36,7 +36,7 @@ times and reports a failure code otherwise. The vector-time interface supports
 adaptive stepping with `dense = false` and `callback = nothing`. Use the saved
 snapshots to access states at their recorded clocks.
 
-## Algorithm and backend integration
+## Stiff solves and backend integration
 
 `Tsit5` and `Rodas5P` support in-place stepping. The optional
 `observer(integrator, accepted, targets)` runs after each trial. It can read
@@ -48,10 +48,10 @@ with the right-hand side. The right-hand side receives the last accepted time
 for each inactive column. A step method can mark a failure in `failed` and set
 per-column errors with `set_EEst!`.
 
-`Rodas5P` uses dense per-column Jacobians, time gradients, and a
-backend-provided linear solver. Its default `AutoForwardDiff()` evaluates the
-right-hand side on dual numbers on the state array's backend. `jac` and `tgrad`
-callbacks can supply either derivative independently.
+`Rodas5P` uses dense per-column Jacobians and time gradients. Its default
+`AutoForwardDiff()` evaluates the right-hand side on dual numbers on the state
+array's backend. The `jac` and `tgrad` callbacks can supply either derivative
+independently. Pass the backend linear solver as `Rodas5P(; linsolve)`.
 
 A Rosenbrock linear solver is a callable with three operations.
 
@@ -69,6 +69,5 @@ status of inactive columns alone.
 ```@docs
 OrdinaryDiffEqCore.batch_stats
 OrdinaryDiffEqCore.BatchTime
-OrdinaryDiffEqCore.batched_cache
-OrdinaryDiffEqCore.batched_fsal
+OrdinaryDiffEqCore.supports_vector_time
 ```

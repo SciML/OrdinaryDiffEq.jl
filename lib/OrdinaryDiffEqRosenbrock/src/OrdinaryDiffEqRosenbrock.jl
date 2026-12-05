@@ -9,7 +9,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order, isWmethod, isfsal, _unwrap_val,
     OrdinaryDiffEqRosenbrockAdaptiveAlgorithm,
     OrdinaryDiffEqRosenbrockAlgorithm, generic_solver_docstring,
     initialize!, perform_step!, get_fsalfirstlast,
-    constvalue, only_diagonal_mass_matrix,
+    constvalue, only_diagonal_mass_matrix, BatchTime,
     calculate_residuals, has_stiff_interpolation, ODEIntegrator,
     _ode_addsteps!,
     DerivativeOrderNotPossibleError, _fixup_ad,
@@ -51,7 +51,7 @@ using OrdinaryDiffEqRosenbrockTableaus: OrdinaryDiffEqRosenbrockTableaus,
     Scholz4_7RodasTableau, Veldd4RodasTableau, Velds4RodasTableau
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase
-using SciMLBase: SciMLBase, LinearProblem, ODEProblem, ODEFunction, init, solve,
+using SciMLBase: SciMLBase, LinearProblem, ODEProblem, init, solve,
     TimeDerivativeWrapper, TimeGradientWrapper, UDerivativeWrapper, UJacobianWrapper
 # alg_order is owned by and public in SciMLBase; import (not using) so methods can be extended
 import SciMLBase: alg_order, full_cache, resize_non_user_cache!
@@ -135,14 +135,13 @@ end
 
 include("algorithms.jl")
 include("alg_utils.jl")
+include("column_derivatives.jl")
 include("rosenbrock_caches.jl")
 include("rosenbrock_tableaus.jl")
 include("interp_func.jl")
 include("rosenbrock_interpolants.jl")
 include("stiff_addsteps.jl")
 include("rosenbrock_perform_step.jl")
-include("column_derivatives.jl")
-include("batched_rosenbrock.jl")
 include("integrator_interface.jl")
 
 import PrecompileTools

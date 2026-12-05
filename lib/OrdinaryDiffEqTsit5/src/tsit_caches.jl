@@ -54,19 +54,7 @@ function alg_cache(
 end
 
 get_fsalfirstlast(cache::Tsit5Cache, u) = (cache.k1, cache.k7)
-
-OrdinaryDiffEqCore.batched_fsal(cache::Tsit5Cache) = get_fsalfirstlast(cache, cache.u)
-
-function OrdinaryDiffEqCore.batched_cache(alg::Tsit5, state, linsolve)
-    (; u, uprev, t, dt, f, p, opts) = state
-    alg.stage_limiter! === trivial_limiter! && alg.step_limiter! === trivial_limiter! ||
-        throw(ArgumentError("Batched Tsit5 steps require the default stage and step limiters."))
-    T = eltype(u)
-    return alg_cache(
-        alg, u, u, T, T, eltype(t.values), uprev, uprev, f, t, dt,
-        opts.reltol, p, false, Val(true), nothing
-    )
-end
+OrdinaryDiffEqCore.supports_vector_time(::Tsit5) = true
 
 function alg_cache(
         alg::Tsit5, u, rate_prototype, ::Type{uEltypeNoUnits},

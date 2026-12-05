@@ -13,7 +13,7 @@ function prepare_column_derivatives(alg, f, p, u, t, du)
     has_jac, has_tgrad = SciMLBase.has_jac(f), SciMLBase.has_tgrad(f)
     ad = alg_autodiff(alg)
     if !(has_jac && has_tgrad) && !(ad isa AutoForwardDiff)
-        throw(ArgumentError("Vector-time Rosenbrock derivatives require AutoForwardDiff or analytic jac and tgrad callbacks."))
+        throw(ArgumentError("Rodas5P with independent clocks requires AutoForwardDiff or analytic jac and tgrad callbacks."))
     end
     jacobian = if !has_jac
         chunk = column_chunk(OrdinaryDiffEqCore.get_chunksize(alg), size(u, 1))
@@ -26,12 +26,11 @@ function prepare_column_derivatives(alg, f, p, u, t, du)
         )
         (; prep, seeds)
     end
-    return (; ad, jacobian, tgradient)
+    return jacobian, tgradient
 end
 
-function column_jacobian!(J, integrator, du, derivatives)
+function column_jacobian!(J, integrator, du, ad, jacobian)
     (; f, uprev, p, t) = integrator
-    (; ad, jacobian) = derivatives
     if jacobian === nothing
         fill!(J, zero(eltype(J)))
         f.jac(J, uprev, p, t)
@@ -54,9 +53,8 @@ function column_jacobian!(J, integrator, du, derivatives)
     return nothing
 end
 
-function column_tgradient!(dT, integrator, du, derivatives)
+function column_tgradient!(dT, integrator, du, ad, tgradient)
     (; f, uprev, p, t) = integrator
-    (; ad, tgradient) = derivatives
     if tgradient === nothing
         fill!(dT, zero(eltype(dT)))
         f.tgrad(dT, uprev, p, t)

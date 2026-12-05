@@ -92,7 +92,7 @@ tabtype(::HybridExplicitImplicitRK) = Tsit5DATableau
 # Shampine's Low-order Rosenbrocks
 
 mutable struct RosenbrockCache{
-        uType, rateType, tabType, uNoUnitsType, JType, WType, TabType,
+        uType, rateType, AuxRate, DTC, DTD, uNoUnitsType, Weight, JType, WType, TabType,
         TFType, UFType, F, JCType, GCType, RTolType, A, StepLimiter, StageLimiter, JRType,
     } <:
     RosenbrockMutableCache
@@ -100,19 +100,19 @@ mutable struct RosenbrockCache{
     uprev::uType
     dense::Vector{rateType}
     du::rateType
-    du1::rateType
-    du2::rateType
-    dtC::Matrix{tabType}
-    dtd::Vector{tabType}
+    du1::AuxRate
+    du2::AuxRate
+    dtC::DTC
+    dtd::DTD
     ks::Vector{rateType}
-    fsalfirst::rateType
-    fsallast::rateType
+    fsalfirst::AuxRate
+    fsallast::AuxRate
     dT::rateType
     J::JType
     W::WType
-    tmp::rateType
+    tmp::AuxRate
     atmp::uNoUnitsType
-    weight::uNoUnitsType
+    weight::Weight
     tab::TabType
     tf::TFType
     uf::UFType
@@ -134,20 +134,8 @@ function full_cache(c::RosenbrockCache)
     ]
 end
 
-struct RosenbrockColumnCache{Tab, State, Time, Row, Blocks, Diagonal, Solver, SolverCache, Derivatives}
-    tab::Tab
-    ks::Vector{State}
-    du::State
-    dT::State
-    rhs::State
-    atmp::State
-    stage_time::Time
-    inv_dt::Row
-    W::Blocks
-    diagonal::Diagonal
-    linsolve::Solver
-    lincache::SolverCache
-    derivatives::Derivatives
+function full_cache(c::RosenbrockCache{U, R, Nothing}) where {U, R}
+    return [c.u, c.uprev, c.du, c.ks..., c.dT, c.atmp, c.linsolve_tmp]
 end
 
 struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
@@ -540,6 +528,13 @@ function alg_cache(
     )
 end
 
+function rosenbrock_stage_buffers(u, rate_prototype, ::Type{T}, tab) where {T}
+    ks = [zero(rate_prototype) for _ in axes(tab.A, 1)]
+    atmp = similar(u, T)
+    recursivefill!(atmp, false)
+    return ks, zero(rate_prototype), zero(rate_prototype), atmp, zero(rate_prototype)
+end
+
 function alg_cache(
         alg::RodasTableauAlgorithms,
         u, rate_prototype, ::Type{uEltypeNoUnits},
@@ -563,8 +558,7 @@ function alg_cache(
         interp_order = kshortsize
     end
     dense = [zero(rate_prototype) for _ in 1:kshortsize]
-    ks = [zero(rate_prototype) for _ in 1:size(tab.A, 1)]
-    du = zero(rate_prototype)
+    ks, du, dT, atmp, linsolve_tmp = rosenbrock_stage_buffers(u, rate_prototype, uEltypeNoUnits, tab)
     du1 = zero(rate_prototype)
     du2 = zero(rate_prototype)
 
@@ -575,12 +569,9 @@ function alg_cache(
     # Initialize other variables
     fsalfirst = zero(rate_prototype)
     fsallast = zero(rate_prototype)
-    dT = zero(rate_prototype)
 
     # Temporary and helper variables
     tmp = zero(rate_prototype)
-    atmp = similar(u, uEltypeNoUnits)
-    recursivefill!(atmp, false)
     weight = similar(u, uEltypeNoUnits)
     recursivefill!(weight, false)
 
@@ -592,7 +583,6 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
-    linsolve_tmp = zero(rate_prototype)
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
 
     linsolve = init(
@@ -612,6 +602,46 @@ function alg_cache(
         _make_jac_reuse_state(
             zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
         )
+    )
+end
+
+OrdinaryDiffEqCore.supports_vector_time(::Rodas5P) = true
+
+function alg_cache(
+        alg::Rodas5P, u::AbstractMatrix, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f,
+        t::BatchTime, dt::BatchTime, reltol, p, calck, ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    f.mass_matrix === I || throw(ArgumentError("Rodas5P with independent clocks requires an identity mass matrix."))
+    f.jac_prototype === nothing && f.sparsity === nothing &&
+        (!hasproperty(f, :W_prototype) || f.W_prototype === nothing) ||
+        throw(ArgumentError("Rodas5P with independent clocks uses dense Jacobian blocks."))
+    f.Wfact === nothing && f.Wfact_t === nothing ||
+        throw(ArgumentError("Rodas5P with independent clocks uses its linear solver to factor each block."))
+    step_limiter! = _get_step_limiter(alg)
+    stage_limiter! = _get_stage_limiter(alg)
+    step_limiter! === trivial_limiter! && stage_limiter! === trivial_limiter! ||
+        throw(ArgumentError("Rodas5P with independent clocks requires the default stage and step limiters."))
+    calck && throw(ArgumentError("Rodas5P with independent clocks does not support dense output."))
+    alg.concrete_jac !== false ||
+        throw(ArgumentError("Rodas5P with independent clocks requires concrete Jacobian blocks."))
+    solver = alg.linsolve
+    solver === nothing && throw(ArgumentError("Rodas5P with independent clocks requires a block linear solver."))
+
+    tab = tabtype(alg)(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+    ks, du, dT, atmp, linsolve_tmp = rosenbrock_stage_buffers(u, rate_prototype, uEltypeNoUnits, tab)
+    n, cols = size(u)
+    W = similar(u, promote_type(eltype(u), eltype(t.values)), n, n, cols)
+    diagonal = view(reshape(W, n * n, cols), 1:(n + 1):(n * n), :)
+    linsolve = (;
+        solver, workspace = solver(Val(:init), W), diagonal,
+        stage_time = BatchTime(similar(t.values)), inv_dt = reshape(similar(t.values), 1, cols),
+    )
+    jac_config, grad_config = prepare_column_derivatives(alg, f, p, u, t, du)
+    return RosenbrockCache(
+        u, uprev, eltype(ks)[], du, nothing, nothing, nothing, nothing, ks, nothing, nothing,
+        dT, nothing, W, nothing, atmp, nothing, tab, nothing, nothing, linsolve_tmp,
+        linsolve, jac_config, grad_config, reltol, alg, step_limiter!, stage_limiter!, -1, nothing
     )
 end
 

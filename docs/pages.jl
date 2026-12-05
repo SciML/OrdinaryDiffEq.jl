@@ -68,7 +68,7 @@ pages = [
         "api/diffeqbase.md",
         "api/ordinarydiffeqcore.md",
         "api/controllers.md",
-        "api/batched.md",
+        "api/vector_time.md",
     ],
     "Developer Documentation" => [
         "devtools/index.md",

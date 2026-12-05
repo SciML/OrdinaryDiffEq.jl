@@ -1,5 +1,5 @@
 using OrdinaryDiffEqTsit5: Tsit5
-using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, batch_stats
+using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, batch_stats, get_EEst, set_EEst!
 using SciMLBase: ODEProblem, ReturnCode, init, solve, solve!, step!
 using Test
 
@@ -133,6 +133,14 @@ end
         integrator = init(prob, Tsit5())
         @test length(collect(integrator)) == sol.stats.naccept
         @test integrator.sol.retcode == ReturnCode.Success
+    end
+
+    @testset "Error estimates retain the state precision" begin
+        prob = ODEProblem(unit_rhs!, zeros(1, 2), (Float32[0, 0], Float32[1, 1]))
+        integrator = init(prob, Tsit5())
+        errors = [nextfloat(1.0), 1.0]
+        set_EEst!(integrator, errors)
+        @test get_EEst(integrator) == errors
     end
 
     @testset "Initialize and step an ODEIntegrator with vector dt" begin
