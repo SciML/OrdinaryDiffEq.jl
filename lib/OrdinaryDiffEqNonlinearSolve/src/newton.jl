@@ -232,9 +232,8 @@ function initialize!(
             end
             cache.prob = new_prob
             if cache.cache isa NonlinearSolveNoInitCache
-                # A no-init cache is `solve!`-driven, so it must keep terminating on its own
-                # (nonzero, default) tolerances here exactly as on the build path: rebuilding
-                # it with the zeroed tolerances below would leave every complete inner solve
+                # A no-init cache is `solve!`-driven, so it is rebuilt exactly as on the build
+                # path: the zeroed tolerances below would leave every complete inner solve
                 # returning `MaxIters`.
                 cache.cache = init(
                     new_prob, cache.cache.alg;
@@ -478,6 +477,153 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
+"""
+    StageConvergenceMode(norm, κ, owner, correction)
+
+Apply the integrator's κ/η criterion to each iteration of a complete no-init Newton solve.
+The weighted Newton correction `ndz` must satisfy `ndz < 1e-5` on the first iteration.
+Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`. At the
+rounding limit, two successive updates can also certify convergence if each moves every
+component by at most eight local ulps in the Newton iterate or the physical stage, and its
+recomputed correction is within tolerance.
+
+The displacement estimates the correction when half an ulp of the iterate is under 1% of
+the displacement in the weighted norm. Near the rounding limit, `correction(fu, uprev)`
+recovers the step from the inner solver's Jacobian. This mode requires full Newton steps
+and a reproducible Jacobian (see `stage_convergence_correction`).
+"""
+struct StageConvergenceMode{N, K, O, C} <: NonlinearSolveBase.AbstractNonlinearTerminationMode
+    norm::N
+    κ::K
+    owner::O
+    correction::C
+end
+
+# Owning the displacement history in `NonlinearSolveCache` avoids per-solve allocation.
+struct StageConvergenceCache{M}
+    mode::M
+end
+
+function CommonSolve.init(
+        ::AbstractNonlinearProblem, mode::StageConvergenceMode, du, u, args...; kwargs...
+    )
+    mode.owner.inner_ndzprev = -one(mode.owner.inner_ndzprev)
+    mode.owner.inner_roundoff = false
+    return StageConvergenceCache(mode)
+end
+
+function (cache::StageConvergenceCache)(fu, u, uprev)
+    (; norm, κ, owner, correction) = cache.mode
+    stage = norm.stage_state(u)
+    weighted_norm = norm(stage)
+    displacement = u .- uprev
+    spacing = eps.(u)
+    disp = weighted_norm(displacement)
+    at_roundoff = all(abs.(displacement) .<= 8 .* spacing) ||
+        all(abs.(stage .- norm.stage_state(uprev)) .<= 8 .* eps.(stage))
+    ndz = if !at_roundoff && weighted_norm(spacing) <= disp / 50
+        disp
+    else
+        weighted_norm(correction(fu, uprev))
+    end
+    ndzprev = owner.inner_ndzprev
+    prev_roundoff = owner.inner_roundoff
+    owner.inner_ndzprev = ndz
+    owner.inner_roundoff = at_roundoff && ndz <= one(ndz)
+    ndzprev < 0 && return ndz < 1.0e-5
+    prev_roundoff && owner.inner_roundoff && return true
+    θ = ndz / ndzprev
+    return θ < 1 && θ / (1 - θ) * ndz < κ
+end
+
+"""
+    StageDisplacementNorm(stage_state, uprev, abstol, reltol, internalnorm, t)
+
+For a candidate physical stage `u`, return the integrator's displacement norm with component
+weights `abstol + reltol⋅max(|uprev|, |u|)`.
+"""
+struct StageDisplacementNorm{S, U, A, R, N, T}
+    stage_state::S
+    uprev::U
+    abstol::A
+    reltol::R
+    internalnorm::N
+    t::T
+end
+function (n::StageDisplacementNorm)(u)
+    return function (dz)
+        atmp = calculate_residuals(dz, n.uprev, u, n.abstol, n.reltol, n.internalnorm, n.t)
+        return n.internalnorm(atmp, n.t)
+    end
+end
+
+# Only full Newton steps certify distance to the root; trust-region and quasi-Newton
+# displacements can be small far from the root.
+const StageConvergenceAlgorithm = SimpleNewtonRaphson
+
+"""
+    ReusedWCorrection(W)
+
+The Newton step `W \\ fu` of an inner solver whose Jacobian is the reused `W` (a matrix, or a
+`Ref` to a static one).
+"""
+struct ReusedWCorrection{W}
+    W::W
+end
+(c::ReusedWCorrection{<:Base.RefValue})(fu, x) = reshape(c.W[] \ _vec(fu), axes(fu))
+(c::ReusedWCorrection)(fu, x) = reshape(c.W \ _vec(fu), size(fu))
+
+"""
+    ForwardDiffCorrection(f, p)
+
+The Newton step `J(x) \\ fu` of an out-of-place inner solver that differentiates its residual
+`f(x, p)` with ForwardDiff at each iterate.
+"""
+struct ForwardDiffCorrection{F, P}
+    f::F
+    p::P
+end
+function (c::ForwardDiffCorrection)(fu, x)
+    g = Base.Fix2(c.f, c.p)
+    x isa Number && return fu / DI.derivative(g, AutoForwardDiff(), x)
+    δ = DI.jacobian(g, AutoForwardDiff(), x) \ _vec(fu)
+    return x isa AbstractVector ? δ : reshape(δ, size(x))
+end
+
+# The Newton step of the inner solver, when the adapter can reproduce its Jacobian; otherwise
+# `nothing`, and the solve keeps the inner algorithm's own termination and predictor start.
+function stage_convergence_correction(nlsolver, residual)
+    nlcache = nlsolver.cache
+    nlcache.cache.alg isa StageConvergenceAlgorithm || return nothing
+    nlcache.precondition === nothing || return nothing
+    eltype(nlsolver.z) <: Real || return nothing
+    W = nlcache.W
+    W isa Base.RefValue && return ReusedWCorrection(W)
+    W isa AbstractMatrix && !(W isa AbstractSciMLOperator) && return ReusedWCorrection(W)
+    W === nothing && residual !== nothing || return nothing
+    ad = nlcache.cache.alg.autodiff
+    (ad === nothing || ad isa AutoForwardDiff) || return nothing
+    return ForwardDiffCorrection(residual...)
+end
+
+function stage_state_map(tmp, γ, method, integrator)
+    if nlsolve_f(integrator) isa DAEFunction
+        uprev = get_dae_uprev(integrator, integrator.uprev)
+        return z -> uprev .+ z
+    end
+    return z -> compute_ustep(tmp, γ, z, method)
+end
+
+function noinit_termination_kwargs(nlsolver, integrator, stage_state, residual = nothing)
+    correction = stage_convergence_correction(nlsolver, residual)
+    correction === nothing && return (;)
+    (; opts, uprev, t) = integrator
+    norm = StageDisplacementNorm(stage_state, uprev, opts.abstol, opts.reltol, opts.internalnorm, t)
+    κ = convert(real(eltype(nlsolver.z)), nlsolver.κ)
+    mode = StageConvergenceMode(norm, κ, nlsolver.cache, correction)
+    return (; termination_condition = mode)
+end
+
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
@@ -496,6 +642,7 @@ end
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, invγdt) = cache
 
+    stage_state = stage_state_map(tmp, γ, method, integrator)
     nlcache = nlsolver.cache.cache
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
@@ -506,7 +653,8 @@ end
         end
         innersol = solve(
             NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
-            conditioning_kwargs(cache)...
+            conditioning_kwargs(cache)...,
+            noinit_termination_kwargs(nlsolver, integrator, stage_state, (nlcache.prob.f, nlp_params))...
         )
         if !SciMLBase.successful_retcode(innersol.retcode)
             return convert(eltype(z), Inf)
@@ -543,11 +691,7 @@ end
     # out of iterations.
     nlsolver.ztmp = copy(active_u)
 
-    ustep = if nlsolve_f(integrator) isa DAEFunction
-        get_dae_uprev(integrator, uprev) .+ z
-    else
-        compute_ustep(tmp, γ, z, method)
-    end
+    ustep = stage_state(z)
     atmp = calculate_residuals(
         z .- active_u, uprev, ustep, opts.abstol, opts.reltol,
         opts.internalnorm, t
@@ -581,6 +725,16 @@ end
         # either: the reused `W` only serves as the inner Newton's Jacobian (`WReuseJac`),
         # where staleness costs convergence rate, not the root the full solve lands on. A
         # complete solve leaves no half-taken step behind, so nothing for the residual to veto.
+        # Under `StageConvergenceMode` each solve starts from the current iterate: restarting
+        # from the predictor stored by `initialize!` would reproduce the previous solve, so the
+        # second outer iteration would always see a zero displacement and accept. An inner solve
+        # without the mode stops on its own criterion regardless, so it keeps the predictor start.
+        if nlstep_data === nothing && stage_convergence_correction(nlsolver, nothing) !== nothing
+            stage_state = stage_state_map(tmp, γ, method, integrator)
+            SciMLBase.reinit!(
+                nlcache, copy(z); noinit_termination_kwargs(nlsolver, integrator, stage_state)...
+            )
+        end
         innersol = solve!(nlcache)
         if !SciMLBase.successful_retcode(innersol.retcode)
             return convert(eltype(atmp), Inf)
