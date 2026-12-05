@@ -17,7 +17,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u + 2
+    integrator.u = integrator.u + 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -64,7 +65,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u .+ 2
+    integrator.u = integrator.u .+ 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -110,7 +112,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)
@@ -135,7 +138,8 @@ affect! = function (integrator, events)
     return
 end
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 vcb = VectorContinuousCallback(condition, affect!, 1, interp_points = 100)
@@ -148,7 +152,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback_single = ContinuousCallback(
@@ -344,11 +349,12 @@ sol5_1 = solve(prob2, Tsit5(), callback = vcustom_retcode_callback)
 @test sol5.t[end] ≈ sqrt(50 * 2 / 9.81)
 
 affect2! = function (integrator)
-    return if integrator.t >= 3.5
+    if integrator.t >= 3.5
         terminate!(integrator)
     else
         integrator.u[2] = -integrator.u[2]
     end
+    return
 end
 
 vaffect2! = function (integrator, events)
@@ -474,7 +480,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = nothingf = affect_neg! = function (integrator)
-    return integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)

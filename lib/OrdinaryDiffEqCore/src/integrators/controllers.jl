@@ -724,7 +724,8 @@ end
 
 function step_reject_controller!(integrator, cache::IControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = cache.dtreject # TODO this does not look right.
+    integrator.dt = cache.dtreject # TODO this does not look right.
+    return
 end
 
 reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::IControllerCache) = nothing
@@ -876,12 +877,14 @@ function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
     (; qmin, gamma) = controller.basic
     handle_disco_reject!(integrator, controller.basic) && return integrator.dt
-    return integrator.dt /= min(inv(qmin), q11 / gamma)
+    integrator.dt /= min(inv(qmin), q11 / gamma)
+    return
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PIControllerCache{T}) where {T}
     cache.q11 = one(T)
-    return cache.errold = T(cache.controller.qoldinit)
+    cache.errold = T(cache.controller.qoldinit)
+    return
 end
 
 function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
@@ -1119,7 +1122,8 @@ end
 
 function step_reject_controller!(integrator, cache::PIDControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt *= cache.dt_factor
+    integrator.dt *= cache.dt_factor
+    return
 end
 
 function sync_controllers!(cache1::PIDControllerCache, cache2::PIDControllerCache)
@@ -1325,7 +1329,8 @@ function step_reject_controller!(integrator, cache::PredictiveControllerCache, a
     (; dt, success_iter) = integrator
     (; qold) = cache
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    return
 end
 
 """
