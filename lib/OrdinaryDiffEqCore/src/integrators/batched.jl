@@ -231,14 +231,14 @@ function SciMLBase.init(
     if u0 !== prob.u0 || p !== prob.p || tspan !== prob.tspan
         return SciMLBase.init(SciMLBase.remake(prob; u0, p, tspan), alg; kwargs...)
     end
-    return SciMLBase.__init(prob, alg; prob.kwargs..., kwargs...)
+    return init_vector_time(prob, alg; prob.kwargs..., kwargs...)
 end
 
 function SciMLBase.solve(prob::VectorTimeProblem, alg::OrdinaryDiffEqAlgorithm; kwargs...)
     return solve!(SciMLBase.init(prob, alg; kwargs...))
 end
 
-function SciMLBase.__init(
+function init_vector_time(
         prob::VectorTimeProblem, alg::OrdinaryDiffEqAlgorithm;
         dt = nothing, abstol = 1.0e-6, reltol = 1.0e-3, dtmin = 0, dtmax = Inf,
         maxiters::Integer = 100_000, targets = nothing, active = nothing, failed = nothing,
