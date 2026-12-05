@@ -131,6 +131,23 @@ end
         @test isapprox(vec(sol.u[end]), tf; atol = 8eps(Float64), rtol = 0)
     end
 
+    @testset "Integer endpoints take fractional observer targets" begin
+        accepted_times = Float64[]
+        function observe(integrator, accepted, targets)
+            accepted[1] || return nothing
+            push!(accepted_times, integrator.t.values[1])
+            targets[1] = last(accepted_times) < 0.5 ? 0.5 : 1
+            return nothing
+        end
+
+        prob = ODEProblem(unit_rhs!, zeros(1, 1), ([0], [1]))
+        sol = solve(prob, Tsit5(); dt = 0.25, observer = observe, save_everystep = false)
+        @test 0.5 in accepted_times
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == [1.0]
+        @test isapprox(sol.u[end][1], 1; atol = 8eps(Float64), rtol = 0)
+    end
+
     @testset "Targets stay inside each remaining interval" begin
         t0, tf = [0.0, 1.0], [1.0, 0.0]
         rhs_times = Vector{Float64}[]

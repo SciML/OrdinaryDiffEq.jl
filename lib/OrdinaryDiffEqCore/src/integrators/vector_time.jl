@@ -255,7 +255,7 @@ function init_vector_time(
         throw(ArgumentError("Vector-time stepping requires an in-place ODE with a floating-point state matrix and time vectors."))
     f isa ODEFunction && f.mass_matrix === I && !SciMLBase.has_initialization_data(f) ||
         throw(ArgumentError("Vector-time stepping requires a plain ODE with an identity mass matrix."))
-    targets = isnothing(targets) ? copyto!(similar(tf), tf) : targets
+    targets = isnothing(targets) ? copyto!(similar(tf, T), tf) : targets
     active = isnothing(active) ? similar(t0, Bool) : active
     failed = isnothing(failed) ? similar(active) : failed
     isempty(u0) && throw(ArgumentError("Batched ODE states must be nonempty."))

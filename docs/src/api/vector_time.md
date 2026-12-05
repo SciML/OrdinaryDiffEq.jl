@@ -44,7 +44,9 @@ snapshots to access states at their recorded clocks.
 accepted states from `integrator.uprev` and set the next physical stop for
 each accepted column in `targets`. For active columns, both the initial target
 and the target after each observer call must advance the current clock toward
-the endpoint and may equal it. `targets` defaults to a writable copy of `tends`.
+the endpoint and may equal it. `targets` defaults to a writable copy of `tends`
+in the promoted floating-point clock type, so integer endpoints accept
+fractional stops.
 The optional `active` and `failed` masks are updated in place and may be shared
 with the right-hand side. The right-hand side receives the last accepted time
 for each inactive column. An active column marked in `failed` during the
