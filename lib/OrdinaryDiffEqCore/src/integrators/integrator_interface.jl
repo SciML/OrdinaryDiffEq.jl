@@ -626,7 +626,7 @@ function SciMLBase.reinit!(
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     integrator.tspan_end = tspan[2]
-    integrator.saveat_active[1] = saveat
+    integrator.saveat_active = ActiveSaveat(saveat)
     if integrator.opts.save_end_user === nothing
         integrator.opts.save_end = integrator.opts.save_everystep ||
             isempty(saveat) || saveat isa Number ||
