@@ -1,5 +1,5 @@
 using OrdinaryDiffEqCore, DiffEqDevTools, Test, LinearAlgebra
-using OrdinaryDiffEqTsit5, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqFIRK
+using OrdinaryDiffEqTsit5, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqFIRK, OrdinaryDiffEqVerner, OrdinaryDiffEqDefault
 
 predictive_disco_controller(alg) = OrdinaryDiffEqCore.PredictiveController(alg; discontinuity_detection = true)
 PI_disco_controller(alg) = OrdinaryDiffEqCore.PIController(alg; discontinuity_detection = true)
@@ -277,5 +277,76 @@ sol_no_disco_tsit5 = solve(prob, Tsit5(); callback = cb, reltol = 1.0e-8, abstol
         straddle!(integ, 1.0)
         @test OrdinaryDiffEqCore.find_discontinuity(integ) ≈ 0.3 atol = 1.0e-8
         @test integ.is_disco_step
+    end
+end
+
+#TEST 9: COMPOSITE ALGORITHMS
+# The scan of a rejected step completes the stages and interpolates with the member that took
+# the step, so a composite finds the root its member finds alone. u = 1/(1 + t) crosses 0.7
+# inside the first step.
+@testset "composite algorithms scan with the member that took the step" begin
+    f_inv!(du, u, p, t) = (du[1] = -u[1]^2; nothing)
+    prob_inv = ODEProblem(f_inv!, [1.0], (0.0, 2.0))
+    cb_inv = ContinuousCallback((u, t, integrator) -> u[1] - 0.7, default_affect!; maybe_discontinuity = true)
+    function first_rejection(alg, controller)
+        integ = init(prob_inv, alg; callback = cb_inv, controller, dt = 0.6, abstol = 1.0e-10, reltol = 1.0e-10)
+        OrdinaryDiffEqCore.loopheader!(integ)
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+        OrdinaryDiffEqCore.loopfooter!(integ)
+        @test !integ.accept_step
+        return OrdinaryDiffEqCore.find_discontinuity(integ), integ
+    end
+    scan_allocations(integ) = @allocated OrdinaryDiffEqCore.find_discontinuity(integ)
+    members = (Tsit5(), Vern7(), Rodas5P())
+    composite_controller = OrdinaryDiffEqCore.CompositeController(map(PI_disco_controller, members))
+    for i in eachindex(members)
+        θ, _ = first_rejection(members[i], PI_disco_controller(members[i]))
+        @test θ < 1
+        composite = OrdinaryDiffEqCore.CompositeAlgorithm(members, integrator -> i)
+        @test first(first_rejection(composite, composite_controller)) ≈ θ atol = 1.0e-10
+    end
+    # the default algorithm holds its members in a `DefaultCache`
+    default = DefaultODEAlgorithm()
+    θ_default, integ_default = first_rejection(default, OrdinaryDiffEqCore.CompositeController(map(PI_disco_controller, default.algs)))
+    member = default.algs[integ_default.cache.current]
+    θ_member, integ_member = first_rejection(member, PI_disco_controller(member))
+    @test θ_default ≈ θ_member atol = 1.0e-10
+    @test scan_allocations(integ_default) == scan_allocations(integ_member)
+
+    # The scan computes Vern7's lazy stages 11-16 for the rejected step; the saved dense output
+    # must come from stages recomputed for the accepted one.
+    for (alg, controller) in (
+            (Vern7(), PI_disco_controller(Vern7())),
+            (AutoVern7(Rodas5P()), OrdinaryDiffEqCore.CompositeController(map(PI_disco_controller, (Vern7(), Rodas5P())))),
+        )
+        sol = solve(prob_multi, alg; callback = cb_multi, controller, reltol = 1.0e-8, abstol = 1.0e-8)
+        @test sol.stats.nreject > 0
+        fresh = deepcopy(sol)
+        foreach(k -> length(k) > 10 && resize!(k, 10), fresh.k)
+        tmid = (sol.t[1:(end - 1)] .+ sol.t[2:end]) ./ 2
+        @test maximum(abs.(first.(sol.(tmid)) .- first.(fresh.(tmid)))) < 1.0e-12
+    end
+
+    # The condition sees the whole state when only part of it is saved: u[2] = t exactly.
+    f_two!(du, u, p, t) = (du[1] = -u[1]^2; du[2] = 1.0; nothing)
+    prob_two = ODEProblem(f_two!, [1.0, 0.0], (0.0, 2.0))
+    scan_calls, worst = Ref(0), Ref(0.0)
+    function cond_two(u, t, integrator)
+        if integrator isa OrdinaryDiffEqCore.zero_func_struct
+            scan_calls[] += 1
+            worst[] = max(worst[], abs(u[2] - t))
+        end
+        return u[1] - 0.7
+    end
+    for alg in (AutoTsit5(Rosenbrock23()), AutoVern7(Rodas5P()))
+        scan_calls[], worst[] = 0, 0.0
+        controller = OrdinaryDiffEqCore.CompositeController(map(PI_disco_controller, alg.algs))
+        sol = solve(
+            prob_two, alg; callback = ContinuousCallback(cond_two, default_affect!), controller,
+            save_idxs = [1], dt = 0.6, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test scan_calls[] > 0
+        @test worst[] < 1.0e-10
     end
 end
