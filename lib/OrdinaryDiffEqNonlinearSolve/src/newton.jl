@@ -1007,6 +1007,20 @@ function relax!(
     return dz
 end
 
+function _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
+    α0 = convert(promote_type(typeof(αone), Float64), αone)
+    descends = isfinite(dϕ0) && dϕ0 < zero(dϕ0)
+    # Roundoff can hide the descent of a short correction; the Newton model has slope -ϕ0.
+    α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, descends ? dϕ0 : -ϕ0)
+    α = oftype(αone, α)
+    # A step inside the slope's probe interval made no resolvable progress. Its tiny
+    # increment would read as convergence, so a large correction fails the iteration.
+    if !descends && α <= sqrt(eps(float(real(αone))))
+        return correction_norm > one(correction_norm) ? oftype(αone, NaN) : αone
+    end
+    return α
+end
+
 function relax!(
         dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
         linesearch
@@ -1019,45 +1033,65 @@ function relax!(
 
         (; uprev, t, p, dt, opts, isdae) = integrator
         (; z, tmp, ztmp, γ, iter, α, cache, method) = nlsolver
-        (; ustep, atmp, tstep, k, invγdt) = cache
-        function resid(z)
-            # recompute residual (rhs)
+        (; ustep, atmp, tstep, k, invγdt, lsweight) = cache
+        αone = one(eltype(ustep))
+        stage = isdae ? ustep : compute_ustep!(ustep, tmp, γ, z, method)
+        # Keep the merit's weights fixed during the search, independently of the
+        # Krylov preconditioner's cache.weight buffer.
+        calculate_residuals!(
+            lsweight, fill!(lsweight, one(eltype(ustep))), uprev, stage,
+            opts.abstol, opts.reltol, opts.internalnorm, t
+        )
+        function compute_b_ustep(z)
             if isdae
                 _uprev = get_dae_uprev(integrator, uprev)
-                b, ustep2 = _compute_rhs!(
+                return _compute_rhs!(
                     tmp, ztmp, ustep, α, tstep, k, invγdt, p, _uprev, f::TF, z
                 )
             else
-                b, ustep2 = _compute_rhs!(
+                return _compute_rhs!(
                     tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z
                 )
             end
-            calculate_residuals!(
-                atmp, b, uprev, ustep2, opts.abstol, opts.reltol,
-                opts.internalnorm, t
-            )
+        end
+        function resid(z)
+            b, ustep2 = compute_b_ustep(z)
+            br = _restructure_state(atmp, b)
+            @.. atmp = br * lsweight
             ndz = opts.internalnorm(atmp, t)
             return ndz
         end
         function ϕ(α)
+            α = oftype(αone, α)
             local z = @.. atmp = nlsolver.z - dz * α
             res = resid(z)
             return res
         end
         function dϕ(α)
-            ϵ = sqrt(eps())
-            return (ϕ(α + ϵ) - ϕ(α)) / ϵ
+            α = oftype(αone, α)
+            ϵ = sqrt(eps(float(real(αone)))) * max(αone, abs(α))
+            return α >= ϵ ? (ϕ(α + ϵ) - ϕ(α - ϵ)) / (2ϵ) :
+                (ϕ(α + ϵ) - ϕ(α)) / ϵ
         end
         function ϕdϕ(α)
-            ϵ = sqrt(eps())
+            α = oftype(αone, α)
+            ϵ = sqrt(eps(float(real(αone)))) * max(αone, abs(α))
             ϕ_1 = ϕ(α)
-            ϕ_2 = ϕ(α + ϵ)
-            ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
+            ∂ϕ∂α = α >= ϵ ? (ϕ(α + ϵ) - ϕ(α - ϵ)) / (2ϵ) :
+                (ϕ(α + ϵ) - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = one(eltype(ustep))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        @.. atmp = stage * lsweight
+        stage_norm = opts.internalnorm(atmp, t)
+        @.. atmp = dz * lsweight
+        correction_norm = opts.internalnorm(atmp, t)
+        isfinite(correction_norm) || return dz
+        ϕ0, dϕ0 = ϕdϕ(zero(αone))
+        # At the representable floor the merit cannot decrease; the full
+        # correction is judged by the outer convergence test instead.
+        ϕ(αone) == ϕ0 && iszero(dϕ0) && return dz
+        ϕ0 <= 4 * eps(float(real(αone))) * stage_norm && return dz
+        α = _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
         @.. dz = dz * α
         return dz
     end
@@ -1091,41 +1125,55 @@ function relax(
             linesearch = linesearch
 
         (; uprev, t, p, dt, opts) = integrator
-        (; z, tmp, ztmp, γ, iter, cache, method) = nlsolver
-        (; ustep, atmp, tstep, k, invγdt) = cache
+        (; z, tmp, ztmp, γ, α, iter, cache, method) = nlsolver
+        (; tstep, invγdt) = cache
+        ustep = f isa DAEFunction ? get_dae_uprev(integrator, uprev) .+ z :
+            compute_ustep(tmp, γ, z, method)
+        # See the matching freeze in `relax!`.
+        weight = calculate_residuals(
+            one.(ustep), uprev, ustep, opts.abstol, opts.reltol,
+            opts.internalnorm, t
+        )
         function resid(z)
             # recompute residual (rhs)
             if f isa DAEFunction
                 _uprev = get_dae_uprev(integrator, uprev)
-                ztmp, ustep2 = _compute_rhs(tmp, α, tstep, invγdt, p, dt, _uprev, f, z)
+                ztmp, ustep2 = _compute_rhs(tmp, α, tstep, invγdt, p, _uprev, f, z)
             else
-                ztmp, ustep2 = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, f, z)
+                ztmp, ustep2 = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, z)
             end
-            atmp = calculate_residuals(
-                b, uprev, ustep2, opts.abstol, opts.reltol,
-                opts.internalnorm, t
-            )
+            atmp = ztmp .* weight
             ndz = opts.internalnorm(atmp, t)
             return ndz
         end
+        αone = one(eltype(dz))
         function ϕ(α)
+            α = oftype(αone, α)
             local z = @.. nlsolver.z - dz * α
             return resid(z)
         end
         function dϕ(α)
-            ϵ = sqrt(eps())
-            return (ϕ(α + ϵ) - ϕ(α)) / ϵ
+            α = oftype(αone, α)
+            ϵ = sqrt(eps(float(real(αone)))) * max(αone, abs(α))
+            return α >= ϵ ? (ϕ(α + ϵ) - ϕ(α - ϵ)) / (2ϵ) :
+                (ϕ(α + ϵ) - ϕ(α)) / ϵ
         end
         function ϕdϕ(α)
-            ϵ = sqrt(eps())
+            α = oftype(αone, α)
+            ϵ = sqrt(eps(float(real(αone)))) * max(αone, abs(α))
             ϕ_1 = ϕ(α)
-            ϕ_2 = ϕ(α + ϵ)
-            ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
+            ∂ϕ∂α = α >= ϵ ? (ϕ(α + ϵ) - ϕ(α - ϵ)) / (2ϵ) :
+                (ϕ(α + ϵ) - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = one(eltype(dz))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        correction_norm = opts.internalnorm(dz .* weight, t)
+        isfinite(correction_norm) || return dz
+        ϕ0, dϕ0 = ϕdϕ(zero(αone))
+        # See the matching representable-floor check in `relax!`.
+        ϕ(αone) == ϕ0 && iszero(dϕ0) && return dz
+        ϕ0 <= 4 * eps(float(real(αone))) * opts.internalnorm(ustep .* weight, t) &&
+            return dz
+        α = _linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, αone, ϕ0, dϕ0, correction_norm)
         dz = dz * α
         return dz
     end
@@ -1142,6 +1190,7 @@ function Base.resize!(nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i:
 
     resize_jac_config!(nlcache, integrator)
     resize!(nlcache.weight, i)
+    resize!(nlcache.lsweight, i)
 
     # resize J and W (or rather create new ones of appropriate size and type)
     resize_J_W!(nlcache, integrator, i)
