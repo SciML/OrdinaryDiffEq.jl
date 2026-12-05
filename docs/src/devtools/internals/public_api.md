@@ -92,6 +92,8 @@ The complete solver implementation then supplies:
 2. `initialize!(integrator, cache)`, initializing FSAL and cache state.
 3. `perform_step!(integrator, cache, repeat_step = false)`, writing the candidate
    state to `integrator.u` and the error estimate to `integrator.EEst`.
+4. Optionally, `finalize_step!(integrator, cache, accepted)`, committing or
+   restoring cache state after the integrator decides whether to accept the step.
 
 Adaptive methods subtype `OrdinaryDiffEqAdaptiveAlgorithm` and must provide an
 embedded error estimate suitable for the controller. Implicit methods subtype
@@ -344,6 +346,7 @@ OrdinaryDiffEqCore.alg_cache
 OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!
+OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 ```
 

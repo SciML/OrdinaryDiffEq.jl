@@ -642,6 +642,20 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
+"""
+    finalize_step!(integrator, cache, accepted)
+
+Commit or restore algorithm state staged by [`perform_step!`](@ref) according to
+the integrator's acceptance decision. The default implementation does nothing.
+Composite caches forward the decision to the active cache.
+
+The integrator calls this hook once per completed attempt, with the attempted
+timestep still in `integrator.dt` and before step limiters and callbacks.
+Algorithms that set `integrator.force_stepfail` must restore their own state
+before returning from `perform_step!`.
+"""
+@inline finalize_step!(integrator, cache, accepted) = nothing
+
 function _loopfooter!(integrator)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
@@ -668,6 +682,7 @@ function _loopfooter!(integrator)
             integrator.opts.force_dtmin &&
                 abs(integrator.dt) <= timedepentdtmin(integrator)
         )
+        finalize_step!(integrator, integrator.cache, integrator.accept_step)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
@@ -696,6 +711,7 @@ function _loopfooter!(integrator)
             increment_reject!(integrator.stats)
         end
     elseif !integrator.opts.adaptive #Not adaptive
+        finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
