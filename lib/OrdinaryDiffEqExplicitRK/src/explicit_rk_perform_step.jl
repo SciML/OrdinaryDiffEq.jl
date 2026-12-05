@@ -24,20 +24,34 @@ end
 # from the stage increments before they are added to the state, then stands in
 # for it if it exceeds `ρ`, a bound on its roundoff. Adding `ρ` to the denominator
 # keeps the quotient no larger than with the exact difference of the increments.
+# The largest observed state difference `Δumax` (see `stiffness_floor`) bounds that
+# denominator below: a derivative that moved with another, larger displacement is
+# measured against it, and the recovered quotient is at most the max-norm quotient
+# |Δk|∞ / |Δu|∞ rather than a rate against a small displacement of its own.
 # Otherwise the component contributes zero, as it does when both differences
 # vanish (0/0), and the other components carry the estimate. A non-finite
 # derivative difference still propagates. The checks come before any division,
 # which throws for 0//0 with exact types such as `Rational`.
-@inline function stiffness_quotient(Δk, Δu, δu, ρ)
+@inline function stiffness_quotient(Δk, Δu, δu, ρ, Δumax)
     iszero(Δu) || return Δk / Δu
     isfinite(Δk) || return Δk / oneunit(Δu)
     abs(δu) > ρ || return zero(Δk) / oneunit(Δu)
-    return Δk / (abs(δu) + ρ)
+    d = abs(δu) + ρ
+    return Δk / (Δumax === nothing ? d : max(d, Δumax))
 end
+
+# `Δumax` for `stiffness_quotient`: the largest observed state difference, for arrays
+# of one concrete number type, whose components share a unit and can be compared.
+# `nothing` otherwise, which leaves the recovered denominator unbounded below. Exact
+# number types skip the reduction: there `δu == Δu`, so no component is recovered.
+stiffness_floor(Δu::AbstractArray{T}) where {T <: Number} =
+    isconcretetype(T) && !stiffness_isexact(T) ? maximum(abs, Δu) : nothing
+stiffness_floor(Δu) = nothing
 
 # Componentwise bound on the roundoff of `δu = dt * (utilde_last - utilde_penultimate)`:
 # twice the stage count times the unit roundoff times `|dt|` times the absolute
-# stage terms of both increments. Zero for exact number types such as `Rational`.
+# stage terms of both increments. Zero for exact number types such as `Rational`,
+# also with units: the precision comes from the unitless number type.
 function stiffness_roundoff(A, kk, dt, stages)
     T = typeof(zero(eltype(A)) * abs(zero(eltype(kk[1]))))
     e = 2 * stages * stiffness_eps(T) * abs(dt)
@@ -48,8 +62,14 @@ function stiffness_roundoff(A, kk, dt, stages)
     end
     return ρ
 end
-stiffness_eps(::Type{T}) where {T <: Union{Integer, Rational}} = zero(T)
-stiffness_eps(::Type{T}) where {T} = eps(T)
+# The unitless number type of `T`: `T` itself if real, without building `one(T)`
+# (which allocates for `BigInt`), else the type of `one(T)`, which drops units.
+stiffness_numbertype(::Type{T}) where {T} = T <: Real ? T : typeof(one(T))
+stiffness_isexact(::Type{T}) where {T} = stiffness_numbertype(T) <: Union{Integer, Rational}
+function stiffness_eps(::Type{T}) where {T}
+    N = stiffness_numbertype(T)
+    return stiffness_isexact(N) ? zero(N) : eps(N)
+end
 
 @muladd function perform_step!(
         integrator, cache::ExplicitRKConstantCache,
@@ -103,7 +123,8 @@ stiffness_eps(::Type{T}) where {T} = eps(T)
         # the difference of the states those two stages were evaluated at,
         # componentwise as in the in-place path. Where that difference is zero,
         # possibly rounded, the one recovered from the stage increments can
-        # stand in (see `stiffness_quotient`).
+        # stand in, bounded below by the largest observed difference (see
+        # `stiffness_quotient`).
         n = if isfsal(alg.tableau) && c[end] == c[end - 1]
             Δu = u_beforefinal .- u_penultimate
             if any(iszero, Δu)
@@ -112,7 +133,8 @@ stiffness_eps(::Type{T}) where {T} = eps(T)
                     abs.(
                         stiffness_quotient.(
                             kk[end] .- kk[end - 1], Δu,
-                            dt .* (utilde_last .- utilde_penultimate), ρ
+                            dt .* (utilde_last .- utilde_penultimate), ρ,
+                            stiffness_floor(Δu)
                         )
                     )
                 )

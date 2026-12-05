@@ -225,6 +225,28 @@ end
     @test sol.alg_choice[3] == 2
 end
 
+@testset "FSAL stiffness estimate with a rounded forced component (#5134)" begin
+    # u' = [u₂ - 1 + t²/256, t²] from Float32[1024, 1]: the Jacobian [0 1; 0 0] has
+    # both eigenvalues zero. The first state difference of the last two stages
+    # rounds to zero, and its derivative difference is the observed difference of
+    # u₂, about 2.9e-5. The displacement recovered for u₁ is only about 5.9e-7, so
+    # the denominator is bounded below by the observed one and the estimate stays 1.
+    f_forced(u, p, t) = Float32[u[2] - 1.0f0 + t * t / 256, t * t]
+    dt = 1.0f0 / 16
+    prob = ODEProblem(f_forced, Float32[1024, 1], (0.0f0, 2dt))
+    tab = constructTsit5ExplicitRK(Float32)
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = tab), ExplicitRK(); maxstiffstep = 0, dtfac = 1
+    )
+    integ = init(prob, alg; dt, adaptive = false)
+    step!(integ)
+    @test isfinite(integ.eigen_est)
+    @test integ.eigen_est * dt / tab.stability_size < 9 // 10
+    step!(integ)
+    # The first entry belongs to the initial state, so this is the second step.
+    @test integ.sol.alg_choice[3] == 1
+end
+
 @testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin
     # Non-FSAL tableau: the estimate keeps the step result in the denominator.
     # On u' = t the two midpoint stage states coincide on the first step.
