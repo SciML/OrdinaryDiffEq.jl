@@ -1021,7 +1021,7 @@ Base.@constprop :aggressive function _ode_init(
         alg = _alg, tdir, eigen_est, controller_cache, cache, callback_cache,
         callback_cache_type, tstop_target, last_event_error, isdae, opts, stats,
         initializealg, differential_vars, fsalfirst, fsallast, rng = _rng, disco_checkpoint,
-        W, P, sqdt, noise, c, rate_constants,
+        W, P, sqdt, noise, c, rate_constants, resume_dt_after_tstop,
     )
 
     _despecialize_callbacks!(integrator)

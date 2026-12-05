@@ -15,6 +15,9 @@ Base.:*(c::Real, t::BatchTime) = BatchTime(c .* t.values)
 Base.:*(t::BatchTime, c::Real) = c * t
 Base.:+(x::BatchTime, y::BatchTime) = BatchTime(x.values .+ y.values)
 
+const VectorTimeProblem = ODEProblem{U, TS} where {U, TS <: Tuple{AbstractVector, AbstractVector}}
+const VectorTimeIntegrator = ODEIntegrator{A, true, U, DU, T} where {A, U, DU, T <: BatchTime}
+
 struct BatchControllerCache{E, C, L} <: AbstractControllerCache
     EEst::E
     controller::C
@@ -32,7 +35,7 @@ end
 Construct the cache used by the in-place batched step of `alg`. `state` holds
 `u`, `uprev`, `t`, `dt`, `f`, `p`, and `opts` for the [`ODEIntegrator`](@ref).
 The `linsolve` argument carries an optional backend-specific batched linear
-solver. An algorithm opts into `solve_batched` by defining this method.
+solver. An algorithm supports vector time by defining this method.
 """
 function batched_cache(alg, state, linsolve)
     throw(ArgumentError("$(nameof(typeof(alg))) does not implement batched ODE steps."))
@@ -42,7 +45,7 @@ end
     batched_fsal(cache)
 
 Return the first- and last-stage derivative buffers of a batched FSAL method.
-`solve_batched` initializes the first buffer and updates accepted columns from
+The integrator initializes the first buffer and updates accepted columns from
 the last buffer. The default `(nothing, nothing)` leaves derivative evaluation
 to the step method.
 """
@@ -78,7 +81,7 @@ end
     return next_t > t ? prevfloat(next_t) : nextfloat(next_t)
 end
 
-function loopheader!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+function loopheader!(integrator::VectorTimeIntegrator)
     (; active, failed, next_t, retcode) = integrator.controller_cache.lanes
     next = next_t.values
     t = integrator.t.values
@@ -98,7 +101,7 @@ function loopheader!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) whe
     return nothing
 end
 
-function loopfooter!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+function loopfooter!(integrator::VectorTimeIntegrator)
     (; EEst, controller, lanes) = integrator.controller_cache
     (; active, failed, accepted, next_t, retry_limit, naccept, nreject, retcode, previous_error, targets) = lanes
     (; beta1, beta2, qoldinit, settings) = controller
@@ -141,49 +144,121 @@ function loopfooter!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) whe
         target_storage = integrator.tstop_target.values
         targets === target_storage || copyto!(target_storage, targets)
     end
+    if integrator.opts.save_everystep && any(accepted) && (integrator.opts.save_end || any(active))
+        save_batch!(integrator)
+    end
     return nothing
 end
 
-function _solve_loop!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+function save_batch!(integrator)
+    push!(integrator.sol.t, copy(integrator.t.values))
+    push!(integrator.sol.u, copy(integrator.uprev))
+    return nothing
+end
+
+function batch_trial_available!(integrator)
     (; active, retcode) = integrator.controller_cache.lanes
-    while integrator.iter < integrator.opts.maxiters && any(active)
+    if integrator.iter >= integrator.opts.maxiters
+        @. retcode = ifelse(active, ReturnCode.MaxIters, retcode)
+        fill!(active, false)
+        return false
+    end
+    return any(active)
+end
+
+function _solve_loop!(integrator::VectorTimeIntegrator)
+    while batch_trial_available!(integrator)
         _solve_step!(integrator, Val(false))
     end
-    @. retcode = ifelse(active, ReturnCode.MaxIters, retcode)
     return true
 end
 
 """
-    solve_batched(f, alg, u0, p, t0, tf; dt, abstol, reltol, kwargs...)
+    batch_stats(integrator)
 
-Advance one [`ODEIntegrator`](@ref) with independent adaptive trajectories in the columns of
-`u0`. `f` accepts the full state and a [`BatchTime`](@ref), and `t0` and `tf`
-are vectors on the same backend as `u0`. Full-batch callbacks receive the last
-accepted time for each inactive column. `dt` is a scalar or vector of initial
-step magnitudes. An omitted `dt` starts each trajectory at one hundredth of
-its interval. Each column uses the algorithm's default PI controller.
-
-The optional `observer(integrator, accepted, targets)` runs after each trial.
-It can read accepted states from `integrator.uprev` and set the next physical
-stop of each accepted column in `targets`. The next stop must advance toward
-`tf` and may equal `tf`. `targets` defaults to a writable copy of `tf`. The optional
-`active` and `failed` masks are updated in place and may be shared with the
-batched RHS.
-
-The integrator holds one column per trajectory in `u` and `uprev`. Its time
-fields use [`BatchTime`](@ref). `controller_cache.lanes` provides the `active`
-and `failed` masks and the exact trial endpoint `next_t`. Step methods may
-mark a failed column and provide a vector of errors using `set_EEst!`.
-
-Return the final accepted `u` and `t`, per-column `naccept`, `nreject`, and
-`retcode`, and aggregate `stats` for the step kernels.
+Return the live `naccept`, `nreject`, and `retcode` vectors for an integrator
+initialized with a tuple of time vectors. The vectors share the state backend
+and have one entry per trajectory. Each entry is read-only to callers.
 """
-function solve_batched(
-        f, alg, u0::AbstractMatrix, p, t0::AbstractVector{T}, tf::AbstractVector{T};
-        dt = nothing, abstol = 1.0e-6, reltol = 1.0e-3, dtmin = zero(T),
-        dtmax = T(Inf), maxiters::Integer = 100_000, targets = copyto!(similar(tf), tf),
-        active = similar(t0, Bool), failed = similar(active), observer = nothing, linsolve = nothing
-    ) where {T <: AbstractFloat}
+function batch_stats(integrator::VectorTimeIntegrator)
+    (; naccept, nreject, retcode) = integrator.controller_cache.lanes
+    return (; naccept, nreject, retcode)
+end
+
+function finish_batch!(integrator::VectorTimeIntegrator)
+    (; naccept, nreject, retcode) = batch_stats(integrator)
+    copyto!(integrator.u, integrator.uprev)
+    integrator.stats.naccept = sum(naccept)
+    integrator.stats.nreject = sum(nreject)
+    if !any(integrator.controller_cache.lanes.active)
+        if integrator.opts.save_end && (isempty(integrator.sol.t) || last(integrator.sol.t) != integrator.t.values)
+            save_batch!(integrator)
+        end
+        code = ReturnCode.T(mapreduce(Int, max, retcode))
+        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, code)
+    end
+    return integrator.sol
+end
+
+function SciMLBase.solve!(integrator::VectorTimeIntegrator)
+    _solve_loop!(integrator)
+    return finish_batch!(integrator)
+end
+
+function SciMLBase.step!(integrator::VectorTimeIntegrator)
+    while batch_trial_available!(integrator)
+        _solve_step!(integrator, Val(false))
+        any(integrator.controller_cache.lanes.accepted) && break
+    end
+    finish_batch!(integrator)
+    return nothing
+end
+
+function SciMLBase.done(integrator::VectorTimeIntegrator)
+    batch_trial_available!(integrator) && return false
+    integrator.sol.retcode == ReturnCode.Default && finish_batch!(integrator)
+    return true
+end
+
+struct VectorTimeInterpolation <: SciMLBase.AbstractDiffEqInterpolation end
+SciMLBase.interp_summary(::VectorTimeInterpolation) = "No interpolation"
+(::VectorTimeInterpolation)(args...) = throw(ArgumentError("Use the saved states and times of the vector-time solution."))
+
+function SciMLBase.init(
+        prob::VectorTimeProblem, alg::OrdinaryDiffEqAlgorithm;
+        u0 = prob.u0, p = prob.p, tspan = prob.tspan, kwargs...
+    )
+    if u0 !== prob.u0 || p !== prob.p || tspan !== prob.tspan
+        return SciMLBase.init(SciMLBase.remake(prob; u0, p, tspan), alg; kwargs...)
+    end
+    return SciMLBase.__init(prob, alg; prob.kwargs..., kwargs...)
+end
+
+function SciMLBase.solve(prob::VectorTimeProblem, alg::OrdinaryDiffEqAlgorithm; kwargs...)
+    return solve!(SciMLBase.init(prob, alg; kwargs...))
+end
+
+function SciMLBase.__init(
+        prob::VectorTimeProblem, alg::OrdinaryDiffEqAlgorithm;
+        dt = nothing, abstol = 1.0e-6, reltol = 1.0e-3, dtmin = 0, dtmax = Inf,
+        maxiters::Integer = 100_000, targets = nothing, active = nothing, failed = nothing,
+        observer = nothing, linsolve = nothing, adaptive = true, dense = false, callback = nothing,
+        save_start = true, save_end = true, save_everystep = false, save_on = true, kwargs...
+    )
+    isempty(kwargs) || throw(ArgumentError("Unsupported vector-time solve options: $(keys(kwargs))."))
+    adaptive && !dense && callback === nothing ||
+        throw(ArgumentError("Vector-time stepping requires adaptive = true, dense = false, and callback = nothing."))
+    (; f, u0, p) = prob
+    t0, tf = prob.tspan
+    endpoint_type = promote_type(eltype(t0), eltype(tf))
+    T = endpoint_type <: Integer ? float(endpoint_type) : endpoint_type
+    isinplace(prob) && u0 isa AbstractMatrix{<:AbstractFloat} && T <: AbstractFloat ||
+        throw(ArgumentError("Vector-time stepping requires an in-place ODE with a floating-point state matrix and time vectors."))
+    f isa ODEFunction && f.mass_matrix === I && !SciMLBase.has_initialization_data(f) ||
+        throw(ArgumentError("Vector-time stepping requires a plain ODE with an identity mass matrix."))
+    targets = isnothing(targets) ? copyto!(similar(tf), tf) : targets
+    active = isnothing(active) ? similar(t0, Bool) : active
+    failed = isnothing(failed) ? similar(active) : failed
     isempty(u0) && throw(ArgumentError("Batched ODE states must be nonempty."))
     size(u0, 2) == length(t0) == length(tf) == length(targets) == length(active) == length(failed) ||
         throw(DimensionMismatch("Batched ODE inputs must have one entry per state column."))
@@ -195,7 +270,8 @@ function solve_batched(
     dt isa AbstractVector && length(dt) != length(t0) &&
         throw(DimensionMismatch("Pass one initial step size per trajectory."))
 
-    t = copyto!(similar(t0), t0)
+    t = copyto!(similar(t0, T), t0)
+    tf = copyto!(similar(t), tf)
     span = tf .- t
     direction = sign.(span)
     proposed = similar(t)
@@ -207,7 +283,7 @@ function solve_batched(
     all(x -> isfinite(x) && x > 0, proposed) ||
         throw(ArgumentError("Initial batch step sizes must be finite and nonzero."))
     @. active = t != tf
-    step = similar(t)
+    step = direction .* proposed
     fill!(failed, false)
     accepted = similar(active)
     next_t = BatchTime(copyto!(similar(t), t))
@@ -232,21 +308,26 @@ function solve_batched(
     controller_cache = BatchControllerCache(similar(t), (; beta1, beta2, qoldinit, settings), lanes)
     opts = (;
         adaptive = true, abstol, reltol, internalnorm = batch_norm, dtmin = T(dtmin), dtmax = T(dtmax), maxiters, observer,
-        stage_limiter! = trivial_limiter!,
+        stage_limiter! = trivial_limiter!, save_end = save_on && save_end,
+        save_everystep = save_on && save_everystep,
     )
     u = copy(u0)
     uprev = copy(u0)
     t_batch = BatchTime(t)
     dt_batch = BatchTime(step)
     target_storage = targets isa typeof(t) ? targets : copyto!(similar(t), targets)
-    tspan_end = BatchTime(tf isa typeof(t) ? tf : copyto!(similar(t), tf))
+    tspan_end = BatchTime(tf)
     cache = batched_cache(alg, (; u, uprev, t = t_batch, dt = dt_batch, f, p, opts), linsolve)
     fsalfirst, fsallast = batched_fsal(cache)
+    stats = SciMLBase.DEStats(0)
+    sol = SciMLBase.build_solution(
+        prob, alg, typeof(t)[], typeof(u)[]; stats, interp = VectorTimeInterpolation(), calculate_error = false
+    )
     integrator = make_ode_integrator(
         Val(true), typeof(t_batch);
-        u, t = t_batch, dt = dt_batch, f, p, uprev, alg, tdir = direction,
+        sol, u, t = t_batch, dt = dt_batch, f, p, uprev, alg, tdir = direction,
         dtpropose = BatchTime(proposed), tprev = BatchTime(copyto!(similar(t), t)),
-        eigen_est = zero(T), controller_cache, cache, opts, stats = SciMLBase.DEStats(0), fsalfirst, fsallast,
+        eigen_est = zero(T), controller_cache, cache, opts, stats, fsalfirst, fsallast,
         last_event_error = zero(T), tstop_target = BatchTime(target_storage), tspan_end, disco_checkpoint = t_batch,
         do_error_check = false,
     )
@@ -255,6 +336,6 @@ function solve_batched(
         increment_nf!(integrator.stats, 1)
     end
 
-    _solve_loop!(integrator)
-    return (; u = integrator.uprev, t, naccept, nreject, retcode, integrator.stats)
+    save_on && save_start && save_batch!(integrator)
+    return integrator
 end

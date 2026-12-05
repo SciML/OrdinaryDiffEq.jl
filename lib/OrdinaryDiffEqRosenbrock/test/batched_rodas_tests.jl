@@ -1,7 +1,7 @@
 using LinearAlgebra: I, issuccess, ldiv!, lu!
-using OrdinaryDiffEqCore: ODEIntegrator, solve_batched
+using OrdinaryDiffEqCore: ODEIntegrator, batch_stats
 using OrdinaryDiffEqRosenbrock: Rodas5P
-using SciMLBase: ODEFunction, ODEProblem, ReturnCode, solve
+using SciMLBase: ODEFunction, ODEProblem, ReturnCode, init, solve, solve!
 using Test
 
 struct TestBatchLU
@@ -91,6 +91,7 @@ end
     rates = [3.0, 120.0, 15.0]
     u0 = [sin.(t0)' .+ 0.1; cos.(t0)' .- 0.05]
     rhs = ODEFunction(batch_stiff_rhs!; jac = batch_stiff_jac!, tgrad = batch_stiff_tgrad!)
+    batch_problem = ODEProblem(rhs, u0, (t0, tf), rates)
     integral = @. (rates + (t0 + tf) / 2) * (tf - t0)
     expected = [sin.(tf)' .+ 0.1 .* exp.(-integral)'; cos.(tf)' .- 0.05 .* exp.(-2 .* integral)']
     options = (; abstol = 1.0e-9, reltol = 1.0e-7)
@@ -100,36 +101,40 @@ end
         push!(observed, integrator)
         return nothing
     end
-    result = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, observer, options...)
-    @test !isempty(observed) && first(observed) isa ODEIntegrator &&
-        all(integrator -> integrator === first(observed), observed)
-    @test result.retcode == fill(ReturnCode.Success, 3)
-    @test result.t == tf
-    @test result.u ≈ expected atol = 2.0e-7
-    @test result.naccept[1] != result.naccept[2]
-    @test result.nreject[2] > 0
+    integrator = init(batch_problem, Rodas5P(); dt, linsolve = backend, observer, options...)
+    result = solve!(integrator)
+    stats = batch_stats(integrator)
+    @test integrator isa ODEIntegrator && !isempty(observed) && all(x -> x === integrator, observed)
+    @test result.retcode == ReturnCode.Success
+    @test stats.retcode == fill(ReturnCode.Success, 3)
+    @test last(result.t) == tf
+    @test last(result.u) ≈ expected atol = 2.0e-7
+    @test stats.naccept[1] != stats.naccept[2]
+    @test stats.nreject[2] > 0
     @test result.stats.nsolve == 8 * backend.nfactor[]
 
     scalar_rhs = ODEFunction(stiff_rhs!; jac = stiff_jac!, tgrad = stiff_tgrad!)
     for i in eachindex(t0)
         prob = ODEProblem(scalar_rhs, u0[:, i], (t0[i], tf[i]), rates[i])
         reference = solve(prob, Rodas5P(); dt = copysign(dt[i], tf[i] - t0[i]), options...)
-        @test result.u[:, i] ≈ last(reference.u) atol = 2.0e-7
+        @test last(result.u)[:, i] ≈ last(reference.u) atol = 2.0e-7
     end
 
     backend = TestBatchLU(3, Ref(0))
-    retried = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, options...)
-    @test retried.retcode == fill(ReturnCode.Success, 3)
-    @test retried.u ≈ expected atol = 2.0e-7
-    @test retried.u[:, 1] == result.u[:, 1]
-    @test retried.naccept[1] == result.naccept[1]
-    @test retried.nreject[1] == result.nreject[1]
-    @test retried.nreject[3] > result.nreject[3]
+    retry_integrator = init(batch_problem, Rodas5P(); dt, linsolve = backend, options...)
+    retried = solve!(retry_integrator)
+    retry_stats = batch_stats(retry_integrator)
+    @test retried.retcode == ReturnCode.Success
+    @test retry_stats.retcode == fill(ReturnCode.Success, 3)
+    @test last(retried.u) ≈ expected atol = 2.0e-7
+    @test last(retried.u)[:, 1] == last(result.u)[:, 1]
+    @test retry_stats.naccept[1] == stats.naccept[1]
+    @test retry_stats.nreject[1] == stats.nreject[1]
+    @test retry_stats.nreject[3] > stats.nreject[3]
 
-    @test_throws ArgumentError solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt)
-    @test_throws ArgumentError solve_batched(
-        rhs, Rodas5P(; step_limiter! = (args...) -> nothing), u0, rates, t0, tf;
-        dt, linsolve = backend
+    @test_throws ArgumentError init(batch_problem, Rodas5P(); dt)
+    @test_throws ArgumentError solve(
+        batch_problem, Rodas5P(; step_limiter! = (args...) -> nothing); dt, linsolve = backend
     )
 end
 
@@ -150,12 +155,19 @@ end
         end
 
         rhs = ODEFunction(bounded_rhs!; jac = zero_derivative!, tgrad = zero_derivative!)
-        sol = solve_batched(
-            rhs, Rodas5P(), zeros(1, 2), nothing, t0, tf;
-            dt = 1.1, abstol = 1.0e-6, reltol = 0.0, linsolve = TestBatchLU(0, Ref(0))
+        prob = ODEProblem(rhs, zeros(1, 2), (t0, tf), nothing)
+        observed = Ref{ODEIntegrator}()
+        function observer(integrator, _accepted, _targets)
+            observed[] = integrator
+            return nothing
+        end
+        sol = solve(
+            prob, Rodas5P();
+            dt = 1.1, abstol = 1.0e-6, reltol = 0.0, linsolve = TestBatchLU(0, Ref(0)), observer
         )
-        @test sol.retcode == fill(ReturnCode.Success, 2)
-        @test sol.t == tf
-        @test sol.u == zeros(1, 2)
+        @test sol.retcode == ReturnCode.Success
+        @test isassigned(observed) && batch_stats(observed[]).retcode == fill(ReturnCode.Success, 2)
+        @test last(sol.t) == tf
+        @test last(sol.u) == zeros(1, 2)
     end
 end

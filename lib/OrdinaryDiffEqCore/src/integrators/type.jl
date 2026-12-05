@@ -233,7 +233,7 @@ function make_ode_integrator(
         dtpropose = dt, callback_cache = nothing, callback_cache_type = typeof(callback_cache),
         initializealg = nothing, differential_vars = nothing, rng = nothing, W = nothing,
         P = nothing, sqdt = nothing, noise = nothing, c = nothing, rate_constants = nothing,
-        isdae = false, do_error_check = true,
+        isdae = false, do_error_check = true, resume_dt_after_tstop = false,
     ) where {IIP, T}
     return ODEIntegrator{
         typeof(alg), IIP, typeof(u), typeof(du), T, typeof(p), typeof(eigen_est),
@@ -248,7 +248,7 @@ function make_ode_integrator(
         dtpropose, tdir, eigen_est, controller_cache,
         0, 0, 0, 0, cache, callback_cache,
         0, false, false, false, false, tstop_target, dt,
-        false, do_error_check, 0, 1, last_event_error, false, false, false,
+        resume_dt_after_tstop, do_error_check, 0, 1, last_event_error, false, false, false,
         false, true, isdae, opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, rng, false, disco_checkpoint, W, P, sqdt,
         noise, c, rate_constants,

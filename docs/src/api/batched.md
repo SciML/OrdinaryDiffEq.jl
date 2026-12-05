@@ -1,12 +1,54 @@
 # Batched ODE stepping
 
-The batched stepping interface advances columns of a state matrix with
-independent physical clocks in an `ODEIntegrator`. Its `t`, `tprev`, `dt`, and
-`dtpropose` hold `BatchTime` values. The integrator runs a trial step for each active
-column, applies the PI controller column by column, and commits accepted trials.
-It accepts same-backend time vectors and a batched right-hand side. `Tsit5` and
-`Rodas5P` provide in-place step methods for this interface. `Rodas5P` uses dense
-per-column Jacobians, time gradients, and a backend-provided linear solver.
+Pass a tuple of time vectors `(tstarts, tends)` to `ODEProblem` to step the
+columns of a state matrix on independent adaptive clocks. Each vector has one
+entry per column and uses the same array backend as the floating-point state
+matrix. The two endpoints have a common vector type. The in-place right-hand
+side receives the state matrix and a [`BatchTime`](@ref OrdinaryDiffEqCore.BatchTime),
+whose broadcast shape aligns times with the columns.
+
+```julia
+using OrdinaryDiffEq
+
+f!(du, u, p, t) = (@. du = -p * u + t; nothing)
+u0 = [1.0 2.0; 3.0 4.0]
+prob = ODEProblem(f!, u0, ([0.0, 1.0], [1.0, 3.0]), 0.3)
+sol = solve(prob, Tsit5(); dt = [0.01, 0.1])
+```
+
+`dt` accepts a scalar or one initial step magnitude per column. Omit it to
+start each column at one hundredth of its interval. The step direction and PI
+error controller operate independently for each column. `init` returns an
+`ODEIntegrator` whose `t`, `tprev`, `dt`, and `dtpropose` use `BatchTime`.
+`step!(integrator)` advances until at least one column accepts a step or no
+active columns remain. `solve!(integrator)` advances all remaining columns.
+[`batch_stats`](@ref OrdinaryDiffEqCore.batch_stats) provides the per-column
+counts and return codes.
+
+The solution stores matrix snapshots in `sol.u` and the corresponding vectors
+of physical times in `sol.t`. By default it saves the initial and final
+snapshots. Set `save_everystep = true` to also save a snapshot after each round
+with an accepted step. Columns that do not advance in a round retain their
+last accepted time and state. `sol.stats` totals the accepted and rejected
+column steps. `sol.retcode` reports success when all columns reach their final
+times and reports a failure code otherwise. The vector-time interface supports
+adaptive stepping with `dense = false` and `callback = nothing`. Use the saved
+snapshots to access states at their recorded clocks.
+
+## Algorithm and backend integration
+
+`Tsit5` and `Rodas5P` support in-place stepping. The optional
+`observer(integrator, accepted, targets)` runs after each trial. It can read
+accepted states from `integrator.uprev` and set the next physical stop for
+each accepted column in `targets`. The next stop must advance toward the
+endpoint and may equal it. `targets` defaults to a writable copy of `tends`.
+The optional `active` and `failed` masks are updated in place and may be shared
+with the right-hand side. The right-hand side receives the last accepted time
+for each inactive column. A step method can mark a failure in `failed` and set
+per-column errors with `set_EEst!`.
+
+`Rodas5P` uses dense per-column Jacobians, time gradients, and a
+backend-provided linear solver.
 
 A Rosenbrock linear solver is a callable with three operations.
 
@@ -22,7 +64,7 @@ of `W`. Preserve the factors across the stage solves of a trial, and leave the
 status of inactive columns alone.
 
 ```@docs
-OrdinaryDiffEqCore.solve_batched
+OrdinaryDiffEqCore.batch_stats
 OrdinaryDiffEqCore.BatchTime
 OrdinaryDiffEqCore.batched_cache
 OrdinaryDiffEqCore.batched_fsal

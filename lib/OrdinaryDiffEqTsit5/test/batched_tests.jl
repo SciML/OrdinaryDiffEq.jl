@@ -1,6 +1,6 @@
 using OrdinaryDiffEqTsit5: Tsit5
-using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, solve_batched
-using SciMLBase: ODEFunction, ReturnCode
+using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, batch_stats
+using SciMLBase: ODEProblem, ReturnCode, init, solve, solve!, step!
 using Test
 
 function rhs!(du, u, rate, t)
@@ -17,24 +17,28 @@ function run_batch(rates, initial, final)
         end
         return
     end
-    result = solve_batched(
-        ODEFunction(rhs!), Tsit5(), ones(2, n), rates, initial, final;
-        dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-5, observer = observe
+    prob = ODEProblem(rhs!, ones(2, n), (initial, final), rates)
+    integrator = init(
+        prob, Tsit5(); dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-5,
+        observer = observe, save_everystep = false
     )
-    return result, grids
+    sol = solve!(integrator)
+    return sol, batch_stats(integrator), grids
 end
 
 @testset "Each column controls its own clock" begin
-    sol, grids = run_batch([-1.0, -200.0, -1.0, -1.0], [0.0, 0.0, 0.5, 1.0], [1.0, 1.0, 0.5, 0.0])
-    easy, easygrids = run_batch([-1.0], [0.0], [1.0])
-    @test sol.retcode == fill(ReturnCode.Success, 4)
-    @test sol.nreject[2] > 0
-    @test sol.naccept[2] > sol.naccept[1]
+    sol, stats, grids = run_batch([-1.0, -200.0, -1.0, -1.0], [0.0, 0.0, 0.5, 1.0], [1.0, 1.0, 0.5, 0.0])
+    easy, _, easygrids = run_batch([-1.0], [0.0], [1.0])
+    @test sol.retcode == ReturnCode.Success
+    @test sol.stats.nf > 0
+    @test stats.retcode == fill(ReturnCode.Success, 4)
+    @test stats.nreject[2] > 0
+    @test stats.naccept[2] > stats.naccept[1]
     @test grids[1] == only(easygrids)
-    @test sol.u[:, 1] == easy.u[:, 1]
+    @test sol.u[end][:, 1] == easy.u[end][:, 1]
     @test isempty(grids[3])
     @test issorted(grids[4]; rev = true)
-    @test sol.t == [1.0, 1.0, 0.5, 0.0]
+    @test sol.t[end] == [1.0, 1.0, 0.5, 0.0]
 end
 
 @testset "Clipped endpoints for batched Tsit5" begin
@@ -52,13 +56,13 @@ end
             return nothing
         end
 
-        sol = solve_batched(
-            ODEFunction(bounded_rhs!), Tsit5(), zeros(1, 2), nothing, t0, tf;
-            dt = 1.1, abstol = 1.0e-6, reltol = 0.0
+        prob = ODEProblem(bounded_rhs!, zeros(1, 2), (t0, tf))
+        sol = solve(
+            prob, Tsit5(); dt = 1.1, abstol = 1.0e-6, reltol = 0.0, save_everystep = false
         )
-        @test sol.retcode == fill(ReturnCode.Success, 2)
-        @test sol.t == tf
-        @test sol.u == zeros(1, 2)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test sol.u[end] == zeros(1, 2)
     end
 end
 
@@ -76,19 +80,21 @@ end
         end
 
         tf = [short_stop, 1.0]
-        sol = solve_batched(ODEFunction(bounded_rhs!), Tsit5(), zeros(1, 2), tf, zeros(2), tf; dt = 0.05)
-        @test sol.retcode == fill(ReturnCode.Success, 2)
-        @test sol.t == tf
-        @test isapprox(vec(sol.u), tf; atol = 8eps(Float64), rtol = 0)
+        prob = ODEProblem(bounded_rhs!, zeros(1, 2), (zeros(2), tf), tf)
+        sol = solve(prob, Tsit5(); dt = 0.05, save_everystep = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test isapprox(vec(sol.u[end]), tf; atol = 8eps(Float64), rtol = 0)
     end
 
     @testset "Range clocks" begin
         t0 = range(0.0, 0.2; length = 3)
-        tf = [0.3, 0.4, 0.5]
-        sol = solve_batched(ODEFunction(unit_rhs!), Tsit5(), zeros(1, 3), nothing, t0, tf)
-        @test sol.retcode == fill(ReturnCode.Success, 3)
-        @test sol.t == tf
-        @test isapprox(vec(sol.u), tf .- t0; atol = 8eps(Float64), rtol = 0)
+        tf = range(0.3, 0.5; length = 3)
+        prob = ODEProblem(unit_rhs!, zeros(1, 3), (t0, tf))
+        sol = solve(prob, Tsit5(); save_everystep = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test isapprox(vec(sol.u[end]), tf .- t0; atol = 8eps(Float64), rtol = 0)
     end
 
     @testset "Range targets" begin
@@ -102,19 +108,39 @@ end
             return nothing
         end
 
-        sol = solve_batched(
-            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, zeros(2), tf;
-            dt = 0.05, observer = observe
-        )
+        prob = ODEProblem(unit_rhs!, zeros(1, 2), (range(0.0, 0.0; length = 2), tf))
+        sol = solve(prob, Tsit5(); dt = 0.05, observer = observe, save_everystep = false)
         @test intermediate in accepted_times
-        @test sol.retcode == fill(ReturnCode.Success, 2)
-        @test sol.t == tf
-        @test isapprox(vec(sol.u), tf; atol = 8eps(Float64), rtol = 0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test isapprox(vec(sol.u[end]), tf; atol = 8eps(Float64), rtol = 0)
     end
 
-    @testset "Batched observer receives an ODEIntegrator" begin
+    @testset "Snapshots and input validation" begin
+        t0, tf = [0, 0], [0, 1]
+        prob = ODEProblem(unit_rhs!, zeros(1, 2), (t0, tf); dt = [0.1, 0.2])
+        sol = solve(prob, Tsit5(); save_everystep = true)
+        @test length(sol.t) > 2
+        @test first(sol.t) == t0
+        @test last(sol.t) == tf
+        @test all(ts -> iszero(ts[1]), sol.t)
+        @test all(isapprox(u, transpose(ts)) for (u, ts) in zip(sol.u, sol.t))
+        @test sol.stats.naccept == length(sol.t) - 1
+        @test solve(prob, Tsit5(); save_everystep = true, save_end = false).t == sol.t[1:(end - 1)]
+        @test_throws ArgumentError sol(0.25)
+        @test_throws DimensionMismatch init(prob, Tsit5(); dt = [0.1])
+        @test_throws DimensionMismatch init(ODEProblem(unit_rhs!, zeros(1, 2), ([0.0], [1.0])), Tsit5())
+        integrator = init(prob, Tsit5())
+        @test length(collect(integrator)) == sol.stats.naccept
+        @test integrator.sol.retcode == ReturnCode.Success
+    end
+
+    @testset "Initialize and step an ODEIntegrator with vector dt" begin
         t0 = [0.0, 1.0]
+        tf = [0.25, 0.5]
         steps = [0.0625, 0.125]
+        signed_steps = [0.0625, -0.125]
+        u0 = zeros(1, 2)
         observed = Ref(false)
         function observe(integrator, accepted, targets)
             observed[] && return nothing
@@ -126,19 +152,33 @@ end
             @test integrator.tprev isa BatchTime
             @test all(accepted)
             @test integrator.tprev.values == t0
-            @test integrator.dt.values == steps
-            @test integrator.t.values == t0 .+ steps
+            @test integrator.dt.values == signed_steps
+            @test integrator.t.values == t0 .+ signed_steps
             return nothing
         end
 
-        tf = [0.25, 1.5]
-        sol = solve_batched(
-            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, t0, tf;
-            dt = steps, observer = observe
-        )
+        prob = ODEProblem(unit_rhs!, u0, (t0, tf))
+        integrator = init(prob, Tsit5(); dt = steps, observer = observe, save_everystep = false)
+        @test integrator isa ODEIntegrator
+        @test integrator.u == u0
+        @test integrator.t.values == t0
+        @test integrator.dt.values == signed_steps
+        @test integrator.sol.t == [t0]
+        @test integrator.sol.u == [u0]
+        @test batch_stats(integrator).naccept == [0, 0]
+        @test !observed[]
+
+        step!(integrator)
         @test observed[]
-        @test sol.retcode == fill(ReturnCode.Success, 2)
-        @test sol.t == tf
+        @test integrator.t.values == t0 .+ signed_steps
+        @test vec(integrator.u) ≈ signed_steps
+        @test batch_stats(integrator).naccept == [1, 1]
+
+        sol = solve!(integrator)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t == [t0, tf]
+        @test sol.u[1] == zeros(1, 2)
+        @test vec(sol.u[end]) ≈ tf .- t0
     end
 
     @testset "Independent mask types" begin
@@ -153,12 +193,10 @@ end
         end
 
         tf = [0.3, 0.4]
-        sol = solve_batched(
-            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, zeros(2), tf;
-            dt = 0.05, active, failed, observer = observe
-        )
+        prob = ODEProblem(unit_rhs!, zeros(1, 2), (zeros(2), tf))
+        sol = solve(prob, Tsit5(); dt = 0.05, active, failed, observer = observe, save_everystep = false)
         @test observed[]
-        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.retcode == ReturnCode.Success
         @test !any(active)
     end
 end
