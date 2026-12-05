@@ -1,4 +1,3 @@
-import OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
@@ -56,22 +55,53 @@ end
     @test integ.stats.nreject == 0
 end
 
-@testset "a positive line-search slope is not accepted as the Newton step" begin
-    called = Ref(false)
-    function ls(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        called[] = true
-        return (0.5, ϕ0)
+@testset "Newton line search with a positive initial merit slope" begin
+    @testset "full trial solves the stage with $(nameof(typeof(linesearch)))" for linesearch in (Static(), BackTracking())
+        rhs!(du, u, p, t) = (du[1] = -3; nothing)
+        predict!(upred, uprev, p, t, dt) = (upred[1] = 2; nothing)
+        prob = ODEProblem(rhs!, [1.0], (0.0, 1.0))
+        sol = solve(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = linesearch, predictor = predict!));
+            dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) == -2.0
     end
-    function ϕdϕ(dϕ0)
-        return function (α)
-            return (1.0, dϕ0)
+
+    @testset "uphill full trial refreshes the stale Jacobian" begin
+        dt = 0.125
+        jac_calls = Float64[]
+        stale_trials = Float64[]
+        function rhs!(du, u, p, t)
+            if t > dt && length(jac_calls) == 1
+                push!(stale_trials, u[1])
+            end
+            du[1] = (t < dt ? -1 : 24) * (u[1] - (t <= dt ? 1 : 0))
+            return nothing
         end
+        function jac!(J, u, p, t)
+            push!(jac_calls, t)
+            J[1, 1] = t < dt ? -1 : 24
+            return nothing
+        end
+        prob = ODEProblem(ODEFunction(rhs!; jac = jac!), [1.0], (0.0, 1.0))
+        integ = init(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = BackTracking()));
+            dt, dtmax = dt, abstol = 1.0, reltol = 1.0
+        )
+        step!(integ)
+        @test integ.t == dt
+
+        SciMLBase.set_proposed_dt!(integ, dt)
+        step!(integ)
+        @test integ.t == 2dt
+        @test only(integ.u) ≈ 1 / (1 - 24dt)
+        @test integ.stats.nnonlinconvfail == 0
+        @test integ.stats.njacs == 2
+        @test jac_calls == [0.0, dt]
+        # The reused W is -(1 + inv(dt)), so its full trial moves away from the stage root.
+        stale_full_trial = 1 + 24 / (1 + inv(dt))
+        @test any(u -> u ≈ stale_full_trial, stale_trials)
     end
-    α = OrdinaryDiffEqNonlinearSolve._linesearch_α(ls, identity, identity, ϕdϕ(1.0), 1.0)
-    @test α === nothing
-    @test !called[]
-    called[] = false
-    α = OrdinaryDiffEqNonlinearSolve._linesearch_α(ls, identity, identity, ϕdϕ(-1.0), 1.0)
-    @test α == 0.5
-    @test called[]
 end
