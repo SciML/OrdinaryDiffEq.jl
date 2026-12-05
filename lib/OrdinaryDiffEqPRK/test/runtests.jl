@@ -34,6 +34,8 @@ end
             sols[i] = solve(prob, KuttaPRK2p5(threading = true); dt = 0.1)
         end
         @test all(sol -> sol.u == threaded.u, sols)
+        tasks = [Threads.@spawn solve(prob, KuttaPRK2p5(threading = true); dt = 0.1) for _ in 1:4]
+        @test all(sol -> sol.u == threaded.u, fetch.(tasks))
     end
 end
 
