@@ -23,13 +23,13 @@ end
 ####################################################################
 # QNDF: Newton backward difference interpolation
 #
-# k stores backward differences D[:,j].
-# p(Θ) = y₁ + Σ_{j=1}^{order} φ_j(Θ-1) * k[j]
+# k[1:end-1] stores backward differences D[:,j]; k[end] is the endpoint jump.
+# p(Θ) = y₁ - k[end] + Σ_{j=1}^{order} φ_j(Θ-1) * k[j] for Θ < 1.
 #
 # where φ_j(σ) = σ*(σ+1)*...*(σ+j-1)/j! and σ = Θ-1.
 # Recurrence: φ₁(σ) = σ, φ_{j+1}(σ) = φ_j(σ) * (σ+j)/(j+1)
 #
-# At Θ=0: σ=-1, φ₁(-1)=-1, φ_j(-1)=0 for j≥2, so p(0) = y₁ - k[1] = y₀
+# At Θ=0: σ=-1, φ₁(-1)=-1, φ_j(-1)=0 for j≥2, so p(0) = y₁ - k[end] - k[1] = y₀
 # At Θ=1: σ=0, all φ_j(0)=0, so p(1) = y₁
 ####################################################################
 
@@ -42,9 +42,11 @@ end
         idxs::Nothing, T::Type{Val{0}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     φ = σ
-    out = @.. y₁ + φ * k[1]
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
+    endpoint_jump = k[end]
+    out = @.. y₁ - c * endpoint_jump + φ * k[1]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         out = @.. out + φ * k[j]
@@ -59,9 +61,11 @@ end
         idxs, T::Type{Val{0}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     φ = σ
-    out = @.. y₁[idxs] + φ * k[1][idxs]
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
+    endpoint_jump = k[end]
+    out = @.. y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         out = @.. out + φ * k[j][idxs]
@@ -76,9 +80,11 @@ end
         idxs::Nothing, T::Type{Val{0}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     φ = σ
-    @.. out = y₁ + φ * k[1]
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
+    endpoint_jump = k[end]
+    @.. out = y₁ - c * endpoint_jump + φ * k[1]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         @.. out = out + φ * k[j]
@@ -93,9 +99,11 @@ end
         idxs, T::Type{Val{0}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     φ = σ
-    @views @.. out = y₁[idxs] + φ * k[1][idxs]
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
+    endpoint_jump = k[end]
+    @views @.. out = y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         @views @.. out = out + φ * k[j][idxs]
@@ -116,7 +124,7 @@ end
         idxs::Nothing, T::Type{Val{1}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     invdt = inv(dt)
     φ = σ
     dφ = one(Θ)
@@ -137,7 +145,7 @@ end
         idxs, T::Type{Val{1}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     invdt = inv(dt)
     φ = σ
     dφ = one(Θ)
@@ -158,7 +166,7 @@ end
         idxs::Nothing, T::Type{Val{1}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     invdt = inv(dt)
     φ = σ
     dφ = one(Θ)
@@ -180,7 +188,7 @@ end
         idxs, T::Type{Val{1}}, differential_vars
     )
     σ = Θ - 1
-    num_k = length(k)
+    num_k = length(k) - 1
     invdt = inv(dt)
     φ = σ
     dφ = one(Θ)
@@ -198,7 +206,7 @@ end
 ####################################################################
 # FBDF / DFBDF: Lagrange interpolation at fixed Chebyshev nodes
 #
-# All data lives in k. y₀ and y₁ are NOT used.
+# The polynomial lives in k. The exact right endpoint uses y₁.
 #
 # Layout: k has max_order+1 entries.
 #   k[1..n] = solution values resampled at fixed Chebyshev reference
@@ -232,11 +240,7 @@ end
 # each kernel on a literal Val(1)..Val(6), giving it a statically known
 # order so the table lookups constant-fold to concrete NTuple types.
 # Orders above 6 throw BoundsError.
-function _ode_interpolant(
-        Θ, dt, y₀, y₁, k,
-        cache::FBDF_CACHES,
-        idxs, T::Type{Val{D}}, differential_vars
-    ) where {D}
+function _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T::Type{Val{D}}, differential_vars) where {D}
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp(Val(1), Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -255,11 +259,7 @@ function _ode_interpolant(
     end
 end
 
-function _ode_interpolant!(
-        out, Θ, dt, y₀, y₁, k,
-        cache::FBDF_CACHES,
-        idxs, T::Type{Val{D}}, differential_vars
-    ) where {D}
+function _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T::Type{Val{D}}, differential_vars) where {D}
     n = _bdf_active_order(k)
     return if n == 1
         _fbdf_interp!(Val(1), out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -276,6 +276,39 @@ function _ode_interpolant!(
     else
         throw(BoundsError(_CHEB_NODES, n))
     end
+end
+
+# The polynomial ends at the pre-jump values when the step lands on an algebraic
+# jump, so the endpoint Θ == 1 takes the stored y₁. A dual Θ keeps the
+# polynomial's derivative there.
+function _ode_interpolant(
+        Θ, dt, y₀, y₁, k,
+        cache::FBDF_CACHES,
+        idxs, T::Type{Val{D}}, differential_vars
+    ) where {D}
+    if D == 0 && isone(constvalue(Θ))
+        y = idxs === nothing ? copy(y₁) : y₁[idxs]
+        Θ isa AbstractFloat && return y
+        p = _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+        p₁ = _fbdf_interp_active(one(Θ), dt, y₀, y₁, k, idxs, T, differential_vars)
+        return @. y + (p - p₁)
+    end
+    return _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+end
+
+function _ode_interpolant!(
+        out, Θ, dt, y₀, y₁, k,
+        cache::FBDF_CACHES,
+        idxs, T::Type{Val{D}}, differential_vars
+    ) where {D}
+    if D == 0 && isone(constvalue(Θ))
+        y = idxs === nothing ? y₁ : @view(y₁[idxs])
+        Θ isa AbstractFloat && return (out .= y)
+        _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
+        p₁ = _fbdf_interp_active(one(Θ), dt, y₀, y₁, k, idxs, T, differential_vars)
+        return @. out = y + (out - p₁)
+    end
+    return _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
 end
 
 # Keep DerivativeOrderNotPossibleError for derivative orders without a kernel

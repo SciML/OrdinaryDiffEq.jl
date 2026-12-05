@@ -274,6 +274,285 @@ end
     end
 end
 
+@testset "tstop on an algebraic jump of a mass-matrix DAE (#4660)" begin
+    load(t) = t < 10.0 ? 0.0 : 5.0
+    function f!(du, u, p, t)
+        du[1] = -u[2] / 3600
+        du[2] = u[2] - 1 - load(t)
+        return nothing
+    end
+    prob = ODEProblem(
+        ODEFunction(f!; mass_matrix = [1.0 0.0; 0.0 0.0]), [1.0, 1.0], (0.0, 20.0)
+    )
+    x20 = 1 - 10 / 3600 - 6 * 10 / 3600
+    stops = ((; tstops = [10.0]), (; tstops = [10.0], d_discontinuities = [10.0]))
+    for alg in (FBDF(), QNDF()), reltol in (1.0e-3, 1.0e-6), kw in stops
+        sol = solve(prob, alg; reltol, abstol = reltol / 100, kw...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 20.0
+        i = findfirst(==(10.0), sol.t)
+        @test i !== nothing
+        # The step onto the tstop solves the constraint with the post-jump load,
+        # to the accuracy of the Newton iteration.
+        @test sol.u[i][2] ≈ 1 + load(10.0) rtol = 1.0e-4
+        # Missing the jump would shift x(20) by 50 / 3600; allow half of that.
+        @test abs(sol.u[end][1] - x20) < min(20 * reltol, 25 / 3600)
+        # The solve must not creep towards the tstop through hundreds of rejected
+        # steps.
+        @test sol.stats.nreject < 100
+    end
+end
+
+@testset "Algebraic tstop jumps preserve pre-jump dense and saved values" begin
+    f(u, p, t) = [0.0, u[2] - (t < 1.0 ? 0.0 : 1.0)]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    times = [0.25, 0.9, prevfloat(1.0), 1.0, 1.1, 2.0]
+    exact(t) = t < 1.0 ? 0.0 : 1.0
+    for alg in (FBDF(), QNDF()), rhs in (f, f!), discontinuities in (Float64[], [1.0])
+        prob = ODEProblem(
+            ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), zeros(2), (0.0, 2.0)
+        )
+        kw = (;
+            dt = 0.1, tstops = [1.0], d_discontinuities = discontinuities,
+            reltol = 1.0e-9, abstol = 1.0e-11,
+        )
+        sol = solve(prob, alg; kw...)
+        @test sol.retcode == ReturnCode.Success
+        for t in times
+            @test sol(t)[2] ≈ exact(t) atol = 1.0e-9
+            @test sol(t; idxs = 2) ≈ exact(t) atol = 1.0e-9
+            out = zeros(2)
+            sol(out, t)
+            @test out[2] ≈ exact(t) atol = 1.0e-9
+            selected = zeros(1)
+            @test sol(selected, t; idxs = 2:2) ≈ [exact(t)] atol = 1.0e-9
+        end
+        saved = solve(prob, alg; kw..., saveat = times)
+        @test saved.retcode == ReturnCode.Success
+        @test saved.t == times
+        @test [u[2] for u in saved.u] ≈ exact.(times) atol = 1.0e-9
+    end
+end
+
+@testset "Algebraic tstop jumps keep the pre-jump value up to the endpoint of a long step" begin
+    # The first step goes from -1 straight onto the tstop at 1, where
+    # (prevfloat(1.0) + 1) / 2 rounds to Θ = 1.
+    f(u, p, t) = [0.0, u[2] - (t < 1.0 ? 0.0 : 1.0)]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    times = [prevfloat(1.0), 1.0]
+    for alg in (FBDF(), QNDF()), rhs in (f, f!)
+        prob = ODEProblem(
+            ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), zeros(2), (-1.0, 2.0)
+        )
+        kw = (; dt = 2.0, tstops = [1.0], reltol = 1.0e-6, abstol = 1.0e-8)
+        sol = solve(prob, alg; kw...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[1:2] == [-1.0, 1.0]
+        @test [sol(t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [sol(t; idxs = 2) for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [sol(zeros(2), t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        for (t, expected) in zip(times, (0.0, 1.0)), d in (0.0, 1.0)
+            @test ForwardDiff.value(sol(ForwardDiff.Dual(t, d))[2]) ≈ expected atol = 1.0e-9
+        end
+        saved = solve(prob, alg; kw..., saveat = times)
+        @test saved.t == times
+        @test [u[2] for u in saved.u] ≈ [0.0, 1.0] atol = 1.0e-9
+    end
+end
+
+@testset "A continuous layer wider than one rounding unit of t is not a tstop jump" begin
+    # y = exp(-((1 - t) / w)²) before t = 1 rises from 0 to 1 within a few w of the
+    # tstop: a jump to every probe but the one a rounding unit before the tstop.
+    for w in (3.0e-15, 5.0e-15), alg in (FBDF(), QNDF()), iip in (true, false)
+        y = t -> exp(-(max(1 - t, 0.0) / w)^2)
+        f = (u, p, t) -> [0.0, u[2] - y(t)]
+        f! = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+        prob = ODEProblem(
+            ODEFunction(iip ? f! : f; mass_matrix = Diagonal([1.0, 0.0])), zeros(2), (0.0, 2.0)
+        )
+        sol = solve(
+            prob, alg; dt = 0.1, tstops = [1.0], reltol = 1.0e-6, abstol = 1.0e-8,
+            verbose = DEVerbosity(SciMLLogging.None())
+        )
+        err = maximum(abs(sol(1 - k * w)[2] - y(1 - k * w)) for k in (0.5, 1, 2))
+        @test sol.retcode != ReturnCode.Success || err < 1.0e-5
+    end
+end
+
+@testset "History restart after an algebraic jump at a high-order tstop landing" begin
+    # x' = y, 0 = y - sin(t) - 2 * (t >= 3): smooth until t = 3, so the solvers reach
+    # high order before the jump lands on the tstop.
+    load(t) = t < 3 ? 0.0 : 2.0
+    f!(du, u, p, t) = (du[1] = u[2]; du[2] = u[2] - sin(t) - load(t); nothing)
+    f(u, p, t) = [u[2], u[2] - sin(t) - load(t)]
+    xex(t) = 1 - cos(t) + 2 * max(t - 3, 0)
+    M = [1.0 0.0; 0.0 0.0]
+    used_order(c) = hasproperty(c, :prevorder) ? c.prevorder : c.prev_order
+    maxerr(sol) = maximum(abs(u[1] - xex(t)) for (t, u) in zip(sol.t, sol.u))
+    for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-6, 1.0e-8)
+        kw = (; reltol, abstol = reltol / 100)
+        prob = ODEProblem(ODEFunction(rhs; mass_matrix = M), [0.0, 0.0], (0.0, 5.0))
+        integ = init(prob, alg; tstops = [3.0], dtmax = 0.05, kw...)
+        while integ.t < 3
+            step!(integ)
+        end
+        @test integ.t == 3
+        @test integ.u[2] ≈ sin(3) + 2
+        @test used_order(integ.cache) > 1
+        @test integ.cache.restart_at_tstop
+        step!(integ)
+        @test used_order(integ.cache) == 1
+
+        # A landing rejected by `isoutofdomain` is retried short of the tstop with the
+        # history intact, which a restart would reset to order one.
+        rejected = Ref(false)
+        reject_landing = (u, p, t) -> t == 3 && !rejected[] && (rejected[] = true)
+        integ = init(prob, alg; tstops = [3.0], dtmax = 0.05, isoutofdomain = reject_landing, kw...)
+        while !rejected[]
+            step!(integ)
+        end
+        @test integ.t < 3
+        @test used_order(integ.cache) > 1
+        while integ.t < 3
+            step!(integ)
+        end
+        @test integ.cache.restart_at_tstop
+        reinit!(integ)
+        @test !integ.cache.restart_at_tstop
+
+        sol = solve(prob, alg; tstops = [3.0], kw...)
+        @test sol.retcode == ReturnCode.Success
+        # Empirical accuracy floor, not a derived bound. The step onto t = 3 integrates
+        # x' = y with the post-jump y over the whole step, an O(jump * dt) error that
+        # only the differential error estimate limits.
+        @test maxerr(sol) < 100 * reltol
+    end
+end
+
+@testset "Mass-matrix scaling does not loosen error control at tstops" begin
+    # σ u' = -σ u is u' = -u for every σ, alone and next to the algebraic equation
+    # 0 = y. Neither has a jump, so every tstop landing keeps the full error test.
+    reltol, abstol = 1.0e-6, 1.0e-8
+    for dae in (false, true), iip in (true, false), alg in (FBDF(), QNDF()),
+            σ in (1.0, 1.0e-3, 1.0e-6)
+
+        if dae
+            f! = (du, u, p, t) -> (du[1] = -σ * u[1]; du[2] = u[2]; nothing)
+            f = (u, p, t) -> [-σ * u[1], u[2]]
+            M, u0 = [σ 0.0; 0.0 0.0], [1.0, 0.0]
+        else
+            f! = (du, u, p, t) -> (du[1] = -σ * u[1]; nothing)
+            f = (u, p, t) -> [-σ * u[1]]
+            M, u0 = fill(σ, 1, 1), [1.0]
+        end
+        prob = ODEProblem(ODEFunction(iip ? f! : f; mass_matrix = M), u0, (0.0, 1.0))
+        sol = solve(prob, alg; dt = 0.1, tstops = [0.1, 0.5], reltol, abstol)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(abs(u[1] - exp(-t)) for (t, u) in zip(sol.t, sol.u)) < 100 * reltol
+    end
+end
+
+@testset "Non-diagonal mass matrices keep the full error test at tstops" begin
+    # Smooth DAEs whose mass matrix does not identify algebraic variables by its
+    # diagonal. Each has exact solution components built from exp(-t).
+    problems = (
+        # equation 2 is algebraic (0 = u1), variable 2 is differential (u2' = -u2)
+        permuted = (
+            [0.0 1.0; 0.0 0.0], (u, t) -> [-u[2], u[1]], [0.0, 1.0],
+            (t, u) -> abs(u[2] - exp(-t)),
+        ),
+        # coupled differential block, algebraic u3 = u1
+        coupled = (
+            [1.0 0.5 0.0; 0.5 1.0 0.0; 0.0 0.0 0.0],
+            (u, t) -> [-(u[1] + 0.5u[2]), -(0.5u[1] + u[2]), u[3] - u[1]],
+            [1.0, 2.0, 1.0], (t, u) -> max(abs(u[1] - exp(-t)), abs(u[2] - 2exp(-t))),
+        ),
+        # dense singular: (a + b)' = -(a + b) with the constraint a = b
+        dense = (
+            [1.0 1.0; 1.0 1.0], (u, t) -> [-(u[1] + u[2]), -(u[1] + u[2]) + (u[1] - u[2])],
+            [1.0, 1.0], (t, u) -> max(abs(u[1] - exp(-t)), abs(u[2] - exp(-t))),
+        ),
+    )
+    reltol, abstol = 1.0e-6, 1.0e-8
+    for (M, rhs, u0, err) in problems, iip in (true, false), alg in (FBDF(), QNDF())
+        f! = (du, u, p, t) -> (du .= rhs(u, t); nothing)
+        f = (u, p, t) -> rhs(u, t)
+        prob = ODEProblem(ODEFunction(iip ? f! : f; mass_matrix = M), u0, (0.0, 1.0))
+        sol = solve(prob, alg; dt = 0.1, tstops = [0.1, 0.5], reltol, abstol)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(err(t, u) for (t, u) in zip(sol.t, sol.u)) < 100 * reltol
+    end
+end
+
+@testset "A smooth boundary layer at a tstop keeps the full error test" begin
+    # 0 = y - exp((t - 1) / w) is continuous, but y changes by O(1) within w of the
+    # tstop, far closer to it than a √eps-scale finite difference can resolve.
+    reltol, abstol = 1.0e-6, 1.0e-8
+    for w in (1.0e-9, 1.0e-11), iip in (true, false), alg in (FBDF(), QNDF())
+        y = t -> exp((t - 1) / w)
+        f! = (du, u, p, t) -> (du[1] = 0.0; du[2] = u[2] - y(t); nothing)
+        f = (u, p, t) -> [0.0, u[2] - y(t)]
+        prob = ODEProblem(
+            ODEFunction(iip ? f! : f; mass_matrix = Diagonal([1.0, 0.0])),
+            [0.0, 0.0], (0.0, 1.0)
+        )
+        sol = solve(prob, alg; dt = 0.1, tstops = [1.0], reltol, abstol)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(abs(sol(1 - k * w)[2] - y(1 - k * w)) for k in (1, 2, 5)) < 10 * reltol
+    end
+end
+
+@testset "A jump at a tstop keeps the error test of algebraic variables it does not move" begin
+    # u₂ jumps at the tstop; u₃ follows a smooth layer of width w and is independent
+    # of u₂. In `crossed` the jumping equation is the one in u₃'s row.
+    reltol, abstol = 1.0e-6, 1.0e-8
+    load = t -> t < 1 ? 0.0 : 1.0
+    for crossed in (false, true), w in (1.0e-2, 1.0e-9), iip in (true, false),
+            alg in (FBDF(), QNDF())
+
+        y = t -> exp((t - 1) / w)
+        g = (u, t) -> (u[2] - load(t), u[3] - y(t))
+        f = (u, p, t) -> [0.0, (crossed ? reverse(g(u, t)) : g(u, t))...]
+        f! = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+        prob = ODEProblem(
+            ODEFunction(iip ? f! : f; mass_matrix = Diagonal([1.0, 0.0, 0.0])),
+            zeros(3), (0.0, 1.0)
+        )
+        sol = solve(prob, alg; dt = 0.1, tstops = [1.0], reltol, abstol)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][2] ≈ 1
+        @test maximum(abs(sol(1 - k * w)[3] - y(1 - k * w)) for k in (1, 2, 5)) < 10 * reltol
+    end
+end
+
+@testset "An algebraic jump preserves smooth variation in the variables it moves" begin
+    reltol, abstol = 1.0e-6, 1.0e-8
+    load(t) = t < 1 ? 0.0 : 1.0
+    # Resolve the nonlinear constraint more tightly than the endpoint assertion.
+    algs = (FBDF(nlsolve = NLNewton(κ = 1.0e-6)), QNDF(nlsolve = NLNewton(κ = 1.0e-6)))
+    for layout in (:additive, :chained, :nonlinear), w in (1.0e-2, 1.0e-9),
+            iip in (true, false), alg in algs
+        y(t) = exp((t - 1) / w)
+        if layout === :additive
+            f = (u, p, t) -> [0.0, u[2] - load(t) - y(t)]
+            u0, final, component = [0.0, y(0.0)], 2.0, 2
+            exact = y
+        else
+            coupling = layout === :chained ? identity : exp
+            f = (u, p, t) -> [0.0, u[2] - load(t), u[3] - coupling(u[2]) - y(t)]
+            u0, final, component = [0.0, 0.0, coupling(0.0) + y(0.0)], coupling(1.0) + 1, 3
+            exact = t -> coupling(0.0) + y(t)
+        end
+        f! = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+        M = Diagonal([1.0; zeros(length(u0) - 1)])
+        prob = ODEProblem(ODEFunction(iip ? f! : f; mass_matrix = M), u0, (0.0, 1.0))
+        sol = solve(prob, alg; dt = 0.1, tstops = [1.0], reltol, abstol)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][component] ≈ final
+        @test maximum(abs(sol(1 - k * w)[component] - exact(1 - k * w)) for k in (1, 2, 5)) < 10 * reltol
+    end
+end
+
 @testset "QNDF1/QNDF2 startup completes after rejected attempts" begin
     function rober!(du, u, p, t)
         y₁, y₂, y₃ = u
