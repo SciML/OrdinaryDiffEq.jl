@@ -1,6 +1,7 @@
 #fixing gpu tolerances
 using OrdinaryDiffEqBDF, CUDA, CUDSS, LinearAlgebra, SparseArrays, Test
 using CUDA.cuSPARSE: CuSparseMatrixCSR
+using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit
 CUDA.allowscalar(false)
 
 function f_gpu!(du, u, p, t)
@@ -51,12 +52,21 @@ end
 # test, so its attempt to land on the tstop reaches the algebraic-jump check.
 @testset "$(nameof(typeof(alg))) GPU mass-matrix dense output at a tstop" for alg in (FBDF(), QNDF())
     dae!(du, u, p, t) = (mul!(du, p, u); nothing)
+    jac!(J, u, p, t) = (copyto!(J, p); nothing)
+    matrix = CuArray([-1.0 0.0; 1.0 -1.0])
     prob = ODEProblem(
-        ODEFunction{true, SciMLBase.FullSpecialize}(dae!; mass_matrix = cu(Diagonal([1.0, 0.0]))),
-        CuArray([1.0, 1.0]), (0.0, 1.0), CuArray([-1.0 0.0; 1.0 -1.0])
+        ODEFunction{true, SciMLBase.FullSpecialize}(
+            dae!; mass_matrix = Diagonal(CuArray([1.0, 0.0])),
+            jac = jac!, jac_prototype = similar(matrix)
+        ),
+        CuArray([1.0, 1.0]), (0.0, 1.0), matrix
     )
-    sol = solve(prob, alg; dt = 0.5, tstops = [0.5], abstol = 1.0e-10, reltol = 1.0e-8)
+    sol = solve(
+        prob, alg; initializealg = BrownFullBasicInit(), dt = 0.5, tstops = [0.5],
+        abstol = 1.0e-10, reltol = 1.0e-8
+    )
     @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.nreject > 0
     @test sol.u[end] isa CuArray
     i = findfirst(==(0.5), sol.t)
     @test i !== nothing

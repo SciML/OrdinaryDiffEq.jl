@@ -44,7 +44,7 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = Θ == 1 ? zero(Θ) : one(Θ)
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
     endpoint_jump = k[end]
     out = @.. y₁ - c * endpoint_jump + φ * k[1]
     for j in 2:num_k
@@ -63,7 +63,7 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = Θ == 1 ? zero(Θ) : one(Θ)
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
     endpoint_jump = k[end]
     out = @.. y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
     for j in 2:num_k
@@ -82,7 +82,7 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = Θ == 1 ? zero(Θ) : one(Θ)
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
     endpoint_jump = k[end]
     @.. out = y₁ - c * endpoint_jump + φ * k[1]
     for j in 2:num_k
@@ -101,7 +101,7 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = Θ == 1 ? zero(Θ) : one(Θ)
+    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
     endpoint_jump = k[end]
     @views @.. out = y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
     for j in 2:num_k
@@ -206,7 +206,7 @@ end
 ####################################################################
 # FBDF / DFBDF: Lagrange interpolation at fixed Chebyshev nodes
 #
-# All data lives in k. y₀ and y₁ are NOT used.
+# The polynomial lives in k. The exact right endpoint uses y₁.
 #
 # Layout: k has max_order+1 entries.
 #   k[1..n] = solution values resampled at fixed Chebyshev reference
@@ -286,7 +286,7 @@ function _ode_interpolant(
         cache::FBDF_CACHES,
         idxs, T::Type{Val{D}}, differential_vars
     ) where {D}
-    if D == 0 && Θ == 1
+    if D == 0 && isone(constvalue(Θ))
         y = idxs === nothing ? copy(y₁) : y₁[idxs]
         Θ isa AbstractFloat && return y
         p = _fbdf_interp_active(Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
@@ -301,7 +301,7 @@ function _ode_interpolant!(
         cache::FBDF_CACHES,
         idxs, T::Type{Val{D}}, differential_vars
     ) where {D}
-    if D == 0 && Θ == 1
+    if D == 0 && isone(constvalue(Θ))
         y = idxs === nothing ? y₁ : @view(y₁[idxs])
         Θ isa AbstractFloat && return (out .= y)
         _fbdf_interp_active!(out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)

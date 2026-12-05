@@ -4,7 +4,8 @@ using StochasticDiffEq, SparseArrays, Test, Random
 # channel 1 drives state 1, channel 2 drives state 3, states 2 and 4 are pure drift.
 
 function f_sparse!(du, u, p, t)
-    return du .= -u
+    du .= -u
+    return
 end
 
 function g_sparse!(du, u, p, t)

@@ -144,7 +144,11 @@ end
 # earlier t that rounds up to it.
 @inline function _interpolation_theta(t, t₋, t₊, dt)
     Θ = (t - t₋) / dt
-    return Θ isa AbstractFloat && isone(Θ) && t != t₊ ? prevfloat(Θ) : Θ
+    θ = SciMLBase.value(Θ)
+    if θ isa AbstractFloat && isone(θ) && SciMLBase.value(t) != SciMLBase.value(t₊)
+        return Θ - (θ - prevfloat(θ))
+    end
+    return Θ
 end
 
 # Collapse :left zero-width duplicated knots at t to i₋ (pre-jump); skip when t ≠ knot (past-end).
@@ -888,7 +892,7 @@ function evaluate_interpolant(
 end
 
 """
-ode_interpolation(tvals,ts,timeseries,ks)
+    ode_interpolation(tvals, ts, timeseries, ks)
 
 Get the value at tvals where the solution is known at the
 times ts (sorted), with values timeseries and derivatives ks
@@ -1207,7 +1211,7 @@ function ode_interpolation!(
 end
 
 """
-ode_interpolation(tval::Number,ts,timeseries,ks)
+    ode_interpolation(tval::Number, ts, timeseries, ks)
 
 Get the value at tval where the solution is known at the
 times ts (sorted), with values timeseries and derivatives ks
@@ -1329,7 +1333,7 @@ function ode_interpolation(
 end
 
 """
-ode_interpolation!(out,tval::Number,ts,timeseries,ks)
+    ode_interpolation!(out, tval::Number, ts, timeseries, ks)
 
 Get the value at tval where the solution is known at the
 times ts (sorted), with values timeseries and derivatives ks

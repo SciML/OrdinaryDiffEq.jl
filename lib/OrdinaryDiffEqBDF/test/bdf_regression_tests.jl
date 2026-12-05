@@ -351,8 +351,8 @@ end
         @test [sol(t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
         @test [sol(t; idxs = 2) for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
         @test [sol(zeros(2), t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
-        for d in (0.0, 1.0)
-            @test ForwardDiff.value(sol(ForwardDiff.Dual(1.0, d))[2]) ≈ 1.0 atol = 1.0e-9
+        for (t, expected) in zip(times, (0.0, 1.0)), d in (0.0, 1.0)
+            @test ForwardDiff.value(sol(ForwardDiff.Dual(t, d))[2]) ≈ expected atol = 1.0e-9
         end
         saved = solve(prob, alg; kw..., saveat = times)
         @test saved.t == times
@@ -392,13 +392,14 @@ end
     for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-6, 1.0e-8)
         kw = (; reltol, abstol = reltol / 100)
         prob = ODEProblem(ODEFunction(rhs; mass_matrix = M), [0.0, 0.0], (0.0, 5.0))
-        integ = init(prob, alg; tstops = [3.0], kw...)
+        integ = init(prob, alg; tstops = [3.0], dtmax = 0.05, kw...)
         while integ.t < 3
             step!(integ)
         end
         @test integ.t == 3
         @test integ.u[2] ≈ sin(3) + 2
         @test used_order(integ.cache) > 1
+        @test integ.cache.restart_at_tstop
         step!(integ)
         @test used_order(integ.cache) == 1
 
@@ -406,7 +407,7 @@ end
         # history intact, which a restart would reset to order one.
         rejected = Ref(false)
         reject_landing = (u, p, t) -> t == 3 && !rejected[] && (rejected[] = true)
-        integ = init(prob, alg; tstops = [3.0], isoutofdomain = reject_landing, kw...)
+        integ = init(prob, alg; tstops = [3.0], dtmax = 0.05, isoutofdomain = reject_landing, kw...)
         while !rejected[]
             step!(integ)
         end
@@ -415,6 +416,7 @@ end
         while integ.t < 3
             step!(integ)
         end
+        @test integ.cache.restart_at_tstop
         reinit!(integ)
         @test !integ.cache.restart_at_tstop
 
