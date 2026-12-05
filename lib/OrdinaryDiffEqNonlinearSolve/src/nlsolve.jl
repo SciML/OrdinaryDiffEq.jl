@@ -6,68 +6,136 @@
 # displacement as a perfect solve (`ndz < 1e-5` on the first iteration, `η·ndz ≈ 0 < κ` on
 # later ones) and accept the stage with no correction applied.
 #
-# An unchanged inner iterate can still be an unsolved stage. A conditioned residual can vanish
-# while the raw residual remains nonzero. `stalled_inner_step` also flags displacements below
-# roundoff when the inner residual stops improving.
-_uninformative_step(nlsolver, integrator, ndz) = false
-function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, ndz)
+# Two disjoint symptoms. An exactly unmoved iterate from a cache that has not terminated has
+# decided nothing yet (a cache that terminated at zero displacement either reached the root
+# exactly or failed, and `compute_step!` turns failures into `Inf`). A displacement that is
+# merely below roundoff is not self-evidently either, so `compute_step!` puts the question to
+# the residual — see `stalled_inner_step`.
+_uninformative_step(nlsolver, ndz) = false
+function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
     nlcache = nlsolver.cache.cache
     # A no-init cache is `solve!`-driven, so it has no trial-step state to reject (and no
     # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
     # complete inner solve returned the iterate unchanged, which is genuine convergence.
     nlcache isa NonlinearSolveNoInitCache && return false
-    unmoved = iszero(ndz) && (!check_div(nlsolver) || NonlinearSolveBase.not_terminated(nlcache))
-    (unmoved || nlsolver.cache.stalled) || return false
-    return check_div(nlsolver) || !_current_stage_at_roundoff(nlsolver, integrator)
+    return (iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)) ||
+        nlsolver.cache.stalled
 end
 
 """
-    _current_stage_at_roundoff(nlsolver, integrator) -> Bool
+    exhausted_stage_solved(nlsolver, integrator, ndz) -> Bool
 
-Whether the raw stage residual is consistent with roundoff in the stage arithmetic.
-The Newton correction must also fit each component's tolerance and roundoff allowance.
+Whether the iterate left by an exhausted iteration budget solves the stage equation. The next
+Newton correction estimates its error, so every component of that correction must fit within
+the nonlinear tolerance or the roundoff of the terms that form the stage. `ndz` is the norm of
+the last step taken, from which the contraction rate `θ` follows.
 """
-function _current_stage_at_roundoff(nlsolver, integrator)
+function exhausted_stage_solved(nlsolver, integrator, ndz)
+    # Every iteration of a no-init cache is a complete inner solve that succeeded.
+    nlsolver.cache.cache isa NonlinearSolveNoInitCache && return true
+    # A final step vetoed by `_uninformative_step` has not reached `z` yet.
+    apply_step!(nlsolver, integrator)
+    dz = newton_correction(nlsolver, integrator)
+    dz === nothing && return false
+    (; z, tmp, γ, κ, method) = nlsolver
+    (; uprev, t, opts) = integrator
+    (; abstol, reltol, internalnorm) = opts
+    isdae = integrator.f isa DAEFunction
+    u = _stage_of_z(nlsolver, integrator)
+    base = isdae ? get_dae_uprev(integrator, uprev) : tmp
+    nlstep_data = get_nlstep_data(integrator.f)
+    if nlstep_data !== nothing
+        idx = nlstep_data.u0perm
+        z, u, uprev, base = view(z, idx), view(u, idx), view(uprev, idx), view(base, idx)
+    end
+    ndznext = internalnorm(
+        calculate_residuals(dz, uprev, u, abstol, reltol, internalnorm, t), t
+    )
+    if has_special_newton_error(integrator.alg)
+        ndznext *= error_constant(integrator, alg_order(integrator.alg))
+    end
+    θ = iszero(ndznext) ? zero(ndznext) : ndznext / ndz
+    slack = κ * max(zero(θ), one(θ) - θ)
+    z_is_stage = !isdae && method === COEFFICIENT_MULTISTEP
+    scale = isdae || z_is_stage ? one(γ) : γ
+    terms = z_is_stage ? abs.(z) : abs.(base) .+ abs.(scale .* z)
+    tolerance = abstol .+ reltol .* max.(internalnorm.(uprev, t), internalnorm.(u, t))
+    return all(
+        abs.(scale .* dz) .<= roundoff_level(real(eltype(u))) .* terms .+ slack .* tolerance
+    )
+end
+
+# The Newton correction at the current iterate, or `nothing` when the linear system has no
+# solution. A globalized or quasi-Newton inner solver holds no factorized stage Jacobian, so a
+# plain Newton iteration on the same equation supplies it.
+function newton_correction(nlsolver, integrator)
     nlcache = nlsolver.cache.cache
-    f = integrator.f
-    if get_nlstep_data(f) !== nothing
+    if takes_newton_steps(nlcache)
         sync_inner_residual!(nlcache)
-        return iszero(get_fu(nlcache))
+        fu = get_fu(nlcache)
+    else
+        nlcache = plain_newton_cache(nlsolver, integrator)
+        fu = copy(get_fu(nlcache))
+        step!(nlcache)
     end
-    z = get_u(nlcache)
-    residual, ustep, state_scale = _stage_residual(nlsolver, integrator, z)
-    iszero(residual) && return true
-    all(isfinite, residual) || return false
-    isdae = f isa DAEFunction
-    (isdae || f isa SciMLBase.ODEFunction) || return false
-    γΔt = residual_to_z_scale(nlsolver, isdae)
-    # `nlsolve!` retries a failure on a stale `J` with a fresh one, which settles this more cheaply.
-    tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
-    W = _stage_jacobian(nlsolver, integrator, z, residual, ustep, γΔt)
-    if W === nothing
-        return !isdae && get_mass_matrix(f) === I && _stage_at_roundoff(z, residual, γΔt)
+    inner_solve_failed(nlcache) && return nothing
+    iszero(fu) && return zero(fu)
+    b = _vec(fu)
+    J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
+    linsolve = get_linear_cache(nlcache)
+    dz = if linsolve === nothing
+        J \ b
+    else
+        # Normalized so that an iterative solver's absolute tolerance cannot end it at zero.
+        bnorm = maxabs(b)
+        linsolve.b = b ./ bnorm
+        linsolve.u = zero(linsolve.u)
+        solve!(linsolve).u .* bnorm
     end
-    scale = isdae || nlsolver.method === COEFFICIENT_MULTISTEP ? one(nlsolver.γ) : abs(nlsolver.γ)
-    roundoff = roundoff_level(real(eltype(ustep))) .* state_scale
-    correction = _stage_roundoff_correction(W, residual, roundoff, scale, nlsolver, integrator)
-    correction === nothing && return false
-    (; abstol, reltol, internalnorm) = integrator.opts
-    t = integrator.t
-    tolerance = abstol .+ reltol .* max.(internalnorm.(integrator.uprev, Ref(t)), internalnorm.(ustep, Ref(t)))
-    return all(isfinite, correction) && all(abs.(scale .* correction) .<= roundoff .+ tolerance)
+    integrator.stats.nsolve += 1
+    all(isfinite, dz) || return nothing
+    # A singular system can come back as a least-squares solution that leaves `fu` in place.
+    Jdz = b isa Union{Number, StaticArray} ? J * dz : mul!(similar(b), J, dz)
+    maxabs(Jdz .- b) <= maxabs(b) / 2 || return nothing
+    return _restructure_state(fu, dz)
 end
 
-function _stage_at_roundoff(u::Number, fu::Number, γΔt)
-    residual = γΔt * fu
-    scale = max(abs(u), abs(u + residual))
-    return isfinite(scale) && abs(residual) <= roundoff_level(typeof(abs(u))) * scale
+function takes_newton_steps(nlcache)
+    alg = nlcache.alg
+    return alg isa GeneralizedFirstOrderAlgorithm && alg.descent isa NewtonDescent &&
+        alg.linesearch isa Union{Missing, Nothing} &&
+        alg.trustregion isa Union{Missing, Nothing}
 end
 
-_stage_at_roundoff(u, fu, γΔt) = all(_stage_at_roundoff.(u, fu, Ref(γΔt)))
-
-_is_stepped_inner_solver(nlsolver) = false
-function _is_stepped_inner_solver(nlsolver::NLSolver{<:NonlinearSolveAlg})
-    return !(nlsolver.cache.cache isa NonlinearSolveNoInitCache)
+function plain_newton_cache(nlsolver::NLSolver{<:Any, iip}, integrator) where {iip}
+    (; z, tmp, γ, α, method, cache) = nlsolver
+    (; f, p, dt, uprev) = integrator
+    (; ustep, tstep, k, invγdt) = cache
+    nlstep_data = get_nlstep_data(f)
+    prob = if nlstep_data !== nothing
+        nlprob = nlstep_data.nlprob
+        NonlinearProblem(nlprob.f, z[nlstep_data.u0perm], nlprob.p)
+    else
+        buffers = iip ? (ustep,) : ()
+        rates = iip ? (k,) : ()
+        params = if f isa DAEFunction
+            (tmp, buffers..., α, tstep, rates..., invγdt, p, get_dae_uprev(integrator, uprev), f)
+        else
+            (tmp, buffers..., γ, α, tstep, rates..., invγdt, method, p, dt, f)
+        end
+        NonlinearProblem(cache.prob.f, copy(z), params)
+    end
+    inner = cache.cache.alg
+    autodiff = hasproperty(inner, :autodiff) ? inner.autodiff : nothing
+    alg = _nlalg_with_linsolve(
+        NewtonRaphson(; autodiff), unwrap_alg(integrator, true).linsolve
+    )
+    uT = real(eltype(z))
+    return init(
+        prob, alg; verbose = integrator.opts.verbose.nonlinear_verbosity,
+        abstol = zero(uT), reltol = zero(uT), termination_condition = _inner_termination(),
+        linsolve_kwargs = (; abstol = _inner_lintol(uT), reltol = _inner_lintol(uT))
+    )
 end
 
 """
@@ -184,9 +252,14 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    wrapped = nlsolver.alg isa NonlinearSolveAlg
-    complete_inner = wrapped && !_is_stepped_inner_solver(nlsolver)
-    nlsolver.status = (check_div′ || wrapped) ? Divergence : Convergence
+    # `VerySlowConvergence` marks a wrapped solve that spends its budget without a verdict.
+    nlsolver.status = if check_div′
+        Divergence
+    elseif nlsolver.alg isa NonlinearSolveAlg
+        VerySlowConvergence
+    else
+        Convergence
+    end
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
@@ -220,7 +293,7 @@ function nlsolve!(
             break
         end
 
-        if _uninformative_step(nlsolver, integrator, ndz)
+        if _uninformative_step(nlsolver, ndz)
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
                 integrator.opts.verbose, :newton_convergence
@@ -281,10 +354,6 @@ function nlsolve!(
         end
 
         apply_step!(nlsolver, integrator)
-        if complete_inner && !check_div′
-            nlsolver.status = Convergence
-            nlsolver.nfails = 0
-        end
 
         # check for convergence
         η = SciMLBase.value(θ / (1 - θ))
@@ -304,11 +373,7 @@ function nlsolve!(
             )
         )
         if (iter == 1 && ndz < 1.0e-5) ||
-                (check_η_convergence && η >= zero(η) && η * ndz < κ) ||
-                (
-                iter == maxiters && !check_div′ && _is_stepped_inner_solver(nlsolver) &&
-                    _current_stage_at_roundoff(nlsolver, integrator)
-            )
+                (check_η_convergence && η >= zero(η) && η * ndz < κ)
             @SciMLMessage(
                 lazy"Newton iteration converged in $(iter) iterations: η = $(η), ndz = $(ndz)",
                 integrator.opts.verbose, :newton_iterations
@@ -316,6 +381,16 @@ function nlsolve!(
             nlsolver.status = Convergence
             nlsolver.nfails = 0
             break
+        end
+    end
+
+    if nlsolver.status == VerySlowConvergence
+        if maxiters > 0 && exhausted_stage_solved(nlsolver, integrator, ndz)
+            nlsolver.status = Convergence
+            nlsolver.nfails = 0
+        else
+            nlsolver.status = Divergence
+            nlsolver.nfails += 1
         end
     end
 

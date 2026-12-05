@@ -91,3 +91,21 @@ end
         @test excess[2] <= excess[1] + 0.25
     end
 end
+
+@testset "an exhausted stage is judged with the linearization it already has" begin
+    JCALLS[] = 0
+    nsteps = 20
+    prob = ODEProblem(
+        ODEFunction(lin!; jac = (J, u, p, t) -> (JCALLS[] += 1; J .= LINJAC; nothing)),
+        [1.0, 1.0], (0.0, 2.5)
+    )
+    alg = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(
+            NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1, check_div = false
+        )
+    )
+    sol = solve(prob, alg; adaptive = false, dt = 0.125)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ([1 0; 0 1] - 0.125 * LINJAC)^-nsteps * [1.0, 1.0]
+    @test JCALLS[] == sol.stats.njacs == nsteps
+end

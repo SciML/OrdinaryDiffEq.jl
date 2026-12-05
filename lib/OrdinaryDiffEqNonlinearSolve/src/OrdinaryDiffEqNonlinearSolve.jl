@@ -18,7 +18,8 @@ import DiffEqBase: OrdinaryDiffEqTag, calculate_residuals, calculate_residuals!,
 import ConstructionBase
 import PreallocationTools: DiffCache, get_tmp
 using SimpleNonlinearSolve: SimpleTrustRegion, SimpleGaussNewton
-using NonlinearSolve: FastShortcutNonlinearPolyalg, FastShortcutNLLSPolyalg, NewtonRaphson
+using NonlinearSolve: FastShortcutNonlinearPolyalg, FastShortcutNLLSPolyalg, NewtonRaphson,
+    GeneralizedFirstOrderAlgorithm
 using SciMLPublic: @public
 # The operator Jacobian path is implemented in NonlinearSolveBase and needs its own floor.
 import NonlinearSolveBase
@@ -29,13 +30,13 @@ import NonlinearSolveBase
 # `.stats` and `not_terminated` are all off-limits and it can only be driven by `solve!`.
 using NonlinearSolveBase:
     ArcLengthContinuation, HomotopyPolyAlgorithm, HomotopySweep, KantorovichHomotopy,
-    NonlinearSolveNoInitCache,
+    NonlinearSolveNoInitCache, NewtonDescent,
     get_linear_cache, get_u, get_fu
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 import FastClosures: @closure
 using LinearAlgebra: UniformScaling, UpperTriangular, givens, cond, dot, lmul!, axpy!,
-    I, rmul!, norm, mul!, ldiv!, lu, issuccess
+    I, rmul!, norm, mul!, ldiv!
 import LinearAlgebra
 import ArrayInterface: ArrayInterface
 import LinearSolve
@@ -49,14 +50,14 @@ import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
 
 import OrdinaryDiffEqCore: default_nlsolve
 
-using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
+using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!, unwrap_alg,
     AbstractNLSolverAlgorithm, AbstractNLSolverCache,
     AbstractNLSolver, NewtonAlgorithm,
     DAEAlgorithm,
     has_special_newton_error,
     TryAgain, DIRK, COEFFICIENT_MULTISTEP,
     Convergence,
-    Divergence, NLStatus,
+    Divergence, VerySlowConvergence, NLStatus,
     MethodType, error_constant,
     resize_J_W!, alg_autodiff,
     find_algebraic_vars_eqs

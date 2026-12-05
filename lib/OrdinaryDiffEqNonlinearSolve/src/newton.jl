@@ -271,28 +271,9 @@ function initialize!(
     return nothing
 end
 
-function _nlsolvealg_jacobian!(J, nlcache, integrator, u, tstep)
-    (; uf, jac_config, du1) = nlcache
-    (; f, p, alg) = integrator
-    if SciMLBase.has_jac(f)
-        f.jac(J, u, p, tstep)
-    elseif uf !== nothing
-        uf.f = nlsolve_f(f, alg)
-        uf.t = tstep
-        if !(p isa SciMLBase.NullParameters)
-            uf.p = p
-        end
-        jacobian!(J, uf, u, du1, integrator, jac_config)
-    end
-    # `calc_J!` is bypassed here, so this is the only place the reused-`W`
-    # path can record a Jacobian evaluation.
-    integrator.stats.njacs += 1
-    return J
-end
-
 function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = true)
-    (; J, W) = nlcache
-    (; f, p, uprev) = integrator
+    (; J, W, uf, jac_config, du1) = nlcache
+    (; f, p, uprev, alg) = integrator
     mass_matrix = f.mass_matrix
     if W isa AbstractSciMLOperator && !is_split_W(W)
         # Matrix-free reused W: refresh its state and gamma in place; its own `mul!`
@@ -303,7 +284,19 @@ function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = tr
         # A split `W` reaches here too: `J` is its own `W.J`, and `jacobian2W!` on a
         # `WOperator` only writes `gamma`.
         if new_jac
-            _nlsolvealg_jacobian!(J, nlcache, integrator, uprev, tstep)
+            if SciMLBase.has_jac(f)
+                f.jac(J, uprev, p, tstep)
+            elseif uf !== nothing
+                uf.f = nlsolve_f(f, alg)
+                uf.t = tstep
+                if !(p isa SciMLBase.NullParameters)
+                    uf.p = p
+                end
+                jacobian!(J, uf, uprev, du1, integrator, jac_config)
+            end
+            # `calc_J!` is bypassed here, so this is the only place the reused-`W`
+            # path can record a Jacobian evaluation.
+            integrator.stats.njacs += 1
             # A solver caching a reduction of `J` cannot see an in-place write.
             mark_jacobian_updated!(W)
         end
@@ -483,133 +476,6 @@ function residual_to_z_scale(nlsolver, isdae)
     (; α, cache, method) = nlsolver
     return (isdae || method === COEFFICIENT_MULTISTEP) ? inv(α * cache.invγdt) :
         inv(cache.invγdt)
-end
-
-function _stage_state_scale(tmp, γ, z, method)
-    return method === COEFFICIENT_MULTISTEP ? abs.(z) : abs.(tmp) .+ abs.(γ .* z)
-end
-
-function _stage_residual(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, z)
-    (; tmp, γ, α, method, cache) = nlsolver
-    (; p, dt, f) = integrator
-    integrator.stats.nf += 1
-    if f isa DAEFunction
-        uprev = get_dae_uprev(integrator, integrator.uprev)
-        residual, ustep = _compute_rhs(tmp, α, cache.tstep, cache.invγdt, p, uprev, f, z)
-        return residual, ustep, abs.(uprev) .+ abs.(z)
-    end
-    residual, ustep = _compute_rhs(tmp, γ, α, cache.tstep, cache.invγdt, method, p, dt, f, z)
-    return residual, ustep, _stage_state_scale(tmp, γ, z, method)
-end
-
-function _stage_residual(nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, z)
-    (; tmp, γ, α, method, cache) = nlsolver
-    (; p, dt, f) = integrator
-    integrator.stats.nf += 1
-    if f isa DAEFunction
-        uprev = get_dae_uprev(integrator, integrator.uprev)
-        _, ustep = _compute_rhs!(
-            tmp, cache.k, cache.ustep, α, cache.tstep, cache.dz, cache.invγdt, p, uprev, f, z
-        )
-        return cache.dz, ustep, abs.(uprev) .+ abs.(z)
-    end
-    residual = cache.dz
-    _, ustep = _compute_rhs!(
-        tmp, residual, cache.ustep, γ, α, cache.tstep, cache.k, cache.invγdt,
-        method, p, dt, f, z
-    )
-    return residual, ustep, _stage_state_scale(tmp, γ, z, method)
-end
-
-function _stage_jacobian(
-        nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, z, residual, ustep, γΔt
-    )
-    (; tmp, γ, α, method, cache) = nlsolver
-    (; p, dt, f) = integrator
-    nlp_params = if f isa DAEFunction
-        uprev = get_dae_uprev(integrator, integrator.uprev)
-        (tmp, α, cache.tstep, cache.invγdt, p, uprev, f)
-    else
-        (tmp, γ, α, cache.tstep, cache.invγdt, method, p, dt, f)
-    end
-    prob = NonlinearProblem(cache.prob.f, z, nlp_params)
-    linsolve = get_linear_cache(cache.cache)
-    return _raw_stage_jacobian(prob, residual, cache.cache, linsolve === nothing ? nothing : linsolve.alg)
-end
-
-function _stage_jacobian(
-        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, z, residual, ustep, γΔt
-    )
-    (; tmp, γ, α, method, cache) = nlsolver
-    (; p, dt, f) = integrator
-    mass_matrix = get_mass_matrix(f)
-    if cache.J isa AbstractMatrix && !(mass_matrix isa AbstractSciMLOperator)
-        J = _nlsolvealg_jacobian!(copy(cache.J), cache, integrator, ustep, cache.tstep)
-        return J - mass_matrix * inv(γΔt)
-    elseif cache.W isa AbstractSciMLOperator
-        W = deepcopy(cache.W)
-        update_coefficients!(W, ustep, p, cache.tstep; gamma = γΔt)
-        return W
-    end
-
-    (f isa DAEFunction || cache.precondition !== nothing) || return nothing
-    nlp_params = if f isa DAEFunction
-        uprev = get_dae_uprev(integrator, integrator.uprev)
-        (tmp, copy(ustep), α, cache.tstep, copy(cache.k), cache.invγdt, p, uprev, f)
-    else
-        (tmp, copy(ustep), γ, α, cache.tstep, copy(cache.k), cache.invγdt, method, p, dt, f)
-    end
-    prob = NonlinearProblem(cache.prob.f, z, nlp_params)
-    return _raw_stage_jacobian(prob, residual, cache.cache, nothing)
-end
-
-function _raw_stage_jacobian(prob, residual, nlcache, linsolve)
-    (; alg, stats) = nlcache
-    hasproperty(alg, :autodiff) || return nothing
-    autodiff = NonlinearSolveBase.select_jacobian_autodiff(prob, alg.autodiff)
-    jvp_autodiff = hasproperty(alg, :jvp_autodiff) ? alg.jvp_autodiff : nothing
-    vjp_autodiff = hasproperty(alg, :vjp_autodiff) ? alg.vjp_autodiff : nothing
-    if linsolve !== nothing && !NonlinearSolveBase.needs_concrete_A(linsolve)
-        jvp_autodiff = NonlinearSolveBase.select_forward_mode_autodiff(prob, jvp_autodiff)
-        vjp_autodiff = NonlinearSolveBase.select_reverse_mode_autodiff(prob, vjp_autodiff)
-    end
-    jacobian_cache = NonlinearSolveBase.construct_jacobian_cache(
-        prob, alg, prob.f, residual; stats, autodiff, linsolve, jvp_autodiff, vjp_autodiff
-    )
-    return jacobian_cache(prob.u0)
-end
-
-function _stage_roundoff_correction(W, residual, roundoff, scale, nlsolver, integrator)
-    bound = abs.(W) * _vec(roundoff)
-    all(isfinite, bound) && all(abs.(scale .* _vec(residual)) .<= bound) || return nothing
-    return _stage_correction(W, residual)
-end
-
-function _stage_roundoff_correction(
-        W::AbstractSciMLOperator, residual, roundoff, scale, nlsolver, integrator
-    )
-    linsolve = get_linear_cache(nlsolver.cache.cache)
-    linsolve === nothing && return nothing
-    rhs = _vec(residual)
-    reltol = _inner_lintol(eltype(rhs))
-    sol = solve(
-        LinearProblem(W, rhs, linsolve.p; u0 = zero(rhs)), linsolve.alg;
-        abstol = zero(reltol), reltol, verbose = integrator.opts.verbose.linear_verbosity
-    )
-    integrator.stats.nsolve += 1
-    SciMLBase.successful_retcode(sol.retcode) || return nothing
-    # A correction within the roundoff box implies the corresponding residual bound
-    # without forming the matrix of the operator. Check the linear defect in each row.
-    all(abs.(scale .* sol.u) .<= _vec(roundoff)) || return nothing
-    defect = mul!(similar(rhs), W, sol.u) .- rhs
-    return all(abs.(defect) .<= reltol .* abs.(rhs)) ? _reshape(sol.u, axes(residual)) : nothing
-end
-
-_stage_correction(W::Number, residual) = residual / W
-function _stage_correction(W, residual)
-    factorization = lu(W; check = false)
-    issuccess(factorization) || return nothing
-    return _reshape(factorization \ _vec(residual), axes(residual))
 end
 
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)

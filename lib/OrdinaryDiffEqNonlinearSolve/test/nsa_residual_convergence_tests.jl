@@ -366,3 +366,45 @@ end
         @test sol.u[end] == 1.0
     end
 end
+
+@testset "An accurate stage survives cancellation in its right-hand side" begin
+    rhs(u, B, t) = (B + 1) .- (B .+ 2 .* u)
+    rhs!(du, u, B, t) = (du .= rhs(u, B, t); nothing)
+    abstol, reltol, κ = 1.0e-10, 1.0e-8, 1 / 100
+    @testset "iip = $(f === rhs!), B = $B" for f in (rhs, rhs!), B in (0.0, 1.0e2, 1.0e4, 1.0e5)
+        alg = ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoForwardDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(ODEProblem(f, [0.0], (0.0, 1.0), B), alg; adaptive = false, dt = 1.0, abstol, reltol)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test abs(only(sol.u[end]) - 1 / 3) < κ * (abstol + reltol / 3)
+    end
+end
+
+@testset "An accurate coupled stage converges with either linearization" begin
+    b = [0.0, 1.0, -1.0]
+    rhs(u, A, t) = A * u .+ b
+    rhs!(du, u, A, t) = (mul!(du, A, u); du .+= b; nothing)
+    v = [1.0, 2.0, -3.0] / sqrt(14.0)
+    w = [3.0, 0.0, 1.0] / sqrt(10.0)
+    H = (I - 2v * v') * (I - 2w * w')
+    abstol, reltol = 1.0e-10, 1.0e-8
+    @testset "iip = $(f === rhs!), rates = $rates, concrete = $concrete" for f in (rhs, rhs!),
+            rates in ([1.0, 10.0, 100.0], [1.0, 100.0, 10000.0]), concrete in (true, false)
+
+        A = -H * Diagonal(rates) * H'
+        linear = concrete ? (;) : (; concrete_jac = false, linsolve = KrylovJL_GMRES())
+        inner = NewtonRaphson(; autodiff = AutoForwardDiff(), concrete_jac = concrete ? nothing : false)
+        alg = ImplicitEuler(;
+            linear..., nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false)
+        )
+        sol = solve(ODEProblem(f, zeros(3), (0.0, 1.0), A), alg; adaptive = false, dt = 1.0, abstol, reltol)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        stage = Float64.((I - big.(A)) \ big.(b))
+        @test all(abs.(sol.u[end] .- stage) .<= abstol .+ reltol .* abs.(stage))
+    end
+end
