@@ -82,6 +82,7 @@ SparseArrays = "<0.0.1, 1, 2"
 StaticArrays = "1.9.18"
 Statistics = "<0.0.1, 1"
 Test = "<0.0.1, 1"
+Tracker = "0.2.39"
 StochasticDiffEqCore = "2"
 StochasticDiffEqHighOrder = "2"
 StochasticDiffEqIIF = "2"
@@ -122,6 +123,7 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+Tracker = "9f7883ad-71c0-57eb-9f7f-b5c9e6d3789c"
 
 [targets]
-test = ["AllocCheck", "DiffEqCallbacks", "DiffEqDevTools", "DiffEqNoiseProcess", "ForwardDiff", "JumpProcesses", "ImplicitDiscreteSolve", "LevyArea", "LinearSolve", "ModelingToolkit", "OrdinaryDiffEq", "OrdinaryDiffEqDifferentiation", "OrdinaryDiffEqRosenbrock", "Pkg", "Random", "RecursiveArrayTools", "ReverseDiff", "SciMLOperators", "SDEProblemLibrary", "SafeTestsets", "SciMLTesting", "SparseArrays", "Statistics", "StaticArrays", "Test", "SciMLLogging"]
+test = ["AllocCheck", "DiffEqCallbacks", "DiffEqDevTools", "DiffEqNoiseProcess", "ForwardDiff", "JumpProcesses", "ImplicitDiscreteSolve", "LevyArea", "LinearSolve", "ModelingToolkit", "OrdinaryDiffEq", "OrdinaryDiffEqDifferentiation", "OrdinaryDiffEqRosenbrock", "Pkg", "Random", "RecursiveArrayTools", "ReverseDiff", "SciMLOperators", "SDEProblemLibrary", "SafeTestsets", "SciMLTesting", "SparseArrays", "Statistics", "StaticArrays", "Test", "SciMLLogging", "Tracker"]
