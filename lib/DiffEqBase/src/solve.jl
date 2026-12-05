@@ -832,14 +832,12 @@ function _prepare_alg_and_problem(prob, alg, u0, p; kwargs...)
         return concrete, prepare_alg(alg, concrete.u0, concrete.p, concrete)
     end
     concrete = get_concrete_problem(prob, isadapt; alg, u0, p, kwargs..., defer_callback_erasure = Val(true))
-    opt_out = _callback_erasure_option(concrete, kwargs) === false
-    if !opt_out
+    # A raw false leaves callback erasure to the keyword merge with the prepared algorithm.
+    if _callback_erasure_option(concrete, kwargs) !== false
         concrete = _erase_problem_callback_types(concrete)
     end
     prepared = prepare_alg(alg, concrete.u0, concrete.p, concrete)
-    if _callback_erasure_enabled(concrete, kwargs, prepared) && opt_out
-        concrete = _erase_problem_callback_types(concrete)
-    end
+    _explicit_callback_erasure(concrete, kwargs, prepared)
     return concrete, prepared
 end
 
