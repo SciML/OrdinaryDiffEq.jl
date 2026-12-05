@@ -33,6 +33,78 @@ BDF methods are recommended for:
   - **`QNDF`**: Adaptive order quasi-constant timestep BDF, best general choice for large systems
   - **`FBDF`**: Fixed-leading coefficient BDF, often more efficient than QNDF
 
+## Matrix-free Krylov solves of DAEs
+
+For an in-place `DAEProblem`, `DImplicitEuler`, `DABDF2`, `DFBDF` and `DNordsieckBDF` with
+their default Newton solver apply the Newton matrix `∂F/∂u + (α/(γ h)) ∂F/∂du` without forming
+it when given a Krylov `linsolve` with `concrete_jac` unset or false, for example
+`DFBDF(; linsolve = KrylovJL_GMRES())`. The matrix is applied as a Jacobian-vector product
+with the selected `autodiff` backend (also when `DAEFunction.jvp` is supplied), the current
+step's `cj = α/(γ h)` is used at every stage, and `stats.njacs` stays zero. The `DAEFunction`
+fields `jac`, `jac_u`, `jac_du`, `vjp`, `Wfact`, `Wfact_t`, `jac_prototype`, `sparsity` and
+`colorvec` are not used for it (`jac` and `jac_prototype` still serve the DAE initialization);
+a SciMLOperator `jac_prototype` is not supported. Finite differences must be centered,
+`AutoFiniteDiff(; fdtype = Val(:central))`; other finite-difference backends throw an
+`ArgumentError`. A Krylov `linsolve` with `concrete_jac = true` or with an out-of-place
+`DAEProblem` throws an `ArgumentError`; `concrete_jac = true` with a factorization `linsolve`
+uses the assembled Newton matrix. Complex states are supported with
+`AutoFiniteDiff(; fdtype = Val(:central))` (ForwardDiff cannot differentiate complex numbers).
+
+The linear solves work as on the ODE Krylov path: without `precs` the error-weight
+preconditioner is installed, the tolerances are set the same way, and a linear solve that
+does not converge rejects the step. Before each Krylov solve, `precs` is refreshed against the
+unscaled Newton matrix when it is due, and the Newton system is then divided by the norm of
+its residual under the refreshed left preconditioner, applied as the Krylov backend applies it. The solver's absolute stopping floors therefore do not depend on the units
+of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14` and `1e-16`. A zero
+correction for a nonzero residual rejects the step.
+
+On the stiff Robertson DAE, use `AutoForwardDiff()` with `KrylovJL_BICGSTAB()`, or centered
+finite differences with `KrylovJL_GMRES()` when using tight tolerances.
+The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
+release with its tolerance update
+([LinearSolve.jl#1484](https://github.com/SciML/LinearSolve.jl/pull/1484)); earlier releases
+throw from `update_tolerances!`. IterativeSolvers' `bicgstabl` draws a random shadow residual
+and can break down on Robertson's DAE, throwing during its iteration.
+
+!!! warning "Badly row-scaled residuals"
+
+    The error-weight preconditioner scales the columns of the Newton matrix by the state
+    tolerances; it does not equilibrate the rows of `F`. Without a `precs` that does, rows of
+    `F` many orders of magnitude below the others are not resolved and the solve can return
+    `Success` with a wrong algebraic variable. For
+    `F = [1e16 (u₁ - 1 - t), u₂ - 1 - t]`, all variables algebraic, from `u = [1, 1]` with
+    `initializealg = NoInit()` over `(0, 1)` at the default tolerances,
+    `DFBDF(; linsolve = KrylovJL_GMRES())` returns `Success` with `u₂ ≈ 1.0` at `t = 1` (truth 2);
+    `KrylovJL_GMRES(precs = Returns((Diagonal([1e16, 1.0]), I)))` returns `[2.0, 2.0]`.
+
+When rejected steps drive the step size very small, `cj = α/(γ h)` scales the rows of the Newton
+matrix that contain `du` far above the algebraic rows, the same separation as a badly row-scaled
+`F`, even when `F` itself is of ordinary scale. The Newton iteration can then accept steps with
+a wrong `du` until the step size collapses, and the solve fails where a larger tolerance
+succeeds:
+
+```julia
+using OrdinaryDiffEqBDF, LinearSolve
+function F!(r, du, u, p, t)
+    r[1] = (du[1] + u[1]) * (1 + du[1]^2 + u[2]^2)
+    r[2] = u[2] - u[1]^2
+    return nothing
+end
+prob = DAEProblem(F!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
+solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-7, reltol = 1e-7).retcode  # Success
+solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
+solve(prob, DFBDF(); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
+```
+
+The exact solution is `[exp(-t), exp(-2t)]`; at `1e-7` the matrix-free solve is within `1e-8`
+of it. At `1e-8` the matrix-free solve stops near `t = 1e-28` and the assembled `DFBDF()` at
+`t = 0`.
+
+Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
+the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
+as `ldiv = false`, `M` or `atol`, are passed through and can return a wrong `Success`, as
+`ldiv = false` and `atol` also do on the ODE Krylov path.
+
 ## Optional FBDF time filtering
 
 `FBDF(time_filter = true)` adds embedded candidates to the fixed-coefficient

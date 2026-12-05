@@ -993,6 +993,8 @@ function build_nlsolver(
             else
                 (;)
             end
+            # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
+            matrix_free_dae = isdae && J isa AbstractSciMLOperator
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,
@@ -1001,8 +1003,9 @@ function build_nlsolver(
                 verbose = verbose.linear_verbosity
             )
 
-            # Build separated DAE Jacobian cache if applicable
-            if isdae
+            # Build separated DAE Jacobian cache if applicable. A matrix-free W never
+            # forms J_u or J_du.
+            if isdae && !matrix_free_dae
                 # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
                 J_du = similar(J)
                 if J_du isa AbstractSparseMatrix
