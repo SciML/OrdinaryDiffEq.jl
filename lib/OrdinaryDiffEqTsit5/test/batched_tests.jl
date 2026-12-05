@@ -131,6 +131,59 @@ end
         @test isapprox(vec(sol.u[end]), tf; atol = 8eps(Float64), rtol = 0)
     end
 
+    @testset "Targets stay inside each remaining interval" begin
+        t0, tf = [0.0, 1.0], [1.0, 0.0]
+        rhs_times = Vector{Float64}[]
+        function record_rhs!(du, u, p, t)
+            push!(rhs_times, copy(t.values))
+            return unit_rhs!(du, u, p, t)
+        end
+        prob = ODEProblem(record_rhs!, zeros(1, 2), (t0, tf))
+        message = ArgumentError("Active batch targets must advance toward the final time without passing it.")
+
+        for targets in ([2.0, 0.0], [1.0, -1.0], [0.0, 0.0], [1.0, NaN])
+            empty!(rhs_times)
+            @test_throws message init(prob, Tsit5(); targets)
+            @test isempty(rhs_times)
+        end
+
+        empty!(rhs_times)
+        function observe(integrator, accepted, targets)
+            targets[2] = -1.0
+            return nothing
+        end
+        @test_throws message solve(prob, Tsit5(); dt = 0.25, observer = observe)
+        @test !isempty(rhs_times)
+        @test all(times -> all(0 .<= times .<= 1), rhs_times)
+    end
+
+    @testset "Initial RHS failure is isolated to the flagged lane" begin
+        function guarded_rhs!(du, u, failed, t)
+            unit_rhs!(du, u, failed, t)
+            failed[1] |= iszero(t.values[1])
+            failed[3] |= iszero(t.values[3])
+            failed[1] && (du[1, 1] = 0)
+            return nothing
+        end
+
+        failed = falses(3)
+        active = trues(3)
+        t0 = zeros(3)
+        u0 = [2.0 3.0 4.0]
+        prob = ODEProblem(guarded_rhs!, u0, (t0, [1.0, 1.0, 0.0]), failed)
+        integrator = init(prob, Tsit5(); dt = 0.25, dtmin = 0.01, active, failed)
+        @test active == [false, true, false]
+        sol = solve!(integrator)
+        stats = batch_stats(integrator)
+        @test stats.retcode == [ReturnCode.InitialFailure, ReturnCode.Success, ReturnCode.Success]
+        @test stats.naccept[1] == stats.nreject[1] == 0
+        @test sol.retcode == ReturnCode.InitialFailure
+        @test sol.t[end] == [0.0, 1.0, 0.0]
+        @test sol.u[end][1] == u0[1]
+        @test sol.u[end][2] ≈ u0[2] + 1
+        @test sol.u[end][3] == u0[3]
+    end
+
     @testset "Snapshots and input validation" begin
         t0, tf = [0, 0], [0, 1]
         prob = ODEProblem(unit_rhs!, zeros(1, 2), (t0, tf); dt = [0.1, 0.2])

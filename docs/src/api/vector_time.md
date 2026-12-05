@@ -42,12 +42,16 @@ snapshots to access states at their recorded clocks.
 `Tsit5` supports in-place stepping with independent clocks. The optional
 `observer(integrator, accepted, targets)` runs after each trial. It can read
 accepted states from `integrator.uprev` and set the next physical stop for
-each accepted column in `targets`. The next stop must advance toward the
-endpoint and may equal it. `targets` defaults to a writable copy of `tends`.
+each accepted column in `targets`. For active columns, both the initial target
+and the target after each observer call must advance the current clock toward
+the endpoint and may equal it. `targets` defaults to a writable copy of `tends`.
 The optional `active` and `failed` masks are updated in place and may be shared
 with the right-hand side. The right-hand side receives the last accepted time
-for each inactive column. A step method can mark a failure in `failed` and set
-per-column errors with `set_EEst!`.
+for each inactive column. An active column marked in `failed` during the
+initial right-hand-side evaluation keeps its initial state and time and
+returns `ReturnCode.InitialFailure`. The other columns continue stepping.
+A step method can mark a failure in `failed` and set per-column errors with
+`set_EEst!`.
 
 ```@docs
 OrdinaryDiffEqCore.batch_stats

@@ -68,6 +68,12 @@ end
     return next_t > t ? prevfloat(next_t) : nextfloat(next_t)
 end
 
+function check_batch_targets(targets, t, tf, direction, active)
+    all(@. !active | ifelse(direction > 0, (t < targets) & (targets <= tf), (tf <= targets) & (targets < t))) ||
+        throw(ArgumentError("Active batch targets must advance toward the final time without passing it."))
+    return nothing
+end
+
 function loopheader!(integrator::VectorTimeIntegrator)
     (; active, failed, next_t, retcode) = integrator.controller_cache.lanes
     next = next_t.values
@@ -130,6 +136,7 @@ function loopfooter!(integrator::VectorTimeIntegrator)
         observer(integrator, accepted, targets)
         target_storage = integrator.tstop_target.values
         targets === target_storage || copyto!(target_storage, targets)
+        check_batch_targets(target_storage, t, tf, direction, active)
     end
     if integrator.opts.save_everystep && any(accepted) && (integrator.opts.save_end || any(active))
         save_batch!(integrator)
@@ -275,6 +282,8 @@ function init_vector_time(
     all(x -> isfinite(x) && x > 0, proposed) ||
         throw(ArgumentError("Initial batch step sizes must be finite and nonzero."))
     @. active = t != tf
+    target_storage = targets isa typeof(t) ? targets : copyto!(similar(t), targets)
+    check_batch_targets(target_storage, t, tf, direction, active)
     step = direction .* proposed
     fill!(failed, false)
     accepted = similar(active)
@@ -313,7 +322,6 @@ function init_vector_time(
     uprev = copy(u0)
     t_batch = BatchTime(t)
     dt_batch = BatchTime(step)
-    target_storage = targets isa typeof(t) ? targets : copyto!(similar(t), targets)
     tspan_end = BatchTime(tf)
     U = eltype(u)
     cache = alg_cache(
@@ -347,7 +355,11 @@ function init_vector_time(
         fsalfirst, fsallast, nothing, false, t_batch, nothing, nothing, nothing,
         nothing, nothing, nothing,
     )
-    any(active) && initialize!(integrator, cache)
+    if any(active)
+        initialize!(integrator, cache)
+        @. retcode = ifelse(active & failed, ReturnCode.InitialFailure, retcode)
+        @. active = active & !failed
+    end
 
     save_on && save_start && save_batch!(integrator)
     return integrator
