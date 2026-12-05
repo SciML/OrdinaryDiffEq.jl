@@ -4,3 +4,10 @@
 *.jl.*.mem
 Manifest.toml
 *.DS_Store
+.vscode
+profile.pb.gz
+.*.swp
+LocalPreferences.toml
+
+docs/build
+.claude/

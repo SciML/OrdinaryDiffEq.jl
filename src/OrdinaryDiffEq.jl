@@ -1,251 +1,142 @@
+"""
+    OrdinaryDiffEq
+
+OrdinaryDiffEq.jl provides ordinary differential-equation solvers and the
+common SciML interfaces needed to construct and solve ODE, DAE, and ensemble
+problems. Solver-author extension points are documented separately in the
+developer API.
+
+See the package documentation for installation instructions, solver selection,
+and the user-facing API.
+"""
 module OrdinaryDiffEq
 
-  using Reexport
-  @reexport using DiffEqBase
+# Load packages (no blanket @reexport)
 
-  using Logging
+# Import specific algorithms from OrdinaryDiffEqDefault's dependencies
+using OrdinaryDiffEqTsit5: Tsit5, AutoTsit5
+using OrdinaryDiffEqVerner: Vern6, Vern7, Vern8, Vern9,
+    AutoVern6, AutoVern7, AutoVern8, AutoVern9
+using OrdinaryDiffEqRosenbrock: Rosenbrock23, Rodas5P
+using OrdinaryDiffEqBDF: FBDF
 
-  using MuladdMacro, SparseArrays, FastClosures
+# Import ODE-relevant types from SciMLBase
+using SciMLBase: SciMLBase,
+    ODEProblem, ODEFunction, ODESolution,
+    SplitODEProblem, SplitFunction,
+    SecondOrderODEProblem, DynamicalODEProblem,
+    DAEProblem, DAEFunction, DAESolution, EnsembleProblem,
+    CallbackSet, ContinuousCallback, DiscreteCallback, VectorContinuousCallback,
+    ReturnCode, set_proposed_dt!,
+    remake, successful_retcode, reinit!, terminate!,
+    derivative_discontinuity!, add_tstop!, ODEAliasSpecifier
 
-  using LinearAlgebra
+using SciMLLogging: SciMLLogging
 
-  # Interfaces
-  import DiffEqBase: solve!, step!, initialize!, isadaptive
+"""
+    AutoDespecialize
 
-  # Internal utils
-  import DiffEqBase: ODE_DEFAULT_NORM, ODE_DEFAULT_ISOUTOFDOMAIN, ODE_DEFAULT_PROG_MESSAGE, ODE_DEFAULT_UNSTABLE_CHECK
+Use a stable dynamic parameter container so compiled solver code can be shared across
+different concrete parameter layouts. The original parameter is recovered at the SciML
+function call barrier.
+"""
+const AutoDespecialize = SciMLBase.AutoDespecialize
 
-  using DiffEqBase: DiffEqArrayOperator, DEFAULT_UPDATE_FUNC
+"""
+    AutoRespecialize
 
-  using DiffEqBase: TimeGradientWrapper, UJacobianWrapper, TimeDerivativeWrapper, UDerivativeWrapper
+Use the constrained non-dynamic parameter policy, which recovers the original concrete
+parameter type from an opaque container on supported solver paths.
+"""
+const AutoRespecialize = SciMLBase.AutoRespecialize
 
-  import RecursiveArrayTools: chain, recursivecopy!
+"""
+    AutoDePSpecialize
 
-  using UnPack, GenericSVD, ForwardDiff, RecursiveArrayTools,
-        DataStructures, FiniteDiff, ArrayInterface
+Deprecated alias for [`AutoRespecialize`](@ref).
+"""
+const AutoDePSpecialize = SciMLBase.AutoDePSpecialize
 
-  import ForwardDiff.Dual
+# Verbosity specifier owned by DiffEqBase (exported there). The umbrella package
+# imports and exports it directly so `verbose = DEVerbosity(...)` is reachable from
+# a plain `using OrdinaryDiffEq`.
+using DiffEqBase: DEVerbosity
 
-  using ExponentialUtilities
+# Import ADTypes for autodiff specification
+using ADTypes: ADTypes, AutoForwardDiff, AutoFiniteDiff, AutoSparse
 
-  using NLsolve
-  # Required by temporary fix in not in-place methods with 12+ broadcasts
-  # `MVector` is used by Nordsieck forms
-  import StaticArrays: SArray, MVector, SVector, @SVector, StaticArray
+# Import from OrdinaryDiffEqCore
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 
-  # Integrator Interface
-  import DiffEqBase: resize!,deleteat!,addat!,full_cache,user_cache,u_cache,du_cache,
-                     resize_non_user_cache!,deleteat_non_user_cache!,addat_non_user_cache!,
-                     terminate!,get_du, get_dt,get_proposed_dt,set_proposed_dt!,
-                     u_modified!,savevalues!,add_tstop!,add_saveat!,set_reltol!,
-                     set_abstol!, postamble!, last_step_failed,
-                     isautodifferentiable
+"""
+    Sequential() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-  using DiffEqBase: check_error!, @def, @.. , _vec, _reshape
+Use one thread for solver work that can otherwise be executed in parallel.
+This is the default threading option for deterministic execution.
+"""
+const Sequential = OrdinaryDiffEqCore.Sequential
 
-  using DiffEqBase: AbstractNLSolverAlgorithm, AbstractNLSolverCache, NLStatus
-  using DiffEqBase: nlsolve_f, qrdelete!, qradd!, build_jac_config, resize_jac_config!
-  using DiffEqBase: Convergence, Divergence
-  const TryAgain = DiffEqBase.SlowConvergence
+"""
+    BaseThreads() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-  import DiffEqBase: calculate_residuals, calculate_residuals!, unwrap_cache, @tight_loop_macros, islinear, timedepentdtmin
+Use Julia's built-in `Threads.@threads` for solver work that can be executed in
+parallel. The active Julia process must have more than one thread for this to
+provide parallelism.
+"""
+const BaseThreads = OrdinaryDiffEqCore.BaseThreads
 
-  import SparseDiffTools
-  import SparseDiffTools: matrix_colors, forwarddiff_color_jacobian!,
-                          forwarddiff_color_jacobian, ForwardColorJacCache,
-                          default_chunk_size, getsize
+"""
+    PolyesterThreads() <: OrdinaryDiffEqCore.AbstractThreadingOption
 
-  using MacroTools, Adapt
+Use Polyester.jl's low-overhead threaded execution for solver work that can be
+executed in parallel. Load `Polyester` before selecting this option.
+"""
+const PolyesterThreads = OrdinaryDiffEqCore.PolyesterThreads
 
-  const CompiledFloats = Union{Float32,Float64,
-    ForwardDiff.Dual{ForwardDiff.Tag{T,W},K,3} where {T,W<:Union{Float64,Float32},
-                                                        K<:Union{Float64,Float32}}}
+# Import from OrdinaryDiffEqDefault
+using OrdinaryDiffEqDefault: DefaultODEAlgorithm
 
-  include("misc_utils.jl")
-  include("algorithms.jl")
-  include("alg_utils.jl")
+import CommonSolve: init, solve, solve!, step!
 
-  include("nlsolve/type.jl")
-  include("nlsolve/utils.jl")
-  include("nlsolve/nlsolve.jl")
-  include("nlsolve/functional.jl")
-  include("nlsolve/newton.jl")
+# --- Exports ---
 
-  include("generic_rosenbrock.jl")
+# General Functions
+export solve, solve!, init, step!
 
-  include("caches/basic_caches.jl")
-  include("caches/low_order_rk_caches.jl")
-  include("caches/high_order_rk_caches.jl")
-  include("caches/low_storage_rk_caches.jl")
-  include("caches/ssprk_caches.jl")
-  include("caches/feagin_caches.jl")
-  include("caches/verner_caches.jl")
-  include("caches/sdirk_caches.jl")
-  include("caches/firk_caches.jl")
-  include("caches/kencarp_kvaerno_caches.jl")
-  include("caches/linear_caches.jl")
-  include("caches/linear_nonlinear_caches.jl")
-  include("caches/symplectic_caches.jl")
-  include("caches/rosenbrock_caches.jl")
-  include("caches/rkn_caches.jl")
-  include("caches/adams_bashforth_moulton_caches.jl")
-  include("caches/nordsieck_caches.jl")
-  include("caches/bdf_caches.jl")
-  include("caches/rkc_caches.jl")
-  include("caches/extrapolation_caches.jl")
-  include("caches/prk_caches.jl")
-  include("caches/pdirk_caches.jl")
-  include("caches/dae_caches.jl")
+# Problem types
+export ODEProblem, ODEFunction, ODESolution
+export SplitODEProblem, SplitFunction
+export SecondOrderODEProblem, DynamicalODEProblem
+export DAEProblem, DAEFunction, EnsembleProblem, DAESolution
 
-  include("tableaus/low_order_rk_tableaus.jl")
-  include("tableaus/high_order_rk_tableaus.jl")
-  include("tableaus/symplectic_tableaus.jl")
-  include("tableaus/verner_tableaus.jl")
-  include("tableaus/feagin_tableaus.jl")
-  include("tableaus/rosenbrock_tableaus.jl")
-  include("tableaus/sdirk_tableaus.jl")
-  include("tableaus/firk_tableaus.jl")
-  include("tableaus/rkn_tableaus.jl")
-  include("tableaus/rkc_tableaus.jl")
+# Callbacks
+export CallbackSet, ContinuousCallback, DiscreteCallback, VectorContinuousCallback
 
-  include("integrators/type.jl")
-  include("integrators/controllers.jl")
-  include("integrators/integrator_utils.jl")
-  include("cache_utils.jl")
-  include("integrators/integrator_interface.jl")
-  include("initialize_dae.jl")
-  include("wrappers.jl")
+# Utilities
+export ReturnCode, derivative_discontinuity!, add_tstop!, ODEAliasSpecifier
+export SciMLBase, SciMLLogging, remake, successful_retcode, reinit!, set_proposed_dt!, terminate!
 
-  include("perform_step/fixed_timestep_perform_step.jl")
-  include("perform_step/symplectic_perform_step.jl")
-  include("perform_step/rkn_perform_step.jl")
-  include("perform_step/split_perform_step.jl")
-  include("perform_step/linear_perform_step.jl")
-  include("perform_step/exponential_rk_perform_step.jl")
-  include("perform_step/explicit_rk_perform_step.jl")
-  include("perform_step/low_order_rk_perform_step.jl")
-  include("perform_step/high_order_rk_perform_step.jl")
-  include("perform_step/verner_rk_perform_step.jl")
-  include("perform_step/feagin_rk_perform_step.jl")
-  include("perform_step/low_storage_rk_perform_step.jl")
-  include("perform_step/ssprk_perform_step.jl")
-  include("perform_step/sdirk_perform_step.jl")
-  include("perform_step/kencarp_kvaerno_perform_step.jl")
-  include("perform_step/firk_perform_step.jl")
-  include("perform_step/rosenbrock_perform_step.jl")
-  include("perform_step/composite_perform_step.jl")
-  include("perform_step/adams_bashforth_moulton_perform_step.jl")
-  include("perform_step/nordsieck_perform_step.jl")
-  include("perform_step/bdf_perform_step.jl")
-  include("perform_step/rkc_perform_step.jl")
-  include("perform_step/extrapolation_perform_step.jl")
-  include("perform_step/prk_perform_step.jl")
-  include("perform_step/pdirk_perform_step.jl")
-  include("perform_step/dae_perform_step.jl")
+# Verbosity
+export DEVerbosity
 
-  include("dense/generic_dense.jl")
-  include("dense/interpolants.jl")
-  include("dense/rosenbrock_interpolants.jl")
-  include("dense/stiff_addsteps.jl")
-  include("dense/low_order_rk_addsteps.jl")
-  include("dense/verner_addsteps.jl")
-  include("dense/high_order_rk_addsteps.jl")
+# Specialization levels
+export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
 
-  include("derivative_utils.jl")
-  include("nordsieck_utils.jl")
-  include("adams_utils.jl")
-  include("bdf_utils.jl")
-  include("rkc_utils.jl")
-  include("derivative_wrappers.jl")
-  include("iterator_interface.jl")
-  include("constants.jl")
-  include("composite_solution.jl")
-  include("solve.jl")
-  include("initdt.jl")
-  include("interp_func.jl")
-  include("composite_algs.jl")
+# ADTypes
+export AutoForwardDiff, AutoFiniteDiff, AutoSparse
 
-  #General Functions
-  export solve, solve!, init, step!
+# Default algorithm
+export DefaultODEAlgorithm
 
-  export OrdinaryDiffEqAlgorithm
+# Widely-used algorithms
+export Tsit5, AutoTsit5
+export Vern6, Vern7, Vern8, Vern9, AutoVern6, AutoVern7, AutoVern8, AutoVern9
+export Rosenbrock23, Rodas5P
+export FBDF
 
-  #Callback Necessary
-  export addsteps!, ode_interpolant, terminate!, savevalues!, copyat_or_push!, isfsal
+# Reachable as `OrdinaryDiffEq.PolyesterThreads()`, the spelling v6 supported.
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Expr(:public, :Sequential, :BaseThreads, :PolyesterThreads))
+end
 
-  export constructDormandPrince
-
-  # Reexport the Alg Types
-
-  export FunctionMap, Euler, Heun, Ralston, Midpoint, RK4, ExplicitRK, OwrenZen3, OwrenZen4, OwrenZen5,
-         BS3, BS5, RK46NL, DP5, Tsit5, DP8, Vern6, Vern7, Vern8, TanYam7, TsitPap8,
-         Vern9, Feagin10, Feagin12, Feagin14, CompositeAlgorithm, Anas5, RKO65, FRK65, PFRK87, RKM
-
-  export SSPRK22, SSPRK33, KYKSSPRK42, SSPRK53, SSPRK53_2N1, SSPRK53_2N2, SSPRK53_H, SSPRK63, SSPRK73, SSPRK83, SSPRK43, SSPRK432,
-         SSPRKMSVS32, SSPRKMSVS43, SSPRK932, SSPRK54, SSPRK104
-
-  export ORK256, CarpenterKennedy2N54, SHLDDRK64, HSLDDRK64, DGLDDRK73_C, DGLDDRK84_C, DGLDDRK84_F, NDBLSRK124, NDBLSRK134, NDBLSRK144,
-         CFRLDDRK64, TSLDDRK74,SHLDDRK52,SHLDDRK_2N,
-         CKLLSRK43_2,CKLLSRK54_3C,CKLLSRK95_4S,CKLLSRK95_4C,CKLLSRK95_4M,
-         CKLLSRK54_3C_3R, CKLLSRK54_3M_3R, CKLLSRK54_3N_3R, CKLLSRK85_4C_3R, CKLLSRK85_4M_3R, CKLLSRK85_4P_3R,
-         CKLLSRK54_3N_4R, CKLLSRK54_3M_4R, CKLLSRK65_4M_4R, CKLLSRK85_4FM_4R, CKLLSRK75_4M_5R,
-         ParsaniKetchesonDeconinck3S32, ParsaniKetchesonDeconinck3S82,
-         ParsaniKetchesonDeconinck3S53, ParsaniKetchesonDeconinck3S173,
-         ParsaniKetchesonDeconinck3S94, ParsaniKetchesonDeconinck3S184,
-         ParsaniKetchesonDeconinck3S105, ParsaniKetchesonDeconinck3S205,
-         KYK2014DGSSPRK_3S2
-
-  export RadauIIA3, RadauIIA5
-
-  export ImplicitEuler, ImplicitMidpoint, Trapezoid, TRBDF2, SDIRK2, SDIRK22,
-         Kvaerno3, KenCarp3, Cash4, Hairer4, Hairer42, SSPSDIRK2, Kvaerno4,
-         Kvaerno5, KenCarp4, KenCarp47, KenCarp5, KenCarp58, ESDIRK54I8L2SA, SFSDIRK4, SFSDIRK5, CFNLIRK3, SFSDIRK6, SFSDIRK7, SFSDIRK8
-         Kvaerno5, KenCarp4, KenCarp5, ESDIRK54I8L2SA, SFSDIRK4, SFSDIRK5, CFNLIRK3, SFSDIRK6, SFSDIRK7, SFSDIRK8
-
-  export MagnusMidpoint, LinearExponential, MagnusLeapfrog, LieEuler, CayleyEuler, MagnusGauss4, MagnusNC6, MagnusGL6, MagnusGL8, MagnusNC8, MagnusGL4,
-         MagnusAdapt4, RKMK2, RKMK4, LieRK4, CG2, CG3
-
-  export Rosenbrock23, Rosenbrock32, RosShamp4, Veldd4, Velds4, GRK4T, GRK4A,
-         Ros4LStab, ROS3P, Rodas3, Rodas4, Rodas42, Rodas4P, Rodas5,
-         RosenbrockW6S4OS, ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3
-
-  export LawsonEuler, NorsettEuler, ETD1, ETDRK2, ETDRK3, ETDRK4, HochOst4, Exp4, EPIRK4s3A, EPIRK4s3B,
-         EPIRK5s3, EXPRB53s3, EPIRK5P1, EPIRK5P2, ETD2, Exprb32, Exprb43
-
-  export SymplecticEuler, VelocityVerlet, VerletLeapfrog, PseudoVerletLeapfrog,
-         McAte2, Ruth3, McAte3, CandyRoz4, McAte4, McAte42, McAte5,
-         CalvoSanz4, Yoshida6, KahanLi6, McAte8, KahanLi8, SofSpa10
-
-  export SplitEuler
-
-  export Nystrom4, Nystrom4VelocityIndependent, Nystrom5VelocityIndependent,
-         IRKN3, IRKN4, DPRKN6, DPRKN8, DPRKN12, ERKN4, ERKN5
-
-  export ROCK2, ROCK4, RKC, IRKC, ESERK4, ESERK5, SERK2
-
-  export AB3, AB4, AB5, ABM32, ABM43, ABM54
-
-  export VCAB3, VCAB4, VCAB5, VCABM3, VCABM4, VCABM5
-
-  export VCABM
-
-  export IMEXEuler, CNAB2, CNLF2
-
-  export AN5, JVODE, JVODE_Adams, JVODE_BDF
-
-  export ABDF2, QNDF1, QBDF1, QNDF2, QBDF2, QNDF, QBDF
-
-  export SBDF2, SBDF3, SBDF4
-
-  export MEBDF2
-
-  export AutoSwitch, AutoTsit5, AutoDP5,
-         AutoVern6, AutoVern7, AutoVern8, AutoVern9
-
-  export AitkenNeville, ExtrapolationMidpointDeuflhard, ExtrapolationMidpointHairerWanner, ImplicitEulerExtrapolation,
-         ImplicitDeuflhardExtrapolation, ImplicitHairerWannerExtrapolation, ImplicitEulerBarycentricExtrapolation
-
-  export KuttaPRK2p5, PDIRK44, DImplicitEuler, DABDF2
-
-  export ShampineCollocationInit, BrownFullBasicInit, NoInit
 end # module
