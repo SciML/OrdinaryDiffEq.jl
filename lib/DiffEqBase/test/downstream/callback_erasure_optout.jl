@@ -135,7 +135,7 @@ end
     )
     for (stored, setting, resolved) in cases
         wrapper = () -> DeferredForwardingWrapper(stored, !resolved)
-        @test DiffEqBase.merge_problem_kwargs(wrapper(); erase_callbacks = setting)[:erase_callbacks] === resolved
+        @test DiffEqBase.merge_problem_kwargs(wrapper(); alg = Tsit5(), erase_callbacks = setting)[:erase_callbacks] === resolved
         for run in (init, solve)
             cb = () -> run(wrapper(), Tsit5(); callback = callbacks, erase_callbacks = setting).opts.callback
             if resolved
@@ -278,11 +278,36 @@ end
 
 @testset "discrete wrapper consumes erasure keyword" begin
     discrete = DiscreteProblem((u, p, t) -> u, [1.0], (0.0, 1.0))
+    alg = StrictDiscreteAlg()
     for stored in ((;), (; erase_callbacks = false))
         wrapper = DiscreteChildWrapper(discrete, pairs(stored))
-        @test !haskey(DiffEqBase.merge_problem_kwargs(wrapper; erase_callbacks = false), :erase_callbacks)
+        @test !haskey(DiffEqBase.merge_problem_kwargs(wrapper; alg, erase_callbacks = false), :erase_callbacks)
         for run in (init, solve)
-            @test !run(wrapper, StrictDiscreteAlg(); save_everystep = false, erase_callbacks = false)
+            @test !run(wrapper, alg; save_everystep = false, erase_callbacks = false)
+            @test_throws ArgumentError run(wrapper, alg; erase_callbacks = :raw)
         end
     end
+end
+
+struct WrapperErasureOwningAlg <: SciMLBase.AbstractDEAlgorithm end
+DiffEqBase.solver_specific_kwargs(::WrapperErasureOwningAlg) = (:erase_callbacks,)
+
+function SciMLBase.__init(wrapper::DiscreteChildWrapper, ::WrapperErasureOwningAlg; kwargs...)
+    return DiffEqBase.merge_problem_kwargs(wrapper; kwargs...)[:erase_callbacks]
+end
+
+function SciMLBase.__solve(wrapper::DiscreteChildWrapper, alg::WrapperErasureOwningAlg; kwargs...)
+    return SciMLBase.__init(wrapper, alg; kwargs...)
+end
+
+@testset "jump wrapper preserves solver-owned erase_callbacks" begin
+    discrete = DiscreteProblem((u, p, t) -> u, [1.0], (0.0, 1.0))
+    wrapper = DiscreteChildWrapper(discrete, pairs((; erase_callbacks = false)))
+    @testset "$(nameof(run))" for run in (init, solve)
+        @test run(wrapper, WrapperErasureOwningAlg(); erase_callbacks = :raw) === :raw
+        @test run(wrapper, WrapperErasureOwningAlg(); erase_callbacks = nothing) === nothing
+        @test run(wrapper, WrapperErasureOwningAlg()) === false
+    end
+    @test DiffEqBase.merge_problem_kwargs(wrapper; erase_callbacks = :raw)[:erase_callbacks] === :raw
+    @test DiffEqBase.merge_problem_kwargs(wrapper; erase_callbacks = nothing)[:erase_callbacks] === nothing
 end

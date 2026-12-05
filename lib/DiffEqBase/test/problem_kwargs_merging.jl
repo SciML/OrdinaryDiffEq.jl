@@ -171,6 +171,10 @@ owning_hook(; erase_callbacks = :default, callback = nothing, kwargs...) = (eras
 SciMLBase.__init(::ODEProblem, ::ErasureOwningAlg; kwargs...) = owning_hook(; kwargs...)
 SciMLBase.__solve(::ODEProblem, ::ErasureOwningAlg; kwargs...) = owning_hook(; kwargs...)
 
+struct UnpreparedErasureAlg <: SciMLBase.AbstractODEAlgorithm end
+SciMLBase.isadaptive(::UnpreparedErasureAlg) = true
+DiffEqBase.prepare_alg(::UnpreparedErasureAlg, u0, p, prob) = ErasureOwningAlg()
+
 struct OwningSenseAlg end
 function SciMLBase._concrete_solve_adjoint(prob, alg, ::OwningSenseAlg, u0, p, originator; kwargs...)
     return owning_hook(; kwargs...)
@@ -190,6 +194,8 @@ end
     entry_points = (
         "init" => (prob; kwargs...) -> init(prob, alg; kwargs...),
         "solve" => (prob; kwargs...) -> solve(prob, alg; kwargs...),
+        "init with prepared alg" => (prob; kwargs...) -> init(prob, UnpreparedErasureAlg(); kwargs...),
+        "solve with prepared alg" => (prob; kwargs...) -> solve(prob, UnpreparedErasureAlg(); kwargs...),
         "init with alg keyword" => (prob; kwargs...) -> init(prob; alg, kwargs...),
         "solve with stored alg" => (prob; kwargs...) -> solve(remake(prob; kwargs = (; prob.kwargs..., alg)); kwargs...),
         "adjoint" => sensitivity(DiffEqBase._solve_adjoint),
@@ -217,4 +223,24 @@ end
     end
     merged = DiffEqBase.merge_problem_kwargs(problem(; erase_callbacks = :stored); alg)
     @test merged[:erase_callbacks] === :stored
+end
+
+struct ErasureDAEAlg{Prepared} <: SciMLBase.AbstractDAEAlgorithm end
+SciMLBase.isadaptive(::ErasureDAEAlg) = true
+DiffEqBase.prepare_alg(::ErasureDAEAlg{false}, u0, p, prob) = ErasureDAEAlg{true}()
+DiffEqBase.solver_specific_kwargs(::ErasureDAEAlg{true}) = (:erase_callbacks,)
+SciMLBase.__init(::DAEProblem, ::ErasureDAEAlg{true}; kwargs...) = owning_hook(; kwargs...)
+SciMLBase.__solve(::DAEProblem, ::ErasureDAEAlg{true}; kwargs...) = owning_hook(; kwargs...)
+
+@testset "prepared DAE algorithm owns erase_callbacks" begin
+    f = DAEFunction{false, SciMLBase.NoSpecialize}((du, u, p, t) -> du + u)
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    prob = DAEProblem(f, -1.0, 1.0, (0.0, 1.0); callback = cb, erase_callbacks = :stored)
+    @testset "$(nameof(run))" for run in (init, solve)
+        value, callback = run(prob, ErasureDAEAlg{false}(); erase_callbacks = :raw)
+        @test value === :raw
+        if VERSION >= v"1.12"
+            @test callback.continuous_callbacks isa Vector{Any}
+        end
+    end
 end
