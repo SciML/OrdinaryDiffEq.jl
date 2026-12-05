@@ -13,9 +13,12 @@ Construct an algorithm that solves delay differential equations by the method of
 where `alg` is an ODE algorithm from OrdinaryDiffEq.jl upon which the calculation of
 steps is based.
 
-If the algorithm is `constrained` only steps of size at most the minimal delay will be
-taken. If it is unconstrained, fixed-point iteration `fpsolve` is applied for step sizes
-that exceed the minimal delay.
+With `constrained = true`, the smallest nonzero constant lag sets the step limit.
+A fixed step from `t` is bounded in the integration direction by the rounded sum of `t` and the signed lag.
+For a deterministic fixed step, the stages use the difference between the selected endpoint and `t` as the step size.
+An adaptive step can exceed the lag by up to 100 floating-point spacings of `t` to end at a time stop.
+Fixed-point iteration `fpsolve` is applied to every step that needs the solution after the start of the step, for example a step longer than a dependent lag.
+`fpsolve` can be `NLFunctional()` or `NLAnderson()`.
 
 
 Citations:
