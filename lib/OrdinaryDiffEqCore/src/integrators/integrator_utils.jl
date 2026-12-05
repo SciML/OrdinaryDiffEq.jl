@@ -669,7 +669,7 @@ function _loopfooter!(integrator)
         integrator.last_stepfail = true
         integrator.accept_step = false
     elseif integrator.opts.adaptive
-        q = stepsize_controller!(integrator, integrator.alg)
+        stepsize_controller!(integrator, integrator.alg)
         integrator.isout = integrator.opts.isoutofdomain(integrator.u, integrator.p, ttmp)
         integrator.accept_step = (
             !integrator.isout &&
@@ -693,13 +693,7 @@ function _loopfooter!(integrator)
             dt_before_tstop = _dt_shortened_for_tstop(integrator)
             integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
 
-            dtnew = SciMLBase.value(
-                step_accept_controller!(
-                    integrator,
-                    integrator.alg,
-                    q
-                )
-            ) *
+            dtnew = SciMLBase.value(step_accept_controller!(integrator, integrator.alg)) *
                 oneunit(integrator.dt)
             if dt_before_tstop !== nothing
                 dtnew = _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)

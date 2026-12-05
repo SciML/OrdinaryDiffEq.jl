@@ -435,8 +435,8 @@ include("precompilation_setup.jl")
             :default_nlsolve, :DEOptions, :DIRK, :Divergence, :dt_required, :DummyController,
             :explicit_rk_docstring, :ExponentialAlgorithm, :FastConvergence, :finalize_step!, :gamma_default, :generic_solver_docstring,
             :get_current_adaptive_order, :get_current_alg_autodiff, :get_differential_vars, :get_EEst, :get_failfactor, :get_fsalfirstlast,
-            :get_fresh_jacobian, :get_gamma, :get_new_W_γdt_cutoff, :get_qmax, :get_qmax_first_step, :get_qmin, :get_qsteady_max,
-            :get_qsteady_min, :get_W, :GLM, :hermite_interpolant, :IController,
+            :get_fresh_jacobian, :get_gamma, :get_new_W_γdt_cutoff, :get_qmax, :get_qmax_first_step, :get_qmin, :get_dt_deadband_max,
+            :get_dt_deadband_min, :get_W, :GLM, :hermite_interpolant, :IController,
             :ImplicitSecondOrderAlgorithm, :increment_accept!, :increment_nf!, :increment_reject!, :InterpolationData, :isautoswitch,
             :is_composite_algorithm, :isdefaultalg, :isdiscretecache, :isdtchangeable, :isfirstcall,
             :isfirststage, :isfsal, :isimplicit, :isJcurrent, :is_mass_matrix_alg, :ismultistep,
@@ -467,7 +467,8 @@ include("precompilation_setup.jl")
             :has_special_newton_error, :has_stiff_interpolation, :alg_can_repeat_jac,
             :allows_null_u0, :isaposteriori, :isdiscretealg, :isdp8,
             :isesdirk, :isfirk, :isnewton, :only_diagonal_mass_matrix, :fsal_typeof,
-            :ssp_coefficient, :fac_default_gamma, :qsteady_max_default, :qsteady_min_default,
+            :ssp_coefficient, :fac_default_gamma, :dt_deadband_max_default, :dt_deadband_min_default,
+            :controller_order, :deprecated_qsteady,
             # Order / stepsize / autodiff-config accessors used across sublibs.
             :get_current_alg_order, :get_current_qmax, :get_chunksize, :_get_fdtype,
             :_get_fwd_chunksize, :_get_fwd_chunksize_int, :_fixup_ad, :diffdir,
@@ -497,7 +498,7 @@ include("precompilation_setup.jl")
             :initialize_tstops, :initialize_saveat, :initialize_d_discontinuities,
             # The two per-algorithm controller defaults that were left out of the
             # already-public rest of that family (qmin_default, qmax_default,
-            # gamma_default, qsteady_*_default, beta*_default); both are documented
+            # gamma_default, dt_deadband_*_default, beta*_default); both are documented
             # in docs/src/api/controllers.md and specialized by solver packages.
             :failfactor_default, :qmax_first_step_default,
             # Composite-cache hooks extended by StochasticDiffEqCore.

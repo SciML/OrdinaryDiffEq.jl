@@ -7,7 +7,7 @@ integrator as `integrator.opts`.
 # Fields
 
 - `abstol`, `reltol`, `internalnorm`, and `internalopnorm` control error tests.
-- `dtmin`, `dtmax`, `failfactor`, `force_dtmin`, `advance_to_tstop`, and
+- `dtmin`, `dtmax`, `force_dtmin`, `advance_to_tstop`, and
   `stop_at_next_tstop` control time-step selection.
 - `tstops`, `saveat`, `d_discontinuities`, and their corresponding caches manage
   scheduled times.
@@ -28,7 +28,7 @@ hooks. Application code should configure these options through `solve` or
     user-facing solver configuration type.
 """
 mutable struct DEOptions{
-        absType, relType, QT, tType, F1, F2, F3, F4, F5, F6,
+        absType, relType, tType, F1, F2, F3, F4, F5, F6,
         F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
         disccache, verbType, DType, StageLimiter, StepLimiter,
     }
@@ -37,7 +37,6 @@ mutable struct DEOptions{
     adaptive::Bool
     abstol::absType
     reltol::relType
-    failfactor::QT
     dtmax::tType
     dtmin::tType
     internalnorm::F1
@@ -75,49 +74,6 @@ mutable struct DEOptions{
     force_dtmin::Bool
     advance_to_tstop::Bool
     stop_at_next_tstop::Bool
-end
-
-# Legacy constructor for backwards compatibility with packages (e.g. DelayDiffEq)
-# that construct DEOptions without the delta, save_noise, stage_limiter!, and step_limiter!
-# fields and without the DType/StageLimiter/StepLimiter type parameters. Accepts 21 type
-# params and 46 positional args.
-function DEOptions{
-        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
-        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
-        disccache, verbType,
-    }(
-        maxiters, save_everystep, adaptive, abstol, reltol,
-        gamma, qmax, qmin, qsteady_max, qsteady_min, qoldinit,
-        failfactor, dtmax, dtmin, controller, internalnorm, internalopnorm,
-        save_idxs, tstops, saveat, d_discontinuities,
-        tstops_cache, saveat_cache, d_discontinuities_cache, userdata,
-        progress, progress_steps, progress_name, progress_message, progress_id,
-        timeseries_errors, dense_errors,
-        dense, save_on, save_start, save_end, save_discretes,
-        save_end_user, callback, isoutofdomain, unstable_check,
-        verbose, calck, force_dtmin, advance_to_tstop, stop_at_next_tstop,
-    ) where {
-        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
-        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
-        disccache, verbType,
-    }
-    return DEOptions{
-        absType, relType, QT, tType, Controller, F1, F2, F3, F4, F5, F6,
-        F7, tstopsType, discType, ECType, SType, MI, tcache, savecache,
-        disccache, verbType, typeof(nothing), typeof(trivial_limiter!),
-        typeof(trivial_limiter!),
-    }(
-        maxiters, save_everystep, adaptive, abstol, reltol,
-        gamma, qmax, qmin, qsteady_max, qsteady_min, qoldinit,
-        failfactor, dtmax, dtmin, controller, internalnorm, internalopnorm,
-        save_idxs, tstops, saveat, d_discontinuities,
-        tstops_cache, saveat_cache, d_discontinuities_cache, userdata,
-        progress, progress_steps, progress_name, progress_message, progress_id,
-        timeseries_errors, dense_errors,
-        nothing, trivial_limiter!, trivial_limiter!, dense, save_on, save_start, save_end,
-        false, save_discretes, save_end_user, callback, isoutofdomain, unstable_check,
-        verbose, calck, force_dtmin, advance_to_tstop, stop_at_next_tstop,
-    )
 end
 
 """

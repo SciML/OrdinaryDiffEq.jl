@@ -49,6 +49,7 @@ end
 
 mutable struct KantorovichTypeControllerCache{T, E, NLPType} <: AbstractControllerCache
     controller::KantorovichTypeController{OrdinaryDiffEqCore.CommonControllerOptions{T, NLPType}, T}
+    dt_factor::T
     EEst::E
 end
 
@@ -66,7 +67,7 @@ function OrdinaryDiffEqCore.setup_controller_cache(alg, cache, controller::Kanto
         QT(controller.Θreject), QT(controller.Θbar), QT(controller.γ), controller.strict,
     )
     T = QT
-    return KantorovichTypeControllerCache{T, E, eltype(disco_probs)}(resolved, oneunit(E))
+    return KantorovichTypeControllerCache{T, E, eltype(disco_probs)}(resolved, one(T), oneunit(E))
 end
 
 function OrdinaryDiffEqCore.stepsize_controller!(
@@ -81,15 +82,15 @@ function OrdinaryDiffEqCore.stepsize_controller!(
     (; qmin, qmax) = controller.basic
 
     Θ₀ = length(Θks) > 0 ? max(first(Θks), Θmin) : Θmin
-    q = clamp(γ * (g(Θbar) / (g(Θ₀)))^(1 / p), qmin, qmax)
+    cache.dt_factor = clamp(γ * (g(Θbar) / (g(Θ₀)))^(1 / p), qmin, qmax)
 
-    return q
+    return nothing
 end
 
 function OrdinaryDiffEqCore.step_accept_controller!(
-        integrator, cache::KantorovichTypeControllerCache, alg::IDSolve, q
+        integrator, cache::KantorovichTypeControllerCache, alg::IDSolve
     )
-    return q * integrator.dt
+    return cache.dt_factor * integrator.dt
 end
 
 function OrdinaryDiffEqCore.step_reject_controller!(
