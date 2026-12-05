@@ -4,7 +4,7 @@ using OrdinaryDiffEqNonlinearSolve: NLNewton
 using LinearSolve: GenericFactorization, LUFactorization
 using LinearAlgebra
 using SparseArrays
-using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init
+using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init, step!
 using Test
 
 # `jacobian2W!` forms W = J - M/dtgamma. With a scalar mass matrix it writes the
@@ -224,7 +224,8 @@ end
 end
 
 @testset "Compact sparse LU input" begin
-    for alg in (GenericFactorization(lu), LUFactorization())
+    for alg in (GenericFactorization(lu), LUFactorization(), LUFactorization(; check_pattern = false))
+        unchecked = alg isa LUFactorization && !alg.check_pattern
         n = 5
         J = spzeros(n, n)
         for i in 1:n
@@ -232,6 +233,7 @@ end
             i < n && (J[i, i + 1] = 1.0; J[i + 1, i] = 1.0)
         end
         W = copy(J)
+        mass_matrix = Diagonal(ones(n))
         b = collect(1.0:n)
         cache = init(
             LinearProblem(W, b), alg;
@@ -243,23 +245,32 @@ end
         compact_rows = nothing
         compact_values = nothing
         last_coupling = nothing
+        symbolic = nothing
+        active_nnz = 0
         for coupling in (0.0, 0.0, 1.0, 2.0, 0.0)
             for i in 1:(n - 1)
                 J[i, i + 1] = coupling
             end
-            OrdinaryDiffEqDifferentiation.jacobian2W!(W, I, 0.5, J)
+            OrdinaryDiffEqDifferentiation.jacobian2W!(W, mass_matrix, 0.5, J)
             result = OrdinaryDiffEqDifferentiation.dolinsolve(
-                nothing, cache; A = W, b, factorization_workspace = compact
+                nothing, cache; A = W, b, mass_matrix, factorization_workspace = compact
             )
             @test rowvals(W) == full_rows
             @test [collect(nzrange(W, j)) for j in 1:n] == full_ranges
             @test cache.A !== W
             @test Matrix(cache.A) == Matrix(W)
-            @test nnz(cache.A) == count(!iszero, nonzeros(W))
+            nonzero_count = count(!iszero, nonzeros(W))
+            expected = unchecked ? max(active_nnz, nonzero_count) : nonzero_count
+            @test nnz(cache.A) == expected
+            if unchecked
+                @test (cache.cacheval === symbolic) == (expected == active_nnz)
+                symbolic = cache.cacheval
+            end
+            active_nnz = expected
             @test result.u ≈ Matrix(W) \ b
             if compact !== nothing
                 @test cache.A === compact
-                if iszero(coupling) == iszero(last_coupling)
+                if unchecked || iszero(coupling) == iszero(last_coupling)
                     @test rowvals(cache.A) === compact_rows
                     @test nonzeros(cache.A) === compact_values
                 end
@@ -284,7 +295,7 @@ end
                 A = sparse([1, 1, 2], [1, 2, 2], [5.0, coupling, 7.0], 2, 2)
                 original = copy(A)
                 result = OrdinaryDiffEqDifferentiation.dolinsolve(
-                    nothing, cache; A, b = ones(2)
+                    nothing, cache; A, b = ones(2), mass_matrix = Diagonal(ones(2))
                 )
                 @test A0 == [2.0 1.0; 0.0 3.0]
                 @test nnz(A0) == 3
@@ -302,12 +313,73 @@ end
             )
             A = spdiagm(fill(4.0, n))
             result = OrdinaryDiffEqDifferentiation.dolinsolve(
-                nothing, cache; A, b = ones(n), linu = zeros(n)
+                nothing, cache; A, b = ones(n), linu = zeros(n), mass_matrix = Diagonal(ones(n))
             )
             @test size(cache.A) == (n, n)
             @test result.u == fill(0.25, n)
             @test A0 == Diagonal([2.0, 3.0])
             @test nnz(A0) == 2
+        end
+    end
+end
+
+@testset "Unchecked sparse LU with diagonal mass matrices" begin
+    function gated_problem(n)
+        mass = collect(1.0:n)
+        coupling(t) = max(t - 0.5, 0.0)
+        function rhs!(du, u, p, t)
+            @. du = -mass * u
+            du[1] += coupling(t) * u[2]
+            return nothing
+        end
+        function jac!(J, u, p, t)
+            J[1, 2] = coupling(t)
+            return nothing
+        end
+        prototype = spdiagm(-mass)
+        prototype[1, 2] = 1.0
+        prototype[n, 1] = 1.0
+        prototype[n, 1] = 0.0
+        f = ODEFunction(rhs!; jac = jac!, jac_prototype = prototype, mass_matrix = Diagonal(mass))
+        return ODEProblem(f, ones(n), (0.0, 1.0))
+    end
+
+    linsolve = LUFactorization(; reuse_symbolic = true, check_pattern = false)
+    for (alg, solver_cache) in (
+            (Rodas5P(; linsolve), integ -> integ.cache),
+            (FBDF(; linsolve, nlsolve = NLNewton(always_new = true)), integ -> integ.cache.nlsolver.cache),
+        )
+        @testset "$(nameof(typeof(alg)))" begin
+            adaptive = alg isa FBDF
+            integrators = map((3, 4)) do n
+                init(gated_problem(n), alg; dt = 1 / 512, adaptive, abstol = 1.0e-9, reltol = 1.0e-9)
+            end
+            for (t, expected_extra) in ((0.25, 0), (0.75, 1), (1.0, 1))
+                for integ in integrators
+                    step!(integ, t - integ.t, true)
+                    cache = solver_cache(integ)
+                    n = length(integ.u)
+                    W, A = cache.W, cache.linsolve.A
+                    @test nnz(W) == n + 2
+                    @test A !== W
+                    @test Matrix(A) == Matrix(W)
+                    @test nnz(A) == n + expected_extra
+                    @test !cache.linsolve.alg.check_pattern
+                    if alg isa Rodas5P
+                        OrdinaryDiffEqCore.ode_addsteps!(integ, integ.f, true)
+                        mid = (integ.tprev + integ.t) / 2
+                        reference = fill(exp(-mid), n)
+                        reference[1] *= 1 + max(mid - 0.5, 0.0)^2 / 2
+                        @test integ(mid) ≈ reference rtol = 1.0e-7
+                    end
+                end
+            end
+            for integ in integrators
+                reference = fill(exp(-1.0), length(integ.u))
+                reference[1] *= 1 + 0.5^2 / 2
+                @test integ.t == 1.0
+                @test integ.u ≈ reference rtol = 1.0e-4
+            end
         end
     end
 end

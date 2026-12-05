@@ -793,7 +793,8 @@ end
     if is_always_new(nlsolver) || (iter == 1 && new_W)
         linres = dolinsolve(
             integrator, linsolve; A = W, b = _vec(b), linu = _vec(dz),
-            reltol, factorization_workspace = linsolve.A
+            reltol, mass_matrix = isdae ? nothing : integrator.f.mass_matrix,
+            factorization_workspace = linsolve.A
         )
     else
         linres = dolinsolve(

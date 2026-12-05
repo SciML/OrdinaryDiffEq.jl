@@ -488,9 +488,7 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
             f.jac(J_du, duprev, uprev, p, cj_one, t)
         end
         # J_du currently holds J_u + 1*J_du, subtract J_u to get pure J_du
-        if !_sparse_pattern_stable_sub!(J_du, J_u)
-            @.. broadcast = false J_du = J_du - J_u
-        end
+        @.. broadcast = false J_du = J_du - J_u
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
@@ -652,17 +650,16 @@ end
 @inline _use_allocating_sparse_W_path(W) =
     is_sparse(W) && !ArrayInterface.fast_scalar_indexing(nonzeros(W))
 
-# In-place `A -= B` that keeps `A`'s sparsity pattern fixed. The SparseArrays
-# extension implements it for CPU `SparseMatrixCSC`; everything else broadcasts.
-_sparse_pattern_stable_sub!(A, B) = false
+_update_sparse_diagonal!(W, λ, invdtgamma, J) = false
 
 
 """
     jacobian2W!(W, mass_matrix, dtgamma, J) -> nothing
 
-Form the linear-system matrix `W = J - M/dtgamma` in place. When W and J are
-CPU `SparseMatrixCSC` matrices and M is a `UniformScaling`, `ScalarOperator`,
-or `Diagonal`, assembly retains stored positions and adds any required positions.
+Form the linear-system matrix `W = J - M/dtgamma` in place from the Jacobian `J`
+and mass matrix `M`. When `W` and `J` are CPU `SparseMatrixCSC` matrices and
+`M` is `Diagonal`, assembly retains stored positions and adds positions required
+by `J` and the nonzero mass diagonal.
 """
 function jacobian2W!(
         W::AbstractMatrix, mass_matrix, dtgamma::Number, J::AbstractMatrix
@@ -686,7 +683,9 @@ function jacobian2W!(
             copyto!(W, J)
             idxs = diagind(W)
             λ = -_scalar_massmatrix_λ(mass_matrix)
-            if ArrayInterface.fast_scalar_indexing(J) &&
+            if is_sparse_csc(W) && _update_sparse_diagonal!(W, λ, invdtgamma, J)
+                nothing
+            elseif ArrayInterface.fast_scalar_indexing(J) &&
                     ArrayInterface.fast_scalar_indexing(W)
                 @inbounds for i in 1:size(J, 1)
                     W[i, i] = muladd(λ, invdtgamma, J[i, i])

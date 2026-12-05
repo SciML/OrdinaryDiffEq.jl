@@ -66,7 +66,7 @@ end
     else
         linres = dolinsolve(
             integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            factorization_workspace = cache.linsolve.A
+            mass_matrix, factorization_workspace = cache.linsolve.A
         )
     end
 
@@ -184,7 +184,7 @@ end
     else
         linres = dolinsolve(
             integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            factorization_workspace = cache.linsolve.A
+            mass_matrix, factorization_workspace = cache.linsolve.A
         )
     end
 
@@ -793,7 +793,7 @@ end
     else
         linres = dolinsolve(
             integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            factorization_workspace = cache.linsolve.A
+            mass_matrix, factorization_workspace = cache.linsolve.A
         )
     end
 
