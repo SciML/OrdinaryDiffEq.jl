@@ -11,6 +11,11 @@ function default_controller(QT, alg::Union{RadauIIA3, RadauIIA5, RadauIIA9, Adap
     return PredictiveController(QT, alg; qsteady_min = 5 // 6)
 end
 
+# The default `nothing` uses a factored W only at its own dt (`firk_W_fits`).
+function get_new_W_γdt_cutoff(alg::Union{RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau})
+    return something(alg.new_W_γdt_cutoff, 0 // 1)
+end
+
 isfirk(alg::RadauIIA3) = true
 isfirk(alg::RadauIIA5) = true
 isfirk(alg::RadauIIA9) = true
