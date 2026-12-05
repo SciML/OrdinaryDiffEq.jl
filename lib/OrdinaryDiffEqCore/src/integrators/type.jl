@@ -214,6 +214,7 @@ mutable struct ODEIntegrator{
     rng::RNGType
     is_disco_step::Bool
     disco_checkpoint::tType
+    tf::tType
     W::WType
     P::PType
     sqdt::SqdtType

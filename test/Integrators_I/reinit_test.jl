@@ -154,6 +154,57 @@ end
     end
 end
 
+@testset "reinit with new tf on the saveat grid" begin
+    for tdir in (1.0, -1.0), save_end in (nothing, false, true)
+        prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, tdir))
+        integrator = init(prob, Tsit5(); saveat = 3 / 8, save_end)
+        solve!(integrator)
+
+        for tf in (2.0, 1.5)
+            reinit!(integrator; tf = tf * tdir)
+            solve!(integrator)
+            fresh = solve(
+                ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, tf * tdir)), Tsit5();
+                saveat = 3 / 8, save_end
+            )
+            @test integrator.sol.t == fresh.t
+        end
+    end
+end
+
+@testset "reinit time span override lasts one run" begin
+    prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    integrator = init(prob, Tsit5())
+    solve!(integrator)
+
+    reinit!(integrator; t0 = 0.25, tf = 1.5)
+    solve!(integrator)
+    @test (integrator.sol.t[begin], integrator.sol.t[end]) == (0.25, 1.5)
+
+    reinit!(integrator)
+    solve!(integrator)
+    @test (integrator.sol.t[begin], integrator.sol.t[end]) == (0.0, 1.0)
+end
+
+@testset "reinit with new tf and vector saveat" begin
+    for saveat in ([0.5, 1.5], [0.5, 1.0])
+        prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+        integrator = init(prob, Tsit5(); saveat)
+        solve!(integrator)
+        reinit!(integrator; tf = 1.5)
+        solve!(integrator)
+        @test integrator.sol.t == saveat
+        @test integrator.t == 1.5
+
+        integrator = init(prob, Tsit5(); saveat = [0.25])
+        solve!(integrator)
+        reinit!(integrator; tf = 1.5, saveat)
+        solve!(integrator)
+        @test integrator.sol.t == saveat
+        @test integrator.t == 1.5
+    end
+end
+
 @testset "reinit with new d_discontinuities" begin
     prob = prob_ode_2Dlinear
     integrator = init(prob, Tsit5(); dt = 1 // 2^(4), d_discontinuities = [1 // 2])

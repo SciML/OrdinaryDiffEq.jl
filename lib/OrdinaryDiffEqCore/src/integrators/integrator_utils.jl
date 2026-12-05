@@ -423,7 +423,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
                 (
                 isempty(integrator.sol.t) ||
                     (integrator.t !== integrator.sol.t[end] || iszero(integrator.dt)) &&
-                    (integrator.opts.save_end || integrator.t !== integrator.sol.prob.tspan[2])
+                    (integrator.opts.save_end || integrator.t !== current_tf(integrator))
             )
         )
         integrator.saveiter += 1
@@ -478,11 +478,14 @@ end
     return @. (integrator.u[idxs] - integrator.uprev[idxs]) / integrator.dt
 end
 
+current_tf(integrator) = integrator.sol.prob.tspan[2]
+current_tf(integrator::ODEIntegrator) = integrator.tf
+
 # Skip saveat at tspan end when save_end=false.
 # ODE: skip saving at tspan[2] when save_end=false.
 # SDE: always save at explicit saveat times (never skip).
 function skip_saveat_at_tspan_end(integrator, curt)
-    return isnothing(_get_W(integrator)) && curt == integrator.sol.prob.tspan[2] &&
+    return isnothing(_get_W(integrator)) && curt == current_tf(integrator) &&
         !integrator.opts.save_end
 end
 
@@ -585,7 +588,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
                     integrator.opts.saveat_cache isa Number ||
                     integrator.t ∈ integrator.opts.saveat_cache ||
-                    integrator.t == integrator.sol.prob.tspan[2] ||
+                    integrator.t == current_tf(integrator) ||
                     isempty(integrator.opts.saveat_cache)
             )
         )
