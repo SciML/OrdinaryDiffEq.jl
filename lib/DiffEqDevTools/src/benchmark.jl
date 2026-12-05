@@ -1259,12 +1259,26 @@ function get_sample_errors(
         map(i -> sample_error(numruns[i]), 1:length(numruns))
 end
 
+_widen_sample_mean(x) = x
+_widen_sample_mean(x::Union{Float16, Complex{Float16}}) = widen(x)
+_widen_sample_mean(x::AbstractArray{<:Union{Float16, Complex{Float16}}}) = widen.(x)
+
+_scaled_sample_abs2(x::Number, scale) = abs2(x / scale)
+function _scaled_sample_abs2(x, scale)
+    return sum(value -> _scaled_sample_abs2(value, scale), x; init = zero(one(scale)))
+end
+
 function _sample_mean_spread(means)
-    # Shifting first keeps the rounding error of the center relative to the spread, not to
-    # the magnitude of the means; `hypot` avoids squaring into underflow or overflow.
-    shifted = [m - first(means) for m in means]
+    # Shifting first keeps the center's rounding error relative to the spread.
+    origin = _widen_sample_mean(first(means))
+    shifted = [_widen_sample_mean(m) - origin for m in means]
     center = mean(shifted)
-    return mapreduce(m -> norm(m - center), hypot, shifted) / sqrt(length(means) - 1)
+    residuals = [m - center for m in shifted]
+    scale = maximum(m -> norm(m, Inf), residuals)
+    dof = length(means) - 1
+    (iszero(scale) || !isfinite(scale)) && return scale / dof
+    sumsq = sum(m -> _scaled_sample_abs2(m, scale), residuals)
+    return scale * sqrt(sumsq / dof)
 end
 
 ## Tagging and filtering
