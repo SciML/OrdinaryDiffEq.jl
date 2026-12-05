@@ -395,3 +395,17 @@ end
     solve!(integ)
     @test integ.u[1] ≈ 3.5 atol = 1.0e-12
 end
+
+@testset "FBDF restart error estimate does not depend on the clock" begin
+    # u' = g(t) with a kink at T; u(T + 0.125) = 0.1875 whatever the time origin.
+    for (t0, T) in ((0.0, 2.0), (1000.0, 1002.0))
+        g(t) = t > T ? 1 + 8(t - T) : 0.0
+        prob = ODEProblem((u, p, t) -> g(t), 0.0, (t0, T + 0.125))
+        dprob = DAEProblem((du, u, p, t) -> du .- g(t), [0.0], [0.0], (t0, T + 0.125); differential_vars = [true])
+        for (pr, alg) in ((prob, FBDF()), (dprob, DFBDF()))
+            sol = solve(pr, alg; d_discontinuities = [T])
+            @test sol.retcode == ReturnCode.Success
+            @test abs(first(sol.u[end]) - 0.1875) < 1.0e-5
+        end
+    end
+end

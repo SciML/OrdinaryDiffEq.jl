@@ -209,7 +209,15 @@ function reinitFBDF!(integrator, cache)
             stald_reset!(cache.stald)
         end
 
-        fill!(ts, zero(eltype(ts)))
+        # A restart has no history: space the unused nodes `dt` apart behind `t`, so the
+        # order-1 estimate does not depend on the clock (zero only for the first step).
+        if integrator.iter > 0
+            for i in eachindex(ts)
+                ts[i] = t - (i - 1) * dt
+            end
+        else
+            fill!(ts, zero(eltype(ts)))
+        end
         for h in u_history
             if h isa AbstractArray && ArrayInterface.ismutable(h)
                 fill!(h, zero(eltype(h)))
