@@ -31,7 +31,7 @@ import ADTypes: AutoForwardDiff
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase
 using SciMLBase: SciMLBase, SplitFunction
-using SciMLOperators: SciMLOperators, isconstant
+using SciMLOperators: SciMLOperators, has_concretization, isconstant
 
 include("algorithms.jl")
 include("alg_utils.jl")
