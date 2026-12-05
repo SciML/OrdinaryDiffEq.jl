@@ -1,14 +1,15 @@
 module DiffEqBaseForwardDiffExt
 
-using DiffEqBase, ForwardDiff
-using DiffEqBase.ArrayInterface
-using DiffEqBase: Void, FunctionWrappersWrappers, OrdinaryDiffEqTag,
-    AbstractTimeseriesSolution,
-    RecursiveArrayTools, _promote_tspan, has_continuous_callback
-import DiffEqBase: hasdualpromote, wrapfun_oop, wrapfun_iip, wrapfun_dae_iip,
-    wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan, promote_tspan_tstops, ODE_DEFAULT_NORM
-import SciMLBase: isdualtype, DualEltypeChecker, sse, __sum
+import DiffEqBase
+import SciMLBase
+import ForwardDiff
+import ArrayInterface
+import FunctionWrappers: FunctionWrapper
+using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
+    has_continuous_callback
+import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
+    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM
+import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
 
@@ -74,7 +75,7 @@ function _make_fww(
         @nospecialize(vff),
         ::Type{A1}, ::Type{A2}, ::Type{A3}, ::Type{A4},
     ) where {A1, A2, A3, A4}
-    FW = FunctionWrappersWrappers.FunctionWrappers.FunctionWrapper
+    FW = FunctionWrapper
     fwt = (
         FW{Nothing, A1}(vff), FW{Nothing, A2}(vff),
         FW{Nothing, A3}(vff), FW{Nothing, A4}(vff),
@@ -83,7 +84,7 @@ function _make_fww(
 end
 
 function _make_fww(@nospecialize(vff), ::Type{A1}, ::Type{A2}) where {A1, A2}
-    FW = FunctionWrappersWrappers.FunctionWrappers.FunctionWrapper
+    FW = FunctionWrapper
     fwt = (FW{Nothing, A1}(vff), FW{Nothing, A2}(vff))
     return _make_fww(fwt)
 end
@@ -266,14 +267,14 @@ end
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         t::Any
     ) where {Tag, T}
-    return sqrt(DiffEqBase.__sum(sse, u; init = sse(zero(T))) / DiffEqBase.totallength(u))
+    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
 @inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual) = sqrt(sse(u))
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         ::ForwardDiff.Dual
     ) where {Tag, T}
-    return sqrt(DiffEqBase.__sum(sse, u; init = sse(zero(T))) / DiffEqBase.totallength(u))
+    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})
@@ -383,7 +384,7 @@ PrecompileTools.@compile_workload begin
     maximum(abs, v1)
 
     # LinearAlgebra operations
-    using LinearAlgebra
+    using LinearAlgebra: dot, norm
     dot(v1, v2)
     norm(v1)
     norm(v1, Inf)
