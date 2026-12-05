@@ -963,6 +963,11 @@ function perform_step!(
         end
     end
     if integrator.opts.calck
+        if u isa AbstractArray && ArrayInterface.ismutable(u)
+            copyto!(cache.dense_endpoint, u)
+        else
+            cache.dense_endpoint = u
+        end
         for j in 1:max_order
             if j <= k
                 # Deep copy: k[j] must not alias D[j] since update_D! mutates in-place
@@ -1112,6 +1117,7 @@ function perform_step!(
         end
     end
     if integrator.opts.calck
+        copyto!(cache.dense_endpoint, u)
         for j in 1:length(integrator.k)
             if j <= k
                 copyto!(integrator.k[j], D[j])
