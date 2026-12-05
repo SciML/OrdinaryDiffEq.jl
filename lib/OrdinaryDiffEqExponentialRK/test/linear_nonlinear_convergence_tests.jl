@@ -25,18 +25,19 @@ using SciMLOperators: MatrixOperator, ScalarOperator
             ETDRK4,
             HochOst4,
             Friedli,
-            ExpRK6s16,
             ERK32ZB,
             ERK43ZB,
             ETD2,
             KenCarp3,
             CFNLIRK3,
         ]
-        # Sixth-order errors reach roundoff on the smaller steps used above.
-        alg_dts = Alg === ExpRK6s16 ? 1 ./ 2 .^ (5:-1:2) : dts
-        sim = test_convergence(alg_dts, prob, Alg())
+        sim = test_convergence(dts, prob, Alg())
         @test sim.𝒪est[:l2] ≈ alg_order(Alg()) atol = 0.2
     end
+
+    # Use larger steps so the sixth-order errors stay above roundoff.
+    sim = test_convergence(1 ./ 2 .^ (5:-1:2), prob, ExpRK6s16())
+    @test sim.𝒪est[:l2] ≈ 6 atol = 0.2
 
     # Dense test
     sim = test_convergence(dts, prob, ETDRK4(), dense_errors = true)
@@ -65,15 +66,16 @@ end
             ETDRK4(),
             HochOst4(),
             Friedli(),
-            ExpRK6s16(),
             ERK32ZB(),
             ERK43ZB(),
             ETD2(),
         ]
-        alg_dts = Alg isa ExpRK6s16 ? 1 ./ 2 .^ (5:-1:2) : dts
-        sim = test_convergence(alg_dts, prob, Alg)
+        sim = test_convergence(dts, prob, Alg)
         @test sim.𝒪est[:l2] ≈ alg_order(Alg) atol = 0.15
     end
+
+    sim = test_convergence(1 ./ 2 .^ (5:-1:2), prob, ExpRK6s16())
+    @test sim.𝒪est[:l2] ≈ 6 atol = 0.15
 
     dts = 1 ./ 2 .^ (13:-1:9)
     Alg = KenCarp3(linsolve = LinearSolve.KrylovJL_GMRES())
