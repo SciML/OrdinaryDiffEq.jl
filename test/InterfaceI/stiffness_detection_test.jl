@@ -107,8 +107,7 @@ for (i, prob) in enumerate(probArr)
     @test is_switching_fb(sol)
 end
 
-# The stiffness estimate of the forward sensitivity system does not scale with the seeds of the
-# dual numbers (#4776)
+# Large dual seeds do not cause switches to the stiff solver (#4776)
 @testset "Stiffness detection with large dual seeds" begin
     stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
     algs = (
@@ -152,6 +151,7 @@ end
     @test OrdinaryDiffEqCore.eigen_est_from_stages(z1, z1, z1, z1) === 0.0
     # Only `g` is dual
     @test OrdinaryDiffEqCore.eigen_est_from_stages([0.0], [0.0], [D1(0.0, 4.0)], z1) == 0
+    # Identical values, moving partials
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(1.0, 1.0)], [D1(1.0, 2.0)], [D1(1.0, 1.0)], [D1(1.0, 2.0)]) == 1
     # All differences are resolved
     @test OrdinaryDiffEqCore.eigen_est_from_stages([D1(0.0, 1.0)], [D1(0.0, 1.0 + 16eps())], [D1(0.0, 1.0)], [D1(0.0, 2.0)]) == 16eps()
@@ -193,23 +193,27 @@ end
         solve(prob, OrdinaryDiffEqCore.AutoAlgSwitch(alg, alg); dt, adaptive = false, callback = cb)
         return ests
     end
+    # The last two stages of the methods are close, so the differences of their values include
+    # rounding errors. With these step sizes and time spans, a different rounding of `f`
+    # changes the estimates by less than 1e-6.
+    agree(a, b) = length(a) == length(b) && all(isapprox.(a, b; rtol = 1.0e-4))
     T = typeof(Tag(identity, Float64))
 
     # `u' = -p u` with seed `c`: `S' = -p S - c u`
     for c in (1.0, 1.0e3)
         p = Dual{T}(0.25, c)
-        dual_iip = ODEProblem((du, u, p, t) -> (du .= -p .* u), [one(p)], (0.0, 40.0), p)
-        dual_oop = ODEProblem((u, p, t) -> -p .* u, [one(p)], (0.0, 40.0), p)
+        dual_iip = ODEProblem((du, u, p, t) -> (du .= -p .* u), [one(p)], (0.0, 8.0), p)
+        dual_oop = ODEProblem((u, p, t) -> -p .* u, [one(p)], (0.0, 8.0), p)
         function f!(dz, z, p, t)
             dz[1] = -p * z[1]
             dz[2] = -p * z[2] - c * z[1]
             return nothing
         end
         f(z, p, t) = [-p * z[1], -p * z[2] - c * z[1]]
-        prob_iip = ODEProblem(f!, [1.0, 0.0], (0.0, 40.0), 0.25)
-        prob_oop = ODEProblem(f, [1.0, 0.0], (0.0, 40.0), 0.25)
+        prob_iip = ODEProblem(f!, [1.0, 0.0], (0.0, 8.0), 0.25)
+        prob_oop = ODEProblem(f, [1.0, 0.0], (0.0, 8.0), 0.25)
         for alg in algs, (dual, prob) in ((dual_iip, prob_iip), (dual_oop, prob_oop))
-            @test isequal(eigen_ests(dual, alg; dt = 0.1), eigen_ests(prob, alg; dt = 0.1))
+            @test agree(eigen_ests(dual, alg; dt = 0.5), eigen_ests(prob, alg; dt = 0.5))
         end
     end
 
@@ -229,8 +233,8 @@ end
     prob_oop = ODEProblem(g, [1.0, 1.0, 1.0, -1.0], (0.0, 0.01), -500.0)
     for alg in algs, (dual, prob) in ((dual_iip, prob_iip), (dual_oop, prob_oop))
         ests = eigen_ests(dual, alg; dt = 1.0e-3)
-        @test maximum(ests) ≈ 1000
-        @test isequal(ests, eigen_ests(prob, alg; dt = 1.0e-3))
+        @test all(≈(1000), ests)
+        @test agree(ests, eigen_ests(prob, alg; dt = 1.0e-3))
     end
 end
 

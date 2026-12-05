@@ -75,10 +75,16 @@ function eigen_est_from_stages(k, kprev, g, gprev)
 end
 
 function _eigen_est_from_stages(::Type{T}, k, kprev, g, gprev) where {T}
-    bc = Broadcast.instantiate(Broadcast.broadcasted(_eigen_est_quotient, k, kprev, g, gprev))
+    bc = Broadcast.instantiate(
+        Broadcast.broadcasted((x...) -> _component_quotient(T, x...), k, kprev, g, gprev)
+    )
     init = zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
     return maximum(bc; init)
 end
+
+# Quotient of a component with numbers of type `T`. The ForwardDiff extension adds methods for
+# dual numbers.
+_component_quotient(::Type, k, kprev, g, gprev) = _eigen_est_quotient(k, kprev, g, gprev)
 
 function _eigen_est_quotient(k, kprev, g, gprev)
     Δk = abs(_value(k) - _value(kprev))
