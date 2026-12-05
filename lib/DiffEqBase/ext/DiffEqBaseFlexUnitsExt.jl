@@ -1,8 +1,8 @@
 module DiffEqBaseFlexUnitsExt
 
-using DiffEqBase
+import DiffEqBase
 import SciMLBase: unitfulvalue, value
-using FlexUnits
+import FlexUnits: Quantity, dstrip, unit
 
 # Support adaptive errors should be errorless for exponentiation
 value(::Type{Quantity{T, U}}) where {T, U} = T

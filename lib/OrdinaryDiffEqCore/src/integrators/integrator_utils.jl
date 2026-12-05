@@ -94,6 +94,7 @@ function loopheader!(integrator)
     end
 
     # Accept or reject the step
+    accepted = false
     if integrator.iter > 0
         if (!integrator.force_stepfail) &&
                 (
@@ -107,6 +108,7 @@ function loopheader!(integrator)
             )
             integrator.success_iter += 1
             apply_step!(integrator)
+            accepted = true
         elseif (
                 integrator.opts.adaptive && !integrator.accept_step &&
                     !isaposteriori(integrator.alg)
@@ -120,6 +122,8 @@ function loopheader!(integrator)
     integrator.iter += 1
     choose_algorithm!(integrator, integrator.cache)
     fix_dt_at_bounds!(integrator)
+    # `apply_step!` already recorded it for an accepted step, before shortening `dt`.
+    accepted || _set_dt_before_tstop!(integrator, integrator.dt)
     modify_dt_for_tstops!(integrator)
     shrink_noise_to_integrator_dt!(integrator)
     integrator.force_stepfail = false
@@ -181,6 +185,7 @@ function apply_step!(integrator)
     elseif integrator.dt != integrator.dtpropose && !integrator.dtchangeable
         error("The current setup does not allow for changing dt.")
     end
+    _set_dt_before_tstop!(integrator, integrator.dt)
 
     update_fsal!(integrator)
 
@@ -267,6 +272,34 @@ end
 _set_tstop_flag!(integrator, is_tstop::Bool, target = nothing) = nothing
 
 _get_tstop_target(integrator::ODEIntegrator) = integrator.tstop_target
+
+# `modify_dt_for_tstops!` runs in both `apply_step!` and `loopheader!`, so by the time a step is
+# taken `dtpropose` already holds the shortened step; `dt_before_tstop` is recorded before either.
+function _set_dt_before_tstop!(integrator::ODEIntegrator, dt)
+    integrator.dt_before_tstop = dt
+    return nothing
+end
+_set_dt_before_tstop!(integrator, dt) = nothing
+
+function _dt_shortened_for_tstop(integrator::ODEIntegrator)
+    (
+        integrator.resume_dt_after_tstop && _get_next_step_tstop(integrator) &&
+            !integrator.is_disco_step &&
+            get_current_resumes_dt_after_tstop(integrator.alg, integrator.cache)
+    ) || return nothing
+    dt = integrator.tdir * min(abs(integrator.dt_before_tstop), abs(integrator.opts.dtmax))
+    return abs(dt) > abs(integrator.dt) ? dt : nothing
+end
+_dt_shortened_for_tstop(integrator) = nothing
+
+# The controller's factor `dtnew / accepted_dt` from the shortened landing step is applied to
+# the step it had asked for, but only to shrink it: a short step's small error does not justify
+# growing past that request. The result is never smaller than the controller's own `dtnew`.
+function _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
+    factor = min(one(dtnew / accepted_dt), dtnew / accepted_dt)
+    resumed = dt_before_tstop * factor
+    return abs(resumed) > abs(dtnew) ? oftype(dtnew, resumed) : dtnew
+end
 
 function modify_dt_for_tstops!(integrator)
     if has_tstop(integrator)
@@ -446,11 +479,13 @@ end
 end
 
 # Skip saveat at tspan end when save_end=false.
-# ODE: skip saving at tspan[2] when save_end=false.
+# ODE: use the active endpoint, including after reinit!.
 # SDE: always save at explicit saveat times (never skip).
+@inline _get_tspan_end(integrator::ODEIntegrator) = integrator.tspan_end
+@inline _get_tspan_end(integrator) = integrator.sol.prob.tspan[2]
 function skip_saveat_at_tspan_end(integrator, curt)
-    return isnothing(_get_W(integrator)) && curt == integrator.sol.prob.tspan[2] &&
-        !integrator.opts.save_end
+    return isnothing(_get_W(integrator)) && !integrator.opts.save_end &&
+        curt == _get_tspan_end(integrator)
 end
 
 # Save dense output when saving at exact time t.
@@ -491,7 +526,10 @@ the noise process, and emit any remaining progress/log messages. Extended for
 `DDEIntegrator`; the `ODEIntegrator` method delegates to the internal
 `_postamble!`.
 """
-postamble!(integrator::ODEIntegrator) = _postamble!(integrator)
+function postamble!(integrator::ODEIntegrator)
+    integrator.callback_finalization_started = true
+    return _postamble!(integrator)
+end
 
 function _postamble!(integrator)
     DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
@@ -540,6 +578,12 @@ function final_progress(integrator)
     )
 end
 
+@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
+function _saveat_admits_endpoint(saveat, t)::Bool
+    return saveat isa Number || t ∈ saveat || isempty(saveat)
+end
+
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
             (
@@ -547,10 +591,8 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    integrator.opts.saveat_cache isa Number ||
-                    integrator.t ∈ integrator.opts.saveat_cache ||
-                    integrator.t == integrator.sol.prob.tspan[2] ||
-                    isempty(integrator.opts.saveat_cache)
+                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    integrator.t == _get_tspan_end(integrator)
             )
         )
         integrator.saveiter += 1
@@ -600,6 +642,20 @@ end
 # Want to extend loopfooter! for DDEIntegrator
 loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
+"""
+    finalize_step!(integrator, cache, accepted)
+
+Commit or restore algorithm state staged by [`perform_step!`](@ref) according to
+the integrator's acceptance decision. The default implementation does nothing.
+Composite caches forward the decision to the active cache.
+
+The integrator calls this hook once per completed attempt, with the attempted
+timestep still in `integrator.dt` and before step limiters and callbacks.
+Algorithms that set `integrator.force_stepfail` must restore their own state
+before returning from `perform_step!`.
+"""
+@inline finalize_step!(integrator, cache, accepted) = nothing
+
 function _loopfooter!(integrator)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
@@ -626,6 +682,7 @@ function _loopfooter!(integrator)
             integrator.opts.force_dtmin &&
                 abs(integrator.dt) <= timedepentdtmin(integrator)
         )
+        finalize_step!(integrator, integrator.cache, integrator.accept_step)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             apply_solve_step_limiter!(integrator, ttmp)
@@ -633,11 +690,7 @@ function _loopfooter!(integrator)
             integrator.tprev = integrator.t
 
             accepted_dt = integrator.dt
-            if _get_next_step_tstop(integrator)
-                # Step controller dt is overly pessimistic, since dt = time to tstop.
-                # Restore the original dt so the controller proposes a reasonable next step.
-                integrator.dt = integrator.dtpropose
-            end
+            dt_before_tstop = _dt_shortened_for_tstop(integrator)
             integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
 
             dtnew = SciMLBase.value(
@@ -648,6 +701,9 @@ function _loopfooter!(integrator)
                 )
             ) *
                 oneunit(integrator.dt)
+            if dt_before_tstop !== nothing
+                dtnew = _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
+            end
             calc_dt_propose!(integrator, dtnew)
             integrator.dt = accepted_dt
             handle_callbacks!(integrator)
@@ -655,6 +711,7 @@ function _loopfooter!(integrator)
             increment_reject!(integrator.stats)
         end
     elseif !integrator.opts.adaptive #Not adaptive
+        finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
@@ -730,7 +787,8 @@ function loopfooter_reset!(integrator)
     # This is set to true if derivative_discontinuity requires callback FSAL reset
     # But not set to false when reset so algorithms can check if reset occurred
     integrator.reeval_fsal = false
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 # Handle force_stepfail in adaptive mode: reduce dt after Newton failure.
@@ -743,7 +801,8 @@ handle_force_stepfail!(integrator) = post_newton_controller!(integrator, integra
 Increment the accepted-step counter `stats.naccept` by one.
 """
 function increment_accept!(stats)
-    return stats.naccept += 1
+    stats.naccept += 1
+    return
 end
 
 """
@@ -752,7 +811,8 @@ end
 Increment the rejected-step counter `stats.nreject` by one.
 """
 function increment_reject!(stats)
-    return stats.nreject += 1
+    stats.nreject += 1
+    return
 end
 
 
@@ -1110,7 +1170,9 @@ function handle_callbacks!(integrator)
     if !isempty(continuous_callbacks)
         time, upcrossing, event_occurred, event_idx, idx, counter =
         if continuous_callbacks isa AbstractVector
-            DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks)
+            DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks, Val(true))::Tuple{
+                typeof(integrator.t), Int8, Bool, Int, Int, Int,
+            }
         else
             DiffEqBase.find_first_continuous_callback(integrator, continuous_callbacks...)
         end
