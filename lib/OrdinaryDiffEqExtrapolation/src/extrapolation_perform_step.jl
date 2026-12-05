@@ -16,7 +16,8 @@ function initialize!(integrator, cache::AitkenNevilleCache)
 
     cache.step_no = 1
     alg = unwrap_alg(integrator, false)
-    return cache.cur_order = max(alg.init_order, alg.min_order)
+    cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(integrator, cache::AitkenNevilleCache, repeat_step = false)
@@ -147,7 +148,8 @@ function initialize!(integrator, cache::AitkenNevilleConstantCache)
     integrator.k[2] = integrator.fsallast
     cache.step_no = 1
     alg = unwrap_alg(integrator, false)
-    return cache.cur_order = max(alg.init_order, alg.min_order)
+    cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_step = false)
@@ -260,7 +262,8 @@ function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_ste
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitEulerExtrapolationCache)
@@ -271,9 +274,10 @@ function initialize!(integrator, cache::ImplicitEulerExtrapolationCache)
     integrator.k[2] = integrator.fsallast
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
-    return cache.step_no = 1
+    cache.step_no = 1
     #alg = unwrap_alg(integrator, true)
     #cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(
@@ -563,7 +567,8 @@ function initialize!(integrator, cache::ImplicitEulerExtrapolationConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -774,7 +779,8 @@ function perform_step!(
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k_temp
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ExtrapolationMidpointDeuflhardCache)
@@ -1018,7 +1024,8 @@ function initialize!(integrator, cache::ExtrapolationMidpointDeuflhardConstantCa
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -1241,7 +1248,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitDeuflhardExtrapolationCache)
@@ -1720,7 +1728,8 @@ function initialize!(integrator, cache::ImplicitDeuflhardExtrapolationConstantCa
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -2292,7 +2301,8 @@ function initialize!(integrator, cache::ExtrapolationMidpointHairerWannerConstan
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -2532,7 +2542,8 @@ function initialize!(integrator, cache::ImplicitHairerWannerExtrapolationConstan
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -2871,7 +2882,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitHairerWannerExtrapolationCache)
@@ -3350,7 +3362,8 @@ function initialize!(integrator, cache::ImplicitEulerBarycentricExtrapolationCon
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -3681,7 +3694,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitEulerBarycentricExtrapolationCache)

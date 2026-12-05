@@ -21,7 +21,7 @@ function nordsieck_finalize!(integrator, cache::T) where {T}
     (; order, dts) = cache
     update_nordsieck_vector!(cache)
     cache.n_wait -= 1
-    return if is_nordsieck_change_order(cache, 1) && cache.order != nordsieck_qmax(integrator.alg)
+    if is_nordsieck_change_order(cache, 1) && cache.order != nordsieck_qmax(integrator.alg)
         if isconst
             cache.z[end] = cache.Δ
         else
@@ -29,6 +29,7 @@ function nordsieck_finalize!(integrator, cache::T) where {T}
         end
         cache.prev_𝒟 = cache.c_𝒟
     end
+    return
 end
 
 function nordsieck_prepare_next!(integrator, cache::T) where {T}
