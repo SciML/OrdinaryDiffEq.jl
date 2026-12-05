@@ -137,6 +137,62 @@ end
     end
 end
 
+@testset "An exhausted matrix-free stage needs a root" begin
+    rhs(u, p, t) = 1 .+ u .^ 2
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    for f in (rhs!, rhs)
+        prob = ODEProblem(f, [0.0], (0.0, 1.0))
+        inner = NewtonRaphson(; autodiff = AutoForwardDiff(), concrete_jac = false)
+        alg = ImplicitEuler(;
+            concrete_jac = false, linsolve = KrylovJL_GMRES(),
+            nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false)
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-10, reltol = 0.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+        @test sol.stats.nnonliniter == 1
+    end
+end
+
+@testset "Exhaustion uses the analytic Jacobian at the candidate" begin
+    decay!(du, u::Vector{Float64}, k, t) = (du .= -k .* u; nothing)
+    jac_states = Float64[]
+    function jac!(J, u, k, t)
+        push!(jac_states, only(u))
+        J[1, 1] = -k
+        return nothing
+    end
+    k = 1.0e8
+    prob = ODEProblem(ODEFunction(decay!; jac = jac!), [1.0], (0.0, 1.0), k)
+    inner = NewtonRaphson(; autodiff = AutoForwardDiff())
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false))
+    sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-12, reltol = 0.0)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 1.0
+    @test abs(only(sol.u[end]) - 1 / (1 + k)) <= eps(1.0)
+    @test last(jac_states) == only(sol.u[end])
+end
+
+@testset "DAE exhaustion uses the analytic residual Jacobian" begin
+    residual!(r, du, u, k, t) = (r .= du .+ k .* u; nothing)
+    jac_states = Float64[]
+    function jac!(J, du, u, k, cj, t)
+        push!(jac_states, only(u))
+        J[1, 1] = cj + k
+        return nothing
+    end
+    k = 1.0e8
+    f = DAEFunction(residual!; jac = jac!)
+    prob = DAEProblem(f, [-k], [1.0], (0.0, 1.0), k; differential_vars = [true])
+    inner = NewtonRaphson(; autodiff = AutoFiniteDiff())
+    alg = DImplicitEuler(nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false))
+    sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-12, reltol = 0.0)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 1.0
+    @test abs(only(sol.u[end]) - 1 / (1 + k)) <= eps(1.0)
+    @test jac_states == sol.u[end]
+end
+
 @testset "Coupling cannot mask the residual of a small component" begin
     s = 1.0e-9
     predict(uprev, p, t, dt) = [1000.0, 0.0]

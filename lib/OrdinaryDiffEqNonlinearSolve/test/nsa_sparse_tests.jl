@@ -6,6 +6,39 @@ using LinearSolve, LinearAlgebra, SparseArrays, ADTypes
 using SciMLBase
 using Test
 
+@testset "Exhausted KLU stage preserves the sparse stage Jacobian" begin
+    decay!(du, u, k, t) = (du .= -k .* u; nothing)
+    n = 128
+    k = 1.0e8
+    prototype = spdiagm(0 => ones(n))
+    mass = prototype + spdiagm(1 => fill(0.5, n - 1))
+    state = ones(n)
+    stage = (mass + k * I) \ (mass * state)
+    jac!(J, u, k, t) = (nonzeros(J) .= -k; nothing)
+    for mass_matrix in (I, mass), jac in (jac!, nothing)
+        f = ODEFunction(decay!; jac, jac_prototype = prototype, mass_matrix)
+        prob = ODEProblem(f, state, (0.0, 1.0), k)
+        inner = NewtonRaphson(; autodiff = AutoForwardDiff())
+        alg = ImplicitEuler(;
+            linsolve = KLUFactorization(),
+            nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false)
+        )
+        integ = init(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-12, reltol = 0.0)
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        expected = mass_matrix === I ? fill(inv(1 + k), n) : stage
+        @test maximum(abs, sol.u[end] - expected) <= eps(1.0)
+
+        nlsolver = integ.cache.nlsolver
+        raw = OrdinaryDiffEqNonlinearSolve.raw_stage_problem(nlsolver, integ)
+        fu = OrdinaryDiffEqNonlinearSolve.evaluate_raw_stage(raw)
+        J = OrdinaryDiffEqNonlinearSolve.current_stage_jacobian(nlsolver, integ, fu)
+        @test J isa SparseMatrixCSC
+        @test J isa SparseMatrixCSC && nnz(J) == (mass_matrix === I ? n : nnz(mass))
+    end
+end
+
 # 1D Brusselator with a hand-assembled sparse Jacobian pattern (tridiagonal blocks).
 const N_b = 8
 function bruss1d!(du, u, p, t)

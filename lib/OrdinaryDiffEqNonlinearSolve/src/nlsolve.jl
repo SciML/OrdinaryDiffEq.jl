@@ -22,16 +22,12 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
         nlsolver.cache.stalled
 end
 
-checks_exhausted_stage(nlsolver, integrator) = false
-function checks_exhausted_stage(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
+checks_exhausted_stage(nlsolver) = false
+function checks_exhausted_stage(nlsolver::NLSolver{<:NonlinearSolveAlg})
     nlsolver.cache.cache isa NonlinearSolveNoInitCache && return true
     alg = nlsolver.alg.alg
     alg isa GeneralizedFirstOrderAlgorithm && alg.descent isa NewtonDescent || return false
-    alg.linesearch isa Union{Missing, Nothing} && alg.trustregion isa Union{Missing, Nothing} ||
-        return false
-    linsolve = alg.descent.linsolve
-    linsolve === nothing && (linsolve = unwrap_alg(integrator, true).linsolve)
-    return linsolve === nothing || NonlinearSolveBase.needs_concrete_A(linsolve)
+    return alg.linesearch isa Union{Missing, Nothing} && alg.trustregion isa Union{Missing, Nothing}
 end
 
 function exhausted_stage_solved(nlsolver, integrator)
@@ -69,11 +65,15 @@ function exhausted_stage_solved(nlsolver, integrator)
         abs.(scale * residual_to_z_scale(nlsolver, false) .* b) .<=
             _vec(tolerance .+ roundoff .* abs.(scale .* ztmp))
     )
-    lincache = cache.precondition === nothing ? get_linear_cache(nlcache) : nothing
+    lincache = get_linear_cache(nlcache)
+    if lincache !== nothing && !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+        return matrix_free_stage_solved(nlsolver, integrator, fu, b, scale, bound, lincache, small_defect)
+    end
+    cache.precondition === nothing || (lincache = nothing)
     lincache === nothing && small_defect && return true
     stats.nsolve += 1
-    if lincache === nothing
-        J = current_stage_jacobian(nlsolver, integrator, fu)
+    J = lincache === nothing ? current_stage_jacobian(nlsolver, integrator, fu) : nothing
+    if J !== nothing
         dz = solve_stage_defect(J, b)
     else
         lincache.b = copy(b)
@@ -87,8 +87,27 @@ function exhausted_stage_solved(nlsolver, integrator)
 
     # The factorization may represent a chord iteration. Check its correction against
     # the current raw equation, in each row and at the iterate that will be accepted.
-    lincache === nothing || (J = current_stage_jacobian(nlsolver, integrator, fu))
+    J === nothing && (J = current_stage_jacobian(nlsolver, integrator, fu))
     return resolves_stage_defect(J, dz, b, roundoff)
+end
+
+function matrix_free_stage_solved(nlsolver, integrator, fu, b, scale, bound, lincache, small_defect)
+    J = current_stage_jacobian(nlsolver, integrator, fu, lincache.alg)
+    # Normalize the residual so the Krylov solve resolves the correction near roundoff.
+    magnitude = maximum(abs, b)
+    rhs = b ./ magnitude
+    reltol = _inner_lintol(eltype(rhs))
+    correction = solve(
+        LinearProblem(J, rhs, lincache.p; u0 = zero(rhs)), lincache.alg;
+        abstol = zero(reltol), reltol
+    )
+    integrator.stats.nsolve += 1
+    SciMLBase.successful_retcode(correction) || return false
+    dz = correction.u
+    all(isfinite, dz) && all(abs.((scale * magnitude) .* dz) .<= _vec(bound)) || return false
+    predicted = mul!(similar(rhs), J, dz)
+    all(isfinite, predicted) || return false
+    return small_defect || all(abs.(predicted .- rhs) .<= abs.(rhs) ./ 2)
 end
 
 solve_stage_defect(J::Number, b::Number) = b / J
@@ -108,15 +127,87 @@ function resolves_stage_defect(J, dz, b, roundoff)
     end
 end
 
-function current_stage_jacobian(nlsolver, integrator, fu)
+function resolves_stage_defect(J::SparseMatrixCSC, dz, b, roundoff)
+    predicted = J * dz
+    allowance = zero(abs.(predicted))
+    rows, values = rowvals(J), nonzeros(J)
+    for j in axes(J, 2), index in nzrange(J, j)
+        allowance[rows[index]] += abs(values[index] * dz[j])
+    end
+    return all(eachindex(b)) do i
+        isfinite(allowance[i]) && abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + roundoff * allowance[i]
+    end
+end
+
+function current_stage_jacobian(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, integrator, fu, linsolve = nothing) where {iip}
+    f = SciMLBase.unwrapped_f(integrator.f)
+    if SciMLBase.has_jac(f) && !(f.jac_prototype isa AbstractSciMLOperator)
+        integrator.stats.njacs += 1
+        return analytic_stage_jacobian(Val(iip), nlsolver, integrator, f)
+    end
     prob = raw_stage_problem(nlsolver, integrator)
     alg = nlsolver.alg.alg
     autodiff = NonlinearSolveBase.select_jacobian_autodiff(prob, alg.autodiff)
     stats = SciMLBase.NLStats(0, 0, 0, 0, 0)
-    jac = NonlinearSolveBase.construct_jacobian_cache(prob, alg, prob.f, fu; stats, autodiff)
+    jvp_autodiff = vjp_autodiff = nothing
+    if linsolve !== nothing
+        jvp_backend = alg.jvp_autodiff
+        if jvp_backend === nothing && (
+                autodiff isa AutoFiniteDiff ||
+                    ADTypes.mode(autodiff) isa Union{ADTypes.ForwardMode, ADTypes.ForwardOrReverseMode}
+            )
+            jvp_backend = autodiff
+        end
+        jvp_autodiff = NonlinearSolveBase.select_forward_mode_autodiff(prob, jvp_backend)
+        vjp_autodiff = NonlinearSolveBase.select_reverse_mode_autodiff(prob, alg.vjp_autodiff)
+    end
+    jac = NonlinearSolveBase.construct_jacobian_cache(
+        prob, alg, prob.f, fu; stats, autodiff, jvp_autodiff, vjp_autodiff, linsolve
+    )
     J = jac(prob.u0)
     integrator.stats.njacs += stats.njacs
     return J
+end
+
+function analytic_stage_jacobian(iip, nlsolver, integrator, f)
+    (; ztmp, tmp, γ, α, method, cache) = nlsolver
+    (; invγdt, tstep) = cache
+    u = compute_ustep(tmp, γ, ztmp, method)
+    J = evaluate_stage_jacobian(iip, f, u, u, integrator.p, tstep)
+    if method === COEFFICIENT_MULTISTEP
+        return J - (α * invγdt) * f.mass_matrix
+    end
+    return (integrator.dt * γ * invγdt) * J - invγdt * f.mass_matrix
+end
+
+function analytic_stage_jacobian(iip, nlsolver, integrator, f::DAEFunction)
+    (; ztmp, tmp, α, cache) = nlsolver
+    (; invγdt, tstep) = cache
+    u = get_dae_uprev(integrator, integrator.uprev) .+ ztmp
+    du = @. (tmp + α * ztmp) * invγdt
+    return evaluate_stage_jacobian(iip, f, u, du, u, integrator.p, α * invγdt, tstep)
+end
+
+evaluate_stage_jacobian(::Val{false}, f, u, args...) = f.jac(args...)
+function evaluate_stage_jacobian(::Val{true}, f, u, args...)
+    prototype = f.jac_prototype
+    J = prototype === nothing ? ArrayInterface.zeromatrix(u) : copy(prototype)
+    f.jac(J, args...)
+    return J
+end
+
+function stage_jacobian_prototype(f)
+    prototype = f.jac_prototype
+    prototype isa SparseMatrixCSC || return nothing
+    f isa DAEFunction && return prototype
+    mass = f.mass_matrix
+    pattern = copy(prototype)
+    fill!(nonzeros(pattern), one(eltype(pattern)))
+    mass isa UniformScaling && return pattern + one(eltype(pattern)) * I
+    mass isa Union{SparseMatrixCSC, LinearAlgebra.Diagonal} || return nothing
+    mass_pattern = copy(sparse(mass))
+    fill!(nonzeros(mass_pattern), one(eltype(mass_pattern)))
+    return pattern + mass_pattern
 end
 
 function raw_stage_problem(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, integrator) where {iip}
@@ -124,13 +215,16 @@ function raw_stage_problem(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, integra
     (; f, p, dt, uprev) = integrator
     (; tstep, invγdt) = cache
     f = SciMLBase.unwrapped_f(f)
+    jac_prototype = stage_jacobian_prototype(f)
     if f isa DAEFunction
         base = get_dae_uprev(integrator, uprev)
         params = (tmp, α, tstep, invγdt, p, base, f)
-        return NonlinearProblem{iip}(iip ? raw_daenlf! : oopdaenlf, ztmp, params)
+        nlf = NonlinearFunction{iip}(iip ? raw_daenlf! : oopdaenlf; jac_prototype)
+        return NonlinearProblem(nlf, ztmp, params)
     end
     params = (tmp, γ, α, tstep, invγdt, method, p, dt, f)
-    return NonlinearProblem{iip}(iip ? raw_odenlf! : oopodenlf, ztmp, params)
+    nlf = NonlinearFunction{iip}(iip ? raw_odenlf! : oopodenlf; jac_prototype)
+    return NonlinearProblem(nlf, ztmp, params)
 end
 
 function raw_odenlf!(out, z, p)
@@ -269,7 +363,7 @@ function nlsolve!(
     initialize!(nlsolver, integrator)
     nlsolver.status = if check_div′
         Divergence
-    elseif checks_exhausted_stage(nlsolver, integrator)
+    elseif checks_exhausted_stage(nlsolver)
         VerySlowConvergence
     else
         Convergence

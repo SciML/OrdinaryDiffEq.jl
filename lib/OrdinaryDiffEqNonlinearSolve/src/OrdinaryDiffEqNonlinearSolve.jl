@@ -1,7 +1,7 @@
 module OrdinaryDiffEqNonlinearSolve
 
 using ADTypes: ADTypes, AutoForwardDiff, AutoFiniteDiff
-using SparseArrays: AbstractSparseMatrix, nonzeros
+using SparseArrays: AbstractSparseMatrix, nonzeros, nzrange, rowvals
 using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
@@ -50,7 +50,7 @@ import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
 
 import OrdinaryDiffEqCore: default_nlsolve
 
-using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!, unwrap_alg,
+using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
     AbstractNLSolverAlgorithm, AbstractNLSolverCache,
     AbstractNLSolver, NewtonAlgorithm,
     DAEAlgorithm,
