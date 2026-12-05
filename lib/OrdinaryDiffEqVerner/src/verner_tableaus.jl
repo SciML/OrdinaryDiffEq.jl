@@ -3741,9 +3741,15 @@ end
     )
 end
 
+# Symbolic number types would keep the radical as an unevaluated expression.
+function radical_type(::Type{T}) where {T}
+    W = promote_type(T, Float64)
+    return W <: AbstractFloat ? W : Float64
+end
+
 @fold function Vern9Tableau(::Type{T}, ::Type{T2}) where {T, T2}
-    sqrt6_T = sqrt(convert(promote_type(T, Float64), 6))
-    sqrt6_T2 = sqrt(convert(promote_type(T2, Float64), 6))
+    sqrt6_T = sqrt(convert(radical_type(T), 6))
+    sqrt6_T2 = sqrt(convert(radical_type(T2), 6))
     c1 = convert(T2, 1731 // 50000)
     c2 = convert(
         T2,

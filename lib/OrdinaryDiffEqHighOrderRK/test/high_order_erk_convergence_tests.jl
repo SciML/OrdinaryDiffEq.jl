@@ -47,3 +47,16 @@ end
         @test tab_f64.c5 === Float64((6 + sqrt(BigFloat(6))) / 30)
     end
 end
+
+# Promotes like a symbolic number: mixing it with a float does not give a float.
+struct NonFloatReal <: Real
+    value::Float64
+end
+Base.promote_rule(::Type{NonFloatReal}, ::Type{<:Real}) = NonFloatReal
+Base.:*(x::NonFloatReal, y::NonFloatReal) = NonFloatReal(x.value * y.value)
+
+@testset "DP8 nodes for a non-float number type (#5133)" begin
+    tab = OrdinaryDiffEqHighOrderRK.DP8ConstantCache(Float64, NonFloatReal)
+    @test tab.c4.value ≈ (6 - sqrt(6)) / 30
+    @test tab.c5.value ≈ (6 + sqrt(6)) / 30
+end

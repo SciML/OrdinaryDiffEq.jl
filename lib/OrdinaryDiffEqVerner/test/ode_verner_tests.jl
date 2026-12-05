@@ -240,3 +240,15 @@ end
         @test abs(sol.u[end] - exp(big(1.0))) < big"1e-28"
     end
 end
+
+# Promotes like a symbolic number: mixing it with a float does not give a float.
+struct NonFloatReal <: Real
+    value::Float64
+end
+Base.promote_rule(::Type{NonFloatReal}, ::Type{<:Real}) = NonFloatReal
+
+@testset "Vern9 tableau for a non-float number type (#5133)" begin
+    tab = OrdinaryDiffEqVerner.Vern9Tableau(NonFloatReal, NonFloatReal)
+    @test tab.c5.value ≈ 387 / 1000 - 129 / 2000 * sqrt(6)
+    @test tab.a0806.value ≈ 43 / 150 + 43 / 2400 * sqrt(6)
+end
