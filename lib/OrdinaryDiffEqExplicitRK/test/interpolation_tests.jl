@@ -198,6 +198,33 @@ end
     end
 end
 
+@testset "FSAL stiffness estimate with a rounded stiff component (#5134)" begin
+    # u' = J (u - [1024, 0]) with J = [-96 256; -32 -1], eigenvalues -48.5 ± 77.0im:
+    # Tsit5 at dt = 1/16 is outside its stability region. From Float32[1024, 5/131072]
+    # the first state difference of the last two stages rounds to zero while its
+    # derivative difference is about -0.84, so the displacement recovered from the
+    # stage increments has to carry the estimate and the second step has to switch.
+    function f_stiff(u, p, t)
+        x = u[1] - 1024.0f0
+        y = u[2]
+        return [-96.0f0 * x + 256.0f0 * y, -32.0f0 * x - y]
+    end
+    prob = ODEProblem(f_stiff, Float32[1024, 5.0f0 / 131072], (0.0f0, 0.5f0))
+    tab = constructTsit5ExplicitRK(Float32)
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = tab), ExplicitRK(); maxstiffstep = 0, dtfac = 1
+    )
+    dt = 1.0f0 / 16
+    integ = init(prob, alg; dt, adaptive = false)
+    step!(integ)
+    @test isfinite(integ.eigen_est)
+    @test integ.eigen_est * dt / tab.stability_size > 9 // 10
+    sol = solve(prob, alg; dt, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    # The first entry belongs to the initial state, so this is the second step.
+    @test sol.alg_choice[3] == 2
+end
+
 @testset "Explicit midpoint stiffness estimate, out-of-place (#5134)" begin
     # Non-FSAL tableau: the estimate keeps the step result in the denominator.
     # On u' = t the two midpoint stage states coincide on the first step.

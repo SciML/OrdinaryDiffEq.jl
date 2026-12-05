@@ -18,16 +18,38 @@ function initialize!(integrator, cache::ExplicitRKConstantCache)
     return nothing
 end
 
-# Componentwise quotient of the stiffness estimate. A component whose stage states
-# agree contributes zero: either both differences vanish (0/0), or its state
-# difference rounded to zero while its derivative moved with another component,
-# whose own quotient carries the estimate. A non-finite derivative difference
-# still propagates. The check comes before the division, which throws for 0//0
-# with exact types such as `Rational`.
-@inline function stiffness_quotient(Δk, Δu)
+# Componentwise quotient of the stiffness estimate when some state difference `Δu`
+# is zero. Such a difference may have rounded to zero against a large state while
+# the derivative moved with another component. `δu`, the same difference taken
+# from the stage increments before they are added to the state, then stands in
+# for it if it exceeds `ρ`, a bound on its roundoff. Adding `ρ` to the denominator
+# keeps the quotient no larger than with the exact difference of the increments.
+# Otherwise the component contributes zero, as it does when both differences
+# vanish (0/0), and the other components carry the estimate. A non-finite
+# derivative difference still propagates. The checks come before any division,
+# which throws for 0//0 with exact types such as `Rational`.
+@inline function stiffness_quotient(Δk, Δu, δu, ρ)
     iszero(Δu) || return Δk / Δu
-    return (isfinite(Δk) ? zero(Δk) : Δk) / oneunit(Δu)
+    isfinite(Δk) || return Δk / oneunit(Δu)
+    abs(δu) > ρ || return zero(Δk) / oneunit(Δu)
+    return Δk / (abs(δu) + ρ)
 end
+
+# Componentwise bound on the roundoff of `δu = dt * (utilde_last - utilde_penultimate)`:
+# twice the stage count times the unit roundoff times `|dt|` times the absolute
+# stage terms of both increments. Zero for exact number types such as `Rational`.
+function stiffness_roundoff(A, kk, dt, stages)
+    T = typeof(zero(eltype(A)) * abs(zero(eltype(kk[1]))))
+    e = 2 * stages * stiffness_eps(T) * abs(dt)
+    ρ = (e * (abs(A[1, end]) + abs(A[1, end - 1]))) .* abs.(kk[1])
+    iszero(e) && return ρ
+    for j in 2:(stages - 1)
+        ρ = ρ .+ (e * (abs(A[j, end]) + abs(A[j, end - 1]))) .* abs.(kk[j])
+    end
+    return ρ
+end
+stiffness_eps(::Type{T}) where {T <: Union{Integer, Rational}} = zero(T)
+stiffness_eps(::Type{T}) where {T} = eps(T)
 
 @muladd function perform_step!(
         integrator, cache::ExplicitRKConstantCache,
@@ -42,21 +64,25 @@ end
     kk[1] = integrator.fsalfirst
 
     # Calc Middle
-    # `u_penultimate` is the state the second-to-last stage is evaluated at,
-    # kept for the stiffness estimate below.
+    # `u_penultimate` is the state the second-to-last stage is evaluated at and
+    # `utilde_penultimate` its increment, both kept for the stiffness estimate
+    # below. Each stage sum starts from its first term rather than from zero, so
+    # keeping the increment adds no array.
     u_penultimate = uprev
+    utilde_penultimate = zero(kk[1])
     for i in 2:(stages - 1)
-        utilde = zero(kk[1])
-        for j in 1:(i - 1)
+        utilde = A[1, i] * kk[1]
+        for j in 2:(i - 1)
             utilde = utilde + A[j, i] * kk[j]
         end
+        utilde_penultimate = utilde
         u_penultimate = uprev + dt * utilde
         kk[i] = f(u_penultimate, p, t + c[i] * dt)
     end
 
     #Calc Last
-    utilde_last = zero(kk[1])
-    for j in 1:(stages - 1)
+    utilde_last = A[1, end] * kk[1]
+    for j in 2:(stages - 1)
         utilde_last = utilde_last + A[j, end] * kk[j]
     end
     u_beforefinal = uprev + dt * utilde_last
@@ -75,10 +101,24 @@ end
         # Hairer II, page 22 modified to use Inf norm. An FSAL tableau whose
         # last two stages share a time has `u == u_beforefinal`, so divide by
         # the difference of the states those two stages were evaluated at,
-        # componentwise as in the in-place path.
+        # componentwise as in the in-place path. Where that difference is zero,
+        # possibly rounded, the one recovered from the stage increments can
+        # stand in (see `stiffness_quotient`).
         n = if isfsal(alg.tableau) && c[end] == c[end - 1]
             Δu = u_beforefinal .- u_penultimate
-            maximum(abs.(stiffness_quotient.(kk[end] .- kk[end - 1], Δu)))
+            if any(iszero, Δu)
+                ρ = stiffness_roundoff(A, kk, dt, stages)
+                maximum(
+                    abs.(
+                        stiffness_quotient.(
+                            kk[end] .- kk[end - 1], Δu,
+                            dt .* (utilde_last .- utilde_penultimate), ρ
+                        )
+                    )
+                )
+            else
+                maximum(abs.((kk[end] .- kk[end - 1]) ./ Δu))
+            end
         else
             maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))
         end
