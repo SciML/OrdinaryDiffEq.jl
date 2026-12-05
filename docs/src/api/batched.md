@@ -1,7 +1,8 @@
 # Batched ODE stepping
 
 The batched stepping interface advances columns of a state matrix with
-independent physical clocks. The integrator runs a trial step for each active
+independent physical clocks in an `ODEIntegrator`. Its `t`, `tprev`, `dt`, and
+`dtpropose` hold `BatchTime` values. The integrator runs a trial step for each active
 column, applies the PI controller column by column, and commits accepted trials.
 It accepts same-backend time vectors and a batched right-hand side. `Tsit5` and
 `Rodas5P` provide in-place step methods for this interface. `Rodas5P` uses dense
@@ -23,7 +24,6 @@ status of inactive columns alone.
 ```@docs
 OrdinaryDiffEqCore.solve_batched
 OrdinaryDiffEqCore.BatchTime
-OrdinaryDiffEqCore.BatchedODEIntegrator
 OrdinaryDiffEqCore.batched_cache
 OrdinaryDiffEqCore.batched_fsal
 ```

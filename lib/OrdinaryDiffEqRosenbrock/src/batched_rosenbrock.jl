@@ -1,4 +1,4 @@
-import OrdinaryDiffEqCore: BatchTime, BatchedODEIntegrator, batched_cache
+import OrdinaryDiffEqCore: BatchTime, batched_cache
 
 struct BatchedRodasCache{Tab, State, Time, Row, Blocks, Diagonal, Solver, SolverCache}
     tab::Tab
@@ -16,7 +16,7 @@ struct BatchedRodasCache{Tab, State, Time, Row, Blocks, Diagonal, Solver, Solver
 end
 
 """
-    batched_cache(integrator::BatchedODEIntegrator, alg::Rodas5P, linsolve)
+    batched_cache(alg::Rodas5P, state, linsolve)
 
 Construct a batched Rodas5P cache for identity mass matrices with analytic
 Jacobians and time gradients. Each block `W[:, :, i]` is `Jᵢ - I / (γ * dtᵢ)`.
@@ -30,8 +30,8 @@ The linear solver provides these calls.
 The factor and solve calls flag any unsuccessful active block in `failed`.
 Factors are shared by all stages of a trial.
 """
-function batched_cache(integrator::BatchedODEIntegrator, alg::Rodas5P, linsolve)
-    (; u, t, f) = integrator
+function batched_cache(alg::Rodas5P, state, linsolve)
+    (; u, t, f) = state
     f isa ODEFunction{true} && eltype(u) <: AbstractFloat ||
         throw(ArgumentError("Batched Rodas5P requires an in-place ODEFunction and floating-point states."))
     f.mass_matrix === I || throw(ArgumentError("Batched Rodas5P requires an identity mass matrix."))
@@ -64,7 +64,7 @@ end
 
 @inline function _rosenbrock_stage_time!(cache::BatchedRodasCache, integrator, t, dt, c)
     values = cache.stage_time.values
-    (; active, failed, next_t) = integrator
+    (; active, failed, next_t) = integrator.controller_cache.lanes
     @. values = ifelse(
         active & !failed, ifelse(isone(c), next_t.values, muladd(c, dt.values, t.values)), t.values
     )
@@ -88,15 +88,16 @@ end
 
 @inline function _rosenbrock_solve_stage!(integrator, cache::BatchedRodasCache, stage)
     (; linsolve, lincache, ks, W, rhs) = cache
-    (; active, failed) = integrator
+    (; active, failed) = integrator.controller_cache.lanes
     k = ks[stage]
     linsolve(Val(:solve), lincache, k, W, rhs, active, failed)
     integrator.stats.nsolve += 1
     return nothing
 end
 
-function perform_step!(integrator::BatchedODEIntegrator, cache::BatchedRodasCache)
-    (; t, dt, uprev, u, f, p, active, failed, opts) = integrator
+function perform_step!(integrator::ODEIntegrator, cache::BatchedRodasCache)
+    (; t, dt, uprev, u, f, p, opts) = integrator
+    (; active, failed) = integrator.controller_cache.lanes
     (; tab, du, dT, inv_dt, ks, W, diagonal, linsolve, lincache) = cache
     (; gamma, btilde) = tab
 

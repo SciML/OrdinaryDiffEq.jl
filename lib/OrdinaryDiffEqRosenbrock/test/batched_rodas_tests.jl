@@ -1,5 +1,5 @@
 using LinearAlgebra: I, issuccess, ldiv!, lu!
-using OrdinaryDiffEqCore: solve_batched
+using OrdinaryDiffEqCore: ODEIntegrator, solve_batched
 using OrdinaryDiffEqRosenbrock: Rodas5P
 using SciMLBase: ODEFunction, ODEProblem, ReturnCode, solve
 using Test
@@ -95,7 +95,14 @@ end
     expected = [sin.(tf)' .+ 0.1 .* exp.(-integral)'; cos.(tf)' .- 0.05 .* exp.(-2 .* integral)']
     options = (; abstol = 1.0e-9, reltol = 1.0e-7)
     backend = TestBatchLU(0, Ref(0))
-    result = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, options...)
+    observed = Any[]
+    function observer(integrator, _accepted, _targets)
+        push!(observed, integrator)
+        return nothing
+    end
+    result = solve_batched(rhs, Rodas5P(), u0, rates, t0, tf; dt, linsolve = backend, observer, options...)
+    @test !isempty(observed) && first(observed) isa ODEIntegrator &&
+        all(integrator -> integrator === first(observed), observed)
     @test result.retcode == fill(ReturnCode.Success, 3)
     @test result.t == tf
     @test result.u ≈ expected atol = 2.0e-7

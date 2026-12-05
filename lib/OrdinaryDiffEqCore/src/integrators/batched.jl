@@ -15,51 +15,26 @@ Base.:*(c::Real, t::BatchTime) = BatchTime(c .* t.values)
 Base.:*(t::BatchTime, c::Real) = c * t
 Base.:+(x::BatchTime, y::BatchTime) = BatchTime(x.values .+ y.values)
 
-"""
-    BatchedODEIntegrator
-
-The integrator passed to `perform_step!` by [`solve_batched`](@ref). `u` is the
-trial state and `uprev` is the last accepted state, with one trajectory per
-column. `t`, `dt`, and `next_t` are [`BatchTime`](@ref) values. During a trial,
-`next_t` holds the selected endpoint for active columns and the last accepted
-time for inactive columns. `active` identifies columns participating in the
-trial. A step method can set individual entries of `failed` when it cannot
-compute a trial. Use `set_EEst!` to provide one error per column.
-"""
-struct BatchedODEIntegrator{Alg, U, T, F, P, O, E, A, M} <:
-    SciMLBase.AbstractODEIntegrator{Alg, true, U, T}
-    alg::Alg
-    u::U
-    uprev::U
-    t::T
-    dt::T
-    next_t::T
-    f::F
-    p::P
-    opts::O
-    controller_cache::E
-    active::A
-    failed::M
-    stats::SciMLBase.DEStats
-end
-
-struct BatchErrorCache{E} <: AbstractControllerCache
+struct BatchControllerCache{E, C, L} <: AbstractControllerCache
     EEst::E
+    controller::C
+    lanes::L
 end
 
-function set_EEst!(cache::BatchErrorCache, error::AbstractVector)
+function set_EEst!(cache::BatchControllerCache, error::AbstractVector)
     copyto!(cache.EEst, error)
     return nothing
 end
 
 """
-    batched_cache(integrator::BatchedODEIntegrator, alg, linsolve)
+    batched_cache(alg, state, linsolve)
 
-Construct the cache used by the in-place batched step of `alg`. The `linsolve`
-argument carries an optional backend-specific batched linear solver. An
-algorithm opts into `solve_batched` by defining this method.
+Construct the cache used by the in-place batched step of `alg`. `state` holds
+`u`, `uprev`, `t`, `dt`, `f`, `p`, and `opts` for the [`ODEIntegrator`](@ref).
+The `linsolve` argument carries an optional backend-specific batched linear
+solver. An algorithm opts into `solve_batched` by defining this method.
 """
-function batched_cache(::BatchedODEIntegrator, alg, linsolve)
+function batched_cache(alg, state, linsolve)
     throw(ArgumentError("$(nameof(typeof(alg))) does not implement batched ODE steps."))
 end
 
@@ -103,10 +78,85 @@ end
     return next_t > t ? prevfloat(next_t) : nextfloat(next_t)
 end
 
+function loopheader!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+    (; active, failed, next_t, retcode) = integrator.controller_cache.lanes
+    next = next_t.values
+    t = integrator.t.values
+    step = integrator.dt.values
+    zero_t = zero(eltype(t))
+    proposed = integrator.dtpropose.values
+    targets = integrator.tstop_target.values
+    direction = integrator.tdir
+    (; dtmin, dtmax) = integrator.opts
+    integrator.iter += 1
+    @. proposed = direction * clamp(abs(proposed), dtmin, dtmax)
+    @. next = ifelse(active, batch_trial_time(t, targets, abs(proposed), direction, dtmax), t)
+    @. retcode = ifelse(active & (next == t), ReturnCode.DtLessThanMin, retcode)
+    @. active = active & (next != t)
+    @. step = ifelse(active, next - t, zero_t)
+    fill!(failed, false)
+    return nothing
+end
+
+function loopfooter!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+    (; EEst, controller, lanes) = integrator.controller_cache
+    (; active, failed, accepted, next_t, retry_limit, naccept, nreject, retcode, previous_error, targets) = lanes
+    (; beta1, beta2, qoldinit, settings) = controller
+    (; dtmin, observer) = integrator.opts
+    t = integrator.t.values
+    tprev = integrator.tprev.values
+    step = integrator.dt.values
+    proposed = integrator.dtpropose.values
+    direction = integrator.tdir
+    tf = integrator.tspan_end.values
+    next = next_t.values
+
+    finite_state = vec(all(isfinite, integrator.u; dims = 1))
+    @. failed = failed | !finite_state
+    @. accepted = active & !failed & isfinite(EEst) & (EEst <= 1)
+    @. retry_limit = batch_retry_limit(t, next)
+    @. retcode = ifelse(
+        active & !accepted & ((abs(step) <= dtmin) | iszero(retry_limit) | (retry_limit < dtmin)),
+        ReturnCode.DtLessThanMin, retcode
+    )
+    @. proposed = ifelse(
+        active, step * batch_pi_scale(EEst, previous_error, naccept == 0, failed, beta1, beta2, settings), proposed
+    )
+    @. proposed = ifelse(active & !accepted, direction * min(abs(proposed), retry_limit), proposed)
+    @. previous_error = ifelse(accepted, max(EEst, qoldinit), previous_error)
+    @. naccept = naccept + accepted
+    @. nreject = nreject + (active & !accepted)
+    @. tprev = ifelse(accepted, t, tprev)
+    @. t = ifelse(accepted, next, t)
+    @. retcode = ifelse(accepted & (t == tf), ReturnCode.Success, retcode)
+    @. active = active & (retcode == ReturnCode.Default)
+
+    mask = transpose(accepted)
+    integrator.uprev .= ifelse.(mask, integrator.u, integrator.uprev)
+    if integrator.fsalfirst !== nothing
+        integrator.fsalfirst .= ifelse.(mask, integrator.fsallast, integrator.fsalfirst)
+    end
+    if observer !== nothing
+        observer(integrator, accepted, targets)
+        target_storage = integrator.tstop_target.values
+        targets === target_storage || copyto!(target_storage, targets)
+    end
+    return nothing
+end
+
+function _solve_loop!(integrator::ODEIntegrator{A, true, U, DU, <:BatchTime}) where {A, U, DU}
+    (; active, retcode) = integrator.controller_cache.lanes
+    while integrator.iter < integrator.opts.maxiters && any(active)
+        _solve_step!(integrator, Val(false))
+    end
+    @. retcode = ifelse(active, ReturnCode.MaxIters, retcode)
+    return true
+end
+
 """
     solve_batched(f, alg, u0, p, t0, tf; dt, abstol, reltol, kwargs...)
 
-Advance one integrator with independent adaptive trajectories in the columns of
+Advance one [`ODEIntegrator`](@ref) with independent adaptive trajectories in the columns of
 `u0`. `f` accepts the full state and a [`BatchTime`](@ref), and `t0` and `tf`
 are vectors on the same backend as `u0`. Full-batch callbacks receive the last
 accepted time for each inactive column. `dt` is a scalar or vector of initial
@@ -119,6 +169,11 @@ stop of each accepted column in `targets`. The next stop must advance toward
 `tf` and may equal `tf`. `targets` defaults to a writable copy of `tf`. The optional
 `active` and `failed` masks are updated in place and may be shared with the
 batched RHS.
+
+The integrator holds one column per trajectory in `u` and `uprev`. Its time
+fields use [`BatchTime`](@ref). `controller_cache.lanes` provides the `active`
+and `failed` masks and the exact trial endpoint `next_t`. Step methods may
+mark a failed column and provide a vector of errors using `set_EEst!`.
 
 Return the final accepted `u` and `t`, per-column `naccept`, `nreject`, and
 `retcode`, and aggregate `stats` for the step kernels.
@@ -155,7 +210,7 @@ function solve_batched(
     step = similar(t)
     fill!(failed, false)
     accepted = similar(active)
-    next_t = copyto!(similar(t), t)
+    next_t = BatchTime(copyto!(similar(t), t))
     retry_limit = similar(t)
     naccept = fill!(similar(t, Int), 0)
     nreject = fill!(similar(t, Int), 0)
@@ -173,61 +228,33 @@ function solve_batched(
     settings = Ref(knobs)
     (; beta1, beta2, qoldinit) = controller
     previous_error = fill!(similar(t), qoldinit)
-    error = similar(t)
+    lanes = (; active, failed, accepted, next_t, retry_limit, naccept, nreject, retcode, previous_error, targets)
+    controller_cache = BatchControllerCache(similar(t), (; beta1, beta2, qoldinit, settings), lanes)
     opts = (;
-        adaptive = true, abstol, reltol, internalnorm = batch_norm,
+        adaptive = true, abstol, reltol, internalnorm = batch_norm, dtmin = T(dtmin), dtmax = T(dtmax), maxiters, observer,
         stage_limiter! = trivial_limiter!,
     )
-    integrator = BatchedODEIntegrator(
-        alg, copy(u0), copy(u0), BatchTime(t), BatchTime(step), BatchTime(next_t), f, p,
-        opts, BatchErrorCache(error), active, failed, SciMLBase.DEStats(0)
-    )
-    cache = batched_cache(integrator, alg, linsolve)
+    u = copy(u0)
+    uprev = copy(u0)
+    t_batch = BatchTime(t)
+    dt_batch = BatchTime(step)
+    target_storage = targets isa typeof(t) ? targets : copyto!(similar(t), targets)
+    tspan_end = BatchTime(tf isa typeof(t) ? tf : copyto!(similar(t), tf))
+    cache = batched_cache(alg, (; u, uprev, t = t_batch, dt = dt_batch, f, p, opts), linsolve)
     fsalfirst, fsallast = batched_fsal(cache)
+    integrator = make_ode_integrator(
+        Val(true), typeof(t_batch);
+        u, t = t_batch, dt = dt_batch, f, p, uprev, alg, tdir = direction,
+        dtpropose = BatchTime(proposed), tprev = BatchTime(copyto!(similar(t), t)),
+        eigen_est = zero(T), controller_cache, cache, opts, stats = SciMLBase.DEStats(0), fsalfirst, fsallast,
+        last_event_error = zero(T), tstop_target = BatchTime(target_storage), tspan_end, disco_checkpoint = t_batch,
+        do_error_check = false,
+    )
     if fsalfirst !== nothing && any(active)
         f(fsalfirst, integrator.uprev, p, integrator.t)
         increment_nf!(integrator.stats, 1)
     end
 
-    for _ in 1:maxiters
-        any(active) || break
-        @. proposed = clamp(proposed, T(dtmin), T(dtmax))
-        @. next_t = ifelse(active, batch_trial_time(t, targets, proposed, direction, T(dtmax)), t)
-        @. retcode = ifelse(active & (next_t == t), ReturnCode.DtLessThanMin, retcode)
-        @. active = active & (next_t != t)
-        @. step = ifelse(active, next_t - t, zero(T))
-        fill!(failed, false)
-        perform_step!(integrator, cache)
-
-        finite_state = vec(all(isfinite, integrator.u; dims = 1))
-        @. failed = failed | !finite_state
-        @. accepted = active & !failed & isfinite(error) & (error <= one(T))
-        @. retry_limit = batch_retry_limit(t, next_t)
-        @. retcode = ifelse(
-            active & !accepted & ((abs(step) <= T(dtmin)) | iszero(retry_limit) | (retry_limit < T(dtmin))),
-            ReturnCode.DtLessThanMin, retcode
-        )
-        @. proposed = ifelse(
-            active, abs(step) * batch_pi_scale(
-                error, previous_error, naccept == 0, failed,
-                beta1, beta2, settings
-            ), proposed
-        )
-        @. proposed = ifelse(active & !accepted, min(proposed, retry_limit), proposed)
-        @. previous_error = ifelse(accepted, max(error, qoldinit), previous_error)
-        @. naccept = naccept + accepted
-        @. nreject = nreject + (active & !accepted)
-        @. t = ifelse(accepted, next_t, t)
-        @. retcode = ifelse(accepted & (t == tf), ReturnCode.Success, retcode)
-        @. active = active & (retcode == ReturnCode.Default)
-
-        mask = transpose(accepted)
-        integrator.uprev .= ifelse.(mask, integrator.u, integrator.uprev)
-        if fsalfirst !== nothing
-            fsalfirst .= ifelse.(mask, fsallast, fsalfirst)
-        end
-        observer === nothing || observer(integrator, accepted, targets)
-    end
-    @. retcode = ifelse(active, ReturnCode.MaxIters, retcode)
+    _solve_loop!(integrator)
     return (; u = integrator.uprev, t, naccept, nreject, retcode, integrator.stats)
 end

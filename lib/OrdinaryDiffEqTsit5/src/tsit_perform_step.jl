@@ -203,7 +203,8 @@ function initialize!(integrator, cache::Tsit5Cache)
 end
 
 @inline tsit5_step_endpoint(integrator, t, dt) = t + dt
-@inline tsit5_step_endpoint(integrator::OrdinaryDiffEqCore.BatchedODEIntegrator, t, dt) = integrator.next_t
+@inline tsit5_step_endpoint(integrator, t::OrdinaryDiffEqCore.BatchTime, dt) =
+    integrator.controller_cache.lanes.next_t
 
 @muladd function perform_step!(integrator, cache::Tsit5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator

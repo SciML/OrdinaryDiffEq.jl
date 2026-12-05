@@ -1,5 +1,5 @@
 using OrdinaryDiffEqTsit5: Tsit5
-using OrdinaryDiffEqCore: solve_batched
+using OrdinaryDiffEqCore: BatchTime, ODEIntegrator, solve_batched
 using SciMLBase: ODEFunction, ReturnCode
 using Test
 
@@ -112,13 +112,42 @@ end
         @test isapprox(vec(sol.u), tf; atol = 8eps(Float64), rtol = 0)
     end
 
+    @testset "Batched observer receives an ODEIntegrator" begin
+        t0 = [0.0, 1.0]
+        steps = [0.0625, 0.125]
+        observed = Ref(false)
+        function observe(integrator, accepted, targets)
+            observed[] && return nothing
+            observed[] = true
+            @test integrator isa ODEIntegrator
+            @test integrator.cache !== nothing
+            @test integrator.t isa BatchTime
+            @test integrator.dt isa BatchTime
+            @test integrator.tprev isa BatchTime
+            @test all(accepted)
+            @test integrator.tprev.values == t0
+            @test integrator.dt.values == steps
+            @test integrator.t.values == t0 .+ steps
+            return nothing
+        end
+
+        tf = [0.25, 1.5]
+        sol = solve_batched(
+            ODEFunction(unit_rhs!), Tsit5(), zeros(1, 2), nothing, t0, tf;
+            dt = steps, observer = observe
+        )
+        @test observed[]
+        @test sol.retcode == fill(ReturnCode.Success, 2)
+        @test sol.t == tf
+    end
+
     @testset "Independent mask types" begin
         active = trues(2)
         failed = fill(false, 2)
         observed = Ref(false)
         function observe(integrator, accepted, targets)
-            @test integrator.active === active
-            @test integrator.failed === failed
+            @test integrator.controller_cache.lanes.active === active
+            @test integrator.controller_cache.lanes.failed === failed
             observed[] = true
             return nothing
         end

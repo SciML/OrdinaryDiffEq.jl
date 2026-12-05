@@ -57,8 +57,8 @@ get_fsalfirstlast(cache::Tsit5Cache, u) = (cache.k1, cache.k7)
 
 OrdinaryDiffEqCore.batched_fsal(cache::Tsit5Cache) = get_fsalfirstlast(cache, cache.u)
 
-function OrdinaryDiffEqCore.batched_cache(integrator::OrdinaryDiffEqCore.BatchedODEIntegrator, alg::Tsit5, linsolve)
-    (; u, uprev, t, dt, f, p, opts) = integrator
+function OrdinaryDiffEqCore.batched_cache(alg::Tsit5, state, linsolve)
+    (; u, uprev, t, dt, f, p, opts) = state
     alg.stage_limiter! === trivial_limiter! && alg.step_limiter! === trivial_limiter! ||
         throw(ArgumentError("Batched Tsit5 steps require the default stage and step limiters."))
     T = eltype(u)
