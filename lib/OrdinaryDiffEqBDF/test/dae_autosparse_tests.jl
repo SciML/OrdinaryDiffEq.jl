@@ -1,6 +1,8 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqDifferentiation, LinearSolve, SparseArrays, Test
+using LinearAlgebra: I
 import ADTypes, SciMLBase
 using ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse
+using ForwardDiff: ForwardDiff
 using SciMLBase: DAEFunction, DAEProblem, NoInit, isinplace, successful_retcode
 using SparseConnectivityTracer: TracerSparsityDetector, TracerLocalSparsityDetector
 using SparseMatrixColorings: GreedyColoringAlgorithm
@@ -492,4 +494,91 @@ end
             nlsolver.cache.W, integrator, nlsolver, integrator.cache, 0.01, false, (true, true)
         )
     end
+end
+
+@testset "W keeps the stored pattern of the partial Jacobians across refreshes" begin
+    # Robertson chains: ∂F/∂u and ∂F/∂du share a pattern with many stored zeros, which a
+    # sparse broadcast into W would drop, shrinking W in place under a factor analyzed on it.
+    function robchain!(res, du, u, p, t)
+        m = length(u) ÷ 3
+        for k in 1:m
+            a = 3k - 2; b = a + 1; c = a + 2
+            left = k > 1 ? u[a - 3] : u[a]; right = k < m ? u[a + 3] : u[a]
+            res[a] = -0.04u[a] + 1.0e4 * u[b] * u[c] + 0.5 * (left - 2u[a] + right) - du[a]
+            res[b] = 0.04u[a] - 1.0e4 * u[b] * u[c] - 3.0e7 * u[b]^2 - du[b]
+            res[c] = u[a] + u[b] + u[c] - 1.0
+        end
+        return nothing
+    end
+    # A combined Jacobian, from which ∂F/∂du is extracted by subtraction
+    function robjac!(J, du, u, p, cj, t)
+        m = length(u) ÷ 3
+        for k in 1:m
+            a = 3k - 2; b = a + 1; c = a + 2
+            J[a, a] = -1.04 + 0.5 * ((k == 1) + (k == m)) - cj
+            J[a, b] = 1.0e4 * u[c]; J[a, c] = 1.0e4 * u[b]
+            k > 1 && (J[a, a - 3] = 0.5)
+            k < m && (J[a, a + 3] = 0.5)
+            J[b, a] = 0.04; J[b, b] = -1.0e4 * u[c] - 6.0e7 * u[b] - cj; J[b, c] = -1.0e4 * u[b]
+            J[c, a] = 1.0; J[c, b] = 1.0; J[c, c] = 1.0
+        end
+        return nothing
+    end
+    m = 20
+    u0 = zeros(3m); u0[1:3:end] .= 1.0
+    blocks = kron(sparse(1.0I, m, m), sparse(ones(3, 3)))
+    coupling = kron(spdiagm(-1 => ones(m - 1), 1 => ones(m - 1)), sparse([1], [1], [1.0], 3, 3))
+    @testset "$name" for (name, f, alg) in (
+            ("AutoSparse", robchain!, DFBDF(autodiff = sparse_fd)),
+            (
+                "combined jac",
+                DAEFunction(robchain!; jac = robjac!, jac_prototype = blocks + coupling),
+                DFBDF(),
+            ),
+        )
+        prob = DAEProblem(
+            f, zeros(3m), u0, (0.0, 1.0e2);
+            differential_vars = repeat([true, true, false], m)
+        )
+        integ = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8, initializealg = NoInit())
+        W = integ.cache.nlsolver.cache.W
+        colptr0, rowval0 = copy(SparseArrays.getcolptr(W)), copy(rowvals(W))
+        for _ in 1:20
+            step!(integ)
+        end
+        @test integ.t > 0
+        @test integ.stats.nw > 1
+        @test integ.cache.nlsolver.cache.W === W
+        @test SparseArrays.getcolptr(W) == colptr0
+        @test rowvals(W) == rowval0
+    end
+end
+
+@testset "Sparse dae_jacobian2W! matches the generic broadcast" begin
+    # cj keeps its own type through the muladd, so the stored Float32 value is rounded once.
+    J_u = sparse([1], [1], Float32[-1]); J_du = sparse([1], [1], Float32[1])
+    cj = 1 + 2.0^-25
+    W = copy(J_u)
+    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J_u, J_du, cj)
+    W_generic = copy(J_u)
+    @. W_generic = muladd(cj, J_du, J_u)
+    @test nonzeros(W)[1] == nonzeros(W_generic)[1] == Float32(2.0^-25)
+
+    # a non-finite cj also turns the implicit zeros into NaN, as the broadcast does
+    J = sparse([1], [1], [1.0], 2, 2)
+    W = copy(J)
+    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J, J, Inf)
+    @test isequal(Matrix(W), [Inf NaN; NaN NaN])
+
+    # a finite dual cj with a non-finite tangent turns the implicit tangents into NaN too
+    cj = ForwardDiff.Dual{Nothing}(1.0, Inf)
+    W = SparseMatrixCSC{typeof(cj)}(J)
+    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J, J, cj)
+    @test isnan(only(ForwardDiff.partials(W[2, 2])))
+
+    # mismatched axes still throw rather than updating the shared-looking pattern
+    W2 = sparse([1], [1], [1.0], 2, 1)
+    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W2, sparse([1], [1], [1.0]), sparse([1], [1], [1.0]), 1.0
+    )
 end
