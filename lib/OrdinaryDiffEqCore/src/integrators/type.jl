@@ -120,6 +120,10 @@ function DEOptions{
     )
 end
 
+struct ActiveSaveat
+    schedule::Any
+end
+
 """
     ODEIntegrator
 
@@ -173,7 +177,7 @@ mutable struct ODEIntegrator{
     duprev::duType
     tprev::tType
     tspan_end::tType
-    saveat_active::Any
+    saveat_active::ActiveSaveat
     alg::algType
     dtcache::tType
     dtchangeable::Bool
