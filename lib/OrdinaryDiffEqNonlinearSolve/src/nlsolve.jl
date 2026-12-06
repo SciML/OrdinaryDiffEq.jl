@@ -23,8 +23,11 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
 end
 
 checks_exhausted_stage(nlsolver) = false
-function checks_exhausted_stage(nlsolver::NLSolver{<:NonlinearSolveAlg})
-    nlsolver.cache.cache isa NonlinearSolveNoInitCache && return true
+checks_exhausted_stage(nlsolver::NLSolver{<:NonlinearSolveAlg}) = true
+
+# Only a direct Newton step has a next correction that certifies its iterate. Any other
+# stepped inner solver is judged by the residual at the iterate it accepted.
+function certifies_exhausted_stage(nlsolver)
     alg = nlsolver.alg.alg
     alg isa GeneralizedFirstOrderAlgorithm && alg.descent isa NewtonDescent || return false
     return alg.linesearch isa Union{Missing, Nothing} && alg.trustregion isa Union{Missing, Nothing}
@@ -65,6 +68,7 @@ function exhausted_stage_solved(nlsolver, integrator)
         abs.(scale * residual_to_z_scale(nlsolver, false) .* b) .<=
             _vec(tolerance .+ roundoff .* abs.(scale .* ztmp))
     )
+    certifies_exhausted_stage(nlsolver) || return small_defect
     lincache = get_linear_cache(nlcache)
     if lincache !== nothing && !NonlinearSolveBase.needs_concrete_A(lincache.alg)
         return matrix_free_stage_solved(nlsolver, integrator, fu, b, scale, bound, lincache, small_defect)
@@ -107,7 +111,10 @@ function matrix_free_stage_solved(nlsolver, integrator, fu, b, scale, bound, lin
     all(isfinite, dz) && all(abs.((scale * magnitude) .* dz) .<= _vec(bound)) || return false
     predicted = mul!(similar(rhs), J, dz)
     all(isfinite, predicted) || return false
-    return small_defect || all(abs.(predicted .- rhs) .<= abs.(rhs) ./ 2)
+    small_defect && return true
+    # The Krylov solve stops at `reltol` of the unit residual, so every row may keep that much.
+    J isa AbstractMatrix && return resolves_stage_defect(J, dz, rhs, roundoff_level(real(eltype(rhs))), reltol)
+    return all(abs.(predicted .- rhs) .<= abs.(rhs) ./ 2 .+ reltol)
 end
 
 solve_stage_defect(J::Number, b::Number) = b / J
@@ -116,18 +123,18 @@ function solve_stage_defect(J, b)
     return SciMLBase.successful_retcode(correction) ? correction.u : nothing
 end
 
-function resolves_stage_defect(J::Number, dz::Number, b::Number, roundoff)
-    return abs(J * dz - b) <= abs(b) / 2
+function resolves_stage_defect(J::Number, dz::Number, b::Number, roundoff, slack = false)
+    return abs(J * dz - b) <= abs(b) / 2 + slack
 end
-function resolves_stage_defect(J, dz, b, roundoff)
+function resolves_stage_defect(J, dz, b, roundoff, slack = false)
     predicted = J * dz
     return all(eachindex(b)) do i
         allowance = roundoff * sum(j -> abs(J[i, j] * dz[j]), axes(J, 2))
-        isfinite(allowance) && abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + allowance
+        isfinite(allowance) && abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + allowance + slack
     end
 end
 
-function resolves_stage_defect(J::SparseMatrixCSC, dz, b, roundoff)
+function resolves_stage_defect(J::SparseMatrixCSC, dz, b, roundoff, slack = false)
     predicted = J * dz
     allowance = zero(abs.(predicted))
     rows, values = rowvals(J), nonzeros(J)
@@ -135,23 +142,32 @@ function resolves_stage_defect(J::SparseMatrixCSC, dz, b, roundoff)
         allowance[rows[index]] += abs(values[index] * dz[j])
     end
     return all(eachindex(b)) do i
-        isfinite(allowance[i]) && abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + roundoff * allowance[i]
+        isfinite(allowance[i]) &&
+            abs(predicted[i] - b[i]) <= abs(b[i]) / 2 + roundoff * allowance[i] + slack
     end
 end
 
 function current_stage_jacobian(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, integrator, fu, linsolve = nothing) where {iip}
     f = SciMLBase.unwrapped_f(integrator.f)
+    if f.jac_prototype isa AbstractSciMLOperator && !(f isa DAEFunction)
+        integrator.stats.njacs += 1
+        return operator_stage_jacobian(nlsolver, integrator, f, linsolve)
+    end
     if SciMLBase.has_jac(f) && !(f.jac_prototype isa AbstractSciMLOperator)
         integrator.stats.njacs += 1
         return analytic_stage_jacobian(Val(iip), nlsolver, integrator, f)
     end
     prob = raw_stage_problem(nlsolver, integrator)
     alg = nlsolver.alg.alg
-    autodiff = NonlinearSolveBase.select_jacobian_autodiff(prob, alg.autodiff)
+    # A reused `W` comes from the integrator's own differentiation, not the inner solver's.
+    reuses_W = nlsolver.cache.W !== nothing
+    autodiff = NonlinearSolveBase.select_jacobian_autodiff(
+        prob, reuses_W ? ADTypes.dense_ad(alg_autodiff(integrator.alg)) : alg.autodiff
+    )
     stats = SciMLBase.NLStats(0, 0, 0, 0, 0)
     jvp_autodiff = vjp_autodiff = nothing
     if linsolve !== nothing
-        jvp_backend = alg.jvp_autodiff
+        jvp_backend = reuses_W ? autodiff : alg.jvp_autodiff
         if jvp_backend === nothing && (
                 autodiff isa AutoFiniteDiff ||
                     ADTypes.mode(autodiff) isa Union{ADTypes.ForwardMode, ADTypes.ForwardOrReverseMode}
@@ -167,6 +183,19 @@ function current_stage_jacobian(nlsolver::NLSolver{<:NonlinearSolveAlg, iip}, in
     J = jac(prob.u0)
     integrator.stats.njacs += stats.njacs
     return J
+end
+
+function operator_stage_jacobian(nlsolver, integrator, f, linsolve)
+    (; ztmp, tmp, γ, α, method, cache) = nlsolver
+    (; invγdt, tstep) = cache
+    J = deepcopy(f.jac_prototype)
+    J isa AbstractMatrix && (J = MatrixOperator(J; update_func! = f.jac))
+    update_coefficients!(J, compute_ustep(tmp, γ, ztmp, method), integrator.p, tstep)
+    linsolve === nothing && (J = convert(AbstractMatrix, J))
+    if method === COEFFICIENT_MULTISTEP
+        return J - (α * invγdt) * f.mass_matrix
+    end
+    return (integrator.dt * γ * invγdt) * J - invγdt * f.mass_matrix
 end
 
 function analytic_stage_jacobian(iip, nlsolver, integrator, f)

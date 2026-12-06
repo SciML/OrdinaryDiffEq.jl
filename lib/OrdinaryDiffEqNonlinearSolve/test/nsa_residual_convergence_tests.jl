@@ -1,6 +1,8 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, matrix_free_stage_solved
+using NonlinearSolveBase: get_linear_cache
+using SciMLOperators: MatrixOperator
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using SimpleNonlinearSolve: SimpleNewtonRaphson
 using LineSearch: BackTracking
@@ -173,6 +175,54 @@ end
     @test last(jac_states) == only(sol.u[end])
 end
 
+@testset "Exhaustion differentiates the stage like the configured solve" begin
+    decay!(du, u::Vector{Float64}, k, t) = (du .= -k .* u; nothing)
+    k = 1.0e8
+    jac_op() = MatrixOperator(zeros(1, 1); update_func! = (A, u, k, t) -> (A[1, 1] = -k; nothing))
+    matrix_free = (; concrete_jac = false, linsolve = KrylovJL_GMRES())
+    @testset "$name" for (name, f, kw, inner) in (
+            ("operator, direct", ODEFunction(decay!; jac_prototype = jac_op()), (;), NewtonRaphson()),
+            (
+                "operator, GMRES", ODEFunction(decay!; jac_prototype = jac_op()), matrix_free,
+                NewtonRaphson(; concrete_jac = false),
+            ),
+            (
+                "finite differences", ODEFunction(decay!), (; autodiff = AutoFiniteDiff()),
+                NewtonRaphson(),
+            ),
+        )
+        alg = ImplicitEuler(; kw..., nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false))
+        prob = ODEProblem(f, [1.0], (0.0, 1.0), k)
+        sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-12, reltol = 0.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.stats.nnonliniter == 1
+        @test abs(only(sol.u[end]) - 1 / (1 + k)) < 1.0e-12
+    end
+end
+
+@testset "A zero residual row keeps the Krylov solve's tolerance" begin
+    K = [10 2.5; 2.5 30]
+    @testset "jac = $jac" for jac in (true, false)
+        kw = jac ? (; jac = (J, u, p, t) -> (J .= -K; nothing)) : (;)
+        rhs!(du, u, p, t) = (mul!(du, K, u); du .*= -1; nothing)
+        f = ODEFunction(rhs!; mass_matrix = Diagonal([2.0, 3.0]), kw...)
+        inner = NewtonRaphson(; concrete_jac = false)
+        alg = ImplicitEuler(;
+            concrete_jac = false, linsolve = KrylovJL_GMRES(),
+            nlsolve = NonlinearSolveAlg(inner; max_iter = 1, check_div = false)
+        )
+        integ = init(ODEProblem(f, [1.0, 2.0], (0.0, 1.0)), alg; adaptive = false, dt = 1.0)
+        step!(integ)
+        nlsolver = integ.cache.nlsolver
+        lincache = get_linear_cache(nlsolver.cache.cache)
+        fu = [0.0, 1.0e-3]
+        @test matrix_free_stage_solved(
+            nlsolver, integ, fu, copy(fu), nlsolver.γ, fill(Inf, 2), lincache, false
+        )
+    end
+end
+
 @testset "DAE exhaustion uses the analytic residual Jacobian" begin
     residual!(r, du, u, k, t) = (r .= du .+ k .* u; nothing)
     jac_states = Float64[]
@@ -269,7 +319,9 @@ end
             TrustRegion(; initial_trust_radius = 0.1); max_iter = 1, check_div = false
         )
     )
-    sol = solve(prob, alg; adaptive = false, dt = 1.0)
+    sol = solve(prob, alg; adaptive = false, dt = 1.0, abstol = 1.0e-12, reltol = 0.0)
+    @test sol.retcode == ReturnCode.ConvergenceFailure
+    @test sol.t[end] == 0.0
     @test sol.stats.nnonliniter == 1
 end
 
