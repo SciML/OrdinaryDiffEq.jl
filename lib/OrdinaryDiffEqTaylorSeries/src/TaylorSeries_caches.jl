@@ -1,6 +1,6 @@
 @cache struct ExplicitTaylor2Cache{
-        uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
-        Thread,
+        uType, rateType, uNoUnitsType, taylorUType, taylorRateType, StageLimiter,
+        StepLimiter, Thread,
     } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
@@ -10,6 +10,8 @@
     utilde::uType
     tmp::uType
     atmp::uNoUnitsType
+    taylor_u::taylorUType
+    taylor_du::taylorRateType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
     thread::Thread
@@ -28,8 +30,10 @@ function alg_cache(
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
     tmp = zero(u)
+    taylor_u = taylor_buffer(u, k1)
+    taylor_du = taylor_buffer(k3, k2)
     return ExplicitTaylor2Cache(
-        u, uprev, k1, k2, k3, utilde, tmp, atmp,
+        u, uprev, k1, k2, k3, utilde, tmp, atmp, taylor_u, taylor_du,
         alg.stage_limiter!, alg.step_limiter!, alg.thread
     )
 end

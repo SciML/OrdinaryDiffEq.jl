@@ -10,20 +10,33 @@
     return map(ts -> TaylorDiff.get_coefficient(ts, i), arr)
 end
 
+# `TaylorArray` flattens named and offset arrays, so those states get arrays of
+# `TaylorScalar`s that keep their structure. Sparse arrays keep `TaylorArray`
+# because mapping drops entries whose constant coefficient is zero.
+needs_mapped_taylor(x::AbstractArray) = !isempty(propertynames(x)) || axes(x) != axes(parent(x))
+needs_mapped_taylor(::AbstractSparseArray) = false
+needs_mapped_taylor(x) = false
+
 @inline function make_taylor(all::Vararg{X, P}) where {P, X <: AbstractArray}
     x = first(all)
-    if !isempty(propertynames(x)) || axes(x) != axes(parent(x))
+    if needs_mapped_taylor(x)
         return map(all...) do xs...
             TaylorScalar{P - 1}(xs...)
         end
     end
     return TaylorArray(x, Base.tail(all))
 end
-# Mapping over sparse arrays drops entries whose constant coefficient is zero.
-@inline function make_taylor(all::Vararg{X, P}) where {P, X <: AbstractSparseArray}
-    return TaylorArray(first(all), Base.tail(all))
-end
 @inline make_taylor(all::Vararg{X, P}) where {P, X} = TaylorScalar(all)
+
+taylor_buffer(x, dx) = needs_mapped_taylor(x) ? make_taylor(x, dx) : nothing
+
+@inline fill_taylor!(::Nothing, x, dx) = make_taylor(x, dx)
+@inline function fill_taylor!(buffer, x, dx)
+    for i in eachindex(buffer, x, dx)
+        buffer[i] = TaylorScalar{1}(x[i], dx[i])
+    end
+    return buffer
+end
 
 function initialize!(integrator, cache::ExplicitTaylor2ConstantCache)
     integrator.kshortsize = 2
@@ -61,14 +74,14 @@ end
 
 @muladd function perform_step!(integrator, cache::ExplicitTaylor2Cache, repeat_step = false)
     (; t, dt, uprev, u, p) = integrator
-    (; k1, k2, k3, utilde, tmp) = cache
+    (; k1, k2, k3, utilde, tmp, taylor_u, taylor_du) = cache
     # Unwrap FunctionWrappers since TaylorDiff types don't match wrapper signatures
     f = unwrapped_f(integrator.f)
 
     f(k1, uprev, p, t)
-    u1 = make_taylor(uprev, k1)
+    u1 = fill_taylor!(taylor_u, uprev, k1)
     t1 = TaylorScalar{1}(t, one(t))
-    out1 = make_taylor(k3, k2)
+    out1 = fill_taylor!(taylor_du, k3, k2)
     f(out1, u1, p, t1)
     if !(out1 isa TaylorArray)
         for i in eachindex(out1, k3, k2)

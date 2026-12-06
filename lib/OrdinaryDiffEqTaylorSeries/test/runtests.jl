@@ -95,6 +95,30 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
             @test integrator.k[2] == u0
             @test integrator.k[3] == -u0
         end
+
+        @testset "In-place Taylor2 step! on a ComponentVector does not allocate state buffers" begin
+            function indexed_decay!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -u[i]
+                end
+                return nothing
+            end
+            u0 = ComponentArray(x = ones(50_000), y = fill(2.0, 50_000))
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(indexed_decay!, u0, (0.0, 1.0))
+            integrator = init(
+                prob, ExplicitTaylor2(); dt = 0.001, adaptive = false,
+                save_everystep = false, dense = false
+            )
+            foreach(_ -> step!(integrator), 1:5)
+            allocs = minimum(_ -> (@allocated step!(integrator)), 1:5)
+            @test allocs < sizeof(parent(u0))
+            solve!(integrator)
+            @test SciMLBase.successful_retcode(integrator.sol)
+            @test integrator.t ≈ 1.0
+            @test typeof(integrator.u) == typeof(u0)
+            @test integrator.u.x ≈ fill(exp(-1.0), 50_000) rtol = 1.0e-6
+            @test integrator.u.y ≈ fill(2 * exp(-1.0), 50_000) rtol = 1.0e-6
+        end
     end
 
     using ForwardDiff
