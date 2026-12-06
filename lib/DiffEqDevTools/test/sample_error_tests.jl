@@ -25,6 +25,18 @@ using Random, StochasticDiffEq, DiffEqDevTools, Test
     @test 0.8 < legacy_scale / (1.96 * sqrt(1 - 2 / π)) < 1.2
 end
 
+@testset "Rectangular diffusion" begin
+    diffusion = [1.0 2.0 0.0; 0.0 1.0 1.0]
+    f = SDEFunction(
+        (u, p, t) -> zero(u), (u, p, t) -> diffusion;
+        analytic = (u0, p, t, W) -> u0 + diffusion * W
+    )
+    prob = SDEProblem(f, [2.0, 3.0], (0.0, 1.0); noise_rate_prototype = zero(diffusion))
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    Random.seed!(1124)
+    @test isfinite(get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
+end
+
 
 # dX = μ dt + s dW has X(T) ~ Normal(X0 + μT, s²T), so the 95% half-width of a
 # sample mean over N paths is 1.96 s √T / √N.

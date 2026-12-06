@@ -1256,6 +1256,9 @@ function get_sample_errors(
                 _dt = prob.tspan[2] - prob.tspan[1]
                 if prob.u0 isa Number
                     W = sqrt(_dt) * randn()
+                elseif prob isa SDEProblem && prob.noise_rate_prototype isa AbstractMatrix &&
+                        !(prob.f isa SciMLBase.DynamicalSDEFunction)
+                    W = sqrt(_dt) * randn(size(prob.noise_rate_prototype, 2))
                 else
                     W = sqrt(_dt) * randn(size(prob.u0))
                 end
