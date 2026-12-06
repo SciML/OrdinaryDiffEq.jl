@@ -14,7 +14,8 @@ function initialize!(integrator, cache::SymplecticEulerConstantCache)
     integrator.stats.nf2 += 1
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
     integrator.fsalfirst = ArrayPartition((kdu, kuprev))
-    return integrator.fsallast = ArrayPartition((zero(kdu), ku))
+    integrator.fsallast = ArrayPartition((zero(kdu), ku))
+    return
 end
 
 @muladd function perform_step!(
@@ -56,7 +57,8 @@ function initialize!(integrator, cache::SymplecticEulerCache)
     @muladd @.. broadcast = false du = duprev + integrator.dt * kdu
     integrator.f.f2(ku, du, uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return integrator.stats.nf2 += 2
+    integrator.stats.nf2 += 2
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SymplecticEulerCache, repeat_step = false)
@@ -164,7 +166,8 @@ function initialize!(
         integrator.t, integrator, cache
     )
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return integrator.stats.nf2 += 1
+    integrator.stats.nf2 += 1
+    return
 end
 
 function initialize!(
@@ -189,7 +192,8 @@ function initialize!(
     integrator.stats.nf2 += 1
     integrator.fsallast = ArrayPartition((kdu, ku))
     integrator.k[2] = integrator.fsallast
-    return integrator.fsalfirst = integrator.fsallast
+    integrator.fsalfirst = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
