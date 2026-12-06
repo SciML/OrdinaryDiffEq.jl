@@ -1309,7 +1309,8 @@ function _sample_error_noise_size(prob::AbstractRODEProblem)
         noise = prob.noise isa NoiseWrapper ? deepcopy(prob.noise) : copy(prob.noise)
         prototype = first(noise(prob.tspan[1]))
     elseif prob isa RODEProblem
-        prob.rand_prototype === nothing || (prototype = prob.rand_prototype)
+        prob.u0 isa AbstractArray && prob.rand_prototype !== nothing &&
+            (prototype = prob.rand_prototype)
     elseif prob isa SDEProblem
         if prob.f isa SciMLBase.DynamicalSDEFunction
             prototype = prob.u0.x[1]

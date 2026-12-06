@@ -92,6 +92,10 @@ end
     implicit = RODEProblem(f, zeros(2), (0.0, 1.0); rand_prototype = zeros(3))
     Random.seed!(1124)
     @test isfinite(get_sample_errors(implicit, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
+    scalar = RODEFunction((u, p, t, w::Real) -> 0.0; analytic = (u, p, t, w::Real) -> u)
+    scalar_prob = RODEProblem(scalar, 2.0, (0.0, 1.0); rand_prototype = zeros(3))
+    @test solve(scalar_prob, RandomEM(); dt = 0.25).u[end] == 2.0
+    @test get_sample_errors(scalar_prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 4) == 0.0
 end
 
 
