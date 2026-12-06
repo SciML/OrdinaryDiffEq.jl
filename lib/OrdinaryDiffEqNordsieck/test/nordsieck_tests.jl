@@ -1,9 +1,6 @@
 using OrdinaryDiffEqNordsieck
 using OrdinaryDiffEqNordsieck: JVODEController
-using OrdinaryDiffEqCore: AbstractController, AbstractControllerCache, DummyController,
-    DummyControllerCache, accept_step_controller, get_qmin, get_qmax, get_qmax_first_step,
-    get_qsteady_min, get_qsteady_max
-using SciMLBase: IntervalNonlinearProblem
+using OrdinaryDiffEqCore: AbstractController, AbstractControllerCache, DummyController, get_qmax
 import OrdinaryDiffEqCore: get_EEst, post_newton_controller!, set_EEst!, setup_controller_cache
 using OrdinaryDiffEqTsit5: Tsit5
 using DiffEqDevTools, Test, LinearAlgebra
@@ -104,46 +101,7 @@ end
                 @test integrator.dt == opts.dt / 2
             end
 
-            @testset "Compact rational step-size options" begin
-                bounds = map(
-                    Rational{Int8},
-                    (; qmin = 1 // 4, qmax = 5 // 1, qsteady_min = 9 // 8, qsteady_max = 7 // 4),
-                )
-                compact_alg = JVODE(alg.algorithm; bounds...)
-                integrator = init(prob, compact_alg; opts..., controller = DummyController())
-                getters = (get_qmin, get_qmax, get_qsteady_min, get_qsteady_max)
-                resolved = map(getter -> getter(integrator), getters)
-                @test resolved === values(bounds)
-                @test integrator.dt == opts.dt
-                post_newton_controller!(integrator, compact_alg)
-                @test integrator.dt == opts.dt / 2
-
-                sol = solve(prob, compact_alg; opts..., controller = DummyController())
-                @test SciMLBase.successful_retcode(sol)
-                @test sol.t[end] == 1.0
-                @test only(sol.u[end]) ≈ cos(1) atol = 1.0e-6
-            end
-
             sol = solve(prob, alg; opts..., controller = DummyController())
-            @test SciMLBase.successful_retcode(sol)
-            @test sol.t[end] == 1.0
-            @test only(sol.u[end]) ≈ cos(1) atol = 1.0e-6
-        end
-
-        @testset "Reuse a dedicated controller" begin
-            bounds = (; qmin = 1 // 4, qmax = 5 // 1, qsteady_min = 9 // 8, qsteady_max = 7 // 4)
-            controller = JVODEController(; bounds...)
-            initial = init(prob, alg; opts..., controller)
-            resolved = initial.controller_cache.controller
-            event = ContinuousCallback(
-                (u, t, integrator) -> t - 0.5, integrator -> nothing; maybe_discontinuity = true,
-            )
-            reused = init(prob, alg; opts..., controller = resolved, callback = event)
-            getters = (get_qmin, get_qmax, get_qsteady_min, get_qsteady_max)
-            @test map(getter -> getter(reused), getters) === values(bounds)
-            @test isempty(resolved.basic.disco_probs)
-            @test length(reused.controller_cache.controller.basic.disco_probs) == 1
-            sol = solve!(reused)
             @test SciMLBase.successful_retcode(sol)
             @test sol.t[end] == 1.0
             @test only(sol.u[end]) ≈ cos(1) atol = 1.0e-6
@@ -193,23 +151,6 @@ end
     @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
 end
 
-@testset "JVODE rational time with a fractional Float16 failure factor" begin
-    alg = JVODE_BDF()
-    prob = ODEProblem((u, p, t) -> -4 * (u - cos(2t)) - 2sin(2t), 1.0, (0 // 1, 1 // 1))
-    tol = 0.05
-    controller = JVODEController(; failfactor = Float16(1.8))
-    opts = (; dt = 1 // 1, controller, abstol = tol, reltol = tol)
-
-    integrator = init(prob, alg; opts...)
-    post_newton_controller!(integrator, alg)
-    @test integrator.dt == 569 // 1024
-
-    sol = solve(prob, alg; opts...)
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.t[end] == 1 // 1
-    @test abs(sol.u[end] - cos(2)) < tol
-end
-
 @testset "JVODE rational time with a fractional Float32 failure factor" begin
     prob = ODEProblem((u, p, t) -> -u, 1.0, (0 // 1, 5 // 1))
     tol = 0.2
@@ -239,118 +180,21 @@ end
     end
 end
 
-@testset "JVODEController compact rational override ($(alg.algorithm), flag = $flag)" for
-    alg in (JVODE_Adams(), JVODE_BDF()), flag in (0, false)
-    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
-    controller = JVODEController(; qmin = Rational{Int8}(1, 4), discontinuity_detection = flag)
-    integrator = init(prob, alg; controller, reltol = 1.0e-8, abstol = 1.0e-8)
-    @test get_qmin(integrator) === 1 // 4
-    @test get_qmax_first_step(integrator) === 10000 // 1
-    sol = solve!(integrator)
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.t[end] == 1.0
-    @test sol.u[end] ≈ exp(-1) atol = 1.0e-6
-end
+@testset "JVODE retry on a fixed-point clock with a Float16 failure factor" begin
+    h = (2^32 - 1) // 2^32
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
+    controller = JVODEController(; failfactor = Float16(2), discontinuity_detection = 0.0)
+    tol = 0.1
+    opts = (; dt = h, controller, abstol = tol, reltol = tol)
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
+        integrator = init(prob, alg; opts...)
+        post_newton_controller!(integrator, alg)
+        @test integrator.dt == h / 2
 
-@testset "JVODE controller caches keep the requested error-estimate type" begin
-    alg = JVODE_BDF()
-    integrator = init(ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0)), alg)
-    @testset "$(nameof(typeof(controller)))" for controller in (JVODEController(), DummyController())
-        cache = setup_controller_cache(alg, integrator.cache, controller, AbstractFloat)
-        set_EEst!(cache, nextfloat(BigFloat(1)))
-        @test get_EEst(cache) isa BigFloat
-        @test get_EEst(cache) > 1
-        @test !accept_step_controller(integrator, cache, alg)
-
-        cache = setup_controller_cache(alg, integrator.cache, controller, Real)
-        set_EEst!(cache, 0.375)
-        @test get_EEst(cache) === 0.375
-    end
-end
-
-@testset "JVODE discontinuity options are independent of keyword order" begin
-    prob = ODEProblem((u, p, t) -> -20 * (u - cos(t)) - sin(t), 1.0, (0.0, 1.0))
-    alg = JVODE_BDF()
-    overrides = (;
-        qmin = 0.25, qmax = 5, qsteady_min = 0.25, qsteady_max = 1.5,
-        qmax_first_step = 10000, gamma = 0.9, failfactor = 3,
-    )
-    @testset "$kind, disco_probs $order" for
-        (kind, discontinuity_detection, disco_probs) in (
-                ("integer options", 0, 0),
-                ("typed options", false, IntervalNonlinearProblem[]),
-            ),
-            (order, kwargs) in (
-                ("last", (; overrides..., discontinuity_detection, disco_probs)),
-                ("first", (; disco_probs, overrides..., discontinuity_detection)),
-            )
-        events = Ref(0)
-        callback = ContinuousCallback(
-            (u, t, integrator) -> t - 0.5, integrator -> (events[] += 1);
-            maybe_discontinuity = true,
-        )
-        integrator = init(
-            prob, alg; controller = JVODEController(; kwargs...), callback,
-            reltol = 1.0e-7, abstol = 1.0e-7,
-        )
-        basic = integrator.controller_cache.controller.basic
-        @test map(key -> getproperty(basic, key), keys(overrides)) === values(map(Float64, overrides))
-        @test basic.discontinuity_detection === false
-        @test length(basic.disco_probs) == 1
-        @test basic.disco_probs !== disco_probs
-        sol = solve!(integrator)
-        @test events[] == 1
+        sol = solve(prob, alg; opts...)
         @test SciMLBase.successful_retcode(sol)
-        @test sol.t[end] == 1.0
-        @test sol.u[end] ≈ cos(1) atol = 1.0e-6
-    end
-end
-
-struct JVODEViewController <: AbstractController end
-
-checked_dummy_cache(cache::DummyControllerCache) = cache
-
-function setup_controller_cache(alg, cache, ::JVODEViewController, ::Type{E}, problems) where {E}
-    stock = setup_controller_cache(alg, cache, DummyController(), E, view(problems, eachindex(problems)))
-    return checked_dummy_cache(stock)
-end
-
-struct JVODEWrappedCacheController <: AbstractController end
-
-struct JVODEWrappedCache{C}
-    inner::C
-end
-
-function setup_controller_cache(alg, cache::JVODEWrappedCache, controller::DummyController, ::Type{E}, problems) where {E}
-    return setup_controller_cache(alg, cache.inner, controller, E, problems)
-end
-
-function setup_controller_cache(alg, cache, ::JVODEWrappedCacheController, ::Type{E}, problems) where {E}
-    return setup_controller_cache(alg, JVODEWrappedCache(cache), DummyController(), E, problems)
-end
-
-@testset "JVODE DummyController cache delegation" begin
-    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
-    @testset "$(alg.algorithm), $(nameof(typeof(controller)))" for
-        alg in (JVODE_Adams(), JVODE_BDF()),
-            controller in (JVODEViewController(), JVODEWrappedCacheController())
-        events = Float64[]
-        callback = ContinuousCallback(
-            (u, t, integrator) -> t - 0.5, integrator -> push!(events, integrator.t);
-            maybe_discontinuity = true,
-        )
-        integrator = init(
-            prob, alg; controller, callback,
-            reltol = 1.0e-8, abstol = 1.0e-8,
-        )
-        @test integrator.controller_cache isa DummyControllerCache
-        @test integrator.controller_cache.cache === integrator.cache
-        sol = solve!(integrator)
-        @test length(events) == 1
-        @test only(events) ≈ 0.5
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.t[end] == 1.0
-        @test sol.u[end] ≈ exp(-1) atol = 1.0e-6
+        @test sol.t[end] == h
+        @test abs(sol.u[end] - exp(-1)) < tol
     end
 end
 

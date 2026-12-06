@@ -12,7 +12,8 @@ controller — not on `integrator.opts` — and the per-step state
 This page documents:
 
 1. The built-in controllers users can pick from.
-2. The [`CommonControllerOptions`](@ref) bundle of standard step-size knobs.
+2. The [`CommonControllerOptions`](@ref) bundle of standard step-size
+   knobs that every controller composes.
 3. The accessor functions the integrator uses to read knobs
    (`get_qmin`, `get_qmax`, …).
 4. The minimal contract you implement when adding a new controller.
@@ -57,9 +58,9 @@ OrdinaryDiffEqCore.CompositeController
 
 ## CommonControllerOptions
 
-Controllers commonly store the seven standard step-size scalars in a
-`CommonControllerOptions{T}` as their `basic` field, which is the target of
-[`resolve_basic`](@ref).
+Every controller embeds a `CommonControllerOptions{T}` as its `basic`
+field. This holds the seven standard step-size scalars and is the
+target of [`resolve_basic`](@ref).
 
 ```@docs
 OrdinaryDiffEqCore.CommonControllerOptions

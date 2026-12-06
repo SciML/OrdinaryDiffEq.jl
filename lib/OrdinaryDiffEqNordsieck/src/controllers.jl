@@ -12,8 +12,6 @@ adaptive logic is integrated into the algorithm itself, so the controller
 cache falls through to alg-level dispatch but the knobs are exposed as a
 real, settable controller (instead of being hard-wired on the algorithm
 struct as before).
-
-The cache uses the discontinuity problems from the current solve.
 """
 struct JVODEController{B <: Union{NamedTuple, CommonControllerOptions}} <: AbstractController
     basic::B
@@ -25,31 +23,19 @@ JVODEController(alg; kwargs...) = JVODEController(Float64, alg; kwargs...)
 JVODEController(::Type{QT}, alg; kwargs...) where {QT} =
     JVODEController(resolve_basic(NamedTuple(kwargs), alg, QT))
 
-mutable struct JVODEControllerCache{J <: JVODEController, C, E} <: AbstractControllerCache
-    controller::J
+mutable struct JVODEControllerCache{T, E, C, NLPType} <: AbstractControllerCache
+    controller::JVODEController{CommonControllerOptions{T, NLPType}}
     cache::C
     EEst::E
 end
 
-_resolve_jvode_options(basic, alg, disco_probs) =
-    resolve_basic(basic, alg, _resolved_QT(basic); disco_probs)
-
-function _resolve_jvode_options(basic::NamedTuple, alg, disco_probs)
-    knobs = (:qmin, :qmax, :qsteady_min, :qsteady_max, :qmax_first_step, :gamma, :failfactor)
-    supplied = filter(key -> haskey(basic, key) && getproperty(basic, key) !== nothing, knobs)
-    QT = _fit_jvode_defaults(_resolved_QT(basic[supplied]))
-    return resolve_basic(basic, alg, QT; disco_probs)
-end
-
-# The JVODE defaults are `Rational{Int}` or `Int` values (`qmax_first_step = 10000`).
-_fit_jvode_defaults(::Type{QT}) where {QT} = QT
-_fit_jvode_defaults(::Type{QT}) where {QT <: Rational} = promote_type(QT, Rational{Int})
-
 function setup_controller_cache(
         alg::JVODE, cache, controller::JVODEController, ::Type{E}, disco_probs,
     ) where {E}
-    resolved = JVODEController(_resolve_jvode_options(controller.basic, alg, disco_probs))
-    return JVODEControllerCache{typeof(resolved), typeof(cache), E}(resolved, cache, oneunit(E))
+    QT = _resolved_QT(controller.basic)
+    basic = resolve_basic(controller.basic, alg, QT; disco_probs)
+    resolved = JVODEController(basic)
+    return JVODEControllerCache{QT, E, typeof(cache), eltype(disco_probs)}(resolved, cache, oneunit(E))
 end
 
 function post_newton_controller!(integrator, cache::DummyControllerCache, ::JVODE)
