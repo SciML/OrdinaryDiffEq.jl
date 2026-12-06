@@ -595,26 +595,19 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         mm = integrator.f.mass_matrix
         is_varying_mm = !isconstant(mm)
     end
-    if isfreshJ
-        jbad = false
+    if isdae
+        # A fresh Jacobian can still need a new W when successive stages use different cj.
+        current_cj = nlsolver.α * inv(nlsolver.γ * integrator.dt)
+        old_cj = nlsolver.cache.W_γdt
+        smallstepchange = abs(current_cj / old_cj - 1) <= get_new_W_γdt_cutoff(nlsolver)
+    elseif isfreshJ
         smallstepchange = true
     else
-        if isdae
-            # IDA-style cj ratio test for DAE solvers.
-            # For DAE, W_γdt stores α / (γ * dt) from the last Jacobian eval.
-            # Compare current cj = α / (γ * dt) with stored value.
-            current_cj = nlsolver.α * inv(nlsolver.γ * integrator.dt)
-            old_cj = nlsolver.cache.W_γdt
-            smallstepchange = abs(current_cj / old_cj - 1) <=
-                get_new_W_γdt_cutoff(nlsolver)
-        else
-            W_iγdt = inv(nlsolver.cache.W_γdt)
-            iγdt = inv(nlsolver.γ * integrator.dt)
-            smallstepchange = abs(iγdt / W_iγdt - 1) <=
-                get_new_W_γdt_cutoff(nlsolver)
-        end
-        jbad = nlsolver.status === TryAgain && smallstepchange
+        W_iγdt = inv(nlsolver.cache.W_γdt)
+        iγdt = inv(nlsolver.γ * integrator.dt)
+        smallstepchange = abs(iγdt / W_iγdt - 1) <= get_new_W_γdt_cutoff(nlsolver)
     end
+    jbad = !isfreshJ && nlsolver.status === TryAgain && smallstepchange
     wbad = (!smallstepchange) || (isfs && errorfail) || nlsolver.status === Divergence
     if isdae
         # With separated dF/du and dF/d(du), W = J_u + cj * J_du can be

@@ -415,6 +415,61 @@ end
     end
 end
 
+@testset "DFBDF cold start with a vanishing algebraic increment (#4791)" begin
+    for (a, abstol) in ((1.0, [1.0, 1.0e-6]), (1.0e-7, 1.0e-6)), iip in (true, false)
+        f = if iip
+            (out, du, u, p, t) -> (out[1] = du[1] - a * (t - 1); out[2] = u[2] - u[1] / a; nothing)
+        else
+            (du, u, p, t) -> [du[1] - a * (t - 1), u[2] - u[1] / a]
+        end
+        prob = DAEProblem(f, [-a, -1.0], [0.0, 0.0], (0.0, 2.0); differential_vars = [true, false])
+        integ = init(
+            prob, DFBDF(nlsolve = NLNewton(κ = 1.0e-12));
+            dt = 1.0, abstol, reltol = 1.0e-6, initializealg = CheckInit()
+        )
+        step!(integ)
+        @test integ.stats.nreject > 0
+        @test abs(integ.u[2] - (integ.t^2 / 2 - integ.t)) < 2.0e-6
+        @test get_du(integ)[1] ≈ a * (integ.t - 1)
+    end
+end
+
+@testset "DFBDF cold start with unconstrained du0 and no mask (#4791)" begin
+    fiip = (out, du, u, p, t) -> (out[1] = du[1] + u[1]; out[2] = u[2] - 1; nothing)
+    foop = (du, u, p, t) -> [du[1] + u[1], u[2] - 1]
+    for f in (fiip, foop)
+        prob = DAEProblem(f, [-1.0, -1.0e6], [1.0, 1.0], (1.0e4, 1.0e4 + 1))
+        sol = solve(
+            prob, DFBDF(); abstol = 1.0e-8, reltol = 1.0e-8,
+            initializealg = CheckInit(), save_everystep = false
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == prob.tspan[2]
+        @test sol.u[end][1] ≈ exp(-1) atol = 1.0e-7
+        @test sol.u[end][2] ≈ 1.0 atol = 1.0e-8
+    end
+end
+
+@testset "DFBDF startup error after a domain rejection (#4791)" begin
+    a = 1.0e-11
+    tol = 1.0e-6
+    fiip = (out, du, u, p, t) -> (out[1] = du[1] - a * t; nothing)
+    foop = (du, u, p, t) -> [du[1] - a * t]
+    for f in (fiip, foop)
+        prob = DAEProblem(f, [0.0], [0.0], (0.0, 2.0))
+        integ = init(
+            prob, DFBDF(); dt = 1.0, abstol = tol, reltol = tol,
+            initializealg = CheckInit(), isoutofdomain = (u, p, t) -> t > 0.75
+        )
+        step!(integ)
+        h = integ.t
+        @test integ.stats.nreject == 1
+        @test integ.u[1] ≈ a * h^2
+        weight = tol + tol * abs(integ.u[1])
+        @test OrdinaryDiffEqCore.get_EEst(integ) ≈ (a * h^2 / 2) / weight
+    end
+end
+
 @testset "QNDF1/QNDF2 startup completes after rejected attempts" begin
     function rober!(du, u, p, t)
         y₁, y₂, y₃ = u
