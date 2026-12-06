@@ -31,6 +31,7 @@ DiffEqBase.apply_discrete_callback!
 DiffEqBase.calculate_residuals
 DiffEqBase.calculate_residuals!
 DiffEqBase.check_prob_alg_pairing
+DiffEqBase.componentwise
 DiffEqBase.default_factorize
 DiffEqBase.finalize!
 DiffEqBase.find_callback_time
