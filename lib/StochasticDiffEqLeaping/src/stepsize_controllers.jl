@@ -15,7 +15,8 @@ function step_accept_controller!(integrator, alg::TauLeaping)
 end
 
 function step_reject_controller!(integrator, alg::TauLeaping)
-    return integrator.dt = integrator.alg.gamma * integrator.dt / OrdinaryDiffEqCore.get_EEst(integrator)
+    integrator.dt = integrator.alg.gamma * integrator.dt / OrdinaryDiffEqCore.get_EEst(integrator)
+    return
 end
 
 function stepsize_controller!(integrator, alg::CaoTauLeaping)

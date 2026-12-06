@@ -1,7 +1,8 @@
 function initialize!(integrator, cache::DImplicitEulerConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    return integrator.k[1] = integrator.du
+    integrator.k[1] = integrator.du
+    return
 end
 
 function initialize!(integrator, cache::DImplicitEulerCache)
@@ -110,7 +111,8 @@ end
 function initialize!(integrator, cache::DABDF2ConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
-    return integrator.k[1] = integrator.du
+    integrator.k[1] = integrator.du
+    return
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
@@ -317,7 +319,8 @@ function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {ma
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
@@ -514,7 +517,8 @@ function initialize!(integrator, cache::DFBDFCache{max_order}) where {max_order}
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
@@ -685,6 +689,7 @@ end
 # `tmp = zn[1]/l1` and `u₀ = ypred`; then `cj = l1/dt`, exactly IDA's leading
 # coefficient.
 function initialize!(integrator, cache::DNordsieckBDFCache)
+    reset_nordsieck_history!(cache)
     integrator.kshortsize = cache.max_order_int + 1
     resize!(integrator.k, integrator.kshortsize)
     @inbounds for i in 1:(integrator.kshortsize)
@@ -695,6 +700,7 @@ function initialize!(integrator, cache::DNordsieckBDFCache)
 end
 
 function initialize!(integrator, cache::DNordsieckBDFConstantCache)
+    reset_nordsieck_history!(cache)
     integrator.kshortsize = cache.max_order_int + 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     @inbounds for i in 1:(integrator.kshortsize)
