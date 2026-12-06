@@ -397,6 +397,7 @@ include("caches/basic_caches.jl")
 
 include("integrators/type.jl")
 include("integrators/controllers.jl")
+include("integrators/vector_time.jl")
 include("integrators/integrator_interface.jl")
 include("integrators/integrator_utils.jl")
 include("cache_utils.jl")
@@ -428,6 +429,7 @@ include("precompilation_setup.jl")
             :public,
             :AbstractController, :AbstractControllerCache, :AbstractNLSolver, :AbstractNLSolverAlgorithm, :AbstractNLSolverCache, :AbstractThreadingOption,
             :accept_step_controller, :alg_adaptive_order, :alg_autodiff, :alg_cache, :alg_difftype, :alg_extrapolates,
+            :BatchTime, :batch_stats, :supports_vector_time,
             :alg_maximum_order, :alg_stability_size, :AutoAlgSwitch, :AutoSwitch, :AutoSwitchCache, :BaseThreads,
             :beta1_default, :beta2_default, Symbol("@cache"), Symbol("@fold"), Symbol("@OnDemandTableauExtract"), :COEFFICIENT_MULTISTEP, :CommonControllerOptions, :CompositeAlgorithm,
             :CompositeController, :constvalue, :Convergence, :current_extrapolant,
