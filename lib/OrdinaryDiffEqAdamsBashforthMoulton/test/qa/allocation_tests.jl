@@ -17,7 +17,7 @@ using Test
     # here fails the test loud.
     bounds_mode = Base.JLOptions().check_bounds
     abm32_static_asserted = (VERSION >= v"1.12" && bounds_mode == 0) ||
-        (VERSION >= v"1.13.3" && bounds_mode == 1)
+        (VERSION >= v"1.13" && bounds_mode == 1)
     ab_solvers_alloc_free = abm32_static_asserted ? [AB3(), ABM32()] : [AB3()]
 
     # Solvers with known allocation sites in `perform_step!`. Marked
