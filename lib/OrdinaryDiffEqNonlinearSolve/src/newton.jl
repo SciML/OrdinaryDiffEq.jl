@@ -1050,11 +1050,21 @@ function relax!(
             short_slope = (ϕ(α + ϵ) - ϕα) / ϵ
             if iszero(α) && !isdae && isfinite(ϕα) && !(-Inf < short_slope <= 0)
                 multistep = method === COEFFICIENT_MULTISTEP
-                stage_scale = norm(multistep ? z : ustep, Inf)
-                stage_displacement = (multistep ? ϵ : ϵ * abs(γ)) * norm(dz, Inf)
-                if stage_displacement <= 4eps(stage_scale)
+                stage = multistep ? z : ustep
+                displacement_scale = multistep ? ϵ : ϵ * abs(γ)
+                rounding_scale = all(zip(stage, dz)) do (state, correction)
+                    probe_state = multistep ? oftype(state, state - correction * ϵ) : state
+                    displacement_scale * abs(correction) <= 4eps(float(abs(probe_state)))
+                end
+                if rounding_scale
                     for h in (10ϵ, 100ϵ)
-                        slope = (ϕ(h) - ϕα) / h
+                        ϕh = try
+                            ϕ(h)
+                        catch err
+                            err isa DomainError || err isa LinearAlgebra.PosDefException || rethrow()
+                            return ϕα, short_slope
+                        end
+                        slope = (ϕh - ϕα) / h
                         -Inf < slope <= 0 && return ϕα, slope
                     end
                 end
