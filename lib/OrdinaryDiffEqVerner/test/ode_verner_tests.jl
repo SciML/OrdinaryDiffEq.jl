@@ -150,6 +150,28 @@ let ts = range(0.0, 4.0, length = 81)
     end
 end
 
+let ts = range(0.0, 4.0, length = 81)
+    for prob in (prob_oop, prob_iip)
+        sol = solve(prob, RKV76IIa(lazy = Val{false}()); dt = 0.25, adaptive = false)
+        stripped = SciMLBase.strip_solution(sol)
+        @test all(stripped(t) == sol(t) for t in ts)
+        @test all(stripped(t, Val{1}) == sol(t, Val{1}) for t in ts)
+        @test all(stripped(t, Val{3}; idxs = 1) == sol(t, Val{3}; idxs = 1) for t in ts)
+    end
+end
+
+let f = (u, p, t) -> 1.0e305 * (8t - 0.069) * (8t - 1)
+    oop = ODEProblem(f, 0.0, (0.0, 0.125))
+    iip = ODEProblem((du, u, p, t) -> (du[1] = f(u, p, t)), [0.0], (0.0, 0.125))
+    for prob in (oop, iip), alg in (RKV76IIa(), RKV76IIa(lazy = Val{false}()))
+        sol = solve(prob, alg; dt = 0.125, adaptive = false)
+        @test first(sol(0.0625, Val{3})) ≈ 1.28e307 rtol = 1.0e-8
+        @test first(sol(0.0625, Val{3}; idxs = 1)) ≈ 1.28e307 rtol = 1.0e-8
+        sol = solve(remake(prob; tspan = (0.0, 1.0e-3)), alg; dt = 1.0e-3, adaptive = false)
+        @test first(sol(5.0e-4, Val{2})) ≈ -8.488e305 rtol = 1.0e-8
+    end
+end
+
 let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     eager = RKV76IIa(lazy = Val{false}())
     for alg in (

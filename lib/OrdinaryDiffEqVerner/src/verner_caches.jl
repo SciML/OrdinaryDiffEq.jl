@@ -379,3 +379,13 @@ function alg_cache(
     interp = RKV76IIaInterpolation(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return RKV76IIaConstantCache(tab, interp, alg.lazy)
 end
+
+# The dense output reads `interp`, which the generic `strip_cache` drops.
+function OrdinaryDiffEqCore.strip_cache(cache::RKV76IIaCache)
+    return RKV76IIaCache(
+        ntuple(_ -> nothing, 16)..., cache.tab, cache.interp, ntuple(_ -> nothing, 4)...
+    )
+end
+function OrdinaryDiffEqCore.strip_cache(cache::RKV76IIaConstantCache)
+    return RKV76IIaConstantCache(cache.tab, cache.interp, nothing)
+end
