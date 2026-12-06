@@ -248,9 +248,8 @@ end
     return
 end
 
-function _dfbdf_consistent_start(integrator, resid)
+function _dfbdf_residual_within_abstol(integrator, resid, t)
     (; abstol, internalnorm) = integrator.opts
-    t = integrator.t
     if abstol isa Number
         return internalnorm(resid, t) <= abstol
     else
@@ -260,20 +259,95 @@ end
 
 _dfbdf_all_differential(vars) = vars !== nothing && all(vars)
 
-# Trapezoidal reference: F(2*(u_trap - uprev)/dt - duprev, u_trap, p, t + dt) = 0.
-# The common Euler base puts the Jacobian evaluation near the initial derivative.
-function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFConstantCache)
+function _dfbdf_check_callback_startup(integrator, cache)
+    return cache.iters_from_event <= 1 && !isempty(integrator.opts.callback) &&
+        isnewton(cache.nlsolver)
+end
+
+function _dfbdf_refine_callback_candidate!(integrator, cache)
     (; nlsolver) = cache
-    nlsolver.tmp = @.. broadcast = false nlsolver.tmp - (integrator.dt / 2) * integrator.duprev
+    γW = nlsolver.γ * integrator.dt / nlsolver.α
+    update_W!(nlsolver, integrator, cache, γW, false, (true, true))
+    # The first Newton iteration passes the refreshed matrix to the linear solver.
+    nlsolver.iter = 1
+    ndz = compute_step!(nlsolver, integrator, γW)
+    integrator.stats.nnonliniter += 1
+    if !isfinite(ndz)
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return false
+    end
+    OrdinaryDiffEqCore.apply_step!(nlsolver, integrator)
+    return true
+end
+
+
+_dfbdf_start_residual(integrator, cache::DFBDFConstantCache, du) =
+    integrator.f(du, integrator.uprev, integrator.p, integrator.t)
+
+function _dfbdf_start_residual(integrator, cache::DFBDFCache, du)
+    resid = similar(cache.tmp)
+    integrator.f(resid, du, integrator.uprev, integrator.p, integrator.t)
+    return resid
+end
+
+function _dfbdf_project_start(integrator, cache)
+    (; t, dt, duprev, uprev, differential_vars) = integrator
+    if differential_vars !== nothing
+        return @.. broadcast = false ifelse(differential_vars, dt * duprev, zero(dt * duprev))
+    end
+    (; nlsolver) = cache
+    ε = sqrt(eps(float(one(constvalue(eltype(duprev))))))
+    resid = _dfbdf_start_residual(integrator, cache, duprev)
+    shifted = _dfbdf_start_residual(integrator, cache, (1 + ε) * duprev)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
+    # Linearize the BDF1 equation at the accepted pair: (F_u + F_du / dt) z = F_du * duprev.
+    # The directional derivative gives no weight to algebraically unconstrained rates.
+    rhs = (shifted - resid) / ε
+    iszero(rhs) && return zero(uprev)
+    tmp = nlsolver.tmp
+    nlsolver.tmp = dt * duprev
+    try
+        update_W!(nlsolver, integrator, cache, dt, false, (true, true))
+    finally
+        nlsolver.tmp = tmp
+    end
+    integrator.stats.nsolve += 1
+    return _dfbdf_linear_start(integrator, cache, get_W(nlsolver), rhs)
+end
+
+function _dfbdf_linear_start(integrator, ::DFBDFConstantCache, W, rhs)
+    uprev = integrator.uprev
+    issuccess_W(W) || return zero(uprev)
+    return uprev isa Number ? W \ rhs : ArrayInterface.restructure(uprev, W \ vec(rhs))
+end
+
+function _dfbdf_linear_start(integrator, ::DFBDFCache, W, rhs)
+    (; t, p, uprev, duprev, opts) = integrator
+    prob = LinearProblem(W, vec(rhs), (duprev, uprev, p, t))
+    reltol = opts.adaptive ? opts.reltol : eps(real(one(eltype(rhs))))
+    linres = solve(prob, unwrap_alg(integrator, true).linsolve; reltol)
+    if !SciMLBase.successful_retcode(linres) && linres.retcode != SciMLBase.ReturnCode.Default
+        return zero(uprev)
+    end
+    return ArrayInterface.restructure(uprev, linres.u)
+end
+
+# With the BDF state as the base, z is the trapezoidal correction to that state.
+function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFConstantCache, u, z)
+    (; nlsolver) = cache
+    cache.u₀ = u
+    nlsolver.tmp = @.. broadcast = false (nlsolver.tmp + z) - (integrator.dt / 2) * integrator.duprev
     nlsolver.z = zero(nlsolver.z)
     nlsolver.γ = 1 // 2
     markfirststage!(nlsolver)
     return nlsolve!(nlsolver, integrator, cache)
 end
 
-function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFCache)
+function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFCache, u, z)
     (; nlsolver) = cache
-    @.. broadcast = false nlsolver.tmp -= (integrator.dt / 2) * integrator.duprev
+    @.. broadcast = false cache.u₀ = u
+    @.. broadcast = false nlsolver.tmp = (nlsolver.tmp + z) - (integrator.dt / 2) * integrator.duprev
     @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
     nlsolver.γ = 1 // 2
     markfirststage!(nlsolver)
@@ -330,11 +404,11 @@ function _dfbdf_perform_step!(
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
     pred_thetas = Vector{typeof(t)}(undef, n_pred)
-    cache.u₀ = zero(u)
+    projected_increment = zero(u)
     cold_start = false
     if iters_from_event == 0
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_consistent_start(integrator, f(integrator.duprev, uprev, p, t))
+        cold_start = _dfbdf_residual_within_abstol(integrator, f(integrator.duprev, uprev, p, t), t)
     end
     if iters_from_event >= 1
         for j in 1:n_pred
@@ -342,7 +416,7 @@ function _dfbdf_perform_step!(
         end
         cache.u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     elseif cold_start
-        cache.u₀ = uprev + dt * integrator.duprev
+        cache.u₀ = uprev
     else
         cache.u₀ = u
     end
@@ -387,10 +461,25 @@ function _dfbdf_perform_step!(
     nlsolver.γ = bdf_coeffs[k, 1]
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
+    if cold_start && isnewton(nlsolver)
+        projected_increment = _dfbdf_project_start(integrator, cache)
+        cache.u₀ = uprev + projected_increment
+        nlsolver.tmp = nlsolver.tmp + projected_increment
+    end
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     u = z + cache.u₀
     du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
+    if _dfbdf_check_callback_startup(integrator, cache)
+        tstep = t + dt
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        if !_dfbdf_residual_within_abstol(integrator, f(du, u, p, tstep), tstep)
+            _dfbdf_refine_callback_candidate!(integrator, cache) || return
+            z = nlsolver.z
+            u = z + cache.u₀
+            du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
+        end
+    end
 
     for j in 2:k
         r[j] = (1 - j)
@@ -400,10 +489,14 @@ function _dfbdf_perform_step!(
     end
 
     terkp1 = z
-    if cold_start && integrator.opts.adaptive && !_dfbdf_all_differential(integrator.differential_vars)
-        correction = _dfbdf_trapezoid_correction!(integrator, cache)
-        nlsolvefail(nlsolver) && return
-        terkp1 = 2 * (z - correction)
+    if cold_start && integrator.opts.adaptive
+        if _dfbdf_all_differential(integrator.differential_vars)
+            terkp1 = @.. broadcast = false (z + projected_increment) - dt * integrator.duprev
+        else
+            correction = _dfbdf_trapezoid_correction!(integrator, cache, u, z)
+            nlsolvefail(nlsolver) && return
+            terkp1 = -2 * correction
+        end
     elseif !cold_start
         for j in 1:(k + 1)
             terkp1 *= j * dt / (t + dt - ts[j])
@@ -528,12 +621,12 @@ function _dfbdf_perform_step!(
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
-    @.. broadcast = false u₀ = zero(u)
+    @.. broadcast = false terkp1_tmp = zero(eltype(u))
     cold_start = false
     if cache.iters_from_event == 0
         f(tmp, integrator.duprev, uprev, p, t)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_consistent_start(integrator, tmp)
+        cold_start = _dfbdf_residual_within_abstol(integrator, tmp, t)
     end
     if cache.iters_from_event >= 1
         for j in 1:n_pred
@@ -541,7 +634,7 @@ function _dfbdf_perform_step!(
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     elseif cold_start
-        @.. broadcast = false u₀ = uprev + dt * integrator.duprev
+        @.. broadcast = false u₀ = uprev
     else
         @.. broadcast = false u₀ = u
     end
@@ -567,12 +660,29 @@ function _dfbdf_perform_step!(
     nlsolver.γ = bdf_coeffs[k, 1]
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
+    if cold_start && isnewton(nlsolver)
+        copyto!(terkp1_tmp, _dfbdf_project_start(integrator, cache))
+        @.. broadcast = false u₀ = uprev + terkp1_tmp
+        @.. broadcast = false nlsolver.tmp += terkp1_tmp
+    end
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     @.. broadcast = false u = z + u₀
     @.. broadcast = false integrator.fsallast = integrator.du = (
         nlsolver.α * z + nlsolver.tmp
     ) * inv(nlsolver.γ * dt)
+    if _dfbdf_check_callback_startup(integrator, cache)
+        tstep = t + dt
+        f(tmp, integrator.du, u, p, tstep)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        if !_dfbdf_residual_within_abstol(integrator, tmp, tstep)
+            _dfbdf_refine_callback_candidate!(integrator, cache) || return
+            @.. broadcast = false u = z + u₀
+            @.. broadcast = false integrator.fsallast = integrator.du = (
+                nlsolver.α * z + nlsolver.tmp
+            ) * inv(nlsolver.γ * dt)
+        end
+    end
 
     for j in 2:k
         r[j] = (1 - j)
@@ -581,13 +691,16 @@ function _dfbdf_perform_step!(
         end
     end
 
-    @.. broadcast = false terkp1_tmp = z
-    if cold_start && integrator.opts.adaptive && !_dfbdf_all_differential(integrator.differential_vars)
-        @.. broadcast = false tmp = u
-        correction = _dfbdf_trapezoid_correction!(integrator, cache)
-        @.. broadcast = false u = tmp
-        nlsolvefail(nlsolver) && return
-        @.. broadcast = false terkp1_tmp = 2 * (terkp1_tmp - correction)
+    @.. broadcast = false terkp1_tmp += z
+    if cold_start && integrator.opts.adaptive
+        if _dfbdf_all_differential(integrator.differential_vars)
+            @.. broadcast = false terkp1_tmp -= dt * integrator.duprev
+        else
+            correction = _dfbdf_trapezoid_correction!(integrator, cache, u, z)
+            @.. broadcast = false u = u₀
+            nlsolvefail(nlsolver) && return
+            @.. broadcast = false terkp1_tmp = -2 * correction
+        end
     elseif !cold_start
         for j in 1:(k + 1)
             @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])

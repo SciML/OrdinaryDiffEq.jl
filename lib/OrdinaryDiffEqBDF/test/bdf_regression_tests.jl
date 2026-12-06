@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
+using ADTypes: AutoFiniteDiff
 using SciMLBase: CheckInit, NoInit
 using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
@@ -447,6 +448,28 @@ end
         @test sol.t[end] == prob.tspan[2]
         @test sol.u[end][1] ≈ exp(-1) atol = 1.0e-7
         @test sol.u[end][2] ≈ 1.0 atol = 1.0e-8
+    end
+end
+
+@testset "DFBDF starts on the continuous algebraic branch" begin
+    a(t) = 1 - 2t + 2t^2
+    roots(du, u, p, t) = [du[1], u[2]^2 - a(t)^2]
+    log_constraint(du, u, p, t) = [du[1], log(u[2])]
+    for alg in (DFBDF(), DFBDF(autodiff = AutoFiniteDiff())),
+            residual in (roots, log_constraint), inplace in (true, false),
+            differential_vars in ([true, false], nothing)
+        residual!(out, du, u, p, t) = copyto!(out, residual(du, u, p, t))
+        prob = DAEProblem(
+            inplace ? residual! : residual, [0.0, -2.0], [0.0, 1.0], (0.0, 2.0);
+            differential_vars
+        )
+        integ = init(
+            prob, alg; dt = 1.0, adaptive = residual === roots,
+            initializealg = CheckInit()
+        )
+        step!(integ)
+        @test integ.t == 1.0
+        @test integ.u[2] ≈ (residual === roots ? a(integ.t) : 1.0)
     end
 end
 
