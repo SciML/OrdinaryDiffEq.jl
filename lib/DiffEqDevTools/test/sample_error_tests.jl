@@ -1,4 +1,5 @@
 using Random, StochasticDiffEq, DiffEqDevTools, Test
+using DiffEqNoiseProcess: WienerProcess
 
 @testset "Estimator compatibility" begin
     calls = Ref(0)
@@ -35,6 +36,30 @@ end
     setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
     Random.seed!(1124)
     @test isfinite(get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
+end
+
+@testset "Shared scalar Wiener process" begin
+    diffusion = [3.0, 4.0]
+    f = SDEFunction(
+        (u, p, t) -> zero(u), (u, p, t) -> diffusion;
+        analytic = (u0, p, t, W::Real) -> u0 + diffusion * W
+    )
+    prob = SDEProblem(f, [2.0, 3.0], (0.0, 1.0); noise = WienerProcess(0.0, 0.0))
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    Random.seed!(1124)
+    @test isfinite(get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
+end
+
+@testset "Dynamical SDE with scalar velocity" begin
+    zero_drift(v, u, p, t) = 0.0
+    f = DynamicalSDEFunction(
+        zero_drift, zero_drift, (u, p, t) -> 0.0;
+        analytic = (u0, p, t, W::Real) -> u0
+    )
+    prob = DynamicalSDEProblem(f, 2.0, 3.0, (0.0, 1.0))
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    Random.seed!(1124)
+    @test get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3) == 0.0
 end
 
 

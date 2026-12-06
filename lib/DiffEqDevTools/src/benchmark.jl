@@ -1252,16 +1252,10 @@ function get_sample_errors(
 
     if estimator == :legacy
         if SciMLBase.has_analytic(prob.f)
+            noise_size = _sample_error_noise_size(prob)
+            noise_scale = sqrt(prob.tspan[2] - prob.tspan[1])
             analytical_mean_end = mean(1:sample_error_runs) do i
-                _dt = prob.tspan[2] - prob.tspan[1]
-                if prob.u0 isa Number
-                    W = sqrt(_dt) * randn()
-                elseif prob isa SDEProblem && prob.noise_rate_prototype isa AbstractMatrix &&
-                        !(prob.f isa SciMLBase.DynamicalSDEFunction)
-                    W = sqrt(_dt) * randn(size(prob.noise_rate_prototype, 2))
-                else
-                    W = sqrt(_dt) * randn(size(prob.u0))
-                end
+                W = noise_scale * (noise_size === nothing ? randn() : randn(noise_size))
                 prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
             end
         else
@@ -1307,6 +1301,21 @@ function get_sample_errors(
     )
     return numruns isa Number ? sample_error(numruns) :
         map(i -> sample_error(numruns[i]), 1:length(numruns))
+end
+
+function _sample_error_noise_size(prob::AbstractRODEProblem)
+    prototype = prob.u0
+    if prob isa SDEProblem
+        if prob.noise !== nothing
+            noise = copy(prob.noise)
+            prototype = first(noise(prob.tspan[1]))
+        elseif prob.f isa SciMLBase.DynamicalSDEFunction
+            prototype = prob.u0.x[1]
+        elseif !(prototype isa Number) && prob.noise_rate_prototype isa AbstractMatrix
+            return (size(prob.noise_rate_prototype, 2),)
+        end
+    end
+    return prototype isa Number ? nothing : size(prototype)
 end
 
 function _sample_mean_spread(means)
