@@ -1262,7 +1262,7 @@ end
 function _sample_mean_type(::Type{T}) where {T}
     # Keep exact arithmetic for the shift when the sample type is exact.
     promote_type(T, Float16) === T || return T
-    S = promote_type(T, Float32)
+    S = promote_type(T, Float64)
     return isconcretetype(S) ? S : T
 end
 

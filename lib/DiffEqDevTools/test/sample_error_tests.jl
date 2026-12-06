@@ -110,6 +110,18 @@ end
     end
 end
 
+@testset "Float32 replay derivative" begin
+    s = 1.001f0
+    n = 262_143
+    slope = ForwardDiff.derivative(s) do x
+        v = [x; ones(Float32, n)]
+        return replay_sample_error([-v, v])
+    end
+    expected = 1.96 * sqrt(2) * Float64(s) / sqrt(n + Float64(s)^2)
+    @test slope > 0
+    @test slope ≈ expected rtol = 8eps(Float32)
+end
+
 @testset "Float16 replay" begin
     endpoints = repeat(Float16[-1, 1], 500)
     @test replay_sample_error(endpoints) ≈ 1.96 * sqrt(1000 / 999) atol = 2eps(Float16) rtol = 0
