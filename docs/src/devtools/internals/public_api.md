@@ -169,6 +169,7 @@ OrdinaryDiffEqCore.is_constant_cache
 Solver sublibraries specialize these to describe their algorithms.
 
 ```@docs
+OrdinaryDiffEqCore.step_endpoint_time
 OrdinaryDiffEqCore.alg_order
 OrdinaryDiffEqCore.alg_maximum_order
 OrdinaryDiffEqCore.alg_adaptive_order

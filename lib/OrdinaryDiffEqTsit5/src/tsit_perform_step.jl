@@ -150,9 +150,10 @@ end
     k4 = f(uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3), p, t + c3 * dt)
     k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
     g6 = uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-    k6 = f(g6, p, t + dt)
+    t_end = OrdinaryDiffEqCore.step_endpoint_time(integrator)
+    k6 = f(g6, p, t_end)
     u = uprev + dt * (a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6)
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     k7 = integrator.fsallast
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
@@ -228,15 +229,16 @@ end
         a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 +
             a65 * k5
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k6, tmp, p, t + dt)
+    t_end = OrdinaryDiffEqCore.step_endpoint_time(integrator)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k6, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt * (
         a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 +
             a75 * k5 + a76 * k6
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k7, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k7, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
         g7 = u

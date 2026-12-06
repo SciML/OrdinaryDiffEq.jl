@@ -273,6 +273,17 @@ _set_tstop_flag!(integrator, is_tstop::Bool, target = nothing) = nothing
 
 _get_tstop_target(integrator::ODEIntegrator) = integrator.tstop_target
 
+"""
+    step_endpoint_time(integrator)
+
+Return the time at the end of the current step, using the exact stopping time
+when the step is scheduled to land on one. This query does not consume the stop.
+"""
+function step_endpoint_time(integrator)
+    return _get_next_step_tstop(integrator) ? _get_tstop_target(integrator) :
+        integrator.t + integrator.dt
+end
+
 # `modify_dt_for_tstops!` runs in both `apply_step!` and `loopheader!`, so by the time a step is
 # taken `dtpropose` already holds the shortened step; `dt_before_tstop` is recorded before either.
 function _set_dt_before_tstop!(integrator::ODEIntegrator, dt)
