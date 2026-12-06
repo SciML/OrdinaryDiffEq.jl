@@ -56,6 +56,24 @@ end
 end
 
 @testset "Newton line search with a positive initial merit slope" begin
+    @testset "line searches respect the current Jacobian" begin
+        # BackTracking can accept a slightly uphill full trial when its Armijo bound uses a positive slope.
+        a_bt = pkgversion(LineSearches) < v"7.7.2" ? 33601 / 160000 : 1 / 5
+        @testset "$(nameof(typeof(linesearch)))" for (linesearch, a) in ((Static(), 1.0), (BackTracking(), a_bt))
+            g(u) = (u + 3) * (a * (u - 2)^2 + (u - 2) / 25 + 4 / 5)
+            rhs!(du, u, p, t) = (du[1] = u[1] - 1 - g(u[1]); nothing)
+            predict!(upred, uprev, p, t, dt) = (upred[1] = 2; nothing)
+            prob = ODEProblem(rhs!, [1.0], (0.0, 1.0))
+            alg = ImplicitEuler(
+                nlsolve = NLNewton(relax = linesearch, predictor = predict!, always_new = true, κ = 1.0e-9)
+            )
+            sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 1.0
+            @test only(sol.u[end]) ≈ -3.0
+        end
+    end
+
     @testset "full trial solves the stage with $(nameof(typeof(linesearch)))" for linesearch in (Static(), BackTracking())
         rhs!(du, u, p, t) = (du[1] = -3; nothing)
         predict!(upred, uprev, p, t, dt) = (upred[1] = 2; nothing)
