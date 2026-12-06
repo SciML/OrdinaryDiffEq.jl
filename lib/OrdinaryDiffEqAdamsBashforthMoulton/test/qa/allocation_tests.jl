@@ -12,9 +12,6 @@ using Test
 
     # Use FullSpecialize to avoid FunctionWrappers dynamic dispatch noise
     prob = ODEProblem{true, FullSpecialize}(simple_system!, [1.0, 1.0], (0.0, 10.0))
-    prob_oop = ODEProblem{false, FullSpecialize}(
-        (u, p, t) -> -0.5 * u, 1.0, (0.0, 10.0)
-    )
 
     # Solvers confirmed allocation-free in `perform_step!`. Any regression
     # here fails the test loud.
@@ -131,8 +128,9 @@ using Test
 
     @testset "step! runtime allocations" begin
         # AllocCheck over-reports broadcast alias copies, so the steady
-        # step is also required to be allocation-free at runtime. Measuring
-        # behind a function barrier avoids testset-scope dynamic dispatch.
+        # step is also required to be allocation-free at runtime. Measure
+        # behind a function barrier to avoid top-level dynamic dispatch
+        # artefacts on Julia LTS.
         function measure_step_allocs(integ)
             # Multistep methods need history: advance past startup steps
             for _ in 1:10
@@ -141,20 +139,25 @@ using Test
             return @allocated step!(integ)
         end
 
-        solvers = [
-            ABM32(), ABM43(), ABM54(),
-            VCAB3(), VCAB4(), VCAB5(),
-            VCABM3(), VCABM4(), VCABM5(), VCABM(),
-        ]
-        for (kind, p) in (("in-place", prob), ("out-of-place", prob_oop))
-            for solver in solvers
-                @testset "$kind $(typeof(solver)) step! is allocation-free" begin
-                    integrator = init(
-                        p, solver, dt = 0.1, save_everystep = false,
-                        adaptive = OrdinaryDiffEqCore.isadaptive(solver),
-                        abstol = 1.0e-6, reltol = 1.0e-6
-                    )
-                    @test measure_step_allocs(integrator) == 0
+        oop_prob = ODEProblem{false, FullSpecialize}(
+            (u, p, t) -> -0.5 * u, 1.0, (0.0, 10.0)
+        )
+
+        for (label, p) in (("in-place", prob), ("out-of-place", oop_prob))
+            @testset "$label" begin
+                for solver in [
+                        AB3(), ABM32(), ABM43(), ABM54(),
+                        VCAB3(), VCAB4(), VCAB5(),
+                        VCABM3(), VCABM4(), VCABM5(), VCABM(),
+                    ]
+                    @testset "$(typeof(solver)) step! is allocation-free" begin
+                        integrator = init(
+                            p, solver, dt = 0.1, save_everystep = false,
+                            adaptive = OrdinaryDiffEqCore.isadaptive(solver),
+                            abstol = 1.0e-6, reltol = 1.0e-6
+                        )
+                        @test measure_step_allocs(integrator) == 0
+                    end
                 end
             end
         end
