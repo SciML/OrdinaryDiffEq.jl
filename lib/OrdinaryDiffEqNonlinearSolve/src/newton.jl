@@ -484,7 +484,7 @@ Apply the integrator's κ/η criterion to each iteration of a complete no-init N
 The weighted Newton correction `ndz` must satisfy `ndz < 1e-5` on the first iteration.
 Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`. At the
 rounding limit, two successive updates can also certify convergence if each moves every
-component by at most eight local ulps in the Newton iterate or the physical stage, and its
+component by at most eight ulps of either the Newton iterate or the physical stage, and its
 recomputed correction is within tolerance.
 
 The displacement estimates the correction when half an ulp of the iterate is under 1% of
@@ -519,8 +519,10 @@ function (cache::StageConvergenceCache)(fu, u, uprev)
     displacement = u .- uprev
     spacing = eps.(u)
     disp = weighted_norm(displacement)
-    at_roundoff = all(abs.(displacement) .<= 8 .* spacing) ||
-        all(abs.(stage .- norm.stage_state(uprev)) .<= 8 .* eps.(stage))
+    at_roundoff = all(
+        (abs.(displacement) .<= 8 .* spacing) .|
+            (abs.(stage .- norm.stage_state(uprev)) .<= 8 .* eps.(stage))
+    )
     ndz = if !at_roundoff && weighted_norm(spacing) <= disp / 50
         disp
     else

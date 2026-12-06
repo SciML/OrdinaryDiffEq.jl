@@ -83,22 +83,26 @@ end
     @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
 end
 
-@testset "near-equilibrium Float32 rounding ($iip)" for iip in (true, false)
-    f(u, p, t) = @. 1.001f0 - u
-    f!(du, u, p, t) = (@. du = 1.001f0 - u; nothing)
-    jac(u, p, t) = fill(-1.0f0, 1, 1)
-    jac!(J, u, p, t) = (J[1, 1] = -1.0f0; nothing)
+# `u' = b - λu`, so the stage from `u₀ = 1` with `h = 1` is `(1 + b)/(1 + λ)`. With two
+# components, the first is at physical-stage rounding and the second at increment rounding.
+@testset "near-equilibrium Float32 rounding ($(length(b)) components, $iip)" for
+    (b, λ) in (([1.001f0], [1.0f0]), ([1.001f0, -1.1f0], [1.0f0, 0.5f0])), iip in (true, false)
+    f(u, p, t) = b .- λ .* u
+    f!(du, u, p, t) = (@. du = b - λ * u; nothing)
+    jac(u, p, t) = Matrix(Diagonal(-λ))
+    jac!(J, u, p, t) = (J .= Diagonal(-λ); nothing)
     rhs = iip ? ODEFunction(f!; jac = jac!) : ODEFunction(f; jac)
     abstol, reltol = 1.0f-8, 1.0f-6
+    u0 = ones(Float32, length(b))
     sol = solve(
-        ODEProblem(rhs, Float32[1], (0.0f0, 1.0f0)),
+        ODEProblem(rhs, u0, (0.0f0, 1.0f0)),
         ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
         dt = 1.0f0, adaptive = false, abstol, reltol
     )
-    root = (1 + Float64(1.001f0)) / 2
+    root = (1 .+ Float64.(b)) ./ (1 .+ Float64.(λ))
     @test sol.retcode == ReturnCode.Success
     @test sol.t[end] == 1.0f0
-    @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
+    @test all(abs.(sol.u[end] .- root) .≤ abstol .+ reltol .* max.(abs.(u0), abs.(root)))
 end
 
 @testset "relative scale of the candidate stage ($iip)" for iip in (true, false)
