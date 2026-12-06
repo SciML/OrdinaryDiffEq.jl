@@ -362,3 +362,29 @@ end
         @test first(sol.u[end]) ≈ last(tspan) - first(tspan) atol = 1.0e-12 rtol = 0
     end
 end
+
+@testset "Adjacent time stop outside the domain is rejected" begin
+    stop = 1.0
+    for alg in (ABDF2(), QNDF2()), iip in (false, true)
+        tspan = (1.25, prevfloat(stop))
+        prob = iip ? ODEProblem((du, u, p, t) -> (du[1] = 1.0; nothing), [0.0], tspan) :
+            ODEProblem((u, p, t) -> 1.0, 0.0, tspan)
+        forbidden = Float64[]
+        outside(u, p, t) = t < stop && (push!(forbidden, t); true)
+        callback_times = Float64[]
+        callback = DiscreteCallback(
+            (u, t, integrator) -> true, integrator -> push!(callback_times, integrator.t);
+            save_positions = (false, false)
+        )
+        sol = solve(
+            prob, alg; dt = 0.125, dtmax = 0.125, tstops = [stop],
+            isoutofdomain = outside, callback,
+            verbose = DEVerbosity(SciMLLogging.None())
+        )
+        @test sol.retcode == ReturnCode.Unstable
+        @test sol.t[end] == stop
+        @test sol.stats.nreject == 1
+        @test forbidden == [last(tspan)]
+        @test all(>=(stop), callback_times)
+    end
+end

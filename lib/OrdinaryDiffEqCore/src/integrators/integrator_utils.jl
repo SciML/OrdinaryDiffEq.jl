@@ -96,8 +96,12 @@ function loopheader!(integrator, step_completed = true)
     # Accept or reject the step
     accepted = false
     if !step_completed
-        apply_step!(integrator, false)
-        accepted = true
+        if integrator.accept_step
+            apply_step!(integrator, false)
+            accepted = true
+        else
+            handle_step_rejection!(integrator)
+        end
     elseif integrator.iter > 0
         if (!integrator.force_stepfail) &&
                 (
@@ -703,11 +707,26 @@ function _loopfooter!(integrator, step_completed = true)
     if !step_completed
         # The loop header reserves an iteration for the numerical attempt.
         integrator.iter -= 1
-        integrator.tprev = integrator.t
-        integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
-        integrator.dtpropose = integrator.dt_before_tstop
-        integrator.accept_step = true
-        handle_callbacks!(integrator)
+        if integrator.opts.adaptive
+            integrator.isout = integrator.opts.isoutofdomain(
+                integrator.u, integrator.p, _get_tstop_target(integrator)
+            )
+            integrator.accept_step = !integrator.isout ||
+                (
+                integrator.opts.force_dtmin &&
+                    abs(integrator.dt) <= timedepentdtmin(integrator)
+            )
+        else
+            integrator.accept_step = true
+        end
+        if integrator.accept_step
+            integrator.tprev = integrator.t
+            integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+            integrator.dtpropose = integrator.dt_before_tstop
+            handle_callbacks!(integrator)
+        else
+            increment_reject!(integrator.stats)
+        end
     elseif integrator.force_stepfail
         if integrator.opts.adaptive
             handle_force_stepfail!(integrator)
