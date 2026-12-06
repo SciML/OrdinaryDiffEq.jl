@@ -452,12 +452,14 @@ end
 
 has_concrete_stage_jacobian(cache) = cache.J isa AbstractMatrix && !(cache.J isa AbstractSciMLOperator)
 
+has_stage_jacobian(cache) = has_concrete_stage_jacobian(cache) || cache.roundoff_jac !== nothing
+
 stage_roundoff_reference(::AbstractNLSolver, ::SciMLBase.DEIntegrator) = nothing
 function stage_roundoff_reference(
-        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator::SciMLBase.DEIntegrator
+        nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator::SciMLBase.DEIntegrator
     )
     checks_stage_residual(nlsolver, integrator) || return nothing
-    has_concrete_stage_jacobian(nlsolver.cache) && return nothing
+    has_stage_jacobian(nlsolver.cache) && return nothing
     nlcache = nlsolver.cache.cache
     return (; z = copy(get_u(nlcache)), fu = copy(get_fu(nlcache)))
 end
@@ -479,40 +481,59 @@ function unconverged_nlsolvealg_stage(
     isfinite(maxabs(z)) || return true
     _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, nothing) <= 1 &&
         return false
-    d = stage_roundoff_change(nlsolver, integrator, γΔt, z, fu, reference)
-    d === nothing && return true
-    return !(_weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d) <= 1)
+    r = stage_roundoff_remainder(nlsolver, integrator, γΔt, z, fu, reference)
+    r === nothing && return true
+    return !(_weighted_stage_residual(nlsolver, integrator, one(γΔt), r, z, nothing) <= 1)
 end
 
-function stage_roundoff_change(
-        nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, γΔt, z, fu, reference
-    )
+function stage_jacobian(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, z)
     (; tmp, γ, cache, method) = nlsolver
+    has_concrete_stage_jacobian(cache) && return cache.J
+    cache.roundoff_jac === nothing && return nothing
     u = compute_ustep(tmp, γ, z, method)
     stats = SciMLBase.has_stats(integrator) ? integrator.stats : nothing
     J = cache.roundoff_jac(u, integrator.p, cache.tstep, stats)
     stats === nothing || (stats.njacs += 1)
-    shift = @.. broadcast = false _roundoff_shift(z, tmp, γ, method)
-    z isa Number && return abs(γΔt * J - 1) * shift
-    return _reshape(abs.(γΔt * J - I) * _vec(shift), size(z))
+    return J
 end
 
-function stage_roundoff_change(
-        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, γΔt, z, fu, reference
-    )
-    (; tmp, γ, cache, method) = nlsolver
-    if has_concrete_stage_jacobian(cache)
-        shift, d = cache.atmp, cache.dz
-        @.. broadcast = false shift = _roundoff_shift(z, tmp, γ, method)
-        stage_roundoff_mul!(_vec(d), cache.J, γΔt, _vec(shift))
-        return d
+# The stage residual `γΔt·fu` (in `z` units) left after the one correction of `z` within
+# its roundoff floor that best explains it, or `nothing` when the per-component bounds
+# already rule roundoff out. Bounding each component separately would let every row pick
+# its own correction, which can explain a defect no single rounding of `z` produces.
+function stage_roundoff_remainder(nlsolver, integrator, γΔt, z, fu, reference)
+    (; tmp, γ, method) = nlsolver
+    J = stage_jacobian(nlsolver, integrator, z)
+    r = γΔt .* fu
+    if J === nothing
+        reference === nothing && return nothing
+        # The secant from the reference iterate, shortened to stay within every
+        # component's roundoff floor, is the only observed direction.
+        fraction = @.. broadcast = false _roundoff_fraction(z, reference.z, tmp, γ, method)
+        scale = γΔt * minimum(fraction)
+        d = scale .* fu .- scale .* reference.fu
+        _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d) <= 1 || return nothing
+        dd = real(dot(d, d))
+        c = iszero(dd) ? zero(dd) : clamp(real(dot(d, r)) / dd, -one(dd), one(dd))
+        return r .- c .* d
     end
-    reference === nothing && return nothing
-    # Scale the observed residual change along the stage secant to a displacement
-    # within every component's roundoff floor.
-    fraction = @.. broadcast = false _roundoff_fraction(z, reference.z, tmp, γ, method)
-    scale = γΔt * minimum(fraction)
-    return @.. broadcast = false scale * fu - scale * reference.fu
+    shift = @.. broadcast = false _roundoff_shift(z, tmp, γ, method)
+    if z isa Number
+        A = γΔt * J - one(J)
+        _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, abs(A) * shift) <= 1 ||
+            return nothing
+        iszero(A) && return nothing
+        return r - A * clamp(r / A, -shift, shift)
+    end
+    A = γΔt * J - I
+    s = vec(shift)
+    d = reshape(abs.(A) * s, size(z))
+    _weighted_stage_residual(nlsolver, integrator, γΔt, fu, z, d) <= 1 || return nothing
+    F = LinearAlgebra.lu(A; check = false)
+    LinearAlgebra.issuccess(F) || return nothing
+    rv = vec(r)
+    δ = convert.(eltype(rv), F \ rv)
+    return reshape(rv - A * clamp.(δ, -s, s), size(z))
 end
 
 function _roundoff_fraction(z, zref, tmp, γ, method)
@@ -562,19 +583,6 @@ function _stage_resid_or_zero(r, z, d = zero(r))
             (isfinite(d) && abs(r) <= abs(d))
         ) ? zero(r) : r
 end
-
-# Independent rounding errors can reinforce one another in each row of γΔt·J - I.
-function stage_roundoff_mul!(d, J::StridedMatrix, γΔt, shift)
-    fill!(d, zero(eltype(d)))
-    for j in axes(J, 2)
-        for i in axes(J, 1)
-            d[i] += abs(γΔt * J[i, j] - (i == j)) * shift[j]
-        end
-    end
-    return d
-end
-
-stage_roundoff_mul!(d, J, γΔt, shift) = mul!(d, abs.(γΔt * J - I), shift)
 
 # The stage state `tmp + γ·z` resolves `z` no finer than the larger of its terms allows.
 function _roundoff_shift(z, tmp, γ, method)

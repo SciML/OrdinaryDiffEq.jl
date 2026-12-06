@@ -319,6 +319,54 @@ end
     end
 end
 
+# In the slow mode of these stiff exchange systems `γΔt·J - I` acts as `-I`, so per-row
+# roundoff bounds sized by the stiff entries can each explain an O(h) stage defect.
+@testset "a slow-mode stage defect is not discounted as roundoff" begin
+    h = 0.125f0
+    u0 = Float32[1, 1]
+    slow(u, p, t) = (q = 1.0f6 * (u[1] - u[2]); [-q - 1, q - 1])
+    slow_jac(u, p, t) = Float32[-1.0f6 1.0f6; 1.0f6 -1.0f6]
+    function slow!(du, u, p, t)
+        g = 1.0f7 * (2 - (u[1] + u[2]))
+        du[1] = g - 1
+        du[2] = g + 1
+        return nothing
+    end
+    slow_jac! = (J, u, p, t) -> fill!(J, -1.0f7)
+    for (rhs, exact) in (
+            (slow, [0.875, 0.875]),
+            (ODEFunction(slow; jac = slow_jac), [0.875, 0.875]),
+            (ODEFunction(slow!; jac = slow_jac!), [0.875, 1.125]),
+        )
+        sol = solve(
+            ODEProblem(rhs, u0, (0.0f0, h)),
+            ImplicitEuler(nlsolve = NonlinearSolveAlg(Broyden(; alpha = 1.0e12)));
+            dt = h, adaptive = false, abstol = 1.0f-6, reltol = 1.0f-6
+        )
+        reached_stage = sol.t[end] == h &&
+            all(abs.(sol.u[end] .- exact) .<= 1.0e-6 .* (1 .+ abs.(exact)))
+        rejected = !SciMLBase.successful_retcode(sol) && sol.t[end] < h
+        @test reached_stage || rejected
+    end
+end
+
+@testset "a typed out-of-place RHS with Broyden" begin
+    h = 0.125f0
+    typed(u::Vector{Float32}, p, t) = [1.0f4 * (1 - u[1]) - 1]
+    exact = 1 - Float64(h) / (1 + 1.0e4 * Float64(h))
+    for inner in (
+            Broyden(), Broyden(; init_jacobian = Val(:true_jacobian), autodiff = AutoFiniteDiff()),
+        )
+        sol = solve(
+            ODEProblem(typed, [1.0f0], (0.0f0, h)), ImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+            dt = h, adaptive = false, abstol = 1.0f-6, reltol = 1.0f-6
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == h
+        @test abs(sol.u[end][1] - exact) <= eps(Float32(exact))
+    end
+end
+
 @testset "a solvable stage still converges" begin
     for prob in (rober_prob, hires_prob), ODEAlg in (FBDF, KenCarp4)
         ref = reference(prob)

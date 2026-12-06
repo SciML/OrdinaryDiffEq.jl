@@ -1076,10 +1076,12 @@ function oopodenlf(z, p)
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
 end
 
-function oop_roundoff_jacobian(f, alg, inner)
+# The roundoff check differentiates the RHS only with the backend the inner solver itself
+# selects; a derivative-free inner solver gets no Jacobian.
+function oop_roundoff_jacobian(f, prob, inner)
     SciMLBase.has_jac(f) && return (u, p, t, stats) -> f.jac(u, p, t)
-    inner_ad = hasproperty(inner, :autodiff) ? inner.autodiff : nothing
-    ad = isnothing(inner_ad) ? alg_autodiff(alg) : inner_ad
+    ad = inner_jacobian_autodiff(prob, inner)
+    ad === nothing && return nothing
     return function (u, p, t, stats)
         rhs = function (v)
             stats === nothing || (stats.nf += 1)
@@ -1087,6 +1089,13 @@ function oop_roundoff_jacobian(f, alg, inner)
         end
         return u isa Number ? DI.derivative(rhs, ad, u) : DI.jacobian(rhs, ad, u)
     end
+end
+
+function inner_jacobian_autodiff(prob, inner)
+    source = hasproperty(inner, :autodiff) ? inner :
+        hasproperty(inner, :initialization) ? inner.initialization : nothing
+    (source === nothing || !hasproperty(source, :autodiff)) && return nothing
+    return NonlinearSolveBase.select_jacobian_autodiff(prob, source.autodiff)
 end
 
 function build_nlsolver(
@@ -1216,7 +1225,7 @@ function build_nlsolver(
                 W_ref === nothing ? nothing : uf,
                 nothing, nothing, nothing, nothing, nothing,
                 zero(tstep), true, t, false, precondition, postcondition,
-                oop_roundoff_jacobian(f, alg, inner_alg)
+                oop_roundoff_jacobian(f, prob, inner_alg)
             )
         else
             # Build separated DAE Jacobian cache if applicable
