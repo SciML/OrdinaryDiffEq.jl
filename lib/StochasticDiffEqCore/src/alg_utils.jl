@@ -142,14 +142,14 @@ function OrdinaryDiffEqCore.gamma_default(
     return isadaptive(alg) ? 9 // 10 : 0
 end
 
-function qsteady_min_default(
+function dt_deadband_min_default(
         alg::Union{
             StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm,
         }
     )
     return 1
 end
-function qsteady_max_default(
+function dt_deadband_max_default(
         alg::Union{
             StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm,
         }
@@ -195,11 +195,12 @@ function get_current_alg_order(
     return alg_order(alg.algs[cache.current])
 end
 
+# Same PID-style scaling as the ODE defaults (`-2//5`, `7//10` when `k == alg_order`).
 function beta2_default(alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm})
-    return isadaptive(alg) ? 2 // (5alg_order(alg)) : 0
+    return isadaptive(alg) ? -2controller_order(alg) // (5alg_order(alg)) : 0
 end
 function beta1_default(alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm}, beta2)
-    return isadaptive(alg) ? 7 // (10alg_order(alg)) : 0
+    return isadaptive(alg) ? 7controller_order(alg) // (10alg_order(alg)) : 0
 end
 
 isdtchangeable(alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm}) = true

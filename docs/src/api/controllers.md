@@ -4,9 +4,9 @@ Starting with OrdinaryDiffEq v7, the adaptive step-size controller is a
 first-class object. Each algorithm picks one through
 [`default_controller`](@ref), and users override it by passing
 `controller = ...` to `solve` / `init`. Tuning knobs like `qmin`, `qmax`,
-`gamma`, `qsteady_min/max`, `beta1`, `beta2`, and `failfactor` live on the
+`gamma`, `dt_deadband_min/max`, `beta1`, `beta2`, and `failfactor` live on the
 controller — not on `integrator.opts` — and the per-step state
-(`q11`, `qold`, `dtacc`, `erracc`, …) lives on the controller's
+(`q11`, `dt_factor`, `dtacc`, `erracc`, …) lives on the controller's
 **cache**, which is owned by `integrator.controller_cache`.
 
 This page documents:
@@ -80,8 +80,8 @@ OrdinaryDiffEqCore.get_qmin
 OrdinaryDiffEqCore.get_qmax
 OrdinaryDiffEqCore.get_qmax_first_step
 OrdinaryDiffEqCore.get_gamma
-OrdinaryDiffEqCore.get_qsteady_min
-OrdinaryDiffEqCore.get_qsteady_max
+OrdinaryDiffEqCore.get_dt_deadband_min
+OrdinaryDiffEqCore.get_dt_deadband_max
 OrdinaryDiffEqCore.get_failfactor
 OrdinaryDiffEqCore.get_current_qmax
 OrdinaryDiffEqCore.get_EEst
@@ -100,17 +100,28 @@ OrdinaryDiffEqCore.qmin_default
 OrdinaryDiffEqCore.qmax_default
 OrdinaryDiffEqCore.qmax_first_step_default
 OrdinaryDiffEqCore.gamma_default
-OrdinaryDiffEqCore.qsteady_min_default
-OrdinaryDiffEqCore.qsteady_max_default
+OrdinaryDiffEqCore.dt_deadband_min_default
+OrdinaryDiffEqCore.dt_deadband_max_default
 OrdinaryDiffEqCore.failfactor_default
 OrdinaryDiffEqCore.beta1_default
 OrdinaryDiffEqCore.beta2_default
+OrdinaryDiffEqCore.controller_order
 OrdinaryDiffEqCore.default_controller
 ```
 
 For example, the BDF family overrides `qmax_default(::QNDF) = 5 // 1`
-and `qsteady_max_default(::QNDF) = 12 // 10` to match the historical
-`QNDF(qmax=5, qsteady_max=12//10)` defaults.
+and `dt_deadband_min_default(::QNDF) = 1 // 2`.
+
+All knobs are expressed in terms of the step-size factor `dt_new / dt`:
+`qmin ≤ dt_new / dt ≤ qmax`, `gamma ≤ 1` and `failfactor < 1` multiply it, and
+`dt` is held constant when `dt_deadband_min ≤ dt_new / dt ≤ dt_deadband_max`.
+The pre-v5 spellings — `qsteady_min` / `qsteady_max` (a deadband on `dt / dt_new`),
+`gamma` / `failfactor` as divisors `> 1`, `PIController` betas with `beta2 > 0`,
+and `qoldinit` — are still accepted and converted with a deprecation warning.
+
+```@docs
+OrdinaryDiffEqCore.deprecated_qsteady
+```
 
 ## Steps after a tstop
 
@@ -178,9 +189,9 @@ In summary:
 
 | Method | What it does | When called |
 |---|---|---|
-| `setup_controller_cache(alg, alg_cache, controller, ::Type{EEstT})` | Allocate the controller cache, resolve any unresolved [`CommonControllerOptions`](@ref). | `init`, once per solve. |
-| `stepsize_controller!(integrator, cache, alg)` | Compute and return the step-size factor `q` based on the current error estimate. | Every step, after `perform_step!`. |
-| `step_accept_controller!(integrator, cache, alg, q)` | Return the new `dt` for the next step when the current one is accepted. | Once per accepted step. |
+| `setup_controller_cache(alg, alg_cache, controller, ::Type{EEstT}, disco_probs)` | Allocate the controller cache, resolve any unresolved [`CommonControllerOptions`](@ref). | `init`, once per solve. |
+| `stepsize_controller!(integrator, cache, alg)` | Compute the step-size factor `dt_factor` from the current error estimate and store it in `cache`. | Every step, after `perform_step!`. |
+| `step_accept_controller!(integrator, cache, alg)` | Return the new `dt` for the next step when the current one is accepted. | Once per accepted step. |
 | `step_reject_controller!(integrator, cache, alg)` | Mutate `integrator.dt` so the rejected step can be retried. | Once per rejected step. |
 
 ### Optional methods
@@ -202,12 +213,12 @@ OrdinaryDiffEqCore.reset_alg_dependent_opts!
 | Method | Default | When to override |
 |---|---|---|
 | `accept_step_controller(integrator, cache, alg)::Bool` | `get_EEst(integrator) <= 1` | Controllers that accept on a different criterion (e.g. `PIDController` uses `dt_factor >= accept_safety`). |
-| `post_newton_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
-| `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `qold`, `dtacc`, etc. on `reinit!`. |
+| `post_newton_controller!(integrator, cache, alg)` | Multiplies `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
+| `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `errold`, `dtacc`, etc. on `reinit!`. |
 | `sync_controllers!(cache1, cache2)` | no-op | Composite-alg switching, when state must transfer between sub-controllers. |
 | `snapshot_controller(cache)` / `restore_controller!(cache, snapshot)` | `deepcopy(cache)`, restored with `sync_controllers!` | Caches that can save and restore their state without allocating. Solvers such as `ExplicitTaylorAdaptiveOrder` pseudo-step the controller once per candidate order and roll it back with this pair. |
 | `reset_alg_dependent_opts!(cache, alg1, alg2)` | no-op | Re-derive `beta1` / `beta2` etc. when a composite algorithm switches between branches. |
-| `get_qmin(integrator, cache)` (and `get_qmax` / `get_gamma` / `get_qsteady_min` / `get_qsteady_max` / `get_qmax_first_step` / `get_failfactor`) | Reads `cache.controller.basic.X` | Controllers that don't embed a [`CommonControllerOptions`](@ref) or store the knobs somewhere other than `cache.controller.basic`. |
+| `get_qmin(integrator, cache)` (and `get_qmax` / `get_gamma` / `get_dt_deadband_min` / `get_dt_deadband_max` / `get_qmax_first_step` / `get_failfactor`) | Reads `cache.controller.basic.X` | Controllers that don't embed a [`CommonControllerOptions`](@ref) or store the knobs somewhere other than `cache.controller.basic`. |
 | `get_EEst(cache)` / `set_EEst!(cache, val)` | Read/write the `EEst` field on the cache | Caches that store the error differently (vector, per-stage, …). |
 
 ### Worked example
@@ -217,12 +228,11 @@ interface. It composes [`CommonControllerOptions`](@ref) so users can
 pass `qmin` / `qmax` / `gamma` as kwargs, and it picks up
 algorithm-specific defaults automatically.
 
-A note on conventions before the code: the controller protocol carries
-`q` as a *divisor* — the new step size is `dt / q`, so `q > 1` shrinks
-the step, `q < 1` grows it, and the controller clamps `q` to
-`[inv(qmax), inv(qmin)]`. Every built-in controller follows this; new
-controllers should too so they compose with each other and with
-[`CompositeController`](@ref).
+A note on conventions before the code: the built-in controllers work with
+a step size *factor* — the new step size is `dt * dt_factor`, so
+`dt_factor < 1` shrinks the step, `dt_factor > 1` grows it, and the
+controller clamps `dt_factor` to `[qmin, qmax]`. The deadband knobs
+`dt_deadband_min` / `dt_deadband_max` bound the same factor.
 
 ```julia
 using OrdinaryDiffEqCore
@@ -247,9 +257,11 @@ end
 MyIController(; kwargs...) = MyIController(NamedTuple(kwargs))
 
 # The cache holds the resolved controller (concrete `CommonControllerOptions{T}`)
-# and any per-solve scratch state — for an I-controller, just the scalar EEst.
+# and any per-solve scratch state — for an I-controller, the step size factor
+# proposed by `stepsize_controller!` and the scalar EEst.
 mutable struct MyIControllerCache{T, E} <: AbstractControllerCache
     controller::MyIController{CommonControllerOptions{T}}
+    dt_factor::T
     EEst::E
 end
 
@@ -257,46 +269,50 @@ end
 # factors, then fills in every unset knob from `qmin_default(alg)`,
 # `qmax_default(alg)`, … via `resolve_basic`. After this, every read of
 # `cache.controller.basic.X` is type-stable.
-function setup_controller_cache(alg, alg_cache, controller::MyIController, ::Type{E}) where {E}
+function setup_controller_cache(
+        alg, alg_cache, controller::MyIController, ::Type{E}, disco_probs
+    ) where {E}
     QT = _resolved_QT(controller.basic)
-    basic = resolve_basic(controller.basic, alg, QT)
-    return MyIControllerCache{QT, E}(MyIController(basic), oneunit(E))
+    basic = resolve_basic(controller.basic, alg, QT; disco_probs)
+    return MyIControllerCache{QT, E}(MyIController(basic), one(QT), oneunit(E))
 end
 
-# Called after each `perform_step!`. Computes the divisor `q` from the
+# Called after each `perform_step!`. Computes the step size factor from the
 # scaled error estimate using the standard formula
-# `q = EEst^(1/(p+1)) / gamma`, clamped to `[inv(qmax), inv(qmin)]`.
-# `get_current_qmax` returns a looser `qmax_first_step` on the very first
-# step (CVODE-style) and the regular `qmax` afterwards.
+# `dt_factor = gamma * EEst^(-1/(p+1))`, clamped to `[qmin, qmax]`, and stores
+# it in the cache for the accept/reject hooks. `get_current_qmax` returns a
+# looser `qmax_first_step` on the very first step (CVODE-style) and the
+# regular `qmax` afterwards.
 @inline function stepsize_controller!(integrator, cache::MyIControllerCache, alg)
     (; qmin, qmax, gamma) = cache.controller.basic
     qmax = get_current_qmax(integrator, qmax)
     EEst = get_EEst(integrator)             # scaled error estimate from perform_step!
     if iszero(EEst)
-        return inv(qmax)                    # grow as fast as allowed
+        cache.dt_factor = qmax              # grow as fast as allowed
+    else
+        expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
+        cache.dt_factor = clamp(gamma * fastpower(EEst, -expo), qmin, qmax)
     end
-    expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-    qtmp = fastpower(EEst, expo) / gamma    # raw factor predicted by I controller
-    return max(inv(qmax), min(inv(qmin), qtmp))
+    return nothing
 end
 
 # Called once per accepted step. Returns the new `dt` for the next step.
-# The deadband (`qsteady_min ≤ q ≤ qsteady_max`) holds `dt` constant when
-# the proposed change is small — useful for avoiding jitter, and required
-# by Jacobian-reusing implicit solvers.
-function step_accept_controller!(integrator, cache::MyIControllerCache, alg, q)
-    (; qsteady_min, qsteady_max) = cache.controller.basic
-    if qsteady_min <= q <= qsteady_max
-        q = one(q)                          # within deadband — keep dt
+# The deadband (`dt_deadband_min ≤ dt_factor ≤ dt_deadband_max`) holds `dt`
+# constant when the proposed change is small — useful for avoiding jitter,
+# and required by Jacobian-reusing implicit solvers.
+function step_accept_controller!(integrator, cache::MyIControllerCache, alg)
+    (; dt_deadband_min, dt_deadband_max) = cache.controller.basic
+    (; dt_factor) = cache
+    if dt_deadband_min <= dt_factor <= dt_deadband_max
+        dt_factor = one(dt_factor)          # within deadband — keep dt
     end
-    return integrator.dt / q                # new dt for the next attempt
+    return integrator.dt * dt_factor        # new dt for the next attempt
 end
 
 # Called once per rejected step. Must mutate `integrator.dt` so the
-# step gets retried with a smaller value. Here we just shrink by `qmax`
-# (the most aggressive contraction the controller is allowed to make).
+# step gets retried with a smaller value.
 step_reject_controller!(integrator, cache::MyIControllerCache, alg) =
-    (integrator.dt = integrator.dt / get_current_qmax(integrator, cache.controller.basic.qmax))
+    (integrator.dt *= cache.dt_factor)
 ```
 
 You can then pass it through `solve`:
@@ -308,7 +324,7 @@ sol = solve(prob, Tsit5(); controller = MyIController(qmax = 5))
 `Tsit5()` is non-stiff so it would normally get `PIController`; here we
 swap it for the custom one. The `qmax = 5` rides through as part of the
 unresolved `NamedTuple`; [`resolve_basic`](@ref) fills in `qmin`,
-`gamma`, `qsteady_min`, `qsteady_max`, `qmax_first_step`, and
+`gamma`, `dt_deadband_min`, `dt_deadband_max`, `qmax_first_step`, and
 `failfactor` from `qmin_default(::Tsit5)`, `gamma_default(::Tsit5)`,
 etc., at `init` time.
 
@@ -317,7 +333,7 @@ etc., at `init` time.
 If your controller relies on a knob that doesn't exist on
 [`CommonControllerOptions`](@ref), add it as a new field on your
 controller struct (alongside `basic`). The built-in controllers follow
-this pattern: `PIController` keeps `beta1` / `beta2` / `qoldinit`
+this pattern: `PIController` keeps `beta1` / `beta2` / `erroldinit`
 separate from the standard knobs, and `PIDController` keeps `beta` /
 `accept_safety` / `limiter`. Separating them keeps
 [`CommonControllerOptions`](@ref) small enough to be useful as the

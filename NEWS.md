@@ -2,6 +2,22 @@
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
+# OrdinaryDiffEqCore v5: consistent step-size controller options
+
+Every controller option now has one meaning in every controller (ODE and SDE), expressed through the step-size factor `dt_new / dt`. Default behavior is unchanged; old spellings are converted with a deprecation warning.
+
+| Option | Before | Now |
+|---|---|---|
+| deadband | `qsteady_min` / `qsteady_max`, bounding `dt / dt_new` | `dt_deadband_min` / `dt_deadband_max`, bounding `dt_new / dt` (`dt_deadband_min = 1/qsteady_max`, `dt_deadband_max = 1/qsteady_min`). Also on `QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`, `DNordsieckBDF`, and `JVODE`. |
+| `gamma` | a multiplier, except a divisor (default `6//5`) for `QNDF` / `FBDF` / `DFBDF` | always a multiplier `≤ 1` (BDF default `5//6`); values `> 1` are inverted |
+| `failfactor` | divisor, default `2` | multiplier, default `1//2`; values `> 1` are inverted |
+| `PIController(beta1, beta2)` | unscaled exponents, `beta2 > 0` | same convention as `PIDController`: exponents `beta/k` with `k = controller_order(alg)`, `beta2 < 0` (default `(7//10, -2//5)` when `k == alg_order`). `beta2 > 0` is converted to `(beta1 * k, -beta2 * k)`. |
+| `qoldinit` | `PIController` keyword | renamed `erroldinit` |
+
+`solve` for SDEs no longer accepts the unused `gamma`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max`, `beta1`, `beta2`, and `qoldinit` keywords; like for ODEs, pass them to the controller (`controller = PIController(...; qmax = 5)`). The `failfactor` keyword of `solve` (ODE, SDE, and DDE) was stored but never used and has been removed together with the `DEOptions.failfactor` field; set it on the controller instead.
+
+For controller authors: `stepsize_controller!(integrator, cache, alg)` now stores its step-size factor in the cache and returns `nothing`, and `step_accept_controller!(integrator, cache, alg)` no longer takes it as an argument. The accessors `get_qsteady_min` / `get_qsteady_max` and defaults `qsteady_*_default` are renamed `get_dt_deadband_*` / `dt_deadband_*_default`.
+
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes
 
 This release bumps to **SciMLBase v3**, **RecursiveArrayTools v4**, and includes breaking changes across **DiffEqBase**, **OrdinaryDiffEqCore**, and all solver sublibraries. It also coincides with the **DifferentialEquations.jl v8** umbrella release, which is itself a breaking change to the user-facing meta-package.

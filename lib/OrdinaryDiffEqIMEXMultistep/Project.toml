@@ -21,6 +21,13 @@ DiffEqDevTools = "f3b72e0c-5b89-59e1-b016-84e28bfd966d"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 
+[sources]
+DiffEqBase = {path = "../DiffEqBase"}
+DiffEqDevTools = {path = "../DiffEqDevTools"}
+OrdinaryDiffEqCore = {path = "../OrdinaryDiffEqCore"}
+OrdinaryDiffEqDifferentiation = {path = "../OrdinaryDiffEqDifferentiation"}
+OrdinaryDiffEqNonlinearSolve = {path = "../OrdinaryDiffEqNonlinearSolve"}
+
 [compat]
 Reexport = "1.2.2"
 SciMLTesting = "2.4"
@@ -31,7 +38,7 @@ Random = "<0.0.1, 1"
 DiffEqDevTools = "3"
 OrdinaryDiffEqDifferentiation = "3.3"
 SciMLBase = "3.39"
-OrdinaryDiffEqCore = "4"
+OrdinaryDiffEqCore = "5"
 julia = "1.10"
 ADTypes = "1.22.0"
 OrdinaryDiffEqNonlinearSolve = "2"

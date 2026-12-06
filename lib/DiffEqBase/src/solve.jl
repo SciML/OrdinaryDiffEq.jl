@@ -614,26 +614,22 @@ explanations of the timestepping algorithms, see the
   [`PIController`](https://docs.sciml.ai/DiffEqDocs/stable/extras/timestepping/#OrdinaryDiffEq.PIController),
   [`PIDController`](https://docs.sciml.ai/DiffEqDocs/stable/extras/timestepping/#OrdinaryDiffEq.PIDController),
   [`PredictiveController`](https://docs.sciml.ai/DiffEqDocs/stable/extras/timestepping/#OrdinaryDiffEq.PredictiveController).
-  Default is algorithm-dependent.
-* `gamma`: The risk-factor γ in the q equation for adaptive timestepping
-  of the controllers using it.
-  Default is algorithm-dependent.
-* `beta1`: The Lund stabilization α parameter.
-  Default is algorithm-dependent.
-* `beta2`: The Lund stabilization β parameter.
-  Default is algorithm-dependent.
-* `qmax`: Defines the maximum value possible for the adaptive q.
-  Default is algorithm-dependent.
-* `qmin`: Defines the minimum value possible for the adaptive q.
-  Default is algorithm-dependent.
-* `qsteady_min`: Defines the minimum for the range around 1 where the timestep
-  is held constant. Default is algorithm-dependent.
-* `qsteady_max`: Defines the maximum for the range around 1 where the timestep
-  is held constant. Default is algorithm-dependent.
-* `qoldinit`: The initial `qold` in stabilization stepping.
-  Default is algorithm-dependent.
-* `failfactor`: The amount to decrease the timestep by if the Newton iterations
-  of an implicit method fail. Default is 2.
+  Default is algorithm-dependent. The step-size knobs below are keyword
+  arguments of the controller constructors (e.g. `PIController(7//10, -2//5; qmax = 5)`),
+  and all of them are expressed in terms of the step-size factor `dt_new / dt`:
+  * `gamma`: Safety factor `≤ 1` multiplying the predicted step-size factor.
+    Default is algorithm-dependent.
+  * `qmax`: Upper bound on the step-size factor. Default is algorithm-dependent.
+  * `qmin`: Lower bound on the step-size factor. Default is algorithm-dependent.
+  * `dt_deadband_min`, `dt_deadband_max`: If the proposed step-size factor lies in
+    `[dt_deadband_min, dt_deadband_max]`, the timestep is held constant.
+    Default is algorithm-dependent.
+  * `failfactor`: Factor `< 1` multiplying the timestep if the nonlinear solve
+    of an implicit method fails. Default is `1//2`.
+  * `PIController(beta1, beta2; erroldinit)` / `PIDController(beta1, beta2, beta3)`:
+    gains scaled by the order `k` of the error estimator, giving a step-size factor
+    `EEstₙ₊₁^(-β₁/k) * EEstₙ^(-β₂/k) …`. `erroldinit` is the initial previous
+    error estimate. Defaults are algorithm-dependent.
 
 ### Memory Optimizations
 

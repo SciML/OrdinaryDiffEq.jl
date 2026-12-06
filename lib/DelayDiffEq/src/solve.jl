@@ -38,7 +38,6 @@ function SciMLBase.__init(
         reltol = nothing,
         controller = nothing,
         fullnormalize = true,
-        failfactor = 2,
         maxiters = adaptive ? 1000000 : typemax(Int),
         internalnorm = DiffEqBase.ODE_DEFAULT_NORM,
         internalopnorm = opnorm,
@@ -370,8 +369,7 @@ function SciMLBase.__init(
 
     # Construct DEOptions
     opts = OrdinaryDiffEqCore.DEOptions{
-        typeof(abstol_internal), typeof(reltol_internal),
-        QT, tType,
+        typeof(abstol_internal), typeof(reltol_internal), tType,
         typeof(internalnorm), typeof(internalopnorm),
         typeof(save_end_user),
         typeof(callback_set),
@@ -389,7 +387,6 @@ function SciMLBase.__init(
         adaptive,
         abstol_internal,
         reltol_internal,
-        QT(failfactor),
         tType(dtmax),
         tType(dtmin),
         internalnorm,
@@ -447,7 +444,9 @@ function SciMLBase.__init(
         typeof(internalnorm(u, t0))
     end
 
-    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(alg.alg, cache, controller, EEstT)
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, SciMLBase.IntervalNonlinearProblem[]
+    )
 
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and

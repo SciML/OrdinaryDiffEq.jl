@@ -24,7 +24,7 @@ f!(du, u, p, t) = (du .= -u; nothing)
 prob = ODEProblem(f!, [1.0, 2.0], (0.0, 1.0))
 
 @testset "built-in $(nameof(typeof(controller))) cache" for controller in (
-        IController(), PIController(7 // 50, 2 // 25), PIDController(0.7, -0.4),
+        IController(), PIController(7 // 10, -2 // 5), PIDController(0.7, -0.4),
         PredictiveController(),
     )
     cache = init(prob, Tsit5(); controller).controller_cache
