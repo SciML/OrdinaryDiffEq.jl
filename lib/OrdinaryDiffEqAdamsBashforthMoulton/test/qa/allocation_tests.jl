@@ -15,9 +15,9 @@ using Test
 
     # Solvers confirmed allocation-free in `perform_step!`. Any regression
     # here fails the test loud.
-    # ABM32's AllocCheck result depends on bounds mode and Julia version;
-    # the runtime step! test is the guard.
-    abm32_static_asserted = VERSION >= v"1.12" && Base.JLOptions().check_bounds == 0
+    bounds_mode = Base.JLOptions().check_bounds
+    abm32_static_asserted = (VERSION >= v"1.12" && bounds_mode == 0) ||
+        (VERSION >= v"1.13.3" && bounds_mode == 1)
     ab_solvers_alloc_free = abm32_static_asserted ? [AB3(), ABM32()] : [AB3()]
 
     # Solvers with known allocation sites in `perform_step!`. Marked
