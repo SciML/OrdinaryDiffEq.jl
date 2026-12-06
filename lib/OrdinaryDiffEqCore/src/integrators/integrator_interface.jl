@@ -719,7 +719,7 @@ function SciMLBase.reinit!(
         integrator.dtpropose = integrator.dt
         modify_dt_for_tstops!(integrator)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
-        reinit_noise!(W, integrator.dt, integrator.u, integrator.p)
+        reinit_noise!(W, integrator.dt, integrator.t, integrator.u, integrator.p)
         integrator.restart_noise_pending = true
     else
         reinit_noise!(W, integrator.dt)

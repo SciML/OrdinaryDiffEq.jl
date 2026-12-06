@@ -1,5 +1,5 @@
 using StochasticDiffEq, Test, Random
-using DiffEqNoiseProcess: NoiseGrid, WienerProcess, RSWM
+using DiffEqNoiseProcess: NoiseApproximation, NoiseGrid, WienerProcess, RSWM
 using SDEProblemLibrary: prob_sde_linear
 using SciMLBase: first_tstop, pop_tstop!, set_proposed_dt!
 Random.seed!(100)
@@ -116,6 +116,50 @@ end
     solve!(i)
     @test i.sol.retcode == ReturnCode.Terminated
     @test i.t == i.u == i.W.curt == 0.0
+end
+
+@testset "Fixed-step NoiseGrid reinit from an interior knot" begin
+    for grow in (false, true)
+        W = NoiseGrid([0.0, 0.01, 0.02, 0.03], [0.0, 0.2, 0.15, 0.3])
+        prob = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.01, 0.02); noise = W)
+        i = init(prob, EM(); dt = 0.01)
+        solve!(i)
+        grow && set_proposed_dt!(i, 0.003)
+        reinit!(i)
+        @test i.W.curt == 0.01
+        grow && set_proposed_dt!(i, 0.01)
+        solve!(i)
+        @test i.sol.retcode == ReturnCode.Success
+        @test i.t == i.W.curt == 0.02
+        @test isapprox(i.u, -0.05; atol = 1.0e-14)
+    end
+end
+
+@testset "Fixed-step NoiseApproximation reinit keeps the source initialization" begin
+    for (proposal, expected_t) in ((nothing, 0.01), (0.003, 0.003), (0.01, 0.01))
+        cb = DiscreteCallback(
+            (u, t, i) -> false, identity;
+            initialize = (_, u, t, i) -> (i.p[] += 1; nothing)
+        )
+        src = init(
+            SDEProblem(
+                (u, p, t) -> Float64(p[]), (u, p, t) -> 0.0, 0.0, (0.0, 0.1), Ref(0)
+            ),
+            EM(); dt = 0.01, callback = cb
+        )
+        W = NoiseApproximation(src)
+        prob = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 0.02); noise = W)
+        i = init(prob, EM(); dt = 0.01)
+        @test i.W.source1.p[] == 1
+        isnothing(proposal) || set_proposed_dt!(i, 0.003)
+        reinit!(i)
+        @test i.W.source1.p[] == 2
+        isnothing(proposal) || set_proposed_dt!(i, proposal)
+        step!(i)
+        @test i.W.source1.p[] == 2
+        @test i.t == expected_t
+        @test isapprox(i.u, 2 * expected_t; atol = 1.0e-14)
+    end
 end
 
 sol = solve(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])

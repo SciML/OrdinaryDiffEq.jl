@@ -412,8 +412,8 @@ OrdinaryDiffEqCore._ode_addsteps!
 
 Used by SDE/RODE solver sublibraries; no-ops for pure ODEs.
 
-`reinit_noise!(W, dt, u, p)` prepares a pending increment at the reset origin
-using the current state and parameters for the solver's first step.
+`reinit_noise!(W, dt, t0, u, p)` resets the noise at the integration start time
+`t0` and prepares the pending increment for the solver's first step.
 
 ```@docs
 OrdinaryDiffEqCore.accept_noise!

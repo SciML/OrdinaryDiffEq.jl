@@ -39,18 +39,21 @@ Return whether the noise process `W` supports saving its trajectory
 is_noise_saveable(::Nothing) = false
 """
     reinit_noise!(W, dt)
-    reinit_noise!(W, dt, u, p; reset = true)
+    reinit_noise!(W, dt, t0, u, p; reset = true)
 
 Reset the noise process `W` to its initial state for a fresh integration with step
 `dt` (used by `reinit!`). No-op when `W` is `nothing`.
 
-The four-argument form also prepares the pending increment using the current
-state `u` and parameters `p`, so it can be consumed or bridged to a shorter step.
-Use `reset = false` to prepare a wider increment for the first step of an
-already reset process at the same origin.
+The five-argument form resets `W` at the integration start time `t0` and prepares
+the pending increment of width `dt` from the current state `u` and parameters `p`,
+so it can be consumed or bridged to a shorter step. A process whose preparation
+cannot be undone without another reset, such as a `NoiseApproximation`, is only
+reset; its first increment is prepared by the `reset = false` call. With
+`reset = false`, prepare the first increment of the already reset process at `t0`
+when `dt` is wider than the pending one or no increment is pending yet.
 """
 reinit_noise!(::Nothing, dt) = nothing
-reinit_noise!(W, dt, u, p; reset = true) = reinit_noise!(W, dt)
+reinit_noise!(W, dt, t0, u, p; reset = true) = reset ? reinit_noise!(W, dt) : nothing
 
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
@@ -63,16 +66,15 @@ function sync_noise_to_integrator_dt!(integrator)
     W = _get_W(integrator)
     isnothing(W) && return nothing
     dt = integrator.dt
+    if integrator isa ODEIntegrator && integrator.restart_noise_pending
+        integrator.restart_noise_pending = false
+        reinit_noise!(W, dt, integrator.t, integrator.u, integrator.p; reset = false)
+        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    end
     if abs(dt) < abs(W.dt)
         reject_noise!(W, dt, integrator.u, integrator.p)
         reject_noise!(_get_P(integrator), dt, integrator.u, integrator.p)
         integrator.sqdt = integrator.tdir * sqrt(abs(dt))
-    elseif integrator isa ODEIntegrator && integrator.restart_noise_pending && abs(dt) > abs(W.dt)
-        reinit_noise!(W, dt, integrator.u, integrator.p; reset = false)
-        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
-    end
-    if integrator isa ODEIntegrator
-        integrator.restart_noise_pending = false
     end
     return nothing
 end
