@@ -47,6 +47,12 @@ using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
     end
 end
 
+@testset "Non-descent recovery requires default BackTracking" begin
+    err = LineSearchException("Search direction is not a direction of descent.", 0.0)
+    @test _is_non_descent_error(BackTracking(), err)
+    @test !_is_non_descent_error(BackTracking(maxstep = 0.5), err)
+end
+
 struct RejectNonDescent end
 (::RejectNonDescent)(args...) = throw(LineSearchException("Search direction is not a direction of descent.", 0.0))
 _is_non_descent_error(::RejectNonDescent, ::LineSearchException) = true
