@@ -3,6 +3,7 @@ using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
+using SciMLBase: derivative_discontinuity!, get_proposed_dt
 
 foop = (u, p, t) -> u * p
 proboop = ODEProblem(foop, ones(2), (0.0, 1000.0), 1.0)
@@ -332,5 +333,32 @@ end
         @test sol.t[end] == 1.0e3
         @test all(isapprox(u[4], t; rtol = 1.0e-10) for (t, u) in zip(sol.t, sol.u))
         @test all(isapprox(sum(u[1:3]), 1; atol = 1.0e-8) for u in sol.u)
+    end
+end
+
+@testset "BDF history across adjacent time stops" begin
+    stop = 1.0
+    adjacent = prevfloat(stop)
+    dt = 0.125
+    tspan = (1.25, 0.75)
+    for alg in (ABDF2(), QNDF2()), iip in (false, true), adaptive in (false, true)
+        prob = iip ? ODEProblem((du, u, p, t) -> (du[1] = 1.0; nothing), [0.0], tspan) :
+            ODEProblem((u, p, t) -> 1.0, 0.0, tspan)
+        history = Dict{Float64, Tuple{Float64, Int, Float64, Float64}}()
+        function record!(integrator)
+            history[integrator.t] = (
+                integrator.cache.dtₙ₋₁, integrator.stats.naccept, first(integrator.u),
+                get_proposed_dt(integrator),
+            )
+            derivative_discontinuity!(integrator, false)
+        end
+        callback = DiscreteCallback((u, t, integrator) -> t == stop || t == adjacent, record!)
+        sol = solve(prob, alg; dt, dtmax = dt, adaptive, tstops = [stop, adjacent], callback)
+        @test sol.retcode == ReturnCode.Success
+        @test haskey(history, stop)
+        @test haskey(history, adjacent)
+        @test get(history, adjacent, nothing) == get(history, stop, nothing)
+        @test sol.t[end] == last(tspan)
+        @test first(sol.u[end]) ≈ last(tspan) - first(tspan) atol = 1.0e-12 rtol = 0
     end
 end

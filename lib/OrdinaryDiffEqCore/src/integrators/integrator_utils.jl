@@ -81,7 +81,7 @@ function save_idxsinitialize(
     error("This algorithm does not have an initialization function")
 end
 
-function loopheader!(integrator)
+function loopheader!(integrator, step_completed = true)
     # Apply right after iterators / callbacks
 
     # Manual derivative_discontinuity! (any iter, including after the first step)
@@ -89,13 +89,16 @@ function loopheader!(integrator)
     # committed into uprev (#3932). Callbacks already call initialize_dae! via
     # reeval_internals_due_to_modification! and leave reeval_fsal=true; skip
     # those so we do not double-init.
-    if integrator.derivative_discontinuity && !integrator.reeval_fsal
+    if step_completed && integrator.derivative_discontinuity && !integrator.reeval_fsal
         on_derivative_discontinuity_at_init!(integrator)
     end
 
     # Accept or reject the step
     accepted = false
-    if integrator.iter > 0
+    if !step_completed
+        apply_step!(integrator, false)
+        accepted = true
+    elseif integrator.iter > 0
         if (!integrator.force_stepfail) &&
                 (
                 !integrator.opts.adaptive || integrator.accept_step ||
@@ -176,8 +179,8 @@ size (if allowed), refresh the FSAL derivative, shorten `dt` to the next `tstop`
 and accept any noise process. Called by the integrator loop after a step is
 accepted.
 """
-function apply_step!(integrator)
-    update_uprev!(integrator)
+function apply_step!(integrator, step_completed = true)
+    update_uprev!(integrator, step_completed)
 
     #Update dt if adaptive or if fixed and the dt is allowed to change
     if integrator.opts.adaptive || integrator.dtchangeable
@@ -187,7 +190,7 @@ function apply_step!(integrator)
     end
     _set_dt_before_tstop!(integrator, integrator.dt)
 
-    update_fsal!(integrator)
+    update_fsal!(integrator, step_completed)
 
     # Shorten dt to hit the next tstop after update_fsal!, which for DDEs calls
     # handle_discontinuities! using integrator.dt to track propagated discontinuities
@@ -220,7 +223,7 @@ end
     return nothing
 end
 
-function update_fsal!(integrator)
+function update_fsal!(integrator, step_completed = true)
     if has_discontinuity(integrator) &&
             first_discontinuity(integrator) == integrator.tdir * integrator.t
         handle_discontinuities!(integrator)
@@ -235,7 +238,7 @@ function update_fsal!(integrator)
                     !integrator.opts.adaptive
             )
             reset_fsal!(integrator)
-        else # Do not reeval_fsal, instead copyto! over
+        elseif step_completed
             if isinplace(integrator.sol.prob)
                 recursivecopy!(integrator.fsalfirst, integrator.fsallast)
             else
@@ -360,12 +363,11 @@ function modify_dt_for_tstops!(integrator)
 end
 
 function handle_tstop_step!(integrator)
-    return if integrator.t isa AbstractFloat && abs(integrator.dt) < eps(abs(integrator.t))
-        # Skip perform_step! entirely for tiny dt
-        integrator.accept_step = true
-    else
-        perform_step!(integrator, integrator.cache)
+    if integrator.t isa AbstractFloat && abs(integrator.dt) < eps(abs(integrator.t))
+        return false
     end
+    perform_step!(integrator, integrator.cache)
+    return true
 end
 
 # Want to extend savevalues! for DDEIntegrator
@@ -642,14 +644,12 @@ end
 """
     commit_step!(integrator, cache) -> Nothing
 
-Record the step just taken by `perform_step!` in the step history held by
-`cache`. The integrator calls this once per accepted step while `integrator.dt`
-still holds the accepted step length. Adaptive acceptance includes the
-`force_dtmin` override. The hook also runs after a successful fixed step.
-Rejected attempts never reach it. Multistep methods whose next step reads that
-history specialize this hook, so that `perform_step!` only builds the trial
-state and a rejected attempt leaves the history untouched. The default does
-nothing.
+Record an accepted numerical step in the cache history. The integrator calls
+this once after each completed numerical attempt that it accepts, while
+`integrator.dt` still holds the accepted length. This includes successful fixed
+steps and adaptive steps accepted by the `force_dtmin` override. Multistep
+methods can specialize this hook to keep trial state separate from accepted
+history. The default leaves the cache untouched.
 """
 commit_step!(integrator, cache) = nothing
 
@@ -680,7 +680,7 @@ function commit_step!(integrator, cache::DefaultCache)
 end
 
 # Want to extend loopfooter! for DDEIntegrator
-loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
+loopfooter!(integrator::ODEIntegrator, step_completed = true) = _loopfooter!(integrator, step_completed)
 
 """
     finalize_step!(integrator, cache, accepted)
@@ -696,11 +696,19 @@ before returning from `perform_step!`.
 """
 @inline finalize_step!(integrator, cache, accepted) = nothing
 
-function _loopfooter!(integrator)
+function _loopfooter!(integrator, step_completed = true)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
     ttmp = integrator.t + integrator.dt
-    if integrator.force_stepfail
+    if !step_completed
+        # The loop header reserves an iteration for the numerical attempt.
+        integrator.iter -= 1
+        integrator.tprev = integrator.t
+        integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+        integrator.dtpropose = integrator.dt_before_tstop
+        integrator.accept_step = true
+        handle_callbacks!(integrator)
+    elseif integrator.force_stepfail
         if integrator.opts.adaptive
             handle_force_stepfail!(integrator)
         elseif integrator.last_stepfail
@@ -1267,8 +1275,8 @@ function on_callbacks_complete!(integrator)
     return nothing
 end
 
-function update_uprev!(integrator)
-    if alg_extrapolates(integrator.alg)
+function update_uprev!(integrator, step_completed = true)
+    if step_completed && alg_extrapolates(integrator.alg)
         if isinplace(integrator.sol.prob)
             recursivecopy!(integrator.uprev2, integrator.uprev)
         else

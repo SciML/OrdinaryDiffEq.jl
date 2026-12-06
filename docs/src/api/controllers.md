@@ -224,7 +224,7 @@ OrdinaryDiffEqCore.reset_alg_dependent_opts!
 |---|---|---|
 | `accept_step_controller(integrator, cache, alg)::Bool` | `get_EEst(integrator) <= 1` | Controllers that accept on a different criterion (e.g. `PIDController` uses `dt_factor >= accept_safety`). |
 | `pid_uses_error_estimate(alg)::Bool` | `false` | Algorithms that choose their own step size, so `PIDController` never computes its factor for them (`QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`). |
-| `commit_step!(integrator, alg_cache)` | no-op | Multistep methods that record an accepted step in their history (`ABDF2`, `QNDF1`, `QNDF2`), so a rejected attempt leaves it untouched. |
+| `commit_step!(integrator, alg_cache)` | no-op | Multistep methods that record a completed, accepted numerical step in their history (`ABDF2`, `QNDF1`, `QNDF2`). |
 | `post_newton_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
 | `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `qold`, `dtacc`, etc. on `reinit!`. |
 | `sync_controllers!(cache1, cache2)` | no-op | Composite-alg switching, when state must transfer between sub-controllers. |
