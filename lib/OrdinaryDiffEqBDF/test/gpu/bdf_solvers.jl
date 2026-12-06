@@ -46,3 +46,31 @@ end
     @test sol_gpu.u[end] isa CuArray
     @test isapprox(Array(sol_gpu.u[end]), fill(exp(-1), N), rtol = 1.0e-3)
 end
+
+@testset "BDF GPU order reduction from 5 to 2" begin
+    dae!(res, du, u, p, t) = (res .= du .+ u; nothing)
+    dae_prob = DAEProblem(dae!, -u0_gpu, copy(u0_gpu), tspan)
+    dt = 0.125
+    abstol = 0.125
+    stencil(t) = CuArray([1 + t + 2t^2, 2 - t - 3t^2])
+    expected_norm = dt^2 * norm([4.0, -6.0]) / abstol
+
+    for (prob, alg) in ((prob_gpu, FBDF()), (dae_prob, DFBDF()))
+        @testset "$(nameof(typeof(alg)))" begin
+            integ = init(prob, alg; dt, abstol, reltol = 0.0, internalnorm = (u, t) -> norm(u))
+            @test integ.u isa CuArray
+            cache = integ.cache
+            copyto!(integ.u, stencil(integ.t + dt))
+            cache.ts_tmp .= range(integ.t + dt; step = -dt, length = length(cache.ts_tmp))
+            for i in 2:length(cache.ts_tmp)
+                copyto!(cache.u_history[i - 1], stencil(cache.ts_tmp[i]))
+            end
+
+            cache.order = 5
+            cache.terkm2, cache.terkm1, cache.terk, cache.terkp1 = 1.0, 2.0, 3.0, 4.0
+            order, residual_norm = OrdinaryDiffEqBDF.choose_order!(alg, integ, cache, Val(5))
+            @test order == 2
+            @test residual_norm ≈ expected_norm rtol = 1.0e-12
+        end
+    end
+end
