@@ -196,7 +196,7 @@ end
     end
 
     G! = (r, du, u, p, t) -> (r .= u .- 1 .- t; nothing)
-    prob = DAEProblem(G!, zeros(2), fill(1.0e-3, 2), (0.0, 1.0); differential_vars = [false, false])
+    prob = DAEProblem(G!, zeros(2), ones(2), (0.0, 1.0); differential_vars = [false, false])
     actions = Vector{Float64}[]
     precs = (A, p) -> (push!(actions, mul!(zeros(2), A, ones(2))); (I, I))
     sol = solve(
@@ -212,7 +212,7 @@ end
         r .= u .- 1 .- t
         return nothing
     end
-    prob = DAEProblem(H!, zeros(2), fill(1.0e-3, 2), (0.0, 1.0); differential_vars = [false, false])
+    prob = DAEProblem(H!, zeros(2), ones(2), (0.0, 1.0); differential_vars = [false, false])
     integrator = init(
         prob, DFBDF(; linsolve = KrylovJL_GMRES()); initializealg = SciMLBase.NoInit()
     )
