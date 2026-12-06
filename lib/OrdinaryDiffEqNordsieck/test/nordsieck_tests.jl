@@ -152,10 +152,10 @@ end
 end
 
 @testset "JVODE rational time with a fractional Float32 failure factor" begin
-    prob = ODEProblem((u, p, t) -> -u, 1.0, (0 // 1, 5 // 1))
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (Int64(0) // 1, Int64(5) // 1))
     tol = 0.2
     controller = JVODEController(; failfactor = sqrt(5.0f0))
-    opts = (; dt = 1 // 1, controller, abstol = tol, reltol = tol)
+    opts = (; dt = Int64(1) // 1, controller, abstol = tol, reltol = tol)
     @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
         integrator = init(prob, alg; opts...)
         post_newton_controller!(integrator, alg)
@@ -169,8 +169,8 @@ end
 end
 
 @testset "JVODEController rational time with a Float32 failure factor" begin
-    h = 1 // 1000
-    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
+    h = Int64(1) // 1000
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (zero(h), h))
     controller = JVODEController(; failfactor = sqrt(2.0f0))
     @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
         sol = solve(prob, alg; dt = h, abstol = 0.1, reltol = 0.1, controller)
@@ -181,8 +181,9 @@ end
 end
 
 @testset "JVODE retry on a fixed-point clock with a Float16 failure factor" begin
-    h = (2^32 - 1) // 2^32
-    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
+    den = Int64(2)^32
+    h = (den - 1) // den
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (zero(h), h))
     controller = JVODEController(; failfactor = Float16(2), discontinuity_detection = 0.0)
     tol = 0.1
     opts = (; dt = h, controller, abstol = tol, reltol = tol)
