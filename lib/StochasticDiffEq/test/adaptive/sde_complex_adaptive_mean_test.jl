@@ -13,10 +13,12 @@ As[2, 2] = -0.5
 
 # SDE functions
 function f_qm(du, u, p, t)
-    return du .= -1.0im * A * u
+    du .= -1.0im * A * u
+    return
 end
 function g_qm(du, u, p, t)
-    return du .= -1.0im * As * u
+    du .= -1.0im * As * u
+    return
 end
 
 # Set up two identical instances of saving
