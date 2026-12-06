@@ -1,7 +1,7 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqSDIRK, ODEProblemLibrary, DiffEqDevTools, ADTypes
 using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NLNewton, NonlinearSolveAlg
-using LinearAlgebra: Diagonal, I
+using LinearAlgebra: Diagonal, I, mul!
 using Test, Random
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 Random.seed!(100)
@@ -409,4 +409,39 @@ end
     @test iip.retcode == ReturnCode.Success
     @test iip.stats.naccept == oop.stats.naccept
     @test iip.stats.nw == oop.stats.nw
+end
+
+@testset "ImplicitEuler reuses the Newton matrix on a dense affine problem" begin
+    n = 384
+    slow_rate, fast_rate = 0.5, 100.0
+    jacobian = fill((fast_rate - slow_rate) / n, n, n) - fast_rate * I
+    function rhs!(du, u, p, t)
+        mul!(du, jacobian, u)
+        du .+= slow_rate
+        return nothing
+    end
+    jac!(J, u, p, t) = copyto!(J, jacobian)
+
+    u0 = [fill(3.0, n ÷ 2); fill(1.0, n ÷ 2)]
+    prob = ODEProblem(ODEFunction(rhs!; jac = jac!), u0, (0.0, 1.0))
+    tol = 1.0e-5
+    sol = solve(
+        prob, ImplicitEuler();
+        controller = OrdinaryDiffEqCore.PIController(7 // 20, 1 // 5),
+        abstol = tol, reltol = tol
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test length(sol.t) == sol.stats.naccept + 1
+
+    worst_defect = maximum(2:length(sol.t)) do i
+        h = sol.t[i] - sol.t[i - 1]
+        u, uprev = sol.u[i], sol.u[i - 1]
+        # The displacement from the equilibrium u = 1 splits into the mean and zero-sum modes.
+        slow = sum(uprev) / n - 1
+        exact = @. 1 + slow / (1 + h * slow_rate) + (uprev - 1 - slow) / (1 + h * fast_rate)
+        scale = @. tol + tol * max(abs(uprev), abs(u))
+        return sqrt(sum(abs2, (u .- exact) ./ scale) / n)
+    end
+    @test worst_defect <= 1.0
+    @test 2 * sol.stats.nw < sol.stats.naccept
 end
