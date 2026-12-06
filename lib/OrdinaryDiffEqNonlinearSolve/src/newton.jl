@@ -984,7 +984,7 @@ function _compute_rhs!(
     return _vec(ztmp), ustep
 end
 
-_is_non_descent_error(err) = false
+_is_non_descent_error(linesearch, err) = false
 
 function _linesearch_α(linesearch, ϕ, dϕ, ϕdϕ, α0)
     ϕ0, dϕ0 = ϕdϕ(zero(α0))
@@ -992,7 +992,7 @@ function _linesearch_α(linesearch, ϕ, dϕ, ϕdϕ, α0)
         α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
         return α
     catch err
-        if isfinite(dϕ0) && dϕ0 > zero(dϕ0) && _is_non_descent_error(err)
+        if isfinite(dϕ0) && dϕ0 > zero(dϕ0) && _is_non_descent_error(linesearch, err)
             ϕ1 = ϕ(α0)
             isfinite(ϕ1) && ϕ1 < ϕ0 && return α0
         end

@@ -164,3 +164,21 @@ end
         @test sol.u[end] ≈ [2.0, 2.0]
     end
 end
+
+@testset "TRBDF2 error control with a curved algebraic constraint" begin
+    rhs(u, p, t) = [1.0, u[1]^2 - u[2]]
+    function rhs!(du, u, p, t)
+        du[1] = 1
+        du[2] = u[1]^2 - u[2]
+        return nothing
+    end
+    mass_matrix = Diagonal([1.0, 0.0])
+    @testset "in-place=$(isinplace(f)), smooth_est=$smooth_est" for
+        f in (ODEFunction(rhs; mass_matrix), ODEFunction(rhs!; mass_matrix)),
+            smooth_est in (false, true)
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 1.0))
+        sol = solve(prob, TRBDF2(; smooth_est); dt = 1 / 8, abstol = 1.0e-7, reltol = 1.0e-5)
+        @test SciMLBase.successful_retcode(sol.retcode)
+        @test abs(sol(0.5)[2] - 2.25) < 5.0e-5
+    end
+end

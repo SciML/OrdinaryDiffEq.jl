@@ -59,6 +59,12 @@ end
 # embedded combination is therefore only a truncation estimate on differential rows.
 @inline _embedded_error(z, d) = iszero(d) ? zero(z) : z
 
+# The first-stage increment is zero on algebraic rows, so γ₂*z₂ is the
+# interior stage's displacement from uprev on those rows.
+@inline function _algebraic_stage_error(est, d, z2, uprev, u, γ2, c2)
+    return iszero(d) ? γ2 * z2 - c2 * (u - uprev) : est
+end
+
 # A SciMLOperators mass matrix may depend on `(u, p, t)`, so its diagonal is read at
 # the point each conversion belongs to: `(uprev, t)` for the first stage and
 # `(u, t + dt)` for the FSAL. The out-of-place `update_coefficients` leaves the
@@ -1331,7 +1337,8 @@ end
                     @.. broadcast = false tmp = tmp + ebtilde[j] * ks[j]
                 end
             end
-            if mmd !== nothing
+            algebraic_stage_error = alg isa TRBDF2 && mmd !== nothing && any(iszero, mmd)
+            if algebraic_stage_error
                 @.. broadcast = false tmp = _embedded_error(tmp, mmd)
             end
             if can_smooth_est(nlsolver) && _esdirk_smooth_est(alg)
@@ -1343,6 +1350,9 @@ end
                 integrator.stats.nsolve += 1
             else
                 est = tmp
+            end
+            if algebraic_stage_error
+                @.. broadcast = false est = _algebraic_stage_error(est, mmd, zs[2], uprev, u, Ai[2, 2], c[2])
             end
             calculate_residuals!(
                 atmp, est, uprev, u, integrator.opts.abstol,
@@ -2393,7 +2403,8 @@ end
                     tmp_est = tmp_est + ebtilde[1] * k1 + ebtilde[2] * k2 + ebtilde[3] * k3 + ebtilde[4] * k4 + ebtilde[5] * k5 + ebtilde[6] * k6 + ebtilde[7] * k7 + ebtilde[8] * k8 + ebtilde[9] * k9 + ebtilde[10] * k10 + ebtilde[11] * k11 + ebtilde[12] * k12
                 end
             end
-            if mmd !== nothing
+            algebraic_stage_error = alg isa TRBDF2 && mmd !== nothing && any(iszero, mmd)
+            if algebraic_stage_error
                 tmp_est = _embedded_error.(tmp_est, mmd)
             end
             if can_smooth_est(nlsolver) && _esdirk_smooth_est(alg)
@@ -2401,6 +2412,9 @@ end
                 est = _reshape(get_W(nlsolver) \ _vec(tmp_est), axes(tmp_est))
             else
                 est = tmp_est
+            end
+            if algebraic_stage_error
+                est = _algebraic_stage_error.(est, mmd, z2, uprev, u, Ai[2, 2], c[2])
             end
             atmp = calculate_residuals(
                 est, uprev, u, integrator.opts.abstol,

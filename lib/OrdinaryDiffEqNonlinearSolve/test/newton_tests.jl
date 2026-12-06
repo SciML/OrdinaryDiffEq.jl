@@ -1,4 +1,5 @@
 using OrdinaryDiffEqNonlinearSolve: NLNewton, _linesearch_α
+import OrdinaryDiffEqNonlinearSolve: _is_non_descent_error
 using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
@@ -24,26 +25,38 @@ using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
         @test sol.u[end][1] ≈ 3 / 4 atol = 32eps(Float64) rtol = 0
     end
 
+    function constant_rhs!(du, u, exceeded_cap, t)
+        exceeded_cap[] |= u[1] < 0.5
+        du[1] = -20
+        return nothing
+    end
+    exceeded_cap = Ref(false)
+    prob = ODEProblem(constant_rhs!, [1.0], (0.0, 0.1), exceeded_cap)
     @testset "BackTracking falls back to an improving full step" begin
-        function rhs!(du, u, p, t)
-            du[1] = -20
-            return nothing
-        end
-        prob = ODEProblem(rhs!, [1.0], (0.0, 0.1))
         alg = ImplicitEuler(nlsolve = NLNewton(; relax = BackTracking(), predictor))
         sol = solve(prob, alg; adaptive = false, dt = 0.1)
         @test SciMLBase.successful_retcode(sol.retcode)
         @test sol.u[end][1] == -1
     end
+
+    @testset "HagerZhang honors its step limit after rejecting the direction" begin
+        exceeded_cap[] = false
+        alg = ImplicitEuler(nlsolve = NLNewton(; relax = HagerZhang(alphamax = 0.5), predictor))
+        @test_throws LineSearchException solve(prob, alg; adaptive = false, dt = 0.1)
+        @test !exceeded_cap[]
+    end
 end
 
+struct RejectNonDescent end
+(::RejectNonDescent)(args...) = throw(LineSearchException("Search direction is not a direction of descent.", 0.0))
+_is_non_descent_error(::RejectNonDescent, ::LineSearchException) = true
+
 @testset "A rejected non-descent direction needs a finite decrease" begin
-    reject(args...) = throw(LineSearchException("Search direction is not a direction of descent.", 0.0))
     dϕ(α) = 1.0
     for trial in (1.0, 2.0, Inf, NaN)
         ϕ = α -> α == 1 ? trial : 1 + α
         ϕdϕ = α -> (ϕ(α), dϕ(α))
-        @test_throws LineSearchException _linesearch_α(reject, ϕ, dϕ, ϕdϕ, 1.0)
+        @test_throws LineSearchException _linesearch_α(RejectNonDescent(), ϕ, dϕ, ϕdϕ, 1.0)
     end
 end
 
