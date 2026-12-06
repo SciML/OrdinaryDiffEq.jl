@@ -1,5 +1,5 @@
 using Random, StochasticDiffEq, DiffEqDevTools, Test
-using DiffEqNoiseProcess: WienerProcess
+using DiffEqNoiseProcess: NoiseWrapper, WienerProcess
 
 @testset "Estimator compatibility" begin
     calls = Ref(0)
@@ -48,6 +48,22 @@ end
     setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
     Random.seed!(1124)
     @test isfinite(get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
+end
+
+@testset "Wrapped Wiener process continuation" begin
+    Random.seed!(21)
+    f = SDEFunction(
+        (u, p, t) -> 0.0, (u, p, t) -> 1.0;
+        analytic = (u0, p, t, W::Real) -> u0 + W
+    )
+    prob = SDEProblem(f, 0.0, (0.0, 1.0))
+    source = solve(prob, EM(); dt = 0.25, adaptive = false, save_noise = true).W
+    control = deepcopy(source)
+    replay = SDEProblem(f, 0.0, (0.0, 1.0); noise = NoiseWrapper(source))
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    estimate = get_sample_errors(replay, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3)
+    @test estimate == 0.0
+    @test first(source(1.25)) == first(control(1.25))
 end
 
 @testset "Dynamical SDE with scalar velocity" begin
