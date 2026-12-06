@@ -483,9 +483,10 @@ end
 Apply the integrator's κ/η criterion to each iteration of a complete no-init Newton solve.
 The weighted Newton correction `ndz` must satisfy `ndz < 1e-5` on the first iteration.
 Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`. At the
-rounding limit, two successive updates can also certify convergence if each moves every
-component by at most eight ulps of either the Newton iterate or the physical stage, and its
-recomputed correction is within tolerance.
+rounding limit, two successive updates can also certify convergence if each is within
+tolerance and every component is at rounding level: it moves by at most eight ulps of the
+Newton iterate, or by at most eight ulps of the physical stage while its recomputed
+correction, mapped to the stage, is under half an ulp of the stage.
 
 The displacement estimates the correction when half an ulp of the iterate is under 1% of
 the displacement in the weighted norm. Near the rounding limit, `correction(fu, uprev)`
@@ -519,14 +520,17 @@ function (cache::StageConvergenceCache)(fu, u, uprev)
     displacement = u .- uprev
     spacing = eps.(u)
     disp = weighted_norm(displacement)
-    at_roundoff = all(
-        (abs.(displacement) .<= 8 .* spacing) .|
-            (abs.(stage .- norm.stage_state(uprev)) .<= 8 .* eps.(stage))
-    )
-    ndz = if !at_roundoff && weighted_norm(spacing) <= disp / 50
-        disp
+    increment_rounding = abs.(displacement) .<= 8 .* spacing
+    stage_spacing = eps.(stage)
+    stage_rounding = abs.(stage .- norm.stage_state(uprev)) .<= 8 .* stage_spacing
+    candidate = all(increment_rounding .| stage_rounding)
+    ndz, at_roundoff = if !candidate && weighted_norm(spacing) <= disp / 50
+        disp, false
     else
-        weighted_norm(correction(fu, uprev))
+        δ = correction(fu, uprev)
+        unrepresentable = abs.(norm.stage_gain .* δ) .<= stage_spacing ./ 2
+        weighted_norm(δ),
+            candidate && all(increment_rounding .| (stage_rounding .& unrepresentable))
     end
     ndzprev = owner.inner_ndzprev
     prev_roundoff = owner.inner_roundoff
@@ -539,13 +543,15 @@ function (cache::StageConvergenceCache)(fu, u, uprev)
 end
 
 """
-    StageDisplacementNorm(stage_state, uprev, abstol, reltol, internalnorm, t)
+    StageDisplacementNorm(stage_state, stage_gain, uprev, abstol, reltol, internalnorm, t)
 
 For a candidate physical stage `u`, return the integrator's displacement norm with component
-weights `abstol + reltol⋅max(|uprev|, |u|)`.
+weights `abstol + reltol⋅max(|uprev|, |u|)`. `stage_state(z)` maps a Newton iterate to its
+physical stage, which moves by `stage_gain⋅δ` when the iterate moves by `δ`.
 """
-struct StageDisplacementNorm{S, U, A, R, N, T}
+struct StageDisplacementNorm{S, G, U, A, R, N, T}
     stage_state::S
+    stage_gain::G
     uprev::U
     abstol::A
     reltol::R
@@ -620,7 +626,11 @@ function noinit_termination_kwargs(nlsolver, integrator, stage_state, residual =
     correction = stage_convergence_correction(nlsolver, residual)
     correction === nothing && return (;)
     (; opts, uprev, t) = integrator
-    norm = StageDisplacementNorm(stage_state, uprev, opts.abstol, opts.reltol, opts.internalnorm, t)
+    gain = nlsolve_f(integrator) isa DAEFunction || nlsolver.method === COEFFICIENT_MULTISTEP ?
+        one(nlsolver.γ) : nlsolver.γ
+    norm = StageDisplacementNorm(
+        stage_state, gain, uprev, opts.abstol, opts.reltol, opts.internalnorm, t
+    )
     κ = convert(real(eltype(nlsolver.z)), nlsolver.κ)
     mode = StageConvergenceMode(norm, κ, nlsolver.cache, correction)
     return (; termination_condition = mode)

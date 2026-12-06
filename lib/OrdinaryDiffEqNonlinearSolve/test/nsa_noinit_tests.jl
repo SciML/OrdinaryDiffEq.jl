@@ -68,6 +68,33 @@ end
         (sol.retcode == ReturnCode.Success && sol.t[end] == 1 && abs(residual(sol.u[end])) ≤ 1 / 128)
 end
 
+# The same cycle in Float32 at `u ≈ 1`: each update moves the stage four ulps, so its
+# correction is resolved even though the stage moves at rounding level.
+@testset "resolved Float32 Newton cycle ($(typeof(u0)))" for u0 in (1.0f0, Float32[1])
+    h = 4eps(1.0f0)
+    a = Float32((128^2 - 128 + 1) / (128^2 * 127^2))
+    r(q) = 1 - q + q^2 - a * q^2 * (q - 1)^2
+    f(u, p, t) = @. u - 1.0f0 - h * r((u - 1.0f0) / h)
+    abstol, reltol = 1.0f-8, 1.0f-6
+    sol = solve(
+        ODEProblem(f, u0, (0.0f0, 1.0f0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        dt = 1.0f0, adaptive = false, abstol, reltol
+    )
+    function bracket(lo, hi)
+        for _ in 1:200
+            mid = (lo + hi) / 2
+            sign(r(big(mid))) == sign(r(big(lo))) ? (lo = mid) : (hi = mid)
+        end
+        return 1 + h * (lo + hi) / 2
+    end
+    roots = (bracket(-1000.0, 0.0), bracket(1.0, 1000.0))
+    u = only(sol.u[end])
+    @test sol.retcode == ReturnCode.ConvergenceFailure ||
+        sol.retcode == ReturnCode.Success && sol.t[end] == 1 &&
+        minimum(abs(u - root) / (abstol + reltol * max(1, abs(u))) for root in roots) ≤ 1
+end
+
 @testset "Float32 rounding ($iip, $reltol)" for iip in (true, false), reltol in (1.0f-6, 1.0f-5)
     f(u, p, t) = @. 1 - u^2
     f!(du, u, p, t) = (@. du = 1 - u^2; nothing)
@@ -423,7 +450,7 @@ end
 @testset "stationary roundoff" begin
     owner = ZeroCorrectionOwner(-1.0, false)
     norm_w = OrdinaryDiffEqNonlinearSolve.StageDisplacementNorm(
-        identity, [3.0], 1.0e-12, 1.0e-12, (x, t) -> norm(x), 0.0
+        identity, true, [3.0], 1.0e-12, 1.0e-12, (x, t) -> norm(x), 0.0
     )
     newton_step(fu, x) = fu ./ cos.(x)
     mode = OrdinaryDiffEqNonlinearSolve.StageConvergenceMode(norm_w, 0.01, owner, newton_step)
