@@ -358,6 +358,18 @@ for iip in (true, false)
     @test SciMLBase.successful_retcode(sol)
 end
 
+@testset "RadauIIA3 in place and out of place transform the tolerance alike" begin
+    vdp!(du, u, p, t) = (du[1] = u[2]; du[2] = 10 * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    vdp(u, p, t) = [u[2], 10 * ((1 - u[1]^2) * u[2] - u[1])]
+    kw = (; reltol = 1.0e-4, abstol = 1.0e-4)
+    iip = solve(ODEProblem(vdp!, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    oop = solve(ODEProblem(vdp, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    @test SciMLBase.successful_retcode(iip)
+    @test SciMLBase.successful_retcode(oop)
+    @test iip.t[end] == oop.t[end] == 10.0
+    @test abs(iip.stats.naccept - oop.stats.naccept) < 0.05 * oop.stats.naccept
+end
+
 @testset "AdaptiveRadau initializes every stage-value slot" begin
     # `integrator.k[3:end]` holds one stage value per possible stage; the extrapolated
     # initial guess reads all `num_stages` of them, so the slots above the starting stage
@@ -448,6 +460,18 @@ end
         prob_rober, AutoTsit5(AdaptiveRadau(autodiff = AutoFiniteDiff()); stiffalgfirst = true)
     )
     @test @inferred(OrdinaryDiffEqCore.get_current_adaptive_order(integ.alg.algs[2], integ.cache)) isa Int
+end
+
+@testset "Dense output with extrapolant = :constant" begin
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t)) .* [1.0, 2.0]
+    for prob in (ODEProblem(f!, [1.0, 2.0], (0.0, 4.0)), ODEProblem(f, [1.0, 2.0], (0.0, 4.0))),
+            alg in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau, GaussLegendre)
+
+        sol = solve(prob, alg(extrapolant = :constant); reltol = 1.0e-8, abstol = 1.0e-10, saveat = 0.01)
+        @test maximum(maximum(abs.(u .- exact(t))) for (t, u) in zip(sol.t, sol.u)) < 1.0e-5
+    end
 end
 
 @testset "Out-of-place AdaptiveRadau with a mass matrix" begin
