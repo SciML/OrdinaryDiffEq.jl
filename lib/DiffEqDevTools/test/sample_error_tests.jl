@@ -1,5 +1,5 @@
 using Random, StochasticDiffEq, DiffEqDevTools, Test
-using DiffEqNoiseProcess: NoiseWrapper, WienerProcess
+using DiffEqNoiseProcess: NoiseGrid, NoiseWrapper, WienerProcess
 
 @testset "Estimator compatibility" begin
     calls = Ref(0)
@@ -76,6 +76,22 @@ end
     setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
     Random.seed!(1124)
     @test get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3) == 0.0
+end
+
+@testset "RODE driven by more noise channels than states" begin
+    t = collect(0.0:0.25:1.0)
+    noise = NoiseGrid(t, [s * [1.0, 2.0, 3.0] for s in t])
+    project(W) = [W[1], W[2] + W[3]]
+    f = RODEFunction(
+        (u, p, t, W) -> project(W);
+        analytic = (u, p, t, W) -> u + (t / 2) * project(W)
+    )
+    prob = RODEProblem(f, zeros(2), (0.0, 1.0); noise, rand_prototype = zeros(3))
+    setup = Dict(:alg => RandomEM(), :dts => [0.25])
+    @test get_sample_errors(prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 4) == 0.0
+    implicit = RODEProblem(f, zeros(2), (0.0, 1.0); rand_prototype = zeros(3))
+    Random.seed!(1124)
+    @test isfinite(get_sample_errors(implicit, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3))
 end
 
 

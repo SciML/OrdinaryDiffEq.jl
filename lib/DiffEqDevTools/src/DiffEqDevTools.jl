@@ -14,7 +14,7 @@ using SciMLBase: AbstractODEAlgorithm, AbstractODEProblem,
     AbstractSDEProblem, AbstractEnsembleProblem, AbstractDAEProblem,
     AbstractDEAlgorithm, AbstractTimeseriesSolution,
     DAEProblem, EnsembleProblem, EnsembleSolution, EnsembleThreads,
-    NonlinearProblem, ODEProblem, ReturnCode, SDDEProblem, SDEProblem, remake
+    NonlinearProblem, ODEProblem, ReturnCode, RODEProblem, SDDEProblem, SDEProblem, remake
 using CommonSolve: init, solve, step!
 import SimpleNonlinearSolve
 using SimpleNonlinearSolve: SimpleTrustRegion, AutoFiniteDiff
