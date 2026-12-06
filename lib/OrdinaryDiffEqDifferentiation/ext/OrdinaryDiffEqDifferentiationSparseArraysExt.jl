@@ -363,7 +363,9 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
     @boundscheck axes(mass_matrix) == axes(W) ||
         OrdinaryDiffEqDifferentiation._throwWMerror(W, mass_matrix)
     invdtgamma = inv(dtgamma)
-    if W !== J && _same_pattern(W, J) && _fill_same_pattern!(W, mass_matrix, invdtgamma, J)
+    # The positional fill can return `false` after writing, so it must not overwrite J's values.
+    if nonzeros(W) !== nonzeros(J) && _same_pattern(W, J) &&
+            _fill_same_pattern!(W, mass_matrix, invdtgamma, J)
         return nothing
     end
     diagonal = parent(mass_matrix)
@@ -377,7 +379,8 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
 end
 
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
-        A::SparseMatrixCSC, workspace, alg::LinearSolve.LUFactorization, ::Diagonal
+        A::SparseMatrixCSC, workspace,
+        alg::Union{LinearSolve.LUFactorization, LinearSolve.UMFPACKFactorization}, ::Diagonal
     )
     if !_owns_compact_storage(A, workspace)
         # Each cache must start with its own symbolic factorization.

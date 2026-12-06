@@ -1,7 +1,7 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton
-using LinearSolve: GenericFactorization, LUFactorization
+using LinearSolve: GenericFactorization, LUFactorization, UMFPACKFactorization
 using LinearAlgebra
 using SparseArrays
 using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init, step!
@@ -83,6 +83,17 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wpartial, I, dtgamma, Jpartial)
             expected = Matrix(Jalias) - mm / dtgamma
             OrdinaryDiffEqDifferentiation.jacobian2W!(Jalias, mm, dtgamma, Jalias)
             @test Matrix(Jalias) == expected
+
+            mm isa Diagonal || continue
+            Jshared = sparse(rows, cols, collect(1.0:length(rows)), 2, 2)
+            Wshared = SparseMatrixCSC(
+                2, 2, copy(SparseArrays.getcolptr(Jshared)), copy(rowvals(Jshared)),
+                nonzeros(Jshared)
+            )
+            expected = Matrix(Jshared) - mm / dtgamma
+            OrdinaryDiffEqDifferentiation.jacobian2W!(Wshared, mm, dtgamma, Jshared)
+            @test Matrix(Wshared) == expected
+            @test all(j -> j in rowvals(Wshared)[nzrange(Wshared, j)], 1:2)
         end
     end
 end
@@ -224,8 +235,13 @@ end
 end
 
 @testset "Compact sparse LU input" begin
-    for alg in (GenericFactorization(lu), LUFactorization(), LUFactorization(; check_pattern = false))
-        unchecked = alg isa LUFactorization && !alg.check_pattern
+    for alg in (
+                GenericFactorization(lu), LUFactorization(), LUFactorization(; check_pattern = false),
+                UMFPACKFactorization(), UMFPACKFactorization(; check_pattern = false),
+            ),
+            couplings in ((0.0, 0.0, 1.0, 2.0, 0.0), (1.0, 0.0, 0.0, 2.0, 0.0))
+
+        unchecked = !(alg isa GenericFactorization) && !alg.check_pattern
         n = 5
         J = spzeros(n, n)
         for i in 1:n
@@ -247,7 +263,7 @@ end
         last_coupling = nothing
         symbolic = nothing
         active_nnz = 0
-        for coupling in (0.0, 0.0, 1.0, 2.0, 0.0)
+        for coupling in couplings
             for i in 1:(n - 1)
                 J[i, i + 1] = coupling
             end
@@ -284,7 +300,7 @@ end
 end
 
 @testset "Sparse LU matrix replacement" begin
-    for alg in (GenericFactorization(lu), LUFactorization())
+    for alg in (GenericFactorization(lu), LUFactorization(), UMFPACKFactorization())
         @testset "$(typeof(alg))" begin
             A0 = sparse([2.0 1.0; 0.0 3.0])
             cache = init(
@@ -344,12 +360,16 @@ end
         return ODEProblem(f, ones(n), (0.0, 1.0))
     end
 
-    linsolve = LUFactorization(; reuse_symbolic = true, check_pattern = false)
-    for (alg, solver_cache) in (
-            (Rodas5P(; linsolve), integ -> integ.cache),
-            (FBDF(; linsolve, nlsolve = NLNewton(always_new = true)), integ -> integ.cache.nlsolver.cache),
-        )
-        @testset "$(nameof(typeof(alg)))" begin
+    for linsolve in (
+                LUFactorization(; reuse_symbolic = true, check_pattern = false),
+                UMFPACKFactorization(; reuse_symbolic = true, check_pattern = false),
+            ),
+            (alg, solver_cache) in (
+                (Rodas5P(; linsolve), integ -> integ.cache),
+                (FBDF(; linsolve, nlsolve = NLNewton(always_new = true)), integ -> integ.cache.nlsolver.cache),
+            )
+
+        @testset "$(nameof(typeof(alg))) $(nameof(typeof(linsolve)))" begin
             adaptive = alg isa FBDF
             integrators = map((3, 4)) do n
                 init(gated_problem(n), alg; dt = 1 / 512, adaptive, abstol = 1.0e-9, reltol = 1.0e-9)
@@ -382,4 +402,39 @@ end
             end
         end
     end
+end
+
+@testset "Checked UMFPACK input drops a coupling that turns off" begin
+    # u1' = -u1 + c(t) u2 with c(t) = max(0.5 - t, 0); u2 = u3 = exp(-t).
+    coupling(t) = max(0.5 - t, 0.0)
+    function rhs!(du, u, p, t)
+        @. du = -u
+        du[1] += coupling(t) * u[2]
+        return nothing
+    end
+    function jac!(J, u, p, t)
+        foreach(i -> J[i, i] = -1.0, 1:3)
+        J[1, 2] = coupling(t)
+        return nothing
+    end
+    prototype = spdiagm(fill(-1.0, 3))
+    prototype[1, 2] = 1.0
+    f = ODEFunction(rhs!; jac = jac!, jac_prototype = prototype, mass_matrix = Diagonal(ones(3)))
+    integ = init(
+        ODEProblem(f, ones(3), (0.0, 1.0)), Rodas5P(; linsolve = UMFPACKFactorization());
+        dt = 1 / 512, adaptive = false
+    )
+    rows = nothing
+    for (t, operand_nnz) in ((0.25, 4), (0.75, 3), (1.0, 3))
+        step!(integ, t - integ.t, true)
+        W, A = integ.cache.W, integ.cache.linsolve.A
+        rows === nothing && (rows = copy(rowvals(W)))
+        @test rowvals(W) == rows
+        @test nnz(W) == 4
+        @test A !== W
+        @test Matrix(A) == Matrix(W)
+        @test nnz(A) == operand_nnz
+    end
+    @test integ.t == 1.0
+    @test integ.u ≈ exp(-1.0) * [1.125, 1.0, 1.0] rtol = 1.0e-7
 end
