@@ -261,16 +261,14 @@ end
     end
 end
 
-# IterativeSolvers backends need LinearSolve's tolerance update,
-# https://github.com/SciML/LinearSolve.jl/pull/1484; earlier releases throw from
-# `update_tolerances!`. `bicgstabl` draws a random shadow residual, so every seed is checked.
+# Requires LinearSolve >= 5.19.1 (https://github.com/SciML/LinearSolve.jl/pull/1484), where
+# `update_tolerances!` accepts `reltol` alone for IterativeSolvers backends. `bicgstabl` draws a random shadow residual, so every seed is checked.
 const coupling = SymTridiagonal(fill(2.5, 20), fill(-1.0, 19))
 coupled!(r, du, u, p, t) = (mul!(r, coupling, u); r .+= du; nothing)
 struct TwoArgLdiv{V}
     d::V
 end
 LinearAlgebra.ldiv!(P::TwoArgLdiv, x::AbstractVector) = (x ./= P.d; x)
-const iterativesolvers_supported = pkgversion(LinearSolve) >= v"5.19.1"
 @testset "IterativeSolvers backends on the matrix-free DAE path" begin
     u0 = collect(range(0.4, 2.0; length = 20))
     prob = DAEProblem(coupled!, -coupling * u0, u0, (0.0, 0.2))
@@ -280,17 +278,13 @@ const iterativesolvers_supported = pkgversion(LinearSolve) >= v"5.19.1"
         IterativeSolversJL_BICGSTAB(), IterativeSolversJL_BICGSTAB(; precs = twoarg),
         IterativeSolversJL_GMRES(; precs = twoarg),
     )
-    if iterativesolvers_supported
-        for linsolve in linsolves, seed in 1:12
-            Random.seed!(seed)
-            sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-9, reltol = 1.0e-6)
-            @test successful_retcode(sol)
-            @test sol.t[end] == 0.2
-            @test sol.stats.njacs == 0
-            @test maximum(abs, sol.u[end] - exact) < 1.0e-6
-        end
-    else
-        @test_skip successful_retcode(solve(prob, DFBDF(; linsolve = first(linsolves))))
+    for linsolve in linsolves, seed in 1:12
+        Random.seed!(seed)
+        sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-9, reltol = 1.0e-6)
+        @test successful_retcode(sol)
+        @test sol.t[end] == 0.2
+        @test sol.stats.njacs == 0
+        @test maximum(abs, sol.u[end] - exact) < 1.0e-6
     end
 end
 
