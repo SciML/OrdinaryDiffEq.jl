@@ -92,20 +92,58 @@ for alg in (EM(), LambaEM())
     @test i.sol.u[end][1] ≈ only(i.W.curW) atol = 1.0e-12
 end
 
-# Popping the last stop in `initialize` must not zero the solver or noise step;
-# a stop added afterwards has to be reachable. SciML/OrdinaryDiffEq.jl#5028.
+# Popping the last stop in `initialize` defers the choice of the first step size to the
+# first step, and a stop added afterwards is reached.
 probscalar = SDEProblem(f3175, g3175, 1.0, (0.0, 1.0))
 pop_last_stop = DiscreteCallback(
     (u, t, integrator) -> false, integrator -> nothing;
     initialize = (c, u, t, integrator) -> SciMLBase.pop_tstop!(integrator),
 )
 i_pop = init(probscalar, SRIW1(); callback = pop_last_stop, seed = 123)
-@test !iszero(i_pop.dt)
-@test !iszero(i_pop.W.dt)
 SciMLBase.add_tstop!(i_pop, 0.1)
 solve!(i_pop)
 @test i_pop.sol.retcode == ReturnCode.Success
-@test 0.1 ∈ i_pop.sol.t
+@test i_pop.sol.t[end] == 0.1
+
+# When `reinit!` chooses a first step size, or defers it since the stop queue is empty, the
+# noise is prepared for that step as in a fresh `init`: the first step matches a fresh
+# integrator with the same random number generator and step size.
+f_sde(u, p, t) = -10u
+g_sde(u, p, t) = 0.1u^2
+@testset "noise after reinit!, empty queue = $empty_queue, tdir = $tdir" for tdir in (1, -1),
+        empty_queue in (false, true)
+
+    t0 = tdir == 1 ? 0.0 : 1.0
+    tf = t0 + tdir * 0.5
+    armed = Ref(false)
+    clear_queue = DiscreteCallback(
+        (u, t, integrator) -> false, integrator -> nothing;
+        initialize = (c, u, t, integrator) -> if armed[]
+            while SciMLBase.has_tstop(integrator)
+                SciMLBase.pop_tstop!(integrator)
+            end
+        end,
+    )
+    # The first solve takes a much smaller step than the solve after `reinit!`.
+    prob_short = SDEProblem(f_sde, g_sde, 1.0, (t0, t0 + tdir * 1.0e-5))
+    integrator = init(prob_short, SRIW1(); callback = clear_queue, seed = 123, dtmax = 1.0)
+    solve!(integrator)
+    armed[] = empty_queue
+    reinit!(integrator; tf, rng = Xoshiro(7))
+    empty_queue && SciMLBase.add_tstop!(integrator, tf)
+    naccept = integrator.stats.naccept
+    step!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test integrator.stats.naccept == naccept + 1
+    dt = integrator.t - t0
+    @test abs(dt) > 1.0e-4
+
+    prob_long = SDEProblem(f_sde, g_sde, 1.0, (t0, tf))
+    fresh = init(prob_long, SRIW1(); dt, rng = Xoshiro(7), dtmax = 1.0)
+    step!(fresh)
+    @test fresh.t ≈ integrator.t rtol = 1.0e-14
+    @test fresh.u ≈ integrator.u rtol = 1.0e-12
+end
 
 # RSwM1 hands a stack chunk back through W.dt, so the tstop shortening has to
 # bridge that chunk rather than relabel it.

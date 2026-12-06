@@ -428,6 +428,9 @@ OrdinaryDiffEqCore.save_noise!
 OrdinaryDiffEqCore.reinit_noise!
 OrdinaryDiffEqCore.noise_curt
 OrdinaryDiffEqCore.is_noise_saveable
+OrdinaryDiffEqCore.setup_noise_next_step!
+OrdinaryDiffEqCore.supports_deferred_initdt
+OrdinaryDiffEqCore.initdt_pending
 ```
 
 ## Docstring builders

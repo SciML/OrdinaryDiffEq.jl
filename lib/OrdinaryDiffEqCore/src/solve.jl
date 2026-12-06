@@ -1155,12 +1155,11 @@ function finish_init!(
 
     handle_dt!(integrator, dt)
 
-    # Noise process initialization for SDE/RODE integrators
-    if !isnothing(integrator.W)
-        modify_dt_for_tstops!(integrator)
-        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
-        integrator.W.dt = integrator.dt
-        !isnothing(integrator.P) && (integrator.P.dt = integrator.dt)
+    # Noise process initialization for SDE/RODE integrators. The SDE/RODE `__init` then
+    # prepares the pending noise increments. If the first step size is deferred, all of
+    # that happens before the first step.
+    if !isnothing(integrator.W) && !initdt_pending(integrator)
+        prepare_noise_for_first_step!(integrator, false)
     end
 
     # Starting-time discontinuity: if `d_discontinuities` names `t0`, advance
@@ -1270,6 +1269,7 @@ function _solve_loop!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
+            handle_pending_initdt!(integrator)
             loopheader!(integrator)
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
                 return false
@@ -1315,7 +1315,8 @@ function handle_dt!(integrator)
     end
 end
 function handle_dt!(integrator, dt)
-    return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive
+    return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive &&
+            !defer_initdt(integrator)
         auto_dt_reset!(integrator)
         if sign(integrator.dt) != integrator.tdir && !iszero(integrator.dt) &&
                 !isnan(integrator.dt)
