@@ -151,8 +151,8 @@ end
     p = [0.43, 1.0]
     for rootfind in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind),
             callback in (
-                ContinuousCallback(condition, reset!; rootfind),
-                VectorContinuousCallback(vector_condition!, reset!, 1; rootfind),
+                ContinuousCallback(DiffEqBase.ExactTimeCondition(condition), reset!; rootfind),
+                VectorContinuousCallback(DiffEqBase.ExactTimeCondition(vector_condition!), reset!, 1; rootfind),
             )
         function event_solve(x)
             u0 = [convert(eltype(x), 0.07)]
@@ -168,6 +168,38 @@ end
         @test ReverseDiff.gradient(x -> only(last(event_solve(x).u)), p) ≈ [1.0, 0.0] atol = 1.0e-6
         @test ReverseDiff.gradient(x -> last(event_solve(x).t), p) ≈ [1.0, -0.36] atol = 1.0e-6
     end
+
+    @testset "One adaptive step" begin
+        time_condition(u, t, integrator) = atan((t - integrator.p[1]) / 1.0e-6)
+        p = [0.125, 1.0]
+        for (event_condition, time_gradient, state_gradient) in (
+                    (condition, [1.0, -0.125], [1.0, 0.0]),
+                    (time_condition, [1.0, 0.0], [1.0, 0.125]),
+                ),
+                rootfind in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind), vector in (false, true)
+            condition!(out, u, t, integrator) = (out[1] = event_condition(u, t, integrator))
+            callback = if vector
+                VectorContinuousCallback(DiffEqBase.ExactTimeCondition(condition!), reset!, 1; rootfind, interp_points = 0)
+            else
+                ContinuousCallback(DiffEqBase.ExactTimeCondition(event_condition), reset!; rootfind, interp_points = 0)
+            end
+            function event_solve(x)
+                u0 = [zero(first(x))]
+                tspan = convert.(eltype(x), (0.0, 1.0))
+                prob = ODEProblem{true, SciMLBase.FullSpecialize}(drift!, u0, tspan, x)
+                return solve(
+                    prob, Tsit5(); callback, dt = 0.25, adaptive = true, save_everystep = false,
+                    sensealg = DiffEqBase.SensitivityADPassThrough()
+                )
+            end
+            sol = event_solve(p)
+            @test sol.stats.naccept == 1
+            @test last(sol.t) ≈ 0.125
+            @test only(last(sol.u)) ≈ 2.125
+            @test ReverseDiff.gradient(x -> last(event_solve(x).t), p) ≈ time_gradient atol = 1.0e-6
+            @test ReverseDiff.gradient(x -> only(last(event_solve(x).u)), p) ≈ state_gradient atol = 1.0e-6
+        end
+    end
 end
 
 @testset "ReverseDiff replay of public continuous callbacks" begin
@@ -178,9 +210,9 @@ end
             return terminate!(integrator)
         end
         callback = if vector
-            VectorContinuousCallback(condition!, stop!, 1; rootfind, interp_points = 0)
+            VectorContinuousCallback(DiffEqBase.ExactTimeCondition(condition!), stop!, 1; rootfind, interp_points = 0)
         else
-            ContinuousCallback(condition, stop!; rootfind, interp_points = 0)
+            ContinuousCallback(DiffEqBase.ExactTimeCondition(condition), stop!; rootfind, interp_points = 0)
         end
         prob = ODEProblem((u, p, t) -> one(u), initial, span, (x[1], x[2]))
         return solve(prob, Tsit5(); callback, dt, adaptive = false, sensealg = DiffEqBase.SensitivityADPassThrough())
@@ -246,5 +278,52 @@ end
             event_output, [0.5, 0.01], ([0.5, 1.0e-6],), x -> value, x -> [1.0, 0.0];
             value_atol = 2.0e-8, grad_atol = 2.0e-6
         )
+    end
+end
+
+@testset "ReverseDiff callback condition compatibility" begin
+    function drift!(du, u, p, t)
+        du[1] = p[2] + 2p[3] * t
+        du[2] = 0
+        return nothing
+    end
+    function scratch_condition(u, t, integrator)
+        work = first(SciMLBase.get_tmp_cache(integrator))
+        @. work = u + 0.25t
+        return work[1] - integrator.p[1]
+    end
+    time_condition(u, t::Union{AbstractFloat, ReverseDiff.TrackedReal}, integrator) =
+        t - integrator.p[1]
+
+    p = [0.43, 0.8, 0.15]
+    b = p[2] + 0.25
+    scratch_time = 2(p[1] - 0.07) / (b + sqrt(b^2 + 4p[3] * (p[1] - 0.07)))
+    scratch_gradient = [1, -scratch_time, -scratch_time^2] / (b + 2p[3] * scratch_time)
+    for (condition, time, gradient) in (
+                (scratch_condition, scratch_time, scratch_gradient),
+                (time_condition, p[1], [1.0, 0.0, 0.0]),
+            ),
+            rootfind in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind), vector in (false, true)
+        @testset "$(nameof(condition)) $rootfind vector=$vector" begin
+            stop!(integrator, args...) = terminate!(integrator)
+            condition!(out, u, t, integrator) = (out[1] = condition(u, t, integrator))
+            callback = if vector
+                VectorContinuousCallback(condition!, stop!, 1; rootfind)
+            else
+                ContinuousCallback(condition, stop!; rootfind)
+            end
+            function event_time(x)
+                u0 = convert.(eltype(x), [0.07, 8.0])
+                tspan = convert.(eltype(x), (0.0, 1.0))
+                prob = ODEProblem{true, SciMLBase.FullSpecialize}(drift!, u0, tspan, x)
+                sol = solve(
+                    prob, Tsit5(); callback, dt = 0.07, adaptive = true, save_everystep = false,
+                    sensealg = DiffEqBase.SensitivityADPassThrough()
+                )
+                return last(sol.t)
+            end
+            @test event_time(p) ≈ time atol = 1.0e-10
+            @test ReverseDiff.gradient(event_time, p) ≈ gradient atol = 1.0e-6
+        end
     end
 end

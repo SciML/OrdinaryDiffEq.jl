@@ -40,37 +40,34 @@ function dual_callback_state(integrator, callback, t::ForwardDiff.Dual{Tag}) whe
     return map(primal_with_tangent, state, tangent)
 end
 
-function DiffEqBase.get_condition(
+function DiffEqBase.evaluate_exact_time_condition(
         integrator::SciMLBase.DEIntegrator, callback::SciMLBase.ContinuousCallback,
-        t::ForwardDiff.Dual{<:EventTimeTag}
+        t::ForwardDiff.Dual{<:EventTimeTag}, ::Nothing
     )
     state = dual_callback_state(integrator, callback, t)
     integrator.sol.stats.ncondition += 1
     return callback.condition(state, t, integrator)
 end
 
-function DiffEqBase.get_condition(
+function DiffEqBase.evaluate_exact_time_condition(
         integrator::SciMLBase.DEIntegrator, callback::SciMLBase.VectorContinuousCallback,
-        t::ForwardDiff.Dual{<:EventTimeTag}
+        t::ForwardDiff.Dual{<:EventTimeTag}, idx
     )
     state = dual_callback_state(integrator, callback, t)
     result = similar(integrator.callback_cache.tmp_condition, typeof(t), callback.len)
     integrator.sol.stats.ncondition += 1
     callback.condition(result, state, t, integrator)
-    return result
+    return ArrayInterface.allowed_getindex(result, idx)
 end
 
-function DiffEqBase.find_root(
-        f::F, bracket::Tuple{T, T}, rootfind::SciMLBase.RootfindOpt; kwargs...
-    ) where {F, V <: AbstractFloat, T <: ReverseDiff.TrackedReal{V}}
-    root = invoke(DiffEqBase.find_root, Tuple{F, Any, SciMLBase.RootfindOpt}, f, bracket, rootfind; kwargs...)
+function DiffEqBase.differentiate_callback_root(
+        root::ReverseDiff.TrackedReal{V}, evaluator::E
+    ) where {V <: AbstractFloat, E}
     # The residual sees a fixed time in ReverseDiff and a unit time tangent in ForwardDiff.
     sample = fixed_event_time(root)
     tag = typeof(ForwardDiff.Tag(EventTimeDerivative(), typeof(sample)))
     time = ForwardDiff.Dual{tag}(sample, one(V))
-    p = SciMLBase.NullParameters()
-    applicable(f, time, p) || return root
-    result = f(time, p)
+    result = evaluator(time)
     result isa ForwardDiff.Dual{tag} || return root
     residual = ForwardDiff.value(result)
     residual isa ReverseDiff.TrackedReal || return root

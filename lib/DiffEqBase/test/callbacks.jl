@@ -14,7 +14,8 @@ import ReverseDiff, SciMLBase
                 t == hi && return right_residual
                 return t - q
             end
-            return DiffEqBase.find_root(condition, (lo, hi), side)
+            evaluator(t) = t - q
+            return DiffEqBase.find_root(condition, (lo, hi), side, evaluator)
         end
         @test event_time(x) == x[1]
         @test ReverseDiff.gradient(event_time, x) ≈ [1.0, 0.0, 0.0] atol = 1.0e-6
@@ -23,8 +24,9 @@ end
 
 @testset "ReverseDiff callback slope and replay" begin
     function event_time(f, x, side)
-        condition(t, _) = f(t, x)
-        return DiffEqBase.find_root(condition, (x[2], x[3]), side)
+        evaluator(t) = f(t, x)
+        condition(t, _) = evaluator(t)
+        return DiffEqBase.find_root(condition, (x[2], x[3]), side, evaluator)
     end
 
     sharp(t, x) = atan((t - x[1]) / 1.0e-6)
@@ -63,9 +65,10 @@ end
         q = x[1]
         w = halfwidth(x)
         lo, hi = q - w, q + w
-        f(t, _) = condition(t - q, x)
+        evaluator(t) = condition(t - q, x)
+        f(t, _) = evaluator(t)
         bracket = reversed ? (hi, lo) : (lo, hi)
-        return DiffEqBase.find_root(f, bracket, side)^2
+        return DiffEqBase.find_root(f, bracket, side, evaluator)^2
     end
 
     cubic(s, x) = s * (1 + x[2] * s^2)
@@ -93,7 +96,9 @@ end
             side in (SciMLBase.LeftRootFind, SciMLBase.RightRootFind)
         x = [q, bracket...]
         function root(x)
-            return DiffEqBase.find_root((t, _) -> t - x[1], (x[2], x[3]), side)
+            evaluator(t) = t - x[1]
+            condition(t, _) = evaluator(t)
+            return DiffEqBase.find_root(condition, (x[2], x[3]), side, evaluator)
         end
         @test root(x) == q
         @test ReverseDiff.gradient(root, x) ≈ [1.0, 0.0, 0.0] atol = 1.0e-6

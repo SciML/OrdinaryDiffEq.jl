@@ -161,7 +161,10 @@ const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
     # A check `from` a module also covers its submodules.
     (:DiffEqBaseGTPSAExt, Base) => (:FastMath, :sqrt_fast),
     (:DiffEqBaseGTPSAExt, Base.FastMath) => (:sqrt_fast,),
-    (:DiffEqBaseReverseDiffExt, DiffEqBase) => (:_solve_adjoint, :solve_up),
+    (:DiffEqBaseReverseDiffExt, DiffEqBase) =>
+        (:_solve_adjoint, :differentiate_callback_root, :evaluate_exact_time_condition, :solve_up),
+    # Tagging and reading the time tangent uses ForwardDiff's Dual interface.
+    (:DiffEqBaseReverseDiffExt, ForwardDiff) => (:Dual, :Tag, :partials, :value),
     (:DiffEqBaseReverseDiffExt, ReverseDiff) =>
         (Symbol("@grad"), :TrackedArray, :TrackedReal, :track, :value),
     (:DiffEqBaseSparseArraysExt, SparseArrays) => (:AbstractSparseMatrixCSC,),
