@@ -1058,13 +1058,7 @@ function relax!(
                 end
                 if rounding_scale
                     for h in (10ϵ, 100ϵ)
-                        ϕh = try
-                            ϕ(h)
-                        catch err
-                            err isa DomainError || err isa LinearAlgebra.PosDefException || rethrow()
-                            return ϕα, short_slope
-                        end
-                        slope = (ϕh - ϕα) / h
+                        slope = (ϕ(h) - ϕα) / h
                         -Inf < slope <= 0 && return ϕα, slope
                     end
                 end

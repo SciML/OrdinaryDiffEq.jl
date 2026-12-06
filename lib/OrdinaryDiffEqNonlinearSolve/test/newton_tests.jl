@@ -3,7 +3,7 @@ using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
 using DiffEqBase
-using LinearAlgebra: PosDefException, Symmetric, cholesky
+using LinearAlgebra: Symmetric, cholesky
 using LineSearches
 using Test
 
@@ -240,33 +240,4 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 1.00000001 atol = 1.0e-13 rtol = 0
-end
-
-@testset "Newton line search probe exceptions" begin
-    function f!(du, u, p, t)
-        fail_probe, err, attempted = p
-        offset = u[1] - 1
-        if fail_probe(offset)
-            attempted[] = true
-            throw(err)
-        end
-        du[1] = 0 < offset <= 2eps() ? 2.0e-8 : 1.0e-8
-        return nothing
-    end
-    jac!(J, u, p, t) = (J[1, 1] = 0)
-    alg = ImplicitEuler(nlsolve = NLNewton(relax = LineSearches.Static()))
-    function solve_probe(fail_probe, err, attempted)
-        prob = ODEProblem(ODEFunction(f!; jac = jac!), [1.0], (0.0, 1.0), (fail_probe, err, attempted))
-        return solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-13, reltol = 0.0)
-    end
-    for err in (DomainError(1.0), PosDefException(1))
-        attempted = Ref(false)
-        sol = solve_probe(offset -> 2eps() < offset <= 100eps(), err, attempted)
-        @test attempted[]
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.t[end] == 1.0
-        @test only(sol.u[end]) ≈ 1.00000001 atol = 1.0e-13 rtol = 0
-    end
-    @test_throws DomainError solve_probe(offset -> 0 < offset <= 2eps(), DomainError(1.0), Ref(false))
-    @test_throws PosDefException solve_probe(offset -> offset > 100eps(), PosDefException(1), Ref(false))
 end
