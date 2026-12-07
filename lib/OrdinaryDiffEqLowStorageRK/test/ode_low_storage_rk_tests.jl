@@ -1,6 +1,31 @@
 using OrdinaryDiffEqLowStorageRK, DiffEqDevTools, Test, Random
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2Dlinear
 
+@testset "Fused RHS assignment values" begin
+    function decay!(du, u, p, t)
+        assigned = (du .= -u)
+        all(isfinite, assigned) || error("Nonfinite RHS assignment")
+        return
+    end
+
+    prob = ODEProblem(decay!, [1.0], (0.0, 1.0))
+    for williamson_condition in (true, false)
+        sol = solve(
+            prob, CarpenterKennedy2N54(; williamson_condition);
+            dt = 0.05, save_everystep = false
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test only(sol.u[end]) ≈ exp(-1) atol = 2.0e-7
+    end
+
+    visible = Float32[2]
+    hidden = Float32[3]
+    fused = OrdinaryDiffEqLowStorageRK.ArrayFuse(visible, hidden, (0.5, 2.0, 3.0))
+    @test setindex!(fused, 4.0, 1) === 30.0
+    @test only(visible) == 9
+    @test only(hidden) == 30
+end
+
 Random.seed!(100)
 
 testTol = 0.25
@@ -834,7 +859,7 @@ end
     dts = BigFloat(1) ./ 2 .^ (8:-1:4)
     for prob in test_problems_only_time_BigFloat
         sim = test_convergence(dts, prob, alg)
-        @test sim.𝒪est[:final] ≈ 1 atol = testTol          # The CI plot is linear but the evaluated order is 1
+        @test sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
     end
     for prob in test_problems_linear_BigFloat
         sim = test_convergence(dts, prob, alg)
@@ -926,15 +951,15 @@ end
     dts = BigFloat(1) ./ 2 .^ (8:-1:4)
     for prob in test_problems_only_time_BigFloat
         sim = test_convergence(dts, prob, alg)
-        @test_broken sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
+        @test sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
     end
     for prob in test_problems_linear_BigFloat
         sim = test_convergence(dts, prob, alg)
-        @test_broken sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
+        @test sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
     end
     for prob in test_problems_nonlinear_BigFloat
         sim = test_convergence(dts, prob, alg)
-        @test_broken sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
+        @test sim.𝒪est[:final] ≈ OrdinaryDiffEqLowStorageRK.alg_order(alg) atol = testTol
     end
     integ = init(
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
