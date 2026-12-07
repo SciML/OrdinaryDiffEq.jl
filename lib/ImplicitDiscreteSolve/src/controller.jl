@@ -6,10 +6,10 @@ to solve the nonlinear problem, this controller uses convergence rate estimates 
 adapt the step size based on an posteriori estimate of the change in the Newton
 convergence radius between steps as described below.
 
-Given the convergence rate estimate Θ₀ for the first iteration, the step size controller 
+Given the convergence rate estimate Θ₀ for the first iteration, the step size controller
 adapts the time step as `dtₙ₊₁ = γ * (g(Θbar) / (g(Θ₀)))^(1 / p) dtₙ`
 with `g(x) = √(1 + 4x) - 1`. `p` denotes the order of the solver -- i.e. the order of
-the extrapolation algorithm to compute the initial guess for the solve at `tₙ` given a 
+the extrapolation algorithm to compute the initial guess for the solve at `tₙ` given a
 solution at `tₙ₋₁` -- and `Θbar` denotes the  target convergence rate. `γ` is a safety factor.
 
 A factor `Θreject` controls the rejection of a time step if any `Θₖ > Θreject`.
