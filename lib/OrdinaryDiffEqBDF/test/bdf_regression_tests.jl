@@ -1,4 +1,4 @@
-using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra, SparseArrays
 using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
@@ -358,12 +358,25 @@ end
         saved = solve(prob, alg; kw..., saveat = times)
         @test saved.t == times
         @test [u[2] for u in saved.u] ≈ [0.0, 1.0] atol = 1.0e-9
+
+        integ = init(prob, alg; kw...)
+        step!(integ)
+        @test (integ.tprev, integ.t) == (-1.0, 1.0)
+        @test [integ(t)[2] for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [integ(t; idxs = 2) for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [(out = zeros(2); integ(out, t); out[2]) for t in times] ≈ [0.0, 1.0] atol = 1.0e-9
+        @test [u[2] for u in integ(times)] ≈ [0.0, 1.0] atol = 1.0e-9
+        out = zeros(1)
+        for (t, expected) in zip(times, (0.0, 1.0))
+            integ(out, [t]; idxs = 2:2)
+            @test out ≈ [expected] atol = 1.0e-9
+        end
     end
 end
 
 @testset "A continuous layer wider than one rounding unit of t is not a tstop jump" begin
     # y = exp(-((1 - t) / w)²) before t = 1 rises from 0 to 1 within a few w of the
-    # tstop: a jump to every probe but the one a rounding unit before the tstop.
+    # tstop, so only samples a few rounding units apart tell it from a jump.
     for w in (3.0e-15, 5.0e-15), alg in (FBDF(), QNDF()), iip in (true, false)
         y = t -> exp(-(max(1 - t, 0.0) / w)^2)
         f = (u, p, t) -> [0.0, u[2] - y(t)]
@@ -390,7 +403,9 @@ end
     M = [1.0 0.0; 0.0 0.0]
     used_order(c) = hasproperty(c, :prevorder) ? c.prevorder : c.prev_order
     maxerr(sol) = maximum(abs(u[1] - xex(t)) for (t, u) in zip(sol.t, sol.u))
-    for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-6, 1.0e-8)
+    # The order at the landing depends on the step sequence of the approach, which
+    # for some tolerances ends at order one.
+    for rhs in (f!, f), alg in (FBDF(), QNDF()), reltol in (1.0e-6, 1.0e-9)
         kw = (; reltol, abstol = reltol / 100)
         prob = ODEProblem(ODEFunction(rhs; mass_matrix = M), [0.0, 0.0], (0.0, 5.0))
         integ = init(prob, alg; tstops = [3.0], dtmax = 0.05, kw...)
@@ -487,7 +502,7 @@ end
 
 @testset "A smooth boundary layer at a tstop keeps the full error test" begin
     # 0 = y - exp((t - 1) / w) is continuous, but y changes by O(1) within w of the
-    # tstop, far closer to it than a √eps-scale finite difference can resolve.
+    # tstop, so it looks like a jump to samples farther apart than w.
     reltol, abstol = 1.0e-6, 1.0e-8
     for w in (1.0e-9, 1.0e-11), iip in (true, false), alg in (FBDF(), QNDF())
         y = t -> exp((t - 1) / w)
@@ -551,6 +566,71 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end][component] ≈ final
         @test maximum(abs(sol(1 - k * w)[component] - exact(1 - k * w)) for k in (1, 2, 5)) < 10 * reltol
+    end
+end
+
+@testset "A tstop landing evaluates the RHS only inside its domain" begin
+    # The solution is y = 1 - 2exp((t - 1) / w); y ≈ -1 is outside the domain of the
+    # square root at any time a little before t = 1.
+    f(u, p, t) = [0.0, sqrt(u[2] + 2 * exp((t - 1) / 1.0e-9)) - 1]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    for rhs in (f, f!)
+        prob = ODEProblem(
+            ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 1.0], (0.0, 1.0)
+        )
+        sol = solve(prob, QNDF(); dt = 1.0, tstops = [1.0], reltol = 1.0e-6, abstol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][2] ≈ -1 atol = 1.0e-6
+    end
+end
+
+@testset "A tstop jump costs a number of RHS calls independent of the sparse system size" begin
+    # One differential equation, one constraint that jumps at t = 1 and n - 2
+    # stationary constraints, with a diagonal sparse Jacobian.
+    function landing(alg, iip, n)
+        calls = Ref(0)
+        rhs(u, t) = [i == 1 ? -u[1] : i == 2 ? u[2] - (t < 1 ? 0.0 : 1.0) : u[i] for i in 1:n]
+        diagonal = [-1.0; ones(n - 1)]
+        f = iip ? (du, u, p, t) -> (calls[] += 1; du .= rhs(u, t); nothing) :
+            (u, p, t) -> (calls[] += 1; rhs(u, t))
+        jac = iip ? (J, u, p, t) -> (J[diagind(J)] .= diagonal; nothing) :
+            (u, p, t) -> spdiagm(diagonal)
+        prob = ODEProblem(
+            ODEFunction(
+                f; jac, jac_prototype = spdiagm(diagonal),
+                mass_matrix = Diagonal([1.0; zeros(n - 1)])
+            ),
+            [1.0; zeros(n - 1)], (-1.0, 2.0)
+        )
+        sol = solve(prob, alg; dt = 2.0, tstops = [1.0])
+        return sol, calls[]
+    end
+    for alg in (FBDF(), QNDF()), iip in (true, false)
+        small, small_calls = landing(alg, iip, 8)
+        large, large_calls = landing(alg, iip, 512)
+        @test small.retcode == large.retcode == ReturnCode.Success
+        @test large(1.0)[2] ≈ 1
+        @test large_calls <= small_calls + 20
+    end
+end
+
+@testset "A large jump at a tstop leaves the pre-jump value at its own scale" begin
+    load(t) = t < 1.0 ? 0.01 : 1.0e9
+    f(u, p, t) = [0.0, u[2] - load(t)]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    times = [-0.5, 0.2, 0.9, 1.0]
+    for alg in (FBDF(), QNDF()), rhs in (f, f!)
+        prob = ODEProblem(
+            ODEFunction(rhs; mass_matrix = Diagonal([1.0, 0.0])), [0.0, 0.01], (-1.0, 2.0)
+        )
+        kw = (; dt = 2.0, tstops = [1.0], reltol = 1.0e-9, abstol = 1.0e-11)
+        sol = solve(prob, alg; kw...)
+        saved = solve(prob, alg; kw..., saveat = times)
+        @test sol.retcode == saved.retcode == ReturnCode.Success
+        for values in ([sol(t)[2] for t in times], [u[2] for u in saved.u])
+            @test values[1:3] ≈ fill(0.01, 3) atol = 2.0e-11 rtol = 0
+            @test values[4] ≈ 1.0e9
+        end
     end
 end
 

@@ -494,19 +494,19 @@ end
     current_interpolant(t, integrator, idxs, deriv)
 
 Evaluate the dense-output interpolant of the *current* step at absolute time(s)
-`t` (mapping to `Θ = (t - tprev)/dt`), for components `idxs` and derivative order
-`deriv`. Out-of-place.
+`t` (mapping to `Θ = (t - tprev)/dt`, with `Θ == 1` only at the step's end), for
+components `idxs` and derivative order `deriv`. Out-of-place.
 """
 @inline function current_interpolant(
         t::Number, integrator::SciMLBase.DEIntegrator, idxs,
         deriv
     )
-    Θ = (t - integrator.tprev) / integrator.dt
+    Θ = _interpolation_theta(t, integrator.tprev, integrator.t, integrator.dt)
     return ode_interpolant(Θ, integrator, idxs, deriv)
 end
 
 @inline function current_interpolant(t, integrator::SciMLBase.DEIntegrator, idxs, deriv)
-    Θ = (t .- integrator.tprev) ./ integrator.dt
+    Θ = _interpolation_theta.(t, integrator.tprev, integrator.t, integrator.dt)
     return [ode_interpolant(ϕ, integrator, idxs, deriv) for ϕ in Θ]
 end
 
@@ -514,7 +514,7 @@ end
         val, t::Number, integrator::SciMLBase.DEIntegrator,
         idxs, deriv
     )
-    Θ = (t - integrator.tprev) / integrator.dt
+    Θ = _interpolation_theta(t, integrator.tprev, integrator.t, integrator.dt)
     return ode_interpolant!(val, Θ, integrator, idxs, deriv)
 end
 
@@ -522,7 +522,7 @@ end
         val, t, integrator::SciMLBase.DEIntegrator, idxs,
         deriv
     )
-    Θ = (t .- integrator.tprev) ./ integrator.dt
+    Θ = _interpolation_theta.(t, integrator.tprev, integrator.t, integrator.dt)
     return [ode_interpolant!(val, ϕ, integrator, idxs, deriv) for ϕ in Θ]
 end
 
@@ -532,7 +532,7 @@ end
     )
     Θ = similar(t)
     @inbounds @simd ivdep for i in eachindex(t)
-        Θ[i] = (t[i] - integrator.tprev) / integrator.dt
+        Θ[i] = _interpolation_theta(t[i], integrator.tprev, integrator.t, integrator.dt)
     end
     return [ode_interpolant!(val, ϕ, integrator, idxs, deriv) for ϕ in Θ]
 end

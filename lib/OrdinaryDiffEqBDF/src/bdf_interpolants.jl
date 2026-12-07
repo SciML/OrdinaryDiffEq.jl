@@ -23,13 +23,14 @@ end
 ####################################################################
 # QNDF: Newton backward difference interpolation
 #
-# k[1:end-1] stores backward differences D[:,j]; k[end] is the endpoint jump.
-# p(Θ) = y₁ - k[end] + Σ_{j=1}^{order} φ_j(Θ-1) * k[j] for Θ < 1.
+# k[1:end-1] stores backward differences D[:,j]. k[end] is the polynomial's value
+# at Θ = 1, which differs from y₁ on a step that lands on an algebraic jump.
+# p(Θ) = ŷ + Σ_{j=1}^{order} φ_j(Θ-1) * k[j], with ŷ = k[end] for Θ < 1, else y₁.
 #
 # where φ_j(σ) = σ*(σ+1)*...*(σ+j-1)/j! and σ = Θ-1.
 # Recurrence: φ₁(σ) = σ, φ_{j+1}(σ) = φ_j(σ) * (σ+j)/(j+1)
 #
-# At Θ=0: σ=-1, φ₁(-1)=-1, φ_j(-1)=0 for j≥2, so p(0) = y₁ - k[end] - k[1] = y₀
+# At Θ=0: σ=-1, φ₁(-1)=-1, φ_j(-1)=0 for j≥2, so p(0) = k[end] - k[1] = y₀
 # At Θ=1: σ=0, all φ_j(0)=0, so p(1) = y₁
 ####################################################################
 
@@ -44,9 +45,8 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
-    endpoint_jump = k[end]
-    out = @.. y₁ - c * endpoint_jump + φ * k[1]
+    endpoint = constvalue(Θ) < 1 ? k[end] : y₁
+    out = @.. endpoint + φ * k[1]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         out = @.. out + φ * k[j]
@@ -63,9 +63,8 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
-    endpoint_jump = k[end]
-    out = @.. y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
+    endpoint = constvalue(Θ) < 1 ? k[end] : y₁
+    out = @.. endpoint[idxs] + φ * k[1][idxs]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         out = @.. out + φ * k[j][idxs]
@@ -82,9 +81,8 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
-    endpoint_jump = k[end]
-    @.. out = y₁ - c * endpoint_jump + φ * k[1]
+    endpoint = constvalue(Θ) < 1 ? k[end] : y₁
+    @.. out = endpoint + φ * k[1]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         @.. out = out + φ * k[j]
@@ -101,9 +99,8 @@ end
     σ = Θ - 1
     num_k = length(k) - 1
     φ = σ
-    c = isone(constvalue(Θ)) ? zero(Θ) : one(Θ)
-    endpoint_jump = k[end]
-    @views @.. out = y₁[idxs] - c * endpoint_jump[idxs] + φ * k[1][idxs]
+    endpoint = constvalue(Θ) < 1 ? k[end] : y₁
+    @views @.. out = endpoint[idxs] + φ * k[1][idxs]
     for j in 2:num_k
         φ *= (σ + j - 1) / j
         @views @.. out = out + φ * k[j][idxs]

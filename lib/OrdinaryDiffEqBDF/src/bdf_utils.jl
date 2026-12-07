@@ -149,146 +149,86 @@ const γₖ = ntuple(k -> sum(Int64(1) // j for j in 1:k), 6)
 end
 
 # A mass-matrix step that ends on a tstop can straddle a jump in the algebraic
-# equations, e.g. an input that switches at the tstop. The algebraic variables that
-# the jump moves then carry it in their predictor-corrector difference, which does
-# not shrink with dt, and every shrunken retry stops short of the tstop, so the step
-# onto the tstop could never pass. Such a step is judged without the error of those
-# variables; every other component keeps its error estimate, and the multistep
-# history is restarted after the step because it no longer describes the solution
-# past the tstop.
+# equations, e.g. an input that switches at the tstop. The variables the jump moves
+# then carry it in their predictor-corrector difference, which does not shrink with
+# dt, so every retry shrinks and stops short of the tstop.
 #
-# The relaxation applies only when all of these hold:
-#   - the step failed the full error test and ends on the next tstop;
-#   - the mass matrix is diagonal, so its zero diagonal entries identify both the
-#     algebraic equations and the algebraic variables (`get_differential_vars`
-#     gives no split for any other structure, which keeps the full error test);
-#   - an algebraic equation is discontinuous at the tstop itself, as seen by
-#     evaluating it at the step's solution just before the step's end. A smooth
-#     problem, including a boundary layer at the tstop that is wider than one
-#     rounding unit of t, or one whose jump lies inside the step rather than on the
-#     tstop, keeps the full error test;
-#   - the linearized jump of some algebraic variable exceeds its tolerance.
-# Returns the mask of those variables when the step qualifies, otherwise `nothing`.
-function _algebraic_jump_at_tstop(integrator, u, predictor)
+# Solving the same step with `f` evaluated just before the tstop gives its left
+# limit `uleft`. The step is judged without the error of the algebraic variables in
+# which `u` and `uleft` differ, provided that `uleft` passes the full error test and
+# an algebraic equation is discontinuous at the tstop. `error_coeff` is the method's
+# error estimate per unit of `uleft - predictor`.
+#
+# Only a diagonal mass matrix matches algebraic variables with algebraic equations
+# (`get_differential_vars`); any other structure keeps the full error test.
+#
+# Returns `(moved, uleft)` for such a step and `nothing` otherwise.
+function _algebraic_jump_at_tstop(integrator, cache, u, predictor, error_coeff, repeat_step)
     OrdinaryDiffEqCore.get_EEst(integrator) > 1 || return nothing
     _step_reaches_tstop(integrator) || return nothing
     ArrayInterface.fast_scalar_indexing(u) || return nothing
     ArrayInterface.ismutable(u) && eltype(u) <: AbstractFloat || return nothing
+    (; t, dt, tdir, uprev) = integrator
+    t isa AbstractFloat || return nothing
     differential = OrdinaryDiffEqCore.get_differential_vars(integrator.f, u)
     differential isa AbstractArray || return nothing
     algebraic = .!differential
     any(algebraic) || return nothing
-    return _algebraic_jump_mask(integrator, u, predictor, algebraic)
-end
 
-# Evaluate f at the step's end t₀ and at t₀ - δ and t₀ - 2δ. On a smooth algebraic
-# equation the two differences agree to first order; a jump at t₀ makes the first
-# one dominate both the second and the residual left by the nonlinear solve. A smooth
-# layer narrower than δ looks the same, so the jump must also persist at tₛ, the
-# representable time just before the tstop: only a jump that no step size can
-# resolve is exempt from the error test.
-function _algebraic_jump_mask(integrator, u, predictor, algebraic)
-    (; t, dt, tdir, p, f) = integrator
-    t isa AbstractFloat || return nothing
-    t₀ = t + dt
     tstop = tdir * SciMLBase.first_tstop(integrator)
-    tₛ = tdir > 0 ? prevfloat(min(t₀, tstop)) : nextfloat(max(t₀, tstop))
-    δ = min(abs(dt) / 4, sqrt(eps(typeof(t))) * max(abs(t₀), one(t)))
-    g₀ = _eval_rhs(integrator, f, u, p, t₀)
-    g₁ = _eval_rhs(integrator, f, u, p, t₀ - tdir * δ)
-    g₂ = _eval_rhs(integrator, f, u, p, t₀ - 2 * tdir * δ)
+    tleft = tdir > 0 ? prevfloat(min(t + dt, tstop)) : nextfloat(max(t + dt, tstop))
+    uleft = _solve_step_at(integrator, cache, predictor, tleft, repeat_step)
+    uleft === nothing && return nothing
+
+    (; abstol, reltol) = integrator.opts
+    moved = @. algebraic & (abs(u - uleft) > abstol + reltol * max(abs(uprev), abs(u)))
+    any(moved) || return nothing
+    err = @. error_coeff * (uleft - predictor)
+    _bdf_error_norm(err, nothing, uprev, uleft, integrator) <= 1 || return nothing
+    _algebraic_equation_jumps(integrator, uleft, algebraic, tleft) || return nothing
+    return moved, uleft
+end
+
+# The step's nonlinear solve with `f` evaluated at `tstage`, leaving the solver's
+# convergence history as the step's own solve did. `nothing` if it fails.
+function _solve_step_at(integrator, cache, predictor, tstage, repeat_step)
+    (; nlsolver) = cache
+    (; t, dt, tdir, force_stepfail) = integrator
+    (; c, ηold, status, nfails, prev_θ) = nlsolver
+    cstage = (tstage - t) / dt
+    # The solver computes `t + c * dt`, which can round past `tstage`.
+    decrement = eps(cstage)
+    while tdir * muladd(cstage, dt, t) > tdir * tstage
+        cstage -= decrement
+        decrement *= 2
+    end
+    nlsolver.c = cstage
+    if integrator isa SciMLBase.DEIntegrator{<:Any, true}
+        copyto!(nlsolver.z, predictor)
+    else
+        nlsolver.z = copy(predictor)
+    end
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    solution = nlsolvefail(nlsolver) ? nothing : copy(z)
+    nlsolver.c, nlsolver.ηold, nlsolver.status = c, ηold, status
+    nlsolver.nfails, nlsolver.prev_θ = nfails, prev_θ
+    integrator.force_stepfail = force_stepfail
+    return solution
+end
+
+# Whether an algebraic equation changes between `tleft` and the end of the step by
+# far more than over the preceding interval of the same length.
+function _algebraic_equation_jumps(integrator, uleft, algebraic, tleft)
+    (; t, dt, p, f) = integrator
+    tend = t + dt
+    before = _eval_rhs(integrator, f, uleft, p, tleft - (tend - tleft))
+    left = _eval_rhs(integrator, f, uleft, p, tleft)
+    right = _eval_rhs(integrator, f, uleft, p, tend)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
-    jumps(i) = algebraic[i] && abs(g₁[i] - g₀[i]) > 100 * (abs(g₂[i] - g₁[i]) + abs(g₀[i]))
-    any(jumps, eachindex(g₀, algebraic)) || return nothing
-    gₛ = _eval_rhs(integrator, f, u, p, tₛ)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    rows = [
-        i for i in eachindex(g₀, algebraic)
-            if jumps(i) && 2 * abs(gₛ[i] - g₀[i]) > abs(g₁[i] - g₀[i])
-    ]
-    isempty(rows) && return nothing
-    _algebraic_predictor_is_accurate(integrator, predictor, algebraic, t₀, tₛ) ||
-        return nothing
-    return _algebraic_vars_moved(integrator, u, algebraic, g₀, gₛ, rows, t₀)
-end
-
-# The predictor must resolve the smooth part of every algebraic variable before
-# its error can be masked at a jump. Scale the residual by the pre-jump Jacobian.
-# Extrapolate the one-sided residual to the endpoint to remove the probe's offset.
-function _algebraic_predictor_is_accurate(integrator, predictor, algebraic, t₀, t)
-    (; f, p, uprev) = integrator
-    (; abstol, reltol) = integrator.opts
-    vars = findall(algebraic)
-    g = _eval_rhs(integrator, f, predictor, p, t)
-    g₂ = _eval_rhs(integrator, f, predictor, p, t - (t₀ - t))
-    A = zeros(eltype(g), length(vars), length(vars))
-    for (k, j) in enumerate(vars)
-        perturbed = _perturbed(
-            predictor, j, sqrt(eps(eltype(predictor))) * max(abs(predictor[j]), one(eltype(predictor)))
-        )
-        h = perturbed[j] - predictor[j]
-        gj = _eval_rhs(integrator, f, perturbed, p, t)
-        for (i, v) in enumerate(vars)
-            A[i, k] = (gj[v] - g[v]) / h
-        end
+    return any(eachindex(left, algebraic)) do i
+        algebraic[i] &&
+            abs(right[i] - left[i]) > 100 * (abs(left[i] - before[i]) + abs(left[i]))
     end
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, length(vars) + 2)
-    F = lu(A; check = false)
-    issuccess(F) || return false
-    correction = F \ (2g[vars] - g₂[vars])
-    return all(enumerate(vars)) do (k, j)
-        tol = _entry(abstol, j) + _entry(reltol, j) * max(abs(uprev[j]), abs(predictor[j]))
-        abs(correction[k]) <= tol
-    end
-end
-
-# A jump Δg in the algebraic equations `rows` moves the algebraic variables by
-# Δy = -A⁻¹ Δg to first order, A = ∂g/∂y, not necessarily those with the same indices.
-# Columns of A are taken by finite differences until every algebraic row they touch
-# is a collected variable, so the block over those variables alone determines Δy.
-function _algebraic_vars_moved(integrator, u, algebraic, g₀, gₛ, rows, t₀)
-    (; f, p, uprev) = integrator
-    (; abstol, reltol) = integrator.opts
-    vars = copy(rows)
-    pos = Dict(j => k for (k, j) in enumerate(vars))
-    entries = Tuple{Int, Int, eltype(g₀)}[]
-    k = 0
-    while k < length(vars)
-        k += 1
-        v = vars[k]
-        ũ = _perturbed(u, v, sqrt(eps(eltype(u))) * max(abs(u[v]), one(eltype(u))))
-        h = ũ[v] - u[v]
-        g = _eval_rhs(integrator, f, ũ, p, t₀)
-        for j in eachindex(g, algebraic)
-            (algebraic[j] && g[j] != g₀[j]) || continue
-            haskey(pos, j) || (push!(vars, j); pos[j] = length(vars))
-            push!(entries, (pos[j], k, (g[j] - g₀[j]) / h))
-        end
-    end
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, length(vars))
-    A = zeros(eltype(g₀), length(vars), length(vars))
-    for (a, b, val) in entries
-        A[a, b] = val
-    end
-    F = lu(A; check = false)
-    issuccess(F) || return nothing
-    Δg = [k <= length(rows) ? gₛ[j] - g₀[j] : zero(eltype(g₀)) for (k, j) in enumerate(vars)]
-    Δy = F \ Δg
-    moved = fill!(similar(algebraic), false)
-    for (k, j) in enumerate(vars)
-        tol = _entry(abstol, j) + _entry(reltol, j) * max(abs(uprev[j]), abs(u[j]))
-        moved[j] = abs(Δy[k]) > tol
-    end
-    return any(moved) ? moved : nothing
-end
-
-_entry(x::Number, j) = x
-_entry(x, j) = x[j]
-
-function _perturbed(u, v, h)
-    ũ = copy(u)
-    ũ[v] += h
-    return ũ
 end
 
 function _eval_rhs(integrator, f, u, p, t)
@@ -314,27 +254,20 @@ function _step_reaches_tstop(integrator)
     return tdir * (t + dt) >= tstop - tol
 end
 
-# A landing polynomial ends at the pre-jump predictor in the moved variables;
-# the accepted state at the tstop contains the post-jump constraint value.
-function _bdf_interpolation_endpoint(u, predictor, moved)
-    return @. ifelse(moved, predictor, u)
+# A landing polynomial ends at the left limit in the moved variables; the accepted
+# state at the tstop contains the post-jump constraint value.
+function _bdf_interpolation_endpoint(u, uleft, moved)
+    return @. ifelse(moved, uleft, u)
 end
 
-function _qndf_jump_interpolation!(integrator, u, predictor, moved, order, max_order)
-    offset = integrator.k[max_order + 1]
-    if moved !== nothing
-        endpoint = _bdf_interpolation_endpoint(u, predictor, moved)
-        @.. broadcast = false offset = u - endpoint
-        for j in 1:order
-            kj = integrator.k[j]
-            @.. broadcast = false kj = kj - offset
-        end
-    elseif ArrayInterface.ismutable(offset)
-        fill!(offset, zero(eltype(offset)))
-    else
-        integrator.k[max_order + 1] = zero(u)
+# QNDF's backward differences for the polynomial that ends at `endpoint`, from the
+# differences `D` that built the predictor.
+function _qndf_differences(endpoint, uprev, D, order)
+    differences = [endpoint - uprev]
+    for j in 1:(order - 1)
+        push!(differences, differences[j] - D[j])
     end
-    return nothing
+    return differences
 end
 
 @inline function _bdf_error_norm!(atmp, buf, err, algebraic_rows, uprev, u, integrator)

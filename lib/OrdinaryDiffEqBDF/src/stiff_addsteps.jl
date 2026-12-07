@@ -13,7 +13,7 @@
 ####################################################################
 # QNDF: Rebuild backward differences for interpolation
 #
-# Layout: k[1..max_order] = backward differences D[j], k[end] = endpoint jump.
+# Layout: k[1..max_order] = backward differences D[j], k[end] = value at Θ = 1.
 # Interpolation: p(Θ) = y₁ + Σ φ_j(Θ-1) * k[j]
 # where y₁ = u (step endpoint).
 #
@@ -33,7 +33,8 @@ function _ode_addsteps!(
     )
     always_calc_begin || return nothing
     (; D, order) = cache
-    for j in eachindex(k)
+    k[end] = u isa Number ? u : copy(u)
+    for j in 1:(length(k) - 1)
         if j == 1
             # First difference must match new endpoints: k[1] = u - uprev
             k[j] = u isa Number ? (u - uprev) : @.. u - uprev
@@ -57,7 +58,8 @@ function _ode_addsteps!(
     always_calc_begin || return nothing
     (; D, order) = cache
     @.. broadcast = false k[1] = u - uprev
-    for j in 2:length(k)
+    copyto!(k[end], u)
+    for j in 2:(length(k) - 1)
         if j <= order
             copyto!(k[j], D[j])
         else

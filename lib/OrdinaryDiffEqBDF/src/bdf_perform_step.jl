@@ -924,9 +924,8 @@ function perform_step!(
     nlsolvefail(nlsolver) && return
     u = z
     dd = u - u₀
-    update_D!(D, dd, k)
 
-    rows = nothing
+    rows = uleft = differences = nothing
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
         if cache.consfailcnt > 1 && mass_matrix !== I
@@ -940,14 +939,21 @@ function perform_step!(
             atmp = calculate_residuals(dd, uprev, u, abstol, reltol, internalnorm, t)
         end
         OrdinaryDiffEqCore.set_EEst!(integrator, qndf_error_constant(alg, γₖ, k) * internalnorm(atmp, t))
-        rows = _algebraic_jump_at_tstop(integrator, u, u₀)
-        cache.restart_at_tstop = rows !== nothing
-        if rows !== nothing
+        jump = _algebraic_jump_at_tstop(
+            integrator, cache, u, u₀, qndf_error_constant(alg, γₖ, k), repeat_step
+        )
+        if jump !== nothing
+            rows, uleft = jump
+            cache.restart_at_tstop = true
+            differences = _qndf_differences(_bdf_interpolation_endpoint(u, uleft, rows), uprev, D, k)
             OrdinaryDiffEqCore.set_EEst!(
                 integrator,
                 qndf_error_constant(alg, γₖ, k) * _bdf_error_norm(dd, rows, uprev, u, integrator)
             )
         end
+    end
+    update_D!(D, dd, k)
+    if integrator.opts.adaptive
         if k > 1
             cache.EEst1 = qndf_error_constant(alg, γₖ, k - 1) *
                 _bdf_error_norm(D[k], rows, uprev, u, integrator)
@@ -973,13 +979,13 @@ function perform_step!(
         for j in 1:max_order
             if j <= k
                 # Deep copy: k[j] must not alias D[j] since update_D! mutates in-place
-                integrator.k[j] = copy(D[j])
+                integrator.k[j] = differences === nothing ? copy(D[j]) : differences[j]
             else
                 integrator.k[j] = zero(u)
             end
         end
-        _qndf_jump_interpolation!(integrator, u, u₀, cache.restart_at_tstop ? rows : nothing, k, max_order)
     end
+    integrator.k[max_order + 1] = uleft === nothing ? copy(u) : _bdf_interpolation_endpoint(u, uleft, rows)
     integrator.u = u
     return
 end
@@ -992,7 +998,6 @@ function initialize!(integrator, cache::QNDFCache{max_order}) where {max_order}
     for i in 1:(max_order + 1)
         integrator.k[i] = cache.dense[i]
     end
-    fill!(cache.dense[max_order + 1], zero(eltype(integrator.u)))
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # For the interpolation, needs k at the updated point
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
@@ -1080,31 +1085,36 @@ function perform_step!(
     nlsolvefail(nlsolver) && return
     @.. broadcast = false u = z
     @.. broadcast = false dd = u - u₀
-    update_D!(D, dd, k)
 
-
-    rows = nothing
+    rows = uleft = differences = nothing
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
         if cache.consfailcnt > 1 && mass_matrix !== I
             # if we get repeated failure and mass_matrix !== I it's likely that
             # there's a discontinuity on the algebraic equations
             calculate_residuals!(
-                atmp, mul!(nlsolver.tmp, mass_matrix, dd), uprev, u,
+                atmp, mul!(utilde, mass_matrix, dd), uprev, u,
                 abstol, reltol, internalnorm, t
             )
         else
             calculate_residuals!(atmp, dd, uprev, u, abstol, reltol, internalnorm, t)
         end
         OrdinaryDiffEqCore.set_EEst!(integrator, qndf_error_constant(alg, γₖ, k) * internalnorm(atmp, t))
-        rows = _algebraic_jump_at_tstop(integrator, u, u₀)
-        cache.restart_at_tstop = rows !== nothing
-        if rows !== nothing
+        jump = _algebraic_jump_at_tstop(
+            integrator, cache, u, u₀, qndf_error_constant(alg, γₖ, k), repeat_step
+        )
+        if jump !== nothing
+            rows, uleft = jump
+            cache.restart_at_tstop = true
+            differences = _qndf_differences(_bdf_interpolation_endpoint(u, uleft, rows), uprev, D, k)
             OrdinaryDiffEqCore.set_EEst!(
                 integrator, qndf_error_constant(alg, γₖ, k) *
                     _bdf_error_norm!(atmp, nlsolver.tmp, dd, rows, uprev, u, integrator)
             )
         end
+    end
+    update_D!(D, dd, k)
+    if integrator.opts.adaptive
         if k > 1
             cache.EEst1 = qndf_error_constant(alg, γₖ, k - 1) *
                 _bdf_error_norm!(atmpm1, nlsolver.tmp, D[k], rows, uprev, u, integrator)
@@ -1128,12 +1138,17 @@ function perform_step!(
     if integrator.opts.calck
         for j in 1:max_order
             if j <= k
-                copyto!(integrator.k[j], D[j])
+                copyto!(integrator.k[j], differences === nothing ? D[j] : differences[j])
             else
                 fill!(integrator.k[j], zero(eltype(u)))
             end
         end
-        _qndf_jump_interpolation!(integrator, u, u₀, cache.restart_at_tstop ? rows : nothing, k, max_order)
+    end
+    endpoint = integrator.k[max_order + 1]
+    if uleft === nothing
+        copyto!(endpoint, u)
+    else
+        @.. broadcast = false endpoint = ifelse(rows, uleft, u)
     end
     return nothing
 end
@@ -1407,9 +1422,10 @@ function perform_step!(
     for j in 2:k
         lte -= bdf_coeffs[k, j] * r[j]
     end
+    error_coeff = lte * prod(j -> j * dt / (tdt - ts[j]), 1:(k + 1))
     lte *= terkp1
 
-    rows = nothing
+    rows = uleft = nothing
     if integrator.opts.adaptive
         for i in 1:(k + 1)
             ts_tmp[i + 1] = ts[i]
@@ -1420,9 +1436,10 @@ function perform_step!(
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
-        rows = _algebraic_jump_at_tstop(integrator, u, u₀)
-        cache.restart_at_tstop = rows !== nothing
-        if rows !== nothing
+        jump = _algebraic_jump_at_tstop(integrator, cache, u, u₀, error_coeff, repeat_step)
+        if jump !== nothing
+            rows, uleft = jump
+            cache.restart_at_tstop = true
             OrdinaryDiffEqCore.set_EEst!(
                 integrator, _bdf_error_norm(lte, rows, uprev, u, integrator)
             )
@@ -1463,7 +1480,7 @@ function perform_step!(
             calck_thetas[1 + j] = (ts[j] - t) / dt
         end
         calck_values = Vector{typeof(u)}(undef, n)
-        calck_values[1] = cache.restart_at_tstop ? _bdf_interpolation_endpoint(u, u₀, rows) : u
+        calck_values[1] = uleft === nothing ? u : _bdf_interpolation_endpoint(u, uleft, rows)
         for j in 1:min(dense_order, max_order)
             calck_values[1 + j] = u isa Number ? u_history[j] : copy(u_history[j])
         end
@@ -1634,7 +1651,7 @@ function perform_step!(
         lte -= bdf_coeffs[k, j] * r[j]
     end
     @.. broadcast = false terk_tmp = lte * terkp1_tmp
-    rows = nothing
+    rows = uleft = nothing
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
         for i in 1:(k + 1)
@@ -1646,9 +1663,11 @@ function perform_step!(
             internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
-        rows = _algebraic_jump_at_tstop(integrator, u, u₀)
-        cache.restart_at_tstop = rows !== nothing
-        if rows !== nothing
+        error_coeff = lte * prod(j -> j * dt / (tdt - ts[j]), 1:(k + 1))
+        jump = _algebraic_jump_at_tstop(integrator, cache, u, u₀, error_coeff, repeat_step)
+        if jump !== nothing
+            rows, uleft = jump
+            cache.restart_at_tstop = true
             OrdinaryDiffEqCore.set_EEst!(
                 integrator,
                 _bdf_error_norm!(atmp, tmp, terk_tmp, rows, uprev, u, integrator)
@@ -1699,7 +1718,7 @@ function perform_step!(
         for j in 1:min(dense_order, max_order)
             equi_ts[1 + j] = (ts[j] - t) / dt
         end
-        endpoint = cache.restart_at_tstop ? _bdf_interpolation_endpoint(u, u₀, rows) : u
+        endpoint = uleft === nothing ? u : _bdf_interpolation_endpoint(u, uleft, rows)
         _resample_at_chebyshev_direct_iip!(integrator.k, endpoint, u_history, equi_ts, n)
         for j in (n + 1):(max_order + 1)
             fill!(integrator.k[j], zero(eltype(u)))
