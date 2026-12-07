@@ -468,7 +468,9 @@ function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = fals
             integrator.opts.reltol, integrator.opts.internalnorm,
             t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        EEst = integrator.opts.internalnorm(atmp, t)
+        integrator.success_iter == 0 && (EEst = bdf_startup_EEst(EEst))
+        OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
     end
     integrator.fsallast = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -568,7 +570,9 @@ function perform_step!(integrator, cache::QNDF1Cache, repeat_step = false)
             atmp, utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        EEst = integrator.opts.internalnorm(atmp, t)
+        integrator.success_iter == 0 && (EEst = bdf_startup_EEst(EEst))
+        OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
     end
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -686,7 +690,8 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+            EEst = bdf_startup_EEst(integrator.opts.internalnorm(atmp, t))
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
         elseif success_cnt == 1
             utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             atmp = calculate_residuals(
@@ -830,7 +835,8 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
                 atmp, utilde, uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm, t
             )
-            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+            EEst = bdf_startup_EEst(integrator.opts.internalnorm(atmp, t))
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
         elseif success_cnt == 1
             @.. broadcast = false utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             calculate_residuals!(

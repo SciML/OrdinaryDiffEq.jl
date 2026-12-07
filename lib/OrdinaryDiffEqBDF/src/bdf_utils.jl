@@ -1,3 +1,6 @@
+# The startup estimate only rejects: an accepted startup step does not enlarge `dt`.
+bdf_startup_EEst(EEst) = max(EEst, one(EEst))
+
 # W maps the startup defect to state error without requiring an invertible mass matrix.
 function bdf_startup_error(integrator, cache, u, defect)
     nlsolver = cache.nlsolver
