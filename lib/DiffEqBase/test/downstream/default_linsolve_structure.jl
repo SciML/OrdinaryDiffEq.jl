@@ -13,6 +13,7 @@ sol = solve(prob, Rosenbrock23())
 
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()))
 @test norm(sol.u[end] .- 10.0, Inf) < 1.0e-2
+@test length(sol.t) < 60
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()); abstol = 1.0e-7, reltol = 1.0e-7)
 @test sol.u[end] ≈ [10.0, 10.0]
 @test length(sol.t) < 60
@@ -27,6 +28,7 @@ sol = solve(prob, Rosenbrock23())
 
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()))
 @test norm(sol.u[end] .- 10.0, Inf) < 1.0e-2
+@test length(sol.t) < 60
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()); abstol = 1.0e-7, reltol = 1.0e-7)
 @test sol.u[end] ≈ [10.0, 10.0]
 @test length(sol.t) < 60
