@@ -6,13 +6,22 @@ _nan_errors() = Dict{Symbol, Float64}(:l∞ => NaN, :L2 => NaN, :final => NaN, :
 _setup_tags(setup) = Vector{Symbol}(get(setup, :tags, Symbol[]))
 _setup_name(setup) = get(setup, :name, _default_name(setup[:alg]))
 
+"""
+    preset_algorithm_tags(alg) -> Vector{Symbol}
+
+Return package-provided metadata tags for `alg` (such as provider, family, and structural
+trait tags). Solver packages may specialize `DiffEqDevTools.preset_algorithm_tags(alg::MyAlg)`
+so [`auto_tags`](@ref) and [`WorkPrecisionSet`](@ref) pick up their metadata automatically.
+"""
+preset_algorithm_tags(alg) = _preset_algorithm_tags(alg)
 _preset_algorithm_tags(alg) = Symbol[]
 
 const _FAMILY_TAGS = Set(
     [
-        :adams, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk, :imex,
-        :low_storage_rk, :multistep, :partitioned, :rk, :rkn, :rosenbrock, :sdirk,
-        :ssprk, :stabilized, :stabilized_rk, :symplectic,
+        :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
+        :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
+        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor,
     ]
 )
 const _TRAIT_TAGS = Set(
@@ -25,7 +34,7 @@ const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint, :mass_matrix,
-        :matrix_free, :sparse, :static, :timeseries,
+        :matrix_free, :simd, :sparse, :static, :timeseries,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -82,7 +91,7 @@ and [`WorkPrecisionSet`](@ref) merge these presets with explicit tags by default
 """
 auto_tags(alg) = Symbol[]
 function auto_tags(alg::AbstractDEAlgorithm)
-    presets = _preset_algorithm_tags(alg)
+    presets = preset_algorithm_tags(alg)
     tags = Symbol[]
     order = :variable_order in presets ? nothing : _known_alg_order(alg)
     order === nothing || push!(tags, _order_tag(order))
@@ -913,13 +922,13 @@ function WorkPrecisionSet(
     ]
     solutions = [
         [
-            SciMLBase.calculate_ensemble_errors(
-                sim;
-                weak_timeseries_errors,
-                weak_dense_errors
-            )
+                SciMLBase.calculate_ensemble_errors(
+                    sim;
+                    weak_timeseries_errors,
+                    weak_dense_errors
+                )
                 for sim in sol_k
-        ] for sol_k in _solutions_k
+            ] for sol_k in _solutions_k
     ]
     if error_estimate ∈ WEAK_ERRORS
         errors = [[solutions[j][i].weak_errors for i in 1:M] for j in 1:N]
@@ -971,14 +980,14 @@ function WorkPrecisionSet(
     stats = nothing
     wps = [
         WorkPrecision(
-            prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray(errors[i]),
-            times[:, i], _dts[i], stats, names[i], error_estimate, N,
-            _combined_tags(
-                setups[i][:alg], _setup_tags(setups[i]),
-                get(setups[i], :auto_tags, true)
+                prob, _abstols[i], _reltols[i],
+                _dicts_to_structarray(errors[i]),
+                times[:, i], _dts[i], stats, names[i], error_estimate, N,
+                _combined_tags(
+                    setups[i][:alg], _setup_tags(setups[i]),
+                    get(setups[i], :auto_tags, true)
+                )
             )
-        )
             for i in 1:N
     ]
     return WorkPrecisionSet(
@@ -1040,26 +1049,26 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
+                            LinearAlgebra.norm(
+                                Statistics.mean(
+                                    solutions[i, j].u .-
                                     expected_value
+                                )
                             )
-                        )
                             for i in 1:M
-                    ] for j in 1:N
+                        ] for j in 1:N
                 ]
             elseif error_estimate == :weak_l2
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j] .-
+                            LinearAlgebra.norm(
+                                Statistics.mean(
+                                    solutions[i, j] .-
                                     expected_value
+                                )
                             )
-                        )
                             for i in 1:M
-                    ] for j in 1:N
+                        ] for j in 1:N
                 ]
             else
                 error("Error estimate $error_estimate is not implemented yet.")
@@ -1072,9 +1081,9 @@ function WorkPrecisionSet(
             )
             errors = [
                 [
-                    LinearAlgebra.norm(Statistics.mean(solutions[i, j].u .- sol.u))
+                        LinearAlgebra.norm(Statistics.mean(solutions[i, j].u .- sol.u))
                         for i in 1:M
-                ] for j in 1:N
+                    ] for j in 1:N
             ]
         end
     else
@@ -1127,15 +1136,15 @@ function WorkPrecisionSet(
     stats = nothing
     wps = [
         WorkPrecision(
-            prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray([Dict(error_estimate => err) for err in errors[i]]),
-            times[:, i],
-            _dts[i], stats, names[i], error_estimate, N,
-            _combined_tags(
-                setups[i][:alg], _setup_tags(setups[i]),
-                get(setups[i], :auto_tags, true)
+                prob, _abstols[i], _reltols[i],
+                _dicts_to_structarray([Dict(error_estimate => err) for err in errors[i]]),
+                times[:, i],
+                _dts[i], stats, names[i], error_estimate, N,
+                _combined_tags(
+                    setups[i][:alg], _setup_tags(setups[i]),
+                    get(setups[i], :auto_tags, true)
+                )
             )
-        )
             for i in 1:N
     ]
     return WorkPrecisionSet(
@@ -1335,14 +1344,18 @@ function merge_wp_sets(sets::WorkPrecisionSet...)
     )
 end
 
-function _subset_wps(wp_set::WorkPrecisionSet, indices)
+function _subset_wps(
+        wp_set::WorkPrecisionSet, indices;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
     isempty(indices) &&
         @warn "No entries match the requested tags. Returning an empty WorkPrecisionSet."
     setups = wp_set.setups isa AbstractVector ? wp_set.setups[indices] : wp_set.setups
     names = wp_set.names isa AbstractVector ? wp_set.names[indices] : wp_set.names
+    est = something(error_estimate, wp_set.error_estimate)
     return WorkPrecisionSet(
         wp_set.wps[indices], length(indices), wp_set.abstols, wp_set.reltols,
-        wp_set.prob, setups, names, wp_set.error_estimate, wp_set.numruns,
+        wp_set.prob, setups, names, est, wp_set.numruns,
         wp_set.active_error_estimates
     )
 end
@@ -1375,8 +1388,15 @@ end
 
 # (log10(error), log10(time)) for the tolerances that produced a usable measurement,
 # sorted by increasing error.
-function _wp_points(wp::WorkPrecision)
-    errs = getproperty(wp.errors, wp.error_estimate)
+function _wp_points(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    metric = something(error_estimate, wp.error_estimate)
+    metric in propertynames(wp.errors) || throw(
+        ArgumentError(
+            "Error estimate :$metric is not available in WorkPrecision $(wp.name); " *
+                "available estimates: $(propertynames(wp.errors))"
+        )
+    )
+    errs = getproperty(wp.errors, metric)
     pts = [
         (log10(e), log10(t)) for (e, t) in zip(errs, wp.times)
             if !isnan(e) && !isnan(t) && e > 0 && t > 0
@@ -1401,8 +1421,8 @@ better. Returns `Inf` when fewer than two such points exist.
 The area grows with the width of the error range covered, so it only compares methods
 that span a similar range; [`best_by_tag`](@ref) normalizes by that width instead.
 """
-function wp_area(wp::WorkPrecision)
-    pts = _wp_points(wp)
+function wp_area(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    pts = _wp_points(wp; error_estimate)
     length(pts) < 2 && return Inf
     return _trapezoid(pts)
 end
@@ -1410,61 +1430,74 @@ end
 # Rank key: most usable tolerance points first, then lowest mean log10 time across the
 # error range covered. Ranking on the mean rather than the raw area keeps methods that
 # reach a wider range of accuracies from being penalized for it.
-function _wp_rank(wp::WorkPrecision)
-    pts = _wp_points(wp)
+function _wp_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    pts = _wp_points(wp; error_estimate)
     length(pts) < 2 && return (-length(pts), Inf)
     span = pts[end][1] - pts[1][1]
     span == 0 && return (-length(pts), mean(p[2] for p in pts))
     return (-length(pts), _trapezoid(pts) / span)
 end
 
-function _best_indices(wp_set::WorkPrecisionSet, tag::Symbol, n::Int, metric::Symbol)
+function _best_indices(
+        wp_set::WorkPrecisionSet, tag::Symbol, n::Int, metric::Symbol;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
     metric === :area ||
         throw(ArgumentError("Unknown metric: $metric. Supported metrics: :area"))
     candidates = findall(wp -> tag in wp.tags, wp_set.wps)
     isempty(candidates) && return candidates
-    perm = sortperm([_wp_rank(wp_set.wps[i]) for i in candidates])
+    perm = sortperm([_wp_rank(wp_set.wps[i]; error_estimate) for i in candidates])
     return candidates[perm[1:min(n, length(perm))]]
 end
 
 """
-    best_by_tag(wp_set::WorkPrecisionSet, tag::Symbol; n = 1, metric = :area)
-        -> WorkPrecisionSet
+    best_by_tag(wp_set::WorkPrecisionSet, tag::Symbol; n = 1, metric = :area,
+        error_estimate = nothing) -> WorkPrecisionSet
 
 Return the `n` best-performing entries of `wp_set` tagged `tag`. With `metric = :area`
 (the only metric currently supported) entries are ranked first by how many tolerances
 produced a usable measurement — so a method that fails at tight tolerances does not win
 on the few points it survived — and then by their mean log₁₀ solve time over the
-log₁₀ error range they cover, i.e. [`wp_area`](@ref) normalized by that range.
+log₁₀ error range they cover, i.e. [`wp_area`](@ref) normalized by that range. Pass
+`error_estimate` (for example `:L2` on a multi-error set) to rank and plot against that
+metric instead of the set default.
 """
 function best_by_tag(
-        wp_set::WorkPrecisionSet, tag::Symbol; n::Int = 1, metric::Symbol = :area
+        wp_set::WorkPrecisionSet, tag::Symbol; n::Int = 1, metric::Symbol = :area,
+        error_estimate::Union{Nothing, Symbol} = nothing
     )
-    return _subset_wps(wp_set, _best_indices(wp_set, tag, n, metric))
+    return _subset_wps(
+        wp_set, _best_indices(wp_set, tag, n, metric; error_estimate); error_estimate
+    )
 end
 
 """
-    best_of_families(wp_set::WorkPrecisionSet, family_tags; n = 1, metric = :area)
-        -> WorkPrecisionSet
+    best_of_families(wp_set::WorkPrecisionSet, family_tags; n = 1, metric = :area,
+        error_estimate = nothing) -> WorkPrecisionSet
 
 Combine the `n` best entries of each family in `family_tags` (see
 [`best_by_tag`](@ref)) into one `WorkPrecisionSet` for a cross-family comparison. An
 entry belonging to several families is included once. Throws an `ArgumentError` when no
-entry carries any of `family_tags`.
+entry carries any of `family_tags`. Pass `error_estimate` to rank and plot against a
+specific metric in [`available_errors`](@ref).
 """
 function best_of_families(
-        wp_set::WorkPrecisionSet, family_tags; n::Int = 1, metric::Symbol = :area
+        wp_set::WorkPrecisionSet, family_tags; n::Int = 1, metric::Symbol = :area,
+        error_estimate::Union{Nothing, Symbol} = nothing
     )
-    indices = _best_family_indices(wp_set, family_tags, n, metric)
+    indices = _best_family_indices(wp_set, family_tags, n, metric; error_estimate)
     isempty(indices) &&
         throw(ArgumentError("No entries found for any of the family tags $family_tags"))
-    return _subset_wps(wp_set, indices)
+    return _subset_wps(wp_set, indices; error_estimate)
 end
 
-function _best_family_indices(wp_set::WorkPrecisionSet, family_tags, n, metric)
+function _best_family_indices(
+        wp_set::WorkPrecisionSet, family_tags, n, metric;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
     indices = Int[]
     for tag in family_tags
-        append!(indices, _best_indices(wp_set, tag, n, metric))
+        append!(indices, _best_indices(wp_set, tag, n, metric; error_estimate))
     end
     return sort!(unique!(indices))
 end
