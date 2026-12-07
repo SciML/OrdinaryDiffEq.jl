@@ -380,10 +380,19 @@ function initialize!(integrator, cache::MRIGARKConstantCache)
     return
 end
 
+# Time at the fraction `θ` of the step. A caller whose step lands on a tstop passes it as
+# `tend`, so that the fast sub-steps reaching the end are evaluated there and not at a
+# rounding of `t + dt`. `θ` is a sum of tableau increments and is one only up to rounding.
+@inline function _mrigark_time(t, dt, θ, tend)
+    tθ = t + θ * dt
+    tend === nothing && return tθ
+    return abs(θ - one(θ)) <= 8 * eps(float(one(θ))) ? oftype(tθ, tend) : tθ
+end
+
 # Fast-IVP rate at normalized τ: kbuf = Δcᵢ·dt·f1(w, t_phys) + dt·Σⱼ ωⱼ(τ)·fS[j],
 # ωⱼ(τ) = w0[j] + w1[j]·τ (w1=nothing means constant coupling). IIP.
-function _mrigark_rate!(kbuf, f1eval, f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
-    t_phys = t + (cprev + τ * Δci) * dt
+function _mrigark_rate!(kbuf, f1eval, f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, tend)
+    t_phys = _mrigark_time(t, dt, cprev + τ * Δci, tend)
     f.f1(f1eval, w, p, t_phys)
     @.. broadcast = false kbuf = dt * Δci * f1eval
     for j in 1:upto
@@ -397,7 +406,8 @@ end
 # Integrate one fast sub-stage from `vstart` over τ∈[0,1] into `out` (IIP).
 # Δcᵢ=0 ⇒ pure slow quadrature (∫₀¹ω dτ = w0 + w1/2). q = inner explicit-RK order.
 function _mrigark_substage!(
-        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats
+        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats;
+        tend = nothing
     )
     (; v, vtmp, f1eval, kk) = cache
     if iszero(Δci)
@@ -413,20 +423,20 @@ function _mrigark_substage!(
     @.. broadcast = false v = vstart
     for ks in 1:m
         τ0 = (ks - 1) * h
-        _mrigark_rate!(kk[1], f1eval, f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto)
+        _mrigark_rate!(kk[1], f1eval, f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto, tend)
         @.. broadcast = false vtmp = v + (h / 2) * kk[1]
-        _mrigark_rate!(kk[2], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+        _mrigark_rate!(kk[2], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, tend)
         if q == 2
             @.. broadcast = false v = v + h * kk[2]
         elseif q == 3
             @.. broadcast = false vtmp = v - h * kk[1] + 2 * h * kk[2]
-            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, tend)
             @.. broadcast = false v = v + (h / 6) * (kk[1] + 4 * kk[2] + kk[3])
         else
             @.. broadcast = false vtmp = v + (h / 2) * kk[2]
-            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, tend)
             @.. broadcast = false vtmp = v + h * kk[3]
-            _mrigark_rate!(kk[4], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            _mrigark_rate!(kk[4], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, tend)
             @.. broadcast = false v = v + (h / 6) * (kk[1] + 2 * kk[2] + 2 * kk[3] + kk[4])
         end
         OrdinaryDiffEqCore.increment_nf!(stats, q)
@@ -492,8 +502,8 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
 end
 
 # Fast-IVP rate, out-of-place.
-function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
-    t_phys = t + (cprev + τ * Δci) * dt
+function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, tend)
+    t_phys = _mrigark_time(t, dt, cprev + τ * Δci, tend)
     ffast = f.f1(w, p, t_phys)
     g = @.. broadcast = false dt * Δci * ffast
     for j in 1:upto
@@ -504,7 +514,9 @@ function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
     return g
 end
 
-function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats)
+function _mrigark_substage(
+        vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats; tend = nothing
+    )
     if iszero(Δci)
         v = vstart
         for j in 1:upto
@@ -518,20 +530,20 @@ function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, u
     v = vstart
     for ks in 1:m
         τ0 = (ks - 1) * h
-        k1 = _mrigark_rate(f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto)
+        k1 = _mrigark_rate(f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto, tend)
         vmid = @.. broadcast = false v + (h / 2) * k1
-        k2 = _mrigark_rate(f, vmid, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+        k2 = _mrigark_rate(f, vmid, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, tend)
         if q == 2
             v = @.. broadcast = false v + h * k2
         elseif q == 3
             vmid2 = @.. broadcast = false v - h * k1 + 2 * h * k2
-            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, tend)
             v = @.. broadcast = false v + (h / 6) * (k1 + 4 * k2 + k3)
         else
             vmid2 = @.. broadcast = false v + (h / 2) * k2
-            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, tend)
             vmid3 = @.. broadcast = false v + h * k3
-            k4 = _mrigark_rate(f, vmid3, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            k4 = _mrigark_rate(f, vmid3, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, tend)
             v = @.. broadcast = false v + (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4)
         end
         OrdinaryDiffEqCore.increment_nf!(stats, q)
