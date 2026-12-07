@@ -22,7 +22,7 @@ Citations:
 
 General Approach
 
-Zivari-Piran, Hossein, and Wayne H. Enright. "An efficient unified approach for the numerical 
+Zivari-Piran, Hossein, and Wayne H. Enright. "An efficient unified approach for the numerical
 solution of delay differential equations." Numerical Algorithms 53.2-3 (2010): 397-417.
 
 State-Dependent Delays
