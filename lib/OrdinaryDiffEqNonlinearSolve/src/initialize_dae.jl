@@ -39,7 +39,7 @@ function default_nlsolve(
         autodiff = false, chunksize = Val(1)
     )
     return FastShortcutNLLSPolyalg(;
-        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+        autodiff = _supplied_init_autodiff(autodiff, chunksize)
     )
 end
 function default_nlsolve(
@@ -55,7 +55,7 @@ function default_nlsolve(
         autodiff = false, chunksize = Val(1)
     )
     return FastShortcutNLLSPolyalg(;
-        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+        autodiff = _supplied_init_autodiff(autodiff, chunksize)
     )
 end
 function default_nlsolve(
@@ -75,6 +75,15 @@ function default_nlsolve(
     )
 end
 
+# Least-squares, SCC and homotopy initialization problems only come from `initialization_data`,
+# so their residuals do not need `OrdinaryDiffEqTag` to call the integrator's function
+# wrappers. They stay untagged so NonlinearSolve can pick the tag: the wrappers it puts around
+# `AutoSpecialize` residuals reject any other.
+function _supplied_init_autodiff(autodiff, ::Val{CS}) where {CS}
+    autodiff || return AutoFiniteDiff()
+    return AutoForwardDiff(; chunksize = CS === nothing || CS == 0 ? 1 : CS)
+end
+
 # A `SciMLBase.HomotopyProblem` is initialized by continuation, not by a Newton
 # polyalgorithm: build a `HomotopyPolyAlgorithm` (sweep, then pseudo-arclength) that sweeps
 # λ from the `simplified` form to the target. The `autodiff` signal is honored by threading
@@ -91,9 +100,9 @@ end
 # OrdinaryDiffEq is capped at LinearSolve "3.75.0, 4" (so it is currently pinned to
 # NonlinearSolve ≤ 4.21). The collapse waits on the OrdinaryDiffEq LinearSolve-5 migration;
 # until then this hand-rolled equivalent (valid on NonlinearSolveBase 2.35) stays.
-function _homotopy_init_alg(u, autodiff, chunksize)
+function _homotopy_init_alg(autodiff, chunksize)
     inner = FastShortcutNonlinearPolyalg(;
-        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+        autodiff = _supplied_init_autodiff(autodiff, chunksize)
     )
     return HomotopyPolyAlgorithm((HomotopySweep(; inner), ArcLengthContinuation(; inner)))
 end
@@ -101,19 +110,19 @@ function default_nlsolve(
         ::Nothing, ::Val{true}, u, ::SciMLBase.HomotopyProblem,
         autodiff = false, chunksize = Val(1)
     )
-    return _homotopy_init_alg(u, autodiff, chunksize)
+    return _homotopy_init_alg(autodiff, chunksize)
 end
 function default_nlsolve(
         ::Nothing, ::Val{false}, u, ::SciMLBase.HomotopyProblem,
         autodiff = false, chunksize = Val(1)
     )
-    return _homotopy_init_alg(u, autodiff, chunksize)
+    return _homotopy_init_alg(autodiff, chunksize)
 end
 function default_nlsolve(
         ::Nothing, ::Val{false}, u::StaticArray, ::SciMLBase.HomotopyProblem,
         autodiff = false, chunksize = Val(1)
     )
-    return _homotopy_init_alg(u, autodiff, chunksize)
+    return _homotopy_init_alg(autodiff, chunksize)
 end
 # A stateless `initializeprob` (`state_values(...) === nothing`) needs no solver at all;
 # OrdinaryDiffEqCore answers `nothing` for every `AbstractNonlinearProblem` with `u::Nothing`.
@@ -156,7 +165,7 @@ function default_nlsolve(
     )
     any(p -> p isa SciMLBase.HomotopyProblem, prob.probs) && return nothing
     return FastShortcutNonlinearPolyalg(;
-        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+        autodiff = _supplied_init_autodiff(autodiff, chunksize)
     )
 end
 function default_nlsolve(
@@ -165,7 +174,7 @@ function default_nlsolve(
     )
     any(p -> p isa SciMLBase.HomotopyProblem, prob.probs) && return nothing
     return FastShortcutNonlinearPolyalg(;
-        autodiff = autodiff ? _tagged_autodiff(u, chunksize) : AutoFiniteDiff()
+        autodiff = _supplied_init_autodiff(autodiff, chunksize)
     )
 end
 function default_nlsolve(
