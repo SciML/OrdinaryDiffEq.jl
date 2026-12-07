@@ -162,6 +162,9 @@ It is exposed separately from `__init` so that downstream packages which build o
 SDE integrator (for example StochasticDelayDiffEq) can construct one without going
 through `SciMLBase.__init` dispatch.
 """
+# Real number type of the values of `T`, without AD partials (also of nested duals).
+_real_value_type(::Type{T}) where {T} = typeof(SciMLBase.value(real(oneunit(T))))
+
 function _sde_init(
         _prob::Union{SciMLBase.AbstractRODEProblem, JumpProblem},
         alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm};
@@ -349,7 +352,9 @@ function _sde_init(
     # ── SDE-specific abstol/reltol defaults (1//10^2 vs ODE's 1//10^6) ──
     if abstol === nothing
         if uBottomEltypeNoUnits === uBottomEltype && !(uBottomEltype <: Integer)
-            abstol = real(convert(uBottomEltype, oneunit(uBottomEltype) * 1 // 10^2))
+            abstol = SciMLBase.unitfulvalue(
+                real(convert(uBottomEltype, oneunit(uBottomEltype) * 1 // 10^2))
+            )
         elseif uBottomEltype <: Integer
             abstol = real(oneunit(uBottomEltype) * 1 // 10^2)
         else
@@ -359,7 +364,9 @@ function _sde_init(
 
     if reltol === nothing
         if uBottomEltypeNoUnits === uBottomEltype && !(uBottomEltype <: Integer)
-            reltol = real(convert(uBottomEltype, oneunit(uBottomEltype) * 1 // 10^2))
+            reltol = SciMLBase.unitfulvalue(
+                real(convert(uBottomEltype, oneunit(uBottomEltype) * 1 // 10^2))
+            )
         elseif uBottomEltype <: Integer
             reltol = real(oneunit(uBottomEltype) * 1 // 10^2)
         else
@@ -367,11 +374,12 @@ function _sde_init(
         end
     end
 
-    # Normalize user-supplied tolerances with `real.(...)`. Defaults above already
-    # use `real(...)`; this covers complex abstol/reltol kwargs so
-    # DiffEqBase.calculate_residuals does not StackOverflow.
-    abstol = real.(abstol)
-    reltol = real.(reltol)
+    # Normalize user-supplied tolerances with `unitfulvalue.(real.(...))`, as the defaults
+    # above: complex tolerances become real, so DiffEqBase.calculate_residuals does not
+    # StackOverflow, and AD values such as `ForwardDiff.Dual` tolerances become plain
+    # numbers. Tolerances are constants of the integration, not states.
+    abstol = SciMLBase.unitfulvalue.(real.(abstol))
+    reltol = SciMLBase.unitfulvalue.(real.(reltol))
 
     # ── rate_prototype / noise_rate_prototype (needed for cache) ─────────
     if isinplace(prob) && u isa AbstractArray && eltype(u) <: Number &&
@@ -607,7 +615,9 @@ function _sde_init(
         dense, calck, dt = iszero(dt) ? nothing : dt, adaptive,
         abstol, reltol,
         fullnormalize, failfactor,
-        delta = convert.(uBottomEltypeNoUnits, delta),
+        # `delta` weighs the drift error against the diffusion error: like the
+        # tolerances, it is a real constant, not a state, so it carries no AD partials.
+        delta = convert.(_real_value_type(uBottomEltypeNoUnits), delta),
         maxiters, dtmax, dtmin,
         internalnorm, isoutofdomain, unstable_check,
         verbose, force_dtmin,
