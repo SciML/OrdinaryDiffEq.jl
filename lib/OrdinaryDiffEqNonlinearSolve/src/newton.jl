@@ -1056,8 +1056,7 @@ function relax!(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(ustep))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        α = newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
         @.. dz = dz * α
         return dz
     end
@@ -1124,10 +1123,22 @@ function relax(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(dz))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        step_length, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        step_length = newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
         return dz * step_length
     end
+end
+
+function newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
+    ϕ0, dϕ0 = ϕdϕ(zero(α0))
+    # The full Newton trial can reduce the residual even with an uphill initial slope.
+    if isfinite(ϕ0) && isfinite(dϕ0) && dϕ0 > zero(dϕ0)
+        ϕtrial = ϕ(α0)
+        if isfinite(ϕtrial) && ϕtrial < ϕ0
+            return α0
+        end
+    end
+    α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+    return α
 end
 
 ## resize!
