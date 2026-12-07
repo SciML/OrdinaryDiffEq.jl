@@ -594,6 +594,9 @@ function SciMLBase.__init(
         OrdinaryDiffEqCore.modify_dt_for_tstops!(integrator)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
         integrator.W.dt = integrator.dt
+        if initialize_integrator && !iszero(integrator.fixed_step_lag)
+            _setup_sdde_noise!(integrator.W, integrator.u, integrator.p)
+        end
     end
 
     # Starting-time discontinuity handling: mirrors OrdinaryDiffEqCore's __init.

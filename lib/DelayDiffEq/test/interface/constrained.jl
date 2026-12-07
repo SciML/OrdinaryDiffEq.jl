@@ -176,3 +176,19 @@ end
         end
     end
 end
+
+@testset "fixed step smaller than the lag near a tstop" begin
+    t0 = 2.0^30
+    dt = 4 * eps(t0)
+    tf = t0 + 16 * dt
+    prob = DDEProblem(
+        (u, h, p, t) -> -u / dt, 1.0, (p, t) -> 1.0, (t0, tf);
+        constant_lags = [1.0], order_discontinuity_t0 = 6
+    )
+    sol = solve(prob, MethodOfSteps(Tsit5(); constrained = true); adaptive = false, dt)
+
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == tf
+    @test maximum(diff(sol.t)) <= dt
+    @test sol.u[end] ≈ exp(-16) rtol = 0.02
+end
