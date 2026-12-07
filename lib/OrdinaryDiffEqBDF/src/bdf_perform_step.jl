@@ -278,8 +278,8 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
         cache.k₁ = du₂
     )
     cache.dtprev = dt
-    cache.du₁ = f1(u, p, t + dt)
-    cache.du₂ = f2(u, p, t + dt)
+    cache.du₁ = f1(u, p, step_end_time(integrator, t + dt))
+    cache.du₂ = f2(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.fsallast = cache.du₁ + cache.du₂
@@ -374,8 +374,8 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
         cache.k₁ .= du₂
     )
     cache.dtprev = dt
-    f1(du₁, u, p, t + dt)
-    f2(du₂, u, p, t + dt)
+    f1(du₁, u, p, step_end_time(integrator, t + dt))
+    f2(du₂, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = du₁ + du₂
@@ -463,7 +463,7 @@ function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -556,7 +556,7 @@ function perform_step!(integrator, cache::QNDF1Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -680,7 +680,7 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -811,7 +811,7 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -961,7 +961,7 @@ function perform_step!(
         cache.dtprev = dt
         cache.prevorder = k
         if integrator.opts.dense
-            integrator.fsallast = f(u, p, t + dt)
+            integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
@@ -1110,7 +1110,7 @@ function perform_step!(
         cache.dtprev = dt
         cache.prevorder = k
         if integrator.opts.dense
-            f(integrator.fsallast, u, p, t + dt)
+            f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
@@ -1175,7 +1175,7 @@ end
     u = tmp2 + z
 
     ### finalize
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1230,7 +1230,7 @@ end
     @.. broadcast = false u = tmp2 + z
 
     ### finalize
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -1254,10 +1254,10 @@ function _fbdf_time_filter(
             cache.filter_order = min(k + 1, max_order)
             y = k < max_order ? y_hi : u_bdf
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-            return y, f(y, p, tdt)
+            return y, f(y, p, step_end_time(integrator, tdt))
         end
         err = internalnorm(calculate_residuals(est, uprev, u_bdf, abstol, reltol, internalnorm, t), t)
-        f_hi = f(y_hi, p, tdt)
+        f_hi = f(y_hi, p, step_end_time(integrator, tdt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         _filt_bdf_coefficients!(α_bar, dd_c, ts_asc, n, k + 1)
         res = _filt_bdf_residual(α_bar, n, y_hi, u_history, f_hi)
@@ -1276,10 +1276,10 @@ function _fbdf_time_filter(
         selected == k + 1 && return y_hi, f_hi
         y = selected < k ? y_lo : u_bdf
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        return y, f(y, p, tdt)
+        return y, f(y, p, step_end_time(integrator, tdt))
     end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return u_bdf, f(u_bdf, p, tdt)
+    return u_bdf, f(u_bdf, p, step_end_time(integrator, tdt))
 end
 
 function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max_order}
@@ -1446,7 +1446,7 @@ function perform_step!(
     if cache.time_filter
         u, integrator.fsallast = _fbdf_time_filter(integrator, cache, u, k)
     else
-        integrator.fsallast = f(u, p, tdt)
+        integrator.fsallast = f(u, p, step_end_time(integrator, tdt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     if integrator.opts.calck
@@ -1497,13 +1497,13 @@ function _fbdf_time_filter!(
         cache.filter_order = min(k + 1, max_order)
         k < max_order || return false
         @.. broadcast = false u = y_hi
-        f(integrator.fsallast, u, p, tdt)
+        f(integrator.fsallast, u, p, step_end_time(integrator, tdt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         return true
     end
     calculate_residuals!(atmp, work, uprev, u, abstol, reltol, internalnorm, t)
     err = internalnorm(atmp, t)
-    f(integrator.fsallast, y_hi, p, tdt)
+    f(integrator.fsallast, y_hi, p, step_end_time(integrator, tdt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     _filt_bdf_coefficients!(α_bar, dd_c, ts_asc, n, k + 1)
     _filt_bdf_residual!(work, α_bar, n, y_hi, u_history, integrator.fsallast)
@@ -1525,7 +1525,7 @@ function _fbdf_time_filter!(
         return true
     elseif selected < k
         @.. broadcast = false u = y_lo
-        f(integrator.fsallast, u, p, tdt)
+        f(integrator.fsallast, u, p, step_end_time(integrator, tdt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         return true
     end
