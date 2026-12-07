@@ -1135,6 +1135,17 @@ _promote_parameters(::Val{SciMLBase.AutoDespecialize}, p) =
     SciMLBase.DespecializedParameters(p)
 _promote_parameters(::Val, p) = p
 
+function _promote_jac_prototype(f, uElType, despecialize)
+    if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
+        f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
+        if despecialize && f isa DAEFunction && _is_concretized(f)
+            # The rebuild narrows DAE metadata that residual wrapping normally widens.
+            return _despecialize_auxiliary_functions(f)
+        end
+    end
+    return f
+end
+
 # Full path for algorithms that use ForwardDiff internally (e.g. Rosenbrock).
 # These algorithms precompile AFTER the ForwardDiff extension loads, so
 # backedges to hasdualpromote/wrapfun_iip don't cause invalidation issues.
@@ -1145,9 +1156,7 @@ function promote_f(
     despecialize = specialize === SciMLBase.AutoDespecialize
     p_out = _promote_parameters(Val(specialize), p)
     uElType = u0 === nothing ? Float64 : eltype(u0)
-    if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
-        f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
-    end
+    f = _promote_jac_prototype(f, uElType, despecialize)
     despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
     # Stochastic implicit methods use function-derived ForwardDiff tags that cannot be
     # represented by the fixed dual signatures installed below.
@@ -1309,9 +1318,7 @@ function promote_f(
     despecialize = specialize === SciMLBase.AutoDespecialize
     p_out = _promote_parameters(Val(specialize), p)
     uElType = u0 === nothing ? Float64 : eltype(u0)
-    if isdefined(f, :jac_prototype) && f.jac_prototype isa AbstractArray
-        f = @set f.jac_prototype = similar(f.jac_prototype, uElType)
-    end
+    f = _promote_jac_prototype(f, uElType, despecialize)
     despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
 
     dae_wrap_path = despecialize && f isa DAEFunction && isinplace(f) &&
