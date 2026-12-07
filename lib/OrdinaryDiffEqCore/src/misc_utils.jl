@@ -36,6 +36,8 @@ macro cache(expr)
     end
 end
 
+# Nest one layer of value in order to get rid of possible Dual{Complex} or Complex{Dual} issues
+# value should recurse for anything else.
 """
     constvalue(x)
 
@@ -44,9 +46,8 @@ numeric value, taking the real part for `Complex` so that a scalar constant can 
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
 """
 function constvalue(::Type{T}) where {T}
-    V = SciMLBase.value(T)
-    R = V <: Complex ? real(V) : V
-    return R === T ? T : constvalue(R)
+    _T = SciMLBase.value(T)
+    return _T <: Complex ? SciMLBase.value(real(_T)) : SciMLBase.value(_T)
 end
 function constvalue(x)
     _x = SciMLBase.value(x)

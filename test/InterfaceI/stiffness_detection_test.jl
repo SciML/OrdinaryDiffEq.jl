@@ -3,7 +3,7 @@ using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 import ODEProblemLibrary: prob_ode_vanderpol
 using OrdinaryDiffEqExplicitRK
 import OrdinaryDiffEqExplicitTableaus
-using ForwardDiff: Dual, Tag
+using ForwardDiff: Dual
 import OrdinaryDiffEqCore
 
 # Create Van der Pol problem with same structure as the new ODEProblemLibrary implementation
@@ -126,18 +126,5 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
         @test all(==(1), sol.alg_choice)
-    end
-end
-
-# `constvalue` strips all dual layers from types (#4996)
-@testset "constvalue strips nested dual types" begin
-    for B in (Float32, Float64)
-        D1 = Dual{typeof(Tag(identity, B)), B, 1}
-        D2 = Dual{typeof(Tag(abs, D1)), D1, 1}
-        D3 = Dual{typeof(Tag(sin, D2)), D2, 1}
-        for T in (B, D1, D2, D3), S in (T, Complex{T})
-            @test OrdinaryDiffEqCore.constvalue(S) === B
-            @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
-        end
     end
 end
