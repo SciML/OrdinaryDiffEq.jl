@@ -151,7 +151,7 @@ empty for a diagonal `QΔ`, which is what makes the node loop safe to thread.
     (; tmp, ubuf, k, k2, nlsolvers, tab, solver_index, split) = cache
     (; nodes, Q, QE) = tab
     M = length(nodes)
-    tm = t + nodes[m] * dt
+    tm = _stage_time(integrator, t, nodes[m], dt)
 
     tmpm = tmp[m]
     @.. broadcast = false tmpm = uprev
@@ -225,7 +225,7 @@ end
     # COPY initialisation: u⁰_m = u_n at every node, which is what the standard
     # order predictions for SDC assume.
     for m in 1:M
-        tm = t + nodes[m] * dt
+        tm = _stage_time(integrator, t, nodes[m], dt)
         if split
             f.f1(k[m], uprev, p, tm)
             f.f2(k2[m], uprev, p, tm)
@@ -298,10 +298,10 @@ end
     stats = integrator.stats
 
     fimpl = split ? f.f1 : f
-    zk = [dt * fimpl(uprev, p, t + nodes[m] * dt) for m in 1:M]
+    zk = [dt * fimpl(uprev, p, _stage_time(integrator, t, nodes[m], dt)) for m in 1:M]
     zk1 = copy(zk)
     OrdinaryDiffEqCore.increment_nf!(stats, M)
-    zEk = split ? [dt * f.f2(uprev, p, t + nodes[m] * dt) for m in 1:M] : empty(zk)
+    zEk = split ? [dt * f.f2(uprev, p, _stage_time(integrator, t, nodes[m], dt)) for m in 1:M] : empty(zk)
     zEk1 = copy(zEk)
     split && (stats.nf2 += M)
     ulast = uprev
@@ -312,7 +312,7 @@ end
     for sweep in 1:(alg.num_sweeps)
         QΔ = sdc_qdelta_for(tab, sweep)
         for m in 1:M
-            tm = t + nodes[m] * dt
+            tm = _stage_time(integrator, t, nodes[m], dt)
             tmp = uprev
             for j in 1:M
                 coeff = Q[m, j] - QΔ[m, j]
