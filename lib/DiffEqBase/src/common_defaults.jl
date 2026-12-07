@@ -231,6 +231,13 @@ _any_expr(inds) = foldr((i, rest) -> :(f(xs[$i]) || $rest), inds; init = false)
 @generated function _partition_any(f::F, xs::T) where {F, T <: Tuple}
     N = fieldcount(T)
     N <= PARTITION_GROUP_SIZE && return _any_expr(1:N)
+    # A loop compiles independently of `N` and reads mutable partitions without boxing.
+    all(ismutabletype, fieldtypes(T)) && return quote
+        for x in xs
+            f(x) && return true
+        end
+        return false
+    end
     return foldr(1:PARTITION_GROUP_SIZE:N; init = false) do start, rest
         :(_partition_any_group(f, xs, Val($start)) || $rest)
     end

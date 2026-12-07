@@ -104,12 +104,64 @@ end
     @test allocations(u) == 0
 end
 
+mutable struct MutableLoggedPartition{K} <: AbstractVector{Float64}
+    values::Vector{Float64}
+    id::Int
+    reads::Vector{Tuple{Int, Int}}
+end
+Base.size(x::MutableLoggedPartition) = size(x.values)
+function Base.getindex(x::MutableLoggedPartition, i::Int)
+    push!(x.reads, (x.id, i))
+    return x.values[i]
+end
+
+@testset "INFINITE_OR_GIANT order with $N partitions of $K mutable types" for N in
+        (17, 33, 100), K in (2, 5)
+    for bad in (1, 16, 17, N)
+        reads = Tuple{Int, Int}[]
+        parts = ntuple(N) do i
+            MutableLoggedPartition{mod1(i, K)}([1.0, i == bad ? Inf : 1.0, 1.0], i, reads)
+        end
+        @test INFINITE_OR_GIANT(ArrayPartition(parts...))
+        @test reads == [(i, j) for i in 1:bad for j in 1:(i == bad ? 2 : 3)]
+    end
+end
+
+@testset "INFINITE_OR_GIANT with $N partitions of $K array types" for (N, K) in
+    ((17, 5), (100, 5), (500, 2), (1000, 2))
+    unstable(u) = DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK(0.01, u, nothing, 0.0)
+    allocations(u) = (@allocated(INFINITE_OR_GIANT(u)), @allocated(unstable(u)))
+    makers = (
+        x -> [1.0, x], x -> Float32[1, x], x -> Float16[1, x],
+        x -> [1.0 x], x -> Float32[1 x],
+    )
+    for (last, expected) in ((1.0, false), (Inf, true))
+        u = ArrayPartition(ntuple(i -> makers[mod1(i, K)](i == N ? last : 1.0), N))
+        @test @inferred(INFINITE_OR_GIANT(u)) === expected
+        @test @inferred(unstable(u)) === expected
+        allocations(u)
+        @test allocations(u) == (0, 0)
+    end
+end
+
+@testset "Instability check body does not grow with the number of arrays" begin
+    body(N) = only(
+        code_lowered(
+            DiffEqBase._partition_any,
+            map(typeof, (INFINITE_OR_GIANT, ntuple(i -> isodd(i) ? ones(4) : ones(Float32, 4), N)))
+        )
+    ).code
+    @test length(body(100)) == length(body(1000))
+end
+
 @testset "Wide ArrayPartition reductions have bounded method bodies" begin
     xs = ntuple(i -> isodd(i) ? ones(2) : ones(Float32, 2), 100)
+    xs_static = ntuple(i -> isodd(i) ? SA[1.0, 1.0] : SA[1.0f0, 1.0f0], 100)
     ncalls(f, args...) = count(
-        st -> Meta.isexpr(st, :call), only(code_lowered(f, Base.typesof(args...))).code
+        st -> Meta.isexpr(st, :call), only(code_lowered(f, map(typeof, args))).code
     )
     @test ncalls(DiffEqBase._partition_any, INFINITE_OR_GIANT, xs) < 50
+    @test ncalls(DiffEqBase._partition_any, INFINITE_OR_GIANT, xs_static) < 50
     @test ncalls(
         DiffEqBase._partition_mapreduce, DiffEqBase.UNITLESS_ABS2, +, xs, 0.0
     ) < 50

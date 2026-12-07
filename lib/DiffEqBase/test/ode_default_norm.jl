@@ -126,7 +126,7 @@ end
     for u in cases
         @test UNITLESS_ABS2(u) === mapreduce_ref(u)
         @test ODE_DEFAULT_NORM(u, 0.0) ===
-            Base.FastMath.sqrt_fast(mapreduce_ref(u) / max(recursive_length(u), 1))
+            sqrt(mapreduce_ref(u) / length(collect(u)))
         allocated_unitless_abs2(u)
         allocated_ode_default_norm(u)
         @test allocated_unitless_abs2(u) == 0
