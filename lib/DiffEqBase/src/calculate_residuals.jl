@@ -6,8 +6,11 @@ Apply `f` to the scalar components of the elements `xs`.
 For number types whose components are separate states, such as the value and the
 partials of a `ForwardDiff.Dual`, `f` is applied to each component, and the results are
 returned as an element of the same type. Error estimates and tolerance scalings computed
-in this way are identical to the ones of the system of all components. For other elements,
-`componentwise(f, xs...) = f(xs...)`.
+in this way are identical to the ones of the system of all components. For a complex
+number of duals, the components are the complex numbers formed by the values and by the
+partials of its real and imaginary parts, as in the sensitivity system of a complex state;
+the result is a complex number of duals if `f` returns complex numbers and a dual
+otherwise. For other elements, `componentwise(f, xs...) = f(xs...)`.
 """
 @inline componentwise(f::F, xs...) where {F} = f(xs...)
 

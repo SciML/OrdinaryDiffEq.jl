@@ -376,6 +376,79 @@ logistic_sensitivity!(dU, U, p, t) = (dU .= logistic_sensitivity(U, p, t); nothi
     @test ForwardDiff.partials.(LogisticTag, only.(sd.u), 1) == last.(sh.u)
 end
 
+# The same holds for a complex state: the sensitivity system is complex as well, and the
+# value and the partial of the complex state are separate complex states.
+clogistic(u, p, t) = [p * u[1] * (1 - u[1])]
+clogistic!(du, u, p, t) = (du .= clogistic(u, p, t); nothing)
+const CLogisticTag = typeof(ForwardDiff.Tag(clogistic, Float64))
+cdual(v, s) = complex(
+    ForwardDiff.Dual{CLogisticTag}(real(v), real(s)), ForwardDiff.Dual{CLogisticTag}(imag(v), imag(s))
+)
+cvalue(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
+cpartial(z) = complex(ForwardDiff.partials(real(z), 1), ForwardDiff.partials(imag(z), 1))
+function clogistic_sensitivity(U, p, t)
+    d = only(clogistic([cdual(U[1], U[2])], p, t))
+    return [cvalue(d), cpartial(d)]
+end
+clogistic_sensitivity!(dU, U, p, t) = (dU .= clogistic_sensitivity(U, p, t); nothing)
+
+@testset "Complex dual solve is identical to the sensitivity system: iip=$iip, reltol=$reltol, u0=$u0, seed=$c" for iip in (true, false),
+        reltol in (0.0, 1.0e-6, 1.0e-3), u0 in (0.01 + 0.01im, 0.5 - 0.2im), c in (1.0, 1.0e3im)
+
+    f = iip ? clogistic! : clogistic
+    sens = iip ? clogistic_sensitivity! : clogistic_sensitivity
+    p, tspan = 2.0, (0.0, 2.0)
+    sd = solve(ODEProblem(f, [cdual(u0, c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    sh = solve(ODEProblem(sens, [u0, complex(c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    @test sd.t == sh.t
+    @test cvalue.(only.(sd.u)) == first.(sh.u)
+    @test cpartial.(only.(sd.u)) == last.(sh.u)
+end
+
+# With continuous callbacks, time is still dual for complex dual states, so event times
+# carry their derivatives: here the event `real(u) = 1/2` of `u' = -u/2` is at
+# `t* = 2 log(2 real(u₀))`, with `dt*/dθ = 2/θ` for `u₀ = (1 + 0.1im) θ`.
+@testset "Complex dual event time" begin
+    function event_time(θ)
+        t_event = Ref{Any}(nothing)
+        cb = ContinuousCallback(
+            (u, t, i) -> real(u[1]) - 0.5, i -> (t_event[] = i.t; terminate!(i))
+        )
+        prob = ODEProblem((u, p, t) -> -u ./ 2, [complex(θ, θ / 10)], (0.0, 10.0))
+        sol = solve(prob, Tsit5(); callback = cb, abstol = 1.0e-12, reltol = 1.0e-12)
+        return t_event[], eltype(sol.t)
+    end
+    @test event_time(ForwardDiff.Dual(2.0, 1.0))[2] <: ForwardDiff.Dual
+    @test ForwardDiff.derivative(θ -> first(event_time(θ)), 2.0) ≈ 1.0 rtol = 1.0e-6
+end
+
+# Scalar dual states (real and complex) are scaled and measured as the states of the
+# sensitivity system as well: the norm of a dual is the RMS norm over its components. The
+# solutions agree only up to rounding, since scalar and array states take different code
+# paths (`@muladd` fuses scalar expressions); this is the case for `Float64` states, too.
+@testset "Scalar dual solve agrees with the sensitivity system: complex=$iscomplex, reltol=$reltol, seed=$c" for iscomplex in (false, true),
+        reltol in (0.0, 1.0e-6, 1.0e-3), c in (1.0, 1.0e3)
+
+    p, tspan, saveat = 2.0, (0.0, 2.0), 0.25
+    if iscomplex
+        u0 = 0.5 - 0.2im
+        sd = solve(ODEProblem((u, p, t) -> only(clogistic([u], p, t)), cdual(u0, c * im), tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        sh = solve(ODEProblem(clogistic_sensitivity, [u0, c * im], tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        @test sd.stats.naccept == sh.stats.naccept
+        @test sd.t == sh.t
+        @test cvalue.(sd.u) ≈ first.(sh.u) rtol = 1.0e-6
+        @test cpartial.(sd.u) ≈ last.(sh.u) rtol = 1.0e-6
+    else
+        u0 = 0.01
+        sd = solve(ODEProblem((u, p, t) -> only(logistic([u], p, t)), ForwardDiff.Dual{LogisticTag}(u0, c), tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        sh = solve(ODEProblem(logistic_sensitivity, [u0, c], tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        @test sd.stats.naccept == sh.stats.naccept
+        @test sd.t == sh.t
+        @test ForwardDiff.value.(LogisticTag, sd.u) ≈ first.(sh.u) rtol = 1.0e-6
+        @test ForwardDiff.partials.(LogisticTag, sd.u, 1) ≈ last.(sh.u) rtol = 1.0e-6
+    end
+end
+
 @testset "$alg can handle ForwardDiff.Dual in t0 with rtol=$rtol when iip=$iip" for (alg, rtol) in SOLVERS_FOR_AD,
         iip in (
             true,

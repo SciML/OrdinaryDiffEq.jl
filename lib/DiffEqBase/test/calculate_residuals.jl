@@ -22,6 +22,16 @@ function reference_residuals(ũ, u₀, u₁, α, ρ, t)
     ]
 end
 
+# Allocations of the `Array` method of `calculate_residuals!` used by the integrators
+# (explicit `thread`), and of the norm. The arguments are explicit: splatted varargs are
+# not specialized on Julia 1.10, and the call through them allocates even for `Float64`.
+function allocations(out, U, U₀, U₁, α, ρ, internalnorm::F, t) where {F}
+    return @allocated calculate_residuals!(
+        out, U, U₀, U₁, α, ρ, internalnorm, t, DiffEqBase.Serial()
+    )
+end
+norm_allocations(u::A, t) where {A} = @allocated ODE_DEFAULT_NORM(u, t)
+
 @testset "ArrayPartition residuals ($layout): $(nameof(typeof(α))) abstol, $(nameof(typeof(ρ))) reltol" for (layout, partition) in (
             ("Vector, Matrix", v -> ArrayPartition(v[1:2], reshape(v[3:6], 2, 2))),
             ("Vector, Vector", v -> ArrayPartition(v[1:3], v[4:6])),
@@ -59,11 +69,16 @@ end
     @test components(calculate_residuals(ũ, E₂, u₀, u₁, α, ρ, δ, ODE_DEFAULT_NORM, t)) ≈
         scalar_residual.(components(muladd(δ, ũ, E₂)), components(u₀), components(u₁), α, ρ)
 
+    # the norm of a dual is the RMS norm over its components
+    @test ODE_DEFAULT_NORM(ũ, t) ≈ sqrt(sum(abs2, components(ũ)) / 3)
+    @test ODE_DEFAULT_NORM(ũ, Dual{Tag1}(t, 1.0, 0.0)) == ODE_DEFAULT_NORM(ũ, t)
+
     # nested duals: every component of every level is scaled separately
     nest(x, y) = Dual{Tag1}(Dual{Tag2}(x, 2x), Dual{Tag2}(y, -y))
     ñ, n₀, n₁ = nest(0.3, 0.1), nest(1.5, -4.0e2), nest(-1.2, 3.0)
     @test components(calculate_residuals(ñ, n₀, n₁, α, ρ, ODE_DEFAULT_NORM, t)) ≈
         scalar_residual.(components(ñ), components(n₀), components(n₁), α, ρ)
+    @test ODE_DEFAULT_NORM(ñ, t) ≈ sqrt(sum(abs2, components(ñ)) / 4)
 
     # arrays: the norm of the residuals is the RMS over all components
     U = [ũ, u₀, u₁]
@@ -72,7 +87,6 @@ end
     out = similar(U)
     calculate_residuals!(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
     # the `Array` method used by the integrators (explicit `thread`) does not allocate
-    allocations(args...) = @allocated calculate_residuals!(args..., DiffEqBase.Serial())
     allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
     @test allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t) == 0
     @test @inferred(calculate_residuals(U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)) == out
@@ -81,4 +95,86 @@ end
         mapreduce(components, vcat, U₁), α, ρ
     )
     @test ODE_DEFAULT_NORM(out, t) ≈ sqrt(sum(abs2, flat) / length(flat))
+end
+
+@testset "Complex ForwardDiff.Dual residuals equal the sensitivity system's" begin
+    # The components of a complex number of duals are the complex numbers formed by the
+    # values and by the partials of its real and imaginary parts.
+    components(x::Number) = [x]
+    components(x::Dual) = vcat(components(x.value), mapreduce(components, vcat, x.partials.values))
+    function components(z::Complex{<:Dual})
+        return vcat(
+            components(complex(real(z).value, imag(z).value)),
+            mapreduce(vcat, 1:ForwardDiff.npartials(real(z))) do i
+                components(complex(real(z).partials[i], imag(z).partials[i]))
+            end
+        )
+    end
+    scalar_residual(x, y, z, α, ρ) = x / (α + max(abs(y), abs(z)) * ρ)
+    cdual(v, ps...) = complex(Dual{Tag1}(real(v), real.(ps)...), Dual{Tag1}(imag(v), imag.(ps)...))
+
+    α, ρ, t = 1.0e-8, 1.0e-3, 0.0
+    ũ = cdual(0.3 - 0.1im, -2.0 + 1.0im, 5.0e-4im)
+    u₀ = cdual(1.5 + 2.0im, 1.0e3 - 1.0im, -0.2 + 0.0im)
+    u₁ = cdual(-1.2 + 0.0im, 7.0 + 7.0im, 1.0e-6 - 1.0e-6im)
+    reference = scalar_residual.(components(ũ), components(u₀), components(u₁), α, ρ)
+
+    @test components(componentwise(/, ũ, u₀)) ≈ components(ũ) ./ components(u₀)
+    # results of real type, e.g. scales, are duals
+    scale = componentwise(x -> α + abs(x) * ρ, u₀)
+    @test scale isa Dual{Tag1, Float64, 2}
+    @test components(scale) ≈ α .+ abs.(components(u₀)) .* ρ
+    # real and complex duals can be combined
+    @test components(componentwise(/, ũ, scale)) ≈ components(ũ) ./ components(scale)
+
+    r = @inferred calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+    @test r isa Complex{Dual{Tag1, Float64, 2}}
+    @test components(r) ≈ reference
+    @test components(calculate_residuals(u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)) ≈
+        scalar_residual.(components(u₁ - u₀), components(u₀), components(u₁), α, ρ)
+    δ = 0.7
+    E₂ = cdual(-0.1 + 0.2im, 0.4 + 0.0im, 2.0 - 3.0im)
+    @test components(@inferred(calculate_residuals(ũ, E₂, u₀, u₁, α, ρ, δ, ODE_DEFAULT_NORM, t))) ≈
+        scalar_residual.(components(muladd(δ, ũ, E₂)), components(u₀), components(u₁), α, ρ)
+
+    # nested duals: every component of every level is scaled separately
+    nest(x, y) = complex(
+        Dual{Tag1}(Dual{Tag2}(real(x), 2real(x)), Dual{Tag2}(real(y), -real(y))),
+        Dual{Tag1}(Dual{Tag2}(imag(x), 2imag(x)), Dual{Tag2}(imag(y), -imag(y)))
+    )
+    ñ, n₀, n₁ = nest(0.3 + 1.0im, 0.1im), nest(1.5 - 2.0im, -4.0e2), nest(-1.2im, 3.0 + 3.0im)
+    @test length(components(ñ)) == 4
+    @test components(calculate_residuals(ñ, n₀, n₁, α, ρ, ODE_DEFAULT_NORM, t)) ≈
+        scalar_residual.(components(ñ), components(n₀), components(n₁), α, ρ)
+
+    # tolerances and `δ` must not be duals
+    @test_throws ArgumentError calculate_residuals(ũ, u₀, u₁, Dual{Tag1}(α, 0.0, 0.0), ρ, ODE_DEFAULT_NORM, t)
+    @test_throws ArgumentError calculate_residuals(ũ, E₂, u₀, u₁, α, ρ, Dual{Tag1}(δ, 0.0, 0.0), ODE_DEFAULT_NORM, t)
+
+    # norms: of a scalar, over all components as for real duals; of an array, the RMS
+    # over all components of all elements
+    @test ODE_DEFAULT_NORM(ũ, t) isa Float64
+    @test ODE_DEFAULT_NORM(ũ, t) ≈ sqrt(sum(abs2, components(ũ)) / 3)
+    @test ODE_DEFAULT_NORM(ñ, t) ≈ sqrt(sum(abs2, components(ñ)) / 4)
+    @test ODE_DEFAULT_NORM(ñ, Dual{Tag1}(t, 1.0, 0.0)) == ODE_DEFAULT_NORM(ñ, t)
+    U = [ũ, u₀, u₁]
+    U₀ = [u₀, u₁, ũ]
+    U₁ = [u₁, ũ, u₀]
+    out = similar(U)
+    calculate_residuals!(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
+    flat = scalar_residual.(
+        mapreduce(components, vcat, U), mapreduce(components, vcat, U₀),
+        mapreduce(components, vcat, U₁), α, ρ
+    )
+    @test mapreduce(components, vcat, out) ≈ flat
+    allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
+    @test allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t) == 0
+    norm_allocations(out, t)
+    @test norm_allocations(out, t) == 0
+    @test @inferred(ODE_DEFAULT_NORM(out, t)) isa Float64
+    @test ODE_DEFAULT_NORM(out, t) ≈ sqrt(sum(abs2, flat) / length(flat))
+    @test ODE_DEFAULT_NORM(view(out, :), t) ≈ ODE_DEFAULT_NORM(out, t)
+    @test ODE_DEFAULT_NORM(out, Dual{Tag1}(t, 1.0, 0.0)) ≈ ODE_DEFAULT_NORM(out, t)
+    @test ODE_DEFAULT_NORM([ñ, n₀], t) ≈
+        sqrt(sum(abs2, mapreduce(components, vcat, [ñ, n₀])) / 8)
 end
