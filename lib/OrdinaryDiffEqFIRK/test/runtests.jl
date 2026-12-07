@@ -14,6 +14,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "FIRK Time Reversal Tests" include("firk_time_reversal_tests.jl")
     @time @safetestset "FIRK Krylov Tests" include("firk_krylov_tests.jl")
     @time @safetestset "FIRK LHL Factorization Tests" include("lhl_factorization_tests.jl")
+    @time @safetestset "AdaptiveRadau Discontinuity Detection" include("adaptive_radau_disco_tests.jl")
 end
 
 # Run QA tests (AllocCheck, JET, Aqua) - skip on pre-release Julia
