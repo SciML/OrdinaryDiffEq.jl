@@ -8,6 +8,7 @@ function activate_qa_env()
 end
 
 @time @safetestset "Discontinuity restart" include("imex_discontinuity_restart_tests.jl")
+@time @safetestset "Tstop stage times" include("tstop_stage_time_tests.jl")
 
 @time @safetestset "SciMLBase reexport" begin
     using OrdinaryDiffEqIMEXMultistep, Test
