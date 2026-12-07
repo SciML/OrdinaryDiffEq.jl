@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, RecursiveArrayTools, Unitful
+using OrdinaryDiffEq, OrdinaryDiffEqCore, RecursiveArrayTools, Unitful
 using LinearAlgebra, Test, ADTypes
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
     OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSSPRK
@@ -98,4 +98,49 @@ end
             @test successful_retcode(solve(prob, Tsit5()))
         end
     end
+
+    @testset "PIDController retry_cap with unitful Float32 time" begin
+        using OrdinaryDiffEqCore: PIDController
+        cap = prevfloat(1.0)
+        dt = 0.125f0u"s"
+        for tdir in (1, -1)
+            prob = ODEProblem(
+                (u, p, t) -> zero(u) / oneunit(t), 0.0,
+                (0.0f0u"s", tdir * 0.5f0u"s"),
+            )
+            integ = Ref{Any}()
+            limiter = x -> abs(integ[].dt) < dt ? 1.0 : cap
+            controller = PIDController(
+                0.7, -0.4; limiter, accept_safety = 1.0, retry_cap = cap, qmin = 0.1,
+            )
+            integ[] = init(prob, Tsit5(); dt, controller, maxiters = 10)
+            sol = solve!(integ[])
+            @test sol.retcode == ReturnCode.Success
+            @test sol.stats.nreject == 1
+            @test sol.t[2] === tdir * prevfloat(dt)
+        end
+    end
+end
+
+@testset "Continuous callbacks ($specialize)" for specialize in (SciMLBase.AutoSpecialize, SciMLBase.FullSpecialize)
+    f(u, p, t) = -u / (2.0u"s")
+    prob = ODEProblem{false, specialize}(f, [1.0u"m", 2.0u"m"], (0.0u"s", 1.0u"s"))
+    cb = ContinuousCallback((u, t, integrator) -> u[1] - 0.5u"m", integrator -> nothing)
+    @test successful_retcode(solve(prob, Tsit5(); callback = cb))
+
+    g(u, p, t) = u[1] < 1 ? [5u[1]] : [-3u[1] + 5]
+    gu(u, p, t) = u[1] < 1u"m" ? [5u[1] / u"s"] : [(-3u[1] + 5u"m") / u"s"]
+    controller() = OrdinaryDiffEqCore.PIController(Tsit5(); discontinuity_detection = true)
+    sol = solve(
+        ODEProblem{false, specialize}(g, [0.1], (0.0, 1.5)), Tsit5();
+        callback = ContinuousCallback((u, t, integrator) -> u[1] - 1, integrator -> nothing),
+        controller = controller()
+    )
+    solu = solve(
+        ODEProblem{false, specialize}(gu, [0.1u"m"], (0.0u"s", 1.5u"s")), Tsit5();
+        callback = ContinuousCallback((u, t, integrator) -> ustrip(u"m", u[1]) - 1, integrator -> nothing),
+        controller = controller()
+    )
+    @test successful_retcode(solu)
+    @test solu.stats.nreject == sol.stats.nreject
 end

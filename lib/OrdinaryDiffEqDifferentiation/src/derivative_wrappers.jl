@@ -366,14 +366,13 @@ function find_cache_algorithm(target, cache, alg)
 end
 
 """
-    resize_jac_config!(cache, integrator)
+    resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
 
-Resize the Jacobian differentiation configuration on `cache` to match a changed state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference configs for the new size.
-Use the differentiation settings of the algorithm that owns the cache.
+Resize the Jacobian differentiation configuration on `cache` to match a changed state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference configs for the new size with the backend of `alg`.
+By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
 """
-function resize_jac_config!(cache, integrator)
+function resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
     if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
-        alg = cache_algorithm(integrator, cache)
         uf = cache.uf
         uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
 
@@ -402,14 +401,13 @@ function resize_jac_config!(cache, integrator)
 end
 
 """
-    resize_grad_config!(cache, integrator)
+    resize_grad_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
 
-Resize the time-derivative differentiation configuration on `cache` to match a changed state length.
-Use the differentiation settings of the algorithm that owns the cache.
+Resize the time-derivative differentiation configuration on `cache` to match a changed state length, using the backend of `alg`.
+By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
 """
-function resize_grad_config!(cache, integrator)
+function resize_grad_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
     if !isnothing(cache.grad_config) && !isnothing(cache.grad_config[1])
-        alg = cache_algorithm(integrator, cache)
 
         # for correct FiniteDiff dirs
         autodiff_alg = ADTypes.dense_ad(alg_autodiff(alg))
