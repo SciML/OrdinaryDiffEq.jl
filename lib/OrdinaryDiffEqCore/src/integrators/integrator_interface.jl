@@ -89,7 +89,8 @@ function SciMLBase.reeval_internals_due_to_modification!(
     end
 
     integrator.derivative_discontinuity = false
-    return integrator.reeval_fsal = true
+    integrator.reeval_fsal = true
+    return
 end
 
 @inline function SciMLBase.get_du(integrator::ODEIntegrator)
@@ -185,7 +186,8 @@ function SciMLBase.derivative_discontinuity!(integrator::ODEIntegrator, bool::Bo
     # A plain assignment: a callback may freely set false. The order-independent
     # any-true-wins merge across simultaneous callbacks is handled by the per-callback
     # verdict folding in apply_callback! / apply_discrete_callback!.
-    return integrator.derivative_discontinuity = bool
+    integrator.derivative_discontinuity = bool
+    return
 end
 
 function get_proposed_dt(integrator::ODEIntegrator)
@@ -481,7 +483,8 @@ end
 
 function terminate!(integrator::ODEIntegrator, retcode = ReturnCode.Terminated)
     integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, retcode)
-    return integrator.opts.tstops.valtree = typeof(integrator.opts.tstops.valtree)()
+    integrator.opts.tstops.valtree = typeof(integrator.opts.tstops.valtree)()
+    return
 end
 
 const EMPTY_ARRAY_OF_PAIRS = Pair[]
@@ -627,6 +630,13 @@ function SciMLBase.reinit!(
 
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
+    integrator.tspan_end = tspan[2]
+    integrator.saveat_active = saveat
+    if integrator.opts.save_end_user === nothing
+        integrator.opts.save_end = integrator.opts.save_everystep ||
+            isempty(saveat) || saveat isa Number ||
+            tspan[2] in saveat
+    end
     reinit_tstops!(
         tType, integrator.opts.tstops, tstops, d_discontinuities, tspan;
         p = parameter_values(integrator)
@@ -695,6 +705,7 @@ function SciMLBase.reinit!(
         integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Default)
     end
 
+    integrator.callback_finalization_started = false
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end
