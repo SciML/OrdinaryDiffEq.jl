@@ -44,7 +44,12 @@ strict Rosenbrock methods, linear problems, mass-matrix (DAE) problems,
 CompositeAlgorithm, non-adaptive solves, and first iteration.
 """
 function _rosenbrock_jac_reuse_decision(integrator, cache, dtgamma)
-    alg = OrdinaryDiffEqCore.unwrap_alg(integrator, true)
+    return _rosenbrock_jac_reuse_decision_alg(
+        _current_alg(cache, integrator), integrator, cache, dtgamma
+    )::NTuple{2, Bool}
+end
+
+function _rosenbrock_jac_reuse_decision_alg(alg, integrator, cache, dtgamma)
 
     # Non-W-methods always recompute
     if !isWmethod(alg)
@@ -179,6 +184,10 @@ side `linsolve_tmp = fsalfirst + dtd1·dT` on the cache. Skipped when `repeat_st
 is `true`.
 """
 function calc_tderivative!(integrator, cache, dtd1, repeat_step)
+    return _calc_tderivative!(_current_alg(cache, integrator), integrator, cache, dtd1, repeat_step)
+end
+
+function _calc_tderivative!(alg, integrator, cache, dtd1, repeat_step)
     return @inbounds begin
         (; t, dt, uprev, u, f, p) = integrator
         (; du2, fsalfirst, dT, tf, linsolve_tmp) = cache
@@ -190,8 +199,6 @@ function calc_tderivative!(integrator, cache, dtd1, repeat_step)
             else
                 tf.uprev = uprev
                 tf.p = p
-                alg = unwrap_alg(integrator, true)
-
                 autodiff_alg = gpu_safe_autodiff(ADTypes.dense_ad(alg_autodiff(alg)), u)
 
                 # Convert t to eltype(dT) if using ForwardDiff, to make FunctionWrappers work
@@ -233,7 +240,8 @@ Out-of-place counterpart of [`calc_tderivative!`](@ref): compute and return the
 time derivative `∂f/∂t` at the current step.
 """
 function calc_tderivative(integrator, cache)
-    (; t, dt, uprev, u, f, p, alg) = integrator
+    (; t, dt, uprev, u, f, p) = integrator
+    alg = unwrap_alg(integrator, true)
 
     # Time derivative
     if SciMLBase.has_tgrad(f)
@@ -386,6 +394,10 @@ either automatic or finite differencing will be used depending on the `cache`.
 If `next_step`, then it will evaluate the Jacobian at the next step.
 """
 function calc_J!(J, integrator, cache, next_step::Bool = false)
+    return _calc_J!(_current_alg(cache, integrator), integrator, J, cache, next_step)::Nothing
+end
+
+function _calc_J!(alg_member, integrator, J, cache, next_step)
     (; dt, t, uprev, f, p, alg) = integrator
     if next_step
         t = t + dt
@@ -409,7 +421,7 @@ function calc_J!(J, integrator, cache, next_step::Bool = false)
             x = cache.dz
             uf.t = t
             fill!(x, zero(eltype(x)))
-            jacobian!(J, uf, x, du1, integrator, jac_config)
+            _jacobian!(alg_member, integrator, J, uf, x, du1, jac_config)
         end
     else
         if SciMLBase.has_jac(f)
@@ -427,7 +439,7 @@ function calc_J!(J, integrator, cache, next_step::Bool = false)
             if !(p isa SciMLBase.NullParameters)
                 uf.p = p
             end
-            jacobian!(J, uf, uprev, du1, integrator, jac_config)
+            _jacobian!(alg_member, integrator, J, uf, uprev, du1, jac_config)
         end
     end
 
@@ -447,6 +459,10 @@ For user-provided Jacobians, extracts via f.jac(cj=0) and f.jac(cj=1).
 For AD/FD, uses separate wrapper functions.
 """
 function calc_J_dae!(J_u, J_du, integrator, cache)
+    return _calc_J_dae!(_current_alg(cache, integrator), integrator, J_u, J_du, cache)::Nothing
+end
+
+function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
     (; t, uprev, f, p) = integrator
 
     if SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f)
@@ -478,11 +494,20 @@ function calc_J_dae!(J_u, J_du, integrator, cache)
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
         du1 = cache.du1
 
+        # The colorings are fixed to `J`'s stored pattern, so an automatically detected
+        # pattern that grew since `J` was built would be decompressed into the wrong
+        # entries. Fail instead of returning a wrong Jacobian. A partial the check had to
+        # compute uncompressed is already filled and is not differentiated again.
+        # Mirrors `build_J_W`: storage comes from the user's `jac_prototype` or `sparsity`.
+        explicit = integrator.f.jac_prototype !== nothing || integrator.f.sparsity !== nothing
+
         # Compute J_u = dF/du at (du_fixed, uprev)
-        jacobian!(J_u, uf_u, uprev, du1, integrator, jac_config_u)
+        check_pattern_stored(alg_member, uf_u, du1, uprev, J_u, explicit) ||
+            _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
 
         # Compute J_du = dF/d(du) at (du_eval, u_fixed)
-        jacobian!(J_du, uf_du, uf_u.du_fixed, du1, integrator, jac_config_du)
+        check_pattern_stored(alg_member, uf_du, du1, uf_u.du_fixed, J_du, explicit) ||
+            _jacobian!(alg_member, integrator, J_du, uf_du, uf_u.du_fixed, du1, jac_config_du)
     end
 
     integrator.stats.njacs += 1
@@ -827,7 +852,23 @@ function calc_W!(
         W, integrator, nlsolver::Union{Nothing, AbstractNLSolver}, cache, dtgamma,
         repeat_step, newJW = nothing
     )
+    return _calc_W!(
+        _current_alg(cache, integrator), integrator, W, nlsolver, cache, dtgamma,
+        repeat_step, newJW
+    )::NTuple{2, Bool}
+end
+
+function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, newJW)
     (; t, dt, uprev, u, f, p) = integrator
+    # A factorization of a stale-size operator solves only part of the system without erroring.
+    # Matrix states are exempt: a batched operator is smaller than `length(u)`.
+    if W isa WOperator && u isa AbstractVector && mismatched_jac_operator(W.J, length(u))
+        throw(
+            DimensionMismatch(
+                "the jac_prototype operator has size $(size(W.J, 1)) but the state has length $(length(u))"
+            )
+        )
+    end
     lcache = nlsolver === nothing ? cache : nlsolver.cache
     next_step = is_always_new(nlsolver)
     if next_step
@@ -837,7 +878,6 @@ function calc_W!(
 
     (; J) = lcache
     isdae = integrator.alg isa DAEAlgorithm
-    alg = unwrap_alg(integrator, true)
     mass_matrix = nothing
     if !isdae
         mass_matrix = integrator.f.mass_matrix
@@ -907,7 +947,7 @@ function calc_W!(
         elseif W.J !== nothing
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
-                (new_jac && (calc_J!(W.J, integrator, lcache, next_step)))
+                (new_jac && (_calc_J!(alg, integrator, W.J, lcache, next_step)))
             # A linear solver caching a factorization of J across steps needs to know when
             # J moved; `gamma` it can see for itself.
             new_jac && mark_jacobian_updated!(W)
@@ -923,7 +963,7 @@ function calc_W!(
             dae_jac = isnewton(lcache) ? lcache.dae_jacobians : nothing
             if dae_jac !== nothing
                 if new_jac
-                    calc_J_dae!(J, dae_jac.J_du, integrator, lcache)
+                    _calc_J_dae!(alg, integrator, J, dae_jac.J_du, lcache)
                 end
                 if new_W
                     cj = dae_cj(nlsolver, integrator)
@@ -933,13 +973,13 @@ function calc_W!(
                 # Fallback: no separated Jacobians available
                 islin, isode = islinearfunction(integrator)
                 islin ? (J = isode ? f.f : f.f1.f) :
-                    (new_jac && (calc_J!(J, integrator, lcache, next_step)))
+                    (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
                 new_W && copyto!(W, J)
             end
         else
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
-                (new_jac && (calc_J!(J, integrator, lcache, next_step)))
+                (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
             new_W && jacobian2W!(W, mass_matrix, dtgamma, J)
         end
     end
@@ -1033,17 +1073,22 @@ time derivative needed by a Rosenbrock step, honoring Jacobian reuse for W-metho
 Returns whether a fresh `W` was formed. Skips the work on a repeated step.
 """
 function calc_rosenbrock_differentiation!(integrator, cache, dtd1, dtgamma, repeat_step)
+    return _calc_rosenbrock_differentiation!(
+        _current_alg(cache, integrator), integrator, cache, dtd1, dtgamma, repeat_step
+    )::Bool
+end
+
+function _calc_rosenbrock_differentiation!(alg, integrator, cache, dtd1, dtgamma, repeat_step)
     nlsolver = nothing
-    alg = OrdinaryDiffEqCore.unwrap_alg(integrator, true)
     # we need to skip calculating `J` and `W` when a step is repeated
     new_jac = new_W = false
     if !repeat_step
         jac_reuse = get_jac_reuse(cache)
         if isWmethod(alg) && jac_reuse !== nothing
             # W-methods with reuse enabled: use CVODE-inspired reuse logic
-            newJW = _rosenbrock_jac_reuse_decision(integrator, cache, dtgamma)
-            new_jac, new_W = calc_W!(
-                cache.W, integrator, nlsolver, cache, dtgamma, repeat_step, newJW
+            newJW = _rosenbrock_jac_reuse_decision_alg(alg, integrator, cache, dtgamma)
+            new_jac, new_W = _calc_W!(
+                alg, integrator, cache.W, nlsolver, cache, dtgamma, repeat_step, newJW
             )
             jac_reuse.last_step_iter = integrator.iter
             if new_jac
@@ -1054,13 +1099,14 @@ function calc_rosenbrock_differentiation!(integrator, cache, dtd1, dtgamma, repe
             # Strict Rosenbrock, or W-method with reuse disabled (jac_reuse ===
             # nothing). Defer to do_newJW inside calc_W! so that the errorfail
             # branch reuses J across step rejections (matches master).
-            new_jac, new_W = calc_W!(
-                cache.W, integrator, nlsolver, cache, dtgamma, repeat_step
+            new_jac, new_W = _calc_W!(
+                alg, integrator, cache.W, nlsolver, cache, dtgamma, repeat_step,
+                nothing
             )
         end
     end
     # If the Jacobian is not updated, we won't have to update ∂/∂t either.
-    calc_tderivative!(integrator, cache, dtd1, repeat_step || !new_jac)
+    _calc_tderivative!(alg, integrator, cache, dtd1, repeat_step || !new_jac)
     return new_W
 end
 
@@ -1273,6 +1319,17 @@ as-is.
 end
 @inline _dtgamma_prototype(t, dt, ::Type{T}) where {T} = promote(t, dt)[2]
 
+# The stored values of a freshly allocated sparse W are undefined. LinearSolve
+# inspects them at init to decide whether to drop stored zeros, so leaving them
+# uninitialized makes results depend on previous memory contents. Fill with zeros
+# (not ones) so LinearSolve defers that decision until it sees the computed matrix
+# and can still drop stored zeros of an overestimated sparsity pattern.
+function _similar_W(J)
+    W = similar(J)
+    is_sparse(W) && set_all_nzval!(W, zero(eltype(W)))
+    return W
+end
+
 """
     build_J_W(alg, u, uprev, p, t, dt, f, jac_config, ::Type{uEltypeNoUnits}, ::Val{iip}) -> (J, W)
 
@@ -1332,7 +1389,7 @@ function build_J_W(
         W = similar(J)
         if is_sparse(J)
             set_all_nzval!(J, one(eltype(J)))
-            set_all_nzval!(W, one(eltype(W)))
+            set_all_nzval!(W, zero(eltype(W)))
         else
             fill_stored!(J, one(eltype(J)))
             fill_stored!(W, one(eltype(W)))
@@ -1359,12 +1416,10 @@ function build_J_W(
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
                     !isnothing(jac_config) ?
-                        convert.(
-                            eltype(u), sparsity_pattern(jac_config[1])
-                        ) :
+                        jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1394,10 +1449,10 @@ function build_J_W(
         elseif f.jac_prototype === nothing
             if alg_autodiff(alg) isa AutoSparse
                 if isnothing(f.sparsity)
-                    !isnothing(jac_config) ? convert.(eltype(u), sparsity_pattern(jac_config[1])) :
+                    !isnothing(jac_config) ? jac_from_pattern(eltype(u), sparsity_pattern(jac_config[1])) :
                         spzeros(eltype(u), length(u), length(u))
                 elseif eltype(f.sparsity) == Bool
-                    convert.(eltype(u), f.sparsity)
+                    jac_from_pattern(eltype(u), f.sparsity)
                 else
                     f.sparsity
                 end
@@ -1411,14 +1466,14 @@ function build_J_W(
             # DAE W is not built from J - M/(dt·γ) (calc_W returns J or a
             # cj-scaled combination), so no dtgamma promotion applies.
             if IIP
-                similar(J)
+                _similar_W(J)
             elseif J isa StaticMatrix
                 StaticWOperator(J, false)
             else
                 ArrayInterface.lu_instance(J)
             end
         elseif IIP
-            similar(J)
+            _similar_W(J)
         elseif J isa StaticMatrix
             StaticWOperator(J - f.mass_matrix * invdtgamma_prototype, false)
         elseif f.mass_matrix isa MatrixOperator
@@ -1492,27 +1547,52 @@ for alg in [
     end
 end
 
-function resize_J_W!(cache, integrator, i)
+function mismatched_jac_operator(J, n)
+    return J isa AbstractSciMLOperator &&
+        !(J isa Union{JVPCache, SciMLOperators.AbstractSciMLScalarOperator}) &&
+        size(J, 1) != n
+end
+
+# `AbstractSciMLOperator` has a `resize!` fallback that only throws.
+function has_resize_method(op)
+    return which(resize!, Tuple{typeof(op), Int}) !==
+        which(resize!, Tuple{AbstractSciMLOperator, Int})
+end
+
+function resize_J_W!(cache, integrator, i, alg = integrator.alg)
     (isdefined(cache, :J) && isdefined(cache, :W)) || return
 
     (; f) = integrator
 
     if cache.W isa WOperator
-        nf = nlsolve_f(f, integrator.alg)
+        nf = nlsolve_f(f, alg)
         islin = f isa Union{ODEFunction, SplitFunction} && islinear(nf.f)
         if !islin
-            if cache.J isa AbstractSciMLOperator
+            if cache.J isa JVPCache
                 resize_JVPCache!(
-                    cache.J, f, cache.du1, integrator.u, alg_autodiff(integrator.alg)
+                    cache.J, f, cache.du1, integrator.u, alg_autodiff(alg)
                 )
-            elseif f.jac_prototype !== nothing
-                J = similar(f.jac_prototype, i, i)
-                J = MatrixOperator(J; update_func! = f.jac)
+            elseif mismatched_jac_operator(cache.J, i)
+                if has_resize_method(cache.J)
+                    resize!(cache.J, i)
+                elseif integrator.cache isa OrdinaryDiffEqCore.CompositeCache
+                    # Another member may be the only one to run at this length.
+                    return nothing
+                else
+                    throw(
+                        ArgumentError(
+                            "cannot resize a user-supplied $(nameof(typeof(cache.J))) jac_prototype from size $(size(cache.J, 1)) to $i"
+                        )
+                    )
+                end
+            elseif cache.J isa AbstractMatrix && size(cache.J) != (i, i)
+                # `WOperator` reads `J` before the first Jacobian evaluation fills it.
+                cache.J = fill!(similar(cache.J, i, i), false)
             end
             if cache.W.jacvec isa AbstractSciMLOperator
                 resize_JVPCache!(
                     cache.W.jacvec, f, cache.du1, integrator.u,
-                    alg_autodiff(integrator.alg)
+                    alg_autodiff(alg)
                 )
             end
             cache.W = WOperator{SciMLBase.isinplace(integrator.sol.prob)}(
