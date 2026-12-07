@@ -209,10 +209,22 @@ function reinitFBDF!(integrator, cache)
             stald_reset!(cache.stald)
         end
 
-        fill!(ts, zero(eltype(ts)))
-        for h in u_history
+        # A restart has no history: hold `uprev` at nodes `dt` apart behind `t`, so the
+        # order-1 estimate does not depend on the clock and a predictor sees no slope.
+        restart = integrator.iter > 0
+        if restart
+            for i in eachindex(ts)
+                ts[i] = t - (i - 1) * dt
+            end
+        else
+            fill!(ts, zero(eltype(ts)))
+        end
+        for i in eachindex(u_history)
+            h = u_history[i]
             if h isa AbstractArray && ArrayInterface.ismutable(h)
-                fill!(h, zero(eltype(h)))
+                restart ? copyto!(h, uprev) : fill!(h, zero(eltype(h)))
+            elseif restart
+                u_history[i] = uprev
             end
         end
         for h in u_corrector

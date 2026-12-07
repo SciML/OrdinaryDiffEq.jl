@@ -1,7 +1,7 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
 using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
-using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
+using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton, NonlinearSolveAlg
 using RecursiveArrayTools: ArrayPartition
 
 foop = (u, p, t) -> u * p
@@ -332,5 +332,100 @@ end
         @test sol.t[end] == 1.0e3
         @test all(isapprox(u[4], t; rtol = 1.0e-10) for (t, u) in zip(sol.t, sol.u))
         @test all(isapprox(sum(u[1:3]), 1; atol = 1.0e-8) for u in sol.u)
+    end
+end
+
+@testset "d_discontinuities restart the history as a callback does" begin
+    sw = [0.5, 1.0, 1.5, 2.0, 2.5]
+    c(t) = isodd(count(<(t), sw))
+    f!(du, u, p, t) = (du[1] = -3 * u[1] + c(t); nothing)
+    prob = ODEProblem(f!, [0.0], (0.0, 3.0))
+    # On each interval u relaxes exponentially towards c / 3.
+    function exact(t)
+        u, s = 0.0, 0.0
+        for b in [filter(<(t), sw); t]
+            ci = c((s + b) / 2)
+            u = ci / 3 + (u - ci / 3) * exp(-3 * (b - s))
+            s = b
+        end
+        return u
+    end
+    err(sol) = maximum(abs(u[1] - exact(t)) for (t, u) in zip(sol.t, sol.u))
+    cb = DiscreteCallback(
+        (u, t, integrator) -> t in sw, integrator -> nothing; save_positions = (false, false)
+    )
+    for alg in (FBDF(), QNDF(), QNDF2())
+        kw = (; reltol = 1.0e-8, abstol = 1.0e-11, d_discontinuities = sw)
+        sol = solve(prob, alg; kw...)
+        restarted = solve(prob, alg; kw..., callback = cb)
+        @test sol.t == restarted.t
+        @test sol.u == restarted.u
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 3.0
+        @test err(sol) < 1.0e-5
+    end
+    # Same solution with M = m * I and f scaled by m.
+    m = 1.0e-9
+    fm!(du, u, p, t) = (du[1] = m * (-3 * u[1] + c(t)); nothing)
+    fm(u, p, t) = m .* (-3 .* u .+ c(t))
+    for fun in (ODEFunction(fm!; mass_matrix = [m;;]), ODEFunction(fm; mass_matrix = [m;;]))
+        mprob = ODEProblem(fun, [0.0], (0.0, 3.0))
+        for alg in (QNDF2(), QNDF2(nlsolve = NonlinearSolveAlg()))
+            sol = solve(mprob, alg; reltol = 1.0e-8, abstol = 1.0e-11, d_discontinuities = sw)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 3.0
+            @test err(sol) < 1.0e-5
+        end
+    end
+end
+
+@testset "QNDF2 restarts at a discontinuity without a reusable W" begin
+    # 2u' = 2p, so u moves with slope p; at t = 0.5 set u = 4 and flip the slope.
+    f(u, p, t) = [2 * p[]]
+    prob = ODEProblem(ODEFunction(f; mass_matrix = [2.0;;]), [0.0], (0.0, 1.0), Ref(1.0))
+    integ = init(prob, QNDF2(nlsolve = NonlinearSolveAlg()); dt = 0.125, adaptive = false)
+    for _ in 1:4
+        step!(integ)
+    end
+    integ.u = [4.0]
+    integ.p[] = -1.0
+    derivative_discontinuity!(integ, true)
+    step!(integ)
+    @test integ.u[1] ≈ 3.875 atol = 1.0e-12
+    solve!(integ)
+    @test integ.u[1] ≈ 3.5 atol = 1.0e-12
+end
+
+@testset "FBDF restart error estimate does not depend on the clock" begin
+    # u' = g(t) with a kink at T; u(T + 0.125) = 0.1875 whatever the time origin.
+    for (t0, T) in ((0.0, 2.0), (1000.0, 1002.0))
+        g(t) = t > T ? 1 + 8(t - T) : 0.0
+        prob = ODEProblem((u, p, t) -> g(t), 0.0, (t0, T + 0.125))
+        dprob = DAEProblem((du, u, p, t) -> du .- g(t), [0.0], [0.0], (t0, T + 0.125); differential_vars = [true])
+        for (pr, alg) in ((prob, FBDF()), (dprob, DFBDF()))
+            sol = solve(pr, alg; d_discontinuities = [T])
+            @test sol.retcode == ReturnCode.Success
+            @test abs(first(sol.u[end]) - 0.1875) < 1.0e-5
+        end
+        # u' = 0 then 1 after a callback at T: the restart step is exact.
+        cb = DiscreteCallback((u, t, i) -> t == T, i -> nothing)
+        sol = solve(
+            ODEProblem((u, p, t) -> t <= T ? 0.0 : 1.0, 0.0, (t0, T + 0.125)), FBDF();
+            callback = cb, tstops = [T], dt = 0.125, dtmax = 0.125, abstol = 1.0e-4, reltol = 1.0e-3
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ 0.125 atol = 1.0e-10
+    end
+    # Out-of-place DFBDF reads its order before the reset; the restarted history must
+    # not hand its predictor a slope. u(3) = 1 + (2^2 - 1^2) / 4 = 1.75, both directions.
+    for (tspan, h, g) in (
+            ((1.0, 3.0), 1.0, t -> t <= 2 ? 0.0 : (t - 1) / 2),
+            ((3.0, 1.0), -1.0, t -> t >= 2 ? 0.0 : (t - 3) / 2),
+        )
+        prob = DAEProblem((du, u, p, t) -> du .- g(t), [0.0], [1.0], tspan; differential_vars = [true])
+        cb = DiscreteCallback((u, t, i) -> t == 2.0, i -> nothing; save_positions = (false, false))
+        sol = solve(prob, DFBDF(); callback = cb, tstops = [2.0], dt = h, dtmax = 1.0, abstol = 1.0e-6, reltol = 1.0e-3)
+        @test sol.retcode == ReturnCode.Success
+        @test first(sol.u[end]) ≈ 1.75 atol = 1.0e-4
     end
 end
