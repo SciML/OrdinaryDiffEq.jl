@@ -493,7 +493,7 @@ end
                 all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
             # du is already correct from previous stage
         else
-            t_stage = isone(c[stage]) ? OrdinaryDiffEqCore.step_endpoint_time(integrator) : t + c[stage] * dt
+            t_stage = isone(c[stage]) ? OrdinaryDiffEqCore.step_end_time(integrator, t + dt) : t + c[stage] * dt
             du = f(u, p, t_stage)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
@@ -795,7 +795,7 @@ end
     for stage in 2:length(ks)
         _stage_accum!(u, uprev, A, ks, stage)
 
-        t_stage = isone(c[stage]) ? OrdinaryDiffEqCore.step_endpoint_time(integrator) : t + c[stage] * dt
+        t_stage = isone(c[stage]) ? OrdinaryDiffEqCore.step_end_time(integrator, t + dt) : t + c[stage] * dt
         stage_limiter!(u, integrator, p, t_stage)
         # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
         # (Rosenbrock4 methods: stage 4 reuses du from stage 3)

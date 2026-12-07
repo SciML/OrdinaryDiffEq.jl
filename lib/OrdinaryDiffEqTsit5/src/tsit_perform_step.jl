@@ -150,7 +150,7 @@ end
     k4 = f(uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3), p, t + c3 * dt)
     k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
     g6 = uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-    t_end = OrdinaryDiffEqCore.step_endpoint_time(integrator)
+    t_end = OrdinaryDiffEqCore.step_end_time(integrator, t + dt)
     k6 = f(g6, p, t_end)
     u = uprev + dt * (a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6)
     integrator.fsallast = f(u, p, t_end)
@@ -229,7 +229,7 @@ end
         a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 +
             a65 * k5
     )
-    t_end = OrdinaryDiffEqCore.step_endpoint_time(integrator)
+    t_end = OrdinaryDiffEqCore.step_end_time(integrator, t + dt)
     stage_limiter!(tmp, integrator, p, t_end)
     f(k6, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
