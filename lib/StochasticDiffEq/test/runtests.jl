@@ -49,6 +49,9 @@ const is_APPVEYOR = Sys.iswindows() && haskey(ENV, "APPVEYOR")
         @time @safetestset "Noise Type Tests" begin
             include("noise_type_test.jl")
         end
+        @time @safetestset "ReverseDiff Default Noise Tests" begin
+            include("reversediff_default_noise_test.jl")
+        end
         @time @safetestset "Mass matrix tests" begin
             include("mass_matrix_tests.jl")
         end

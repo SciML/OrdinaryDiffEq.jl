@@ -1,11 +1,13 @@
 module DiffEqBaseCUDAExt
 
-using DiffEqBase, CUDA
+import DiffEqBase
+import SciMLBase
+import CUDA: CuArray
 
 function DiffEqBase.ODE_DEFAULT_NORM(
         u::CuArray{T}, t
     ) where {T <: Union{AbstractFloat, Complex}}
-    return sqrt(sum(DiffEqBase.sse, u; init = DiffEqBase.sse(zero(T))) / DiffEqBase.totallength(u))
+    return sqrt(sum(SciMLBase.sse, u; init = SciMLBase.sse(zero(T))) / SciMLBase.totallength(u))
 end
 
 end
