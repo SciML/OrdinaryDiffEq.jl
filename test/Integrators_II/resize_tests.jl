@@ -259,6 +259,19 @@ runSim(Rosenbrock23(autodiff = AutoFiniteDiff()))
     @test length(integrator.u) == 2
 end
 
+# On Julia 1.10, `zero` of a `Vector{Vector{Float64}}` throws, so the outer type defines its own.
+struct Blocks <: AbstractVector{Vector{Float64}}
+    data::Vector{Vector{Float64}}
+end
+Base.size(u::Blocks) = size(u.data)
+Base.getindex(u::Blocks, i::Int) = u.data[i]
+Base.setindex!(u::Blocks, x, i::Int) = (u.data[i] = x)
+function Base.similar(::Blocks, ::Type{Vector{Float64}}, dims::Dims{1})
+    return Blocks(Vector{Vector{Float64}}(undef, dims))
+end
+Base.zero(u::Blocks) = Blocks(map(zero, u.data))
+Base.resize!(u::Blocks, n::Integer) = (resize!(u.data, n); u)
+
 @testset "resize! with nested vector state" begin
     function rhs!(du, u, p, t)
         for j in eachindex(u)
@@ -268,19 +281,20 @@ end
     end
 
     i = init(
-        ODEProblem(rhs!, [[1.0, 2.0], [3.0, 4.0]], (0.0, 1.0)), Euler();
+        ODEProblem(rhs!, Blocks([[1.0, 2.0], [3.0, 4.0]]), (0.0, 1.0)), Euler();
         dt = 0.125, save_everystep = false, internalnorm = (x, t) -> norm(x)
     )
     step!(i)
     resize!(i, 3)
     for c in SciMLBase.full_cache(i)
-        if c isa Vector{Vector{Float64}} && !isassigned(c, 3)
+        if c isa Blocks && !isassigned(c, 3)
             c[3] = zeros(3)
         end
     end
     i.u[3] = [5.0, 6.0, 7.0]
     derivative_discontinuity!(i, true)
     solve!(i)
+    @test i.u isa Blocks
     @test i.sol.retcode == ReturnCode.Success
     @test i.u == [[2.0, 3.0], [4.0, 5.0], [5.875, 6.875, 7.875]]
 end
