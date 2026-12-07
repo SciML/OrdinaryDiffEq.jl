@@ -482,11 +482,13 @@ end
 
 Apply the integrator's κ/η criterion to each iteration of a complete no-init Newton solve.
 The weighted Newton correction `ndz` must satisfy `ndz < 1e-5` on the first iteration.
-Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`. At the
-rounding limit, two successive updates can also certify convergence if each is within
-tolerance and every component is at rounding level: it moves by at most eight ulps of the
-Newton iterate, or by at most eight ulps of the physical stage while its recomputed
-correction, mapped to the stage, is under half an ulp of the stage.
+Later iterations converge when `θ = ndz/ndzprev < 1` and `θ/(1 - θ)⋅ndz < κ`.
+
+At the rounding limit, two successive updates also certify convergence if each correction
+is within tolerance, every component moves by at most eight ulps of the Newton iterate or of
+the physical stage, and each component either has a correction under half an ulp of one of
+them or a residual that has changed sign during the run of such updates. A correction that
+reverses while its residual keeps one sign does not certify.
 
 The displacement estimates the correction when half an ulp of the iterate is under 1% of
 the displacement in the weighted norm. Near the rounding limit, `correction(fu, uprev)`
@@ -510,6 +512,7 @@ function CommonSolve.init(
     )
     mode.owner.inner_ndzprev = -one(mode.owner.inner_ndzprev)
     mode.owner.inner_roundoff = false
+    mode.owner.inner_rounding_run = false
     return StageConvergenceCache(mode)
 end
 
@@ -524,13 +527,19 @@ function (cache::StageConvergenceCache)(fu, u, uprev)
     stage_spacing = eps.(stage)
     stage_rounding = abs.(stage .- norm.stage_state(uprev)) .<= 8 .* stage_spacing
     candidate = all(increment_rounding .| stage_rounding)
+    if candidate
+        owner.inner_fusign = owner.inner_rounding_run ?
+            ifelse.(sign.(fu) .== owner.inner_fusign, owner.inner_fusign, zero.(owner.inner_fusign)) :
+            sign.(fu)
+    end
+    owner.inner_rounding_run = candidate
     ndz, at_roundoff = if !candidate && weighted_norm(spacing) <= disp / 50
         disp, false
     else
         δ = correction(fu, uprev)
-        unrepresentable = abs.(norm.stage_gain .* δ) .<= stage_spacing ./ 2
-        weighted_norm(δ),
-            candidate && all(increment_rounding .| (stage_rounding .& unrepresentable))
+        rounds_away = (abs.(δ) .<= spacing ./ 2) .|
+            (abs.(norm.stage_gain .* δ) .<= stage_spacing ./ 2)
+        weighted_norm(δ), candidate && all(rounds_away .| iszero.(owner.inner_fusign))
     end
     ndzprev = owner.inner_ndzprev
     prev_roundoff = owner.inner_roundoff
@@ -636,6 +645,12 @@ function noinit_termination_kwargs(nlsolver, integrator, stage_state, residual =
     return (; termination_condition = mode)
 end
 
+# Two successful `StageConvergenceMode` solves that agree within tolerance certify the stage;
+# `nlsolve!`'s rate between them would only compare their rounding noise.
+function settled_ndz(ndz, nlsolver, has_stage_mode)
+    return has_stage_mode && nlsolver.iter > 1 && ndz <= one(ndz) ? zero(ndz) : ndz
+end
+
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
@@ -656,6 +671,7 @@ end
 
     stage_state = stage_state_map(tmp, γ, method, integrator)
     nlcache = nlsolver.cache.cache
+    has_stage_mode = false
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
         if integrator.f isa DAEFunction
@@ -663,14 +679,17 @@ end
         else
             nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
         end
+        termination = noinit_termination_kwargs(
+            nlsolver, integrator, stage_state, (nlcache.prob.f, nlp_params)
+        )
         innersol = solve(
             NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
-            conditioning_kwargs(cache)...,
-            noinit_termination_kwargs(nlsolver, integrator, stage_state, (nlcache.prob.f, nlp_params))...
+            conditioning_kwargs(cache)..., termination...
         )
         if !SciMLBase.successful_retcode(innersol.retcode)
             return convert(eltype(z), Inf)
         end
+        has_stage_mode = !isempty(termination)
         active_u = innersol.u
         cache.stalled = false
     else
@@ -714,7 +733,7 @@ end
     if has_special_newton_error(integrator.alg)
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
-    return ndz
+    return settled_ndz(ndz, nlsolver, has_stage_mode)
 end
 
 @muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator)
@@ -727,6 +746,7 @@ end
     innersol = nothing
     fnorm_prev = nothing
     γΔt = nothing
+    has_stage_mode = false
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
         # time: `solve!` runs the complete inner solve and its returned solution is the only
@@ -741,7 +761,9 @@ end
         # from the predictor stored by `initialize!` would reproduce the previous solve, so the
         # second outer iteration would always see a zero displacement and accept. An inner solve
         # without the mode stops on its own criterion regardless, so it keeps the predictor start.
-        if nlstep_data === nothing && stage_convergence_correction(nlsolver, nothing) !== nothing
+        has_stage_mode = nlstep_data === nothing &&
+            stage_convergence_correction(nlsolver, nothing) !== nothing
+        if has_stage_mode
             stage_state = stage_state_map(tmp, γ, method, integrator)
             SciMLBase.reinit!(
                 nlcache, copy(z); noinit_termination_kwargs(nlsolver, integrator, stage_state)...
@@ -846,7 +868,7 @@ end
     if has_special_newton_error(integrator.alg)
         ndz *= error_constant(integrator, alg_order(integrator.alg))
     end
-    ndz
+    return settled_ndz(ndz, nlsolver, has_stage_mode)
 end
 
 """

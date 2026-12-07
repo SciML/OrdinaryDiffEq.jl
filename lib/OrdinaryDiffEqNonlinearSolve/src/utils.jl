@@ -969,7 +969,7 @@ function build_nlsolver(
                 dz,
                 est_linsolve,
                 zero(tstep), true, t, false, precondition, postcondition,
-                -one(uTolType), false
+                -one(uTolType), false, sign.(z), false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1206,7 +1206,7 @@ function build_nlsolver(
                 W_ref === nothing ? nothing : uf,
                 nothing, nothing, nothing, nothing, nothing,
                 zero(tstep), true, t, false, precondition, postcondition,
-                -one(uTolType), false
+                -one(uTolType), false, sign.(z), false
             )
         else
             # Build separated DAE Jacobian cache if applicable

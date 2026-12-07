@@ -25,6 +25,14 @@ using Test
     end
 end
 
+@testset "agreeing no-init solves certify the stage" begin
+    settled_ndz = OrdinaryDiffEqNonlinearSolve.settled_ndz
+    @test settled_ndz(0.5, (; iter = 2), true) == 0
+    @test settled_ndz(2.0, (; iter = 2), true) == 2
+    @test settled_ndz(0.5, (; iter = 1), true) == 0.5
+    @test settled_ndz(0.5, (; iter = 2), false) == 0.5
+end
+
 prob_scalar = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
 
 @testset "no-init Newton state types" begin
@@ -68,17 +76,23 @@ end
         (sol.retcode == ReturnCode.Success && sol.t[end] == 1 && abs(residual(sol.u[end])) ≤ 1 / 128)
 end
 
-# The same cycle in Float32 at `u ≈ 1`: each update moves the stage four ulps, so its
-# correction is resolved even though the stage moves at rounding level.
-@testset "resolved Float32 Newton cycle ($(typeof(u0)))" for u0 in (1.0f0, Float32[1])
-    h = 4eps(1.0f0)
+# The same cycle in Float32 about `c`: updates of a few ulps (`h`) are still resolved
+# corrections. The two-component case adds a component at its rounding limit.
+@testset "resolved Float32 Newton cycle ($(typeof(u0)), c = $c)" for (u0, c, h) in (
+        (1.0f0, 1.0f0, 4eps(1.0f0)),
+        (Float32[1], 1.0f0, 4eps(1.0f0)),
+        (Float32[1, 1], -0.125f0, 4eps(-1.125f0)),
+    )
     a = Float32((128^2 - 128 + 1) / (128^2 * 127^2))
     r(q) = 1 - q + q^2 - a * q^2 * (q - 1)^2
-    f(u, p, t) = @. u - 1.0f0 - h * r((u - 1.0f0) / h)
+    cycle(u) = u - 1.0f0 - h * r((u - c) / h)
+    mixed = length(u0) == 2
+    f(u, p, t) = mixed ? [1.001f0 - u[1], cycle(u[2])] : cycle.(u)
+    predictor = mixed ? (uprev, p, t, dt) -> Float32[1, c] : nothing
     abstol, reltol = 1.0f-8, 1.0f-6
     sol = solve(
         ODEProblem(f, u0, (0.0f0, 1.0f0)),
-        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson(); predictor));
         dt = 1.0f0, adaptive = false, abstol, reltol
     )
     function bracket(lo, hi)
@@ -86,10 +100,10 @@ end
             mid = (lo + hi) / 2
             sign(r(big(mid))) == sign(r(big(lo))) ? (lo = mid) : (hi = mid)
         end
-        return 1 + h * (lo + hi) / 2
+        return c + h * (lo + hi) / 2
     end
     roots = (bracket(-1000.0, 0.0), bracket(1.0, 1000.0))
-    u = only(sol.u[end])
+    u = last(sol.u[end])
     @test sol.retcode == ReturnCode.ConvergenceFailure ||
         sol.retcode == ReturnCode.Success && sol.t[end] == 1 &&
         minimum(abs(u - root) / (abstol + reltol * max(1, abs(u))) for root in roots) ≤ 1
@@ -110,10 +124,15 @@ end
     @test abs(only(sol.u[end]) - root) ≤ abstol + reltol * abs(root)
 end
 
-# `u' = b - λu`, so the stage from `u₀ = 1` with `h = 1` is `(1 + b)/(1 + λ)`. With two
-# components, the first is at physical-stage rounding and the second at increment rounding.
-@testset "near-equilibrium Float32 rounding ($(length(b)) components, $iip)" for
-    (b, λ) in (([1.001f0], [1.0f0]), ([1.001f0, -1.1f0], [1.0f0, 0.5f0])), iip in (true, false)
+# `u' = b - λu`, so the stage from `u₀ = 1` is `(1 + h⋅b)/(1 + h⋅λ)`, reached only up to the
+# rounding error of the residual.
+λ8 = 1 .+ (0:7) ./ 8.0f0
+b8 = λ8 .* (0.99f0 .+ 0.02f0 .* mod.((1:8) .* 0.618f0, 1))
+@testset "near-equilibrium Float32 rounding ($(length(b)) components, h = $h, $iip)" for
+    (b, λ, h) in (
+            ([1.001f0], [1.0f0], 1.0f0), ([1.001f0, -1.1f0], [1.0f0, 0.5f0], 1.0f0),
+            ([1.49f0], [1.5f0], 2.0f0), (b8, λ8, 2.0f0),
+        ), iip in (true, false)
     f(u, p, t) = b .- λ .* u
     f!(du, u, p, t) = (@. du = b - λ * u; nothing)
     jac(u, p, t) = Matrix(Diagonal(-λ))
@@ -122,13 +141,13 @@ end
     abstol, reltol = 1.0f-8, 1.0f-6
     u0 = ones(Float32, length(b))
     sol = solve(
-        ODEProblem(rhs, u0, (0.0f0, 1.0f0)),
+        ODEProblem(rhs, u0, (0.0f0, h)),
         ImplicitEuler(nlsolve = NonlinearSolveAlg(SimpleNewtonRaphson()));
-        dt = 1.0f0, adaptive = false, abstol, reltol
+        dt = h, adaptive = false, abstol, reltol
     )
-    root = (1 .+ Float64.(b)) ./ (1 .+ Float64.(λ))
+    root = (1 .+ h .* Float64.(b)) ./ (1 .+ h .* Float64.(λ))
     @test sol.retcode == ReturnCode.Success
-    @test sol.t[end] == 1.0f0
+    @test sol.t[end] == h
     @test all(abs.(sol.u[end] .- root) .≤ abstol .+ reltol .* max.(abs.(u0), abs.(root)))
 end
 
@@ -446,9 +465,11 @@ end
 mutable struct ZeroCorrectionOwner
     inner_ndzprev::Float64
     inner_roundoff::Bool
+    inner_fusign::Vector{Float64}
+    inner_rounding_run::Bool
 end
 @testset "stationary roundoff" begin
-    owner = ZeroCorrectionOwner(-1.0, false)
+    owner = ZeroCorrectionOwner(-1.0, false, [0.0], false)
     norm_w = OrdinaryDiffEqNonlinearSolve.StageDisplacementNorm(
         identity, true, [3.0], 1.0e-12, 1.0e-12, (x, t) -> norm(x), 0.0
     )
