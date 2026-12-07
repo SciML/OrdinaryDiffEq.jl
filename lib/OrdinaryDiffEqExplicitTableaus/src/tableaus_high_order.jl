@@ -6350,7 +6350,7 @@ function Feagin14(::Type{T} = BigFloat, ::Type{T_time} = T) where {T, T_time}
 end
 
 """
-MSRK10()
+    MSRK10()
 
 Misha Stepanov's explicit 15-stage Runge-Kutta method of order 10 with an embedded
 order-8 estimator. Reference: Misha Stepanov, "On Runge-Kutta methods of order 10",
