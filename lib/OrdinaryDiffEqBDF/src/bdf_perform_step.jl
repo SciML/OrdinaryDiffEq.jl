@@ -1307,7 +1307,9 @@ function perform_step!(
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
     ) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, u, f, p, uprev) = integrator
+    OrdinaryDiffEqCore.fix_representable_dt!(integrator) || return nothing
+    dt = integrator.dt
 
     tdt = t + dt
     k = order
@@ -1323,7 +1325,9 @@ function perform_step!(
         end
         u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     else
-        u₀ = u
+        # First step after a (re)start. `integrator.u` is not reset on a rejected step,
+        # so it may hold the rejected trial solution: predict from `uprev`.
+        u₀ = uprev
     end
     markfirststage!(nlsolver)
 
@@ -1380,9 +1384,13 @@ function perform_step!(
         end
     end
 
-    terkp1 = (u - u₀)
-    for j in 1:(k + 1)
-        terkp1 *= j * dt / (tdt - ts[j])
+    if _fbdf_use_first_step_estimate(integrator, cache)
+        terkp1 = _fbdf_first_step_terkp1(integrator, u)
+    else
+        terkp1 = (u - u₀)
+        for j in 1:(k + 1)
+            terkp1 *= j * dt / (tdt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)
@@ -1552,7 +1560,9 @@ function perform_step!(
     ) where {max_order}
     reinitFBDF!(integrator, cache)
     (; ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, u, f, p, uprev) = integrator
+    OrdinaryDiffEqCore.fix_representable_dt!(integrator) || return nothing
+    dt = integrator.dt
 
     k = order
     tdt = t + dt
@@ -1567,7 +1577,9 @@ function perform_step!(
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     else
-        @.. broadcast = false u₀ = u
+        # First step after a (re)start. `integrator.u` is not reset on a rejected step,
+        # so it may hold the rejected trial solution: predict from `uprev`.
+        @.. broadcast = false u₀ = uprev
     end
     markfirststage!(nlsolver)
     @.. broadcast = false nlsolver.z = u₀
@@ -1614,9 +1626,14 @@ function perform_step!(
     end
 
     #for terkp1, we could use corrector and predictor to make an estimation.
-    @.. broadcast = false terkp1_tmp = (u - u₀)
-    for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
+    if _fbdf_use_first_step_estimate(integrator, cache)
+        _fbdf_first_step_terkp1!(integrator, cache)
+        integrator.force_stepfail && return
+    else
+        @.. broadcast = false terkp1_tmp = (u - u₀)
+        for j in 1:(k + 1)
+            @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)

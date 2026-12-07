@@ -40,6 +40,8 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "BDF Time Reversal Tests" include("bdf_time_reversal_tests.jl")
     @time @safetestset "FBDF Time Filter Tests" include("fbdf_time_filter_tests.jl")
     @time @safetestset "FBDF Filter Regression Tests" include("fbdf_filter_regression_tests.jl")
+    @time @safetestset "FBDF Step-Size Tests" include("fbdf_stepsize_tests.jl")
+    @time @safetestset "FBDF Start-up Tests" include("fbdf_startup_tests.jl")
     @time @safetestset "Nordsieck BDF Tests" include("nordsieck_tests.jl")
     @time @safetestset "LHL Factorization Tests" include("lhl_factorization_tests.jl")
 end
@@ -52,4 +54,5 @@ if (TEST_GROUP == "QA" || TEST_GROUP == "ALL") && isempty(VERSION.prerelease)
     @time @safetestset "Allocation Tests" include("qa/allocation_tests.jl")
     @time @safetestset "JET Tests" include("qa/jet.jl")
     @time @safetestset "Aqua" include("qa/qa.jl")
+    @time @safetestset "Registry Dependencies" include("qa/registry_dependencies.jl")
 end
