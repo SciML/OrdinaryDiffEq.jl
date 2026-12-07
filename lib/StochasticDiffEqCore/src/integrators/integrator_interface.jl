@@ -48,7 +48,7 @@ function resize_noise!(integrator, cache, bot_idx, i)
         if alg_needs_extra_process(integrator.alg)
             resize!(c[3], i)
         end
-        if i >= bot_idx # fill in rands
+        if i >= bot_idx && isinplace(integrator.W) # fill in rands
             fill_new_noise_caches!(integrator, c, c[1], bot_idx:i)
         end
     end
@@ -57,7 +57,7 @@ function resize_noise!(integrator, cache, bot_idx, i)
         if alg_needs_extra_process(integrator.alg)
             resize!(c[3], i)
         end
-        if i >= bot_idx # fill in rands
+        if i >= bot_idx && isinplace(integrator.W) # fill in rands
             fill_new_noise_caches!(integrator, c, c[1], bot_idx:i)
         end
     end
@@ -82,8 +82,10 @@ function resize_noise!(integrator, cache, bot_idx, i)
         integrator.W.curZ[end] = zero(eltype(integrator.u))
     end
     return if i >= bot_idx # fill in rands
+        fill!(@view(integrator.W.dW[bot_idx:i]), zero(eltype(integrator.u)))
         fill!(@view(integrator.W.curW[bot_idx:i]), zero(eltype(integrator.u)))
         if alg_needs_extra_process(integrator.alg)
+            fill!(@view(integrator.W.dZ[bot_idx:i]), zero(eltype(integrator.u)))
             fill!(@view(integrator.W.curZ[bot_idx:i]), zero(eltype(integrator.u)))
         end
     end
@@ -123,8 +125,9 @@ Used by [`resize_noise!`](@ref) and [`addat_noise!`](@ref) whenever the state gr
 end
 
 function resize_non_user_cache!(integrator::SDEIntegrator, cache, i)
-    bot_idx = length(integrator.u) + 1
     if is_diagonal_noise(integrator.sol.prob)
+        # `u` is already resized here, so `W.dW` holds the old noise dimension
+        bot_idx = length(integrator.W.dW) + 1
         resize_noise!(integrator, cache, bot_idx, i)
         for c in rand_cache(integrator)
             c !== nothing && resize!(c, i)
