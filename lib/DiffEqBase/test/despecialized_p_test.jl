@@ -1,4 +1,5 @@
 using DiffEqBase
+using ForwardDiff
 using SciMLBase
 using SymbolicIndexingInterface: SymbolCache
 using Test
@@ -247,6 +248,49 @@ end
     @test_throws "at most one parameter wrapper" DiffEqBase._invoke_parameter_despecialization(
         collect_args, (wrapped, wrapped)
     )
+end
+
+@testset "repeated DAE promotion preserves widened metadata" begin
+    specialize = Val(SciMLBase.AutoDespecialize)
+    p = DynamicP(0.5)
+    initdata = dynamic_initialization_data(Val(1), p)
+    f = DAEFunction{true, SciMLBase.AutoDespecialize}(
+        DynamicDAEResidual{1}(); jac_prototype = zeros(Float32, 1, 1),
+        initialization_data = initdata
+    )
+    u = [1.0]
+    du = [0.25]
+    t = 0.0
+    for forwarddiff in (Val(false), Val(true))
+        @testset "ForwardDiff promotion = $forwarddiff" begin
+            once, p_once = DiffEqBase.promote_f(f, specialize, u, p, t, forwarddiff)
+            twice, p_twice = DiffEqBase.promote_f(
+                once, specialize, u, p_once, t, forwarddiff
+            )
+            @test once.f isa DiffEqBase.FunctionWrappersWrappers.FunctionWrappersWrapper
+            @test fieldtype(typeof(once), :initialization_data) === Any
+            @test typeof(twice) === typeof(once)
+            @test twice.f === once.f
+            @test twice.initialization_data === initdata
+            @test twice.jac_prototype isa Matrix{Float64}
+
+            for (promoted_f, promoted_p) in ((once, p_once), (twice, p_twice))
+                resid = similar(u)
+                promoted_f(resid, du, u, promoted_p, t)
+                @test resid == [0.75]
+
+                if forwarddiff === Val(true)
+                    Dual = ForwardDiff.Dual{ForwardDiff.Tag{DiffEqBase.OrdinaryDiffEqTag, Float64}}
+                    dual_u = [Dual(1.0, 2.0)]
+                    dual_du = [Dual(0.25, 3.0)]
+                    dual_resid = similar(dual_u)
+                    promoted_f(dual_resid, dual_du, dual_u, promoted_p, t)
+                    @test ForwardDiff.value(only(dual_resid)) == 0.75
+                    @test ForwardDiff.partials(only(dual_resid))[1] == 4.0
+                end
+            end
+        end
+    end
 end
 
 # An algorithm that does not use ForwardDiff selects the single-signature wrapping path
