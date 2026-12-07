@@ -5,7 +5,7 @@ import ODEProblemLibrary: prob_ode_linear,
     prob_ode_2Dlinear,
     prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear
 import LinearSolve
-import ReverseDiff
+import ForwardDiff, ReverseDiff
 
 if isempty(VERSION.prerelease)
     using Enzyme
@@ -833,4 +833,20 @@ end
 
     gradient = ReverseDiff.gradient(tracked_loss, [1.0, 0.0, 9.81])
     @test gradient ≈ [1.0, 1.2, -0.22]
+end
+
+@testset "OOP stage solves with a real W and wider state eltype: $(nameof(typeof(alg)))" for alg in
+    (Rosenbrock23(), Rosenbrock32(), Rodas5P())
+
+    A = [-1.0 0.0; 0.0 -2.0]
+    func = ODEFunction{false}(
+        (u, p, t) -> A * u; jac = (u, p, t) -> A, tgrad = (u, p, t) -> zero(u)
+    )
+    final_state(u0) = solve(
+        ODEProblem(func, u0, (0.0, 1.0)), alg; abstol = 1.0e-10, reltol = 1.0e-10
+    ).u[end]
+
+    u0 = [1.0 + 1.0im, 2.0 - 1.0im]
+    @test final_state(u0) ≈ exp(A) * u0 rtol = 1.0e-6
+    @test ForwardDiff.jacobian(final_state, [1.0, 2.0]) ≈ exp(A) rtol = 1.0e-6
 end
