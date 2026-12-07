@@ -42,6 +42,7 @@ import LinearSolve
 import ForwardDiff: ForwardDiff
 using ForwardDiff: Dual
 import OrdinaryDiffEqCore
+using OrdinaryDiffEqCore: step_end_time
 
 import SciMLOperators: islinear, AbstractSciMLOperator, MatrixOperator,
     mark_jacobian_updated!
@@ -74,6 +75,14 @@ import OrdinaryDiffEqDifferentiation: update_W!, is_always_new, build_uf, build_
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse
 import StaticArraysCore: StaticArray
+
+# Time of the stage at fraction `c` of the current step. A stage at the end of a step
+# that lands on a tstop is evaluated at the tstop itself, which `t + dt` can miss by
+# a rounding error.
+@inline function _stage_time(integrator, t, c, dt)
+    tstage = t + c * dt
+    return isone(c) ? oftype(tstage, step_end_time(integrator, tstage)) : tstage
+end
 
 include("type.jl")
 include("utils.jl")
