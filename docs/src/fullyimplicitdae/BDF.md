@@ -6,7 +6,7 @@ CollapsedDocStrings = true
 
 BDF (Backward Differentiation Formula) methods for fully implicit differential-algebraic equations (DAEs) in the form F(du/dt, u, t) = 0. These methods provide robust integration for index-1 DAE systems with fully implicit formulations.
 
-!!! warn "Performance Consideration"
+!!! warning "Performance Consideration"
     
     DFBDF and family have not been made fully efficient yet, and thus Sundials.jl IDA is recommended for production use.
 
