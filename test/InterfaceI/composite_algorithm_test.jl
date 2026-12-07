@@ -179,6 +179,21 @@ end
     @test sol1.u == sol2.u
 end
 
+@testset "Default algorithm takes the initial dt of an active FBDF member" begin
+    function vdps!(du, u, p, t)
+        for i in 1:2:length(u)
+            du[i] = u[i + 1]
+            du[i + 1] = p * ((1 - u[i]^2) * u[i + 1] - u[i])
+        end
+        return nothing
+    end
+    prob = ODEProblem(vdps!, repeat([2.0, 0.0], 30), (0.0, 6.3), 1.0e3)
+    alg = DefaultODEAlgorithm(autodiff = AutoFiniteDiff(), stiffalgfirst = true)
+    integrator = init(prob, alg)
+    @test integrator.cache.current == 5
+    @test integrator.dt == init(prob, FBDF(autodiff = AutoFiniteDiff())).dt
+end
+
 @testset "Out-of-place Rosenbrock member before an explicit one (#4951)" begin
     prob = ODEProblem((u, p, t) -> -1000 .* (u .- cos(t)), [1.0], (0.0, 1.0))
     a = 1.0e6 / (1.0e6 + 1)
