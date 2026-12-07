@@ -65,6 +65,42 @@ prob = ODEProblem(ODEFunction(f, mass_matrix = M), u0, tspan, p)
 sol = solve(prob, Rodas5())
 @test sol.t[end] == 1.0e6
 
+# https://github.com/SciML/OrdinaryDiffEq.jl/issues/5248
+# The initial dt of M u' = f(u) must match that of the equivalent u' = M⁻¹ f(u).
+using SciMLOperators: MatrixOperator
+using StaticArrays: SA, SMatrix
+let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1.0]
+    for alg in (Rodas5P(), Rosenbrock23())
+        ref = init(ODEProblem((u, p, t) -> -u / 2, u0, (0.0, 1.0)), alg).dt
+        for M in (Matrix(2.0I, 2, 2), Diagonal([2.0, 2.0]), MatrixOperator(Matrix(2.0I, 2, 2))),
+                fun in (f!, f)
+            integ = init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), alg)
+            @test integ.dt ≈ ref
+            # The solve must not overwrite the FSAL derivative f(u0) with M⁻¹ f(u0)
+            alg isa Rosenbrock23 && @test integ.fsalfirst ≈ -u0
+        end
+    end
+
+    M = [2.0 1.0; 0.0 1.0]
+    A = -inv(M)
+    ref = init(ODEProblem((u, p, t) -> A * u, u0, (0.0, 1.0)), Rodas5P()).dt
+    for fun in (f!, f)
+        @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
+    end
+
+    # Matrix-shaped state: M acts on vec(u)
+    U0 = [1.0 2.0; 3.0 4.0]
+    ref = init(ODEProblem((u, p, t) -> -u / 2, U0, (0.0, 1.0)), Rodas5P()).dt
+    for M in (Diagonal(fill(2.0, 4)), Matrix(2.0I, 4, 4)), fun in (f!, f)
+        @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), U0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
+    end
+
+    s0 = SA[1.0, 1.0]
+    ref = init(ODEProblem((u, p, t) -> -u / 2, s0, (0.0, 1.0)), Rodas5P()).dt
+    prob = ODEProblem(ODEFunction(f; mass_matrix = SMatrix{2, 2}(2.0I)), s0, (0.0, 1.0))
+    @test init(prob, Rodas5P()).dt ≈ ref
+end
+
 # test that dtmin is set based on timespan
 prob = ODEProblem((u, p, t) -> 1.0e20 * sin(1.0e20 * t), 0.1, (0, 1.0e-19))
 @test solve(prob, Tsit5()).retcode == ReturnCode.Success
