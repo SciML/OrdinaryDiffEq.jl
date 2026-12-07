@@ -1,38 +1,28 @@
 module DiffEqBaseReverseDiffExt
 
-using DiffEqBase
-import DiffEqBase: value
+import DiffEqBase
+import SciMLBase
 import ReverseDiff
 import DiffEqBase.ArrayInterface
 
 # Support adaptive with non-tracked time
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::ReverseDiff.TrackedArray, t)
-    return sqrt(sum(abs2, DiffEqBase.value(u)) / length(u))
+    return sqrt(sum(abs2, SciMLBase.value(u)) / length(u))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::AbstractArray{<:ReverseDiff.TrackedReal, N},
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((DiffEqBase.value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(SciMLBase.value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::Array{<:ReverseDiff.TrackedReal, N},
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((DiffEqBase.value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(SciMLBase.value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::ReverseDiff.TrackedReal, t)
-    return abs(DiffEqBase.value(u))
+    return abs(SciMLBase.value(u))
 end
 
 # Support TrackedReal time, don't drop tracking on the adaptivity there
@@ -46,19 +36,13 @@ end
         u::AbstractArray{<:ReverseDiff.TrackedReal, N},
         t::ReverseDiff.TrackedReal
     ) where {N}
-    return sqrt(
-        sum(x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]), zip(u, Iterators.repeated(t))) /
-            length(u)
-    )
+    return sqrt(sum(abs2, u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::Array{<:ReverseDiff.TrackedReal, N},
         t::ReverseDiff.TrackedReal
     ) where {N}
-    return sqrt(
-        sum(x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]), zip(u, Iterators.repeated(t))) /
-            length(u)
-    )
+    return sqrt(sum(abs2, u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::ReverseDiff.TrackedReal,
@@ -69,7 +53,7 @@ end
 
 # `ReverseDiff.TrackedArray`
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -80,7 +64,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -91,7 +75,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -103,7 +87,7 @@ end
 
 # `AbstractArray{<:ReverseDiff.TrackedReal}`
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -120,7 +104,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -134,7 +118,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -148,7 +132,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -162,7 +146,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::SciMLBase.AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,

@@ -1,5 +1,7 @@
 using OrdinaryDiffEqFIRK, DiffEqDevTools, Test, LinearAlgebra
 using SparseArrays
+import LinearSolve
+using LinearSolve: LUFactorization
 using OrdinaryDiffEqTsit5: AutoTsit5
 using ADTypes: AutoFiniteDiff
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_vanderpol, prob_ode_rober
@@ -28,6 +30,62 @@ testTol = 0.5
             # complex scales; on real scales the merged pattern is identical
             @test all(c -> nzrange(W, c) == nzrange(expected, c), axes(W, 2))
             @test rowvals(W) == rowvals(expected)
+        end
+    end
+end
+
+@testset "Sparse FIRK stages with moving Jacobian entries" begin
+    dt = 1 / 8
+    entry(t) = t < dt ? (4, 2) : (1, 3)
+    function jacobian(t)
+        J = spdiagm(-1 => zeros(3), 0 => zeros(4))
+        J[entry(t)...] = 8
+        return J
+    end
+    before, after = jacobian(0), jacobian(dt)
+    positions(A) = findnz(A)[1:2]
+    @test nonzeros(before) == nonzeros(after)
+    @test positions(before) != positions(after)
+
+    function f!(du, u, p, t)
+        row, col = entry(t)
+        fill!(du, 1)
+        du[row] += 8 * (u[col] - t)
+        return nothing
+    end
+    jac!(J, u, p, t) = copyto!(J, t < dt ? before : after)
+    prototype = copy(before)
+    fill!(nonzeros(prototype), 0)
+    prob = ODEProblem(
+        ODEFunction(f!; jac = jac!, jac_prototype = prototype), zeros(4), (0.0, 2dt)
+    )
+    for alg in (RadauIIA3(), RadauIIA5())
+        integ = init(prob, alg; dt, adaptive = false, maxiters = 4)
+        cache = integ.cache
+        W = alg isa RadauIIA3 ? cache.W1 : cache.W2
+        @test positions(W) == positions(prototype)
+        @test all(iszero, nonzeros(W))
+        step!(integ)
+        @test positions(W) == positions(before)
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 2dt
+        @test sol.u[end] ≈ fill(2dt, 4) rtol = 100eps(Float64)
+        @test positions(W) == positions(after)
+
+        tab = cache.tab
+        z = complex(tab.α, tab.β) / dt
+        stages = alg isa RadauIIA3 ? ((cache.linsolve, z),) :
+            ((cache.linsolve1, tab.γ / dt), (cache.linsolve2, z))
+        for (linsolve, shift) in stages
+            A = Matrix(after) - shift * I
+            b = collect(eltype(linsolve.b), 1:4)
+            linsolve.b = b
+            result = LinearSolve.solve!(linsolve)
+            @test result.retcode == ReturnCode.Success
+            x = result.u
+            scale = opnorm(A, Inf) * norm(x, Inf) + norm(b, Inf)
+            @test norm(A * x - b, Inf) <= 50eps(Float64) * scale
         end
     end
 end
@@ -78,6 +136,30 @@ end
         for t in ts
             @test all(isapprox.(sol_sparse(t), sol_dense(t); atol = 1.0e-4))
         end
+    end
+end
+
+@testset "AdaptiveRadau rebuilds stage matrices at an order change" begin
+    n = 50
+    J = spdiagm(
+        -1 => fill(10.0, n - 1), 0 => fill(-100.0, n), 1 => fill(10.0, n - 1)
+    )
+    linear!(du, u, p, t) = mul!(du, J, u)
+    for threading in (false, true)
+        f = ODEFunction(linear!; jac_prototype = copy(J))
+        prob = ODEProblem(f, ones(n), (0.0, 0.1))
+        integ = init(prob, AdaptiveRadau(; threading); abstol = 1.0e-8, reltol = 1.0e-8)
+        for _ in 1:15
+            step!(integ)
+            integ.cache.num_stages == 5 && break
+        end
+        @test integ.cache.num_stages == 5
+        failed_newton = integ.stats.nnonlinconvfail
+        t_before, u_before = integ.t, copy(integ.u)
+        step!(integ)
+        @test integ.stats.nnonlinconvfail == failed_newton
+        exact = exp(Matrix(J) * (integ.t - t_before)) * u_before
+        @test all(isapprox.(integ.u, exact; atol = 1.0e-8))
     end
 end
 
@@ -276,6 +358,18 @@ for iip in (true, false)
     @test SciMLBase.successful_retcode(sol)
 end
 
+@testset "RadauIIA3 in place and out of place transform the tolerance alike" begin
+    vdp!(du, u, p, t) = (du[1] = u[2]; du[2] = 10 * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    vdp(u, p, t) = [u[2], 10 * ((1 - u[1]^2) * u[2] - u[1])]
+    kw = (; reltol = 1.0e-4, abstol = 1.0e-4)
+    iip = solve(ODEProblem(vdp!, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    oop = solve(ODEProblem(vdp, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    @test SciMLBase.successful_retcode(iip)
+    @test SciMLBase.successful_retcode(oop)
+    @test iip.t[end] == oop.t[end] == 10.0
+    @test abs(iip.stats.naccept - oop.stats.naccept) < 0.05 * oop.stats.naccept
+end
+
 @testset "AdaptiveRadau initializes every stage-value slot" begin
     # `integrator.k[3:end]` holds one stage value per possible stage; the extrapolated
     # initial guess reads all `num_stages` of them, so the slots above the starting stage
@@ -300,6 +394,30 @@ end
     @test integ.kshortsize == bare.kshortsize
 end
 
+@testset "AdaptiveRadau dense output across stage-count changes" begin
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t)) .* [1.0, 2.0]
+    for prob in (ODEProblem(f!, [1.0, 2.0], (0.0, 4.0)), ODEProblem(f, [1.0, 2.0], (0.0, 4.0)))
+        sol = solve(prob, AdaptiveRadau(); reltol = 1.0e-8, abstol = 1.0e-10)
+        @test maximum(maximum(abs.(sol(t) - exact(t))) for t in 0:0.01:4) < 1.0e-5
+        @test sol.stats.naccept < 40
+    end
+end
+
+@testset "AdaptiveRadau dense output for mass-matrix DAEs (#5027)" begin
+    # x' = -x + z, 0 = x - 2z  =>  x(t) = exp(-t/2), z(t) = x(t) / 2
+    M = [1.0 0.0; 0.0 0.0]
+    fiip = ODEFunction((du, u, p, t) -> (du[1] = -u[1] + u[2]; du[2] = u[1] - 2u[2]; nothing); mass_matrix = M)
+    foop = ODEFunction((u, p, t) -> [-u[1] + u[2], u[1] - 2u[2]]; mass_matrix = M)
+    for f in (fiip, foop)
+        prob = ODEProblem(f, [1.0, 0.5], (0.0, 5.0))
+        sol = solve(prob, AdaptiveRadau(); reltol = 1.0e-8, abstol = 1.0e-8)
+        @test maximum(abs(sol(t)[1] - exp(-t / 2)) for t in 0:0.01:5) < 1.0e-6
+        @test maximum(abs(sol(t)[2] - exp(-t / 2) / 2) for t in 0:0.01:5) < 1.0e-6
+    end
+end
+
 @testset "AdaptiveRadau Newton tolerance follows the stage count" begin
     prob = prob_ode_rober
     ref = solve(prob, RadauIIA5(); abstol = 1.0e-12, reltol = 1.0e-12, save_everystep = false)
@@ -310,6 +428,10 @@ end
         @test sol.u[end][3] ≈ ref.u[end][3] rtol = 1.0e-7
         @test abs(sum(sol.u[end]) - 1) < 1.0e-8
     end
+    vdp!(du, u, p, t) = (du[1] = u[2]; du[2] = 100 * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    vdp = ODEProblem(vdp!, [2.0, 0.0], (0.0, 2.0))
+    scalar = solve(vdp, AdaptiveRadau(); reltol = 1.0e-6, abstol = 1.0e-7)
+    @test solve(vdp, AdaptiveRadau(); reltol = [1.0e-6, 1.0e-6], abstol = [1.0e-7, 1.0e-7]).u == scalar.u
 end
 
 @testset "FIRK stiff member of an AutoSwitch composite (#4364)" begin
@@ -338,4 +460,113 @@ end
         prob_rober, AutoTsit5(AdaptiveRadau(autodiff = AutoFiniteDiff()); stiffalgfirst = true)
     )
     @test @inferred(OrdinaryDiffEqCore.get_current_adaptive_order(integ.alg.algs[2], integ.cache)) isa Int
+end
+
+@testset "Dense output with extrapolant = :constant" begin
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t)) .* [1.0, 2.0]
+    for prob in (ODEProblem(f!, [1.0, 2.0], (0.0, 4.0)), ODEProblem(f, [1.0, 2.0], (0.0, 4.0))),
+            alg in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau, GaussLegendre)
+
+        sol = solve(prob, alg(extrapolant = :constant); reltol = 1.0e-8, abstol = 1.0e-10, saveat = 0.01)
+        @test maximum(maximum(abs.(u .- exact(t))) for (t, u) in zip(sol.t, sol.u)) < 1.0e-5
+    end
+end
+
+@testset "Dense output of a step the error test rejects" begin
+    # discontinuity searches interpolate the rejected step
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t))
+    for fun in (f!, f), alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau())
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-10, abstol = 1.0e-10)
+        @test all(i -> isassigned(integ.k, i), eachindex(integ.k))
+        for _ in 1:3
+            step!(integ)
+        end
+        set_proposed_dt!(integ, 0.4)
+        OrdinaryDiffEqCore.loopheader!(integ)
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+        @test !integ.force_stepfail
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        (; t, dt, uprev, u, k, cache) = integ
+        interp(θ) = OrdinaryDiffEqCore.ode_interpolant(θ, dt, uprev, u, k, cache, nothing, Val{0}, nothing)
+        @test interp(1.0) == u
+        @test maximum(abs(interp(θ)[1] - exact(t + θ * dt)) for θ in 0.1:0.1:0.9) < 1.0e-2
+        if cache isa OrdinaryDiffEqFIRK.RadauIIA5Cache
+            @test interp(cache.tab.c1) ≈ uprev + cache.z1
+            @test interp(cache.tab.c2) ≈ uprev + cache.z2
+        end
+
+        # PIDController accepts this step with EEst > 1
+        ctrl = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = _ -> 1.25)
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-8, abstol = 1.0e-8, controller = ctrl)
+        while OrdinaryDiffEqCore.get_EEst(integ) <= 1 && integ.t < 4
+            step!(integ)
+        end
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        @test integ(integ.t) ≈ integ.u
+    end
+end
+
+@testset "Out-of-place AdaptiveRadau with a mass matrix" begin
+    M = Diagonal([2.0, 0.5])
+    fiip = ODEFunction((du, u, p, t) -> (du .= [-u[1] + cos(t), -u[2] + u[1]]; nothing); mass_matrix = M)
+    foop = ODEFunction((u, p, t) -> [-u[1] + cos(t), -u[2] + u[1]]; mass_matrix = M)
+    iip = solve(ODEProblem(fiip, [1.0, 0.0], (0.0, 2.0)), AdaptiveRadau(); reltol = 1.0e-8, abstol = 1.0e-10)
+    oop = solve(ODEProblem(foop, [1.0, 0.0], (0.0, 2.0)), AdaptiveRadau(); reltol = 1.0e-8, abstol = 1.0e-10)
+    @test oop.retcode == ReturnCode.Success
+    @test oop.u[end] ≈ iip.u[end] rtol = 1.0e-8
+end
+
+# Solves with `\` and reports `Failure` on call number `fail_at`
+struct FailNthLdiv <: LinearSolve.SciMLLinearSolveAlgorithm
+    calls::Threads.Atomic{Int}
+    fail_at::Int
+end
+FailNthLdiv(fail_at) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at)
+LinearSolve.needs_concrete_A(::FailNthLdiv) = true
+function LinearSolve.SciMLBase.solve!(
+        cache::LinearSolve.LinearCache, alg::FailNthLdiv, args...; kwargs...
+    )
+    n = Threads.atomic_add!(alg.calls, 1) + 1
+    cache.u .= cache.A \ cache.b
+    retcode = n == alg.fail_at ? ReturnCode.Failure : ReturnCode.Success
+    return LinearSolve.SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
+end
+
+@testset "In-place FIRK rejects the step when the linear solve fails (#4997)" begin
+    # ∂w'/∂c = -Inf at c = 0, so W is non-finite and LU reports a failed factorization
+    function f!(du, u, p, t)
+        d, c, w = u
+        du[1] = -d
+        du[2] = d - c
+        du[3] = -(c < 0 ? NaN : c^0.1) - w
+        return nothing
+    end
+    prob = ODEProblem(f!, [1.0, 0.0, 0.0], (0.0, 10.0))
+    algs = (
+        RadauIIA3(linsolve = LUFactorization()), RadauIIA5(linsolve = LUFactorization()),
+        RadauIIA9(linsolve = LUFactorization()), AdaptiveRadau(linsolve = LUFactorization()),
+        AdaptiveRadau(linsolve = LUFactorization(), threading = true),
+    )
+    for alg in algs, kw in ((;), (; adaptive = false, dt = 1.0e-3))
+        sol = solve(prob, alg; kw...)
+        @test sol.retcode != ReturnCode.Success || isapprox(sol.u[end][1], exp(-10); rtol = 1.0e-2)
+    end
+
+    # nsolve counts every solve that ran, including the failed one and its siblings
+    linprob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0, 2.0], (0.0, 1.0))
+    for mkalg in (
+            a -> RadauIIA3(linsolve = a), a -> RadauIIA5(linsolve = a),
+            a -> RadauIIA9(linsolve = a), a -> GaussLegendre(linsolve = a),
+            a -> AdaptiveRadau(linsolve = a, min_order = 9, max_order = 9),
+            a -> AdaptiveRadau(linsolve = a, min_order = 9, max_order = 9, threading = true),
+        )
+        linalg = FailNthLdiv(2)
+        sol = solve(linprob, mkalg(linalg))
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.nsolve == linalg.calls[]
+    end
 end
