@@ -87,7 +87,8 @@ isfirstcall(nlsolver::AbstractNLSolver) = nlsolver.cache.firstcall
 isfirststage(nlsolver::AbstractNLSolver) = nlsolver.cache.firststage
 setfirststage!(nlsolver::AbstractNLSolver, val::Bool) = setfirststage!(nlsolver.cache, val)
 function setfirststage!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, val::Bool)
-    return (nlcache.firststage = val)
+    nlcache.firststage = val
+    return
 end
 setfirststage!(::Any, val::Bool) = nothing
 """
