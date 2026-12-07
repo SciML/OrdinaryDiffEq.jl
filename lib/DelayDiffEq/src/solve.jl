@@ -625,7 +625,8 @@ function DiffEqBase.solve!(integrator::DDEIntegrator)
     end
     sol.retcode == ReturnCode.Default || return sol
 
-    return integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    return integrator.sol
 end
 
 function OrdinaryDiffEqCore.initialize_callbacks!(
@@ -676,7 +677,8 @@ function OrdinaryDiffEqCore.initialize_callbacks!(
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 function initialize_tstops_d_discontinuities_propagated(
