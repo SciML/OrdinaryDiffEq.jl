@@ -184,7 +184,14 @@ and accept any noise process. Called by the integrator loop after a step is
 accepted.
 """
 function apply_step!(integrator, step_completed = true)
-    update_uprev!(integrator, step_completed)
+    # Dispatch to the 1-arg `update_uprev!(integrator)` when `step_completed` is
+    # true or the algorithm does not extrapolate, so downstream extensions of
+    # `update_uprev!(integrator)` are still reached (#5237).
+    if step_completed || !alg_extrapolates(integrator.alg)
+        update_uprev!(integrator)
+    else
+        _update_uprev!(integrator, false)
+    end
 
     #Update dt if adaptive or if fixed and the dt is allowed to change
     if integrator.opts.adaptive || integrator.dtchangeable
@@ -1301,7 +1308,10 @@ function on_callbacks_complete!(integrator)
     return nothing
 end
 
-function update_uprev!(integrator, step_completed = true)
+update_uprev!(integrator) = _update_uprev!(integrator, true)
+update_uprev!(integrator, step_completed) = _update_uprev!(integrator, step_completed)
+
+function _update_uprev!(integrator, step_completed)
     if step_completed && alg_extrapolates(integrator.alg)
         if isinplace(integrator.sol.prob)
             recursivecopy!(integrator.uprev2, integrator.uprev)
