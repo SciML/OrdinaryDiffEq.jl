@@ -26,6 +26,55 @@ using SparseMatrixColorings: ConstantColoringAlgorithm
     end
 end
 
+@testset "Reusing a solution's default algorithm on another problem" begin
+    tf = 0.04
+    tol = (; reltol = 1.0e-7, abstol = 1.0e-9)
+    prototype = spdiagm(0 => ones(501))
+    A = -50.0 * prototype
+    operator_problem(B) = ODEProblem(
+        ODEFunction(MatrixOperator(B); jac_prototype = prototype, mass_matrix = 2I),
+        ones(501), (0.0, tf)
+    )
+    decay!(du, u, p, t) = (@. du = -50 * u; nothing)
+    problems = (
+        large_sparse = (operator_problem(A), 5),
+        large_dense = (operator_problem(Matrix(A)), 6),
+        medium_dense = (
+            ODEProblem(ODEFunction(decay!; mass_matrix = 2I), ones(100), (0.0, tf)), 5,
+        ),
+    )
+    entry_points = (
+        "solve(prob)" => (),
+        "DefaultODEAlgorithm" => (DefaultODEAlgorithm(; stiffalgfirst = true, autodiff = AutoFiniteDiff()),),
+        "DefaultImplicitODEAlgorithm" => (DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff()),),
+    )
+    for (name, args) in entry_points, source in keys(problems)
+        source_alg = solve(problems[source][1], args...; tol...).alg
+        for target in keys(problems)
+            @testset "$name, $source then $target" begin
+                prob, slot = problems[target]
+                integrator = init(prob, source_alg; tol...)
+                @test (integrator.alg.algs[5].linsolve isa SupernodalLUFactorization) ==
+                    (target == :large_sparse)
+                sol = solve!(integrator)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == tf
+                @test all(==(slot), sol.alg_choice)
+                @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
+                resolved = solve(prob, source_alg; tol...)
+                @test resolved.u[end] == sol.u[end]
+            end
+        end
+    end
+
+    sparse_prob = problems.large_sparse[1]
+    for linsolve in (nothing, LUFactorization())
+        alg = DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff(), linsolve)
+        reused = init(sparse_prob, solve(sparse_prob, alg; tol...).alg; tol...)
+        @test all(member -> member.linsolve === linsolve, reused.alg.algs[3:end])
+    end
+end
+
 @testset "Explicit automatic linear solver for large FBDF" begin
     n = 501
     tf = 0.04

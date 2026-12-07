@@ -103,29 +103,34 @@ isdefaultalg(::DefaultCompositeAlgorithm) = true
 function DiffEqBase.prepare_alg(
         alg::DefaultCompositeAlgorithm, u0, p, prob::SciMLBase.AbstractODEProblem
     )
-    if !(
-            alg.choice_function isa AutoSwitch && prob.f.jac_prototype isa SparseMatrixCSC &&
-                u0 isa AbstractArray && length(u0) > MEDIUMSIZE
-        )
+    AS = alg.choice_function
+    if !(AS isa Union{AutoSwitch, AutoSwitchCache})
         return invoke(DiffEqBase.prepare_alg, Tuple{CompositeAlgorithm, Any, Any, Any}, alg, u0, p, prob)
     end
 
-    algs = alg.algs
-    slot = Int(DefaultSolverChoice.FBDF)
-    fbdf = algs[slot]
-    explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
-    if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
-            concrete_jac(fbdf) !== false &&
-            (!SciMLBase.has_jvp(prob.f) || SciMLBase.has_jac(prob.f)) &&
-            has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
-        linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
-        if linsolve !== nothing
-            algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
+    # `alg.algs` of a solution's `alg` is prepared for that solution's problem, while the
+    # switch keeps the members as constructed.
+    algs = (AS.nonstiffalg..., AS.stiffalg...)
+    if prob.f.jac_prototype isa SparseMatrixCSC && u0 isa AbstractArray && length(u0) > MEDIUMSIZE
+        slot = Int(DefaultSolverChoice.FBDF)
+        fbdf = algs[slot]
+        explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
+        if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
+                concrete_jac(fbdf) !== false &&
+                (!SciMLBase.has_jvp(prob.f) || SciMLBase.has_jac(prob.f)) &&
+                has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
+            linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
+            if linsolve !== nothing
+                algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
+            end
         end
     end
     prepared_algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), algs)
-    # Keep the constructor's AD choice available for switches after AD preparation.
-    return CompositeAlgorithm(prepared_algs, alg.choice_function)
+    auto = AutoSwitch(
+        AS.nonstiffalg, AS.stiffalg, AS.maxstiffstep, AS.maxnonstiffstep,
+        AS.nonstifftol, AS.stifftol, AS.dtfac, AS.stiffalgfirst, AS.switch_max
+    )
+    return CompositeAlgorithm(prepared_algs, auto)
 end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
