@@ -40,7 +40,8 @@ using OrdinaryDiffEqCore: OrdinaryDiffEqAlgorithm, OrdinaryDiffEqAdaptiveImplici
     get_W, isfirstcall, isfirststage, isJcurrent,
     get_new_W_γdt_cutoff, isWmethod, _current_alg,
     TryAgain,
-    Divergence, constvalue, @SciMLMessage
+    Divergence, constvalue, @SciMLMessage,
+    BatchTime, BatchState, BatchVec, VectorTimeIntegrator
 
 import OrdinaryDiffEqCore: get_chunksize, resize_J_W!, alg_autodiff, get_fresh_jacobian
 
@@ -115,6 +116,7 @@ include("linsolve_utils.jl")
 include("derivative_utils.jl")
 include("derivative_wrappers.jl")
 include("operators.jl")
+include("vector_time_diff.jl")
 
 # Documented solver-author extension API: the Jacobian/W-matrix and
 # differentiation-config hooks that downstream OrdinaryDiffEq solver sublibraries
