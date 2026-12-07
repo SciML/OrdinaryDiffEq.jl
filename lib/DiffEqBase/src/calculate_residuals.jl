@@ -15,6 +15,23 @@ otherwise. For other elements, `componentwise(f, xs...) = f(xs...)`.
 @inline componentwise(f::F, xs...) where {F} = f(xs...)
 
 """
+    stepcontrol_value(x, t)
+
+Return the state or state-like quantity `x` (a number or an array) as used in error
+estimates and in the selection of step sizes at time `t`.
+
+Step sizes are not differentiated with respect to the states of reverse-mode AD: norms of
+tracked states are computed from their values (see `ODE_DEFAULT_NORM`), unless the time `t`
+is tracked. The extensions for tracked types return the values of `x` for an untracked `t`,
+so that all computations of error estimates and step sizes are based on values. Otherwise,
+elementwise computations such as residuals and the scaling in the initial step size would
+be recorded and differentiated by evaluating them on derivative-carrying numbers, which do
+not represent states. For all other types, including `ForwardDiff.Dual` states whose
+partials are separate states of the sensitivity system, `stepcontrol_value(x, t) = x`.
+"""
+@inline stepcontrol_value(x, t) = x
+
+"""
     calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)
 
 Calculate element-wise residuals
@@ -26,6 +43,7 @@ Calculate element-wise residuals
         ũ::Number, u₀::Number, u₁::Number,
         α, ρ, internalnorm, t
     )
+    ũ, u₀, u₁ = stepcontrol_value(ũ, t), stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     @fastmath ũ / (α + max(internalnorm(u₀, t), internalnorm(u₁, t)) * ρ)
 end
 
@@ -41,6 +59,7 @@ end
 end
 
 @inline function calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)
+    ũ, u₀, u₁ = stepcontrol_value(ũ, t), stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     return @.. broadcast = false calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)
 end
 
@@ -57,6 +76,7 @@ Calculate element-wise residuals
         u₀::Number, u₁::Number,
         α, ρ, internalnorm, t
     )
+    u₀, u₁ = stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     @fastmath (u₁ - u₀) / (α + max(internalnorm(u₀, t), internalnorm(u₁, t)) * ρ)
 end
 
@@ -71,6 +91,7 @@ end
 end
 
 @inline function calculate_residuals(u₀, u₁, α, ρ, internalnorm, t)
+    u₀, u₁ = stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     return @.. broadcast = false calculate_residuals(u₀, u₁, α, ρ, internalnorm, t)
 end
 
@@ -86,6 +107,8 @@ Return element-wise residuals
         E₁::Number, E₂::Number, u₀::Number, u₁::Number,
         α::Real, ρ::Real, δ::Number, scalarnorm, t
     )
+    E₁, E₂ = stepcontrol_value(E₁, t), stepcontrol_value(E₂, t)
+    u₀, u₁ = stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     @fastmath (δ * E₁ + E₂) / (α + max(scalarnorm(u₀, t), scalarnorm(u₁, t)) * ρ)
 end
 
@@ -100,6 +123,8 @@ end
 end
 
 @inline function calculate_residuals(E₁, E₂, u₀, u₁, α, ρ, δ, scalarnorm, t)
+    E₁, E₂ = stepcontrol_value(E₁, t), stepcontrol_value(E₂, t)
+    u₀, u₁ = stepcontrol_value(u₀, t), stepcontrol_value(u₁, t)
     return @.. broadcast = false calculate_residuals(E₁, E₂, u₀, u₁, α, ρ, δ, scalarnorm, t)
 end
 

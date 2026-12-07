@@ -16,6 +16,7 @@ using TruncatedStacktraces, MuladdMacro, MacroTools, FastBroadcast, RecursiveArr
 using SciMLBase: SplitFunction, SciMLBase
 using LinearAlgebra: mul!, I
 import OrdinaryDiffEqCore
+using DiffEqBase: stepcontrol_value
 
 using OrdinaryDiffEqDifferentiation: UJacobianWrapper, dolinsolve
 using OrdinaryDiffEqNonlinearSolve: du_alias_or_new, markfirststage!, build_nlsolver,

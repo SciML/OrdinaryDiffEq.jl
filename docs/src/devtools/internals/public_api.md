@@ -48,6 +48,7 @@ DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
 DiffEqBase.solver_specific_kwargs
+DiffEqBase.stepcontrol_value
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```

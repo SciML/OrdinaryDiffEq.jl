@@ -178,3 +178,65 @@ end
     @test ODE_DEFAULT_NORM([ñ, n₀], t) ≈
         sqrt(sum(abs2, mapreduce(components, vcat, [ñ, n₀])) / 8)
 end
+
+using DiffEqBase: stepcontrol_value
+using ReverseDiff: ReverseDiff
+using Tracker: Tracker
+
+@testset "Step control of reverse-mode tracked states is based on values" begin
+    t = 0.5
+    ũ, u₀, u₁ = [1.0e-3, -2.0e-3], [1.0, -2.0], [1.5, 0.0]
+    E₁, E₂ = [1.0e-4, 2.0e-4], [-3.0e-4, 1.0e-4]
+    α, ρ, δ = 1.0e-6, 1.0e-3, 1 / 6
+
+    # other types, including dual states, are not changed
+    @test stepcontrol_value(u₀, t) === u₀
+    @test stepcontrol_value(1.0, t) === 1.0
+    d = Dual{Tag1}(1.0, 2.0, 3.0)
+    @test stepcontrol_value(d, t) === d
+
+    # ReverseDiff.track(x::Real) is not tracked on a tape and the result is a TrackedReal
+    for (track, untrack, name) in (
+            (ReverseDiff.track, ReverseDiff.value, "ReverseDiff"),
+            (Tracker.param, Tracker.data, "Tracker"),
+        )
+        @testset "$name" begin
+            tracked_array = track(u₀)
+            tracked_reals = [x for x in tracked_array]
+            tracked_real = first(tracked_reals)
+            tracked_t = track(t)
+
+            @test stepcontrol_value(tracked_array, t) == u₀
+            @test stepcontrol_value(tracked_array, t) isa Vector{Float64}
+            @test stepcontrol_value(tracked_reals, t) == u₀
+            @test stepcontrol_value(tracked_reals, t) isa Vector{Float64}
+            @test stepcontrol_value(tracked_real, t) === u₀[1]
+            # tracking is kept for tracked time, as in `ODE_DEFAULT_NORM`
+            @test stepcontrol_value(tracked_array, tracked_t) === tracked_array
+            @test stepcontrol_value(tracked_reals, tracked_t) === tracked_reals
+            @test stepcontrol_value(tracked_real, tracked_t) === tracked_real
+
+            # residuals of tracked states are the plain residuals of their values
+            for xs in ((track(ũ), track(u₀), track(u₁)), (track(ũ), u₀, track(u₁)))
+                r = calculate_residuals(xs..., α, ρ, ODE_DEFAULT_NORM, t)
+                @test r isa Vector{Float64}
+                @test r == calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+                r = calculate_residuals(xs[2:3]..., α, ρ, ODE_DEFAULT_NORM, t)
+                @test r isa Vector{Float64}
+                @test r == calculate_residuals(u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+            end
+            r = calculate_residuals(
+                track(E₁), track(E₂), track(u₀), track(u₁), α, ρ, δ, ODE_DEFAULT_NORM, t
+            )
+            @test r isa Vector{Float64}
+            @test r == calculate_residuals(E₁, E₂, u₀, u₁, α, ρ, δ, ODE_DEFAULT_NORM, t)
+
+            # elements of arrays of tracked numbers
+            r = calculate_residuals(
+                [x for x in track(ũ)], tracked_reals, [x for x in track(u₁)],
+                α, ρ, ODE_DEFAULT_NORM, t
+            )
+            @test untrack.(r) == calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+        end
+    end
+end
