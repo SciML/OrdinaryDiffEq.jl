@@ -532,7 +532,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
         ).u[end]
         function pade_step(x)
             j = init(
-                remake(prob; u0 = x, tspan = (t0, 1.0e5)), TaylorRadauLA5(stages = :derivative, κ = 1.0e-11, maxiters = 300);
+                remake(prob; u0 = x, tspan = (t0, 1.0e5)), TaylorRadauLA5(stages = :derivative, κ = 1.0e-8, maxiters = 300);
                 dt = h, abstol = at, reltol = rt
             )
             out = similar(j.u)
