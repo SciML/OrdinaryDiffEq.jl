@@ -132,6 +132,15 @@ end
     @test SciMLBase.successful_retcode(sol_ok)
 end
 
+@testset "OOP initdt small-norm shortcut with an exact-valued norm" begin
+    rational_norm(u, t) = rationalize(Int, abs(u))
+    prob = ODEProblem((u, p, t) -> 0.0, 0.0, (0.0, 1.0))
+    sol = solve(prob, Tsit5(); internalnorm = rational_norm)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.t[end] == 1.0
+    @test sol.u[end] == 0.0
+end
+
 @testset "Initial dt probe respects the first tstop" begin
     for (tspan, tstop) in (((0.0, 10.0), 1.0e-3), ((10.0, 0.0), 9.999))
         tdir = sign(tspan[2] - tspan[1])

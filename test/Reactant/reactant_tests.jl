@@ -75,16 +75,42 @@ solver_cases = (
     end
 end
 
-@testset "Fixed-step endpoint clipping" for rhs in (f, f!), direction in (1.0f0, -1.0f0)
+@testset "Fixed-step endpoint clipping" for rhs in (f, f!), direction in (1.0f0, -1.0f0),
+        dt in (0.01f0, 0.001f0)
+
     function step_count(u, p)
         integrator = init(
             ODEProblem(rhs, u, (0.0f0, direction), p), Tsit5();
-            adaptive = false, dt = direction * 0.01f0, save_everystep = false
+            adaptive = false, dt = direction * dt, save_everystep = false
         )
         solve!(integrator)
         return integrator.iter
     end
     @test Reactant.@jit(step_count(u0, p0)) == step_count(Float32[1, 2], Float32[-1])
+end
+
+# At `t = 1.0f6` the tstop tolerance `100eps(t)` is 6.25, many steps long.
+@testset "Large time offset, adaptive = $adaptive, dt = $dt, span = $span" for rhs in (f, f!),
+        adaptive in (false, true), direction in (1.0f0, -1.0f0),
+        dt in (0.125f0, 0.375f0), span in (8.0f0, 8.0625f0)
+
+    t0 = 1.0f6
+    tend = t0 + direction * span
+    steps = ceil(Int, span / dt)
+    function endpoint(u, p)
+        integrator = init(
+            ODEProblem(rhs, u, (t0, tend), p), Tsit5();
+            adaptive, dt = direction * dt, dtmax = dt, maxiters = 100, save_everystep = false
+        )
+        sol = solve!(integrator)
+        return (; sol.retcode, t = sol.t[end], u = sol.u[end], integrator.dt, integrator.iter)
+    end
+    result = Reactant.@jit endpoint(u0, Reactant.to_rarray(Float32[-direction]))
+    @test result.retcode == ReturnCode.Success
+    @test result.t == tend
+    @test result.iter == steps
+    @test result.dt == direction * (span - (steps - 1) * dt)
+    @test Array(result.u) ≈ exp(-span) .* Float32[1, 2] rtol = 5.0f-4
 end
 
 @testset "Initial-step NaN fallback" for rhs in (f, f!)

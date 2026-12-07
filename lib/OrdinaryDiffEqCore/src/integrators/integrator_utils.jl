@@ -355,14 +355,11 @@ _set_tstop_flag!(integrator, is_tstop, target = nothing) = nothing
 _get_tstop_target(integrator::ODEIntegrator) = integrator.tstop_target
 
 function step_to_tstop(dt, distance, tolerance)
-    reaches = dt + tolerance >= distance
-    step = if ReactantCore.within_compile()
-        # A subnormal remainder can flush to zero, so integrate the full snapped interval.
-        ifelse(reaches, distance, dt)
-    else
-        min(dt, distance)
-    end
-    return step, reaches
+    ReactantCore.within_compile() || return min(dt, distance), dt + tolerance >= distance
+    # A remainder below `floatmin` flushes to zero, so it cannot be a step of its own.
+    step = ifelse(distance - dt < floatmin(typeof(distance)), distance, dt)
+    # Snapping moves `t` but not the state, so the gap must also be small next to the step.
+    return step, step + min(tolerance, step / 100) >= distance
 end
 
 # `modify_dt_for_tstops!` runs in both `apply_step!` and `loopheader!`, so by the time a step is
@@ -1377,7 +1374,12 @@ function calc_dt_propose!(integrator, dtnew)
     else
         dtnew
     end
-    if integrator.opts.adaptive && integrator.t isa AbstractFloat && dtnew isa AbstractFloat
+    float_clock = if ReactantCore.within_compile()
+        eltype(integrator.sol.prob.tspan) <: AbstractFloat
+    else
+        integrator.t isa AbstractFloat && dtnew isa AbstractFloat
+    end
+    if integrator.opts.adaptive && float_clock
         # Use the same interval for the state update and the floating-point clock.
         # Otherwise, rounding t + dt can accumulate a drift in the integrated time.
         dtnew = integrator.tdir * abs(dtnew)

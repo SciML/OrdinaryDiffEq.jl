@@ -505,11 +505,12 @@ end
     ReactantCore.@trace track_numbers = false if isnan(d₁)
         result_dt = tdir * dtmin
     else
-        dt₀ = ifelse(
-            (d₀ < 1 // 10^(5)) | (d₁ < 1 // 10^(5)),
-            smalldt,
-            convert(_tType, oneunit_tType * SciMLBase.value((d₀ / d₁) / 100))
-        )
+        # Lazy, since an exact-valued `internalnorm` throws on `0 / 0`.
+        ReactantCore.@trace track_numbers = false if (d₀ < 1 // 10^(5)) | (d₁ < 1 // 10^(5))
+            dt₀ = smalldt
+        else
+            dt₀ = convert(_tType, oneunit_tType * SciMLBase.value((d₀ / d₁) / 100))
+        end
         dt₀ = min(dt₀, dtmax_tdir)
         dt₀_tdir = tdir * dt₀
 
