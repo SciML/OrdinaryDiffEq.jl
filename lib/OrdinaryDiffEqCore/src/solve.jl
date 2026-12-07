@@ -1268,24 +1268,25 @@ function finalize_callbacks_on_exception!(integrator::ODEIntegrator)
 end
 
 function _solve_loop!(integrator::ODEIntegrator)
+    step_completed = true
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
-            loopheader!(integrator)
+            loopheader!(integrator, step_completed)
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
                 return false
             end
 
-            # Use special tstop handling if flag is set, otherwise normal stepping
-            if integrator.next_step_tstop
+            step_completed = if integrator.next_step_tstop
                 handle_tstop_step!(integrator)
             else
                 perform_step!(integrator, integrator.cache)
+                true
             end
 
             should_exit = integrator.next_step_tstop
 
-            loopfooter!(integrator)
+            loopfooter!(integrator, step_completed)
             if isempty(integrator.opts.tstops) || should_exit
                 break
             end
