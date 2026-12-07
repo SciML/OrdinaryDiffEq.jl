@@ -63,7 +63,7 @@ function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_i
         nothing, zeros(Float64, 1), zeros(Float64, 1)
     end
     zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
-    return IntervalNonlinearProblem{false}(F(zero_func), [zero(T), one(T)], SciMLBase.NullParameters())
+    return IntervalNonlinearProblem{false}(F(zero_func), [zero(one(T)), one(T)], SciMLBase.NullParameters())
 end
 
 # One problem type per callback type in the set: `maybe_discontinuity` is a run-time field, so this
@@ -1033,9 +1033,10 @@ Base.@constprop :aggressive function _ode_init(
     # rather than built, so no problem is constructed for a solve that has no use for it.
     # The zero function reads everything, `p` included, from its own state, so the
     # problem carries no parameters and its type does not depend on `p`.
+    # The bracket holds the step fraction θ, which has the unitless type of `one(tType)`.
     disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
     disco_prob_type = Base.promote_op(
-        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
+        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{typeof(one(tType))},
         SciMLBase.NullParameters
     )
     # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
@@ -1302,13 +1303,14 @@ function finalize_callbacks_on_exception!(integrator::ODEIntegrator)
 end
 
 function _solve_loop!(integrator::ODEIntegrator)
+    step_completed = true
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         stop = _maybe_traced(false)
         errored = _maybe_traced(false)
         _dealias_traced!(integrator)
         ReactantCore.@trace track_numbers = false while (integrator.tdir * integrator.t < first_tstop) & !stop & !errored
-            stop, errored = _solve_step!(integrator)
+            stop, errored, step_completed = _solve_step!(integrator, step_completed)
             _dealias_traced!(integrator)
         end
         if ReactantCore.within_compile()
@@ -1332,20 +1334,22 @@ function _traced_retcode(integrator, errored)
     return ifelse(errored, code, ReturnCode.Success)
 end
 
-function _solve_step!(integrator)
-    loopheader!(integrator)
+# Compiled solves perform every step, so `step_completed` stays a host `Bool` there.
+function _solve_step!(integrator, step_completed)
+    loopheader!(integrator, step_completed)
     if !ReactantCore.within_compile()
         if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
-            return true, true
+            return true, true, step_completed
         end
-        ReactantCore.@trace track_numbers = false if integrator.next_step_tstop
+        step_completed = if integrator.next_step_tstop
             handle_tstop_step!(integrator)
         else
             perform_step!(integrator, integrator.cache)
+            true
         end
         should_exit = integrator.next_step_tstop
-        loopfooter!(integrator)
-        return isempty(integrator.opts.tstops) || should_exit, false
+        loopfooter!(integrator, step_completed)
+        return isempty(integrator.opts.tstops) || should_exit, false, step_completed
     end
 
     failed = _maybe_traced(false)
@@ -1362,7 +1366,7 @@ function _solve_step!(integrator)
     end
     should_exit = integrator.next_step_tstop
     return (isempty(integrator.opts.tstops) | (should_exit & integrator.accept_step) | failed),
-        failed
+        failed, true
 end
 
 # Helpers
