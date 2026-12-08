@@ -31,14 +31,16 @@ import ADTypes: AutoForwardDiff
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase
 using SciMLBase: SciMLBase, SplitFunction
-using SciMLOperators: SciMLOperators, isconstant
+using SciMLOperators: SciMLOperators, has_concretization, isconstant
 
 include("algorithms.jl")
 include("alg_utils.jl")
 include("exponential_rk_caches.jl")
 include("exponential_rk_perform_step.jl")
+include("exprk6s16.jl")
 
-export LawsonEuler, NorsettEuler, ETD1, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, Exp4, EPIRK4s3A,
+export LawsonEuler, NorsettEuler, ETD1, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli,
+    ExpRK6s16, ERK32ZB, ERK43ZB, Exp4, EPIRK4s3A,
     EPIRK4s3B,
     EPIRK5s3, EXPRB53s3, EPIRK5P1, EPIRK5P2, ETD2, Exprb32, Exprb43
 end

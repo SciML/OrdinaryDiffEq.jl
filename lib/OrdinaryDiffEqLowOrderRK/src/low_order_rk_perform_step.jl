@@ -7,7 +7,8 @@ function initialize!(integrator, cache::BS3ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::BS3ConstantCache, repeat_step = false)
@@ -90,7 +91,8 @@ function initialize!(integrator, cache::OwrenZen3ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -177,7 +179,8 @@ function initialize!(integrator, cache::OwrenZen4ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -279,7 +282,8 @@ function initialize!(integrator, cache::OwrenZen5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -803,7 +807,8 @@ function initialize!(integrator, cache::RKO65ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKO65ConstantCache, repeat_step = false)
@@ -906,7 +911,8 @@ function initialize!(integrator, cache::FRK65ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::FRK65ConstantCache, repeat_step = false)
@@ -1066,7 +1072,8 @@ function initialize!(integrator, cache::RKMConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKMConstantCache, repeat_step = false)
@@ -1143,7 +1150,8 @@ function initialize!(integrator, cache::PSRK4p7q6ConstantCache)
     integrator.k[3] = zero(integrator.fsalfirst)
     integrator.k[4] = zero(integrator.fsalfirst)
     integrator.k[5] = zero(integrator.fsalfirst)
-    return integrator.k[6] = integrator.fsallast
+    integrator.k[6] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK4p7q6ConstantCache, repeat_step = false)
@@ -1172,7 +1180,8 @@ function perform_step!(integrator, cache::PSRK4p7q6ConstantCache, repeat_step = 
     integrator.k[4] = k4
     integrator.k[5] = k5
     integrator.k[6] = k6
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK4p7q6Cache, u) = (cache.k1, cache.k6)
@@ -1186,7 +1195,8 @@ function initialize!(integrator, cache::PSRK4p7q6Cache)
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
     integrator.k[5] = cache.k5
-    return integrator.k[6] = cache.k6
+    integrator.k[6] = cache.k6
+    return
 end
 
 function perform_step!(integrator, cache::PSRK4p7q6Cache, repeat_step = false)
@@ -1238,7 +1248,8 @@ function initialize!(integrator, cache::PSRK3p6q5ConstantCache)
     integrator.k[2] = zero(integrator.fsalfirst)
     integrator.k[3] = zero(integrator.fsalfirst)
     integrator.k[4] = zero(integrator.fsalfirst)
-    return integrator.k[5] = integrator.fsallast
+    integrator.k[5] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p6q5ConstantCache, repeat_step = false)
@@ -1264,7 +1275,8 @@ function perform_step!(integrator, cache::PSRK3p6q5ConstantCache, repeat_step = 
     integrator.k[3] = k3
     integrator.k[4] = k4
     integrator.k[5] = k5
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK3p6q5Cache, u) = (cache.k1, cache.k5)
@@ -1277,7 +1289,8 @@ function initialize!(integrator, cache::PSRK3p6q5Cache)
     integrator.k[2] = cache.k2
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
-    return integrator.k[5] = cache.k5
+    integrator.k[5] = cache.k5
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p6q5Cache, repeat_step = false)
@@ -1318,7 +1331,8 @@ function initialize!(integrator, cache::PSRK3p5q4ConstantCache)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = zero(integrator.fsalfirst)
     integrator.k[3] = zero(integrator.fsalfirst)
-    return integrator.k[4] = integrator.fsallast
+    integrator.k[4] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p5q4ConstantCache, repeat_step = false)
@@ -1341,7 +1355,8 @@ function perform_step!(integrator, cache::PSRK3p5q4ConstantCache, repeat_step = 
     integrator.k[2] = k2
     integrator.k[3] = k3
     integrator.k[4] = k4
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK3p5q4Cache, u) = (cache.k1, cache.k4)
@@ -1355,7 +1370,8 @@ function initialize!(integrator, cache::PSRK3p5q4Cache)
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
     integrator.fsalfirst = cache.k1
-    return integrator.fsallast = cache.k4
+    integrator.fsallast = cache.k4
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p5q4Cache, repeat_step = false)
@@ -1394,7 +1410,8 @@ function initialize!(integrator, cache::MSRK5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::MSRK5ConstantCache, repeat_step = false)
@@ -1423,7 +1440,8 @@ function perform_step!(integrator, cache::MSRK5ConstantCache, repeat_step = fals
 
     integrator.k[1] = k1
     integrator.k[2] = k9
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::MSRK5Cache, u) = (cache.k1, cache.k9)
@@ -1503,7 +1521,8 @@ function initialize!(integrator, cache::MSRK6ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::MSRK6ConstantCache, repeat_step = false)
@@ -1532,7 +1551,8 @@ function perform_step!(integrator, cache::MSRK6ConstantCache, repeat_step = fals
 
     integrator.k[1] = k1
     integrator.k[2] = k9
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::MSRK6Cache, u) = (cache.k1, cache.k9)
@@ -1611,7 +1631,8 @@ function initialize!(integrator, cache::Stepanov5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Stepanov5ConstantCache, repeat_step = false)
@@ -1650,7 +1671,8 @@ function perform_step!(integrator, cache::Stepanov5ConstantCache, repeat_step = 
 
     integrator.k[1] = k1
     integrator.k[2] = k7
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Stepanov5Cache, u) = (cache.k1, cache.k7)
@@ -1729,7 +1751,8 @@ function initialize!(integrator, cache::SIR54ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::SIR54ConstantCache, repeat_step = false)
@@ -1770,7 +1793,8 @@ function perform_step!(integrator, cache::SIR54ConstantCache, repeat_step = fals
 
     integrator.k[1] = k1
     integrator.k[2] = k8
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::SIR54Cache, u) = (cache.k1, cache.k8)
@@ -1858,7 +1882,8 @@ function initialize!(integrator, cache::Alshina2ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = false)
@@ -1884,7 +1909,8 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
 
     integrator.k[1] = k1
     integrator.k[2] = k2
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina2Cache, u) = (cache.k1, cache.k2)
@@ -1940,7 +1966,8 @@ function initialize!(integrator, cache::Alshina3ConstantCache)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = zero(integrator.fsalfirst)
-    return integrator.k[3] = integrator.fsallast
+    integrator.k[3] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = false)
@@ -1969,7 +1996,8 @@ function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = f
     integrator.k[1] = k1
     integrator.k[2] = k2
     integrator.k[3] = k3
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina3Cache, u) = (cache.k1, cache.k3)
@@ -2032,7 +2060,8 @@ function initialize!(integrator, cache::Alshina6ConstantCache)
     integrator.k[4] = zero(integrator.fsalfirst)
     integrator.k[5] = zero(integrator.fsalfirst)
     integrator.k[6] = zero(integrator.fsalfirst)
-    return integrator.k[7] = integrator.fsallast
+    integrator.k[7] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina6ConstantCache, repeat_step = false)
@@ -2069,7 +2098,8 @@ function perform_step!(integrator, cache::Alshina6ConstantCache, repeat_step = f
     integrator.k[5] = k5
     integrator.k[6] = k6
     integrator.k[7] = k7
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina6Cache, u) = (cache.k1, cache.k7)
@@ -2086,7 +2116,8 @@ function initialize!(integrator, cache::Alshina6Cache)
     integrator.k[6] = cache.k6
     integrator.k[7] = cache.k7
     integrator.fsalfirst = cache.k1
-    return integrator.fsallast = cache.k7
+    integrator.fsallast = cache.k7
+    return
 end
 
 function perform_step!(integrator, cache::Alshina6Cache, repeat_step = false)
