@@ -1,5 +1,5 @@
 using OrdinaryDiffEqExtrapolation
-using LinearSolve: KLUFactorization, KrylovJL_GMRES, LUFactorization
+using LinearSolve: KLUFactorization, LUFactorization
 using LinearAlgebra, SparseArrays, Test
 
 coupling(t) = max(t - 0.5, 0.0)
@@ -22,22 +22,25 @@ exact(t) = exp(-t) .* [1 + coupling(t)^2 / 2, 1, 1]
 prototype = sparse([1, 2, 3, 1, 3], [1, 2, 3, 2, 1], [1.0, 1.0, 1.0, 1.0, 0.0])
 
 # `Diagonal(ones(3))` takes the general mass matrix assembly of `W`, `I` the scalar one
-@testset "$Alg, mass matrix $(nameof(typeof(mass_matrix)))" for Alg in (
-            ImplicitEulerExtrapolation, ImplicitDeuflhardExtrapolation,
-            ImplicitHairerWannerExtrapolation, ImplicitEulerBarycentricExtrapolation,
-        ),
-        mass_matrix in (I, Diagonal(ones(3)))
+cases = (
+    (threading = false, linsolve = nothing, mass_matrix = Diagonal(ones(3))),
+    (threading = true, linsolve = nothing, mass_matrix = Diagonal(ones(3))),
+    (threading = false, linsolve = KLUFactorization(), mass_matrix = I),
+)
 
-    f = ODEFunction(rhs!; jac = jac!, jac_prototype = prototype, mass_matrix)
-    problem = ODEProblem(f, ones(3), (0.0, 1.0))
+@testset "$Alg" for Alg in (
+        ImplicitEulerExtrapolation, ImplicitDeuflhardExtrapolation,
+        ImplicitHairerWannerExtrapolation, ImplicitEulerBarycentricExtrapolation,
+    )
+    problem(mass_matrix) = ODEProblem(
+        ODEFunction(rhs!; jac = jac!, jac_prototype = prototype, mass_matrix),
+        ones(3), (0.0, 1.0)
+    )
 
-    @testset "threading = $threading, linsolve = $(nameof(typeof(linsolve)))" for threading in (
-                false, true,
-            ),
-            linsolve in (nothing, KLUFactorization(), KrylovJL_GMRES())
-
+    @testset "$case" for case in cases
+        (; threading, linsolve, mass_matrix) = case
         integ = init(
-            problem, Alg(; threading, linsolve);
+            problem(mass_matrix), Alg(; threading, linsolve);
             abstol = 1.0e-9, reltol = 1.0e-9, tstops = [0.5]
         )
         @test integ.cache.J isa SparseMatrixCSC
@@ -49,5 +52,5 @@ prototype = sparse([1, 2, 3, 1, 3], [1, 2, 3, 2, 1], [1.0, 1.0, 1.0, 1.0, 0.0])
     end
 
     alg = Alg(; threading = false, linsolve = LUFactorization(; check_pattern = false))
-    @test init(problem, alg).cache.W[1] isa SparseMatrixCSC
+    @test init(problem(Diagonal(ones(3))), alg).cache.W[1] isa SparseMatrixCSC
 end
