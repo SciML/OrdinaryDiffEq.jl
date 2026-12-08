@@ -543,7 +543,7 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:BS5}) = (
+SciMLBase.alg_spec(::Type{<:BS5}) = (
     id = :bs5,
     name = "BS5",
     families = (:explicit_rk,),
@@ -552,7 +552,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:BS5}) = (
     capabilities = (dense = true,),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:DP5}) = (
+SciMLBase.alg_spec(::Type{<:DP5}) = (
     id = :dp5,
     name = "DP5",
     families = (:explicit_rk,),

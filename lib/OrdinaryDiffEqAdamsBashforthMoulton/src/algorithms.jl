@@ -188,7 +188,7 @@ Base.@kwdef struct VCABM{Thread} <: OrdinaryDiffEqAdamsVarOrderVarStepAlgorithm
 end
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:VCABM}) = (
+SciMLBase.alg_spec(::Type{<:VCABM}) = (
     id = :vcabm,
     name = "VCABM",
     families = (:adams, :multistep),

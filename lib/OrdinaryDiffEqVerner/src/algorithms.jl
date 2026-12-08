@@ -168,7 +168,7 @@ end
 OrdinaryDiffEqCore.has_stage_limiter(::Union{Vern6, Vern7, Vern8, Vern9}) = true
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:Vern6}) = (
+SciMLBase.alg_spec(::Type{<:Vern6}) = (
     id = :vern6,
     name = "Vern6",
     families = (:explicit_rk,),
@@ -178,7 +178,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:Vern6}) = (
     capabilities = (dense = true, static = true),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:Vern7}) = (
+SciMLBase.alg_spec(::Type{<:Vern7}) = (
     id = :vern7,
     name = "Vern7",
     families = (:explicit_rk,),
@@ -188,7 +188,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:Vern7}) = (
     capabilities = (dense = true, static = true),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:Vern8}) = (
+SciMLBase.alg_spec(::Type{<:Vern8}) = (
     id = :vern8,
     name = "Vern8",
     families = (:explicit_rk,),
@@ -197,7 +197,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:Vern8}) = (
     capabilities = (dense = true, static = true),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:Vern9}) = (
+SciMLBase.alg_spec(::Type{<:Vern9}) = (
     id = :vern9,
     name = "Vern9",
     families = (:explicit_rk,),
