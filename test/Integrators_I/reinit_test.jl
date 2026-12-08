@@ -252,16 +252,16 @@ end
     end
 end
 
-@testset "Default active save schedule storage allocations" begin
-    @noinline function measure_saveat_store!(storage::Ref{T}, saveat) where {T}
-        return @allocated (storage[] = T(saveat))
-    end
-
+@testset "Only a replacement saveat allocates an active schedule slot" begin
     problem = ODEProblem((u, p, t) -> u, 1.0, (0.0, 1.0))
-    integrator = init(problem, Tsit5())
-    storage = Ref(integrator.saveat_active)
-    measure_saveat_store!(storage, ())
-    @test measure_saveat_store!(storage, ()) == 0
+    shared = init(problem, Tsit5()).saveat_active
+    integrator = init(problem, Tsit5(); saveat = [0.5])
+    @test integrator.saveat_active === shared
+    reinit!(integrator; saveat = [0.25])
+    @test integrator.saveat_active !== shared
+    @test isempty(shared)
+    reinit!(integrator)
+    @test integrator.saveat_active === shared
 end
 
 @testset "reinit replacement saveat governs early-termination endpoint" begin

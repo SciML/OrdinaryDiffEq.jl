@@ -120,9 +120,8 @@ function DEOptions{
     )
 end
 
-struct ActiveSaveat
-    schedule::Any
-end
+# Shared by every integrator without a replacement schedule, so it must never be mutated.
+const NO_SAVEAT_OVERRIDE = Any[]
 
 """
     ODEIntegrator
@@ -177,7 +176,7 @@ mutable struct ODEIntegrator{
     duprev::duType
     tprev::tType
     tspan_end::tType
-    saveat_active::ActiveSaveat
+    saveat_active::Vector{Any}
     alg::algType
     dtcache::tType
     dtchangeable::Bool

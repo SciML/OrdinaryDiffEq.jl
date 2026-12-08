@@ -4,9 +4,6 @@ using OrdinaryDiffEqCore, Mooncake
 using Mooncake: @zero_adjoint, @zero_derivative, @is_primitive, MinimalCtx, CoDual, Dual,
     NoRData, MutableTangent, NoTangent, primal, lazy_zero_rdata, instantiate
 
-# The active schedule only determines whether to save the endpoint.
-Mooncake.tangent_type(::Type{OrdinaryDiffEqCore.ActiveSaveat}) = NoTangent
-
 # Most of these rules mirror the inactive_noinl rules in
 # OrdinaryDiffEqCoreEnzymeCoreExt. They cover bookkeeping/logging/error
 # checking that returns nothing tangent-bearing. The two notable exceptions
