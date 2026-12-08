@@ -54,11 +54,12 @@ end
 # ODEProblem 2 =======================
 pdot!(dq, p, q, params, t) = dq .= [0.0, 0.0, 0.0]
 function qdot!(dp, p, q, params, t)
-    return dp .= [
+    dp .= [
         p[1] / sqrt((1 + p[3])^2 - p[1]^2 - p[2]^2),
         p[2] / sqrt((1 + p[3])^2 - p[1]^2 - p[2]^2),
         p[3] / sqrt(1 + p[3]^2) - (p[3] + 1) / sqrt((1 + p[3])^2 - p[1]^2 - p[2]^2),
     ]
+    return
 end
 
 prob2 = DynamicalODEProblem(pdot!, qdot!, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], (0.0, 25.0))
