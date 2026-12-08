@@ -121,8 +121,8 @@ end
 @testset "RKO65 and Alshina2 dense output (#5182)" begin
     rhs(u, p, t) = cos.(t) .+ (1 .+ sin.(t)) .^ 2 .- u .^ 2    # u(t) = 1 + sin(t)
     rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
-    # Cubic Hermite orders, capped by the order of the method
-    algs = ((RKO65(), 4, 3), (Alshina2(), 2, 2))
+    # RKO65: quartic interpolant of order 4; Alshina2: capped by the order of the method
+    algs = ((RKO65(), 5, 4), (Alshina2(), 2, 2))
 
     for (alg, _, _) in algs, f in (rhs, rhs!)
         ncalls = Ref(0)
@@ -135,26 +135,89 @@ end
         )
         for _ in 1:4
             step!(integrator)
-            @test integrator.k[1] ≈ rhs(integrator.uprev, nothing, integrator.tprev)
+            @test integrator(integrator.tprev, Val{1}) ≈
+                rhs(integrator.uprev, nothing, integrator.tprev)
             if integrator.t != 0.25    # the callback changes u after the step
-                @test integrator.k[2] ≈ rhs(integrator.u, nothing, integrator.t)
+                @test integrator(integrator.t, Val{1}) ≈ rhs(integrator.u, nothing, integrator.t)
             end
         end
         @test integrator.stats.nf == ncalls[]
     end
 
-    prob = ODEProblem(rhs, 1.0, (0.0, 1.0))
-    ts = range(0, 1, length = 1001)
-    for (alg, value_order, deriv_order) in algs
-        errs = map((16, 32, 64, 128)) do n
-            sol = solve(prob, alg; dt = 1 / n, adaptive = false)
+    # RKO65's node error hides an order 4 interpolant until dt is far below Float64 range
+    for ((alg, value_order, deriv_order), T, n) in zip(algs, (BigFloat, Float64), (1024, 64))
+        prob = ODEProblem(rhs, one(T), (zero(T), one(T)))
+        ts = range(zero(T), one(T), length = 1001)
+        errs = map((n, 2n)) do steps
+            sol = solve(prob, alg; dt = one(T) / steps, adaptive = false)
             (
                 maximum(t -> abs(sol(t) - 1 - sin(t)), ts),
                 maximum(t -> abs(sol(t, Val{1}) - cos(t)), ts),
             )
         end
-        @test log2(errs[end - 1][1] / errs[end][1]) > value_order - testTol
-        @test log2(errs[end - 1][2] / errs[end][2]) > deriv_order - testTol
+        @test log2(errs[1][1] / errs[2][1]) > value_order - testTol
+        @test log2(errs[1][2] / errs[2][2]) > deriv_order - testTol
+    end
+end
+
+@testset "RKO65 interpolant (#5182)" begin
+    # Order conditions up to order 4 over f(uprev), the six stages and f(u), exactly.
+    # The first stage is at c = 2//3 with an empty row of A, so conditions in the
+    # node c and in the row sum of A are distinct.
+    R = Rational{BigInt}
+    tab = OrdinaryDiffEqLowOrderRK.RKO65ConstantCache(R, R)
+    A = zeros(R, 8, 8)
+    A[3, 2] = tab.α21
+    A[4, 2:3] = [tab.α31, tab.α32]
+    A[5, 2:4] = [tab.α41, tab.α42, tab.α43]
+    A[6, 2:5] = [tab.α51, tab.α52, tab.α53, tab.α54]
+    A[7, 3:6] = [tab.α62, tab.α63, tab.α64, tab.α65]
+    β = R[0, 0, tab.β2, tab.β3, tab.β4, tab.β5, tab.β6, 0]
+    A[8, :] = β
+    c = R[0, tab.c1, tab.c2, tab.c3, tab.c4, tab.c5, tab.c6, 1]
+    first_slope, last_slope = R.(1:8 .== 1), R.(1:8 .== 8)
+    bspl = first_slope - β
+    d = R[tab.d0, 0, tab.d2, tab.d3, tab.d4, tab.d5, tab.d6, tab.d7]
+    xs = (c, A * ones(R, 8))
+    for Θ in R.((0, 1 // 4, 1 // 2, 3 // 4, 1))
+        b = Θ * β + Θ * (1 - Θ) * bspl + Θ^2 * (1 - Θ) * (β - last_slope - bspl) +
+            Θ^2 * (1 - Θ)^2 * d
+        @test sum(b) == Θ
+        for x in xs
+            @test sum(b .* x) == Θ^2 / 2
+        end
+        for x in xs, y in xs
+            @test sum(b .* x .* y) == Θ^3 / 3
+            @test sum(b .* x .* (A * y)) == Θ^4 / 8
+            @test sum(b .* (A * (x .* y))) == Θ^4 / 12
+        end
+        for x in xs
+            @test sum(b .* (A * x)) == Θ^3 / 6
+            @test sum(b .* (A * (A * x))) == Θ^4 / 24
+        end
+        for x in xs, y in xs, z in xs
+            @test sum(b .* x .* y .* z) == Θ^4 / 4
+        end
+    end
+
+    # Quadrature of a cubic: the interpolant is the exact quartic
+    for (f, u0) in (((u, p, t) -> 4t^3, 0.0), ((du, u, p, t) -> (du .= 4t^3; nothing), [0.0]))
+        sol = solve(ODEProblem(f, u0, (0.0, 1.0)), RKO65(); dt = 0.25)
+        @test all(t -> first(sol(t)) ≈ t^4, 0.05:0.1:0.95)
+        @test all(t -> first(sol(t, Val{1})) ≈ 4t^3, 0.05:0.1:0.95)
+    end
+
+    # A step shortened by a callback has the stages of the shortened step
+    rhs(u, p, t) = cos.(t) .+ (1 .+ sin.(t)) .^ 2 .- u .^ 2
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    root = ContinuousCallback((u, t, integrator) -> t - 0.7, integrator -> nothing)
+    for f in (rhs, rhs!)
+        prob = ODEProblem(f, [1.0], (0.0, 1.0))
+        sol = solve(prob, RKO65(); dt = 0.25, adaptive = false, callback = root)
+        ref = solve(prob, RKO65(); dt = 0.25, adaptive = false, tstops = [0.7])
+        ts = 0.5:0.02:0.7
+        @test sol(ts).u ≈ ref(ts).u rtol = 1.0e-12
+        @test sol(ts, Val{1}).u ≈ ref(ts, Val{1}).u rtol = 1.0e-12
     end
 end
 

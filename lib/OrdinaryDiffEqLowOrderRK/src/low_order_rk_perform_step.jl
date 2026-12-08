@@ -796,21 +796,23 @@ end
 end
 
 function initialize!(integrator, cache::RKO65ConstantCache)
-    integrator.kshortsize = 2
+    integrator.kshortsize = 4
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast
+    @inbounds for i in 1:integrator.kshortsize
+        integrator.k[i] = zero(integrator.fsalfirst)
+    end
     return
 end
 
-@muladd function perform_step!(integrator, cache::RKO65ConstantCache, repeat_step = false)
-    (; t, dt, uprev, u, f, p) = integrator
-    (; α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65, β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6) = cache
+# Returns the new `u`, its slope and the dense output terms in the form of the DP5 interpolant
+@muladd function _rko65_step(f, uprev, p, t, dt, fsalfirst, tab)
+    (; α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65, β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6) = tab
+    (; d0, d2, d3, d4, d5, d6, d7) = tab
 
     k1 = f(uprev, p, t + c1 * dt)
     k2 = f(uprev + α21 * dt * k1, p, t + c2 * dt)
@@ -824,39 +826,49 @@ end
         uprev + α62 * dt * k2 + α63 * dt * k3 + α64 * dt * k4 + α65 * dt * k5, p,
         t + c6 * dt
     )
-    u = uprev + dt * (β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 + β6 * k6)
+    update = β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 + β6 * k6
+    u = uprev + dt * update
+    fsallast = f(u, p, t + dt)
 
-    integrator.fsallast = f(u, p, t + dt)  # For interpolation, then FSAL'd
+    bspl = fsalfirst - update
+    dense4 = d0 * fsalfirst + d2 * k2 + d3 * k3 + d4 * k4 + d5 * k5 + d6 * k6 + d7 * fsallast
+    return u, fsallast, (update, bspl, update - fsallast - bspl, dense4)
+end
+
+@muladd function perform_step!(integrator, cache::RKO65ConstantCache, repeat_step = false)
+    (; t, dt, uprev, f, p) = integrator
+
+    u, integrator.fsallast, dense = _rko65_step(f, uprev, p, t, dt, integrator.fsalfirst, cache)
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
-    integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast
+    @inbounds for i in 1:4
+        integrator.k[i] = dense[i]
+    end
     integrator.u = u
 end
 
 get_fsalfirstlast(cache::RKO65Cache, u) = (cache.fsalfirst, cache.k)
 function initialize!(integrator, cache::RKO65Cache)
-    integrator.kshortsize = 2
+    integrator.kshortsize = 4
     resize!(integrator.k, integrator.kshortsize)
 
-    integrator.k[1] = cache.fsalfirst
-    integrator.k[2] = cache.k
+    integrator.k[1] = cache.update
+    integrator.k[2] = cache.bspl
+    integrator.k[3] = cache.dense3
+    integrator.k[4] = cache.dense4
 
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
 
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
-@muladd function perform_step!(integrator, cache::RKO65Cache, repeat_step = false)
-    (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, k, k1, k2, k3, k4, k5, k6, thread) = cache
-    stage_limiter! = integrator.opts.stage_limiter!
+# Writes the new solution to `u`, its slope to `cache.k` and the weighted slopes to `cache.update`
+@muladd function _rko65_step!(u, cache, uprev, f, p, t, dt, stage_limiter!, integrator)
+    (; tmp, k, k1, k2, k3, k4, k5, k6, update, thread) = cache
     (; α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65, β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6) = cache.tab
-    #println("L221: tmp", tmp)
     f(k1, uprev, p, t + c1 * dt)
     @.. broadcast = false thread = thread tmp = uprev + α21 * dt * k1
     stage_limiter!(tmp, integrator, p, t + c2 * dt)
-    #println("L224: tmp/k", tmp, k1)
     f(k2, tmp, p, t + c2 * dt)
     @.. broadcast = false thread = thread tmp = uprev + α31 * dt * k1 + α32 * dt * k2
     stage_limiter!(tmp, integrator, p, t + c3 * dt)
@@ -876,13 +888,30 @@ end
     stage_limiter!(tmp, integrator, p, t + c6 * dt)
     f(k6, tmp, p, t + c6 * dt)
 
-    @.. broadcast = false thread = thread u = uprev +
-        dt *
-        (β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 + β6 * k6)
+    @.. broadcast = false thread = thread update = β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 +
+        β6 * k6
+    @.. broadcast = false thread = thread u = uprev + dt * update
     stage_limiter!(u, integrator, p, t + dt)
-    #println("L238: tmp/u", tmp, u)
     f(k, u, p, t + dt)
+    return nothing
+end
+
+@muladd function _rko65_dense!(cache)
+    (; k, k2, k3, k4, k5, k6, fsalfirst, update, bspl, dense3, dense4, thread) = cache
+    (; d0, d2, d3, d4, d5, d6, d7) = cache.tab
+    @.. broadcast = false thread = thread bspl = fsalfirst - update
+    @.. broadcast = false thread = thread dense3 = update - k - bspl
+    @.. broadcast = false thread = thread dense4 = d0 * fsalfirst + d2 * k2 + d3 * k3 +
+        d4 * k4 + d5 * k5 + d6 * k6 + d7 * k
+    return nothing
+end
+
+function perform_step!(integrator, cache::RKO65Cache, repeat_step = false)
+    (; t, dt, uprev, u, f, p) = integrator
+
+    _rko65_step!(u, cache, uprev, f, p, t, dt, integrator.opts.stage_limiter!, integrator)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
+    integrator.opts.calck && _rko65_dense!(cache)
     return nothing
 end
 
