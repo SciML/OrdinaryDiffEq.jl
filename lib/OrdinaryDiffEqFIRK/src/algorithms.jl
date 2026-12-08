@@ -294,7 +294,7 @@ function GaussLegendre(;
 end
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:RadauIIA5}) = (
+SciMLBase.alg_spec(::Type{<:RadauIIA5}) = (
     id = :radauiia5,
     name = "RadauIIA5",
     families = (:firk,),

@@ -708,7 +708,7 @@ Initial order: " * lpad(init_order, 2, " ") * " --> " * lpad(init_order, 2, " ")
 end
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:AitkenNeville}) = (
+SciMLBase.alg_spec(::Type{<:AitkenNeville}) = (
     id = :aitken_neville,
     name = "AitkenNeville",
     families = (:extrapolation,),
@@ -718,7 +718,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:AitkenNeville}) = (
     capabilities = (dense = true,),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = (
+SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = (
     id = :extrapolation_deuflhard,
     name = "ExtrapolationMidpointDeuflhard",
     families = (:extrapolation,),
@@ -728,7 +728,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = (
     capabilities = (dense = true,),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = (
+SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = (
     id = :extrapolation_hairerwanner,
     name = "ExtrapolationMidpointHairerWanner",
     families = (:extrapolation,),
@@ -738,7 +738,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = (
     capabilities = (dense = true,),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:ImplicitEulerExtrapolation}) = (
+SciMLBase.alg_spec(::Type{<:ImplicitEulerExtrapolation}) = (
     id = :implicit_euler_extrapolation,
     name = "ImplicitEulerExtrapolation",
     families = (:extrapolation,),

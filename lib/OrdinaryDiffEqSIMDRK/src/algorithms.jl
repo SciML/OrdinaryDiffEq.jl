@@ -70,7 +70,7 @@ function _simdrk_applicable(ctx)
         (false, "SIMD RK requires out-of-place static problem")
 end
 
-SciMLBase.alg_benchmark_spec(::Type{<:MER5v2}) = (
+SciMLBase.alg_spec(::Type{<:MER5v2}) = (
     id = :mer5v2,
     name = "MER5v2",
     families = (:explicit_rk,),
@@ -81,7 +81,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:MER5v2}) = (
     applicable = _simdrk_applicable,
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:MER6v2}) = (
+SciMLBase.alg_spec(::Type{<:MER6v2}) = (
     id = :mer6v2,
     name = "MER6v2",
     families = (:explicit_rk,),
@@ -92,7 +92,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:MER6v2}) = (
     applicable = _simdrk_applicable,
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:RK6v4}) = (
+SciMLBase.alg_spec(::Type{<:RK6v4}) = (
     id = :rk6v4,
     name = "RK6v4",
     families = (:explicit_rk,),

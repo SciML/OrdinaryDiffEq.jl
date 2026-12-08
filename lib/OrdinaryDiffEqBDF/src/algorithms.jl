@@ -925,7 +925,7 @@ end
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:QNDF}) = (
+SciMLBase.alg_spec(::Type{<:QNDF}) = (
     id = :qndf,
     name = "QNDF",
     families = (:bdf, :multistep),
@@ -934,7 +934,7 @@ SciMLBase.alg_benchmark_spec(::Type{<:QNDF}) = (
     capabilities = (dense = true, autodiff = true),
 )
 
-SciMLBase.alg_benchmark_spec(::Type{<:FBDF}) = (
+SciMLBase.alg_spec(::Type{<:FBDF}) = (
     id = :fbdf,
     name = "FBDF",
     families = (:bdf, :multistep),

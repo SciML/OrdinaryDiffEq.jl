@@ -70,7 +70,7 @@ end
 OrdinaryDiffEqCore.has_stage_limiter(::Union{DP8, PFRK87, TanYam7, TsitPap8}) = true
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:DP8}) = (
+SciMLBase.alg_spec(::Type{<:DP8}) = (
     id = :dp8,
     name = "DP8",
     families = (:explicit_rk,),

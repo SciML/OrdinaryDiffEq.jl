@@ -11,7 +11,7 @@ ENV["GKSwstype"] = "100"
     @test any(s -> s.id === :tsit5, cat.specs)
     @test any(s -> s.id === :rodas5p, cat.specs)
 
-    # Loaded SciMLBase.alg_benchmark_spec solvers are discovered regardless of env,
+    # Loaded SciMLBase.alg_spec solvers are discovered regardless of env,
     # while unloaded external adapters report unavailable_reason in an empty env.
     empty_env = Module(:EmptySolverEnv)
     unavail_cat = default_catalog(; env = empty_env)
@@ -146,7 +146,7 @@ end
 end
 
 struct _DummyCatalogAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
-OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(::Type{<:_DummyCatalogAlg}) = (
+OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyCatalogAlg}) = (
     id = :dummy_scimlbase_alg,
     name = "DummySciMLBaseAlg",
     provider = :custom_scimlbase,
@@ -156,13 +156,13 @@ OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(::Type{<:_DummyCatalogAlg}) = (
     capabilities = (dense = true, static = false),
 )
 
-@testset "SciMLBase.alg_benchmark_spec Co-located Traits" begin
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Tsit5).id === :tsit5
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Tsit5()).id === :tsit5
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(FBDF).id === :fbdf
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(FBDF()).id === :fbdf
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Vern7).capabilities.static === true
-    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Rodas5P).domains == (:stiff,)
+@testset "SciMLBase.alg_spec Co-located Traits" begin
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5).id === :tsit5
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5()).id === :tsit5
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF).id === :fbdf
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF()).id === :fbdf
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Vern7).capabilities.static === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Rodas5P).domains == (:stiff,)
 
     cat_trait = default_catalog(; env = @__MODULE__)
     dummy = only(s for s in cat_trait.specs if s.id === :dummy_scimlbase_alg)

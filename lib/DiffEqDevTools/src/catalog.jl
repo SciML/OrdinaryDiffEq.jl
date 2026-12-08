@@ -449,15 +449,15 @@ end
 
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    isdefined(SciMLBase, :alg_benchmark_spec) || return specs
+    isdefined(SciMLBase, :alg_spec) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
-    for m in methods(SciMLBase.alg_benchmark_spec)
+    for m in methods(SciMLBase.alg_spec)
         T = _extract_spec_type(m)
         T === nothing && continue
         T in seen_types && continue
         push!(seen_types, T)
-        raw = SciMLBase.alg_benchmark_spec(T)
+        raw = SciMLBase.alg_spec(T)
         raw === nothing && continue
         entries = raw isa NamedTuple ? (raw,) : raw
         for entry in entries

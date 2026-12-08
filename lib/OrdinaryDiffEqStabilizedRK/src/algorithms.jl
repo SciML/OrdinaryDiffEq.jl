@@ -419,7 +419,7 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_benchmark_spec(::Type{<:ROCK2}) = (
+SciMLBase.alg_spec(::Type{<:ROCK2}) = (
     id = :rock2,
     name = "ROCK2",
     families = (:stabilized_rk,),
