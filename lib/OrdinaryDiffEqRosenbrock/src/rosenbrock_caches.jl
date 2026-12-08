@@ -125,6 +125,7 @@ mutable struct RosenbrockCache{
     step_limiter!::StepLimiter
     stage_limiter!::StageLimiter
     interp_order::Int
+    dense_output_order::Int
     jac_reuse::JRType
 end
 function full_cache(c::RosenbrockCache)
@@ -144,6 +145,7 @@ struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType}
     linsolve::F
     autodiff::AD
     interp_order::Int
+    dense_output_order::Int
     jac_reuse::JRType
 end
 
@@ -490,6 +492,12 @@ const RodasTableauAlgorithms = Union{
     RosenbrockW6S4OS,
 }
 
+function _rosenbrock_dense_output_order(alg, interp_order)
+    alg isa Rodas23W && return 2
+    interp_order == -1 && return min(3, alg_order(alg))
+    return min(alg_order(alg), interp_order + 1)
+end
+
 function alg_cache(
         alg::RodasTableauAlgorithms,
         u, rate_prototype, ::Type{uEltypeNoUnits},
@@ -514,10 +522,11 @@ function alg_cache(
     # Seed JacReuseState with `zero(dt * tab.gamma)` so its dtgamma fields carry
     # the full (possibly ForwardDiff.Dual) type dtgamma will have at solve time.
     dtgamma_seed = zero(dt * tab.gamma)
+    dense_output_order = _rosenbrock_dense_output_order(alg, interp_order)
     return RosenbrockCombinedConstantCache(
         tf, uf,
         tab, J, W, linsolve,
-        alg_autodiff(alg), interp_order,
+        alg_autodiff(alg), interp_order, dense_output_order,
         _make_jac_reuse_state(
             dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W
         )
@@ -588,11 +597,12 @@ function alg_cache(
     )
 
     # Return the cache struct with vectors
+    dense_output_order = _rosenbrock_dense_output_order(alg, interp_order)
     return RosenbrockCache(
         u, uprev, dense, du, du1, du2, dtC, dtd, ks, fsalfirst, fsallast,
         dT, J, W, tmp, atmp, weight, tab, tf, uf, linsolve_tmp,
         linsolve, jac_config, grad_config, reltol, alg,
-        _get_step_limiter(alg), _get_stage_limiter(alg), interp_order,
+        _get_step_limiter(alg), _get_stage_limiter(alg), interp_order, dense_output_order,
         _make_jac_reuse_state(
             zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
         )
