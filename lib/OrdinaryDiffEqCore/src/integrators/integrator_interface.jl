@@ -673,6 +673,7 @@ function SciMLBase.reinit!(
     integrator.iter = 0
     integrator.success_iter = 0
     integrator.derivative_discontinuity = false
+    integrator.singular_stepfail = false
 
     # full re-initialize the controller in timestepping
     if reinit_controller

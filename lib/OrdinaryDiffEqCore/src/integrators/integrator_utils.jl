@@ -264,6 +264,49 @@ function last_step_failed(integrator::ODEIntegrator)
     return integrator.last_stepfail && !integrator.opts.adaptive
 end
 
+"""
+    mark_singular_stepfail!(integrator)
+
+Record that the current step attempt failed due to a singular matrix, Jacobian,
+or matrix pencil so `SciMLBase.check_error` can surface `ReturnCode.Singular` if
+step shrinkage or retry cannot recover.
+"""
+mark_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = true; nothing)
+mark_singular_stepfail!(integrator) = nothing
+
+"""
+    clear_singular_stepfail!(integrator)
+
+Reset the per-attempt `singular_stepfail` flag on `integrator` before starting a
+new step or fresh-Jacobian retry.
+"""
+clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
+clear_singular_stepfail!(integrator) = nothing
+
+@inline function _dt_near_underflow(dt)
+    dt_val = SciMLBase.value(dt)
+    T = typeof(real(one(dt_val)))
+    T <: AbstractFloat || return false
+    return abs(dt_val) <= 1024 * floatmin(T) * oneunit(dt_val)
+end
+
+function SciMLBase.check_error(integrator::ODEIntegrator)
+    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
+        return integrator.sol.retcode
+    end
+    step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
+    if integrator.singular_stepfail && !step_accepted &&
+            integrator.opts.adaptive && _dt_near_underflow(integrator.dt)
+        return ReturnCode.Singular
+    end
+    code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
+    if integrator.singular_stepfail && !step_accepted &&
+            code in (ReturnCode.DtLessThanMin, ReturnCode.Unstable, ReturnCode.ConvergenceFailure)
+        return ReturnCode.Singular
+    end
+    return code
+end
+
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators
 # (e.g. DDEIntegrator in DelayDiffEq.jl which doesn't have these fields)
 _get_next_step_tstop(integrator::ODEIntegrator) = integrator.next_step_tstop

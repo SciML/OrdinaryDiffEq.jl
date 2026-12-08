@@ -815,3 +815,23 @@ end
     @test sol_uniform.u[end][1] ≈ sol_diagonal.u[end][1] atol = 1.0e-6
     @test sol_uniform_iip.u[end][1] ≈ sol_uniform.u[end][1] atol = 1.0e-6
 end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                Rosenbrock23(; linsolve = LinearSolve.LUFactorization()),
+                Rodas4(; linsolve = LinearSolve.LUFactorization()),
+                Rodas5P(; linsolve = LinearSolve.LUFactorization()),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
+end

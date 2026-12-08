@@ -36,7 +36,7 @@ import OrdinaryDiffEqCore: _ode_interpolant, _ode_interpolant!, _ode_addsteps!,
     has_stiff_interpolation
 import FastPower: fastpower
 using OrdinaryDiffEqDifferentiation: build_J_W, build_jac_config,
-    calc_J!, dolinsolve, calc_J,
+    calc_J!, dolinsolve, calc_J, issuccess_W,
     islinearfunction, drain_jvp_count!, set_linear_reltol!
 import OrdinaryDiffEqDifferentiation: jvp_counter, JVPCache
 import ADTypes: AutoForwardDiff

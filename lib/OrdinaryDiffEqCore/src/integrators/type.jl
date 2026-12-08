@@ -192,6 +192,7 @@ mutable struct ODEIntegrator{
     kshortsize::Int
     force_stepfail::Bool
     last_stepfail::Bool
+    singular_stepfail::Bool
     just_hit_tstop::Bool
     next_step_tstop::Bool
     tstop_target::tType

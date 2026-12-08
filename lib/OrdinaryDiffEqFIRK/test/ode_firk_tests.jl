@@ -570,3 +570,25 @@ end
         @test sol.stats.nsolve == linalg.calls[]
     end
 end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular in FIRK" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                RadauIIA3(; linsolve = LUFactorization()),
+                RadauIIA5(; linsolve = LUFactorization()),
+                RadauIIA9(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization(), threading = true),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
+end
