@@ -39,6 +39,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "Interpolation idxs/out validation" include("interpolation_idxs_bounds_tests.jl")
     @time @safetestset "Left continuity at duplicated knots" include("left_continuity_knot_tests.jl")
     @time @safetestset "Discontinuity detection with non-mutable states" include("disco_scalar_state_tests.jl")
+    @time @safetestset "Discontinuity scan condition arguments" include("disco_condition_args_tests.jl")
     @time @safetestset "Bool Equal Coercion" include("bool_equal_tests.jl")
     @time @safetestset "dtmin Direction" include("dtmin_direction_tests.jl")
     @time @safetestset "Controller snapshot/restore" include("controller_snapshot_tests.jl")
