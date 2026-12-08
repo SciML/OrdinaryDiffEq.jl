@@ -45,7 +45,7 @@ run_qa(
                 :EnzymeRules, :inactive_noinl, :inactive,
                 # SciMLBase internals with no public replacement yet
                 :enable_interpolation_sensitivitymode,
-                :forwarddiff_chunksize, :get_root_indp,
+                :forwarddiff_chunksize, :get_root_indp, :isdualtype,
                 :get_save_idxs_and_saved_subsystem, :has_initializeprob,
                 :has_lazy_interpolation, :has_mtk_sys, :late_binding_update_u0_p,
                 :log_numerical_instability, :remaker_of,
@@ -60,7 +60,7 @@ run_qa(
                 # DiffEqBase — owner-internal, no public alternative
                 :NAN_CHECK,
                 # TruncatedStacktraces internals
-                Symbol("@truncate_stacktrace"), :VERBOSE_MSG,
+                Symbol("@truncate_stacktrace"),
                 # FunctionWrappers internal
                 :FunctionWrapper,
                 # FastPower internal

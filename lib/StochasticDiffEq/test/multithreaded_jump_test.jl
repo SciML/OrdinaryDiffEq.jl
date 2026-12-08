@@ -20,7 +20,8 @@ function testrate(u, p, t)
 end
 
 function testaffect!(integrator)
-    return integrator.u[1] += integrator.u[1] * randn()
+    integrator.u[1] += integrator.u[1] * randn()
+    return
 end
 
 testjump = ConstantRateJump(testrate, testaffect!)

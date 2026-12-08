@@ -7,7 +7,7 @@ function perform_step!(integrator, cache::FunctionMapCache, repeat_step = false)
     (; u, uprev, dt, t, f, p) = integrator
     alg = unwrap_alg(integrator, nothing)
     (; tmp) = cache
-    return if integrator.f != SciMLBase.DISCRETE_INPLACE_DEFAULT &&
+    if integrator.f != SciMLBase.DISCRETE_INPLACE_DEFAULT &&
             !(
             integrator.f isa DiffEqBase.EvalFunc &&
                 integrator.f.f === SciMLBase.DISCRETE_INPLACE_DEFAULT
@@ -20,12 +20,13 @@ function perform_step!(integrator, cache::FunctionMapCache, repeat_step = false)
         end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
+    return
 end
 
 function perform_step!(integrator, cache::FunctionMapConstantCache, repeat_step = false)
     (; uprev, dt, t, f, p) = integrator
     alg = unwrap_alg(integrator, nothing)
-    return if integrator.f != SciMLBase.DISCRETE_OUTOFPLACE_DEFAULT &&
+    if integrator.f != SciMLBase.DISCRETE_OUTOFPLACE_DEFAULT &&
             !(
             integrator.f isa DiffEqBase.EvalFunc &&
                 integrator.f.f === SciMLBase.DISCRETE_OUTOFPLACE_DEFAULT
@@ -39,9 +40,11 @@ function perform_step!(integrator, cache::FunctionMapConstantCache, repeat_step 
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
+    return
 end
 
 function initialize!(integrator, cache::FunctionMapConstantCache)
     integrator.kshortsize = 0
-    return integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
+    integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
+    return
 end
