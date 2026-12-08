@@ -796,7 +796,7 @@ end
 end
 
 function initialize!(integrator, cache::RKO65ConstantCache)
-    integrator.kshortsize = 6
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -804,10 +804,7 @@ function initialize!(integrator, cache::RKO65ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    @inbounds for i in 2:(integrator.kshortsize - 1)
-        integrator.k[i] = zero(integrator.fsalfirst)
-    end
-    integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
     return
 end
 
@@ -815,7 +812,6 @@ end
     (; t, dt, uprev, u, f, p) = integrator
     (; α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65, β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6) = cache
 
-    #k1=integrator.fsalfirst #f(uprev,p,t)
     k1 = f(uprev, p, t + c1 * dt)
     k2 = f(uprev + α21 * dt * k1, p, t + c2 * dt)
     k3 = f(uprev + α31 * dt * k1 + α32 * dt * k2, p, t + c3 * dt)
@@ -832,28 +828,19 @@ end
 
     integrator.fsallast = f(u, p, t + dt)  # For interpolation, then FSAL'd
 
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
-    integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
     integrator.u = u
 end
 
-get_fsalfirstlast(cache::RKO65Cache, u) = (cache.k1, cache.k6)
+get_fsalfirstlast(cache::RKO65Cache, u) = (cache.fsalfirst, cache.k)
 function initialize!(integrator, cache::RKO65Cache)
-    (; k, fsalfirst) = cache
-    integrator.kshortsize = 6
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
 
-    integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
+    integrator.k[1] = cache.fsalfirst
+    integrator.k[2] = cache.k
 
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
 
@@ -894,9 +881,9 @@ end
         (β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 + β6 * k6)
     stage_limiter!(u, integrator, p, t + dt)
     #println("L238: tmp/u", tmp, u)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
-
-    #return nothing
+    f(k, u, p, t + dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
+    return nothing
 end
 
 function initialize!(integrator, cache::FRK65ConstantCache)
@@ -1964,7 +1951,7 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
     (; u, uprev, f, p, dt, t) = integrator
     (; a21, b1, b2, b1tilde, b2tilde, c2) = cache
 
-    k1 = f(uprev, p, t)
+    k1 = integrator.fsalfirst
     tmp = uprev + dt * (a21 * k1)
     k2 = f(tmp, p, t + c2 * dt)
     u = uprev + dt * (b1 * k1 + b2 * k2)
@@ -1979,10 +1966,10 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
     end
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
-    integrator.fsallast = k2
+    integrator.fsallast = f(u, p, t + dt)
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
+    integrator.k[2] = integrator.fsallast
     integrator.u = u
     return
 end
@@ -2008,8 +1995,7 @@ function perform_step!(integrator, cache::Alshina2Cache, repeat_step = false)
     (; a21, b1, b2, b1tilde, b2tilde, c2) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
-    f(k1, uprev, p, t)
-    @.. broadcast = false thread = thread tmp = uprev + dt * (a21 * integrator.fsalfirst)
+    @.. broadcast = false thread = thread tmp = uprev + dt * (a21 * k1)
     stage_limiter!(tmp, integrator, p, t + c2 * dt)
     f(k2, tmp, p, t + c2 * dt)
 
@@ -2027,7 +2013,7 @@ function perform_step!(integrator, cache::Alshina2Cache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
-    integrator.fsallast = k2
+    f(k2, u, p, t + dt) # k2 is also fsallast, so overwrite it only after its last use
 
     return nothing
 end
@@ -2046,7 +2032,7 @@ end
 
 function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = false)
     (; u, uprev, f, p, dt, t) = integrator
-    (; a21, a32, b1, b2, b3, b2tilde, c2, c3) = cache
+    (; a21, a32, b1, b2, b3, b1tilde, b2tilde, b3tilde, c2, c3) = cache
 
     k1 = f(uprev, p, t)
     tmp = uprev + dt * (a21 * k1)
@@ -2056,7 +2042,7 @@ function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = f
     u = uprev + dt * (b1 * k1 + b2 * k2 + b3 * k3)
 
     if integrator.opts.adaptive
-        utilde = dt * (b2tilde * k2)
+        utilde = dt * (b1tilde * k1 + b2tilde * k2 + b3tilde * k3)
         atmp = calculate_residuals(
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -2093,7 +2079,7 @@ end
 function perform_step!(integrator, cache::Alshina3Cache, repeat_step = false)
     (; k1, k2, k3, utilde, tmp, atmp, thread) = cache
     stage_limiter! = integrator.opts.stage_limiter!
-    (; a21, a32, b1, b2, b3, b2tilde, c2, c3) = cache.tab
+    (; a21, a32, b1, b2, b3, b1tilde, b2tilde, b3tilde, c2, c3) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
     f(k1, uprev, p, t)
@@ -2107,7 +2093,8 @@ function perform_step!(integrator, cache::Alshina3Cache, repeat_step = false)
         dt * (b1 * k1 + b2 * k2 + b3 * k3)
     stage_limiter!(u, integrator, p, t + dt)
     if integrator.opts.adaptive
-        @.. broadcast = false thread = thread utilde = dt * (b2tilde * k2)
+        @.. broadcast = false thread = thread utilde = dt *
+            (b1tilde * k1 + b2tilde * k2 + b3tilde * k3)
         calculate_residuals!(
             atmp, utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t,

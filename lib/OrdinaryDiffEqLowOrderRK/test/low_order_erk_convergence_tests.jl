@@ -1,5 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqLowOrderRK, ODEProblemLibrary, DiffEqDevTools
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 using Test, Random
 Random.seed!(100)
 
@@ -94,7 +95,7 @@ end
     prob_const = ODEProblem((u, p, t) -> one(u), 0.0, (0.0, 1.0))
     prob_decay = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
 
-    for alg in (Alshina2(), FRK65(), SIR54())
+    for alg in (Alshina2(), Alshina3(), FRK65(), SIR54())
         sol = solve(prob_const, alg; abstol = 1.0e-6, reltol = 1.0e-6)
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.naccept < 20
@@ -115,4 +116,62 @@ end
     sol_oop = solve(prob_ode_nonlinear, Anas5(); dt = 1 // 16)
     sol_iip = solve(prob_iip, Anas5(); dt = 1 // 16)
     @test sol_iip.u[end][1] ≈ sol_oop.u[end]
+end
+
+@testset "RKO65 and Alshina2 dense output (#5182)" begin
+    rhs(u, p, t) = cos.(t) .+ (1 .+ sin.(t)) .^ 2 .- u .^ 2    # u(t) = 1 + sin(t)
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    # Cubic Hermite orders, capped by the order of the method
+    algs = ((RKO65(), 4, 3), (Alshina2(), 2, 2))
+
+    for (alg, _, _) in algs, f in (rhs, rhs!)
+        ncalls = Ref(0)
+        counted = f === rhs ? (u, p, t) -> (ncalls[] += 1; rhs(u, p, t)) :
+            (du, u, p, t) -> (ncalls[] += 1; rhs!(du, u, p, t))
+        kick = DiscreteCallback((u, t, integrator) -> t == 0.25, integrator -> (integrator.u .*= 2))
+        integrator = init(
+            ODEProblem(counted, [1.0], (0.0, 1.0)), alg;
+            dt = 0.125, adaptive = false, callback = kick
+        )
+        for _ in 1:4
+            step!(integrator)
+            @test integrator.k[1] ≈ rhs(integrator.uprev, nothing, integrator.tprev)
+            if integrator.t != 0.25    # the callback changes u after the step
+                @test integrator.k[2] ≈ rhs(integrator.u, nothing, integrator.t)
+            end
+        end
+        @test integrator.stats.nf == ncalls[]
+    end
+
+    prob = ODEProblem(rhs, 1.0, (0.0, 1.0))
+    ts = range(0, 1, length = 1001)
+    for (alg, value_order, deriv_order) in algs
+        errs = map((16, 32, 64, 128)) do n
+            sol = solve(prob, alg; dt = 1 / n, adaptive = false)
+            (
+                maximum(t -> abs(sol(t) - 1 - sin(t)), ts),
+                maximum(t -> abs(sol(t, Val{1}) - cos(t)), ts),
+            )
+        end
+        @test log2(errs[end - 1][1] / errs[end][1]) > value_order - testTol
+        @test log2(errs[end - 1][2] / errs[end][2]) > deriv_order - testTol
+    end
+end
+
+@testset "Alshina3 error estimate is third order in dt (#5182)" begin
+    rhs(u, p, t) = cos(t) + (1 + sin(t))^2 - u^2
+    rhs!(du, u, p, t) = (du[1] = rhs(u[1], p, t); nothing)
+    u0 = 1 + sin(0.3)
+
+    for (f, y0) in ((rhs, u0), (rhs!, [u0]))
+        ests = map((6, 7)) do k
+            integrator = init(
+                ODEProblem(f, y0, (0.3, 1.0)), Alshina3();
+                dt = 2.0^-k, abstol = 1.0, reltol = 0.0
+            )
+            step!(integrator)
+            OrdinaryDiffEqCore.get_EEst(integrator)
+        end
+        @test log2(ests[1] / ests[2]) ≈ 3 atol = testTol
+    end
 end
