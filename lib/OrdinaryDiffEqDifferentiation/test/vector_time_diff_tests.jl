@@ -101,4 +101,68 @@ end
         @test abs(sol.u[end][1, 1] - exp(-1.0)) < 1.0e-6
         @test abs(sol.u[end][1, 3] - 3 * exp(-1.0)) < 1.0e-6
     end
+
+    @testset "Custom VectorTimeLinearSolve protocol" begin
+        using LinearAlgebra: factorize, ldiv!
+        using SciMLBase: remake
+
+        struct MockVectorTimeLinearSolve
+            counts::Dict{Symbol, Int}
+        end
+        function (::MockVectorTimeLinearSolve)(::Val{:init}, W)
+            return similar(W, Int, (size(W, 1), size(W, 3)))
+        end
+        function (m::MockVectorTimeLinearSolve)(::Val{:factor}, pivots, W, active, failed)
+            m.counts[:factor] += 1
+            for col in axes(W, 3)
+                if active[col] && !failed[col]
+                    if !all(isfinite, view(W, :, :, col))
+                        failed[col] = true
+                    end
+                end
+            end
+            return nothing
+        end
+        function (m::MockVectorTimeLinearSolve)(::Val{:solve}, pivots, dest, W, rhs, active, failed)
+            m.counts[:solve] += 1
+            for col in axes(W, 3)
+                if active[col] && !failed[col]
+                    F = factorize(view(W, :, :, col))
+                    ldiv!(view(dest, :, col), F, view(rhs, :, col))
+                else
+                    fill!(view(dest, :, col), zero(eltype(dest)))
+                end
+            end
+            return nothing
+        end
+
+        counts = Dict(:factor => 0, :solve => 0)
+        custom_ls = MockVectorTimeLinearSolve(counts)
+        alg = remake(Rodas5P(); linsolve = custom_ls)
+        prob = ODEProblem(vdp!, u0, (t0, tf), mus)
+        sol = solve(prob, alg; dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-6)
+        @test sol.retcode == ReturnCode.Success
+        @test counts[:factor] > 0
+        @test counts[:solve] > 0
+        for i in 1:4
+            ssol = solve(ODEProblem(vdp!, u0[:, i], (t0[i], tf[i]), mus[i]), Rodas5P(); dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-6)
+            @test maximum(abs.(sol.u[end][:, i] .- ssol.u[end])) < 1.0e-6
+        end
+
+        function inf_jac!(J, u, p, t)
+            vdp_jac!(J, u, p, t)
+            for b in axes(J, 3)
+                p[b] < 0 && (J[1, 1, b] = Inf)
+            end
+            return nothing
+        end
+        counts2 = Dict(:factor => 0, :solve => 0)
+        f_inf = ODEFunction(vdp!; jac = inf_jac!, tgrad = vdp_tgrad!)
+        prob_inf = ODEProblem(f_inf, [2.0 1.5; 0.0 -0.5], ([0.0, 0.0], [0.5, 0.5]), [1.0, -1.0])
+        integ_inf = init(prob_inf, remake(Rodas5P(); linsolve = MockVectorTimeLinearSolve(counts2)); dt = 0.05, abstol = 1.0e-7, reltol = 1.0e-5, dtmin = 1.0e-4)
+        sol_inf = solve!(integ_inf)
+        st_inf = batch_stats(integ_inf)
+        @test st_inf.retcode[1] == ReturnCode.Success
+        @test st_inf.retcode[2] != ReturnCode.Success
+    end
 end

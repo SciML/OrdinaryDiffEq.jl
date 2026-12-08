@@ -23,6 +23,8 @@ mutable struct BatchNLNewtonCache{
     nl_converged::BV
     nl_diverged::BV
     start_active::BV
+    saved_failed::BV
+    apply_step::BV
     ndz::VT
     ndzprev::VT
     θ::VT
@@ -110,17 +112,18 @@ function build_nlsolver(
         verbose = verbose.linear_verbosity
     )
 
-    B = size(u, 2)
     T_err = real(promote_type(uEltypeNoUnits, eltype(t)))
-    nl_active = falses(B)
-    nl_converged = falses(B)
-    nl_diverged = falses(B)
-    start_active = falses(B)
-    ndz = zeros(T_err, B)
-    ndzprev = ones(T_err, B)
-    θ = ones(T_err, B)
-    η = ones(T_err, B)
-    ηold = ones(T_err, B)
+    nl_active = fill!(similar(t.values, Bool), false)
+    nl_converged = fill!(similar(t.values, Bool), false)
+    nl_diverged = fill!(similar(t.values, Bool), false)
+    start_active = fill!(similar(t.values, Bool), false)
+    saved_failed = fill!(similar(t.values, Bool), false)
+    apply_step = fill!(similar(t.values, Bool), false)
+    ndz = fill!(similar(t.values, T_err), zero(T_err))
+    ndzprev = fill!(similar(t.values, T_err), one(T_err))
+    θ = fill!(similar(t.values, T_err), one(T_err))
+    η = fill!(similar(t.values, T_err), one(T_err))
+    ηold = fill!(similar(t.values, T_err), one(T_err))
 
     tstep = zero(t)
     invγdt = inv(t)
@@ -130,7 +133,7 @@ function build_nlsolver(
     nlcache = BatchNLNewtonCache(
         ustep, tstep, k, atmp, dz, J, W, true, true, true, W_γdt,
         du1, uf, jac_config, linsolve, weight, invγdt, J_t,
-        nl_active, nl_converged, nl_diverged, start_active,
+        nl_active, nl_converged, nl_diverged, start_active, saved_failed, apply_step,
         ndz, ndzprev, θ, η, ηold, true
     )
 
@@ -149,7 +152,7 @@ function nlsolve!(
     nlcache = nlsolver.cache
     (;
         ustep, k, atmp, dz, W, linsolve, weight,
-        nl_active, nl_converged, nl_diverged, start_active,
+        nl_active, nl_converged, nl_diverged, start_active, saved_failed, apply_step,
         ndz, ndzprev, θ, η, ηold,
     ) = nlcache
 
@@ -189,23 +192,24 @@ function nlsolve!(
         return nlsolver.z
     end
 
+    T_err = eltype(ndz)
     eps_reltol = eps(real(eltype(opts.reltol)))
-    B = length(nl_active)
-    @inbounds for b in 1:B
-        if new_W
-            η[b] = max(ηold[b], eps_reltol)^(0.8)
-        else
-            η[b] = ηold[b]
-        end
-        ndzprev[b] = one(eltype(ndzprev))
-        θ[b] = one(eltype(θ))
+    e_one = eps_around_one(one(T_err))
+    κ_err = T_err(κ)
+    pow_exp = T_err(0.8)
+    tol_first = T_err(1.0e-5)
+    if new_W
+        @. η = max(ηold, eps_reltol)^pow_exp
+    else
+        copyto!(η, ηold)
     end
+    fill!(ndzprev, one(T_err))
+    fill!(θ, one(T_err))
 
     f = nlsolve_f(integrator)
     check_div′ = check_div(nlsolver)
     Z_raw = parent(z)
     DZ_raw = parent(dz)
-    saved_failed = copy(failed)
 
     for iter in 1:maxiters
         nlsolver.iter = iter
@@ -221,101 +225,65 @@ function nlsolve!(
 
         # Temporarily mask converged/diverged lanes out of `failed` while solving
         # so BatchedLinearCache only touches active Newton lanes, then restore.
-        @inbounds for b in 1:B
-            failed[b] = saved_failed[b] || !nl_active[b]
-        end
+        copyto!(saved_failed, failed)
+        @. failed = saved_failed | !nl_active
 
         A_arg = (is_always_new(nlsolver) || (iter == 1 && new_W)) ? W : nothing
         dolinsolve(integrator, linsolve; A = A_arg, b = b_vec, linu = _vec(dz))
         integrator.stats.nsolve += 1
 
         # Record any linear-solve failures on active Newton lanes, restore saved_failed
-        @inbounds for b in 1:B
-            if nl_active[b] && failed[b]
-                nl_diverged[b] = true
-                nl_active[b] = false
-                saved_failed[b] = true
-            end
-            failed[b] = saved_failed[b]
-        end
+        @. nl_diverged = nl_diverged | (nl_active & failed)
+        @. saved_failed = saved_failed | (nl_active & failed)
+        @. nl_active = nl_active & !failed
+        copyto!(failed, saved_failed)
 
         calculate_residuals!(
             atmp, dz, uprev, ustep_cur, opts.abstol, opts.reltol, opts.internalnorm, t
         )
         ndz_cur = opts.internalnorm(atmp, t)
-        copyto!(ndz, ndz_cur)
+        copyto!(ndz, parent(ndz_cur))
 
-        @inbounds for b in 1:B
-            nl_active[b] || continue
-            ndz_b = ndz[b]
-            if !isfinite(ndz_b)
-                nl_diverged[b] = true
-                nl_active[b] = false
-                continue
+        @. nl_diverged = nl_diverged | (nl_active & !isfinite(ndz))
+        @. nl_active = nl_active & isfinite(ndz)
+        if iter > 1
+            @. θ = ifelse(nl_active, ndz / ndzprev, θ)
+            @. apply_step = nl_active & (abs(θ - one(T_err)) <= e_one) & (ndz <= one(T_err))
+            @. nl_converged = nl_converged | apply_step
+            @. nl_active = nl_active & !apply_step
+            if check_div′
+                @. apply_step = nl_active & ((abs(θ - one(T_err)) <= e_one) | (θ > 2))
+                @. nl_diverged = nl_diverged | apply_step
+                @. nl_active = nl_active & !apply_step
             end
-            if iter > 1
-                θ_b = ndz_b / ndzprev[b]
-                θ[b] = θ_b
-                if abs(θ_b - one(θ_b)) <= eps_around_one(θ_b)
-                    if ndz_b <= one(ndz_b)
-                        nl_converged[b] = true
-                        nl_active[b] = false
-                        continue
-                    elseif check_div′
-                        nl_diverged[b] = true
-                        nl_active[b] = false
-                        continue
-                    end
-                end
-                if check_div′ && θ_b > 2
-                    nl_diverged[b] = true
-                    nl_active[b] = false
-                    continue
-                end
-            else
-                θ[b] = one(eltype(θ))
-            end
-
-            # Apply Newton step only to still-active non-diverged lane b
-            for i in axes(Z_raw, 1)
-                Z_raw[i, b] -= DZ_raw[i, b]
-            end
-
-            if iter > 1
-                η_b = θ[b] / (one(θ[b]) - θ[b])
-                η[b] = η_b
-            else
-                η_b = η[b]
-            end
-
-            if (iter == 1 && ndz_b < 1.0e-5) || (iter > 1 && η_b >= 0 && η_b * ndz_b < κ)
-                nl_converged[b] = true
-                nl_active[b] = false
-            elseif iter == 1 && !new_W && η_b >= 0 && η_b * ndz_b < κ
-                # Also allow 1-step convergence when W was reused and ηold is tight
-                nl_converged[b] = true
-                nl_active[b] = false
-            end
-
-            ndzprev[b] = ndz_b
-            ηold[b] = η_b
         end
+
+        copyto!(apply_step, nl_active)
+        apply_mask = reshape(apply_step, 1, length(apply_step))
+        @. Z_raw = ifelse(apply_mask, Z_raw - DZ_raw, Z_raw)
+        if iter > 1
+            @. η = ifelse(apply_step, θ / (one(T_err) - θ), η)
+        end
+
+        if iter == 1
+            @. nl_converged = nl_converged | (
+                apply_step & ((ndz < tol_first) | (!new_W & (η >= zero(T_err)) & (η * ndz < κ_err)))
+            )
+        else
+            @. nl_converged = nl_converged | (apply_step & (η >= zero(T_err)) & (η * ndz < κ_err))
+        end
+        @. nl_active = nl_active & !nl_converged
+        @. ndzprev = ifelse(apply_step, ndz, ndzprev)
+        @. ηold = ifelse(apply_step, η, ηold)
 
         integrator.stats.nnonliniter += 1
         any(nl_active) || break
     end
 
-    any_survived = false
-    @inbounds for b in 1:B
-        if start_active[b]
-            if nl_converged[b]
-                any_survived = true
-            else
-                failed[b] = true
-                integrator.stats.nnonlinconvfail += 1
-            end
-        end
-    end
+    @. failed = failed | (start_active & !nl_converged)
+    @. nl_diverged = start_active & nl_converged
+    any_survived = any(nl_diverged)
+    integrator.stats.nnonlinconvfail += count(start_active) - count(nl_diverged)
 
     nlcache.any_survived = any_survived
     nlcache.firststage = false

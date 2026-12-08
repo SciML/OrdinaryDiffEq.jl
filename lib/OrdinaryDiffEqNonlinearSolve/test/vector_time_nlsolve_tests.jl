@@ -61,4 +61,52 @@ end
         @test abs(sol.u[end][1, 1] - exp(-1.0)) < 1.0e-5
         @test abs(sol.u[end][1, 3] - 3 * exp(-1.0)) < 1.0e-5
     end
+
+    @testset "Custom VectorTimeLinearSolve protocol" begin
+        using LinearAlgebra: factorize, ldiv!
+        using SciMLBase: remake
+
+        struct MockNLVectorTimeLinearSolve
+            counts::Dict{Symbol, Int}
+        end
+        function (::MockNLVectorTimeLinearSolve)(::Val{:init}, W)
+            return similar(W, Int, (size(W, 1), size(W, 3)))
+        end
+        function (m::MockNLVectorTimeLinearSolve)(::Val{:factor}, pivots, W, active, failed)
+            m.counts[:factor] += 1
+            for col in axes(W, 3)
+                if active[col] && !failed[col]
+                    if !all(isfinite, view(W, :, :, col))
+                        failed[col] = true
+                    end
+                end
+            end
+            return nothing
+        end
+        function (m::MockNLVectorTimeLinearSolve)(::Val{:solve}, pivots, dest, W, rhs, active, failed)
+            m.counts[:solve] += 1
+            for col in axes(W, 3)
+                if active[col] && !failed[col]
+                    F = factorize(view(W, :, :, col))
+                    ldiv!(view(dest, :, col), F, view(rhs, :, col))
+                else
+                    fill!(view(dest, :, col), zero(eltype(dest)))
+                end
+            end
+            return nothing
+        end
+
+        counts = Dict(:factor => 0, :solve => 0)
+        custom_ls = MockNLVectorTimeLinearSolve(counts)
+        alg = remake(TRBDF2(); linsolve = custom_ls)
+        prob = ODEProblem(vdp!, u0, (t0, tf), mus)
+        sol = solve(prob, alg; dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-6)
+        @test sol.retcode == ReturnCode.Success
+        @test counts[:factor] > 0
+        @test counts[:solve] > 0
+        for i in 1:4
+            ssol = solve(ODEProblem(vdp!, u0[:, i], (t0[i], tf[i]), mus[i]), TRBDF2(); dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-6)
+            @test maximum(abs.(sol.u[end][:, i] .- ssol.u[end])) < 5.0e-4
+        end
+    end
 end

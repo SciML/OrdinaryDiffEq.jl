@@ -143,6 +143,7 @@ LinearAlgebra.rmul!(s::BatchState, x::Number) = (LinearAlgebra.rmul!(s.data, x);
 LinearAlgebra.rmul!(s::BatchState, x::BatchTime) = (s.data .*= transpose(x.values); s)
 ArrayInterface.ismutable(::Type{<:BatchState}) = true
 Adapt.adapt_structure(to, s::BatchState) = BatchState(Adapt.adapt_structure(to, s.data))
+Base.Array(s::BatchState) = Array(s.data)
 
 Base.parent(v::BatchVec) = v.data
 Base.size(v::BatchVec) = (length(v.data),)
@@ -165,6 +166,7 @@ LinearAlgebra.rmul!(v::BatchVec, x::Number) = (LinearAlgebra.rmul!(v.data, x); v
 LinearAlgebra.rmul!(v::BatchVec, x::BatchTime) = (v.data .*= transpose(x.values); v)
 ArrayInterface.ismutable(::Type{<:BatchVec}) = true
 Adapt.adapt_structure(to, v::BatchVec) = BatchVec(Adapt.adapt_structure(to, v.data))
+Base.Array(v::BatchVec) = Array(vec(v.data))
 
 _vec(s::BatchState) = BatchVec(s.data)
 function _reshape(v::BatchVec, dims::Dims)
@@ -187,38 +189,42 @@ end
 struct BatchBroadcastStyle{S <: Broadcast.BroadcastStyle} <: Broadcast.AbstractArrayStyle{2} end
 BatchBroadcastStyle(::S) where {S <: Broadcast.BroadcastStyle} = BatchBroadcastStyle{S}()
 BatchBroadcastStyle(::Type{<:BatchBroadcastStyle{S}}) where {S} = S()
+@inline _wrap_batch_style(::Broadcast.Unknown) = Broadcast.Unknown()
+@inline _wrap_batch_style(s::Broadcast.BroadcastStyle) = BatchBroadcastStyle(s)
 
 Broadcast.BroadcastStyle(::Type{BatchState{T, M}}) where {T, M} = BatchBroadcastStyle(Broadcast.BroadcastStyle(M))
 function Broadcast.BroadcastStyle(s::BatchBroadcastStyle{S1}, ::Broadcast.DefaultArrayStyle{N}) where {S1, N}
-    return N <= 2 ? BatchBroadcastStyle(Broadcast.BroadcastStyle(S1(), Broadcast.DefaultArrayStyle{N}())) :
+    return N <= 2 ? _wrap_batch_style(Broadcast.BroadcastStyle(S1(), Broadcast.DefaultArrayStyle{N}())) :
         Broadcast.Unknown()
 end
 function Broadcast.BroadcastStyle(::Broadcast.DefaultArrayStyle{N}, s::BatchBroadcastStyle{S1}) where {S1, N}
-    return N <= 2 ? BatchBroadcastStyle(Broadcast.BroadcastStyle(Broadcast.DefaultArrayStyle{N}(), S1())) :
+    return N <= 2 ? _wrap_batch_style(Broadcast.BroadcastStyle(Broadcast.DefaultArrayStyle{N}(), S1())) :
         Broadcast.Unknown()
 end
 Broadcast.BroadcastStyle(::BatchBroadcastStyle{S1}, ::BatchBroadcastStyle{S2}) where {S1, S2} =
-    BatchBroadcastStyle(Broadcast.BroadcastStyle(S1(), S2()))
+    _wrap_batch_style(Broadcast.BroadcastStyle(S1(), S2()))
 function Broadcast.BroadcastStyle(::BatchBroadcastStyle{S1}, o::Broadcast.AbstractArrayStyle{N}) where {S1, N}
-    return N <= 2 ? BatchBroadcastStyle(Broadcast.BroadcastStyle(S1(), o)) : Broadcast.Unknown()
+    return N <= 2 ? _wrap_batch_style(Broadcast.BroadcastStyle(S1(), o)) : Broadcast.Unknown()
 end
 
 struct BatchVecBroadcastStyle{S <: Broadcast.BroadcastStyle} <: Broadcast.AbstractArrayStyle{1} end
 BatchVecBroadcastStyle(::S) where {S <: Broadcast.BroadcastStyle} = BatchVecBroadcastStyle{S}()
+@inline _wrap_batchvec_style(::Broadcast.Unknown) = Broadcast.Unknown()
+@inline _wrap_batchvec_style(s::Broadcast.BroadcastStyle) = BatchVecBroadcastStyle(s)
 
 Broadcast.BroadcastStyle(::Type{BatchVec{T, M}}) where {T, M} = BatchVecBroadcastStyle(Broadcast.BroadcastStyle(M))
 function Broadcast.BroadcastStyle(s::BatchVecBroadcastStyle{S1}, ::Broadcast.DefaultArrayStyle{N}) where {S1, N}
-    return N <= 1 ? BatchVecBroadcastStyle(Broadcast.BroadcastStyle(S1(), Broadcast.DefaultArrayStyle{N}())) :
+    return N <= 1 ? _wrap_batchvec_style(Broadcast.BroadcastStyle(S1(), Broadcast.DefaultArrayStyle{N}())) :
         Broadcast.Unknown()
 end
 function Broadcast.BroadcastStyle(::Broadcast.DefaultArrayStyle{N}, s::BatchVecBroadcastStyle{S1}) where {S1, N}
-    return N <= 1 ? BatchVecBroadcastStyle(Broadcast.BroadcastStyle(Broadcast.DefaultArrayStyle{N}(), S1())) :
+    return N <= 1 ? _wrap_batchvec_style(Broadcast.BroadcastStyle(Broadcast.DefaultArrayStyle{N}(), S1())) :
         Broadcast.Unknown()
 end
 Broadcast.BroadcastStyle(::BatchVecBroadcastStyle{S1}, ::BatchVecBroadcastStyle{S2}) where {S1, S2} =
-    BatchVecBroadcastStyle(Broadcast.BroadcastStyle(S1(), S2()))
+    _wrap_batchvec_style(Broadcast.BroadcastStyle(S1(), S2()))
 function Broadcast.BroadcastStyle(::BatchVecBroadcastStyle{S1}, o::Broadcast.AbstractArrayStyle{N}) where {S1, N}
-    return N <= 1 ? BatchVecBroadcastStyle(Broadcast.BroadcastStyle(S1(), o)) : Broadcast.Unknown()
+    return N <= 1 ? _wrap_batchvec_style(Broadcast.BroadcastStyle(S1(), o)) : Broadcast.Unknown()
 end
 Broadcast.BroadcastStyle(::BatchBroadcastStyle, ::BatchVecBroadcastStyle) = Broadcast.Unknown()
 Broadcast.BroadcastStyle(::BatchVecBroadcastStyle, ::BatchBroadcastStyle) = Broadcast.Unknown()
@@ -356,6 +362,9 @@ struct BatchNormVec{T, V <: AbstractVector{T}} <: AbstractVector{T}
     values::V
 end
 
+Base.parent(x::BatchNormVec) = x.values
+Base.Array(x::BatchNormVec) = Array(x.values)
+
 Base.size(x::BatchNormVec) = size(x.values)
 Base.axes(x::BatchNormVec) = axes(x.values)
 @inline Base.getindex(x::BatchNormVec, i::Int) = x.values[i]
@@ -486,7 +495,7 @@ function loopfooter!(integrator::VectorTimeIntegrator)
     @. retcode = ifelse(accepted & (t == tf), ReturnCode.Success, retcode)
     @. active = active & (retcode == ReturnCode.Default)
 
-    mask = transpose(accepted)
+    mask = reshape(accepted, 1, :)
     integrator.uprev .= ifelse.(mask, integrator.u, integrator.uprev)
     if integrator.fsalfirst !== nothing
         integrator.fsalfirst .= ifelse.(mask, integrator.fsallast, integrator.fsalfirst)

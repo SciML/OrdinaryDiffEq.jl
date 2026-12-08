@@ -45,10 +45,29 @@ struct BatchedLUFactorization <: SciMLBase.AbstractLinearAlgorithm end
 
 LinearSolve.needs_concrete_A(::BatchedLUFactorization) = true
 
+"""
+    BatchedCustomLinearSolve(backend_linsolve)
+
+LinearSolve wrapper for backend-provided vector-time factorization/solve callables
+supporting `alg(Val(:init), W)`, `alg(Val(:factor), pivots, W, active, failed)`,
+and `alg(Val(:solve), pivots, dest, W, rhs, active, failed)`.
+"""
+struct BatchedCustomLinearSolve{F} <: SciMLBase.AbstractLinearAlgorithm
+    backend_linsolve::F
+end
+
+LinearSolve.needs_concrete_A(::BatchedCustomLinearSolve) = true
+
 wrapprecs(::Nothing, ::BatchedBlockMatrix, weight) = BatchedLUFactorization()
 wrapprecs(::BatchedLUFactorization, ::BatchedBlockMatrix, weight) = BatchedLUFactorization()
+function wrapprecs(alg, W::BatchedBlockMatrix, weight)
+    if !(alg isa SciMLBase.AbstractLinearAlgorithm) && applicable(alg, Val(:init), W.blocks)
+        return BatchedCustomLinearSolve(alg)
+    end
+    return BatchedLUFactorization()
+end
 
-mutable struct BatchedLinearCache{AT, BT, UT, PT, FT, PVT}
+mutable struct BatchedLinearCache{AT, BT, UT, PT, FT, PVT, BKT}
     A::AT
     b::BT
     u::UT
@@ -58,6 +77,7 @@ mutable struct BatchedLinearCache{AT, BT, UT, PT, FT, PVT}
     isfresh::Bool
     active::Union{Nothing, AbstractVector{Bool}}
     failed::Union{Nothing, AbstractVector{Bool}}
+    backend::BKT
 end
 
 function SciMLBase.init(
@@ -70,7 +90,19 @@ function SciMLBase.init(
     factors = similar(W.blocks)
     pivots = similar(W.blocks, Int, n, B)
     u = prob.u0 === nothing ? similar(prob.b) : prob.u0
-    return BatchedLinearCache(W, prob.b, u, prob.p, factors, pivots, true, nothing, nothing)
+    return BatchedLinearCache(W, prob.b, u, prob.p, factors, pivots, true, nothing, nothing, nothing)
+end
+
+function SciMLBase.init(
+        prob::SciMLBase.LinearProblem{<:Any, <:Any, <:BatchedBlockMatrix},
+        alg::BatchedCustomLinearSolve;
+        kwargs...
+    )
+    W = prob.A
+    factors = similar(W.blocks)
+    pivots = alg.backend_linsolve(Val(:init), W.blocks)
+    u = prob.u0 === nothing ? similar(prob.b) : prob.u0
+    return BatchedLinearCache(W, prob.b, u, prob.p, factors, pivots, true, nothing, nothing, alg.backend_linsolve)
 end
 
 function LinearSolve.reinit!(
@@ -183,6 +215,61 @@ function SciMLBase.solve!(cache::BatchedLinearCache; kwargs...)
     n, _, B = size(cache.A.blocks)
     active = cache.active
     failed = cache.failed
+    U = _raw_batch_matrix(cache.u, n, B)
+    Bmat = _raw_batch_matrix(cache.b, n, B)
+    if cache.backend !== nothing
+        act = active === nothing ? fill!(similar(cache.factors, Bool, B), true) : active
+        fld = failed === nothing ? fill!(similar(cache.factors, Bool, B), false) : failed
+        if cache.isfresh
+            copyto!(cache.factors, cache.A.blocks)
+            cache.backend(Val(:factor), cache.pivots, cache.factors, act, fld)
+            cache.isfresh = false
+        end
+        cache.backend(Val(:solve), cache.pivots, U, cache.factors, Bmat, act, fld)
+        return SciMLBase.build_linear_solution(
+            BatchedCustomLinearSolve(cache.backend), cache.u, nothing, cache; retcode = SciMLBase.ReturnCode.Success
+        )
+    end
+    if !(cache.factors isa Array)
+        factors_h = Array(cache.factors)
+        pivots_h = Array(cache.pivots)
+        act_h = active === nothing ? nothing : Array(active)
+        fld_h = failed === nothing ? nothing : Array(failed)
+        if cache.isfresh
+            copyto!(factors_h, Array(cache.A.blocks))
+            @inbounds for col in 1:B
+                if act_h === nothing || (act_h[col] && (fld_h === nothing || !fld_h[col]))
+                    ok = _batch_lu!(view(factors_h, :, :, col), view(pivots_h, :, col))
+                    if !ok && fld_h !== nothing
+                        fld_h[col] = true
+                    end
+                end
+            end
+            copyto!(cache.factors, factors_h)
+            copyto!(cache.pivots, pivots_h)
+            cache.isfresh = false
+        end
+        U_h = Array(U)
+        B_h = Array(Bmat)
+        @inbounds for col in 1:B
+            ucol = view(U_h, :, col)
+            is_ok = act_h === nothing || (act_h[col] && (fld_h === nothing || !fld_h[col]))
+            if is_ok
+                ok = _batch_ldiv!(ucol, view(factors_h, :, :, col), view(pivots_h, :, col), view(B_h, :, col))
+                if !ok
+                    fld_h !== nothing && (fld_h[col] = true)
+                    fill!(ucol, zero(eltype(ucol)))
+                end
+            else
+                fill!(ucol, zero(eltype(ucol)))
+            end
+        end
+        copyto!(U, U_h)
+        fld_h !== nothing && copyto!(failed, fld_h)
+        return SciMLBase.build_linear_solution(
+            BatchedLUFactorization(), cache.u, nothing, cache; retcode = SciMLBase.ReturnCode.Success
+        )
+    end
     if cache.isfresh
         copyto!(cache.factors, cache.A.blocks)
         @inbounds for col in 1:B
@@ -195,8 +282,6 @@ function SciMLBase.solve!(cache::BatchedLinearCache; kwargs...)
         end
         cache.isfresh = false
     end
-    U = _raw_batch_matrix(cache.u, n, B)
-    Bmat = _raw_batch_matrix(cache.b, n, B)
     @inbounds for col in 1:B
         ucol = view(U, :, col)
         is_ok = active === nothing || (active[col] && (failed === nothing || !failed[col]))
@@ -215,6 +300,18 @@ function SciMLBase.solve!(cache::BatchedLinearCache; kwargs...)
     )
 end
 
+struct _DualSeedCtor{Tag, T, K, P}
+    partials::P
+end
+@inline (c::_DualSeedCtor{Tag, T, K})(x) where {Tag, T, K} = Dual{Tag, T, K}(T(x), c.partials)
+
+struct _Dual1Ctor{Tag, T}
+    partial::T
+end
+@inline (c::_Dual1Ctor{Tag, T})(x) where {Tag, T} = Dual{Tag}(T(x), c.partial)
+
+@inline _partial_at(d, k::Int) = @inbounds d.partials[k]
+
 struct BatchForwardDiffJacConfigTyped{Tag, K, T, UD, DUD, S, ZP}
     u_dual::UD
     du_dual::DUD
@@ -222,10 +319,11 @@ struct BatchForwardDiffJacConfigTyped{Tag, K, T, UD, DUD, S, ZP}
     zero_partials::ZP
 end
 
-struct BatchFiniteDiffJacConfig{M, S}
+struct BatchFiniteDiffJacConfig{M, V, S}
     u_pert::M
     du_base::M
     du_pert::M
+    h_vec::V
     eps_type::S
 end
 
@@ -248,18 +346,20 @@ function build_jac_config(
         (
             concrete_jac(alg) === nothing && (
                 !haslinsolve || (
-                    alg.linsolve === nothing || LinearSolve.needs_concrete_A(alg.linsolve)
+                    alg.linsolve === nothing ||
+                        !(alg.linsolve isa SciMLBase.AbstractLinearAlgorithm) ||
+                        LinearSolve.needs_concrete_A(alg.linsolve)
                 )
             )
         ) || (concrete_jac(alg) !== nothing && concrete_jac(alg))
     )
     needs_jac || return (nothing, nothing)
 
-    ad = ADTypes.dense_ad(gpu_safe_autodiff(alg_autodiff(alg), parent(u)))
+    ad = ADTypes.dense_ad(alg_autodiff(alg))
     n, _ = size(u)
     T = promote_type(eltype(u), eltype(uf.t))
     if ad isa AutoFiniteDiff
-        cfg = BatchFiniteDiffJacConfig(similar(u, T), similar(du1, T), similar(du1, T), T)
+        cfg = BatchFiniteDiffJacConfig(similar(u, T), similar(du1, T), similar(du1, T), similar(parent(u), T, size(u, 2)), T)
         return (cfg, cfg)
     end
     K = max(1, _batch_chunksize(ad, n))
@@ -293,7 +393,7 @@ function build_grad_config(
         alg, f::F1, tf::F2, du1::BatchState, t::BatchTime
     ) where {F1, F2}
     SciMLBase.has_tgrad(f) && return (nothing, nothing)
-    ad = ADTypes.dense_ad(gpu_safe_autodiff(alg_autodiff(alg), parent(du1)))
+    ad = ADTypes.dense_ad(alg_autodiff(alg))
     T = promote_type(eltype(du1), eltype(t))
     if ad isa AutoFiniteDiff
         cfg = BatchFiniteDiffGradConfig(similar(t.values, T), similar(du1, T), similar(du1, T))
@@ -352,25 +452,24 @@ function _batch_jacobian!(
         cfg::BatchForwardDiffJacConfigTyped{Tag, K, T}
     ) where {Tag, K, T}
     (; u_dual, du_dual, seeds, zero_partials) = cfg
-    n, B = size(uprev)
+    n, _ = size(uprev)
     U = parent(uprev)
     UD = parent(u_dual)
     DUD = parent(du_dual)
-    D = Dual{Tag, T, K}
     offset = 0
+    zero_ctor = _DualSeedCtor{Tag, T, K, typeof(zero_partials)}(zero_partials)
     while offset < n
         klen = min(K, n - offset)
-        @inbounds for b in 1:B, i in 1:n
-            UD[i, b] = D(U[i, b], zero_partials)
-        end
-        @inbounds for k in 1:klen, b in 1:B
+        UD .= zero_ctor.(U)
+        @views for k in 1:klen
             row = offset + k
-            UD[row, b] = D(U[row, b], seeds[k])
+            seed_ctor = _DualSeedCtor{Tag, T, K, typeof(seeds[k])}(seeds[k])
+            UD[row, :] .= seed_ctor.(U[row, :])
         end
         uf(du_dual, u_dual)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        @inbounds for k in 1:klen, b in 1:B, i in 1:n
-            Jblocks[i, offset + k, b] = DUD[i, b].partials[k]
+        @views for k in 1:klen
+            Jblocks[:, offset + k, :] .= _partial_at.(DUD, k)
         end
         offset += klen
     end
@@ -381,8 +480,8 @@ function _batch_jacobian!(
         Jblocks, integrator::VectorTimeIntegrator, uf, uprev::BatchState,
         cfg::BatchFiniteDiffJacConfig
     )
-    (; u_pert, du_base, du_pert) = cfg
-    n, B = size(uprev)
+    (; u_pert, du_base, du_pert, h_vec) = cfg
+    n, _ = size(uprev)
     U = parent(uprev)
     UP = parent(u_pert)
     DB = parent(du_base)
@@ -392,21 +491,16 @@ function _batch_jacobian!(
     copyto!(UP, U)
     uf(du_base, u_pert)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    @inbounds for j in 1:n
-        for b in 1:B
-            h = sqrteps * max(abs(U[j, b]), one(T))
-            UP[j, b] = U[j, b] + h
-        end
+    @views for j in 1:n
+        @. h_vec = sqrteps * max(abs(U[j, :]), one(T))
+        @. UP[j, :] = U[j, :] + h_vec
         uf(du_pert, u_pert)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        for b in 1:B
-            h = UP[j, b] - U[j, b]
-            invh = iszero(h) ? zero(T) : inv(h)
-            for i in 1:n
-                Jblocks[i, j, b] = (DP[i, b] - DB[i, b]) * invh
-            end
-            UP[j, b] = U[j, b]
-        end
+        @. h_vec = UP[j, :] - U[j, :]
+        @. h_vec = ifelse(iszero(h_vec), zero(T), inv(h_vec))
+        h_row = reshape(h_vec, 1, length(h_vec))
+        @. Jblocks[:, j, :] = (DP - DB) * h_row
+        copyto!(UP[j, :], U[j, :])
     end
     return nothing
 end
@@ -436,22 +530,15 @@ function _batch_tgrad!(
     ) where {Tag, T}
     (; t, uprev, f, p) = integrator
     (; t_dual_vec, u_dual, du_dual) = cfg
-    n, B = size(uprev)
     U = parent(uprev)
     UD = parent(u_dual)
     DUD = parent(du_dual)
     DT = parent(dT)
-    @inbounds for b in 1:B
-        t_dual_vec[b] = Dual{Tag}(t.values[b], one(T))
-        for i in 1:n
-            UD[i, b] = Dual{Tag}(U[i, b], zero(T))
-        end
-    end
+    t_dual_vec .= _Dual1Ctor{Tag, T}(one(T)).(t.values)
+    UD .= _Dual1Ctor{Tag, T}(zero(T)).(U)
     f(du_dual, u_dual, p, BatchTime(t_dual_vec))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    @inbounds for b in 1:B, i in 1:n
-        DT[i, b] = DUD[i, b].partials[1]
-    end
+    DT .= _partial_at.(DUD, 1)
     return nothing
 end
 
@@ -461,26 +548,19 @@ function _batch_tgrad!(
     )
     (; t, uprev, f, p) = integrator
     (; t_pert_vec, du_base, du_pert) = cfg
-    n, B = size(uprev)
     T = eltype(du_base)
     sqrteps = sqrt(eps(real(one(T))))
     DB = parent(du_base)
     DP = parent(du_pert)
     DT = parent(dT)
     f(du_base, uprev, p, t)
-    @inbounds for b in 1:B
-        h = sqrteps * max(abs(t.values[b]), one(T))
-        t_pert_vec[b] = t.values[b] + h
-    end
+    @. t_pert_vec = t.values + sqrteps * max(abs(t.values), one(T))
     f(du_pert, uprev, p, BatchTime(t_pert_vec))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
-    @inbounds for b in 1:B
-        h = t_pert_vec[b] - t.values[b]
-        invh = iszero(h) ? zero(T) : inv(h)
-        for i in 1:n
-            DT[i, b] = (DP[i, b] - DB[i, b]) * invh
-        end
-    end
+    @. t_pert_vec = t_pert_vec - t.values
+    @. t_pert_vec = ifelse(iszero(t_pert_vec), zero(T), inv(t_pert_vec))
+    t_row = reshape(t_pert_vec, 1, length(t_pert_vec))
+    @. DT = (DP - DB) * t_row
     return nothing
 end
 
@@ -491,13 +571,10 @@ function jacobian2W!(
         throw(ArgumentError("Batched vector-time jacobian2W! requires UniformScaling mass_matrix."))
     copyto!(W.blocks, J.blocks)
     inv_dtgamma = inv(dtgamma).values
-    n, _, B = size(W.blocks)
+    n = size(W.blocks, 1)
     λ = -mass_matrix.λ
-    @inbounds for b in 1:B
-        shift = λ * inv_dtgamma[b]
-        for i in 1:n
-            W.blocks[i, i, b] += shift
-        end
+    @views for i in 1:n
+        W.blocks[i, i, :] .+= λ .* inv_dtgamma
     end
     return nothing
 end
