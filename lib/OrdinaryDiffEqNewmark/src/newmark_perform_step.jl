@@ -103,20 +103,10 @@ end
 
     # Evaluate predictor
     vₙ, uₙ = integrator.uprev.x
-    if integrator.opts.adaptive
-        # After a rejected attempt fsalfirst holds the trial state's derivative
-        # (fsalfirst and fsallast share a buffer), so the left-endpoint
-        # acceleration is always refreshed from uprev.
-        f(integrator.fsalfirst, integrator.uprev, p, t)
-        integrator.stats.nf += 1
-    else
-        # Only reachable with adaptive stepping off; the old guard
-        # `derivative_discontinuity || !adaptive` was constant-true here and
-        # reduces to `else`. Fixed-step keeps the historical refresh at the
-        # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        f(integrator.fsalfirst, integrator.u, p, t + dt)
-        integrator.stats.nf += 1
-    end
+    # After a rejected attempt fsalfirst holds the trial state's derivative
+    # (fsalfirst and fsallast share a buffer), so aₙ is refreshed from uprev.
+    f(integrator.fsalfirst, integrator.uprev, p, t)
+    integrator.stats.nf += 1
     aₙ = integrator.fsalfirst.x[1]
 
     # The AD buffers inside `evalcache` have to survive across steps, and not every inner
@@ -193,17 +183,8 @@ end
     (; β, γ, thread, nlsolver) = cache
 
     # Evaluate predictor
-    if integrator.opts.adaptive
-        integrator.fsalfirst .= f(integrator.uprev, p, t)
-        integrator.stats.nf += 1
-    else
-        # Only reachable with adaptive stepping off; the old guard
-        # `derivative_discontinuity || !adaptive` was constant-true here and
-        # reduces to `else`. Fixed-step keeps the historical refresh at the
-        # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        integrator.fsalfirst .= f(integrator.u, p, t + dt)
-        integrator.stats.nf += 1
-    end
+    integrator.fsalfirst .= f(integrator.uprev, p, t)
+    integrator.stats.nf += 1
     aₙ = integrator.fsalfirst.x[1] # = fsallast
     vₙ, uₙ = integrator.uprev.x
 
@@ -292,17 +273,8 @@ end
     (; t, dt, f, p) = integrator
     (; αm, αf, β, γ, thread, nlsolver) = cache
 
-    if integrator.opts.adaptive
-        integrator.fsalfirst .= f(integrator.uprev, p, t)
-        integrator.stats.nf += 1
-    else
-        # Only reachable with adaptive stepping off; the old guard
-        # `derivative_discontinuity || !adaptive` was constant-true here and
-        # reduces to `else`. Fixed-step keeps the historical refresh at the
-        # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        integrator.fsalfirst .= f(integrator.u, p, t + dt)
-        integrator.stats.nf += 1
-    end
+    integrator.fsalfirst .= f(integrator.uprev, p, t)
+    integrator.stats.nf += 1
     aₙ = integrator.fsalfirst.x[1]
     vₙ, uₙ = integrator.uprev.x
 
