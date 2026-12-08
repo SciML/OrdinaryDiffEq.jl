@@ -11,12 +11,15 @@ end
 function OrdinaryDiffEqCore.alg_cache(
         ::DummyUpRevAlg, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2,
-        f, t, dt, reltol, p, calck, ::Val{true}
+        f, t, dt, reltol, p, calck, ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return DummyUpRevCache(0)
 end
 
+OrdinaryDiffEqCore.alg_order(::DummyUpRevAlg) = 1
 OrdinaryDiffEqCore.isfsal(::DummyUpRevAlg) = false
+OrdinaryDiffEqCore.get_fsalfirstlast(::DummyUpRevCache, u) = (zero(u), zero(u))
+SciMLBase.full_cache(::DummyUpRevCache) = ()
 OrdinaryDiffEqCore.initialize!(integ, cache::DummyUpRevCache) = nothing
 function OrdinaryDiffEqCore.perform_step!(integ, cache::DummyUpRevCache, repeat_step = false)
     integ.u .+= 1
