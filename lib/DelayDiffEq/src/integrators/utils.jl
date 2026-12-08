@@ -221,7 +221,7 @@ function OrdinaryDiffEqCore.handle_discontinuities!(integrator::DDEIntegrator)
     # calculate minimal order of these discontinuities
     # OrdinaryDiffEqCore.get_EEst(integrator) has unitless type of integrator.t
     if OrdinaryDiffEqCore.get_EEst(integrator) isa AbstractFloat
-        maxΔt = 10eps(integrator.t)
+        maxΔt = discontinuity_merge_tolerance(integrator)
 
         while OrdinaryDiffEqCore.has_discontinuity(integrator) &&
                 abs(OrdinaryDiffEqCore.first_discontinuity(integrator).t - tdir_t) < maxΔt
@@ -241,6 +241,25 @@ function OrdinaryDiffEqCore.handle_discontinuities!(integrator::DDEIntegrator)
 
     # add discontinuities of next order to integrator
     add_next_discontinuities!(integrator, order)
+
+    return nothing
+end
+
+discontinuity_merge_tolerance(integrator) = 10eps(integrator.t)
+
+# A callback event can end a step a few ulps short of a propagated discontinuity, and the
+# step left to reach it would be shorter than `dtmin`. Queue the discontinuity at the current
+# time so that `handle_discontinuities!` merges the two.
+function merge_upcoming_discontinuity!(integrator::DDEIntegrator)
+    OrdinaryDiffEqCore.get_EEst(integrator) isa AbstractFloat || return nothing
+    discontinuities = integrator.d_discontinuities_propagated
+    isempty(discontinuities) && return nothing
+
+    d = first(discontinuities)
+    tdir_t = integrator.tdir * integrator.t
+    if zero(tdir_t) < d.t - tdir_t < discontinuity_merge_tolerance(integrator)
+        push!(discontinuities, Discontinuity(tdir_t, d.order))
+    end
 
     return nothing
 end
