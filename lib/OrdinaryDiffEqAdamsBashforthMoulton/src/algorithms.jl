@@ -188,11 +188,12 @@ Base.@kwdef struct VCABM{Thread} <: OrdinaryDiffEqAdamsVarOrderVarStepAlgorithm
 end
 
 
-SciMLBase.alg_spec(::Type{<:VCABM}) = (
+SciMLBase.alg_spec(::Type{<:VCABM}) = SciMLBase.ODEAlgSpec(
     id = :vcabm,
     name = "VCABM",
     families = (:adams, :multistep),
     domains = (:nonstiff,),
     coverage = :recommended,
-    capabilities = (dense = true, static = true),
+    dense = true,
+    static = true,
 )

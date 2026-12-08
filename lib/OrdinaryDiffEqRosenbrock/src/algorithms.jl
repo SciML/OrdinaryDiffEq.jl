@@ -466,31 +466,34 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = (
+SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = SciMLBase.ODEAlgSpec(
     id = :rosenbrock23,
     name = "Rosenbrock23",
     families = (:rosenbrock,),
     domains = (:stiff,),
     coverage = :core,
     roles = (:reference,),
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:Rodas4P}) = (
+SciMLBase.alg_spec(::Type{<:Rodas4P}) = SciMLBase.ODEAlgSpec(
     id = :rodas4p,
     name = "Rodas4P",
     families = (:rosenbrock,),
     domains = (:stiff,),
     coverage = :recommended,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:Rodas5P}) = (
+SciMLBase.alg_spec(::Type{<:Rodas5P}) = SciMLBase.ODEAlgSpec(
     id = :rodas5p,
     name = "Rodas5P",
     families = (:rosenbrock,),
     domains = (:stiff,),
     coverage = :core,
     roles = (:recommended, :reference),
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )

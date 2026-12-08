@@ -294,12 +294,13 @@ function GaussLegendre(;
 end
 
 
-SciMLBase.alg_spec(::Type{<:RadauIIA5}) = (
+SciMLBase.alg_spec(::Type{<:RadauIIA5}) = SciMLBase.ODEAlgSpec(
     id = :radauiia5,
     name = "RadauIIA5",
     families = (:firk,),
     domains = (:stiff,),
     coverage = :core,
     roles = (:recommended,),
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )

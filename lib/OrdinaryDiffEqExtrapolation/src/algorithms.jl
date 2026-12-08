@@ -708,41 +708,42 @@ Initial order: " * lpad(init_order, 2, " ") * " --> " * lpad(init_order, 2, " ")
 end
 
 
-SciMLBase.alg_spec(::Type{<:AitkenNeville}) = (
+SciMLBase.alg_spec(::Type{<:AitkenNeville}) = SciMLBase.ODEAlgSpec(
     id = :aitken_neville,
     name = "AitkenNeville",
     families = (:extrapolation,),
     domains = (:nonstiff,),
     coverage = :comprehensive,
     kwargs = (min_order = 1, max_order = 9, init_order = 4, threading = true),
-    capabilities = (dense = true,),
+    dense = true,
 )
 
-SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = (
+SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = SciMLBase.ODEAlgSpec(
     id = :extrapolation_deuflhard,
     name = "ExtrapolationMidpointDeuflhard",
     families = (:extrapolation,),
     domains = (:nonstiff,),
     coverage = :recommended,
     kwargs = (min_order = 1, max_order = 9, init_order = 4, threading = true),
-    capabilities = (dense = true,),
+    dense = true,
 )
 
-SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = (
+SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = SciMLBase.ODEAlgSpec(
     id = :extrapolation_hairerwanner,
     name = "ExtrapolationMidpointHairerWanner",
     families = (:extrapolation,),
     domains = (:nonstiff,),
     coverage = :recommended,
     kwargs = (min_order = 2, max_order = 11, init_order = 4, threading = true),
-    capabilities = (dense = true,),
+    dense = true,
 )
 
-SciMLBase.alg_spec(::Type{<:ImplicitEulerExtrapolation}) = (
+SciMLBase.alg_spec(::Type{<:ImplicitEulerExtrapolation}) = SciMLBase.ODEAlgSpec(
     id = :implicit_euler_extrapolation,
     name = "ImplicitEulerExtrapolation",
     families = (:extrapolation,),
     domains = (:stiff,),
     coverage = :comprehensive,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )

@@ -37,12 +37,13 @@ AutoTsit5(stiff_alg; kwargs...) = AutoAlgSwitch(Tsit5(), stiff_alg; kwargs...)
 OrdinaryDiffEqCore.has_stage_limiter(::Tsit5) = true
 
 
-SciMLBase.alg_spec(::Type{<:Tsit5}) = (
+SciMLBase.alg_spec(::Type{<:Tsit5}) = SciMLBase.ODEAlgSpec(
     id = :tsit5,
     name = "Tsit5",
     families = (:explicit_rk,),
     domains = (:nonstiff,),
     coverage = :core,
     roles = (:recommended, :reference),
-    capabilities = (dense = true, static = true),
+    dense = true,
+    static = true,
 )

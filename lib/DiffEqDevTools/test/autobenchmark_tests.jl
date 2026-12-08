@@ -146,22 +146,32 @@ end
 end
 
 struct _DummyCatalogAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
-OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyCatalogAlg}) = (
+OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyCatalogAlg}) =
+    OrdinaryDiffEq.SciMLBase.ODEAlgSpec(
     id = :dummy_scimlbase_alg,
     name = "DummySciMLBaseAlg",
     provider = :custom_scimlbase,
     families = (:explicit_rk,),
     domains = (:nonstiff,),
     coverage = :core,
-    capabilities = (dense = true, static = false),
+    dense = true,
+    static = false,
 )
 
+struct _DummyNonODESpec <: OrdinaryDiffEq.SciMLBase.AbstractAlgSpec end
+struct _DummyNonODEAlg <: OrdinaryDiffEq.SciMLBase.AbstractNonlinearAlgorithm end
+OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyNonODEAlg}) = _DummyNonODESpec()
+
 @testset "SciMLBase.alg_spec Co-located Traits" begin
-    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5).id === :tsit5
-    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5()).id === :tsit5
+    tsit_spec = OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5)
+    @test tsit_spec isa OrdinaryDiffEq.SciMLBase.ODEAlgSpec
+    @test tsit_spec.id === :tsit5
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5()) == tsit_spec
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(prob_ode_linear, Tsit5()) == tsit_spec
     @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF).id === :fbdf
     @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF()).id === :fbdf
-    @test OrdinaryDiffEq.SciMLBase.alg_spec(Vern7).capabilities.static === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF).autodiff === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Vern7).static === true
     @test OrdinaryDiffEq.SciMLBase.alg_spec(Rodas5P).domains == (:stiff,)
 
     cat_trait = default_catalog(; env = @__MODULE__)
@@ -169,4 +179,6 @@ OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyCatalogAlg}) = (
     @test dummy.provider === :custom_scimlbase
     @test dummy.coverage === :core
     @test dummy.factory(nothing, @__MODULE__) isa _DummyCatalogAlg
+    # Non-ODE AbstractAlgSpec subtypes are ignored cleanly by the ODE catalog
+    @test !any(s -> s.id === :_dummynonodealg, cat_trait.specs)
 end

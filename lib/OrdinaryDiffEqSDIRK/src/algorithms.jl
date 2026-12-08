@@ -1792,39 +1792,43 @@ function BHR553(;
 end
 
 
-SciMLBase.alg_spec(::Type{<:TRBDF2}) = (
+SciMLBase.alg_spec(::Type{<:TRBDF2}) = SciMLBase.ODEAlgSpec(
     id = :trbdf2,
     name = "TRBDF2",
     families = (:sdirk, :esdirk),
     domains = (:stiff,),
     coverage = :core,
     roles = (:reference,),
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:KenCarp4}) = (
+SciMLBase.alg_spec(::Type{<:KenCarp4}) = SciMLBase.ODEAlgSpec(
     id = :kencarp4,
     name = "KenCarp4",
     families = (:sdirk, :esdirk),
     domains = (:stiff,),
     coverage = :recommended,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:KenCarp47}) = (
+SciMLBase.alg_spec(::Type{<:KenCarp47}) = SciMLBase.ODEAlgSpec(
     id = :kencarp47,
     name = "KenCarp47",
     families = (:sdirk, :esdirk),
     domains = (:stiff,),
     coverage = :comprehensive,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:Kvaerno5}) = (
+SciMLBase.alg_spec(::Type{<:Kvaerno5}) = SciMLBase.ODEAlgSpec(
     id = :kvaerno5,
     name = "Kvaerno5",
     families = (:sdirk, :esdirk),
     domains = (:stiff,),
     coverage = :comprehensive,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
