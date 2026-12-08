@@ -417,3 +417,14 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RKL1, RKL2, RKG1, RKG2,
     },
 ) = true
+
+
+SciMLBase.alg_spec(::Type{<:ROCK2}) = SciMLBase.ODEAlgSpec(
+    id = :rock2,
+    name = "ROCK2",
+    families = (:stabilized_rk,),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+    dense = true,
+    mass_matrix = false,
+)

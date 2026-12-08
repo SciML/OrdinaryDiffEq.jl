@@ -292,3 +292,15 @@ function GaussLegendre(;
         _unwrap_val(concrete_jac)
     )
 end
+
+
+SciMLBase.alg_spec(::Type{<:RadauIIA5}) = SciMLBase.ODEAlgSpec(
+    id = :radauiia5,
+    name = "RadauIIA5",
+    families = (:firk,),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:recommended,),
+    dense = true,
+    autodiff = true,
+)

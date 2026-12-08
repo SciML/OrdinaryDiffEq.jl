@@ -22,6 +22,7 @@ import SciMLBase: alg_order, full_cache
 import OrdinaryDiffEqCore
 
 using Reexport
+using SciMLBase: SciMLBase
 @reexport using SciMLBase
 
 include("algorithms.jl")
