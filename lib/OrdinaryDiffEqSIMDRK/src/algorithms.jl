@@ -9,8 +9,10 @@ derivative function has the form `f(u, p, t)`. In-place derivative functions of 
 
 # Keywords
 
-  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
-  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
   - `thread`: FastBroadcast threading mode.
 """
 struct MER5v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
@@ -42,8 +44,10 @@ derivative function has the form `f(u, p, t)`. In-place derivative functions of 
 
 # Keywords
 
-  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
-  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
   - `thread`: FastBroadcast threading mode.
 """
 struct MER6v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
@@ -75,8 +79,10 @@ derivative function has the form `f(u, p, t)`. In-place derivative functions of 
 
 # Keywords
 
-  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
-  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
   - `thread`: FastBroadcast threading mode.
 """
 struct RK6v4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
