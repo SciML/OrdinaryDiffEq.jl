@@ -1,3 +1,18 @@
+"""
+    MER5v2(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Fifth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct MER5v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -16,6 +31,21 @@ function MER5v2(;
 end
 
 
+"""
+    MER6v2(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Sixth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct MER6v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -34,6 +64,21 @@ function MER6v2(;
 end
 
 
+"""
+    RK6v4(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Sixth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `stage_limiter!`: stage limiter called as `stage_limiter!(u, integrator, p, t)`.
+  - `step_limiter!`: step limiter called as `step_limiter!(u, integrator, p, t)`.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct RK6v4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter

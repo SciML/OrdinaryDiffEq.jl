@@ -15,4 +15,8 @@ While completely independent and usable on its own, users wanting the full ODE s
 - `MER6v2`
 - `RK6v4`
 
+These solvers currently support only out-of-place problems, that is scalar problems or
+`ODEProblem`s whose derivative function has the form `f(u, p, t)`. In-place derivative
+functions of the form `f!(du, u, p, t)` are not supported.
+
 For a full description of the solvers and their options, see the [ODE solver documentation](https://docs.sciml.ai/DiffEqDocs/stable/).
