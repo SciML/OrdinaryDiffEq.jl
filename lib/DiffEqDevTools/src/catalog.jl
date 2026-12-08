@@ -368,17 +368,128 @@ Construct the default [`AlgorithmCatalog`](@ref) combining built-in solver speci
 (from OrdinaryDiffEqCore when loaded), optional external solver specifications, and any
 providers registered via [`register_catalog_provider!`](@ref).
 """
-function default_catalog(; env::Module = Main)
+
+function _unwrap_unionall(T)
+    u = T
+    while u isa UnionAll
+        u = u.body
+    end
+    return u
+end
+
+function _extract_spec_type(m::Method)
+    sig = _unwrap_unionall(m.sig)
+    sig isa DataType || return nothing
+    length(sig.parameters) == 2 || return nothing
+    arg = _unwrap_unionall(sig.parameters[2])
+    arg isa DataType || return nothing
+    arg <: Type && length(arg.parameters) == 1 || return nothing
+    target = arg.parameters[1]
+    T = target isa TypeVar ? target.ub : target
+    (T === Any || T === Union{} || T isa Union) && return nothing
+    return T
+end
+
+function _type_has_autodiff(T)
+    u = _unwrap_unionall(T)
+    return u isa DataType && (:autodiff in fieldnames(u))
+end
+
+function _default_provider_for_type(T)
+    mod_str = String(nameof(parentmodule(T)))
+    return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
+end
+
+function _wrap_applicable(app)
+    app === nothing && return nothing
+    return (ctx, env) -> applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+end
+
+function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
+    if ctor !== nothing
+        return (ctx, env) -> applicable(ctor, ctx, env) ? ctor(ctx, env) : ctor()
+    end
+    return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
+end
+
+function _spec_from_scimlbase(T, entry::NamedTuple)
+    id = haskey(entry, :id) ? Symbol(entry.id) : Symbol(lowercase(String(nameof(_unwrap_unionall(T)))))
+    name = haskey(entry, :name) ? String(entry.name) : String(nameof(_unwrap_unionall(T)))
+    provider = haskey(entry, :provider) ? Symbol(entry.provider) : _default_provider_for_type(T)
+    families = haskey(entry, :families) ? Tuple{Vararg{Symbol}}(entry.families) : ()
+    domains = haskey(entry, :domains) ? Tuple{Vararg{Symbol}}(entry.domains) : (:nonstiff,)
+    coverage = haskey(entry, :coverage) ? Symbol(entry.coverage) : :recommended
+    roles = haskey(entry, :roles) ? Tuple{Vararg{Symbol}}(entry.roles) : ()
+    tags = haskey(entry, :tags) ? Tuple{Vararg{Symbol}}(entry.tags) : ()
+    kwargs = haskey(entry, :kwargs) ? entry.kwargs : NamedTuple()
+    caps = haskey(entry, :capabilities) ? entry.capabilities : NamedTuple()
+    supports_dense = haskey(caps, :dense) ? Bool(caps.dense) : true
+    supports_static = haskey(caps, :static) ? Bool(caps.static) : false
+    supports_autodiff = haskey(caps, :autodiff) ? Bool(caps.autodiff) : _type_has_autodiff(T)
+    ctor = haskey(entry, :constructor) ? entry.constructor : nothing
+    app = haskey(entry, :applicable) ? _wrap_applicable(entry.applicable) : nothing
+
+    return AlgorithmSpec(
+        id = id,
+        name = name,
+        factory = _wrap_constructor(ctor, T, kwargs),
+        families = families,
+        provider = provider,
+        domains = domains,
+        coverage = coverage,
+        roles = roles,
+        tags = tags,
+        applicable = app,
+        solve_kwargs = kwargs,
+        supports_dense = supports_dense,
+        supports_static = supports_static,
+        supports_autodiff = supports_autodiff,
+    )
+end
+
+function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
+    isdefined(SciMLBase, :alg_benchmark_spec) || return specs
+    seen_types = Set{Any}()
+    seen_ids = Set{Symbol}()
+    for m in methods(SciMLBase.alg_benchmark_spec)
+        T = _extract_spec_type(m)
+        T === nothing && continue
+        T in seen_types && continue
+        push!(seen_types, T)
+        raw = SciMLBase.alg_benchmark_spec(T)
+        raw === nothing && continue
+        entries = raw isa NamedTuple ? (raw,) : raw
+        for entry in entries
+            entry isa NamedTuple || continue
+            spec = _spec_from_scimlbase(T, entry)
+            spec.id in seen_ids && continue
+            push!(seen_ids, spec.id)
+            push!(specs, spec)
+        end
+    end
+    sort!(specs; by = s -> (get(_COVERAGE_ORDER, s.coverage, 99), s.provider, s.id))
+    return specs
+end
+
+
+function default_catalog(; env::Module = Main)
+    specs = _scimlbase_catalog_specs()
+    seen_ids = Set(s.id for s in specs)
     providers = lock(_CATALOG_LOCK) do
         return copy(_CATALOG_PROVIDERS)
     end
-    if haskey(providers, :ordinarydiffeq)
-        append!(specs, pop!(providers, :ordinarydiffeq)(env))
+    for s in _external_catalog_specs(env)
+        s.id in seen_ids && continue
+        push!(seen_ids, s.id)
+        push!(specs, s)
     end
-    append!(specs, _external_catalog_specs(env))
     for k in sort!(collect(keys(providers)))
-        append!(specs, providers[k](env))
+        for s in providers[k](env)
+            s.id in seen_ids && continue
+            push!(seen_ids, s.id)
+            push!(specs, s)
+        end
     end
     return AlgorithmCatalog(specs)
 end

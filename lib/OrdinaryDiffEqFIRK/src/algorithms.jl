@@ -292,3 +292,14 @@ function GaussLegendre(;
         _unwrap_val(concrete_jac)
     )
 end
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:RadauIIA5}) = (
+    id = :radauiia5,
+    name = "RadauIIA5",
+    families = (:firk,),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:recommended,),
+    capabilities = (dense = true, autodiff = true),
+)

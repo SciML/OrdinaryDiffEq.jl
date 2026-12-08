@@ -11,10 +11,15 @@ ENV["GKSwstype"] = "100"
     @test any(s -> s.id === :tsit5, cat.specs)
     @test any(s -> s.id === :rodas5p, cat.specs)
 
+    # Loaded SciMLBase.alg_benchmark_spec solvers are discovered regardless of env,
+    # while unloaded external adapters report unavailable_reason in an empty env.
     empty_env = Module(:EmptySolverEnv)
     unavail_cat = default_catalog(; env = empty_env)
     tsit = only(s for s in unavail_cat.specs if s.id === :tsit5)
-    @test tsit.unavailable_reason !== nothing
+    @test tsit.unavailable_reason === nothing
+    @test count(s -> s.id === :tsit5, unavail_cat.specs) == 1
+    cvode = only(s for s in unavail_cat.specs if s.id === :cvode_bdf)
+    @test cvode.unavailable_reason !== nothing
 
     register_catalog_provider!(
         :custom_test_provider, _env -> [
@@ -138,4 +143,30 @@ end
     @test any(d -> d.spec_id === :dopri5, plan.skipped)
     report = execute_plan(plan; verbose = None())
     @test occursin("dopri5", exclusion_table(report))
+end
+
+struct _DummyCatalogAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
+OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(::Type{<:_DummyCatalogAlg}) = (
+    id = :dummy_scimlbase_alg,
+    name = "DummySciMLBaseAlg",
+    provider = :custom_scimlbase,
+    families = (:explicit_rk,),
+    domains = (:nonstiff,),
+    coverage = :core,
+    capabilities = (dense = true, static = false),
+)
+
+@testset "SciMLBase.alg_benchmark_spec Co-located Traits" begin
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Tsit5).id === :tsit5
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Tsit5()).id === :tsit5
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(FBDF).id === :fbdf
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(FBDF()).id === :fbdf
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Vern7).capabilities.static === true
+    @test OrdinaryDiffEq.SciMLBase.alg_benchmark_spec(Rodas5P).domains == (:stiff,)
+
+    cat_trait = default_catalog(; env = @__MODULE__)
+    dummy = only(s for s in cat_trait.specs if s.id === :dummy_scimlbase_alg)
+    @test dummy.provider === :custom_scimlbase
+    @test dummy.coverage === :core
+    @test dummy.factory(nothing, @__MODULE__) isa _DummyCatalogAlg
 end

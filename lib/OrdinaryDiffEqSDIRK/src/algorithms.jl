@@ -1790,3 +1790,41 @@ function BHR553(;
         step_limiter!, autodiff, _unwrap_val(concrete_jac)
     )
 end
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:TRBDF2}) = (
+    id = :trbdf2,
+    name = "TRBDF2",
+    families = (:sdirk, :esdirk),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:reference,),
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:KenCarp4}) = (
+    id = :kencarp4,
+    name = "KenCarp4",
+    families = (:sdirk, :esdirk),
+    domains = (:stiff,),
+    coverage = :recommended,
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:KenCarp47}) = (
+    id = :kencarp47,
+    name = "KenCarp47",
+    families = (:sdirk, :esdirk),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:Kvaerno5}) = (
+    id = :kvaerno5,
+    name = "Kvaerno5",
+    families = (:sdirk, :esdirk),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+    capabilities = (dense = true, autodiff = true),
+)
