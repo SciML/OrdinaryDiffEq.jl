@@ -400,9 +400,17 @@ function _default_provider_for_type(T)
     return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
 end
 
-function _wrap_applicable(app)
-    app === nothing && return nothing
-    return (ctx, env) -> applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+function _wrap_applicable(app, mass_matrix::Bool)
+    if app === nothing && mass_matrix
+        return nothing
+    end
+    return function (ctx, env)
+        if !mass_matrix && ctx.has_mass_matrix
+            return (false, "Algorithm does not support mass matrices")
+        end
+        app === nothing && return true
+        return applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+    end
 end
 
 function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
@@ -412,37 +420,24 @@ function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
     return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
 end
 
-function _spec_from_scimlbase(T, entry::NamedTuple)
-    id = haskey(entry, :id) ? Symbol(entry.id) : Symbol(lowercase(String(nameof(_unwrap_unionall(T)))))
-    name = haskey(entry, :name) ? String(entry.name) : String(nameof(_unwrap_unionall(T)))
-    provider = haskey(entry, :provider) ? Symbol(entry.provider) : _default_provider_for_type(T)
-    families = haskey(entry, :families) ? Tuple{Vararg{Symbol}}(entry.families) : ()
-    domains = haskey(entry, :domains) ? Tuple{Vararg{Symbol}}(entry.domains) : (:nonstiff,)
-    coverage = haskey(entry, :coverage) ? Symbol(entry.coverage) : :recommended
-    roles = haskey(entry, :roles) ? Tuple{Vararg{Symbol}}(entry.roles) : ()
-    tags = haskey(entry, :tags) ? Tuple{Vararg{Symbol}}(entry.tags) : ()
-    kwargs = haskey(entry, :kwargs) ? entry.kwargs : NamedTuple()
-    caps = haskey(entry, :capabilities) ? entry.capabilities : NamedTuple()
-    supports_dense = haskey(caps, :dense) ? Bool(caps.dense) : true
-    supports_static = haskey(caps, :static) ? Bool(caps.static) : false
-    supports_autodiff = haskey(caps, :autodiff) ? Bool(caps.autodiff) : _type_has_autodiff(T)
-    ctor = haskey(entry, :constructor) ? entry.constructor : nothing
-    app = haskey(entry, :applicable) ? _wrap_applicable(entry.applicable) : nothing
-
+function _spec_from_scimlbase(T, entry::SciMLBase.ODEAlgSpec)
+    provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
+    supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
+    solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
     return AlgorithmSpec(
-        id = id,
-        name = name,
-        factory = _wrap_constructor(ctor, T, kwargs),
-        families = families,
+        id = entry.id,
+        name = entry.name,
+        factory = _wrap_constructor(entry.constructor, T, solve_kwargs),
+        families = entry.families,
         provider = provider,
-        domains = domains,
-        coverage = coverage,
-        roles = roles,
-        tags = tags,
-        applicable = app,
-        solve_kwargs = kwargs,
-        supports_dense = supports_dense,
-        supports_static = supports_static,
+        domains = entry.domains,
+        coverage = entry.coverage,
+        roles = entry.roles,
+        tags = entry.tags,
+        applicable = _wrap_applicable(entry.applicable, entry.mass_matrix),
+        solve_kwargs = solve_kwargs,
+        supports_dense = entry.dense,
+        supports_static = entry.static,
         supports_autodiff = supports_autodiff,
     )
 end
@@ -459,9 +454,9 @@ function _scimlbase_catalog_specs()
         push!(seen_types, T)
         raw = SciMLBase.alg_spec(T)
         raw === nothing && continue
-        entries = raw isa NamedTuple ? (raw,) : raw
+        entries = raw isa SciMLBase.AbstractAlgSpec ? (raw,) : raw
         for entry in entries
-            entry isa NamedTuple || continue
+            entry isa SciMLBase.ODEAlgSpec || continue
             spec = _spec_from_scimlbase(T, entry)
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)

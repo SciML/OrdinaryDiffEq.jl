@@ -419,13 +419,12 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_spec(::Type{<:ROCK2}) = (
+SciMLBase.alg_spec(::Type{<:ROCK2}) = SciMLBase.ODEAlgSpec(
     id = :rock2,
     name = "ROCK2",
     families = (:stabilized_rk,),
     domains = (:stiff,),
     coverage = :comprehensive,
-    capabilities = (dense = true,),
-    applicable = ctx -> !ctx.has_mass_matrix ? true :
-        (false, "ROCK2 does not support mass matrices"),
+    dense = true,
+    mass_matrix = false,
 )

@@ -925,21 +925,23 @@ end
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
 
 
-SciMLBase.alg_spec(::Type{<:QNDF}) = (
+SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
     id = :qndf,
     name = "QNDF",
     families = (:bdf, :multistep),
     domains = (:stiff,),
     coverage = :recommended,
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )
 
-SciMLBase.alg_spec(::Type{<:FBDF}) = (
+SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
     id = :fbdf,
     name = "FBDF",
     families = (:bdf, :multistep),
     domains = (:stiff,),
     coverage = :core,
     roles = (:recommended, :reference),
-    capabilities = (dense = true, autodiff = true),
+    dense = true,
+    autodiff = true,
 )

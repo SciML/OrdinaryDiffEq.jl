@@ -543,21 +543,21 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_spec(::Type{<:BS5}) = (
+SciMLBase.alg_spec(::Type{<:BS5}) = SciMLBase.ODEAlgSpec(
     id = :bs5,
     name = "BS5",
     families = (:explicit_rk,),
     domains = (:nonstiff,),
     coverage = :recommended,
-    capabilities = (dense = true,),
+    dense = true,
 )
 
-SciMLBase.alg_spec(::Type{<:DP5}) = (
+SciMLBase.alg_spec(::Type{<:DP5}) = SciMLBase.ODEAlgSpec(
     id = :dp5,
     name = "DP5",
     families = (:explicit_rk,),
     domains = (:nonstiff,),
     coverage = :core,
     roles = (:reference,),
-    capabilities = (dense = true,),
+    dense = true,
 )
