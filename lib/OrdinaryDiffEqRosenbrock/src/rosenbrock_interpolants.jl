@@ -7,6 +7,15 @@ const ROSENBROCKS_WITH_INTERPOLATIONS = Union{
     HybridExplicitImplicitConstantCache, HybridExplicitImplicitCache,
 }
 
+const ROSENBROCK2332_CACHES = Union{
+    Rosenbrock23ConstantCache, Rosenbrock23Cache,
+    Rosenbrock32ConstantCache, Rosenbrock32Cache,
+}
+
+# The two stage weights of the interpolant sum to Θ
+OrdinaryDiffEqCore.dense_endpoint_weights(::ROSENBROCK2332_CACHES, k, dt) = (inv(dt), inv(dt))
+OrdinaryDiffEqCore.addsteps_ignores_endpoint(::ROSENBROCK2332_CACHES) = true
+
 # Mask used by the `interp_order == -1` Hermite fallback (methods with no
 # H matrix store k[1]=f₀, k[2]=f₁). For DAE algebraic variables, f₀/f₁ are
 # residuals, not derivatives, so the Hermite correction is invalid there —
