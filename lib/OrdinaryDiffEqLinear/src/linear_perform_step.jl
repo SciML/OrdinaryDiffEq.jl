@@ -120,7 +120,7 @@ function perform_step!(integrator, cache::RKMK4Cache, repeat_step = false)
     k2 = dt * convert(AbstractMatrix, L)
     update_coefficients!(
         L,
-        exponential!(k1 / 2 - (k1 * k2 - k2 * k1) / 8, exp_method, exp_cache) * uprev,
+        exponential!(k2 / 2 - (k1 * k2 - k2 * k1) / 8, exp_method, exp_cache) * uprev,
         p,
         t + dt / 2
     )
