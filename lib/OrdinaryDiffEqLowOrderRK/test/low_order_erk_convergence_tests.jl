@@ -24,6 +24,35 @@ prob_ode_nonlinear = ODEProblem(
     (0.0, 0.5)
 )
 
+# Linear constant-coefficient problems do not exercise all order conditions.
+@testset "RKM order on nonlinear and nonautonomous problems" begin
+    rhs = (
+        (u, p, t) -> u * (1 - u),
+        (u, p, t) -> cos(t) * u,
+    )
+    sols = (
+        (u0, p, t) -> u0 / (u0 + (1 - u0) * exp(-t)),
+        (u0, p, t) -> u0 * exp(sin(t)),
+    )
+    @testset "problem $j, $T" for j in 1:2, T in (Float64, BigFloat)
+        u0, tspan = T(1) / 10, (T(0), T(1))
+        # BigFloat step sizes are small enough to expose coefficients with only ~8 digits.
+        dts = T === BigFloat ? 1 .// 2 .^ (11:-1:8) : 1 .// 2 .^ (7:-1:3)
+        oop = ODEProblem(ODEFunction(rhs[j]; analytic = sols[j]), u0, tspan)
+        iip = ODEProblem(
+            ODEFunction((du, u, p, t) -> (du[1] = rhs[j](u[1], p, t)); analytic = (u0, p, t) -> [sols[j](u0[1], p, t)]),
+            [u0], tspan
+        )
+        for prob in (oop, iip)
+            sim = test_convergence(dts, prob, RKM())
+            @test sim.𝒪est[:l∞] ≈ 4 atol = testTol
+        end
+    end
+    # Rational time with floating-point state
+    sol = solve(ODEProblem((u, p, t) -> -u, 1.0, (0 // 1, 1 // 1)), RKM(); dt = 1 // 4, adaptive = false)
+    @test sol.u[end] ≈ exp(-1) atol = 1.0e-4
+end
+
 @testset "Explicit Solver Convergence Tests ($(["out-of-place", "in-place"][i]))" for i in 1:2
     prob = (
         ODEProblemLibrary.prob_ode_linear,
