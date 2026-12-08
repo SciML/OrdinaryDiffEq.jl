@@ -52,6 +52,9 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @testset "Autobenchmark Profiles & Reports" begin
         include("autobenchmark_tests.jl")
     end
+    @time @testset "Report Persistence & Analysis" begin
+        include("report_analysis_tests.jl")
+    end
 end
 
 # Run QA tests LAST. `JET.test_package` re-evaluates this package's source into a
