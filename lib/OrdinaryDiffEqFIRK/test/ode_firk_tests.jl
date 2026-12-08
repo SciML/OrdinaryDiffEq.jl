@@ -474,6 +474,42 @@ end
     end
 end
 
+@testset "Dense output of a step the error test rejects" begin
+    # discontinuity searches interpolate the rejected step
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t))
+    for fun in (f!, f), alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau())
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-10, abstol = 1.0e-10)
+        @test all(i -> isassigned(integ.k, i), eachindex(integ.k))
+        for _ in 1:3
+            step!(integ)
+        end
+        set_proposed_dt!(integ, 0.4)
+        OrdinaryDiffEqCore.loopheader!(integ)
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+        @test !integ.force_stepfail
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        (; t, dt, uprev, u, k, cache) = integ
+        interp(θ) = OrdinaryDiffEqCore.ode_interpolant(θ, dt, uprev, u, k, cache, nothing, Val{0}, nothing)
+        @test interp(1.0) == u
+        @test maximum(abs(interp(θ)[1] - exact(t + θ * dt)) for θ in 0.1:0.1:0.9) < 1.0e-2
+        if cache isa OrdinaryDiffEqFIRK.RadauIIA5Cache
+            @test interp(cache.tab.c1) ≈ uprev + cache.z1
+            @test interp(cache.tab.c2) ≈ uprev + cache.z2
+        end
+
+        # PIDController accepts this step with EEst > 1
+        ctrl = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = _ -> 1.25)
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-8, abstol = 1.0e-8, controller = ctrl)
+        while OrdinaryDiffEqCore.get_EEst(integ) <= 1 && integ.t < 4
+            step!(integ)
+        end
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        @test integ(integ.t) ≈ integ.u
+    end
+end
+
 @testset "Out-of-place AdaptiveRadau with a mass matrix" begin
     M = Diagonal([2.0, 0.5])
     fiip = ODEFunction((du, u, p, t) -> (du .= [-u[1] + cos(t), -u[2] + u[1]]; nothing); mass_matrix = M)
