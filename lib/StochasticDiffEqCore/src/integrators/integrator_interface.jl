@@ -244,24 +244,21 @@ the shrunken state.
 """
 function deleteat_noise!(integrator, cache, idxs)
     i = length(integrator.u)
+    W = integrator.W
     extra = alg_needs_extra_process(integrator.alg)
     zindexed = extra && z_follows_w(integrator)
-    for S in (integrator.W.S₁, integrator.W.S₂), c in S
-        deleteat!(c[2], idxs)
-        zindexed && deleteat!(c[3], idxs)
+    buffers = [W.dW, W.dWtilde, W.dWtmp, W.curW]
+    zindexed && append!(buffers, (W.dZ, W.dZtilde, W.dZtmp, W.curZ))
+    for S in (W.S₁, W.S₂), c in S
+        push!(buffers, c[2])
+        zindexed && push!(buffers, c[3])
     end
-    deleteat!(integrator.W.dW, idxs)
-    deleteat!(integrator.W.dWtilde, idxs)
-    deleteat!(integrator.W.dWtmp, idxs)
-    deleteat!(integrator.W.curW, idxs)
-    (!extra || zindexed) && DiffEqNoiseProcess.resize_stack!(integrator.W, i)
-
-    if zindexed
-        deleteat!(integrator.W.curZ, idxs)
-        deleteat!(integrator.W.dZtmp, idxs)
-        deleteat!(integrator.W.dZtilde, idxs)
-        deleteat!(integrator.W.dZ, idxs)
-    elseif extra
+    # DiffEqNoiseProcess < 5.34 stacks `dWtilde`/`dZtilde` themselves, and each array must
+    # lose `idxs` only once.
+    foreach(b -> deleteat!(b, idxs), unique(objectid, buffers))
+    if !extra || zindexed
+        DiffEqNoiseProcess.resize_stack!(W, i)
+    else
         resize_extra_process!(integrator, i)
     end
     return nothing

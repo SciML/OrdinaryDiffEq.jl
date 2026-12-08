@@ -19,6 +19,17 @@ prob = SDEProblem(f, g, ones(2), (0.0, 1.0))
     @test all(isfinite, integ.u)
 end
 
+# DiffEqNoiseProcess < 5.34 puts `dWtilde`/`dZtilde` themselves on S₂ after a rejected step.
+@testset "deleteat! with S₂ entries sharing the scratch increments (active entries: $n)" for n in 0:2
+    integ = init(prob, SOSRA2())
+    W = integ.W
+    foreach(_ -> push!(W.S₂, (integ.dt, W.dWtilde, W.dZtilde)), 1:max(n, 1))
+    n == 0 && pop!(W.S₂)
+    deleteat!(integ, 2)
+    @test all(length(x) == 1 for x in (W.dW, W.dWtilde, W.dZ, W.dZtilde, W.dZtmp, W.curZ))
+    @test all(length(c[2]) == length(c[3]) == 1 for c in W.S₂.data)
+end
+
 function seeded_resize_run(alg)
     f(du, u, p, t) = (du .= -0.5 .* u)
     g(du, u, p, t) = (du .= 0.1 .* u)
