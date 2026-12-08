@@ -4,7 +4,8 @@ using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, RecursiveArrayTools, Test
 function growth!(du, u, p, t)
     du[1] = u[1]
     du[2] = 2 * u[2]
-    return du[3] = -u[3]
+    du[3] = -u[3]
+    return
 end
 
 @testset "in-place interpolation idxs/out validation" begin

@@ -55,11 +55,13 @@ B = [
 
 function f(du, u, p, t)
     mul!(du, A, u)
-    return du .+= 1.01u
+    du .+= 1.01u
+    return
 end
 function σ(du, u, p, t)
     mul!(@view(du[:, 1]), B, u)
-    return mul!(@view(du[:, 2]), B, u)
+    mul!(@view(du[:, 2]), B, u)
+    return
 end
 
 function f_analytic(u0, p, t, W)
@@ -80,7 +82,8 @@ prob = SDEProblem(ff1_A, u0, (0.0, 1.0), noise_rate_prototype = rand(2, 2))
 f1_no_noise(du, u, p, t) = A
 f2(du, u, p, t) = (du .= μ .* u)
 function σ22(du, u, p, t)
-    return du .= 0
+    du .= 0
+    return
 end
 function f1_no_noise_analytic(u0, p, t, W)
     tmp = (A + 1.01I) * t
