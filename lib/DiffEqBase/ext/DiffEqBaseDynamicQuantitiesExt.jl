@@ -1,8 +1,9 @@
 module DiffEqBaseDynamicQuantitiesExt
 
-using DiffEqBase
-using DynamicQuantities
-using LinearAlgebra
+import DiffEqBase
+import DynamicQuantities: DynamicQuantities, AbstractQuantity, AbstractRealQuantity,
+    UnionAbstractQuantity, ustrip
+import LinearAlgebra: LinearAlgebra, lu
 import DiffEqBase: default_factorize
 
 @inline DiffEqBase.ODE_DEFAULT_NORM(u::UnionAbstractQuantity, t) = abs(ustrip(u))
