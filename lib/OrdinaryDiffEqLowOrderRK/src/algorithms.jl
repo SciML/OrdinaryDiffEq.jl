@@ -541,3 +541,23 @@ OrdinaryDiffEqCore.has_stage_limiter(
         PSRK4p7q6, RK4, RKM, RKO65, Ralston, Ralston4, SIR54, Stepanov5,
     },
 ) = true
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:BS5}) = (
+    id = :bs5,
+    name = "BS5",
+    families = (:explicit_rk,),
+    domains = (:nonstiff,),
+    coverage = :recommended,
+    capabilities = (dense = true,),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:DP5}) = (
+    id = :dp5,
+    name = "DP5",
+    families = (:explicit_rk,),
+    domains = (:nonstiff,),
+    coverage = :core,
+    roles = (:reference,),
+    capabilities = (dense = true,),
+)

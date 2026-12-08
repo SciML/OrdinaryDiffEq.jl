@@ -417,3 +417,15 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RKL1, RKL2, RKG1, RKG2,
     },
 ) = true
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:ROCK2}) = (
+    id = :rock2,
+    name = "ROCK2",
+    families = (:stabilized_rk,),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+    capabilities = (dense = true,),
+    applicable = ctx -> !ctx.has_mass_matrix ? true :
+        (false, "ROCK2 does not support mass matrices"),
+)

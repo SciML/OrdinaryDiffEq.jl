@@ -464,3 +464,33 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RosenbrockW6S4OS, Scholz4_7, Veldd4, Velds4,
     },
 ) = true
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:Rosenbrock23}) = (
+    id = :rosenbrock23,
+    name = "Rosenbrock23",
+    families = (:rosenbrock,),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:reference,),
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:Rodas4P}) = (
+    id = :rodas4p,
+    name = "Rodas4P",
+    families = (:rosenbrock,),
+    domains = (:stiff,),
+    coverage = :recommended,
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:Rodas5P}) = (
+    id = :rodas5p,
+    name = "Rodas5P",
+    families = (:rosenbrock,),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:recommended, :reference),
+    capabilities = (dense = true, autodiff = true),
+)

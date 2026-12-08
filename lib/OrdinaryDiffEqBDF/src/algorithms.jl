@@ -923,3 +923,23 @@ end
 @truncate_stacktrace DNordsieckBDF
 
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
+
+
+SciMLBase.alg_benchmark_spec(::Type{<:QNDF}) = (
+    id = :qndf,
+    name = "QNDF",
+    families = (:bdf, :multistep),
+    domains = (:stiff,),
+    coverage = :recommended,
+    capabilities = (dense = true, autodiff = true),
+)
+
+SciMLBase.alg_benchmark_spec(::Type{<:FBDF}) = (
+    id = :fbdf,
+    name = "FBDF",
+    families = (:bdf, :multistep),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:recommended, :reference),
+    capabilities = (dense = true, autodiff = true),
+)
