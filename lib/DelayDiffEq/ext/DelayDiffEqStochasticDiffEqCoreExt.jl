@@ -1,13 +1,13 @@
 module DelayDiffEqStochasticDiffEqCoreExt
 
 using DelayDiffEq
-import DelayDiffEq: _sde_alg_cache, _create_sdde_noise
+import DelayDiffEq: _sde_alg_cache, _create_sdde_noise, _setup_next_noise_step!
 
 import StochasticDiffEqCore
 using StochasticDiffEqCore: alg_cache as sde_alg_cache_impl,
     alg_needs_extra_process, _z_prototype
 
-using DiffEqNoiseProcess: WienerProcess, WienerProcess!, RSWM
+using DiffEqNoiseProcess: WienerProcess, WienerProcess!, RSWM, setup_next_step!
 using DiffEqBase: is_diagonal_noise
 using Random: Random
 
@@ -94,6 +94,10 @@ function DelayDiffEq._create_sdde_noise(
     sqdt = tdir * sqrt(abs(dt))
 
     return W, P, sqdt
+end
+
+function DelayDiffEq._setup_next_noise_step!(W, u, p)
+    return setup_next_step!(W, u, p)
 end
 
 end # module

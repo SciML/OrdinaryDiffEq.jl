@@ -64,6 +64,7 @@ const SDEAlgUnion = Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorit
 # Calling them without the extension loaded gives a clear error.
 function _sde_alg_cache end
 function _create_sdde_noise end
+function _setup_next_noise_step! end
 
 export Discontinuity, MethodOfSteps
 
