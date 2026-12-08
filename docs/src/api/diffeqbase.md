@@ -61,12 +61,16 @@ type as well.
 `AutoRespecialize` packs `isbits` parameters into one container type and all other
 parameters into another, so a change from one kind to the other compiles a new solver. It
 leaves the parameters alone when `f` has a `sys`, where every new parameter type
-recompiles.
+recompiles. It also leaves the default `NullParameters` of a problem without `p` unpacked,
+so passing a parameter object to the same `f` compiles a new solver.
 
 Callback types are erased only on Julia 1.12 and later. On older versions every level
 compiles a new solver for each new callback type. Where callbacks are erased, the first
-solve with a callback still compiles the callback handling once, and later callback types
-compile only their own condition and affect functions.
+solve with a callback still compiles the callback handling once. Under `AutoSpecialize`
+and `AutoDespecialize`, later callback types compile only their own condition and affect
+functions. Callbacks with a custom `initialize` or `finalize`, and all callbacks under
+`NoSpecialize`, are not wrapped, so each new callback type also compiles its own callback
+handling, although the solver itself is reused.
 
 A new `sys` type, the symbolic container used for symbolic indexing, compiles a new solver
 at every level.
