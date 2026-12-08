@@ -1,0 +1,698 @@
+"""
+    BenchmarkContext
+
+Structured summary of the problem and environment properties used by [`benchmark_plan`](@ref)
+to select and configure compatible solvers.
+"""
+struct BenchmarkContext
+    domain::Symbol
+    state_dim::Int
+    isinplace::Bool
+    has_static_variant::Bool
+    has_analytic::Bool
+    has_jac::Bool
+    has_mass_matrix::Bool
+    has_callbacks::Bool
+    jacobian_structure::Symbol
+    device::Symbol
+    dense_output::Bool
+    accuracy_regime::Symbol
+    providers::Vector{Symbol}
+end
+
+"""
+    AbstractBenchmarkProfile
+
+Supertype for declarative benchmark profiles such as [`NonstiffODE`](@ref) and
+[`StiffODE`](@ref).
+"""
+abstract type AbstractBenchmarkProfile end
+
+_profile_domain(::AbstractBenchmarkProfile) = :ode
+
+"""
+    NonstiffODE(; coverage = :recommended, accuracies = (:standard,),
+        outputs = (:endpoint,), external = :available, include_static = true,
+        include_simd = false, include_sdc = false, abstols = nothing, reltols = nothing,
+        numruns = 20, maxiters = 10000, timeout = nothing,
+        reference_ids = (:dp5, :tsit5, :vern6, :vern7, :vern9),
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+
+Declarative benchmark profile for non-stiff initial-value ODE problems.
+"""
+struct NonstiffODE <: AbstractBenchmarkProfile
+    coverage::Symbol
+    accuracies::Tuple{Vararg{Symbol}}
+    outputs::Tuple{Vararg{Symbol}}
+    external::Symbol
+    include_static::Bool
+    include_simd::Bool
+    include_sdc::Bool
+    abstols::Union{Nothing, Vector{Float64}}
+    reltols::Union{Nothing, Vector{Float64}}
+    numruns::Int
+    maxiters::Int
+    timeout::Union{Nothing, Float64}
+    reference_ids::Tuple{Vararg{Symbol}}
+    exclude::Vector{Symbol}
+    extra_setups::Vector{Dict{Symbol, Any}}
+end
+
+function NonstiffODE(;
+        coverage::Symbol = :recommended,
+        accuracies = (:standard,),
+        outputs = (:endpoint,),
+        external::Symbol = :available,
+        include_static::Bool = true,
+        include_simd::Bool = false,
+        include_sdc::Bool = false,
+        abstols = nothing,
+        reltols = nothing,
+        numruns::Int = 20,
+        maxiters::Int = 10000,
+        timeout = nothing,
+        reference_ids = (:dp5, :tsit5, :vern6, :vern7, :vern9),
+        exclude = Symbol[],
+        extra_setups = Dict{Symbol, Any}[],
+    )
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    return NonstiffODE(
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        include_static,
+        include_simd,
+        include_sdc,
+        abstols === nothing ? nothing : Float64.(collect(abstols)),
+        reltols === nothing ? nothing : Float64.(collect(reltols)),
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
+end
+
+_profile_domain(::NonstiffODE) = :nonstiff
+
+"""
+    StiffODE(; coverage = :recommended, accuracies = (:standard,),
+        outputs = (:endpoint,), external = :available, include_static = false,
+        ad_backends = nothing, abstols = nothing, reltols = nothing, numruns = 20,
+        maxiters = 10000, timeout = nothing,
+        reference_ids = (:rosenbrock23, :rodas5p, :trbdf2, :fbdf),
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+
+Declarative benchmark profile for stiff initial-value ODE problems.
+"""
+struct StiffODE <: AbstractBenchmarkProfile
+    coverage::Symbol
+    accuracies::Tuple{Vararg{Symbol}}
+    outputs::Tuple{Vararg{Symbol}}
+    external::Symbol
+    include_static::Bool
+    ad_backends::Any
+    abstols::Union{Nothing, Vector{Float64}}
+    reltols::Union{Nothing, Vector{Float64}}
+    numruns::Int
+    maxiters::Int
+    timeout::Union{Nothing, Float64}
+    reference_ids::Tuple{Vararg{Symbol}}
+    exclude::Vector{Symbol}
+    extra_setups::Vector{Dict{Symbol, Any}}
+end
+
+function StiffODE(;
+        coverage::Symbol = :recommended,
+        accuracies = (:standard,),
+        outputs = (:endpoint,),
+        external::Symbol = :available,
+        include_static::Bool = false,
+        ad_backends = nothing,
+        abstols = nothing,
+        reltols = nothing,
+        numruns::Int = 20,
+        maxiters::Int = 10000,
+        timeout = nothing,
+        reference_ids = (:rosenbrock23, :rodas5p, :trbdf2, :fbdf),
+        exclude = Symbol[],
+        extra_setups = Dict{Symbol, Any}[],
+    )
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    return StiffODE(
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        include_static,
+        ad_backends,
+        abstols === nothing ? nothing : Float64.(collect(abstols)),
+        reltols === nothing ? nothing : Float64.(collect(reltols)),
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
+end
+
+_profile_domain(::StiffODE) = :stiff
+
+function _detect_providers(env::Module)
+    providers = Symbol[]
+    (
+        isdefined(env, :OrdinaryDiffEq) || isdefined(env, :OrdinaryDiffEqCore) ||
+            isdefined(env, :Tsit5) || isdefined(env, :Rosenbrock23)
+    ) && push!(providers, :ordinarydiffeq)
+    (
+        isdefined(env, :ODEInterfaceDiffEq) || isdefined(env, :dopri5) ||
+            isdefined(env, :radau)
+    ) && push!(providers, :odeinterface)
+    (
+        isdefined(env, :Sundials) || isdefined(env, :CVODE_BDF) ||
+            isdefined(env, :CVODE_Adams)
+    ) && push!(providers, :sundials)
+    (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
+    (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
+    return providers
+end
+
+"""
+    benchmark_context(prob, profile::AbstractBenchmarkProfile; env = Main,
+        static_prob = nothing, dense_output = :dense in profile.outputs,
+        accuracy_regime = first(profile.accuracies)) -> BenchmarkContext
+
+Inspect `prob` and `env` to construct a [`BenchmarkContext`](@ref) for `profile`.
+"""
+function benchmark_context(
+        prob,
+        profile::AbstractBenchmarkProfile;
+        env::Module = Main,
+        static_prob = nothing,
+        dense_output::Bool = (:dense in profile.outputs || :dense_output in profile.outputs),
+        accuracy_regime::Symbol = isempty(profile.accuracies) ? :standard : first(profile.accuracies),
+    )
+    f = prob.f
+    state_dim = length(prob.u0)
+    iip = SciMLBase.isinplace(prob)
+    analytic = SciMLBase.has_analytic(f)
+    has_jac = hasproperty(f, :jac) && f.jac !== nothing
+    has_mm = hasproperty(f, :mass_matrix) && f.mass_matrix !== I
+    has_cb = hasproperty(prob, :kwargs) && haskey(prob.kwargs, :callback)
+    jac_struct = if hasproperty(f, :jac_prototype) && f.jac_prototype !== nothing
+        nameof(typeof(f.jac_prototype)) == :SparseMatrixCSC ? :sparse : :structured
+    else
+        :dense
+    end
+    return BenchmarkContext(
+        _profile_domain(profile),
+        state_dim,
+        iip,
+        static_prob !== nothing,
+        analytic,
+        has_jac,
+        has_mm,
+        has_cb,
+        jac_struct,
+        :cpu,
+        dense_output,
+        accuracy_regime,
+        _detect_providers(env),
+    )
+end
+
+function _default_tolerances(profile::NonstiffODE)
+    abstols = profile.abstols !== nothing ? copy(profile.abstols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (6:12)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (4:7)) : (1.0 ./ 10.0 .^ (5:9)))
+        )
+    reltols = profile.reltols !== nothing ? copy(profile.reltols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (3:9)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (2:5)) : (1.0 ./ 10.0 .^ (3:7)))
+        )
+    return abstols, reltols
+end
+
+function _default_tolerances(profile::StiffODE)
+    abstols = profile.abstols !== nothing ? copy(profile.abstols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (7:12)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (4:7)) : (1.0 ./ 10.0 .^ (5:9)))
+        )
+    reltols = profile.reltols !== nothing ? copy(profile.reltols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (4:9)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (2:5)) : (1.0 ./ 10.0 .^ (2:6)))
+        )
+    return abstols, reltols
+end
+
+"""
+    LaneSpec
+
+Concrete execution specification for one work-precision lane inside a [`BenchmarkPlan`](@ref).
+"""
+struct LaneSpec
+    name::Symbol
+    setups::Vector{Dict{Symbol, Any}}
+    spec_ids::Vector{Symbol}
+    abstols::Vector{Float64}
+    reltols::Vector{Float64}
+    error_estimates::Vector{Symbol}
+    default_error_estimate::Symbol
+    solve_kwargs::NamedTuple
+    reference::Any
+end
+
+function Base.show(io::IO, lane::LaneSpec)
+    return print(
+        io, "LaneSpec(:", lane.name, ", setups=", length(lane.setups),
+        ", errors=", lane.error_estimates, ", default=:", lane.default_error_estimate, ")"
+    )
+end
+
+"""
+    PlotSpec
+
+One deterministic view entry in a [`PlotPlan`](@ref).
+"""
+struct PlotSpec
+    id::String
+    title::String
+    lane::Symbol
+    kind::Symbol
+    error_estimate::Symbol
+    family::Union{Nothing, Symbol}
+    tags::Union{Nothing, Vector{Symbol}}
+    reference_tags::Union{Nothing, Vector{Symbol}}
+    best_n::Int
+end
+
+"""
+    PlotPlan(specs::Vector{PlotSpec})
+
+Deterministic, inspectable sequence of views built by [`benchmark_plan`](@ref) and
+executed by [`autoplot`](@ref) / [`plot_views`](@ref).
+"""
+struct PlotPlan
+    specs::Vector{PlotSpec}
+end
+
+function Base.show(io::IO, plan::PlotPlan)
+    return print(io, "PlotPlan(", length(plan.specs), " views)")
+end
+
+"""
+    BenchmarkPlan
+
+Fully expanded, inspectable benchmark execution plan produced by [`benchmark_plan`](@ref).
+Inspect `plan` (or `show(plan)`) before running [`execute_plan`](@ref) to review all
+lanes, included/skipped configurations, budgets, and plot views.
+"""
+struct BenchmarkPlan
+    problem_name::String
+    prob::Any
+    profile::AbstractBenchmarkProfile
+    context::BenchmarkContext
+    lanes::Vector{LaneSpec}
+    dispositions::Vector{CandidateDisposition}
+    skipped::Vector{CandidateDisposition}
+    plot_plan::PlotPlan
+    budget::NamedTuple
+    fingerprint::String
+end
+
+function Base.show(io::IO, plan::BenchmarkPlan)
+    println(
+        io, "BenchmarkPlan(\"", plan.problem_name, "\", profile=", typeof(plan.profile),
+        ", lanes=", length(plan.lanes), ", included=", count(d -> d.included, plan.dispositions),
+        ", skipped=", length(plan.skipped), ", views=", length(plan.plot_plan.specs),
+        ", fingerprint=", plan.fingerprint[1:min(12, end)], "...)"
+    )
+    for lane in plan.lanes
+        println(io, "  lane :", lane.name, " — ", length(lane.setups), " setups, errors=", lane.error_estimates)
+    end
+    if !isempty(plan.skipped)
+        println(io, "  skipped (", length(plan.skipped), "):")
+        for disp in plan.skipped[1:min(8, length(plan.skipped))]
+            println(io, "    - ", disp.spec_id, ": ", disp.reason)
+        end
+        length(plan.skipped) > 8 && println(io, "    ... and ", length(plan.skipped) - 8, " more")
+    end
+    return nothing
+end
+
+function _evaluate_spec(spec::AlgorithmSpec, ctx::BenchmarkContext, env::Module, exclude_set::Set{Symbol})
+    spec.id in exclude_set && return (false, "excluded by profile/caller")
+    spec.unavailable_reason !== nothing && return (false, spec.unavailable_reason)
+    if spec.applicable !== nothing
+        res = spec.applicable(ctx, env)
+        if res isa Tuple
+            res[1] || return (false, String(res[2]))
+        elseif res isa Bool
+            res || return (false, "inapplicable to benchmark context")
+        end
+    end
+    return (true, "included")
+end
+
+function _spec_to_setup(
+        spec::AlgorithmSpec, ctx::BenchmarkContext, env::Module,
+        profile::AbstractBenchmarkProfile;
+        prob_choice::Union{Nothing, Int} = nothing,
+        name_suffix::String = "",
+        extra_tags::Vector{Symbol} = Symbol[],
+    )
+    alg = spec.factory(ctx, env)
+    tags = Symbol[]
+    append!(tags, spec.families)
+    push!(tags, spec.provider)
+    append!(tags, spec.domains)
+    append!(tags, spec.roles)
+    if spec.id in profile.reference_ids && :reference ∉ tags
+        push!(tags, :reference)
+    end
+    append!(tags, spec.tags)
+    append!(tags, extra_tags)
+    unique!(tags)
+    entry = Dict{Symbol, Any}(
+        :alg => alg,
+        :tags => tags,
+        :spec_id => spec.id,
+        :name => isempty(name_suffix) ? spec.name : "$(spec.name) $name_suffix",
+    )
+    prob_choice !== nothing && (entry[:prob_choice] = prob_choice)
+    for (k, v) in pairs(spec.solve_kwargs)
+        entry[k] = v
+    end
+    return entry
+end
+
+function _build_plot_plan(lanes::Vector{LaneSpec}; best_n::Int = 2)
+    specs = PlotSpec[]
+    for lane in lanes
+        has_ref = any(s -> :reference in get(s, :tags, Symbol[]), lane.setups)
+        ref_tags = has_ref ? [:reference] : nothing
+        has_ext = any(s -> :external in get(s, :tags, Symbol[]), lane.setups)
+
+        fams = Symbol[]
+        for s in lane.setups
+            alg_tags = auto_tags(s[:alg])
+            all_tags = vcat(alg_tags, get(s, :tags, Symbol[]))
+            for t in all_tags
+                tag_kind(t) === :family && t ∉ fams && push!(fams, t)
+            end
+        end
+        sort!(fams)
+
+        for err in lane.error_estimates
+            suffix = length(lane.error_estimates) > 1 ? "_$(err)" : ""
+            lane_tag = length(lanes) > 1 ? "$(lane.name)_" : ""
+            push!(
+                specs,
+                PlotSpec(
+                    "$(lane_tag)all$(suffix)",
+                    "$(lane.name) — all methods ($(err))",
+                    lane.name,
+                    :all,
+                    err,
+                    nothing,
+                    nothing,
+                    ref_tags,
+                    best_n,
+                ),
+            )
+            if !isempty(fams)
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)best_of_families$(suffix)",
+                        "$(lane.name) — best of families ($(err))",
+                        lane.name,
+                        :best_of_families,
+                        err,
+                        nothing,
+                        nothing,
+                        ref_tags,
+                        best_n,
+                    ),
+                )
+            end
+            for fam in fams
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)family_$(fam)$(suffix)",
+                        "$(lane.name) — family $(fam) ($(err))",
+                        lane.name,
+                        :family,
+                        err,
+                        fam,
+                        [fam],
+                        ref_tags,
+                        best_n,
+                    ),
+                )
+            end
+            if has_ext
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)external_baselines$(suffix)",
+                        "$(lane.name) — external baselines ($(err))",
+                        lane.name,
+                        :tags,
+                        err,
+                        nothing,
+                        [:external],
+                        ref_tags,
+                        best_n,
+                    ),
+                )
+            end
+        end
+    end
+    return PlotPlan(specs)
+end
+
+function _plan_fingerprint(problem_name::String, profile::AbstractBenchmarkProfile, ctx::BenchmarkContext, lanes::Vector{LaneSpec})
+    io = IOBuffer()
+    println(io, "problem=", problem_name)
+    println(io, "profile=", nameof(typeof(profile)), "|coverage=", profile.coverage, "|external=", profile.external)
+    println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant)
+    for lane in lanes
+        println(io, "lane=", lane.name, "|abstols=", lane.abstols, "|reltols=", lane.reltols, "|errs=", lane.error_estimates)
+        for (s, sid) in zip(lane.setups, lane.spec_ids)
+            println(io, "  spec=", sid, "|name=", get(s, :name, ""), "|tags=", get(s, :tags, Symbol[]))
+        end
+    end
+    return bytes2hex(sha256(take!(io)))
+end
+
+"""
+    benchmark_plan(prob, profile::AbstractBenchmarkProfile; reference = nothing,
+        dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
+        static_prob = nothing, extra_setups = nothing, exclude = nothing,
+        best_n::Int = 2) -> BenchmarkPlan
+
+Expand `profile` and `prob` into a deterministic, inspectable [`BenchmarkPlan`](@ref)
+without executing any solves.
+"""
+function benchmark_plan(
+        prob,
+        profile::AbstractBenchmarkProfile;
+        reference = nothing,
+        dense_reference = nothing,
+        catalog::Union{Nothing, AlgorithmCatalog} = nothing,
+        env::Module = Main,
+        problem_name::AbstractString = "ODE",
+        static_prob = nothing,
+        extra_setups = nothing,
+        exclude = nothing,
+        best_n::Int = 2,
+    )
+    ctx = benchmark_context(prob, profile; env, static_prob)
+    if reference === nothing && !ctx.has_analytic
+        throw(
+            ArgumentError(
+                "Problem $(problem_name) has no analytic solution; provide `reference = ...` to benchmark_plan / autobenchmark."
+            )
+        )
+    end
+    cat = catalog === nothing ? default_catalog(; env) : catalog
+    candidates = catalog_specs(
+        cat; domain = ctx.domain, coverage = profile.coverage, external = profile.external
+    )
+
+    exclude_set = Set{Symbol}(profile.exclude)
+    exclude !== nothing && union!(exclude_set, exclude)
+
+    abstols, reltols = _default_tolerances(profile)
+    dispositions = CandidateDisposition[]
+    skipped = CandidateDisposition[]
+
+    endpoint_setups = Dict{Symbol, Any}[]
+    endpoint_ids = Symbol[]
+    dense_setups = Dict{Symbol, Any}[]
+    dense_ids = Symbol[]
+
+    want_endpoint = :endpoint in profile.outputs || isempty(profile.outputs)
+    want_dense = :dense in profile.outputs || :dense_output in profile.outputs ||
+        :interpolation in profile.outputs
+
+    for spec in candidates
+        if profile isa NonstiffODE
+            if !profile.include_simd && :simd in spec.tags
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "SIMD specifications disabled on NonstiffODE profile")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
+            if !profile.include_sdc && :sdc in spec.families
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "SDC specifications disabled on NonstiffODE profile")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
+        end
+
+        ok, reason = _evaluate_spec(spec, ctx, env, exclude_set)
+        if !ok
+            disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, reason)
+            push!(dispositions, disp)
+            push!(skipped, disp)
+            continue
+        end
+
+        disp = CandidateDisposition(spec.id, spec.name, spec.provider, true, reason)
+        push!(dispositions, disp)
+
+        if want_endpoint
+            push!(endpoint_setups, _spec_to_setup(spec, ctx, env, profile))
+            push!(endpoint_ids, spec.id)
+            if static_prob !== nothing && profile.include_static && spec.supports_static
+                push!(
+                    endpoint_setups,
+                    _spec_to_setup(
+                        spec, ctx, env, profile;
+                        prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
+                    ),
+                )
+                push!(endpoint_ids, Symbol(spec.id, :_static))
+            end
+        end
+
+        if want_dense
+            if spec.supports_dense
+                push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
+                push!(dense_ids, spec.id)
+                if static_prob !== nothing && profile.include_static && spec.supports_static
+                    push!(
+                        dense_setups,
+                        _spec_to_setup(
+                            spec, ctx, env, profile;
+                            prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
+                        ),
+                    )
+                    push!(dense_ids, Symbol(spec.id, :_static))
+                end
+            else
+                push!(
+                    skipped,
+                    CandidateDisposition(
+                        spec.id, spec.name, spec.provider, false,
+                        "dense_output lane skipped: specification marks supports_dense = false"
+                    ),
+                )
+            end
+        end
+    end
+
+    all_extras = vcat(profile.extra_setups, extra_setups === nothing ? Dict{Symbol, Any}[] : [Dict{Symbol, Any}(s) for s in extra_setups])
+    for (idx, extra) in enumerate(all_extras)
+        s = Dict{Symbol, Any}(extra)
+        sid = Symbol(get(s, :spec_id, Symbol("extra_", idx)))
+        s[:spec_id] = sid
+        want_endpoint && (push!(endpoint_setups, s); push!(endpoint_ids, sid))
+        want_dense && (push!(dense_setups, deepcopy(s)); push!(dense_ids, sid))
+        push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
+    end
+
+    lanes = LaneSpec[]
+    if want_endpoint && !isempty(endpoint_setups)
+        push!(
+            lanes,
+            LaneSpec(
+                :endpoint,
+                endpoint_setups,
+                endpoint_ids,
+                abstols,
+                reltols,
+                [:final],
+                :final,
+                (save_everystep = false,),
+                reference,
+            ),
+        )
+    end
+    if want_dense && !isempty(dense_setups)
+        dense_ref = dense_reference === nothing ? reference : dense_reference
+        push!(
+            lanes,
+            LaneSpec(
+                :dense_output,
+                dense_setups,
+                dense_ids,
+                abstols,
+                reltols,
+                [:final, :l2, :L2],
+                :L2,
+                (dense = true,),
+                dense_ref,
+            ),
+        )
+    end
+    if profile isa StiffODE && profile.ad_backends !== nothing && !isempty(endpoint_setups)
+        ad_candidates = filter(s -> hasfield(typeof(s[:alg]), :autodiff), endpoint_setups)
+        if !isempty(ad_candidates)
+            ad_setups = with_autodiff_variants(ad_candidates; ad_backends = profile.ad_backends)
+            ad_ids = [Symbol(get(s, :spec_id, :ad_variant)) for s in ad_setups]
+            push!(
+                lanes,
+                LaneSpec(
+                    :autodiff_variants,
+                    ad_setups,
+                    ad_ids,
+                    abstols,
+                    reltols,
+                    [:final],
+                    :final,
+                    (save_everystep = false,),
+                    reference,
+                ),
+            )
+        end
+    end
+
+    plot_plan = _build_plot_plan(lanes; best_n)
+    budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
+    bench_prob = static_prob === nothing ? prob : [prob, static_prob]
+    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes)
+    return BenchmarkPlan(
+        String(problem_name),
+        bench_prob,
+        profile,
+        ctx,
+        lanes,
+        dispositions,
+        skipped,
+        plot_plan,
+        budget,
+        fingerprint,
+    )
+end
