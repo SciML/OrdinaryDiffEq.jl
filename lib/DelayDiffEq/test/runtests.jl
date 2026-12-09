@@ -141,6 +141,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Regression"
     @time @safetestset "Tracked discontinuity coalescing" begin
         include("regression/tracked_discontinuity_coalescing.jl")
     end
+    @time @safetestset "Issue #5279: generic _ode_addsteps! force_calc_end" begin
+        include("regression/issue_5279_generic_addsteps_force_calc_end.jl")
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "SDDE"

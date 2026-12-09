@@ -45,6 +45,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "save_discretes initialization" include("save_discretes_init_tests.jl")
     @time @safetestset "Instability Diagnostics" include("instability_diagnostics_tests.jl")
     @time @safetestset "Enzyme Interpolation" include("enzyme_interpolation_tests.jl")
+    @time @safetestset "Generic _ode_addsteps! force_calc_end" include("generic_addsteps_tests.jl")
     @time @safetestset "Tolerance Default Equality" include("tolerance_default_equality_tests.jl")
 end
 
