@@ -7,7 +7,8 @@ function initialize!(integrator, cache::LowStorageRK2NConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -82,7 +83,8 @@ function initialize!(integrator, cache::LowStorageRK2CConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -149,7 +151,8 @@ function initialize!(integrator, cache::LowStorageRK3SConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -220,7 +223,8 @@ function initialize!(integrator, cache::LowStorageRK3SpConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -269,7 +273,8 @@ function initialize!(integrator, cache::LowStorageRK3SpCache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::LowStorageRK3SpCache, repeat_step = false)
@@ -322,7 +327,8 @@ function initialize!(integrator, cache::LowStorageRK3SpFSALConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -448,7 +454,8 @@ function initialize!(integrator, cache::LowStorageRK2RPConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -551,7 +558,8 @@ function initialize!(integrator, cache::LowStorageRK3RPConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -667,7 +675,8 @@ function initialize!(integrator, cache::LowStorageRK4RPConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -796,7 +805,8 @@ function initialize!(integrator, cache::LowStorageRK5RPConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -933,7 +943,8 @@ function initialize!(integrator, cache::SHLDDRK52ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -1021,7 +1032,8 @@ function initialize!(integrator, cache::SHLDDRK_2NConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
