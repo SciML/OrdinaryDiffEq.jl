@@ -23,7 +23,7 @@ import RootedTrees
 using RootedTrees: RootedTreeIterator, RungeKuttaMethod, residual_order_condition
 import Distributed
 import Statistics
-using Statistics: mean, std
+using Statistics: mean
 
 import Base: length
 
@@ -68,7 +68,7 @@ export test_convergence, analyticless_test_convergence, appxtrue
 export get_sample_errors
 
 #Tagging and filtering
-export auto_tags, tag_kind, filter_by_tags, exclude_by_tags, get_tags, unique_tags,
+export auto_tags, preset_algorithm_tags, tag_kind, filter_by_tags, exclude_by_tags, get_tags, unique_tags,
     merge_wp_sets
 
 #Multiple error estimates from one run
