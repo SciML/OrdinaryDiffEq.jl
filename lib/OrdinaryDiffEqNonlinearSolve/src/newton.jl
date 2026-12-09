@@ -705,7 +705,11 @@ Equations II, Springer Series in Computational Mathematics. ISBN
 978-3-642-05221-7. Section IV.8.
 [doi:10.1007/978-3-642-05221-7](https://doi.org/10.1007/978-3-642-05221-7).
 """
-@muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
+function compute_step!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
+    return first(compute_newton_step!(nlsolver, integrator, γW))
+end
+
+@muladd function compute_newton_step!(nlsolver::NLSolver{<:NLNewton, false}, integrator, γW)
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, W, invγdt) = cache
@@ -752,7 +756,86 @@ Equations II, Springer Series in Computational Mathematics. ISBN
     # compute next iterate
     nlsolver.ztmp = z .- dz
 
-    ndz
+    return ndz, (ztmp, ustep, z)
+end
+
+function stage_residual_allows_convergence(
+        nlsolver::NLSolver{<:NLNewton, false}, integrator, γW, stage_residual::Tuple
+    )
+    (is_always_new(nlsolver) || isJcurrent(nlsolver, integrator)) && return true
+    (; uprev, t, p, dt, opts) = integrator
+    f = nlsolve_f(integrator)
+    f isa DAEFunction && return true
+    (; mass_matrix_solve, check_stage_residual) = nlsolver.cache
+    check_stage_residual || return true
+
+    residual, ustep, z = stage_residual
+    residual_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
+    if residual_norm === nothing
+        nlsolver.cache.check_stage_residual = false
+        return false
+    end
+    residual_norm <= nlsolver.κ && return true
+    nlsolver.z === z && return false
+    (; tstep, invγdt) = nlsolver.cache
+    residual, ustep = _compute_rhs(
+        nlsolver.tmp, nlsolver.γ, nlsolver.α, tstep, invγdt,
+        nlsolver.method, p, dt, f, nlsolver.z
+    )
+    if SciMLBase.has_stats(integrator)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
+    # A contracting stiff stage can have a small state error and a large residual.
+    # Require meaningful residual reduction when it is still above the stage budget.
+    updated_norm = scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
+    if updated_norm === nothing
+        nlsolver.cache.check_stage_residual = false
+        return false
+    end
+    return updated_norm <= nlsolver.κ || (isfinite(residual_norm) && updated_norm <= 0.9 * residual_norm)
+end
+
+function stage_residual_increment(residual, γW, M::UniformScaling)
+    return (M === I ? γW : γW / M.λ) * residual
+end
+
+function stage_residual_increment(residual, γW, M::LinearAlgebra.Diagonal)
+    flat_residual = _vec(residual)
+    increment = @. γW * (flat_residual / M.diag)
+    return _restructure_state(residual, increment)
+end
+
+function stage_residual_increment(residual, γW, M::TriangularStageMassMatrix)
+    return _restructure_state(residual, γW * (M \ _vec(residual)))
+end
+
+function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.LU)
+    return _restructure_state(residual, γW * (mass_factorization \ _vec(residual)))
+end
+
+function stage_residual_increment(residual, γW, mass_factorization::LinearAlgebra.Factorization)
+    flat_residual = _vec(residual)
+    T = sparse_stage_residual_type(mass_factorization, eltype(flat_residual))
+    T === nothing && return nothing
+    increment = ldiv!(mass_factorization, Vector{T}(flat_residual))
+    return _restructure_state(residual, γW * increment)
+end
+
+function stage_residual_increment(residual, γW, M::SparseStageResidualSolve)
+    (; lower, upper, row_permutation, inverse_column_permutation, row_scale) = M
+    # UMFPACK factors the row-scaled and permuted mass matrix.
+    scaled_rhs = row_scale .* _vec(residual)
+    increment = upper \ (lower \ scaled_rhs[row_permutation])
+    return _restructure_state(residual, γW * increment[inverse_column_permutation])
+end
+
+function scaled_stage_residual_norm(residual, ustep, uprev, γW, mass_matrix_solve, opts, t)
+    increment = stage_residual_increment(residual, γW, mass_matrix_solve)
+    increment === nothing && return nothing
+    scaled = calculate_residuals(
+        increment, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+    )
+    return opts.internalnorm(scaled, t)
 end
 
 @muladd function compute_step!(nlsolver::NLSolver{<:NLNewton, true}, integrator, γW)

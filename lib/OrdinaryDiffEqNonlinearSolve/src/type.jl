@@ -569,10 +569,11 @@ mutable struct NLNewtonCache{
     dae_jacobians::DC
 end
 
-mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: AbstractNLSolverCache
+mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC, MS} <: AbstractNLSolverCache
     tstep::tType
     J::J
     W::W
+    J_valid::Bool
     new_W::Bool
     firststage::Bool
     firstcall::Bool
@@ -582,6 +583,8 @@ mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: Abstrac
     new_W_γdt_cutoff::tType
     J_t::tType
     dae_jacobians::DC
+    mass_matrix_solve::MS
+    check_stage_residual::Bool
 end
 
 mutable struct NLFunctionalCache{uType, tType, rateType} <: AbstractNLSolverCache
