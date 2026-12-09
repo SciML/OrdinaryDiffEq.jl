@@ -124,7 +124,7 @@ end
     end
 end
 
-@testset "SDC refactorizes every node after a failed step" begin
+@testset "Adaptive SDC recovers after a node's Newton failure" begin
     vdp!(du, u, μ, t) = (du[1] = u[2]; du[2] = μ * ((1 - u[1]^2) * u[2] - u[1]); nothing)
     vdp(u, μ, t) = [u[2], μ * ((1 - u[1]^2) * u[2] - u[1])]
     iip = ODEProblem(vdp!, [2.0, 0.0], (0.0, 2.0), 1000.0)
