@@ -216,7 +216,7 @@ empty for a diagonal `QΔ`, which is what makes the node loop safe to thread.
 end
 
 function refactorize_next_solve!(nls)
-    nls.status = Divergence
+    isnewton(nls) && (nls.status = Divergence)
     return nothing
 end
 
