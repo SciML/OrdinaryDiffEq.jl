@@ -232,6 +232,13 @@ solver constructor.
     in place, returning a guess for the stage value at stage time `t`. A
     `postcondition` corrector is applied on top of the seeded guess.
 
+For identity-mass ODE stages with an unpreconditioned residual, iterative inner
+caches that evaluate the residual at each iterate (such as Broyden and TrustRegion)
+also check the stage residual before accepting convergence. This applies to stages
+without `nlstep_data`, which measures its residual directly. A rejected residual
+can be followed by a verified iterate within `max_iter`. If the iteration budget
+expires after a rejection, the stage fails regardless of `check_div`.
+
 # Nonlinear preconditioning of the stage solve
 
 `precondition` (a left preconditioner `G` on the residual) and `postcondition` (an
@@ -648,7 +655,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType, roundoffType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -682,4 +689,5 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # `postcondition` is additionally applied to the stage predictor in `initialize!`.
     precondition::preType
     postcondition::postType
+    roundoff_jac::roundoffType
 end

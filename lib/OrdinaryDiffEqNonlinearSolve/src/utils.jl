@@ -967,7 +967,7 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition, nothing
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1075,6 +1075,28 @@ end
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
+end
+
+# The roundoff check differentiates the RHS only with the backend the inner solver itself
+# selects; a derivative-free inner solver gets no Jacobian.
+function oop_roundoff_jacobian(f, prob, inner)
+    SciMLBase.has_jac(f) && return (u, p, t, stats) -> f.jac(u, p, t)
+    ad = inner_jacobian_autodiff(prob, inner)
+    ad === nothing && return nothing
+    return function (u, p, t, stats)
+        rhs = function (v)
+            stats === nothing || (stats.nf += 1)
+            return f(v, p, t)
+        end
+        return u isa Number ? DI.derivative(rhs, ad, u) : DI.jacobian(rhs, ad, u)
+    end
+end
+
+function inner_jacobian_autodiff(prob, inner)
+    source = hasproperty(inner, :autodiff) ? inner :
+        hasproperty(inner, :initialization) ? inner.initialization : nothing
+    (source === nothing || !hasproperty(source, :autodiff)) && return nothing
+    return NonlinearSolveBase.select_jacobian_autodiff(prob, source.autodiff)
 end
 
 function build_nlsolver(
@@ -1203,7 +1225,8 @@ function build_nlsolver(
                 W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf,
                 nothing, nothing, nothing, nothing, nothing,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition,
+                oop_roundoff_jacobian(f, prob, inner_alg)
             )
         else
             # Build separated DAE Jacobian cache if applicable
