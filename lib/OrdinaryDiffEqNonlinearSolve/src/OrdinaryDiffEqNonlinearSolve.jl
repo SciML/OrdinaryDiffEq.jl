@@ -1,7 +1,7 @@
 module OrdinaryDiffEqNonlinearSolve
 
 using ADTypes: ADTypes, AutoForwardDiff, AutoFiniteDiff
-using SparseArrays: AbstractSparseMatrix, nonzeros
+using SparseArrays: AbstractSparseMatrix, nonzeros, nzrange, rowvals
 using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
@@ -18,7 +18,8 @@ import DiffEqBase: OrdinaryDiffEqTag, calculate_residuals, calculate_residuals!,
 import ConstructionBase
 import PreallocationTools: DiffCache, get_tmp
 using SimpleNonlinearSolve: SimpleTrustRegion, SimpleGaussNewton
-using NonlinearSolve: FastShortcutNonlinearPolyalg, FastShortcutNLLSPolyalg, NewtonRaphson
+using NonlinearSolve: FastShortcutNonlinearPolyalg, FastShortcutNLLSPolyalg, NewtonRaphson,
+    GeneralizedFirstOrderAlgorithm
 using SciMLPublic: @public
 # The operator Jacobian path is implemented in NonlinearSolveBase and needs its own floor.
 import NonlinearSolveBase
@@ -29,7 +30,7 @@ import NonlinearSolveBase
 # `.stats` and `not_terminated` are all off-limits and it can only be driven by `solve!`.
 using NonlinearSolveBase:
     ArcLengthContinuation, HomotopyPolyAlgorithm, HomotopySweep, KantorovichHomotopy,
-    NonlinearSolveNoInitCache,
+    NonlinearSolveNoInitCache, NewtonDescent,
     get_linear_cache, get_u, get_fu
 using MuladdMacro: @muladd
 using FastBroadcast: @..
@@ -56,7 +57,7 @@ using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
     has_special_newton_error,
     TryAgain, DIRK, COEFFICIENT_MULTISTEP,
     Convergence,
-    Divergence, NLStatus,
+    Divergence, VerySlowConvergence, NLStatus,
     MethodType, error_constant,
     resize_J_W!, alg_autodiff,
     find_algebraic_vars_eqs
