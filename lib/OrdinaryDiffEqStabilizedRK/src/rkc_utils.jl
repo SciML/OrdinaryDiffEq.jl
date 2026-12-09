@@ -1,6 +1,6 @@
 # This function calculates the largest eigenvalue
 # (absolute value wise) by power iteration.
-const RKCAlgs = Union{RKC, TSRKC2, TSRKC3, ESERK4, ESERK5, SERK2, ROCK2, ROCK4, RKL1, RKL2, RKG1, RKG2}
+const RKCAlgs = Union{RKC, TSRKC2, TSRKC3, ESERK4, ESERK5, SERK2, ROCK2, ROCK4, RKL1, RKL2, RKG1, RKG2, DUMKA3}
 
 function maxeig!(integrator, cache::OrdinaryDiffEqConstantCache)
     isfirst = integrator.iter == 1 || integrator.derivative_discontinuity
@@ -279,4 +279,43 @@ function choosedeg_SERK!(integrator, cache::T) where {T}
         cache.internal_deg = cache.mdeg ÷ 10
     end
     return nothing
+end
+
+"""
+    choosedeg_DUMKA3!(integrator, cache) -> nothing
+
+Set `deg_index` to the smallest allowed tabulated DUMKA3 degree whose real stability
+interval covers `abs(dt) * eigen_est`. Oversize adaptive attempts are rejected before
+stages (see `dumka3_reject_oversize!`); `dtnew_modification` caps accepted proposals.
+"""
+function choosedeg_DUMKA3!(integrator, cache::T) where {T}
+    isconst = T <: OrdinaryDiffEqConstantCache
+    isconst || (cache = cache.constantcache)
+    z = abs(integrator.dt) * integrator.eigen_est
+    i = cache.min_index
+    while i < cache.max_index && z > DUMKA3_stab_reg[i]
+        i += 1
+    end
+    cache.deg_index = i
+    return nothing
+end
+
+"""
+Reject an adaptive step that exceeds the max-degree stability bound, or throw for a
+fixed oversize step. Returns `true` when the attempt should be aborted before stages.
+"""
+function dumka3_reject_oversize!(integrator, alg::DUMKA3)
+    dtlim = _dumka3_stability_bound(alg) / integrator.eigen_est
+    if abs(integrator.dt) <= dtlim
+        return false
+    end
+    if !integrator.opts.adaptive
+        throw(ArgumentError(
+            "DUMKA3: |dt| * eigen_est = $(abs(integrator.dt) * integrator.eigen_est) exceeds the stability bound $(_dumka3_stability_bound(alg)) for the allowed stage range; reduce dt or increase max_stages"
+        ))
+    end
+    # Prefactor so handle_force_stepfail! / post_newton_controller! lands on the signed bound.
+    integrator.dt = integrator.tdir * dtlim * OrdinaryDiffEqCore.get_failfactor(integrator)
+    integrator.force_stepfail = true
+    return true
 end
