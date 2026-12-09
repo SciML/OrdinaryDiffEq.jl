@@ -850,6 +850,8 @@ function build_nlsolver(
 
         # TODO: check if the solver is iterative
         weight = zero(u)
+        # The preconditioner aliases `weight`, so the line search uses its own weights.
+        lsweight = zero(u)
 
         if islinear(f) || SciMLBase.has_jac(f) ||
                 (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
@@ -1034,7 +1036,7 @@ function build_nlsolver(
             nlcache = NLNewtonCache(
                 ustep, tstep, k, atmp, dz, J, W, true,
                 true, true, tType(dt), du1, uf, jac_config,
-                linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
+                linsolve, weight, lsweight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
                 dae_jacobians
             )
         end
