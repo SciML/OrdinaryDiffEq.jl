@@ -186,103 +186,104 @@ restricted to `callback.idxs`.
     return tmp
 end
 
-# `sign_at_zero` hook support. Every helper has a `::Nothing` method that reduces to the
-# behaviour without a hook, so a callback without a hook compiles to the same code as before.
-# The helpers take the hook as `hook::H ... where {H}`: a helper that only passes a function on
-# is otherwise compiled for `hook::Function`, and each hook call is then a dynamic dispatch.
+# `sign_at_zero` hook support. Each helper reads the hook from `callback`, in the same way that
+# `apply_callback!` reads `callback.affect!`. The type of the field is a type parameter of the
+# callback, so `hook === nothing` is known at compile time, and a callback without a hook
+# compiles to the same code as before. Do not pass the hook to a helper as a separate argument:
+# Julia does not specialize a method on a function argument that the method only passes on, and
+# each hook call is then a dynamic dispatch.
 
 # Read the field this way so that a SciMLBase without the field keeps working.
 @inline function _sign_at_zero(callback)
     return hasfield(typeof(callback), :sign_at_zero) ? callback.sign_at_zero : nothing
 end
 
-function _call_sign_hook(hook::H, integrator, callback, abst, idx...) where {H}
+function _call_sign_hook(integrator, callback, abst, idx...)
+    hook = _sign_at_zero(callback)
     s = hook(_callback_state(integrator, callback, abst), abst, integrator, idx...)
     return sign(s)
 end
 
 """
-    _sign_at(hook, integrator, callback, abst, c[, idx])
+    _sign_at(integrator, callback, abst, c[, idx])
 
 Return the sign of the condition value `c` that was evaluated at `abst`. With a
 `sign_at_zero` hook, an exactly-zero `c` takes the sign that the hook returns.
 """
-@inline _sign_at(::Nothing, integrator, callback, abst, c, idx...) = sign(c)
-@inline function _sign_at(hook::H, integrator, callback, abst, c, idx...) where {H}
-    iszero(c) || return sign(c)
-    return _hook_sign(hook, integrator, callback, abst, c, idx...)
+@inline function _sign_at(integrator, callback, abst, c, idx...)
+    (_sign_at_zero(callback) === nothing || !iszero(c)) && return sign(c)
+    return _hook_sign(integrator, callback, abst, c, idx...)
 end
 # Out of line, so that the inlined `_sign_at` is only the `iszero` test in the common case
-@noinline function _hook_sign(hook::H, integrator, callback, abst, c, idx...) where {H}
-    return oftype(sign(c), _call_sign_hook(hook, integrator, callback, abst, idx...))
+@noinline function _hook_sign(integrator, callback, abst, c, idx...)
+    return oftype(sign(c), _call_sign_hook(integrator, callback, abst, idx...))
 end
 
 """
-    _signs_at_zero!(hook, signs, conditions, integrator, callback, abst)
+    _signs_at_zero!(signs, conditions, integrator, callback, abst)
 
 For a `VectorContinuousCallback`, give each exactly-zero entry of `conditions` the sign that
-the hook returns, in `signs`. Return `true` if an entry of `conditions` is exactly zero (only
-then can `signs` differ from `sign.(conditions)`).
+the hook returns, in `signs`. Return `true` if the callback has a hook and an entry of
+`conditions` is exactly zero (only then can `signs` differ from `sign.(conditions)`).
 """
-@inline _signs_at_zero!(::Nothing, signs, conditions, integrator, callback, abst) = false
-function _signs_at_zero!(hook::H, signs, conditions, integrator, callback, abst) where {H}
+function _signs_at_zero!(signs, conditions, integrator, callback, abst)
+    _sign_at_zero(callback) === nothing && return false
     found = false
     for idx in 1:(callback.len)
         c = ArrayInterface.allowed_getindex(conditions, idx)
         iszero(c) || continue
         found = true
         ArrayInterface.allowed_setindex!(
-            signs, _hook_sign(hook, integrator, callback, abst, c, idx), idx
+            signs, _hook_sign(integrator, callback, abst, c, idx), idx
         )
     end
     return found
 end
 
 """
-    _post_event_sign(hook, integrator, callback, in_band[, idx])
+    _post_event_sign(integrator, callback, in_band[, idx])
 
 In the step after `callback` fired, with the condition at `tprev` still near the event
 residual (`in_band`, the case where `nudge_tprev` nudges), return the sign that the hook gives
 at `tprev`. Return `nothing` if there is no hook, if not `in_band`, or if the hook returns `0`;
 the caller then uses the nudge.
 """
-@inline _post_event_sign(::Nothing, integrator, callback, in_band, idx...) = nothing
-function _post_event_sign(hook::H, integrator, callback, in_band, idx...) where {H}
-    in_band || return nothing
-    s = _call_sign_hook(hook, integrator, callback, integrator.tprev, idx...)
+function _post_event_sign(integrator, callback, in_band, idx...)
+    (_sign_at_zero(callback) === nothing || !in_band) && return nothing
+    s = _call_sign_hook(integrator, callback, integrator.tprev, idx...)
     return iszero(s) ? nothing : s
 end
 
 """
-    _post_event_signs!(hook, signs, fired, integrator, callback, in_band)
+    _post_event_signs!(signs, fired, integrator, callback, in_band)
 
 For a `VectorContinuousCallback`, apply [`_post_event_sign`](@ref) to each entry that fired in
 the previous step (`fired`), and write the sign into `signs` where the hook gives one.
 """
-@inline _post_event_signs!(::Nothing, signs, fired, integrator, callback, in_band) = nothing
-function _post_event_signs!(hook::H, signs, fired, integrator, callback, in_band) where {H}
-    in_band || return nothing
+function _post_event_signs!(signs, fired, integrator, callback, in_band)
+    (_sign_at_zero(callback) === nothing || !in_band) && return nothing
     for idx in 1:(callback.len)
         fired[idx] || continue
-        s = _post_event_sign(hook, integrator, callback, in_band, idx)
+        s = _post_event_sign(integrator, callback, in_band, idx)
         s === nothing || ArrayInterface.allowed_setindex!(signs, s, idx)
     end
     return nothing
 end
 
 """
-    _root_value(hook, integrator, callback, abst, c, start_t, start_sign[, idx])
+    _root_value(integrator, callback, abst, c, start_t, start_sign[, idx])
 
 Return the value that the root finder gets for the condition value `c` at `abst`. With a
 hook, the value at the bracket start `start_t` has the sign `start_sign` (for a
 `VectorContinuousCallback`, the vector of signs, read at `idx`), and an exactly-zero
 value elsewhere has the sign that the hook returns, both as `±floatmin`. The root is then the
-time where the condition leaves the side that the hook gave, not the bracket start.
+time where the condition leaves the side that the hook gave, not the bracket start. Without a
+hook, return `c`.
 """
-@inline _root_value(::Nothing, integrator, callback, abst, c, start_t, start_sign, idx...) = c
-function _root_value(hook::H, integrator, callback, abst, c, start_t, start_sign, idx...) where {H}
+function _root_value(integrator, callback, abst, c, start_t, start_sign, idx...)
+    _sign_at_zero(callback) === nothing && return c
     s = abst == start_t ? _start_sign(start_sign, idx...) :
-        _sign_at(hook, integrator, callback, abst, c, idx...)
+        _sign_at(integrator, callback, abst, c, idx...)
     sign(c) == s && return c
     return oftype(c, s * floatmin(typeof(value(c))))
 end
@@ -291,13 +292,14 @@ _start_sign(s::Number) = s
 _start_sign(signs, idx) = ArrayInterface.allowed_getindex(signs, idx)
 
 """
-    _hook_in_band(hook, integrator, callback, c)
+    _hook_in_band(integrator, callback, c)
 
 Return whether `c` is near the previous event's residual (see [`nudge_tprev`](@ref)), for a
 callback with a hook. Without a hook, return `false` with no work.
 """
-@inline _hook_in_band(::Nothing, integrator, callback, c) = false
-_hook_in_band(hook, integrator, callback, c) = _near_last_event(integrator, callback, c)
+@inline function _hook_in_band(integrator, callback, c)
+    return _sign_at_zero(callback) !== nothing && _near_last_event(integrator, callback, c)
+end
 
 _near_last_event(integrator, callback, c) =
     abs(c - integrator.last_event_error) <= callback.abstol
@@ -486,8 +488,7 @@ per-component event mask. The event time is found by rootfinding on the callback
     bottom_t = integrator.tprev
     bottom_condition = get_condition(integrator, callback, integrator.tprev)
     @. bottom_sign = sign(bottom_condition)
-    hook = _sign_at_zero(callback)
-    _signs_at_zero!(hook, bottom_sign, bottom_condition, integrator, callback, bottom_t)
+    _signs_at_zero!(bottom_sign, bottom_condition, integrator, callback, bottom_t)
     in_band = false
 
     prev_simultaneous_events = integrator.callback_cache.prev_simultaneous_events
@@ -531,15 +532,15 @@ per-component event mask. The event time is found by rootfinding on the callback
                 ArrayInterface.allowed_setindex!(
                     bottom_sign,
                     _sign_at(
-                        hook, integrator, callback, nudged_t,
+                        integrator, callback, nudged_t,
                         ArrayInterface.allowed_getindex(tmp_condition, idx), idx
                     ), idx
                 )
             end
         end
         # Near the previous event's root, a `sign_at_zero` hook gives the sign in place of the nudge
-        in_band = _hook_in_band(hook, integrator, callback, min_condition_val)
-        _post_event_signs!(hook, bottom_sign, prev_simultaneous_events, integrator, callback, in_band)
+        in_band = _hook_in_band(integrator, callback, min_condition_val)
+        _post_event_signs!(bottom_sign, prev_simultaneous_events, integrator, callback, in_band)
     else
         nudged_t = bottom_t
     end
@@ -575,7 +576,7 @@ per-component event mask. The event time is found by rootfinding on the callback
                     prev_simultaneous_events[idx]
                 # `true` if the hook gave this event's sign in place of the nudge
                 band_hooked = fired_last &&
-                    _post_event_sign(hook, integrator, callback, in_band, idx) !== nothing
+                    _post_event_sign(integrator, callback, in_band, idx) !== nothing
                 start_t = fired_last && !band_hooked ? nudged_t : bottom_t
                 function cond_func(abst)
                     return ArrayInterface.allowed_getindex(
@@ -588,7 +589,7 @@ per-component event mask. The event time is found by rootfinding on the callback
                 end
                 function zero_func(abst, p = nothing)
                     return _root_value(
-                        hook, integrator, callback, abst, cond_func(abst), start_t,
+                        integrator, callback, abst, cond_func(abst), start_t,
                         bottom_sign, idx
                     )
                 end
@@ -641,14 +642,13 @@ end
     end
 
     # Compute previous sign
-    hook = _sign_at_zero(callback)
     bottom_t = integrator.tprev
     bottom_condition = get_condition(integrator, callback, bottom_t)
     # Near the previous event's root, a `sign_at_zero` hook gives the sign in place of the nudge
     hook_sign = _post_event_sign(
-        hook, integrator, callback,
+        integrator, callback,
         integrator.event_last_time == callback_idx &&
-            _hook_in_band(hook, integrator, callback, bottom_condition)
+            _hook_in_band(integrator, callback, bottom_condition)
     )
     if hook_sign === nothing
         if integrator.event_last_time == callback_idx
@@ -662,7 +662,7 @@ end
             bottom_t = nudge_tprev(integrator, callback, bottom_condition)
             bottom_condition = get_condition(integrator, callback, bottom_t)
         end
-        bottom_sign = _sign_at(hook, integrator, callback, bottom_t, bottom_condition)
+        bottom_sign = _sign_at(integrator, callback, bottom_t, bottom_condition)
     else
         bottom_sign = oftype(sign(bottom_condition), hook_sign)
     end
@@ -685,7 +685,7 @@ end
         start_t, start_sign = bottom_t, bottom_sign
         function zero_func(abst, p = nothing)
             return _root_value(
-                hook, integrator, callback, abst, cond_func(abst), start_t, start_sign
+                integrator, callback, abst, cond_func(abst), start_t, start_sign
             )
         end
         callback_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
@@ -753,7 +753,7 @@ Determine if an event occurred before `top_t``
 """
 function check_event_occurrence_upto(integrator, callback::ContinuousCallback, bottom_sign, top_t)
     top_condition = get_condition(integrator, callback, top_t)
-    top_sign = _sign_at(_sign_at_zero(callback), integrator, callback, top_t, top_condition)
+    top_sign = _sign_at(integrator, callback, top_t, top_condition)
     event_occurred = is_event_occurrence(bottom_sign, top_sign, callback.affect!, callback.affect_neg!)
     event_idx = event_occurred ? 1.0 : 0.0
     return event_occurred, event_idx, top_sign
@@ -764,7 +764,7 @@ function check_event_occurrence_upto(integrator, callback::VectorContinuousCallb
     top_sign = @view(integrator.callback_cache.next_sign[1:(callback.len)])
     copyto!(top_condition, get_condition(integrator, callback, top_t))
     @. top_sign = sign(top_condition)
-    if _signs_at_zero!(_sign_at_zero(callback), top_sign, top_condition, integrator, callback, top_t)
+    if _signs_at_zero!(top_sign, top_condition, integrator, callback, top_t)
         # `findall_events!` reads `top_condition`; give it the signs, which hold the hook's
         # sign where the condition is exactly zero.
         copyto!(top_condition, top_sign)
