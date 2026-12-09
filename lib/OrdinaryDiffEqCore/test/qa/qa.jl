@@ -41,6 +41,7 @@ run_qa(
                 :NAN_CHECK,
                 # Base / Core internals
                 Symbol("@max_methods"), :Experimental, :Typeof, :promote_op,
+                :AbstractArrayStyle, :DefaultArrayStyle, :Unknown, :broadcasted, :instantiate,
                 # EnzymeCore / EnzymeCore.EnzymeRules internals
                 :EnzymeRules, :inactive_noinl, :inactive,
                 # SciMLBase internals with no public replacement yet

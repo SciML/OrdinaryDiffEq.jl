@@ -12,7 +12,7 @@ import Logging: @logmsg, LogLevel
 
 using MuladdMacro: @muladd
 
-using LinearAlgebra: opnorm, I, UniformScaling, diag, isdiag, Diagonal
+using LinearAlgebra: LinearAlgebra, opnorm, I, UniformScaling, diag, isdiag, Diagonal
 
 import PrecompileTools
 
@@ -67,7 +67,8 @@ import DiffEqBase: get_tstops, get_tstops_array
 # `check_error!` is owned by (and public in) SciMLBase, re-exported through DiffEqBase.
 # `_vec`/`_reshape`/`unwrap_cache` are owned by SciMLBase and re-exported here for
 # dependent OrdinaryDiffEq.jl sublibraries that import them from this package.
-using SciMLBase: check_error!, _vec, _reshape, unwrap_cache
+using SciMLBase: check_error!, unwrap_cache
+import SciMLBase: _vec, _reshape
 
 using FastBroadcast: @..
 
@@ -96,8 +97,7 @@ import SciMLBase: AbstractNonlinearProblem, alg_order
 # dependent OrdinaryDiffEq.jl sublibraries that import them from this package.
 import DiffEqBase: timedepentdtmin, calculate_residuals, calculate_residuals!
 
-# MacroTools and Adapt imported but not directly used in OrdinaryDiffEqCore
-# using MacroTools, Adapt
+import Adapt
 import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse, dense_ad
 import Accessors: @reset
 import ConstructionBase
@@ -397,6 +397,7 @@ include("caches/basic_caches.jl")
 
 include("integrators/type.jl")
 include("integrators/controllers.jl")
+include("integrators/vector_time.jl")
 include("integrators/integrator_interface.jl")
 include("integrators/integrator_utils.jl")
 include("cache_utils.jl")
@@ -428,6 +429,7 @@ include("precompilation_setup.jl")
             :public,
             :AbstractController, :AbstractControllerCache, :AbstractNLSolver, :AbstractNLSolverAlgorithm, :AbstractNLSolverCache, :AbstractThreadingOption,
             :accept_step_controller, :pid_uses_error_estimate, :alg_adaptive_order, :alg_autodiff, :alg_cache, :alg_difftype, :alg_extrapolates,
+            :BatchTime, :BatchStep, :BatchState, :BatchVec, :batch_stats, :supports_vector_time, :VectorTimeIntegrator,
             :alg_maximum_order, :alg_stability_size, :AutoAlgSwitch, :AutoSwitch, :AutoSwitchCache, :BaseThreads,
             :beta1_default, :beta2_default, Symbol("@cache"), Symbol("@fold"), Symbol("@OnDemandTableauExtract"), :COEFFICIENT_MULTISTEP, :CommonControllerOptions, :CompositeAlgorithm,
             :commit_step!, :CompositeController, :constvalue, :Convergence, :current_extrapolant,

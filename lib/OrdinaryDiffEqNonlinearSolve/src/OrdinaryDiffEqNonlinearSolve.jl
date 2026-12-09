@@ -59,7 +59,8 @@ using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
     Divergence, NLStatus,
     MethodType, error_constant,
     resize_J_W!, alg_autodiff,
-    find_algebraic_vars_eqs
+    find_algebraic_vars_eqs,
+    BatchTime, BatchState, VectorTimeIntegrator
 
 import OrdinaryDiffEqCore: _initialize_dae!,
     isnewton, get_W, isfirstcall, isfirststage,
@@ -70,7 +71,7 @@ import OrdinaryDiffEqDifferentiation
 import OrdinaryDiffEqDifferentiation: update_W!, is_always_new, build_uf, build_J_W,
     WOperator, StaticWOperator, wrapprecs, default_krylov_warm_start,
     build_jac_config, dolinsolve, set_linear_reltol!,
-    resize_jac_config!, jacobian2W!, jacobian!, calc_J
+    resize_jac_config!, jacobian2W!, jacobian!, calc_J, calc_W!
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse
 import StaticArraysCore: StaticArray
@@ -82,6 +83,7 @@ include("functional.jl")
 include("newton.jl")
 include("homotopy.jl")
 include("initialize_dae.jl")
+include("vector_time_nlsolve.jl")
 
 export BrownFullBasicInit, ShampineCollocationInit
 
