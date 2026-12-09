@@ -724,7 +724,7 @@ end
     integrator.stats.nw += 1
 
     # TODO better initial guess
-    if integrator.iter == 1 || !integrator.accept_step || integrator.derivative_discontinuity || alg.extrapolant == :constant
+    if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
         cache.dtprev = one(cache.dtprev)
         uzero = map(zero, u)
         z1 = @.. uzero
@@ -937,7 +937,7 @@ end
     end
 
     # TODO better initial guess
-    if integrator.iter == 1 || !integrator.accept_step || integrator.derivative_discontinuity || alg.extrapolant == :constant
+    if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
         cache.dtprev = one(cache.dtprev)
         uzero = zero(eltype(u))
         @.. z1 = uzero
