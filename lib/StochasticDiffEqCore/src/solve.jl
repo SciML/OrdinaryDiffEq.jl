@@ -147,6 +147,9 @@ function SciMLBase.__init(
     return _sde_init(_prob, alg; kwargs...)
 end
 
+# Real number type of the values of `T`, without AD partials (also of nested duals).
+_real_value_type(::Type{T}) where {T} = typeof(SciMLBase.value(real(oneunit(T))))
+
 """
     _sde_init(prob, alg; kwargs...) -> SDEIntegrator
 
@@ -162,9 +165,6 @@ It is exposed separately from `__init` so that downstream packages which build o
 SDE integrator (for example StochasticDelayDiffEq) can construct one without going
 through `SciMLBase.__init` dispatch.
 """
-# Real number type of the values of `T`, without AD partials (also of nested duals).
-_real_value_type(::Type{T}) where {T} = typeof(SciMLBase.value(real(oneunit(T))))
-
 function _sde_init(
         _prob::Union{SciMLBase.AbstractRODEProblem, JumpProblem},
         alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm};
