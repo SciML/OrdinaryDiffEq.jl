@@ -591,10 +591,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     isfreshJ = isJcurrent(nlsolver, integrator) && !integrator.derivative_discontinuity
     iszero(nlsolver.fast_convergence_cutoff) && return isfs && !isfreshJ, isfs
     isdae = alg isa DAEAlgorithm
-    if !isdae
-        mm = integrator.f.mass_matrix
-        is_varying_mm = !isconstant(mm)
-    end
+    is_varying_mm = !isdae && !isconstant(integrator.f.mass_matrix)
     if isfreshJ
         jbad = false
         smallstepchange = true
@@ -624,6 +621,16 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         return jbad, (is_varying_mm || jbad || wbad)
     end
 end
+
+do_newJW(integrator, alg, nlsolver, repeat_step, ::Nothing) =
+    do_newJW(integrator, alg, nlsolver, repeat_step)
+
+function do_newJW(integrator, alg, nlsolver, repeat_step, ::Val{:refactorize_W})
+    new_jac, _ = do_newJW(integrator, alg, nlsolver, repeat_step)
+    return new_jac, true
+end
+
+do_newJW(integrator, alg, nlsolver, repeat_step, newJW) = newJW
 
 # `ScalarOperator` (λ·I) reports `axes(mm) == ()` like `UniformScaling`, but unlike
 # `UniformScaling` it isn't matched by `isa UniformScaling` -- treat both as the same
@@ -898,11 +905,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
 
     # check if we need to update J or W
-    if newJW === nothing
-        new_jac, new_W = do_newJW(integrator, alg, nlsolver, repeat_step)
-    else
-        new_jac, new_W = newJW
-    end
+    new_jac, new_W = do_newJW(integrator, alg, nlsolver, repeat_step, newJW)
 
     if new_jac && isnewton(lcache)
         lcache.J_t = t
@@ -1190,7 +1193,9 @@ end
 
 Recompute/refactorize the nonlinear solver's `W = M/dtgamma - J` when needed for a
 Newton solve, deciding whether the Jacobian and/or the factorization must be
-refreshed (`newJW` can force the decision). No-op for non-Newton solvers.
+refreshed. Pass `newJW` as a pair of Booleans to supply both decisions, or as
+`Val(:refactorize_W)` to refresh `W` using the usual Jacobian decision.
+No-op for non-Newton solvers.
 """
 function update_W!(integrator, cache, dtgamma, repeat_step, newJW = nothing)
     return update_W!(cache.nlsolver, integrator, cache, dtgamma, repeat_step, newJW)
@@ -1223,11 +1228,7 @@ function update_W!(
     )
     if isnewton(nlsolver)
         isdae = integrator.alg isa DAEAlgorithm
-        if newJW === nothing
-            new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step)
-        else
-            new_jac, new_W = newJW
-        end
+        new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
         lcache = nlsolver.cache
         if isdae
             if new_jac

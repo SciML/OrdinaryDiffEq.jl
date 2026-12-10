@@ -88,7 +88,7 @@ export BrownFullBasicInit, ShampineCollocationInit
 @public NLNewton, NLFunctional, NLAnderson, HomotopyNonlinearSolveAlg, NonlinearSolveAlg
 
 # Solver-author interface called or extended by sibling integrator packages.
-@public build_nlsolver, nlsolve!, nlsolvefail, markfirststage!, du_alias_or_new
+@public build_nlsolver, nlsolve!, nlsolvefail, markfirststage!, refactorize_next_solve!, du_alias_or_new
 @public can_smooth_est, compute_step!, initial_η, anderson, anderson!
 
 end
