@@ -177,6 +177,26 @@ function perform_step!(integrator, cache::CompositeCache, repeat_step = false)
     end
 end
 
+@inline function finalize_step!(integrator, cache::CompositeCache, accepted)
+    return finalize_step!(integrator, @inbounds(cache.caches[cache.current]), accepted)
+end
+
+@inline function finalize_step!(integrator, cache::DefaultCache, accepted)
+    return if cache.current == 1
+        finalize_step!(integrator, cache.cache1, accepted)
+    elseif cache.current == 2
+        finalize_step!(integrator, cache.cache2, accepted)
+    elseif cache.current == 3
+        finalize_step!(integrator, cache.cache3, accepted)
+    elseif cache.current == 4
+        finalize_step!(integrator, cache.cache4, accepted)
+    elseif cache.current == 5
+        finalize_step!(integrator, cache.cache5, accepted)
+    elseif cache.current == 6
+        finalize_step!(integrator, cache.cache6, accepted)
+    end
+end
+
 choose_algorithm!(integrator, cache::OrdinaryDiffEqCache) = nothing
 
 function choose_algorithm!(
