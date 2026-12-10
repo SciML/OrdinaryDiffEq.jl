@@ -1,8 +1,10 @@
 """
-    GlobalErrorEstimation(alg; equation=DefectCorrection, mode=InterpolatingMode,
-                          companion_alg=alg, autodiff=ADTypes.AutoForwardDiff(),
-                          gtol=nothing, maxiters=6, safety=0.8,
-                          companion_abstol, companion_reltol)
+    GlobalErrorEstimation(
+        alg; equation = DefectCorrection, mode = InterpolatingMode,
+        companion_alg = alg, autodiff = ADTypes.AutoForwardDiff(),
+        gtol = nothing, maxiters = 6, safety = 0.8,
+        companion_abstol, companion_reltol
+    )
 
 Wrap an ODE algorithm with global error estimation and control based on a
 defect-driven companion equation. After a dense forward solve producing the
@@ -99,7 +101,7 @@ SciMLBase.allowscomplex(::GlobalErrorEstimation) = false
 SciMLBase.isautodifferentiable(::GlobalErrorEstimation) = false
 
 """
-    global_error_estimate(prob, alg::GlobalErrorEstimation; abstol=1e-6, reltol=1e-3, kwargs...)
+    global_error_estimate(prob, alg::GlobalErrorEstimation; abstol = 1.0e-6, reltol = 1.0e-3, kwargs...)
 
 Solve an ODE problem and estimate the 2-norm of its global error at the final
 time using the companion equation selected by `alg.equation` and integrated in
@@ -134,7 +136,7 @@ function SciMLBase.__solve(
         ArgumentError("GlobalErrorEstimation requires a positive `gtol` constructor keyword")
     )
     _validate_tolerances(abstol, reltol, "local")
-    haskey(kwargs, :callback) &&
+    _has_callbacks(kwargs) &&
         throw(ArgumentError("GlobalErrorEstimation does not currently support callbacks"))
     estimator = (local_abstol, local_reltol) -> global_error_estimate(
         prob, alg, args...;

@@ -1,19 +1,18 @@
 module DiffEqBaseMooncakeExt
 
-using DiffEqBase, Mooncake
-using DiffEqBase: SciMLBase
-using SciMLBase: ADOriginator, ChainRulesOriginator, MooncakeOriginator
-import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
-    @from_rrule, @zero_adjoint, @mooncake_overlay, MinimalCtx,
-    NoPullback, NoRData, primal, tangent, fdata,
-    zero_tangent, instantiate, lazy_zero_rdata
+import DiffEqBase
+import Mooncake
+import SciMLBase
+import Mooncake: rrule!!, frule!!, CoDual, Dual, @is_primitive, @from_rrule,
+    MinimalCtx, NoRData, primal, tangent, fdata, zero_tangent, instantiate,
+    lazy_zero_rdata
 
 @from_rrule(
     MinimalCtx,
     Tuple{
         typeof(DiffEqBase.solve_up),
-        DiffEqBase.AbstractDEProblem,
-        Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm},
+        SciMLBase.AbstractDEProblem,
+        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
         Any,
         Any,
         Any,
@@ -26,8 +25,8 @@ import Mooncake: rrule!!, frule!!, CoDual, Dual, zero_fcodual, @is_primitive,
     MinimalCtx,
     Tuple{
         typeof(DiffEqBase.solve_up),
-        DiffEqBase.AbstractDEProblem,
-        Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm},
+        SciMLBase.AbstractDEProblem,
+        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
         Any,
         Any,
     },
@@ -137,5 +136,11 @@ function frule!!(
     f_out_tangent = f_out_is_identity ? tangent(f) : zero_tangent(f_out)
     return Dual((f_out, p_out), _tuple_tangent(f_out_tangent, tangent(p)))
 end
+
+# With erased callbacks, ODEIntegrator.callback_cache is Union{Nothing, CallbackCache},
+# which Mooncake can't build a tangent for (SciML/SciMLSensitivity.jl#1680). A concretely
+# typed cache keeps its tangent, since event finding differentiates through it.
+Mooncake.tangent_type(::Type{Union{Nothing, C}}) where {C <: DiffEqBase.CallbackCache} =
+    Mooncake.NoTangent
 
 end

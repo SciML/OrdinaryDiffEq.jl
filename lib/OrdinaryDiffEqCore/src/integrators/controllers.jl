@@ -44,10 +44,10 @@ The fields are:
 - `failfactor`: post-Newton-failure shrink factor used by
   [`post_newton_controller!`](@ref).
 - 'discontinuity_detection': If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-    discontinuity detection to predict the best next timestep after step rejection. 
+    discontinuity detection to predict the best next timestep after step rejection.
     Otherwise, it follows the default step rejection algorithm. This feature is currently
-    defaulted off. 
-- `disco_probs`: If `discontinuity_detection` is set to true, this field holds the vector of 
+    defaulted off.
+- `disco_probs`: If `discontinuity_detection` is set to true, this field holds the vector of
 `IntervalNonlinearProblem`s used for discontinuity detection. Otherwise, it can be left empty.
 
 
@@ -473,6 +473,36 @@ reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::OrdinaryDiffEqCach
 sync_controllers!(::OrdinaryDiffEqCache, ::OrdinaryDiffEqCache) = nothing
 
 """
+    snapshot_controller(cache)
+
+Capture the per-solve state of the controller cache `cache` so that
+[`restore_controller!`](@ref) can put it back. Solvers use the pair to
+pseudo-step the controller, e.g. to compare the step size each candidate
+order would get, without leaking that state into the real step.
+
+The default returns `deepcopy(cache)`, which `restore_controller!` writes
+back with [`sync_controllers!`](@ref), so a custom controller only has to
+implement `sync_controllers!` for its state to be restored. The built-in
+`IController`, `PIController`, `PIDController` and `PredictiveController`
+caches return an allocation-free `NamedTuple` of the fields their
+`sync_controllers!` copies. Override both methods together when a custom
+cache can snapshot its state more cheaply than `deepcopy`.
+"""
+snapshot_controller(cache) = deepcopy(cache)
+
+"""
+    restore_controller!(cache, snapshot)
+
+Write `snapshot`, taken from `cache` by [`snapshot_controller`](@ref), back
+into `cache`. The default calls `sync_controllers!(cache, snapshot)`.
+Returns `nothing`.
+"""
+function restore_controller!(cache, snapshot)
+    sync_controllers!(cache, snapshot)
+    return nothing
+end
+
+"""
     post_newton_controller!(integrator, alg)
     post_newton_controller!(integrator, cache::AbstractControllerCache, alg)
 
@@ -550,9 +580,9 @@ Controller cache used by algorithms that manage step-size selection themselves
 `get_EEst(integrator)` and a reference to the algorithm cache so existing dispatch
 on the algorithm cache continues to work.
 If `discontinuity_detection` is set to true, the algorithm will run the autonomous
-discontinuity detection to predict the best next timestep after step rejection. 
+discontinuity detection to predict the best next timestep after step rejection.
 Otherwise, it follows the default step rejection algorithm. This feature is currently
-defaulted off. 
+defaulted off.
 """
 mutable struct DummyControllerCache{T, C, NLPType} <: AbstractControllerCache
     EEst::T
@@ -719,13 +749,21 @@ end
 
 function step_reject_controller!(integrator, cache::IControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = cache.dtreject # TODO this does not look right.
+    integrator.dt = cache.dtreject # TODO this does not look right.
+    return
 end
 
 reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::IControllerCache) = nothing
 
 function sync_controllers!(cache1::IControllerCache, cache2::IControllerCache)
     cache1.dtreject = cache2.dtreject
+    return nothing
+end
+
+snapshot_controller(cache::IControllerCache) = (; dtreject = cache.dtreject)
+
+function restore_controller!(cache::IControllerCache, snapshot::NamedTuple)
+    cache.dtreject = snapshot.dtreject
     return nothing
 end
 
@@ -864,12 +902,14 @@ function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
     (; qmin, gamma) = controller.basic
     handle_disco_reject!(integrator, controller.basic) && return integrator.dt
-    return integrator.dt /= min(inv(qmin), q11 / gamma)
+    integrator.dt /= min(inv(qmin), q11 / gamma)
+    return
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PIControllerCache{T}) where {T}
     cache.q11 = one(T)
-    return cache.errold = T(cache.controller.qoldinit)
+    cache.errold = T(cache.controller.qoldinit)
+    return
 end
 
 function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
@@ -878,12 +918,21 @@ function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
     return nothing
 end
 
+snapshot_controller(cache::PIControllerCache) = (; q11 = cache.q11, errold = cache.errold)
+
+function restore_controller!(cache::PIControllerCache, snapshot::NamedTuple)
+    cache.q11 = snapshot.q11
+    cache.errold = snapshot.errold
+    return nothing
+end
+
 # PID step size controller
 """
     PIDController(
         beta1, beta2, beta3 = zero(beta1);
         limiter = default_dt_factor_limiter,
-        accept_safety = 0.81
+        accept_safety = 0.81,
+        retry_cap = nothing
     )
 
 The proportional-integral-derivative (PID) controller is a generalization of the
@@ -906,6 +955,30 @@ limiter(x) = one(x) + atan(x - one(x))
 as proposed by Söderlind and Wang (2006). A step will be accepted whenever the
 predicted step size change is bigger than `accept_safety`. Otherwise, the step
 is rejected and re-tried with the predicted step size.
+
+For standalone `QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`, and `DNordsieckBDF`
+solves, the algorithm selects step size and order, so the PID gains and
+`limiter` have no effect and a step is accepted when the scaled error estimate
+is at most one (see [`pid_uses_error_estimate`](@ref)).
+
+With `retry_cap` in `(0, 1)`, the PID controller bounds its proposed retry factor
+by `retry_cap`. A non-finite or non-positive predicted factor uses the cap. Domain
+rejection, nonlinear failure, discontinuity handling, and algorithm-managed retries
+follow their own step-size rules. The solver applies `dtmin` to the proposed step.
+With `retry_cap = nothing`, PID uses its predicted factor.
+
+`retry_cap` must stay inside `(0, 1)` after conversion to the controller's
+resolved precision: the beta type at construction, and the common type of the
+controller options (such as `qmin`) when the solve initializes. A cap that rounds
+to `0` or `1` there throws an `ArgumentError`, for example `prevfloat(1.0)` with
+`Float32` options.
+
+The capped retry step is computed in the time type of the integrator. For time types
+supporting `prevfloat`, if it rounds back to the rejected step's magnitude there (for
+example `retry_cap = prevfloat(1.0)` with `Float32` time), the retry uses the next smaller
+representable magnitude, `prevfloat(abs(dt))`. `dtmin` still takes precedence over that
+step: a retry at or below `dtmin` ends the solve with `DtLessThanMin`, or is accepted at
+`dtmin` with `force_dtmin = true`.
 
 Some standard controller parameters suggested in the literature are
 
@@ -952,21 +1025,34 @@ struct PIDController{B <: Union{NamedTuple, CommonControllerOptions}, QT, Limite
     accept_safety::QT   # accept a step if the predicted change of the step size
     # is bigger than this parameter
     limiter::Limiter    # limiter of the dt factor (before clipping)
+    retry_cap::Union{Nothing, QT}
 end
 
 @inline default_dt_factor_limiter(x) = one(x) + atan(x - one(x))
+
+_pid_retry_cap(::Type, ::Nothing) = nothing
+function _pid_retry_cap(::Type{QT}, retry_cap::Real) where {QT}
+    converted = QT(retry_cap)
+    0 < converted < 1 || throw(
+        ArgumentError(
+            "`retry_cap` must lie in (0, 1) after conversion to $QT, got $retry_cap ↦ $converted"
+        )
+    )
+    return converted
+end
 
 # Two/three-positional form: betas explicit, common-controller-knobs ride
 # along as a `NamedTuple` of overrides until `setup_controller_cache`.
 function PIDController(
         beta1::Real, beta2::Real, beta3::Real = zero(beta1);
-        accept_safety = 0.81, limiter = default_dt_factor_limiter, kwargs...
+        accept_safety = 0.81, limiter = default_dt_factor_limiter, retry_cap = nothing,
+        kwargs...
     )
     beta = map(float, promote(beta1, beta2, beta3))
     QT = typeof(beta[1])
     basic = NamedTuple(kwargs)
     return PIDController{typeof(basic), QT, typeof(limiter)}(
-        basic, beta, QT(accept_safety), limiter,
+        basic, beta, QT(accept_safety), limiter, _pid_retry_cap(QT, retry_cap),
     )
 end
 
@@ -977,7 +1063,7 @@ end
 function PIDController(
         ::Type{QT}, alg;
         beta = nothing, accept_safety = 0.81,
-        limiter = default_dt_factor_limiter,
+        limiter = default_dt_factor_limiter, retry_cap = nothing,
         kwargs...
     ) where {QT}
     if beta === nothing
@@ -990,7 +1076,7 @@ function PIDController(
     beta = map(float, promote(beta1, beta2, beta3))
     basic = resolve_basic(NamedTuple(kwargs), alg, QT)
     return PIDController{typeof(basic), QT, typeof(limiter)}(
-        basic, beta, QT(accept_safety), limiter,
+        basic, beta, QT(accept_safety), limiter, _pid_retry_cap(QT, retry_cap),
     )
 end
 
@@ -999,6 +1085,7 @@ function Base.show(io::IO, controller::PIDController)
         io, "PIDController(beta=", controller.beta,
         ", accept_safety=", controller.accept_safety,
         ", limiter=", controller.limiter,
+        ", retry_cap=", controller.retry_cap,
         ")"
     )
 end
@@ -1027,6 +1114,7 @@ function setup_controller_cache(alg, cache, controller::PIDController, ::Type{E}
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
     resolved = PIDController{typeof(basic), QT, typeof(controller.limiter)}(
         basic, map(QT, controller.beta), QT(controller.accept_safety), controller.limiter,
+        _pid_retry_cap(QT, controller.retry_cap),
     )
     err = ones(QT, 3)
     return PIDControllerCache{QT, typeof(controller.limiter), E, eltype(disco_probs)}(
@@ -1077,8 +1165,32 @@ end
     return cache.dt_factor
 end
 
+"""
+    pid_uses_error_estimate(alg) -> Bool
+
+Return whether `PIDController` accepts steps using the scaled error estimate
+(`<= 1`) instead of its predicted step-size factor. Algorithms that choose
+their own step size, so that the PID step-size factor is never computed for
+them, specialize this hook to return `true`.
+"""
+pid_uses_error_estimate(alg) = false
+
+_pid_retry_factor(factor, ::Nothing) = factor
+_pid_retry_factor(factor, cap) =
+    isfinite(factor) && factor > 0 ? min(factor, oftype(factor, cap)) : oftype(factor, cap)
+
+_pid_retry_dt(dt, factor, ::Nothing) = dt * factor
+function _pid_retry_dt(dt, factor, cap)
+    trial = oftype(dt, dt * _pid_retry_factor(factor, cap))
+    !iszero(dt) && abs(trial) >= abs(dt) || return trial
+    applicable(prevfloat, abs(dt)) || return trial
+    smaller = prevfloat(abs(dt))
+    return dt < zero(dt) ? -smaller : smaller
+end
+
 @inline function accept_step_controller(integrator, cache::PIDControllerCache, alg)
-    return cache.dt_factor >= cache.controller.accept_safety
+    return pid_uses_error_estimate(alg) ? get_EEst(integrator) <= 1 :
+        cache.dt_factor >= cache.controller.accept_safety
 end
 
 function step_accept_controller!(integrator, cache::PIDControllerCache, alg, dt_factor)
@@ -1099,12 +1211,26 @@ end
 
 function step_reject_controller!(integrator, cache::PIDControllerCache, alg)
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt *= cache.dt_factor
+    integrator.dt = _pid_retry_dt(integrator.dt, cache.dt_factor, cache.controller.retry_cap)
+    return
 end
 
 function sync_controllers!(cache1::PIDControllerCache, cache2::PIDControllerCache)
     cache1.err = cache2.err
     cache1.dt_factor = cache2.dt_factor
+    return nothing
+end
+
+# `err` always has the three entries allocated by `setup_controller_cache` / `reinit_controller!`.
+function snapshot_controller(cache::PIDControllerCache)
+    (; err) = cache
+    return (; err = (err[1], err[2], err[3]), dt_factor = cache.dt_factor)
+end
+
+function restore_controller!(cache::PIDControllerCache, snapshot::NamedTuple)
+    (; err) = cache
+    err[1], err[2], err[3] = snapshot.err
+    cache.dt_factor = snapshot.dt_factor
     return nothing
 end
 
@@ -1207,6 +1333,17 @@ function sync_controllers!(cache1::PredictiveControllerCache, cache2::Predictive
     return nothing
 end
 
+function snapshot_controller(cache::PredictiveControllerCache)
+    return (; dtacc = cache.dtacc, erracc = cache.erracc, qold = cache.qold)
+end
+
+function restore_controller!(cache::PredictiveControllerCache, snapshot::NamedTuple)
+    cache.dtacc = snapshot.dtacc
+    cache.erracc = snapshot.erracc
+    cache.qold = snapshot.qold
+    return nothing
+end
+
 function setup_controller_cache(alg, cache, controller::PredictiveController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
@@ -1281,7 +1418,8 @@ function step_reject_controller!(integrator, cache::PredictiveControllerCache, a
     (; dt, success_iter) = integrator
     (; qold) = cache
     handle_disco_reject!(integrator, cache.controller.basic) && return integrator.dt
-    return integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    integrator.dt = success_iter == 0 ? 0.1 * dt : dt / qold
+    return
 end
 
 """
@@ -1454,6 +1592,12 @@ function setup_controller_cache(alg::CompositeAlgorithm, caches::DefaultCache, c
         setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs),
     )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
+end
+
+function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::CompositeControllerCache)
+    foreach(c -> reinit_controller!(integrator, c), cache.caches)
+    cache.EEst = oneunit(cache.EEst)
+    return nothing
 end
 
 # Default alg

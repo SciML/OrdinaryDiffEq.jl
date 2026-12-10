@@ -4,10 +4,12 @@ using OrdinaryDiffEqTsit5
 u0 = fill(0.0, 2)
 v0 = ones(2)
 function f1_harmonic(dv, v, u, p, t)
-    return dv .= -u
+    dv .= -u
+    return
 end
 function f2_harmonic(du, v, u, p, t)
-    return du .= v
+    du .= v
+    return
 end
 function harmonic_analytic(y0, p, x)
     v0, u0 = y0.x
@@ -61,10 +63,10 @@ position_error = :final => [
 @test first(DiffEqDevTools.calc𝒪estimates(position_error).second) ≈ 4.0 rtol = 1.0e-1
 
 # 2nd Order Tableaus
-sim = test_convergence(dts, prob, VerletLeapfrog(), dense_errors = true)
+sim = test_convergence(dts, prob, VerletLeapfrog(), dense_errors = true, dense = true)
 @test sim.𝒪est[:l2] ≈ 2 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 2 rtol = 1.0e-1
-sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true)
+sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true, dense = true)
 @test sim.𝒪est[:l2] ≈ 2 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 2 rtol = 1.0e-1
 sim = test_convergence(dts, prob, PseudoVerletLeapfrog(), dense_errors = true)
@@ -88,8 +90,8 @@ sim = test_convergence(dts, prob, McAte4(), dense_errors = true)
 @test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
 sim = test_convergence(dts, prob, McAte42(), dense_errors = true)
-@test_broken sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
-@test_broken sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
+@test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
+@test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
 sim = test_convergence(dts, prob, CalvoSanz4(), dense_errors = true)
 @test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
@@ -157,10 +159,10 @@ position_error = :final => [
 @test first(DiffEqDevTools.calc𝒪estimates(position_error).second) ≈ 4.0 rtol = 1.0e-1
 
 # 2nd Order Tableaus
-sim = test_convergence(dts, prob, VerletLeapfrog(), dense_errors = true)
+sim = test_convergence(dts, prob, VerletLeapfrog(), dense_errors = true, dense = true)
 @test sim.𝒪est[:l2] ≈ 2 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 2 rtol = 1.0e-1
-sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true)
+sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true, dense = true)
 @test sim.𝒪est[:l2] ≈ 2 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 2 rtol = 1.0e-1
 sim = test_convergence(dts, prob, PseudoVerletLeapfrog(), dense_errors = true)
@@ -184,8 +186,8 @@ sim = test_convergence(dts, prob, McAte4(), dense_errors = true)
 @test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
 sim = test_convergence(dts, prob, McAte42(), dense_errors = true)
-@test_broken sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
-@test_broken sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
+@test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
+@test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
 sim = test_convergence(dts, prob, CalvoSanz4(), dense_errors = true)
 @test sim.𝒪est[:l2] ≈ 4 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 4 rtol = 1.0e-1
@@ -222,10 +224,12 @@ println("f1 dependent on v")
 u0 = fill(0.0, 2)
 v0 = ones(2)
 function f1_v(dv, v, u, p, t)
-    return dv .= v
+    dv .= v
+    return
 end
 function f2_v(du, v, u, p, t)
-    return du .= v
+    du .= v
+    return
 end
 function f_v_analytic(y0, p, x)
     v0, u0 = y0.x
@@ -236,6 +240,6 @@ prob = DynamicalODEProblem(ff_v, v0, u0, (0.0, 5.0))
 
 dts = 1 .// 2 .^ (6:-1:3)
 # LeapfrogDriftKickDrift
-sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true)
+sim = test_convergence(dts, prob, LeapfrogDriftKickDrift(), dense_errors = true, dense = true)
 @test sim.𝒪est[:l2] ≈ 2 rtol = 1.0e-1
 @test sim.𝒪est[:L2] ≈ 2 rtol = 1.0e-1

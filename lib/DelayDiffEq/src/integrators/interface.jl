@@ -169,7 +169,7 @@ function OrdinaryDiffEqCore.perform_step!(
     )
     algs = integrator.alg.algs
     OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, cache.current)
-    return if cache.current == 1
+    if cache.current == 1
         integrator.history.integrator.cache.cache1 = cache.cache1
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache1), repeat_step)
     elseif cache.current == 2
@@ -188,6 +188,7 @@ function OrdinaryDiffEqCore.perform_step!(
         integrator.history.integrator.cache.cache6 = cache.cache6
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache6), repeat_step)
     end
+    return
 end
 
 # initialize the integrator
@@ -216,7 +217,8 @@ any-`true`-wins merge across simultaneous callbacks; see that method for details
 function SciMLBase.derivative_discontinuity!(integrator::DDEIntegrator, bool::Bool)
     # See ODEIntegrator counterpart: plain assignment; the order-independent merge
     # lives in apply_callback! / apply_discrete_callback!.
-    return integrator.derivative_discontinuity = bool
+    integrator.derivative_discontinuity = bool
+    return
 end
 
 # return next integration time step
@@ -237,46 +239,72 @@ DiffEqBase.u_cache(integrator::DDEIntegrator) = u_cache(integrator.cache)
 DiffEqBase.du_cache(integrator::DDEIntegrator) = du_cache(integrator.cache)
 DiffEqBase.full_cache(integrator::DDEIntegrator) = full_cache(integrator.cache)
 
+# Each distinct array is visited once: buffers alias and `deleteat!`/`addat!` are not idempotent.
+function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.cache)
+    ode_integrator = integrator.integrator
+    seen = Any[]
+    for c in Iterators.flatten(
+            (
+                (ode_integrator.u,), ode_integrator.k, integrator.k, full_cache(cache),
+                (integrator.fsalfirst, integrator.fsallast),
+            )
+        )
+        (c isa AbstractArray && !any(s -> s === c, seen)) || continue
+        push!(seen, c)
+        f(c)
+    end
+    return nothing
+end
+
+# The next step reads the step history, so grown entries must not keep leftover memory.
+function fill_grown_step_history!(integrator::DDEIntegrator, cache, oldlen)
+    uprev3 = hasfield(typeof(cache), :uprev3) ? cache.uprev3 : nothing
+    for v in (integrator.uprev, integrator.uprev2, uprev3)
+        (v isa AbstractArray && v !== integrator.u && length(v) > oldlen) || continue
+        fill!(view(v, (oldlen + 1):length(v)), zero(eltype(v)))
+    end
+    return nothing
+end
+
+function resize_solver_internals!(integrator::DDEIntegrator, cache, i)
+    OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
+    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
+    resize_fpsolver!(integrator, i)
+    return nothing
+end
+
 # change number of components
 Base.resize!(integrator::DDEIntegrator, i::Int) = resize!(integrator, integrator.cache, i)
 function Base.resize!(integrator::DDEIntegrator, cache, i)
-    # resize ODE integrator (do only have to care about u and k)
-    ode_integrator = integrator.integrator
-    resize!(ode_integrator.u, i)
-    for k in ode_integrator.k
-        resize!(k, i)
-    end
-
-    # resize DDE integrator
-    # Skip arrays already at the target length to avoid redundant resize!
-    # calls on aliased arrays (e.g., cache.u === ode_integrator.u,
-    # cache.fsalfirst === integrator.k[1]), which can fail with
-    # "cannot resize array with shared data" on some platforms.
-    for c in full_cache(cache)
-        length(c) != i && resize!(c, i)
-    end
-
-    OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
-    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
+    oldlen = length(integrator.u)
+    # Skipping arrays at the target length avoids "cannot resize array with shared data".
+    foreach_state_buffer(c -> length(c) != i && resize!(c, i), integrator, cache)
+    resize_solver_internals!(integrator, cache, i)
     resize_non_user_cache!(integrator, cache, i)
-    resize_fpsolver!(integrator, i)
+    fill_grown_step_history!(integrator, cache, oldlen)
     return nothing
 end
 
 DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache, i) = nothing
 
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
+    for _cache in cache.caches
+        DiffEqBase.resize_non_user_cache!(integrator, _cache, i)
+    end
+    return nothing
+end
+
 function DiffEqBase.resize_non_user_cache!(
         integrator::DDEIntegrator,
         cache::RosenbrockMutableCache, i
     )
-    cache.J = similar(cache.J, i, i)
-    cache.W = similar(cache.W, i, i)
+    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i, cache.alg)
 
     # jac and grad configs after DI integration are Tuples, and resizing needs cache
     # before DI integration, these just need the config and the integrator
     if cache.jac_config isa Tuple
-        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator)
-        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator)
+        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator, cache.alg)
+        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator, cache.alg)
     else
         OrdinaryDiffEqDifferentiation.resize_jac_config!(cache.jac_config, i)
         OrdinaryDiffEqDifferentiation.resize_grad_config!(cache.grad_config, i)
@@ -287,18 +315,10 @@ end
 
 # delete component(s)
 function Base.deleteat!(integrator::DDEIntegrator, idxs)
-    # delete components of ODE integrator (do only have to care about u and k)
-    ode_integrator = integrator.integrator
-    deleteat!(ode_integrator.u, idxs)
-    for k in ode_integrator.k
-        deleteat!(k, idxs)
-    end
-
-    # delete components of DDE integrator
-    for c in full_cache(integrator)
-        deleteat!(c, idxs)
-    end
-    return deleteat_non_user_cache!(integrator, integrator.cache, i)
+    foreach_state_buffer(c -> deleteat!(c, idxs), integrator)
+    resize_solver_internals!(integrator, integrator.cache, length(integrator.u))
+    deleteat_non_user_cache!(integrator, integrator.cache, idxs)
+    return nothing
 end
 
 function DiffEqBase.deleteat_non_user_cache!(integrator::DDEIntegrator, cache, idxs)
@@ -308,18 +328,12 @@ end
 
 # add component(s)
 function DiffEqBase.addat!(integrator::DDEIntegrator, idxs)
-    # add components to ODE integrator (do only have to care about u and k)
-    ode_integrator = integrator.integrator
-    addat!(ode_integrator.u, idxs)
-    for k in ode_integrator.k
-        addat!(k, idxs)
-    end
-
-    # add components to DDE integrator
-    for c in full_cache(integrator)
-        addat!(c, idxs)
-    end
-    return addat_non_user_cache!(integrator, integrator.cache, idxs)
+    oldlen = length(integrator.u)
+    foreach_state_buffer(c -> addat!(c, idxs), integrator)
+    resize_solver_internals!(integrator, integrator.cache, length(integrator.u))
+    addat_non_user_cache!(integrator, integrator.cache, idxs)
+    fill_grown_step_history!(integrator, integrator.cache, oldlen)
+    return nothing
 end
 
 function DiffEqBase.addat_non_user_cache!(integrator::DDEIntegrator, cache, idxs)
@@ -544,7 +558,9 @@ function DiffEqBase.auto_dt_reset!(integrator::DDEIntegrator)
 
     # determine maximal time step
     if has_constant_lags(prob)
-        dtmax = tdir * min(abs(opts.dtmax), minimum(abs, prob.constant_lags))
+        dtmax = tdir * minimum(
+            abs, Iterators.filter(!iszero, prob.constant_lags); init = abs(opts.dtmax)
+        )
     else
         dtmax = opts.dtmax
     end
@@ -580,7 +596,8 @@ end
 end
 
 @inline function DiffEqBase.get_du!(out, integrator::DDEIntegrator)
-    return out .= integrator.fsallast
+    out .= integrator.fsallast
+    return
 end
 
 SciMLBase.has_stats(::DDEIntegrator) = true
@@ -679,7 +696,8 @@ function DiffEqBase.reeval_internals_due_to_modification!(
         DiffEqBase.savevalues!(ode_integrator, true, false)
     end
 
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 # perform one step

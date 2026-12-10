@@ -16,6 +16,12 @@ documented under the API section.
 
 ## DiffEqBase solver hooks
 
+`DiffEqBase.find_first_continuous_callback(integrator, callbacks, Val(true))` provides
+concrete callback bookkeeping for integrators that store callbacks in an `AbstractVector`.
+Its crossing sign is an `Int8` and its event index is an `Int`; vector callback directions
+are read from `integrator.callback_cache.simultaneous_events`. The two-argument method
+preserves each callback's crossing sign and event index types.
+
 ```@docs
 DiffEqBase.CallbackCache
 DiffEqBase.EvalFunc
@@ -40,6 +46,7 @@ DiffEqBase.max_vector_callback_length_int
 DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
+DiffEqBase.solver_specific_kwargs
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```
@@ -85,6 +92,8 @@ The complete solver implementation then supplies:
 2. `initialize!(integrator, cache)`, initializing FSAL and cache state.
 3. `perform_step!(integrator, cache, repeat_step = false)`, writing the candidate
    state to `integrator.u` and the error estimate to `integrator.EEst`.
+4. Optionally, `finalize_step!(integrator, cache, accepted)`, committing or
+   restoring cache state after the integrator decides whether to accept the step.
 
 Adaptive methods subtype `OrdinaryDiffEqAdaptiveAlgorithm` and must provide an
 embedded error estimate suitable for the controller. Implicit methods subtype
@@ -148,6 +157,7 @@ OrdinaryDiffEqCore.AutoSwitchCache
 OrdinaryDiffEqCore.isautoswitch
 OrdinaryDiffEqCore.default_autoswitch
 OrdinaryDiffEqCore.unwrap_alg
+OrdinaryDiffEqCore._current_alg
 OrdinaryDiffEqCore.isdefaultalg
 OrdinaryDiffEqCore.is_composite_algorithm
 OrdinaryDiffEqCore.is_composite_cache
@@ -179,6 +189,7 @@ OrdinaryDiffEqCore.has_autodiff
 OrdinaryDiffEqCore.has_special_newton_error
 OrdinaryDiffEqCore.has_dtnew_modification
 OrdinaryDiffEqCore.dtnew_modification
+OrdinaryDiffEqCore.resumes_dt_after_tstop
 OrdinaryDiffEqCore.has_stiff_interpolation
 OrdinaryDiffEqCore.allows_null_u0
 OrdinaryDiffEqCore.isaposteriori
@@ -261,18 +272,19 @@ OrdinaryDiffEqCore.default_nlsolve
 
 These hooks are a version-controlled, developer-only contract for implicit
 solver packages. Cache constructors create an opaque nonlinear solver with
-`build_nlsolver`; step implementations mark stages, drive the solve, classify
-failure, and query optional workspace capabilities through the remaining
-functions. `compute_step!` and `initial_η` are extension points for sibling
-packages that implement an `AbstractNLSolver` subtype. The Anderson helpers are
-shared implementations, but their concrete workspace types and fields remain
-internal.
+`build_nlsolver`; step implementations mark stages, request factorization
+refreshes, drive the solve, classify failure, and query optional workspace
+capabilities through the remaining functions. `compute_step!` and `initial_η`
+are extension points for sibling packages that implement an `AbstractNLSolver`
+subtype. The Anderson helpers are shared implementations, but their concrete
+workspace types and fields remain internal.
 
 ```@docs
 OrdinaryDiffEqNonlinearSolve.build_nlsolver
 OrdinaryDiffEqNonlinearSolve.nlsolve!
 OrdinaryDiffEqNonlinearSolve.nlsolvefail
 OrdinaryDiffEqNonlinearSolve.markfirststage!
+OrdinaryDiffEqNonlinearSolve.refactorize_next_solve!
 OrdinaryDiffEqNonlinearSolve.du_alias_or_new
 OrdinaryDiffEqNonlinearSolve.can_smooth_est
 OrdinaryDiffEqNonlinearSolve.compute_step!
@@ -335,6 +347,8 @@ OrdinaryDiffEqCore.alg_cache
 OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!
+OrdinaryDiffEqCore.step_end_time
+OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 ```
 
