@@ -418,7 +418,7 @@ function _dfbdf_perform_step!(
     elseif cold_start
         cache.u₀ = uprev
     else
-        cache.u₀ = u
+        cache.u₀ = uprev
     end
     markfirststage!(nlsolver)
 
@@ -636,7 +636,7 @@ function _dfbdf_perform_step!(
     elseif cold_start
         @.. broadcast = false u₀ = uprev
     else
-        @.. broadcast = false u₀ = u
+        @.. broadcast = false u₀ = uprev
     end
     markfirststage!(nlsolver)
 
