@@ -47,6 +47,12 @@ DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK
 DiffEqBase.NAN_CHECK
 ```
 
+## Callback sensitivities
+
+```@docs
+DiffEqBase.ExactTimeCondition
+```
+
 ## Runge-Kutta tableau types
 
 ```@docs

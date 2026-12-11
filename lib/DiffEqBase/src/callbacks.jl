@@ -186,6 +186,32 @@ function get_condition(integrator::DEIntegrator, callback, abst)
     end
 end
 
+"""
+    ExactTimeCondition(condition)
+
+Wrap the condition of a `ContinuousCallback` or `VectorContinuousCallback` to opt in
+to an implicit event-time pullback for ReverseDiff. The wrapped condition keeps its
+usual callback signature. For the time derivative, it must also accept ForwardDiff
+duals of ReverseDiff-tracked values in the time, interpolated state, and vector output
+arguments. Scratch storage used by the condition must accept those values.
+"""
+struct ExactTimeCondition{F}
+    condition::F
+end
+
+(condition::ExactTimeCondition)(args...) = condition.condition(args...)
+
+function evaluate_exact_time_condition end
+
+function find_callback_root(f, bracket, integrator, callback, idx = nothing)
+    kwargs = root_verbosity(integrator)
+    if callback.condition isa ExactTimeCondition
+        evaluator(t) = evaluate_exact_time_condition(integrator, callback, t, idx)
+        return find_root(f, bracket, callback.rootfind, evaluator; kwargs...)
+    end
+    return find_root(f, bracket, callback.rootfind; kwargs...)
+end
+
 # Use a generated function for type stability even when many callbacks are given
 """
     find_first_continuous_callback(integrator, callbacks...)
@@ -477,9 +503,9 @@ per-component event mask. The event time is found by rootfinding on the callback
                     cbi_t = top_t
                 else
                     if integrator.event_last_time == callback_idx && prev_simultaneous_events[idx]
-                        cbi_t = find_root(zero_func, (nudged_t, top_t), callback.rootfind; root_verbosity(integrator)...)
+                        cbi_t = find_callback_root(zero_func, (nudged_t, top_t), integrator, callback, idx)
                     else
-                        cbi_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
+                        cbi_t = find_callback_root(zero_func, (bottom_t, top_t), integrator, callback, idx)
                     end
                 end
                 if integrator.tdir * cbi_t < integrator.tdir * callback_t
@@ -541,7 +567,7 @@ end
     else
         # Find callback time
         zero_func(abst, p = nothing) = get_condition(integrator, callback, abst)
-        callback_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
+        callback_t = find_callback_root(zero_func, (bottom_t, top_t), integrator, callback)
         residual = zero_func(callback_t)
     end
 
@@ -636,6 +662,12 @@ function find_root(f::F, tup, rootfind::SciMLBase.RootfindOpt; kwargs...) where 
         return sol.right
     end
 end
+
+function find_root(f::F, tup, rootfind::SciMLBase.RootfindOpt, evaluator; kwargs...) where {F}
+    return differentiate_callback_root(find_root(f, tup, rootfind; kwargs...), evaluator)
+end
+
+differentiate_callback_root(root, evaluator) = root
 
 """
     root_verbosity(integrator)
