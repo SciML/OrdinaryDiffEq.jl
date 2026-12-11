@@ -161,15 +161,17 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
 `DefaultImplicitODEAlgorithm`, and `solve(prob)` use `FBDF` with LinearSolve's
 `SupernodalLUFactorization(; matching = true)` when the Jacobian prototype is a CPU
-`SparseMatrixCSC`, the mass matrix is `I` or a scalar multiple of it, and the
-factorization supports the scalar types. The default sparse route requires
-matching state and factorization scalar types among `Float16`, `Float32`,
+`SparseMatrixCSC`, the mass matrix supports sparse assembly, and the factorization
+supports the scalar types. Supported mass matrices are `I` and its scalar
+multiples, `SparseMatrixCSC`, and CPU strided-vector-backed `Diagonal`,
+`Bidiagonal`, `Tridiagonal`, and `SymTridiagonal`. The default sparse route
+requires matching state and factorization scalar types among `Float16`, `Float32`,
 `Float64`, and `BigFloat`, including their complex counterparts. If the
 factorization is unavailable or the scalar types are incompatible, the default
 uses GMRES.
 
-Dense or missing Jacobian prototypes, other mass matrices, and ODEs backed by a
-linear operator use matrix-free GMRES at this size. For a generated CSC
+Dense or missing Jacobian prototypes, unsupported mass matrices, and ODEs backed
+by a linear operator use matrix-free GMRES at this size. For a generated CSC
 Jacobian, a supplied `ODEFunction.colorvec` or explicit
 `autodiff = AutoSparse(...)` also selects GMRES. The mass-matrix shift,
 including the shift by `I`, can add entries that invalidate the supplied

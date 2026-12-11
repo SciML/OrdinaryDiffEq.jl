@@ -313,8 +313,8 @@ end
     for (jac_prototype, mass_matrix, reference, slot) in (
             (Diagonal(ones(n)), tridiagonal, tridiagonal_ref, 6),
             (tridiagonal_jac, pentadiagonal, pentadiagonal_ref, 6),
-            (sparse_jac, tridiagonal, tridiagonal_ref, 6),
-            (sparse_jac, pentadiagonal, pentadiagonal_ref, 6),
+            (sparse_jac, tridiagonal, tridiagonal_ref, 5),
+            (sparse_jac, pentadiagonal, pentadiagonal_ref, 5),
             (sparse_jac, Matrix(tridiagonal), tridiagonal_ref, 6),
         )
         @testset "$(typeof(jac_prototype)) with $(typeof(mass_matrix))" begin
