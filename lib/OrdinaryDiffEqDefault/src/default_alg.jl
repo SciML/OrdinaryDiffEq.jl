@@ -43,8 +43,9 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with an identity or scalar mass
 matrix selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
-available for the scalar type. Otherwise, including for a linear-operator RHS, the
-default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
+available for the scalar type. If the RHS is a linear operator, the shifted matrix
+must also have known CSC storage, as with a CSC-backed `MatrixOperator`. Otherwise,
+the default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
 entries that invalidate the supplied pattern or coloring. With a `jvp` callback and
 no `jac` callback, the default uses matrix-free GMRES with the supplied
@@ -215,14 +216,21 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
     f = prob.f
     # For linear ODEFunctions, build_J_W takes the Jacobian from the RHS operator
     # rather than from the prototype.
-    f isa ODEFunction && SciMLBase.islinear(f.f) && return nothing
+    linear_ode = f isa ODEFunction && SciMLBase.islinear(f.f)
+    jacobian_storage = if linear_ode
+        f.f isa MatrixOperator || return nothing
+        convert(AbstractMatrix, f.f)
+    else
+        f.jac_prototype
+    end
+    jacobian_storage isa SparseMatrixCSC || return nothing
 
     T = SciMLBase.value(eltype(u0))
-    J = SciMLBase.value(eltype(f.jac_prototype))
+    J = SciMLBase.value(eltype(jacobian_storage))
     FloatTypes = Union{Float16, Float32, Float64, BigFloat}
     # SupernodalLU writes into a workspace with the same scalar type as its factors.
     T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return nothing
-    if concrete_jac === true
+    if linear_ode || concrete_jac === true
         M = SciMLBase.value(eltype(f.mass_matrix))
         Time = SciMLBase.value(eltype(prob.tspan))
         promote_type(J, M, Time) === T || return nothing
@@ -307,7 +315,9 @@ This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 Above 500 states, a CPU CSC Jacobian prototype with an identity or scalar mass
-matrix selects sparse LU for `FBDF`; a linear RHS operator uses GMRES by default.
+matrix selects sparse LU for `FBDF`. For a linear RHS operator, the sparse
+direct route also requires known CSC storage for the shifted matrix. Dense
+operators and operators with unknown shifted storage use GMRES by default.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
 entries that invalidate the supplied pattern or coloring. With a `jvp` callback

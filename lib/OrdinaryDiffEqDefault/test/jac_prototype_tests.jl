@@ -13,14 +13,14 @@ using SparseMatrixColorings: ConstantColoringAlgorithm
     jac_prototype = spdiagm(0 => ones(n))
     sparse_operator = -50.0 * jac_prototype
     alg = DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff())
-    for A in (Matrix(sparse_operator), sparse_operator), args in ((), (alg,))
+    for (A, slot) in ((Matrix(sparse_operator), 6), (sparse_operator, 5)), args in ((), (alg,))
         @testset "$(typeof(A)), implicit default = $(!isempty(args))" begin
             f = ODEFunction(MatrixOperator(A); jac_prototype, mass_matrix = 2I)
             prob = ODEProblem(f, ones(n), (0.0, tf))
             sol = solve(prob, args...; reltol = 1.0e-7, abstol = 1.0e-9)
             @test sol.retcode == ReturnCode.Success
             @test sol.t[end] == tf
-            @test all(==(6), sol.alg_choice)
+            @test all(==(slot), sol.alg_choice)
             @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
         end
     end
@@ -33,24 +33,35 @@ end
     decay_problem(n, jac_prototype) = ODEProblem(
         ODEFunction(decay!; jac_prototype, mass_matrix = 2I), ones(n), (0.0, tf)
     )
-    problems = (
-        large_sparse = (decay_problem(501, spdiagm(0 => ones(501))), 5),
-        large_dense = (decay_problem(501, ones(501, 501)), 6),
-        medium_dense = (decay_problem(100, nothing), 5),
+    prototype = spdiagm(0 => ones(501))
+    operator_problem(B) = ODEProblem(
+        ODEFunction(MatrixOperator(B); jac_prototype = prototype, mass_matrix = 2I),
+        ones(501), (0.0, tf)
+    )
+    problem_groups = (
+        (
+            large_sparse = (decay_problem(501, spdiagm(0 => ones(501))), 5),
+            large_dense = (decay_problem(501, ones(501, 501)), 6),
+            medium_dense = (decay_problem(100, nothing), 5),
+        ),
+        (
+            sparse_operator = (operator_problem(-50.0 * prototype), 5),
+            dense_operator = (operator_problem(Matrix(-50.0 * prototype)), 6),
+        ),
     )
     entry_points = (
         "solve(prob)" => (),
         "DefaultODEAlgorithm" => (DefaultODEAlgorithm(; stiffalgfirst = true, autodiff = AutoFiniteDiff()),),
         "DefaultImplicitODEAlgorithm" => (DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff()),),
     )
-    for (name, args) in entry_points, source in keys(problems)
+    for problems in problem_groups, (name, args) in entry_points, source in keys(problems)
         source_alg = solve(problems[source][1], args...; tol...).alg
         for target in keys(problems)
             @testset "$name, $source then $target" begin
                 prob, slot = problems[target]
                 integrator = init(prob, source_alg; tol...)
                 @test (integrator.alg.algs[5].linsolve isa SupernodalLUFactorization) ==
-                    (target == :large_sparse)
+                    (target in (:large_sparse, :sparse_operator))
                 sol = solve!(integrator)
                 @test sol.retcode == ReturnCode.Success
                 @test sol.t[end] == tf
@@ -62,7 +73,7 @@ end
         end
     end
 
-    sparse_prob = problems.large_sparse[1]
+    sparse_prob = problem_groups[1].large_sparse[1]
     for linsolve in (nothing, LUFactorization())
         alg = DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff(), linsolve)
         reused = init(sparse_prob, solve(sparse_prob, alg; tol...).alg; tol...)

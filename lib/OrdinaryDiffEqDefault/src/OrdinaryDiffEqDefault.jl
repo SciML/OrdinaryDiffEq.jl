@@ -15,6 +15,7 @@ import LinearSolve
 using EnumX: EnumX
 using LinearAlgebra: UniformScaling
 using SparseArrays: SparseMatrixCSC
+using SciMLOperators: MatrixOperator
 
 import SciMLBase
 
