@@ -26,6 +26,7 @@ preserves each callback's crossing sign and event index types.
 DiffEqBase.CallbackCache
 DiffEqBase.EvalFunc
 DiffEqBase.OrdinaryDiffEqTag
+DiffEqBase.PROGRESS_KWARGS
 DiffEqBase.apply_callback!
 DiffEqBase.apply_discrete_callback!
 DiffEqBase.calculate_residuals
@@ -397,7 +398,6 @@ OrdinaryDiffEqCore.progress_min_interval_ns
 OrdinaryDiffEqCore.check_progress_tspan
 OrdinaryDiffEqCore.check_progress_min_interval
 OrdinaryDiffEqCore.reset_progress!
-OrdinaryDiffEqCore.PROGRESS_KWARGS
 ```
 
 ### Time-stop and saving queues

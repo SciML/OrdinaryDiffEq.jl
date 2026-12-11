@@ -200,7 +200,23 @@ specialize it for their algorithm types.
 """
 solver_specific_kwargs(alg) = ()
 
+"""
+    PROGRESS_KWARGS
+
+Names of the progress solve keywords, `progress_tspan` and `progress_min_interval`, that
+SciMLBase doesn't list in `allowedkeywords` yet. Solver packages that support them return
+them from [`solver_specific_kwargs`](@ref) for their algorithm types. `solve` and `init`
+also exempt them from the keyword check when no algorithm is given, for any problem
+type, because a solver package chooses the default algorithm after that check. A default
+algorithm whose solver doesn't support them ignores them.
+"""
+const PROGRESS_KWARGS = (:progress_tspan, :progress_min_interval)
+
 const ORDINARYDIFFEQ_LIMITER_KWARGS = (:stage_limiter, :step_limiter, :erase_callbacks)
+
+# Keywords exempt from the keyword check when no algorithm is selected (see PROGRESS_KWARGS)
+_no_alg_kwargs(::Nothing) = PROGRESS_KWARGS
+_no_alg_kwargs(alg) = ()
 
 function _selected_alg(prob, args, kwargs)
     isempty(args) || return first(args)
@@ -209,7 +225,9 @@ function _selected_alg(prob, args, kwargs)
 end
 
 function checkkwargs_for_alg(kwargshandle, alg; kwargs...)
-    exempt = NamedTuple{(ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)...)}
+    exempt = NamedTuple{
+        (ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)..., _no_alg_kwargs(alg)...),
+    }
     return checkkwargs(kwargshandle; Base.structdiff(values(kwargs), exempt)...)
 end
 

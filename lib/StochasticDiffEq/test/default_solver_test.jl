@@ -1,4 +1,5 @@
 using StochasticDiffEq, Test
+using Logging: LogLevel
 import SciMLBase
 using Random
 
@@ -57,3 +58,24 @@ sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
 # Test with :stratonovich hint - should use LambaEulerHeun
 sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
 @test sol.alg isa LambaEulerHeun
+
+# Progress keywords with no algorithm: the default algorithm is chosen after the keyword
+# check, which must still accept them
+@testset "Progress keywords with the default algorithm" begin
+    # fixed steps of 1/8, so the tspan gate passes at exactly 0.25, 0.5, 0.75 and 1
+    progress_kw = (;
+        adaptive = false, progress = true, progress_tspan = 0.25, progress_min_interval = 0,
+    )
+    integ = init(prob_sde_additive; dt = 1 / 2^(3), progress_kw...)
+    @test integ.alg isa SOSRI
+    @test integ.opts.progress_tspan == 0.25
+    @test integ.opts.progress_min_interval_ns == 0
+
+    logs, sol = Test.collect_test_logs(; min_level = LogLevel(-1)) do
+        solve(prob_sde_additive; dt = 1 / 2^(3), progress_kw...)
+    end
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.alg isa SOSRI
+    fracs = [l.kwargs[:progress] for l in logs if haskey(l.kwargs, :progress)]
+    @test fracs == [0, 0.25, 0.5, 0.75, 1, "done"]
+end

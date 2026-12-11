@@ -235,21 +235,11 @@ function _build_callback_cache(u, max_len, ::Val{false}, ::Type{uBottomEltype}) 
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
 
-"""
-    PROGRESS_KWARGS
-
-Names of the progress solve keywords that SciMLBase doesn't list in `allowedkeywords`
-yet. OrdinaryDiffEqCore returns them from `DiffEqBase.solver_specific_kwargs` for its
-algorithm types; packages with their own algorithm types that forward these keywords to
-OrdinaryDiffEqCore (e.g. DelayDiffEq) do the same.
-"""
-const PROGRESS_KWARGS = (:progress_tspan, :progress_min_interval)
-
 DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
-    (:resume_dt_after_tstop, PROGRESS_KWARGS...)
+    (:resume_dt_after_tstop, DiffEqBase.PROGRESS_KWARGS...)
 DiffEqBase.solver_specific_kwargs(
     ::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm}
-) = PROGRESS_KWARGS
+) = DiffEqBase.PROGRESS_KWARGS
 
 Base.@constprop :aggressive function SciMLBase.__init(
         prob::Union{
