@@ -100,10 +100,10 @@ despecialized_solved, despecialized_stage = solve(
 @test isempty(despecialized_solved.kwargs[:callback].continuous_callbacks)
 @test isempty(despecialized_solved.kwargs[:callback].discrete_callbacks)
 
-# Callbacks follow the specialization of the concretized function: every despecializing
-# level erases them, `FullSpecialize` keeps them typed. `AutoRespecialize` extends
-# `AutoSpecialize` and erases them with or without a `jac_prototype`, whose `@set` in
-# `promote_f` rebuilds the function.
+# Callbacks follow the requested specialization: every despecializing level erases them,
+# `FullSpecialize` keeps them typed. `AutoRespecialize` extends `AutoSpecialize` and erases
+# them. The `@set` on `jac_prototype` in `promote_f` must keep the requested level, so an
+# explicit `FullSpecialize` keeps its marker and its callback with or without a prototype.
 @static if VERSION >= v"1.12"
     erasure_rhs!(du, u, p, t) = (du .= -u; nothing)
     erasure_callback = SciMLBase.DiscreteCallback(
@@ -120,13 +120,12 @@ despecialized_solved, despecialized_stage = solve(
         concrete = DiffEqBase.get_concrete_problem(erasure_problem, true)
         erased = concrete.kwargs[:callback] isa
             SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
-        @test erased ==
-            (SciMLBase.specialization(concrete.f) !== SciMLBase.FullSpecialize)
-        if specialize === SciMLBase.AutoRespecialize
-            @test erased
+        @test erased == (specialize !== SciMLBase.FullSpecialize)
+        if specialize === SciMLBase.FullSpecialize
+            @test SciMLBase.specialization(concrete.f) === SciMLBase.FullSpecialize
+            @test concrete.kwargs[:callback] === erasure_callback
+        else
             @test only(concrete.kwargs[:callback].discrete_callbacks) === erasure_callback
-        elseif specialize === SciMLBase.FullSpecialize && jac_prototype === nothing
-            @test !erased
         end
     end
 end
