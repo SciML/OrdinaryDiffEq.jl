@@ -452,15 +452,19 @@ end
     )
     stage_limiter!(tmp, integrator, p, t + c8 * dt)
     f(k8, tmp, p, t + c8 * dt)
-    @.. broadcast = false thread = thread tmp = uprev +
+    # Stage 9 is computed in `utilde`, which is unused until the error estimate, so that
+    # both stage values are available for the stiffness estimate without modifying
+    # `integrator.u`, which stage limiters may read. It must precede stage 10 since
+    # `k10` aliases `k3`.
+    @.. broadcast = false thread = thread utilde = uprev +
         dt *
         (
         a091 * k1 + a093 * k3 + a094 * k4 + a095 * k5 +
             a096 * k6 +
             a097 * k7 + a098 * k8
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k9, tmp, p, t + dt)
+    stage_limiter!(utilde, integrator, p, t + dt)
+    f(k9, utilde, p, t + dt)
     @.. broadcast = false thread = thread tmp = uprev +
         dt *
         (
@@ -470,6 +474,13 @@ end
     )
     stage_limiter!(tmp, integrator, p, t + dt)
     f(k10, tmp, p, t + dt)
+    if integrator.alg isa CompositeAlgorithm
+        g10 = tmp
+        g9 = utilde
+        # `rtmp` may alias `utilde`; the update is elementwise, so `g9` is read first.
+        @.. broadcast = false thread = thread rtmp = abs((k10 - k9) / (g10 - g9))
+        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+    end
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
@@ -479,12 +490,6 @@ end
     )
     stage_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 10)
-    if integrator.alg isa CompositeAlgorithm
-        g10 = u
-        g9 = tmp
-        @.. broadcast = false thread = thread rtmp = abs((k10 - k9) / (g10 - g9))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
-    end
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
             btilde1 * k1 + btilde4 * k4 +
