@@ -93,3 +93,16 @@ end
     @test integ.stats.naccept == 2 * first_naccept
     @test integ.stats.nreject == 2 * first_nreject
 end
+
+@testset "Fixed-step FBDF stays on its grid after a callback" begin
+    for inplace in (false, true), time_filter in (false, true)
+        f = inplace ? ((du, u, p, t) -> (du .= .-u)) : ((u, p, t) -> -u)
+        prob = ODEProblem(f, [1.0], (0.0, 2.0))
+        cb = DiscreteCallback((u, t, integrator) -> isapprox(t, 1.0; atol = 1.0e-8), Returns(nothing))
+        sol = solve(
+            prob, FBDF(; time_filter); dt = 0.1, adaptive = false, callback = cb,
+            abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        @test all(t -> isapprox(10t, round(10t); atol = 1.0e-8), sol.t)
+    end
+end
