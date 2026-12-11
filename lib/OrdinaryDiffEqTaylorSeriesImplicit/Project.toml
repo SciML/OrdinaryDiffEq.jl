@@ -26,7 +26,7 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 [compat]
 ADTypes = "1.11"
 ArrayInterface = "7.22.0"
-DiffEqBase = "7"
+DiffEqBase = "7.24"
 DiffEqDevTools = "3"
 FastBroadcast = "1.3.0"
 ForwardDiff = "1"

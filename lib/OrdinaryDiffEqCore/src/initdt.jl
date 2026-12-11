@@ -4,7 +4,35 @@
 # When g !== nothing, stochastic diffusion terms are folded into the estimate:
 #   d₁ uses max(|f₀±3g₀|)/sk instead of f₀/sk
 #   d₂ uses max(|Δf±ΔgMax|)/sk instead of Δf/sk
+# The scaling and the norms of elements are computed for each of their components
+# (`DiffEqBase.componentwise`), so that the estimate for a `ForwardDiff.Dual` state is
+# identical to the one for the corresponding sensitivity system.
 # =============================================================================
+
+# The step size is computed from `DiffEqBase.stepcontrol_value`s, i.e., from the values of
+# states tracked by reverse-mode AD. The helpers below apply it to the elements; arrays that
+# are tracked as a whole (`ReverseDiff.TrackedArray`) are converted before broadcasting.
+
+# `abstol + internalnorm(u, t) * reltol`, for each component of `u`
+@muladd @inline function _initdt_scale(u, abstol, reltol, internalnorm::F, t) where {F}
+    return DiffEqBase.componentwise(DiffEqBase.stepcontrol_value(u, t)) do x
+        abstol + internalnorm(x, t) * reltol
+    end
+end
+
+# `max(internalnorm(a, t), internalnorm(b, t))`, for each component of `a` and `b`
+@inline function _initdt_maxnorm(a, b, internalnorm::F, t) where {F}
+    a, b = DiffEqBase.stepcontrol_value(a, t), DiffEqBase.stepcontrol_value(b, t)
+    return DiffEqBase.componentwise(a, b) do x, y
+        max(internalnorm(x, t), internalnorm(y, t))
+    end
+end
+
+# `x / sk`, for each component of `x` and `sk`
+@inline function _initdt_scaled(x, sk, t)
+    x, sk = DiffEqBase.stepcontrol_value(x, t), DiffEqBase.stepcontrol_value(sk, t)
+    return DiffEqBase.componentwise(/, x, sk)
+end
 
 # Coerce `a == b` to a scalar `Bool`. Some array wrappers (notably PyCall
 # `PyObject` of arrays — JuliaPy/PyCall.jl#900) return `Vector{Bool}` from `==`,
@@ -67,19 +95,19 @@ end
         sk = first(cache)
         if u0 isa Array && abstol isa Number && reltol isa Number
             @inbounds @simd ivdep for i in eachindex(u0)
-                sk[i] = abstol + internalnorm(u0[i], t) * reltol
+                sk[i] = _initdt_scale(u0[i], abstol, reltol, internalnorm, t)
             end
         else
-            @.. broadcast = false sk = abstol + internalnorm(u0, t) * reltol
+            @.. broadcast = false sk = _initdt_scale(u0, abstol, reltol, internalnorm, t)
         end
     else
         if u0 isa Array && abstol isa Number && reltol isa Number
-            sk = similar(u0, typeof(internalnorm(first(u0), t) * reltol))
+            sk = similar(u0, typeof(_initdt_scale(first(u0), abstol, reltol, internalnorm, t)))
             @inbounds @simd ivdep for i in eachindex(u0)
-                sk[i] = abstol + internalnorm(u0[i], t) * reltol
+                sk[i] = _initdt_scale(u0[i], abstol, reltol, internalnorm, t)
             end
         else
-            sk = @.. broadcast = false abstol + internalnorm(u0, t) * reltol
+            sk = @.. broadcast = false _initdt_scale(u0, abstol, reltol, internalnorm, t)
         end
     end
 
@@ -112,16 +140,16 @@ end
 
     if u0 isa Array
         if length(u0) > 0
-            T = typeof(u0[1] / sk[1])
+            T = typeof(_initdt_scaled(u0[1], sk[1], t))
         else
             T = promote_type(eltype(u0), eltype(sk))
         end
         tmp = similar(u0, T)
         @inbounds @simd ivdep for i in eachindex(u0)
-            tmp[i] = u0[i] / sk[i]
+            tmp[i] = _initdt_scaled(u0[i], sk[i], t)
         end
     else
-        tmp = @.. broadcast = false u0 / sk
+        tmp = @.. broadcast = false _initdt_scaled(u0, sk, t)
     end
 
     d₀ = internalnorm(tmp, t)
@@ -188,15 +216,15 @@ end
         g(g₀, u0, p, t)
         g₀ .*= 3
         d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            _initdt_scaled.(_initdt_maxnorm.(f₀ .+ g₀, f₀ .- g₀, internalnorm, t), sk, t), t
         )
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = f₀[i] / sk[i] * oneunit_tType
+                tmp[i] = _initdt_scaled(f₀[i], sk[i], t) * oneunit_tType
             end
         else
-            @.. broadcast = false tmp = f₀ / sk * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₀, sk, t) * oneunit_tType
         end
         d₁ = internalnorm(tmp, t)
     end
@@ -271,18 +299,20 @@ end
         end
         g(g₁, u₁, p, t + dt₀_tdir)
         g₁ .*= 3
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+        ΔgMax = _initdt_maxnorm.(g₀ .- g₁, g₀ .+ g₁, internalnorm, t)
         d₂ = internalnorm(
-            max.(internalnorm.(f₁ .- f₀ .+ ΔgMax, t), internalnorm.(f₁ .- f₀ .- ΔgMax, t)) ./ sk,
+            _initdt_scaled.(
+                _initdt_maxnorm.(f₁ .- f₀ .+ ΔgMax, f₁ .- f₀ .- ΔgMax, internalnorm, t), sk, t
+            ),
             t
         ) / dt₀
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = (f₁[i] - f₀[i]) / sk[i] * oneunit_tType
+                tmp[i] = _initdt_scaled(f₁[i] - f₀[i], sk[i], t) * oneunit_tType
             end
         else
-            @.. broadcast = false tmp = (f₁ - f₀) / sk * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₁ - f₀, sk, t) * oneunit_tType
         end
         d₂ = internalnorm(tmp, t) / dt₀ * oneunit_tType
     end
@@ -400,11 +430,15 @@ _lift_primal_rate(::Type, f₀) = f₀
         return tdir * max(smalldt, dtmin)
     end
 
-    sk = @.. broadcast = false abstol + internalnorm(u0, t) * reltol
-    d₀ = internalnorm(u0 ./ sk, t)
+    # Arrays tracked as a whole by reverse-mode AD are replaced by their values before the
+    # elementwise computations, see `DiffEqBase.stepcontrol_value`
+    u0_sc = DiffEqBase.stepcontrol_value(u0, t)
+    sk = @.. broadcast = false _initdt_scale(u0_sc, abstol, reltol, internalnorm, t)
+    d₀ = internalnorm(_initdt_scaled.(u0_sc, sk, t), t)
 
     inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
     f₀ = _lift_primal_rate(inferredtype, f(u0, p, t))
+    f₀_sc = DiffEqBase.stepcontrol_value(f₀, t)
 
     # Use the overloadable DiffEqBase.NAN_CHECK hook (same intent as the IIP
     # isnan(d₁) path) rather than nested any(isnan, ·), which custom array /
@@ -433,11 +467,15 @@ _lift_primal_rate(::Type, f₀) = f₀
             )
             return tdir * dtmin
         end
+        g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
         d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            _initdt_scaled.(
+                _initdt_maxnorm.(f₀_sc .+ g₀_sc, f₀_sc .- g₀_sc, internalnorm, t), sk, t
+            ),
+            t
         )
     else
-        d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
+        d₁ = internalnorm(_initdt_scaled.(f₀_sc, sk, t) .* oneunit_tType, t)
     end
 
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
@@ -467,15 +505,23 @@ _lift_primal_rate(::Type, f₀) = f₀
     _bool_equal(f₀, f₁) && return tdir * max(dtmin, 100dt₀)
 
     # d₂: fold in diffusion terms when g !== nothing
+    f₁_sc = DiffEqBase.stepcontrol_value(f₁, t)
     if g !== nothing
-        g₁ = 3g(u₁, p, t + dt₀_tdir)
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+        g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
+        g₁_sc = DiffEqBase.stepcontrol_value(3g(u₁, p, t + dt₀_tdir), t)
+        ΔgMax = _initdt_maxnorm.(g₀_sc .- g₁_sc, g₀_sc .+ g₁_sc, internalnorm, t)
         d₂ = internalnorm(
-            max.(internalnorm.(f₁ .- f₀ .+ ΔgMax, t), internalnorm.(f₁ .- f₀ .- ΔgMax, t)) ./ sk,
+            _initdt_scaled.(
+                _initdt_maxnorm.(
+                    f₁_sc .- f₀_sc .+ ΔgMax, f₁_sc .- f₀_sc .- ΔgMax, internalnorm, t
+                ),
+                sk, t
+            ),
             t
         ) / dt₀
     else
-        d₂ = internalnorm((f₁ .- f₀) ./ sk .* oneunit_tType, t) / dt₀ * oneunit_tType
+        d₂ = internalnorm(_initdt_scaled.(f₁_sc .- f₀_sc, sk, t) .* oneunit_tType, t) /
+            dt₀ * oneunit_tType
     end
 
     max_d₁d₂ = max(d₁, d₂)

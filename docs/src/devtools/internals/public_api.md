@@ -31,6 +31,7 @@ DiffEqBase.apply_discrete_callback!
 DiffEqBase.calculate_residuals
 DiffEqBase.calculate_residuals!
 DiffEqBase.check_prob_alg_pairing
+DiffEqBase.componentwise
 DiffEqBase.default_factorize
 DiffEqBase.finalize!
 DiffEqBase.find_callback_time
@@ -47,6 +48,7 @@ DiffEqBase.merge_problem_kwargs
 DiffEqBase.prepare_alg
 DiffEqBase.prob2dtmin
 DiffEqBase.solver_specific_kwargs
+DiffEqBase.stepcontrol_value
 DiffEqBase.stripunits
 DiffEqBase.timedepentdtmin
 ```
