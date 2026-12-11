@@ -15,13 +15,30 @@ function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractVectorOfArray)
     return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.u, init = zero(real(value(eltype(x)))))
 end
 
-@generated function _partition_mapreduce(f, op, xs::T, init) where {T <: Tuple}
-    N = length(T.parameters)
-    expr = :(init)
-    for i in 1:N
-        expr = :(op($expr, f(xs[$i])))
+# Inference and LLVM time grow superlinearly with the number of partitions handled in one
+# method body, so wide tuples are reduced in groups of at most this many.
+const PARTITION_GROUP_SIZE = 16
+
+function _partition_group(start, N)
+    return start:min(start + PARTITION_GROUP_SIZE - 1, N)
+end
+
+_mapreduce_expr(inds) = foldl((acc, i) -> :(op($acc, f(xs[$i]))), inds; init = :init)
+
+@generated function _partition_mapreduce(f::F, op::O, xs::T, init) where {F, O, T <: Tuple}
+    N = fieldcount(T)
+    N <= PARTITION_GROUP_SIZE && return _mapreduce_expr(1:N)
+    return foldl(1:PARTITION_GROUP_SIZE:N; init = :init) do acc, start
+        :(_partition_mapreduce_group(f, op, xs, $acc, Val($start)))
     end
-    return expr
+end
+
+@generated function _partition_mapreduce_group(
+        f::F, op::O, xs::T, init, ::Val{start}
+    ) where {F, O, T <: Tuple, start}
+    return Expr(
+        :block, Expr(:meta, :noinline), _mapreduce_expr(_partition_group(start, fieldcount(T)))
+    )
 end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.ArrayPartition)
@@ -50,7 +67,7 @@ end
 recursive_length(u::AbstractArray{<:Number}) = length(u)
 recursive_length(u::Number) = length(u)
 recursive_length(u::AbstractArray{<:AbstractArray}) = sum(recursive_length, u)
-recursive_length(u::RecursiveArrayTools.ArrayPartition) = sum(recursive_length, u.x)
+recursive_length(u::RecursiveArrayTools.ArrayPartition) = _partition_mapreduce(recursive_length, +, u.x, 0)
 recursive_length(u::RecursiveArrayTools.VectorOfArray) = sum(recursive_length, u.u)
 recursive_length(u::RecursiveArrayTools.AbstractRaggedVectorOfArray) = sum(recursive_length, u.u; init = 0)
 function recursive_length(
@@ -208,7 +225,35 @@ function INFINITE_OR_GIANT(
         INFINITE_OR_GIANT, x
     )
 end
-INFINITE_OR_GIANT(x::RecursiveArrayTools.ArrayPartition) = any(INFINITE_OR_GIANT, x.x)
+
+_any_expr(inds) = foldr((i, rest) -> :(f(xs[$i]) || $rest), inds; init = false)
+
+@generated function _partition_any(f::F, xs::T) where {F, T <: Tuple}
+    N = fieldcount(T)
+    N <= PARTITION_GROUP_SIZE && return _any_expr(1:N)
+    # A loop compiles independently of `N` and reads mutable partitions without boxing.
+    all(ismutabletype, fieldtypes(T)) && return quote
+        for x in xs
+            f(x) && return true
+        end
+        return false
+    end
+    return foldr(1:PARTITION_GROUP_SIZE:N; init = false) do start, rest
+        :(_partition_any_group(f, xs, Val($start)) || $rest)
+    end
+end
+
+_partition_any(f::F, xs::Tuple{T, Vararg{T}}) where {F, T} = any(f, xs)
+
+@generated function _partition_any_group(
+        f::F, xs::T, ::Val{start}
+    ) where {F, T <: Tuple, start}
+    return Expr(
+        :block, Expr(:meta, :noinline), _any_expr(_partition_group(start, fieldcount(T)))
+    )
+end
+
+INFINITE_OR_GIANT(x::RecursiveArrayTools.ArrayPartition) = _partition_any(INFINITE_OR_GIANT, x.x)
 
 """
     ODE_DEFAULT_UNSTABLE_CHECK(dt, u, p, t) -> Bool
