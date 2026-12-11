@@ -115,7 +115,8 @@ end
         )
 
         for specialize in (
-                SciMLBase.AutoDespecialize, SciMLBase.AutoRespecialize, SciMLBase.NoSpecialize,
+                SciMLBase.AutoSpecialize, SciMLBase.AutoDespecialize,
+                SciMLBase.AutoRespecialize, SciMLBase.NoSpecialize,
             )
             no_callback_problem = ODEProblem{true, specialize}(
                 callback_constant_rhs!, [0.0], (0.0, 1.0)

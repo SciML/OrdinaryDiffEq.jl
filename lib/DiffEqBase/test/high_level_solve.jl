@@ -91,14 +91,37 @@ despecialized_solved, despecialized_stage = solve(
     despecialized_default_problem; wrap = Val(false)
 )
 @test despecialized_stage === :solve
-@test despecialized_solved !== despecialized_default_problem
-@test despecialized_solved.f === despecialized_default_problem.f
-@test despecialized_solved.u0 == despecialized_default_problem.u0
-@test despecialized_solved.tspan == despecialized_default_problem.tspan
-@test despecialized_solved.kwargs[:callback] isa
-    SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
-@test isempty(despecialized_solved.kwargs[:callback].continuous_callbacks)
-@test isempty(despecialized_solved.kwargs[:callback].discrete_callbacks)
+# Callback type erasure is only enabled on Julia >= 1.12 (see `_erases_callback_types`).
+if DiffEqBase._erases_callback_types(despecialized_default_problem)
+    @test despecialized_solved !== despecialized_default_problem
+    @test despecialized_solved.f === despecialized_default_problem.f
+    @test despecialized_solved.u0 == despecialized_default_problem.u0
+    @test despecialized_solved.tspan == despecialized_default_problem.tspan
+    @test despecialized_solved.kwargs[:callback] isa
+        SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
+    @test isempty(despecialized_solved.kwargs[:callback].continuous_callbacks)
+    @test isempty(despecialized_solved.kwargs[:callback].discrete_callbacks)
+else
+    @test VERSION < v"1.12"
+    @test despecialized_solved === despecialized_default_problem
+end
+
+if VERSION >= v"1.12"
+    # Callback-free and callback-carrying Auto problems must share one concrete
+    # type so Tsit5 precompile covers both (integrator-type equality).
+    despecialized_cb = ContinuousCallback(
+        (u, t, integrator) -> u - 0.5, integrator -> nothing
+    )
+    despecialized_with_cb = ODEProblem{false, SciMLBase.AutoSpecialize}(
+        despecialized_default_f, 1.0, (0.0, 1.0), 2.0; callback = despecialized_cb
+    )
+    concrete_free = DiffEqBase.get_concrete_problem(despecialized_default_problem, true)
+    concrete_with = DiffEqBase.get_concrete_problem(despecialized_with_cb, true)
+    @test typeof(concrete_free) === typeof(concrete_with)
+    @test concrete_with.kwargs[:callback] isa
+        SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
+    @test only(concrete_with.kwargs[:callback].continuous_callbacks) === despecialized_cb
+end
 
 # Callbacks follow the requested specialization: every despecializing level erases them,
 # `FullSpecialize` keeps them typed. `AutoRespecialize` extends `AutoSpecialize` and erases
@@ -140,4 +163,16 @@ bv_problem = BVProblem(
 for prob in (rode_problem, bv_problem)
     @test DiffEqBase.get_concrete_problem(prob, true) === prob
     @test !haskey(prob.kwargs, :callback)
+end
+
+@testset "callback erasure concrete problem" begin
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    prob = ODEProblem((u, p, t) -> u, 1.0, (0.0, 1.0); callback = cb, erase_callbacks = false)
+    @test DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = nothing).kwargs[:callback] === cb
+    @test DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = false).kwargs[:callback] === cb
+    @test_throws ArgumentError DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = 0)
+    if VERSION >= v"1.12"
+        erased = DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = true)
+        @test erased.kwargs[:callback].continuous_callbacks isa Vector{Any}
+    end
 end

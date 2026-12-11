@@ -40,6 +40,7 @@ different tableau.
 | `quad_type` | `SDCQuadrature.RadauRight` | which endpoints are nodes: `Gauss` (neither), `RadauLeft`, `RadauRight`, `Lobatto` (both) |
 | `num_sweeps` | `3` | number of sweeps `K` |
 | `sweeper` | `SDCSweeper.BE` | the preconditioner `QΔ`, see below |
+| `explicit_sweeper` | `SDCSweeper.FE` | the preconditioner for `f2` on a `SplitODEProblem`, `.FE` or `.Picard` |
 | `step_update` | `SDCStepUpdate.Quadrature` | `Quadrature` (`u_n + Δt Σ_m w_m f_m`) or `LastNode` (`u_M`) |
 
 Standard implicit-solver keywords (`autodiff`, `concrete_jac`, `linsolve`,
@@ -59,16 +60,16 @@ using OrdinaryDiffEqSDC
 prob = ODEProblem((du, u, p, t) -> (du[1] = -u[2]; du[2] = u[1]), [1.0, 0.0], (0.0, 2π))
 
 # 4th order: 3 Radau-right nodes, 3 backward-Euler sweeps, quadrature update
-sol = solve(prob, SDC(num_nodes = 3, num_sweeps = 3); abstol = 1e-8, reltol = 1e-8)
+sol = solve(prob, SDC(num_nodes = 3, num_sweeps = 3); abstol = 1.0e-8, reltol = 1.0e-8)
 
 # 7th order, and a much better preconditioner for stiff problems
 sol = solve(
     prob, SDC(num_nodes = 4, num_sweeps = 6, sweeper = SDCSweeper.LU);
-    abstol = 1e-10, reltol = 1e-10
+    abstol = 1.0e-10, reltol = 1.0e-10
 )
 ```
 
-Adaptive. The embedded solution is the step update formed from the previous
+Adaptive whenever `num_sweeps > 0`. The embedded solution is the step update formed from the previous
 sweep, so the estimate costs a few `axpy`s. Because it measures how far the
 iteration is from the collocation solution rather than how far that solution is
 from the truth, a stiff problem needs enough sweeps for the iteration to
@@ -101,9 +102,11 @@ since it couples the nodes within a sweep.
 ```julia
 solve(
     prob,
-    SDC(num_nodes = 4, num_sweeps = 6, sweeper = SDCSweeper.MIN_SR_S,
-        threading = true);
-    abstol = 1e-9, reltol = 1e-9
+    SDC(
+        num_nodes = 4, num_sweeps = 6, sweeper = SDCSweeper.MIN_SR_S,
+        threading = true
+    );
+    abstol = 1.0e-9, reltol = 1.0e-9
 )
 ```
 
@@ -122,6 +125,32 @@ and leaves cache. Two caveats. Solver statistics (`nf`, `nsolve`, `nw`)
 undercount when threaded, because the counters they accumulate into are shared
 and updated without synchronisation — this affects every threaded solver in the
 library, not just this one. And `f` must be safe to call concurrently.
+
+## IMEX
+
+On a `SplitODEProblem(f1, f2, u0, tspan)` the sweep is semi-implicit, following
+Minion (2003): `f1` goes through `sweeper` and one nonlinear solve per node as
+usual, while `f2` goes through the strictly lower triangular `explicit_sweeper`
+and is only evaluated at node values that have already been solved for, so its
+Jacobian is never formed.
+
+```julia
+prob = SplitODEProblem(f_stiff, f_nonstiff, u0, tspan)
+solve(prob, SDC(num_nodes = 3, num_sweeps = 4); dt = 0.05, adaptive = false)
+```
+
+The sweep still converges to the collocation solution. On a split problem with
+a stiff linear `f1` and a nonlinear `f2`, `M = 3`, `Δt = 0.05`, the distance
+from IMEX SDC to fully implicit SDC run to convergence is:
+
+| `K` | 2 | 4 | 8 | 16 | 40 |
+|---|---|---|---|---|---|
+| distance | 7.6e-5 | 9.9e-7 | 1.9e-8 | 1.7e-13 | 0 |
+
+`explicit_sweeper = SDCSweeper.FE` (the default) is explicit Euler between the
+nodes. `SDCSweeper.Picard` lags `f2` a whole sweep instead, which is what
+threading a split problem needs, since explicit Euler couples each node to the
+ones before it.
 
 The three `MIN_SR_*` families are from Čaklović, Lunet, Götschel and Ruprecht,
 SIAM J. Sci. Comput. 47 (2025) A430-A453. `MIN_SR_S` has no closed form — its entries solve a nilpotency
