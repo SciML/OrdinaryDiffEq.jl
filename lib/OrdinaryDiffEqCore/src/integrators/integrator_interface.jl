@@ -686,7 +686,7 @@ function SciMLBase.reinit!(
 
     # as in `__init`, the callbacks and the cache are initialized with dt = 0, and the initial dt is
     # chosen after them (for a composite algorithm, with the algorithm `initialize!` selects) unless
-    # one of them set it or terminated the integration
+    # one of them set it, or it is deferred to the first step since no step can be taken yet
     reset_dt && (integrator.dt = zero(integrator.dt))
 
     if reinit_dae && !implicit_discrete &&
@@ -712,11 +712,16 @@ function SciMLBase.reinit!(
         initialize!(integrator, integrator.cache)
     end
 
-    if reset_dt && iszero(integrator.dt) && !isempty(integrator.opts.tstops)
+    if reset_dt && iszero(integrator.dt) && !defer_initdt(integrator)
         auto_dt_reset!(integrator)
     end
 
+    # as in `__init`, the noise is prepared for the first step once its size is known
     reinit_noise!(_get_W(integrator), integrator.dt)
+    reinit_noise!(_get_P(integrator), integrator.dt)
+    if !isnothing(_get_W(integrator)) && !initdt_pending(integrator)
+        prepare_noise_for_first_step!(integrator)
+    end
 
     # Starting-time discontinuity handling: mirrors `__init`.
     handle_starting_time_discontinuity!(integrator)
@@ -734,16 +739,86 @@ Convenience wrapper that calls [`ode_determine_initdt`](@ref) with the fields of
 """
 function _determine_initdt(integrator)
     tdir = integrator.tdir
-    dtmax = tdir * min(
-        abs(integrator.opts.dtmax), abs(first_tstop(integrator) - tdir * integrator.t)
-    )
+    # An empty stop queue (e.g. a callback popped the last stop during
+    # `initialize`) has no stop to bound the first step against.
+    dtmax = abs(integrator.opts.dtmax)
+    if has_tstop(integrator)
+        dtmax = min(dtmax, abs(first_tstop(integrator) - tdir * integrator.t))
+    end
     return ode_determine_initdt(
         integrator.u, integrator.t,
-        tdir, dtmax,
+        tdir, tdir * dtmax,
         integrator.opts.abstol, integrator.opts.reltol,
         integrator.opts.internalnorm, integrator.sol.prob,
         integrator
     )
+end
+
+"""
+    may_step(integrator) -> Bool
+
+Whether the return code of `integrator` lets `solve!` and `step!` take a step:
+`check_error!` stops them for any return code other than `Default` and `Success`.
+"""
+function may_step(integrator)
+    retcode = integrator.sol.retcode
+    return retcode == ReturnCode.Default || retcode == ReturnCode.Success
+end
+
+"""
+    defer_initdt(integrator) -> Bool
+
+Whether `__init` and `reinit!` defer the automatic choice of the first step size to the
+first step, because no step can be taken yet: the stop queue is empty (e.g. an
+initialization callback called `terminate!` or popped the last stop) or a callback
+terminated the integration with a failure code. Then the right-hand side is not
+evaluated past the initial time for a step that might never be taken.
+"""
+defer_initdt(integrator) = supports_deferred_initdt(integrator) &&
+    !(has_tstop(integrator) && may_step(integrator))
+
+"""
+    initdt_pending(integrator) -> Bool
+
+Whether the first step size of `integrator` is still to be chosen automatically, i.e.
+whether `__init` or `reinit!` deferred it because no step could be taken yet.
+"""
+initdt_pending(integrator) = iszero(integrator.iter) && integrator.opts.adaptive &&
+    iszero(integrator.dt)
+
+"""
+    handle_pending_initdt!(integrator)
+
+Choose the first step size, and prepare the noise for it, if `__init` or `reinit!`
+deferred it and a step can be taken now. `solve!` and `step!` call it before a step.
+"""
+function handle_pending_initdt!(integrator)
+    if initdt_pending(integrator) && supports_deferred_initdt(integrator) &&
+            may_step(integrator)
+        handle_dt!(integrator)
+        prepare_noise_for_first_step!(integrator)
+    end
+    return nothing
+end
+
+"""
+    prepare_noise_for_first_step!(integrator, setup_next = true)
+
+Once the first step size of an integrator with noise processes is chosen, shorten it to
+the next stop, set `integrator.sqdt` and the step size of the noise processes, and, if
+`setup_next`, prepare the pending noise increments for it with
+[`setup_noise_next_step!`](@ref). No-op without noise processes.
+"""
+function prepare_noise_for_first_step!(integrator, setup_next::Bool = true)
+    W = _get_W(integrator)
+    isnothing(W) && return nothing
+    modify_dt_for_tstops!(integrator)
+    integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+    W.dt = integrator.dt
+    P = _get_P(integrator)
+    isnothing(P) || (P.dt = integrator.dt)
+    setup_next && setup_noise_next_step!(integrator)
+    return nothing
 end
 
 function SciMLBase.auto_dt_reset!(integrator::ODEIntegrator)

@@ -481,7 +481,8 @@ include("precompilation_setup.jl")
             :initialize_saveat, :initialize_tstops,
             # Noise hooks used by the SDE/RODE solver sublibs.
             :accept_noise!, :reinit_noise!, :reject_noise!, :save_noise!, :noise_curt,
-            :is_noise_saveable,
+            :is_noise_saveable, :setup_noise_next_step!, :supports_deferred_initdt,
+            :initdt_pending,
             # Docstring builder used by solver sublibs.
             :differentiation_rk_docstring,
             # SDE/RODE abstract cache hierarchy. The SDE analogue of the already-public

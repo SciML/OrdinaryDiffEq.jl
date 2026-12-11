@@ -310,3 +310,91 @@ end
     solve!(integrator)
     @test integrator.sol.retcode == ReturnCode.Success
 end
+
+@testset "empty tstops after initialize callbacks" begin
+    # A callback that calls `terminate!` in `initialize` empties the stop queue.
+    terminate_on_init = DiscreteCallback(
+        (u, t, integrator) -> false, integrator -> nothing;
+        initialize = (c, u, t, integrator) ->
+        terminate!(integrator, ReturnCode.ConvergenceFailure),
+    )
+    rhs_ts = Float64[]
+    prob = ODEProblem((u, p, t) -> (push!(rhs_ts, t); -u), 1.0, (0.0, 1.0))
+    for dt in (nothing, 0.1)
+        empty!(rhs_ts)
+        sol = solve(prob, Tsit5(); callback = terminate_on_init, dt)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test all(iszero, rhs_ts)
+        @test all(iszero, sol.t)
+    end
+
+    # Without a stop or after a terminating callback, no step can be taken, so the first
+    # step size is chosen only before the first step and the RHS is not evaluated past
+    # `t0` until then. The callback acts only in `reinit!`, after the original `init`.
+    @testset "$action, tdir = $tdir" for tdir in (1, -1),
+            action in (:terminate, :terminate_success, :pop_last_stop, :terminate_failure)
+
+        t0 = tdir == 1 ? 0.0 : 1.0
+        armed = Ref(false)
+        function initialize_cb(c, u, t, integrator)
+            armed[] || return nothing
+            if action === :terminate
+                terminate!(integrator)
+            elseif action === :terminate_success
+                terminate!(integrator, ReturnCode.Success)
+            elseif action === :terminate_failure
+                terminate!(integrator, ReturnCode.ConvergenceFailure)
+            else
+                SciMLBase.pop_tstop!(integrator)
+            end
+            return nothing
+        end
+        cb = DiscreteCallback(
+            (u, t, integrator) -> false, integrator -> nothing; initialize = initialize_cb
+        )
+        rhs_ts = Float64[]
+        prob = ODEProblem((u, p, t) -> (push!(rhs_ts, t); -u), 1.0, (t0, t0 + tdir))
+        expected_retcode = if action === :terminate
+            ReturnCode.Terminated
+        elseif action === :terminate_failure
+            ReturnCode.ConvergenceFailure
+        else
+            ReturnCode.Success
+        end
+
+        integrator = init(prob, Tsit5(); callback = cb)
+        armed[] = true
+        empty!(rhs_ts)
+        reinit!(integrator)
+        sol = solve!(integrator)
+        @test sol.retcode == expected_retcode
+        @test all(==(t0), rhs_ts)
+        @test all(==(t0), sol.t)
+
+        # A stop added afterwards is reached if the return code allows to continue.
+        tstop = t0 + tdir * 0.1
+        add_tstop!(integrator, tstop)
+        sol = solve!(integrator)
+        @test sol.retcode == expected_retcode
+        if expected_retcode == ReturnCode.Success
+            @test sol.t[end] == tstop
+            @test sol.u[end] ≈ exp(-(tstop - t0)) rtol = 1.0e-8
+        else
+            @test all(==(t0), rhs_ts)
+            @test all(==(t0), sol.t)
+        end
+
+        # Fresh initialization behaves the same.
+        empty!(rhs_ts)
+        integrator = init(prob, Tsit5(); callback = cb)
+        @test all(==(t0), rhs_ts)
+        add_tstop!(integrator, tstop)
+        sol = solve!(integrator)
+        @test sol.retcode == expected_retcode
+        if expected_retcode == ReturnCode.Success
+            @test sol.t[end] == tstop
+        else
+            @test all(==(t0), rhs_ts)
+        end
+    end
+end
