@@ -94,35 +94,17 @@ function loopheader!(integrator, step_completed = true)
     end
 
     # Accept or reject the step
-    accepted = false
+    accepted = _maybe_traced(false)
     if !step_completed
         if integrator.accept_step
             apply_step!(integrator, false)
-            accepted = true
+            accepted = _maybe_traced(true)
         else
             handle_step_rejection!(integrator)
         end
-    elseif integrator.iter > 0
-        if (!integrator.force_stepfail) &&
-                (
-                !integrator.opts.adaptive || integrator.accept_step ||
-                    isaposteriori(integrator.alg)
-            )
-            # ACCEPT
-            @SciMLMessage(
-                lazy"Step accepted: t = $(integrator.t), dt = $(integrator.dt), EEst = $(get_EEst(integrator))",
-                integrator.opts.verbose, :step_accepted
-            )
-            integrator.success_iter += 1
-            apply_step!(integrator)
-            accepted = true
-        elseif (
-                integrator.opts.adaptive && !integrator.accept_step &&
-                    !isaposteriori(integrator.alg)
-            ) ||
-                integrator.force_stepfail
-            # REJECT
-            handle_step_rejection!(integrator)
+    else
+        ReactantCore.@trace track_numbers = false if integrator.iter > 0
+            accepted = _accept_or_reject_step!(integrator)
         end
     end
 
@@ -130,11 +112,39 @@ function loopheader!(integrator, step_completed = true)
     choose_algorithm!(integrator, integrator.cache)
     fix_dt_at_bounds!(integrator)
     # `apply_step!` already recorded it for an accepted step, before shortening `dt`.
-    accepted || _set_dt_before_tstop!(integrator, integrator.dt)
+    ReactantCore.@trace track_numbers = false if !accepted
+        _set_dt_before_tstop!(integrator, integrator.dt)
+    end
     modify_dt_for_tstops!(integrator)
     shrink_noise_to_integrator_dt!(integrator)
     integrator.force_stepfail = false
     return nothing
+end
+
+function _accept_or_reject_step!(integrator)
+    accepted = _maybe_traced(false)
+    ReactantCore.@trace track_numbers = false if (!integrator.force_stepfail) &&
+            (
+            !integrator.opts.adaptive || integrator.accept_step ||
+                isaposteriori(integrator.alg)
+        )
+        # ACCEPT
+        @SciMLMessage(
+            lazy"Step accepted: t = $(integrator.t), dt = $(integrator.dt), EEst = $(get_EEst(integrator))",
+            integrator.opts.verbose, :step_accepted
+        )
+        integrator.success_iter += 1
+        apply_step!(integrator)
+        accepted = _maybe_traced(true)
+    elseif (
+            integrator.opts.adaptive && !integrator.accept_step &&
+                !isaposteriori(integrator.alg)
+        ) ||
+            integrator.force_stepfail
+        # REJECT
+        handle_step_rejection!(integrator)
+    end
+    return accepted
 end
 
 # Handles step rejection in loopheader: adjust dt, reject noise, and call post_step_reject!.
@@ -227,6 +237,41 @@ end
     return nothing
 end
 
+# Host path: always use the integrator's FSAL buffers (what `alg_cache` /
+# init wired). Calling `get_fsalfirstlast` here is wrong for caches whose
+# accessor allocates throwaways each call (ExpRK: `zero(cache.rtmp)`).
+#
+# Under Reactant compile, `_dealias_traced!` may break integrator↔cache aliasing
+# so `perform_step!` mutates cache fields while `integrator.fsalfirst` is a
+# detached copy. Resolve via `get_fsalfirstlast` once and accept those buffers
+# only when *both* are already owned by the cache (some caches return an owned
+# first buffer and a fresh last one); otherwise keep the integrator buffers.
+@inline function _cache_owns_buffer(cache, buf)
+    @inbounds for i in 1:nfields(cache)
+        getfield(cache, i) === buf && return true
+    end
+    return false
+end
+
+function _fsal_copy_buffers(integrator)
+    fsalfirst = integrator.fsalfirst
+    fsallast = integrator.fsallast
+    if !ReactantCore.within_compile()
+        return fsalfirst, fsallast
+    end
+    cache = integrator.cache
+    cache isa Union{CompositeCache, DefaultCache, OrdinaryDiffEqConstantCache} &&
+        return fsalfirst, fsallast
+    c_first, c_last = get_fsalfirstlast(cache, integrator.u)
+    if c_first === fsalfirst || c_last === fsallast
+        return fsalfirst, fsallast
+    end
+    if _cache_owns_buffer(cache, c_first) && _cache_owns_buffer(cache, c_last)
+        return c_first, c_last
+    end
+    return fsalfirst, fsallast
+end
+
 function update_fsal!(integrator, step_completed = true)
     if has_discontinuity(integrator) &&
             first_discontinuity(integrator) == integrator.tdir * integrator.t
@@ -244,7 +289,11 @@ function update_fsal!(integrator, step_completed = true)
             reset_fsal!(integrator)
         elseif step_completed
             if isinplace(integrator.sol.prob)
-                recursivecopy!(integrator.fsalfirst, integrator.fsallast)
+                fsalfirst, fsallast = _fsal_copy_buffers(integrator)
+                recursivecopy!(fsalfirst, fsallast)
+                if ReactantCore.within_compile() && fsalfirst !== integrator.fsalfirst
+                    recursivecopy!(integrator.fsalfirst, fsallast)
+                end
             else
                 integrator.fsalfirst = integrator.fsallast
             end
@@ -261,24 +310,66 @@ step failed while `adaptive` is `false`). Used by the iterator interface to deci
 whether to stop.
 """
 function last_step_failed(integrator::ODEIntegrator)
-    return integrator.last_stepfail && !integrator.opts.adaptive
+    return integrator.last_stepfail & !integrator.opts.adaptive
 end
+
+# `DiffEqBase.staged_check_error` evaluates the same conditions for compiled solves.
+SciMLBase.check_error(integrator::ODEIntegrator) = DiffEqBase.de_check_error(integrator)
+
+DiffEqBase.check_error_dt_below_time_eps(integrator::ODEIntegrator) =
+    dt_below_time_eps(integrator.dt, integrator.t)
+
+"""
+    dt_below_time_eps(dt, t) -> Bool
+
+Whether `abs(dt) <= abs(eps(t))` for a floating-point time `t`, and `false` for other time
+types. The Reactant extension adds the exact comparison for traced floating-point times.
+"""
+dt_below_time_eps(dt, t::AbstractFloat) = abs(dt) <= abs(eps(t))
+dt_below_time_eps(dt, t) = false
+
+"""
+    value_eps(x)
+
+`eps(x)`, the spacing of floating-point numbers at `x`. The Reactant extension gives a
+traced float `x` its spacing, where Reactant's `eps` returns `eps` of the type; a subnormal
+spacing becomes `floatmin`, since compiled code flushes subnormals to zero.
+"""
+value_eps(x) = eps(x)
+
+"""
+    tstop_tolerance(x)
+
+`100 * eps(x)`, the distance within which a step that would end short of the next tstop
+snaps to it. The Reactant extension gives a traced float `x` the same value where compiled
+arithmetic represents its spacing, and `floatmin` where the spacing is subnormal and flushes
+to zero.
+"""
+tstop_tolerance(x) = 100 * eps(x)
 
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators
 # (e.g. DDEIntegrator in DelayDiffEq.jl which doesn't have these fields)
 _get_next_step_tstop(integrator::ODEIntegrator) = integrator.next_step_tstop
 _get_next_step_tstop(integrator) = false
 
-function _set_tstop_flag!(integrator::ODEIntegrator, is_tstop::Bool, target = nothing)
+function _set_tstop_flag!(integrator::ODEIntegrator, is_tstop, target = nothing)
     integrator.next_step_tstop = is_tstop
-    if is_tstop && target !== nothing
-        integrator.tstop_target = target
+    if target !== nothing
+        integrator.tstop_target = ifelse(is_tstop, target, integrator.tstop_target)
     end
     return nothing
 end
-_set_tstop_flag!(integrator, is_tstop::Bool, target = nothing) = nothing
+_set_tstop_flag!(integrator, is_tstop, target = nothing) = nothing
 
 _get_tstop_target(integrator::ODEIntegrator) = integrator.tstop_target
+
+function step_to_tstop(dt, distance, tolerance)
+    ReactantCore.within_compile() || return min(dt, distance), dt + tolerance >= distance
+    # A remainder below `floatmin` flushes to zero, so it cannot be a step of its own.
+    step = ifelse(distance - dt < floatmin(typeof(distance)), distance, dt)
+    # Snapping moves `t` but not the state, so the gap must also be small next to the step.
+    return step, step + min(tolerance, step / 100) >= distance
+end
 
 # `modify_dt_for_tstops!` runs in both `apply_step!` and `loopheader!`, so by the time a step is
 # taken `dtpropose` already holds the shortened step; `dt_before_tstop` is recorded before either.
@@ -290,7 +381,8 @@ _set_dt_before_tstop!(integrator, dt) = nothing
 
 function _dt_shortened_for_tstop(integrator::ODEIntegrator)
     (
-        integrator.resume_dt_after_tstop && _get_next_step_tstop(integrator) &&
+        !ReactantCore.within_compile() &&
+            integrator.resume_dt_after_tstop && _get_next_step_tstop(integrator) &&
             !integrator.is_disco_step &&
             get_current_resumes_dt_after_tstop(integrator.alg, integrator.cache)
     ) || return nothing
@@ -317,46 +409,39 @@ function modify_dt_for_tstops!(integrator)
         # distance_to_tstop to within rounding still triggers the tstop
         # branch.  Without this, accumulated `t + dt + dt + …` can drift
         # just past the last tstop and produce a spurious micro-step.
-        tstop_tol = if integrator.t isa AbstractFloat && isfinite(tdir_tstop) &&
-                isfinite(integrator.t)
-            100 * eps(
-                float(
-                    max(abs(integrator.t), abs(tdir_tstop)) /
-                        oneunit(integrator.t)
-                )
-            ) * oneunit(integrator.t)
-        else
-            zero(distance_to_tstop)
+        # `100 * eps(mag)`, as in DelayDiffEq's sync check. `100 * eps(T) * mag`
+        # is larger near typical times and lets the tstop snap exceed
+        # DelayDiffEq's tolerance ("unexpected time discrepancy"). Taking `eps`
+        # of the unitless magnitude keeps the `oneunit` scaling for Unitful times.
+        tstop_tol = zero(distance_to_tstop)
+        if eltype(integrator.sol.prob.tspan) <: AbstractFloat
+            ReactantCore.@trace track_numbers = false if isfinite(tdir_tstop) & isfinite(integrator.t)
+                t_mag = max(abs(integrator.t), abs(tdir_tstop))
+                tstop_tol = tstop_tolerance(float(t_mag / oneunit(integrator.t))) *
+                    oneunit(integrator.t)
+            end
         end
 
         if integrator.opts.adaptive
             original_dt = abs(integrator.dt)
             integrator.dtpropose = integrator.tdir * original_dt
-            if original_dt + tstop_tol < distance_to_tstop
-                _set_tstop_flag!(integrator, false)
-            else
-                _set_tstop_flag!(
-                    integrator, true, integrator.tdir * tdir_tstop
+            step, is_tstop = step_to_tstop(original_dt, distance_to_tstop, tstop_tol)
+            _set_tstop_flag!(integrator, is_tstop, integrator.tdir * tdir_tstop)
+            integrator.dt = integrator.tdir * step
+        elseif integrator.dtchangeable
+            zero_dt = iszero(integrator.dtcache)
+            if integrator.force_stepfail
+                integrator.dt = ifelse(
+                    zero_dt, integrator.tdir * distance_to_tstop, integrator.dt
                 )
-            end
-            integrator.dt = integrator.tdir * min(original_dt, distance_to_tstop)
-        elseif iszero(integrator.dtcache) && integrator.dtchangeable
-            integrator.dt = integrator.tdir * distance_to_tstop
-            _set_tstop_flag!(
-                integrator, true, integrator.tdir * tdir_tstop
-            )
-        elseif integrator.dtchangeable && !integrator.force_stepfail
-            # always try to step! with dtcache, but lower if a tstop
-            # however, if force_stepfail then don't set to dtcache, and no tstop worry
-            if abs(integrator.dtcache) + tstop_tol < distance_to_tstop
-                _set_tstop_flag!(integrator, false)
+                is_tstop = zero_dt
             else
-                _set_tstop_flag!(
-                    integrator, true, integrator.tdir * tdir_tstop
-                )
+                original_dt = ifelse(zero_dt, distance_to_tstop, abs(integrator.dtcache))
+                step, is_tstop = step_to_tstop(original_dt, distance_to_tstop, tstop_tol)
+                integrator.dt = integrator.tdir * step
             end
-            integrator.dt = integrator.tdir *
-                min(abs(integrator.dtcache), distance_to_tstop)
+            integrator.dtpropose = ifelse(zero_dt, integrator.dt, integrator.dtpropose)
+            _set_tstop_flag!(integrator, is_tstop, integrator.tdir * tdir_tstop)
         else
             _set_tstop_flag!(integrator, false)
         end
@@ -738,43 +823,17 @@ function _loopfooter!(integrator, step_completed = true)
     elseif integrator.opts.adaptive
         q = stepsize_controller!(integrator, integrator.alg)
         integrator.isout = integrator.opts.isoutofdomain(integrator.u, integrator.p, ttmp)
-        integrator.accept_step = (
-            !integrator.isout &&
-                accept_step_controller(
-                integrator,
-                integrator.alg
-            )
-        ) ||
-            (
-            integrator.opts.force_dtmin &&
-                abs(integrator.dt) <= timedepentdtmin(integrator)
-        )
+        ReactantCore.@trace track_numbers = false if !integrator.isout
+            integrator.accept_step = accept_step_controller(integrator, integrator.alg)
+        else
+            integrator.accept_step = false
+        end
+        if integrator.opts.force_dtmin
+            integrator.accept_step = integrator.accept_step | (abs(integrator.dt) <= timedepentdtmin(integrator))
+        end
         finalize_step!(integrator, integrator.cache, integrator.accept_step)
-        if integrator.accept_step # Accept
-            increment_accept!(integrator.stats)
-            commit_step!(integrator, integrator.cache)
-            apply_solve_step_limiter!(integrator, ttmp)
-            integrator.last_stepfail = false
-            integrator.tprev = integrator.t
-
-            accepted_dt = integrator.dt
-            dt_before_tstop = _dt_shortened_for_tstop(integrator)
-            integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
-
-            dtnew = SciMLBase.value(
-                step_accept_controller!(
-                    integrator,
-                    integrator.alg,
-                    q
-                )
-            ) *
-                oneunit(integrator.dt)
-            if dt_before_tstop !== nothing
-                dtnew = _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
-            end
-            calc_dt_propose!(integrator, dtnew)
-            integrator.dt = accepted_dt
-            handle_callbacks!(integrator)
+        ReactantCore.@trace track_numbers = false if integrator.accept_step # Accept
+            _accept_step!(integrator, q, ttmp)
         else # Reject
             increment_reject!(integrator.stats)
         end
@@ -807,6 +866,34 @@ function _loopfooter!(integrator, step_completed = true)
         cur_eigen_est > integrator.stats.maxeig &&
             (integrator.stats.maxeig = cur_eigen_est)
     end
+    return nothing
+end
+
+function _accept_step!(integrator, q, ttmp)
+    increment_accept!(integrator.stats)
+    commit_step!(integrator, integrator.cache)
+    apply_solve_step_limiter!(integrator, ttmp)
+    integrator.last_stepfail = false
+    integrator.tprev = integrator.t
+
+    accepted_dt = integrator.dt
+    dt_before_tstop = _dt_shortened_for_tstop(integrator)
+    integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+
+    dtnew = SciMLBase.value(
+        step_accept_controller!(
+            integrator,
+            integrator.alg,
+            q
+        )
+    ) *
+        oneunit(integrator.dt)
+    if dt_before_tstop !== nothing
+        dtnew = _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
+    end
+    calc_dt_propose!(integrator, dtnew)
+    integrator.dt = accepted_dt
+    handle_callbacks!(integrator)
     return nothing
 end
 
@@ -870,6 +957,9 @@ handle_force_stepfail!(integrator) = post_newton_controller!(integrator, integra
 Increment the accepted-step counter `stats.naccept` by one.
 """
 function increment_accept!(stats)
+    # DEStats counters are plain `Int`; Reactant forbids mutating untraced fields
+    # inside `@trace if` (EnzymeAD/Reactant.jl#3271). Compiled solves strip stats.
+    ReactantCore.within_compile() && return nothing
     stats.naccept += 1
     return
 end
@@ -880,6 +970,7 @@ end
 Increment the rejected-step counter `stats.nreject` by one.
 """
 function increment_reject!(stats)
+    ReactantCore.within_compile() && return nothing
     stats.nreject += 1
     return
 end
@@ -1168,7 +1259,12 @@ Return the exact target when the current step is set to land on a time stop,
 or `proposed_time` otherwise. Endpoint stages can call this without consuming the stop.
 """
 function step_end_time(integrator, proposed_time)
-    return _get_next_step_tstop(integrator) ? _get_tstop_target(integrator) : proposed_time
+    ReactantCore.@trace track_numbers = false if _get_next_step_tstop(integrator)
+        tend = _get_tstop_target(integrator)
+    else
+        tend = proposed_time
+    end
+    return tend
 end
 
 function fixed_t_for_tstop_error!(integrator, ttmp)
@@ -1360,7 +1456,12 @@ function calc_dt_propose!(integrator, dtnew)
     else
         dtnew
     end
-    if integrator.opts.adaptive && integrator.t isa AbstractFloat && dtnew isa AbstractFloat
+    float_clock = if ReactantCore.within_compile()
+        eltype(integrator.sol.prob.tspan) <: AbstractFloat
+    else
+        integrator.t isa AbstractFloat && dtnew isa AbstractFloat
+    end
+    if integrator.opts.adaptive && float_clock
         # Use the same interval for the state update and the floating-point clock.
         # Otherwise, rounding t + dt can accumulate a drift in the integrated time.
         dtnew = integrator.tdir * abs(dtnew)
@@ -1404,18 +1505,19 @@ fix_dt_at_bounds!(integrator)
 ```
 """
 function fix_dt_at_bounds!(integrator)
-    if integrator.tdir > 0
-        integrator.dt = min(integrator.opts.dtmax, integrator.dt)
+    dtmin = timedepentdtmin(integrator)
+    dt, dtmax, tdir = integrator.dt, integrator.opts.dtmax, integrator.tdir
+    integrator.dt = if ReactantCore.within_compile()
+        ext = Base.get_extension(@__MODULE__, :OrdinaryDiffEqCoreReactantExt)
+        ext.clamp_timestep(clamp_timestep, dt, dtmin, dtmax, tdir)
     else
-        integrator.dt = max(integrator.opts.dtmax, integrator.dt)
-    end
-    dtmin = timedepentdtmin(integrator)  # always positive
-    if integrator.tdir > 0
-        integrator.dt = max(integrator.dt, dtmin)
-    else
-        integrator.dt = min(integrator.dt, -dtmin)
+        clamp_timestep(dt, dtmin, dtmax, tdir)
     end
     return nothing
+end
+
+function clamp_timestep(dt, dtmin, dtmax, tdir)
+    return tdir > 0 ? max(min(dtmax, dt), dtmin) : min(max(dtmax, dt), -dtmin)
 end
 
 """
