@@ -229,9 +229,13 @@ mutable struct ODEIntegrator{
     uprev2::uType
     duprev::duType
     tprev::tType
+    tspan_end::tType
+    saveat_active::Any
     alg::algType
     dtcache::tType
     dtchangeable::Bool
+    callback_finalization_started::Bool
+    callback_initialization_count::Int32
     dtpropose::tType
     tdir::tdirType
     eigen_est::eigenType

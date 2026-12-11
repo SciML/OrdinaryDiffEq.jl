@@ -87,7 +87,8 @@ isfirstcall(nlsolver::AbstractNLSolver) = nlsolver.cache.firstcall
 isfirststage(nlsolver::AbstractNLSolver) = nlsolver.cache.firststage
 setfirststage!(nlsolver::AbstractNLSolver, val::Bool) = setfirststage!(nlsolver.cache, val)
 function setfirststage!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, val::Bool)
-    return (nlcache.firststage = val)
+    nlcache.firststage = val
+    return
 end
 setfirststage!(::Any, val::Bool) = nothing
 """
@@ -103,6 +104,24 @@ no-op otherwise. Predictor and `W`-reuse logic may query the marker through
 """
 function markfirststage!(nlsolver::AbstractNLSolver)
     setfirststage!(nlsolver, true)
+    return nothing
+end
+
+"""
+    refactorize_next_solve!(nlsolver::AbstractNLSolver) -> Nothing
+
+Request a new `W` factorization on the next nonlinear solve. Call this when a
+stage coefficient changes or a failed step invalidates a cached factorization.
+Built-in solvers that cache `W` keep this request separate from the outcome of
+the previous solve and clear it after refreshing `W`.
+
+The fallback is a no-op. Custom solvers that reuse a factorization can
+specialize this hook to invalidate their own cache.
+"""
+refactorize_next_solve!(::AbstractNLSolver) = nothing
+
+function refactorize_next_solve!(nlsolver::NLSolver)
+    tracks_J_age(nlsolver) && (nlsolver.refactorize_W = true)
     return nothing
 end
 
