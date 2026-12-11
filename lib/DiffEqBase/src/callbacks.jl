@@ -188,8 +188,8 @@ end
 
 # `sign_at_zero` hook support. Each helper reads the hook from `callback`, in the same way that
 # `apply_callback!` reads `callback.affect!`. The type of the field is a type parameter of the
-# callback, so `hook === nothing` is known at compile time, and a callback without a hook
-# compiles to the same code as before. Do not pass the hook to a helper as a separate argument:
+# callback, so `hook === nothing` is known at compile time, and the hook code compiles away for
+# a callback without a hook. Do not pass the hook to a helper as a separate argument:
 # Julia does not specialize a method on a function argument that the method only passes on, and
 # each hook call is then a dynamic dispatch.
 
@@ -199,9 +199,14 @@ end
 end
 
 function _call_sign_hook(integrator, callback, abst, idx...)
+    return _sign_from_hook(_callback_state(integrator, callback, abst), integrator, callback, abst, idx...)
+end
+
+# The only function that calls the hook. `state` is what `_callback_state` returns at `abst`, so
+# that a `VectorContinuousCallback` can compute it once for all its entries.
+function _sign_from_hook(state, integrator, callback, abst, idx...)
     hook = _sign_at_zero(callback)
-    s = hook(_callback_state(integrator, callback, abst), abst, integrator, idx...)
-    return sign(s)
+    return sign(hook(state, abst, integrator, idx...))
 end
 
 """
@@ -228,16 +233,23 @@ the hook returns, in `signs`. Return `true` if the callback has a hook and an en
 """
 function _signs_at_zero!(signs, conditions, integrator, callback, abst)
     _sign_at_zero(callback) === nothing && return false
-    found = false
+    first_zero = 0
     for idx in 1:(callback.len)
+        if iszero(ArrayInterface.allowed_getindex(conditions, idx))
+            first_zero = idx
+            break
+        end
+    end
+    first_zero == 0 && return false
+    # One state for all the entries
+    state = _callback_state(integrator, callback, abst)
+    for idx in first_zero:(callback.len)
         c = ArrayInterface.allowed_getindex(conditions, idx)
         iszero(c) || continue
-        found = true
-        ArrayInterface.allowed_setindex!(
-            signs, _hook_sign(integrator, callback, abst, c, idx), idx
-        )
+        s = _sign_from_hook(state, integrator, callback, abst, idx)
+        ArrayInterface.allowed_setindex!(signs, oftype(sign(c), s), idx)
     end
-    return found
+    return true
 end
 
 """
@@ -257,15 +269,17 @@ end
 """
     _post_event_signs!(signs, fired, integrator, callback, in_band)
 
-For a `VectorContinuousCallback`, apply [`_post_event_sign`](@ref) to each entry that fired in
-the previous step (`fired`), and write the sign into `signs` where the hook gives one.
+The vector form of [`_post_event_sign`](@ref): for each entry that fired in the previous step
+(`fired`), write the sign that the hook gives at `tprev` into `signs`, unless it is `0`.
 """
 function _post_event_signs!(signs, fired, integrator, callback, in_band)
     (_sign_at_zero(callback) === nothing || !in_band) && return nothing
+    # One state for all the entries
+    state = _callback_state(integrator, callback, integrator.tprev)
     for idx in 1:(callback.len)
         fired[idx] || continue
-        s = _post_event_sign(integrator, callback, in_band, idx)
-        s === nothing || ArrayInterface.allowed_setindex!(signs, s, idx)
+        s = _sign_from_hook(state, integrator, callback, integrator.tprev, idx)
+        iszero(s) || ArrayInterface.allowed_setindex!(signs, s, idx)
     end
     return nothing
 end

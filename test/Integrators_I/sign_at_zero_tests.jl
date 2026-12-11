@@ -4,8 +4,9 @@ import DiffEqBase
 # Tests for the `sign_at_zero` hook of `ContinuousCallback` and `VectorContinuousCallback`.
 #
 # Without a hook, a condition that is exactly 0 has a sign of 0, and a sign of 0 never starts
-# an event. So a crossing that starts from exactly 0 is not detected. Each case below shows
-# the miss without the hook (as `@test_broken`) and the detection with the hook.
+# an event. So a crossing that starts from exactly 0 is not detected. Each case below asserts
+# the miss without the hook (today's behaviour, which stays the default) and the detection
+# with the hook.
 
 const ALGS = (Tsit5(), Rodas5P())
 const KINDS = (:cc, :vcc)
@@ -67,7 +68,7 @@ end
 
     sol, collisions = run(nothing)
     @test SciMLBase.successful_retcode(sol)
-    @test_broken length(collisions) == 1              # missed: the gap starts at exactly 0
+    @test isempty(collisions)                         # missed: the gap starts at exactly 0
 
     sol, collisions = run((u, t, integrator) -> 1)
     @test SciMLBase.successful_retcode(sol)
@@ -80,8 +81,7 @@ end
 @testset "Case 2: bouncing ball past its Zeno time, $kind, $(nameof(typeof(alg)))" for kind in KINDS, alg in ALGS
     # The affect writes x = 0 exactly and reverses the velocity. When the impact speed is
     # below `vrest`, the ball comes to rest: x = 0, v = 0, and gravity is off (p[1] = 1).
-    # The floor is impenetrable, so the hook puts a ball at x == 0 on the positive side
-    # unless it is below the floor and still sinking.
+    # The floor is impenetrable, so the hook puts a ball at x == 0 on the positive side.
     e, g, vrest = 0.8, 9.81, 0.05
     t1 = sqrt(2 / g)
     zeno_time = t1 + 2t1 * e / (1 - e)
@@ -109,7 +109,7 @@ end
         sol = solve(prob, alg; callback = cb, TOL...)
         return sol, bounces
     end
-    ball_side(u, t, integrator) = u[1] < 0 && u[2] < 0 ? -1 : 1
+    ball_side(u, t, integrator) = 1
     no_fall_through(sol) = minimum(u -> u[1], sol.u) ≥ -1.0e-8
     function test_at_rest(sol, bounces)
         @test SciMLBase.successful_retcode(sol)
@@ -125,7 +125,7 @@ end
     # `repeat_nudge = 0` without the hook: after a bounce the condition is exactly 0, so the
     # step after it has no sign, and a short bounce inside that step is missed.
     sol, bounces = run(nothing; repeat_nudge = 0)
-    @test_broken no_fall_through(sol)
+    @test !no_fall_through(sol)
 
     sol, bounces = run(ball_side; repeat_nudge = 0)
     test_at_rest(sol, bounces)
@@ -154,7 +154,7 @@ end
     level_side(u, t, integrator) = integrator.p[1] > 0 ? -1 : 1
 
     sol, closes = run(nothing)
-    @test_broken length(closes) == 1                  # missed: the level starts at the threshold
+    @test isempty(closes)                             # missed: the level starts at the threshold
     @test sol.u[end][1] ≈ threshold + 2.0             # and the tank fills for the whole run
 
     sol, closes = run(level_side)
@@ -196,7 +196,7 @@ end
 
     sol, clamps, releases = run(nothing)
     @test clamps ≈ [0.5]
-    @test_broken length(releases) == 1                # missed: the state starts at the limit
+    @test isempty(releases)                           # missed: the state starts at the limit
 
     sol, clamps, releases = run(limit_side)
     @test SciMLBase.successful_retcode(sol)
@@ -225,7 +225,7 @@ end
     slip_side(u, t, integrator) = integrator.p[2] == 1 ? 1 : -1
 
     sol, starts = run(nothing)
-    @test_broken length(starts) == 1                  # missed: the speed starts at exactly 0
+    @test isempty(starts)                             # missed: the speed starts at exactly 0
 
     sol, starts = run(slip_side)
     @test SciMLBase.successful_retcode(sol)
@@ -350,7 +350,10 @@ end
 
     sol, collisions = run(nothing)
     @test SciMLBase.successful_retcode(sol)
-    @test_broken length(collisions) == n              # missed: the wall gap starts at exactly 0
+    # Missed: the wall gap starts at exactly 0, so only the first collision fires, and the
+    # small block goes through the wall
+    @test length(collisions) == 1
+    @test sol.u[end][1] < 0
 
     sol, collisions = run((u, t, integrator) -> 1)
     @test SciMLBase.successful_retcode(sol)
@@ -388,10 +391,10 @@ end
 find_callback_allocs(integrator, cb) = @allocations DiffEqBase.find_callback_time(integrator, cb, 1)
 
 @testset "No allocations with a hook, $kind, $(nameof(typeof(alg)))" for kind in KINDS, alg in ALGS
-    # The hook helpers in DiffEqBase only pass the hook on to other functions. Julia does not
-    # specialize a method on a function argument that the method does not call, so if the
-    # helpers do not have a type parameter for the hook, each hook call is a dynamic dispatch,
-    # and a `VectorContinuousCallback` allocates in the step after an event.
+    # Julia does not specialize a method on a function argument that the method only passes
+    # on. So if a hook helper in DiffEqBase gets the hook as a separate argument, in place of
+    # reading it from the callback, each hook call is a dynamic dispatch, and a
+    # `VectorContinuousCallback` allocates in the step after an event.
     cb = make_callback(
         kind, (u, t, integrator) -> u[1], integrator -> nothing, integrator -> nothing;
         hook = (u, t, integrator) -> u[2] >= 0 ? 1 : -1
@@ -420,7 +423,7 @@ find_callback_allocs(integrator, cb) = @allocations DiffEqBase.find_callback_tim
     @test find_callback_allocs(integrator, cb) == 0
 end
 
-@testset "Default is unchanged: no hook field use without a hook" begin
+@testset "The default hook is `nothing`" begin
     cb = ContinuousCallback((u, t, integrator) -> u[1], identity)
     @test cb.sign_at_zero === nothing
     vcb = VectorContinuousCallback((out, u, t, integrator) -> nothing, (integrator, ev) -> nothing, 2)
