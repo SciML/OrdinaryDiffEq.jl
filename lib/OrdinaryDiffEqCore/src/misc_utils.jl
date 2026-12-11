@@ -36,8 +36,6 @@ macro cache(expr)
     end
 end
 
-# Nest one layer of value in order to get rid of possible Dual{Complex} or Complex{Dual} issues
-# value should recurse for anything else.
 """
     constvalue(x)
 
@@ -46,13 +44,60 @@ numeric value, taking the real part for `Complex` so that a scalar constant can 
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
 """
 function constvalue(::Type{T}) where {T}
-    _T = SciMLBase.value(T)
-    return _T <: Complex ? SciMLBase.value(real(_T)) : SciMLBase.value(_T)
+    V = SciMLBase.value(T)
+    R = V <: Complex ? real(V) : V
+    return R === T ? T : constvalue(R)
 end
 function constvalue(x)
     _x = SciMLBase.value(x)
     return _x isa Complex ? SciMLBase.value(real(_x)) : SciMLBase.value(_x)
 end
+
+"""
+    eigen_est_from_stages(k, kprev, g, gprev)
+
+Estimate the magnitude of the dominant eigenvalue as `maxᵢ |(kᵢ - kprevᵢ) / (gᵢ - gprevᵢ)|`,
+where `k`, `kprev` are the derivatives at the stage values `g`, `gprev`. This is a
+componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hairer & Wanner,
+Solving Ordinary Differential Equations II, Section IV.2.
+
+A component contributes zero if both differences are zero, and infinity if only
+`gᵢ - gprevᵢ` is zero.
+
+With ForwardDiff dual numbers, the stages are those of the forward sensitivity system, and
+the estimate is that of the sensitivity system written out by hand: the value and each
+partial of a component are separate components. For nested dual numbers, this applies
+recursively to each layer.
+"""
+function eigen_est_from_stages(k, kprev, g, gprev)
+    T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
+    return _eigen_est_from_stages(T, k, kprev, g, gprev)
+end
+
+function _eigen_est_from_stages(::Type{T}, k, kprev, g, gprev) where {T}
+    bc = Broadcast.instantiate(
+        Broadcast.broadcasted((x...) -> _component_quotient(T, x...), k, kprev, g, gprev)
+    )
+    init = zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
+    return maximum(bc; init)
+end
+
+# Quotient of a component with numbers of type `T`. The ForwardDiff extension adds methods for
+# dual numbers.
+_component_quotient(::Type, k, kprev, g, gprev) = _eigen_est_quotient(k, kprev, g, gprev)
+
+function _eigen_est_quotient(k, kprev, g, gprev)
+    Δk = abs(_value(k) - _value(kprev))
+    Δg = abs(_value(g) - _value(gprev))
+    return _eigen_est_quotient(Δk, Δg)
+end
+function _eigen_est_quotient(Δk, Δg)
+    return iszero(Δk) && iszero(Δg) ? zero(Δk / oneunit(Δg)) : Δk / Δg
+end
+
+# `SciMLBase.value` does not strip `Complex{<:Dual}`
+_value(x) = SciMLBase.value(x)
+_value(x::Complex) = complex(SciMLBase.value(real(x)), SciMLBase.value(imag(x)))
 
 """
     diffdir(integrator) -> Int
