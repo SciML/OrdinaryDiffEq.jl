@@ -180,7 +180,7 @@ for (Alg, Cache) in [
 end
 
 """
-    _cached_ishermitian(f) -> Union{Bool,Nothing}
+    _cached_ishermitian(f) -> Union{Bool, Nothing}
 
 Symmetry of the ExpRK linear operator, or `nothing` when it cannot safely be cached.
 
