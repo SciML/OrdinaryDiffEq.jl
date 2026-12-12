@@ -49,7 +49,12 @@ end
 @testset "Re-exported SciMLBase API follows real OrdinaryDiffEq usage" begin
     repo_dir = joinpath(@__DIR__, "..", "..")
 
-    documented = documented_names(eachline(joinpath(repo_dir, "docs", "src", "api", "reexports.md")))
+    documented = Symbol[]
+    for line in eachline(joinpath(repo_dir, "docs", "src", "api", "reexports.md"))
+        # Runic indents continuation lines inside the ```julia blocks, so allow leading whitespace.
+        occursin(r"^\s*[A-Za-z_][A-Za-z0-9_!]*(?:, [A-Za-z_][A-Za-z0-9_!]*)*,?$", line) || continue
+        append!(documented, Symbol.(filter(!isempty, strip.(split(line, ",")))))
+    end
     @test allunique(documented)
     @test length(documented) > 50
 
