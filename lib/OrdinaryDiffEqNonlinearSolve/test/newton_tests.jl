@@ -1,5 +1,6 @@
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 using OrdinaryDiffEqCore
+using OrdinaryDiffEqBDF: DImplicitEuler
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
 using DiffEqBase
@@ -17,6 +18,28 @@ for prob in (prob_ode_lorenz, prob_ode_orego)
     )
     @test sol2.retcode == SciMLBase.ReturnCode.Success
     @test sol2.stats.nf <= sol1.stats.nf + 20
+end
+
+@testset "Out-of-place Newton line search" begin
+    dt = 0.1
+    tspan = (0.0, dt)
+    nlsolve = NLNewton(relax = BackTracking())
+
+    @testset "ImplicitEuler ODE" begin
+        prob = ODEProblem((u, p, t) -> -u, 1.0, tspan)
+        sol = solve(prob, ImplicitEuler(; nlsolve); dt, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == dt
+        @test sol.u[end] ≈ 1 / (1 + dt)
+    end
+
+    @testset "DImplicitEuler DAE" begin
+        prob = SciMLBase.DAEProblem((du, u, p, t) -> -u - du, [-1.0], [1.0], tspan)
+        sol = solve(prob, DImplicitEuler(; nlsolve); dt, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == dt
+        @test only(sol.u[end]) ≈ 1 / (1 + dt)
+    end
 end
 
 
