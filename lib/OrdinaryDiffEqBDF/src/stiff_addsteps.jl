@@ -68,7 +68,7 @@ function _ode_addsteps!(
 end
 
 ####################################################################
-# FBDF / DFBDF: Rebuild Chebyshev-resampled interpolation data
+# FBDF / DFBDF / MOOSE234: Rebuild Chebyshev-resampled interpolation data
 #
 # Layout: k has max_order+1 samples at fixed Chebyshev reference nodes.
 # The polynomial goes through `cache.ndense` points, as in the step itself.
@@ -81,10 +81,12 @@ end
 #   2. Resampling at fixed Chebyshev nodes via _resample_at_chebyshev!
 ####################################################################
 
+needs_step_limiter_interpolation_refresh(::MOOSE234) = true
+
 # FBDF/DFBDF ConstantCache: out-of-place k entries
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
-        cache::Union{FBDFConstantCache, DFBDFConstantCache},
+        cache::Union{FBDFConstantCache, DFBDFConstantCache, MOOSE234ConstantCache},
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
@@ -107,7 +109,7 @@ end
 # FBDF/DFBDF Cache: in-place k entries (pre-allocated arrays)
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
-        cache::Union{FBDFCache, DFBDFCache},
+        cache::Union{FBDFCache, DFBDFCache, MOOSE234Cache},
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
