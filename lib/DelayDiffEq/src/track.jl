@@ -30,6 +30,12 @@ function track_propagated_discontinuities!(integrator::DDEIntegrator)
             # estimate time point of discontinuity
             t = discontinuity_time(integrator, lag, T, interval)
 
+            # a root at the step start is the discontinuity just handled; as a tstop it gives
+            # dt = 0 (same 10eps window as the coalescing in `handle_discontinuities!`)
+            if t isa AbstractFloat && abs(t - integrator.t) < 10eps(integrator.t)
+                continue
+            end
+
             # add new discontinuity of correct order at the estimated time point
             if integrator.sol.prob.neutral
                 d = Discontinuity(integrator.tdir * t, discontinuity.order)
@@ -67,11 +73,12 @@ function discontinuity_function(integrator::DDEIntegrator, lag::L, T, t) where {
     tmp = get_tmp_cache(integrator)
     cache = tmp === nothing ? nothing : first(tmp)
 
-    # estimate state at the given time
+    # dense output of the rejected step: Θ from its start `integrator.t`, not from `tprev`
+    Θ = (t - integrator.t) / integrator.dt
     if cache === nothing
-        ut = integrator(t, Val{0})
+        ut = OrdinaryDiffEqCore.ode_interpolant(Θ, integrator, nothing, Val{0})
     else
-        integrator(cache, t, Val{0})
+        OrdinaryDiffEqCore.ode_interpolant!(cache, Θ, integrator, nothing, Val{0})
         ut = cache
     end
 
