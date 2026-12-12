@@ -219,12 +219,73 @@ end
 # rather than inside each `perform_step!` keeps a single application point and
 # avoids double application when a method borrows another's `perform_step!` (e.g.
 # multistep startup steps). A non-trivial step limiter can modify the endpoint, so
-# the FSAL derivative must be refreshed before the next step.
+# the FSAL derivative must be refreshed before the next step. Returns the
+# unlimited endpoint if the dense output needs it, and `nothing` otherwise.
 @inline function apply_solve_step_limiter!(integrator, t)
     step_limiter! = integrator.opts.step_limiter!
+    step_limiter! === trivial_limiter! && return nothing
+    unlimited = integrator.opts.calck &&
+        dense_endpoint_weights(_active_cache(integrator.cache), integrator.k, integrator.dt) !==
+        nothing ? recursivecopy(integrator.u) : nothing
     step_limiter!(integrator.u, integrator, integrator.p, t)
-    step_limiter! !== trivial_limiter! && (integrator.reeval_fsal = true)
+    integrator.reeval_fsal = true
+    return unlimited
+end
+
+_active_cache(cache) = cache
+_active_cache(cache::CompositeCache) = cache.caches[cache.current]
+function _active_cache(cache::DefaultCache)
+    return getfield(cache, (:cache1, :cache2, :cache3, :cache4, :cache5, :cache6)[cache.current])
+end
+
+# Separate from the limiter call because some methods only store their dense data
+# in `step_accept_controller!`.
+shift_limited_dense_output!(integrator, ::Nothing) = nothing
+function shift_limited_dense_output!(integrator, unlimited)
+    cache = _active_cache(integrator.cache)
+    Δ = @.. integrator.u - unlimited
+    add_to_stages!(integrator, Δ, dense_endpoint_weights(cache, integrator.k, integrator.dt), cache)
+    return pin_dense_startpoint!(integrator, cache)
+end
+
+# `iszero(Δ)` leaves the stages untouched, so a state-preserving limiter has no effect
+function add_to_stages!(integrator, Δ, weights, cache)
+    all(iszero, Δ) && return nothing
+    for (i, w) in enumerate(weights)
+        iszero(w) || _add_to_stage!(integrator.k, i, w, Δ, cache)
+    end
     return nothing
+end
+
+function pin_dense_startpoint!(integrator, cache)
+    weights = dense_startpoint_weights(cache, integrator.k, integrator.dt)
+    weights === nothing && return nothing
+    interpolated = integrator(integrator.tprev)
+    Δ = @.. integrator.uprev - interpolated
+    return add_to_stages!(integrator, Δ, weights, cache)
+end
+
+function _add_to_stage!(k, i, w, Δ, ::OrdinaryDiffEqMutableCache)
+    ki = k[i]
+    @.. broadcast = false ki = ki + w * Δ
+    return nothing
+end
+# out-of-place stages may alias solver history, so they are replaced, not mutated
+function _add_to_stage!(k, i, w, Δ, ::OrdinaryDiffEqConstantCache)
+    k[i] = @.. k[i] + w * Δ
+    return nothing
+end
+
+# A rebuild that ignores `u` drops the limiter's change to the endpoint.
+function restore_limited_dense_output!(integrator)
+    (integrator.opts.step_limiter! === trivial_limiter! || iszero(integrator.dt)) &&
+        return nothing
+    cache = _active_cache(integrator.cache)
+    addsteps_ignores_endpoint(cache) || return nothing
+    interpolated = integrator(integrator.t)
+    Δ = @.. integrator.u - interpolated
+    add_to_stages!(integrator, Δ, dense_endpoint_weights(cache, integrator.k, integrator.dt), cache)
+    return pin_dense_startpoint!(integrator, cache)
 end
 
 function update_fsal!(integrator, step_completed = true)
@@ -753,7 +814,7 @@ function _loopfooter!(integrator, step_completed = true)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
             commit_step!(integrator, integrator.cache)
-            apply_solve_step_limiter!(integrator, ttmp)
+            unlimited = apply_solve_step_limiter!(integrator, ttmp)
             integrator.last_stepfail = false
             integrator.tprev = integrator.t
 
@@ -774,6 +835,7 @@ function _loopfooter!(integrator, step_completed = true)
             end
             calc_dt_propose!(integrator, dtnew)
             integrator.dt = accepted_dt
+            shift_limited_dense_output!(integrator, unlimited)
             handle_callbacks!(integrator)
         else # Reject
             increment_reject!(integrator.stats)
@@ -782,12 +844,13 @@ function _loopfooter!(integrator, step_completed = true)
         finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
         commit_step!(integrator, integrator.cache)
-        apply_solve_step_limiter!(integrator, ttmp)
+        unlimited = apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
         integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
+        shift_limited_dense_output!(integrator, unlimited)
         handle_callbacks!(integrator)
     end
     if integrator.opts.progress && integrator.iter % integrator.opts.progress_steps == 0

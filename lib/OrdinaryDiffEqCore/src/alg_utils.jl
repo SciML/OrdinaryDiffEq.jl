@@ -127,6 +127,42 @@ Return whether `alg` provides a special interpolant for its stiff branch
 has_stiff_interpolation(alg) = false
 
 """
+    dense_endpoint_weights(cache, k, dt) -> weights or nothing
+
+Describe how to move the endpoint of the current step's dense output when the
+interpolant takes it from the stages `k` rather than only from `u`. Adding
+`weights[i] * Δ` to `k[i]` for every `i` must add `Θ * Δ` to the interpolant on
+`Θ ∈ [0, 1]`. This is applied when the solve-level `step_limiter` changes an
+accepted state by `Δ`.
+
+The default `nothing` is for interpolants whose endpoint follows `u`, such as the
+Hermite interpolant.
+"""
+dense_endpoint_weights(cache, k, dt) = nothing
+
+"""
+    dense_startpoint_weights(cache, k, dt) -> weights or nothing
+
+Companion of [`dense_endpoint_weights`](@ref) for interpolants that also take the
+start of the step from the stages `k`, from solver history that the solve-level
+`step_limiter` does not modify. Adding `weights[i] * Δ` to `k[i]` must add
+`(1 - Θ) * Δ` to the interpolant. Defaults to `nothing`, which means that the
+interpolant starts at `uprev`.
+"""
+dense_startpoint_weights(cache, k, dt) = nothing
+
+"""
+    addsteps_ignores_endpoint(cache) -> Bool
+
+Return whether rebuilding the stages with `_ode_addsteps!` after a step is
+truncated (for example by a `ContinuousCallback`) does not read the endpoint `u`.
+Such caches must also define [`dense_endpoint_weights`](@ref), which is used to
+restore the endpoint after the rebuild when a `step_limiter` is set. Defaults to
+`false`.
+"""
+addsteps_ignores_endpoint(cache) = false
+
+"""
     get_current_has_stiff_interpolation(alg, cache) -> Bool
 
 `has_stiff_interpolation` for the algorithm that is currently active, which for a

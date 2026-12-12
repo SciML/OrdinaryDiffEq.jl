@@ -86,6 +86,7 @@ function SciMLBase.reeval_internals_due_to_modification!(
         # Force them to be recomputed; lazy interpolants build them on demand.
         force_calc_end = !SciMLBase.has_lazy_interpolation(alg)
         ode_addsteps!(integrator, integrator.f, true, false, force_calc_end)
+        restore_limited_dense_output!(integrator)
     end
 
     integrator.derivative_discontinuity = false

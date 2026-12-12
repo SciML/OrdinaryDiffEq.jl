@@ -3,6 +3,14 @@ const QNDF_CACHES = Union{QNDFConstantCache, QNDFCache}
 const FBDF_CACHES = Union{FBDFConstantCache, FBDFCache, DFBDFConstantCache, DFBDFCache}
 const BDF_CACHES_WITH_INTERPOLATIONS = Union{QNDF_CACHES, FBDF_CACHES}
 
+# p(Θ) = y₁ + (Θ - 1) k[1] + …, and y₁ already holds the new endpoint
+OrdinaryDiffEqCore.dense_endpoint_weights(::QNDF_CACHES, k, dt) = (true,)
+
+# k holds the polynomial at the Chebyshev nodes; at least two represent a line
+function OrdinaryDiffEqCore.dense_endpoint_weights(::FBDF_CACHES, k, dt)
+    return _CHEB_NODES[max(_bdf_active_order(k), 2)]
+end
+
 ### Fallbacks to capture unsupported derivative orders
 function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
@@ -809,6 +817,11 @@ const NORDSIECK_CACHES = Union{
     NordsieckBDFCache, NordsieckBDFConstantCache,
     DNordsieckBDFCache, DNordsieckBDFConstantCache,
 }
+
+# p = k[1] + s k[2] + … with s = Θ - 1
+OrdinaryDiffEqCore.dense_endpoint_weights(::NORDSIECK_CACHES, k, dt) = (true, true)
+OrdinaryDiffEqCore.dense_startpoint_weights(::NORDSIECK_CACHES, k, dt) = (false, -1)
+OrdinaryDiffEqCore.addsteps_ignores_endpoint(::NORDSIECK_CACHES) = true
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::NORDSIECK_CACHES,
