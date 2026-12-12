@@ -1,9 +1,11 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, DiffEqDevTools, Test, LinearAlgebra, LinearSolve, ADTypes
+using ArrayInterface: aos_to_soa
 using RecursiveArrayTools: ArrayPartition
 import ODEProblemLibrary: prob_ode_linear,
     prob_ode_2Dlinear,
     prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear
 import LinearSolve
+import ForwardDiff, ReverseDiff
 
 if isempty(VERSION.prerelease)
     using Enzyme
@@ -814,4 +816,37 @@ end
     @test sol_uniform.u[end][1] ≈ -1.0 atol = 1.0e-6
     @test sol_uniform.u[end][1] ≈ sol_diagonal.u[end][1] atol = 1.0e-6
     @test sol_uniform_iip.u[end][1] ≈ sol_uniform.u[end][1] atol = 1.0e-6
+end
+
+@testset "OOP Rosenbrock preserves ReverseDiff tracked states" begin
+    tracked_f(u, p, t) = aos_to_soa([u[2], -p[1]])
+
+    function tracked_loss(x)
+        prob = ODEProblem{false}(tracked_f, x[1:2], (0.0, 0.2), x[3:3])
+        integrator = init(
+            prob, Rosenbrock23(autodiff = AutoFiniteDiff());
+            abstol = 1.0e-10, reltol = 1.0e-10, save_everystep = false
+        )
+        sol = solve!(integrator)
+        return sum(sol.u[end])
+    end
+
+    gradient = ReverseDiff.gradient(tracked_loss, [1.0, 0.0, 9.81])
+    @test gradient ≈ [1.0, 1.2, -0.22]
+end
+
+@testset "OOP stage solves with a real W and wider state eltype: $(nameof(typeof(alg)))" for alg in
+    (Rosenbrock23(), Rosenbrock32(), Rodas5P())
+
+    A = [-1.0 0.0; 0.0 -2.0]
+    func = ODEFunction{false}(
+        (u, p, t) -> A * u; jac = (u, p, t) -> A, tgrad = (u, p, t) -> zero(u)
+    )
+    final_state(u0) = solve(
+        ODEProblem(func, u0, (0.0, 1.0)), alg; abstol = 1.0e-10, reltol = 1.0e-10
+    ).u[end]
+
+    u0 = [1.0 + 1.0im, 2.0 - 1.0im]
+    @test final_state(u0) ≈ exp(A) * u0 rtol = 1.0e-6
+    @test ForwardDiff.jacobian(final_state, [1.0, 2.0]) ≈ exp(A) rtol = 1.0e-6
 end

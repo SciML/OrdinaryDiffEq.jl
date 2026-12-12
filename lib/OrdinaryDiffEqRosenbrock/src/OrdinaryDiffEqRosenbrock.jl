@@ -28,7 +28,15 @@ import DifferentiationInterface as DI
 import LinearSolve
 import ForwardDiff
 using FiniteDiff: FiniteDiff
-using LinearAlgebra: mul!, I, norm, lu, UniformScaling
+using LinearAlgebra: mul!, I, norm, lu, UniformScaling, Factorization
+
+@inline _rosenbrock_lsolve(W, rhs) = W \ rhs
+# ReverseDiff on Julia 1.10 can widen a stage RHS to a `Real` value type, for which
+# `\` picks an integer element type. Other element types must reach `\` unconverted.
+@inline function _rosenbrock_lsolve(W::Factorization, rhs::AbstractArray)
+    constvalue(eltype(rhs)) === Real || return W \ rhs
+    return W \ map(x -> x * one(eltype(W)), rhs)
+end
 using ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff
 using SciMLBase: @def, LinearAliasSpecifier
 import OrdinaryDiffEqCore, OrdinaryDiffEqDifferentiation
