@@ -406,6 +406,7 @@ end
         dtType,
         EEstType,
         gammaType,
+        uType,
     } <: OrdinaryDiffEqConstantCache
     nlsolver::N
     U::UType
@@ -422,6 +423,7 @@ end
     EEst1::EEstType #Error Estimator for k-1 order
     EEst2::EEstType #Error Estimator for k+1 order
     γₖ::gammaType
+    dense_endpoint::uType
 end
 
 function alg_cache(
@@ -463,7 +465,7 @@ function alg_cache(
 
     return QNDFConstantCache(
         nlsolver, U, R, RU, D, prevD, 1, 1, Val(max_order), dtprev, 0, 0, EEst1,
-        EEst2, γₖ
+        EEst2, γₖ, copy(u)
     )
 end
 
@@ -502,6 +504,7 @@ end
     atmpm1::uNoUnitsType
     atmpp1::uNoUnitsType
     dense::Vector{uType}
+    dense_endpoint::uType
     step_limiter!::StepLimiter
 end
 
@@ -556,7 +559,7 @@ function alg_cache(
     return QNDFCache(
         u, uprev, fsalfirst, dd, utilde, utildem1, utildep1, ϕ, u₀, nlsolver, U, R, RU,
         D, Dtmp, tmp2, prevD, 1, 1, Val(max_order), dtprev, 0, 0, EEst1, EEst2, γₖ, atmp,
-        atmpm1, atmpp1, dense, alg.step_limiter!
+        atmpm1, atmpp1, dense, zero(u), alg.step_limiter!
     )
 end
 

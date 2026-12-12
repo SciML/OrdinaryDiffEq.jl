@@ -13,17 +13,50 @@
 ####################################################################
 # QNDF: Rebuild backward differences for interpolation
 #
-# Layout: k[1..max_order] = backward differences D[j]
-# Interpolation: p(Θ) = y₁ + Σ φ_j(Θ-1) * k[j]
-# where y₁ = u (step endpoint).
+# Layout: k[1..max_order] = backward differences D[j] on the grid of the
+# completed step, of length h = cache.dtprev:
+#     p(Θ) = y_h + Σ_{m=1}^{order} φ_m(Θ-1) D[m],   Θ = (t - tprev) / h,
+# with y_h = uprev + D[1] the end of the completed step and
+# φ_m(σ) = σ (σ+1) ⋯ (σ+m-1) / m!.
 #
-# After a callback truncates the step and modifies u, we rebuild k
-# using the cache's D matrix for higher-order accuracy. The first
-# difference k[1] is updated to u - uprev so that the interpolant
-# passes through the correct endpoints; higher differences D[j≥2]
-# are preserved from the completed step.
+# A callback truncates the step to dt = θ h (θ = dt / h). The interpolant
+# over the truncated step is the same polynomial in Θ' = (t - tprev) / dt,
+# p(θ Θ'), whose backward differences on the grid of spacing dt ending at
+# the new endpoint are
+#     k[j] = Σ_{i=0}^{j} (-1)^i C(j, i) p(θ (1 - i))
+#          = Σ_{m=j}^{order} T(θ, m, j) D[m],
+#     T(θ, m, j) = Σ_{i=0}^{j} (-1)^i C(j, i) φ_m(θ (1 - i) - 1)
+# (the j-th difference of a polynomial of degree m < j vanishes; T = I at
+# θ = 1). For j = 1, use the derivative at the start of the completed step
+# and the higher rebased differences. This groups the terms that can cancel
+# independently of θ, since φ'_m(-1) = -1 / (m * (m - 1)) for m ≥ 2.
 ####################################################################
 
+# φ_m(σ) = σ (σ+1) ⋯ (σ+m-1) / m!
+function _qndf_phi(σ, m)
+    φ = one(σ)
+    for j in 1:m
+        φ *= (σ + j - 1) / j
+    end
+    return φ
+end
+
+# The coefficient of D[m] in the j-th backward difference of the step truncated to
+# θ of the completed one, T(θ, m, j)
+function _qndf_rebase_coefficient(θ, m, j)
+    j == 0 && return _qndf_phi(θ - 1, m)
+    m == j && return θ^j
+
+    # Expand the next Newton factor using s*φ_j(s) = (j+1)*φ_{j+1}(s) - j*φ_j(s).
+    # Both terms then carry θ^j, even when the event is close to the step's start.
+    same_order = (m - j - 1) + (j - 1) * (1 - θ)
+    return (
+        same_order * _qndf_rebase_coefficient(θ, m - 1, j) +
+            θ * j * _qndf_rebase_coefficient(θ, m - 1, j - 1)
+    ) / m
+end
+
+# The accept controller may already have chosen a different order for the next step.
 # QNDF ConstantCache: out-of-place k entries
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
@@ -32,18 +65,28 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, order) = cache
-    for j in eachindex(k)
-        if j == 1
-            # First difference must match new endpoints: k[1] = u - uprev
-            k[j] = u isa Number ? (u - uprev) : @.. u - uprev
-        elseif j <= order
-            # Preserve higher-order differences from the completed step
-            k[j] = D[j]
-        else
-            k[j] = zero(u)
+    (; D, prevorder, dtprev, dense_endpoint) = cache
+    θ = dt / dtprev
+    for j in 2:length(k)
+        kj = zero(u)
+        for m in j:prevorder
+            c = _qndf_rebase_coefficient(θ, m, j)
+            kj = @.. kj + c * D[m]
         end
+        k[j] = kj
     end
+    start_slope = D[1]
+    for m in 2:prevorder
+        start_slope = @.. start_slope - D[m] / (m * (m - 1))
+    end
+    delta = @.. θ * start_slope
+    for m in 2:prevorder
+        delta = @.. delta + k[m] / (m * (m - 1))
+    end
+    expected = _ode_interpolant(
+        θ, dtprev, uprev, dense_endpoint, view(D, 1:prevorder), cache, nothing, Val{0}, nothing
+    )
+    k[1] = @.. ifelse(u == expected, delta, u - uprev)
     return nothing
 end
 
@@ -55,15 +98,27 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; D, order) = cache
-    @.. broadcast = false k[1] = u - uprev
+    (; D, prevorder, dtprev, dense_endpoint, tmp2) = cache
+    θ = dt / dtprev
     for j in 2:length(k)
-        if j <= order
-            copyto!(k[j], D[j])
-        else
-            fill!(k[j], zero(eltype(u)))
+        fill!(k[j], zero(eltype(u)))
+        for m in j:prevorder
+            c = _qndf_rebase_coefficient(θ, m, j)
+            @.. broadcast = false k[j] += c * D[m]
         end
     end
+    @.. broadcast = false k[1] = D[1]
+    for m in 2:prevorder
+        @.. broadcast = false k[1] -= D[m] / (m * (m - 1))
+    end
+    @.. broadcast = false k[1] *= θ
+    for m in 2:prevorder
+        @.. broadcast = false k[1] += k[m] / (m * (m - 1))
+    end
+    _ode_interpolant!(
+        tmp2, θ, dtprev, uprev, dense_endpoint, view(D, 1:prevorder), cache, nothing, Val{0}, nothing
+    )
+    @.. broadcast = false k[1] = ifelse(u == tmp2, k[1], u - uprev)
     return nothing
 end
 
