@@ -18,6 +18,70 @@ function initialize!(integrator, cache::ExplicitRKConstantCache)
     return nothing
 end
 
+# An RHS change may be driven entirely by another component. Use the full
+# observed displacement unless the same signed component slope is also seen
+# across the step. The second secant preserves small independent linear modes
+# which can be masked by a larger displacement in a slow component.
+@inline function observed_stage_rate(Δk, Δu, Δumax, step_k, step_u)
+    Δumax === nothing && return Δk / Δu
+    if abs(Δu) < Δumax && !stiffness_iszero(step_u)
+        rate = Δk / Δu
+        if isfinite(rate) && isapprox(SciMLBase.value(rate), SciMLBase.value(step_k / step_u))
+            return rate
+        end
+    end
+    return Δk / Δumax
+end
+
+# For an observed zero, use the increment difference only when it exceeds
+# its roundoff bound. The extra ρ keeps recovery conservative. Check before
+# dividing so exact 0/0 never throws and nonfinite rates propagate.
+@inline function stiffness_quotient(Δk, Δu, δu, ρ, Δumax, step_k, step_u)
+    if !stiffness_iszero(Δu)
+        return observed_stage_rate(Δk, Δu, Δumax, step_k, step_u)
+    end
+    isfinite(Δk) || return Δk / oneunit(Δu)
+    abs(δu) > ρ || return zero(Δk) / oneunit(Δu)
+    d = abs(δu) + ρ
+    return Δk / (Δumax === nothing ? d : max(d, Δumax))
+end
+
+# Whether a state difference counts as zero above. A dual number counts by its
+# value: where the value rounds to zero its partials need not, and dividing by it
+# would give an infinite rate.
+stiffness_iszero(Δu) = iszero(SciMLBase.value(Δu))
+
+# `Δumax` for `stiffness_quotient`: the largest observed state difference, for arrays
+# of one concrete number type, whose components share a unit and can be compared.
+# `nothing` otherwise, which leaves the recovered denominator unbounded below. Exact
+# number types skip the reduction: there `δu == Δu`, so no component is recovered.
+stiffness_floor(Δu::AbstractArray{T}) where {T <: Number} =
+    isconcretetype(T) && !stiffness_isexact(T) ? maximum(abs, Δu) : nothing
+stiffness_floor(Δu) = nothing
+
+# Componentwise bound on the roundoff of `δu = dt * (utilde_last - utilde_penultimate)`:
+# twice the stage count times the unit roundoff times `|dt|` times the absolute
+# stage terms of both increments. Zero for exact number types such as `Rational`,
+# also with units: the precision comes from the unitless number type.
+function stiffness_roundoff(A, kk, dt, stages)
+    T = typeof(zero(eltype(A)) * abs(zero(eltype(kk[1]))))
+    e = 2 * stages * stiffness_eps(T) * abs(dt)
+    ρ = (e * (abs(A[1, end]) + abs(A[1, end - 1]))) .* abs.(kk[1])
+    iszero(e) && return ρ
+    for j in 2:(stages - 1)
+        ρ = ρ .+ (e * (abs(A[j, end]) + abs(A[j, end - 1]))) .* abs.(kk[j])
+    end
+    return ρ
+end
+# The unitless number type of `T`: `T` itself if real, without building `one(T)`
+# (which allocates for `BigInt`), else the type of `one(T)`, which drops units.
+stiffness_numbertype(::Type{T}) where {T} = T <: Real ? T : typeof(one(T))
+stiffness_isexact(::Type{T}) where {T} = stiffness_numbertype(T) <: Union{Integer, Rational}
+function stiffness_eps(::Type{T}) where {T}
+    N = stiffness_numbertype(T)
+    return stiffness_isexact(N) ? zero(N) : eps(N)
+end
+
 @muladd function perform_step!(
         integrator, cache::ExplicitRKConstantCache,
         repeat_step = false
@@ -31,17 +95,25 @@ end
     kk[1] = integrator.fsalfirst
 
     # Calc Middle
+    # `u_penultimate` is the state the second-to-last stage is evaluated at and
+    # `utilde_penultimate` its increment, both kept for the stiffness estimate
+    # below. Each stage sum starts from its first term rather than from zero, so
+    # keeping the increment adds no array.
+    u_penultimate = uprev
+    utilde_penultimate = zero(kk[1])
     for i in 2:(stages - 1)
-        utilde = zero(kk[1])
-        for j in 1:(i - 1)
+        utilde = A[1, i] * kk[1]
+        for j in 2:(i - 1)
             utilde = utilde + A[j, i] * kk[j]
         end
-        kk[i] = f(uprev + dt * utilde, p, t + c[i] * dt)
+        utilde_penultimate = utilde
+        u_penultimate = uprev + dt * utilde
+        kk[i] = f(u_penultimate, p, t + c[i] * dt)
     end
 
     #Calc Last
-    utilde_last = zero(kk[1])
-    for j in 1:(stages - 1)
+    utilde_last = A[1, end] * kk[1]
+    for j in 2:(stages - 1)
         utilde_last = utilde_last + A[j, end] * kk[j]
     end
     u_beforefinal = uprev + dt * utilde_last
@@ -57,8 +129,35 @@ end
     u = uprev + dt * accum
 
     if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm
-        n = maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))
+        # The FSAL result is the last stage state. At a shared stage time,
+        # estimate the directional rate from the two actual stage states.
+        n = if isfsal(alg.tableau) && c[end] == c[end - 1]
+            Δu = u_beforefinal .- u_penultimate
+            Δumax = stiffness_floor(Δu)
+            if any(stiffness_iszero, Δu)
+                ρ = stiffness_roundoff(A, kk, dt, stages)
+                maximum(
+                    abs.(
+                        stiffness_quotient.(
+                            kk[end] .- kk[end - 1], Δu,
+                            dt .* (utilde_last .- utilde_penultimate), ρ,
+                            Δumax, kk[end] .- kk[1], u_beforefinal .- uprev
+                        )
+                    )
+                )
+            else
+                maximum(
+                    abs.(
+                        observed_stage_rate.(
+                            kk[end] .- kk[end - 1], Δu, Δumax,
+                            kk[end] .- kk[1], u_beforefinal .- uprev
+                        )
+                    )
+                )
+            end
+        else
+            maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))
+        end
         integrator.eigen_est = integrator.opts.internalnorm(n, t)
     end
 

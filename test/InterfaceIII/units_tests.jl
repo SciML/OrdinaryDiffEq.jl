@@ -2,6 +2,7 @@ using OrdinaryDiffEq, OrdinaryDiffEqCore, RecursiveArrayTools, Unitful
 using LinearAlgebra, Test, ADTypes
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
     OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSSPRK
+import DiffEqBase, OrdinaryDiffEqCore
 
 @testset "Algorithms" begin
     algs = [
@@ -143,4 +144,22 @@ end
     )
     @test successful_retcode(solu)
     @test solu.stats.nreject == sol.stats.nreject
+end
+
+@testset "FSAL stiffness estimate with an exact unitful state (#5134)" begin
+    # The trapezoid rule as a three-stage FSAL tableau on u' = -u, with an exact
+    # rational state in metres. The stationary second component sends the estimate
+    # through the roundoff bound, whose precision must come from the unitless
+    # `Rational{BigInt}` (exact, so zero) rather than from `eps` of a quantity type.
+    Q = Rational{BigInt}
+    trapezoid = DiffEqBase.ExplicitRKTableau(
+        Q[0 0 0; 1 0 0; 1 // 2 1 // 2 0], Q[0, 1, 1], Q[1 // 2, 1 // 2, 0], 2;
+        fsal = true, stability_size = 2
+    )
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = trapezoid), ExplicitRK())
+    prob = ODEProblem((u, p, t) -> -u, Q[1, 0] .* u"m", (Q(0), Q(1)))
+    integ = init(prob, alg; dt = Q(1, 16), adaptive = false)
+    step!(integ)
+    @test integ.u == Q[481 // 512, 0] .* u"m"
+    @test integ.eigen_est == 1
 end
