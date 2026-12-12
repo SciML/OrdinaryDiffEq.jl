@@ -85,8 +85,9 @@ end
     @testset "Stiff collocation (in-place = $inplace)" for inplace in (true, false)
         check_clipped_endpoint(RadauIIA5(), ODEProblem, inplace; u0 = [1.0])
     end
-    @testset "Implicit Taylor" begin
-        check_clipped_endpoint(ImplicitTaylor(), ODEProblem, true)
+    @testset "Implicit Taylor (in-place = $inplace)" for inplace in (true, false)
+        check_clipped_endpoint(ImplicitTaylor(), ODEProblem, inplace)
+        check_clipped_endpoint(ImplicitTaylor(order = Val(1), order_q = Val(1)), ODEProblem, inplace)
     end
     @testset "DAE residual (in-place = $inplace)" for inplace in (true, false)
         function make_problem(f, u, tspan)
