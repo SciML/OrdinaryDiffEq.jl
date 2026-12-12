@@ -133,18 +133,22 @@ end
 end
 
 @testset "nonsingular mass matrix" begin
+    M = Diagonal([2.0, 3.0])
     mmf = ODEFunction(
         (du, u, p, t) -> (du[1] = -u[1] + u[2]; du[2] = -10u[2]; nothing);
-        mass_matrix = Diagonal([2.0, 3.0])
+        mass_matrix = M
     )
     prob = ODEProblem(mmf, [1.0, 1.0], (0.0, 1.0))
     sol = solve(
         prob, ImplicitEuler(nlsolve = HomotopyNonlinearSolveAlg()),
         abstol = 1.0e-8, reltol = 1.0e-8
     )
-    refsol = solve(prob, ImplicitEuler(), abstol = 1.0e-8, reltol = 1.0e-8)
+    # An `NLNewton` solve is no reference here: its stage errors, each within `κ` times
+    # the tolerance, add up over thousands of steps.
+    J = [-1.0 1.0; 0.0 -10.0]
+    backward_euler = foldl((u, dt) -> (M - dt * J) \ (M * u), diff(sol.t); init = prob.u0)
     @test sol.retcode == SciMLBase.ReturnCode.Success
-    @test maximum(abs.(sol.u[end] .- refsol.u[end])) < 1.0e-8
+    @test maximum(abs.(sol.u[end] .- backward_euler)) < 1.0e-8
 end
 
 @testset "blow-up problem passes through fold via step rejection" begin

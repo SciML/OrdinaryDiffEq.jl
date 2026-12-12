@@ -112,7 +112,7 @@ end
 function nlsolve!(
         nlsolver::NLSolver{<:HomotopyNonlinearSolveAlg, iip},
         integrator::SciMLBase.DEIntegrator,
-        cache = nothing, repeat_step = false
+        cache = nothing, repeat_step = false; trust_stale_rate::Bool = true
     ) where {iip}
     (; t, p, dt) = integrator
     (; z, tmp, ztmp, γ, α, method, alg) = nlsolver
