@@ -50,3 +50,20 @@ end
         end
     end
 end
+
+@testset "Tableau builders specialize on the element types" begin
+    # Julia does not specialize on an argument declared `T` or `T::Type` that is only passed
+    # on to other calls, so such a builder dispatches its array construction at run time and
+    # compiles it on the first solve instead of in the package image. Only `::Type{T}` and
+    # `::Type{<:X}` are specialized on.
+    builders = [
+        getfield(SDIRK, name) for name in names(SDIRK; all = true)
+            if endswith(string(name), "Tableau") && name !== :ESDIRKIMEXTableau &&
+            getfield(SDIRK, name) isa Function
+    ]
+    @test !isempty(builders)
+    for builder in builders, m in methods(builder)
+        eltype_args = Base.unwrap_unionall(m.sig).parameters[(end - 1):end]
+        @test all(p -> p !== Type && p <: Type, eltype_args)
+    end
+end
