@@ -588,6 +588,25 @@ step (see #4466 / #4485). Initial `uprev` sync happens in `solve` via
 
 =#
 
+# NonlinearSolve reads the sparsity pattern of a non-sparse `jac_prototype` off its nonzero
+# values, which are arbitrary (`promote_f` takes `similar` of the user's prototype), so the
+# initialization gets a prototype with every structurally nonzero entry set to one.
+_structural_jac_prototype(J) = J
+function _structural_jac_prototype(J::AbstractMatrix)
+    issparse(J) && return J
+    # A `SymTridiagonal` cannot store the nonsymmetric Jacobian of the initialization.
+    if J isa SymTridiagonal || !ArrayInterface.has_sparsestruct(J)
+        P = similar(J, axes(J))
+        return fill!(P, oneunit(eltype(P)))
+    end
+    P = similar(J)
+    rows, cols = ArrayInterface.findstructralnz(J)
+    for k in 1:length(rows)
+        P[rows[k], cols[k]] = oneunit(eltype(P))
+    end
+    return P
+end
+
 algebraic_jacobian(::Nothing, algebraic_eqs, algebraic_vars) = nothing
 function algebraic_jacobian(
         jac_prototype::T, algebraic_eqs,
@@ -670,7 +689,9 @@ function _initialize_dae!(
         return nothing
     end
 
-    J = algebraic_jacobian(f.jac_prototype, algebraic_eqs, algebraic_vars)
+    J = algebraic_jacobian(
+        _structural_jac_prototype(f.jac_prototype), algebraic_eqs, algebraic_vars
+    )
     # Set nonlinear function to operate in-place since the ODE function is in-place
     nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
         nlequation!; jac_prototype = J
@@ -737,7 +758,9 @@ function _initialize_dae!(
         _du[algebraic_eqs]
     end
 
-    J = algebraic_jacobian(f.jac_prototype, algebraic_eqs, algebraic_vars)
+    J = algebraic_jacobian(
+        _structural_jac_prototype(f.jac_prototype), algebraic_eqs, algebraic_vars
+    )
     # Operate out of place since the ODE function is out of place
     nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
         nlequation; jac_prototype = J
@@ -838,7 +861,7 @@ function _initialize_dae!(
     end
 
     nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(
-        nlequation!; f.jac_prototype
+        nlequation!; jac_prototype = _structural_jac_prototype(f.jac_prototype)
     )
     nlprob = NonlinearProblem(nlfunc, ifelse.(differential_vars, du, u), p)
     nlsol = solve(
@@ -891,7 +914,7 @@ function _initialize_dae!(
     end
 
     nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
-        nlequation; f.jac_prototype
+        nlequation; jac_prototype = _structural_jac_prototype(f.jac_prototype)
     )
     nlprob = NonlinearProblem(nlfunc, ifelse.(differential_vars, du, u))
 
