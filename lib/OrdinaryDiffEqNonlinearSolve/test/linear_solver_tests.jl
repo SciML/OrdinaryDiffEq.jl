@@ -4,9 +4,9 @@ using LinearAlgebra, Random, StaticArrays
 using SciMLOperators: MatrixOperator
 N = 30
 AA = sprand(MersenneTwister(12), N, N, 0.5)
-mm = sprand(MersenneTwister(123), N, N, 0.5)
 A = MatrixOperator(AA)
-M = MatrixOperator(mm'mm)
+# Rosenbrock23 supports only diagonal mass matrices.
+M = MatrixOperator(sparse(Diagonal(1 .+ rand(MersenneTwister(123), N))))
 u0 = ones(N)
 prob = ODEProblem(ODEFunction(A; mass_matrix = M), u0, (0.0, 1.0))
 
