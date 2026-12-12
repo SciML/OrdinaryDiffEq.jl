@@ -650,7 +650,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType, ndzType, signType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -684,4 +684,11 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # `postcondition` is additionally applied to the stage predictor in `initialize!`.
     precondition::preType
     postcondition::postType
+    # Previous inner displacement of the current no-init inner solve (see
+    # `StageConvergenceMode`); negative before its first step.
+    inner_ndzprev::ndzType
+    inner_roundoff::Bool
+    # Residual signs over the current run of rounding-level updates, zero once both appeared.
+    inner_fusign::signType
+    inner_rounding_run::Bool
 end
