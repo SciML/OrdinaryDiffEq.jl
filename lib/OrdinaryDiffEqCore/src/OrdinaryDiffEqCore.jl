@@ -234,17 +234,18 @@ recomputes/refactorizes `W` rather than reusing the existing one.
 """
 function get_new_W_γdt_cutoff end
 """
-    resize_J_W!(nlsolver, integrator, i)
+    resize_J_W!(cache, integrator, i)
 
-Resize the Jacobian and `W` matrices held by `nlsolver` to length `i` after the
-state size changes (e.g. from a `resize!` callback). No-op fallback.
+Resize the Jacobian and `W` matrices held by `cache` to length `i` after the state size changes (e.g. from a `resize!` callback).
+No-op fallback.
 """
 resize_J_W!(args...) = nothing
 """
     resize_nlsolver!(integrator, i)
+    resize_nlsolver!(integrator, cache, i)
 
-Resize the nonlinear solver's internal buffers to state length `i` after the state
-size changes. No-op fallback.
+Resize the nonlinear solver's internal buffers to state length `i` after the state size changes, for `integrator.cache` or the given sub-cache.
+No-op fallback.
 """
 resize_nlsolver!(args...) = nothing
 

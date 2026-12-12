@@ -1560,7 +1560,7 @@ function has_resize_method(op)
         which(resize!, Tuple{AbstractSciMLOperator, Int})
 end
 
-function resize_J_W!(cache, integrator, i, alg = integrator.alg)
+function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cache))
     (isdefined(cache, :J) && isdefined(cache, :W)) || return
 
     (; f) = integrator
@@ -1607,7 +1607,14 @@ function resize_J_W!(cache, integrator, i, alg = integrator.alg)
         end
     else
         if cache.J !== nothing
-            cache.J = similar(cache.J, i, i)
+            cache.J = if is_sparse(cache.J) && isdefined(cache, :jac_config) &&
+                    cache.jac_config !== nothing && alg_autodiff(alg) isa AutoSparse &&
+                    cache.jac_config[1] !== nothing &&
+                    size(sparsity_pattern(cache.jac_config[1])) == (i, i)
+                convert.(eltype(cache.J), sparsity_pattern(cache.jac_config[1]))
+            else
+                similar(cache.J, i, i)
+            end
         end
         cache.W = similar(cache.W, i, i)
     end

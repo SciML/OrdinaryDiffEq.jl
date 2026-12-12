@@ -5,7 +5,7 @@ using OrdinaryDiffEqVerner
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqRosenbrock
 using SciMLBase: ReturnCode, MatrixOperator
-using ADTypes: AutoFiniteDiff
+using ADTypes: AutoFiniteDiff, AutoForwardDiff
 using LinearSolve: KrylovJL_GMRES
 using DiffEqBase: full_cache
 using OrdinaryDiffEqCore: CompositeAlgorithm
@@ -95,7 +95,7 @@ end
     history(integ) = (integ.uprev, integ.uprev2, integ.cache.uprev3)
     shrink_grow = (
         "resize!" => integ -> (resize!(integ, 3); resize!(integ, 5)),
-        "deleteat!/addat!" => integ -> (deleteat!(integ, 4:5); addat!(integ, 4:5)),
+        "deleteat!/addat!" => integ -> (deleteat!(integ, 4:5); addat!(integ, 1:2)),
     )
     @testset "$name" for (name, shrink_grow!) in shrink_grow
         integ = init(prob, MethodOfSteps(Trapezoid()))
@@ -111,6 +111,45 @@ end
         solve!(integ)
         @test integ.sol.retcode == ReturnCode.Success
     end
+end
+
+@testset "addat! with a value" begin
+    integ = init(prob, MethodOfSteps(Trapezoid()))
+    for _ in 1:4
+        step!(integ)
+    end
+    addat!(integ, 4:5, [1.0, 2.0])
+    @test integ.u[4:5] == [1.0, 2.0]
+    @test all(v -> v[4:5] == [1.0, 2.0], (integ.uprev, integ.uprev2, integ.cache.uprev3))
+    @test_throws ArgumentError addat!(integ, 1:1, 2.0)
+    @test length(integ.u) == 5
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+end
+
+@testset "addat! initializes composite step history with $nalgs methods" for nalgs in (2, 6)
+    alg = CompositeAlgorithm(ntuple(k -> isodd(k) ? Tsit5() : Trapezoid(autodiff = AutoFiniteDiff()), nalgs), integ -> 2)
+    integ = init(prob, MethodOfSteps(alg))
+    full_cache(integ)
+    caches = nalgs == 2 ? (integ.cache.caches[2],) : (integ.cache.cache2, integ.cache.cache4, integ.cache.cache6)
+    foreach(cache -> cache.uprev3[3] = -99.0, caches)
+    deleteat!(integ, 3)
+    addat!(integ, 3:4, [2.0, 3.0])
+    @test all(cache -> cache.uprev3[3:4] == [2.0, 3.0], caches)
+    if nalgs == 2
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+    end
+end
+
+@testset "composite Rosenbrock resize keeps each differentiation backend" begin
+    f!(du, u, h, p, t) = (du .= -u; nothing)
+    alg = CompositeAlgorithm((Rodas5P(autodiff = AutoForwardDiff()), Rodas5P(autodiff = AutoFiniteDiff())), integ -> 1)
+    integ = init(DDEProblem(f!, ones(3), h0, (0.0, 0.02); constant_lags = [0.1]), MethodOfSteps(alg); dt = 0.001, adaptive = false)
+    addat!(integ, 4, 2.0)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [1.0, 1.0, 1.0, 2.0] .* exp(-0.02) rtol = 1.0e-6
 end
 
 @testset "resize! with a Rosenbrock member of a composite algorithm (#4952)" begin

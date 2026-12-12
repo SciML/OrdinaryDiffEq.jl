@@ -219,7 +219,7 @@ function initialize!(
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
-        if length(get_u(cache.cache)) != length(z)
+        if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
             new_prob = if cache.W !== nothing
                 # W-reuse: re-point the inner jacobian at the resized W via the same mapping
                 # used at build time. Only array sizes change, so the jac's concrete type —
@@ -257,6 +257,7 @@ function initialize!(
             end
             # re-point the estimator linsolve alias at the rebuilt inner cache
             cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
+            cache.needs_rebuild = false
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -1160,10 +1161,10 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
-    # `nlcache.linsolve` is re-pointed by `initialize!` when it rebuilds the inner cache on the
-    # next length mismatch, before any estimator solve — nothing to rebuild here.
+    # `initialize!` rebuilds the inner cache and estimator linear solver before use.
     nlcache.W_γdt = zero(nlcache.W_γdt)
     nlcache.new_W = true
     nlcache.J_t = zero(nlcache.J_t)
+    nlcache.needs_rebuild = true
     return nothing
 end

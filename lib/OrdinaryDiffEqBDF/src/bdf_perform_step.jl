@@ -185,6 +185,7 @@ end
 # SBDF
 
 function initialize!(integrator, cache::SBDFConstantCache)
+    cache.cnt = 0
     (; uprev, p, t) = integrator
     (; f1, f2) = integrator.f
     integrator.kshortsize = 2
@@ -205,20 +206,18 @@ end
 function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     alg = unwrap_alg(integrator, true)
-    (; uprev2, uprev3, uprev4, du₁, du₂, k₁, k₂, k₃, nlsolver) = cache
     (; f1, f2) = integrator.f
-    # cnt tracks how many past (uprev_i, k_i) points the fixed-coefficient
-    # formulas below can validly read, which is the number of completed
-    # steps -- not one more than that (that was defect 1: it ran a k-point
-    # formula with only k-1 points on record). It must also drop back to 1
-    # whenever dt changes: the BDF coefficients below are derived assuming
-    # the whole history is spaced at the current dt, so history recorded at
-    # a different dt (e.g. a step clipped to land on tspan[2]) makes the
-    # formula wrong, not just less accurate (see #4329). A dt difference
-    # within roundoff of t is not a step-size change (see #4573).
-    cnt = cache.cnt = min(alg.order, integrator.iter)
-    integrator.iter == 1 && !integrator.derivative_discontinuity && (cnt = cache.cnt = 1)
-    _sbdf_dt_changed(dt, cache.dtprev, t) && (cnt = cache.cnt = 1)
+    if integrator.derivative_discontinuity
+        cache.cnt = 0
+        cache.du₁ = f1(uprev, p, t)
+        cache.du₂ = f2(uprev, p, t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        integrator.stats.nf2 += 1
+        integrator.fsalfirst = cache.du₁ + cache.du₂
+    end
+    (; uprev2, uprev3, uprev4, du₁, du₂, k₁, k₂, k₃, nlsolver) = cache
+    # Only consecutive steps at this spacing, since the last restart, seed the history.
+    cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
     if cache.ark
         # Additive Runge-Kutta Method
@@ -277,6 +276,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
         cache.uprev2 = uprev;
         cache.k₁ = du₂
     )
+    cache.cnt = cnt
     cache.dtprev = dt
     cache.du₁ = f1(u, p, t + dt)
     cache.du₂ = f2(u, p, t + dt)
@@ -290,6 +290,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
 end
 
 function initialize!(integrator, cache::SBDFCache)
+    cache.cnt = 0
     (; uprev, p, t) = integrator
     (; f1, f2) = integrator.f
     integrator.kshortsize = 2
@@ -311,12 +312,15 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     (; uprev2, uprev3, uprev4, k₁, k₂, k₃, du₁, du₂, nlsolver) = cache
     (; tmp, z) = nlsolver
     (; f1, f2) = integrator.f
-    # See the matching branch in the constant-cache method for why cnt is
-    # min(order, iter) rather than iter + 1, and why it also resets on a
-    # dt change (#4329, with roundoff tolerance per #4573).
-    cnt = cache.cnt = min(alg.order, integrator.iter)
-    integrator.iter == 1 && !integrator.derivative_discontinuity && (cnt = cache.cnt = 1)
-    _sbdf_dt_changed(dt, cache.dtprev, t) && (cnt = cache.cnt = 1)
+    if integrator.derivative_discontinuity
+        cache.cnt = 0
+        f1(du₁, uprev, p, t)
+        f2(du₂, uprev, p, t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        integrator.stats.nf2 += 1
+        @.. broadcast = false integrator.fsalfirst = du₁ + du₂
+    end
+    cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
     # Explicit part
     if cache.ark
@@ -373,6 +377,7 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
         cache.uprev2 .= uprev;
         cache.k₁ .= du₂
     )
+    cache.cnt = cnt
     cache.dtprev = dt
     f1(du₁, u, p, t + dt)
     f2(du₂, u, p, t + dt)

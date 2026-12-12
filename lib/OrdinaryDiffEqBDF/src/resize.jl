@@ -21,8 +21,7 @@ function resize_non_user_cache!(
     )
     resize!(integrator.u, i)
     resize!(integrator.uprev, i)
-    # The generic resize runs before integrator.u has its new size.
-    resize_nlsolver!(integrator, i)
+    resize_nlsolver!(integrator, cache, i)
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)
     resize_bdf_buffers!(cache.dense, i)
@@ -49,6 +48,14 @@ function resize_non_user_cache!(
     cache.prevorder = 1
     cache.nconsteps = 0
     cache.consfailcnt = 0
+    integrator.derivative_discontinuity = true
+    return nothing
+end
+
+function resize_non_user_cache!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator,
+        cache::SBDFCache, i::Int
+    )
     integrator.derivative_discontinuity = true
     return nothing
 end
