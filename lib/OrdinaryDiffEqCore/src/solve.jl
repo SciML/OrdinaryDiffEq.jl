@@ -536,10 +536,11 @@ Base.@constprop :aggressive function _ode_init(
         end
     end
 
-    if only_diagonal_mass_matrix(alg) &&
-            prob.f.mass_matrix isa AbstractMatrix &&
-            !isdiag(prob.f.mass_matrix)
-        throw(ArgumentError("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)"))
+    if only_diagonal_mass_matrix(alg)
+        mm = prob.f.mass_matrix isa MatrixOperator ? prob.f.mass_matrix.A : prob.f.mass_matrix
+        if mm isa AbstractMatrix && !isdiag(mm)
+            throw(ArgumentError("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)"))
+        end
     end
 
     if !isempty(saveat) && dense

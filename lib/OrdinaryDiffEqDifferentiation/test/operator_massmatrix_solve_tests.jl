@@ -141,13 +141,36 @@ end
 @testset "MatrixOperator mass matrix over structured storage with a dense W" begin
     P = [2.0 0.25; 0.25 3.0]
     exact = exp(-inv(P)) * ones(2)
-    for wrap in (Symmetric, Hermitian), alg in (Rodas5P(), Rosenbrock23())
+    for wrap in (Symmetric, Hermitian), alg in (Rodas5P(),)
         mm = MatrixOperator(wrap(P); update_func = (A, u, p, t) -> copy(p))
         sol = solve(decay_problem(mm, P), alg; reltol = 1.0e-8, abstol = 1.0e-8)
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == 1.0
         @test maximum(abs, sol.u[end] - exact) < 1.0e-6
     end
+end
+
+# Rosenbrock23 supports only diagonal mass matrices, so it must check the matrix a
+# `MatrixOperator` holds the same way it checks a plain matrix.
+@testset "Rosenbrock23 diagonal mass check with a MatrixOperator" begin
+    N = 30
+    A = sprand(MersenneTwister(12), N, N, 0.5) - 5I
+    f!(du, u, p, t) = mul!(du, A, u)
+    jac!(J, u, p, t) = (J .= A; nothing)
+    function problem(mm)
+        f = ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = mm)
+        return ODEProblem(f, ones(N), (0.0, 0.1))
+    end
+    d = 1 .+ rand(MersenneTwister(1), N)
+    for M in (Diagonal(d), Matrix(Diagonal(d)), sparse(Diagonal(d)))
+        ref = solve(problem(M), Rosenbrock23(); reltol = 1.0e-8, abstol = 1.0e-8)
+        sol = solve(problem(MatrixOperator(M)), Rosenbrock23(); reltol = 1.0e-8, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-6
+    end
+    full = sparse(I, N, N) + 0.1 * sprand(MersenneTwister(123), N, N, 0.2)
+    @test_throws ArgumentError solve(problem(full), Rosenbrock23())
+    @test_throws ArgumentError solve(problem(MatrixOperator(full)), Rosenbrock23())
 end
 
 @testset "Dense W rebuild does not materialize a convertible mass operator" begin
