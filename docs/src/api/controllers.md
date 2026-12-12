@@ -213,6 +213,7 @@ OrdinaryDiffEqCore.accept_step_controller
 OrdinaryDiffEqCore.pid_uses_error_estimate
 OrdinaryDiffEqCore.commit_step!
 OrdinaryDiffEqCore.post_newton_controller!
+OrdinaryDiffEqCore.domain_reject_controller!
 OrdinaryDiffEqCore.reinit_controller!
 OrdinaryDiffEqCore.sync_controllers!
 OrdinaryDiffEqCore.snapshot_controller
@@ -226,6 +227,7 @@ OrdinaryDiffEqCore.reset_alg_dependent_opts!
 | `pid_uses_error_estimate(alg)::Bool` | `false` | Algorithms that choose their own step size, so `PIDController` never computes its factor for them (`QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`). |
 | `commit_step!(integrator, alg_cache)` | no-op | Multistep methods that record a completed, accepted numerical step in their history (`ABDF2`, `QNDF1`, `QNDF2`). |
 | `post_newton_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
+| `domain_reject_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_qmin(integrator)` | Multistep controllers whose history must be repaired when `isoutofdomain` rejects a step (`BDFController` for `QNDF` / `FBDF` / `DFBDF` / `NordsieckBDF`). |
 | `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `qold`, `dtacc`, etc. on `reinit!`. |
 | `sync_controllers!(cache1, cache2)` | no-op | Composite-alg switching, when state must transfer between sub-controllers. |
 | `snapshot_controller(cache)` / `restore_controller!(cache, snapshot)` | `deepcopy(cache)`, restored with `sync_controllers!` | Caches that can save and restore their state without allocating. Solvers such as `ExplicitTaylorAdaptiveOrder` pseudo-step the controller once per candidate order and roll it back with this pair. |
