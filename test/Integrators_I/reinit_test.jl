@@ -3,7 +3,7 @@ import ODEProblemLibrary: prob_ode_2Dlinear
 
 prob = prob_ode_2Dlinear
 
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4))
+integrator = init(prob, Tsit5(); dt = 1 // 2^4)
 dt = integrator.dt
 solve!(integrator)
 
@@ -32,7 +32,7 @@ solve!(integrator)
 @test u == integrator.sol.u
 @test t == integrator.sol.t
 
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4), tstops = [1 // 2], saveat = [1 // 4])
+integrator = init(prob, Tsit5(); dt = 1 // 2^4, tstops = [1 // 2], saveat = [1 // 4])
 dt = integrator.dt
 solve!(integrator)
 
@@ -53,7 +53,7 @@ tspan = (0.0, 4.0)
 prob = ODEProblem(g, u0, tspan)
 saved_values = SavedValues(Float64, Float64)
 cb = SavingCallback((u, t, integrator) -> u, saved_values)
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4), callback = cb)
+integrator = init(prob, Tsit5(); dt = 1 // 2^4, callback = cb)
 dt = integrator.dt
 solve!(integrator)
 
@@ -104,7 +104,7 @@ end
 
 @testset "reinit with new tstops" begin
     prob = prob_ode_2Dlinear
-    integrator = init(prob, Tsit5(); dt = 1 // 2^(4), tstops = [1 // 2])
+    integrator = init(prob, Tsit5(); dt = 1 // 2^4, tstops = [1 // 2])
     solve!(integrator)
 
     # Reinit with different tstops
@@ -119,7 +119,7 @@ end
 
 @testset "reinit with new saveat" begin
     prob = prob_ode_2Dlinear
-    integrator = init(prob, Tsit5(); dt = 1 // 2^(4), saveat = [1 // 4])
+    integrator = init(prob, Tsit5(); dt = 1 // 2^4, saveat = [1 // 4])
     solve!(integrator)
 
     # Reinit with different saveat
@@ -279,7 +279,7 @@ end
 
 @testset "reinit with new d_discontinuities" begin
     prob = prob_ode_2Dlinear
-    integrator = init(prob, Tsit5(); dt = 1 // 2^(4), d_discontinuities = [1 // 2])
+    integrator = init(prob, Tsit5(); dt = 1 // 2^4, d_discontinuities = [1 // 2])
     solve!(integrator)
 
     # Reinit with different d_discontinuities

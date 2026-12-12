@@ -6,7 +6,7 @@ import SDEProblemLibrary: prob_sde_linear, prob_sde_2Dlinear
 
 prob = prob_sde_linear
 prob2 = EnsembleProblem(prob)
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10, adaptive = false)
+sim = solve(prob2, SRIW1(), dt = 1 // 2^3, trajectories = 10, adaptive = false)
 
 m = timestep_mean(sim, 3)
 m2, v = timestep_meanvar(sim, 3)
@@ -34,10 +34,10 @@ covar_mat = timeseries_steps_meancov(sim)[3, 3]
 @test v ≈ covar_mat[3]
 
 @test (get_timestep(sim, 1)...,) == (get_timepoint(sim, 0.0)...,)
-@test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^(3))...,)
-@test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^(2))...,)
+@test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^3)...,)
+@test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^2)...,)
 
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10)
+sim = solve(prob2, SRIW1(), dt = 1 // 2^3, trajectories = 10)
 m = timepoint_mean(sim, 0.5)
 med = timepoint_median(sim, 0.6)
 quant = timepoint_quantile(sim, 0.5, 0.6)
@@ -49,22 +49,22 @@ m3, m4, c = timepoint_meancov(sim, 0.5, 0.5)
 @test v ≈ c
 m3, m4, c = timepoint_meancor(sim, 0.5, 0.5)
 @test c ≈ one(c)
-m_series = timeseries_point_mean(sim, 0:(1 // 2^(3)):1)
-m_series = timeseries_point_median(sim, 0:(1 // 2^(3)):1)
-m_series = timeseries_point_quantile(sim, 0.5, 0:(1 // 2^(3)):1)
-m_series, v_series = timeseries_point_meanvar(sim, 0:(1 // 2^(3)):1)
-summ = EnsembleSummary(sim, 0:(1 // 2^(3)):1)
+m_series = timeseries_point_mean(sim, 0:(1 // 2^3):1)
+m_series = timeseries_point_median(sim, 0:(1 // 2^3):1)
+m_series = timeseries_point_quantile(sim, 0.5, 0:(1 // 2^3):1)
+m_series, v_series = timeseries_point_meanvar(sim, 0:(1 // 2^3):1)
+summ = EnsembleSummary(sim, 0:(1 // 2^3):1)
 m5, v5 = m_series.u[5], v_series.u[5]
 @test m ≈ m5
 @test v ≈ v5
-m6, m7, v6 = timeseries_point_meancov(sim, 0:(1 // 2^(3)):1, 0:(1 // 2^(3)):1)[5, 5]
+m6, m7, v6 = timeseries_point_meancov(sim, 0:(1 // 2^3):1, 0:(1 // 2^3):1)[5, 5]
 @test m ≈ m6
 @test m ≈ m7
 @test v ≈ v6
 
 prob = prob_sde_2Dlinear
 prob2 = EnsembleProblem(prob)
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10, adaptive = false)
+sim = solve(prob2, SRIW1(), dt = 1 // 2^3, trajectories = 10, adaptive = false)
 
 m = timestep_mean(sim, 3)
 m2, v = timestep_meanvar(sim, 3)
@@ -92,10 +92,10 @@ covar_mat = timeseries_steps_meancov(sim)[3, 3]
 @test v ≈ covar_mat[3]
 
 @test (get_timestep(sim, 1)...,) == (get_timepoint(sim, 0.0)...,)
-@test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^(3))...,)
-@test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^(2))...,)
+@test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^3)...,)
+@test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^2)...,)
 
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10)
+sim = solve(prob2, SRIW1(), dt = 1 // 2^3, trajectories = 10)
 m = timepoint_mean(sim, 0.5)
 med = timepoint_median(sim, 0.6)
 quant = timepoint_quantile(sim, 0.5, 0.6)
@@ -107,15 +107,15 @@ m3, m4, c = timepoint_meancov(sim, 0.5, 0.5)
 @test v ≈ c
 m3, m4, c = timepoint_meancor(sim, 0.5, 0.5)
 @test c ≈ ones(size(c)...)
-m_series = timeseries_point_mean(sim, 0:(1 // 2^(3)):1)
-m_series = timeseries_point_median(sim, 0:(1 // 2^(3)):1)
-m_series = timeseries_point_quantile(sim, 0.5, 0:(1 // 2^(3)):1)
-m_series, v_series = timeseries_point_meanvar(sim, 0:(1 // 2^(3)):1)
-summ = EnsembleSummary(sim, 0:(1 // 2^(3)):1)
+m_series = timeseries_point_mean(sim, 0:(1 // 2^3):1)
+m_series = timeseries_point_median(sim, 0:(1 // 2^3):1)
+m_series = timeseries_point_quantile(sim, 0.5, 0:(1 // 2^3):1)
+m_series, v_series = timeseries_point_meanvar(sim, 0:(1 // 2^3):1)
+summ = EnsembleSummary(sim, 0:(1 // 2^3):1)
 m5, v5 = m_series.u[5], v_series.u[5]
 @test m ≈ m5
 @test v ≈ v5
-m6, m7, v6 = timeseries_point_meancov(sim, 0:(1 // 2^(3)):1, 0:(1 // 2^(3)):1)[5, 5]
+m6, m7, v6 = timeseries_point_meancov(sim, 0:(1 // 2^3):1, 0:(1 // 2^3):1)[5, 5]
 @test m ≈ m6
 @test m ≈ m7
 @test v ≈ v6

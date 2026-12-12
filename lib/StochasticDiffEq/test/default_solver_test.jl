@@ -14,15 +14,15 @@ Random.seed!(100)
 
 # Test default (no algorithm specified) - should use SOSRI
 prob = prob_sde_additive
-sol = solve(prob, dt = 1 / 2^(3))
+sol = solve(prob, dt = 1 / 2^3)
 @test sol.alg isa SOSRI
 
 # Test with :additive hint - should use SOSRA
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
+sol = solve(prob, dt = 1 / 2^3, alg_hints = [:additive])
 @test sol.alg isa SOSRA
 
 # Test with :stratonovich hint - should use RKMil with Stratonovich interpretation
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
+sol = solve(prob, dt = 1 / 2^3, alg_hints = [:stratonovich])
 @test SciMLBase.alg_interpretation(sol.alg) ==
     SciMLBase.AlgorithmInterpretation.Stratonovich
 @test sol.alg isa RKMil
@@ -43,17 +43,17 @@ end
 prob = SDEProblem(f, g, ones(2), (0.0, 1.0), noise_rate_prototype = zeros(2, 4))
 
 # Test default with non-diagonal noise - should use LambaEM
-sol = solve(prob, dt = 1 / 2^(3))
+sol = solve(prob, dt = 1 / 2^3)
 @test sol.alg isa LambaEM
 
 # Test with :stiff hint - should use ISSEM
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stiff])
+sol = solve(prob, dt = 1 / 2^3, alg_hints = [:stiff])
 @test sol.alg isa ISSEM
 
 # Test with :additive hint - should still use SOSRA (overrides non-diagonal)
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
+sol = solve(prob, dt = 1 / 2^3, alg_hints = [:additive])
 @test sol.alg isa SOSRA
 
 # Test with :stratonovich hint - should use LambaEulerHeun
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
+sol = solve(prob, dt = 1 / 2^3, alg_hints = [:stratonovich])
 @test sol.alg isa LambaEulerHeun

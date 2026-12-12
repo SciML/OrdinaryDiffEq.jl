@@ -119,13 +119,13 @@ prob = SDEProblem(
     noise_rate_prototype = zeros(2, 4)
 )
 
-sol = solve(prob, dt = 1 / 2^(3), EM())
-sol = solve(prob, dt = 1 / 2^(3), SRA())
-sol = solve(prob, dt = 1 / 2^(3), ISSEM())
-sol = solve(prob, dt = 1 / 2^(3), ImplicitEM())
-sol = solve(prob, dt = 1 / 2^(3), EulerHeun())
-sol = solve(prob, dt = 1 / 2^(3), ImplicitEulerHeun())
-sol = solve(prob, dt = 1 / 2^(3), ISSEulerHeun())
+sol = solve(prob, dt = 1 / 2^3, EM())
+sol = solve(prob, dt = 1 / 2^3, SRA())
+sol = solve(prob, dt = 1 / 2^3, ISSEM())
+sol = solve(prob, dt = 1 / 2^3, ImplicitEM())
+sol = solve(prob, dt = 1 / 2^3, EulerHeun())
+sol = solve(prob, dt = 1 / 2^3, ImplicitEulerHeun())
+sol = solve(prob, dt = 1 / 2^3, ISSEulerHeun())
 
 f(du, u, p, t) = du .= u
 function g(du, u, p, t)
@@ -134,7 +134,7 @@ function g(du, u, p, t)
 end
 
 u0 = ones(2)
-dt = 1 // 2^(4)
+dt = 1 // 2^4
 tspan = (0.0, 1.0)
 
 prototype = zeros(2, 2)
@@ -152,7 +152,7 @@ function g(u, p, t)
 end
 
 u0 = ones(2)
-dt = 1 // 2^(4)
+dt = 1 // 2^4
 tspan = (0.0, 1.0)
 
 prototype = zeros(2, 2)
@@ -160,9 +160,9 @@ prototype = zeros(2, 2)
 oop_prob = SDEProblem{false}(f, g, u0, tspan, noise_rate_prototype = prototype)
 oop_sol = solve(oop_prob, EM(); dt)
 oop_sol = solve(oop_prob, SOSRA())
-sol = solve(oop_prob, dt = 1 / 2^(3), EM())
-sol = solve(oop_prob, dt = 1 / 2^(3), ISSEM())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEM())
-sol = solve(oop_prob, dt = 1 / 2^(3), EulerHeun())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEulerHeun())
-sol = solve(oop_prob, dt = 1 / 2^(3), ISSEulerHeun())
+sol = solve(oop_prob, dt = 1 / 2^3, EM())
+sol = solve(oop_prob, dt = 1 / 2^3, ISSEM())
+@test_broken sol = solve(oop_prob, dt = 1 / 2^3, ImplicitEM())
+sol = solve(oop_prob, dt = 1 / 2^3, EulerHeun())
+@test_broken sol = solve(oop_prob, dt = 1 / 2^3, ImplicitEulerHeun())
+sol = solve(oop_prob, dt = 1 / 2^3, ISSEulerHeun())

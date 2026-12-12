@@ -5,13 +5,13 @@ import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 prob = prob_ode_linear
 
 sol = solve(
-    prob, BS3(); dt = 1 // 2^(4), tstops = [0.5], saveat = 0.01,
+    prob, BS3(); dt = 1 // 2^4, tstops = [0.5], saveat = 0.01,
     save_everystep = true
 )
 sol(0.9)
 
 integrator = init(
-    prob, BS3(); dt = 1 // 2^(4), tstops = [0.5], saveat = 0.01,
+    prob, BS3(); dt = 1 // 2^4, tstops = [0.5], saveat = 0.01,
     save_everystep = true
 )
 step!(integrator)
@@ -32,13 +32,13 @@ step!(integrator)
 
 @test integrator.sol(0.9) == sol(0.9)
 
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4), tstops = [0.5], advance_to_tstop = true)
+integrator = init(prob, Tsit5(); dt = 1 // 2^4, tstops = [0.5], advance_to_tstop = true)
 for integ in integrator
     @test integ.t ∈ [0.5, 1.0]
 end
 
 integrator = init(
-    prob, Tsit5(); dt = 1 // 2^(4), tstops = [0.5], advance_to_tstop = true,
+    prob, Tsit5(); dt = 1 // 2^4, tstops = [0.5], advance_to_tstop = true,
     stop_at_next_tstop = true
 )
 for integ in integrator
@@ -46,13 +46,13 @@ for integ in integrator
 end
 integrator([1.0; 2.0])
 
-integrator = init(prob, Tsit5(); dt = 1 // 2^(4), tstops = [0.5])
+integrator = init(prob, Tsit5(); dt = 1 // 2^4, tstops = [0.5])
 for integ in integrator
     @show integ.tprev, integ.t
 end
 integrator([1.0; 2.0])
 
-integrator = init(prob, RK4(); dt = 1 // 2^(9), adaptive = false)
+integrator = init(prob, RK4(); dt = 1 // 2^9, adaptive = false)
 for i in Base.Iterators.take(integrator, 12)
 end
 @test integrator.iter == 12
@@ -61,7 +61,7 @@ end
 @test integrator.iter == 24
 
 integrator = init(
-    prob_ode_2Dlinear, Tsit5(); dt = 1 // 2^(4), tstops = [0.5],
+    prob_ode_2Dlinear, Tsit5(); dt = 1 // 2^4, tstops = [0.5],
     advance_to_tstop = true, stop_at_next_tstop = true
 )
 for integ in integrator
@@ -79,7 +79,7 @@ A = fill(0.0, 3)
 integrator(A, 0.6, idxs = 1:2:5)
 @test A == integrator(0.6; idxs = 1:2:5)
 
-integrator = init(prob_ode_2Dlinear, Tsit5(); dt = 1 // 2^(4))
+integrator = init(prob_ode_2Dlinear, Tsit5(); dt = 1 // 2^4)
 ts = range(0, stop = 1, length = 11)
 us = Matrix{Float64}[]
 # TimeChoiceIterator was removed in SciMLBase v3; drive manually via step! + interp.
