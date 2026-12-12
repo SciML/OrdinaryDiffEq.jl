@@ -200,7 +200,23 @@ specialize it for their algorithm types.
 """
 solver_specific_kwargs(alg) = ()
 
+"""
+    PROGRESS_KWARGS
+
+Names of the progress solve keywords, `progress_tspan` and `progress_min_interval`, that
+SciMLBase doesn't list in `allowedkeywords` yet. Solver packages that support them return
+them from [`solver_specific_kwargs`](@ref) for their algorithm types. `solve` and `init`
+also exempt them from the keyword check when no algorithm is given, for any problem
+type, because a solver package chooses the default algorithm after that check. A default
+algorithm whose solver doesn't support them ignores them.
+"""
+const PROGRESS_KWARGS = (:progress_tspan, :progress_min_interval)
+
 const ORDINARYDIFFEQ_LIMITER_KWARGS = (:stage_limiter, :step_limiter, :erase_callbacks)
+
+# Keywords exempt from the keyword check when no algorithm is selected (see PROGRESS_KWARGS)
+_no_alg_kwargs(::Nothing) = PROGRESS_KWARGS
+_no_alg_kwargs(alg) = ()
 
 function _selected_alg(prob, args, kwargs)
     isempty(args) || return first(args)
@@ -209,7 +225,9 @@ function _selected_alg(prob, args, kwargs)
 end
 
 function checkkwargs_for_alg(kwargshandle, alg; kwargs...)
-    exempt = NamedTuple{(ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)...)}
+    exempt = NamedTuple{
+        (ORDINARYDIFFEQ_LIMITER_KWARGS..., solver_specific_kwargs(alg)..., _no_alg_kwargs(alg)...),
+    }
     return checkkwargs(kwargshandle; Base.structdiff(values(kwargs), exempt)...)
 end
 
@@ -697,8 +715,18 @@ For information on setting up progress bars in VS Code and other environments, s
 [progress bar documentation](https://docs.sciml.ai/DiffEqDocs/stable/features/progress_bar/#Using-Progress-Bars-with-VS-Code).
 
 * `progress`: Turns on/off the Juno progressbar. Default is false.
-* `progress_steps`: Numbers of steps between updates of the progress bar.
-  Default is 1000.
+* `progress_steps`: Only consider a progress update every `progress_steps` steps.
+  Default is 1 for OrdinaryDiffEq, StochasticDiffEq and DelayDiffEq solvers; other
+  solver packages may use a different default.
+* `progress_tspan` (OrdinaryDiffEq, StochasticDiffEq and DelayDiffEq solvers): Minimum
+  fraction of `tspan` covered between two progress updates. Default is 0.01. Progress
+  is measured against the problem's `tspan`, also after `reinit!`; no intermediate
+  updates are sent while `t` is outside it.
+* `progress_min_interval` (OrdinaryDiffEq, StochasticDiffEq and DelayDiffEq solvers):
+  Minimum wall time in seconds between two progress updates, so fast solves only
+  report the start and the end. Default is 0.02; 0 sends every update the other
+  options allow, `Inf` only the start and the end. With an infinite `tspan`, only the
+  start and the end are reported.
 * `progress_name`: Controls the name of the progressbar. Default is the name
   of the problem type.
 * `progress_message`: Controls the message with the progressbar. Defaults to

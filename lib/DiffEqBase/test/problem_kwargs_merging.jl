@@ -284,3 +284,17 @@ SciMLBase.__solve(::DAEProblem, ::ErasureDAEAlg{true}; kwargs...) = owning_hook(
         end
     end
 end
+
+@testset "progress keywords pass the keyword check without an algorithm" begin
+    progress_kw = (; progress_tspan = 0.1, progress_min_interval = 0)
+    check(alg; kwargs...) = DiffEqBase.checkkwargs_for_alg(SciMLBase.KeywordArgError, alg; kwargs...)
+    @test DiffEqBase.PROGRESS_KWARGS == (:progress_tspan, :progress_min_interval)
+    # no algorithm: a solver package picks the default after the check
+    @test check(nothing; progress_kw...) === nothing
+    @test_throws SciMLBase.CommonKwargError check(nothing; not_a_solve_keyword = 1)
+    # an algorithm that doesn't list them still rejects them
+    @test_throws SciMLBase.CommonKwargError check(ErasureOwningAlg(); progress_kw...)
+    # the exemption doesn't make the missing algorithm own other keywords
+    @test DiffEqBase.solver_specific_kwargs(nothing) == ()
+    @test !DiffEqBase._solver_owns_erase_callbacks(nothing)
+end

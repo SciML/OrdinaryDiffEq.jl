@@ -26,6 +26,7 @@ preserves each callback's crossing sign and event index types.
 DiffEqBase.CallbackCache
 DiffEqBase.EvalFunc
 DiffEqBase.OrdinaryDiffEqTag
+DiffEqBase.PROGRESS_KWARGS
 DiffEqBase.apply_callback!
 DiffEqBase.apply_discrete_callback!
 DiffEqBase.calculate_residuals
@@ -383,6 +384,20 @@ OrdinaryDiffEqCore.resolve_stage_step_limiters
 OrdinaryDiffEqCore.trivial_limiter!
 OrdinaryDiffEqCore.DEOptions
 OrdinaryDiffEqCore.DummyController
+```
+
+### Progress reporting
+
+Packages that build `DEOptions` or implement their own `reinit!` use these to set up
+and reset the progress state; a custom `init` calls `reset_progress!` at the end, which
+starts the throttle clock. See `maybe_log_progress!` for when updates are sent.
+
+```@docs
+OrdinaryDiffEqCore.DEFAULT_PROGRESS_TSPAN
+OrdinaryDiffEqCore.progress_min_interval_ns
+OrdinaryDiffEqCore.check_progress_tspan
+OrdinaryDiffEqCore.check_progress_min_interval
+OrdinaryDiffEqCore.reset_progress!
 ```
 
 ### Time-stop and saving queues
