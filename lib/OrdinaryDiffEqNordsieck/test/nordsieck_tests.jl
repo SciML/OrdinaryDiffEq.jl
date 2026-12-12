@@ -1,4 +1,7 @@
 using OrdinaryDiffEqNordsieck
+using OrdinaryDiffEqNordsieck: JVODEController
+using OrdinaryDiffEqCore: AbstractController, AbstractControllerCache, DummyController, get_qmax
+import OrdinaryDiffEqCore: get_EEst, post_newton_controller!, set_EEst!, setup_controller_cache
 using OrdinaryDiffEqTsit5: Tsit5
 using DiffEqDevTools, Test, LinearAlgebra
 import ODEProblemLibrary: prob_ode_bigfloatlinear,
@@ -18,7 +21,7 @@ dts = 1 .// (2 .^ (10:-1:5))
     end
 end
 
-@testset "JVODE corrector failure recovery" begin
+@testset "JVODE local error rejection recovery" begin
     function lorenz!(du, u, p, t)
         du[1] = 10 * (u[2] - u[1])
         du[2] = u[1] * (28 - u[3]) - u[2]
@@ -36,6 +39,163 @@ end
             @test sol.stats.nreject > 0
             @test norm(sol.u[end] - ref.u[end], Inf) < 1.0e-3
         end
+    end
+end
+
+const JVODEFailureSnapshot = @NamedTuple{
+    dt::Float64, force_stepfail::Bool, dts::Vector{Float64}, retry_dt::Float64,
+}
+
+struct JVODEHookController <: AbstractController
+    snapshots::Vector{JVODEFailureSnapshot}
+    quarter_step::Bool
+end
+
+struct JVODEHookControllerCache{C, S} <: AbstractControllerCache
+    controller::C
+    stock::S
+    snapshots::Vector{JVODEFailureSnapshot}
+    quarter_step::Bool
+end
+
+function setup_controller_cache(alg, cache, controller::JVODEHookController, ::Type{E}, disco_probs) where {E}
+    stock = setup_controller_cache(alg, cache, JVODEController(; failfactor = 3), E, disco_probs)
+    return JVODEHookControllerCache(stock.controller, stock, controller.snapshots, controller.quarter_step)
+end
+
+get_EEst(cache::JVODEHookControllerCache) = get_EEst(cache.stock)
+set_EEst!(cache::JVODEHookControllerCache, val) = set_EEst!(cache.stock, val)
+
+function post_newton_controller!(integrator, cache::JVODEHookControllerCache, alg)
+    dt = integrator.dt
+    force_stepfail = integrator.force_stepfail
+    dts = copy(integrator.cache.dts)
+    if cache.quarter_step
+        integrator.dt /= 4
+    else
+        post_newton_controller!(integrator, cache.stock, alg)
+    end
+    push!(cache.snapshots, (; dt, force_stepfail, dts, retry_dt = integrator.dt))
+    return nothing
+end
+
+@testset "JVODE corrector failure recovery" begin
+    rhs(u, t) = -20 * (u - cos(t)) - sin(t)
+    f(u, p, t) = [rhs(u[1], t)]
+    function f!(du, u, p, t)
+        du[1] = rhs(u[1], t)
+        return nothing
+    end
+    opts = (; dt = 1.0, reltol = 1.0e-7, abstol = 1.0e-7)
+
+    @testset "$(alg.algorithm), in-place = $(SciMLBase.isinplace(prob))" for
+        alg in (JVODE_Adams(), JVODE_BDF()),
+            prob in (ODEProblem(f!, [1.0], (0.0, 1.0)), ODEProblem(f, [1.0], (0.0, 1.0)))
+        @testset "DummyController" begin
+            @testset "Direct failure hook" begin
+                alg_with_qmax = JVODE(alg.algorithm; qmax = 5.0)
+                integrator = init(prob, alg_with_qmax; opts..., controller = DummyController())
+                @test get_qmax(integrator) == 5
+                @test integrator.dt == opts.dt
+                post_newton_controller!(integrator, alg_with_qmax)
+                @test integrator.dt == opts.dt / 2
+            end
+
+            sol = solve(prob, alg; opts..., controller = DummyController())
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 1.0
+            @test only(sol.u[end]) ≈ cos(1) atol = 1.0e-6
+        end
+
+        @testset "$name" for (name, quarter_step, factor) in (
+                ("Custom post-Newton hook", true, 4),
+                ("Configured failure factor", false, 3),
+            )
+            snapshots = JVODEFailureSnapshot[]
+            controller = JVODEHookController(snapshots, quarter_step)
+            integrator = init(prob, alg; opts..., controller)
+            history = copy(integrator.cache.dts)
+            # The first trial initializes the leading history entry before shifting it.
+            history[1] = opts.dt
+            step!(integrator)
+            trials = first(snapshots, 2)
+            @test [trial.dt for trial in trials] == [1.0, 1 / factor]
+            for trial in trials
+                @test trial.force_stepfail
+                @test trial.dts == history
+                @test trial.retry_dt == trial.dt / factor
+            end
+            sol = solve!(integrator)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 1.0
+            @test only(sol.u[end]) ≈ cos(1) atol = 1.0e-6
+        end
+    end
+end
+
+@testset "JVODE DummyController retry with rational time" begin
+    h = 1 // 2^26
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (0 // 1, h))
+    bounds = map(Float16, (; qmin = 0.25, qmax = 5, qsteady_min = 0.25, qsteady_max = 1.5))
+    alg = JVODE_BDF(; bounds...)
+    tol = 0.1
+    opts = (; dt = h, controller = DummyController(), abstol = tol, reltol = tol)
+
+    integrator = init(prob, alg; opts...)
+    post_newton_controller!(integrator, alg)
+    @test integrator.dt == h / 2
+
+    sol = solve(prob, alg; opts...)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == h
+    @test sol.u[end] ≈ exp(-1) atol = tol rtol = 0
+end
+
+@testset "JVODE rational time with a fractional Float32 failure factor" begin
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (Int64(0) // 1, Int64(5) // 1))
+    tol = 0.2
+    controller = JVODEController(; failfactor = sqrt(5.0f0))
+    opts = (; dt = Int64(1) // 1, controller, abstol = tol, reltol = tol)
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
+        integrator = init(prob, alg; opts...)
+        post_newton_controller!(integrator, alg)
+        @test integrator.dt == 7502999 // 16777216
+
+        sol = solve(prob, alg; opts...)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 5 // 1
+        @test abs(sol.u[end] - exp(-5)) < tol
+    end
+end
+
+@testset "JVODEController rational time with a Float32 failure factor" begin
+    h = Int64(1) // 1000
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (zero(h), h))
+    controller = JVODEController(; failfactor = sqrt(2.0f0))
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
+        sol = solve(prob, alg; dt = h, abstol = 0.1, reltol = 0.1, controller)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == h
+        @test abs(sol.u[end] - exp(-1)) < 0.1
+    end
+end
+
+@testset "JVODE retry on a fixed-point clock with a Float16 failure factor" begin
+    den = Int64(2)^32
+    h = (den - 1) // den
+    prob = ODEProblem((u, p, t) -> -u / h, 1.0, (zero(h), h))
+    controller = JVODEController(; failfactor = Float16(2), discontinuity_detection = 0.0)
+    tol = 0.1
+    opts = (; dt = h, controller, abstol = tol, reltol = tol)
+    @testset "$(alg.algorithm)" for alg in (JVODE_Adams(), JVODE_BDF())
+        integrator = init(prob, alg; opts...)
+        post_newton_controller!(integrator, alg)
+        @test integrator.dt == h / 2
+
+        sol = solve(prob, alg; opts...)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == h
+        @test abs(sol.u[end] - exp(-1)) < tol
     end
 end
 
