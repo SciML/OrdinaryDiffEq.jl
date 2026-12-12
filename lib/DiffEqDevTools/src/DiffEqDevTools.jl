@@ -14,7 +14,7 @@ using SciMLBase: AbstractODEAlgorithm, AbstractODEProblem,
     AbstractSDEProblem, AbstractEnsembleProblem, AbstractDAEProblem,
     AbstractDEAlgorithm, AbstractTimeseriesSolution,
     DAEProblem, EnsembleProblem, EnsembleSolution, EnsembleThreads,
-    NonlinearProblem, ODEProblem, ReturnCode, SDDEProblem, SDEProblem, remake
+    NonlinearProblem, ODEProblem, ReturnCode, RODEProblem, SDDEProblem, SDEProblem, remake
 using CommonSolve: init, solve, step!
 import SimpleNonlinearSolve
 using SimpleNonlinearSolve: SimpleTrustRegion, AutoFiniteDiff
@@ -23,7 +23,7 @@ import RootedTrees
 using RootedTrees: RootedTreeIterator, RungeKuttaMethod, residual_order_condition
 import Distributed
 import Statistics
-using Statistics: mean
+using Statistics: mean, std
 
 import Base: length
 
