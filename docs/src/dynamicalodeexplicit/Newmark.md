@@ -4,7 +4,7 @@ CollapsedDocStrings = true
 
 # OrdinaryDiffEqNewmark
 
-Newmark-β and generalized-α methods for second-order ODEs, typically in mass-matrix form. These are second-order time integrators, advancing the displacement and velocity with Newmark updates and solving a nonlinear residual for the acceleration directly. They arose from time stepping in structural and computational mechanics and are designed for such systems.
+Newmark-β and generalized-α methods for second-order ODEs, typically in mass-matrix form. These are time integrators of order at most two, advancing the displacement and velocity with Newmark updates and solving a nonlinear residual for the acceleration directly. They arose from time stepping in structural and computational mechanics and are designed for such systems.
 
 ## Key Properties
 
@@ -44,7 +44,7 @@ and the standard Newmark updates for `uₙ₊₁` and `vₙ₊₁`. Setting `α�
 
   - **`NewmarkBeta`**: Classical Newmark-β. Default `β = 1/4`, `γ = 1/2` (average acceleration, second-order when `γ = 1/2`).
   - **`GeneralizedAlpha`**: Preferred when controllable high-frequency damping is needed.
-      - **`GeneralizedAlpha(; rho_inf)`**: Recommended parameterization. `ρ∞ = 1` gives no algorithmic damping (equivalent to undamped Newmark); `ρ∞ = 0` gives maximum damping. Always unconditionally stable in [0, 1].
+      - **`GeneralizedAlpha(; rho_inf)`**: Recommended parameterization. `ρ∞ = 1` gives no algorithmic damping (equivalent to undamped Newmark) and smaller values give more. Accepts `ρ∞ ∈ [1/3, 1]` (below `1/3`, `γ > 1` and the constructor throws) and is unconditionally stable there.
       - **`GeneralizedAlpha(; alpha_hht)`**: HHT-α convenience (`α ∈ [-1/3, 0]`). Also unconditionally stable in that range.
       - **`GeneralizedAlpha(αm, αf, β, γ)`**: Explicit four-parameter construction. Can break unconditional stability if parameters are chosen poorly.
 
@@ -54,9 +54,9 @@ and the standard Newmark updates for `uₙ₊₁` and `vₙ₊₁`. Setting `α�
 
 The default `β = 1/4`, `γ = 1/2` (average acceleration) sits on this bound and is second-order. `γ = 1/2` with `β < 1/4` (e.g. central difference `β = 0`) is only conditionally stable. `γ > 1/2` adds numerical damping but drops the method to first order.
 
-**Generalized-α** is unconditionally stable when `αₘ ≤ αf ≤ 1/2` and `β ≥ (1/4) * (1/2 + αf - αₘ)^2`.
+**Generalized-α** is unconditionally stable when `αₘ ≤ αf ≤ 1/2`, `β ≥ 1/4 + (αf - αₘ)/2` and `γ = 1/2 - αₘ + αf`. The `rho_inf` and `alpha_hht` constructors satisfy these. The four-parameter form checks the bounds on `αₘ`, `αf` and `β` and that `0 ≤ γ ≤ 1`, but not the relation for `γ`, so other values of `γ` can be only conditionally stable.
 
-Second-order accuracy further requires `γ = 1/2 - αₘ + αf`. The `rho_inf` and `alpha_hht` constructors enforce these choices; the four-parameter form asserts the stability inequalities above at construction, so values that violate them will error rather than silently run unstably.
+This implementation re-derives the acceleration from `f` on every step, so it is second order only if `γ * (1 - αf) = (1 - αₘ)/2`. The damped `rho_inf` (`ρ∞ < 1`) and `alpha_hht` (`α < 0`) constructors do not satisfy this and are first order. For the same reason the high-frequency damping of `rho_inf` is weaker than the nominal `ρ∞`; see the `GeneralizedAlpha` docstring below.
 
 ## Installation
 
