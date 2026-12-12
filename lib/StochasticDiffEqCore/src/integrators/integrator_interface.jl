@@ -122,15 +122,22 @@ Used by [`resize_noise!`](@ref) and [`addat_noise!`](@ref) whenever the state gr
     end
 end
 
-function fill_new_noise_increment!(integrator, buffer, idxs, dt)
-    return if isinplace(integrator.W)
-        integrator.W.dist(
-            @view(buffer[idxs]), integrator.W, dt,
-            integrator.u, integrator.p, integrator.t, integrator.W.rng
-        )
+const APPEND_WIENER_DIST = WienerProcess(0.0, 0.0).dist
+const APPEND_WIENER_DIST_IIP = WienerProcess!(0.0, [0.0]).dist
+
+function fill_appended_noise!(integrator, buffer, idxs, dt, pending)
+    W = integrator.W
+    added = view(buffer, idxs)
+    # A custom distribution has no way to extend an already sampled increment
+    # conditionally on its existing coordinates.
+    if pending && W.dist === APPEND_WIENER_DIST_IIP
+        W.dist(added, W, dt, integrator.u, integrator.p, integrator.t, W.rng)
+    elseif pending && W.dist === APPEND_WIENER_DIST
+        added .= integrator.noise(length(idxs), integrator, dt)
     else
-        buffer[idxs] .= integrator.noise(length(idxs), integrator, dt)
+        fill!(added, zero(eltype(added)))
     end
+    return nothing
 end
 
 function resize_non_user_cache!(integrator::SDEIntegrator, cache, i)
@@ -237,18 +244,20 @@ end
 Insert new components at positions `idxs` in the noise process of `integrator`.
 
 The counterpart of [`deleteat_noise!`](@ref), called from `addat!` on the integrator.
-Space is made in every noise buffer and in the cached increments of the interpolation
-stacks, and the new slots are filled with freshly sampled increments through
-[`fill_new_noise_caches!`](@ref).
+Extend pending Wiener increments with independent samples and extend elapsed increments
+with zeros. Custom processes keep their existing increments and generate full-sized
+increments during normal noise setup.
 """
 function addat_noise!(integrator, cache, idxs)
+    # Accepted-step callbacks run before the noise process accepts the elapsed increment.
+    pending = integrator.t == integrator.W.curt
     addat!(integrator.W.dW, idxs)
-    fill_new_noise_increment!(integrator, integrator.W.dW, idxs, integrator.W.dt)
+    fill_appended_noise!(integrator, integrator.W.dW, idxs, integrator.W.dt, pending)
     addat!(integrator.W.curW, idxs)
     integrator.W.curW[idxs] .= zero(eltype(integrator.u))
     if alg_needs_extra_process(integrator.alg)
         addat!(integrator.W.dZ, idxs)
-        fill_new_noise_increment!(integrator, integrator.W.dZ, idxs, integrator.W.dt)
+        fill_appended_noise!(integrator, integrator.W.dZ, idxs, integrator.W.dt, pending)
         addat!(integrator.W.curZ, idxs)
         integrator.W.curZ[idxs] .= zero(eltype(integrator.u))
     end

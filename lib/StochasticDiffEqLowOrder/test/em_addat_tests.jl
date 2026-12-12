@@ -1,4 +1,5 @@
 using StochasticDiffEqLowOrder
+using DiffEqNoiseProcess: NoiseProcess, RSWM
 using SciMLBase: addat!
 using Test
 
@@ -49,4 +50,39 @@ noise_integrator(u0, seed) = init(
         step!(reference)
         @test integ.u ≈ reference.u
     end
+end
+
+@testset "EM appends with a vector-only noise distribution" for in_callback in (false, true), with_value in (false, true)
+    dt = 1 / 64
+    calls = Int[]
+    function dist!(out::Vector, W, dt, u, p, t, rng)
+        push!(calls, length(out))
+        fill!(out, dt)
+        return nothing
+    end
+    noise = NoiseProcess(0.0, zeros(2), nothing, dist!, nothing; rswm = RSWM(adaptivealg = :RSwM0))
+    prob = SDEProblem(zero_drift!, unit_diffusion!, [1.0, 2.0], (0.0, 3dt); noise)
+    function grow!(integ)
+        before = length(calls)
+        if with_value
+            addat!(integ, 3:3, 3.0)
+        else
+            addat!(integ, 3:3)
+            integ.u[3] = integ.uprev[3] = 3.0
+        end
+        @test length(calls) == before
+        @test integ.W.dW == [dt, dt, 0.0]
+        return nothing
+    end
+    cb = DiscreteCallback((u, t, integ) -> t == dt, grow!; save_positions = (false, false))
+    if in_callback
+        integ = init(prob, EM(); dt, adaptive = false, callback = cb)
+    else
+        integ = init(prob, EM(); dt, adaptive = false)
+        grow!(integ)
+    end
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u == [1 + 3dt, 2 + 3dt, 3 + 2dt]
+    @test all(==(3), calls[(findfirst(==(3), calls)):end])
 end
