@@ -36,9 +36,15 @@ function _ode_addsteps!(integrator, cache::RadauIIA3ConstantCache)
     if u isa Number
         LU1 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # Newton iteration
     local ff1, ff2
@@ -220,6 +226,10 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
         end
 
         integrator.stats.nsolve += 1
+        if _linsolve_failed(integrator, linres)
+            cache.status = Divergence
+            break
+        end
         dw1 = real(dw12)
         dw2 = imag(dw12)
 
@@ -313,10 +323,16 @@ function _ode_addsteps!(
         LU1 = -γdt * mass_matrix + J
         LU2 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -588,6 +604,10 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
         end
 
         integrator.stats.nsolve += 2
+        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2)
+            cache.status = Divergence
+            break
+        end
         dw2 = z2
         dw3 = z3
         @.. dw2 = real(dw23)
@@ -705,11 +725,17 @@ function _ode_addsteps!(
         LU2 = -(α1dt + β1dt * im) * mass_matrix + J
         LU3 = -(α2dt + β2dt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J)
-        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J; check = false)
+        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2) || !issuccess_W(LU3)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -1168,6 +1194,11 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
             )
         end
         integrator.stats.nsolve += 3
+        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2) ||
+                _linsolve_failed(integrator, linres3)
+            cache.status = Divergence
+            break
+        end
         dw2 = z2
         dw3 = z3
         @.. dw2 = real(dw23)
@@ -1288,8 +1319,15 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
         LU1 = -γdt * mass_matrix + J
         tmp = -(αdt[1] + βdt[1] * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J; check = false)
+    end
+    if !issuccess_W(LU1) || !issuccess_W(tmp)
+        integrator.stats.nw += 1
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
     end
     LU2 = Vector{typeof(tmp)}(undef, (num_stages - 1) ÷ 2)
     LU2[1] = tmp
@@ -1299,7 +1337,14 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
         end
     else
         for i in 2:((num_stages - 1) ÷ 2)
-            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J)
+            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J; check = false)
+            if !issuccess_W(LU2[i])
+                integrator.stats.nw += 1
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                cache.status = Divergence
+                integrator.force_stepfail = true
+                return
+            end
         end
     end
 
@@ -1621,14 +1666,15 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
         needfactor = iter == 1 && new_W
 
         if needfactor
-            dolinsolve(
+            linres1 = dolinsolve(
                 integrator, linsolve1; A = W1, b = _vec(ubuff), linu = _vec(dw1)
             )
         else
-            dolinsolve(
+            linres1 = dolinsolve(
                 integrator, linsolve1; A = nothing, b = _vec(ubuff), linu = _vec(dw1)
             )
         end
+        linsolve_failed = _linsolve_failed(integrator, linres1)
 
         if !isthreaded(alg.threading)
             for i in 1:((num_stages - 1) ÷ 2)
@@ -1637,21 +1683,25 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
                     fw[2 * i + 1] - βdt[i] * Mw[2 * i] - αdt[i] * Mw[2 * i + 1]
                 )
                 if needfactor
-                    dolinsolve(
+                    linres2 = dolinsolve(
                         integrator, linsolve2[i]; A = W2[i],
                         b = _vec(cubuff[i]), linu = _vec(dw2[i])
                     )
                 else
-                    dolinsolve(
+                    linres2 = dolinsolve(
                         integrator, linsolve2[i]; A = nothing,
                         b = _vec(cubuff[i]), linu = _vec(dw2[i])
                     )
                 end
+                linsolve_failed |= _linsolve_failed(integrator, linres2)
             end
         else
+            any_failed = Threads.Atomic{Bool}(false)
+            any_singular = Threads.Atomic{Bool}(false)
             let integrator = integrator, linsolve2 = linsolve2, fw = fw, αdt = αdt,
                     βdt = βdt, Mw = Mw, W1 = W1, W2 = W2, cubuff = cubuff, dw2 = dw2,
-                    needfactor = needfactor
+                    needfactor = needfactor, any_failed = any_failed,
+                    any_singular = any_singular
 
                 @threaded alg.threading for i in 1:((num_stages - 1) ÷ 2)
                     @.. cubuff[i] = complex(
@@ -1659,21 +1709,32 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
                         fw[2 * i + 1] - βdt[i] * Mw[2 * i] - αdt[i] * Mw[2 * i + 1]
                     )
                     if needfactor
-                        dolinsolve(
+                        linres2 = dolinsolve(
                             integrator, linsolve2[i]; A = W2[i],
                             b = _vec(cubuff[i]), linu = _vec(dw2[i])
                         )
                     else
-                        dolinsolve(
+                        linres2 = dolinsolve(
                             integrator, linsolve2[i]; A = nothing,
                             b = _vec(cubuff[i]), linu = _vec(dw2[i])
                         )
                     end
+                    if _linsolve_failed(linres2)
+                        any_failed[] = true
+                        linres2.retcode === SciMLBase.ReturnCode.Singular &&
+                            (any_singular[] = true)
+                    end
                 end
             end
+            any_singular[] && OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            linsolve_failed |= any_failed[]
         end
 
         integrator.stats.nsolve += (num_stages + 1) / 2
+        if linsolve_failed
+            cache.status = Divergence
+            break
+        end
 
         for i in 1:((num_stages - 1) ÷ 2)
             @.. dw[2 * i - 1] = real(dw2[i])

@@ -350,6 +350,8 @@ OrdinaryDiffEqCore.perform_step!
 OrdinaryDiffEqCore.step_end_time
 OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
+OrdinaryDiffEqCore.mark_singular_stepfail!
+OrdinaryDiffEqCore.clear_singular_stepfail!
 ```
 
 ```@autodocs

@@ -1,3 +1,14 @@
+@inline function _rosenbrock_linsolve_failed(integrator, linres)
+    if !SciMLBase.successful_retcode(linres.retcode) &&
+            linres.retcode != SciMLBase.ReturnCode.Default
+        linres.retcode === SciMLBase.ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
+        return true
+    end
+    return false
+end
+
 function initialize!(
         integrator, cache::Union{
             Rosenbrock23Cache,
@@ -66,6 +77,7 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
 
     vecu = _vec(linres.u)
     veck₁ = _vec(k₁)
@@ -87,6 +99,7 @@ end
     @.. linsolve_tmp = f₁ - tmp
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
     vecu = _vec(linres.u)
     veck₂ = _vec(k₂)
 
@@ -111,6 +124,7 @@ end
         end
 
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+        _rosenbrock_linsolve_failed(integrator, linres) && return nothing
         vecu = _vec(linres.u)
         veck3 = _vec(k₃)
         @.. veck3 = vecu * neginvdtγ
@@ -181,6 +195,7 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
 
     vecu = _vec(linres.u)
     veck₁ = _vec(k₁)
@@ -202,6 +217,7 @@ end
     @.. broadcast = false linsolve_tmp = f₁ - tmp
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
     vecu = _vec(linres.u)
     veck₂ = _vec(k₂)
 
@@ -223,6 +239,7 @@ end
     end
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
     vecu = _vec(linres.u)
     veck3 = _vec(k₃)
 
@@ -272,6 +289,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -376,6 +395,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -466,6 +487,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -787,6 +810,7 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed(integrator, linres) && return nothing
 
     @.. $(_vec(ks[1])) = -linres.u
     integrator.stats.nsolve += 1
@@ -815,6 +839,7 @@ end
         end
 
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+        _rosenbrock_linsolve_failed(integrator, linres) && return nothing
         @.. $(_vec(ks[stage])) = -linres.u
         integrator.stats.nsolve += 1
     end
@@ -924,7 +949,12 @@ end
         n_f = length(diff_vars)
         g_z = J[alg_vars, alg_vars]
         g_y = J[alg_vars, diff_vars]
-        W_z_factored = lu(-gamma * g_z)
+        W_z_factored = lu(-gamma * g_z; check = false)
+        if !issuccess_W(W_z_factored)
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            integrator.force_stepfail = true
+            return nothing
+        end
     end
 
     # Stage loop

@@ -2,6 +2,15 @@
 _linsolve_failed(linres) = !SciMLBase.successful_retcode(linres.retcode) &&
     linres.retcode != SciMLBase.ReturnCode.Default
 
+function _linsolve_failed(integrator, linres)
+    if _linsolve_failed(linres)
+        linres.retcode === SciMLBase.ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return true
+    end
+    return false
+end
+
 const FIRK_MEASURE_EVERY = 16 #oldest the θ measurement can be
 const FIRK_JAGE_MAX = 50 #oldest the jac can be (backstop only)
 # tuned on vdp/rober/orego/hires/bruss.
@@ -401,9 +410,16 @@ end
     if u isa Number
         LU1 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return
+    end
 
     # Newton iteration
     # Initialize variables for JET
@@ -613,7 +629,7 @@ end
 
         drain_jvp_count!(integrator, alg, W1)
         integrator.stats.nsolve += 1
-        if _linsolve_failed(linres)
+        if _linsolve_failed(integrator, linres)
             cache.status = Divergence
             break
         end
@@ -718,10 +734,17 @@ end
         LU1 = -γdt * mass_matrix + J
         LU2 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -1063,7 +1086,7 @@ end
 
         drain_jvp_count!(integrator, alg, W2)
         integrator.stats.nsolve += 2
-        if _linsolve_failed(linres1) || _linsolve_failed(linres2)
+        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2)
             cache.status = Divergence
             break
         end
@@ -1225,11 +1248,18 @@ end
         LU2 = -(α1dt + β1dt * im) * mass_matrix + J
         LU3 = -(α2dt + β2dt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J)
-        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J; check = false)
+        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2) || !issuccess_W(LU3)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -1760,7 +1790,8 @@ end
         drain_jvp_count!(integrator, alg, W2)
         drain_jvp_count!(integrator, alg, W3)
         integrator.stats.nsolve += 3
-        if _linsolve_failed(linres1) || _linsolve_failed(linres2) || _linsolve_failed(linres3)
+        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2) ||
+                _linsolve_failed(integrator, linres3)
             cache.status = Divergence
             break
         end
@@ -1927,8 +1958,16 @@ end
         LU1 = -γdt * mass_matrix + J
         tmp = -(αdt[1] + βdt[1] * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J; check = false)
+    end
+    if !issuccess_W(LU1) || !issuccess_W(tmp)
+        integrator.stats.nw += 1
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return
     end
     LU2 = Vector{typeof(tmp)}(undef, (num_stages - 1) ÷ 2)
     LU2[1] = tmp
@@ -1938,7 +1977,15 @@ end
         end
     else
         for i in 2:((num_stages - 1) ÷ 2)
-            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J)
+            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J; check = false)
+            if !issuccess_W(LU2[i])
+                integrator.stats.nw += 1
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                cache.status = Divergence
+                integrator.force_stepfail = true
+                integrator.stats.nnonlinconvfail += 1
+                return
+            end
         end
     end
 
@@ -2366,7 +2413,7 @@ end
                 integrator, linsolve1; A = nothing, b = _vec(ubuff), linu = _vec(dw1)
             )
         end
-        linsolve_failed = _linsolve_failed(linres1)
+        linsolve_failed = _linsolve_failed(integrator, linres1)
 
         if !isthreaded(alg.threading)
             for i in 1:((num_stages - 1) ÷ 2)
@@ -2385,13 +2432,15 @@ end
                         b = _vec(cubuff[i]), linu = _vec(dw2[i])
                     )
                 end
-                linsolve_failed |= _linsolve_failed(linres2)
+                linsolve_failed |= _linsolve_failed(integrator, linres2)
             end
         else
             any_failed = Threads.Atomic{Bool}(false)
+            any_singular = Threads.Atomic{Bool}(false)
             let integrator = integrator, linsolve2 = linsolve2, fw = fw, αdt = αdt,
                     βdt = βdt, Mw = Mw, W1 = W1, W2 = W2, cubuff = cubuff, dw2 = dw2,
-                    needfactor = needfactor, any_failed = any_failed
+                    needfactor = needfactor, any_failed = any_failed,
+                    any_singular = any_singular
 
                 @threaded alg.threading for i in 1:((num_stages - 1) ÷ 2)
                     @.. cubuff[i] = complex(
@@ -2409,9 +2458,14 @@ end
                             b = _vec(cubuff[i]), linu = _vec(dw2[i])
                         )
                     end
-                    _linsolve_failed(linres2) && (any_failed[] = true)
+                    if _linsolve_failed(linres2)
+                        any_failed[] = true
+                        linres2.retcode === SciMLBase.ReturnCode.Singular &&
+                            (any_singular[] = true)
+                    end
                 end
             end
+            any_singular[] && OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             linsolve_failed |= any_failed[]
         end
 
@@ -2634,8 +2688,13 @@ end
 
     n = length(uprev_local)
     W_full = kron(I(num_stages), I(n)) - dt_local * kron(A, J_local)
-    LU_full = lu(W_full)
+    LU_full = lu(W_full; check = false)
     integrator.stats.nw += 1
+    if !issuccess_W(LU_full)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        return uprev_local, z, [map(zero, uprev_local) for _ in 1:num_stages], false
+    end
 
     ndw = one(eltype(uprev_local))
     η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
@@ -2858,7 +2917,7 @@ end
         set_linear_reltol!(linsolve, integrator.opts.reltol)
         linres = LinearSolve.solve!(linsolve)
         integrator.stats.nsolve += 1
-        if _linsolve_failed(linres)
+        if _linsolve_failed(integrator, linres)
             cache.status = Divergence
             break
         end
