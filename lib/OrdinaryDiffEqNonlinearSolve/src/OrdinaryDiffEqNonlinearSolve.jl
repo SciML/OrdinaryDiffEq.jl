@@ -70,6 +70,7 @@ import OrdinaryDiffEqDifferentiation
 import OrdinaryDiffEqDifferentiation: update_W!, is_always_new, build_uf, build_J_W,
     WOperator, StaticWOperator, wrapprecs, default_krylov_warm_start,
     build_jac_config, dolinsolve, set_linear_reltol!,
+    ScaledResidualTolerance, linear_residual_converged!,
     resize_jac_config!, jacobian2W!, jacobian!, calc_J
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse

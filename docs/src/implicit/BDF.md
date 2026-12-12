@@ -33,6 +33,101 @@ BDF methods are recommended for:
   - **`QNDF`**: Adaptive order quasi-constant timestep BDF, best general choice for large systems
   - **`FBDF`**: Fixed-leading coefficient BDF, often more efficient than QNDF
 
+## Matrix-free Krylov solves of DAEs
+
+For an in-place `DAEProblem`, `DFBDF` with its default Newton solver can apply the Newton
+matrix without forming it by passing a supported Krylov `linsolve` and leaving `concrete_jac`
+unset or false, for example `DFBDF(; linsolve = KrylovJL_GMRES())`. The Newton matrix
+`∂F/∂u + (α/(γ h)) ∂F/∂du` is then applied as a Jacobian-vector product, and
+`stats.njacs` stays zero. The `cj = α/(γ h)` of the current step is used at every stage. The
+matrix-free path uses the selected `autodiff` backend for Jacobian-vector products, including
+when `DAEFunction.jvp` is supplied. It never forms the Newton matrix, so the `DAEFunction` fields
+`jac`, `jac_u`, `jac_du`, `vjp`, `jac_prototype`, `sparsity` and `colorvec` are not used for it
+(`jac` and `jac_prototype` still serve the DAE initialization), and a `DAEFunction` with `Wfact`
+or `Wfact_t` throws an `ArgumentError` when the integrator is initialized. A SciMLOperator
+`jac_prototype` is not supported for a `DAEFunction` and throws an `ArgumentError`.
+
+The supported combinations of Jacobian-vector product and Krylov solver are:
+
+| `autodiff`                                  | `KrylovJL_GMRES` | `KrylovJL_FGMRES` | `KrylovJL_BICGSTAB` |
+|:------------------------------------------- |:----------------:|:-----------------:|:-------------------:|
+| `AutoForwardDiff()` (the default)           | yes              | yes               | yes                 |
+| `AutoFiniteDiff(; fdtype = Val(:central))`  | yes              | yes               | no                  |
+| any other finite-difference backend         | no               | no                | no                  |
+
+Forward finite differences destabilize stiff DAEs such as Robertson's through the matrix-free
+operator, and BiCGStab fails with the centered stencil on it, so those combinations throw an
+`ArgumentError` when the integrator is initialized; use forward AD or a concrete `linsolve`.
+BiCGStab also breaks down at its first iteration when `b' * (W * b)` vanishes, as it does on
+`F = [u₂ - u₁, du₁ + u₁]` from consistent initial values; every step is then rejected and the
+solve returns `Unstable`. GMRES and FGMRES solve that problem.
+The Newton iteration sets the linear tolerances and measures the residual in the left
+preconditioner of the solve, so these are also rejected with an `ArgumentError`: other
+Krylov.jl methods, `KrylovJL` with `ldiv = false` or the Krylov.jl keywords `M`, `N`, `W`,
+`atol` and `rtol`, and any other `linsolve` that does not need a concrete matrix, such as
+`SimpleGMRES` and the `IterativeSolversJL*` wrappers. Pass preconditioners through `precs` and tolerances to `solve`.
+A Krylov `linsolve` with `concrete_jac = true` or with an out-of-place `DAEProblem` also throws an
+`ArgumentError`; `concrete_jac = true` with a factorization `linsolve` uses the assembled Newton matrix.
+
+A Krylov solve takes one scalar relative tolerance. It is the requested `reltol` (also for a
+fixed step); a vector `reltol` is reduced to its smallest component, and the result is floored
+at working precision (`eps`), so a zero component cannot make the stopping tolerances zero.
+For a finite-difference Jacobian product, which is linear only to about `sqrt(eps)`, the
+tolerance `r` used below is further floored at `cbrt(eps)`; an AD product keeps `reltol`.
+The integration tolerances stay componentwise. A correction is accepted only if its true
+left-preconditioned residual `‖Pl \ (b - A u)‖` is at most `r` times `‖Pl \ b‖` for the
+current Newton iteration, plus the roundoff of forming it: the right-hand side and product of the
+current iterate alone. The allowance taken from the step's first residual only lets the Krylov
+solve stop early; it never excuses an unresolved correction. A zero correction is never accepted for
+a nonzero right-hand side, nor is a correction whose residual or bound is not finite, or for
+which the relative bound `r ‖Pl \ b‖` falls below `floatmin`. Otherwise one cold retry without the allowance decides,
+and the step is rejected unless the retry supplies a nonzero correction that clearly reduced the
+residual (the same bound with `sqrt(r)` in place of `r`). Every linear solve, a rejected retry included, is counted in
+`stats.nsolve`.
+
+!!! warning "Use a preconditioner or well-scaled rows"
+
+    Without a `precs`, nothing rescales the rows of `F`: the default preconditioner applies the
+    state weights and, with [row matching](@ref dae_row_matching_docs), moves rows. The
+    matrix-free path therefore needs a preconditioner or well-scaled rows of `F`. The row check
+    described below bounds each row's linear residual, **not** the solution error, so nearly
+    dependent rows at very different scales can still return `Success` with a wrong algebraic
+    variable. For
+    `F = [1e20 (u₁ - 1 - t), (u₁ - 1 - t) + 1e-8 (u₂ - 1 - t)]`, all variables algebraic, from
+    `u = [1, 1]` with `initializealg = NoInit()`, one fixed `DFBDF` step of `0.1` with
+    `linsolve = KrylovJL_GMRES()` and `abstol = reltol = 1e-6` returns `Success` at
+    `[1.1, 1.0]` (truth `[1.1, 1.1]`). The row-equilibrating
+    `KrylovJL_GMRES(precs = Returns((Diagonal([1e20, 1.0]), I)))` gives `[1.1, 1.1]`.
+
+Every one of these tests is on a residual norm, which sees the rows of `F` only at the scale
+of the largest: in `F = [1e20 (u₁ - 1 - t), u₂ - 1 - t]` the roundoff of the first row hides
+the second, and the Newton iteration converges with `u₂` unchanged. The matrix-free path does
+not repair such a problem. Without `precs`, each converged Newton solve is checked instead: for
+the last linear residual `r = b - W dz` and the size `eᵢ` of row `i` of the Newton matrix in
+the state weights (`W * Diagonal(1 ./ weight)`), `|rᵢ| / eᵢ` estimates the smallest correction
+that could remove the residual of row `i`, in units of the error tolerance. The `eᵢ` are
+estimated from the products of `W` with up to three fixed pseudorandom vectors: one
+Jacobian-vector product per converged solve, and up to two more only while a row looks unresolved
+(counted in `stats.nf`). A row whose `rᵢ` is exactly zero counts as resolved, whatever its size
+estimate. That includes a residual that is zero only because it underflowed, so a row of `F` at
+subnormal scale can return `Success` with a wrong value. If after three products any other row
+needs more than one error tolerance, or has a size estimate that is zero, subnormal or not
+finite, the solve throws an `ErrorException` that asks for a row-equilibrating `precs` or a
+factorization `linsolve`. So `F` above with one fixed `DFBDF`
+step of `0.1` from `u = [1, 1]`, and the adaptive solve at `1e16` over `(0, 1)` with the
+default tolerances, throw rather than return `Success` with `u₂` wrong.
+
+With a user `precs`, `Pl` is used as given and no row is checked, so rows of `Pl \ F` many
+orders of magnitude below the others can still return `Success` with a wrong algebraic
+variable: for the same `F` with all variables algebraic, `u = [1, 1]`,
+`DFBDF(linsolve = KrylovJL_GMRES(precs = Returns((I, I))))`, `dt = 0.1`, `adaptive = false`
+and `initializealg = NoInit()`, the step returns `Success` at `[1.1, 1.0]` (truth
+`[1.1, 1.1]`). A user `precs` must equilibrate the rows of `F` itself. Complex states are
+supported with `AutoFiniteDiff(; fdtype = Val(:central))` (ForwardDiff cannot differentiate
+complex numbers). On the matrix-free path the state dimension is
+fixed at initialization: `resize!`, `deleteat!` and `addat!` of a `DImplicitEuler`, `DABDF2`,
+`DFBDF` or `DNordsieckBDF` integrator throw an `ArgumentError` before changing any state.
+
 ## Optional FBDF time filtering
 
 `FBDF(time_filter = true)` adds embedded candidates to the fixed-coefficient
@@ -66,6 +161,27 @@ Time filtering currently requires the identity mass matrix. Use
 `FBDF(time_filter = false)` for mass-matrix ODEs and DAEs. Filtering is opt-in
 and adds right-hand-side evaluations; compare work at matched achieved accuracy
 before choosing it for performance. The default remains `time_filter = false`.
+
+## [Row matching for matrix-free DAE Krylov solves](@id dae_row_matching_docs)
+
+A DAE's residual rows need not be ordered like its unknowns, and its Newton matrix
+`∂F/∂u + cj ∂F/∂du` can then have a zero diagonal that leaves GMRES needing about one
+iteration per unknown. When `DFBDF` applies that matrix without forming it, with
+`KrylovJL_GMRES` or `KrylovJL_FGMRES` and no `precs`, and the sparsity
+pattern of the Newton matrix is known, the default left preconditioner matches each
+unknown to a residual row and moves that row into its place. Automatic row matching
+requires a `SparseMatrixCSC` sparsity pattern from the DAE function or the sparsity
+detector: the `sparsity` or `jac_prototype` of the `DAEFunction`, or the detector of an
+`AutoSparse` backend, for example
+`DFBDF(; autodiff = AutoSparse(AutoForwardDiff(); sparsity_detector = TracerSparsityDetector()), linsolve = KrylovJL_GMRES())`.
+
+The matching only moves rows: it does not rescale them, since a row scale measured once
+goes stale when the scale of `F` changes during the solve. Rows written orders of magnitude
+apart therefore still need a `precs` that equilibrates them, with or without a matching (see
+above). Finding the matching evaluates `F` for `∂F/∂du` on the pattern, and those
+evaluations are counted in `stats.nf`. `KrylovJL_BICGSTAB` keeps the rows in place,
+since its shadow residual is the unpermuted right-hand side, which a row permutation can make
+orthogonal to the preconditioned residual; a solver given `precs` uses the one supplied.
 
 ## Performance Characteristics
 
