@@ -198,8 +198,12 @@ end
 ####################################################################
 # FBDF / DFBDF: Lagrange interpolation at fixed Chebyshev nodes
 #
-# The length of k records the number of samples in the saved interval.
-# k holds solution values at the matching Chebyshev nodes in [0,1].
+# All data lives in k. y₀ and y₁ are NOT used.
+#
+# Layout: k has max_order+1 entries, all of them data: the step's polynomial
+# sampled at the Chebyshev reference nodes in [0,1] (see _CHEB_NODES in
+# bdf_utils.jl). A step using fewer points samples its lower-degree polynomial
+# at every node.
 #
 # The reference nodes are compile-time constants (no GPU scalar indexing).
 # At step time the original Lagrange interpolant through the actual
@@ -209,7 +213,7 @@ end
 # derivatives (Val{1..3}, O(n^2) but n≤6).
 ####################################################################
 
-# Function barrier on the active order: _CHEB_NODES and _BARY_WEIGHTS are
+# Function barrier on the node count: _CHEB_NODES and _BARY_WEIGHTS are
 # tuples of differently sized tuples, so indexing them with a runtime `n`
 # is type-unstable and boxes the result. The unrolled branch dispatches
 # each kernel on a literal Val(1)..Val(6), giving it a statically known

@@ -60,7 +60,6 @@ SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 
 [sources]
 OrdinaryDiffEq = {path = ".."}
-DelayDiffEq = {path = "../lib/DelayDiffEq"}
 DiffEqBase = {path = "../lib/DiffEqBase"}
 DiffEqDevTools = {path = "../lib/DiffEqDevTools"}
 GlobalDiffEq = {path = "../lib/GlobalDiffEq"}

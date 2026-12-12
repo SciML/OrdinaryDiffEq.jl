@@ -70,6 +70,9 @@ end
 ####################################################################
 # FBDF / DFBDF: Rebuild Chebyshev-resampled interpolation data
 #
+# Layout: k has max_order+1 samples at fixed Chebyshev reference nodes.
+# The polynomial goes through `cache.ndense` points, as in the step itself.
+#
 # After a callback truncates the step to dt (= t_event - t_prev)
 # and modifies u, we rebuild k by:
 #   1. Assembling the original Lagrange interpolation data:
@@ -78,25 +81,7 @@ end
 #   2. Resampling at fixed Chebyshev nodes via _resample_at_chebyshev!
 ####################################################################
 
-function initialize_bdf_interpolation!(integrator, sample)
-    integrator.kshortsize = 1
-    resize!(integrator.k, 1)
-    integrator.k[1] = sample
-    return nothing
-end
-
-function save_bdf_interpolation!(integrator, cache, u, n)
-    integrator.kshortsize = n
-    resize!(integrator.k, n)
-    if cache isa OrdinaryDiffEqMutableCache
-        for j in 1:n
-            integrator.k[j] = cache.dense[j]
-        end
-    end
-    (; k, t, uprev, dt, f, p) = integrator
-    return _ode_addsteps!(k, t, uprev, u, dt, f, p, cache, true)
-end
-
+# FBDF/DFBDF ConstantCache: out-of-place k entries
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{FBDFConstantCache, DFBDFConstantCache},
@@ -104,21 +89,22 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; u_history, ts) = cache
-    n = length(k)
+    (; u_history, ts, ndense) = cache
 
-    thetas = Vector{typeof(t)}(undef, n)
+    thetas = Vector{typeof(t)}(undef, ndense)
     thetas[1] = one(t)
-    values = Vector{typeof(u)}(undef, n)
+    values = Vector{typeof(u)}(undef, ndense)
     values[1] = u isa Number ? u : copy(u)
-    for j in 1:(n - 1)
+    for j in 1:(ndense - 1)
         thetas[1 + j] = (ts[j] - t) / dt
         values[1 + j] = u isa Number ? u_history[j] : copy(u_history[j])
     end
 
-    return _resample_at_chebyshev!(k, values, thetas, n)
+    _resample_at_chebyshev!(k, values, thetas, ndense)
+    return nothing
 end
 
+# FBDF/DFBDF Cache: in-place k entries (pre-allocated arrays)
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{FBDFCache, DFBDFCache},
@@ -126,15 +112,17 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     always_calc_begin || return nothing
-    (; u_history, ts, equi_ts) = cache
-    n = length(k)
+    (; u_history, ts, ndense, equi_ts) = cache
 
+    # Compute thetas
     equi_ts[1] = one(eltype(equi_ts))
-    for j in 1:(n - 1)
+    for j in 1:(ndense - 1)
         equi_ts[1 + j] = (ts[j] - t) / dt
     end
 
-    return _resample_at_chebyshev_direct_iip!(k, u, u_history, equi_ts, n)
+    # Resample at Chebyshev nodes directly from u and u_history
+    _resample_at_chebyshev_direct_iip!(k, u, u_history, equi_ts, ndense)
+    return nothing
 end
 
 ####################################################################

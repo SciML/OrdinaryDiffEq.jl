@@ -121,7 +121,9 @@ function update_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = f
             always_calc_begin, true, true
         )
     end
-    copyto_ode_k!(ode_integrator, k)
+    @inbounds for i in 1:length(k)
+        copyat_or_push!(ode_integrator.k, i, k[i])
+    end
 
     # update state of the dummy ODE solver
     if isinplace(integrator.sol.prob)

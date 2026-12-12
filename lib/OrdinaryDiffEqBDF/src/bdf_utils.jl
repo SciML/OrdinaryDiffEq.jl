@@ -327,8 +327,8 @@ end
 # (thetas[j], values[j]) at fixed Chebyshev reference nodes,
 # writing k[i] = p(xi_i). Out-of-place.
 function _resample_at_chebyshev!(k, values, thetas, n)
-    nodes = _CHEB_NODES[n]
-    for i in 1:n
+    nodes = _CHEB_NODES[length(k)]
+    for i in eachindex(k)
         xi = nodes[i]
         L1 = _lagrange_basis_scalar(xi, 1, thetas, n)
         if values[1] isa Number
@@ -373,8 +373,8 @@ end
 # during ForwardDiff AD where k has Dual element types but pre-allocated
 # scratch buffers are Float64.
 function _resample_at_chebyshev_direct_iip!(k, u, u_history, thetas, n)
-    nodes = _CHEB_NODES[n]
-    for i in 1:n
+    nodes = _CHEB_NODES[length(k)]
+    for i in eachindex(k)
         xi = nodes[i]
         L1 = _lagrange_basis_scalar(xi, 1, thetas, n)
         @.. broadcast = false k[i] = L1 * u
