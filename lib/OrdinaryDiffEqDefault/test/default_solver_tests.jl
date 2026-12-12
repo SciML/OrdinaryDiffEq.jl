@@ -291,3 +291,36 @@ end
         @test bytes < 1000
     end
 end
+
+@testset "Default DAE DFBDF zero-valued dense sample" begin
+    zero_time = (1 + cospi(3 / 4)) / 2
+    prob = DAEProblem(
+        (res, du, u, p, t) -> (res[1] = du[1] - 1.0; nothing),
+        [1.0], [-zero_time], (0.0, 1.0);
+        differential_vars = [true]
+    )
+    sol = solve(prob; dt = 1.0, abstol = 1.0, reltol = 1.0e-6)
+    @test sol.alg isa DFBDF
+    @test sol.retcode == ReturnCode.Success
+    @test only(sol(0.5)) ≈ 0.5 - zero_time
+    @test only(sol(0.5, Val{1})) ≈ 1.0
+end
+
+@testset "Default DAE DFBDF higher dense derivatives on a linear first step" begin
+    dt = 1.0e-5
+    prob = DAEProblem(
+        (res, du, u, p, t) -> (res[1] = du[1] - 1.0; nothing),
+        [1.0], [1.0], (0.0, dt);
+        differential_vars = [true]
+    )
+    sol = solve(prob; dt, adaptive = false)
+    @test sol.alg isa DFBDF
+    @test sol.retcode == ReturnCode.Success
+    out = [NaN]
+    for derivative in (Val{2}, Val{3})
+        @test sol(dt / 2, derivative) == [0.0]
+        fill!(out, NaN)
+        sol(out, dt / 2, derivative)
+        @test out == [0.0]
+    end
+end
