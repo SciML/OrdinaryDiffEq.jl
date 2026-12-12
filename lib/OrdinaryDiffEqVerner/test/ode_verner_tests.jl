@@ -138,6 +138,105 @@ let dt = 0.25
     @test iip.u[end][1] ≈ oop.u[end] rtol = 1.0e-10
 end
 
+let ts = range(0.0, 4.0, length = 81)
+    for prob in (prob_oop, prob_iip), alg in (RKV76IIa(), RKV76IIa(lazy = Val{false}()))
+        sol = solve(prob, alg; dt = 0.25, adaptive = false)
+        @test maximum(abs(first(sol(t)) - exp(-t)) for t in ts) < 1.0e-10
+        @test maximum(abs(first(sol(t, Val{1})) + exp(-t)) for t in ts) < 1.0e-9
+        @test maximum(abs(first(sol(t, Val{2})) - exp(-t)) for t in ts) < 1.0e-8
+        @test maximum(abs(first(sol(t, Val{3})) + exp(-t)) for t in ts) < 1.0e-6
+        sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, saveat = 0.3)
+        @test maximum(abs(first(sol.u[i]) - exp(-sol.t[i])) for i in eachindex(sol.t)) < 1.0e-9
+    end
+end
+
+@testset "RKV76IIa dense interpolation at narrow precision" begin
+    for T in (Float16, Float32), lazy in (Val(true), Val(false))
+        dt = T(0.25)
+        tspan = (zero(T), dt)
+        scalar_prob = ODEProblem((u, p, t) -> one(u), zero(T), tspan)
+        vector_prob = ODEProblem((du, u, p, t) -> fill!(du, one(T)), T[0], tspan)
+        alg = RKV76IIa(; lazy)
+        scalar_sol = solve(scalar_prob, alg; dt, adaptive = false)
+        vector_sol = solve(vector_prob, alg; dt, adaptive = false)
+        @test SciMLBase.successful_retcode(scalar_sol) && SciMLBase.successful_retcode(vector_sol)
+        @test scalar_sol.t == vector_sol.t == [zero(T), dt]
+        @test scalar_sol.u[end] ≈ dt rtol = 4eps(T)
+        @test only(vector_sol.u[end]) ≈ dt rtol = 4eps(T)
+        for t in range(zero(T), dt; length = 9)[2:8]
+            @test scalar_sol(t) ≈ t rtol = 4eps(T)
+            @test only(vector_sol(t)) ≈ t rtol = 4eps(T)
+            @test vector_sol(t; idxs = 1) ≈ t rtol = 4eps(T)
+            @test scalar_sol(t, Val{1}) ≈ one(T) rtol = 4eps(T)
+            @test only(vector_sol(t, Val{1})) ≈ one(T) rtol = 4eps(T)
+            @test iszero(scalar_sol(t, Val{2}))
+            @test iszero(scalar_sol(t, Val{3}))
+            out = similar(vector_sol.u[1])
+            vector_sol(out, t; idxs = [1])
+            @test only(out) ≈ t rtol = 4eps(T)
+            vector_sol(out, t, Val{1})
+            @test only(out) ≈ one(T) rtol = 4eps(T)
+        end
+    end
+end
+
+@testset "RKV76IIa dense interpolation at extreme scales" begin
+    for lazy in (Val(true), Val(false))
+        alg = RKV76IIa(; lazy)
+        rate = Float16(0x1p-14)
+        dt = Float16(2048)
+        t = one(dt)
+        scalar = ODEProblem((u, p, t) -> rate, zero(dt), (zero(dt), dt))
+        inplace = ODEProblem((du, u, p, t) -> fill!(du, rate), Float16[0], (zero(dt), dt))
+        @test solve(scalar, alg; dt, adaptive = false)(t) === rate
+        @test only(solve(inplace, alg; dt, adaptive = false)(t)) === rate
+
+        rate64(t) = 2.0e305 * (1 - t)
+        scalar = ODEProblem((u, p, t) -> rate64(t), 0.0, (0.0, 1.0))
+        vector = ODEProblem((u, p, t) -> [rate64(t), 1.0], [0.0, 0.0], (0.0, 1.0))
+        inplace = ODEProblem((du, u, p, t) -> copyto!(du, (rate64(t), 1.0)), [0.0, 0.0], (0.0, 1.0))
+        sol = solve(scalar, alg; dt = 1.0, adaptive = false)
+        @test sol(0.875, Val{2}) ≈ -2.0e305 rtol = 1.0e-9
+        for prob in (vector, inplace)
+            derivative = solve(prob, alg; dt = 1.0, adaptive = false)(0.875, Val{2})
+            @test derivative[1] ≈ -2.0e305 rtol = 1.0e-9
+            @test iszero(derivative[2])
+        end
+    end
+end
+
+@testset "RKV76IIa dense interpolation of complex rates" begin
+    for lazy in (Val(true), Val(false))
+        alg = RKV76IIa(; lazy)
+        rate(t) = complex(2.0e305, 1.0e-200) * (1 - t)
+        scalar = ODEProblem((u, p, t) -> rate(t), 0.0 + 0.0im, (0.0, 1.0))
+        inplace = ODEProblem((du, u, p, t) -> fill!(du, rate(t)), ComplexF64[0], (0.0, 1.0))
+        for prob in (scalar, inplace)
+            derivative = first(solve(prob, alg; dt = 1.0, adaptive = false)(0.875, Val{2}))
+            @test real(derivative) ≈ -2.0e305 rtol = 1.0e-9
+            @test imag(derivative) ≈ -1.0e-200 rtol = 1.0e-9
+        end
+    end
+end
+
+let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
+    eager = RKV76IIa(lazy = Val{false}())
+    for alg in (
+            RKV76IIa(), eager, OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), eager), _ -> 1),
+            OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), eager), _ -> 2),
+        )
+        integrator = init(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10)
+        step!(integrator, 1.0, true)
+        resize!(integrator, 2)
+        integrator.u[2] = integrator.u[1]
+        derivative_discontinuity!(integrator, true)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs.(sol.u[end] .- exp(-2.0))) < 1.0e-10
+        @test abs(sol(1.5)[2] - exp(-1.5)) < 1.0e-10
+    end
+end
+
 # -------------------------------------------------------------
 ### Backward solve lazy interpolation dt sign regression test
 # Tests that lazy interpolation during a backward solve produces correct results.
