@@ -357,6 +357,23 @@ end
     end
 end
 
+@testset "FBDF higher dense derivatives on a linear first step" begin
+    dt = 1.0e-5
+    scalar_prob = ODEProblem((u, p, t) -> 1.0, 1.0, (0.0, dt))
+    array_prob = ODEProblem((du, u, p, t) -> fill!(du, 1.0), [1.0], (0.0, dt))
+    scalar_sol = solve(scalar_prob, FBDF(); dt, adaptive = false)
+    array_sol = solve(array_prob, FBDF(); dt, adaptive = false)
+    @test scalar_sol.retcode == array_sol.retcode == ReturnCode.Success
+    out = [NaN]
+    for derivative in (Val{2}, Val{3})
+        @test scalar_sol(dt / 2, derivative) == 0.0
+        @test array_sol(dt / 2, derivative) == [0.0]
+        fill!(out, NaN)
+        array_sol(out, dt / 2, derivative)
+        @test out == [0.0]
+    end
+end
+
 @testset "BDF history across adjacent time stops" begin
     stop = 1.0
     adjacent = prevfloat(stop)
