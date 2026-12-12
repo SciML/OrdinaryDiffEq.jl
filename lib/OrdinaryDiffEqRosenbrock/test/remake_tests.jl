@@ -1,5 +1,4 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, DiffEqBase, Test, LinearSolve, ADTypes
-import ODEProblemLibrary: prob_ode_linear
 
 # Device-linsolve remake support for Rodas5P (prerequisite for DiffEqGPU vector-time
 # adaptive ensembles). DiffEqGPU configures the packed trajectory algorithm with
