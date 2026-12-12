@@ -12,7 +12,7 @@ import Logging: @logmsg, LogLevel
 
 using MuladdMacro: @muladd
 
-using LinearAlgebra: opnorm, I, UniformScaling, diag, isdiag, Diagonal
+using LinearAlgebra: opnorm, I, UniformScaling, diag, isdiag, Diagonal, lu
 
 import PrecompileTools
 
