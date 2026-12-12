@@ -1,6 +1,9 @@
 ### Type unions for dispatch
 const QNDF_CACHES = Union{QNDFConstantCache, QNDFCache}
-const FBDF_CACHES = Union{FBDFConstantCache, FBDFCache, DFBDFConstantCache, DFBDFCache}
+const FBDF_CACHES = Union{
+    FBDFConstantCache, FBDFCache, DFBDFConstantCache, DFBDFCache,
+    MOOSE234ConstantCache, MOOSE234Cache,
+}
 const BDF_CACHES_WITH_INTERPOLATIONS = Union{QNDF_CACHES, FBDF_CACHES}
 
 ### Fallbacks to capture unsupported derivative orders
@@ -200,10 +203,10 @@ end
 #
 # All data lives in k. y₀ and y₁ are NOT used.
 #
-# Layout: k has max_order+1 entries.
-#   k[1..n] = solution values resampled at fixed Chebyshev reference
-#             nodes xi_1,...,xi_n in [0,1] (see _CHEB_NODES in bdf_utils.jl)
-#   k[n+1..end] = zero (unused entries for orders below max_order)
+# Layout: k has max_order+1 entries, all of them data: the step's polynomial
+# sampled at the Chebyshev reference nodes in [0,1] (see _CHEB_NODES in
+# bdf_utils.jl). A step using fewer points samples its lower-degree polynomial
+# at every node.
 #
 # The reference nodes are compile-time constants (no GPU scalar indexing).
 # At step time the original Lagrange interpolant through the actual
@@ -213,20 +216,7 @@ end
 # derivatives (Val{1..3}, O(n^2) but n≤6).
 ####################################################################
 
-# Helper: determine number of active data points from k entries.
-# Active entries are non-zero (counting from the top).
-_is_all_zero(x::Number) = iszero(x)
-_is_all_zero(x::AbstractArray) = all(iszero, x)
-
-function _bdf_active_order(k)
-    n = length(k)
-    while n > 0 && _is_all_zero(k[n])
-        n -= 1
-    end
-    return max(n, 1)
-end
-
-# Function barrier on the active order: _CHEB_NODES and _BARY_WEIGHTS are
+# Function barrier on the node count: _CHEB_NODES and _BARY_WEIGHTS are
 # tuples of differently sized tuples, so indexing them with a runtime `n`
 # is type-unstable and boxes the result. The unrolled branch dispatches
 # each kernel on a literal Val(1)..Val(6), giving it a statically known
@@ -237,7 +227,7 @@ function _ode_interpolant(
         cache::FBDF_CACHES,
         idxs, T::Type{Val{D}}, differential_vars
     ) where {D}
-    n = _bdf_active_order(k)
+    n = length(k)
     return if n == 1
         _fbdf_interp(Val(1), Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
     elseif n == 2
@@ -260,7 +250,7 @@ function _ode_interpolant!(
         cache::FBDF_CACHES,
         idxs, T::Type{Val{D}}, differential_vars
     ) where {D}
-    n = _bdf_active_order(k)
+    n = length(k)
     return if n == 1
         _fbdf_interp!(Val(1), out, Θ, dt, y₀, y₁, k, idxs, T, differential_vars)
     elseif n == 2

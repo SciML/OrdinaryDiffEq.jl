@@ -815,3 +815,20 @@ end
     @test sol_uniform.u[end][1] ≈ sol_diagonal.u[end][1] atol = 1.0e-6
     @test sol_uniform_iip.u[end][1] ≈ sol_uniform.u[end][1] atol = 1.0e-6
 end
+
+@testset "Rosenbrock dense output with a solve step limiter" begin
+    rhs(u::Vector{Float64}, p, t::Float64) = -u
+    jac(u, p, t) = fill(-1.0, 1, 1)
+    tgrad(u, p, t) = [0.0]
+    prob = ODEProblem(ODEFunction(rhs; jac, tgrad), [1.0], (0.0, 0.2))
+
+    @testset "$(nameof(typeof(alg))), adaptive=$adaptive" for
+        alg in (Rodas5P(), Rosenbrock23()), adaptive in (true, false)
+        opts = (; dt = 0.1, dense = true, adaptive)
+        reference = solve(prob, alg; opts...)
+        sol = solve(prob, alg; opts..., step_limiter = Returns(nothing))
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u == reference.u
+        @test sol(0.05) == reference(0.05)
+    end
+end
