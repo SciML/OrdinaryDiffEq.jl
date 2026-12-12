@@ -409,9 +409,8 @@ function stepsize_controller!(
     if cache.filter_order > 0
         stald_reset!(cache.stald)
         q = get_gamma(integrator) / _filt_step_ratio(OrdinaryDiffEqCore.get_EEst(integrator), cache.filter_order)
-        return clamp(q, inv(get_current_qmax(integrator, get_qmax(integrator))), inv(get_qmin(integrator)))
+        return clamp(q, inv(_fbdf_max_growth(integrator, cache)), inv(get_qmin(integrator)))
     end
-
     # CVODE-style Stability Limit Detection (STALD)
     # Collect data and check BEFORE order selection, using the step's order and norms.
     # BDF orders 3-5 are only alpha-stable, so eigenvalues near the imaginary axis
@@ -440,17 +439,31 @@ function stepsize_controller!(
         terk = cache.terkm1
     end
 
-    if iszero(terk)
-        q = inv(get_current_qmax(integrator, get_qmax(integrator)))
-    else
-        # CVODE-style step size formula: eta = 1 / (BIAS2 * dsm)^(1/(k+1))
-        # where dsm = terk / (alpha0 * (k+1)) and alpha0 is the BDF leading coefficient.
-        # FBDF uses fixed leading coefficients, so alpha0 = bdf_coeffs[k, 1].
-        # BIAS2 = 6 matches CVODE (cvode_impl.h).
-        alpha0 = cache.bdf_coeffs[k, 1]
-        q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
+    if k == 1 && step_order == 1 && cache.iters_from_event >= 1
+        # At order 1, `terk` is ‖h y′‖, not a local error, and sizing from it shrinks dt
+        # until the state barely moves. Size from EEst = ‖terkp1‖ / 2 (terkp1 ≈ h² y″),
+        # once the step has history (the first step's estimate comes from zero-filled `ts`).
+        terk = 2 * OrdinaryDiffEqCore.get_EEst(integrator)
     end
-    return q
+
+    # CVODE-style step size formula: eta = 1 / (BIAS2 * dsm)^(1/(k+1))
+    # where dsm = terk / (alpha0 * (k+1)) and alpha0 is the BDF leading coefficient.
+    # FBDF uses fixed leading coefficients, so alpha0 = bdf_coeffs[k, 1].
+    # BIAS2 = 6 matches CVODE (cvode_impl.h).
+    alpha0 = cache.bdf_coeffs[k, 1]
+    q = ((6 * terk / (alpha0 * (k + 1)))^(1 / (k + 1)))
+    return max(q, inv(_fbdf_max_growth(integrator, cache)))   # terk = 0: the full growth limit
+end
+
+# Largest step growth factor: qmax (qmax_first_step after the first step), as the IController
+# uses; none after a failed attempt (CVODE sets etamax = 1 after an error test failure),
+# otherwise the cap turns each regrowth into a grow-reject cycle whose extrapolated-history
+# roundoff accumulates. `consfailcnt` records Newton failures; `stats.nreject` also records
+# rejections that bypass FBDF's controller (`isoutofdomain`) or precede a history restart.
+function _fbdf_max_growth(integrator, cache)
+    qmax = get_current_qmax(integrator, get_qmax(integrator))
+    failed = cache.consfailcnt > 0 || integrator.stats.nreject > cache.nreject_at_accept
+    return failed ? one(qmax) : qmax
 end
 
 function step_accept_controller!(integrator, alg::FBDF, q)
@@ -461,7 +474,9 @@ function step_accept_controller!(
         integrator, cache::Union{FBDFCache, FBDFConstantCache}, alg::FBDF{max_order},
         q
     ) where {max_order}
+    growth = _fbdf_max_growth(integrator, cache)   # before the failure records are reset
     cache.consfailcnt = 0
+    cache.nreject_at_accept = integrator.stats.nreject
     if cache.filter_order > cache.order
         cache.order = min(cache.filter_order, max_order)
         cache.nconsteps = 0
@@ -482,12 +497,36 @@ function step_accept_controller!(
     elseif cache.qwait > 0
         cache.qwait -= 1 # countdown
     end
-    new_dt = integrator.dt / q
+    # The cap is relative to the step the clock took, which differs from `dt` when `dt` is not a
+    # clock interval (a user-supplied first `dt`, or a `Float32` time; see below).
+    taken = integrator.t - integrator.tprev
+    new_dt = _fbdf_round_within_cap(integrator, integrator.dt / q, taken * growth)
     if is_disco
         bdf_restart_estimates!(cache)
         return min((integrator.disco_checkpoint - integrator.t) / 4, new_dt)
     end
     return new_dt
+end
+
+# `calc_dt_propose!` rounds the proposal to the nearest clock interval at the new `t`, which on
+# a coarse clock can exceed the growth limit by part of a tick. When the clock would take a
+# step longer than `dt_cap`, return the longest clock interval within it instead, if it is
+# positive (else the proposal is kept and the minimum step takes precedence over the cap).
+# The guard mirrors the condition under which `calc_dt_propose!` (OrdinaryDiffEqCore) rounds.
+# Endpoints are rounded in the type of `t`: `calc_dt_propose!` adds a `Float64` proposal to a
+# `Float32` time in `Float64`, so it does not round such proposals to the clock.
+function _fbdf_round_within_cap(integrator, new_dt, dt_cap)
+    (; t, tdir) = integrator
+    (integrator.opts.adaptive && t isa AbstractFloat && new_dt isa AbstractFloat) ||
+        return new_dt
+    T = typeof(t)
+    abs((t + convert(T, new_dt)) - t) <= abs(dt_cap) && return new_dt
+    endpoint = t + convert(T, dt_cap)
+    if abs(endpoint - t) > abs(dt_cap)
+        endpoint = tdir > 0 ? prevfloat(endpoint) : nextfloat(endpoint)
+    end
+    h = endpoint - t
+    return tdir * h > 0 ? oftype(new_dt, h) : new_dt
 end
 
 function step_reject_controller!(integrator, alg::DFBDF)
