@@ -110,6 +110,15 @@ end
     end
 end
 
+@testset "DP5 BigFloat precision (#5133)" begin
+    setprecision(BigFloat, 256) do
+        prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
+        tol = big"1e-24"
+        sol = solve(prob, DP5(); abstol = tol, reltol = tol)
+        @test abs(sol.u[end] - exp(big(1.0))) < big"1e-22"
+    end
+end
+
 @testset "Anas5 in-place matches out-of-place" begin
     prob_iip = ODEProblem((du, u, p, t) -> du .= sin.(u), [1.0], (0.0, 0.5))
     sol_oop = solve(prob_ode_nonlinear, Anas5(); dt = 1 // 16)

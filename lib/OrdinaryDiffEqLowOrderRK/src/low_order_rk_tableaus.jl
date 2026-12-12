@@ -1154,7 +1154,7 @@ end
     a21 = convert(T, 1 // 5)
     a31 = convert(T, 3 // 40)
     a32 = convert(T, 9 // 40)
-    a41 = convert(T, 44 / 45)
+    a41 = convert(T, 44 // 45)
     a42 = convert(T, -56 // 15)
     a43 = convert(T, 32 // 9)
     a51 = convert(T, 19372 // 6561)
