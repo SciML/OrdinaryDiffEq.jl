@@ -98,6 +98,85 @@ const ExternalClient = ExternalNonlinearSolverClient
         1.0e-10
 end
 
+@testset "refactorize_next_solve! refreshes a reused W" begin
+    using NonlinearSolve: SimpleNewtonRaphson
+    using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, refactorize_next_solve!
+    using StaticArrays: SVector
+
+    iip_prob = ExternalClient.ODEProblem(
+        (du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0)
+    )
+    oop_prob = ExternalClient.ODEProblem((u, p, t) -> -u, SVector(1.0), (0.0, 1.0))
+    for (label, prob, nlsolve, concrete_jac) in (
+            ("in-place", iip_prob, NonlinearSolveAlg(), nothing),
+            ("out-of-place", oop_prob, NonlinearSolveAlg(SimpleNewtonRaphson()), true),
+        )
+        @testset "$label" begin
+            alg = ExternalClient.ImplicitEuler(; nlsolve, concrete_jac)
+            integrator = ExternalClient.init(prob, alg; dt = 0.05, adaptive = true)
+            ExternalClient.step!(integrator)
+            solver = integrator.cache.nlsolver
+            @test solver.cache.W !== nothing
+            previous = solver.cache.W_γdt
+            solver.γ = 1.05 * previous / integrator.dt
+            required = solver.γ * integrator.dt
+            @test 0 < abs(previous / required - 1) < nlsolve.new_W_dt_cutoff
+
+            ExternalClient.nlsolve!(solver, integrator, integrator.cache)
+            @test !ExternalClient.nlsolvefail(solver)
+            @test solver.cache.W_γdt == previous
+
+            njacs = integrator.stats.njacs
+            @test refactorize_next_solve!(solver) === nothing
+            z = ExternalClient.nlsolve!(solver, integrator, integrator.cache)
+            @test !ExternalClient.nlsolvefail(solver)
+            @test solver.cache.W_γdt ≈ required
+            @test z ≈ -integrator.dt * solver.tmp / (1 + required)
+            @test integrator.stats.njacs == njacs
+
+            solver.γ *= 1.05
+            ExternalClient.nlsolve!(solver, integrator, integrator.cache)
+            @test !ExternalClient.nlsolvefail(solver)
+            @test solver.cache.W_γdt ≈ required
+        end
+    end
+end
+
+@testset "NLNewton honors explicit refresh when it would reuse W" begin
+    using OrdinaryDiffEqNonlinearSolve: NLNewton, refactorize_next_solve!
+
+    iip_prob = ExternalClient.ODEProblem(
+        (du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0)
+    )
+    oop_prob = ExternalClient.ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+    for (label, nlsolve, repeat_step) in (
+                ("repeat step", NLNewton(), true),
+                ("zero cutoff outside the first stage", NLNewton(fast_convergence_cutoff = 0), false),
+            ), (mode, prob) in (("in-place", iip_prob), ("out-of-place", oop_prob))
+        @testset "$label / $mode" begin
+            integrator = ExternalClient.init(
+                prob, ExternalClient.ImplicitEuler(; nlsolve); dt = 0.05, adaptive = true
+            )
+            ExternalClient.step!(integrator)
+            ExternalClient.step!(integrator)
+            @test integrator.iter > 1
+            solver = integrator.cache.nlsolver
+            @test !ExternalClient.isfirststage(solver)
+            previous = solver.cache.W_γdt
+            solver.γ = 1.05 * previous / integrator.dt
+            required = solver.γ * integrator.dt
+
+            @test !ExternalClient.nlsolvefail(solver)
+            refactorize_next_solve!(solver)
+            @test !ExternalClient.nlsolvefail(solver)
+            z = ExternalClient.nlsolve!(solver, integrator, integrator.cache, repeat_step)
+            @test !ExternalClient.nlsolvefail(solver)
+            @test solver.cache.W_γdt ≈ required
+            @test z ≈ -integrator.dt * solver.tmp / (1 + required)
+        end
+    end
+end
+
 @testset "resize_nlsolver! with a solver array" begin
     using OrdinaryDiffEqPDIRK: PDIRK44
     using OrdinaryDiffEqNonlinearSolve: resize_nlsolver!
