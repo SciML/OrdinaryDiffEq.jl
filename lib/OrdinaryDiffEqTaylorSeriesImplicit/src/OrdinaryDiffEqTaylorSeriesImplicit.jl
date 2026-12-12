@@ -9,6 +9,7 @@ import OrdinaryDiffEqCore: alg_order, alg_adaptive_order, alg_autodiff, calculat
     constvalue, _unwrap_val,
     trivial_limiter!, get_fsalfirstlast, generic_solver_docstring,
     Convergence, NLStatus, VerySlowConvergence, Divergence
+using OrdinaryDiffEqCore: step_end_time
 import OrdinaryDiffEqCore
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!

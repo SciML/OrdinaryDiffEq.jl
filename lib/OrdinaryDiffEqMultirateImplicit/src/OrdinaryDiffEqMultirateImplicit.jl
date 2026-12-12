@@ -10,6 +10,7 @@ import OrdinaryDiffEqCore: alg_order, isfsal,
     @cache, alg_cache, full_cache, get_fsalfirstlast,
     nlsolve_f, issplit, _fixup_ad, _unwrap_val,
     _vec, _reshape, LinearAliasSpecifier
+using OrdinaryDiffEqCore: step_end_time
 import OrdinaryDiffEqCore
 import FastBroadcast: @..
 import MuladdMacro: @muladd
@@ -32,6 +33,17 @@ using OrdinaryDiffEqMultirate: MRIGARKTableau, _extrapolation_sequence,
 
 using Reexport
 @reexport using SciMLBase
+
+# Stage nodes are sums of tableau increments, so the end node is one only up to rounding.
+@inline _isendnode(c) = abs(c - one(c)) <= 8 * eps(float(one(c)))
+
+# Time of the stage at fraction `c` of the current step. A stage at the end of a step
+# that lands on a tstop is evaluated at the tstop itself, which `t + dt` can miss by
+# a rounding error.
+@inline function _stage_time(integrator, t, c, dt)
+    tstage = t + c * dt
+    return _isendnode(c) ? oftype(tstage, step_end_time(integrator, tstage)) : tstage
+end
 
 include("algorithms.jl")
 include("alg_utils.jl")
