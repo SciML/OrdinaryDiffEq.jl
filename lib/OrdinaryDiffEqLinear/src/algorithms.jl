@@ -184,6 +184,14 @@ struct CayleyEuler <: OrdinaryDiffEqAlgorithm end
     - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure
             Note that if the linear operator/Jacobian is hermitian,
             then the Lanczos algorithm will always be used and the IOP setting is ignored.
+    - With `krylov = :off`, an in-place problem with a constant operator caches the matrix
+      exponential and recomputes it only when `dt` changes, when the integrator is
+      initialized or reset by `reinit!` (with the default `reinit_cache = true`), or after
+      `derivative_discontinuity!(integrator, true)`. For time- or parameter-dependent
+      operators, define `update_func!` so the operator is non-constant and is recomputed
+      each step. After mutating a constant operator in place, call
+      `derivative_discontinuity!(integrator, true)` (also inside callbacks) or `reinit!`
+      with `reinit_cache = true`; otherwise the cached, stale exponential is reused.
     """,
     """
     krylov = :off,
