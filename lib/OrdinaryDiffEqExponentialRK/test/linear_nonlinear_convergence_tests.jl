@@ -39,6 +39,10 @@ using SciMLOperators: SciMLOperators, AbstractSciMLOperator, MatrixOperator,
         @test sim.𝒪est[:l2] ≈ alg_order(Alg()) atol = 0.2
     end
 
+    # Use larger steps so the sixth-order errors stay above roundoff.
+    sim = test_convergence(1 ./ 2 .^ (5:-1:2), prob, ExpRK6s16())
+    @test sim.𝒪est[:l2] ≈ 6 atol = 0.2
+
     # Dense test
     sim = test_convergence(dts, prob, ETDRK4(), dense_errors = true)
     @test abs(sim.𝒪est[:l2] - 4) < 0.2
@@ -74,6 +78,9 @@ end
         @test sim.𝒪est[:l2] ≈ alg_order(Alg) atol = 0.15
     end
 
+    sim = test_convergence(1 ./ 2 .^ (5:-1:2), prob, ExpRK6s16())
+    @test sim.𝒪est[:l2] ≈ 6 atol = 0.15
+
     dts = 1 ./ 2 .^ (13:-1:9)
     Alg = KenCarp3(linsolve = LinearSolve.KrylovJL_GMRES())
     sim = test_convergence(dts, prob, Alg, reltol = 1.0e-16)
@@ -83,6 +90,30 @@ end
     sim = test_convergence(dts, prob, ETDRK4(), dense_errors = true)
     @test sim.𝒪est[:l2] ≈ 4 atol = 0.1
     @test sim.𝒪est[:L2] ≈ 4 atol = 0.1
+end
+
+@testset "ExpRK6s16 reaction-diffusion convergence" begin
+    n = 32
+    x = (1:n) ./ (n + 1)
+    dx = inv(n + 1)
+    A = diagm(
+        -1 => fill(inv(dx^2), n - 1), 0 => fill(-2inv(dx^2), n),
+        1 => fill(inv(dx^2), n - 1),
+    )
+    exact(t) = x .* (1 .- x) .* exp(t)
+    source(t) = exact(t) - A * exact(t) .- inv.(1 .+ exact(t) .^ 2)
+    f2 = (u, p, t) -> inv.(1 .+ u .^ 2) .+ source(t)
+    prob = SplitODEProblem(SplitFunction(MatrixOperator(A), f2), exact(0), (0.0, 1.0))
+
+    # The endpoint error at dt = 1/32 is near Float64 roundoff and its order is BLAS-kernel sensitive.
+    dts = 1 ./ 2 .^ (1:4)
+    errors = map(dts) do dt
+        sol = solve(prob, ExpRK6s16(); dt, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        norm(sol.u[end] - exact(1))
+    end
+    orders = log2.(errors[1:(end - 1)] ./ errors[2:end])
+    @test all(orders .> 5.4)
 end
 
 struct ExpRKConvertibleOperator{T, F} <: AbstractSciMLOperator{T}
