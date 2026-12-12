@@ -388,7 +388,10 @@ end
 # ωⱼ(τ) = w0[j] + w1[j]·τ (w1=nothing means constant coupling). IIP.
 function _mrigark_rate!(kbuf, f1eval, f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, integrator, endpoint = false)
     c = cprev + τ * Δci
-    t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t + c * dt)
+    t_phys = t + c * dt
+    if integrator !== nothing
+        t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t_phys)
+    end
     f.f1(f1eval, w, p, t_phys)
     @.. broadcast = false kbuf = dt * Δci * f1eval
     for j in 1:upto
@@ -402,10 +405,10 @@ end
 # Integrate one fast sub-stage from `vstart` over τ∈[0,1] into `out` (IIP).
 # Δcᵢ=0 ⇒ pure slow quadrature (∫₀¹ω dτ = w0 + w1/2). q = inner explicit-RK order.
 function _mrigark_substage!(
-        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, integrator, terminal
+        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats;
+        integrator = nothing, terminal = false
     )
     (; v, vtmp, f1eval, kk) = cache
-    stats = integrator.stats
     if iszero(Δci)
         @.. broadcast = false out = vstart
         for j in 1:upto
@@ -466,7 +469,7 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
         stats.nf2 += 1
         _mrigark_substage!(
             z[i + 1], z[i], cache, f, p, t, dt, Δc[i], cprev, m, q,
-            view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
+            view(W0, i, :), view(W1, i, :), fS, i, stats; integrator, terminal = i == terminal
         )
         cprev += Δc[i]
     end
@@ -479,7 +482,7 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             _mrigark_substage!(
                 zemb, z[s], cache, f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, integrator, s == terminal
+                Wemb0, w1emb, fS, s, stats; integrator, terminal = s == terminal
             )
             @.. broadcast = false tmp = u - zemb
         end
@@ -502,7 +505,10 @@ end
 # Fast-IVP rate, out-of-place.
 function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, integrator, endpoint = false)
     c = cprev + τ * Δci
-    t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t + c * dt)
+    t_phys = t + c * dt
+    if integrator !== nothing
+        t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t_phys)
+    end
     ffast = f.f1(w, p, t_phys)
     g = @.. broadcast = false dt * Δci * ffast
     for j in 1:upto
@@ -513,8 +519,10 @@ function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, integr
     return g
 end
 
-function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, integrator, terminal)
-    stats = integrator.stats
+function _mrigark_substage(
+        vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats;
+        integrator = nothing, terminal = false
+    )
     if iszero(Δci)
         v = vstart
         for j in 1:upto
@@ -575,7 +583,7 @@ end
         stats.nf2 += 1
         z[i + 1] = _mrigark_substage(
             z[i], f, p, t, dt, Δc[i], cprev, m, q,
-            view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
+            view(W0, i, :), view(W1, i, :), fS, i, stats; integrator, terminal = i == terminal
         )
         cprev += Δc[i]
     end
@@ -588,7 +596,7 @@ end
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             zemb = _mrigark_substage(
                 z[s], f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, integrator, s == terminal
+                Wemb0, w1emb, fS, s, stats; integrator, terminal = s == terminal
             )
             @.. broadcast = false integrator.u - zemb
         end

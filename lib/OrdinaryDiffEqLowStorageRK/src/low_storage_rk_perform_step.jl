@@ -1177,7 +1177,7 @@ function OrdinaryDiffEqCore._ode_addsteps!(
         },
         always_calc_begin, allow_calc_end, force_calc_end, t_end
     )
-    return OrdinaryDiffEqCore._hermite_addsteps!(
+    return OrdinaryDiffEqCore.hermite_addsteps!(
         k, t, t_end, uprev, u, f, p, cache, always_calc_begin
     )
 end

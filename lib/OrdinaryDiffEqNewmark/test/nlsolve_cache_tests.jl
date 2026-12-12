@@ -126,14 +126,16 @@ end
         @testset "discretization cache is refreshed per step" begin
             integrator = init(prob, alg, dt = 0.1, adaptive = false, tstops = [0.25])
             evalcache = integrator.cache.evalcache
+            # The residual cache stores the stage time, which is the stop for NewmarkBeta.
+            c = 1 - params.αf
             step!(integrator)                     # 0.0 -> 0.1
             step!(integrator)                     # 0.1 -> 0.2
             step!(integrator)                     # 0.2 -> 0.25, dt clipped to 0.05
             @test integrator.cache.evalcache === evalcache
-            @test evalcache.t ≈ 0.2 atol = 1.0e-12
+            @test evalcache.tstage == (isone(c) ? 0.25 : muladd(c, evalcache.dt, 0.2))
             @test evalcache.dt ≈ 0.05 atol = 1.0e-12
             step!(integrator)                     # 0.25 -> 0.35, dt back to 0.1
-            @test evalcache.t ≈ 0.25 atol = 1.0e-12
+            @test evalcache.tstage == muladd(c, evalcache.dt, 0.25)
             @test evalcache.dt ≈ 0.1 atol = 1.0e-12
         end
 

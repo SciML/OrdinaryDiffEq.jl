@@ -1467,7 +1467,7 @@ function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache, always_calc_begin = false,
         allow_calc_end = true, force_calc_end = false
     )
-    return _hermite_addsteps!(k, t, t + dt, uprev, u, f, p, cache, always_calc_begin)
+    return hermite_addsteps!(k, t, t + dt, uprev, u, f, p, cache, always_calc_begin)
 end
 
 @inline function _ode_addsteps_to!(
@@ -1492,7 +1492,14 @@ end
     )
 end
 
-function _hermite_addsteps!(k, t, t_end, uprev, u, f, p, cache, always_calc_begin)
+"""
+    hermite_addsteps!(k, t, t_end, uprev, u, f, p, cache, always_calc_begin)
+
+Fill the first two entries of `k` with the RHS at the left and right endpoints
+of the step for cubic Hermite interpolation. Evaluate the RHS when `k` has
+fewer than two entries or `always_calc_begin` is true.
+"""
+function hermite_addsteps!(k, t, t_end, uprev, u, f, p, cache, always_calc_begin)
     if length(k) < 2 || always_calc_begin
         if cache isa OrdinaryDiffEqMutableCache
             rtmp = similar(u, eltype(eltype(k)))

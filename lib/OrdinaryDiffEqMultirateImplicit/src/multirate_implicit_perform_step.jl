@@ -446,7 +446,7 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
         if iszero(γ0[i])
             _mrigark_substage!(
                 z[i + 1], z[i], cache, f, p, t, dt, Δc[i], cprev, m, q,
-                view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
+                view(W0, i, :), view(W1, i, :), fS, i, stats; integrator, terminal = i == terminal
             )
         else
             @.. broadcast = false nlsolver.tmp = z[i]
@@ -472,7 +472,7 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             _mrigark_substage!(
                 zemb, z[s], cache, f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, integrator, s == terminal
+                Wemb0, w1emb, fS, s, stats; integrator, terminal = s == terminal
             )
             @.. broadcast = false tmp = u - zemb
         end
@@ -521,7 +521,7 @@ end
         if iszero(γ0[i])
             z[i + 1] = _mrigark_substage(
                 z[i], f, p, t, dt, Δc[i], cprev, m, q,
-                view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
+                view(W0, i, :), view(W1, i, :), fS, i, stats; integrator, terminal = i == terminal
             )
         else
             tmp = z[i]
@@ -548,7 +548,7 @@ end
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             zemb = _mrigark_substage(
                 z[s], f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, integrator, s == terminal
+                Wemb0, w1emb, fS, s, stats; integrator, terminal = s == terminal
             )
             @.. broadcast = false integrator.u - zemb
         end

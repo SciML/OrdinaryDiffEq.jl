@@ -12,7 +12,7 @@ using OrdinaryDiffEqFunctionMap: FunctionMap
 using OrdinaryDiffEqHighOrderRK: DP8
 using OrdinaryDiffEqIMEXMultistep: CNAB2
 using OrdinaryDiffEqLinear: MagnusNC6
-using OrdinaryDiffEqLowOrderRK: RK4, BS5
+using OrdinaryDiffEqLowOrderRK: RK4, BS5, Heun
 using OrdinaryDiffEqLowStorageRK: CarpenterKennedy2N54, TSLDDRK74
 using OrdinaryDiffEqMultirate: MRIGARKERK33a
 using OrdinaryDiffEqMultirateImplicit: MRIGARKIRK21a, MRIGARKESDIRK46a
@@ -80,6 +80,9 @@ end
     )
     @testset "$(nameof(typeof(alg))) (in-place = $inplace)" for alg in methods, inplace in (true, false)
         check_clipped_endpoint(alg, ODEProblem, inplace)
+    end
+    @testset "Heun endpoint (in-place = $inplace)" for inplace in (true, false)
+        check_clipped_endpoint(Heun(), ODEProblem, inplace; stage_limiter = inplace)
     end
     @testset "Adaptive Rosenbrock23 (in-place = $inplace)" for inplace in (true, false)
         check_clipped_endpoint(Rosenbrock23(), ODEProblem, inplace; adaptive = true)

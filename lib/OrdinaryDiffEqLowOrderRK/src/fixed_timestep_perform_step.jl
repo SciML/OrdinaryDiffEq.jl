@@ -66,18 +66,21 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
 
     # precalculations
     if cache isa HeunConstantCache
         a₁ = dt
         a₂ = dt / 2
+        t_stage = t_end
     else # Ralston
         a₁ = 2 * dt / 3
         a₂ = dt / 4
+        t_stage = t + a₁
     end
 
     tmp = @.. broadcast = false uprev + a₁ * fsalfirst
-    k2 = f(tmp, p, t + a₁)
+    k2 = f(tmp, p, t_stage)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if cache isa HeunConstantCache
@@ -99,7 +102,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    k = f(u, p, step_end_time(integrator, t + dt))
+    k = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
@@ -133,14 +136,16 @@ end
     if cache isa HeunCache
         a₁ = dt
         a₂ = dt / 2
+        t_stage = t_end
     else # Ralston
         a₁ = 2 * dt / 3
         a₂ = dt / 4
+        t_stage = t + a₁
     end
 
     @.. broadcast = false thread = thread tmp = uprev + a₁ * fsalfirst
-    stage_limiter!(tmp, integrator, p, t + a₁)
-    f(k, tmp, p, t + a₁)
+    stage_limiter!(tmp, integrator, p, t_stage)
+    f(k, tmp, p, t_stage)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if cache isa HeunCache
