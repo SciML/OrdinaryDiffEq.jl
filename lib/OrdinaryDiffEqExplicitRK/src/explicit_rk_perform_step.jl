@@ -18,22 +18,28 @@ function initialize!(integrator, cache::ExplicitRKConstantCache)
     return nothing
 end
 
-# Componentwise quotient of the stiffness estimate when some state difference `Δu`
-# is zero. Such a difference may have rounded to zero against a large state while
-# the derivative moved with another component. `δu`, the same difference taken
-# from the stage increments before they are added to the state, then stands in
-# for it if it exceeds `ρ`, a bound on its roundoff. Adding `ρ` to the denominator
-# keeps the quotient no larger than with the exact difference of the increments.
-# The largest observed state difference `Δumax` (see `stiffness_floor`) bounds that
-# denominator below: a derivative that moved with another, larger displacement is
-# measured against it, and the recovered quotient is at most the max-norm quotient
-# |Δk|∞ / |Δu|∞ rather than a rate against a small displacement of its own.
-# Otherwise the component contributes zero, as it does when both differences
-# vanish (0/0), and the other components carry the estimate. A non-finite
-# derivative difference still propagates. The checks come before any division,
-# which throws for 0//0 with exact types such as `Rational`.
-@inline function stiffness_quotient(Δk, Δu, δu, ρ, Δumax)
-    stiffness_iszero(Δu) || return Δk / Δu
+# An RHS change may be driven entirely by another component. Use the full
+# observed displacement unless the same signed component slope is also seen
+# across the step. The second secant preserves small independent linear modes
+# which can be masked by a larger displacement in a slow component.
+@inline function observed_stage_rate(Δk, Δu, Δumax, step_k, step_u)
+    Δumax === nothing && return Δk / Δu
+    if abs(Δu) < Δumax && !stiffness_iszero(step_u)
+        rate = Δk / Δu
+        if isfinite(rate) && isapprox(SciMLBase.value(rate), SciMLBase.value(step_k / step_u))
+            return rate
+        end
+    end
+    return Δk / Δumax
+end
+
+# For an observed zero, use the increment difference only when it exceeds
+# its roundoff bound. The extra ρ keeps recovery conservative. Check before
+# dividing so exact 0/0 never throws and nonfinite rates propagate.
+@inline function stiffness_quotient(Δk, Δu, δu, ρ, Δumax, step_k, step_u)
+    if !stiffness_iszero(Δu)
+        return observed_stage_rate(Δk, Δu, Δumax, step_k, step_u)
+    end
     isfinite(Δk) || return Δk / oneunit(Δu)
     abs(δu) > ρ || return zero(Δk) / oneunit(Δu)
     d = abs(δu) + ρ
@@ -123,15 +129,11 @@ end
     u = uprev + dt * accum
 
     if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm. An FSAL tableau whose
-        # last two stages share a time has `u == u_beforefinal`, so divide by
-        # the difference of the states those two stages were evaluated at,
-        # componentwise as in the in-place path. Where that difference is zero,
-        # possibly rounded, the one recovered from the stage increments can
-        # stand in, bounded below by the largest observed difference (see
-        # `stiffness_quotient`).
+        # The FSAL result is the last stage state. At a shared stage time,
+        # estimate the directional rate from the two actual stage states.
         n = if isfsal(alg.tableau) && c[end] == c[end - 1]
             Δu = u_beforefinal .- u_penultimate
+            Δumax = stiffness_floor(Δu)
             if any(stiffness_iszero, Δu)
                 ρ = stiffness_roundoff(A, kk, dt, stages)
                 maximum(
@@ -139,12 +141,19 @@ end
                         stiffness_quotient.(
                             kk[end] .- kk[end - 1], Δu,
                             dt .* (utilde_last .- utilde_penultimate), ρ,
-                            stiffness_floor(Δu)
+                            Δumax, kk[end] .- kk[1], u_beforefinal .- uprev
                         )
                     )
                 )
             else
-                maximum(abs.((kk[end] .- kk[end - 1]) ./ Δu))
+                maximum(
+                    abs.(
+                        observed_stage_rate.(
+                            kk[end] .- kk[end - 1], Δu, Δumax,
+                            kk[end] .- kk[1], u_beforefinal .- uprev
+                        )
+                    )
+                )
             end
         else
             maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))

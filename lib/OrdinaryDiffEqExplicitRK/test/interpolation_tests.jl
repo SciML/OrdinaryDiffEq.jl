@@ -142,6 +142,27 @@ end
     @test all(==(1), sol.alg_choice)
 end
 
+@testset "A small independent fast mode still triggers switching (#5134)" begin
+    # The slow component dominates both differences in the infinity norm.
+    # The fast component has the same slope across the step and between stages.
+    function diagonal(u, λ, t)
+        return [-u[1], -λ * u[2], -u[3]]
+    end
+    for λ in (57, 64), third in (0.0, 0.5)
+        tab = constructTsit5ExplicitRK()
+        alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+            ExplicitRK(tableau = tab), ExplicitRK(); maxstiffstep = 0, dtfac = 1
+        )
+        prob = ODEProblem(diagonal, [1.0, 1.0e-6, third], (0.0, 1 / 8), λ)
+        integ = init(prob, alg; dt = 1 / 16, adaptive = false)
+        step!(integ)
+        @test abs(integ.u[2]) > 1.0e-6
+        @test integ.eigen_est ≈ λ
+        step!(integ)
+        @test integ.sol.alg_choice[3] == 2
+    end
+end
+
 @testset "FSAL stiffness estimate with an exact rational state (#5134)" begin
     # The stationary second component gives 0//1 for both differences, which must
     # contribute zero instead of throwing. The trapezoid rule as a three-stage FSAL
@@ -245,6 +266,31 @@ end
     step!(integ)
     # The first entry belongs to the initial state, so this is the second step.
     @test integ.sol.alg_choice[3] == 1
+end
+
+@testset "Equal-time FSAL stiffness is invariant to translation (#5134)" begin
+    # J = [0 1; 0 0]. Only the displacement of u₂ drives the change in f₁.
+    # The displacement of u₁ is resolved at zero, one ulp at four and lost at 1024.
+    forced(u, p, t) = Float32[u[2] - 1.0f0 + t * t / 256, t * t]
+    stationary(u, p, t) = [forced(u, p, t); 0.0f0]
+    dp(u, p, t) = [u[2] - 1024.0f0, 1.0f0 / 64 - (u[2] - 1024.0f0)]
+    dt = 1.0f0 / 16
+    tab = constructTsit5ExplicitRK(Float32)
+    for (tableau, f, u0) in (
+            (tab, forced, Float32[0, 1]),
+            (tab, forced, Float32[4, 1]),
+            (tab, stationary, Float32[4, 1, 0]),
+            (constructDormandPrince(Float32), dp, Float32[4096, 1024.0f0 - 41eps(1024.0f0)]),
+        )
+        alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+            ExplicitRK(tableau = tableau), ExplicitRK(); maxstiffstep = 0, dtfac = 1
+        )
+        integ = init(ODEProblem(f, u0, (0.0f0, 2dt)), alg; dt, adaptive = false)
+        step!(integ)
+        @test integ.eigen_est == 1
+        step!(integ)
+        @test integ.sol.alg_choice[3] == 1
+    end
 end
 
 @testset "FSAL stiffness estimate with a dual state (#5134)" begin
