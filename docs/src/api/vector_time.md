@@ -37,9 +37,9 @@ times and reports a failure code otherwise. The vector-time interface supports
 adaptive stepping with `dense = false` and `callback = nothing`. Use the saved
 snapshots to access states at their recorded clocks.
 
-## Backend integration
+## Stiff solves and backend integration
 
-`Tsit5` supports in-place stepping with independent clocks. The optional
+`Tsit5` and `Rodas5P` support in-place stepping with independent clocks. The optional
 `observer(integrator, accepted, targets)` runs after each trial. It can read
 accepted states from `integrator.uprev` and set the next physical stop for
 each accepted column in `targets`. For active columns, both the initial target
@@ -54,6 +54,25 @@ initial right-hand-side evaluation keeps its initial state and time and
 returns `ReturnCode.InitialFailure`. The other columns continue stepping.
 A step method can mark a failure in `failed` and set per-column errors with
 `set_EEst!`.
+
+`Rodas5P` uses dense per-column Jacobians and time gradients. Its default
+`AutoForwardDiff()` evaluates the right-hand side on dual numbers on the state
+array's backend. The `jac` and `tgrad` callbacks can supply either derivative
+independently. Pass the backend linear solver as `Rodas5P(; linsolve)`, or set it
+on an existing algorithm with `SciMLBase.remake(alg; linsolve)`.
+
+A Rosenbrock linear solver is a callable with three operations.
+
+| Call | Operation |
+|:-----|:----------|
+| `linsolve(Val(:init), W)` | Allocate and return a reusable factorization cache. |
+| `linsolve(Val(:factor), cache, W, active, failed)` | Factor the `W[:, :, j]` block of each active column `j`. Mark singular or nonfinite factorizations in `failed`. |
+| `linsolve(Val(:solve), cache, dest, W, rhs, active, failed)` | Solve each active, successful block for `rhs[:, j]` into `dest[:, j]`. Mark linear solve failures in `failed` and zero the destinations of inactive or failed columns. |
+
+`W` has shape `(nstates, nstates, ntrajectories)`. Both `rhs` and `dest` have
+shape `(nstates, ntrajectories)`. The factor operation may overwrite the blocks
+of `W`. Preserve the factors across the stage solves of a trial, and leave the
+status of inactive columns alone.
 
 ```@docs
 OrdinaryDiffEqCore.batch_stats
