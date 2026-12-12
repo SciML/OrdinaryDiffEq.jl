@@ -449,19 +449,28 @@ function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = fals
 
     nlsolvefail(nlsolver) && return
     if integrator.opts.adaptive
+        D2[1] = u - uprev
         if integrator.success_iter == 0
-            OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+            # Explicit-Euler predictor: startup analogue of the success_iter == 1 estimate.
+            if mass_matrix === I
+                D2[2] = D2[1] - dt * integrator.fsalfirst
+            else
+                defect = mass_matrix * D2[1] - dt * integrator.fsalfirst
+                D2[2] = bdf_startup_error(integrator, cache, u, defect)
+                integrator.force_stepfail && return
+            end
         else
-            D2[1] = u - uprev
             D2[2] = D2[1] - D[1]
-            utilde = (κ + inv(k + 1)) * D2[2]
-            atmp = calculate_residuals(
-                utilde, uprev, u, integrator.opts.abstol,
-                integrator.opts.reltol, integrator.opts.internalnorm,
-                t
-            )
-            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
+        utilde = (κ + inv(k + 1)) * D2[2]
+        atmp = calculate_residuals(
+            utilde, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm,
+            t
+        )
+        EEst = integrator.opts.internalnorm(atmp, t)
+        integrator.success_iter == 0 && (EEst = bdf_startup_EEst(EEst))
+        OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
     end
     integrator.fsallast = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -543,18 +552,27 @@ function perform_step!(integrator, cache::QNDF1Cache, repeat_step = false)
 
 
     if integrator.opts.adaptive
+        @.. broadcast = false D2[1] = u - uprev
         if integrator.success_iter == 0
-            OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+            if mass_matrix === I
+                @.. broadcast = false D2[2] = D2[1] - dt * integrator.fsalfirst
+            else
+                mul!(utilde, mass_matrix, D2[1])
+                @.. broadcast = false D2[2] = utilde - dt * integrator.fsalfirst
+                bdf_startup_error!(D2[2], integrator, cache, u)
+                integrator.force_stepfail && return
+            end
         else
-            @.. broadcast = false D2[1] = u - uprev
             @.. broadcast = false D2[2] = D2[1] - D[1]
-            @.. broadcast = false utilde = (κ + inv(k + 1)) * D2[2]
-            calculate_residuals!(
-                atmp, utilde, uprev, u, integrator.opts.abstol,
-                integrator.opts.reltol, integrator.opts.internalnorm, t
-            )
-            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
+        @.. broadcast = false utilde = (κ + inv(k + 1)) * D2[2]
+        calculate_residuals!(
+            atmp, utilde, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
+        EEst = integrator.opts.internalnorm(atmp, t)
+        integrator.success_iter == 0 && (EEst = bdf_startup_EEst(EEst))
+        OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
     end
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -660,7 +678,20 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
     D2[2] = D2[1] - d₁
     if integrator.opts.adaptive
         if success_cnt == 0
-            OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+            if mass_matrix === I
+                utilde = D2[1] - dt * integrator.fsalfirst
+            else
+                defect = mass_matrix * D2[1] - dt * integrator.fsalfirst
+                utilde = bdf_startup_error(integrator, cache, u, defect)
+                integrator.force_stepfail && return
+            end
+            atmp = calculate_residuals(
+                utilde, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm,
+                t
+            )
+            EEst = bdf_startup_EEst(integrator.opts.internalnorm(atmp, t))
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
         elseif success_cnt == 1
             utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             atmp = calculate_residuals(
@@ -791,7 +822,21 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
 
     if integrator.opts.adaptive
         if success_cnt == 0
-            OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+            if mass_matrix === I
+                @.. broadcast = false utilde = (u - uprev) - dt * integrator.fsalfirst
+            else
+                @.. broadcast = false D2[1] = u - uprev
+                mul!(utilde, mass_matrix, D2[1])
+                @.. broadcast = false utilde = utilde - dt * integrator.fsalfirst
+                bdf_startup_error!(utilde, integrator, cache, u)
+                integrator.force_stepfail && return
+            end
+            calculate_residuals!(
+                atmp, utilde, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            EEst = bdf_startup_EEst(integrator.opts.internalnorm(atmp, t))
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
         elseif success_cnt == 1
             @.. broadcast = false utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             calculate_residuals!(
