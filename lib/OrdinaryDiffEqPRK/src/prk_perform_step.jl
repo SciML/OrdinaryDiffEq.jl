@@ -15,14 +15,15 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, false)
     (; α21, α31, α32, α41, α42, α43, α5_6) = cache
-    (; β1, β3, β5, β6, c2, c3, c4, c5_6) = cache
+    (; β1, β3, β5, β6, c2, c3, c5_6) = cache
 
     k1 = f(uprev, p, t)
     k2 = f(uprev + dt * α21 * k1, p, t + c2 * dt)
     k3 = f(uprev + dt * (α31 * k1 + α32 * k2), p, t + c3 * dt)
-    k4 = f(uprev + dt * (α41 * k1 + α42 * k2 + α43 * k3), p, t + c4 * dt)
+    k4 = f(uprev + dt * (α41 * k1 + α42 * k2 + α43 * k3), p, t_end)
 
     k5_6 = Array{typeof(k1)}(undef, 2)
 
@@ -56,7 +57,7 @@ end
     end
 
     u = uprev + dt * (β1 * k1 + β3 * k3 + β5 * k5_6[1] + β6 * k5_6[2])
-    k = f(u, p, t + dt)
+    k = f(u, p, t_end)
 
     integrator.fsallast = k # For interpolation, then FSAL'd
     integrator.k[1] = integrator.fsalfirst
@@ -76,10 +77,11 @@ end
 
 @muladd function perform_step!(integrator, cache::KuttaPRK2p5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, false)
     (; k, k1, k2, k3, k4, k5_6, fsalfirst, tmp) = cache
     (; α21, α31, α32, α41, α42, α43, α5_6) = cache.tab
-    (; β1, β3, β5, β6, c2, c3, c4, c5_6) = cache.tab
+    (; β1, β3, β5, β6, c2, c3, c5_6) = cache.tab
 
     f(k1, uprev, p, t)
 
@@ -90,7 +92,7 @@ end
     f(k3, u, p, t + c3 * dt)
 
     @.. broadcast = false u = uprev + dt * (α41 * k1 + α42 * k2 + α43 * k3)
-    f(k4, u, p, t + c4 * dt)
+    f(k4, u, p, t_end)
 
     if !isthreaded(alg.threading)
         @.. broadcast = false u = uprev +
@@ -121,5 +123,5 @@ end
     end
 
     @.. broadcast = false u = uprev + dt * (β1 * k1 + β3 * k3 + β5 * k5_6[1] + β6 * k5_6[2])
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
 end

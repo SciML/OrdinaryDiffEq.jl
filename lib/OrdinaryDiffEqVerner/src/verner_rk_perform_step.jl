@@ -22,6 +22,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern6ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94, a95, a96, a97, a98, btilde1, btilde4, btilde5, btilde6, btilde7, btilde8, btilde9) = cache.tab
     k1 = integrator.fsalfirst
     a = dt * a21
@@ -35,9 +36,9 @@ end
         t + c6 * dt
     )
     g8 = uprev + dt * (a81 * k1 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 + a87 * k7)
-    k8 = f(g8, p, t + dt)
+    k8 = f(g8, p, t_end)
     u = uprev + dt * (a91 * k1 + a94 * k4 + a95 * k5 + a96 * k6 + a97 * k7 + a98 * k8)
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     k9 = integrator.fsallast
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     if integrator.alg isa CompositeAlgorithm
@@ -136,6 +137,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern6Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     uidx = eachindex(integrator.uprev)
     (; c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94, a95, a96, a97, a98, btilde1, btilde4, btilde5, btilde6, btilde7, btilde8, btilde9) = cache.tab
     (; k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp, thread) = cache
@@ -170,16 +172,16 @@ end
             a86 * k6 +
             a87 * k7
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k8, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k8, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
         a91 * k1 + a94 * k4 + a95 * k5 + a96 * k6 +
             a97 * k7 + a98 * k8
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k9, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k9, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     if integrator.alg isa CompositeAlgorithm
         g9 = u
@@ -255,6 +257,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern7ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, k, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract Vern7Tableau T T2
@@ -280,8 +283,8 @@ end
         (a091 * k1 + a093 * k3 + a094 * k4 + a095 * k5 + a096 * k6 + a097 * k7 + a098 * k8)
     g10 = uprev +
         dt * (a101 * k1 + a103 * k3 + a104 * k4 + a105 * k5 + a106 * k6 + a107 * k7)
-    k9 = f(g9, p, t + dt)
-    k10 = f(g10, p, t + dt)
+    k9 = f(g9, p, t_end)
+    k10 = f(g10, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 10)
     u = uprev + dt * (b1 * k1 + b4 * k4 + b5 * k5 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9)
     if integrator.alg isa CompositeAlgorithm
@@ -327,7 +330,7 @@ end
                     a1107 * k[7] + a1108 * k[8] + a1109 * k[9]
             ),
             p,
-            t + c11 * dt
+            t_end
         )
         k[12] = f(
             uprev +
@@ -411,6 +414,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern7Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract Vern7Tableau T T2
@@ -459,8 +463,8 @@ end
             a096 * k6 +
             a097 * k7 + a098 * k8
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k9, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k9, tmp, p, t_end)
     @.. broadcast = false thread = thread tmp = uprev +
         dt *
         (
@@ -468,8 +472,8 @@ end
             a106 * k6 +
             a107 * k7
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k10, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k10, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
@@ -477,7 +481,7 @@ end
             b8 * k8 +
             b9 * k9
     )
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 10)
     if integrator.alg isa CompositeAlgorithm
         g10 = u
@@ -515,7 +519,7 @@ end
                 a1106 * k[6] +
                 a1107 * k[7] + a1108 * k[8] + a1109 * k[9]
         )
-        f(k[11], tmp, p, t + c11 * dt)
+        f(k[11], tmp, p, t_end)
         @.. broadcast = false thread = thread tmp = uprev +
             dt *
             (
@@ -582,6 +586,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern8ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310, b1, b6, b7, b8, b9, b10, b11, b12, btilde1, btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13) = cache.tab
     k1 = f(uprev, p, t)
     a = dt * a0201
@@ -634,8 +639,8 @@ end
         a1301 * k1 + a1304 * k4 + a1305 * k5 + a1306 * k6 + a1307 * k7 + a1308 * k8 +
             a1309 * k9 + a1310 * k10
     )
-    k12 = f(g12, p, t + dt)
-    k13 = f(g13, p, t + dt)
+    k12 = f(g12, p, t_end)
+    k13 = f(g13, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 13)
     u = uprev +
         dt * (
@@ -688,7 +693,7 @@ end
                     a1409 * k[9] + a1410 * k[10] + a1411 * k[11] + a1412 * k[12]
             ),
             p,
-            t + c14 * dt
+            t_end
         )
         k[15] = f(
             uprev +
@@ -793,6 +798,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern8Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     uidx = eachindex(integrator.uprev)
     (; c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310, b1, b6, b7, b8, b9, b10, b11, b12, btilde1, btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13) = cache.tab
     (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, utilde, tmp, rtmp, atmp, thread) = cache
@@ -864,8 +870,8 @@ end
             a1210 * k10 +
             a1211 * k11
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k12, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k12, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
@@ -873,8 +879,8 @@ end
             a1307 * k7 +
             a1308 * k8 + a1309 * k9 + a1310 * k10
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k13, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k13, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 13)
     if integrator.alg isa CompositeAlgorithm
         g13 = u
@@ -923,7 +929,7 @@ end
                 a1411 * k[11] +
                 a1412 * k[12]
         )
-        f(k[14], tmp, p, t + c14 * dt)
+        f(k[14], tmp, p, t_end)
         @.. broadcast = false thread = thread tmp = uprev +
             dt *
             (
@@ -1023,6 +1029,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern9ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract Vern9Tableau T T2
@@ -1088,8 +1095,8 @@ end
         a1601 * k1 + a1606 * k6 + a1607 * k7 + a1608 * k8 + a1609 * k9 + a1610 * k10 +
             a1611 * k11 + a1612 * k12 + a1613 * k13
     )
-    k15 = f(g15, p, t + dt)
-    k16 = f(g16, p, t + dt)
+    k15 = f(g15, p, t_end)
+    k16 = f(g16, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
     u = uprev +
         dt * (
@@ -1141,7 +1148,7 @@ end
                     a1711 * k[5] + a1712 * k[6] + a1713 * k[7] + a1714 * k[8] +
                     a1715 * k[9]
             ),
-            p, t + c17 * dt
+            p, t_end
         )
         k[12] = f(
             uprev +
@@ -1271,6 +1278,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Vern9Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     uidx = eachindex(integrator.uprev)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
@@ -1365,8 +1373,8 @@ end
             a1512 * k12 +
             a1513 * k13 + a1514 * k14
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k15, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k15, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
@@ -1375,8 +1383,8 @@ end
             a1610 * k10 + a1611 * k11 + a1612 * k12 +
             a1613 * k13
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k16, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k16, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
     if integrator.alg isa CompositeAlgorithm
         g16 = u
@@ -1426,7 +1434,7 @@ end
                 a1714 * k[8] +
                 a1715 * k[9]
         )
-        f(k[11], tmp, p, t + c17 * dt)
+        f(k[11], tmp, p, t_end)
         @.. broadcast = false thread = thread tmp = uprev +
             dt *
             (
@@ -1560,6 +1568,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RKV76IIaConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         c1, c2, c3, c4, c5, c6, c7, c8, c9, c10,
         a21, a31, a32, a41, a42, a43, a51, a52, a53, a54,
@@ -1579,8 +1588,8 @@ end
     k6 = f(uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5), p, t + c6 * dt)
     k7 = f(uprev + dt * (a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6), p, t + c7 * dt)
     k8 = f(uprev + dt * (a81 * k1 + a82 * k2 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 + a87 * k7), p, t + c8 * dt)
-    k9 = f(uprev + dt * (a91 * k1 + a92 * k2 + a93 * k3 + a94 * k4 + a95 * k5 + a96 * k6 + a97 * k7 + a98 * k8), p, t + c9 * dt)
-    k10 = f(uprev + dt * (a101 * k1 + a102 * k2 + a103 * k3 + a104 * k4 + a105 * k5 + a106 * k6 + a107 * k7 + a108 * k8 + a109 * k9), p, t + c10 * dt)
+    k9 = f(uprev + dt * (a91 * k1 + a92 * k2 + a93 * k3 + a94 * k4 + a95 * k5 + a96 * k6 + a97 * k7 + a98 * k8), p, t_end)
+    k10 = f(uprev + dt * (a101 * k1 + a102 * k2 + a103 * k3 + a104 * k4 + a105 * k5 + a106 * k6 + a107 * k7 + a108 * k8 + a109 * k9), p, t_end)
 
     u = uprev + dt * (b1 * k1 + b2 * k2 + b3 * k3 + b4 * k4 + b5 * k5 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9 + b10 * k10)
 
@@ -1629,6 +1638,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RKV76IIaCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         c1, c2, c3, c4, c5, c6, c7, c8, c9, c10,
         a21, a31, a32, a41, a42, a43, a51, a52, a53, a54,
@@ -1658,9 +1668,9 @@ end
     @.. broadcast = false thread = thread tmp = uprev + dt * (a81 * k1 + a82 * k2 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 + a87 * k7)
     f(k8, tmp, p, t + c8 * dt)
     @.. broadcast = false thread = thread tmp = uprev + dt * (a91 * k1 + a92 * k2 + a93 * k3 + a94 * k4 + a95 * k5 + a96 * k6 + a97 * k7 + a98 * k8)
-    f(k9, tmp, p, t + c9 * dt)
+    f(k9, tmp, p, t_end)
     @.. broadcast = false thread = thread tmp = uprev + dt * (a101 * k1 + a102 * k2 + a103 * k3 + a104 * k4 + a105 * k5 + a106 * k6 + a107 * k7 + a108 * k8 + a109 * k9)
-    f(k10, tmp, p, t + c10 * dt)
+    f(k10, tmp, p, t_end)
 
     @.. broadcast = false thread = thread u = uprev + dt * (b1 * k1 + b2 * k2 + b3 * k3 + b4 * k4 + b5 * k5 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9 + b10 * k10)
 

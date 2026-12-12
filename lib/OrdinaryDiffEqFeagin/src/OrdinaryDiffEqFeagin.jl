@@ -1,6 +1,7 @@
 module OrdinaryDiffEqFeagin
 
-import OrdinaryDiffEqCore: perform_step!,
+import OrdinaryDiffEqCore: step_end_time,
+    perform_step!,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqAdaptiveAlgorithm, CompiledFloats,
     alg_adaptive_order, alg_cache, @cache,

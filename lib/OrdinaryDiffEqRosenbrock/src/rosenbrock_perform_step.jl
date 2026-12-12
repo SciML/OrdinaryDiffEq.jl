@@ -34,6 +34,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Rosenbrock23Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, opts) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W, tmp, uf, tf, linsolve_tmp, jac_config, atmp, weight) = cache
     stage_limiter! = integrator.opts.stage_limiter!
     (; c₃₂, d) = cache.tab
@@ -94,10 +95,10 @@ end
     integrator.stats.nsolve += 1
 
     @.. u = uprev + dt * k₂
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
     if integrator.opts.adaptive
-        f(fsallast, u, p, t + dt)
+        f(fsallast, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         if mass_matrix === I
@@ -149,6 +150,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Rosenbrock32Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, opts) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W, tmp, uf, tf, linsolve_tmp, jac_config, atmp, weight) = cache
     stage_limiter! = integrator.opts.stage_limiter!
     (; c₃₂, d) = cache.tab
@@ -209,8 +211,8 @@ end
     integrator.stats.nsolve += 1
 
     @.. tmp = uprev + dt * k₂
-    stage_limiter!(u, integrator, p, t + dt)
-    f(fsallast, tmp, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(fsallast, tmp, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if mass_matrix === I
@@ -292,7 +294,7 @@ end
     u = uprev + dt * k₂
 
     if integrator.opts.adaptive
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         if mass_matrix === I
@@ -396,7 +398,7 @@ end
 
     integrator.stats.nsolve += 1
     tmp = @.. uprev + dt * k₂
-    integrator.fsallast = f(tmp, p, t + dt)
+    integrator.fsallast = f(tmp, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if mass_matrix === I
@@ -493,7 +495,8 @@ end
                 all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
             # du is already correct from previous stage
         else
-            du = f(u, p, t + c[stage] * dt)
+            t_stage = step_stage_time(integrator, c[stage], t + c[stage] * dt)
+            du = f(u, p, t_stage)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
 
@@ -570,7 +573,7 @@ end
         else
             # No H matrix: set k[1]=f(uprev), k[2]=f(u_new) for Hermite interpolation
             integrator.k[1] = fsalfirst_cache
-            integrator.k[2] = f(u, p, t + dt)
+            integrator.k[2] = f(u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
@@ -794,14 +797,15 @@ end
     for stage in 2:length(ks)
         _stage_accum!(u, uprev, A, ks, stage)
 
-        stage_limiter!(u, integrator, p, t + c[stage] * dt)
+        t_stage = step_stage_time(integrator, c[stage], t + c[stage] * dt)
+        stage_limiter!(u, integrator, p, t_stage)
         # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
         # (Rosenbrock4 methods: stage 4 reuses du from stage 3)
         if stage > 2 && c[stage] == c[stage - 1] &&
                 all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
             # du is already correct from previous stage
         else
-            f(du, u, p, t + c[stage] * dt)
+            f(du, u, p, t_stage)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
 
@@ -865,7 +869,7 @@ end
         else
             # No H matrix: set k[1]=fsalfirst, k[2]=f(u_new) for interpolation
             integrator.k[1] .= cache.fsalfirst
-            f(du, u, p, t + dt)
+            f(du, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             integrator.k[2] .= du
         end
@@ -957,7 +961,7 @@ end
             u_stage = @.. u_stage + A[stage, j] * ks[j]
         end
 
-        du = f(u_stage, p, t + c[stage] * dt)
+        du = f(u_stage, p, step_stage_time(integrator, c[stage], t + c[stage] * dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         ks_new = zero(uprev)
@@ -1112,8 +1116,8 @@ end
             @.. u += A[stage, j] * ks[j]
         end
 
-        stage_limiter!(u, integrator, p, t + c[stage] * dt)
-        f(du, u, p, t + c[stage] * dt)
+        stage_limiter!(u, integrator, p, step_stage_time(integrator, c[stage], t + c[stage] * dt))
+        f(du, u, p, step_stage_time(integrator, c[stage], t + c[stage] * dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         # Set ks[stage] differential part

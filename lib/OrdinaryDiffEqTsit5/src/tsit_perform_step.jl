@@ -1,7 +1,7 @@
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Tsit5Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 7 || always_calc_begin
         T = constvalue(recursive_unitless_bottom_eltype(u))
@@ -18,14 +18,14 @@
         f(k5, tmp, p, t + c4 * dt)
         @.. broadcast = false tmp = uprev +
             dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-        f(k6, tmp, p, t + dt)
+        f(k6, tmp, p, t_end)
         @.. broadcast = false tmp = uprev +
             dt *
             (
             a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 +
                 a76 * k6
         )
-        f(k7, tmp, p, t + dt)
+        f(k7, tmp, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -40,7 +40,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Tsit5ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 7 || always_calc_begin
         T = constvalue(recursive_unitless_bottom_eltype(u))
@@ -69,13 +69,13 @@ end
                 uprev +
                     dt *
                     (a61 * k[1] + a62 * k[2] + a63 * k[3] + a64 * k[4] + a65 * k[5]),
-                p, t + dt
+                p, t_end
             )
         )
         utmp = uprev +
             dt *
             (a71 * k[1] + a72 * k[2] + a73 * k[3] + a74 * k[4] + a75 * k[5] + a76 * k[6])
-        copyat_or_push!(k, 7, f(utmp, p, t + dt))
+        copyat_or_push!(k, 7, f(utmp, p, t_end))
     end
     nothing
 end
@@ -150,9 +150,10 @@ end
     k4 = f(uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3), p, t + c3 * dt)
     k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
     g6 = uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-    k6 = f(g6, p, t + dt)
+    t_end = OrdinaryDiffEqCore.step_end_time(integrator, t + dt)
+    k6 = f(g6, p, t_end)
     u = uprev + dt * (a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6)
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     k7 = integrator.fsallast
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
@@ -228,15 +229,16 @@ end
         a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 +
             a65 * k5
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k6, tmp, p, t + dt)
+    t_end = OrdinaryDiffEqCore.step_end_time(integrator, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k6, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev +
         dt * (
         a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 +
             a75 * k5 + a76 * k6
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k7, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k7, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
         g7 = u

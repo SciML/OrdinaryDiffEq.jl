@@ -73,7 +73,7 @@ function perform_step!(integrator, cache::LawsonEulerConstantCache, repeat_step 
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -106,7 +106,7 @@ function perform_step!(integrator, cache::LawsonEulerCache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -128,7 +128,7 @@ function perform_step!(integrator, cache::NorsettEulerConstantCache, repeat_step
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -154,13 +154,14 @@ function perform_step!(integrator, cache::NorsettEulerCache, repeat_step = false
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::ETDRK2ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -171,7 +172,7 @@ function perform_step!(integrator, cache::ETDRK2ConstantCache, repeat_step = fal
             opnorm = integrator.opts.internalopnorm, iop = alg.iop
         )
         U2 = uprev + dt * w1[:, 2]
-        F2 = _compute_nl(f, U2, p, t + dt, A) + A * uprev
+        F2 = _compute_nl(f, U2, p, t_end, A) + A * uprev
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 1
         else
@@ -189,13 +190,13 @@ function perform_step!(integrator, cache::ETDRK2ConstantCache, repeat_step = fal
         integrator.stats.nf2 += 1
         F1 = integrator.fsalfirst
         U2 = uprev + dt * (phi1 * F1)
-        G2 = f.f2(U2, p, t + dt)
+        G2 = f.f2(U2, p, t_end)
         integrator.stats.nf2 += 1
         u = U2 + dt * (phi2 * (G2 - G1))
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -205,6 +206,7 @@ end
 
 function perform_step!(integrator, cache::ETDRK2Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, F2, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -219,7 +221,7 @@ function perform_step!(integrator, cache::ETDRK2Cache, repeat_step = false)
         phiv!(w1, dt, Ks, 2; cache = phiv_cache)
         # Krylov for F2
         @muladd @.. broadcast = false tmp = uprev + dt * @view(w1[:, 2])
-        _compute_nl!(F2, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F2, f, tmp, p, t_end, A, rtmp)
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 1
         else
@@ -243,7 +245,7 @@ function perform_step!(integrator, cache::ETDRK2Cache, repeat_step = false)
         # Compute G2 - G1, storing result in the cache F2
         f.f2(rtmp, uprev, p, t)
         integrator.stats.nf2 += 1
-        f.f2(F2, tmp, p, t + dt)
+        f.f2(F2, tmp, p, t_end)
         integrator.stats.nf2 += 1
         F2 .-= rtmp # "F2" is G2 - G1
         # Update u
@@ -252,13 +254,14 @@ function perform_step!(integrator, cache::ETDRK2Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::ETDRK3ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -275,7 +278,7 @@ function perform_step!(integrator, cache::ETDRK3ConstantCache, repeat_step = fal
         # Krylov on F2 (second column)
         w2 = phiv(dt, A, F2, 3; kwargs...)
         U3 = uprev + dt * (2w2[:, 2] - w1[:, 2])
-        F3 = _compute_nl(f, U3, p, t + dt, A) + Au
+        F3 = _compute_nl(f, U3, p, t_end, A) + Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 2
         else
@@ -299,14 +302,14 @@ function perform_step!(integrator, cache::ETDRK3ConstantCache, repeat_step = fal
         integrator.stats.nf2 += 1
         # stage 3
         U3 = uprev + dt * (A3 * (2F2 - F1))
-        F3 = f.f2(U3, p, t + dt) + Au
+        F3 = f.f2(U3, p, t_end) + Au
         integrator.stats.nf2 += 1
         # update u
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3)
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -316,6 +319,7 @@ end
 
 function perform_step!(integrator, cache::ETDRK3Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, Au, F2, F3, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -338,7 +342,7 @@ function perform_step!(integrator, cache::ETDRK3Cache, repeat_step = false)
         arnoldi!(Ks, A, F2; kwargs...)
         phiv!(w2, dt, Ks, 3; cache = phiv_cache)
         @muladd @.. broadcast = false @views tmp = uprev + dt * (2 * w2[:, 2] - w1[:, 2]) # tmp is U3
-        _compute_nl!(F3, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F3, f, tmp, p, t_end, A, rtmp)
         F3 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 2
@@ -365,7 +369,7 @@ function perform_step!(integrator, cache::ETDRK3Cache, repeat_step = false)
         @muladd @.. broadcast = false F3 = 2 * F2 - F1 # use F3 temporarily as cache
         mul!(rtmp, A3, F3)
         @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U3
-        f.f2(F3, tmp, p, t + dt)
+        f.f2(F3, tmp, p, t_end)
         F3 .+= Au
         integrator.stats.nf2 += 1
         # update u
@@ -376,13 +380,14 @@ function perform_step!(integrator, cache::ETDRK3Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::ETDRK4ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -409,7 +414,7 @@ function perform_step!(integrator, cache::ETDRK4ConstantCache, repeat_step = fal
         rtmp = 2F3 - F1 - Au + A * U2
         wtmp = phiv(halfdt, A, rtmp, 1; kwargs...)
         U4 = U2 + halfdt * wtmp[:, 2]
-        F4 = _compute_nl(f, U4, p, t + dt, A) + Au
+        F4 = _compute_nl(f, U4, p, t_end, A) + Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 3
         else
@@ -434,14 +439,14 @@ function perform_step!(integrator, cache::ETDRK4ConstantCache, repeat_step = fal
         F3 = f.f2(U3, p, t + halfdt) + Au
         # stage 4
         U4 = uprev + dt * (A41 * F1 + A43 * F3)
-        F4 = f.f2(U4, p, t + dt) + Au
+        F4 = f.f2(U4, p, t_end) + Au
         integrator.stats.nf2 += 3
         # update u
         u = uprev + dt * (B1 * F1 + B2 * (F2 + F3) + B4 * F4) # B3 = B2
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -451,6 +456,7 @@ end
 
 function perform_step!(integrator, cache::ETDRK4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, Au, F2, F3, F4, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -487,7 +493,7 @@ function perform_step!(integrator, cache::ETDRK4Cache, repeat_step = false)
         arnoldi!(Ks, A, rtmp; kwargs...)
         phiv!(w1_half, halfdt, Ks, 1; cache = phiv_cache) # original w1_half is no longer needed
         @muladd @.. broadcast = false @views tmp = U2 + halfdt * w1_half[:, 2] # tmp is U4
-        _compute_nl!(F4, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F4, f, tmp, p, t_end, A, rtmp)
         F4 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 3
@@ -521,7 +527,7 @@ function perform_step!(integrator, cache::ETDRK4Cache, repeat_step = false)
         @.. broadcast = false tmp = uprev
         axpy!(dt, mul!(rtmp, A41, F1), tmp)
         axpy!(dt, mul!(rtmp, A43, F3), tmp) # tmp is U4
-        f.f2(F4, tmp, p, t + dt)
+        f.f2(F4, tmp, p, t_end)
         F4 .+= Au
         integrator.stats.nf2 += 3
         # update u
@@ -533,13 +539,14 @@ function perform_step!(integrator, cache::ETDRK4Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -565,7 +572,7 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
         w3_half = phiv(halfdt, Ks, 3)
         w3 = phiv(dt, Ks, 3)
         U4 = uprev + dt * (w1[:, 2] - 2w1[:, 3] + w2[:, 3] + w3[:, 3])
-        F4 = _compute_nl(f, U4, p, t + dt, A) + Au
+        F4 = _compute_nl(f, U4, p, t_end, A) + Au
         # Krylov on F4 (fourth column)
         Ks = arnoldi(A, F4; kwargs...)
         w4_half = phiv(halfdt, Ks, 3)
@@ -603,7 +610,7 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
         F3 = f.f2(U3, p, t + halfdt) + Au
         # stage 4
         U4 = uprev + dt * (A41 * F1 + A42 * (F2 + F3))
-        F4 = f.f2(U4, p, t + dt) + Au
+        F4 = f.f2(U4, p, t_end) + Au
         # stage 5
         U5 = uprev + dt * (A51 * F1 + A52 * (F2 + F3) + A54 * F4)
         F5 = f.f2(U5, p, t + halfdt) + Au
@@ -613,7 +620,7 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -623,6 +630,7 @@ end
 
 function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, rtmp2, Au, F2, F3, F4, F5, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -661,7 +669,7 @@ function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
             w1[:, 2] - 2w1[:, 3] + w2[:, 3] +
                 w3[:, 3]
         ) # tmp is U4
-        _compute_nl!(F4, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F4, f, tmp, p, t_end, A, rtmp)
         F4 .+= Au
         # Krylov on F4 (fourth column)
         arnoldi!(Ks, A, F4; kwargs...)
@@ -716,7 +724,7 @@ function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
         mul!(rtmp2, A42, F2)
         rtmp .+= rtmp2
         @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U4
-        f.f2(F4, tmp, p, t + dt)
+        f.f2(F4, tmp, p, t_end)
         F4 .+= Au
         # stage 5
         mul!(rtmp, A51, F1)
@@ -738,13 +746,14 @@ function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::FriedliConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -775,7 +784,7 @@ function perform_step!(integrator, cache::FriedliConstantCache, repeat_step = fa
             w1[:, 2] - 2w1[:, 3] - (26 // 25) * w2[:, 2] + (2 // 25) * w2[:, 3] +
                 (26 // 25) * w3[:, 2] + (48 // 25) * w3[:, 3]
         )
-        F4 = _compute_nl(f, U4, p, t + dt, A) + Au
+        F4 = _compute_nl(f, U4, p, t_end, A) + Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 3
         else
@@ -800,14 +809,14 @@ function perform_step!(integrator, cache::FriedliConstantCache, repeat_step = fa
         F3 = f.f2(U3, p, t + halfdt) + Au
         # stage 4
         U4 = uprev + dt * (A41 * F1 + A42 * F2 + A43 * F3)
-        F4 = f.f2(U4, p, t + dt) + Au
+        F4 = f.f2(U4, p, t_end) + Au
         integrator.stats.nf2 += 3
         # update u
         u = uprev + dt * (B1 * F1 + B3 * F3 + B4 * F4)
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -817,6 +826,7 @@ end
 
 function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, rtmp2, Au, F2, F3, F4, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -854,7 +864,7 @@ function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
             w1[:, 2] - 2w1[:, 3] - (26 // 25) * w2[:, 2] + (2 // 25) * w2[:, 3] +
                 (26 // 25) * w3[:, 2] + (48 // 25) * w3[:, 3]
         ) # tmp is U4
-        _compute_nl!(F4, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F4, f, tmp, p, t_end, A, rtmp)
         F4 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 3
@@ -891,7 +901,7 @@ function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
         mul!(rtmp2, A43, F3)
         rtmp .+= rtmp2
         @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U4
-        f.f2(F4, tmp, p, t + dt)
+        f.f2(F4, tmp, p, t_end)
         F4 .+= Au
         integrator.stats.nf2 += 3
         # update u
@@ -904,7 +914,7 @@ function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -914,6 +924,7 @@ end
 
 function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
     update_expRK_operators!(cache, alg, f, dt)
@@ -957,7 +968,7 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
             # the second order estimate uses the nonlinearity at the new solution
             w3h = phiv(halfdt, Ks, 3)
             w3q = phiv(threequarterdt, Ks, 2)
-            F4 = _compute_nl(f, u, p, t + dt, A) + Au
+            F4 = _compute_nl(f, u, p, t_end, A) + Au
             nf2 += 1
             Ks = arnoldi(A, F4; kwargs...)
             w4 = phiv(dt, Ks, 3)
@@ -996,7 +1007,7 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3)
         if integrator.opts.adaptive
             # the second order estimate uses the nonlinearity at the new solution
-            F4 = f.f2(u, p, t + dt) + Au
+            F4 = f.f2(u, p, t_end) + Au
             nf2 += 1
             utilde = dt * (E1 * F1 + E2 * F2 + E3 * F3 + E4 * F4)
             _expRK_EEst!(integrator, utilde, u)
@@ -1009,7 +1020,7 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1019,6 +1030,7 @@ end
 
 function perform_step!(integrator, cache::ERK32ZBCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; utilde, tmp, rtmp, rtmp2, Au, F2, F3, F4, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -1067,7 +1079,7 @@ function perform_step!(integrator, cache::ERK32ZBCache, repeat_step = false)
             # the second order estimate uses the nonlinearity at the new solution
             phiv!(w3h, halfdt, Ks, 3; cache = phiv_cache)
             phiv!(w3q, threequarterdt, Ks, 2; cache = phiv_cache)
-            _compute_nl!(F4, f, u, p, t + dt, A, rtmp)
+            _compute_nl!(F4, f, u, p, t_end, A, rtmp)
             F4 .+= Au
             nf2 += 1
             arnoldi!(Ks, A, F4; kwargs...)
@@ -1117,7 +1129,7 @@ function perform_step!(integrator, cache::ERK32ZBCache, repeat_step = false)
         @muladd @.. broadcast = false u = uprev + dt * rtmp
         if integrator.opts.adaptive
             # the second order estimate uses the nonlinearity at the new solution
-            f.f2(F4, u, p, t + dt)
+            f.f2(F4, u, p, t_end)
             F4 .+= Au
             nf2 += 1
             mul!(rtmp, E1, F1)
@@ -1145,13 +1157,14 @@ function perform_step!(integrator, cache::ERK32ZBCache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
     update_expRK_operators!(cache, alg, f, dt)
@@ -1213,7 +1226,7 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
                 (1 // 6) * w3s[:, 2] + (1 // 9) * w3s[:, 3] +
                 w4[:, 3] - 6 * w4[:, 4] + w4h[:, 3] - 3 * w4h[:, 4]
         )
-        F5 = _compute_nl(f, U5, p, t + dt, A) + Au
+        F5 = _compute_nl(f, U5, p, t_end, A) + Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 4
         else
@@ -1266,7 +1279,7 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
         F4 = f.f2(U4, p, t + halfdt) + Au
         # stage 5 is the third order estimate
         U5 = uprev + dt * (A51 * F1 + A52 * F2 + A53 * F3 + A54 * F4)
-        F5 = f.f2(U5, p, t + dt) + Au
+        F5 = f.f2(U5, p, t_end) + Au
         integrator.stats.nf2 += 4
         # update u with the fourth order estimate
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3 + B4 * F4 + B5 * F5)
@@ -1277,7 +1290,7 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1287,6 +1300,7 @@ end
 
 function perform_step!(integrator, cache::ERK43ZBCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; utilde, tmp, rtmp, rtmp2, Au, F2, F3, F4, F5, J, KsCache) = cache
     A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
     alg = unwrap_alg(integrator, true)
@@ -1354,7 +1368,7 @@ function perform_step!(integrator, cache::ERK43ZBCache, repeat_step = false)
                 (1 // 6) * w3s[:, 2] + (1 // 9) * w3s[:, 3] +
                 w4[:, 3] - 6 * w4[:, 4] + w4h[:, 3] - 3 * w4h[:, 4]
         ) # tmp is U5
-        _compute_nl!(F5, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F5, f, tmp, p, t_end, A, rtmp)
         F5 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 4
@@ -1426,7 +1440,7 @@ function perform_step!(integrator, cache::ERK43ZBCache, repeat_step = false)
         mul!(rtmp2, A54, F4)
         rtmp .+= rtmp2
         @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U5
-        f.f2(F5, tmp, p, t + dt)
+        f.f2(F5, tmp, p, t_end)
         F5 .+= Au
         integrator.stats.nf2 += 4
         # update u with the fourth order estimate
@@ -1463,7 +1477,7 @@ function perform_step!(integrator, cache::ERK43ZBCache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1472,6 +1486,7 @@ end
 # EPIRK integrators
 function perform_step!(integrator, cache::Exp4ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     J = calc_J(integrator, cache)
     alg = unwrap_alg(integrator, true)
     f0 = integrator.fsalfirst # f(uprev) is fsaled
@@ -1491,7 +1506,7 @@ function perform_step!(integrator, cache::Exp4ConstantCache, repeat_step = false
     end
     w4 = K1 * [-7 / 300, 97 / 150, -37 / 300]
     u4 = uprev + dt * w4
-    d4 = f(u4, p, t + dt) - f0 - dt * (J * w4) # TODO: what should be the time?
+    d4 = f(u4, p, t_end) - f0 - dt * (J * w4) # TODO: what should be the time?
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # Krylov for the first remainder d4
     B2 = [zero(d4) d4]
@@ -1501,7 +1516,7 @@ function perform_step!(integrator, cache::Exp4ConstantCache, repeat_step = false
     end
     w7 = K1 * [59 / 300, -7 / 75, 269 / 300] + K2 * [2 / 3, 2 / 3, 2 / 3]
     u7 = uprev + dt * w7
-    d7 = f(u7, p, t + dt) - f0 - dt * (J * w7)
+    d7 = f(u7, p, t_end) - f0 - dt * (J * w7)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # Krylov for the second remainder d7
     B3 = [zero(d7) d7]
@@ -1511,7 +1526,7 @@ function perform_step!(integrator, cache::Exp4ConstantCache, repeat_step = false
     u = uprev + dt * (K1[:, 3] + K2[:, 1] - 4 / 3 * K2[:, 2] + K2[:, 3] + k7 / 6)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1521,6 +1536,7 @@ end
 
 function perform_step!(integrator, cache::Exp4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, rtmp, rtmp2, K, J, B, KsCache, ts) = cache
     calc_J!(J, integrator, cache)
     alg = unwrap_alg(integrator, true)
@@ -1545,7 +1561,7 @@ function perform_step!(integrator, cache::Exp4Cache, repeat_step = false)
         (-37 / 300) * K[:, 3] # rtmp is now w4
     @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is now u4
     mul!(rtmp2, J, rtmp)
-    f(rtmp, tmp, p, t + dt) # TODO: what should be the time?
+    f(rtmp, tmp, p, t_end) # TODO: what should be the time?
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     @muladd @.. broadcast = false @view(B[:, 2]) = rtmp - f0 - dt * rtmp2 # B[:,2] is now d4
     # Partially update entities that use k1, k2, k3
@@ -1561,7 +1577,7 @@ function perform_step!(integrator, cache::Exp4Cache, repeat_step = false)
     rtmp .+= rtmp2 # w7 fully updated
     @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is now u7
     mul!(rtmp2, J, rtmp)
-    f(rtmp, tmp, p, t + dt) # TODO: what should be the time?
+    f(rtmp, tmp, p, t_end) # TODO: what should be the time?
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     @muladd @.. broadcast = false @view(B[:, 2]) = rtmp - f0 - dt * rtmp2 # B[:,2] is now d7
     # Partially update entities that use k4, k5, k6
@@ -1574,7 +1590,7 @@ function perform_step!(integrator, cache::Exp4Cache, repeat_step = false)
     axpy!(dt / 6, k7, u)
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1607,7 +1623,7 @@ function perform_step!(integrator, cache::EPIRK4s3AConstantCache, repeat_step = 
     u = uprev + phiv_timestep(dt, J, B; kwargs...)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1655,7 +1671,7 @@ function perform_step!(integrator, cache::EPIRK4s3ACache, repeat_step = false)
     @.. broadcast = false u = uprev + du
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1690,7 +1706,7 @@ function perform_step!(integrator, cache::EPIRK4s3BConstantCache, repeat_step = 
     u = uprev + phiv_timestep(dt, J, B; kwargs...)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1743,7 +1759,7 @@ function perform_step!(integrator, cache::EPIRK4s3BCache, repeat_step = false)
     @.. broadcast = false u = uprev + du
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1786,7 +1802,7 @@ function perform_step!(integrator, cache::EPIRK5s3ConstantCache, repeat_step = f
     u = uprev + phiv_timestep(dt, J, B; kwargs...)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1843,7 +1859,7 @@ function perform_step!(integrator, cache::EPIRK5s3Cache, repeat_step = false)
     @.. broadcast = false u = uprev + k
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1883,7 +1899,7 @@ function perform_step!(integrator, cache::EXPRB53s3ConstantCache, repeat_step = 
     u = uprev + phiv_timestep(dt, J, B; kwargs...)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1942,7 +1958,7 @@ function perform_step!(integrator, cache::EXPRB53s3Cache, repeat_step = false)
     @.. broadcast = false u = uprev + du
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -1993,7 +2009,7 @@ function perform_step!(integrator, cache::EPIRK5P1ConstantCache, repeat_step = f
     u = uprev + K1[:, 3] + b2 * k2 + b3 * k3
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2060,7 +2076,7 @@ function perform_step!(integrator, cache::EPIRK5P1Cache, repeat_step = false)
     axpy!(b3, k, u)
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -2113,7 +2129,7 @@ function perform_step!(integrator, cache::EPIRK5P2ConstantCache, repeat_step = f
     u = uprev + K1[:, 3] + b2 * k2 + k3
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2185,7 +2201,7 @@ function perform_step!(integrator, cache::EPIRK5P2Cache, repeat_step = false)
     u .+= k
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -2194,6 +2210,7 @@ end
 # Adaptive exponential Rosenbrock integrators
 function perform_step!(integrator, cache::Exprb32ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -2203,7 +2220,7 @@ function perform_step!(integrator, cache::Exprb32ConstantCache, repeat_step = fa
         opnorm = integrator.opts.internalopnorm, iop = alg.iop
     )
     U2 = uprev + dt * w1[:, 2]
-    F2 = _compute_nl(f, U2, p, t + dt, A) + A * uprev
+    F2 = _compute_nl(f, U2, p, t_end, A) + A * uprev
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     w2 = phiv(
         dt, A, F2, 3; m = min(alg.m, size(A, 1)),
@@ -2221,7 +2238,7 @@ function perform_step!(integrator, cache::Exprb32ConstantCache, repeat_step = fa
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2231,6 +2248,7 @@ end
 
 function perform_step!(integrator, cache::Exprb32Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; utilde, tmp, rtmp, F2, J, KsCache) = cache
     calc_J!(J, integrator, cache)
     alg = unwrap_alg(integrator, true)
@@ -2244,7 +2262,7 @@ function perform_step!(integrator, cache::Exprb32Cache, repeat_step = false)
     phiv!(w1, dt, Ks, 3; cache = phiv_cache)
     # Krylov for F2
     @muladd @.. broadcast = false tmp = uprev + dt * @view(w1[:, 2])
-    _compute_nl!(F2, f, tmp, p, t + dt, J, rtmp)
+    _compute_nl!(F2, f, tmp, p, t_end, J, rtmp)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     F2 .+= mul!(rtmp, J, uprev)
     arnoldi!(Ks, J, F2; kwargs...)
@@ -2265,13 +2283,14 @@ function perform_step!(integrator, cache::Exprb32Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
 
 function perform_step!(integrator, cache::Exprb43ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     A = calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
 
@@ -2288,7 +2307,7 @@ function perform_step!(integrator, cache::Exprb43ConstantCache, repeat_step = fa
     # Krylov on F2 (second column)
     w2 = phiv(dt, A, F2, 4; kwargs...)
     U3 = uprev + dt * w2[:, 2]
-    F3 = _compute_nl(f, U3, p, t + dt, A) + Au
+    F3 = _compute_nl(f, U3, p, t_end, A) + Au
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # Krylov on F3 (third column)
     w3 = phiv(dt, A, F3, 4; kwargs...)
@@ -2308,7 +2327,7 @@ function perform_step!(integrator, cache::Exprb43ConstantCache, repeat_step = fa
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2318,6 +2337,7 @@ end
 
 function perform_step!(integrator, cache::Exprb43Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; utilde, tmp, rtmp, Au, F2, F3, J, KsCache) = cache
     calc_J!(J, integrator, cache)
     alg = unwrap_alg(integrator, true)
@@ -2340,7 +2360,7 @@ function perform_step!(integrator, cache::Exprb43Cache, repeat_step = false)
     arnoldi!(Ks, J, F2; kwargs...)
     phiv!(w2, dt, Ks, 4; cache = phiv_cache)
     @muladd @.. broadcast = false @views tmp = uprev + dt * w2[:, 2] # tmp is U3
-    _compute_nl!(F3, f, tmp, p, t + dt, J, rtmp)
+    _compute_nl!(F3, f, tmp, p, t_end, J, rtmp)
     F3 .+= Au
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # Krylov for F3 (third column)
@@ -2361,7 +2381,7 @@ function perform_step!(integrator, cache::Exprb43Cache, repeat_step = false)
     end
 
     # Update integrator state
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -2390,6 +2410,7 @@ end
 
 function perform_step!(integrator, cache::ETD2ConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; lin, nl, nlprev) = integrator.fsalfirst
     (; exphA, phihA, B1, B0) = cache
     integrator.k[1] = lin + nl
@@ -2403,8 +2424,8 @@ function perform_step!(integrator, cache::ETD2ConstantCache, repeat_step = false
 
     # Push the fsal at t+dt
     nlprev = nl
-    lin = f.f1(u, p, t + dt)
-    nl = f.f2(u, p, t + dt)
+    lin = f.f1(u, p, t_end)
+    nl = f.f2(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[2] = lin + nl
@@ -2434,6 +2455,7 @@ end
 
 function perform_step!(integrator, cache::ETD2Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; lin, nl, nlprev) = integrator.fsalfirst
     (; utmp, rtmp1, rtmp2, exphA, phihA, B1, B0) = cache
     @.. broadcast = false integrator.k[1] = lin + nl
@@ -2452,8 +2474,8 @@ function perform_step!(integrator, cache::ETD2Cache, repeat_step = false)
     # Push the fsal at t+dt
     fsallast = integrator.fsallast
     fsallast.nlprev .= nl
-    f.f1(fsallast.lin, u, p, t + dt)
-    f.f2(fsallast.nl, u, p, t + dt)
+    f.f1(fsallast.lin, u, p, t_end)
+    f.f2(fsallast.nl, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.k[2] = fsallast.lin + fsallast.nl

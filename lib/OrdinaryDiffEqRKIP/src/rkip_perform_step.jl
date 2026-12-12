@@ -79,7 +79,7 @@ end
             kk[i] = axpy_mip(g, kk[j], kk[i], iip) # kk_i += dt*A[i, j] * kk_j
         end
 
-        t_ = t + c[i] * dt
+        t_ = step_stage_time(integrator, c[i], t + c[i] * dt)
 
         # if mutable/heaps type, assignment does nothing as the function is in-place,
         kk[i] = expmv_rkip_mip(cache, kk[i], dt, i, p, t_) # kᵢ = exp(Â * [dt * cᵢ])*kᵢ ➡ Change from interaction picture to "true" coordinate
@@ -112,7 +112,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(tmp, t))
     end
 
-    fsallast = f_mip!(fsallast, cache.tmp, Â, f.f2, u, p, t + dt, iip) # derivative estimation for interpolation
+    fsallast = f_mip!(fsallast, cache.tmp, Â, f.f2, u, p, step_end_time(integrator, t + dt), iip) # derivative estimation for interpolation
     integrator.stats.nf += 1
     integrator.stats.nf2 += 1
     integrator.fsalfirst = fsalfirst

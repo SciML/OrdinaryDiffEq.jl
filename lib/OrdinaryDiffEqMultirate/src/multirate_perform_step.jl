@@ -51,6 +51,7 @@ end
 
 function perform_step!(integrator, cache::MREEFCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, k_slow, k_fast, T) = cache
     alg = unwrap_alg(integrator, false)
     m = alg.m
@@ -113,8 +114,8 @@ function perform_step!(integrator, cache::MREEFCache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(k_slow, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(k_slow, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + k_slow
@@ -125,6 +126,7 @@ end
 
 @muladd function perform_step!(integrator, cache::MREEFConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, false)
     m = alg.m
     order = alg.order
@@ -180,7 +182,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -222,6 +224,7 @@ end
 
 function perform_step!(integrator, cache::MRABCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, k_slow, k_fast, F_history, tab) = cache
     β = tab.β
     alg = unwrap_alg(integrator, false)
@@ -275,8 +278,8 @@ function perform_step!(integrator, cache::MRABCache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(k_slow, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(k_slow, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + k_slow
@@ -287,6 +290,7 @@ end
 
 @muladd function perform_step!(integrator, cache::MRABConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     β = cache.tab.β
     alg = unwrap_alg(integrator, false)
     k = alg.k
@@ -343,7 +347,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -382,8 +386,9 @@ end
 
 # Fast-IVP rate at normalized τ: kbuf = Δcᵢ·dt·f1(w, t_phys) + dt·Σⱼ ωⱼ(τ)·fS[j],
 # ωⱼ(τ) = w0[j] + w1[j]·τ (w1=nothing means constant coupling). IIP.
-function _mrigark_rate!(kbuf, f1eval, f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
-    t_phys = t + (cprev + τ * Δci) * dt
+function _mrigark_rate!(kbuf, f1eval, f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, integrator, endpoint = false)
+    c = cprev + τ * Δci
+    t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t + c * dt)
     f.f1(f1eval, w, p, t_phys)
     @.. broadcast = false kbuf = dt * Δci * f1eval
     for j in 1:upto
@@ -397,9 +402,10 @@ end
 # Integrate one fast sub-stage from `vstart` over τ∈[0,1] into `out` (IIP).
 # Δcᵢ=0 ⇒ pure slow quadrature (∫₀¹ω dτ = w0 + w1/2). q = inner explicit-RK order.
 function _mrigark_substage!(
-        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats
+        out, vstart, cache, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, integrator, terminal
     )
     (; v, vtmp, f1eval, kk) = cache
+    stats = integrator.stats
     if iszero(Δci)
         @.. broadcast = false out = vstart
         for j in 1:upto
@@ -413,20 +419,20 @@ function _mrigark_substage!(
     @.. broadcast = false v = vstart
     for ks in 1:m
         τ0 = (ks - 1) * h
-        _mrigark_rate!(kk[1], f1eval, f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto)
+        _mrigark_rate!(kk[1], f1eval, f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto, integrator)
         @.. broadcast = false vtmp = v + (h / 2) * kk[1]
-        _mrigark_rate!(kk[2], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+        _mrigark_rate!(kk[2], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, integrator)
         if q == 2
             @.. broadcast = false v = v + h * kk[2]
         elseif q == 3
             @.. broadcast = false vtmp = v - h * kk[1] + 2 * h * kk[2]
-            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, integrator, terminal && ks == m)
             @.. broadcast = false v = v + (h / 6) * (kk[1] + 4 * kk[2] + kk[3])
         else
             @.. broadcast = false vtmp = v + (h / 2) * kk[2]
-            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+            _mrigark_rate!(kk[3], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, integrator)
             @.. broadcast = false vtmp = v + h * kk[3]
-            _mrigark_rate!(kk[4], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            _mrigark_rate!(kk[4], f1eval, f, vtmp, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, integrator, terminal && ks == m)
             @.. broadcast = false v = v + (h / 6) * (kk[1] + 2 * kk[2] + 2 * kk[3] + kk[4])
         end
         OrdinaryDiffEqCore.increment_nf!(stats, q)
@@ -437,6 +443,7 @@ end
 
 function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, z, fS, zemb, tab) = cache
     (; Δc, W0, W1, Wemb0, Wemb1, q) = tab
 
@@ -449,16 +456,17 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
     alg = unwrap_alg(integrator, false)
     m = alg.m
     s = length(Δc)
+    terminal = something(findlast(!iszero, Δc))
     stats = integrator.stats
 
     @.. broadcast = false z[1] = uprev
     cprev = zero(eltype(Δc))
     for i in 1:s
-        f.f2(fS[i], z[i], p, t + cprev * dt)
+        f.f2(fS[i], z[i], p, step_stage_time(integrator, i > terminal ? one(cprev) : cprev, t + cprev * dt))
         stats.nf2 += 1
         _mrigark_substage!(
             z[i + 1], z[i], cache, f, p, t, dt, Δc[i], cprev, m, q,
-            view(W0, i, :), view(W1, i, :), fS, i, stats
+            view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
         )
         cprev += Δc[i]
     end
@@ -471,7 +479,7 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             _mrigark_substage!(
                 zemb, z[s], cache, f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, stats
+                Wemb0, w1emb, fS, s, integrator, s == terminal
             )
             @.. broadcast = false tmp = u - zemb
         end
@@ -483,8 +491,8 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(cache.f1eval, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(cache.f1eval, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + cache.f1eval
@@ -492,8 +500,9 @@ function perform_step!(integrator, cache::MRIGARKCache, repeat_step = false)
 end
 
 # Fast-IVP rate, out-of-place.
-function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
-    t_phys = t + (cprev + τ * Δci) * dt
+function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto, integrator, endpoint = false)
+    c = cprev + τ * Δci
+    t_phys = step_stage_time(integrator, endpoint ? one(c) : c, t + c * dt)
     ffast = f.f1(w, p, t_phys)
     g = @.. broadcast = false dt * Δci * ffast
     for j in 1:upto
@@ -504,7 +513,8 @@ function _mrigark_rate(f, w, p, t, dt, Δci, cprev, τ, w0, w1, fS, upto)
     return g
 end
 
-function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, stats)
+function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, upto, integrator, terminal)
+    stats = integrator.stats
     if iszero(Δci)
         v = vstart
         for j in 1:upto
@@ -518,20 +528,20 @@ function _mrigark_substage(vstart, f, p, t, dt, Δci, cprev, m, q, w0, w1, fS, u
     v = vstart
     for ks in 1:m
         τ0 = (ks - 1) * h
-        k1 = _mrigark_rate(f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto)
+        k1 = _mrigark_rate(f, v, p, t, dt, Δci, cprev, τ0, w0, w1, fS, upto, integrator)
         vmid = @.. broadcast = false v + (h / 2) * k1
-        k2 = _mrigark_rate(f, vmid, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+        k2 = _mrigark_rate(f, vmid, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, integrator)
         if q == 2
             v = @.. broadcast = false v + h * k2
         elseif q == 3
             vmid2 = @.. broadcast = false v - h * k1 + 2 * h * k2
-            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, integrator, terminal && ks == m)
             v = @.. broadcast = false v + (h / 6) * (k1 + 4 * k2 + k3)
         else
             vmid2 = @.. broadcast = false v + (h / 2) * k2
-            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto)
+            k3 = _mrigark_rate(f, vmid2, p, t, dt, Δci, cprev, τ0 + h / 2, w0, w1, fS, upto, integrator)
             vmid3 = @.. broadcast = false v + h * k3
-            k4 = _mrigark_rate(f, vmid3, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto)
+            k4 = _mrigark_rate(f, vmid3, p, t, dt, Δci, cprev, τ0 + h, w0, w1, fS, upto, integrator, terminal && ks == m)
             v = @.. broadcast = false v + (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4)
         end
         OrdinaryDiffEqCore.increment_nf!(stats, q)
@@ -543,6 +553,7 @@ end
         integrator, cache::MRIGARKConstantCache, repeat_step = false
     )
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; Δc, W0, W1, Wemb0, Wemb1, q) = cache.tab
 
     integrator.fsalfirst = f.f1(uprev, p, t) + f.f2(uprev, p, t)
@@ -552,6 +563,7 @@ end
     alg = unwrap_alg(integrator, false)
     m = alg.m
     s = length(Δc)
+    terminal = something(findlast(!iszero, Δc))
     stats = integrator.stats
 
     z = Vector{typeof(uprev)}(undef, s + 1)
@@ -559,11 +571,11 @@ end
     z[1] = uprev
     cprev = zero(eltype(Δc))
     for i in 1:s
-        fS[i] = f.f2(z[i], p, t + cprev * dt)
+        fS[i] = f.f2(z[i], p, step_stage_time(integrator, i > terminal ? one(cprev) : cprev, t + cprev * dt))
         stats.nf2 += 1
         z[i + 1] = _mrigark_substage(
             z[i], f, p, t, dt, Δc[i], cprev, m, q,
-            view(W0, i, :), view(W1, i, :), fS, i, stats
+            view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
         )
         cprev += Δc[i]
     end
@@ -576,7 +588,7 @@ end
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             zemb = _mrigark_substage(
                 z[s], f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, stats
+                Wemb0, w1emb, fS, s, integrator, s == terminal
             )
             @.. broadcast = false integrator.u - zemb
         end
@@ -588,7 +600,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -629,6 +641,7 @@ end
 
 function perform_step!(integrator, cache::MISCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, v, offset, k_fast, Y, fS, tab) = cache
     (; α, β, γ, d, c, ctilde, bhat) = tab
 
@@ -682,7 +695,7 @@ function perform_step!(integrator, cache::MISCache, repeat_step = false)
         end
 
         @.. broadcast = false Y[i] = v
-        f.f2(fS[i], Y[i], p, t + c[i] * dt)
+        f.f2(fS[i], Y[i], p, step_stage_time(integrator, i == s ? one(c[i]) : c[i], t + c[i] * dt))
         integrator.stats.nf2 += 1
     end
 
@@ -702,8 +715,8 @@ function perform_step!(integrator, cache::MISCache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(k_fast, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(k_fast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + k_fast
@@ -712,6 +725,7 @@ end
 
 @muladd function perform_step!(integrator, cache::MISConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; α, β, γ, d, c, ctilde, bhat) = cache.tab
 
     integrator.fsalfirst = f.f1(uprev, p, t) + f.f2(uprev, p, t)
@@ -765,7 +779,7 @@ end
         end
 
         Y[i] = v_state
-        fS[i] = f.f2(Y[i], p, t + c[i] * dt)
+        fS[i] = f.f2(Y[i], p, step_stage_time(integrator, i == s ? one(c[i]) : c[i], t + c[i] * dt))
         integrator.stats.nf2 += 1
     end
 
@@ -785,7 +799,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst

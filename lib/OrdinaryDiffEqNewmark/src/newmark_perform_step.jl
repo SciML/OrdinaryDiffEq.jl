@@ -114,7 +114,7 @@ end
         # `derivative_discontinuity || !adaptive` was constant-true here and
         # reduces to `else`. Fixed-step keeps the historical refresh at the
         # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        f(integrator.fsalfirst, integrator.u, p, t + dt)
+        f(integrator.fsalfirst, integrator.u, p, step_end_time(integrator, t + dt))
         integrator.stats.nf += 1
     end
     aₙ = integrator.fsalfirst.x[1]
@@ -123,7 +123,8 @@ end
     # cache type exposes the parameter object it was handed, so the discretization state
     # is owned here and refreshed in place rather than rebuilt out of `nlcache`.
     evalcache.f = f
-    evalcache.t = t
+    c = 1 - evalcache.αf
+    evalcache.tstage = step_stage_time(integrator, c, t + c * dt)
     evalcache.p = p
     evalcache.dt = dt
     evalcache.aₙ = aₙ
@@ -190,6 +191,7 @@ end
         integrator, cache::NewmarkBetaConstantCache, repeat_step = false
     )
     (; t, dt, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; β, γ, thread, nlsolver) = cache
 
     # Evaluate predictor
@@ -201,14 +203,14 @@ end
         # `derivative_discontinuity || !adaptive` was constant-true here and
         # reduces to `else`. Fixed-step keeps the historical refresh at the
         # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        integrator.fsalfirst .= f(integrator.u, p, t + dt)
+        integrator.fsalfirst .= f(integrator.u, p, t_end)
         integrator.stats.nf += 1
     end
     aₙ = integrator.fsalfirst.x[1] # = fsallast
     vₙ, uₙ = integrator.uprev.x
 
     evalcache = NewmarkDiscretizationCache(
-        f, t, p,
+        f, t_end, p,
         dt, β, γ,
         zero(β), zero(β),
         aₙ, vₙ, uₙ,
@@ -300,14 +302,16 @@ end
         # `derivative_discontinuity || !adaptive` was constant-true here and
         # reduces to `else`. Fixed-step keeps the historical refresh at the
         # trial state, pinned bit-for-bit by the fixed-step anchor tests.
-        integrator.fsalfirst .= f(integrator.u, p, t + dt)
+        integrator.fsalfirst .= f(integrator.u, p, step_end_time(integrator, t + dt))
         integrator.stats.nf += 1
     end
     aₙ = integrator.fsalfirst.x[1]
     vₙ, uₙ = integrator.uprev.x
 
+    c = 1 - αf
+    tstage = step_stage_time(integrator, c, t + c * dt)
     evalcache = NewmarkDiscretizationCache(
-        f, t, p,
+        f, tstage, p,
         dt, β, γ,
         αm, αf,
         aₙ, vₙ, uₙ,

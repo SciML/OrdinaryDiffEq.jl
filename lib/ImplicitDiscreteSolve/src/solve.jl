@@ -39,7 +39,7 @@ function perform_step!(integrator, cache::IDSolveCache, repeat_step = false)
     else
         error("Unknown extrapolant $(alg.extrapolant).")
     end
-    state = ImplicitDiscreteState(cache.z, p, t + dt)
+    state = ImplicitDiscreteState(cache.z, p, step_end_time(integrator, t + dt))
 
     # nonlinear solve step
     SciMLBase.reinit!(nlcache, cache.z; p = state, nlsolve_tolerances(integrator)...)

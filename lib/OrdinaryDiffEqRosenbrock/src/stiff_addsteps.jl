@@ -5,7 +5,7 @@ function _ode_addsteps!(
             Rosenbrock32ConstantCache,
         },
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 2 || always_calc_begin
         (; tf, uf, d) = cache
@@ -53,7 +53,7 @@ end
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::RosenbrockCombinedConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < size(cache.tab.H, 1) || always_calc_begin
         (; tf, uf) = cache
@@ -97,7 +97,7 @@ function _ode_addsteps!(
                 u = @.. u + A[stage, i] * ks[i]
             end
 
-            du = f(u, p, t + c[stage] * dt)
+            du = f(u, p, (isone(c[stage]) ? t_end : t + c[stage] * dt))
 
             # Compute linsolve_tmp for current stage
             linsolve_tmp = zero(du)
@@ -129,7 +129,7 @@ function _ode_addsteps!(
             # dense output coefficients. Store f₀ and f₁ for standard Hermite
             # interpolation (same as the generic _ode_addsteps! fallback).
             copyat_or_push!(k, 1, f(uprev, p, t))
-            copyat_or_push!(k, 2, f(u, p, t + dt))
+            copyat_or_push!(k, 2, f(u, p, t_end))
         end
     end
     return nothing
@@ -138,7 +138,7 @@ end
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::RosenbrockCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 2 || always_calc_begin
         (;
@@ -175,7 +175,7 @@ function _ode_addsteps!(
             for i in 1:(stage - 1)
                 @.. tmp += A[stage, i] * _vec(ks[i])
             end
-            f(du, tmp, p, t + c[stage] * dt)
+            f(du, tmp, p, (isone(c[stage]) ? t_end : t + c[stage] * dt))
 
             if mass_matrix === I
                 @.. linsolve_tmp = du + dtd[stage] * dT
@@ -212,7 +212,7 @@ function _ode_addsteps!(
             rtmp = similar(u, eltype(eltype(k)))
             f(rtmp, uprev, p, t)
             copyat_or_push!(k, 1, rtmp)
-            f(rtmp, u, p, t + dt)
+            f(rtmp, u, p, t_end)
             copyat_or_push!(k, 2, rtmp)
         end
     end
@@ -223,7 +223,7 @@ end
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::HybridExplicitImplicitConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < size(cache.tab.H, 1) || always_calc_begin
         (; tf, uf) = cache
@@ -240,7 +240,7 @@ function _ode_addsteps!(
             for i in 1:(stage - 1)
                 u_stage = @.. u_stage + A[stage, i] * ks[i]
             end
-            du = f(u_stage, p, t + c[stage] * dt)
+            du = f(u_stage, p, (isone(c[stage]) ? t_end : t + c[stage] * dt))
             ks = Base.setindex(ks, dt .* du, stage)
         end
 
@@ -259,7 +259,7 @@ end
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::HybridExplicitImplicitCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < size(cache.tab.H, 1) || always_calc_begin
         (; du, du1, du2, tmp, ks, dT, J, W, uf, tf, linsolve_tmp, jac_config, fsalfirst, weight) = cache
@@ -277,7 +277,7 @@ function _ode_addsteps!(
             for i in 1:(stage - 1)
                 @.. tmp += A[stage, i] * ks[i]
             end
-            f(du, tmp, p, t + c[stage] * dt)
+            f(du, tmp, p, (isone(c[stage]) ? t_end : t + c[stage] * dt))
             @.. ks[stage] = dt * du
         end
 

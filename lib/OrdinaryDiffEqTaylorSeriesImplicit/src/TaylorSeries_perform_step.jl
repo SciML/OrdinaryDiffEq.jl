@@ -62,7 +62,8 @@ function perform_step!(integrator, cache::ImplicitTaylorConstantCache, repeat_st
     implicit_taylor_step!(integrator, work, integrator.t, integrator.dt, work.uprev, work.u) || return
     u = taylor_result(integrator.uprev, work.u)
     integrator.u = u
-    integrator.fsallast = integrator.f(u, integrator.p, integrator.t + integrator.dt)
+    t_end = step_end_time(integrator, integrator.t + integrator.dt)
+    integrator.fsallast = integrator.f(u, integrator.p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -72,7 +73,7 @@ end
 function perform_step!(integrator, cache::ImplicitTaylorCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     implicit_taylor_step!(integrator, cache, t, dt, uprev, u) || return
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return nothing
 end
@@ -180,11 +181,11 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
 
     # Expansion center, distance and weights of the implicit polynomial.
     if pade
-        tc = t + dt
+        tc = step_end_time(integrator, t + dt)
         distance = dt
         weights = pade_increment_coefficients(Val(P), Val(Q))[2]
     else
-        tc = t + μ * dt
+        tc = step_stage_time(integrator, μ, t + μ * dt)
         distance = -μ * dt
         weights = taylor_increment_coefficients(Val(P))
     end

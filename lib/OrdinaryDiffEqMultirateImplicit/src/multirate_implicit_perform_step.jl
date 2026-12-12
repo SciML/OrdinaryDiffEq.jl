@@ -173,6 +173,7 @@ end
 
 function perform_step!(integrator, cache::MREILCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, weight, k_slow, k_fast, linsolve_tmp, T, W) = cache
     alg = unwrap_alg(integrator, true)
     m = alg.m
@@ -289,8 +290,8 @@ function perform_step!(integrator, cache::MREILCache, repeat_step = false)
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(k_slow, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(k_slow, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + k_slow
@@ -301,6 +302,7 @@ end
 
 @muladd function perform_step!(integrator, cache::MREILConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, true)
     m = alg.m
     order = alg.order
@@ -378,7 +380,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -417,6 +419,7 @@ end
 
 function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, atmp, z, fS, zemb, nlsolver, tab) = cache
     (; Δc, W0, W1, Wemb0, Wemb1, γ0, q) = tab
 
@@ -429,6 +432,7 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
     alg = unwrap_alg(integrator, true)
     m = alg.m
     s = length(Δc)
+    terminal = something(findlast(!iszero, Δc))
     stats = integrator.stats
 
     markfirststage!(nlsolver)
@@ -436,13 +440,13 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
     @.. broadcast = false z[1] = uprev
     cprev = zero(eltype(Δc))
     for i in 1:s
-        f.f2(fS[i], z[i], p, t + cprev * dt)
+        f.f2(fS[i], z[i], p, step_stage_time(integrator, i > terminal ? one(cprev) : cprev, t + cprev * dt))
         stats.nf2 += 1
         cnext = cprev + Δc[i]
         if iszero(γ0[i])
             _mrigark_substage!(
                 z[i + 1], z[i], cache, f, p, t, dt, Δc[i], cprev, m, q,
-                view(W0, i, :), view(W1, i, :), fS, i, stats
+                view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
             )
         else
             @.. broadcast = false nlsolver.tmp = z[i]
@@ -451,7 +455,7 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
                 iszero(ω̄) && continue
                 @.. broadcast = false nlsolver.tmp = nlsolver.tmp + dt * ω̄ * fS[j]
             end
-            nlsolver.c = cnext
+            nlsolver.c = i >= terminal ? one(cnext) : cnext
             @.. broadcast = false nlsolver.z = dt * fS[i]
             w = nlsolve!(nlsolver, integrator, cache, repeat_step)
             nlsolvefail(nlsolver) && return
@@ -468,7 +472,7 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             _mrigark_substage!(
                 zemb, z[s], cache, f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, stats
+                Wemb0, w1emb, fS, s, integrator, s == terminal
             )
             @.. broadcast = false tmp = u - zemb
         end
@@ -480,8 +484,8 @@ function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = fa
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    f.f1(integrator.fsallast, u, p, t + dt)
-    f.f2(cache.f1eval, u, p, t + dt)
+    f.f1(integrator.fsallast, u, p, t_end)
+    f.f2(cache.f1eval, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = integrator.fsallast + cache.f1eval
@@ -492,6 +496,7 @@ end
         integrator, cache::MRIGARKImplicitConstantCache, repeat_step = false
     )
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; nlsolver, tab, z, fS) = cache
     (; Δc, W0, W1, Wemb0, Wemb1, γ0, q) = tab
 
@@ -502,6 +507,7 @@ end
     alg = unwrap_alg(integrator, true)
     m = alg.m
     s = length(Δc)
+    terminal = something(findlast(!iszero, Δc))
     stats = integrator.stats
 
     markfirststage!(nlsolver)
@@ -509,13 +515,13 @@ end
     z[1] = uprev
     cprev = zero(eltype(Δc))
     for i in 1:s
-        fS[i] = f.f2(z[i], p, t + cprev * dt)
+        fS[i] = f.f2(z[i], p, step_stage_time(integrator, i > terminal ? one(cprev) : cprev, t + cprev * dt))
         stats.nf2 += 1
         cnext = cprev + Δc[i]
         if iszero(γ0[i])
             z[i + 1] = _mrigark_substage(
                 z[i], f, p, t, dt, Δc[i], cprev, m, q,
-                view(W0, i, :), view(W1, i, :), fS, i, stats
+                view(W0, i, :), view(W1, i, :), fS, i, integrator, i == terminal
             )
         else
             tmp = z[i]
@@ -525,7 +531,7 @@ end
                 tmp = @.. broadcast = false tmp + dt * ω̄ * fS[j]
             end
             nlsolver.tmp = tmp
-            nlsolver.c = cnext
+            nlsolver.c = i >= terminal ? one(cnext) : cnext
             nlsolver.z = dt * fS[i]
             w = nlsolve!(nlsolver, integrator, cache, repeat_step)
             nlsolvefail(nlsolver) && return
@@ -542,7 +548,7 @@ end
             w1emb = isempty(Wemb1) ? nothing : Wemb1
             zemb = _mrigark_substage(
                 z[s], f, p, t, dt, Δc[s], cprev - Δc[s], m, q,
-                Wemb0, w1emb, fS, s, stats
+                Wemb0, w1emb, fS, s, integrator, s == terminal
             )
             @.. broadcast = false integrator.u - zemb
         end
@@ -554,7 +560,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    integrator.fsallast = f.f1(integrator.u, p, t + dt) + f.f2(integrator.u, p, t + dt)
+    integrator.fsallast = f.f1(integrator.u, p, t_end) + f.f2(integrator.u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
