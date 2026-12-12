@@ -38,13 +38,18 @@ function check_clipped_endpoint(
         u0 = [0.0], rate = -10, stage_limiter = false, solve_kwargs...
     )
     times = Float64[]
+    times_lock = ReentrantLock()
+    function record_time(t)
+        @lock times_lock push!(times, t)
+        return nothing
+    end
     function rhs!(du, u, p, t)
-        t isa AbstractFloat && push!(times, t)
+        t isa AbstractFloat && record_time(t)
         @. du = rate * u
         return nothing
     end
     function rhs(u, p, t)
-        t isa AbstractFloat && push!(times, t)
+        t isa AbstractFloat && record_time(t)
         return rate * u
     end
 
@@ -52,10 +57,7 @@ function check_clipped_endpoint(
     tstop = direction * oftype(tstart, 0.1)
     prob = make_problem(inplace ? rhs! : rhs, u0, (direction * tstart, tstop))
     if stage_limiter
-        function record_stage(u, integrator, p, t)
-            push!(times, t)
-            return nothing
-        end
+        record_stage(u, integrator, p, t) = record_time(t)
         sol = solve(prob, alg; dt = direction * oftype(tstart, 1.1), adaptive, stage_limiter = record_stage, solve_kwargs...)
     else
         sol = solve(prob, alg; dt = direction * oftype(tstart, 1.1), adaptive, solve_kwargs...)
