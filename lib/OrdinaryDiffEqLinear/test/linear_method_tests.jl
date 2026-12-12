@@ -1,6 +1,7 @@
 using OrdinaryDiffEqLinear, Test, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqVerner, OrdinaryDiffEqTsit5
 using LinearAlgebra, Random, SparseArrays, Unitful
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using SciMLOperators: MatrixOperator
 
 # Linear exponential solvers
@@ -297,6 +298,46 @@ end
 function update_func!(A, u, p, t)
     A .= B(u)
     return nothing
+end
+
+@testset "CayleyEuler requires a square matrix state" begin
+    A = MatrixOperator([0.0 -1.0; 1.0 0.0])
+    for u0 in (ones(2), ones(2, 3))
+        prob = ODEProblem(A, u0, (0.0, 1.0))
+        @test_throws "CayleyEuler requires a square matrix state" solve(prob, CayleyEuler(); dt = 0.1)
+    end
+end
+
+@testset "CayleyEuler state shape on zero-duration intervals" begin
+    A = MatrixOperator([0.0 -1.0; 1.0 0.0])
+    expected_error = ArgumentError("CayleyEuler requires a square matrix state for its two-sided Cayley update.")
+    @testset "in-place: $iip, shape: $(size(u0)), start: $t0" for iip in (true, false),
+            u0 in (ones(2), ones(2, 3)), t0 in (0.0, 1.0)
+        initial_state = copy(u0)
+        prob = ODEProblem{iip}(A, u0, (t0, t0 + 1.0))
+        @test_throws expected_error init(prob, CayleyEuler(); dt = 0.1)
+
+        zero_duration_prob = remake(prob; tspan = (t0, t0))
+        sol = solve(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] == initial_state
+
+        integrator = init(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        reinit!(integrator; t0, tf = t0)
+        solve!(integrator)
+        @test integrator.sol.retcode == ReturnCode.Success
+        @test integrator.sol.u[end] == initial_state
+
+        @test_throws expected_error reinit!(integrator; t0, tf = t0 + 1.0)
+
+        composite = CompositeAlgorithm((CayleyEuler(), CayleyEuler()), _ -> 1)
+        integrator = init(zero_duration_prob, composite; dt = 0.1)
+        @test_throws expected_error reinit!(integrator; t0, tf = t0 + 1.0)
+
+        integrator = init(zero_duration_prob, CayleyEuler(); dt = 0.1)
+        reinit!(integrator; t0, tf = t0 + 1.0, reinit_cache = false)
+        @test_throws expected_error solve!(integrator)
+    end
 end
 
 η = diagm([1.0, 2, 3, 4, 5])

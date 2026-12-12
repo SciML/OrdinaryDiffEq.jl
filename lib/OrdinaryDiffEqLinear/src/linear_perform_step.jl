@@ -936,7 +936,24 @@ cay!(tmp, A) = mul!(tmp, inv(I - 1 / 2 * A), (I + 1 / 2 * A))
 cay!(tmp, A::AbstractSciMLOperator) = @error "cannot multiply two SciMLOperators with mul!"
 cay(A) = inv(I - 1 / 2 * A) * (I + 1 / 2 * A)
 
+function check_cayley_state(u)
+    if ndims(u) != 2 || size(u, 1) != size(u, 2)
+        throw(ArgumentError("CayleyEuler requires a square matrix state for its two-sided Cayley update."))
+    end
+    return nothing
+end
+
+function check_cayley_state_on_init(integrator)
+    SciMLBase.has_tstop(integrator) || return nothing
+    t = integrator.tdir * integrator.t
+    if t < SciMLBase.first_tstop(integrator) || t < DiffEqBase.get_tstops_max(integrator)
+        check_cayley_state(integrator.uprev)
+    end
+    return nothing
+end
+
 function initialize!(integrator, cache::CayleyEulerConstantCache)
+    check_cayley_state_on_init(integrator)
     # Pre-start fsal
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -952,6 +969,7 @@ end
 
 function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    check_cayley_state(uprev)
 
     if f isa SplitFunction
         A = f.f1.f
@@ -975,6 +993,7 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
 end
 
 function initialize!(integrator, cache::CayleyEulerCache)
+    check_cayley_state_on_init(integrator)
     integrator.kshortsize = 2
 
     resize!(integrator.k, integrator.kshortsize)
@@ -986,6 +1005,7 @@ end
 
 function perform_step!(integrator, cache::CayleyEulerCache, repeat_step = false)
     (; t, dt, uprev, u, p, f) = integrator
+    check_cayley_state(uprev)
     (; k, V, tmp) = cache
     mass_matrix = integrator.f.mass_matrix
 
