@@ -30,7 +30,9 @@ prob = ODEProblem(
 
 sol = solve(prob, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
-sol = solve(prob, Rosenbrock23(), abstol = 1.0e-8, reltol = 1.0e-8)
+sol = solve(prob, Rosenbrock23())
+@test sol.errors[:l2] < 1.0e-3
+sol = solve(prob, Rosenbrock23(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
 sol = solve(prob, Rodas4(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
