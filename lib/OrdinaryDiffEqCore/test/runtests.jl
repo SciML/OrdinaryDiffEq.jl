@@ -47,6 +47,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "Progress logging" include("progress_tests.jl")
     @time @safetestset "Enzyme Interpolation" include("enzyme_interpolation_tests.jl")
     @time @safetestset "Tolerance Default Equality" include("tolerance_default_equality_tests.jl")
+    @time @safetestset "Downstream integrator loop hooks" include("downstream_loop_hooks_tests.jl")
 end
 
 # Run QA tests LAST. `JET.test_package` re-evaluates this package's source into a
