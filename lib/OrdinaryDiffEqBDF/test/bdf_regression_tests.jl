@@ -336,6 +336,27 @@ end
     end
 end
 
+@testset "FBDF zero-valued dense sample" begin
+    zero_time = (1 + cospi(3 / 4)) / 2
+    for iip in (false, true)
+        alg = FBDF()
+        f = iip ? ((du, u, p, t) -> fill!(du, 1.0)) : ((u, p, t) -> 1.0)
+        prob = ODEProblem(f, iip ? [-zero_time] : -zero_time, (0.0, 1.0))
+        scalar = iip ? only : identity
+        opts = (; dt = 1.0, abstol = 1.0, reltol = 1.0e-6)
+        sol = solve(prob, alg; opts...)
+        @test scalar(sol(0.5)) ≈ 0.5 - zero_time
+        @test scalar(sol(0.5, Val{1})) ≈ 1.0
+        saved = solve(prob, alg; opts..., saveat = [0.5])
+        @test scalar(only(saved.u)) ≈ 0.5 - zero_time
+        callback = ContinuousCallback((u, t, integ) -> scalar(u), terminate!)
+        event = solve(prob, alg; opts..., callback)
+        @test event.retcode == ReturnCode.Terminated
+        @test event.t[end] ≈ zero_time
+        @test scalar(event(zero_time / 2)) ≈ -zero_time / 2
+    end
+end
+
 @testset "BDF history across adjacent time stops" begin
     stop = 1.0
     adjacent = prevfloat(stop)
