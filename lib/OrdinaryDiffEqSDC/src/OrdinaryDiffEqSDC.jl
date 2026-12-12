@@ -1,6 +1,7 @@
 module OrdinaryDiffEqSDC
 
-import OrdinaryDiffEqCore: isfsal, issplit,
+import OrdinaryDiffEqCore: step_stage_time,
+    isfsal, issplit,
     OrdinaryDiffEqNewtonAdaptiveAlgorithm,
     alg_adaptive_order,
     generic_solver_docstring,

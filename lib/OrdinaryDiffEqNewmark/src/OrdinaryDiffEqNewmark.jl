@@ -1,6 +1,7 @@
 module OrdinaryDiffEqNewmark
 
-import OrdinaryDiffEqCore: initialize!, perform_step!, unwrap_alg,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    initialize!, perform_step!, unwrap_alg,
     alg_extrapolates, isadaptive, alg_order,
     OrdinaryDiffEqAlgorithm, OrdinaryDiffEqNewtonAlgorithm,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,

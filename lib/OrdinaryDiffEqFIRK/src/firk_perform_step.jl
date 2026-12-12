@@ -347,6 +347,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RadauIIA3ConstantCache)
     (; t, dt, uprev, u, f, p, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; T11, T12, T21, T22, TI11, TI12, TI21, TI22) = cache.tab
     (; c1, c2, α, β, e1, e2) = cache.tab
     (; κ) = cache
@@ -403,7 +404,7 @@ end
         integrator.stats.nnonliniter += 1
         # evaluate function
         ff1 = f(uprev + z1, p, t + c1 * dt)
-        ff2 = f(uprev + z2, p, t + c2 * dt)
+        ff2 = f(uprev + z2, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
 
         fw1 = @. TI11 * ff1 + TI12 * ff2
@@ -481,7 +482,7 @@ end
         integrator.k[4] = z2
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     integrator.u = u
@@ -490,6 +491,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RadauIIA3Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; T11, T12, T21, T22, TI11, TI12, TI21, TI22) = cache.tab
     (; c1, c2, α, β, e1, e2) = cache.tab
     (; κ) = cache
@@ -548,7 +550,7 @@ end
         @. tmp = uprev + z1
         f(fsallast, tmp, p, t + c1 * dt)
         @. tmp = uprev + z2
-        f(k2, tmp, p, t + c2 * dt)
+        f(k2, tmp, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
 
         @. fw1 = TI11 * fsallast + TI12 * k2
@@ -661,7 +663,7 @@ end
         integrator.k[4] .= z2
     end
 
-    f(fsallast, u, p, t + dt)
+    f(fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -671,6 +673,7 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         T11, T12, T13, T21, T22, T23, T31, TI11, TI12, TI13,
         TI21, TI22, TI23, TI31, TI32, TI33,
@@ -755,7 +758,7 @@ end
         # evaluate function
         ff1 = f(uprev + z1, p, t + c1 * dt)
         ff2 = f(uprev + z2, p, t + c2 * dt)
-        ff3 = f(uprev + z3, p, t + dt) # c3 = 1
+        ff3 = f(uprev + z3, p, t_end) # c3 = 1
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
 
         fw1 = @.. TI11 * ff1 + TI12 * ff2 + TI13 * ff3
@@ -864,7 +867,7 @@ end
         integrator.k[5] = z3
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -874,6 +877,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RadauIIA5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         T11, T12, T13, T21, T22, T23, T31, TI11, TI12, TI13,
         TI21, TI22, TI23, TI31, TI32, TI33,
@@ -966,7 +970,7 @@ end
         @.. tmp = uprev + z2
         f(k2, tmp, p, t + c2 * dt)
         @.. tmp = uprev + z3
-        f(k3, tmp, p, t + dt) # c3 = 1
+        f(k3, tmp, p, t_end) # c3 = 1
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
 
         @.. fw1 = TI11 * fsallast + TI12 * k2 + TI13 * k3
@@ -1142,7 +1146,7 @@ end
         integrator.k[5] .= z3
     end
 
-    f(fsallast, u, p, t + dt)
+    f(fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -1152,6 +1156,7 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
         T33, T34, T35, T41, T42, T43, T44, T45, T51,
@@ -1309,7 +1314,7 @@ end
         ff2 = f(uprev + z2, p, t + c2 * dt)
         ff3 = f(uprev + z3, p, t + c3 * dt)
         ff4 = f(uprev + z4, p, t + c4 * dt)
-        ff5 = f(uprev + z5, p, t + dt) # c5 = 1
+        ff5 = f(uprev + z5, p, t_end) # c5 = 1
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 5)
 
         fw1 = @.. TI11 * ff1 + TI12 * ff2 + TI13 * ff3 + TI14 * ff4 + TI15 * ff5
@@ -1439,7 +1444,7 @@ end
         integrator.k[7] = z5
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1449,6 +1454,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RadauIIA9Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsallast, fsalfirst, k) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
         T33, T34, T35, T41, T42, T43, T44, T45, T51,
@@ -1621,7 +1627,7 @@ end
         @.. tmp = uprev + z4
         f(k4, tmp, p, t + c4 * dt)
         @.. tmp = uprev + z5
-        f(k5, tmp, p, t + dt) # c5 = 1
+        f(k5, tmp, p, t_end) # c5 = 1
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 5)
 
         @.. fw1 = TI11 * fsallast + TI12 * k2 + TI13 * k3 + TI14 * k4 +
@@ -1842,7 +1848,7 @@ end
         integrator.k[7] .= z5
     end
 
-    f(fsallast, u, p, t + dt)
+    f(fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -1964,7 +1970,7 @@ end
         # evaluate function
         #ff = Vector{typeof(u)}(undef, num_stages)
         for i in 1:num_stages
-            z[i] = f(uprev + z[i], p, t + c[i] * dt)
+            z[i] = f(uprev + z[i], p, step_stage_time(integrator, c[i], t + c[i] * dt))
         end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
@@ -2118,7 +2124,7 @@ end
         end
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     integrator.stats.nf += 1
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2270,7 +2276,7 @@ end
         ks[1] = fsallast
         for i in 1:num_stages
             @.. tmp = uprev + z[i]
-            f(ks[i], tmp, p, t + c[i] * dt)
+            f(ks[i], tmp, p, step_stage_time(integrator, c[i], t + c[i] * dt))
         end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
@@ -2497,7 +2503,7 @@ end
         end
     end
 
-    f(fsallast, u, p, t + dt)
+    f(fsallast, u, p, step_end_time(integrator, t + dt))
     integrator.stats.nf += 1
     return
 end
@@ -2739,7 +2745,7 @@ end
         end
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -2929,7 +2935,7 @@ end
         end
     end
 
-    f(fsallast, u, p, t + dt)
+    f(fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end

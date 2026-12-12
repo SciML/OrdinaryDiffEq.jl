@@ -68,7 +68,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, 1)
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
 
     if integrator.opts.adaptive && integrator.differential_vars !== nothing
         atmp = @. ifelse(!integrator.differential_vars, integrator.fsallast, false) ./
@@ -87,6 +87,7 @@ end
 # For μ-Taylor methods, only use stage 2 and stage 3 (if μ != 1)
 @muladd function perform_step!(integrator, cache::ImplicitTaylorCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; μ, κ, tmp, atmp, ηold, polynomial, d_polynomial, polynomial_explicit, polynomial_A1, polynomial_B1, linsolve, J, uintermediate, rhs, utilde) = cache
     alg = unwrap_alg(integrator, true)
     (; internalnorm, abstol, reltol, adaptive) = integrator.opts
@@ -104,11 +105,11 @@ end
     # Solve nonlinear equation: polynomial(uintermediate, tc, distance) - rhs = 0
     # store the result in uintermediate
     if is_taylor_pade(alg)
-        tc = t + dt
+        tc = t_end
         distance = dt
     else
         # expansion center
-        tc = t + μ * dt
+        tc = step_stage_time(integrator, μ, t + μ * dt)
         distance = -μ * dt
     end
     local ndw
@@ -185,7 +186,7 @@ end
             OrdinaryDiffEqCore.set_EEst!(integrator, 1)
         else
             polynomial_A1(utilde, uprev, t, dt)
-            polynomial_B1(tmp, u, t + dt, dt)
+            polynomial_B1(tmp, u, t_end, dt)
             utilde .-= tmp # now utilde holds the embedded result
             tmp .= utilde - u
             tmp ./= 10
@@ -200,5 +201,5 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, 1)
     end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
 end

@@ -1,6 +1,7 @@
 module OrdinaryDiffEqFIRK
 
-import OrdinaryDiffEqCore: unwrap_alg,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    unwrap_alg,
     default_controller, PredictiveController, PIController,
     OrdinaryDiffEqNewtonAdaptiveAlgorithm,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,

@@ -160,19 +160,21 @@ that compute their method-specific extra `k` stages on demand.
         allow_calc_end = true, force_calc_end = false
     )
     cache = integrator.cache
+    t_end = integrator.t == integrator.tprev ?
+        step_end_time(integrator, integrator.tprev + integrator.dt) : integrator.t
     if cache isa CompositeCache
         cache_current = cache.current
         if cache_current == 1
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[1],
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 2
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[2],
@@ -180,8 +182,8 @@ that compute their method-specific extra `k` stages on demand.
             )
         else
             @assert length(integrator.cache.caches) >= cache_current
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[cache_current],
@@ -191,48 +193,48 @@ that compute their method-specific extra `k` stages on demand.
     elseif cache isa DefaultCache
         cache_current = cache.current
         if cache_current == 1
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache1,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 2
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache2,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 3
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache3,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 4
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache4,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 5
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache5,
                 always_calc_begin, allow_calc_end, force_calc_end
             )
         elseif cache_current == 6
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
+            _ode_addsteps_to!(
+                t_end, integrator.k, integrator.tprev, integrator.uprev,
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache6,
@@ -240,8 +242,8 @@ that compute their method-specific extra `k` stages on demand.
             )
         end
     else
-        _ode_addsteps!(
-            integrator.k, integrator.tprev, integrator.uprev, integrator.u,
+        _ode_addsteps_to!(
+            t_end, integrator.k, integrator.tprev, integrator.uprev, integrator.u,
             integrator.dt, f, integrator.p, cache,
             always_calc_begin, allow_calc_end, force_calc_end
         )
@@ -769,8 +771,8 @@ function _evaluate_interpolant(
             Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv
         )
     end
-    _ode_addsteps!(
-        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+    _ode_addsteps_to!(
+        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
         cache
     ) # update the kcurrent
     return ode_interpolant(
@@ -1059,8 +1061,8 @@ function ode_interpolation!(
             if current_alg != id.alg_choice[i₊] # switched algorithm
                 current_alg = id.alg_choice[i₊]
                 if current_alg == 1
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache1
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1077,8 +1079,8 @@ function ode_interpolation!(
                         )
                     end
                 elseif current_alg == 2
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache2
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1095,8 +1097,8 @@ function ode_interpolation!(
                         )
                     end
                 elseif current_alg == 3
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache3
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1113,8 +1115,8 @@ function ode_interpolation!(
                         )
                     end
                 elseif current_alg == 4
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache4
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1131,8 +1133,8 @@ function ode_interpolation!(
                         )
                     end
                 elseif current_alg == 5
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache5
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1149,8 +1151,8 @@ function ode_interpolation!(
                         )
                     end
                 elseif current_alg == 6
-                    _ode_addsteps!(
-                        ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                    _ode_addsteps_to!(
+                        ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                         cache.cache6
                     ) # update the kcurrent
                     if _vals_eltype(vals) <: AbstractArray
@@ -1175,8 +1177,8 @@ function ode_interpolation!(
                     @inbounds cache_i₊ = cache.caches[current_alg] # this alloc is costly
                 end
             end
-            _ode_addsteps!(
-                ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            _ode_addsteps_to!(
+                ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                 cache_i₊
             ) # update the kcurrent
             if _vals_eltype(vals) <: AbstractArray
@@ -1238,8 +1240,8 @@ function ode_interpolation(
         elseif !id.dense || isempty(ks)
             val = linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
         elseif cache isa CompositeCache
-            _ode_addsteps!(
-                ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            _ode_addsteps_to!(
+                ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                 cache.caches[id.alg_choice[i₊]]
             ) # update the kcurrent
             val = ode_interpolant(
@@ -1249,8 +1251,8 @@ function ode_interpolation(
         elseif cache isa DefaultCache
             alg_choice = id.alg_choice[i₊]
             if alg_choice == 1
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache1
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1258,8 +1260,8 @@ function ode_interpolation(
                     cache.cache1, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 2
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache2
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1267,8 +1269,8 @@ function ode_interpolation(
                     cache.cache2, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 3
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache3
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1276,8 +1278,8 @@ function ode_interpolation(
                     cache.cache3, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 4
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache4
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1285,8 +1287,8 @@ function ode_interpolation(
                     cache.cache4, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 5
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache5
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1294,8 +1296,8 @@ function ode_interpolation(
                     cache.cache5, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 6
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache6
                 ) # update the kcurrent
                 val = ode_interpolant(
@@ -1306,8 +1308,8 @@ function ode_interpolation(
                 error("DefaultCache invalid alg_choice. File an issue.")
             end
         else
-            _ode_addsteps!(
-                ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            _ode_addsteps_to!(
+                ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                 cache
             ) # update the kcurrent
             val = ode_interpolant(
@@ -1363,8 +1365,8 @@ function ode_interpolation!(
         elseif !id.dense || isempty(ks)
             linear_interpolant!(out, Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
         elseif cache isa CompositeCache
-            _ode_addsteps!(
-                ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            _ode_addsteps_to!(
+                ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                 cache.caches[id.alg_choice[i₊]]
             ) # update the kcurrent
             ode_interpolant!(
@@ -1374,8 +1376,8 @@ function ode_interpolation!(
         elseif cache isa DefaultCache
             alg_choice = id.alg_choice[i₊]
             if alg_choice == 1
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache1
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1383,8 +1385,8 @@ function ode_interpolation!(
                     cache.cache1, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 2
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache2
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1392,8 +1394,8 @@ function ode_interpolation!(
                     cache.cache2, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 3
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache3
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1401,8 +1403,8 @@ function ode_interpolation!(
                     cache.cache3, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 4
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache4
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1410,8 +1412,8 @@ function ode_interpolation!(
                     cache.cache4, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 5
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache5
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1419,8 +1421,8 @@ function ode_interpolation!(
                     cache.cache5, idxs, deriv, differential_vars
                 )
             elseif alg_choice == 6
-                _ode_addsteps!(
-                    ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+                _ode_addsteps_to!(
+                    ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                     cache.cache6
                 ) # update the kcurrent
                 ode_interpolant!(
@@ -1431,8 +1433,8 @@ function ode_interpolation!(
                 error("DefaultCache invalid alg_choice. File an issue.")
             end
         else
-            _ode_addsteps!(
-                ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            _ode_addsteps_to!(
+                ts[i₊], ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
                 cache
             ) # update the kcurrent
             ode_interpolant!(
@@ -1465,16 +1467,42 @@ function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache, always_calc_begin = false,
         allow_calc_end = true, force_calc_end = false
     )
+    return _hermite_addsteps!(k, t, t + dt, uprev, u, f, p, cache, always_calc_begin)
+end
+
+@inline function _ode_addsteps_to!(
+        t_end, k, t, uprev, u, dt, f, p, cache,
+        always_calc_begin = false, allow_calc_end = true, force_calc_end = false
+    )
+    if t + dt === t_end
+        return _ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end)
+    end
+    return _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end, t_end
+    )
+end
+
+# Cache implementations can opt in to an explicit right endpoint.
+@inline function _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache,
+        always_calc_begin, allow_calc_end, force_calc_end, t_end
+    )
+    return _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end
+    )
+end
+
+function _hermite_addsteps!(k, t, t_end, uprev, u, f, p, cache, always_calc_begin)
     if length(k) < 2 || always_calc_begin
         if cache isa OrdinaryDiffEqMutableCache
             rtmp = similar(u, eltype(eltype(k)))
             f(rtmp, uprev, p, t)
             copyat_or_push!(k, 1, rtmp)
-            f(rtmp, u, p, t + dt)
+            f(rtmp, u, p, t_end)
             copyat_or_push!(k, 2, rtmp)
         else
             copyat_or_push!(k, 1, f(uprev, p, t))
-            copyat_or_push!(k, 2, f(u, p, t + dt))
+            copyat_or_push!(k, 2, f(u, p, t_end))
         end
     end
     return nothing

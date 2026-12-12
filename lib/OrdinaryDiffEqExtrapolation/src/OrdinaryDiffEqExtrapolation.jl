@@ -1,6 +1,7 @@
 module OrdinaryDiffEqExtrapolation
 
-import OrdinaryDiffEqCore: alg_maximum_order, get_current_adaptive_order,
+import OrdinaryDiffEqCore: step_end_time,
+    alg_maximum_order, get_current_adaptive_order,
     get_current_alg_order,
     accept_step_controller,
     beta2_default, beta1_default, gamma_default,

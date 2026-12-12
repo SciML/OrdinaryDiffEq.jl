@@ -13,9 +13,10 @@ end
 
 function perform_step!(integrator, cache::EulerConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     @muladd u = @.. broadcast = false uprev + dt * integrator.fsalfirst
-    integrator.opts.stage_limiter!(u, integrator, p, t + dt)
-    k = f(u, p, t + dt) # For the interpolation, needs k at the updated point
+    integrator.opts.stage_limiter!(u, integrator, p, t_end)
+    k = f(u, p, t_end) # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
@@ -39,9 +40,10 @@ end
 
 function perform_step!(integrator, cache::EulerCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     @muladd @.. broadcast = false u = uprev + dt * integrator.fsalfirst
-    integrator.opts.stage_limiter!(u, integrator, p, t + dt)
-    f(integrator.fsallast, u, p, t + dt) # For the interpolation, needs k at the updated point
+    integrator.opts.stage_limiter!(u, integrator, p, t_end)
+    f(integrator.fsallast, u, p, t_end) # For the interpolation, needs k at the updated point
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -97,7 +99,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    k = f(u, p, t + dt)
+    k = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
@@ -123,6 +125,7 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; fsalfirst, k, tmp, atmp, thread) = cache
     stage_limiter! = integrator.opts.stage_limiter!
 
@@ -142,10 +145,10 @@ end
 
     if cache isa HeunCache
         @.. broadcast = false thread = thread u = uprev + a₂ * (fsalfirst + k)
-        stage_limiter!(u, integrator, p, t + dt)
+        stage_limiter!(u, integrator, p, t_end)
     else
         @.. broadcast = false thread = thread u = uprev + a₂ * fsalfirst + 3 * a₂ * k
-        stage_limiter!(u, integrator, p, t + dt)
+        stage_limiter!(u, integrator, p, t_end)
     end
 
     if integrator.opts.adaptive
@@ -162,7 +165,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    f(integrator.fsallast, u, p, t + dt) # For the interpolation, needs k at the updated point
+    f(integrator.fsallast, u, p, t_end) # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -189,7 +192,7 @@ end
     k = f(tmp, p, t + halfdt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     u = @.. broadcast = false uprev + dt * k
-    integrator.fsallast = f(u, p, t + dt) # For interpolation, then FSAL'd
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt)) # For interpolation, then FSAL'd
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
         utilde = @.. broadcast = false dt * (integrator.fsalfirst - k)
@@ -219,6 +222,7 @@ end
 
 @muladd function perform_step!(integrator, cache::MidpointCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, k, fsalfirst, atmp, thread) = cache
     stage_limiter! = integrator.opts.stage_limiter!
     halfdt = dt / 2
@@ -227,7 +231,7 @@ end
     f(k, tmp, p, t + halfdt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     @.. broadcast = false thread = thread u = uprev + dt * k
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread tmp = dt * (fsalfirst - k)
         calculate_residuals!(
@@ -237,7 +241,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -256,14 +260,15 @@ end
 
 @muladd function perform_step!(integrator, cache::RK4ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     halfdt = dt / 2
     k₁ = integrator.fsalfirst
     ttmp = t + halfdt
     k₂ = f(uprev + halfdt * k₁, p, ttmp)
     k₃ = f(uprev + halfdt * k₂, p, ttmp)
-    k₄ = f(uprev + dt * k₃, p, t + dt)
+    k₄ = f(uprev + dt * k₃, p, t_end)
     u = uprev + (dt / 6) * (2 * (k₂ + k₃) + (k₁ + k₄))
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     if integrator.opts.adaptive
         # Shampine Solving ODEs and DDEs with Residual Control Estimate
@@ -335,6 +340,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RK4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, fsalfirst, k₂, k₃, k₄, k, atmp, thread) = cache
     stage_limiter! = integrator.opts.stage_limiter!
     k₁ = fsalfirst
@@ -347,11 +353,11 @@ end
     stage_limiter!(tmp, integrator, p, ttmp)
     f(k₃, tmp, p, ttmp)
     @.. broadcast = false thread = thread tmp = uprev + dt * k₃
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k₄, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k₄, tmp, p, t_end)
     @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (k₂ + k₃) + (k₁ + k₄))
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     if integrator.opts.adaptive
         # Shampine Solving ODEs and DDEs with Residual Control Estimate
@@ -454,13 +460,13 @@ end
     k2 = f(uprev + dt * a21 * k1, p, t + c2 * dt)
     k3 = f(uprev + dt * (a31 * k1 + a32 * k2), p, t + c3 * dt)
     k4 = f(uprev + dt * (a41 * k1 + a42 * k2 + 2 * k3), p, t + c4 * dt)
-    k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c5 * dt)
+    k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, step_stage_time(integrator, c5, t + c5 * dt))
     k6 = f(
         uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5), p,
-        t + c6 * dt
+        step_stage_time(integrator, c6, t + c6 * dt)
     )
     u = uprev + dt * (b1 * k1 + b3 * k3 + b4 * k4 + b5 * k5 + b6 * k6)
-    k7 = f(u, p, t + dt)
+    k7 = f(u, p, step_end_time(integrator, t + dt))
     integrator.fsallast = k7
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     integrator.k[1] = k1
@@ -492,6 +498,7 @@ end
 
 @muladd function perform_step!(integrator, cache::Anas5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     uidx = eachindex(integrator.uprev)
     (; k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp, thread) = cache
     stage_limiter! = integrator.opts.stage_limiter!
@@ -527,8 +534,8 @@ end
         @inbounds tmp[i] = uprev[i] +
             dt * (a51 * k1[i] + a52 * k2[i] + a53 * k3[i] + a54 * k4[i])
     end
-    stage_limiter!(tmp, integrator, p, t + c5 * dt)
-    f(k5, tmp, p, t + c5 * dt)
+    stage_limiter!(tmp, integrator, p, step_stage_time(integrator, c5, t + c5 * dt))
+    f(k5, tmp, p, step_stage_time(integrator, c5, t + c5 * dt))
     @tight_loop_macros for i in uidx
         @inbounds tmp[i] = uprev[i] +
             dt * (
@@ -536,14 +543,14 @@ end
                 a65 * k5[i]
         )
     end
-    stage_limiter!(tmp, integrator, p, t + c6 * dt)
-    f(k6, tmp, p, t + c6 * dt)
+    stage_limiter!(tmp, integrator, p, step_stage_time(integrator, c6, t + c6 * dt))
+    f(k6, tmp, p, step_stage_time(integrator, c6, t + c6 * dt))
     @tight_loop_macros for i in uidx
         @inbounds u[i] = uprev[i] +
             dt *
             (b1 * k1[i] + b3 * k3[i] + b4 * k4[i] + b5 * k5[i] + b6 * k6[i])
     end
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k7, u, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k7, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
 end

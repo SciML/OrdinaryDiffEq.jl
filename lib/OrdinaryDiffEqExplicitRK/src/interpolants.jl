@@ -14,12 +14,12 @@ const ExplicitRKCacheTypes = Union{ExplicitRKCache, ExplicitRKConstantCache}
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::ExplicitRKConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if isnothing(cache.B_interp)
         if length(k) < 2 || always_calc_begin
             copyat_or_push!(k, 1, f(uprev, p, t))
-            copyat_or_push!(k, 2, f(u, p, t + dt))
+            copyat_or_push!(k, 2, f(u, p, t_end))
         end
         return nothing
     end
@@ -34,7 +34,7 @@ const ExplicitRKCacheTypes = Union{ExplicitRKCache, ExplicitRKConstantCache}
             for j in 1:(i - 1)
                 utilde = utilde + dt * A[j, i] * k[j]
             end
-            copyat_or_push!(k, i, f(utilde, p, t + c[i] * dt))
+            copyat_or_push!(k, i, f(utilde, p, (isone(c[i]) ? t_end : t + c[i] * dt)))
         end
     end
     nothing
@@ -43,13 +43,13 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::ExplicitRKCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if isnothing(cache.tab.B_interp)
         if length(k) < 2 || always_calc_begin
             f(cache.kk[1], uprev, p, t)
             copyat_or_push!(k, 1, cache.kk[1])
-            f(cache.kk[1], u, p, t + dt)
+            f(cache.kk[1], u, p, t_end)
             copyat_or_push!(k, 2, cache.kk[1])
         end
         return nothing
@@ -67,7 +67,7 @@ end
             for j in 1:(i - 1)
                 @.. broadcast = false tmp = tmp + dt * A[j, i] * kk[j]
             end
-            f(kk[i], tmp, p, t + c[i] * dt)
+            f(kk[i], tmp, p, (isone(c[i]) ? t_end : t + c[i] * dt))
             copyat_or_push!(k, i, kk[i])
         end
     end

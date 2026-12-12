@@ -23,6 +23,7 @@ end
 
 function perform_step!(integrator, cache::CNAB2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, nlsolver) = cache
     startup = is_startup_step(integrator)
     f1 = integrator.f.f1
@@ -53,7 +54,7 @@ function perform_step!(integrator, cache::CNAB2ConstantCache, repeat_step = fals
     u = nlsolver.tmp + 1 // 2 * z
 
     cache.k2 = k1
-    integrator.fsallast = f1(u, p, t + dt) + f2(u, p, t + dt)
+    integrator.fsallast = f1(u, p, t_end) + f2(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -102,7 +103,7 @@ function perform_step!(integrator, cache::CNAB2Cache, repeat_step = false)
     @.. broadcast = false u = tmp + 1 // 2 * z
 
     cache.k2 .= k1
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -124,6 +125,7 @@ end
 
 function perform_step!(integrator, cache::CNLF2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, uprev2, nlsolver) = cache
     startup = is_startup_step(integrator)
     f1 = integrator.f.f1
@@ -156,7 +158,7 @@ function perform_step!(integrator, cache::CNLF2ConstantCache, repeat_step = fals
 
     cache.uprev2 = uprev
     cache.k2 = du₁
-    integrator.fsallast = f1(u, p, t + dt) + f2(u, p, t + dt)
+    integrator.fsallast = f1(u, p, t_end) + f2(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -207,6 +209,6 @@ function perform_step!(integrator, cache::CNLF2Cache, repeat_step = false)
 
     cache.uprev2 .= uprev
     cache.k2 .= du₁
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end

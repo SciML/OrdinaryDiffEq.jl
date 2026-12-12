@@ -300,7 +300,7 @@ function apply_predictor!(nlsolver::NLSolver{<:Any, false}, integrator::SciMLBas
     pred = stage_predictor(nlsolver.alg)
     pred === nothing && return nothing
     (; uprev, p, t, dt) = integrator
-    upred = pred(uprev, p, t + nlsolver.c * dt, dt)
+    upred = pred(uprev, p, step_stage_time(integrator, nlsolver.c, t + nlsolver.c * dt), dt)
     nlsolver.z = _z_of_stage_guess(nlsolver, integrator, upred)
     return nothing
 end
@@ -311,7 +311,7 @@ function apply_predictor!(nlsolver::NLSolver{<:Any, true}, integrator::SciMLBase
     (; uprev, p, t, dt) = integrator
     # `ztmp` is the next-iterate buffer; before the iteration it is scratch.
     upred = nlsolver.ztmp
-    pred(upred, uprev, p, t + nlsolver.c * dt, dt)
+    pred(upred, uprev, p, step_stage_time(integrator, nlsolver.c, t + nlsolver.c * dt), dt)
     _z_of_stage_guess!(nlsolver, integrator, upred)
     return nothing
 end

@@ -1,7 +1,7 @@
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::DP8ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 7 || always_calc_begin
         (; c7, c8, c9, c10, c11, c6, c5, c4, c3, c2, b1, b6, b7, b8, b9, b10, b11, b12, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache
@@ -57,12 +57,12 @@
                     a1208 * k8 + a1209 * k9 + a1210 * k10 + a1211 * k11
             ),
             p,
-            t + dt
+            t_end
         )
         kupdate = b1 * k1 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9 + b10 * k10 + b11 * k11 +
             b12 * k12
         utmp = uprev + dt * kupdate
-        k13 = f(utmp, p, t + dt)
+        k13 = f(utmp, p, t_end)
         k14 = f(
             uprev +
                 dt * (
@@ -133,7 +133,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::DP8Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 7 || always_calc_begin
         (; c7, c8, c9, c10, c11, c6, c5, c4, c3, c2, b1, b6, b7, b8, b9, b10, b11, b12, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab
@@ -185,11 +185,11 @@ end
                 a1207 * k7 + a1208 * k8 + a1209 * k9 + a1210 * k10 +
                 a1211 * k11
         )
-        f(k12, tmp, p, t + dt)
+        f(k12, tmp, p, t_end)
         @.. broadcast = false kupdate = b1 * k1 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9 +
             b10 * k10 + b11 * k11 + b12 * k12
         @.. broadcast = false utmp = uprev + dt * kupdate
-        f(k13, utmp, p, t + dt)
+        f(k13, utmp, p, t_end)
         @.. broadcast = false tmp = uprev +
             dt * (
             a1401 * k1 + a1407 * k7 + a1408 * k8 + a1409 * k9 +

@@ -204,6 +204,7 @@ end
 
 function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, true)
     (; uprev2, uprev3, uprev4, du₁, du₂, k₁, k₂, k₃, nlsolver) = cache
     (; f1, f2) = integrator.f
@@ -278,8 +279,8 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
         cache.k₁ = du₂
     )
     cache.dtprev = dt
-    cache.du₁ = f1(u, p, t + dt)
-    cache.du₂ = f2(u, p, t + dt)
+    cache.du₁ = f1(u, p, t_end)
+    cache.du₂ = f2(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.fsallast = cache.du₁ + cache.du₂
@@ -307,6 +308,7 @@ end
 
 function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, true)
     (; uprev2, uprev3, uprev4, k₁, k₂, k₃, du₁, du₂, nlsolver) = cache
     (; tmp, z) = nlsolver
@@ -374,8 +376,8 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
         cache.k₁ .= du₂
     )
     cache.dtprev = dt
-    f1(du₁, u, p, t + dt)
-    f2(du₂, u, p, t + dt)
+    f1(du₁, u, p, t_end)
+    f2(du₂, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     @.. broadcast = false integrator.fsallast = du₁ + du₂
@@ -463,7 +465,7 @@ function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -556,7 +558,7 @@ function perform_step!(integrator, cache::QNDF1Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -680,7 +682,7 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -811,7 +813,7 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
 end
@@ -961,7 +963,7 @@ function perform_step!(
         cache.dtprev = dt
         cache.prevorder = k
         if integrator.opts.dense
-            integrator.fsallast = f(u, p, t + dt)
+            integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
@@ -1110,7 +1112,7 @@ function perform_step!(
         cache.dtprev = dt
         cache.prevorder = k
         if integrator.opts.dense
-            f(integrator.fsallast, u, p, t + dt)
+            f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     end
@@ -1175,7 +1177,7 @@ end
     u = tmp2 + z
 
     ### finalize
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1230,7 +1232,7 @@ end
     @.. broadcast = false u = tmp2 + z
 
     ### finalize
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -1241,7 +1243,7 @@ function _fbdf_time_filter(
     (; t, dt, f, p, uprev) = integrator
     (; abstol, reltol, internalnorm, adaptive) = integrator.opts
     cache.filter_order = 0
-    tdt = t + dt
+    tdt = step_end_time(integrator, t + dt)
     if k <= 4 && cache.iters_from_event >= k
         n = k + 2
         _filt_fill_ts_asc!(ts_asc, ts, tdt, n)
@@ -1312,7 +1314,7 @@ function perform_step!(
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
-    tdt = t + dt
+    tdt = step_end_time(integrator, t + dt)
     k = order
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
@@ -1481,7 +1483,7 @@ function _fbdf_time_filter!(
     (; abstol, reltol, internalnorm, adaptive) = integrator.opts
     cache.filter_order = 0
     k <= 4 && cache.iters_from_event >= k || return false
-    tdt = t + dt
+    tdt = step_end_time(integrator, t + dt)
     # These error-estimation buffers are no longer live after the nonlinear solve.
     y_lo = cache.u₀
     y_hi = cache.terk_tmp
@@ -1558,7 +1560,7 @@ function perform_step!(
     (; t, dt, u, f, p, uprev) = integrator
 
     k = order
-    tdt = t + dt
+    tdt = step_end_time(integrator, t + dt)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -1786,7 +1788,7 @@ function perform_step!(integrator, cache::NordsieckBDFCache, repeat_step = false
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     @.. broadcast = false u = z
-    cache.step_limiter!(u, integrator, p, t + dt)
+    cache.step_limiter!(u, integrator, p, step_end_time(integrator, t + dt))
 
     @.. broadcast = false cache.acor = u - cache.ypred
     if integrator.opts.adaptive

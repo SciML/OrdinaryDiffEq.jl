@@ -357,6 +357,10 @@ function modify_dt_for_tstops!(integrator)
             end
             integrator.dt = integrator.tdir *
                 min(abs(integrator.dtcache), distance_to_tstop)
+        elseif !integrator.dtchangeable && abs(integrator.dt) == distance_to_tstop
+            _set_tstop_flag!(
+                integrator, true, integrator.tdir * tdir_tstop
+            )
         else
             _set_tstop_flag!(integrator, false)
         end
@@ -703,7 +707,7 @@ before returning from `perform_step!`.
 function _loopfooter!(integrator, step_completed = true)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
-    ttmp = integrator.t + integrator.dt
+    ttmp = step_end_time(integrator, integrator.t + integrator.dt)
     if !step_completed
         # The loop header reserves an iteration for the numerical attempt.
         integrator.iter -= 1
@@ -1169,6 +1173,16 @@ or `proposed_time` otherwise. Endpoint stages can call this without consuming th
 """
 function step_end_time(integrator, proposed_time)
     return _get_next_step_tstop(integrator) ? _get_tstop_target(integrator) : proposed_time
+end
+
+"""
+    step_stage_time(integrator, c, proposed_time)
+
+Return the exact scheduled endpoint for a stage with abscissa `c == 1`.
+For every other abscissa, return the caller's computed stage time unchanged.
+"""
+@inline function step_stage_time(integrator, c, proposed_time)
+    return isone(c) ? step_end_time(integrator, proposed_time) : proposed_time
 end
 
 function fixed_t_for_tstop_error!(integrator, ttmp)

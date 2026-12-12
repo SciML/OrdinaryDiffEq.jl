@@ -14,7 +14,7 @@ using OrdinaryDiffEqCore: OrdinaryDiffEqCore, OrdinaryDiffEqAlgorithm,
     OrdinaryDiffEqMutableCache, AbstractController, AbstractControllerCache
 import OrdinaryDiffEqCore: alg_cache, get_fsalfirstlast, isfsal, perform_step!,
     isdiscretecache, isdiscretealg, beta2_default, beta1_default, dt_required,
-    _initialize_dae!, allows_null_u0
+    _initialize_dae!, allows_null_u0, step_end_time
 
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase

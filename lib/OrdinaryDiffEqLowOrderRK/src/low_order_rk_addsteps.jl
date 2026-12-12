@@ -1,7 +1,7 @@
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::OwrenZen4Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 6 || always_calc_begin
         uidx = eachindex(uprev)
@@ -19,7 +19,7 @@
         f(k5, tmp, p, t + c4 * dt)
         # NOTE: We should not change u here.
         @.. broadcast = false tmp = uprev + dt * (a61 * k1 + a63 * k3 + a64 * k4 + a65 * k5)
-        f(k6, tmp, p, t + dt)
+        f(k6, tmp, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -33,7 +33,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::OwrenZen5Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 8 || always_calc_begin
         uidx = eachindex(uprev)
@@ -51,14 +51,14 @@ end
         f(k5, tmp, p, t + c4 * dt)
         @.. broadcast = false tmp = uprev +
             dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-        f(k6, tmp, p, t + c5 * dt)
+        f(k6, tmp, p, (isone(c5) ? t_end : t + c5 * dt))
         @.. broadcast = false tmp = uprev +
             dt *
             (
             a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 +
                 a76 * k6
         )
-        f(k7, tmp, p, t + c6 * dt)
+        f(k7, tmp, p, (isone(c6) ? t_end : t + c6 * dt))
         # NOTE: We should not change u here.
         @.. broadcast = false tmp = uprev +
             dt *
@@ -66,7 +66,7 @@ end
             a81 * k1 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 +
                 a87 * k7
         )
-        f(k8, tmp, p, t + dt)
+        f(k8, tmp, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -82,7 +82,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::DP5Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 4 || always_calc_begin
         T = constvalue(recursive_unitless_bottom_eltype(u))
@@ -101,10 +101,10 @@ end
         f(k5, tmp, p, t + c4 * dt)
         @.. broadcast = false tmp = uprev +
             dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-        f(k6, tmp, p, t + dt)
+        f(k6, tmp, p, t_end)
         @.. broadcast = false update = a71 * k1 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6
         @.. broadcast = false tmp = uprev + dt * update
-        f(k7, tmp, p, t + dt)
+        f(k7, tmp, p, t_end)
         copyat_or_push!(k, 1, update)
         @.. broadcast = false utilde = dt * (
             btilde1 * k1 + btilde3 * k3 + btilde4 * k4 +
@@ -132,7 +132,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::BS5Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 8 || always_calc_begin
         uidx = eachindex(uprev)
@@ -148,21 +148,21 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
         f(k5, tmp, p, t + c4 * dt)
         @.. broadcast = false tmp = uprev +
             dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5)
-        f(k6, tmp, p, t + c5 * dt)
+        f(k6, tmp, p, (isone(c5) ? t_end : t + c5 * dt))
         @.. broadcast = false tmp = uprev +
             dt *
             (
             a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 +
                 a76 * k6
         )
-        f(k7, tmp, p, t + dt)
+        f(k7, tmp, p, t_end)
         @.. broadcast = false tmp = uprev +
             dt *
             (
             a81 * k1 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 +
                 a87 * k7
         )
-        f(k8, tmp, p, t + dt)
+        f(k8, tmp, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -182,7 +182,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
             a91 * k[1] + a92 * k[2] + a93 * k[3] + a94 * k[4] +
                 a95 * k[5] + a96 * k[6] + a97 * k[7] + a98 * k[8]
         )
-        f(rtmp, tmp, p, t + c6 * dt)
+        f(rtmp, tmp, p, (isone(c6) ? t_end : t + c6 * dt))
         copyat_or_push!(k, 9, rtmp)
         @.. broadcast = false tmp = uprev +
             dt *
@@ -191,7 +191,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                 a105 * k[5] + a106 * k[6] + a107 * k[7] + a108 * k[8] +
                 a109 * k[9]
         )
-        f(rtmp, tmp, p, t + c7 * dt)
+        f(rtmp, tmp, p, (isone(c7) ? t_end : t + c7 * dt))
         copyat_or_push!(k, 10, rtmp)
         @.. broadcast = false tmp = uprev +
             dt *
@@ -210,7 +210,7 @@ end
         k, t, uprev, u, dt, f, p,
         cache::OwrenZen3ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 4 || always_calc_begin
         (; a21, a31, a32, a41, a42, a43, c1, c2) = cache
@@ -220,7 +220,7 @@ end
         tmp = uprev + dt * (a31 * k1 + a32 * k2)
         k3 = f(tmp, p, t + c2 * dt)
         u = uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3)
-        k4 = f(u, p, t + dt)
+        k4 = f(u, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -232,7 +232,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::OwrenZen3Cache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 4 || always_calc_begin
         (; k1, k2, k3, k4, tmp) = cache
@@ -245,7 +245,7 @@ end
         f(k3, tmp, p, t + c2 * dt)
         # NOTE: We should not change u here.
         @.. broadcast = false tmp = uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3)
-        f(k4, tmp, p, t + dt)
+        f(k4, tmp, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -258,7 +258,7 @@ end
         k, t, uprev, u, dt, f, p,
         cache::OwrenZen4ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 6 || always_calc_begin
         (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a63, a64, a65, c1, c2, c3, c4) = cache
@@ -269,7 +269,7 @@ end
         k4 = f(uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3), p, t + c3 * dt)
         k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
         u = uprev + dt * (a61 * k1 + a63 * k3 + a64 * k4 + a65 * k5)
-        k6 = f(u, p, t + dt)
+        k6 = f(u, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -324,7 +324,7 @@ end
         k, t, uprev, u, dt, f, p,
         cache::OwrenZen5ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 8 || always_calc_begin
         (; a21, a31, a32, a41, a42, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, c1, c2, c3, c4, c5, c6) = cache
@@ -336,16 +336,16 @@ end
         k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
         k6 = f(
             uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5), p,
-            t + c5 * dt
+            (isone(c5) ? t_end : t + c5 * dt)
         )
         k7 = f(
             uprev +
                 dt * (a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6),
             p,
-            t + c6 * dt
+            (isone(c6) ? t_end : t + c6 * dt)
         )
         u = uprev + dt * (a81 * k1 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 + a87 * k7)
-        k8 = f(u, p, t + dt)
+        k8 = f(u, p, t_end)
         copyat_or_push!(k, 1, k1)
         copyat_or_push!(k, 2, k2)
         copyat_or_push!(k, 3, k3)
@@ -411,7 +411,7 @@ end
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::DP5ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 4 || always_calc_begin
         T = constvalue(recursive_unitless_bottom_eltype(u))
@@ -424,10 +424,10 @@ end
         k5 = f(uprev + dt * (a51 * k1 + a52 * k2 + a53 * k3 + a54 * k4), p, t + c4 * dt)
         k6 = f(
             uprev + dt * (a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 + a65 * k5), p,
-            t + dt
+            t_end
         )
         update = a71 * k1 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6
-        k7 = f(uprev + dt * update, p, t + dt)
+        k7 = f(uprev + dt * update, p, t_end)
         copyat_or_push!(k, 1, update)
         bspl = k1 - update
         copyat_or_push!(k, 2, bspl)
@@ -499,7 +499,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::BS5ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
-        force_calc_end = false
+        force_calc_end = false, t_end = t + dt
     )
     if length(k) < 8 || always_calc_begin
         (; c1, c2, c3, c4, c5, a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87) = cache
@@ -526,7 +526,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                 uprev +
                     dt *
                     (a61 * k[1] + a62 * k[2] + a63 * k[3] + a64 * k[4] + a65 * k[5]),
-                p, t + c5 * dt
+                p, (isone(c5) ? t_end : t + c5 * dt)
             )
         )
         copyat_or_push!(
@@ -539,7 +539,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                         a76 * k[6]
                 ),
                 p,
-                t + dt
+                t_end
             )
         )
         copyat_or_push!(
@@ -552,7 +552,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                         a87 * k[7]
                 ),
                 p,
-                t + dt
+                t_end
             )
         )
     end
@@ -568,7 +568,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                         a96 * k[6] + a97 * k[7] + a98 * k[8]
                 ),
                 p,
-                t + c6 * dt
+                (isone(c6) ? t_end : t + c6 * dt)
             )
         )
         copyat_or_push!(
@@ -581,7 +581,7 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
                         a109 * k[9]
                 ),
                 p,
-                t + c7 * dt
+                (isone(c7) ? t_end : t + c7 * dt)
             )
         )
         copyat_or_push!(
