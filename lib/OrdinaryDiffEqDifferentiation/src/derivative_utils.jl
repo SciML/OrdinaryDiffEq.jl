@@ -1576,7 +1576,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
             elseif mismatched_jac_operator(cache.J, i)
                 if has_resize_method(cache.J)
                     resize!(cache.J, i)
-                elseif integrator.cache isa OrdinaryDiffEqCore.CompositeCache
+                elseif integrator.cache isa Union{OrdinaryDiffEqCore.CompositeCache, OrdinaryDiffEqCore.DefaultCache}
                     # Another member may be the only one to run at this length.
                     return nothing
                 else

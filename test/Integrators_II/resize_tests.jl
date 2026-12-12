@@ -316,6 +316,32 @@ end
     @test integ.sol.retcode == ReturnCode.Success
     @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
 
+    @testset "Default solver with an unused fixed-size Jacobian" for op in (:resize, :delete, :append, :append_value)
+        integ = init(operator_problem(4); reltol = 1.0e-9, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        if op === :delete
+            deleteat!(integ, 4)
+        elseif op === :append_value
+            addat!(integ, 5:5, 0.375)
+        else
+            op === :resize ? resize!(integ, 5) : addat!(integ, 5:5)
+            integ.u[5] = integ.uprev[5] = 0.375
+            u_modified!(integ, true)
+        end
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test all(k -> integ.sol.alg.algs[k] isa Vern7, integ.sol.alg_choice)
+        expected = op === :delete ? fill(exp(-0.5), 3) :
+            [fill(exp(-0.5), 4); 0.375 * exp(-(0.5 - t1))]
+        @test integ.u ≈ expected rtol = 1.0e-8
+    end
+
+    integ = init(operator_problem(4), DefaultODEAlgorithm(stiffalgfirst = true))
+    step!(integ)
+    addat!(integ, 5:5, 0.375)
+    @test_throws DimensionMismatch step!(integ)
+
     for (n, m) in ((1, 2), (2, 1))
         integ = init(operator_problem(n), CompositeAlgorithm((Tsit5(), Rosenbrock23()), _ -> 2))
         step!(integ)
