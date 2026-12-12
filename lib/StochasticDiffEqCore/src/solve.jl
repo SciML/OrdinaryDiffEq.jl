@@ -622,7 +622,7 @@ function _sde_init(
     )
 
     # ── Post-delegation: noise process next-step setup ───────────────────
-    DiffEqNoiseProcess.setup_next_step!(integrator::SDEIntegrator)
+    integrator.initdt_pending || DiffEqNoiseProcess.setup_next_step!(integrator::SDEIntegrator)
 
     return integrator
 end
