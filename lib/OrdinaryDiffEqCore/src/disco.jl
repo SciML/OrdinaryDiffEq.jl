@@ -28,6 +28,7 @@ _discontinuity_detection_enabled(cache::CompositeControllerCache) =
 
 # Only isbits values leave the solve, so a `Union` of problem types does not box the solution.
 _disco_solve(prob) = (sol = solve(prob); (sol[], sol.retcode))
+_disco_solve(prob, integrator) = _disco_solve(_with_integrator(prob.f.f, prob, integrator))
 
 function find_discontinuity(integrator)
     cb = integrator.opts.callback
@@ -50,11 +51,13 @@ function find_discontinuity(integrator)
         end
         disco_prob = disco_probs[idx]
         disco_zero = _disco_zero(disco_prob)
-        _load_disco_state!(disco_zero, dt, uprev, u, k, t, p)
+        _load_disco_state!(disco_zero, dt, uprev, u, k, t, p, integrator)
+        ulow = _condition_state(uprev, i.idxs)
+        uhigh = _condition_state(u, i.idxs)
         if (i isa VectorContinuousCallback)
             len_cb = i.len::Int
-            i.condition(disco_zero.out_low, uprev, t, integrator)
-            i.condition(disco_zero.out_high, u, t + dt, integrator)
+            i.condition(disco_zero.out_low, ulow, t, integrator)
+            i.condition(disco_zero.out_high, uhigh, t + dt, integrator)
             for j in 1:len_cb
                 if (disco_zero.out_low[j] * disco_zero.out_high[j] < zero(disco_zero.out_low[j]))
                     if (!addsteps_called)
@@ -66,7 +69,7 @@ function find_discontinuity(integrator)
                     end
                     _set_disco_index!(disco_zero, j)
                     disco_prob.tspan[2] = breakpointθ
-                    tmp, retcode = _disco_solve(disco_prob)
+                    tmp, retcode = _disco_solve(disco_prob, integrator)
                     if (retcode != ReturnCode.InitialFailure && !isnan(tmp) && tmp < breakpointθ)
                         breakpointθ = tmp
                         integrator.is_disco_step = true
@@ -75,8 +78,8 @@ function find_discontinuity(integrator)
                 end
             end
         else
-            disco_zero.out_low[1] = i.condition(uprev, t, integrator)
-            disco_zero.out_high[1] = i.condition(u, t + dt, integrator)
+            disco_zero.out_low[1] = i.condition(ulow, t, integrator)
+            disco_zero.out_high[1] = i.condition(uhigh, t + dt, integrator)
             if (disco_zero.out_low[1] * disco_zero.out_high[1] < zero(disco_zero.out_low[1]))
                 if (!addsteps_called)
                     addsteps_called = true
@@ -86,7 +89,7 @@ function find_discontinuity(integrator)
                     )
                 end
                 disco_prob.tspan[2] = breakpointθ
-                tmp, retcode = _disco_solve(disco_prob)
+                tmp, retcode = _disco_solve(disco_prob, integrator)
                 if (retcode != ReturnCode.InitialFailure && !isnan(tmp) && tmp < breakpointθ)
                     breakpointθ = tmp
                     integrator.is_disco_step = true
