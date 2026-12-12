@@ -584,7 +584,11 @@ function final_progress(integrator)
     )
 end
 
-@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
+# `Vector{Any}` rather than an `Any` field: Mooncake HVPs cannot build tangents for the latter.
+@inline function _get_active_saveat(integrator::ODEIntegrator)
+    override = integrator.saveat_active
+    return isempty(override) ? integrator.opts.saveat_cache : only(override)
+end
 @inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
 function _saveat_admits_endpoint(saveat, t)::Bool
     return saveat isa Number || t ∈ saveat || isempty(saveat)
