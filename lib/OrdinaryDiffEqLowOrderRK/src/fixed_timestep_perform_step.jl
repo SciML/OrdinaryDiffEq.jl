@@ -434,6 +434,23 @@ function initialize!(integrator, cache::Anas5ConstantCache)
     return
 end
 
+@muladd function anas5_a65(v, a43)
+    if abs(v) < 1 // 5
+        v2 = v * v
+        return evalpoly(
+            v2, (
+                -800 // 1071, -200 // 7497, -650 // 67473,
+                -2825 // 494802, -822505 // 231567336, -43181161 // 19451656224,
+            )
+        )
+    end
+    return (-8000 // 1071) *
+        (
+        -a43 * v^5 + 6 * tan(v) * v^4 + 24 * v^3 - 72 * tan(v) * v^2 - 144 * v +
+            144 * tan(v)
+    ) / (v^5 * (a43 * tan(v) * v + 12 - 10 * a43))
+end
+
 @muladd function perform_step!(integrator, cache::Anas5ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, c2, c3, c4, c5, c6, b1, b3, b4, b5, b6) = cache
@@ -441,12 +458,7 @@ end
     alg = unwrap_alg(integrator, false)
     w = alg.w
     v = w * dt
-    ## Formula by Z.A. Anastassi, see the Anas5 caches in tableaus/low_order_rk_tableaus.jl for the full citation.
-    a65 = (-8000 // 1071) *
-        (
-        -a43 * (v^5) + 6 * tan(v) * (v^4) + 24 * (v^3) - 72 * tan(v) * (v^2) - 144 * v +
-            144 * tan(v)
-    ) / ((v^5) * (a43 * tan(v) * v + 12 - 10 * a43))
+    a65 = anas5_a65(v, a43)
     a61 += (-119 // 200) * a65
     a63 += (189 // 100) * a65
     a64 += (-459 // 200) * a65
@@ -499,12 +511,7 @@ end
     alg = unwrap_alg(integrator, false)
     w = alg.w
     v = w * dt
-    ## Formula by Z.A. Anastassi, see the Anas5 caches in tableaus/low_order_rk_tableaus.jl for the full citation.
-    a65 = (-8000 // 1071) *
-        (
-        -a43 * (v^5) + 6 * tan(v) * (v^4) + 24 * (v^3) - 72 * tan(v) * (v^2) - 144 * v +
-            144 * tan(v)
-    ) / ((v^5) * (a43 * tan(v) * v + 12 - 10 * a43))
+    a65 = anas5_a65(v, a43)
     a61 += (-119 // 200) * a65
     a63 += (189 // 100) * a65
     a64 += (-459 // 200) * a65
