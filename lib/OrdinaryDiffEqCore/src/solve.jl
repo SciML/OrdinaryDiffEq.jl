@@ -1272,7 +1272,13 @@ function _solve_loop!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
-            loopheader!(integrator, step_completed)
+            # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
+            # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.
+            if step_completed
+                loopheader!(integrator)
+            else
+                loopheader!(integrator, false)
+            end
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
                 return false
             end
@@ -1286,7 +1292,11 @@ function _solve_loop!(integrator::ODEIntegrator)
 
             should_exit = integrator.next_step_tstop
 
-            loopfooter!(integrator, step_completed)
+            if step_completed
+                loopfooter!(integrator)
+            else
+                _loopfooter!(integrator, false)
+            end
             if isempty(integrator.opts.tstops) || should_exit
                 break
             end
