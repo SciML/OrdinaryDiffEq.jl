@@ -34,6 +34,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
         @test !any(Base.isexported.(Ref(OrdinaryDiffEqDefault), internal))
     end
     @time @safetestset "Default Solver Tests" include("default_solver_tests.jl")
+    @time @safetestset "Jacobian prototype storage" include("jac_prototype_tests.jl")
     @time @safetestset "Composite reinit!" include("composite_reinit.jl")
     @time @safetestset "Composite reinit! with ForwardDiff" include("composite_reinit_ad.jl")
     @time @safetestset "DefaultCache argument types" include("default_cache_argtypes.jl")
