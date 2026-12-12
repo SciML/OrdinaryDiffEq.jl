@@ -70,9 +70,10 @@ end
     end
 
     @testset "auto-detected families" begin
-        @test DiffEqDevTools._auto_detect_families(wp_set) == [:rk]
+        @test DiffEqDevTools._auto_detect_families(wp_set) == [:explicit_rk, :rk]
         uniform = filter_by_tags(wp_set, :rk)
-        @test DiffEqDevTools._auto_detect_families(uniform) == [:rk]
+        @test DiffEqDevTools._auto_detect_families(uniform) == [:explicit_rk, :rk]
+        @test haskey(autoplot(wp_set), "family_explicit_rk")
         @test haskey(autoplot(wp_set), "family_rk")
         @test !haskey(autoplot(wp_set), "family_fifth_order")
         @test !haskey(autoplot(wp_set), "family_reference")
@@ -81,6 +82,23 @@ end
     @testset "families with no entries are skipped" begin
         plots = autoplot(wp_set; families = [:rk, :nonexistent])
         @test !haskey(plots, "family_nonexistent")
+    end
+
+    @testset "error_estimate selection across multi-error sets" begin
+        multi_set = WorkPrecisionSet(
+            prob, abstols, reltols, setups; dt = 1 / 2^4, numruns = 2,
+            error_estimates = [:final, :l2, :L2]
+        )
+        @test isfinite(wp_area(multi_set[1]; error_estimate = :L2))
+        @test_throws ArgumentError wp_area(multi_set[1]; error_estimate = :nonexistent)
+        best_l2 = best_by_tag(multi_set, :rk; n = 2, error_estimate = :L2)
+        @test best_l2.error_estimate == :L2
+        best_fams_l2 = best_of_families(multi_set, [:rk]; n = 1, error_estimate = :L2)
+        @test best_fams_l2.error_estimate == :L2
+        plots_l2 = autoplot(multi_set; families = [:rk], error_estimate = :L2)
+        @test plots_l2["family_rk"].error_estimate == :L2
+        @test plots_l2["best_of_families"].error_estimate == :L2
+        @test plots_l2["all"].error_estimate == :L2
     end
 end
 
@@ -120,8 +138,14 @@ end
         )
         @test ad_set.names == ["Rosenbrock23", "Rosenbrock23 (FiniteDiff)"]
         @test get_tags(ad_set) == [
-            [:order_2, :adaptive, :implicit, :rosenbrock, :autodiff_default],
-            [:order_2, :adaptive, :implicit, :rosenbrock, :autodiff_finitediff],
+            [
+                :order_2, :adaptive, :implicit, :ordinarydiffeq,
+                :rosenbrock, :autodiff_default,
+            ],
+            [
+                :order_2, :adaptive, :implicit, :ordinarydiffeq,
+                :rosenbrock, :autodiff_finitediff,
+            ],
         ]
         @test ad_set.setups[2][:alg].autodiff isa AutoFiniteDiff
     end
