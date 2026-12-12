@@ -52,6 +52,9 @@ run_qa(
                 # qualified from OrdinaryDiffEqDifferentiationSparseArraysExt
                 :check_pattern_stored, :get_nzval, :is_sparse, :is_sparse_csc, :jac_from_pattern, :nonzeros,
                 Symbol("set_all_nzval!"), :spzeros, :_update_sparse_diagonal!,
+                Symbol("dae_jacobian2W!"),
+                # SparseArrays internal: the stored column pointers
+                :getcolptr,
             ),
         ),
     ),

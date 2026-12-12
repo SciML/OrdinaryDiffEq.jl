@@ -46,3 +46,26 @@ end
     @test sol_gpu.u[end] isa CuArray
     @test isapprox(Array(sol_gpu.u[end]), fill(exp(-1), N), rtol = 1.0e-3)
 end
+
+# With a combined `jac`, J_du is extracted by subtracting two sparse GPU matrices
+@testset "DFBDF GPU sparse jac_prototype with a combined jac" begin
+    dae!(res, du, u, p, t) = (res .= du .+ u; nothing)
+    dae_jac!(J, du, u, p, cj, t) = (nonzeros(J) .= 1 + cj; nothing)
+    N = 8
+    prob_gpu = DAEProblem(
+        DAEFunction{true}(
+            dae!; jac = dae_jac!, jac_prototype = CuSparseMatrixCSR(sparse(1.0I, N, N))
+        ),
+        CUDA.fill(-1.0, N), CUDA.ones(Float64, N), (0.0, 1.0)
+    )
+    integ = init(prob_gpu, DFBDF(), abstol = 1.0e-6, reltol = 1.0e-6)
+    sol_gpu = solve!(integ)
+    @test SciMLBase.successful_retcode(sol_gpu)
+    @test sol_gpu.u[end] isa CuArray
+    @test isapprox(Array(sol_gpu.u[end]), fill(exp(-1), N), rtol = 1.0e-3)
+    J_du = integ.cache.nlsolver.cache.dae_jacobians.J_du
+    @test J_du isa CuSparseMatrixCSR
+    @test Array(J_du.rowPtr) == 1:(N + 1)
+    @test Array(J_du.colVal) == 1:N
+    @test Array(nonzeros(J_du)) == ones(N)
+end
