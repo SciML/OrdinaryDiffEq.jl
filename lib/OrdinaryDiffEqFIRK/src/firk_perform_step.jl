@@ -2694,7 +2694,7 @@ end
             z[i] = @.. z[i] - dw[i]
         end
 
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw))
             cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
             success = true
             break
@@ -2890,7 +2890,7 @@ end
             @.. z[i] = z[i] - dw[i]
         end
 
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw))
             cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
             success = true
             break
