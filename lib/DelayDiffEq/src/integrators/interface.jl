@@ -249,12 +249,21 @@ end
 DiffEqBase.user_cache(integrator::DDEIntegrator) = user_cache(integrator.cache)
 DiffEqBase.u_cache(integrator::DDEIntegrator) = u_cache(integrator.cache)
 DiffEqBase.du_cache(integrator::DDEIntegrator) = du_cache(integrator.cache)
-DiffEqBase.full_cache(integrator::DDEIntegrator) = full_cache(integrator, integrator.cache)
-function DiffEqBase.full_cache(integrator::DDEIntegrator, cache)
-    if cache isa Union{OrdinaryDiffEqCore.CompositeCache, OrdinaryDiffEqCore.DefaultCache}
-        return full_cache(cache, integrator.alg)
+DiffEqBase.full_cache(integrator::DDEIntegrator) = dde_state_caches(integrator.cache, integrator.alg)
+
+# DelayDiffEq also supports Core releases without the algorithm-aware full_cache overloads.
+dde_state_caches(cache, alg) = full_cache(cache)
+
+function dde_state_caches(cache::OrdinaryDiffEqCore.CompositeCache, alg)
+    return Iterators.flatten(map(dde_state_caches, cache.caches, alg.algs))
+end
+
+function dde_state_caches(cache::OrdinaryDiffEqCore.DefaultCache, alg)
+    caches = ntuple(Val(6)) do i
+        OrdinaryDiffEqCore.init_ith_default_cache(cache, alg.algs, i)
+        getfield(cache, Symbol(:cache, i))
     end
-    return full_cache(cache)
+    return Iterators.flatten(map(dde_state_caches, caches, alg.algs))
 end
 
 # Each distinct array is visited once: buffers alias and `deleteat!`/`addat!` are not idempotent.
@@ -264,7 +273,7 @@ function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.c
     for c in Iterators.flatten(
             (
                 (integrator.u, integrator.uprev, integrator.uprev2, ode_integrator.u),
-                ode_integrator.k, integrator.k, full_cache(integrator, cache),
+                ode_integrator.k, integrator.k, dde_state_caches(cache, integrator.alg),
                 (integrator.fsalfirst, integrator.fsallast),
             )
         )
@@ -304,9 +313,23 @@ function fill_grown_step_history!(
 end
 
 function resize_solver_internals!(integrator::DDEIntegrator, cache, i)
-    OrdinaryDiffEqCore.resize_nlsolver!(integrator, cache, i)
+    if cache === integrator.cache && isdefined(cache, :nlsolver)
+        # Older NonlinearSolve releases provide only the top-level hook.
+        OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
+    else
+        resize_dde_nlsolver!(integrator, cache, i)
+    end
     OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
     resize_fpsolver!(integrator, i)
+    return nothing
+end
+
+function resize_dde_nlsolver!(integrator, cache, i)
+    isdefined(cache, :nlsolver) || return nothing
+    nlsolver = cache.nlsolver
+    for solver in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
+        resize!(solver, integrator, i)
+    end
     return nothing
 end
 
@@ -326,6 +349,7 @@ DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache, i) = nothing
 
 function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
     for subcache in cache.caches
+        resize_dde_nlsolver!(integrator, subcache, i)
         resize_non_user_cache!(integrator, subcache, i)
     end
     return nothing
@@ -335,7 +359,9 @@ function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::Ord
     for k in 1:6
         name = Symbol(:cache, k)
         isdefined(cache, name) || continue
-        resize_non_user_cache!(integrator, getfield(cache, name), i)
+        subcache = getfield(cache, name)
+        resize_dde_nlsolver!(integrator, subcache, i)
+        resize_non_user_cache!(integrator, subcache, i)
     end
     return nothing
 end

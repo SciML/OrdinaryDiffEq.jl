@@ -142,6 +142,25 @@ end
     end
 end
 
+@testset "Trapezoid advances an enlarged state after $op" for op in (:resize, :append, :append_value)
+    f!(du, u, h, p, t) = (du .= -u; nothing)
+    dt = 1 / 64
+    prob = DDEProblem(f!, [1.0, 2.0], (p, t) -> [1.0, 2.0], (0.0, 16dt))
+    integ = init(prob, MethodOfSteps(Trapezoid()); dt, adaptive = false)
+    step!(integ)
+    if op === :append_value
+        addat!(integ, 3:3, 3.0)
+    else
+        op === :resize ? resize!(integ, 3) : addat!(integ, 3:3)
+        integ.u[3] = integ.uprev[3] = 3.0
+        u_modified!(integ, true)
+    end
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    factor = (1 - dt / 2) / (1 + dt / 2)
+    @test integ.u ≈ [factor^16, 2 * factor^16, 3 * factor^15] rtol = 1.0e-8
+end
+
 @testset "composite Rosenbrock resize keeps each differentiation backend" begin
     f!(du, u, h, p, t) = (du .= -u; nothing)
     alg = CompositeAlgorithm((Rodas5P(autodiff = AutoForwardDiff()), Rodas5P(autodiff = AutoFiniteDiff())), integ -> 1)
