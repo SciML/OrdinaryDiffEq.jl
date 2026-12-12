@@ -1,10 +1,14 @@
 const RK_WITH_SPECIAL_INTERPOLATIONS = Union{
     DP5ConstantCache, DP5Cache,
+    RKO65ConstantCache, RKO65Cache,
     OwrenZen3ConstantCache, OwrenZen3Cache,
     OwrenZen4ConstantCache, OwrenZen4Cache,
     OwrenZen5ConstantCache, OwrenZen5Cache,
     BS5ConstantCache, BS5Cache,
 }
+
+# Caches whose `k` holds the terms of Θ, Θ(1 - Θ), Θ²(1 - Θ) and Θ²(1 - Θ)²
+const DP5_FORM_CACHES = Union{DP5ConstantCache, DP5Cache, RKO65ConstantCache, RKO65Cache}
 
 function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
@@ -34,7 +38,7 @@ Hairer Norsett Wanner Solving Ordinary Differential Euations I - Nonstiff Proble
 end
 
 @muladd function _ode_interpolant(
-        Θ, dt, y₀, y₁, k, cache::DP5ConstantCache, idxs::Nothing,
+        Θ, dt, y₀, y₁, k, cache::Union{DP5ConstantCache, RKO65ConstantCache}, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @dp5pre0
@@ -42,7 +46,7 @@ end
 end
 
 @muladd function _ode_interpolant(
-        Θ, dt, y₀, y₁, k, cache::DP5Cache, idxs::Nothing,
+        Θ, dt, y₀, y₁, k, cache::Union{DP5Cache, RKO65Cache}, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @dp5pre0
@@ -52,7 +56,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @dp5pre0
@@ -64,7 +68,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @dp5pre0
@@ -76,7 +80,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @dp5pre0
@@ -97,7 +101,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @dp5pre1
@@ -106,7 +110,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @dp5pre1
@@ -116,7 +120,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @dp5pre1
@@ -127,7 +131,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @dp5pre1
@@ -145,7 +149,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @dp5pre2
@@ -157,7 +161,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @dp5pre2
@@ -169,7 +173,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @dp5pre2
@@ -183,7 +187,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @dp5pre2
@@ -202,7 +206,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @dp5pre3
@@ -211,7 +215,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @dp5pre3
@@ -220,7 +224,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @dp5pre3
@@ -230,7 +234,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @dp5pre3
@@ -244,7 +248,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @dp5pre4
@@ -253,7 +257,7 @@ end
 
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @dp5pre4
@@ -262,7 +266,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs::Nothing,
+        cache::DP5_FORM_CACHES, idxs::Nothing,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @dp5pre4
@@ -272,7 +276,7 @@ end
 
 @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
-        cache::Union{DP5ConstantCache, DP5Cache}, idxs,
+        cache::DP5_FORM_CACHES, idxs,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @dp5pre4
