@@ -1476,6 +1476,14 @@ function _ode_addsteps!(
             copyat_or_push!(k, 1, f(uprev, p, t))
             copyat_or_push!(k, 2, f(u, p, t + dt))
         end
+    elseif force_calc_end
+        if cache isa OrdinaryDiffEqMutableCache
+            rtmp = similar(u, eltype(eltype(k)))
+            f(rtmp, u, p, t + dt)
+            copyat_or_push!(k, 2, rtmp)
+        else
+            copyat_or_push!(k, 2, f(u, p, t + dt))
+        end
     end
     return nothing
 end
