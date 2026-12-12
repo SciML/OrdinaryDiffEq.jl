@@ -8,6 +8,7 @@ import OrdinaryDiffEqCore: perform_step!,
     isesdirk, issplit,
     only_diagonal_mass_matrix,
     ssp_coefficient, get_fsalfirstlast
+using OrdinaryDiffEqCore: step_end_time
 # OrdinaryDiffEqCore names used (called/referenced) but not extended here.
 using OrdinaryDiffEqCore: unwrap_alg,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
@@ -47,6 +48,14 @@ using CommonSolve: solve
 import ConstructionBase
 using Reexport: Reexport, @reexport
 @reexport using SciMLBase
+
+# Time of the stage at fraction `c` of the current step. A stage at the end of a step
+# that lands on a tstop is evaluated at the tstop itself, which `t + dt` can miss by
+# a rounding error.
+@inline function _stage_time(integrator, t, c, dt)
+    tstage = t + c * dt
+    return isone(c) ? oftype(tstage, step_end_time(integrator, tstage)) : tstage
+end
 
 include("algorithms.jl")
 include("alg_utils.jl")

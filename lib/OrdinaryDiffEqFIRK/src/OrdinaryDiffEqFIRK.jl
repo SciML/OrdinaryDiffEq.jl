@@ -19,6 +19,7 @@ import OrdinaryDiffEqCore: unwrap_alg,
     Convergence, FastConvergence, NLStatus,
     VerySlowConvergence, Divergence, get_new_W_γdt_cutoff,
     _is_identity_massmatrix
+using OrdinaryDiffEqCore: step_end_time
 import SciMLBase
 import SciMLBase: alg_order, isadaptive, _vec, _reshape, _unwrap_val, LinearAliasSpecifier,
     UDerivativeWrapper, UJacobianWrapper, value,
@@ -64,6 +65,14 @@ end
 
 using Reexport: @reexport
 @reexport using SciMLBase
+
+# Time of the stage at fraction `c` of the current step. A stage at the end of a step
+# that lands on a tstop is evaluated at the tstop itself, which `t + dt` can miss by
+# a rounding error.
+@inline function _stage_time(integrator, t, c, dt)
+    tstage = t + c * dt
+    return isone(c) ? oftype(tstage, step_end_time(integrator, tstage)) : tstage
+end
 
 include("algorithms.jl")
 include("alg_utils.jl")

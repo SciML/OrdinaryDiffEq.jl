@@ -15,6 +15,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order, isWmethod, isfsal, _unwrap_val,
     DerivativeOrderNotPossibleError, _fixup_ad,
     copyat_or_push!, DifferentialVarsUndefined, resize_J_W!,
     find_algebraic_vars_eqs, _diff_alg_vars
+using OrdinaryDiffEqCore: step_end_time
 import DiffEqBase: calculate_residuals, calculate_residuals!
 using MuladdMacro: MuladdMacro, @muladd
 using FastBroadcast: FastBroadcast, @..
@@ -132,6 +133,15 @@ function rosenbrock_docstring(
         description, name, "Rosenbrock-Wanner Method. ", references,
         keyword_default_description, keyword_default
     )
+end
+
+# Time of the stage at fraction `c` of the current step. A stage at the end of a step
+# that lands on a tstop is evaluated at the tstop itself, which `t + dt` can miss by
+# a rounding error. Some tableaus store an end node as `1` up to rounding (Rodas6P).
+@inline function _stage_time(integrator, t, c, dt)
+    tstage = t + c * dt
+    return abs(c - one(c)) < 1.0e-14 ? oftype(tstage, step_end_time(integrator, tstage)) :
+        tstage
 end
 
 include("algorithms.jl")

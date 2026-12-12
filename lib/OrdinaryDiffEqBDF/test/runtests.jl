@@ -39,6 +39,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "BDF PIDController Tests" include("bdf_pid_controller_tests.jl")
     @time @safetestset "BDF Resize Tests" include("resize_tests.jl")
     @time @safetestset "BDF Time Reversal Tests" include("bdf_time_reversal_tests.jl")
+    @time @safetestset "Tstop Stage Time Tests" include("tstop_stage_time_tests.jl")
     @time @safetestset "FBDF Time Filter Tests" include("fbdf_time_filter_tests.jl")
     @time @safetestset "FBDF Filter Regression Tests" include("fbdf_filter_regression_tests.jl")
     @time @safetestset "Nordsieck BDF Tests" include("nordsieck_tests.jl")
