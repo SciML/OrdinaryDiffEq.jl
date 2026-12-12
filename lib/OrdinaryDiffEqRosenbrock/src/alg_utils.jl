@@ -39,7 +39,9 @@ alg_order(alg::Rodas6P) = 6
 alg_order(alg::HybridExplicitImplicitRK) = alg.order
 
 alg_adaptive_order(alg::Rosenbrock32) = 2
-alg_adaptive_order(alg::Rosenbrock23) = 3
+alg_adaptive_order(alg::Rosenbrock23) = 2
+alg_adaptive_order(alg::ROS34PW3) = 2
+alg_adaptive_order(alg::Scholz4_7) = 1
 
 isWmethod(alg::Rodas23W) = true
 isWmethod(alg::Rosenbrock23) = true

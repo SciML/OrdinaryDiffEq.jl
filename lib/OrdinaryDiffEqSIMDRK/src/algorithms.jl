@@ -1,3 +1,20 @@
+"""
+    MER5v2(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Fifth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct MER5v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -16,6 +33,23 @@ function MER5v2(;
 end
 
 
+"""
+    MER6v2(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Sixth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct MER6v2{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -34,6 +68,23 @@ function MER6v2(;
 end
 
 
+"""
+    RK6v4(; stage_limiter! = trivial_limiter!, step_limiter! = trivial_limiter!, thread = Serial())
+
+Sixth-order explicit Runge-Kutta method optimized for SIMD execution.
+
+Only out-of-place problems are supported: use a scalar problem or an `ODEProblem` whose
+derivative function has the form `f(u, p, t)`. In-place derivative functions of the form
+`f!(du, u, p, t)` do not have a cache implementation.
+
+# Keywords
+
+  - `step_limiter!`: deprecated algorithm-level step limiter. Prefer the `step_limiter`
+    keyword to `solve` or `init`.
+  - `stage_limiter!`: deprecated constructor field retained for compatibility; these
+    methods do not apply stage limiters.
+  - `thread`: FastBroadcast threading mode.
+"""
 struct RK6v4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
