@@ -30,7 +30,9 @@ prob = ODEProblem(
 
 sol = solve(prob, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
-sol = solve(prob, Rosenbrock23(), abstol = 1.0e-8, reltol = 1.0e-8)
+# Rosenbrock23 controls an O(dt^3) local estimate. Its O(dt^2) global error
+# scales like tol^(2/3) here, so request 1e-10 to meet the saved-point RMS bound.
+sol = solve(prob, Rosenbrock23(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
 sol = solve(prob, Rodas4(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
