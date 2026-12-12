@@ -64,7 +64,7 @@ function initialize!(
         # error-test rejection only reassembles `W` from the stored `J`.
         new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
-        new_w = new_jac ||
+        new_w = new_jac || nlsolver.refactorize_W ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
             (errorfail(integrator) && !(W_γdt ≈ dtgamma))
         if new_w
@@ -199,7 +199,7 @@ function initialize!(
             # stages run at the `γΔt` `W` was just assembled at.
             cutoff = is_split_W(cache.W) ? zero(dtgamma) :
                 oftype(dtgamma, alg.new_W_dt_cutoff)
-            new_w = new_jac ||
+            new_w = new_jac || nlsolver.refactorize_W ||
                 abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
                 (errorfail(integrator) && !(W_γdt ≈ dtgamma))
             if new_w
