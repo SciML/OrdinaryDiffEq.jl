@@ -248,6 +248,118 @@ end
     return
 end
 
+function _dfbdf_residual_within_abstol(integrator, resid, t)
+    (; abstol, internalnorm) = integrator.opts
+    if abstol isa Number
+        return internalnorm(resid, t) <= abstol
+    else
+        return internalnorm(resid ./ abstol, t) <= 1
+    end
+end
+
+_dfbdf_all_differential(vars) = vars !== nothing && all(vars)
+
+function _dfbdf_check_callback_startup(integrator, cache, max_order)
+    return cache.iters_from_event <= max_order && !isempty(integrator.opts.callback) &&
+        isnewton(cache.nlsolver)
+end
+
+_dfbdf_residual(integrator, ::DFBDFConstantCache, du, u, t) =
+    integrator.f(du, u, integrator.p, t)
+
+function _dfbdf_residual(integrator, cache::DFBDFCache, du, u, t)
+    integrator.f(cache.tmp, du, u, integrator.p, t)
+    return cache.tmp
+end
+
+function _dfbdf_consistent(integrator, cache, du, u, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return _dfbdf_residual_within_abstol(integrator, _dfbdf_residual(integrator, cache, du, u, t), t)
+end
+
+# A residual that one-ulp changes of the arguments already move past the threshold cannot
+# be brought below it by further iterations or a smaller `dt`.
+function _dfbdf_attainable(integrator, cache, du, u, t)
+    ε = eps(float(one(constvalue(eltype(u)))))
+    resid = copy(_dfbdf_residual(integrator, cache, du, u, t))
+    shifted = _dfbdf_residual(integrator, cache, (1 + ε) * du, (1 - ε) * u, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
+    return _dfbdf_residual_within_abstol(integrator, shifted - resid, t)
+end
+
+# Bounded so that a residual noisier than `_dfbdf_attainable` detects cannot exhaust `dt`.
+function _dfbdf_reject_inconsistent!(integrator, cache)
+    integrator.opts.adaptive && cache.consfailcnt < 10 || return false
+    integrator.force_stepfail = true
+    integrator.stats.nnonlinconvfail += 1
+    return true
+end
+
+function _dfbdf_refine_callback_candidate!(integrator, cache)
+    (; nlsolver) = cache
+    γW = nlsolver.γ * integrator.dt / nlsolver.α
+    update_W!(nlsolver, integrator, cache, γW, false, (true, true))
+    # The first Newton iteration passes the refreshed matrix to the linear solver.
+    nlsolver.iter = 1
+    ndz = compute_step!(nlsolver, integrator, γW)
+    integrator.stats.nnonliniter += 1
+    if !isfinite(ndz)
+        integrator.force_stepfail = true
+        integrator.stats.nnonlinconvfail += 1
+        return false
+    end
+    OrdinaryDiffEqCore.apply_step!(nlsolver, integrator)
+    return true
+end
+
+
+_dfbdf_nonzero_columns(J::Number, du) = !iszero(J)
+
+function _dfbdf_nonzero_columns(J, du)
+    # A matrix-vector product keeps sparse and banded Jacobians O(nnz).
+    colsum = transpose(abs.(J)) * fill!(similar(vec(du), real(eltype(J))), true)
+    return .!iszero.(colsum)
+end
+
+# `dt * duprev` for the states whose derivative enters `f`; the others keep their accepted
+# value, which keeps the solve on the current algebraic branch. Overwrites `nlsolver.tmp`.
+function _dfbdf_start_increment(integrator, cache)
+    (; dt, duprev, uprev, differential_vars) = integrator
+    increment = @.. broadcast = false dt * duprev
+    if differential_vars !== nothing
+        return @.. broadcast = false ifelse(differential_vars, increment, zero(increment))
+    end
+    (; nlsolver) = cache
+    nlsolver.tmp = increment
+    update_W!(nlsolver, integrator, cache, dt, false, (true, true))
+    differential = _dfbdf_nonzero_columns(nlsolver.cache.dae_jacobians.J_du, duprev)
+    uprev isa Number && return ifelse(differential, increment, zero(increment))
+    return ArrayInterface.restructure(
+        uprev, ifelse.(differential, vec(increment), zero(eltype(increment)))
+    )
+end
+
+# With the BDF state as the base, z is the trapezoidal correction to that state.
+function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFConstantCache, u, z)
+    (; nlsolver) = cache
+    cache.u₀ = u
+    nlsolver.tmp = @.. broadcast = false (nlsolver.tmp + z) - (integrator.dt / 2) * integrator.duprev
+    nlsolver.z = zero(nlsolver.z)
+    nlsolver.γ = 1 // 2
+    markfirststage!(nlsolver)
+    return nlsolve!(nlsolver, integrator, cache)
+end
+
+function _dfbdf_trapezoid_correction!(integrator, cache::DFBDFCache, u, z)
+    (; nlsolver) = cache
+    @.. broadcast = false cache.u₀ = u
+    @.. broadcast = false nlsolver.tmp = (nlsolver.tmp + z) - (integrator.dt / 2) * integrator.duprev
+    @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
+    nlsolver.γ = 1 // 2
+    markfirststage!(nlsolver)
+    return nlsolve!(nlsolver, integrator, cache)
+end
+
 function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {max_order}
     integrator.kshortsize = max_order + 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -273,6 +385,19 @@ function perform_step!(
         integrator, cache::DFBDFConstantCache{max_order},
         repeat_step = false
     ) where {max_order}
+    # History is stored at the committed times fl(t + dt): step by that increment.
+    dt = integrator.dt
+    integrator.dt = (integrator.t + dt) - integrator.t
+    _dfbdf_perform_step!(integrator, cache, repeat_step)
+    integrator.dt = dt
+    return nothing
+end
+
+function _dfbdf_perform_step!(
+        integrator, cache::DFBDFConstantCache{max_order},
+        repeat_step
+    ) where {max_order}
+    reinitFBDF!(integrator, cache)
     (;
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
@@ -280,13 +405,17 @@ function perform_step!(
     (; t, dt, u, f, p, uprev) = integrator
 
     k = order
-    reinitFBDF!(integrator, cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
     pred_thetas = Vector{typeof(t)}(undef, n_pred)
-    cache.u₀ = zero(u)
+    start_increment = zero(u)
+    cold_start = false
+    if iters_from_event == 0
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        cold_start = _dfbdf_residual_within_abstol(integrator, f(integrator.duprev, uprev, p, t), t)
+    end
     if iters_from_event >= 1
         for j in 1:n_pred
             pred_thetas[j] = (ts[j] - t) / dt
@@ -331,14 +460,35 @@ function perform_step!(
         end
     end
 
-    nlsolver.tmp = tmp + cache.u₀
-    nlsolver.z = zero(nlsolver.z)
     nlsolver.γ = bdf_coeffs[k, 1]
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
+    if cold_start && isnewton(nlsolver)
+        start_increment = _dfbdf_start_increment(integrator, cache)
+        cache.u₀ = uprev + start_increment
+    end
+    nlsolver.tmp = tmp + cache.u₀
+    nlsolver.z = zero(nlsolver.z)
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     u = z + cache.u₀
+    du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
+    if _dfbdf_check_callback_startup(integrator, cache, max_order)
+        tstep = t + dt
+        refinements = 0
+        while !_dfbdf_consistent(integrator, cache, du, u, tstep)
+            refinements > 0 && !_dfbdf_attainable(integrator, cache, du, u, tstep) && break
+            if refinements == nlsolver.maxiters
+                _dfbdf_reject_inconsistent!(integrator, cache) && return
+                break
+            end
+            _dfbdf_refine_callback_candidate!(integrator, cache) || return
+            z = nlsolver.z
+            u = z + cache.u₀
+            du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
+            refinements += 1
+        end
+    end
 
     for j in 2:k
         r[j] = (1 - j)
@@ -348,8 +498,18 @@ function perform_step!(
     end
 
     terkp1 = z
-    for j in 1:(k + 1)
-        terkp1 *= j * dt / (t + dt - ts[j])
+    if cold_start && integrator.opts.adaptive
+        if _dfbdf_all_differential(integrator.differential_vars)
+            terkp1 = @.. broadcast = false (z + start_increment) - dt * integrator.duprev
+        else
+            correction = _dfbdf_trapezoid_correction!(integrator, cache, u, z)
+            nlsolvefail(nlsolver) && return
+            terkp1 = -2 * correction
+        end
+    elseif !cold_start
+        for j in 1:(k + 1)
+            terkp1 *= j * dt / (t + dt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)
@@ -406,8 +566,7 @@ function perform_step!(
         end
     end
     integrator.u = u
-    integrator.fsallast = integrator.du = (nlsolver.α * z + nlsolver.tmp) *
-        inv(nlsolver.γ * dt)
+    integrator.fsallast = integrator.du = du
     if integrator.opts.calck
         # Store dense output: resample Lagrange interpolant at Chebyshev nodes
         n = min(k + 1, max_order + 1)
@@ -448,19 +607,36 @@ function perform_step!(
         integrator, cache::DFBDFCache{max_order},
         repeat_step = false
     ) where {max_order}
+    dt = integrator.dt
+    integrator.dt = (integrator.t + dt) - integrator.t
+    _dfbdf_perform_step!(integrator, cache, repeat_step)
+    integrator.dt = dt
+    return nothing
+end
+
+function _dfbdf_perform_step!(
+        integrator, cache::DFBDFCache{max_order},
+        repeat_step
+    ) where {max_order}
+    reinitFBDF!(integrator, cache)
     (;
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
-    reinitFBDF!(integrator, cache)
     k = order
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
-    @.. broadcast = false u₀ = zero(u)
+    @.. broadcast = false terkp1_tmp = zero(eltype(u))
+    cold_start = false
+    if cache.iters_from_event == 0
+        f(tmp, integrator.duprev, uprev, p, t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        cold_start = _dfbdf_residual_within_abstol(integrator, tmp, t)
+    end
     if cache.iters_from_event >= 1
         for j in 1:n_pred
             equi_ts[j] = (ts[j] - t) / dt
@@ -486,14 +662,39 @@ function perform_step!(
         @.. broadcast = false tmp += u_corrector[i] * bdf_coeffs[k, i + 2]
     end
 
-    @.. broadcast = false nlsolver.tmp = tmp + u₀
-    @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
     nlsolver.γ = bdf_coeffs[k, 1]
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
+    if cold_start && isnewton(nlsolver)
+        copyto!(terkp1_tmp, _dfbdf_start_increment(integrator, cache))
+        @.. broadcast = false u₀ = uprev + terkp1_tmp
+    end
+    @.. broadcast = false nlsolver.tmp = tmp + u₀
+    @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
     @.. broadcast = false u = z + u₀
+    @.. broadcast = false integrator.fsallast = integrator.du = (
+        nlsolver.α * z + nlsolver.tmp
+    ) * inv(nlsolver.γ * dt)
+    if _dfbdf_check_callback_startup(integrator, cache, max_order)
+        tstep = t + dt
+        refinements = 0
+        while !_dfbdf_consistent(integrator, cache, integrator.du, u, tstep)
+            refinements > 0 &&
+                !_dfbdf_attainable(integrator, cache, integrator.du, u, tstep) && break
+            if refinements == nlsolver.maxiters
+                _dfbdf_reject_inconsistent!(integrator, cache) && return
+                break
+            end
+            _dfbdf_refine_callback_candidate!(integrator, cache) || return
+            @.. broadcast = false u = z + u₀
+            @.. broadcast = false integrator.fsallast = integrator.du = (
+                nlsolver.α * z + nlsolver.tmp
+            ) * inv(nlsolver.γ * dt)
+            refinements += 1
+        end
+    end
 
     for j in 2:k
         r[j] = (1 - j)
@@ -502,9 +703,20 @@ function perform_step!(
         end
     end
 
-    @.. broadcast = false terkp1_tmp = z
-    for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
+    @.. broadcast = false terkp1_tmp += z
+    if cold_start && integrator.opts.adaptive
+        if _dfbdf_all_differential(integrator.differential_vars)
+            @.. broadcast = false terkp1_tmp -= dt * integrator.duprev
+        else
+            correction = _dfbdf_trapezoid_correction!(integrator, cache, u, z)
+            @.. broadcast = false u = u₀
+            nlsolvefail(nlsolver) && return
+            @.. broadcast = false terkp1_tmp = -2 * correction
+        end
+    elseif !cold_start
+        for j in 1:(k + 1)
+            @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)
@@ -559,11 +771,6 @@ function perform_step!(
             cache.terkp1 = zero(cache.terkp1)
         end
     end
-    @.. broadcast = false integrator.fsallast = integrator.du = (
-        nlsolver.α * z +
-            nlsolver.tmp
-    ) *
-        inv(nlsolver.γ * dt)
     if integrator.opts.calck
         # Store dense output: resample Lagrange interpolant at Chebyshev nodes.
         # Use _resample_at_chebyshev_direct_iip! to read from u and u_history

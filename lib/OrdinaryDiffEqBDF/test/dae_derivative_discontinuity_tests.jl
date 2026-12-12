@@ -92,19 +92,41 @@ step!(int4)
     step!(int6)
     @test int6.u[1] + int6.u[2] + int6.u[3] ≈ 1.0 atol = 1.0e-10
 
-    # Callback path after the first step still reinitializes (and must not
-    # double-count in the following loopheader!).
-    counter3 = CountingInit(DiffEqBase.CheckInit(), Ref(0))
-    fired = Ref(false)
-    condition3(u, t, integrator) = fired[]  # arm after first step
-    affect3!(integrator) = (integrator.u .= integrator.u)
-    cb3 = DiscreteCallback(condition3, affect3!)
-    int7 = init(prob2, DFBDF(), initializealg = counter3, callback = cb3)
-    step!(int7)  # no callback fire yet
-    count_before_fire = counter3.count[]
-    fired[] = true
-    step!(int7)  # callback fires → exactly one initialize_dae!
-    @test counter3.count[] == count_before_fire + 1
-    step!(int7)  # fires again on next accept → +1 more, not +2 from loopheader
-    @test counter3.count[] == count_before_fire + 2
+    function f_oop(du, u, p, t)
+        out = similar(u, promote_type(eltype(du), eltype(u)))
+        f(out, du, u, p, t)
+        return out
+    end
+    prob2_oop = DAEProblem(f_oop, du₀, u₀, prob2.tspan; differential_vars = prob2.differential_vars)
+    for problem in (prob2, prob2_oop), initalg in (DiffEqBase.CheckInit(), BrownFullBasicInit())
+        counter3 = CountingInit(initalg, Ref(0))
+        fired = Ref(false)
+        condition3(u, t, integrator) = fired[]  # arm after first step
+        affect3!(integrator) = (integrator.u .= integrator.u)
+        cb3 = DiscreteCallback(condition3, affect3!)
+        int7 = init(problem, DFBDF(), initializealg = counter3, callback = cb3)
+        step!(int7)  # no callback fire yet
+        count_before_fire = counter3.count[]
+        fired[] = true
+        for i in 1:2
+            tprev = int7.t
+            step!(int7)
+            @test int7.t > tprev
+            @test counter3.count[] == count_before_fire + i
+        end
+    end
+
+    for problem in (prob2, prob2_oop)
+        calls = Ref(0)
+        cb4 = DiscreteCallback((u, t, integrator) -> t == 2.0e-4, integrator -> (calls[] += 1))
+        int8 = init(
+            problem, DFBDF(); initializealg = DiffEqBase.CheckInit(), callback = cb4,
+            tstops = [2.0e-4]
+        )
+        for _ in 1:100
+            step!(int8)
+            int8.t >= 2.0e-4 && break
+        end
+        @test calls[] == 1
+    end
 end

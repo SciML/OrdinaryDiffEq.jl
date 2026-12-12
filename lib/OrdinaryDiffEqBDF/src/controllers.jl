@@ -519,7 +519,8 @@ function choose_order!(
     (; atmp, ts_tmp, terkm2, terkm1, terk, terkp1, terk_tmp, u_history, fd_weights) = cache
     k = cache.order
     # Use CVODE-style qwait countdown: only consider order increase when qwait reaches 0
-    if k < max_order && cache.qwait == 0 &&
+    if k < max_order && OrdinaryDiffEqCore.get_EEst(integrator) <= 1 &&
+            cache.qwait == 0 &&
             (
             (k == 1 && terk > terkp1) ||
                 (k == 2 && terkm1 > terk > terkp1) ||
@@ -560,7 +561,8 @@ function choose_order!(
     (; t, dt, u, uprev) = integrator
     (; ts_tmp, terkm2, terkm1, terk, terkp1, u_history, fd_weights) = cache
     k = cache.order
-    if k < max_order && cache.qwait == 0 &&
+    if k < max_order && OrdinaryDiffEqCore.get_EEst(integrator) <= 1 &&
+            cache.qwait == 0 &&
             (
             (k == 1 && terk > terkp1) ||
                 (k == 2 && terkm1 > terk > terkp1) ||
