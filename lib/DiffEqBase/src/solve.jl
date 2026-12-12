@@ -130,17 +130,17 @@ end
 
 _solver_owns_erase_callbacks(alg) = :erase_callbacks in solver_specific_kwargs(alg)
 
+function _callback_erasure_option(prob, kwargs)
+    value = get(kwargs, :erase_callbacks, nothing)
+    if value === nothing && has_kwargs(prob)
+        return get(prob.kwargs, :erase_callbacks, nothing)
+    end
+    return value
+end
+
 function _explicit_callback_erasure(prob, kwargs, alg)
     _solver_owns_erase_callbacks(alg) && return nothing
-    if haskey(kwargs, :erase_callbacks)
-        kw_val = _resolve_erase_callbacks_value(kwargs[:erase_callbacks])
-        kw_val !== nothing && return kw_val
-    end
-    if has_kwargs(prob) && haskey(prob.kwargs, :erase_callbacks)
-        prob_val = _resolve_erase_callbacks_value(prob.kwargs[:erase_callbacks])
-        prob_val !== nothing && return prob_val
-    end
-    return nothing
+    return _resolve_erase_callbacks_value(_callback_erasure_option(prob, kwargs))
 end
 
 function _callback_erasure_enabled(prob, kwargs, alg)
@@ -832,10 +832,12 @@ function _prepare_alg_and_problem(prob, alg, u0, p; kwargs...)
         return concrete, prepare_alg(alg, concrete.u0, concrete.p, concrete)
     end
     concrete = get_concrete_problem(prob, isadapt; alg, u0, p, kwargs..., defer_callback_erasure = Val(true))
-    prepared = prepare_alg(alg, concrete.u0, concrete.p, concrete)
-    if _callback_erasure_enabled(concrete, kwargs, prepared)
+    # A raw false leaves callback erasure to the keyword merge with the prepared algorithm.
+    if _callback_erasure_option(concrete, kwargs) !== false
         concrete = _erase_problem_callback_types(concrete)
     end
+    prepared = prepare_alg(alg, concrete.u0, concrete.p, concrete)
+    _explicit_callback_erasure(concrete, kwargs, prepared)
     return concrete, prepared
 end
 
