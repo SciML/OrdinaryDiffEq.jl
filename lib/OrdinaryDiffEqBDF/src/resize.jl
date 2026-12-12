@@ -19,8 +19,8 @@ function resize_non_user_cache!(
         integrator::OrdinaryDiffEqCore.ODEIntegrator,
         cache::FBDFCache, i::Int
     )
-    resize!(integrator.u, i)
-    resize!(integrator.uprev, i)
+    # The Jacobian and history rebuild need the resized state buffers.
+    length(integrator.u) == length(integrator.uprev) == i || return nothing
     resize_nlsolver!(integrator, cache, i)
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)

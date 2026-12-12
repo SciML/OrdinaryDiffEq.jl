@@ -160,6 +160,17 @@ end
     @test integ.u == [1.0, 1.0]
 end
 
+@testset "FBDF non-user cache resizing leaves state buffers intact" for alg in (FBDF(), DefaultODEAlgorithm(stiffalgfirst = true))
+    u0 = ones(52)
+    integ = init(ODEProblem(decay!, u0, (0.0, 0.01), 2000.0), alg)
+    resize_non_user_cache!(integ, 53)
+    @test integ.u == integ.uprev == u0
+    @test length(integ.fsalfirst) == length(u0)
+    step!(integ)
+    @test integ.t > 0
+    @test integ.u ≈ fill(exp(-2000 * integ.t), length(u0)) rtol = 1.0e-3
+end
+
 function default_fbdf_integrator(n)
     p = fill(0.5, n + 2)
     p[(end - 1):end] .= 2000.0
