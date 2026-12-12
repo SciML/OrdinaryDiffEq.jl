@@ -115,4 +115,18 @@ step!(int4)
             @test counter3.count[] == count_before_fire + i
         end
     end
+
+    for problem in (prob2, prob2_oop)
+        calls = Ref(0)
+        cb4 = DiscreteCallback((u, t, integrator) -> t == 2.0e-4, integrator -> (calls[] += 1))
+        int8 = init(
+            problem, DFBDF(); initializealg = DiffEqBase.CheckInit(), callback = cb4,
+            tstops = [2.0e-4]
+        )
+        for _ in 1:100
+            step!(int8)
+            int8.t >= 2.0e-4 && break
+        end
+        @test calls[] == 1
+    end
 end

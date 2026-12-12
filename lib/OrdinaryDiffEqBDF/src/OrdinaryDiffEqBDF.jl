@@ -27,7 +27,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     get_fsalfirstlast, generic_solver_docstring, _fixup_ad,
     _ode_interpolant, _ode_interpolant!, has_stiff_interpolation,
     _ode_addsteps!, DerivativeOrderNotPossibleError, set_discontinuity,
-    DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!, get_W,
+    DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
@@ -56,12 +56,12 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!, compute_step!
-using OrdinaryDiffEqDifferentiation: update_W!, issuccess_W
+using OrdinaryDiffEqDifferentiation: update_W!
 import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport
 import SciMLBase
-using SciMLBase: DAEFunction, DAEProblem, LinearProblem, ODEProblem, ODEFunction,
+using SciMLBase: DAEFunction, DAEProblem, ODEProblem, ODEFunction,
     derivative_discontinuity!, solve
 @reexport using SciMLBase
 

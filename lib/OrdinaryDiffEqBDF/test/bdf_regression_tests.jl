@@ -474,23 +474,77 @@ end
     end
 end
 
-@testset "DFBDF startup error after a domain rejection (#4791)" begin
-    a = 1.0e-11
-    tol = 1.0e-6
-    fiip = (out, du, u, p, t) -> (out[1] = du[1] - a * t; nothing)
-    foop = (du, u, p, t) -> [du[1] - a * t]
-    for f in (fiip, foop)
-        prob = DAEProblem(f, [0.0], [0.0], (0.0, 2.0))
-        integ = init(
-            prob, DFBDF(); dt = 1.0, abstol = tol, reltol = tol,
-            initializealg = CheckInit(), isoutofdomain = (u, p, t) -> t > 0.75
+@testset "DFBDF startup keeps the branch of a coupled constraint" begin
+    b(x, t) = 1 - 2 * (1 - t) * x
+    three_roots(du, u, p, t) = [du[1] - 1, (u[2] - b(u[1], t)) * u[2] * (u[2] + 1)]
+    two_roots(du, u, p, t) = [du[1] - 1, (u[2] - b(u[1], t)) * (u[2] + 1)]
+    for alg in (DFBDF(), DFBDF(autodiff = AutoFiniteDiff())),
+            residual in (three_roots, two_roots), inplace in (true, false),
+            differential_vars in ([true, false], nothing)
+        residual!(out, du, u, p, t) = copyto!(out, residual(du, u, p, t))
+        prob = DAEProblem(
+            inplace ? residual! : residual, [1.0, -2.0], [0.0, 1.0], (0.0, 2.0);
+            differential_vars
         )
+        integ = init(prob, alg; dt = 1.0, initializealg = CheckInit())
         step!(integ)
-        h = integ.t
-        @test integ.stats.nreject == 1
-        @test integ.u[1] ≈ a * h^2
-        weight = tol + tol * abs(integ.u[1])
-        @test OrdinaryDiffEqCore.get_EEst(integ) ≈ (a * h^2 / 2) / weight
+        @test integ.u[2] > 0
+        @test integ.u[2] ≈ b(integ.u[1], integ.t) atol = 1.001e-3
+    end
+end
+
+@testset "DFBDF startup with componentwise reltol" begin
+    decay(du, u, p, t) = [du[1] + u[1], u[2] - 1]
+    decay!(out, du, u, p, t) = copyto!(out, decay(du, u, p, t))
+    for f in (decay!, decay)
+        prob = DAEProblem(f, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0))
+        sol = solve(
+            prob, DFBDF(); abstol = 1.0e-8, reltol = [1.0e-6, 2.0e-6],
+            initializealg = CheckInit()
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][1] ≈ exp(-1) rtol = 1.0e-4
+        @test sol.u[end][2] ≈ 1.0 atol = 1.0e-6
+    end
+end
+
+@testset "DFBDF startup meets CheckInit between callbacks" begin
+    stiff(du, u, p, t) = [du[1] + exp(u[1]) - 1]
+    stiff!(out, du, u, p, t) = copyto!(out, stiff(du, u, p, t))
+    abstol = 1.0e-6
+    for f in (stiff!, stiff)
+        prob = DAEProblem(f, [1 - exp(2.0)], [2.0], (0.0, 10.0))
+        cb = DiscreteCallback((u, t, integrator) -> true, integrator -> nothing)
+        integ = init(
+            prob, DFBDF(); dt = 0.3, abstol, reltol = 0.1, callback = cb,
+            initializealg = CheckInit()
+        )
+        for _ in 1:4
+            step!(integ)
+            @test abs(only(stiff(get_du(integ), integ.u, nothing, integ.t))) <= abstol
+        end
+    end
+end
+
+@testset "DFBDF startup error after a domain rejection (#4791)" begin
+    tol = 1.0e-6
+    for a in (1.0e-11, 10^-5.7)
+        fiip = (out, du, u, p, t) -> (out[1] = du[1] - a * t; nothing)
+        foop = (du, u, p, t) -> [du[1] - a * t]
+        for f in (fiip, foop)
+            prob = DAEProblem(f, [0.0], [0.0], (0.0, 2.0))
+            integ = init(
+                prob, DFBDF(); dt = 1.0, abstol = tol, reltol = tol,
+                initializealg = CheckInit(), isoutofdomain = (u, p, t) -> t > 0.75
+            )
+            step!(integ)
+            h = integ.t
+            @test integ.stats.nreject == 1
+            @test integ.stats.nnonlinconvfail == 0
+            @test integ.u[1] ≈ a * h^2
+            weight = tol + tol * abs(integ.u[1])
+            @test OrdinaryDiffEqCore.get_EEst(integ) ≈ (a * h^2 / 2) / weight
+        end
     end
 end
 
