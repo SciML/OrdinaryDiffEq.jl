@@ -241,18 +241,21 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
 
     config = jac_config[1]
     backend = gpu_safe_autodiff(alg_autodiff(alg), x)
-    # Resizing a ForwardDiff preparation keeps its original chunk type.
+    # Keep the temporary preparation out of the ordinary Jacobian call.
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        backend = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
-        if f isa UJacobianWrapper
-            f = SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)
-        end
-        config = DI.prepare_jacobian(f, fx, backend, x; strict = Val(false))
+        smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+        wrapped = f isa UJacobianWrapper ?
+            (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
+        resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
+        return evaluate_jacobian!(wrapped, fx, J, resized, smaller, x, integrator.iter)
     end
+    return evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
+end
 
-    if integrator.iter == 1
+function evaluate_jacobian!(f, fx, J, config, backend, x, iter)
+    if iter == 1
         try
             DI.jacobian!(f, fx, J, config, backend, x)
         catch e
@@ -261,7 +264,6 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     else
         DI.jacobian!(f, fx, J, config, backend, x)
     end
-
     return nothing
 end
 
