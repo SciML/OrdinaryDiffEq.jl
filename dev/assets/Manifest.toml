@@ -421,10 +421,10 @@ weakdeps = ["OrdinaryDiffEqCore"]
 
 [[deps.DiffEqNoiseProcess]]
 deps = ["CommonSolve", "DiffEqBase", "Distributions", "GPUArraysCore", "LinearAlgebra", "Markdown", "PoissonRandom", "PrecompileTools", "QuadGK", "Random", "RecipesBase", "RecursiveArrayTools", "ResettableStacks", "SciMLBase", "StaticArraysCore", "Statistics"]
-git-tree-sha1 = "891caab6046d57486f779b529bfbfebcdeada50a"
+git-tree-sha1 = "eb83cea5da3e365bb7847d2961e5370b21d58795"
 registries = "General"
 uuid = "77a26b50-5914-5dd7-bc55-306e6241c503"
-version = "5.36.5"
+version = "5.36.6"
 
     [deps.DiffEqNoiseProcess.extensions]
     DiffEqNoiseProcessOptimExt = "Optim"
@@ -623,10 +623,10 @@ version = "0.10.16"
 
 [[deps.FastBroadcast]]
 deps = ["ArrayInterface", "LinearAlgebra", "PrecompileTools"]
-git-tree-sha1 = "093bf5e9ea63b36032240033ec2f149088fc0926"
+git-tree-sha1 = "3718c5f08f0e328bb23a5d69fc9d7a07e1fbf7d3"
 registries = "General"
 uuid = "7034ab61-46d4-4ed7-9d0f-46aef9175898"
-version = "1.5.1"
+version = "1.5.2"
 
     [deps.FastBroadcast.extensions]
     FastBroadcastPolyesterExt = "Polyester"
