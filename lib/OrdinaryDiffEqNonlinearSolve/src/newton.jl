@@ -1039,10 +1039,15 @@ function relax!(
             ndz = opts.internalnorm(atmp, t)
             return ndz
         end
+        α0 = one(eltype(ustep))
+        full_merit = Ref{Any}(nothing)
         function ϕ(α)
             local z = @.. atmp = nlsolver.z - dz * α
-            res = resid(z)
-            return res
+            merit = resid(z)
+            if α == α0
+                full_merit[] = merit
+            end
+            return merit
         end
         function dϕ(α)
             ϵ = sqrt(eps())
@@ -1055,10 +1060,22 @@ function relax!(
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        α0 = one(eltype(ustep))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        @.. dz = dz * α
+        step_size, merit = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        full = full_merit[]
+        if full isa Real && isfinite(full) && merit isa Real &&
+                (!isfinite(merit) || full < merit)
+            step_size = α0
+        end
+        @.. dz = dz * step_size
+
+        # The Newton convergence norm scales the correction at the current iterate.
+        if isdae
+            _uprev = get_dae_uprev(integrator, uprev)
+            @.. ustep = _uprev + z
+        else
+            compute_ustep!(ustep, tmp, γ, z, method)
+        end
         return dz
     end
 end
