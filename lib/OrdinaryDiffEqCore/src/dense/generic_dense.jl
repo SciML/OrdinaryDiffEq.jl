@@ -159,6 +159,13 @@ that compute their method-specific extra `k` stages on demand.
         integrator, f = integrator.f, always_calc_begin = false,
         allow_calc_end = true, force_calc_end = false
     )
+    return addsteps_with_cache!(integrator, f, always_calc_begin, allow_calc_end, force_calc_end)
+end
+
+@inline function addsteps_with_cache!(
+        integrator, f, always_calc_begin, allow_calc_end, force_calc_end,
+        stats::Vararg{Any, N}
+    ) where {N}
     cache = integrator.cache
     if cache isa CompositeCache
         cache_current = cache.current
@@ -168,7 +175,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[1],
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 2
             _ode_addsteps!(
@@ -176,7 +183,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[2],
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         else
             @assert length(integrator.cache.caches) >= cache_current
@@ -185,7 +192,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.caches[cache_current],
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         end
     elseif cache isa DefaultCache
@@ -196,7 +203,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache1,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 2
             _ode_addsteps!(
@@ -204,7 +211,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache2,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 3
             _ode_addsteps!(
@@ -212,7 +219,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache3,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 4
             _ode_addsteps!(
@@ -220,7 +227,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache4,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 5
             _ode_addsteps!(
@@ -228,7 +235,7 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache5,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         elseif cache_current == 6
             _ode_addsteps!(
@@ -236,14 +243,14 @@ that compute their method-specific extra `k` stages on demand.
                 integrator.u,
                 integrator.dt, f, integrator.p,
                 cache.cache6,
-                always_calc_begin, allow_calc_end, force_calc_end
+                always_calc_begin, allow_calc_end, force_calc_end, stats...
             )
         end
     else
         _ode_addsteps!(
             integrator.k, integrator.tprev, integrator.uprev, integrator.u,
             integrator.dt, f, integrator.p, cache,
-            always_calc_begin, allow_calc_end, force_calc_end
+            always_calc_begin, allow_calc_end, force_calc_end, stats...
         )
     end
     return nothing
@@ -1456,25 +1463,33 @@ end
 # By default, Hermite interpolant so update the derivative at the two ends
 """
     _ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
+    _ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin, allow_calc_end, force_calc_end, stats)
 
 Generic fallback for [`ode_addsteps!`](@ref) that fills `k[1]`, `k[2]` with the
 RHS at the step endpoints (`f(uprev, p, t)` and `f(u, p, t+dt)`), sufficient for
-cubic-Hermite dense output.
+cubic-Hermite dense output. With `stats`, record each RHS evaluation in the
+solver's statistics.
 """
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache, always_calc_begin = false,
-        allow_calc_end = true, force_calc_end = false
+        allow_calc_end = true, force_calc_end = false, stats = nothing
     )
     if length(k) < 2 || always_calc_begin
         if cache isa OrdinaryDiffEqMutableCache
             rtmp = similar(u, eltype(eltype(k)))
             f(rtmp, uprev, p, t)
+            stats === nothing || increment_nf!(stats)
             copyat_or_push!(k, 1, rtmp)
             f(rtmp, u, p, t + dt)
+            stats === nothing || increment_nf!(stats)
             copyat_or_push!(k, 2, rtmp)
         else
-            copyat_or_push!(k, 1, f(uprev, p, t))
-            copyat_or_push!(k, 2, f(u, p, t + dt))
+            f_start = f(uprev, p, t)
+            stats === nothing || increment_nf!(stats)
+            copyat_or_push!(k, 1, f_start)
+            f_end = f(u, p, t + dt)
+            stats === nothing || increment_nf!(stats)
+            copyat_or_push!(k, 2, f_end)
         end
     end
     return nothing

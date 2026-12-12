@@ -131,7 +131,10 @@ has_stiff_interpolation(alg) = false
 
 Return whether the solver needs to rebuild its interpolation data after a custom
 solve-level step limiter runs on an accepted step. Defaults to `false`. Algorithms
-that opt in must support rebuilding the current step with `ode_addsteps!`.
+that opt in and specialize [`_ode_addsteps!`](@ref) must provide an overload that
+accepts the solver statistics as a final argument and records its RHS evaluations
+with [`increment_nf!`](@ref). The generic Hermite rebuild counts these evaluations
+automatically.
 """
 needs_step_limiter_interpolation_refresh(alg) = false
 

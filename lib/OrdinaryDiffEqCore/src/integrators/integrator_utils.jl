@@ -648,7 +648,7 @@ end
 @inline function refresh_step_limiter_interpolation!(integrator)
     if integrator.opts.calck && integrator.opts.step_limiter! !== trivial_limiter! &&
             get_current_needs_step_limiter_interpolation_refresh(integrator.alg, integrator.cache)
-        ode_addsteps!(integrator, integrator.f, true, false, false)
+        addsteps_with_cache!(integrator, integrator.f, true, false, false, integrator.stats)
     end
     return nothing
 end
