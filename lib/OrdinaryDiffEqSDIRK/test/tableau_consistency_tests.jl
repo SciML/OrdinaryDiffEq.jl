@@ -24,6 +24,15 @@ all_algs = [
     end
 end
 
+@testset "Stage times match the implicit row sums" begin
+    for alg in all_algs
+        tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
+        @testset "$(nameof(typeof(alg)))" begin
+            @test tab.c ≈ vec(sum(tab.Ai; dims = 2)) atol = 1.0e-9
+        end
+    end
+end
+
 @testset "Kvaerno stage-2 abscissa equals the Ai row sum" begin
     for alg in (Kvaerno3(), Kvaerno4(), Kvaerno5())
         tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
