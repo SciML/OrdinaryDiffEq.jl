@@ -2154,9 +2154,11 @@ end
 
     (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
         (firk_new_J!(J, W1, integrator, cache, W2); cache.W_γdt = dt; cache.jage = 0)
-    # An order change resets cache.step and changes the shifts in W.
-    new_W = cache.step == 1 || do_newW(integrator, alg, new_jac, cache.W_γdt)
-    new_W && (cache.W_γdt = dt)
+    new_W = cache.W_index != index || do_newW(integrator, alg, new_jac, cache.W_γdt)
+    if new_W
+        cache.W_γdt = dt
+        cache.W_index = index
+    end
     if is_lazy_W(W1)
         set_W_gamma!(W1, γdt)
         for i in 1:((num_stages - 1) ÷ 2)

@@ -158,3 +158,30 @@ end
     @test threaded[1].u[end] ≈ serial.u[end] rtol = 1.0e-6
     @test threaded[1].stats.nf == serial.stats.nf
 end
+
+@testset "AdaptiveRadau reuses stage solvers with fixed steps" begin
+    A = -50 * Matrix(SymTridiagonal(fill(2.0, 20), fill(-1.0, 19)))
+    f! = (du, u, p, t) -> mul!(du, A, u)
+    u0 = [sinpi(i / 21) for i in 1:20]
+    tspan = (0.0, 128 / 1024)
+    prob = ODEProblem(
+        ODEFunction(f!; jac_prototype = MatrixOperator(copy(A))), u0, tspan
+    )
+    precs_calls = Ref(0)
+    precs(A, p) = (precs_calls[] += 1; (I, I))
+    integ = init(
+        prob, AdaptiveRadau(
+            min_order = 5, max_order = 5,
+            linsolve = KrylovJL_GMRES(precs = precs)
+        );
+        adaptive = false, dt = 1 / 1024
+    )
+
+    step!(integ)
+    calls_after_first_step = precs_calls[]
+    solve!(integ)
+
+    @test integ.stats.naccept == 128
+    @test precs_calls[] == calls_after_first_step
+    @test integ.u ≈ exp(A * tspan[2]) * u0 atol = 1.0e-8
+end
