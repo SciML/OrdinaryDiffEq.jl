@@ -209,10 +209,13 @@ end
     aₙ = integrator.fsalfirst.x[1] # = fsallast
     vₙ, uₙ = integrator.uprev.x
 
+    αf = zero(β)
+    c = 1 - αf
+    tstage = step_stage_time(integrator, c, t + c * dt)
     evalcache = NewmarkDiscretizationCache(
-        f, t_end, p,
+        f, tstage, p,
         dt, β, γ,
-        zero(β), zero(β),
+        zero(β), αf,
         aₙ, vₙ, uₙ,
         nothing, nothing, nothing,
     )

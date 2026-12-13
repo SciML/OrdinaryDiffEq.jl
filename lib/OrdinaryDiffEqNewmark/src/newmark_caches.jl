@@ -24,10 +24,12 @@ function alg_cache(
     # Temporary terms
     aₙ = fsalfirst.x[1]
     vₙ, uₙ = uprev.x
-    evalcache = NewmarkDiscretizationCache(
+    αf = zero(β)
+    Tstage = typeof(@muladd t + (1 - αf) * dt)
+    evalcache = NewmarkDiscretizationCache{Tstage, typeof(t)}(
         f, t, p,
         dt, β, γ,
-        zero(β), zero(β),   # αm = αf = 0 recovers Newmark
+        zero(β), αf,   # αm = αf = 0 recovers Newmark
         aₙ, vₙ, uₙ,
         DiffCache(copy(aₙ)),
         DiffCache(copy(vₙ)),
@@ -94,7 +96,8 @@ function alg_cache(
 
     aₙ = fsalfirst.x[1]
     vₙ, uₙ = uprev.x
-    evalcache = NewmarkDiscretizationCache(
+    Tstage = typeof(@muladd t + (1 - αf) * dt)
+    evalcache = NewmarkDiscretizationCache{Tstage, typeof(t)}(
         f, t, p,
         dt, β, γ,
         αm, αf,

@@ -1,7 +1,7 @@
-@concrete mutable struct NewmarkDiscretizationCache
+@concrete mutable struct NewmarkDiscretizationCache{Tstage, Tstop}
     # Eval
     f
-    tstage
+    tstage::Union{Tstage, Tstop}
     p
     # Discretization params (αm = αf = 0 recovers Newmark)
     dt
@@ -16,6 +16,15 @@
     atmp
     vₙ₊₁
     uₙ₊₁
+end
+
+function NewmarkDiscretizationCache(
+        f, tstage, p, dt, β, γ, αm, αf, aₙ, vₙ, uₙ, atmp, vₙ₊₁, uₙ₊₁
+    )
+    T = typeof(tstage)
+    return NewmarkDiscretizationCache{T, T}(
+        f, tstage, p, dt, β, γ, αm, αf, aₙ, vₙ, uₙ, atmp, vₙ₊₁, uₙ₊₁
+    )
 end
 
 # This is derived from the idea stated in Nonlinear Finite Elements by Peter Wriggers, Ch 6.1.2 .
