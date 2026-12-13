@@ -277,6 +277,31 @@ function _dfbdf_consistent(integrator, cache, du, u, t)
     return _dfbdf_residual_within_abstol(integrator, _dfbdf_residual(integrator, cache, du, u, t), t)
 end
 
+function _dfbdf_startup_residual(integrator, cache, du, u, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return try
+        _dfbdf_residual(integrator, cache, du, u, t)
+    catch err
+        err isa DomainError || rethrow()
+        nothing
+    end
+end
+
+function _dfbdf_startup_eligible(integrator, cache)
+    integrator.opts.adaptive && cache.iters_from_event == 0 || return false
+    (; duprev, uprev, t) = integrator
+    resid = _dfbdf_startup_residual(integrator, cache, duprev, uprev, t)
+    return resid !== nothing && _dfbdf_residual_within_abstol(integrator, resid, t)
+end
+
+function _dfbdf_valid_startup_seed(integrator, cache, u)
+    (; uprev, dt, t) = integrator
+    # Match the BDF1 derivative at the proposed seed with a zero Newton increment.
+    du = @.. broadcast = false (u - uprev) * inv(cache.nlsolver.γ * dt)
+    resid = _dfbdf_startup_residual(integrator, cache, du, u, t + dt)
+    return resid !== nothing && all(isfinite, resid)
+end
+
 # A residual that one-ulp changes of the arguments already move past the threshold cannot
 # be brought below it by further iterations or a smaller `dt`.
 function _dfbdf_attainable(integrator, cache, du, u, t)
@@ -402,7 +427,7 @@ function _dfbdf_perform_step!(
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
     ) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, dt, u, uprev) = integrator
 
     k = order
 
@@ -411,11 +436,7 @@ function _dfbdf_perform_step!(
     n_pred = k + 1
     pred_thetas = Vector{typeof(t)}(undef, n_pred)
     start_increment = zero(u)
-    cold_start = false
-    if iters_from_event == 0
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_residual_within_abstol(integrator, f(integrator.duprev, uprev, p, t), t)
-    end
+    cold_start = _dfbdf_startup_eligible(integrator, cache)
     if iters_from_event >= 1
         for j in 1:n_pred
             pred_thetas[j] = (ts[j] - t) / dt
@@ -464,8 +485,12 @@ function _dfbdf_perform_step!(
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
     if cold_start && isnewton(nlsolver)
-        start_increment = _dfbdf_start_increment(integrator, cache)
-        cache.u₀ = uprev + start_increment
+        increment = _dfbdf_start_increment(integrator, cache)
+        seed = uprev + increment
+        if _dfbdf_valid_startup_seed(integrator, cache, seed)
+            cache.u₀ = seed
+            start_increment = increment
+        end
     end
     nlsolver.tmp = tmp + cache.u₀
     nlsolver.z = zero(nlsolver.z)
@@ -498,7 +523,7 @@ function _dfbdf_perform_step!(
     end
 
     terkp1 = z
-    if cold_start && integrator.opts.adaptive
+    if cold_start
         if _dfbdf_all_differential(integrator.differential_vars)
             terkp1 = @.. broadcast = false (z + start_increment) - dt * integrator.duprev
         else
@@ -506,7 +531,7 @@ function _dfbdf_perform_step!(
             nlsolvefail(nlsolver) && return
             terkp1 = -2 * correction
         end
-    elseif !cold_start
+    else
         for j in 1:(k + 1)
             terkp1 *= j * dt / (t + dt - ts[j])
         end
@@ -623,7 +648,7 @@ function _dfbdf_perform_step!(
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
     ) = cache
-    (; t, dt, u, f, p, uprev) = integrator
+    (; t, dt, u, uprev) = integrator
 
     k = order
 
@@ -631,12 +656,7 @@ function _dfbdf_perform_step!(
     # using actual (variable) theta nodes. No need to fill integrator.k.
     n_pred = k + 1
     @.. broadcast = false terkp1_tmp = zero(eltype(u))
-    cold_start = false
-    if cache.iters_from_event == 0
-        f(tmp, integrator.duprev, uprev, p, t)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        cold_start = _dfbdf_residual_within_abstol(integrator, tmp, t)
-    end
+    cold_start = _dfbdf_startup_eligible(integrator, cache)
     if cache.iters_from_event >= 1
         for j in 1:n_pred
             equi_ts[j] = (ts[j] - t) / dt
@@ -657,17 +677,20 @@ function _dfbdf_perform_step!(
         end
     end
 
-    @.. broadcast = false tmp = uprev * bdf_coeffs[k, 2]
-    for i in 1:(k - 1)
-        @.. broadcast = false tmp += u_corrector[i] * bdf_coeffs[k, i + 2]
-    end
-
     nlsolver.γ = bdf_coeffs[k, 1]
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
     if cold_start && isnewton(nlsolver)
-        copyto!(terkp1_tmp, _dfbdf_start_increment(integrator, cache))
-        @.. broadcast = false u₀ = uprev + terkp1_tmp
+        increment = _dfbdf_start_increment(integrator, cache)
+        @.. broadcast = false terk_tmp = uprev + increment
+        if _dfbdf_valid_startup_seed(integrator, cache, terk_tmp)
+            copyto!(u₀, terk_tmp)
+            copyto!(terkp1_tmp, increment)
+        end
+    end
+    @.. broadcast = false tmp = uprev * bdf_coeffs[k, 2]
+    for i in 1:(k - 1)
+        @.. broadcast = false tmp += u_corrector[i] * bdf_coeffs[k, i + 2]
     end
     @.. broadcast = false nlsolver.tmp = tmp + u₀
     @.. broadcast = false nlsolver.z = zero(eltype(nlsolver.z))
@@ -704,7 +727,7 @@ function _dfbdf_perform_step!(
     end
 
     @.. broadcast = false terkp1_tmp += z
-    if cold_start && integrator.opts.adaptive
+    if cold_start
         if _dfbdf_all_differential(integrator.differential_vars)
             @.. broadcast = false terkp1_tmp -= dt * integrator.duprev
         else
@@ -713,7 +736,7 @@ function _dfbdf_perform_step!(
             nlsolvefail(nlsolver) && return
             @.. broadcast = false terkp1_tmp = -2 * correction
         end
-    elseif !cold_start
+    else
         for j in 1:(k + 1)
             @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
         end

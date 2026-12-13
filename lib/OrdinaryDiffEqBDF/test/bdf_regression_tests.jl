@@ -342,6 +342,47 @@ end
     end
 end
 
+@testset "DFBDF startup stays in the residual domain" begin
+    residual(du, u, p, t) = [du[1] + 3u[1] + log(u[1])]
+    residual!(out, du, u, p, t) = copyto!(out, residual(du, u, p, t))
+    for f in (residual!, residual), differential_vars in ([true], nothing),
+            alg in (DFBDF(), DFBDF(autodiff = AutoFiniteDiff())), adaptive in (false, true)
+        @testset "inplace=$(f === residual!), mask=$differential_vars, autodiff=$(typeof(alg.autodiff)), adaptive=$adaptive" begin
+            prob = DAEProblem(f, [-3.0], [1.0], (0.0, 0.5); differential_vars)
+            sol = solve(prob, alg; dt = 0.5, adaptive)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 0.5
+            @test all(u -> only(u) > 0, sol.u)
+            if !adaptive
+                u = only(sol.u[end])
+                @test abs((u - 1) / 0.5 + 3u + log(u)) < 1.0e-4
+            end
+        end
+    end
+end
+
+@testset "DFBDF startup with an out-of-domain NoInit derivative" begin
+    function residual!(out, du, u, p, t)
+        du[1] >= 0 || throw(DomainError(du[1], "the rate must be nonnegative"))
+        out[1] = du[1] - 1
+        return nothing
+    end
+    jac!(J, du, u, p, cj, t) = (J[1, 1] = cj; nothing)
+    prob = DAEProblem(
+        DAEFunction(residual!; jac = jac!), [-2.0], [1.0], (0.0, 0.1);
+        differential_vars = [true]
+    )
+    for adaptive in (false, true)
+        @testset "adaptive=$adaptive" begin
+            sol = solve(prob, DFBDF(); dt = 0.1, adaptive, initializealg = NoInit())
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == 0.1
+            @test only(sol.u[end]) ≈ 1.1 atol = 1.0e-8 rtol = 0
+            @test only(sol(0.1, Val{1})) ≈ 1.0 atol = 1.0e-8 rtol = 0
+        end
+    end
+end
+
 @testset "DFBDF cold start: differential state whose increment vanishes (#4791)" begin
     # du = t - c + ϵ: the BDF1 step from t₁ to c has u - uprev = (c - t₁)ϵ ≈ 0, but a
     # local error of (c - t₁)²/2, which the explicit-Euler correction z/2 equals. The
