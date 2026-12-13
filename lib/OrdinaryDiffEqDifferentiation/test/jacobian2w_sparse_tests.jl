@@ -484,6 +484,7 @@ end
 @testset "Compact sparse stencil factorization with fixed W indices" begin
     for (solver, linsolve, n) in (
             ("checked KLU", KLUFactorization(; check_pattern = true), 6),
+            ("unchecked non-reusing KLU", KLUFactorization(; reuse_symbolic = false, check_pattern = false), 6),
             ("default PureKLU", nothing, 6),
             ("default Supernodal", nothing, 12),
         )
@@ -507,4 +508,114 @@ end
             end
         end
     end
+
+    @testset "unchecked reusing KLU keeps W pass-through" begin
+        n = 6
+        prob = switched_diffusion_problem(n)
+        alg = Rodas5P(; linsolve = KLUFactorization(; reuse_symbolic = true, check_pattern = false))
+        integ = init(prob, alg; dt = 1 / 128, adaptive = false)
+        prototype = prob.f.jac_prototype
+        full_nnz = n^3 + 6 * n^2 * (n - 1)
+        for t in (1 / 64, 3 / 64, 5 / 64)
+            step!(integ, t - integ.t, true)
+            W, A = integ.cache.W, integ.cache.linsolve.A
+            @test nnz(W) == full_nnz
+            @test rowvals(W) == rowvals(prototype)
+            @test A === W
+            @test integ.t == t
+            @test integ.u ≈ fill(exp(-t), n^3) rtol = 1.0e-12
+        end
+    end
+end
+
+@testset "Compact replacement allocates with active entries" begin
+    function circular_band(n, half_width, shift)
+        rows = Int[]
+        cols = Int[]
+        vals = Float64[]
+        sizehint!(rows, n * (2 * half_width + 1))
+        sizehint!(cols, n * (2 * half_width + 1))
+        sizehint!(vals, n * (2 * half_width + 1))
+        for j in 1:n
+            for off in -half_width:half_width
+                push!(rows, mod1(j + off, n))
+                push!(cols, j)
+                push!(vals, off == 0 ? -2.0 : (off == shift ? 1.0 : 0.0))
+            end
+        end
+        return sparse(rows, cols, vals, n, n)
+    end
+
+    function alloc_fact_matrix(W, workspace, alg, M)
+        OrdinaryDiffEqDifferentiation._factorization_matrix(W, workspace, alg, M)
+        return @allocated OrdinaryDiffEqDifferentiation._factorization_matrix(W, workspace, alg, M)
+    end
+
+    n = 4096
+    half_width = 40
+    active_nnz = 2 * n
+    W1 = circular_band(n, half_width, 1)
+    W2 = circular_band(n, half_width, 2)
+    M = Diagonal(ones(n))
+    expected_bytes = (n + 1) * sizeof(Int) + active_nnz * (sizeof(Int) + sizeof(Float64))
+
+    for alg in (
+            KLUFactorization(; check_pattern = true),
+            KLUFactorization(; reuse_symbolic = false, check_pattern = false),
+            nothing,
+        )
+        @testset "$(typeof(alg))" begin
+            prev, _ = OrdinaryDiffEqDifferentiation._factorization_matrix(W1, nothing, alg, M)
+            prev_rows_snapshot = copy(rowvals(prev))
+            prev_ranges_snapshot = [collect(nzrange(prev, j)) for j in 1:n]
+            prev_vals_snapshot = copy(nonzeros(prev))
+
+            next, _ = OrdinaryDiffEqDifferentiation._factorization_matrix(W2, prev, alg, M)
+            @test next !== prev
+            @test rowvals(next) !== rowvals(prev)
+            @test nonzeros(next) !== nonzeros(prev)
+            @test nnz(next) == active_nnz
+            @test rowvals(prev) == prev_rows_snapshot
+            @test [collect(nzrange(prev, j)) for j in 1:n] == prev_ranges_snapshot
+            @test nonzeros(prev) == prev_vals_snapshot
+
+            next_rows = rowvals(next)
+            next_vals = nonzeros(next)
+            for j in 1:n
+                r = nzrange(next, j)
+                @test length(r) == 2
+                target = mod1(j + 2, n)
+                expected_rows = j < target ? (j, target) : (target, j)
+                expected_vals = j < target ? (-2.0, 1.0) : (1.0, -2.0)
+                @test (next_rows[r[1]], next_rows[r[2]]) == expected_rows
+                @test (next_vals[r[1]], next_vals[r[2]]) == expected_vals
+            end
+
+            absent_allocs = alloc_fact_matrix(W1, nothing, alg, M)
+            switch_allocs = alloc_fact_matrix(W2, prev, alg, M)
+            same_allocs = alloc_fact_matrix(W2, next, alg, M)
+            @test absent_allocs < 4 * expected_bytes
+            @test switch_allocs < 4 * expected_bytes
+            @test same_allocs == 0
+        end
+    end
+
+    alg = KLUFactorization(; check_pattern = true)
+    cache = init(LinearProblem(W1, ones(n)), alg; alias = LinearAliasSpecifier(alias_A = true))
+    r1 = OrdinaryDiffEqDifferentiation.dolinsolve(
+        nothing, cache; A = W1, b = -(W1 * ones(n)), mass_matrix = M, factorization_workspace = cache.A
+    )
+    @test r1.u ≈ -ones(n) rtol = 1.0e-12
+    prev_A = cache.A
+    prev_rows = copy(rowvals(prev_A))
+    prev_ranges = [collect(nzrange(prev_A, j)) for j in 1:n]
+
+    r2 = OrdinaryDiffEqDifferentiation.dolinsolve(
+        nothing, cache; A = W2, b = -(W2 * ones(n)), mass_matrix = M, factorization_workspace = prev_A
+    )
+    @test r2.u ≈ -ones(n) rtol = 1.0e-12
+    @test cache.A !== prev_A
+    @test nnz(cache.A) == active_nnz
+    @test rowvals(prev_A) == prev_rows
+    @test [collect(nzrange(prev_A, j)) for j in 1:n] == prev_ranges
 end

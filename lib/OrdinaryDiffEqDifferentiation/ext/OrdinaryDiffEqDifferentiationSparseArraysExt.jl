@@ -4,7 +4,6 @@ using OrdinaryDiffEqDifferentiation
 import ADTypes
 import DifferentiationInterface as DI
 import OrdinaryDiffEqCore: alg_autodiff
-import SparseArrays
 import LinearSolve
 import SciMLBase: remake
 import LinearAlgebra: Diagonal, lu
@@ -385,11 +384,11 @@ function OrdinaryDiffEqDifferentiation._factorization_matrix(
     if !_owns_compact_storage(A, workspace)
         # Each cache must start with its own symbolic factorization.
         refresh = alg.reuse_symbolic ? remake(alg; reuse_symbolic = false) : nothing
-        return SparseArrays.dropzeros(A), refresh
+        return _compact_sparse(A), refresh
     end
     if alg.reuse_symbolic && !alg.check_pattern
         _copy_compact_values!(workspace, A) && return workspace, nothing
-        expanded = _union_pattern(workspace, SparseArrays.dropzeros(A), Returns(false))
+        expanded = _union_pattern(workspace, _compact_sparse(A), Returns(false))
         _copy_compact_values!(expanded, A)
         copyto!(workspace, expanded)
         return workspace, remake(alg; reuse_symbolic = false)
@@ -406,9 +405,37 @@ end
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
         A::SparseMatrixCSC, workspace, alg::Union{Nothing, LinearSolve.KLUFactorization}, ::Diagonal
     )
-    alg !== nothing && !alg.check_pattern && return A, nothing
+    alg !== nothing && alg.reuse_symbolic && !alg.check_pattern && return A, nothing
     # Symbolic analysis can alias the CSC indices of the factorization input.
     return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), nothing
+end
+
+function _compact_sparse(A::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    m, n = size(A)
+    rows, values = rowvals(A), nonzeros(A)
+    colptr = Vector{Ti}(undef, n + 1)
+    colptr[1] = one(Ti)
+    total = 0
+    @inbounds for j in 1:n
+        for p in nzrange(A, j)
+            iszero(values[p]) || (total += 1)
+        end
+        colptr[j + 1] = Ti(total + 1)
+    end
+    compact_rows = Vector{Ti}(undef, total)
+    compact_values = Vector{T}(undef, total)
+    k = 1
+    @inbounds for j in 1:n
+        for p in nzrange(A, j)
+            v = values[p]
+            if !iszero(v)
+                compact_rows[k] = rows[p]
+                compact_values[k] = v
+                k += 1
+            end
+        end
+    end
+    return SparseMatrixCSC{T, Ti}(m, n, colptr, compact_rows, compact_values)
 end
 
 _owns_compact_storage(A, workspace) = false
@@ -417,9 +444,10 @@ function _owns_compact_storage(A::SparseMatrixCSC{T, Ti}, workspace::SparseMatri
 end
 
 function _compact_lu_matrix(A, workspace; replace_on_pattern_change = false)
-    _owns_compact_storage(A, workspace) || return SparseArrays.dropzeros(A)
+    _owns_compact_storage(A, workspace) || return _compact_sparse(A)
     _copy_active_values!(workspace, A) && return workspace
-    return replace_on_pattern_change ? SparseArrays.dropzeros(A) : SparseArrays.dropzeros!(copyto!(workspace, A))
+    compact = _compact_sparse(A)
+    return replace_on_pattern_change ? compact : copyto!(workspace, compact)
 end
 
 function _copy_active_values!(workspace, A)
