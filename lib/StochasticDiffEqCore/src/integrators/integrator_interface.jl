@@ -133,7 +133,7 @@ function fill_appended_noise!(integrator, buffer, idxs, dt, pending)
     if pending && W.dist === APPEND_WIENER_DIST_IIP
         W.dist(added, W, dt, integrator.u, integrator.p, integrator.t, W.rng)
     elseif pending && W.dist === APPEND_WIENER_DIST
-        added .= integrator.noise(length(idxs), integrator, dt)
+        added .= W.dist(added, W, dt, integrator.u, integrator.p, W.curt, W.rng)
     else
         fill!(added, zero(eltype(added)))
     end

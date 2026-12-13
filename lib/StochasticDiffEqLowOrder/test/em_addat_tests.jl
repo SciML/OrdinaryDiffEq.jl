@@ -1,5 +1,5 @@
 using StochasticDiffEqLowOrder
-using DiffEqNoiseProcess: NoiseProcess, RSWM
+using DiffEqNoiseProcess: NoiseProcess, RSWM, WienerProcess, WienerProcess!
 using SciMLBase: addat!
 using Test
 
@@ -50,6 +50,30 @@ noise_integrator(u0, seed) = init(
         step!(reference)
         @test integ.u ≈ reference.u
     end
+end
+
+@testset "EM appends before the first step with $process, explicit value = $with_value" for process in (WienerProcess, WienerProcess!), with_value in (false, true)
+    dt = 1 / 64
+    u0 = [1.0, 2.0]
+    indices = 3:4
+    values = with_value ? [3.0, 4.0] : zeros(2)
+    noise = process(0.0, zeros(2); rswm = RSWM(adaptivealg = :RSwM0))
+    prob = SDEProblem(zero_drift!, unit_diffusion!, u0, (0.0, 3dt); noise)
+    integ = init(prob, EM(); dt, adaptive = false, seed = 1, save_noise = false)
+    prefix = copy(integ.W.dW)
+    expected_suffix = sqrt(dt) .* randn(copy(integ.W.rng), length(indices))
+    if with_value
+        addat!(integ, indices, values)
+    else
+        addat!(integ, indices)
+    end
+    @test integ.u[indices] == integ.uprev[indices] == values
+    @test integ.W.dW[1:2] == prefix
+    @test integ.W.dW[indices] ≈ expected_suffix
+    step!(integ)
+    @test integ.u ≈ [u0 .+ prefix; values .+ expected_suffix]
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
 end
 
 @testset "EM appends with a vector-only noise distribution" for in_callback in (false, true), with_value in (false, true)
