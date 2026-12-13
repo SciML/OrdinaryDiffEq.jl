@@ -185,13 +185,16 @@ struct CayleyEuler <: OrdinaryDiffEqAlgorithm end
             Note that if the linear operator/Jacobian is hermitian,
             then the Lanczos algorithm will always be used and the IOP setting is ignored.
     - With `krylov = :off`, an in-place problem with a constant operator caches the matrix
-      exponential and recomputes it only when `dt` changes, when the integrator is
-      initialized or reset by `reinit!` (with the default `reinit_cache = true`), or after
-      `derivative_discontinuity!(integrator, true)`. For time- or parameter-dependent
-      operators, define `update_func!` so the operator is non-constant and is recomputed
-      each step. After mutating a constant operator in place, call
-      `derivative_discontinuity!(integrator, true)` (also inside callbacks) or `reinit!`
-      with `reinit_cache = true`; otherwise the cached, stale exponential is reused.
+      exponential when `dt` is an `isbitstype` value and `convert(AbstractMatrix, f.f)` is
+      a dense CPU `Matrix` with an `isbitstype` element type; otherwise it recomputes the
+      exponential each step. When caching is active, the solver checks both `dt` and the
+      matrix coefficients against a snapshot (via `===`) and recomputes the exponential
+      whenever `dt` or the matrix changes, when the integrator is initialized or reset by
+      `reinit!` (with the default `reinit_cache = true`), or after
+      `derivative_discontinuity!(integrator, true)`. The solver recomputes the exponential
+      each step if the result cannot be stored directly in the cache. For time- or
+      parameter-dependent operators, define `update_func!` so the operator is non-constant
+      and is recomputed each step.
     """,
     """
     krylov = :off,

@@ -668,9 +668,10 @@ end
 
 struct LinearExponentialConstantCache <: OrdinaryDiffEqConstantCache end
 
-mutable struct LinearExponentialMatrixCache{dtType, matrixType}
+mutable struct LinearExponentialMatrixCache{dtType, matrixType, snapshotType}
     dt::dtType
     matrix::matrixType
+    snapshot::snapshotType
     valid::Bool
 end
 
@@ -723,10 +724,17 @@ function alg_cache(
 
     if alg.krylov == :off
         KsCache = nothing
-        matrix_eltype = typeof(dt * zero(eltype(f.f)))
-        exp_matrix_cache = LinearExponentialMatrixCache(
-            dt, Matrix{matrix_eltype}(undef, 0, 0), false
-        )
+        if isbitstype(typeof(dt)) && isbitstype(eltype(f.f))
+            matrix_eltype = typeof(dt * zero(eltype(f.f)))
+            exp_matrix_cache = LinearExponentialMatrixCache(
+                dt,
+                Matrix{matrix_eltype}(undef, 0, 0),
+                Matrix{eltype(f.f)}(undef, 0, 0),
+                false,
+            )
+        else
+            exp_matrix_cache = nothing
+        end
     elseif alg.krylov == :simple
         Ks = KrylovSubspace{T, T, typeof(similar(u, size(u, 1), 2))}(n, m)
         expv_cache = ExpvCache{T}(m)

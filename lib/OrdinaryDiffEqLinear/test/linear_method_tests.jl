@@ -1,6 +1,6 @@
 using OrdinaryDiffEqLinear, Test, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqVerner, OrdinaryDiffEqTsit5
-using LinearAlgebra, Random, SparseArrays, Unitful
+using LinearAlgebra, Random, SparseArrays, Unitful, ReverseDiff
 using SciMLBase: DiscreteCallback, derivative_discontinuity!
 using SciMLOperators: MatrixOperator
 
@@ -88,6 +88,32 @@ end
     reinit!(integrator, copy(u0); reset_dt = false)
     step!(integrator)
     @test integrator.u ≈ exp(0.25 * (2A0)) * u0 rtol = 1.0e-14
+end
+
+@testset "LinearExponential ReverseDiff equal step sizes" begin
+    function endpoint(d)
+        t0 = d[1] * 0
+        prob = ODEProblem(MatrixOperator([1.0;;]), [t0 + 1], (t0, t0 + 1))
+        i = init(prob, LinearExponential(); dt = d[1], save_everystep = false)
+        step!(i)
+        set_proposed_dt!(i, d[2])
+        step!(i)
+        return i.u[1]
+    end
+
+    g = ReverseDiff.gradient(endpoint, [0.25, 0.25])
+    @test isapprox(g[1], exp(0.5), rtol = 1.0e-12)
+    @test isapprox(g[2], exp(0.5), rtol = 1.0e-12)
+end
+
+@testset "LinearExponential scheduled discontinuity matrix update" begin
+    A = MatrixOperator([1.0;;])
+    prob = ODEProblem(A, [1.0], (0.0, 1.0))
+    i = init(prob, LinearExponential(); dt = 0.25, d_discontinuities = (0.25,))
+    step!(i)
+    A[1, 1] = 2.0
+    step!(i)
+    @test i.u[1] ≈ exp(0.75) rtol = 1.0e-12
 end
 
 # Adaptive LinearExponential must not require `opnorm` on the operator: it feeds
