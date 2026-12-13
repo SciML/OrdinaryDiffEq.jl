@@ -2621,6 +2621,34 @@ end
 
 # Newton iteration for one GaussLegendre step
 
+function _gausslegendre_roundoff_factor(::Type{T}, num_stages::Int) where {T}
+    RT = real(T)
+    u = (2 * num_stages + 2) * eps(RT)
+    u < one(RT) / 2 || return zero(RT)
+    return u / (one(RT) - u)
+end
+
+function _within_roundoff_bound(val, s1, s2, factor)
+    (isfinite(val) && isfinite(s1) && isfinite(s2)) || return false
+    total = s1 + s2
+    bound = isfinite(total) ? factor * total : factor * s1 + factor * s2
+    return isfinite(bound) && abs(val) <= bound
+end
+
+function _stage_within_roundoff(r, z, dt_abs, mag, factor)
+    return all(
+        t -> _within_roundoff_bound(value(t[1]), abs(value(t[2])), dt_abs * t[3], factor),
+        zip(r, z, mag)
+    )
+end
+
+function _dw_within_roundoff(dw, uprev, z, factor)
+    return all(
+        t -> _within_roundoff_bound(value(t[1]), abs(value(t[2])), abs(value(t[3])), factor),
+        zip(dw, uprev, z)
+    )
+end
+
 @muladd function _gausslegendre_substep_constant(
         integrator, cache::GaussLegendreConstantCache, alg,
         uprev_local, t_local, dt_local, J_local,
@@ -2633,12 +2661,14 @@ end
     f, p = integrator.f, integrator.p
 
     n = length(uprev_local)
+    roundoff_factor = _gausslegendre_roundoff_factor(typeof(κ), num_stages)
     W_full = kron(I(num_stages), I(n)) - dt_local * kron(A, J_local)
     LU_full = lu(W_full)
     integrator.stats.nw += 1
 
     ndw = one(eltype(uprev_local))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    ηold = isfinite(cache.ηold) ? cache.ηold : one(cache.ηold)
+    η = max(ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
     success = false
     iter = 0
     ff = [map(zero, uprev_local) for _ in 1:num_stages]
@@ -2651,14 +2681,23 @@ end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
         r = zeros(eltype(uprev_local), num_stages * n)
+        roundoff = roundoff_factor > zero(roundoff_factor)
+        dt_abs = abs(value(dt_local))
         for i in 1:num_stages
-            acc = zero(uprev_local)
-            for j in 1:num_stages
-                acc = @.. acc + A[i, j] * ff[j]
+            acc = @.. A[i, 1] * ff[1]
+            mag = @.. abs(value(acc))
+            for j in 2:num_stages
+                term = @.. A[i, j] * ff[j]
+                acc = @.. acc + term
+                mag = @.. mag + abs(value(term))
             end
 
             ri = ((i - 1) * n + 1):(i * n)
-            @views r[ri] .= @.. z[i] - dt_local * acc
+            resid = @.. z[i] - dt_local * acc
+            @views r[ri] .= _vec(resid)
+            if roundoff
+                roundoff = _stage_within_roundoff(resid, z[i], dt_abs, mag, roundoff_factor)
+            end
         end
 
         dw_flat = LU_full \ r
@@ -2678,23 +2717,44 @@ end
             )
                 for i in 1:num_stages
         )
+        if !isfinite(ndw)
+            cache.status = Divergence
+            break
+        end
+        if roundoff
+            for i in 1:num_stages
+                if !_dw_within_roundoff(dw[i], uprev_local, z[i], roundoff_factor)
+                    roundoff = false
+                    break
+                end
+            end
+        end
 
         if iter > 1
-            θ = ndw / ndwprev
-            (diverge = θ > 1) && (cache.status = Divergence)
-            (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
-                (cache.status = VerySlowConvergence)
-            if diverge || veryslowconvergence
-                break
+            if roundoff
+                if ndw < ndwprev
+                    θ = ndw / ndwprev
+                    if isfinite(θ) && θ < one(θ)
+                        η = min(η, θ / (one(θ) - θ))
+                    end
+                end
+            else
+                θ = ndw / ndwprev
+                (diverge = θ > 1) && (cache.status = Divergence)
+                (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
+                    (cache.status = VerySlowConvergence)
+                if diverge || veryslowconvergence
+                    break
+                end
+                η = θ / (1 - θ)
             end
-            η = θ / (1 - θ)
         end
 
         for i in 1:num_stages
             z[i] = @.. z[i] - dw[i]
         end
 
-        if η * ndw < κ && (iter > 1 || iszero(ndw))
+        if roundoff || (η * ndw < κ && (iter > 1 || iszero(ndw)))
             cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
             success = true
             break
@@ -2822,12 +2882,14 @@ end
     (; maxiters) = alg
     f, p = integrator.f, integrator.p
     n = length(uprev_local)
+    roundoff_factor = _gausslegendre_roundoff_factor(typeof(κ), num_stages)
 
     W .= kron(I(num_stages), I(n)) .- dt_local .* kron(A, J_local)
     integrator.stats.nw += 1
 
     ndw = one(eltype(uprev_local))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    ηold = isfinite(cache.ηold) ? cache.ηold : one(cache.ηold)
+    η = max(ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
     success = false
     iter = 0
 
@@ -2841,12 +2903,29 @@ end
         end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
+        roundoff = roundoff_factor > zero(roundoff_factor)
+        dt_abs = abs(value(dt_local))
+        k1_vec = _vec(ks[1])
         for i in 1:num_stages
-            acc = zero(uprev_local)
-            for j in 1:num_stages
-                @.. acc = acc + A[i, j] * ks[j]
+            z_vec = _vec(z[i])
+            ri_offset = (i - 1) * n
+            for l in 1:n
+                term1 = A[i, 1] * k1_vec[l]
+                acc_l = term1
+                mag_l = abs(value(term1))
+                for j in 2:num_stages
+                    term = A[i, j] * _vec(ks[j])[l]
+                    acc_l += term
+                    mag_l += abs(value(term))
+                end
+                r_l = z_vec[l] - dt_local * acc_l
+                ubuff[ri_offset + l] = r_l
+                if roundoff
+                    roundoff = _within_roundoff_bound(
+                        value(r_l), abs(value(z_vec[l])), dt_abs * mag_l, roundoff_factor
+                    )
+                end
             end
-            ubuff[((i - 1) * n + 1):(i * n)] .= _vec(z[i]) .- dt_local .* _vec(acc)
         end
 
         needfactor = iter == 1
@@ -2874,23 +2953,53 @@ end
                 internalnorm(atmp, t_local)
             end for i in 1:num_stages
         )
+        if !isfinite(ndw)
+            cache.status = Divergence
+            break
+        end
+        if roundoff
+            uprev_vec = _vec(uprev_local)
+            for i in 1:num_stages
+                z_vec = _vec(z[i])
+                dw_vec = _vec(dw[i])
+                for l in 1:n
+                    if !_within_roundoff_bound(
+                            value(dw_vec[l]), abs(value(uprev_vec[l])), abs(value(z_vec[l])),
+                            roundoff_factor
+                        )
+                        roundoff = false
+                        break
+                    end
+                end
+                roundoff || break
+            end
+        end
 
         if iter > 1
-            θ = ndw / ndwprev
-            (diverge = θ > 1) && (cache.status = Divergence)
-            (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
-                (cache.status = VerySlowConvergence)
-            if diverge || veryslowconvergence
-                break
+            if roundoff
+                if ndw < ndwprev
+                    θ = ndw / ndwprev
+                    if isfinite(θ) && θ < one(θ)
+                        η = min(η, θ / (one(θ) - θ))
+                    end
+                end
+            else
+                θ = ndw / ndwprev
+                (diverge = θ > 1) && (cache.status = Divergence)
+                (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
+                    (cache.status = VerySlowConvergence)
+                if diverge || veryslowconvergence
+                    break
+                end
+                η = θ / (1 - θ)
             end
-            η = θ / (1 - θ)
         end
 
         for i in 1:num_stages
             @.. z[i] = z[i] - dw[i]
         end
 
-        if η * ndw < κ && (iter > 1 || iszero(ndw))
+        if roundoff || (η * ndw < κ && (iter > 1 || iszero(ndw)))
             cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
             success = true
             break

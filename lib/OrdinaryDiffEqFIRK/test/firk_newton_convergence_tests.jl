@@ -54,3 +54,106 @@ using SciMLBase: successful_retcode
         end
     end
 end
+
+@testset "GaussLegendre constant drift at roundoff" begin
+    for T in (Float32, Float64), inplace in (false, true)
+        f = if inplace
+            (du, u, p, t) -> (fill!(du, p); nothing)
+        else
+            (u, p, t) -> fill(p, length(u))
+        end
+        for scale in (T(1.0e-12), one(T), T(1.0e12)), initial in (T(-0.5), zero(T), one(T))
+            @testset "$T inplace=$inplace scale=$scale initial=$initial" begin
+                prob = ODEProblem(f, T[scale * initial], (zero(T), one(T)), scale)
+                sol = solve(
+                    prob, GaussLegendre(num_stages = 3);
+                    dt = T(0.01), adaptive = false, save_everystep = false
+                )
+                @test successful_retcode(sol)
+                @test sol.t[end] == one(T)
+                @test isapprox(
+                    sol.u[end][1], scale * (initial + one(T));
+                    rtol = 200 * eps(T), atol = 200 * eps(T) * abs(scale)
+                )
+            end
+        end
+    end
+end
+
+@testset "GaussLegendre convergence finite/overflow/underflow/domain edge cases" begin
+    @test OrdinaryDiffEqFIRK._gausslegendre_roundoff_factor(Float16, 600) == zero(Float16)
+    @test OrdinaryDiffEqFIRK._gausslegendre_roundoff_factor(Float64, 3) > 0
+    for bad in (Inf, -Inf, NaN)
+        @test !OrdinaryDiffEqFIRK._within_roundoff_bound(bad, 1.0, 1.0, 1.0)
+        @test !OrdinaryDiffEqFIRK._within_roundoff_bound(0.0, bad, 1.0, 1.0)
+        @test !OrdinaryDiffEqFIRK._within_roundoff_bound(0.0, 1.0, bad, 1.0)
+    end
+    @test !OrdinaryDiffEqFIRK._within_roundoff_bound(1.0e307, 1.0e308, 1.0e308, 1.0e-15)
+    @test OrdinaryDiffEqFIRK._within_roundoff_bound(1.0e293, 1.0e308, 1.0e308, 1.0e-15)
+    @test OrdinaryDiffEqFIRK._within_roundoff_bound(0.0, 1.0e-315, 1.0e-315, 1.0e-15)
+    @test !OrdinaryDiffEqFIRK._within_roundoff_bound(1.0e-320, 1.0e-315, 1.0e-315, 1.0e-15)
+
+    alg = GaussLegendre(num_stages = 3)
+    for inplace in (false, true)
+        f_drift = if inplace
+            (du, u, p, t) -> (fill!(du, p); nothing)
+        else
+            (u, p, t) -> fill(p, length(u))
+        end
+        for scale in (1.0e300, 1.0e-300)
+            sol_extreme = solve(
+                ODEProblem(f_drift, [scale], (0.0, 1.0), scale), alg;
+                dt = 0.01, adaptive = false, save_everystep = false
+            )
+            @test successful_retcode(sol_extreme)
+            @test isapprox(sol_extreme.u[end][1], 2.0 * scale; rtol = 200 * eps(Float64))
+        end
+
+        f_steady = inplace ? ((du, u, p, t) -> (fill!(du, 0.0); nothing)) : ((u, p, t) -> zero(u))
+        for bad in (NaN, Inf)
+            integ_eta = init(ODEProblem(f_steady, [1.0], (0.0, 0.5)), alg; dt = 0.01)
+            integ_eta.cache.ηold = bad
+            step!(integ_eta)
+            @test integ_eta.cache.iter == 1
+            @test isfinite(integ_eta.cache.ηold)
+            @test integ_eta.u == [1.0]
+        end
+
+        f_bad_rhs = if inplace
+            (du, u, p, t) -> (du[1] = u[1] <= 0.0 ? p : -40.0 * u[1]; nothing)
+        else
+            (u, p, t) -> u[1] <= 0.0 ? [p] : [-40.0 * u[1]]
+        end
+        for bad in (Inf, NaN)
+            sol_fail = solve(
+                ODEProblem(f_bad_rhs, [1.0], (0.0, 0.2), bad), alg;
+                dt = 0.2, adaptive = false
+            )
+            @test sol_fail.retcode == SciMLBase.ReturnCode.ConvergenceFailure
+
+            sol_recover = solve(
+                ODEProblem(f_bad_rhs, [1.0], (0.0, 0.5), bad), alg;
+                dt = 0.4, tstops = [0.2], reltol = 1.0e-8, abstol = 1.0e-10
+            )
+            @test successful_retcode(sol_recover)
+            @test sol_recover.stats.nnonlinconvfail > 0
+            @test 0.2 in sol_recover.t
+            @test isapprox(sol_recover.u[end][1], exp(-20.0); rtol = 1.0e-6, atol = 1.0e-9)
+        end
+
+        f_decay = if inplace
+            (du, u, p, t) -> (du[1] = -20.0 * u[1]; nothing)
+        else
+            (u, p, t) -> [-20.0 * u[1]]
+        end
+        sol_dom = solve(
+            ODEProblem(f_decay, [1.0], (0.0, 0.5)), alg;
+            dt = 0.5, tstops = [0.2], reltol = 1.0e-8, abstol = 1.0e-10,
+            isoutofdomain = (u, p, t) -> u[1] <= 0.0
+        )
+        @test successful_retcode(sol_dom)
+        @test sol_dom.stats.nreject > 0
+        @test 0.2 in sol_dom.t
+        @test isapprox(sol_dom.u[end][1], exp(-10.0); rtol = 1.0e-6, atol = 1.0e-9)
+    end
+end
