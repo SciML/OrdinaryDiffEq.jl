@@ -484,6 +484,7 @@ mutable struct NLSolver{
     iter::Int
     maxiters::Int
     status::NLStatus
+    refactorize_W::Bool
     cache::C
     method::MethodType
     nfails::Int
@@ -512,6 +513,7 @@ function NLSolver{iip, tType}(
         iter,
         maxiters,
         status,
+        false,
         cache,
         method,
         nfails,

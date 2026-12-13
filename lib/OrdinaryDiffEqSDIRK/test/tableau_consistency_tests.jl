@@ -24,6 +24,13 @@ all_algs = [
     end
 end
 
+@testset "Kvaerno stage-2 abscissa equals the Ai row sum" begin
+    for alg in (Kvaerno3(), Kvaerno4(), Kvaerno5())
+        tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
+        @test tab.c[2] ≈ sum(tab.Ai[2, :]) atol = 1.0e-9
+    end
+end
+
 @testset "A step ends with the derivative at the new solution" begin
     forced!(du, u, p, t) = (du[1] = cos(t) - u[1]^2; nothing)
     forced(u, p, t) = [cos(t) - u[1]^2]
