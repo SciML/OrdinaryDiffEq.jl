@@ -146,7 +146,8 @@ function initialize!(integrator, cache::MREILCache)
     integrator.f.f2(cache.tmp, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)  # f1
     integrator.stats.nf2 += 1  # f2
-    return integrator.fsalfirst .+= cache.tmp
+    integrator.fsalfirst .+= cache.tmp
+    return
 end
 
 function initialize!(integrator, cache::MREILConstantCache)
@@ -158,7 +159,8 @@ function initialize!(integrator, cache::MREILConstantCache)
     integrator.stats.nf2 += 1
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 # ── MREIL perform_step! (in-place, MutableCache) ──────────────────────────────
@@ -396,7 +398,8 @@ function initialize!(integrator, cache::MRIGARKImplicitCache)
     integrator.f.f2(cache.tmp, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return integrator.fsalfirst .+= cache.tmp
+    integrator.fsalfirst .+= cache.tmp
+    return
 end
 
 function initialize!(integrator, cache::MRIGARKImplicitConstantCache)
@@ -408,7 +411,8 @@ function initialize!(integrator, cache::MRIGARKImplicitConstantCache)
     integrator.stats.nf2 += 1
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::MRIGARKImplicitCache, repeat_step = false)

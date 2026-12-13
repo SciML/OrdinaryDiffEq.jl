@@ -7,11 +7,13 @@ using Test
 begin
     function hayes_modelf(du, u, h, p, t)
         τ, a, b, c, α, β, γ = p
-        return du .= a .* u .+ b .* h(p, t - τ) .+ c
+        du .= a .* u .+ b .* h(p, t - τ) .+ c
+        return
     end
     function hayes_modelg(du, u, h, p, t)
         τ, a, b, c, α, β, γ = p
-        return du .= α .* u .+ β .* h(p, t - τ) .+ γ
+        du .= α .* u .+ β .* h(p, t - τ) .+ γ
+        return
     end
     h(p, t) = (ones(1) .+ t)
     tspan = (0.0, 0.1)

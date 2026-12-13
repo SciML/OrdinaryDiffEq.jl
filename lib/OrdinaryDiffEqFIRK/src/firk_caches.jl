@@ -8,12 +8,16 @@ mutable struct RadauIIA3ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol #last contraction measured
+    dt_meas::Dt #dt of that contraction
+    nomeas::Int #steps since we measured
+    jage::Int #age of jac
 end
 
 function alg_cache(
@@ -31,7 +35,8 @@ function alg_cache(
 
     return RadauIIA3ConstantCache(
         uf, tab, κ, one(uToltype), 10000, u, u, one(dt), dt,
-        Convergence, J
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -45,6 +50,8 @@ mutable struct RadauIIA3Cache{
     z2::uType
     w1::uType
     w2::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
     dw12::cuType
     cubuff::cuType
     du1::rateType
@@ -70,6 +77,10 @@ mutable struct RadauIIA3Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -88,6 +99,8 @@ function alg_cache(
     z2 = zero(u)
     w1 = zero(u)
     w2 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
     dw12 = similar(u, Complex{eltype(u)})
     recursivefill!(dw12, false)
     cubuff = similar(u, Complex{eltype(u)})
@@ -125,12 +138,14 @@ function alg_cache(
     return RadauIIA3Cache(
         u, uprev,
         z1, z2, w1, w2,
+        cont1, cont2,
         dw12, cubuff,
         du1, fsalfirst, k, k2, fw1, fw2,
         J, W1,
         uf, tab, κ, one(uToltype), 10000,
         tmp, atmp, jac_config, linsolve, rtol, atol, one(dt), dt,
-        Convergence, alg.step_limiter!
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -141,13 +156,17 @@ mutable struct RadauIIA5ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     cont3::U
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -165,7 +184,8 @@ function alg_cache(
 
     return RadauIIA5ConstantCache(
         uf, tab, κ, one(uToltype), 10000, u, u, u, one(dt), dt,
-        Convergence, J
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -182,6 +202,9 @@ mutable struct RadauIIA5Cache{
     w1::uType
     w2::uType
     w3::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
+    cont3::uType
     dw1::uType
     ubuff::uType
     dw23::cuType
@@ -214,6 +237,10 @@ mutable struct RadauIIA5Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -234,6 +261,9 @@ function alg_cache(
     w1 = zero(u)
     w2 = zero(u)
     w3 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
+    cont3 = zero(u)
     dw1 = zero(u)
     ubuff = zero(u)
     dw23 = similar(u, Complex{eltype(u)})
@@ -282,12 +312,14 @@ function alg_cache(
     return RadauIIA5Cache(
         u, uprev,
         z1, z2, z3, w1, w2, w3,
+        cont1, cont2, cont3,
         dw1, ubuff, dw23, cubuff,
         du1, fsalfirst, k, k1, k2, k3, fw1, fw2, fw3,
         J, W1, W2,
         uf, tab, κ, one(uToltype), 10000,
         tmp, atmp, jac_config, linsolve1, linsolve2, rtol, atol, one(dt), dt,
-        Convergence, alg.step_limiter!
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -298,7 +330,7 @@ mutable struct RadauIIA9ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     cont3::U
     cont4::U
@@ -307,6 +339,10 @@ mutable struct RadauIIA9ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -324,7 +360,8 @@ function alg_cache(
 
     return RadauIIA9ConstantCache(
         uf, tab, κ, one(uToltype), 10000, u, u, u, u, u, one(dt), dt,
-        Convergence, J
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -345,6 +382,11 @@ mutable struct RadauIIA9Cache{
     w3::uType
     w4::uType
     w5::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
+    cont3::uType
+    cont4::uType
+    cont5::uType
     dw1::uType
     ubuff::uType
     dw23::cuType
@@ -394,6 +436,10 @@ mutable struct RadauIIA9Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -418,6 +464,11 @@ function alg_cache(
     w3 = zero(u)
     w4 = zero(u)
     w5 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
+    cont3 = zero(u)
+    cont4 = zero(u)
+    cont5 = zero(u)
     dw1 = zero(u)
     ubuff = zero(u)
     dw23 = similar(u, Complex{eltype(u)})
@@ -491,13 +542,15 @@ function alg_cache(
     return RadauIIA9Cache(
         u, uprev,
         z1, z2, z3, z4, z5, w1, w2, w3, w4, w5,
+        cont1, cont2, cont3, cont4, cont5,
         dw1, ubuff, dw23, dw45, cubuff1, cubuff2,
         du1, fsalfirst, k, k1, k2, k3, k4, k5, fw1, fw2, fw3, fw4, fw5,
         J, W1, W2, W3,
         uf, tab, κ, one(uToltype), 10000,
         tmp, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, atmp, jac_config,
         linsolve1, linsolve2, linsolve3, rtol, atol, one(dt), dt,
-        Convergence, alg.step_limiter!
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -508,7 +561,7 @@ mutable struct AdaptiveRadauConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont::Vector{U}
+    cont::Vector{U} # stages of the last step within tolerance, for the next initial guess
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
@@ -517,6 +570,10 @@ mutable struct AdaptiveRadauConstantCache{F, Tab, Tol, Dt, U, JType} <:
     step::Int
     hist_iter::Float64
     index::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -554,7 +611,8 @@ function alg_cache(
     J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
     return AdaptiveRadauConstantCache(
         uf, tabs, κ, one(uToltype), 10000, cont, one(dt), dt,
-        Convergence, J, num_stages, 1, 0.0, index
+        Convergence, J, num_stages, 1, 0.0, index,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -567,6 +625,7 @@ mutable struct AdaptiveRadauCache{
     uprev::uType
     z::Vector{uType}
     w::Vector{uType}
+    cont::Vector{uType} # stages of the last step within tolerance, for the next initial guess
     c_prime::Vector{tType}
     αdt::Vector{tType}
     βdt::Vector{tType}
@@ -598,12 +657,17 @@ mutable struct AdaptiveRadauCache{
     atol::aTol
     dtprev::Dt
     W_γdt::Dt
+    W_index::Int
     status::NLStatus
     step_limiter!::StepLimiter
     num_stages::Int
     step::Int
     hist_iter::Float64
     index::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -637,9 +701,11 @@ function alg_cache(
 
     z = Vector{typeof(u)}(undef, max_stages)
     w = Vector{typeof(u)}(undef, max_stages)
+    cont = Vector{typeof(u)}(undef, max_stages)
     for i in 1:max_stages
         z[i] = zero(u)
         w[i] = zero(u)
+        cont[i] = zero(u)
     end
 
     αdt = [zero(t) for i in 1:max_stages]
@@ -703,13 +769,14 @@ function alg_cache(
 
     return AdaptiveRadauCache(
         u, uprev,
-        z, w, c_prime, αdt, βdt, dw1, ubuff, dw2, cubuff, dw, derivatives,
+        z, w, cont, c_prime, αdt, βdt, dw1, ubuff, dw2, cubuff, dw, derivatives,
         du1, fsalfirst, ks, k, fw,
         J, W1, W2,
         uf, tabs, κ, one(uToltype), 10000, tmp,
         atmp, jac_config,
-        linsolve1, linsolve2, rtol, atol, one(dt), dt,
-        Convergence, alg.step_limiter!, num_stages, 1, 0.0, index
+        linsolve1, linsolve2, rtol, atol, one(dt), dt, 0,
+        Convergence, alg.step_limiter!, num_stages, 1, 0.0, index,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -726,6 +793,10 @@ mutable struct GaussLegendreConstantCache{F, Tab, Tol, Dt, U, JType} <:
     status::NLStatus
     J::JType
     num_stages::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -746,7 +817,8 @@ function alg_cache(
     end
     return GaussLegendreConstantCache(
         uf, tab, κ, one(uToltype), 10000, cont, one(dt), dt,
-        Convergence, J, num_stages
+        Convergence, J, num_stages,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -787,6 +859,10 @@ mutable struct GaussLegendreCache{
     status::NLStatus
     step_limiter!::StepLimiter
     num_stages::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -862,6 +938,7 @@ function alg_cache(
         J, W,
         uf, tab, κ, one(uToltype), 10000,
         tmp, atmp, jac_config, linsolve, rtol, atol, one(dt), dt,
-        Convergence, alg.step_limiter!, num_stages
+        Convergence, alg.step_limiter!, num_stages,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
