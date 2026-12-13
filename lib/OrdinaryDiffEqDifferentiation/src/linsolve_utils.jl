@@ -65,6 +65,7 @@ end
 _factorization_matrix(A, workspace, alg, mass_matrix) = (A, nothing)
 
 function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
+    default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
     refresh_alg = nothing
     if !isnothing(A)
         if integrator isa DEIntegrator
@@ -73,15 +74,12 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factori
             linsolve.p = (du, u, p, t)
         end
         factorization_A, refresh_alg = _factorization_matrix(
-            A, factorization_workspace, linsolve.alg, mass_matrix
+            A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
         )
         LinearSolve.reinit!(linsolve; A = factorization_A)
     end
 
-    set_linear_reltol!(
-        linsolve, reltol;
-        default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
-    )
+    set_linear_reltol!(linsolve, reltol; default_algorithm)
     linres = isnothing(refresh_alg) ? solve!(linsolve) : solve!(linsolve, refresh_alg)
 
     # TODO: this ignores the add of the `f` count for add_steps!

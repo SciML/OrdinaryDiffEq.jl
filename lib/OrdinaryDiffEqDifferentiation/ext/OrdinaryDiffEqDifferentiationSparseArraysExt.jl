@@ -403,13 +403,26 @@ function OrdinaryDiffEqDifferentiation._factorization_matrix(
     return _compact_lu_matrix(A, workspace), nothing
 end
 
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, workspace, alg::Union{Nothing, LinearSolve.KLUFactorization}, ::Diagonal
+    )
+    alg !== nothing && !alg.check_pattern && return A, nothing
+    # Symbolic analysis can alias the CSC indices of the factorization input.
+    return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), nothing
+end
+
 _owns_compact_storage(A, workspace) = false
 function _owns_compact_storage(A::SparseMatrixCSC{T, Ti}, workspace::SparseMatrixCSC{T, Ti}) where {T, Ti}
     return A !== workspace && size(A) == size(workspace)
 end
 
-function _compact_lu_matrix(A, workspace)
+function _compact_lu_matrix(A, workspace; replace_on_pattern_change = false)
     _owns_compact_storage(A, workspace) || return SparseArrays.dropzeros(A)
+    _copy_active_values!(workspace, A) && return workspace
+    return replace_on_pattern_change ? SparseArrays.dropzeros(A) : SparseArrays.dropzeros!(copyto!(workspace, A))
+end
+
+function _copy_active_values!(workspace, A)
     rows, values = rowvals(A), nonzeros(A)
     compact_rows, compact_values = rowvals(workspace), nonzeros(workspace)
     @inbounds for j in axes(A, 2)
@@ -418,17 +431,15 @@ function _compact_lu_matrix(A, workspace)
         for p in nzrange(A, j)
             if !iszero(values[p])
                 if k > last(compact_range) || rows[p] != compact_rows[k]
-                    return SparseArrays.dropzeros!(copyto!(workspace, A))
+                    return false
                 end
                 compact_values[k] = values[p]
                 k += 1
             end
         end
-        if k <= last(compact_range)
-            return SparseArrays.dropzeros!(copyto!(workspace, A))
-        end
+        k <= last(compact_range) && return false
     end
-    return workspace
+    return true
 end
 
 function _copy_compact_values!(workspace, A)

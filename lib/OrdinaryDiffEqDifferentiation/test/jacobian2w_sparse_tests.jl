@@ -1,7 +1,7 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton
-using LinearSolve: GenericFactorization, LUFactorization, UMFPACKFactorization
+using LinearSolve: GenericFactorization, KLUFactorization, LUFactorization, UMFPACKFactorization
 using LinearAlgebra
 using SparseArrays
 using SciMLBase: successful_retcode, LinearProblem, LinearAliasSpecifier, init, step!
@@ -437,4 +437,74 @@ end
     end
     @test integ.t == 1.0
     @test integ.u ≈ exp(-1.0) * [1.125, 1.0, 1.0] rtol = 1.0e-7
+end
+
+function switched_diffusion_problem(n; disable_at = 1 / 32, reactivate_at = 1 / 16)
+    grid = CartesianIndices((n, n, n))
+    indices = LinearIndices(grid)
+    function diffusion(directions)
+        rows, cols, values = Int[], Int[], Float64[]
+        for point in grid
+            j = indices[point]
+            diagonal = -1.0
+            for direction in directions, sign in (-1, 1)
+                neighbor = point + sign * direction
+                if checkbounds(Bool, grid, neighbor)
+                    push!(rows, indices[neighbor])
+                    push!(cols, j)
+                    push!(values, 1.0)
+                    diagonal -= 1.0
+                end
+            end
+            push!(rows, j)
+            push!(cols, j)
+            push!(values, diagonal)
+        end
+        return sparse(rows, cols, values, length(grid), length(grid))
+    end
+    x = CartesianIndex(1, 0, 0)
+    full = diffusion((x, CartesianIndex(0, 1, 0), CartesianIndex(0, 0, 1)))
+    lines = diffusion((x,))
+    matrix(t) = disable_at <= t < reactivate_at ? lines : full
+    rhs!(du, u, p, t) = mul!(du, matrix(t), u)
+    function jac!(J, u, p, t)
+        A = matrix(t)
+        rows, values = rowvals(J), nonzeros(J)
+        for j in axes(J, 2), k in nzrange(J, j)
+            values[k] = A[rows[k], j]
+        end
+        return nothing
+    end
+    tgrad!(dT, u, p, t) = fill!(dT, 0)
+    u0 = ones(length(grid))
+    f = ODEFunction(rhs!; jac = jac!, tgrad = tgrad!, jac_prototype = full, mass_matrix = Diagonal(u0))
+    return ODEProblem(f, u0, (0.0, 1.0))
+end
+
+@testset "Compact sparse stencil factorization with fixed W indices" begin
+    for (solver, linsolve, n) in (
+            ("checked KLU", KLUFactorization(; check_pattern = true), 6),
+            ("default PureKLU", nothing, 6),
+            ("default Supernodal", nothing, 12),
+        )
+        @testset "$solver" begin
+            prob = switched_diffusion_problem(n)
+            integ = init(prob, Rodas5P(; linsolve); dt = 1 / 128, adaptive = false)
+            prototype = prob.f.jac_prototype
+            full_nnz = n^3 + 6 * n^2 * (n - 1)
+            line_nnz = n^3 + 2 * n^2 * (n - 1)
+            for (t, operand_nnz) in ((1 / 64, full_nnz), (3 / 64, line_nnz), (5 / 64, full_nnz))
+                step!(integ, t - integ.t, true)
+                W, A = integ.cache.W, integ.cache.linsolve.A
+                @test nnz(W) == full_nnz
+                @test rowvals(W) == rowvals(prototype)
+                @test all(j -> nzrange(W, j) == nzrange(prototype, j), axes(W, 2))
+                @test nnz(A) == operand_nnz
+                @test all(!iszero, nonzeros(A))
+                @test A == W
+                @test integ.t == t
+                @test integ.u ≈ fill(exp(-t), n^3) rtol = 1.0e-12
+            end
+        end
+    end
 end
