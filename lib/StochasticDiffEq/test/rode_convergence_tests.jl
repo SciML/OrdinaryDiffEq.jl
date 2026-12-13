@@ -1,4 +1,5 @@
 using StochasticDiffEq, DiffEqNoiseProcess, Random, Statistics, Test
+using StaticArrays: SVector
 
 const TEND = 1.0
 const FINE_POINTS = 2^19
@@ -324,4 +325,46 @@ end
     sol = solve(prob, RandomTaylor15(), dt = -TEND / n, save_everystep = true, adaptive = false)
     stride = FINE_POINTS ÷ n
     @test maximum(abs(sol.u[k + 1] - exact[end - k * stride]) for k in 0:n) < 6.0e-3
+end
+
+
+static_oop(u, p, t, w::SVector{2, Float64}) = w[1] * w[2]
+static_iip(du, u, p, t, w::SVector{2, Float64}) = (du[1] = w[1] * w[2])
+
+@testset "RandomTaylor15 vector noise arithmetic" begin
+    a32 = Float32(2.0^-80)
+    a16 = Float16(2.0^-11)
+    cases = (
+        ([Float32[1.0e8 + 128t, 0] for t in (0, 1 / 8, 1 / 4)], [0.0, 1 / 8, 1 / 4], w -> (Float64(w[1]) - 1.0e8) / 128, 1 / 32),
+        ([a32 .* Float32[2t, 4t] for t in (0, 1 / 4, 1 / 2)], [0.0, 1 / 4, 1 / 2], w -> (Float64(w[1]) / a32) * (Float64(w[2]) / a32), 1 / 3),
+        ([a16 .* Float16[2t, 4t] for t in (0, 1 / 8, 1 / 4)], [0.0, 1 / 8, 1 / 4], w -> (Float64(w[1]) / a16) * (Float64(w[2]) / a16), 1 / 24),
+        ([[0, 0], [1, 2], [2, 4]], [0.0, 1 / 4, 1 / 2], w -> w[1] * w[2], 4 / 3),
+    )
+    @testset "case $(expected) inplace=$(inplace)" for (values, times, drift, expected) in cases, inplace in (false, true)
+        f = inplace ? ((du, u, p, t, w) -> (du[1] = drift(w))) : ((u, p, t, w) -> [drift(w)])
+        prob = RODEProblem{inplace}(f, [0.0], (first(times), last(times)); noise = NoiseGrid(times, values))
+        sol = solve(prob, RandomTaylor15(); dt = last(times), adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == last(times)
+        @test sol.u[end][1] ≈ expected atol = 1.0e-12
+    end
+    @testset "stencil return type" begin
+        times = [0.0, 1 / 4, 1 / 2]
+        values = [[2t, 4t] for t in times]
+        f(u, p, t, w) = iszero(w[1]) ? 0 : 0.5 * w[1]^2
+        sol = solve(RODEProblem{false}(f, 0.0, (0.0, 0.5); noise = NoiseGrid(times, values)), RandomTaylor15(); dt = 0.5, adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.5
+        @test sol.u[end] ≈ 1 / 12 atol = 1.0e-12
+    end
+    times = [0.0, 1 / 4, 1 / 2]
+    values = [[2t, 4t] for t in times]
+    @testset "static inplace=$(inplace)" for inplace in (false, true)
+        noise = NoiseGrid(times, [SVector{2, Float64}(v) for v in values])
+        prob = RODEProblem{inplace}(inplace ? static_iip : static_oop, inplace ? [0.0] : 0.0, (0.0, 0.5); noise)
+        sol = solve(prob, RandomTaylor15(); dt = 0.5, adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.5
+        @test (inplace ? sol.u[end][1] : sol.u[end]) ≈ 1 / 3 atol = 1.0e-12
+    end
 end
