@@ -43,6 +43,43 @@ This is called from the `resize!` integrator interface; see
 [`deleteat_noise!`](@ref) and [`addat_noise!`](@ref) for the index-wise variants.
 """
 function resize_noise!(integrator, cache, bot_idx, i)
+    resize!(integrator.W.dW, i)
+    resize!(integrator.W.dWtilde, i)
+    resize!(integrator.W.dWtmp, i)
+    resize!(integrator.W.curW, i)
+    if i > 0
+        integrator.W.dW[end] = zero(eltype(integrator.u))
+        integrator.W.dWtilde[end] = zero(eltype(integrator.u))
+        integrator.W.dWtmp[end] = zero(eltype(integrator.u))
+        integrator.W.curW[end] = zero(eltype(integrator.u))
+    end
+
+    if alg_needs_extra_process(integrator.alg)
+        resize!(integrator.W.dZ, i)
+        resize!(integrator.W.dZtilde, i)
+        resize!(integrator.W.dZtmp, i)
+        resize!(integrator.W.curZ, i)
+        if i > 0
+            integrator.W.dZ[end] = zero(eltype(integrator.u))
+            integrator.W.dZtilde[end] = zero(eltype(integrator.u))
+            integrator.W.dZtmp[end] = zero(eltype(integrator.u))
+            integrator.W.curZ[end] = zero(eltype(integrator.u))
+        end
+    end
+    if i >= bot_idx # fill in rands
+        fill!(@view(integrator.W.dW[bot_idx:i]), zero(eltype(integrator.u)))
+        fill!(@view(integrator.W.dWtilde[bot_idx:i]), zero(eltype(integrator.u)))
+        fill!(@view(integrator.W.dWtmp[bot_idx:i]), zero(eltype(integrator.u)))
+        fill!(@view(integrator.W.curW[bot_idx:i]), zero(eltype(integrator.u)))
+        if alg_needs_extra_process(integrator.alg)
+            fill!(@view(integrator.W.dZ[bot_idx:i]), zero(eltype(integrator.u)))
+            fill!(@view(integrator.W.dZtilde[bot_idx:i]), zero(eltype(integrator.u)))
+            fill!(@view(integrator.W.dZtmp[bot_idx:i]), zero(eltype(integrator.u)))
+            fill!(@view(integrator.W.curZ[bot_idx:i]), zero(eltype(integrator.u)))
+        end
+    end
+    DiffEqNoiseProcess.resize_stack!(integrator.W, i)
+
     for c in integrator.W.S₁
         resize!(c[2], i)
         if alg_needs_extra_process(integrator.alg)
@@ -61,34 +98,7 @@ function resize_noise!(integrator, cache, bot_idx, i)
             fill_new_noise_caches!(integrator, c, c[1], bot_idx:i)
         end
     end
-    resize!(integrator.W.dW, i)
-    integrator.W.dW[end] = zero(eltype(integrator.u))
-    resize!(integrator.W.dWtilde, i)
-    integrator.W.dWtilde[end] = zero(eltype(integrator.u))
-    resize!(integrator.W.dWtmp, i)
-    integrator.W.dWtmp[end] = zero(eltype(integrator.u))
-    resize!(integrator.W.curW, i)
-    integrator.W.curW[end] = zero(eltype(integrator.u))
-    DiffEqNoiseProcess.resize_stack!(integrator.W, i)
-
-    if alg_needs_extra_process(integrator.alg)
-        resize!(integrator.W.dZ, i)
-        integrator.W.dZ[end] = zero(eltype(integrator.u))
-        resize!(integrator.W.dZtilde, i)
-        integrator.W.dZtilde[end] = zero(eltype(integrator.u))
-        resize!(integrator.W.dZtmp, i)
-        integrator.W.dZtmp[end] = zero(eltype(integrator.u))
-        resize!(integrator.W.curZ, i)
-        integrator.W.curZ[end] = zero(eltype(integrator.u))
-    end
-    return if i >= bot_idx # fill in rands
-        fill!(@view(integrator.W.dW[bot_idx:i]), zero(eltype(integrator.u)))
-        fill!(@view(integrator.W.curW[bot_idx:i]), zero(eltype(integrator.u)))
-        if alg_needs_extra_process(integrator.alg)
-            fill!(@view(integrator.W.dZ[bot_idx:i]), zero(eltype(integrator.u)))
-            fill!(@view(integrator.W.curZ[bot_idx:i]), zero(eltype(integrator.u)))
-        end
-    end
+    return nothing
 end
 
 """
@@ -106,15 +116,19 @@ Used by [`resize_noise!`](@ref) and [`addat_noise!`](@ref) whenever the state gr
 """
 @inline function fill_new_noise_caches!(integrator, c, scaling_factor, idxs)
     return if isinplace(integrator.W)
+        tmp = zero(c[2])
         integrator.W.dist(
-            @view(c[2][idxs]), integrator.W, scaling_factor,
+            tmp, integrator.W, scaling_factor,
             integrator.u, integrator.p, integrator.t, integrator.W.rng
         )
+        @views c[2][idxs] .= tmp[idxs]
         if alg_needs_extra_process(integrator.alg)
+            tmpZ = zero(c[3])
             integrator.W.dist(
-                @view(c[3][idxs]), integrator.W, scaling_factor,
+                tmpZ, integrator.W, scaling_factor,
                 integrator.u, integrator.p, integrator.t, integrator.W.rng
             )
+            @views c[3][idxs] .= tmpZ[idxs]
         end
     else
         c[2][idxs] .= integrator.noise(length(idxs), integrator, scaling_factor)

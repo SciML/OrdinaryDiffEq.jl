@@ -78,3 +78,19 @@ end
     integ.u[3] = 1.0
     check_stage_lengths(integ.cache, 3)
 end
+
+@testset "$(nameof(typeof(alg))) deleteat! all then addat! repopulates stages" for alg in (
+        DRI1(), RI1(), RDI2WM(), RS1(), RS2(), PL1WM(),
+    )
+    prob3 = SDEProblem(f, g, ones(3), (0.0, 1.0))
+    integ = init(prob3, alg; dt = 0.01, adaptive = false)
+    deleteat!(integ, 1:3)
+    check_stage_lengths(integ.cache, 0)
+    addat!(integ, 1:3)
+    integ.u .= 1.0
+    check_stage_lengths(integ.cache, 3)
+    step!(integ)
+    @test integ.t ≈ 0.01
+    @test length(integ.u) == 3
+    @test all(isfinite, integ.u)
+end
