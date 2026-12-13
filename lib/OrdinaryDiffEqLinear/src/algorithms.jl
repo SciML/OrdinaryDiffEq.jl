@@ -190,9 +190,10 @@ struct CayleyEuler <: OrdinaryDiffEqAlgorithm end
       exponential each step. When caching is active, the solver checks both `dt` and the
       matrix coefficients against a snapshot (via `===`) and recomputes the exponential
       whenever `dt` or the matrix changes, when the integrator is initialized or reset by
-      `reinit!` (with the default `reinit_cache = true`), or after
-      `derivative_discontinuity!(integrator, true)`. The solver recomputes the exponential
-      each step if the result cannot be stored directly in the cache. For time- or
+      `reinit!` (with the default `reinit_cache = true`), after
+      `derivative_discontinuity!(integrator, true)`, or during Enzyme differentiation. The
+      solver recomputes the exponential each step if the result cannot be stored directly in
+      the cache. For time- or
       parameter-dependent operators, define `update_func!` so the operator is non-constant
       and is recomputed each step.
     """,

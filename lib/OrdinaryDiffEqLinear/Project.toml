@@ -13,6 +13,12 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 
+[weakdeps]
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+
+[extensions]
+OrdinaryDiffEqLinearEnzymeExt = "Enzyme"
+
 [extras]
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 OrdinaryDiffEqTsit5 = "b1df2697-797e-41e3-8120-5422d3b24e4a"
@@ -26,6 +32,7 @@ SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 
 [sources]
 DiffEqBase = {path = "../DiffEqBase"}
@@ -53,9 +60,10 @@ Reexport = "1.2.2"
 SparseArrays = "1.10"
 Unitful = "1.25.1"
 ReverseDiff = "1.18.6"
+Enzyme = "0.13.180"
 
 [targets]
-test = ["DiffEqDevTools", "Random", "OrdinaryDiffEqRosenbrock", "SafeTestsets", "Test", "OrdinaryDiffEqVerner", "OrdinaryDiffEqTsit5", "Pkg", "SciMLTesting", "SparseArrays", "Unitful", "ReverseDiff"]
+test = ["DiffEqDevTools", "Random", "OrdinaryDiffEqRosenbrock", "SafeTestsets", "Test", "OrdinaryDiffEqVerner", "OrdinaryDiffEqTsit5", "Pkg", "SciMLTesting", "SparseArrays", "Unitful", "ReverseDiff", "Enzyme"]
 
 [sources.OrdinaryDiffEqTsit5]
 path = "../OrdinaryDiffEqTsit5"

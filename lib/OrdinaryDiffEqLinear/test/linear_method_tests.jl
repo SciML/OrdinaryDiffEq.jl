@@ -106,6 +106,93 @@ end
     @test isapprox(g[2], exp(0.5), rtol = 1.0e-12)
 end
 
+if isempty(VERSION.prerelease)
+    using Enzyme
+
+    @testset "LinearExponential Enzyme equal step sizes" begin
+        if VERSION < v"1.12" || Base.JLOptions().check_bounds != 1
+            function second_step(i, dt)
+                set_proposed_dt!(i, dt)
+                step!(i)
+                return i.u[1]
+            end
+
+            function run_enzyme_second_step(dt)
+                i = init(
+                    ODEProblem(MatrixOperator([1.0;;]), [1.0], (0.0, 1.0)),
+                    LinearExponential(); dt = 0.25, save_everystep = false,
+                )
+                step!(i)
+                return Enzyme.autodiff(
+                    Enzyme.set_runtime_activity(Enzyme.Forward), second_step,
+                    Enzyme.Duplicated, Enzyme.Duplicated(i, Enzyme.make_zero(i)),
+                    Enzyme.Duplicated(dt, 1.0),
+                )
+            end
+
+            control_err = nothing
+            control_val = nothing
+            try
+                control_val = run_enzyme_second_step(0.2)
+            catch e
+                if e isa Enzyme.Compiler.EnzymeNoDerivativeError
+                    control_err = e
+                else
+                    rethrow()
+                end
+            end
+
+            if control_err !== nothing
+                @test_throws typeof(control_err) run_enzyme_second_step(0.25)
+            else
+                @test isapprox(control_val[1], exp(0.45), rtol = 1.0e-12)
+                @test isapprox(run_enzyme_second_step(0.25)[1], exp(0.5), rtol = 1.0e-12)
+            end
+        end
+
+        A = [1.0;;]
+        exp_cache = OrdinaryDiffEqLinear.LinearExponentialMatrixCache(
+            0.25, [exp(0.25);;], copy(A), true
+        )
+        @test OrdinaryDiffEqLinear._can_reuse_exp_matrix(exp_cache, 0.25, A)
+
+        function cached_exp_probe(c, dt, M)
+            return OrdinaryDiffEqLinear._can_reuse_exp_matrix(c, dt, M) ?
+                c.matrix[1, 1] : exp(dt * M[1, 1])
+        end
+
+        for mode in (Enzyme.Forward, Enzyme.set_runtime_activity(Enzyme.Forward))
+            df_dt = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Duplicated,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Duplicated(0.25, 1.0),
+                Enzyme.Const(A),
+            )[1]
+            @test isapprox(df_dt, exp(0.25), rtol = 1.0e-12)
+
+            df_A = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Duplicated,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Const(0.25),
+                Enzyme.Duplicated(A, [1.0;;]),
+            )[1]
+            @test isapprox(df_A, 0.25 * exp(0.25), rtol = 1.0e-12)
+        end
+
+        for mode in (Enzyme.Reverse, Enzyme.set_runtime_activity(Enzyme.Reverse))
+            dA = [0.0;;]
+            dr = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Active,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Active(0.25),
+                Enzyme.Duplicated(A, dA),
+            )[1]
+            @test isapprox(dr[2], exp(0.25), rtol = 1.0e-12)
+            @test isapprox(dA[1, 1], 0.25 * exp(0.25), rtol = 1.0e-12)
+        end
+    end
+end
+
 @testset "LinearExponential scheduled discontinuity matrix update" begin
     A = MatrixOperator([1.0;;])
     prob = ODEProblem(A, [1.0], (0.0, 1.0))

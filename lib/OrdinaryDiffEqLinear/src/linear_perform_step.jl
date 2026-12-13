@@ -919,6 +919,14 @@ function _refresh_snapshot(snapshot::AbstractMatrix, A::AbstractMatrix)
     return copy(A)
 end
 
+function _can_reuse_exp_matrix(
+        exp_matrix_cache::LinearExponentialMatrixCache, dt, A
+    )
+    return exp_matrix_cache.valid &&
+        exp_matrix_cache.dt === dt &&
+        _matrix_matches_snapshot(A, exp_matrix_cache.snapshot)
+end
+
 function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     (; tmp, KsCache, exp_cache) = cache
@@ -935,10 +943,9 @@ function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = 
             if integrator.derivative_discontinuity
                 exp_matrix_cache.valid = false
             end
-            E = exp_matrix_cache.matrix
-            if !exp_matrix_cache.valid ||
-                    exp_matrix_cache.dt !== dt ||
-                    !_matrix_matches_snapshot(A, exp_matrix_cache.snapshot)
+            if _can_reuse_exp_matrix(exp_matrix_cache, dt, A)
+                E = exp_matrix_cache.matrix
+            else
                 E = exponential!(dt * A, exp_method, exp_cache)
                 if E isa typeof(exp_matrix_cache.matrix)
                     exp_matrix_cache.matrix = E
