@@ -106,6 +106,23 @@ else
     @test despecialized_solved === despecialized_default_problem
 end
 
+if VERSION >= v"1.12"
+    # Callback-free and callback-carrying Auto problems must share one concrete
+    # type so Tsit5 precompile covers both (integrator-type equality).
+    despecialized_cb = ContinuousCallback(
+        (u, t, integrator) -> u - 0.5, integrator -> nothing
+    )
+    despecialized_with_cb = ODEProblem{false, SciMLBase.AutoSpecialize}(
+        despecialized_default_f, 1.0, (0.0, 1.0), 2.0; callback = despecialized_cb
+    )
+    concrete_free = DiffEqBase.get_concrete_problem(despecialized_default_problem, true)
+    concrete_with = DiffEqBase.get_concrete_problem(despecialized_with_cb, true)
+    @test typeof(concrete_free) === typeof(concrete_with)
+    @test concrete_with.kwargs[:callback] isa
+        SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
+    @test only(concrete_with.kwargs[:callback].continuous_callbacks) === despecialized_cb
+end
+
 # Problems that `ConstructionBase.setproperties` cannot rebuild are left untouched.
 rode_problem = RODEProblem((u, p, t, W) -> u + W, 1.0, (0.0, 1.0))
 bv_problem = BVProblem(
@@ -116,4 +133,16 @@ bv_problem = BVProblem(
 for prob in (rode_problem, bv_problem)
     @test DiffEqBase.get_concrete_problem(prob, true) === prob
     @test !haskey(prob.kwargs, :callback)
+end
+
+@testset "callback erasure concrete problem" begin
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    prob = ODEProblem((u, p, t) -> u, 1.0, (0.0, 1.0); callback = cb, erase_callbacks = false)
+    @test DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = nothing).kwargs[:callback] === cb
+    @test DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = false).kwargs[:callback] === cb
+    @test_throws ArgumentError DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = 0)
+    if VERSION >= v"1.12"
+        erased = DiffEqBase.get_concrete_problem(prob, true; erase_callbacks = true)
+        @test erased.kwargs[:callback].continuous_callbacks isa Vector{Any}
+    end
 end

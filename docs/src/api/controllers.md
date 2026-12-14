@@ -36,6 +36,25 @@ OrdinaryDiffEqCore.PIDController
 OrdinaryDiffEqCore.PredictiveController
 ```
 
+With `retry_cap` in `(0, 1)`, the PID controller bounds its proposed retry
+factor by `retry_cap`. A non-finite or non-positive predicted factor uses the
+cap. Domain rejection, nonlinear failure, discontinuity handling, and
+algorithm-managed retries follow their own step-size rules. The solver applies
+`dtmin` to the proposed step. With `retry_cap = nothing`, PID uses its predicted
+factor.
+
+`retry_cap` must stay inside `(0, 1)` after conversion to the controller's
+resolved precision (the beta type at construction, the common type of the
+controller options such as `qmin` at solve initialization); a cap that rounds to
+`0` or `1` throws an `ArgumentError`.
+
+The capped retry step is computed in the time type of the integrator. For time types
+supporting `prevfloat`, if it rounds back to the rejected step's magnitude there (for
+example `retry_cap = prevfloat(1.0)` with `Float32` time), the retry uses the next
+smaller representable magnitude, `prevfloat(abs(dt))`. `dtmin` still takes precedence
+over that step: a retry at or below `dtmin` ends the solve with `DtLessThanMin`, or is
+accepted at `dtmin` with `force_dtmin = true`.
+
 ### Algorithm-integrated controllers
 
 For algorithms whose step-size logic is tied to internal state (the
@@ -112,6 +131,34 @@ For example, the BDF family overrides `qmax_default(::QNDF) = 5 // 1`
 and `qsteady_max_default(::QNDF) = 12 // 10` to match the historical
 `QNDF(qmax=5, qsteady_max=12//10)` defaults.
 
+## Steps after a tstop
+
+When a tstop falls inside a step, the step is shortened to land on it.
+The controller always sees the step that was actually taken: its
+accept hooks record the shortened length (Nordsieck `tau`,
+`PredictiveController`'s `dtacc`). By default, the next step uses the
+controller's proposal from the accepted step length and applies the
+usual time-step bounds. Controllers that use growth limits continue to
+apply their usual limits, including `qmax_first_step` where applicable.
+
+For adaptive OrdinaryDiffEq solves,
+`solve(prob, alg; resume_dt_after_tstop = true)` instead resumes the
+step size the controller had proposed before the shortening, clamped to
+`dtmax`. The controller's factor from the shortened step may reduce it
+but not increase it, and the result is never smaller than the
+controller's own proposal. The resumed step is not limited by `qmax`
+relative to the shortened step, so after a stop placed 1% into a step
+the next step can be about 100 times the landing step. A resumed step
+can miss a short transient after the stop. Use `dtmax` or additional
+`tstops` when that interval requires finer resolution.
+
+The keyword is accepted only by OrdinaryDiffEq algorithms; other solvers,
+such as DelayDiffEq's `MethodOfSteps`, reject it under the usual keyword
+checks. Algorithms opt out through
+[`resumes_dt_after_tstop`](@ref OrdinaryDiffEqCore.resumes_dt_after_tstop);
+the Nordsieck BDF methods and `AN5` do, and for a `CompositeAlgorithm` the
+currently active member decides.
+
 ## Implementing a custom controller
 
 To plug in a new step-size strategy, you implement two types — the
@@ -163,6 +210,8 @@ JVODE, …) where the algorithm itself owns the step-size logic.
 
 ```@docs
 OrdinaryDiffEqCore.accept_step_controller
+OrdinaryDiffEqCore.pid_uses_error_estimate
+OrdinaryDiffEqCore.commit_step!
 OrdinaryDiffEqCore.post_newton_controller!
 OrdinaryDiffEqCore.reinit_controller!
 OrdinaryDiffEqCore.sync_controllers!
@@ -174,6 +223,8 @@ OrdinaryDiffEqCore.reset_alg_dependent_opts!
 | Method | Default | When to override |
 |---|---|---|
 | `accept_step_controller(integrator, cache, alg)::Bool` | `get_EEst(integrator) <= 1` | Controllers that accept on a different criterion (e.g. `PIDController` uses `dt_factor >= accept_safety`). |
+| `pid_uses_error_estimate(alg)::Bool` | `false` | Algorithms that choose their own step size, so `PIDController` never computes its factor for them (`QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`). |
+| `commit_step!(integrator, alg_cache)` | no-op | Multistep methods that record a completed, accepted numerical step in their history (`ABDF2`, `QNDF1`, `QNDF2`). |
 | `post_newton_controller!(integrator, cache, alg)` | Shrinks `integrator.dt` by `get_failfactor(integrator)` | Implicit-solver controllers that also reduce the BDF order on Newton failure (`BDFController`, `JVODEController`). |
 | `reinit_controller!(integrator, cache)` | no-op | Stateful controllers that need to reset `q11`, `qold`, `dtacc`, etc. on `reinit!`. |
 | `sync_controllers!(cache1, cache2)` | no-op | Composite-alg switching, when state must transfer between sub-controllers. |
@@ -291,7 +342,7 @@ If your controller relies on a knob that doesn't exist on
 controller struct (alongside `basic`). The built-in controllers follow
 this pattern: `PIController` keeps `beta1` / `beta2` / `qoldinit`
 separate from the standard knobs, and `PIDController` keeps `beta` /
-`accept_safety` / `limiter`. Separating them keeps
+`accept_safety` / `limiter` / `retry_cap`. Separating them keeps
 [`CommonControllerOptions`](@ref) small enough to be useful as the
 "every adaptive controller has these" surface, while still letting
 specialized controllers carry their own tuning state. The new field

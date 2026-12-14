@@ -111,11 +111,13 @@ end
 
 σ = 0.05
 function f(du, u, p, t)
-    return @. du = -u
+    @. du = -u
+    return
 end
 
 function g(du, u, p, t)
-    return @. du = σ
+    @. du = σ
+    return
 end
 
 u0 = [1.0, 1.0]
