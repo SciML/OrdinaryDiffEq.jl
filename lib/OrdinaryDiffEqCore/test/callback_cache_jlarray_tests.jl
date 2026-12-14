@@ -1,7 +1,8 @@
-using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, JLArrays, StaticArrays, Test
+using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, JLArrays, SparseArrays, StaticArrays, Test
 using RecursiveArrayTools: ArrayPartition
 using ComponentArrays: ComponentArray
 using ArrayInterface: ArrayInterface
+using SparseArrays: sparsevec
 
 f(u, p, t) = @. -u / 2
 build_vcc(affect!) = VectorContinuousCallback(
@@ -54,6 +55,29 @@ end
     u0 = ComponentArray(a = 1.0, b = 2.0)
     sol = solve(ODEProblem(f, u0, (0.0, 1.0)), Tsit5(); callback = build_vcc((integrator, idx) -> nothing))
     @test sol.retcode == ReturnCode.Success
+end
+
+@testset "Out-of-place VectorContinuousCallback with SparseVector u uses a dense cache" begin
+    u0 = sparsevec([1, 2], [1.0, 2.0], 2)
+    cache = OrdinaryDiffEqCore._build_callback_cache(u0, 2, Val(false), Float64)
+    @test cache.tmp_condition isa Vector{Float64}
+    @test cache.next_condition isa Vector{Float64}
+    @test cache.next_sign isa Vector{Float64}
+    @test cache.prev_sign isa Vector{Float64}
+
+    recorded = Int8[]
+    affect! = (integrator, idx) -> begin
+        empty!(recorded)
+        append!(recorded, idx)
+        terminate!(integrator)
+    end
+    cb = VectorContinuousCallback(
+        (out, u, t, integrator) -> (out .= u .- 0.75), affect!, 2
+    )
+    sol = solve(ODEProblem(f, u0, (0.0, 5.0)), Tsit5(); callback = cb)
+    @test sol.retcode == ReturnCode.Terminated
+    @test sol.t[end] ≈ 2 * log(4 / 3) rtol = 1.0e-4
+    @test recorded == Int8[-1, 0]
 end
 
 @testset "Out-of-place VectorContinuousCallback with SVector u is unaffected" begin
