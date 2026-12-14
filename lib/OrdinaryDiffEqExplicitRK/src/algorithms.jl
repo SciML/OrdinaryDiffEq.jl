@@ -1,5 +1,5 @@
 """
-constructDormandPrince()
+    constructDormandPrince()
 
 Constructs the tableau object for the Dormand-Prince Order 4/5 method.
 """
@@ -164,7 +164,7 @@ function constructTsit5ExplicitRK(::Type{T}) where {T <: Union{Float32, Float64}
     ]
 
     btilde = [
-        -0.00178001105222577714, -0.0008164344596567469, 0.007880878010261995,
+        -0.0017800110522257714, -0.0008164344596567469, 0.007880878010261995,
         -0.1447110071732629, 0.5823571654525552, -0.45808210592918697,
         0.015151515151515152,
     ]
@@ -251,7 +251,7 @@ function constructTsit5ExplicitRK(::Type{T}, ::Type{T_time} = T) where {T, T_tim
 end
 
 """
-ODE_DEFAULT_TABLEAU
+    ODE_DEFAULT_TABLEAU
 
 Sets the default tableau for the ODE solver. Currently Dormand-Prince 4/5.
 """

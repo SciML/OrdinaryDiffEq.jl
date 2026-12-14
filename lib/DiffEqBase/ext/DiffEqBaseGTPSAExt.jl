@@ -1,9 +1,8 @@
 module DiffEqBaseGTPSAExt
 
-using DiffEqBase
 import DiffEqBase: ODE_DEFAULT_NORM
 import SciMLBase: value, unitfulvalue
-using GTPSA
+import GTPSA: GTPSA, TPS, normTPS, scalar
 
 value(x::TPS) = scalar(x)
 value(::Type{<:TPS{T}}) where {T} = T
