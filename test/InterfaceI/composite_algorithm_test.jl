@@ -178,7 +178,7 @@ end
     @test sol1.t == sol2.t
     @test sol1.u == sol2.u
 end
-  
+
 @testset "Out-of-place Rosenbrock member before an explicit one (#4951)" begin
     prob = ODEProblem((u, p, t) -> -1000 .* (u .- cos(t)), [1.0], (0.0, 1.0))
     a = 1.0e6 / (1.0e6 + 1)
