@@ -99,7 +99,7 @@ const RODAS4H = [
 """
     Rodas4Tableau(T, T2)
 
-The tableau for the 4th order L-stable Rosenbrock method Rodas4. 
+The tableau for the 4th order L-stable Rosenbrock method Rodas4.
 It is a 6-stage method with a built-in error estimate.
 Reference: Hairer, E., Nørsett, S. P., & Wanner, G. (1996). Solving Ordinary Differential Equations II.
 """
