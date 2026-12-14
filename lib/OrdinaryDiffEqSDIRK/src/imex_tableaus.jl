@@ -31,6 +31,7 @@ struct ESDIRKIMEXTableau{T, T2, E}
     # tableau's own (e.g. FBDF's restart step); `nothing` defers to the algorithm.
     predictor::Union{Nothing, Predictor.T}
     smooth_est::Union{Nothing, Bool}
+    no_history_seed::Bool
 end
 
 # Default-flavor ctor: errors-as-`:standard`. Equivalent to the explicit ::Val(:standard).
@@ -51,7 +52,7 @@ function ESDIRKIMEXTableau(
         nlsolver_init_c; explicit_first_stage = true, fsal = true, stiffly_accurate = true,
         explicit_fsallast = false, fsallast_c = one(eltype(c)),
         const_stage_guess = eltype(c)[], stage1_extrapolation = true,
-        ce = nothing, predictor = nothing, smooth_est = nothing
+        ce = nothing, predictor = nothing, smooth_est = nothing, no_history_seed = false
     ) where {E}
     s > MAX_ESDIRKIMEX_STAGES && throw(
         ArgumentError(
@@ -66,7 +67,7 @@ function ESDIRKIMEXTableau(
         Ai, bi, Ae, be, c, ce_vec, btilde, ebtilde, α, order, s, reuse_W_at_stage2,
         split_guess, nlsolver_init_c, explicit_first_stage, fsal, stiffly_accurate,
         explicit_fsallast, fsallast_c, const_stage_guess, stage1_extrapolation,
-        predictor, smooth_est
+        predictor, smooth_est, no_history_seed
     )
 end
 

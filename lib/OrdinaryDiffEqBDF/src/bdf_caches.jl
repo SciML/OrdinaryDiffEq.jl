@@ -615,12 +615,14 @@ function alg_cache(
 end
 
 # Tableau for the `rk_start` restart step. It only runs without a usable previous-step
-# interpolant, where the interpolant predictors seed u = uprev (the Hermite branch, which
-# would misread FBDF's Chebyshev-node `k`, is never reached). Unsmoothed, the SDIRK
-# estimate grows like hλ in stiff components and rejects far smaller steps than BDF1.
+# interpolant, so every stage seeds from `uprev` (`no_history_seed`); the Hermite branch,
+# which would misread FBDF's Chebyshev-node `k`, is never reached. The caller replaces
+# the embedded error estimate with a Richardson step-doubling estimate, so the generic
+# smoother stays off.
 function _fbdf_start_tableau(T, T2)
     return AlexanderSDIRK2ESDIRKIMEXTableau(
-        T, T2; predictor = OrdinaryDiffEqCore.Predictor.MaxOrder, smooth_est = true
+        T, T2; predictor = OrdinaryDiffEqCore.Predictor.MaxOrder, smooth_est = false,
+        no_history_seed = true
     )
 end
 
@@ -658,7 +660,7 @@ end
     dd_c::fdWeightsType
     dd_D::fdWeightsType
     rkcache::RKC # SDIRK2 step for restarts without history, or `nothing`
-    rk_seeded::Bool # u_history[1:2] hold the SDIRK2 start's (t+γdt, t) values
+    rk_seeded::Bool # u_history[1:2] hold the SDIRK2 start's (t+dt/2, t) values
 end
 
 function alg_cache(
@@ -783,7 +785,7 @@ end
     dd_c::fdWeightsType
     dd_D::fdWeightsType
     rkcache::RKC # SDIRK2 step for restarts without history, or `nothing`
-    rk_seeded::Bool # u_history[1:2] hold the SDIRK2 start's (t+γdt, t) values
+    rk_seeded::Bool # u_history[1:2] hold the SDIRK2 start's (t+dt/2, t) values
 end
 
 @truncate_stacktrace FBDFCache 1

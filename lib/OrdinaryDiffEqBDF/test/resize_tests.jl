@@ -74,6 +74,25 @@ end
 
 decay!(du, u, p, t) = (du .= -u; nothing)
 
+@testset "FBDF rk_start resize" begin
+    prob = ODEProblem(decay!, [1.0], (0.0, 0.2))
+
+    integrator = init(prob, FBDF(rk_start = true); abstol = 1.0e-10, reltol = 1.0e-10)
+    resize!(integrator, 2)
+    integrator.u[2] = 2.0
+    solve!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test integrator.u ≈ [1, 2] * exp(-0.2) atol = 1.0e-8
+
+    integrator = init(prob, FBDF(rk_start = true); abstol = 1.0e-10, reltol = 1.0e-10)
+    step!(integrator)
+    resize!(integrator, 2)
+    integrator.u[2] = 2 * exp(-integrator.t)
+    solve!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test integrator.u ≈ [1, 2] * exp(-0.2) atol = 1.0e-8
+end
+
 @testset "QNDF history resize with offset axes ($offset)" for offset in (-2, 2)
     prob = ODEProblem(decay!, OffsetArray(collect(1.0:5.0), offset), (0.0, 1.0))
     integrator = init(prob, QNDF(nlsolve = NLFunctional()); reltol = 1.0e-8, abstol = 1.0e-10)
