@@ -100,6 +100,42 @@ end
     )(12.0 + 1.0e-8)[1] < 0.1
 end
 
+@testset "manual derivative_discontinuity! enters the history" begin
+    # Issue #5321: a change flagged between step! calls must land in the history
+    # exactly like the same change applied by a callback.
+    Ka, k, D, td, lag = 0.5, 0.2, 10.0, 2.0, 10.0
+    function bolus_f!(du, u, h, p, t)
+        du[1] = -Ka * u[1]
+        du[2] = Ka * h(p, t - lag)[1] - k * u[2]
+        return nothing
+    end
+    bolus_h(p, t) = zeros(2)
+    function exact(t)
+        s = t - td - lag
+        return s < 0 ? 0.0 : Ka * D / (k - Ka) * (exp(-Ka * s) - exp(-k * s))
+    end
+
+    for constant_lags in ((), (lag,))
+        prob = DDEProblem(bolus_f!, zeros(2), bolus_h, (0.0, 20.0); constant_lags)
+        opts = (; abstol = 1.0e-10, reltol = 1.0e-10)
+
+        integrator = init(prob, MethodOfSteps(Tsit5()); tstops = [td], opts...)
+        while integrator.t < td
+            step!(integrator)
+        end
+        integrator.u[1] += D
+        derivative_discontinuity!(integrator, true)
+        solve!(integrator)
+        loop = integrator.sol.u[end][2]
+
+        cb = PresetTimeCallback([td], integ -> (integ.u[1] += D))
+        callback = solve(prob, MethodOfSteps(Tsit5()); callback = cb, opts...).u[end][2]
+
+        @test loop ≈ callback rtol = 1.0e-8
+        @test callback ≈ exact(20.0) rtol = 1.0e-6
+    end
+end
+
 @testset "save discontinuity" begin
     f(du, u, h, p, t) = (du .= 0)
     prob = DDEProblem(f, [0.0], nothing, (0.0, 1.0))
