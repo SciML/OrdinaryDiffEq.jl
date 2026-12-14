@@ -190,6 +190,7 @@ function ad_group()
     # Enzyme and Mooncake run on both AD lanes; Zygote runs on Julia <= 1.11.
     is_APPVEYOR && return
     activate_ad_env()
+    @time @safetestset "Mooncake Extension Imports" include("AD/mooncake_extension_imports.jl")
     @time @safetestset "AD Tests" include("AD/ad_tests.jl")
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
     @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
