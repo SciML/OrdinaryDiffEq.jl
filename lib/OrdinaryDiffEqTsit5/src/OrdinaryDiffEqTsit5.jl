@@ -15,7 +15,6 @@ import MuladdMacro: @muladd
 import FastBroadcast: @..
 import RecursiveArrayTools: recursivefill!, recursive_unitless_bottom_eltype,
     copyat_or_push!
-import LinearAlgebra: norm
 using TruncatedStacktraces: @truncate_stacktrace
 import SciMLBase: alg_order, @def, full_cache
 using DiffEqBase: calculate_residuals, calculate_residuals!

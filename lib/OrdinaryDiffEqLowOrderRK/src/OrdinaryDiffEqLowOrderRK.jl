@@ -20,7 +20,6 @@ using SciMLBase: SciMLBase
 import SciMLBase: alg_order, @def, _unwrap_val, du_cache, full_cache, u_cache
 import MuladdMacro: @muladd
 import FastBroadcast: @..
-import LinearAlgebra: norm
 import RecursiveArrayTools: recursivefill!, recursive_unitless_bottom_eltype,
     copyat_or_push!
 using FastBroadcast: Serial

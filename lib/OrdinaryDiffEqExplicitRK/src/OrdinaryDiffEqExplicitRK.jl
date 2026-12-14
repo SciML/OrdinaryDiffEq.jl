@@ -18,7 +18,6 @@ using RecursiveArrayTools: RecursiveArrayTools, copyat_or_push!, recursivefill!
 using FastBroadcast: FastBroadcast, @..
 using MuladdMacro: MuladdMacro, @muladd
 using DiffEqBase: DiffEqBase
-import LinearAlgebra: norm
 import OrdinaryDiffEqCore
 using SciMLBase: SciMLBase
 
