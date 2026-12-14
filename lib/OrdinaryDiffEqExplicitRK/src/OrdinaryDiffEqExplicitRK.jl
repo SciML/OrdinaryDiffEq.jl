@@ -10,7 +10,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order, alg_stability_size,
     get_fsalfirstlast,
     _ode_interpolant, _ode_interpolant!,
     _ode_addsteps!,
-    DerivativeOrderNotPossibleError
+    DerivativeOrderNotPossibleError, eigen_est_from_stages
 import SciMLBase: alg_order
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 using TruncatedStacktraces: TruncatedStacktraces, @truncate_stacktrace

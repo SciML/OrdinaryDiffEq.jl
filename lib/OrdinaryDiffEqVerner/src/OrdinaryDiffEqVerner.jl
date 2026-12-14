@@ -11,7 +11,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     _ode_interpolant!, _ode_addsteps!, @fold,
     @OnDemandTableauExtract, AutoAlgSwitch,
     DerivativeOrderNotPossibleError,
-    get_fsalfirstlast
+    get_fsalfirstlast, eigen_est_from_stages
 import DiffEqBase: calculate_residuals!, calculate_residuals, initialize!
 import SciMLBase: alg_order, _unwrap_val, @def, full_cache
 using FastBroadcast: @.., Serial

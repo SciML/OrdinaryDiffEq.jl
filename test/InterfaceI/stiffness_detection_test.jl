@@ -1,5 +1,7 @@
 using OrdinaryDiffEq, Test, ADTypes
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqExplicitRK
+import OrdinaryDiffEqCore, OrdinaryDiffEqExplicitTableaus
 import ODEProblemLibrary: prob_ode_vanderpol
 using ForwardDiff: Dual
 
@@ -120,10 +122,17 @@ end
     u0 = [1.0, 0.0, 0.0]
     tspan = (0.0, 30.0)
     for prob in (
-        ODEProblem(lorenz!, u0, tspan, p),
-        ODEProblem(lorenz, u0, tspan, p),
-    )
-        sol = solve(prob, AutoTsit5(Rodas5P()))
+                ODEProblem(lorenz!, u0, tspan, p),
+                ODEProblem(lorenz, u0, tspan, p),
+            ), alg in (
+                AutoTsit5(Rodas5P()), AutoDP5(Rodas5P()),
+                AutoVern6(Rodas5P()), AutoVern7(Rodas5P()),
+                AutoVern8(Rodas5P()), AutoVern9(Rodas5P()),
+                OrdinaryDiffEqCore.AutoAlgSwitch(
+                    ExplicitRK(OrdinaryDiffEqExplicitTableaus.Verner7()), Rodas5P()
+                ),
+            )
+        sol = solve(prob, alg)
         @test SciMLBase.successful_retcode(sol)
         @test all(==(1), sol.alg_choice)
     end
