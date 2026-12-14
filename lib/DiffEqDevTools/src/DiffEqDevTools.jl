@@ -6,7 +6,8 @@ import RecipesBase
 using RecipesBase: @recipe, @series
 import RecursiveArrayTools
 using RecursiveArrayTools: recursive_mean, vecvecapply
-using DiffEqNoiseProcess: NoiseGrid, NoiseWrapper
+using DiffEqNoiseProcess: NoiseGrid, NoiseWrapper, RealWienerProcess, WienerProcess,
+    WienerProcess!
 import StructArrays
 using StructArrays: StructArray
 import SciMLBase
