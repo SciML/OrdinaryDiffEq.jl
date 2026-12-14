@@ -439,8 +439,8 @@ end
     f(u, p, t) = -50 .* (u .- cos(t))
     for prob in (ODEProblem(f!, [0.0, 1.0], (0.0, 2.0)), ODEProblem(f, [0.0, 1.0], (0.0, 2.0))),
             Alg in (RadauIIA5, RadauIIA9, AdaptiveRadau)
-        smoothed = solve(prob, Alg(); reltol = 1.0e-8, abstol = 1.0e-8)
-        unsmoothed = solve(prob, Alg(smooth_est = false); reltol = 1.0e-8, abstol = 1.0e-8, maxiters = 1000)
+        smoothed = solve(prob, Alg(); reltol = 1.0e-9, abstol = 1.0e-9)
+        unsmoothed = solve(prob, Alg(smooth_est = false); reltol = 1.0e-9, abstol = 1.0e-9, maxiters = 1000)
         @test unsmoothed.retcode == ReturnCode.Success
         @test unsmoothed.stats.naccept < 2 * smoothed.stats.naccept
         @test unsmoothed.u[end] ≈ smoothed.u[end] atol = 1.0e-6
