@@ -66,7 +66,8 @@ function condition(u, t, integrator) # Event when event_f(u,t) == 0
     return u[1]
 end
 function affect!(integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 cb2 = ContinuousCallback(condition, affect!)
 tspan = (0.0, 10000.0)

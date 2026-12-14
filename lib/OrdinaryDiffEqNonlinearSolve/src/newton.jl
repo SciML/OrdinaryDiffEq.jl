@@ -64,7 +64,7 @@ function initialize!(
         # error-test rejection only reassembles `W` from the stored `J`.
         new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
-        new_w = new_jac ||
+        new_w = new_jac || nlsolver.refactorize_W ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
             (errorfail(integrator) && !(W_γdt ≈ dtgamma))
         if new_w
@@ -199,7 +199,7 @@ function initialize!(
             # stages run at the `γΔt` `W` was just assembled at.
             cutoff = is_split_W(cache.W) ? zero(dtgamma) :
                 oftype(dtgamma, alg.new_W_dt_cutoff)
-            new_w = new_jac ||
+            new_w = new_jac || nlsolver.refactorize_W ||
                 abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
                 (errorfail(integrator) && !(W_γdt ≈ dtgamma))
             if new_w
@@ -935,10 +935,10 @@ function _compute_rhs!(
         tmp::Array, ztmp::Array, ustep::Array, α, tstep, k,
         invγdt, p, uprev, f::TF, z
     ) where {TF <: DAEFunction}
-    @inbounds @simd ivdep for i in eachindex(z)
+    @simd ivdep for i in eachindex(z)
         ztmp[i] = (tmp[i] + α * z[i]) * invγdt
     end
-    @inbounds @simd ivdep for i in eachindex(z)
+    @simd ivdep for i in eachindex(z)
         ustep[i] = uprev[i] + z[i]
     end
     f(k, ztmp, ustep, p, tstep)
@@ -955,27 +955,27 @@ function _compute_rhs!(
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
         if mass_matrix === I
-            @inbounds @simd ivdep for i in eachindex(z)
+            @simd ivdep for i in eachindex(z)
                 ztmp[i] = tmp[i] + k[i] - (α * invγdt) * z[i]
             end
         else
             update_coefficients!(mass_matrix, ustep, p, tstep)
             mul!(_vec(ztmp), mass_matrix, _vec(z))
 
-            @inbounds @simd ivdep for i in eachindex(z)
+            @simd ivdep for i in eachindex(z)
                 ztmp[i] = tmp[i] + k[i] - (α * invγdt) * ztmp[i]
             end
         end
     else
         f(k, ustep, p, tstep)
         if mass_matrix === I
-            @inbounds @simd ivdep for i in eachindex(z)
+            @simd ivdep for i in eachindex(z)
                 ztmp[i] = (dt * k[i] - z[i]) * invγdt
             end
         else
             update_coefficients!(mass_matrix, ustep, p, tstep)
             mul!(_vec(ztmp), mass_matrix, _vec(z))
-            @inbounds @simd ivdep for i in eachindex(z)
+            @simd ivdep for i in eachindex(z)
                 ztmp[i] = (dt * k[i] - ztmp[i]) * invγdt
             end
         end

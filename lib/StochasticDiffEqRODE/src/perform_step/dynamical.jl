@@ -17,7 +17,8 @@ function initialize!(integrator, cache::BAOABConstantCache)
     u1 = integrator.uprev.x[2]
 
     verify_f2(integrator.f.f2, du1, u1, p, t, integrator, cache)
-    return cache.k = integrator.f.f1(du1, u1, p, t)
+    cache.k = integrator.f.f1(du1, u1, p, t)
+    return
 end
 
 function initialize!(integrator, cache::BAOABCache)
