@@ -73,6 +73,37 @@ end
     )
 end
 
+@testset "Shifted and complex Wiener processes" begin
+    setup = Dict(:alg => EM(), :dts => [0.25], :adaptive => false)
+    estimates = map((0.0, 10.0)) do W0
+        f = SDEFunction(
+            (u, p, t) -> 0.0, (u, p, t) -> 1.0;
+            analytic = (u0, p, t, W) -> u0 + W - W0
+        )
+        prob = SDEProblem(f, 0.0, (0.0, 1.0); noise = WienerProcess(0.0, W0))
+        Random.seed!(1124)
+        get_sample_errors(
+            prob, setup; numruns = 1, solution_runs = 200, sample_error_runs = 2000,
+            estimator = :legacy
+        )
+    end
+    @test estimates[1] ≈ estimates[2]
+    complex_f = SDEFunction(
+        (u, p, t) -> zero(u), (u, p, t) -> one(u);
+        analytic = (u0, p, t, W::Complex) -> u0 + W
+    )
+    complex_prob = SDEProblem(
+        complex_f, 0.0 + 0.0im, (0.0, 1.0); noise = WienerProcess(0.0, 0.0 + 0.0im)
+    )
+    Random.seed!(1124)
+    @test isfinite(
+        get_sample_errors(
+            complex_prob, setup; numruns = 4, solution_runs = 8, sample_error_runs = 3,
+            estimator = :legacy
+        )
+    )
+end
+
 @testset "Wrapped Wiener process continuation" begin
     Random.seed!(21)
     f = SDEFunction(

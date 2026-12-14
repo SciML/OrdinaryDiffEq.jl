@@ -1228,9 +1228,14 @@ results: 1.96 times the standard deviation of the Euclidean distances from a ref
 endpoint, divided by `sqrt(numruns)`. It is not a confidence half-width. For an analytic
 solution the reference is its Monte Carlo mean using `sample_error_runs` terminal-noise
 draws; otherwise it is the mean of the numerical sample means and `sample_error_runs`
-is unused. The legacy analytic reference draws standard Wiener terminal values when the
-problem has no explicit noise process or carries a standard Wiener process, and uses
-the actual terminal noise of the supplied path for a `NoiseGrid` or `NoiseWrapper`
+is unused. The legacy analytic reference draws Wiener terminal values when the problem
+has no explicit noise process or carries a `WienerProcess`, `WienerProcess!`, or
+`RealWienerProcess`. Each draw is the noise value at the start of the interval plus an
+independent Wiener increment over the interval, so a process that starts away from zero
+keeps its starting value. The increment follows the process convention: it has the
+noise value's element type for a `WienerProcess` or `WienerProcess!` (complex for a
+complex-valued process) and is real-valued for a `RealWienerProcess`. The reference
+uses the actual terminal noise of the supplied path for a `NoiseGrid` or `NoiseWrapper`
 (which ignores `sample_error_runs`). Any other explicit noise process is rejected with
 an `ArgumentError`; use `estimator = :sample_mean` for those problems.
 """
@@ -1293,10 +1298,10 @@ function get_sample_errors(
                 W = first(noise(prob.tspan[2]))
                 prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
             else
-                noise_size = _sample_error_noise_size(prob)
+                noise_start, increment_kind = _sample_error_noise_start(prob)
                 noise_scale = sqrt(prob.tspan[2] - prob.tspan[1])
                 mean(1:sample_error_runs) do i
-                    W = noise_scale * (noise_size === nothing ? randn() : randn(noise_size))
+                    W = _wiener_terminal_noise(noise_start, increment_kind, noise_scale)
                     prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
                 end
             end
@@ -1345,11 +1350,26 @@ function get_sample_errors(
         map(i -> sample_error(numruns[i]), 1:length(numruns))
 end
 
-function _is_standard_wiener(noise)
-    hasproperty(noise, :dist) || return false
-    return noise.dist === WienerProcess(0.0, 0.0).dist ||
-        noise.dist === WienerProcess!(0.0, [0.0]).dist ||
-        noise.dist === RealWienerProcess(0.0, 0.0).dist
+function _wiener_increment_kind(noise)
+    hasproperty(noise, :dist) || return nothing
+    if noise.dist === WienerProcess(0.0, 0.0).dist ||
+            noise.dist === WienerProcess!(0.0, [0.0]).dist
+        return :typed
+    elseif noise.dist === RealWienerProcess(0.0, 0.0).dist
+        return :real
+    end
+    return nothing
+end
+
+_is_standard_wiener(noise) = _wiener_increment_kind(noise) !== nothing
+
+function _wiener_terminal_noise(noise_start, increment_kind, noise_scale)
+    if noise_start isa Number
+        increment = increment_kind === :real ? randn() : randn(typeof(noise_start))
+        return noise_start + noise_scale * increment
+    end
+    T = increment_kind === :real ? Float64 : eltype(noise_start)
+    return noise_start .+ noise_scale .* randn(T, size(noise_start))
 end
 
 function _legacy_reference_kind(prob::AbstractRODEProblem)
@@ -1366,22 +1386,23 @@ function _legacy_reference_kind(prob::AbstractRODEProblem)
     )
 end
 
-function _sample_error_noise_size(prob::AbstractRODEProblem)
-    prototype = prob.u0
+function _sample_error_noise_start(prob::AbstractRODEProblem)
     if prob isa Union{SDEProblem, RODEProblem} && prob.noise !== nothing
         noise = prob.noise isa NoiseWrapper ? deepcopy(prob.noise) : copy(prob.noise)
-        prototype = first(noise(prob.tspan[1]))
-    elseif prob isa RODEProblem
+        return first(noise(prob.tspan[1])), _wiener_increment_kind(prob.noise)
+    end
+    prototype = prob.u0
+    if prob isa RODEProblem
         prob.u0 isa AbstractArray && prob.rand_prototype !== nothing &&
             (prototype = prob.rand_prototype)
     elseif prob isa SDEProblem
         if prob.f isa SciMLBase.DynamicalSDEFunction
             prototype = prob.u0.x[1]
         elseif !(prototype isa Number) && prob.noise_rate_prototype isa AbstractMatrix
-            return (size(prob.noise_rate_prototype, 2),)
+            prototype = prob.noise_rate_prototype[1, :]
         end
     end
-    return prototype isa Number ? nothing : size(prototype)
+    return zero(prototype), :typed
 end
 
 function _sample_mean_spread(means)
