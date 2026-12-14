@@ -99,7 +99,47 @@ function _eigen_est_sumabs2(
     return _eigen_est_weighted_abs2(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
 end
 
-function _eigen_est_sumabs2(
+function _eigen_est_sumabs2(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+    if x isa AbstractArray &&
+            ArrayInterface.fast_scalar_indexing(x) &&
+            ArrayInterface.fast_scalar_indexing(xprev) &&
+            ArrayInterface.fast_scalar_indexing(u0) &&
+            ArrayInterface.fast_scalar_indexing(u1) &&
+            (abstol isa Number || ArrayInterface.fast_scalar_indexing(abstol)) &&
+            (reltol isa Number || ArrayInterface.fast_scalar_indexing(reltol))
+        return _eigen_est_sumabs2_loop(
+            x, xprev, u0, u1, abstol, reltol, internalnorm, t
+        )
+    end
+    return _eigen_est_sumabs2_mapreduce(
+        x, xprev, u0, u1, abstol, reltol, internalnorm, t
+    )
+end
+
+@inline _eigen_tol_at(a::Number, i) = a
+@inline _eigen_tol_at(a::AbstractArray, i) = a[i]
+
+function _eigen_est_sumabs2_loop(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+    idxs = eachindex(x, xprev, u0, u1)
+    abstol isa AbstractArray && eachindex(abstol, x)
+    reltol isa AbstractArray && eachindex(reltol, x)
+    i0 = first(idxs)
+    s = zero(
+        _eigen_est_weighted_abs2(
+            x[i0], xprev[i0], u0[i0], u1[i0],
+            _eigen_tol_at(abstol, i0), _eigen_tol_at(reltol, i0), internalnorm, t
+        )
+    )
+    @inbounds for i in idxs
+        s += _eigen_est_weighted_abs2(
+            x[i], xprev[i], u0[i], u1[i],
+            _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), internalnorm, t
+        )
+    end
+    return s
+end
+
+function _eigen_est_sumabs2_mapreduce(
         x, xprev, u0, u1, abstol::Number, reltol::Number, internalnorm, t
     )
     return mapreduce(
@@ -112,7 +152,7 @@ function _eigen_est_sumabs2(
     )
 end
 
-function _eigen_est_sumabs2(
+function _eigen_est_sumabs2_mapreduce(
         x, xprev, u0, u1, abstol::AbstractArray, reltol::AbstractArray,
         internalnorm, t
     )
@@ -126,7 +166,7 @@ function _eigen_est_sumabs2(
     )
 end
 
-function _eigen_est_sumabs2(
+function _eigen_est_sumabs2_mapreduce(
         x, xprev, u0, u1, abstol::Number, reltol::AbstractArray, internalnorm, t
     )
     return mapreduce(
@@ -139,7 +179,7 @@ function _eigen_est_sumabs2(
     )
 end
 
-function _eigen_est_sumabs2(
+function _eigen_est_sumabs2_mapreduce(
         x, xprev, u0, u1, abstol::AbstractArray, reltol::Number, internalnorm, t
     )
     return mapreduce(
