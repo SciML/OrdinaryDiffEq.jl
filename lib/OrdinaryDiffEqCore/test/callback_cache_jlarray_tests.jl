@@ -1,7 +1,6 @@
 using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, JLArrays, SparseArrays, StaticArrays, Test
 using RecursiveArrayTools: ArrayPartition
 using ComponentArrays: ComponentArray
-using ArrayInterface: ArrayInterface
 using SparseArrays: sparsevec
 
 f(u, p, t) = @. -u / 2
@@ -13,9 +12,51 @@ build_vcc(affect!) = VectorContinuousCallback(
 @testset "Out-of-place VectorContinuousCallback with JLArray u" begin
     JLArrays.allowscalar(false)
     u0 = JLArray([1.0, 2.0])
-    sol = solve(ODEProblem(f, u0, (0.0, 1.0)), Tsit5(); callback = build_vcc((integrator, idx) -> nothing))
+    sol = solve(
+        ODEProblem(f, u0, (0.0, 1.0)), Tsit5();
+        callback = build_vcc((integrator, idx) -> nothing),
+        callback_residual_prototype = u0
+    )
     @test sol.retcode == ReturnCode.Success
     @test sol.u[end] isa JLArray
+end
+
+@testset "Out-of-place scalar-write condition keeps dense host scratch by default" begin
+    JLArrays.allowscalar(false)
+    recorded = Int8[]
+    affect! = (integrator, idx) -> begin
+        empty!(recorded)
+        append!(recorded, idx)
+        terminate!(integrator)
+    end
+    cb = VectorContinuousCallback(
+        (out, u, t, integrator) -> (out[1] = t - 0.3), affect!, 1
+    )
+    sol = solve(ODEProblem(f, JLArray([1.0, 2.0]), (0.0, 5.0)), Tsit5(); callback = cb)
+    @test sol.retcode == ReturnCode.Terminated
+    @test sol.t[end] ≈ 0.3 rtol = 1.0e-6
+    @test recorded == Int8[1]
+end
+
+@testset "Out-of-place device broadcast condition with a residual prototype" begin
+    JLArrays.allowscalar(false)
+    recorded = Int8[]
+    affect! = (integrator, idx) -> begin
+        empty!(recorded)
+        append!(recorded, idx)
+        terminate!(integrator)
+    end
+    cb = VectorContinuousCallback(
+        (out, u, t, integrator) -> (out .= u .- 0.75), affect!, 1
+    )
+    u0 = JLArray([1.0])
+    sol = solve(
+        ODEProblem(f, u0, (0.0, 5.0)), Tsit5();
+        callback = cb, callback_residual_prototype = u0
+    )
+    @test sol.retcode == ReturnCode.Terminated
+    @test sol.t[end] ≈ 2 * log(4 / 3) rtol = 1.0e-4
+    @test recorded == Int8[-1]
 end
 
 @testset "Vector u gives the analytic event time" begin
@@ -26,28 +67,45 @@ end
     @test sol.t[end] ≈ 2 * log(2) rtol = 1.0e-4
 end
 
-@testset "_build_callback_cache tracks ArrayInterface.ismutable, not Base.ismutable" begin
-    # ArrayPartition and a strided view of a JLArray are themselves immutable wrapper
-    # structs (`Base.ismutable == false`) even though their underlying storage can be
-    # mutated (`ArrayInterface.ismutable == true`). The out-of-place cache must use
-    # `ArrayInterface.ismutable` so a JLArray wrapped in either still gets a cache
-    # built from `similar(u, ...)` (a JLArray, or an ArrayPartition of JLArrays)
-    # instead of a plain CPU `Array` from `zeros`.
-    for u in (
-            ArrayPartition(JLArray([1.0]), JLArray([2.0])),
-            view(JLArray(collect(1.0:4.0)), 1:2:3),
+@testset "Out-of-place VectorContinuousCallback with a JLArray ArrayPartition" begin
+    JLArrays.allowscalar(false)
+    for len in (2, 3)
+        recorded = Int8[]
+        affect! = (integrator, idx) -> begin
+            empty!(recorded)
+            append!(recorded, idx)
+            terminate!(integrator)
+        end
+        cb = VectorContinuousCallback(
+            (out, u, t, integrator) -> (out .= t - 0.3), affect!, len
         )
-        @test !Base.ismutable(u)
-        @test ArrayInterface.ismutable(u)
-        cache = OrdinaryDiffEqCore._build_callback_cache(u, 2, Val(false), Float64)
-        @test !(cache.tmp_condition isa Array)
+        u0 = ArrayPartition(JLArray([1.0]), JLArray([2.0]))
+        cache = OrdinaryDiffEqCore._build_callback_cache(
+            u0, len, Val(false), Float64, u0
+        )
+        @test cache.tmp_condition isa JLArray
+        @test Base.promote_op(
+            OrdinaryDiffEqCore._build_callback_cache, typeof(u0), Int,
+            Val{false}, Type{Float64}, typeof(u0)
+        ) == typeof(cache)
+        sol = solve(
+            ODEProblem(f, u0, (0.0, 5.0)), Tsit5();
+            callback = cb, callback_residual_prototype = u0
+        )
+        @test sol.retcode == ReturnCode.Terminated
+        @test sol.t[end] ≈ 0.3 rtol = 1.0e-6
+        @test recorded == ones(Int8, len)
     end
 end
 
 @testset "Out-of-place VectorContinuousCallback with a strided SubArray of JLArray" begin
     JLArrays.allowscalar(false)
     u0 = view(JLArray(collect(1.0:4.0)), 1:2:3)
-    sol = solve(ODEProblem(f, u0, (0.0, 1.0)), Tsit5(); callback = build_vcc((integrator, idx) -> nothing))
+    sol = solve(
+        ODEProblem(f, u0, (0.0, 1.0)), Tsit5();
+        callback = build_vcc((integrator, idx) -> nothing),
+        callback_residual_prototype = u0
+    )
     @test sol.retcode == ReturnCode.Success
 end
 
