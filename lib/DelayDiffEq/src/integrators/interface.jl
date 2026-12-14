@@ -666,6 +666,15 @@ function OrdinaryDiffEqCore.handle_callback_modifiers!(integrator::DDEIntegrator
     )
 end
 
+# A change flagged with `derivative_discontinuity!` outside of a callback is handled like a
+# change by a callback, so that it is saved in the history and its discontinuity is tracked
+function OrdinaryDiffEqCore.on_derivative_discontinuity_at_init!(integrator::DDEIntegrator)
+    DiffEqBase.reeval_internals_due_to_modification!(integrator)
+    OrdinaryDiffEqCore.handle_callback_modifiers!(integrator)
+    OrdinaryDiffEqCore.update_uprev!(integrator)
+    return OrdinaryDiffEqCore.update_fsal!(integrator)
+end
+
 # recalculate interpolation data and update the ODE integrator
 function DiffEqBase.reeval_internals_due_to_modification!(
         integrator::DDEIntegrator,
@@ -709,6 +718,7 @@ function DiffEqBase.reeval_internals_due_to_modification!(
     end
 
     integrator.derivative_discontinuity = false
+    integrator.reeval_fsal = true
     return
 end
 
