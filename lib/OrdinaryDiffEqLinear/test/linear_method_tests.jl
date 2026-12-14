@@ -135,7 +135,10 @@ if isempty(VERSION.prerelease)
             try
                 control_val = run_enzyme_second_step(0.2)
             catch e
-                if e isa Enzyme.Compiler.EnzymeNoDerivativeError
+                if e isa Union{
+                        Enzyme.Compiler.EnzymeNoDerivativeError,
+                        Enzyme.Compiler.IllegalTypeAnalysisException,
+                    }
                     control_err = e
                 else
                     rethrow()

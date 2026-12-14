@@ -425,6 +425,40 @@ end
 K_ = [-1.0 0.0; 1.0 -1.0]
 @test isapprox(DI.jacobian(f_linexp, AutoForwardDiff(), K_)[2], 0.00226999, atol = 1.0e-6)
 
+@testset "Mooncake warmed LinearExponential step" begin
+    function terminal_dt(i, dt)
+        set_proposed_dt!(i, dt)
+        step!(i)
+        return i.u[1]
+    end
+    function terminal_coeff(i, a)
+        i.f.f.A[1, 1] = a
+        set_proposed_dt!(i, 0.25)
+        step!(i)
+        return i.u[1]
+    end
+    function warmed_integrator()
+        prob = ODEProblem(MatrixOperator([1.0;;]), [1.0], (0.0, 1.0))
+        i = init(prob, LinearExponential(); dt = 0.25, save_everystep = false)
+        step!(i)
+        return i
+    end
+
+    i = warmed_integrator()
+    u_dt, grad_dt = Mooncake.value_and_gradient!!(
+        Mooncake.prepare_gradient_cache(terminal_dt, i, 0.25), terminal_dt, i, 0.25
+    )
+    @test u_dt ≈ exp(0.5) rtol = 1.0e-12
+    @test grad_dt[end] ≈ exp(0.5) rtol = 1.0e-12
+
+    i = warmed_integrator()
+    u_a, grad_a = Mooncake.value_and_gradient!!(
+        Mooncake.prepare_gradient_cache(terminal_coeff, i, 1.0), terminal_coeff, i, 1.0
+    )
+    @test u_a ≈ exp(0.5) rtol = 1.0e-12
+    @test grad_a[end] ≈ 0.25 * exp(0.5) rtol = 1.0e-12
+end
+
 implicit_algs = [
     FBDF,
     Rosenbrock23,

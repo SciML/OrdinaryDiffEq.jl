@@ -15,9 +15,11 @@ SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 
 [weakdeps]
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
 
 [extensions]
 OrdinaryDiffEqLinearEnzymeExt = "Enzyme"
+OrdinaryDiffEqLinearMooncakeExt = "Mooncake"
 
 [extras]
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
@@ -61,6 +63,7 @@ SparseArrays = "1.10"
 Unitful = "1.25.1"
 ReverseDiff = "1.18.6"
 Enzyme = "0.13.180"
+Mooncake = "0.4, 0.5"
 
 [targets]
 test = ["DiffEqDevTools", "Random", "OrdinaryDiffEqRosenbrock", "SafeTestsets", "Test", "OrdinaryDiffEqVerner", "OrdinaryDiffEqTsit5", "Pkg", "SciMLTesting", "SparseArrays", "Unitful", "ReverseDiff", "Enzyme"]
