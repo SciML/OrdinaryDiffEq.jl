@@ -666,6 +666,39 @@ function OrdinaryDiffEqCore.handle_callback_modifiers!(integrator::DDEIntegrator
     )
 end
 
+# A manually flagged `derivative_discontinuity!` between `step!` calls: the generic
+# method only refreshes `uprev` and the FSAL derivative, but the delayed terms are
+# evaluated from the ODE integrator's solution, which is the history. Write the
+# modified state there like a callback modification does, so that a delayed lookup
+# at or after `t` sees it and the next interval's interpolation starts from it.
+function OrdinaryDiffEqCore.on_derivative_discontinuity_at_init!(
+        integrator::DDEIntegrator
+    )
+    if integrator.isdae
+        SciMLBase.initialize_dae!(integrator)
+    end
+
+    # A callback modification already ran reeval_internals_due_to_modification!,
+    # which saved the modified state in the history; only a manual flag, where the
+    # history still holds the pre-modification state at `t`, needs the save here.
+    ode_integrator = integrator.integrator
+    if isempty(ode_integrator.sol.t) ||
+            ode_integrator.sol.t[end] != integrator.t ||
+            !isequal(ode_integrator.sol.u[end], integrator.u)
+        ode_integrator.t = integrator.t
+        ode_integrator.dt = integrator.dt
+        if isinplace(integrator.sol.prob)
+            recursivecopy!(ode_integrator.u, integrator.u)
+        else
+            ode_integrator.u = integrator.u
+        end
+        DiffEqBase.savevalues!(ode_integrator, true, false)
+    end
+
+    OrdinaryDiffEqCore.update_uprev!(integrator)
+    return OrdinaryDiffEqCore.update_fsal!(integrator)
+end
+
 # recalculate interpolation data and update the ODE integrator
 function DiffEqBase.reeval_internals_due_to_modification!(
         integrator::DDEIntegrator,
