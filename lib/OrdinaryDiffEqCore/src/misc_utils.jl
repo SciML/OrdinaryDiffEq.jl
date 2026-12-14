@@ -55,6 +55,54 @@ function constvalue(x)
 end
 
 """
+    eigen_est_from_stages(k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t)
+    eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
+
+Estimate the magnitude of the dominant Jacobian eigenvalue from the derivatives `k` and
+`kprev` evaluated at the stage values `g` and `gprev`. The estimate is the quotient of
+weighted Euclidean norms `‖k - kprev‖ / ‖g - gprev‖` from Hairer & Wanner, Solving
+Ordinary Differential Equations II, Section IV.2, with component `i` weighted by the
+error-control scale `abstol[i] + reltol[i] * max(|uprev[i]|, |u[i]|)`. The weights keep
+components with different magnitudes comparable while avoiding the large quotients caused
+by dividing componentwise by a comparatively small stage difference.
+"""
+function eigen_est_from_stages(
+        k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
+    )
+    numbc = Broadcast.instantiate(
+        Broadcast.broadcasted(
+            _eigen_est_weighted_abs2, k, kprev, uprev, u,
+            abstol, reltol, internalnorm, t
+        )
+    )
+    denbc = Broadcast.instantiate(
+        Broadcast.broadcasted(
+            _eigen_est_weighted_abs2, g, gprev, uprev, u,
+            abstol, reltol, internalnorm, t
+        )
+    )
+    isempty(numbc) && return zero(internalnorm(inv(oneunit(t)), t))
+    num = sum(numbc)
+    den = sum(denbc)
+    return internalnorm(sqrt(num / den), t)
+end
+
+function eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
+    opts = integrator.opts
+    return eigen_est_from_stages(
+        k, kprev, g, gprev, uprev, u, opts.abstol, opts.reltol,
+        opts.internalnorm, integrator.t
+    )
+end
+
+@inline function _eigen_est_weighted_abs2(
+        x, xprev, u0, u1, abstol, reltol, internalnorm, t
+    )
+    scale = abstol + max(internalnorm(u0, t), internalnorm(u1, t)) * reltol
+    return abs2((x - xprev) / scale)
+end
+
+"""
     diffdir(integrator) -> Int
 
 Return the finite-difference direction (`+1` or `-1`) to use for time

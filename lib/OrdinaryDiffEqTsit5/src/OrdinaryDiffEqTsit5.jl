@@ -9,7 +9,7 @@ import OrdinaryDiffEqCore: alg_stability_size, explicit_rk_docstring,
     CompiledFloats, @OnDemandTableauExtract,
     CompositeAlgorithm, _ode_addsteps!,
     AutoAlgSwitch, get_fsalfirstlast,
-    DerivativeOrderNotPossibleError
+    DerivativeOrderNotPossibleError, eigen_est_from_stages
 using FastBroadcast: Serial
 import MuladdMacro: @muladd
 import FastBroadcast: @..
