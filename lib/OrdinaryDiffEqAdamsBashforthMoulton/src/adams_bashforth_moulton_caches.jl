@@ -1179,9 +1179,24 @@ _adams_ϕ_bufs(cache::Union{VCAB3Cache, VCAB4Cache, VCAB5Cache}) =
 _adams_ϕ_bufs(cache::Union{VCABM3Cache, VCABM4Cache, VCABM5Cache, VCABMCache}) =
     (cache.ϕstar_nm1, cache.ϕ_n, cache.ϕ_np1, cache.ϕstar_n)
 
+function _adams_dims_unchanged(cache, i)
+    buf = first(_adams_ϕ_bufs(cache))
+    isempty(buf) && return false
+    x = first(buf)
+    i isa Integer && return length(x) == i
+    i isa Tuple || return false
+    size(x) == i && return true
+    # `ArrayPartition` takes per-partition lengths instead of `size`.
+    if hasfield(typeof(x), :x) && getfield(x, :x) isa Tuple
+        return map(length, getfield(x, :x)) == i
+    end
+    return false
+end
+
 function resize_non_user_cache!(
         integrator::ODEIntegrator, cache::Union{VCAB3Cache, VCABM3Cache}, i
     )
+    _adams_dims_unchanged(cache, i) && return nothing
     _resize_adams_history!(cache, i)
     return _resize_nested_cache!(cache.bs3cache, i)
 end
@@ -1190,10 +1205,12 @@ function resize_non_user_cache!(
         integrator::ODEIntegrator,
         cache::Union{VCAB4Cache, VCAB5Cache, VCABM4Cache, VCABM5Cache}, i
     )
+    _adams_dims_unchanged(cache, i) && return nothing
     _resize_adams_history!(cache, i)
     return _resize_nested_cache!(cache.rk4cache, i)
 end
 
 function resize_non_user_cache!(integrator::ODEIntegrator, cache::VCABMCache, i)
+    _adams_dims_unchanged(cache, i) && return nothing
     return _resize_adams_history!(cache, i)
 end

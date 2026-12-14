@@ -171,3 +171,29 @@ end
     history = [x for name in names for x in getproperty(cache, name)]
     @test all(x -> length(x) == 2 && iszero(x), history)
 end
+
+@testset "same-size resize! preserves VCABM history" begin
+    function solve_decay(do_resize)
+        function affect!(integrator)
+            do_resize && resize!(integrator, length(integrator.u))
+            SciMLBase.derivative_discontinuity!(integrator, false)
+            return nothing
+        end
+        cb = DiscreteCallback(
+            (u, t, integrator) -> true, affect!;
+            save_positions = (false, false)
+        )
+        f_decay!(du, u, p, t) = (du .= -u; nothing)
+        return solve(
+            ODEProblem(f_decay!, [1.0], (0.0, 1.0)), VCABM();
+            callback = cb, tstops = [0.5], abstol = 1.0e-8, reltol = 1.0e-8,
+            maxiters = 100
+        )
+    end
+    sol = solve_decay(true)
+    control = solve_decay(false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1.0
+    @test sol.u[end] == control.u[end]
+    @test sol.stats.naccept == control.stats.naccept
+end
