@@ -182,6 +182,39 @@ end
     end
 end
 
+@testset "First RHS failure is isolated to the flagged lane" begin
+    calls = Ref(0)
+    function one_shot_rhs!(du, u, failed, t)
+        fill!(du, 1)
+        calls[] += 1
+        if calls[] == 1
+            failed[1] = true
+            du[1, 1] = 0
+        end
+        return nothing
+    end
+    zero_derivative!(dest, u, p, t) = fill!(dest, 0)
+
+    failed = falses(2)
+    active = trues(2)
+    u0 = [1.0 1.0]
+    rhs = ODEFunction(one_shot_rhs!; jac = zero_derivative!, tgrad = zero_derivative!)
+    prob = ODEProblem(rhs, u0, ([0.0, 0.0], [1.0, 1.0]), failed)
+    integrator = init(
+        prob, Rodas5P(; linsolve = TestBatchLU(0, Ref(0)));
+        dt = 0.25, abstol = 1.0e-9, reltol = 1.0e-7, active, failed
+    )
+    @test active == [false, true]
+    sol = solve!(integrator)
+    stats = batch_stats(integrator)
+    @test stats.retcode == [ReturnCode.InitialFailure, ReturnCode.Success]
+    @test stats.naccept[1] == stats.nreject[1] == 0
+    @test sol.retcode == ReturnCode.InitialFailure
+    @test last(sol.t) == [0.0, 1.0]
+    @test last(sol.u)[1, 1] == u0[1, 1]
+    @test last(sol.u)[1, 2] ≈ u0[1, 2] + 1 atol = 2.0e-7
+end
+
 @testset "Block linear solver supplied through remake" begin
     function decay!(du, u, p, t)
         @. du = -u

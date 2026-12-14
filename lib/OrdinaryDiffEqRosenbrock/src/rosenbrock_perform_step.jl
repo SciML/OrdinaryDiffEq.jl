@@ -585,6 +585,10 @@ function initialize!(integrator, cache::RosenbrockCache)
     for i in 1:(integrator.kshortsize)
         integrator.k[i] = cache.dense[i]
     end
+    if integrator.t isa BatchTime
+        integrator.f(cache.du, integrator.uprev, integrator.p, integrator.t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
     return
 end
 
