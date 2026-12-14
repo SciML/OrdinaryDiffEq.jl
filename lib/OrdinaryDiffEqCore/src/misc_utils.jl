@@ -69,21 +69,11 @@ by dividing componentwise by a comparatively small stage difference.
 function eigen_est_from_stages(
         k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
     )
-    numbc = Broadcast.instantiate(
-        Broadcast.broadcasted(
-            _eigen_est_weighted_abs2, k, kprev, uprev, u,
-            abstol, reltol, internalnorm, t
-        )
-    )
-    denbc = Broadcast.instantiate(
-        Broadcast.broadcasted(
-            _eigen_est_weighted_abs2, g, gprev, uprev, u,
-            abstol, reltol, internalnorm, t
-        )
-    )
-    isempty(numbc) && return zero(internalnorm(inv(oneunit(t)), t))
-    num = sum(numbc)
-    den = sum(denbc)
+    if k isa AbstractArray && isempty(k)
+        return zero(internalnorm(inv(oneunit(t)), t))
+    end
+    num = _eigen_est_sumabs2(k, kprev, uprev, u, abstol, reltol, internalnorm, t)
+    den = _eigen_est_sumabs2(g, gprev, uprev, u, abstol, reltol, internalnorm, t)
     return internalnorm(sqrt(num / den), t)
 end
 
@@ -100,6 +90,66 @@ end
     )
     scale = abstol + max(internalnorm(u0, t), internalnorm(u1, t)) * reltol
     return abs2((x - xprev) / scale)
+end
+
+function _eigen_est_sumabs2(
+        x::Number, xprev::Number, u0::Number, u1::Number,
+        abstol::Number, reltol::Number, internalnorm, t
+    )
+    return _eigen_est_weighted_abs2(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+end
+
+function _eigen_est_sumabs2(
+        x, xprev, u0, u1, abstol::Number, reltol::Number, internalnorm, t
+    )
+    return mapreduce(
+        @closure(
+            (xi, xpi, a, b) -> _eigen_est_weighted_abs2(
+                xi, xpi, a, b, abstol, reltol, internalnorm, t
+            )
+        ),
+        +, x, xprev, u0, u1
+    )
+end
+
+function _eigen_est_sumabs2(
+        x, xprev, u0, u1, abstol::AbstractArray, reltol::AbstractArray,
+        internalnorm, t
+    )
+    return mapreduce(
+        @closure(
+            (xi, xpi, a, b, at, rt) -> _eigen_est_weighted_abs2(
+                xi, xpi, a, b, at, rt, internalnorm, t
+            )
+        ),
+        +, x, xprev, u0, u1, abstol, reltol
+    )
+end
+
+function _eigen_est_sumabs2(
+        x, xprev, u0, u1, abstol::Number, reltol::AbstractArray, internalnorm, t
+    )
+    return mapreduce(
+        @closure(
+            (xi, xpi, a, b, rt) -> _eigen_est_weighted_abs2(
+                xi, xpi, a, b, abstol, rt, internalnorm, t
+            )
+        ),
+        +, x, xprev, u0, u1, reltol
+    )
+end
+
+function _eigen_est_sumabs2(
+        x, xprev, u0, u1, abstol::AbstractArray, reltol::Number, internalnorm, t
+    )
+    return mapreduce(
+        @closure(
+            (xi, xpi, a, b, at) -> _eigen_est_weighted_abs2(
+                xi, xpi, a, b, at, reltol, internalnorm, t
+            )
+        ),
+        +, x, xprev, u0, u1, abstol
+    )
 end
 
 """
