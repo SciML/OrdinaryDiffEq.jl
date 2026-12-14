@@ -44,7 +44,8 @@ u0_32 = Float32[1.0; 0.0; 0.0]
 
 function f(du, u, p, t)
     du[1] = p.a
-    return du[2] = p.b
+    du[2] = p.b
+    return
 end
 
 const alg = Tsit5()

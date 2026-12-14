@@ -9,11 +9,12 @@ function dynamics!(dx, x, θ, t)
     dx[2] = -M * g - z + p
     dx[3] = p - w(t) # the last state (algebraic) p has to be equal to w
 
-    return if z <= zmin
+    if z <= zmin
         dx[2] = max(dx[2], 0.0)
     elseif z >= zmax
         dx[2] = min(dx[2], 0.0)
     end
+    return
 end
 
 w(t) = 0.1 * (7.0 + 3.0sin(t))
@@ -22,12 +23,14 @@ zmax_cond(x, t, integrator) = zmax - x[1]
 
 function zmin_affect_neg!(integrator)
     integrator.u[1] = zmin
-    return integrator.u[2] = 0.0
+    integrator.u[2] = 0.0
+    return
 end
 
 function zmax_affect_neg!(integrator)
     integrator.u[1] = zmax
-    return integrator.u[2] = 0.0
+    integrator.u[2] = 0.0
+    return
 end
 
 cbs = CallbackSet(

@@ -144,7 +144,8 @@ function get_iterated_I(
         p = terms_needed(length(dW), dt, ε, alg, MaxL2())
     end
     I = StochasticDiffEqLevyArea.levyarea(dW / √dt, p, alg)
-    return I .= 1 // 2 * dW .* dW' .+ dt .* I
+    I .= 1 // 2 * dW .* dW' .+ dt .* I
+    return I
 end
 
 """
