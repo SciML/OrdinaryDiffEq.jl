@@ -29,6 +29,127 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
     return dt
 end
 
+@inline function _has_nonidentity_massmatrix(f)
+    mm = f.mass_matrix
+    if f isa DynamicalODEFunction && mm isa Tuple
+        return any(!_is_identity_massmatrix, mm)
+    end
+    return !_is_identity_massmatrix(mm)
+end
+
+@inline function _eval_mass_matrix(mm, u, p, t)
+    if mm isa SciMLOperators.AbstractSciMLOperator && !SciMLOperators.isconstant(mm)
+        return SciMLOperators.update_coefficients(mm, u, p, t)
+    end
+    return mm
+end
+
+# Solve `mm * x = b` in place, writing the result into `b`.
+# Throws `SingularException` (or underlying linear-solve errors) on failure so the
+# caller can fall back to the small default timestep.
+function _solve_mass_matrix!(b, mm::UniformScaling)
+    iszero(mm.λ) && throw(SingularException(0))
+    @.. broadcast = false b = b / mm.λ
+    return nothing
+end
+
+function _solve_mass_matrix!(b, mm::SciMLOperators.AbstractSciMLScalarOperator)
+    λ = convert(Number, mm)
+    iszero(λ) && throw(SingularException(0))
+    @.. broadcast = false b = b / λ
+    return nothing
+end
+
+function _solve_mass_matrix!(b, mm::Diagonal)
+    any(iszero, mm.diag) && throw(SingularException(0))
+    bv = _vec(b)
+    @.. broadcast = false bv = bv / mm.diag
+    return nothing
+end
+
+function _solve_mass_matrix!(b, mm::SciMLOperators.AbstractSciMLOperator)
+    SciMLOperators.has_ldiv(mm) || throw(SingularException(0))
+    bv = _vec(b)
+    res = mm \ bv
+    copyto!(bv, res)
+    return nothing
+end
+
+function _solve_mass_matrix!(b, mm)
+    bv = _vec(b)
+    res = mm \ bv
+    copyto!(bv, res)
+    return nothing
+end
+
+@inline function _solve_mass_matrix_at!(b, mm, u, p, t, u0, t0)
+    if mm isa SciMLOperators.AbstractSciMLOperator && !SciMLOperators.isconstant(mm)
+        mm_eval = SciMLOperators.update_coefficients(mm, u, p, t)
+        try
+            return _solve_mass_matrix!(b, mm_eval)
+        finally
+            if mm_eval === mm
+                SciMLOperators.update_coefficients!(mm, u0, p, t0)
+            end
+        end
+    end
+    return _solve_mass_matrix!(b, mm)
+end
+
+# Solve `mm * x = b` out of place, returning `x`.
+function _solve_mass_matrix(b, mm::UniformScaling)
+    iszero(mm.λ) && throw(SingularException(0))
+    return b / mm.λ
+end
+
+function _solve_mass_matrix(b, mm::SciMLOperators.AbstractSciMLScalarOperator)
+    λ = convert(Number, mm)
+    iszero(λ) && throw(SingularException(0))
+    return b / λ
+end
+
+function _solve_mass_matrix(b, mm::Diagonal)
+    any(iszero, mm.diag) && throw(SingularException(0))
+    if b isa AbstractVector
+        return b ./ mm.diag
+    elseif b isa AbstractArray
+        return _reshape(_vec(b) ./ mm.diag, size(b))
+    else
+        return mm \ b
+    end
+end
+
+function _solve_mass_matrix(b, mm::SciMLOperators.AbstractSciMLOperator)
+    SciMLOperators.has_ldiv(mm) || throw(SingularException(0))
+    res = mm \ _vec(b)
+    if b isa AbstractArray && !(b isa AbstractVector)
+        return _reshape(res, size(b))
+    end
+    return res
+end
+
+function _solve_mass_matrix(b, mm)
+    res = mm \ _vec(b)
+    if b isa AbstractArray && !(b isa AbstractVector)
+        return _reshape(res, size(b))
+    end
+    return res
+end
+
+@inline function _solve_mass_matrix_at(b, mm, u, p, t, u0, t0)
+    if mm isa SciMLOperators.AbstractSciMLOperator && !SciMLOperators.isconstant(mm)
+        mm_eval = SciMLOperators.update_coefficients(mm, u, p, t)
+        try
+            return _solve_mass_matrix(b, mm_eval)
+        finally
+            if mm_eval === mm
+                SciMLOperators.update_coefficients!(mm, u0, p, t0)
+            end
+        end
+    end
+    return _solve_mass_matrix(b, mm)
+end
+
 @muladd function _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, noise_prototype, order, integrator
@@ -147,7 +268,7 @@ end
 
     but that would introduce another svdfact in rank (which may not be possible
     anyways if the mass_matrix is not actually an array). Instead we stick to the
-    user-chosen factorization. Sometimes this will cause `ftmp` to be absurdly
+    direct linear solve `M \ f`. Sometimes this will cause `f₀` to be absurdly
     large like shown there, but that later gets caught in the quick estimates
     below which then makes it spit out the default
 
@@ -157,15 +278,11 @@ end
     still works for matrix-free definitions of the mass matrix.
     =#
 
-    ftmp = nothing
-    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
-            !(prob.f isa DynamicalODEFunction) ||
-                any(!_is_identity_massmatrix, prob.f.mass_matrix)
-        )
-        ftmp = zero(f₀)
+    mm = prob.f.mass_matrix
+    has_mm = _has_nonidentity_massmatrix(prob.f)
+    if has_mm
         try
-            integrator.alg.linsolve(ftmp, copy(prob.f.mass_matrix), f₀, true)
-            copyto!(f₀, ftmp)
+            _solve_mass_matrix!(f₀, _eval_mass_matrix(mm, u0, p, t))
         catch
             result_dt = tdir * max(smalldt, dtmin)
             @SciMLMessage(
@@ -245,12 +362,17 @@ end
     f₁ = zero(f₀)
     f(f₁, u₁, p, t + dt₀_tdir)
 
-    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
-            !(prob.f isa DynamicalODEFunction) ||
-                any(!_is_identity_massmatrix, prob.f.mass_matrix)
-        )
-        integrator.alg.linsolve(ftmp, prob.f.mass_matrix, f₁, false)
-        copyto!(f₁, ftmp)
+    if has_mm
+        try
+            _solve_mass_matrix_at!(f₁, mm, u₁, p, t + dt₀_tdir, u0, t)
+        catch
+            result_dt = tdir * max(smalldt, dtmin)
+            @SciMLMessage(
+                lazy"Mass matrix appears singular, using default small timestep: dt = $(result_dt)",
+                integrator.opts.verbose, :near_singular
+            )
+            return result_dt
+        end
     end
 
     # Constant zone before callback
@@ -421,6 +543,21 @@ _lift_primal_rate(::Type, f₀) = f₀
         throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
 
+    mm = prob.f.mass_matrix
+    has_mm = _has_nonidentity_massmatrix(prob.f)
+    if has_mm
+        f₀ = try
+            _solve_mass_matrix(f₀, _eval_mass_matrix(mm, u0, p, t))
+        catch
+            result_dt = tdir * max(smalldt, dtmin)
+            @SciMLMessage(
+                lazy"Mass matrix appears singular, using default small timestep: dt = $(result_dt)",
+                integrator.opts.verbose, :near_singular
+            )
+            return result_dt
+        end
+    end
+
     # d₁: fold in diffusion terms when g !== nothing
     # Pre-initialize g₀ so JET doesn't flag it as potentially undefined in the d₂ block
     g₀ = nothing
@@ -459,6 +596,19 @@ _lift_primal_rate(::Type, f₀) = f₀
 
     u₁ = @.. broadcast = false u0 + dt₀_tdir * f₀
     f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + dt₀_tdir))
+
+    if has_mm
+        f₁ = try
+            _solve_mass_matrix_at(f₁, mm, u₁, p, t + dt₀_tdir, u0, t)
+        catch
+            result_dt = tdir * max(smalldt, dtmin)
+            @SciMLMessage(
+                lazy"Mass matrix appears singular, using default small timestep: dt = $(result_dt)",
+                integrator.opts.verbose, :near_singular
+            )
+            return result_dt
+        end
+    end
 
     # Constant zone before callback
     # Just return first guess
