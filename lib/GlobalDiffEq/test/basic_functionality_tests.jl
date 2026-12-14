@@ -33,4 +33,7 @@ using Test
     decay = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0); callback = double, tstops = [0.5])
     sol = solve(decay, GlobalRichardson(SSPRK33()); dt = 0.05, reltol = 1.0e-10, abstol = 0)
     @test sol.u[end][1] ≈ 2exp(-1.0) rtol = 1.0e-6
+    # The returned problem keeps its callback, so a new solve of it doubles the state too.
+    resol = solve(sol.prob, Tsit5(); reltol = 1.0e-10, abstol = 1.0e-12)
+    @test resol.u[end][1] ≈ 2exp(-1.0) rtol = 1.0e-6
 end

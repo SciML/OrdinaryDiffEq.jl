@@ -1,6 +1,7 @@
 using GlobalDiffEq, OrdinaryDiffEqTsit5
 using OrdinaryDiffEqSSPRK, OrdinaryDiffEqRosenbrock
 using ADTypes: AutoForwardDiff
+using SciMLSensitivity
 using Test
 import DiffEqBase: SciMLBase
 
@@ -25,4 +26,9 @@ import DiffEqBase: SciMLBase
     decay!(du, u, p, t) = (du[1] = -u[1]; nothing)
     prob = ODEProblem(decay!, [1.0], (0.0, 1.0))
     @test SciMLBase.successful_retcode(solve(prob, GlobalRichardson(Rodas5P()); dt = 0.01))
+    # The two other wrappers also complete a solve with an implicit inner solver.
+    @test SciMLBase.successful_retcode(
+        solve(prob, GlobalErrorEstimation(Rodas5P(); gtol = 1.0e-5))
+    )
+    @test SciMLBase.successful_retcode(solve(prob, GlobalAdjoint(Rodas5P(); gtol = 1.0e-4)))
 end

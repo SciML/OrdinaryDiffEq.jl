@@ -20,16 +20,11 @@ SciMLBase.forwarddiffs_model(alg::GlobalRichardson) =
 SciMLBase.forwarddiff_chunksize(alg::GlobalRichardson) =
     SciMLBase.forwarddiff_chunksize(alg.alg)
 
-_without_callback(kwargs) = (; (k => v for (k, v) in pairs(kwargs) if k !== :callback)...)
-
 function SciMLBase.__solve(
         prob::Union{SciMLBase.AbstractODEProblem, SciMLBase.AbstractDAEProblem},
         alg::GlobalRichardson, args...;
         dt, kwargs...
     )
-    # The solve pipeline has already merged the problem's callback into `kwargs`. Remove it
-    # from the problem, or the inner solves merge it a second time.
-    prob = @set prob.kwargs = _without_callback(prob.kwargs)
     opt = Dict(kwargs)
     otheropts = delete!(copy(opt), :dt)
     tstops = get(opt, :tstops, range(prob.tspan[1], stop = prob.tspan[2], step = dt))
@@ -39,7 +34,13 @@ function SciMLBase.__solve(
         dt, rtol = get(opt, :reltol, 1.0e-3),
         atol = get(opt, :abstol, 1.0e-6), contract = 0.5
     ) do _dt
-        sol = solve(prob, alg.alg, args...; dt = _dt, adaptive = false, otheropts...)
+        # The outer solve has already merged the callback of the problem into `kwargs`.
+        # `merge_callbacks = false` lets that callback replace the one in `prob.kwargs`,
+        # so each affect acts once and `sol.prob` keeps its callback.
+        sol = solve(
+            prob, alg.alg, args...; dt = _dt, adaptive = false,
+            merge_callbacks = false, otheropts...
+        )
         # Convert Vector{Vector{T}} to Matrix{T} for Richardson.jl compatibility
         reduce(hcat, sol.(tstops))
     end
