@@ -1,11 +1,11 @@
 module DiffEqBaseEnzymeExt
 
 @static if isempty(VERSION.prerelease)
-    using DiffEqBase
-    import DiffEqBase: value, SciMLStructures
-    using Enzyme
-    import Enzyme: Const, MixedDuplicated
-    using ChainRulesCore
+    import DiffEqBase
+    import DiffEqBase: SciMLStructures
+    import SciMLBase
+    import Enzyme: Enzyme, Const, Duplicated, MixedDuplicated
+    import ChainRulesCore
 
 
     @inline function copy_or_reuse(config, val, idx)
@@ -25,12 +25,12 @@ module DiffEqBaseEnzymeExt
     # They enable additional performance/usability here (e.g. inactive kwargs).
     # Contact wsmoses@ before modifying (and beware their semantics may change without semver).
 
-    Enzyme.EnzymeRules.inactive_kwarg(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+    Enzyme.EnzymeRules.inactive_kwarg(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
 
     if isdefined(Enzyme.EnzymeRules, :has_readonly_rule)
-        Enzyme.EnzymeRules.has_readonly_rule(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+        Enzyme.EnzymeRules.has_readonly_rule(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
     elseif isdefined(Enzyme.EnzymeRules, :has_easy_rule) && pkgversion(Enzyme) < v"0.13.209"
-        Enzyme.EnzymeRules.has_easy_rule(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+        Enzyme.EnzymeRules.has_easy_rule(::typeof(DiffEqBase.solve_up), prob, sensalg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
     end
 
     # `sensealg` is semantically inactive (a configuration token, not a value
@@ -47,7 +47,7 @@ module DiffEqBaseEnzymeExt
     function Enzyme.EnzymeRules.augmented_primal(
             config::Enzyme.EnzymeRules.RevConfigWidth{1},
             func::Const{typeof(DiffEqBase.solve_up)}, RTA::Union{Type{Duplicated{RT}}, Type{MixedDuplicated{RT}}}, prob,
-            sensealg::Enzyme.Annotation{<:Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm}},
+            sensealg::Enzyme.Annotation{<:Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}},
             u0, p, args...; kwargs...
         ) where {RT}
 
@@ -137,7 +137,7 @@ module DiffEqBaseEnzymeExt
     function Enzyme.EnzymeRules.reverse(
             config::Enzyme.EnzymeRules.RevConfigWidth{1},
             func::Const{typeof(DiffEqBase.solve_up)}, ::Union{Type{Duplicated{RT}}, Type{MixedDuplicated{RT}}}, tape, prob,
-            sensealg::Enzyme.Annotation{<:Union{Nothing, DiffEqBase.AbstractSensitivityAlgorithm}},
+            sensealg::Enzyme.Annotation{<:Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}},
             u0, p, args...; kwargs...
         ) where {RT}
 
