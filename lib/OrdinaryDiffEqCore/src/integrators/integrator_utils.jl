@@ -117,7 +117,7 @@ function loopheader!(integrator, step_completed = true)
     end
     modify_dt_for_tstops!(integrator)
     shrink_noise_to_integrator_dt!(integrator)
-    integrator.force_stepfail = false
+    integrator.force_stepfail = _maybe_traced(false)
     return nothing
 end
 
@@ -153,7 +153,7 @@ function handle_step_rejection!(integrator)
         lazy"Step rejected: t = $(integrator.t), EEst = $(get_EEst(integrator))",
         integrator.opts.verbose, :step_rejected
     )
-    if integrator.isout
+    ReactantCore.@trace track_numbers = false if integrator.isout
         integrator.dt = integrator.dt * get_qmin(integrator)
     elseif !integrator.force_stepfail
         step_reject_controller!(integrator, integrator.alg)
@@ -812,7 +812,7 @@ function _loopfooter!(integrator, step_completed = true)
         else
             increment_reject!(integrator.stats)
         end
-    elseif integrator.force_stepfail
+    elseif _host_force_stepfail(integrator)
         if integrator.opts.adaptive
             handle_force_stepfail!(integrator)
         elseif integrator.last_stepfail
@@ -821,21 +821,17 @@ function _loopfooter!(integrator, step_completed = true)
         integrator.last_stepfail = true
         integrator.accept_step = false
     elseif integrator.opts.adaptive
-        q = stepsize_controller!(integrator, integrator.alg)
-        integrator.isout = integrator.opts.isoutofdomain(integrator.u, integrator.p, ttmp)
-        ReactantCore.@trace track_numbers = false if !integrator.isout
-            integrator.accept_step = accept_step_controller(integrator, integrator.alg)
+        if ReactantCore.within_compile()
+            # `force_stepfail` (set by a failed Newton solve) is a traced flag here.
+            ReactantCore.@trace track_numbers = false if integrator.force_stepfail
+                handle_force_stepfail!(integrator)
+                integrator.last_stepfail = _maybe_traced(true)
+                integrator.accept_step = _maybe_traced(false)
+            else
+                _loopfooter_adaptive!(integrator, ttmp)
+            end
         else
-            integrator.accept_step = false
-        end
-        if integrator.opts.force_dtmin
-            integrator.accept_step = integrator.accept_step | (abs(integrator.dt) <= timedepentdtmin(integrator))
-        end
-        finalize_step!(integrator, integrator.cache, integrator.accept_step)
-        ReactantCore.@trace track_numbers = false if integrator.accept_step # Accept
-            _accept_step!(integrator, q, ttmp)
-        else # Reject
-            increment_reject!(integrator.stats)
+            _loopfooter_adaptive!(integrator, ttmp)
         end
     elseif !integrator.opts.adaptive #Not adaptive
         finalize_step!(integrator, integrator.cache, true)
@@ -865,6 +861,31 @@ function _loopfooter!(integrator, step_completed = true)
         )
         cur_eigen_est > integrator.stats.maxeig &&
             (integrator.stats.maxeig = cur_eigen_est)
+    end
+    return nothing
+end
+
+# `force_stepfail` is only a plain `Bool` outside Reactant compilation; inside it is a
+# traced flag handled by an explicit traced branch in `_loopfooter!`.
+_host_force_stepfail(integrator) =
+    !ReactantCore.within_compile() && integrator.force_stepfail
+
+function _loopfooter_adaptive!(integrator, ttmp)
+    q = stepsize_controller!(integrator, integrator.alg)
+    integrator.isout = integrator.opts.isoutofdomain(integrator.u, integrator.p, ttmp)
+    ReactantCore.@trace track_numbers = false if !integrator.isout
+        integrator.accept_step = accept_step_controller(integrator, integrator.alg)
+    else
+        integrator.accept_step = false
+    end
+    if integrator.opts.force_dtmin
+        integrator.accept_step = integrator.accept_step | (abs(integrator.dt) <= timedepentdtmin(integrator))
+    end
+    finalize_step!(integrator, integrator.cache, integrator.accept_step)
+    ReactantCore.@trace track_numbers = false if integrator.accept_step # Accept
+        _accept_step!(integrator, q, ttmp)
+    else # Reject
+        increment_reject!(integrator.stats)
     end
     return nothing
 end
@@ -1368,7 +1389,7 @@ function handle_callbacks!(integrator)
             integrator.vector_event_last_time = 1
         end
     end
-    if !integrator.force_stepfail && !isempty(discrete_callbacks)
+    if !isempty(discrete_callbacks) && !integrator.force_stepfail
         discrete_modified, saved_in_cb = if discrete_callbacks isa AbstractVector
             DiffEqBase.apply_discrete_callback!(integrator, discrete_callbacks)
         else

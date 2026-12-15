@@ -496,7 +496,10 @@ function NLSolver{iip, tType}(
         iter, maxiters, status, cache, method = DIRK, tmp2 = nothing,
         nfails::Int = 0
     ) where {iip, tType}
-    RT = real(eltype(z))
+    prev_θ_init = ReactantCore.within_compile() ?
+        ReactantCore.promote_to_traced(one(real(eltype(z)))) :
+        one(real(eltype(z)))
+    RT = typeof(prev_θ_init)
     return NLSolver{typeof(alg), iip, typeof(z), typeof(γ), typeof(tmp2), tType, typeof(cache), RT}(
         z,
         tmp,
@@ -515,7 +518,7 @@ function NLSolver{iip, tType}(
         cache,
         method,
         nfails,
-        one(RT)
+        prev_θ_init
     )
 end
 

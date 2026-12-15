@@ -790,7 +790,15 @@ end
         reltol = eps(real(one(eltype(dz))))
     end
 
-    if is_always_new(nlsolver) || (iter == 1 && new_W)
+    if ReactantCore.within_compile()
+        # `W` was factorized once before the iteration (`_reactant_nlsolve!`).
+        linres = dolinsolve(
+            integrator, linsolve; A = nothing, b = _vec(b), linu = _vec(dz),
+            reltol
+        )
+        # `_vec` of a traced array is a copy, so write the solution back into `dz`.
+        copyto!(dz, reshape(linres.u, size(dz)))
+    elseif is_always_new(nlsolver) || (iter == 1 && new_W)
         linres = dolinsolve(
             integrator, linsolve; A = W, b = _vec(b), linu = _vec(dz),
             reltol
@@ -807,7 +815,7 @@ end
         return convert(eltype(atmp), Inf)
     end
 
-    if SciMLBase.has_stats(integrator)
+    if SciMLBase.has_stats(integrator) && !ReactantCore.within_compile()
         integrator.stats.nsolve += 1
     end
 
@@ -817,7 +825,11 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(W_γdt ≈ γdt) && (rmul!(dz, 2 / (1 + γdt / W_γdt)))
+    if ReactantCore.within_compile()
+        dz .*= _reactant_relax_factor(W_γdt, γdt)
+    else
+        !(W_γdt ≈ γdt) && (rmul!(dz, 2 / (1 + γdt / W_γdt)))
+    end
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(

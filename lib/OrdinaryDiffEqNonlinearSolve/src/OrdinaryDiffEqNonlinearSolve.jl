@@ -6,6 +6,7 @@ using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
 import SciMLBase: remake
+import ReactantCore
 using SciMLOperators: update_coefficients!
 using SciMLBase: DAEFunction, DEIntegrator, NonlinearFunction, NonlinearProblem,
     NonlinearLeastSquaresProblem, LinearProblem, ODEProblem, DAEProblem,
@@ -70,7 +71,7 @@ import OrdinaryDiffEqDifferentiation
 import OrdinaryDiffEqDifferentiation: update_W!, is_always_new, build_uf, build_J_W,
     WOperator, StaticWOperator, wrapprecs, default_krylov_warm_start,
     build_jac_config, dolinsolve, set_linear_reltol!,
-    resize_jac_config!, jacobian2W!, jacobian!, calc_J
+    resize_jac_config!, jacobian2W!, jacobian!, calc_J, reactant_factorize!
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse
 import StaticArraysCore: StaticArray
@@ -82,6 +83,7 @@ include("functional.jl")
 include("newton.jl")
 include("homotopy.jl")
 include("initialize_dae.jl")
+include("reactant.jl")
 
 export BrownFullBasicInit, ShampineCollocationInit
 

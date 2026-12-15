@@ -30,16 +30,24 @@ function _dealias_traced!(x)
     ReactantCore.within_compile() || return x
     x isa Union{Type, Function, Module, AbstractString, Symbol, SciMLBase.AbstractSciMLFunction} && return x
     if x isa DenseArray
-        if eltype(x) <: Number
-            return x .* one(eltype(x))
+        x isa Array && isbitstype(eltype(x)) && return x
+        if !(x isa Array) && eltype(x) <: Number
+            y = x .* one(eltype(x))
+            return y isa typeof(x) ? y : convert(typeof(x), y)
         end
-        y = copy(x)
+        y = nothing
         for i in eachindex(x)
-            y[i] = _dealias_traced!(x[i])
+            xi = x[i]
+            vi = _dealias_traced!(xi)
+            if vi !== xi
+                y === nothing && (y = copy(x))
+                y[i] = vi
+            end
         end
-        return y
+        return y === nothing ? x : y
     end
     if x isa Number
+        isbitstype(typeof(x)) && return x
         return x * one(x)
     end
     x isa Union{Tuple, NamedTuple} && return map(_dealias_traced!, x)
@@ -55,7 +63,11 @@ function _dealias_traced!(x)
     names = fieldnames(T)
     isempty(names) && return x
     values = map(name -> _dealias_traced!(getfield(x, name)), names)
-    return ConstructionBase.setproperties(x, NamedTuple{names}(values))
+    nt = NamedTuple{names}(values)
+    for name in names
+        getfield(nt, name) === getfield(x, name) || return ConstructionBase.setproperties(x, nt)
+    end
+    return x
 end
 
 function _traced_finalize_solution(integrator, retcode)

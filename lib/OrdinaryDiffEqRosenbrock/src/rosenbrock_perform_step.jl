@@ -764,8 +764,13 @@ end
     mass_matrix = integrator.f.mass_matrix
 
     # Precalculations
-    @. dtC = C * inv(dt)
-    @. dtd = dt * d
+    invdt = inv(dt)
+    for i in eachindex(dtC)
+        dtC[i] = C[i] * invdt
+    end
+    for i in eachindex(dtd)
+        dtd[i] = dt * d[i]
+    end
     dtgamma = dt * gamma
 
     if !repeat_step

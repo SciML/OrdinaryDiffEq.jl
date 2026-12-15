@@ -143,4 +143,6 @@ OrdinaryDiffEqCore.controller_fastpower(
 OrdinaryDiffEqCore.controller_fastpower(x::Float16, y::TracedRNumber{Float16}) =
     unsupported_float16()
 
+OrdinaryDiffEqCore.constvalue(::Type{<:TracedRNumber{T}}) where {T} = T
+
 end

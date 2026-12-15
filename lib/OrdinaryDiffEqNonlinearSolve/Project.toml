@@ -4,6 +4,7 @@ authors = ["Chris Rackauckas <accounts@chrisrackauckas.com>", "Yingbo Ma <maying
 version = "2.10.0"
 
 [deps]
+ReactantCore = "a3311ec8-5e00-46d5-b541-4f83e724a433"
 CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
 NonlinearSolveBase = "be0214bd-f91f-a760-ac4e-3421ce2b2da0"
@@ -53,6 +54,7 @@ OrdinaryDiffEqCore = {path = "../OrdinaryDiffEqCore"}
 OrdinaryDiffEqDifferentiation = {path = "../OrdinaryDiffEqDifferentiation"}
 
 [compat]
+ReactantCore = "0.1.21"
 SciMLTesting = "2.4"
 CommonSolve = "0.2.6"
 Pkg = "1"
