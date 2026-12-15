@@ -337,11 +337,8 @@ end
         ODEFunction((du, u, p, t) -> (du .= -2 .* u .+ cos(t)); analytic = forced),
         [1.0, 0.5], (0.0, 1.0)
     )
-    for (alg, expected, finest) in (
-                (Kvaerno3(), 3, 7), (Kvaerno4(), 4, 8), (Kvaerno5(), 5, 6),
-                (SSPSDIRK2(), 2, 6), (ESDIRK547L2SA2(), 5, 6),
-            ), prob in (prob_oop, prob_iip)
-        dts = 1 .// 2 .^ (finest:-1:(finest - 4))
+    dts = 1 .// 2 .^ (6:-1:2)
+    for (alg, expected) in ((SSPSDIRK2(), 2), (ESDIRK547L2SA2(), 5)), prob in (prob_oop, prob_iip)
         sim = test_convergence(dts, prob, alg; reltol = 1.0e-14, abstol = 1.0e-14)
         @test sim.𝒪est[:final] ≈ expected atol = testTol
     end

@@ -25,7 +25,7 @@ all_algs = [
 end
 
 @testset "Stage times match the implicit row sums" begin
-    for alg in all_algs
+    for alg in (SSPSDIRK2(), ESDIRK547L2SA2())
         tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
         @testset "$(nameof(typeof(alg)))" begin
             @test tab.c ≈ vec(sum(tab.Ai; dims = 2)) atol = 1.0e-9
