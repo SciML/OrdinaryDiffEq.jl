@@ -26,7 +26,8 @@ end
             iszero(tab.A[i, j]) && continue
             @.. ytmp = ytmp + dt * tab.A[i, j] * ks[j]
         end
-        inner(ks[i], ytmp, p, t + tab.c[i] * dt)
+        c = tab.c[i]
+        inner(ks[i], ytmp, p, step_stage_time(integrator, c, t + c * dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 
@@ -45,7 +46,7 @@ end
     @.. εnew = εprev + εloc
 
     if tab.solution_stage == 0
-        f(integrator.fsallast, u, p, t + dt)
+        f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     else
         copyto!(integrator.fsallast.x[1], ks[tab.solution_stage])
@@ -87,7 +88,8 @@ end
     else
         Y1 = tab.U[1, 1] * yprev + tab.U[1, 2] * εprev
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        inner(Y1, p, t + tab.c[1] * dt)
+        c = tab.c[1]
+        inner(Y1, p, step_stage_time(integrator, c, t + c * dt))
     end
     ks = Vector{typeof(k1)}(undef, s)
     ks[1] = k1
@@ -97,7 +99,8 @@ end
             iszero(tab.A[i, j]) && continue
             Y = Y + dt * tab.A[i, j] * ks[j]
         end
-        ks[i] = inner(Y, p, t + tab.c[i] * dt)
+        c = tab.c[i]
+        ks[i] = inner(Y, p, step_stage_time(integrator, c, t + c * dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 
@@ -112,7 +115,7 @@ end
 
     fy = if tab.solution_stage == 0
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        inner(ynew, p, t + dt)
+        inner(ynew, p, step_end_time(integrator, t + dt))
     else
         ks[tab.solution_stage]
     end

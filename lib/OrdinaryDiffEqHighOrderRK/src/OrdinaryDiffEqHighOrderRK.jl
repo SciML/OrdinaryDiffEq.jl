@@ -1,6 +1,7 @@
 module OrdinaryDiffEqHighOrderRK
 
-import OrdinaryDiffEqCore: qmax_default, qmin_default, beta2_default,
+import OrdinaryDiffEqCore: step_end_time,
+    qmax_default, qmin_default, beta2_default,
     beta1_default,
     explicit_rk_docstring, OrdinaryDiffEqAdaptiveAlgorithm,
     trivial_limiter!,

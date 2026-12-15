@@ -73,7 +73,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -95,6 +95,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ROCK2Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k, tmp, uᵢ₋₁, atmp) = cache
     (; ms, fp1, fp2, recf) = cache.constantcache
     ccache = cache.constantcache
@@ -153,7 +154,7 @@ end
 
     @.. broadcast = false e += δt₂ * k
     @.. broadcast = false u = g1 + δt₁ * k + e
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
     # error estimate
     if integrator.opts.adaptive
@@ -164,7 +165,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
 end
@@ -288,7 +289,7 @@ end
         tmp += B̂₄ * uᵢ₋₃
     end
 
-    uᵢ₋₁ = f(u, p, t + dt)
+    uᵢ₋₁ = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     #Error estimate (embedded method of order 3)
@@ -323,6 +324,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ROCK4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; uᵢ₋₁, uᵢ₋₂, uᵢ₋₃, tmp, atmp, k) = cache
     (; ms, fpa, fpb, fpbe, recf) = cache.constantcache
     ccache = cache.constantcache
@@ -436,8 +438,8 @@ end
         @.. broadcast = false tmp += B̂₄ * k
     end
 
-    stage_limiter!(acc, integrator, p, t + dt)
-    f(k, acc, p, t + dt)
+    stage_limiter!(acc, integrator, p, t_end)
+    f(k, acc, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     #Error estimate (embedded method of order 3)
@@ -512,7 +514,7 @@ end
         ν = -b / b2
         μs = μ * w1 / w0
         #using u as temporary storage
-        u = f(gprev, p, t + dt * th1)
+        u = f(gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = μ * gprev + ν * gprev2 + (T(1) - μ - ν) * uprev + dt * μs * (u - νs * fsalfirst)
         th = μ * th1 + ν * th2 + μs * (T(1) - νs)
@@ -531,7 +533,7 @@ end
             d2z1 = d2z
         end
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # error estimate
     if integrator.opts.adaptive
@@ -584,7 +586,7 @@ end
     @.. broadcast = false ucur = uprev + dt * μs * fsalfirst
     th2 = zero(T)
     th1 = μs
-    stage_limiter!(ucur, integrator, p, t + dt * th1)
+    stage_limiter!(ucur, integrator, p, step_stage_time(integrator, th1, t + dt * th1))
     z1 = w0
     z2 = one(T)
     dz1 = one(T)
@@ -602,12 +604,12 @@ end
         μ = T(2) * w0 * b / b1
         ν = -b / b2
         μs = μ * w1 / w0
-        f(k, ucur, p, t + dt * th1)
+        f(k, ucur, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false unext = μ * ucur + ν * uold + (T(1) - μ - ν) * uprev +
             dt * μs * (k - νs * fsalfirst)
         th = μ * th1 + ν * th2 + μs * (T(1) - νs)
-        stage_limiter!(unext, integrator, p, t + dt * th)
+        stage_limiter!(unext, integrator, p, step_stage_time(integrator, th, t + dt * th))
         if (iter < mdeg)
             uold, ucur, unext = ucur, unext, uold
             th2 = th1
@@ -624,7 +626,7 @@ end
     end
     # mdeg >= 2 always holds, so the last stage value is in unext
     e = ucur === u ? uold : ucur
-    f(integrator.fsallast, unext, p, t + dt)
+    f(integrator.fsallast, unext, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # error estimate
     if integrator.opts.adaptive
@@ -723,7 +725,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -740,6 +742,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ESERK4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; uᵢ, uᵢ₋₁, uᵢ₋₂, Sᵢ, tmp, atmp, k) = cache
     (; ms, Cᵤ, Cₑ) = cache.constantcache
     ccache = cache.constantcache
@@ -799,7 +802,7 @@ end
     end
 
     @.. broadcast = false u = u / 6
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
     if integrator.opts.adaptive
         @.. broadcast = false tmp = tmp / 6
@@ -810,7 +813,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
     integrator.u = u
@@ -893,7 +896,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -910,6 +913,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ESERK5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; uᵢ, uᵢ₋₁, uᵢ₋₂, Sᵢ, tmp, atmp, k) = cache
     (; ms, Cᵤ, Cₑ, Bᵢ) = cache.constantcache
     ccache = cache.constantcache
@@ -969,7 +973,7 @@ end
     end
 
     @.. broadcast = false u = u / 24
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
     if integrator.opts.adaptive
         @.. broadcast = false tmp = tmp / 24
@@ -980,7 +984,7 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
     integrator.u = u
@@ -1038,7 +1042,7 @@ end
         end
     end
     u = Sᵢ
-    k = f(u, p, t + dt)
+    k = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if integrator.opts.adaptive
@@ -1066,6 +1070,7 @@ end
 
 @muladd function perform_step!(integrator, cache::SERK2Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; uᵢ₋₁, tmp, Sᵢ, atmp, k) = cache
     (; ms, Bᵢ) = cache.constantcache
     ccache = cache.constantcache
@@ -1109,8 +1114,8 @@ end
         end
     end
     @.. broadcast = false u = Sᵢ
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k, u, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if integrator.opts.adaptive
@@ -1178,7 +1183,7 @@ end
         ν = -z2 / z
         μs = μ * w1 / w0
         #using u as temporary storage
-        u = f(gprev, p, t + dt * th1)
+        u = f(gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = μ * gprev + ν * gprev2 + dt * μs * u
         if (iter < mdeg)
@@ -1197,7 +1202,7 @@ end
     μ = T(1) - g
     u = μ * uprev2 + g * u
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # error estimate
@@ -1225,6 +1230,7 @@ end
 
 @muladd function perform_step!(integrator, cache::TSRKC2Cache, repeat_step = false)
     (; t, tprev, dt, uprev, u, f, p, fsalfirst, uprev2) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k, tmp, gprev, atmp, constantcache) = cache
     stage_limiter! = integrator.opts.stage_limiter!
 
@@ -1253,7 +1259,7 @@ end
     @.. broadcast = false gprev = uprev + dt * μs * fsalfirst
     th2 = zero(T)
     th1 = μs
-    stage_limiter!(gprev, integrator, p, t + dt * th1)
+    stage_limiter!(gprev, integrator, p, step_stage_time(integrator, th1, t + dt * th1))
     z1 = w0
     z2 = one(T)
     z = T(2) * w0 * z1 - z2
@@ -1263,11 +1269,11 @@ end
         μ = T(2) * w0 * z1 / z
         ν = -z2 / z
         μs = μ * w1 / w0
-        f(k, gprev, p, t + dt * th1)
+        f(k, gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = μ * gprev + ν * tmp + dt * μs * k
         th = μ * th1 + ν * th2 + μs
-        stage_limiter!(u, integrator, p, t + dt * th)
+        stage_limiter!(u, integrator, p, step_stage_time(integrator, th, t + dt * th))
         if (iter < mdeg)
             @.. broadcast = false tmp = gprev
             @.. broadcast = false gprev = u
@@ -1282,9 +1288,9 @@ end
     g = (T(1) + q) * tsw0 / (q * tsw0 + w1 * dtsw0)
     μ = T(1) - g
     @.. broadcast = false u = μ * uprev2 + g * u
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # error estimate
@@ -1388,7 +1394,7 @@ end
         ν = -b / b2
         μs = μ * w1 / w0
         #using u as temporary storage
-        u = f(gprev, p, t + dt * th1)
+        u = f(gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = μ * gprev + ν * gprev2 + (T(1) - μ - ν) * uprev + dt * μs * (u - νs * fsalfirst)
         if (iter < mdeg)
@@ -1422,7 +1428,7 @@ end
         u = μ * uprev + g * uprev2 + b * u
     end
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # error estimate
@@ -1454,6 +1460,7 @@ end
 
 @muladd function perform_step!(integrator, cache::TSRKC3Cache, repeat_step = false)
     (; t, tprev, dt, uprev, u, f, p, fsalfirst, uprev2) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k, tmp, gprev, atmp, constantcache) = cache
     stage_limiter! = integrator.opts.stage_limiter!
 
@@ -1510,7 +1517,7 @@ end
     @.. broadcast = false gprev = uprev + dt * μs * fsalfirst
     th2 = zero(T)
     th1 = μs
-    stage_limiter!(gprev, integrator, p, t + dt * th1)
+    stage_limiter!(gprev, integrator, p, step_stage_time(integrator, th1, t + dt * th1))
     z1 = w0
     z2 = one(T)
     dz1 = one(T)
@@ -1527,12 +1534,12 @@ end
         μ = T(2) * w0 * b / b1
         ν = -b / b2
         μs = μ * w1 / w0
-        f(k, gprev, p, t + dt * th1)
+        f(k, gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = μ * gprev + ν * tmp + (T(1) - μ - ν) * uprev +
             dt * μs * (k - νs * fsalfirst)
         th = μ * th1 + ν * th2 + μs * (T(1) - νs)
-        stage_limiter!(u, integrator, p, t + dt * th)
+        stage_limiter!(u, integrator, p, step_stage_time(integrator, th, t + dt * th))
         if (iter < mdeg)
             @.. broadcast = false tmp = gprev
             @.. broadcast = false gprev = u
@@ -1561,10 +1568,10 @@ end
         b = a / (b * w1)
         μ = T(1) - g - b
         @.. broadcast = false u = μ * uprev + g * uprev2 + b * u
-        stage_limiter!(u, integrator, p, t + dt)
+        stage_limiter!(u, integrator, p, t_end)
     end
 
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # error estimate
@@ -1634,7 +1641,7 @@ end
         μⱼ = T(2j - 1) / j
         νⱼ = -T(j - 1) / j
         μ̃ⱼ = μⱼ * w1
-        fYm1 = f(uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        fYm1 = f(uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = μⱼ * uᵢ₋₁ + νⱼ * uᵢ₋₂ + μ̃ⱼ * dt * fYm1
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ
@@ -1655,7 +1662,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -1685,18 +1692,18 @@ end
     # stage is internally consistent: cⱼ = (j² + j)/(s² + s)
     cⱼ₋₂ = zero(T)
     cⱼ₋₁ = w1
-    stage_limiter!(uᵢ₋₁, integrator, p, t + dt * cⱼ₋₁)
+    stage_limiter!(uᵢ₋₁, integrator, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
 
     # stages 2 to s
     for j in 2:s
         μⱼ = T(2j - 1) / j
         νⱼ = -T(j - 1) / j
         μ̃ⱼ = μⱼ * w1
-        f(k, uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        f(k, uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = μⱼ * uᵢ₋₁ + νⱼ * tmp + (dt * μ̃ⱼ) * k
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ
-        stage_limiter!(u, integrator, p, t + dt * cⱼ)
+        stage_limiter!(u, integrator, p, j == s ? step_end_time(integrator, t + dt * cⱼ) : t + dt * cⱼ)
         @.. broadcast = false tmp = uᵢ₋₁
         @.. broadcast = false uᵢ₋₁ = u
         cⱼ₋₂ = cⱼ₋₁
@@ -1717,7 +1724,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
 end
@@ -1783,7 +1790,7 @@ end
         ajm1 = 1 - bjm1
         γ̃ⱼ = -ajm1 * μ̃ⱼ
 
-        fYm1 = f(uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        fYm1 = f(uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         u = μⱼ * uᵢ₋₁ + νⱼ * uᵢ₋₂ + (1 - μⱼ - νⱼ) * uprev +
@@ -1811,7 +1818,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -1840,7 +1847,7 @@ end
     # stage is internally consistent: cⱼ = (j² + j - 2)/(s² + s - 2) for j >= 2
     cⱼ₋₂ = zero(T)
     cⱼ₋₁ = μ̃₁
-    stage_limiter!(uᵢ₋₁, integrator, p, t + dt * cⱼ₋₁)
+    stage_limiter!(uᵢ₋₁, integrator, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
 
     # stages 2 to s
     for j in 2:s
@@ -1856,14 +1863,14 @@ end
         μ̃ⱼ = μⱼ * w1
         γ̃ⱼ = -ajm1 * μ̃ⱼ
 
-        f(k, uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        f(k, uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = μⱼ * uᵢ₋₁ + νⱼ * tmp +
             (1 - μⱼ - νⱼ) * uprev +
             (dt * μ̃ⱼ) * k +
             (dt * γ̃ⱼ) * fsalfirst
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ + γ̃ⱼ
-        stage_limiter!(u, integrator, p, t + dt * cⱼ)
+        stage_limiter!(u, integrator, p, j == s ? step_end_time(integrator, t + dt * cⱼ) : t + dt * cⱼ)
         @.. broadcast = false tmp = uᵢ₋₁
         @.. broadcast = false uᵢ₋₁ = u
         cⱼ₋₂ = cⱼ₋₁
@@ -1881,7 +1888,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
 end
@@ -1945,7 +1952,7 @@ end
         νⱼ = -T(j + 1) / j * bj / bjm2
         μ̃ⱼ = μⱼ * w1
 
-        fYm1 = f(uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        fYm1 = f(uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = μⱼ * uᵢ₋₁ + νⱼ * uᵢ₋₂ + μ̃ⱼ * dt * fYm1
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ
@@ -1969,7 +1976,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -2001,7 +2008,7 @@ end
     # stage is internally consistent
     cⱼ₋₂ = zero(T)
     cⱼ₋₁ = μ̃₁
-    stage_limiter!(uᵢ₋₁, integrator, p, t + dt * cⱼ₋₁)
+    stage_limiter!(uᵢ₋₁, integrator, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
 
     # stages 2 to s
     for j in 2:s
@@ -2012,11 +2019,11 @@ end
         νⱼ = -T(j + 1) / j * bj / bjm2
         μ̃ⱼ = μⱼ * w1
 
-        f(k, uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        f(k, uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = μⱼ * uᵢ₋₁ + νⱼ * tmp + (dt * μ̃ⱼ) * k
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ
-        stage_limiter!(u, integrator, p, t + dt * cⱼ)
+        stage_limiter!(u, integrator, p, j == s ? step_end_time(integrator, t + dt * cⱼ) : t + dt * cⱼ)
         @.. broadcast = false tmp = uᵢ₋₁
         @.. broadcast = false uᵢ₋₁ = u
         cⱼ₋₂ = cⱼ₋₁
@@ -2037,7 +2044,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
 end
@@ -2101,7 +2108,7 @@ end
         μ̃ⱼ = μⱼ * w1
         γ̃ⱼ = -μ̃ⱼ * ajm1
 
-        fYm1 = f(uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        fYm1 = f(uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         u = μⱼ * uᵢ₋₁ + νⱼ * uᵢ₋₂ + (1 - μⱼ - νⱼ) * uprev +
@@ -2128,7 +2135,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.k[2] = integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.u = u
 end
@@ -2156,7 +2163,7 @@ end
     # stage is internally consistent
     cⱼ₋₂ = zero(T)
     cⱼ₋₁ = μ̃₁
-    stage_limiter!(uᵢ₋₁, integrator, p, t + dt * cⱼ₋₁)
+    stage_limiter!(uᵢ₋₁, integrator, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
 
     # stages 2 to s
     for j in 2:s
@@ -2173,7 +2180,7 @@ end
         μ̃ⱼ = μⱼ * w1
         γ̃ⱼ = -μ̃ⱼ * ajm1
 
-        f(k, uᵢ₋₁, p, t + dt * cⱼ₋₁)
+        f(k, uᵢ₋₁, p, step_stage_time(integrator, cⱼ₋₁, t + dt * cⱼ₋₁))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         @.. broadcast = false u = μⱼ * uᵢ₋₁ + νⱼ * tmp +
@@ -2181,7 +2188,7 @@ end
             (dt * μ̃ⱼ) * k +
             (dt * γ̃ⱼ) * fsalfirst
         cⱼ = μⱼ * cⱼ₋₁ + νⱼ * cⱼ₋₂ + μ̃ⱼ + γ̃ⱼ
-        stage_limiter!(u, integrator, p, t + dt * cⱼ)
+        stage_limiter!(u, integrator, p, j == s ? step_end_time(integrator, t + dt * cⱼ) : t + dt * cⱼ)
         @.. broadcast = false tmp = uᵢ₋₁
         @.. broadcast = false uᵢ₋₁ = u
         cⱼ₋₂ = cⱼ₋₁
@@ -2200,7 +2207,7 @@ end
     end
 
     integrator.k[1] = integrator.fsalfirst
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[2] = integrator.fsallast
 end
@@ -2281,7 +2288,7 @@ end
         μ = 2 * w0 * bj / bj₋₁
         ν = -bj / bj₋₂
         μ̃ = 2 * w1 * bj / bj₋₁
-        u = f(gprev, p, t + dt * th1)
+        u = f(gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         u = (1 - μ - ν) * uprev + μ * gprev + ν * gprev2 + dt * μ̃ * (u - bj₋₁ * fsalfirst)
         th = μ * th1 + ν * th2 + μ̃ * (1 - bj₋₁)
@@ -2301,7 +2308,7 @@ end
     γs = bj₋₁ / (2 * mdeg * w1)
     δs = -bj₋₁ / (2 * (mdeg - 2) * w1)
     u = (1 - γs / bs - δs / bj₋₂) * uprev + (γs / bs) * u + (δs / bj₋₂) * gprev2 + dt * bj₋₁ * fsalfirst
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     # error estimate according to the paper is (1/10)*(y₀ - y₁ + dt*f(t+h,y₁))
@@ -2320,6 +2327,7 @@ end
 
 @muladd function perform_step!(integrator, cache::RKMC2Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k, gprev, tmp, atmp) = cache
     ccache = cache.constantcache
     stage_limiter! = integrator.opts.stage_limiter!
@@ -2363,7 +2371,7 @@ end
     th2 = zero(eltype(u))
     th1 = μs
     bs = bj₋₁
-    stage_limiter!(gprev, integrator, p, t + dt * th1)
+    stage_limiter!(gprev, integrator, p, step_stage_time(integrator, th1, t + dt * th1))
 
     for j in 2:mdeg
         Tj = 2 * w0 * Tj₋₁ - Tj₋₂
@@ -2372,11 +2380,11 @@ end
         μ = 2 * w0 * bj / bj₋₁
         ν = -bj / bj₋₂
         μ̃ = 2 * w1 * bj / bj₋₁
-        f(k, gprev, p, t + dt * th1)
+        f(k, gprev, p, step_stage_time(integrator, th1, t + dt * th1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false u = (1 - μ - ν) * uprev + μ * gprev + ν * tmp + dt * μ̃ * (k - bj₋₁ * fsalfirst)
         th = μ * th1 + ν * th2 + μ̃ * (1 - bj₋₁)
-        stage_limiter!(u, integrator, p, t + dt * th)
+        stage_limiter!(u, integrator, p, step_stage_time(integrator, th, t + dt * th))
         if j < mdeg
             @.. broadcast = false tmp = gprev
             @.. broadcast = false gprev = u
@@ -2393,9 +2401,9 @@ end
     γs = bj₋₁ / (2 * mdeg * w1)
     δs = -bj₋₁ / (2 * (mdeg - 2) * w1)
     @.. broadcast = false u = (1 - γs / bs - δs / bj₋₂) * uprev + (γs / bs) * u + (δs / bj₋₂) * tmp + dt * bj₋₁ * fsalfirst
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if integrator.opts.adaptive

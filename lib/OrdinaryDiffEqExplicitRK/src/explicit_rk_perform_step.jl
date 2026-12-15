@@ -23,6 +23,7 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, false)
     (; A, c, α, αEEst, stages, B_interp) = cache
     (; kk) = cache
@@ -36,7 +37,7 @@ end
         for j in 1:(i - 1)
             utilde = utilde + A[j, i] * kk[j]
         end
-        kk[i] = f(uprev + dt * utilde, p, t + c[i] * dt)
+        kk[i] = f(uprev + dt * utilde, p, step_stage_time(integrator, c[i], t + c[i] * dt))
     end
 
     #Calc Last
@@ -45,7 +46,7 @@ end
         utilde_last = utilde_last + A[j, end] * kk[j]
     end
     u_beforefinal = uprev + dt * utilde_last
-    kk[end] = f(u_beforefinal, p, t + c[end] * dt)
+    kk[end] = f(u_beforefinal, p, step_stage_time(integrator, c[end], t + c[end] * dt))
     integrator.stats.nf += stages - 1
     integrator.fsallast = kk[end] # Uses fsallast as temp even if not fsal
 
@@ -64,11 +65,11 @@ end
 
     has_limiter = integrator.opts.stage_limiter! !== trivial_limiter!
     if has_limiter
-        integrator.opts.stage_limiter!(u, integrator, p, t + dt)
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.opts.stage_limiter!(u, integrator, p, t_end)
+        integrator.fsallast = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     elseif !isfsal(alg.tableau)
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 
@@ -163,7 +164,7 @@ function accumulate_EEst!(out, αEEst, utilde, kk, dt, stages)
 end
 
 @muladd function compute_stages!(
-        f::F, A, c, utilde, u, tmp, uprev, kk, p, t, dt,
+        integrator, f::F, A, c, utilde, u, tmp, uprev, kk, p, t, dt,
         stages::Integer
     ) where {F}
     # Middle
@@ -173,7 +174,7 @@ end
             @.. broadcast = false utilde = utilde + A[j, i] * kk[j]
         end
         @.. broadcast = false tmp = uprev + dt * utilde
-        f(kk[i], tmp, p, t + c[i] * dt)
+        f(kk[i], tmp, p, step_stage_time(integrator, c[i], t + c[i] * dt))
     end
 
     #Last
@@ -182,36 +183,37 @@ end
         @.. broadcast = false utilde = utilde + A[j, end] * kk[j]
     end
     @.. broadcast = false u = uprev + dt * utilde
-    f(kk[end], u, p, t + c[end] * dt) #fsallast is tmp even if not fsal
+    f(kk[end], u, p, step_stage_time(integrator, c[end], t + c[end] * dt)) #fsallast is tmp even if not fsal
     return nothing
 end
 
 @generated function compute_stages!(
-        f::F, A, c, u, tmp, uprev, kk, p, t, dt,
+        integrator, f::F, A, c, u, tmp, uprev, kk, p, t, dt,
         ::Val{s}
     ) where {F, s}
     return quote
         Base.@nexprs $(s - 2) i′ -> begin
             i = i′ + 1
             accumulate_explicit_stages!(tmp, A, uprev, kk, dt, Val(i))
-            f(kk[i], tmp, p, t + c[i] * dt)
+            f(kk[i], tmp, p, step_stage_time(integrator, c[i], t + c[i] * dt))
         end
         accumulate_explicit_stages!(u, A, uprev, kk, dt, Val(s))
-        f(kk[s], u, p, t + c[end] * dt)
+        f(kk[s], u, p, step_stage_time(integrator, c[end], t + c[end] * dt))
     end
 end
 
 function runtime_split_stages!(
-        f::F, A, c, utilde, u, tmp, uprev, kk, p, t, dt,
+        integrator, f::F, A, c, utilde, u, tmp, uprev, kk, p, t, dt,
         stages::Integer
     ) where {F}
     return Base.@nif 17 (s -> (s == stages)) (
         s -> compute_stages!(
-            f, A, c, u, tmp, uprev, kk, p, t,
+            integrator, f, A, c, u, tmp, uprev, kk, p, t,
             dt, Val(s)
         )
     ) (
         s -> compute_stages!(
+            integrator,
             f,
             A,
             c,
@@ -270,12 +272,13 @@ end
 
 @muladd function perform_step!(integrator, cache::ExplicitRKCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, false)
     # αEEst is `α - αEEst`
     (; A, c, α, αEEst, stages) = cache.tab
     (; kk, utilde, tmp, atmp) = cache
 
-    runtime_split_stages!(f, A, c, utilde, u, tmp, uprev, kk, p, t, dt, stages)
+    runtime_split_stages!(integrator, f, A, c, utilde, u, tmp, uprev, kk, p, t, dt, stages)
     integrator.stats.nf += stages - 1
 
     #Accumulate
@@ -291,11 +294,11 @@ end
 
     has_limiter = integrator.opts.stage_limiter! !== trivial_limiter!
     if has_limiter
-        integrator.opts.stage_limiter!(u, integrator, p, t + dt)
-        f(integrator.fsallast, u, p, t + dt)
+        integrator.opts.stage_limiter!(u, integrator, p, t_end)
+        f(integrator.fsallast, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     elseif !isfsal(alg.tableau)
-        f(integrator.fsallast, u, p, t + dt)
+        f(integrator.fsallast, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 

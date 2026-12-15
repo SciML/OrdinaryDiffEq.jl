@@ -13,6 +13,7 @@ end
 
 @muladd function perform_step!(integrator, ::QPRK98ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract QPRK98Tableau T T2
@@ -72,7 +73,7 @@ end
             b15_1 * k1 + b15_6 * k6 + b15_7 * k7 + b15_8 * k8 + b15_9 * k9
                 + b15_10 * k10 + b15_11 * k11 + b15_12 * k12 + b15_13 * k13 + b15_14 * k14
         ),
-        p, t + dt
+        p, t_end
     )
     k16 = f(
         uprev +
@@ -80,7 +81,7 @@ end
             b16_1 * k1 + b16_6 * k6 + b16_7 * k7 + b16_8 * k8 + b16_9 * k9
                 + b16_10 * k10 + b16_11 * k11 + b16_12 * k12 + b16_13 * k13 + b16_14 * k14
         ),
-        p, t + dt
+        p, t_end
     )
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 15)
     u = uprev +
@@ -100,7 +101,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -118,6 +119,7 @@ end
 
 @muladd function perform_step!(integrator, cache::QPRK98Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract QPRK98Tableau T T2
@@ -204,8 +206,8 @@ end
             + b15_10 * k10 + b15_11 * k11 + b15_12 * k12
             + b15_13 * k13 + b15_14 * k14
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k15, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k15, tmp, p, t_end)
     @.. broadcast = false thread = thread tmp = uprev +
         dt * (
         b16_1 * k1 + b16_6 * k6
@@ -213,8 +215,8 @@ end
             + b16_10 * k10 + b16_11 * k11 + b16_12 * k12
             + b16_13 * k13 + b16_14 * k14
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k16, tmp, p, t + dt)
+    stage_limiter!(tmp, integrator, p, t_end)
+    f(k16, tmp, p, t_end)
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
 
@@ -224,7 +226,7 @@ end
             + w10 * k10 + w11 * k11 + w12 * k12 + w13 * k13
             + w14 * k14 + w15 * k15 + w16 * k16
     )
-    stage_limiter!(u, integrator, p, t + dt)
+    stage_limiter!(u, integrator, p, t_end)
 
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
@@ -242,7 +244,7 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return nothing
 end

@@ -70,7 +70,7 @@ end
     end
     cache.k2 = k2
     cache.k3 = k3
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -102,7 +102,7 @@ end
         cache.k2, cache.k3 = k3, k2
         @.. broadcast = false thread = thread cache.k2 = k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -137,7 +137,7 @@ end
     end
     cache.k2 = k2
     cache.k3 = k3
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -146,6 +146,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ABM32Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, k2, k3, ralk2, k, thread) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -172,18 +173,19 @@ end
             @.. broadcast = false thread = thread u = uprev +
                 (dt / 12) * (23 * k1 - 16 * k2 + 5 * k3)
         end
-        f(k, u, p, t + dt)
+        f(k, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false thread = thread u = uprev + (dt / 12) * (5 * k + 8 * k1 - k2)
         cache.k2, cache.k3 = k3, k2
         cache.k2 .= k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::AB4ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, k3, k4) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -196,7 +198,7 @@ end
         ttmp = t + halfdt
         k2 = f(uprev + halfdt * k1, p, ttmp)
         k3 = f(uprev + halfdt * k2, p, ttmp)
-        k4 = f(uprev + dt * k3, p, t + dt)
+        k4 = f(uprev + dt * k3, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         u = uprev + (dt / 6) * (2 * (k2 + k3) + (k1 + k4))   #RK4
         if cnt == 1
@@ -212,7 +214,7 @@ end
         cache.k3 = k2
         cache.k2 = k1
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -221,6 +223,7 @@ end
 
 @muladd function perform_step!(integrator, cache::AB4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, fsalfirst, k2, k3, k4, ralk2, k, t2, t3, t4, thread) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -236,7 +239,7 @@ end
         @.. broadcast = false thread = thread tmp = uprev + halfdt * t2
         f(t3, tmp, p, ttmp)
         @.. broadcast = false thread = thread tmp = uprev + dt * t3
-        f(t4, tmp, p, t + dt)
+        f(t4, tmp, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t2 + t3) + (k1 + t4))   #RK4
         if cnt == 1
@@ -254,12 +257,13 @@ end
         cache.k3 .= k2
         cache.k2 .= k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::ABM43ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, k3, k4) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -272,7 +276,7 @@ end
         ttmp = t + halfdt
         k2 = f(uprev + halfdt * k1, p, ttmp)
         k3 = f(uprev + halfdt * k2, p, ttmp)
-        k4 = f(uprev + dt * k3, p, t + dt)
+        k4 = f(uprev + dt * k3, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         u = uprev + (dt / 6) * (2 * (k2 + k3) + (k1 + k4))   #RK4
         if cnt == 1
@@ -296,7 +300,7 @@ end
         cache.k3 = k2
         cache.k2 = k1
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -305,6 +309,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ABM43Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, k2, k3, k4, k, t2, t3, t4, t5, t6, t7, thread) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -320,7 +325,7 @@ end
         @.. broadcast = false thread = thread tmp = uprev + halfdt * t2
         f(t3, tmp, p, ttmp)
         @.. broadcast = false thread = thread tmp = uprev + dt * t3
-        f(t4, tmp, p, t + dt)
+        f(t4, tmp, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t2 + t3) + (k1 + t4))   #RK4
         if cnt == 1
@@ -338,14 +343,14 @@ end
             @.. broadcast = false thread = thread tmp = uprev + halfdt * t5
             f(t6, tmp, p, ttmp)
             @.. broadcast = false thread = thread tmp = uprev + dt * t6
-            f(t7, tmp, p, t + dt)
+            f(t7, tmp, p, t_end)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
             @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t5 + t6) + (k1 + t7))
         else
             @.. broadcast = false thread = thread u = uprev +
                 (dt / 24) * (55 * k1 - 59 * k2 + 37 * k3 - 9 * k4)
         end
-        f(k, u, p, t + dt)
+        f(k, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false thread = thread u = uprev +
             (dt / 24) * (9 * k + 19 * k1 - 5 * k2 + k3)
@@ -353,12 +358,13 @@ end
         cache.k3 .= k2
         cache.k2 .= k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::AB5ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, k3, k4, k5) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -371,7 +377,7 @@ end
         ttmp = t + halfdt
         k2 = f(uprev + halfdt * k1, p, ttmp)
         k3 = f(uprev + halfdt * k2, p, ttmp)
-        k4 = f(uprev + dt * k3, p, t + dt)
+        k4 = f(uprev + dt * k3, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         u = uprev + (dt / 6) * (2 * (k2 + k3) + (k1 + k4))  #RK4
         if cnt == 1
@@ -390,7 +396,7 @@ end
         cache.k3 = k2
         cache.k2 = k1
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -399,6 +405,7 @@ end
 
 @muladd function perform_step!(integrator, cache::AB5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, fsalfirst, k2, k3, k4, k5, k, t2, t3, t4, thread) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -414,7 +421,7 @@ end
         @.. broadcast = false thread = thread tmp = uprev + halfdt * t2
         f(t3, tmp, p, ttmp)
         @.. broadcast = false thread = thread tmp = uprev + dt * t3
-        f(t4, tmp, p, t + dt)
+        f(t4, tmp, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t2 + t3) + (k1 + t4))   #RK4
         if cnt == 1
@@ -438,12 +445,13 @@ end
         cache.k3 .= k2
         cache.k2 .= k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
 @muladd function perform_step!(integrator, cache::ABM54ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; k2, k3, k4, k5) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -456,7 +464,7 @@ end
         ttmp = t + halfdt
         k2 = f(uprev + halfdt * k1, p, ttmp)
         k3 = f(uprev + halfdt * k2, p, ttmp)
-        k4 = f(uprev + dt * k3, p, t + dt)
+        k4 = f(uprev + dt * k3, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         u = uprev + (dt / 6) * (2 * (k2 + k3) + (k1 + k4))   #RK4
         if cnt == 1
@@ -484,7 +492,7 @@ end
         cache.k3 = k2
         cache.k2 = k1
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -493,6 +501,7 @@ end
 
 @muladd function perform_step!(integrator, cache::ABM54Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; tmp, k2, k3, k4, k5, k, t2, t3, t4, t6, t7, t8, thread) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -508,7 +517,7 @@ end
         @.. broadcast = false thread = thread tmp = uprev + halfdt * t2
         f(t3, tmp, p, ttmp)
         @.. broadcast = false thread = thread tmp = uprev + dt * t3
-        f(t4, tmp, p, t + dt)
+        f(t4, tmp, p, t_end)
         @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t2 + t3) + (k1 + t4))   #RK4
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         if cnt == 1
@@ -528,7 +537,7 @@ end
             @.. broadcast = false thread = thread tmp = uprev + halfdt * t6
             f(t7, tmp, p, ttmp)
             @.. broadcast = false thread = thread tmp = uprev + dt * t7
-            f(t8, tmp, p, t + dt)
+            f(t8, tmp, p, t_end)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
             @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t6 + t7) + (k1 + t8))
         else
@@ -536,7 +545,7 @@ end
                 (dt / 720) *
                 (1901 * k1 - 2774 * k2 + 2616 * k3 - 1274 * k4 + 251 * k5)
         end
-        f(k, u, p, t + dt)
+        f(k, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         @.. broadcast = false thread = thread u = uprev +
             (dt / 720) *
@@ -549,7 +558,7 @@ end
         cache.k3 .= k2
         cache.k2 .= k1
     end
-    f(k, u, p, t + dt)
+    f(k, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -613,7 +622,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -681,7 +690,7 @@ end
                 return nothing
             end
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     cache.ϕstar_nm1 = ϕstar_n
@@ -753,7 +762,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -830,7 +839,7 @@ end
                 return nothing
             end
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     cache.ϕstar_nm1 = ϕstar_n
@@ -911,7 +920,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -995,7 +1004,7 @@ end
                 return nothing
             end
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     cache.ϕstar_nm1 = ϕstar_n
@@ -1019,6 +1028,7 @@ end
 
 @muladd function perform_step!(integrator, cache::VCABM3ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; dts, g, ϕ_n, ϕ_np1, ϕstar_n, ϕstar_nm1, order, tab) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -1047,7 +1057,7 @@ end
         for i in 1:(k - 1)
             u += g[i] * ϕstar_n[i]
         end
-        du_np1 = f(u, p, t + dt)
+        du_np1 = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, du_np1, k + 1)
         u += g[end - 1] * ϕ_np1[end - 1]
@@ -1067,7 +1077,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -1090,6 +1100,7 @@ end
 
 @muladd function perform_step!(integrator, cache::VCABM3Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         k4, dts, g, ϕstar_n, ϕ_np1, ϕstar_nm1, order, atmp, utilde, bs3cache,
         thread,
@@ -1123,7 +1134,7 @@ end
         for i in 1:(k - 1)
             @.. broadcast = false thread = thread u += g[i] * ϕstar_n[i]
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, k4, k + 1)
         @.. broadcast = false thread = thread u += g[end - 1] * ϕ_np1[end - 1]
@@ -1142,7 +1153,7 @@ end
                 return nothing
             end
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     cache.ϕstar_nm1 = ϕstar_n
@@ -1166,6 +1177,7 @@ end
 
 @muladd function perform_step!(integrator, cache::VCABM4ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; dts, g, ϕ_n, ϕ_np1, ϕstar_n, ϕstar_nm1, order, rk4constcache) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -1200,7 +1212,7 @@ end
         for i in 1:(k - 1)
             u += g[i] * ϕstar_n[i]
         end
-        du_np1 = f(u, p, t + dt)
+        du_np1 = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, du_np1, k + 1)
         u += g[end - 1] * ϕ_np1[end - 1]
@@ -1220,7 +1232,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -1243,6 +1255,7 @@ end
 
 @muladd function perform_step!(integrator, cache::VCABM4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (;
         k4, dts, g, ϕstar_n, ϕ_np1, ϕstar_nm1, order, atmp, utilde, rk4cache,
         thread,
@@ -1282,7 +1295,7 @@ end
         for i in 1:(k - 1)
             @.. broadcast = false thread = thread u += g[i] * ϕstar_n[i]
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, k4, k + 1)
         @.. broadcast = false thread = thread u += g[end - 1] * ϕ_np1[end - 1]
@@ -1301,7 +1314,7 @@ end
                 return nothing
             end
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
     cache.ϕstar_nm1 = ϕstar_n
@@ -1325,6 +1338,7 @@ end
 
 @muladd function perform_step!(integrator, cache::VCABM5ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; dts, g, ϕ_n, ϕ_np1, ϕstar_n, ϕstar_nm1, order, rk4constcache) = cache
     k1 = integrator.fsalfirst
     if integrator.derivative_discontinuity
@@ -1366,7 +1380,7 @@ end
         for i in 1:(k - 1)
             u += g[i] * ϕstar_n[i]
         end
-        du_np1 = f(u, p, t + dt)
+        du_np1 = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, du_np1, k + 1)
         u += g[end - 1] * ϕ_np1[end - 1]
@@ -1386,7 +1400,7 @@ end
                 return nothing
             end
         end
-        integrator.fsallast = f(u, p, t + dt)
+        integrator.fsallast = f(u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast
@@ -1456,7 +1470,7 @@ end
             @.. broadcast = false thread = thread u = muladd(g[2], ϕstar_n[2], u)
             @.. broadcast = false thread = thread u = muladd(g[3], ϕstar_n[3], u)
             @.. broadcast = false thread = thread u = muladd(g[4], ϕstar_n[4], u)
-            f(k4, u, p, t + dt)
+            f(k4, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             ϕ_np1!(cache, k4, 6)
             @.. broadcast = false thread = thread u = muladd(g[6 - 1], ϕ_np1[6 - 1], u)
@@ -1480,7 +1494,7 @@ end
             cache.ϕstar_nm1[2] .= ϕstar_n[2]
             cache.ϕstar_nm1[3] .= ϕstar_n[3]
             cache.ϕstar_nm1[4] .= ϕstar_n[4]
-            f(k4, u, p, t + dt)
+            f(k4, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
         cache.ϕstar_nm1 = ϕstar_n
@@ -1522,7 +1536,7 @@ end
         for i in 2:(k - 1)
             u = muladd(g[i], ϕstar_n[i], u)
         end
-        du_np1 = f(u, p, t + dt)
+        du_np1 = f(u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, du_np1, k + 1)
         u = muladd(g[k], ϕ_np1[k], u)
@@ -1541,7 +1555,7 @@ end
                 dts[13] = tmp
                 return nothing
             end
-            integrator.fsallast = f(u, p, t + dt)
+            integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             if step <= 4 || order < 3
                 cache.order = min(order + 1, 3)
@@ -1622,7 +1636,7 @@ end
         for i in 2:(k - 1)
             @.. broadcast = false thread = thread u = muladd(g[i], ϕstar_n[i], u)
         end
-        f(k4, u, p, t + dt)
+        f(k4, u, p, step_end_time(integrator, t + dt))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         ϕ_np1!(cache, k4, k + 1)
         @.. broadcast = false thread = thread u = muladd(g[k], ϕ_np1[k], u)
@@ -1640,7 +1654,7 @@ end
                 dts[13] = tmp
                 return nothing
             end
-            f(k4, u, p, t + dt)
+            f(k4, u, p, step_end_time(integrator, t + dt))
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             if step <= 4 || order < 3
                 cache.order = min(order + 1, 3)

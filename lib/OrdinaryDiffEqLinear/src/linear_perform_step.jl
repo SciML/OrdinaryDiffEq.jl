@@ -37,7 +37,7 @@ function perform_step!(integrator, cache::MagnusMidpointCache, repeat_step = fal
         u .= exponential!(dt * A, exp_method, exp_cache) * u
     end
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 function initialize!(integrator, cache::LieRK4Cache)
@@ -92,7 +92,7 @@ function perform_step!(integrator, cache::LieRK4Cache, repeat_step = false)
             y1_2
     end
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -141,7 +141,7 @@ function perform_step!(integrator, cache::RKMK4Cache, repeat_step = false)
         ) * uprev
     end
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -176,7 +176,7 @@ function perform_step!(integrator, cache::RKMK2Cache, repeat_step = false)
         u .= exponential!((1 / 2) * (k1 + k2), exp_method, exp_cache) * uprev
     end
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -213,7 +213,7 @@ function perform_step!(integrator, cache::CG3Cache, repeat_step = false)
     ) *
         uprev
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -243,7 +243,7 @@ function perform_step!(integrator, cache::CG2Cache, repeat_step = false)
             (exponential!((1 / 2) * k2, exp_method, exp_cache))
     ) * uprev
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -292,7 +292,7 @@ function perform_step!(integrator, cache::CG4aCache, repeat_step = false)
             exponential!(dt * (0.1370831520630755) * A, exp_method, exp_cache)
     ) * uprev
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -308,6 +308,7 @@ end
 
 function perform_step!(integrator, cache::MagnusAdapt4Cache, repeat_step = false)
     (; t, dt, uprev, u, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; W, k, tmp, utilde, atmp, exp_cache) = cache
     mass_matrix = integrator.f.mass_matrix
     exp_method = ExpMethodGeneric()
@@ -331,7 +332,7 @@ function perform_step!(integrator, cache::MagnusAdapt4Cache, repeat_step = false
     Q3 = k3 - k2
 
     y4 = Q1 + Q2
-    update_coefficients!(L, exponential!(y4, exp_method, exp_cache) * uprev, p, t + dt)
+    update_coefficients!(L, exponential!(y4, exp_method, exp_cache) * uprev, p, t_end)
     A3 = deepcopy(convert(AbstractMatrix, L))
     k4 = dt * A3
     Q4 = k4 - 2 * k2 + k1
@@ -344,7 +345,7 @@ function perform_step!(integrator, cache::MagnusAdapt4Cache, repeat_step = false
     Q5 = k5 - k2
 
     y6 = Q1 + Q2 + (2 / 3) * Q3 + (1 / 6) * Q4 - (1 / 6) * (Q1 * Q2 - Q2 * Q1)
-    update_coefficients!(L, exponential!(y6, exp_method, exp_cache) * uprev, p, t + dt)
+    update_coefficients!(L, exponential!(y6, exp_method, exp_cache) * uprev, p, t_end)
     A5 = convert(AbstractMatrix, L)
     k6 = dt * A5
     Q6 = k6 - 2 * k2 + k1
@@ -354,7 +355,7 @@ function perform_step!(integrator, cache::MagnusAdapt4Cache, repeat_step = false
 
     u .= exponential!(v4, exp_method, exp_cache) * uprev
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, t_end)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return if integrator.opts.adaptive
         utilde = u - exponential!(y6, exp_method, exp_cache) * uprev
@@ -378,6 +379,7 @@ end
 
 function perform_step!(integrator, cache::MagnusNC8Cache, repeat_step = false)
     (; t, dt, uprev, u, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, nothing)
     (; W, k, tmp, exp_cache) = cache
     mass_matrix = integrator.f.mass_matrix
@@ -397,7 +399,7 @@ function perform_step!(integrator, cache::MagnusNC8Cache, repeat_step = false)
     A4 = deepcopy(convert(AbstractMatrix, L))
     update_coefficients!(L, u, p, t + 5 * dt / 6)
     A5 = deepcopy(convert(AbstractMatrix, L))
-    update_coefficients!(L, u, p, t + dt)
+    update_coefficients!(L, u, p, t_end)
     A6 = convert(AbstractMatrix, L)
 
     S1 = A0 + A6
@@ -445,7 +447,7 @@ function perform_step!(integrator, cache::MagnusNC8Cache, repeat_step = false)
     else
         u .= exponential!(Ω1 + Ω2 + Ω3_4_5_6, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -482,7 +484,7 @@ function perform_step!(integrator, cache::MagnusGL4Cache, repeat_step = false)
     else
         u .= exponential!(Ω, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -557,7 +559,7 @@ function perform_step!(integrator, cache::MagnusGL8Cache, repeat_step = false)
     else
         u .= exponential!(Ω1 + Ω2 + Ω3_4_5_6, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -571,7 +573,7 @@ function initialize!(integrator, cache::MagnusNC6Cache)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
-function magnus_nc6_exponent!(::Nothing, L, uprev, p, t, dt)
+function magnus_nc6_exponent!(::Nothing, L, uprev, p, t, dt, t_end)
     update_coefficients!(L, uprev, p, t)
     A0 = deepcopy(convert(AbstractMatrix, L))
     update_coefficients!(L, uprev, p, t + dt / 4)
@@ -580,7 +582,7 @@ function magnus_nc6_exponent!(::Nothing, L, uprev, p, t, dt)
     A2 = deepcopy(convert(AbstractMatrix, L))
     update_coefficients!(L, uprev, p, t + 3 * dt / 4)
     A3 = deepcopy(convert(AbstractMatrix, L))
-    update_coefficients!(L, uprev, p, t + dt)
+    update_coefficients!(L, uprev, p, t_end)
     A4 = convert(AbstractMatrix, L)
     B0 = (1 / 90) * (7 * (A0 + A4) + 32 * (A1 + A3) + 12 * (A2))
     B1 = (1 / 90) * ((7 / 2) * (A4 - A0) + 8 * (A3 - A1))
@@ -596,7 +598,7 @@ function magnus_nc6_exponent!(::Nothing, L, uprev, p, t, dt)
     return Ω1 + Ω2 + Ω3_4
 end
 
-function magnus_nc6_exponent!(stages::MagnusNC6Stages, L, uprev, p, t, dt)
+function magnus_nc6_exponent!(stages::MagnusNC6Stages, L, uprev, p, t, dt, t_end)
     (; A0, A1, A2, A3, B0, B1, B2, C1, D, E, F, G, P1, P2, Ω2, Ω3_4, Ωtot) = stages
     update_coefficients!(L, uprev, p, t)
     copyto!(A0, convert(AbstractMatrix, L))
@@ -606,7 +608,7 @@ function magnus_nc6_exponent!(stages::MagnusNC6Stages, L, uprev, p, t, dt)
     copyto!(A2, convert(AbstractMatrix, L))
     update_coefficients!(L, uprev, p, t + 3 * dt / 4)
     copyto!(A3, convert(AbstractMatrix, L))
-    update_coefficients!(L, uprev, p, t + dt)
+    update_coefficients!(L, uprev, p, t_end)
     A4 = convert(AbstractMatrix, L)
 
     @. B0 = (1 / 90) * (7 * (A0 + A4) + 32 * (A1 + A3) + 12 * (A2))
@@ -634,7 +636,8 @@ function perform_step!(integrator, cache::MagnusNC6Cache, repeat_step = false)
     exp_method = ExpMethodGeneric()
 
     L = integrator.f.f
-    Ω = magnus_nc6_exponent!(stages, L, uprev, p, t, dt)
+    t_end = step_end_time(integrator, t + dt)
+    Ω = magnus_nc6_exponent!(stages, L, uprev, p, t, dt, t_end)
     if alg.krylov
         u .= expv(
             1.0, Ω, uprev; m = min(alg.m, size(L, 1)),
@@ -643,7 +646,7 @@ function perform_step!(integrator, cache::MagnusNC6Cache, repeat_step = false)
     else
         u .= exponential!(Ω, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, t_end)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -690,7 +693,7 @@ function perform_step!(integrator, cache::MagnusGL6Cache, repeat_step = false)
     else
         u .= exponential!(Ω1 + Ω2 + Ω3_4, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -749,7 +752,7 @@ function perform_step!(integrator, cache::MagnusGauss4Cache, repeat_step = false
     else
         u .= exponential!(Ω, exp_method, exp_cache) * uprev
     end
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -782,7 +785,7 @@ function perform_step!(integrator, cache::LieEulerCache, repeat_step = false)
         u .= exponential!(dt * convert(AbstractMatrix, L), exp_method, exp_cache) * u
     end
 
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -801,6 +804,7 @@ function perform_step!(
         alg_extrapolates = true, iter = 1
     )
     (; t, dt, uprev, uprev2, u, p, iter) = integrator
+    t_end = step_end_time(integrator, t + dt)
     alg = unwrap_alg(integrator, nothing)
     (; W, k, tmp, exp_cache) = cache
     mass_matrix = integrator.f.mass_matrix
@@ -819,7 +823,7 @@ function perform_step!(
             u .= exponential!(dt * A, exp_method, exp_cache) * u
         end
 
-        integrator.f(integrator.fsallast, u, p, t + dt)
+        integrator.f(integrator.fsallast, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         iter += 1
     else
@@ -835,7 +839,7 @@ function perform_step!(
             u .= exponential!(2 * dt * A, exp_method, exp_cache) * uprev2
         end
         uprev = u
-        integrator.f(integrator.fsallast, u, p, t + dt)
+        integrator.f(integrator.fsallast, u, p, t_end)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 end
@@ -877,7 +881,7 @@ function perform_step!(
     end
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -927,7 +931,7 @@ function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = 
 
     # Update integrator state
     u .= tmp
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     # integrator.k is automatically set due to aliasing
 end
@@ -966,7 +970,7 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
     u = (V * uprev) * transpose(V)
 
     # Update integrator state
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -1003,6 +1007,6 @@ function perform_step!(integrator, cache::CayleyEulerCache, repeat_step = false)
     mul!(u, V, tmp)
 
     # Update integrator state
-    integrator.f(integrator.fsallast, u, p, t + dt)
+    integrator.f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end

@@ -1,6 +1,7 @@
 module OrdinaryDiffEqAdamsBashforthMoulton
 
-import OrdinaryDiffEqCore: OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache, @cache,
+import OrdinaryDiffEqCore: step_end_time,
+    OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache, @cache,
     alg_cache,
     perform_step!, default_controller, IController,
     OrdinaryDiffEqAlgorithm,

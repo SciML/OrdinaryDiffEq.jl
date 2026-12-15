@@ -1,6 +1,7 @@
 module OrdinaryDiffEqLowOrderRK
 
-import OrdinaryDiffEqCore: isfsal, beta2_default, beta1_default,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    isfsal, beta2_default, beta1_default,
     alg_stability_size,
     ssp_coefficient, OrdinaryDiffEqAlgorithm,
     OrdinaryDiffEqExponentialAlgorithm,

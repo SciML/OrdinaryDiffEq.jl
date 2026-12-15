@@ -126,14 +126,16 @@ end
         @testset "discretization cache is refreshed per step" begin
             integrator = init(prob, alg, dt = 0.1, adaptive = false, tstops = [0.25])
             evalcache = integrator.cache.evalcache
+            # The residual cache stores the stage time, which is the stop for NewmarkBeta.
+            c = 1 - params.αf
             step!(integrator)                     # 0.0 -> 0.1
             step!(integrator)                     # 0.1 -> 0.2
             step!(integrator)                     # 0.2 -> 0.25, dt clipped to 0.05
             @test integrator.cache.evalcache === evalcache
-            @test evalcache.t ≈ 0.2 atol = 1.0e-12
+            @test evalcache.tstage == (isone(c) ? 0.25 : muladd(c, evalcache.dt, 0.2))
             @test evalcache.dt ≈ 0.05 atol = 1.0e-12
             step!(integrator)                     # 0.25 -> 0.35, dt back to 0.1
-            @test evalcache.t ≈ 0.25 atol = 1.0e-12
+            @test evalcache.tstage == muladd(c, evalcache.dt, 0.25)
             @test evalcache.dt ≈ 0.1 atol = 1.0e-12
         end
 
@@ -185,6 +187,89 @@ end
                 @test sol.retcode == ReturnCode.Success
                 @test sol.u[end].x[1][1] ≈ vref atol = 1.0e-12
                 @test sol.u[end].x[2][1] ≈ uref atol = 1.0e-12
+            end
+        end
+    end
+
+    @testset "mixed-precision stage times" begin
+        function make_branching_probs(tspan, threshold)
+            seen = Any[]
+            function branch_accel!(dv, v, u, p, t)
+                push!(seen, t)
+                dv[1] = t < p.threshold ? 0.0 : 1.0
+                return nothing
+            end
+            function branch_accel(v, u, p, t)
+                push!(seen, t)
+                return [t < p.threshold ? 0.0 : 1.0]
+            end
+            prob_iip = SecondOrderODEProblem{true}(
+                branch_accel!, [0.0], [0.0], tspan, (; threshold)
+            )
+            prob_oop = SecondOrderODEProblem{false}(
+                branch_accel, [0.0], [0.0], tspan, (; threshold)
+            )
+            return seen, prob_iip, prob_oop
+        end
+
+        @testset "ordinary mixed-precision steps preserve promoted stage times" begin
+            cases = [
+                (
+                    "GeneralizedAlpha",
+                    GeneralizedAlpha(alpha_hht = -0.1),
+                    (0.0f0, 0.2f0),
+                    0.1f0,
+                    0.09000000245869161,
+                ),
+                (
+                    "NewmarkBeta",
+                    NewmarkBeta(),
+                    (0.1f0, 0.5f0),
+                    0.2f0,
+                    0.300000008,
+                ),
+            ]
+            for (label, alg, tspan, dt, threshold) in cases
+                params = discretization_params(alg)
+                c = 1 - params.αf
+                t_expected = muladd(c, dt, tspan[1])
+                v_expected = dt * (1 - params.γ)
+                @testset "$label" begin
+                    seen, prob_iip, prob_oop = make_branching_probs(tspan, threshold)
+
+                    integ_iip = init(prob_iip, alg; dt, adaptive = false)
+                    empty!(seen)
+                    step!(integ_iip)
+                    @test integ_iip.cache.evalcache.tstage === t_expected
+                    @test seen[end] === t_expected
+
+                    integ_oop = init(prob_oop, alg; dt, adaptive = false)
+                    empty!(seen)
+                    step!(integ_oop)
+                    @test seen[end] === t_expected
+
+                    @test integ_iip.u.x[1][1] == integ_oop.u.x[1][1]
+                    @test integ_iip.u.x[2][1] == integ_oop.u.x[2][1]
+                    # Both paths stay on the a = 0.0 residual branch rather than a = 1.0.
+                    @test integ_iip.u.x[1][1] ≈ v_expected rtol = 1.0e-12
+                end
+            end
+        end
+
+        @testset "mixed-precision clipped stop preserves exact stop time" begin
+            tspan = (-1.0f0, 0.1f0)
+            dt = 1.1f0
+            seen, prob_iip, prob_oop = make_branching_probs(tspan, 0.15)
+            for (is_iip, prob) in ((true, prob_iip), (false, prob_oop))
+                empty!(seen)
+                integ = init(prob, NewmarkBeta(); dt, adaptive = false)
+                step!(integ)
+                @test integ.t === 0.1f0
+                @test maximum(seen) === 0.1f0
+                @test seen[end] === 0.1f0
+                if is_iip
+                    @test integ.cache.evalcache.tstage === 0.1f0
+                end
             end
         end
     end

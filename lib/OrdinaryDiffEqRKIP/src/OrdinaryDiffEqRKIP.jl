@@ -8,7 +8,8 @@ using SciMLBase: isinplace
 using DiffEqBase: ExplicitRKTableau
 using OrdinaryDiffEqExplicitTableaus: Verner6
 
-import OrdinaryDiffEqCore: OrdinaryDiffEqAdaptiveExponentialAlgorithm, alg_adaptive_order,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    OrdinaryDiffEqAdaptiveExponentialAlgorithm, alg_adaptive_order,
     alg_order, alg_cache, @cache, SplitFunction, get_fsalfirstlast,
     initialize!, perform_step!,
     has_dtnew_modification, calculate_residuals,

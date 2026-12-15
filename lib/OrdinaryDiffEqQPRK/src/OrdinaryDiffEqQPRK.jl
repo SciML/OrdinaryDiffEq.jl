@@ -1,6 +1,7 @@
 module OrdinaryDiffEqQPRK
 
-import OrdinaryDiffEqCore: OrdinaryDiffEqAdaptiveAlgorithm, OrdinaryDiffEqConstantCache,
+import OrdinaryDiffEqCore: step_end_time,
+    OrdinaryDiffEqAdaptiveAlgorithm, OrdinaryDiffEqConstantCache,
     @cache,
     OrdinaryDiffEqMutableCache,
     @fold, @OnDemandTableauExtract,

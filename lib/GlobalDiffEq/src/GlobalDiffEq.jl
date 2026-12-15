@@ -7,7 +7,7 @@ import ADTypes, DifferentiationInterface, ForwardDiff, LinearAlgebra,
     OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, Random, RecursiveArrayTools,
     Richardson, SciMLBase
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
-import OrdinaryDiffEqCore: perform_step!, @cache
+import OrdinaryDiffEqCore: perform_step!, step_end_time, step_stage_time, @cache
 import Accessors: @set
 using FastBroadcast: FastBroadcast, @..
 using MuladdMacro: MuladdMacro, @muladd

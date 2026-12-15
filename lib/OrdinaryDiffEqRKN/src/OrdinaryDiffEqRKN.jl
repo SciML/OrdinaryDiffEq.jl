@@ -1,6 +1,7 @@
 module OrdinaryDiffEqRKN
 
-import OrdinaryDiffEqCore: perform_step!,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    perform_step!,
     alg_extrapolates,
     OrdinaryDiffEqAlgorithm,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,

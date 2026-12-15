@@ -1,7 +1,7 @@
-@concrete mutable struct NewmarkDiscretizationCache
+@concrete mutable struct NewmarkDiscretizationCache{Tstage, Tstop}
     # Eval
     f
-    t
+    tstage::Union{Tstage, Tstop}
     p
     # Discretization params (αm = αf = 0 recovers Newmark)
     dt
@@ -16,6 +16,15 @@
     atmp
     vₙ₊₁
     uₙ₊₁
+end
+
+function NewmarkDiscretizationCache(
+        f, tstage, p, dt, β, γ, αm, αf, aₙ, vₙ, uₙ, atmp, vₙ₊₁, uₙ₊₁
+    )
+    T = typeof(tstage)
+    return NewmarkDiscretizationCache{T, T}(
+        f, tstage, p, dt, β, γ, αm, αf, aₙ, vₙ, uₙ, atmp, vₙ₊₁, uₙ₊₁
+    )
 end
 
 # This is derived from the idea stated in Nonlinear Finite Elements by Peter Wriggers, Ch 6.1.2 .
@@ -39,7 +48,7 @@ end
 @muladd function discretized_residual!(
         residual, aₙ₊₁, cache::NewmarkDiscretizationCache
     )
-    (; f, dt, t, p) = cache
+    (; f, dt, tstage, p) = cache
     (; β, γ, αm, αf, aₙ, vₙ, uₙ) = cache
 
     atmp = get_tmp(cache.atmp, aₙ₊₁)
@@ -53,9 +62,8 @@ end
     # interpolates to αf for the state evaluation blending
     @.. uₙ₊₁ = (1 - αf) * uₙ₊₁ + αf * uₙ
     @.. vₙ₊₁ = (1 - αf) * vₙ₊₁ + αf * vₙ
-    tₙ₊αf = t + (1 - αf) * dt
 
-    f.f1(atmp, vₙ₊₁, uₙ₊₁, p, tₙ₊αf)
+    f.f1(atmp, vₙ₊₁, uₙ₊₁, p, tstage)
     M = f.mass_matrix
 
     mul!(residual, M, (1 - αm) * aₙ₊₁ + αm * aₙ)
@@ -66,7 +74,7 @@ end
 
 # out of-place variant
 @muladd function discretized_residual(aₙ₊₁, cache::NewmarkDiscretizationCache)
-    (; f, dt, t, p) = cache
+    (; f, dt, tstage, p) = cache
     (; β, γ, αm, αf, aₙ, vₙ, uₙ) = cache
 
     uₙ₊₁ = uₙ + dt * vₙ + dt^2 / 2 * ((1 - 2β) * aₙ + 2β * aₙ₊₁)
@@ -74,10 +82,9 @@ end
 
     uₙ₊αf = (1 - αf) * uₙ₊₁ + αf * uₙ
     vₙ₊αf = (1 - αf) * vₙ₊₁ + αf * vₙ
-    tₙ₊αf = t + (1 - αf) * dt
 
     aₙ₊αm = (1 - αm) * aₙ₊₁ + αm * aₙ
 
     M = f.mass_matrix
-    return M * aₙ₊αm - f.f1(vₙ₊αf, uₙ₊αf, p, tₙ₊αf)
+    return M * aₙ₊αm - f.f1(vₙ₊αf, uₙ₊αf, p, tstage)
 end

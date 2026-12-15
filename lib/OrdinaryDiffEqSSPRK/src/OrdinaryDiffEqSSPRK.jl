@@ -1,6 +1,7 @@
 module OrdinaryDiffEqSSPRK
 
-import OrdinaryDiffEqCore: perform_step!, ssp_coefficient,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    perform_step!, ssp_coefficient,
     OrdinaryDiffEqAlgorithm,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqAdaptiveAlgorithm,

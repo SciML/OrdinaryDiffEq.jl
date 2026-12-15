@@ -1,6 +1,7 @@
 module OrdinaryDiffEqMultirateImplicit
 
-import OrdinaryDiffEqCore: alg_order, isfsal,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    alg_order, isfsal,
     OrdinaryDiffEqAdaptiveImplicitAlgorithm,
     OrdinaryDiffEqNewtonAdaptiveAlgorithm, OrdinaryDiffEqRosenbrockAdaptiveAlgorithm,
     generic_solver_docstring, differentiation_rk_docstring,

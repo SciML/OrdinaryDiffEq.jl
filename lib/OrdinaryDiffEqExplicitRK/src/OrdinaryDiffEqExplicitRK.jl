@@ -1,6 +1,7 @@
 module OrdinaryDiffEqExplicitRK
 
-import OrdinaryDiffEqCore: alg_adaptive_order, alg_stability_size,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    alg_adaptive_order, alg_stability_size,
     OrdinaryDiffEqAdaptiveAlgorithm,
     @cache, alg_cache, OrdinaryDiffEqConstantCache,
     unwrap_alg,

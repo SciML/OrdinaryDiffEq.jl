@@ -45,7 +45,8 @@ import OrdinaryDiffEqCore
 
 import SciMLOperators: islinear, AbstractSciMLOperator, MatrixOperator,
     mark_jacobian_updated!
-import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
+import OrdinaryDiffEqCore: step_stage_time,
+    nlsolve_f, set_new_W!, set_W_γdt!
 
 import OrdinaryDiffEqCore: default_nlsolve
 

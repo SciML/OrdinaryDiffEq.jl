@@ -1,6 +1,7 @@
 module OrdinaryDiffEqTaylorSeriesImplicit
 
-import OrdinaryDiffEqCore: alg_order, alg_adaptive_order, alg_autodiff, calculate_residuals!,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    alg_order, alg_adaptive_order, alg_autodiff, calculate_residuals!,
     initialize!, perform_step!, unwrap_alg,
     calculate_residuals, alg_extrapolates,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,

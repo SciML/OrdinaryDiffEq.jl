@@ -18,6 +18,7 @@ end
 
 function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; minm, du₁, du₂, nlsolver) = cache
     (; f1, f2) = integrator.f
     alg = unwrap_alg(integrator, true)
@@ -87,7 +88,7 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
         integrator.stats.nf2 += 1
         nlsolver.tmp = (1 - μ - ν) * uprev + μ * gprev + ν * gprev2 + dt * μs * f2ⱼ₋₁ + dt * νs * du₂ + (νs - (1 - μ - ν) * μs₁) * dt * du₁ - ν * μs₁ * dt * f1ⱼ₋₂
         nlsolver.z = dt * f1ⱼ₋₁
-        nlsolver.c = Cⱼ
+        nlsolver.c = iter == mdeg ? one(Cⱼ) : Cⱼ
         z = nlsolve!(nlsolver, integrator, cache, false)
         # ignoring newton method's convergence failure
         # nlsolvefail(nlsolver) && return
@@ -109,8 +110,8 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
         end
     end
 
-    cache.du₁ = f1(u, p, t + dt)
-    cache.du₂ = f2(u, p, t + dt)
+    cache.du₁ = f1(u, p, t_end)
+    cache.du₂ = f2(u, p, t_end)
     increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     # error estimate
@@ -149,6 +150,7 @@ end
 
 function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     (; gprev, gprev2, f1ⱼ₋₁, f1ⱼ₋₂, f2ⱼ₋₁, du₁, du₂, atmp, nlsolver) = cache
     (; tmp, z) = nlsolver
     (; minm) = cache.constantcache
@@ -221,7 +223,7 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
         integrator.stats.nf2 += 1
         @.. broadcast = false nlsolver.tmp = (1 - μ - ν) * uprev + μ * gprev + ν * gprev2 + dt * μs * f2ⱼ₋₁ + dt * νs * du₂ + (νs - (1 - μ - ν) * μs₁) * dt * du₁ - ν * μs₁ * dt * f1ⱼ₋₂
         @.. broadcast = false nlsolver.z = dt * f1ⱼ₋₁
-        nlsolver.c = Cⱼ
+        nlsolver.c = iter == mdeg ? one(Cⱼ) : Cⱼ
 
         z = nlsolve!(nlsolver, integrator, cache, false)
         # nlsolvefail(nlsolver) && return
@@ -245,8 +247,8 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
 
     @.. broadcast = false f1ⱼ₋₁ = du₁
     @.. broadcast = false f2ⱼ₋₁ = du₂
-    f1(du₁, u, p, t + dt)
-    f2(du₂, u, p, t + dt)
+    f1(du₁, u, p, t_end)
+    f2(du₂, u, p, t_end)
     increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     # error estimate

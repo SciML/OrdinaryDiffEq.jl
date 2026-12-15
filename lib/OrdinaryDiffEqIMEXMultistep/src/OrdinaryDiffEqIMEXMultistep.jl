@@ -1,6 +1,7 @@
 module OrdinaryDiffEqIMEXMultistep
 
-import OrdinaryDiffEqCore: issplit, OrdinaryDiffEqNewtonAlgorithm,
+import OrdinaryDiffEqCore: step_end_time,
+    issplit, OrdinaryDiffEqNewtonAlgorithm,
     OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqMutableCache,
     @cache, alg_cache, perform_step!,

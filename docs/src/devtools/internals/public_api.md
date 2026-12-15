@@ -348,6 +348,7 @@ OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!
 OrdinaryDiffEqCore.step_end_time
+OrdinaryDiffEqCore.step_stage_time
 OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 ```
@@ -407,6 +408,7 @@ OrdinaryDiffEqCore.InterpolationData
 OrdinaryDiffEqCore.DerivativeOrderNotPossibleError
 OrdinaryDiffEqCore.ode_interpolant
 OrdinaryDiffEqCore.ode_interpolant!
+OrdinaryDiffEqCore.hermite_addsteps!
 OrdinaryDiffEqCore.hermite_interpolant
 OrdinaryDiffEqCore.hermite_interpolant!
 OrdinaryDiffEqCore.interpolation_differential_vars

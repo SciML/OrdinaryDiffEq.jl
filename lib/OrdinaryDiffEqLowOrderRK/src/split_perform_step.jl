@@ -18,8 +18,9 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     u = @.. broadcast = false uprev + dt * integrator.fsalfirst
-    integrator.fsallast = f.f1(u, p, t + dt) + f.f2(u, p, t + dt)  # For the interpolation, needs k at the updated point
+    integrator.fsallast = f.f1(u, p, t_end) + f.f2(u, p, t_end)  # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
@@ -46,9 +47,10 @@ end
 
 @muladd function perform_step!(integrator, cache::SplitEulerCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    t_end = step_end_time(integrator, t + dt)
     @.. broadcast = false u = uprev + dt * integrator.fsalfirst
-    f.f1(integrator.fsallast, u, p, t + dt) # For the interpolation, needs k at the updated point
-    f.f2(cache.tmp, u, p, t + dt) # For the interpolation, needs k at the updated point
+    f.f1(integrator.fsallast, u, p, t_end) # For the interpolation, needs k at the updated point
+    f.f2(cache.tmp, u, p, t_end) # For the interpolation, needs k at the updated point
     integrator.stats.nf2 += 1
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast .+= cache.tmp

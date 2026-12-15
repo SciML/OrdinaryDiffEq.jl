@@ -1,6 +1,7 @@
 module OrdinaryDiffEqMultirate
 
-import OrdinaryDiffEqCore: alg_order, isfsal,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    alg_order, isfsal,
     OrdinaryDiffEqAdaptiveAlgorithm,
     generic_solver_docstring,
     unwrap_alg, initialize!, perform_step!,

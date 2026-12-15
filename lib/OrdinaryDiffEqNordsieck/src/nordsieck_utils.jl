@@ -286,10 +286,10 @@ function nlsolve_functional!(integrator, cache::T) where {T}
     isconstcache = T <: OrdinaryDiffEqConstantCache
     (; z, l, c_conv, Δ) = cache
     if isconstcache
-        ratetmp = integrator.f(z[1], p, dt + t)
+        ratetmp = integrator.f(z[1], p, step_end_time(integrator, dt + t))
     else
         (; ratetmp) = cache
-        integrator.f(ratetmp, z[1], p, dt + t)
+        integrator.f(ratetmp, z[1], p, step_end_time(integrator, dt + t))
     end
     increment_nf!(integrator.stats, 1)
     maxiters = 3
@@ -332,8 +332,8 @@ function nlsolve_functional!(integrator, cache::T) where {T}
         end
         δ_prev = δ
         increment_nf!(integrator.stats, 1)
-        isconstcache ? (ratetmp = integrator.f(integrator.u, p, dt + t)) :
-            integrator.f(ratetmp, integrator.u, p, dt + t)
+        isconstcache ? (ratetmp = integrator.f(integrator.u, p, step_end_time(integrator, dt + t))) :
+            integrator.f(ratetmp, integrator.u, p, step_end_time(integrator, dt + t))
     end
     return
 end

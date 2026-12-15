@@ -1,5 +1,39 @@
 using OrdinaryDiffEqMultirate, DiffEqDevTools, Test, LinearAlgebra
 
+@testset "MRI-GARK substage accepts solver statistics" begin
+    t, dt = -1.0, 1.1
+    times = Float64[]
+    function f(u, p, t)
+        push!(times, t)
+        return zero(u)
+    end
+    function f!(du, u, p, t)
+        push!(times, t)
+        fill!(du, 0)
+        return nothing
+    end
+
+    prob = SplitODEProblem(f, f, 1.0, (t, 0.1))
+    integrator = init(prob, MRIGARKERK33a(m = 4); dt, adaptive = false)
+    result = OrdinaryDiffEqMultirate._mrigark_substage(
+        prob.u0, prob.f, prob.p, t, dt, 1.0, 0.0, 4, 3,
+        [0.0], nothing, [0.0], 1, integrator.stats
+    )
+    @test result == prob.u0
+    @test maximum(times) == t + dt
+
+    empty!(times)
+    prob = SplitODEProblem(f!, f!, [1.0], (t, 0.1))
+    integrator = init(prob, MRIGARKERK33a(m = 4); dt, adaptive = false)
+    result = similar(prob.u0)
+    OrdinaryDiffEqMultirate._mrigark_substage!(
+        result, prob.u0, integrator.cache, prob.f, prob.p, t, dt, 1.0, 0.0, 4, 3,
+        [0.0], nothing, [[0.0]], 1, integrator.stats
+    )
+    @test result == prob.u0
+    @test maximum(times) == t + dt
+end
+
 @testset "MRI-GARK ERK22 family" begin
     @testset "MRIGARKERK22a" begin
         @testset "Construction" begin

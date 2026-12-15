@@ -1,6 +1,7 @@
 module OrdinaryDiffEqFunctionMap
 
-import OrdinaryDiffEqCore: isfsal, beta2_default, beta1_default, OrdinaryDiffEqAlgorithm,
+import OrdinaryDiffEqCore: step_end_time,
+    isfsal, beta2_default, beta1_default, OrdinaryDiffEqAlgorithm,
     perform_step!, unwrap_alg,
     OrdinaryDiffEqMutableCache,
     alg_cache, @cache, _ode_addsteps!, _ode_interpolant!,

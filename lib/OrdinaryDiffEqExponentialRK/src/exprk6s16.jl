@@ -276,7 +276,8 @@ function _exprk6s16_step(uprev, F1, nonlinear, A, alg, integrator, dt, t, Ds, g1
             phi_action,
             dt,
         )
-        Ds[stage] = nonlinear(U, t + _EXPRK6S16_C[stage] * dt) - g1
+        c = _EXPRK6S16_C[stage]
+        Ds[stage] = nonlinear(U, step_stage_time(integrator, c, t + c * dt)) - g1
     end
     return _exprk6s16_stage(uprev, F1, Ds, 16, _exprk6s16_terms(Ds, 16), phi_action, dt)
 end
@@ -297,7 +298,7 @@ function perform_step!(integrator, cache::ExpRK6s16ConstantCache, repeat_step = 
     else
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
     end
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -324,6 +325,6 @@ function perform_step!(integrator, cache::ExpRK6s16Cache, repeat_step = false)
     else
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
     end
-    f(integrator.fsallast, u, p, t + dt)
+    f(integrator.fsallast, u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end

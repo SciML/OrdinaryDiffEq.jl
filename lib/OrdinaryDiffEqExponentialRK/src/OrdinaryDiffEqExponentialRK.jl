@@ -1,6 +1,7 @@
 module OrdinaryDiffEqExponentialRK
 
-import OrdinaryDiffEqCore: alg_adaptive_order, ismultistep,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    alg_adaptive_order, ismultistep,
     OrdinaryDiffEqExponentialAlgorithm,
     OrdinaryDiffEqMutableCache,
     OrdinaryDiffEqConstantCache,

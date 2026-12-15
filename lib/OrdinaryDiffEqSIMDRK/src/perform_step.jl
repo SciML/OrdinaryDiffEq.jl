@@ -201,7 +201,7 @@ end
         )
     )
 
-    k_14 = integrator.fsallast = @inline f(u, p, t + dt)
+    k_14 = integrator.fsallast = @inline f(u, p, step_end_time(integrator, t + dt))
 
     integrator.stats.nf += 12
     if integrator.opts.adaptive
@@ -382,7 +382,7 @@ end
         )
     )
 
-    integrator.fsallast = @inline f(u, p, t + dt)
+    integrator.fsallast = @inline f(u, p, step_end_time(integrator, t + dt))
 
     integrator.stats.nf += 14
     if integrator.opts.adaptive
@@ -597,7 +597,7 @@ end
         )
     )
 
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
 
     integrator.stats.nf += 21
     if integrator.opts.adaptive

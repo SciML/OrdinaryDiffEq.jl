@@ -1,6 +1,7 @@
 module OrdinaryDiffEqLowStorageRK
 
-import OrdinaryDiffEqCore: perform_step!,
+import OrdinaryDiffEqCore: step_end_time, step_stage_time,
+    perform_step!,
     OrdinaryDiffEqAlgorithm,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqAdaptiveAlgorithm, uses_uprev,
