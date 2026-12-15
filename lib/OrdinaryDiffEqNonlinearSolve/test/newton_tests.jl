@@ -8,6 +8,34 @@ using Test
 
 using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
 
+@testset "line search at a flat merit slope (#5202)" begin
+    stationary!(du, u, p, t) = (du .= 0; nothing)
+    prob = ODEProblem(stationary!, [1.0], (0.0, 0.1))
+    alg = ImplicitEuler(nlsolve = NLNewton(relax = HagerZhang()))
+    sol = solve(prob, alg; dt = 0.1, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 0.1
+    @test sol.u[end] == [1.0]
+
+    # u' = 2u with dt = 1/2 has a constant nonzero stage residual, so with reltol = 0 the
+    # merit is flat while the zero Jacobian still yields a nonzero Newton step.
+    f = ODEFunction(
+        (du, u, p, t) -> (du .= 2 .* u; nothing);
+        jac = (J, u, p, t) -> (J .= 0; nothing)
+    )
+    prob = ODEProblem(f, [1.0], (0.0, 0.5))
+    searched = Tuple{Float64, Float64}[]
+    function full_step(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        push!(searched, (ϕ0, dϕ0))
+        return α0, ϕ(α0)
+    end
+    alg = ImplicitEuler(nlsolve = NLNewton(relax = full_step))
+    sol = solve(prob, alg; dt = 0.5, adaptive = false, reltol = 0.0)
+    @test !isempty(searched)
+    @test all(((ϕ0, dϕ0),) -> ϕ0 > 0 && dϕ0 == 0, searched)
+    @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure
+end
+
 for prob in (prob_ode_lorenz, prob_ode_orego)
     sol1 = solve(prob, Trapezoid(), reltol = 1.0e-12, abstol = 1.0e-12)
     @test sol1.retcode == SciMLBase.ReturnCode.Success

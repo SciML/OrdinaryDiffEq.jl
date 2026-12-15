@@ -1057,6 +1057,8 @@ function relax!(
         end
         α0 = one(eltype(ustep))
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
+        # An exact stage root has no descent direction for the line search to accept.
+        iszero(ϕ0) && iszero(dz) && return dz
         α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
         @.. dz = dz * α
         return dz
