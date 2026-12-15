@@ -1,6 +1,7 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqSDIRK, ODEProblemLibrary, DiffEqDevTools, ADTypes
-using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NLNewton, NonlinearSolveAlg
+using LinearAlgebra: Diagonal, I, mul!
 using Test, Random
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 Random.seed!(100)
@@ -328,4 +329,119 @@ end
         @test_throws ArgumentError solve(prob, alg)
         @test solve(prob, alg; dt = 0.1).retcode == ReturnCode.Success
     end
+end
+
+@testset "ImplicitEuler step size control matches its O(dt^2) error estimate (#4808)" begin
+    alg = ImplicitEuler()
+    @test OrdinaryDiffEqCore.alg_adaptive_order(alg) == 1
+    # Exact: u1(t) = 1 / (1 - t), u2(t) = t; O(dt^2) error estimate gives dt ~ sqrt(tol) and relerr(u1) ~ 16 * sqrt(tol).
+    f! = (du, u, p, t) -> (du[1] = u[1]^2; du[2] = 1.0; nothing)
+    prob = ODEProblem(f!, [1.0, 0.0], (0.0, 0.9))
+    tols = (1.0e-4, 1.0e-6, 1.0e-8)
+    u1_rel_errs = Float64[]
+    sol_tight = nothing
+    for tol in tols
+        sol = solve(prob, alg; reltol = tol, abstol = tol)
+        @test sol.retcode == ReturnCode.Success
+        u1_rel = maximum(
+            abs(u[1] - 1.0 / (1.0 - t)) / (1.0 / (1.0 - t))
+                for (t, u) in zip(sol.t, sol.u)
+        )
+        u2_abs = maximum(abs(u[2] - t) for (t, u) in zip(sol.t, sol.u))
+        @test u1_rel < 25 * sqrt(tol)
+        @test u2_abs < 100 * tol
+        push!(u1_rel_errs, u1_rel)
+        sol_tight = sol
+    end
+    for k in 1:(length(tols) - 1)
+        rate = log(u1_rel_errs[k] / u1_rel_errs[k + 1]) / log(tols[k] / tols[k + 1])
+        @test rate ≈ 0.5 atol = 0.1
+    end
+    @test sol_tight.stats.nreject < sol_tight.stats.naccept / 100
+end
+
+@testset "ImplicitEuler backward-Euler defect" begin
+    stiffness(p, t) = p[1] + p[2] * sin(0.8 * t)
+    function stiff_tracking!(du, u, p, t)
+        du[1] = -stiffness(p, t) * (u[1] - cos(t)) - sin(t)
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+    stiff_tracking(u, p, t) = (du = similar(u); stiff_tracking!(du, u, p, t); du)
+
+    rhs_forms = (iip = stiff_tracking!, oop = stiff_tracking)
+    mass_matrices = (identity = I, singular = Diagonal([1.0, 0.0]))
+    algs = (
+        default = ImplicitEuler(), NLNewton = ImplicitEuler(nlsolve = NLNewton()),
+        NonlinearSolveAlg = ImplicitEuler(nlsolve = NonlinearSolveAlg()),
+    )
+    @testset "$alg_name, $form, $matrix_name, p = $p, tol = $tol" for (alg_name, alg) in pairs(algs),
+            (form, rhs) in pairs(rhs_forms), (matrix_name, mass_matrix) in pairs(mass_matrices),
+            (p, tol) in (((100.0, 0.0), 1.0e-3), ((30.0, 0.0), 1.0e-2), ((100.0, 90.0), 1.0e-4))
+
+        f = ODEFunction{form === :iip}(rhs; mass_matrix)
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 20.0), p)
+        sol = solve(prob, alg; reltol = tol, abstol = tol, save_everystep = true)
+        @test sol.retcode == ReturnCode.Success
+        @test length(sol.t) == sol.stats.naccept + 1
+
+        worst_defect = maximum(2:length(sol.t)) do i
+            t = sol.t[i]
+            h = t - sol.t[i - 1]
+            u, uprev = sol.u[i], sol.u[i - 1]
+            q = stiffness(p, t)
+            x = (uprev[1] + h * (q * cos(t) - sin(t))) / (1 + q * h)
+            y = mass_matrix === I ? (uprev[2] + h * x) / (1 + h) : x
+            scale = @. tol + tol * max(abs(uprev), abs(u))
+            return sqrt(sum(abs2, (u .- (x, y)) ./ scale) / length(u))
+        end
+        @test worst_defect <= 1.0
+    end
+end
+
+@testset "ImplicitEuler accepts a first iterate from an always_new W" begin
+    tracking(u, p, t) = -100 .* (u .- cos(t)) .- sin(t)
+    tracking!(du, u, p, t) = (du .= -100 .* (u .- cos(t)) .- sin(t); nothing)
+    alg = ImplicitEuler(nlsolve = NLNewton(always_new = true))
+    iip, oop = map((true, false), (tracking!, tracking)) do inplace, f
+        solve(ODEProblem{inplace}(f, [1.0], (0.0, 20.0)), alg; abstol = 1.0e-3, reltol = 1.0e-3)
+    end
+    @test iip.retcode == ReturnCode.Success
+    @test iip.stats.naccept == oop.stats.naccept
+    @test iip.stats.nw == oop.stats.nw
+end
+
+@testset "ImplicitEuler reuses the Newton matrix on a dense affine problem" begin
+    n = 384
+    slow_rate, fast_rate = 0.5, 100.0
+    jacobian = fill((fast_rate - slow_rate) / n, n, n) - fast_rate * I
+    function rhs!(du, u, p, t)
+        mul!(du, jacobian, u)
+        du .+= slow_rate
+        return nothing
+    end
+    jac!(J, u, p, t) = copyto!(J, jacobian)
+
+    u0 = [fill(3.0, n ÷ 2); fill(1.0, n ÷ 2)]
+    prob = ODEProblem(ODEFunction(rhs!; jac = jac!), u0, (0.0, 1.0))
+    tol = 1.0e-5
+    sol = solve(
+        prob, ImplicitEuler();
+        controller = OrdinaryDiffEqCore.PIController(7 // 20, 1 // 5),
+        abstol = tol, reltol = tol
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test length(sol.t) == sol.stats.naccept + 1
+
+    worst_defect = maximum(2:length(sol.t)) do i
+        h = sol.t[i] - sol.t[i - 1]
+        u, uprev = sol.u[i], sol.u[i - 1]
+        # The displacement from the equilibrium u = 1 splits into the mean and zero-sum modes.
+        slow = sum(uprev) / n - 1
+        exact = @. 1 + slow / (1 + h * slow_rate) + (uprev - 1 - slow) / (1 + h * fast_rate)
+        scale = @. tol + tol * max(abs(uprev), abs(u))
+        return sqrt(sum(abs2, (u .- exact) ./ scale) / n)
+    end
+    @test worst_defect <= 1.0
+    @test 2 * sol.stats.nw < sol.stats.naccept
 end

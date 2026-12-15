@@ -53,7 +53,7 @@ function compute_step! end
 """
     nlsolve!(
         nlsolver::AbstractNLSolver, integrator, cache = nothing,
-        repeat_step = false
+        repeat_step = false; trust_stale_rate = true
     )
 
 Solve
@@ -74,6 +74,13 @@ where `dt` is the step size and `γ` and `c` are stage constants.
     it for `W` updates; fixed-point solvers may leave it as `nothing`.
   - `repeat_step`: whether this solve is retrying the same integrator step after
     a rejection.
+
+# Keyword arguments
+
+  - `trust_stale_rate`: whether the first iteration may be accepted on the
+    convergence rate carried over from an earlier solve when `W` was built from an
+    older Jacobian or a different `γΔt`. With `false`, such a solve measures its own
+    rate from a second correction first.
 
 # Mutation and return value
 
@@ -104,7 +111,7 @@ In both cases the variable name is actually `nlsolver.tmp`.
 """
 function nlsolve!(
         nlsolver::NL, integrator::SciMLBase.DEIntegrator,
-        cache = nothing, repeat_step = false
+        cache = nothing, repeat_step = false; trust_stale_rate::Bool = true
     ) where {NL <: AbstractNLSolver}
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
@@ -254,6 +261,7 @@ function nlsolve!(
             iter > 1 ||
                 (
                 integrator.opts.adaptive &&
+                    (trust_stale_rate || !is_W_stale(nlsolver, integrator)) &&
                     (
                     isnewton(nlsolver) ||
                         (
