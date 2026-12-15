@@ -62,10 +62,10 @@ end
         exact = 1 / (1 + 9exp(-big(1)))
         errs = [
             abs(
-                    solve(
-                        prob, ExplicitRK(tableau = tab); dt = T(1) / n, adaptive = false
-                    ).u[end] - exact
-                ) for n in (8, 16, 32, 64)
+                solve(
+                    prob, ExplicitRK(tableau = tab); dt = T(1) / n, adaptive = false
+                ).u[end] - exact
+            ) for n in (8, 16, 32, 64)
         ]
         orders = Float64.(log2.(errs[1:(end - 1)] ./ errs[2:end]))
         @test all(>(4.7), orders)
