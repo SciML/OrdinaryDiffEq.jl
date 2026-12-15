@@ -1055,10 +1055,20 @@ function relax!(
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
+        # A step within the relative precision of `z` leaves nothing to search.
+        mapreduce(
+            (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
+        ) && return dz
         α0 = one(eltype(ustep))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        @.. dz = dz * α
+        ϕ0 = ϕ(zero(α0))
+        # `W * dz` is the stage residual, so moving along the Newton step shrinks the residual
+        # in proportion and the slope of its norm is `-ϕ0`. A finite difference cannot measure
+        # it near the root, where the probe moves `z` by less than its rounding error.
+        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
+        # Without a resolvable decrease, take the full step: a vanishing one would look converged.
+        if ϕα < (1 - sqrt(eps(one(ϕ0)))) * ϕ0
+            @.. dz = dz * α
+        end
         return dz
     end
 end
