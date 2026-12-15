@@ -1027,7 +1027,7 @@ end
     if cache.W isa StaticWOperator
         integrator.stats.nw += 1
         J = calc_J(integrator, cache, next_step)
-        W = StaticWOperator(J - mass_matrix * inv(dtgamma))
+        W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
     elseif cache.W isa WOperator
         integrator.stats.nw += 1
         J = if islin
@@ -1054,11 +1054,7 @@ end
             W = J
         else
             J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step)
-            W = J - mass_matrix * inv(dtgamma)
-
-            if !isa(W, Number)
-                W = DiffEqBase.default_factorize(W)
-            end
+            W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
         end
     end
     is_compos && (
@@ -1168,14 +1164,7 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
     # so W (and hence the cached_W slot) keeps the same concrete type.
     # The Jacobian evaluation is the expensive part; W = J − M/(dt·γ) and
     # its factorization are comparatively cheap and keep step control accurate.
-    if cache.W isa StaticWOperator
-        W = StaticWOperator(J - mass_matrix * inv(dtgamma))
-    else
-        W = J - mass_matrix * inv(dtgamma)
-        if !isa(W, Number)
-            W = DiffEqBase.default_factorize(W)
-        end
-    end
+    W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
     integrator.stats.nw += 1
     jac_reuse.cached_W = W
 
@@ -1261,17 +1250,9 @@ function update_W!(
                 dae_jac = lcache.dae_jacobians
                 if dae_jac !== nothing
                     cj = dae_cj(nlsolver, integrator)
-                    if lcache.W isa StaticWOperator
-                        W = StaticWOperator(
-                            dae_jacobian2W(lcache.J, dae_jac.J_du, cj)
-                        )
-                    else
-                        W = dae_jacobian2W(lcache.J, dae_jac.J_du, cj)
-                        if !isa(W, Number)
-                            W = DiffEqBase.default_factorize(W)
-                        end
-                    end
-                    lcache.W = W
+                    lcache.W = factorize_W(
+                        lcache.W, dae_jacobian2W(lcache.J, dae_jac.J_du, cj)
+                    )
                     integrator.stats.nw += 1
                 else
                     lcache.W = calc_W(integrator, nlsolver, dtgamma, repeat_step)

@@ -10,6 +10,26 @@ issuccess_W(W::Number) = !iszero(W)
 issuccess_W(::Any) = true
 
 """
+    factorize_W(W_prototype, W)
+
+Factorize the out-of-place system matrix `W` such that multiple right-hand sides can be
+solved with `\\` without factorizing `W` again.
+
+`W_prototype` is the `W` stored in the algorithm cache and determines the representation:
+if it is a `StaticWOperator`, `W` is wrapped in a `StaticWOperator`; otherwise `W` is
+factorized with `DiffEqBase.default_factorize`. A scalar `W` is returned unchanged.
+"""
+function factorize_W(W_prototype, W)
+    return if W_prototype isa StaticWOperator
+        StaticWOperator(W)
+    elseif W isa Number
+        W
+    else
+        DiffEqBase.default_factorize(W)
+    end
+end
+
+"""
     set_linear_reltol!(linsolve, reltol; default_algorithm = false) -> linsolve
 
 Point the LinearSolve.jl cache `linsolve` at relative tolerance `reltol`.
