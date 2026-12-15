@@ -594,10 +594,26 @@ function final_progress(integrator)
     )
 end
 
-@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
-@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
-function _saveat_admits_endpoint(saveat, t)::Bool
-    return saveat isa Number || t ∈ saveat || isempty(saveat)
+# `reinit!` accepts a `saveat` of any type, so a schedule other than `opts.saveat_cache` is held
+# as its times. An interval and an empty schedule both admit every endpoint and hold no times.
+function _set_active_saveat!(integrator::ODEIntegrator, saveat)
+    integrator.saveat_replaced = saveat !== integrator.opts.saveat_cache
+    empty!(integrator.saveat_replacement)
+    if integrator.saveat_replaced && !(saveat isa Number)
+        append!(integrator.saveat_replacement, saveat)
+    end
+    return nothing
+end
+
+_saveat_admits_endpoint(saveat::Number, t) = true
+_saveat_admits_endpoint(saveat, t) = isempty(saveat) || t ∈ saveat
+function _active_saveat_admits_endpoint(integrator::ODEIntegrator)
+    integrator.saveat_replaced &&
+        return _saveat_admits_endpoint(integrator.saveat_replacement, integrator.t)
+    return _saveat_admits_endpoint(integrator.opts.saveat_cache, integrator.t)
+end
+function _active_saveat_admits_endpoint(integrator)
+    return _saveat_admits_endpoint(integrator.opts.saveat_cache, integrator.t)
 end
 
 function solution_endpoint_match_cur_integrator!(integrator)
@@ -607,7 +623,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    _active_saveat_admits_endpoint(integrator) ||
                     integrator.t == _get_tspan_end(integrator)
             )
         )
