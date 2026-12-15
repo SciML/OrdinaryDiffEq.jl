@@ -27,15 +27,25 @@ Adaptive whenever `num_sweeps > 0`. The embedded estimate is the difference betw
 formed from the last two sweeps, which costs a handful of `axpy`s because both
 iterates are already in the cache.
 
-On stiff problems the step update limits how few sweeps can be used. With
-`SDCStepUpdate.Quadrature` on Radau-right nodes the stability function exceeds
-one in the stiff limit until `num_sweeps ≥ num_nodes` for `SDCSweeper.LU` (two
-to five nodes). `SDCSweeper.MIN_SR_S` needs 2, 4, 6 and 7 sweeps on 2, 3, 4 and
-5 nodes at `|λΔt| ≈ 1e8`, and more as `|λΔt|` grows, because its tabulated
-coefficients are only approximately nilpotent. An adaptive solve needs one
-sweep more because the embedded solution is one sweep behind. `SDCSweeper.BE`
-is below one from two sweeps. With `SDCStepUpdate.LastNode`, `LU` and `BE` damp
-the stiff limit completely from the first sweep.
+For scalar decay at `z = λΔt = -1e8`, the table gives the first sweep at which
+`SDCStepUpdate.Quadrature` damps the mode (`|R(z)| < 1`).
+
+| Legendre Radau-right nodes | `LU` | `MIN_SR_S` | `BE` |
+|:--------------------------|---:|---------:|---:|
+| 2 | 2 | 2 | 2 |
+| 3 | 3 | 4 | 2 |
+| 4 | 4 | 6 | 2 |
+| 5 | 5 | 7 | 2 |
+
+The tabulated `MIN_SR_S` coefficients make the stiff-limit iteration matrix
+approximately nilpotent, so larger `|z|` can require more sweeps. On the same
+Legendre Radau-right nodes, `SDCStepUpdate.LastNode` with `LU` or `BE` has zero
+stiff-limit amplification from the first sweep.
+
+On an adaptive trial with `K` sweeps, the embedded update uses sweep `K-1`.
+One extra sweep lets that update reach the same damping threshold at the trial
+step size. The controller uses the scaled difference between the two updates
+and can reduce the step size.
 
 On a `SplitODEProblem` the sweep is semi-implicit: `f1` goes through `QΔ` and a
 nonlinear solve per node as above, while `f2` goes through the strictly lower
