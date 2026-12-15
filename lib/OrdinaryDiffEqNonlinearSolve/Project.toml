@@ -28,6 +28,12 @@ SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SciMLPublic = "431bcebd-1456-4ced-9d72-93c2757fff0b"
 ConstructionBase = "187b0558-2788-49d3-abe0-74a17ed4e7c9"
 
+[weakdeps]
+LineSearches = "d3d80556-e9d4-5f37-9878-2ab0fcc64255"
+
+[extensions]
+OrdinaryDiffEqNonlinearSolveLineSearchesExt = "LineSearches"
+
 [extras]
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
