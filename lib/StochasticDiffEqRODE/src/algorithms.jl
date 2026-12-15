@@ -18,9 +18,20 @@ Wiener process.
 
 ## When to Use
 
-The default RODE method. Higher-order classical tableaus do not raise the rate on a
-Wiener-driven RODE, so this is the reference for cost; `RandomTaylor15` reaches past
-order 1 when the path is stored on a grid finer than the solver steps.
+Use `RandomEM()` as a first-order fixed-step baseline for Wiener-driven RODEs.
+On a scalar Wiener path supplied as a `NoiseGrid` finer than the solver steps,
+`RandomTaylor15()` can attain order 1.5.
+
+```jldoctest
+julia> using StochasticDiffEqRODE
+
+julia> prob = RODEProblem((u, p, t, w) -> -u * cos(w), 1.0, (0.0, 1.0));
+
+julia> sol = solve(prob, RandomEM(); dt = 1 / 8);
+
+julia> (sol.retcode == ReturnCode.Success, alg_order(sol.alg))
+(true, 1//1)
+```
 
 ## References
 
@@ -62,9 +73,8 @@ struct RandomHeun <: StochasticDiffEqRODEAlgorithm end
 
 Tamed Euler method for Random Ordinary Differential Equations. Each step advances `u`
 by `dt * k / (1 + dt * norm(k))` with `k = f(u, p, t, W)` and `W` taken at the start of
-the step, so no step moves `u` by more than about 1 in the Euclidean norm however large
-`f` is. The bound is in the units of `u`, so rescaling `u` changes the numerical
-solution.
+the step. For positive `dt` and a dimensionless state, the increment has Euclidean
+norm below 1 in exact arithmetic. Rescaling the state changes the strength of the taming.
 
 ## Method Properties
 
