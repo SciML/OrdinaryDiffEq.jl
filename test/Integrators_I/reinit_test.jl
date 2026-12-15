@@ -244,6 +244,22 @@ end
     end
 end
 
+@testset "reinit accepts a saveat of any type" begin
+    problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    callback = DiscreteCallback((u, t, integrator) -> t == 0.5, terminate!; save_positions = (false, false))
+    common = (; callback, adaptive = false, dt = 0.25, save_start = false, save_everystep = false)
+    # The solve ends at t = 0.5, which is saved only if the active schedule admits it.
+    schedules = (0.3, [0.25, 1.0], [0.5, 1.0], (0.25, 1.0), 0.25:0.75:1.0, [0, 1], ())
+    for first_saveat in schedules, second_saveat in schedules
+        integrator = init(problem, Tsit5(); common..., saveat = first_saveat)
+        solve!(integrator)
+        reinit!(integrator; saveat = second_saveat)
+        @test solve!(integrator).t == solve(problem, Tsit5(); common..., saveat = second_saveat).t
+        reinit!(integrator)
+        @test solve!(integrator).t == solve(problem, Tsit5(); common..., saveat = first_saveat).t
+    end
+end
+
 @testset "reinit replacement saveat governs early-termination endpoint" begin
     for direction in (1.0, -1.0)
         callback = DiscreteCallback(
