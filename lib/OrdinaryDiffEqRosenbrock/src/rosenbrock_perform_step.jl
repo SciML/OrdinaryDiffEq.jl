@@ -451,14 +451,92 @@ function initialize!(integrator, cache::RosenbrockCombinedConstantCache)
     return
 end
 
+# Whether stage `s` evaluates `f` at the same point as stage `s - 1`, i.e.
+# `A[s, :] == A[s - 1, :]` and `c[s] == c[s - 1]` (e.g. stage 4 of the Rosenbrock4 methods).
+function _repeats_previous_stage(A, c, s)
+    return c[s] == c[s - 1] && all(j -> A[s, j] == A[s - 1, j], 1:(s - 1))
+end
+
+# The stage loops below are unrolled into many of these terms. For `Array`s, inlining the
+# allocating broadcast into each of them only increases compile times.
+_add_term(acc, c, k) = @muladd @.. acc + c * k
+@noinline _add_term(acc::Array, c, k) = @muladd @.. acc + c * k
+
+"""
+    _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt) -> ks, du, nf
+
+Compute the stages `ks` of the Rosenbrock method `tab` for the factorized
+`W = J - mass_matrix / (dt * tab.gamma)` and the time derivative `dT`. Also return
+`du = f(uprev, p, t)` and the number `nf` of evaluations of `f`.
+
+The loop over the stages is unrolled with one variable per stage, which is faster to compile
+and to run than updating and dynamically indexing a tuple of stages.
+"""
+@generated function _rosenbrock_stages(
+        f::F, tab::RodasTableau{S}, W, dT, mass_matrix, uprev, p, t, dt
+    ) where {F, S}
+    ks = [Symbol(:k_, s) for s in 1:S]
+    dus = [Symbol(:du_, s) for s in 1:S]
+    stages = map(2:S) do s
+        update_u = [:(u = _add_term(u, A[$s, $i], $(ks[i]))) for i in 1:(s - 1)]
+        update_rhs = [:(rhs = _add_term(rhs, C[$s, $i] * invdt, $(ks[i]))) for i in 1:(s - 1)]
+        evaluate_f = quote
+            u = uprev
+            $(update_u...)
+            nf += 1
+            f(u, p, t + c[$s] * dt)
+        end
+        if s > 2
+            evaluate_f = :(_repeats_previous_stage(A, c, $s) ? $(dus[s - 1]) : $evaluate_f)
+        end
+        return quote
+            $(dus[s]) = $evaluate_f
+            rhs = zero($(dus[s]))
+            $(update_rhs...)
+            if mass_matrix !== I
+                rhs = mass_matrix * rhs
+            end
+            rhs = @.. $(dus[s]) + (dt * d[$s]) * dT + rhs
+            $(ks[s]) = _restructure_state(uprev, W \ -_vec(rhs))
+        end
+    end
+    return quote
+        @muladd begin
+            (; A, C, c, d) = tab
+            invdt = inv(dt)
+            du_1 = f(uprev, p, t)
+            nf = 1
+            rhs = @.. du_1 + (dt * d[1]) * dT
+            k_1 = _restructure_state(uprev, W \ -_vec(rhs))
+            $(stages...)
+            return ($(ks...),), du_1, nf
+        end
+    end
+end
+
+# init + sum(weights[i] * ks[i]), unrolled; terms with zero weights are skipped
+@generated function _add_weighted_stages(init, weights, ks::NTuple{S, Any}) where {S}
+    terms = map(1:S) do i
+        return quote
+            if !iszero(weights[$i])
+                acc = _add_term(acc, weights[$i], ks[$i])
+            end
+        end
+    end
+    return quote
+        acc = init
+        $(terms...)
+        return acc
+    end
+end
+
 @muladd function perform_step!(
         integrator, cache::RosenbrockCombinedConstantCache, repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
-    (; tf, uf) = cache
-    (; A, C, gamma, c, d, H) = cache.tab
+    (; tab) = cache
+    (; gamma, H) = tab
 
-    invdt = inv(dt)
     dtgamma = dt * gamma
 
     mass_matrix = integrator.f.mass_matrix
@@ -470,67 +548,16 @@ end
         return nothing
     end
 
-    # Initialize ks
-    num_stages = size(A, 1)
-    du = f(uprev, p, t)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    fsalfirst_cache = du  # save for interpolation (du gets overwritten in stage loop)
-    linsolve_tmp = @.. du + (dt * d[1]) * dT
-    k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
-    # constant number for type stability make sure this is greater than num_stages
-    ks = ntuple(Returns(k1), Val(20))
+    ks, fsalfirst_cache, nf = _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, nf)
+    integrator.stats.nsolve += length(ks) - 1
 
-    # Loop for stages
-    for stage in 2:num_stages
-        u = uprev
-        for i in 1:(stage - 1)
-            u = @.. u + A[stage, i] * ks[i]
-        end
-
-        # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
-        # (Rosenbrock4 methods: stage 4 reuses du from stage 3)
-        if stage > 2 && c[stage] == c[stage - 1] &&
-                all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
-            # du is already correct from previous stage
-        else
-            du = f(u, p, t + c[stage] * dt)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        end
-
-        # Compute linsolve_tmp for current stage
-        linsolve_tmp = zero(du)
-        if mass_matrix === I
-            for i in 1:(stage - 1)
-                linsolve_tmp = @.. linsolve_tmp + (C[stage, i] * invdt) * ks[i]
-            end
-        else
-            for i in 1:(stage - 1)
-                linsolve_tmp = @.. linsolve_tmp + (C[stage, i] * invdt) * ks[i]
-            end
-            linsolve_tmp = mass_matrix * linsolve_tmp
-        end
-        linsolve_tmp = @.. du + (dt * d[stage]) * dT + linsolve_tmp
-
-        ks = Base.setindex(ks, _restructure_state(uprev, W \ -_vec(linsolve_tmp)), stage)
-        integrator.stats.nsolve += 1
-    end
     # Solution update using explicit b weights
-    tab = cache.tab
-    u = copy(uprev)
-    for i in 1:num_stages
-        if !iszero(tab.b[i])
-            u = @.. u + tab.b[i] * ks[i]
-        end
-    end
+    u = _add_weighted_stages(uprev, tab.b, ks)
 
     if integrator.opts.adaptive && tab.btilde !== nothing
         # Error estimate using explicit btilde weights
-        du = zero(uprev)
-        for i in 1:num_stages
-            if !iszero(tab.btilde[i])
-                du = @.. du + tab.btilde[i] * ks[i]
-            end
-        end
+        du = _add_weighted_stages(zero(uprev), tab.btilde, ks)
         atmp = calculate_residuals(
             du, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -541,12 +568,7 @@ end
     if integrator.opts.calck
         if size(H, 1) > 0
             for j in eachindex(integrator.k)
-                integrator.k[j] = zero(integrator.k[1])
-            end
-            for i in 1:num_stages
-                for j in eachindex(integrator.k)
-                    integrator.k[j] = @.. integrator.k[j] + H[j, i] * ks[i]
-                end
+                integrator.k[j] = _add_weighted_stages(zero(uprev), view(H, j, :), ks)
             end
             if (integrator.alg isa Rodas5Pr) && integrator.opts.adaptive &&
                     (OrdinaryDiffEqCore.get_EEst(integrator) < 1.0)

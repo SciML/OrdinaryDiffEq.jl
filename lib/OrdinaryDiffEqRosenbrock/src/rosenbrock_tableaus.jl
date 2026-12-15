@@ -68,7 +68,7 @@ function Rodas5PTableau(::Type{T}, ::Type{T2}) where {T, T2}
     push!(b, one(T))
     btilde = zeros(T, s)
     btilde[s] = one(T)
-    return RodasTableau{T, T2, Vector{T}}(RODAS5PA, RODAS5PC, gamma, RODAS5Pc, RODAS5Pd, RODAS5PH, b, btilde)
+    return RodasTableau{8, T, T2, Vector{T}}(RODAS5PA, RODAS5PC, gamma, RODAS5Pc, RODAS5Pd, RODAS5PH, b, btilde)
 end
 
 # Rodas5Pe uses the same tableau as Rodas5P but with a custom btilde
@@ -82,7 +82,7 @@ function Rodas5PeTableau(::Type{T}, ::Type{T2}) where {T, T2}
         1.235000722062074, -0.7931985603795049, -1.005448461135913,
         -0.18044626132120234, 0.17051519239113755,
     ]
-    return RodasTableau{T, T2, Vector{T}}(RODAS5PA, RODAS5PC, gamma, RODAS5Pc, RODAS5Pd, RODAS5PH, b, btilde)
+    return RodasTableau{8, T, T2, Vector{T}}(RODAS5PA, RODAS5PC, gamma, RODAS5Pc, RODAS5Pd, RODAS5PH, b, btilde)
 end
 
 ################################################################################
@@ -172,7 +172,7 @@ function Rodas6PTableau(::Type{T}, ::Type{T2}) where {T, T2}
         zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), one(T),
         zero(T), zero(T), zero(T),
     ]
-    return RodasTableau{T, T2, Vector{T}}(RODAS6PA, RODAS6PC, gamma, RODAS6Pc, RODAS6Pd, RODAS6PH, b, btilde)
+    return RodasTableau{19, T, T2, Vector{T}}(RODAS6PA, RODAS6PC, gamma, RODAS6Pc, RODAS6Pd, RODAS6PH, b, btilde)
 end
 
 ################################################################################
@@ -232,7 +232,7 @@ function Rodas23WRodasTableau(::Type{T}, ::Type{T2}) where {T, T2}
     H[3, 4] = -convert(T, 1.7)
     H[3, 5] = -convert(T, 0.1)
 
-    return RodasTableau(A, C, gamma, c, d, H, b, btilde)
+    return RodasTableau{5}(A, C, gamma, c, d, H, b, btilde)
 end
 
 ################################################################################
@@ -260,7 +260,7 @@ function ROS34PW3RodasTableau(::Type{T}, ::Type{T2}) where {T, T2}
     b = T[2.5468758076906703, 0.5527809704437551, 0.920521963049926, 0.7201674983256354]
     btilde = T[0.20632710213677674, 0.0026042321416049896, 0.006723394920071124, 0.7201674983256354]
     H = zeros(T, 0, 4)
-    return RodasTableau(A, C, gamma, c, d, H, b, btilde)
+    return RodasTableau{4}(A, C, gamma, c, d, H, b, btilde)
 end
 
 function ROK4aRodasTableau(::Type{T}, ::Type{T2}) where {T, T2}
@@ -283,7 +283,7 @@ function ROK4aRodasTableau(::Type{T}, ::Type{T2}) where {T, T2}
     b = T[2.6484813878883307, 0.7862115756123027, 0.3466758998674807, 1.1638407341055639]
     btilde = T[0.3665053527208292, 0.2997106934923117, -0.03500203986368344, 1.1638407341055639]
     H = zeros(T, 0, 4)
-    return RodasTableau(A, C, gamma, c, d, H, b, btilde)
+    return RodasTableau{4}(A, C, gamma, c, d, H, b, btilde)
 end
 
 ################################################################################
