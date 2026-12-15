@@ -151,9 +151,8 @@ function alg_cache(
     ΔW isa Number && return RandomTaylor15Cache(u, uprev, tmp, rtmp, rtmp0, rtmpp, rtmpm)
     m = length(ΔW)
     rdiag = [zero(rate_prototype) for _ in 1:m]
-    T = float(promote_type(eltype(ΔW), uBottomEltypeNoUnits, tTypeNoUnits))
-    wtmp = zeros(T, m)
-    I2 = zeros(T, m, m)
+    wtmp = collect(ΔW)
+    I2 = zeros(eltype(wtmp), m, m)
     return RandomTaylor15VectorCache(
         u, uprev, tmp, rtmp, rtmp0, rtmpp, rtmpm, rdiag, wtmp, zero(wtmp), zero(wtmp),
         zero(wtmp), I2

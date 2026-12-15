@@ -128,32 +128,18 @@ function path_integrals!(I1, I2, vprev, vcur, W, t, dt, w0)
     @inbounds for i in ilo:ihi
         ti = W.t[i]
         tdir * (ti - tprev) <= zero(dt) && continue
-        vcur .= eltype(I1).(W.W[i]) .- eltype(I1).(w0)
+        vcur .= W.W[i] .- w0
         add_segment!(I1, I2, ti - tprev, vprev, vcur)
         tprev = ti
         vprev .= vcur
     end
-    vcur .= W.dW
-    add_segment!(I1, I2, tend - tprev, vprev, vcur)
+    add_segment!(I1, I2, tend - tprev, vprev, W.dW)
     return nothing
 end
 
-function shifted_noise!(wtmp, w0, s, i, j = i)
-    wtmp .= w0
-    wtmp[i] += s
-    i == j || (wtmp[j] += s)
-    return wtmp
-end
-stage_noise(wtmp, w0::StaticArrays.StaticVector, s, i) = shifted_noise(w0, s, i)
-stage_noise(wtmp, w0::StaticArrays.StaticVector, s, i, j) = shifted_noise(w0, s, i, j)
-stage_noise(wtmp, w0, s, i...) = shifted_noise!(wtmp, w0, s, i...)
-shifted_noise(w0::AbstractVector, s, i) = shifted_noise!(copy(w0), w0, s, i)
-shifted_noise(w0::AbstractVector, s, i, j) = shifted_noise!(copy(w0), w0, s, i, j)
-function shifted_noise(w0::StaticArrays.StaticVector, s, i)
-    return map(k -> k == i ? w0[k] + s : w0[k], StaticArrays.SVector{length(w0)}(eachindex(w0)))
-end
-function shifted_noise(w0::StaticArrays.StaticVector, s, i, j)
-    return shifted_noise(shifted_noise(w0, s, i), s, j)
+shifted_noise(w0, s, i) = w0 .+ s .* (eachindex(w0) .== i)
+function shifted_noise(w0, s, i, j)
+    return w0 .+ s .* ((eachindex(w0) .== i) .| (eachindex(w0) .== j))
 end
 
 @muladd function perform_step!(integrator, cache::RandomTaylor15VectorConstantCache)
@@ -162,27 +148,24 @@ end
     m = length(w0)
     adt = abs(dt)
     h = sqrt(adt)
-    T = float(promote_type(eltype(w0), eltype(uprev), typeof(dt)))
-    I1 = zeros(T, m)
-    I2 = zeros(T, m, m)
-    wstage = T.(w0)
+    I1 = zeros(eltype(w0), m)
+    I2 = zeros(eltype(w0), m, m)
     path_integrals!(I1, I2, zero(I1), zero(I1), W, t, dt, w0)
     ftmp = integrator.f(uprev, p, t, w0)
     utilde = uprev .+ dt .* ftmp
     f0 = integrator.f(utilde, p, t + dt, w0)
     u = uprev .+ (dt / 2) .* (ftmp .+ f0)
-    stages = map(1:m) do i
-        fp = integrator.f(utilde, p, t + dt, shifted_noise(wstage, h, i))
-        fm = integrator.f(utilde, p, t + dt, shifted_noise(wstage, -h, i))
-        (fp .- fm, fp .- 2 .* f0 .+ fm)
-    end
+    d2 = Vector{typeof(f0)}(undef, m)
     for i in 1:m
-        u = u .+ (I1[i] / (2 * h)) .* stages[i][1] .+ (I2[i, i] / (2 * adt)) .* stages[i][2]
+        fp = integrator.f(utilde, p, t + dt, shifted_noise(w0, h, i))
+        fm = integrator.f(utilde, p, t + dt, shifted_noise(w0, -h, i))
+        d2[i] = fp .- 2 .* f0 .+ fm
+        u = u .+ (I1[i] / (2 * h)) .* (fp .- fm) .+ (I2[i, i] / (2 * adt)) .* d2[i]
     end
     for j in 2:m, i in 1:(j - 1)
-        fp = integrator.f(utilde, p, t + dt, shifted_noise(wstage, h, i, j))
-        fm = integrator.f(utilde, p, t + dt, shifted_noise(wstage, -h, i, j))
-        u = u .+ (I2[i, j] / (2 * adt)) .* (fp .- 2 .* f0 .+ fm .- stages[i][2] .- stages[j][2])
+        fp = integrator.f(utilde, p, t + dt, shifted_noise(w0, h, i, j))
+        fm = integrator.f(utilde, p, t + dt, shifted_noise(w0, -h, i, j))
+        u = u .+ (I2[i, j] / (2 * adt)) .* (fp .- 2 .* f0 .+ fm .- d2[i] .- d2[j])
     end
     integrator.u = u
 end
@@ -199,10 +182,13 @@ end
     @.. tmp = uprev + dt * rtmp
     integrator.f(rtmp0, tmp, p, t + dt, w0)
     @.. u = uprev + (dt / 2) * (rtmp + rtmp0)
-    wstage = w0 isa StaticArrays.StaticVector ? eltype(I1).(w0) : w0
+    wtmp .= w0
     for i in 1:m
-        integrator.f(rtmpp, tmp, p, t + dt, stage_noise(wtmp, wstage, h, i))
-        integrator.f(rtmpm, tmp, p, t + dt, stage_noise(wtmp, wstage, -h, i))
+        wtmp[i] = w0[i] + h
+        integrator.f(rtmpp, tmp, p, t + dt, wtmp)
+        wtmp[i] = w0[i] - h
+        integrator.f(rtmpm, tmp, p, t + dt, wtmp)
+        wtmp[i] = w0[i]
         d = rdiag[i]
         @.. d = rtmpp - 2 * rtmp0 + rtmpm
         c1 = I1[i] / (2 * h)
@@ -210,8 +196,14 @@ end
         @.. u = u + c1 * (rtmpp - rtmpm) + c2 * d
     end
     for j in 2:m, i in 1:(j - 1)
-        integrator.f(rtmpp, tmp, p, t + dt, stage_noise(wtmp, wstage, h, i, j))
-        integrator.f(rtmpm, tmp, p, t + dt, stage_noise(wtmp, wstage, -h, i, j))
+        wtmp[i] = w0[i] + h
+        wtmp[j] = w0[j] + h
+        integrator.f(rtmpp, tmp, p, t + dt, wtmp)
+        wtmp[i] = w0[i] - h
+        wtmp[j] = w0[j] - h
+        integrator.f(rtmpm, tmp, p, t + dt, wtmp)
+        wtmp[i] = w0[i]
+        wtmp[j] = w0[j]
         di = rdiag[i]
         dj = rdiag[j]
         c = I2[i, j] / (2 * adt)
