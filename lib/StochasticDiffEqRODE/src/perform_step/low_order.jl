@@ -163,7 +163,7 @@ end
     f2 = integrator.f(u2, p, t + dt, w0)
     jg = (4 .* f1 .- f2 .- 3 .* g0) ./ dt
     hgg = (g0 .- 2 .* f1 .+ f2) ./ ε^2
-    jjg = (integrator.f(uprev .+ ε .* jg, p, t, w0) .- g0) ./ ε
+    jjg = (integrator.f(uprev .+ ε^2 .* jg, p, t, w0) .- g0) ./ ε^2
     jgp = (4 .* integrator.f(u1, p, t + ε, w0 + δ) .- integrator.f(u2, p, t + dt, w0 + δ) .- 3 .* gp1) ./ dt
     jgm = (4 .* integrator.f(u1, p, t + ε, w0 - δ) .- integrator.f(u2, p, t + dt, w0 - δ) .- 3 .* gm1) ./ dt
     s1 = adt * δ
@@ -207,9 +207,9 @@ end
     integrator.f(rtmp2, tmp, p, t + dt, w0)
     @.. jg = (4 * rtmp1 - rtmp2 - 3 * g0) / dt
     @.. u = u + (dt^2 / 2) * jg + (dt^3 / 6) * (g0 - 2 * rtmp1 + rtmp2) / ε^2
-    @.. tmp = uprev + ε * jg
+    @.. tmp = uprev + ε^2 * jg
     integrator.f(rtmp1, tmp, p, t, w0)
-    @.. u = u + (dt^3 / 6) * (rtmp1 - g0) / ε
+    @.. u = u + (2 * dt / 3) * (rtmp1 - g0)
     @.. tmp = uprev + ε * g0
     integrator.f(rtmp1, tmp, p, t + ε, w0 + δ)
     @.. tmp = uprev + dt * g0

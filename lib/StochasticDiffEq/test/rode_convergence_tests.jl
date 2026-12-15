@@ -346,3 +346,15 @@ end
         prob, RandomTaylor25(), dt = TEND / 16, adaptive = false
     )
 end
+
+@testset "RandomTaylor25 respects the time scale of quadratic decay" begin
+    f(u, λ, t, W) = -λ * u^2
+    f!(du, u, λ, t, W) = (du[1] = f(u[1], λ, t, W))
+    for λ in (1.0, 2.0^20), (rhs, u0) in ((f, 1.0), (f!, [1.0]))
+        span = (0.0, 1 / λ)
+        grid = collect(range(span...; length = 129))
+        prob = RODEProblem(rhs, u0, span, λ; noise = NoiseGrid(grid, zero(grid)))
+        sol = solve(prob, RandomTaylor25(); dt = last(span) / 32)
+        @test abs(only(sol.u[end]) - 0.5) < 2 / 32^3
+    end
+end
