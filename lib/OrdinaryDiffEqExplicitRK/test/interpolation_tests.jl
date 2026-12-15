@@ -44,7 +44,7 @@ prob_ode_2Dlinear = ODEProblem(
     end
 end
 
-@testset "Tsit5 tableau weights and convergence order (#5132)" begin
+@testset "Tsit5 tableau weights and convergence order" begin
     # u(t) = 1 / (1 + 9exp(-t))
     f_logistic(u, p, t) = u * (1 - u)
     for T in (Float64, BigFloat)
@@ -72,7 +72,7 @@ end
     end
 end
 
-@testset "Tsit5 tableau from exact coefficients (#5134)" begin
+@testset "Tsit5 tableau from exact coefficients" begin
     # The generic method rounds the exact coefficients to the same values as the
     # compiled Float32/Float64 literals.
     for T in (Float32, Float64)
