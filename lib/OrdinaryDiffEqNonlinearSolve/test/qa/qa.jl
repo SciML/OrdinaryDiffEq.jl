@@ -1,5 +1,6 @@
 using SciMLTesting, OrdinaryDiffEqNonlinearSolve, Test
 using Aqua
+using LineSearches
 
 @static if VERSION >= v"1.11.0-DEV.469"
     for name in (
@@ -65,6 +66,9 @@ run_qa(
                 :update_W!, :wrapprecs,
                 # ForwardDiff / StaticArraysCore internals.
                 :Dual, :StaticArray,
+                # Extension hook owned by this package: the LineSearches
+                # extension adds methods to this internal parent function.
+                :_is_non_descent_error,
             ),
         ),
         # Qualified `Module.name` accesses to non-public names with no public alternative.
