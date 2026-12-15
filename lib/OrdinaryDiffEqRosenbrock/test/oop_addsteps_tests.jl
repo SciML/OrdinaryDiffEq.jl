@@ -5,6 +5,9 @@ using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, LinearAlgebra, StaticArrays,
 rhs(u, p, t) = cos(t) .- p .* u .^ 2 .+ reverse(u)
 rhs(u::Number, p, t) = cos(t) - p * u^2
 
+# Rodas6P has the most stages, and ROS34PW3 has no `H` matrix and uses Hermite interpolation.
+algs = (Rosenbrock23(), Rosenbrock32(), Rodas4(), Rodas5P(), Rodas6P(), ROS34PW3())
+
 # `StaticWOperator` stores an inverse for up to 7 states and an LU factorization above that.
 states = (
     1.5,
@@ -18,7 +21,7 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
 
 @testset "Out-of-place addsteps" begin
     @testset "$(nameof(typeof(alg))), $(typeof(u0)), $(nameof(typeof(mass_matrix)))" for
-        alg in (Rosenbrock23(), Rosenbrock32(), Rodas4(), Rodas5P()),
+        alg in algs,
             u0 in states, mass_matrix in mass_matrices(u0)
 
         prob = ODEProblem(ODEFunction{false}(rhs; mass_matrix), u0, (0.0, 1.0), 2.0)
