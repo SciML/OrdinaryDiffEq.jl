@@ -594,27 +594,11 @@ function final_progress(integrator)
     )
 end
 
-# `reinit!` accepts a `saveat` of any type, so a schedule other than `opts.saveat_cache` is held
-# as its times. An interval and an empty schedule both admit every endpoint and hold no times.
-function _set_active_saveat!(integrator::ODEIntegrator, saveat)
-    integrator.saveat_replaced = saveat !== integrator.opts.saveat_cache
-    empty!(integrator.saveat_replacement)
-    if integrator.saveat_replaced && !(saveat isa Number)
-        append!(integrator.saveat_replacement, saveat)
-    end
-    return nothing
-end
-
-_saveat_admits_endpoint(saveat::Number, t) = true
-_saveat_admits_endpoint(saveat, t) = isempty(saveat) || t ∈ saveat
-function _active_saveat_admits_endpoint(integrator::ODEIntegrator)
-    integrator.saveat_replaced &&
-        return _saveat_admits_endpoint(integrator.saveat_replacement, integrator.t)
-    return _saveat_admits_endpoint(integrator.opts.saveat_cache, integrator.t)
-end
-function _active_saveat_admits_endpoint(integrator)
-    return _saveat_admits_endpoint(integrator.opts.saveat_cache, integrator.t)
-end
+# Whether the final time is saved wherever the solve stops. A schedule of times does not ask for
+# that: a scheduled time which the solve reaches is saved by `savevalues!`.
+_saveat_allows_endpoint(saveat) = saveat isa Number || isempty(saveat)
+_endpoint_allowed(integrator::ODEIntegrator) = integrator.saveat_allows_endpoint
+_endpoint_allowed(integrator) = _saveat_allows_endpoint(integrator.opts.saveat_cache)
 
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
@@ -623,7 +607,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    _active_saveat_admits_endpoint(integrator) ||
+                    _endpoint_allowed(integrator) ||
                     integrator.t == _get_tspan_end(integrator)
             )
         )
