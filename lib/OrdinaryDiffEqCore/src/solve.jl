@@ -485,8 +485,20 @@ Base.@constprop :aggressive function _ode_init(
     if ReactantCore.within_compile()
         prob isa SciMLBase.AbstractODEProblem ||
             throw(ArgumentError("only ODEProblem is supported inside Reactant compilation"))
-        isimplicit(alg) &&
-            throw(ArgumentError("implicit algorithms are not supported inside Reactant compilation"))
+        # Rosenbrock and Newton-based (S/ESDIRK, ...) families have a traced
+        # linear-solve/Jacobian/Newton path (see OrdinaryDiffEqDifferentiation and
+        # OrdinaryDiffEqNonlinearSolve); other implicit families do not.
+        isimplicit(alg) && !(
+            alg isa Union{
+                OrdinaryDiffEqRosenbrockAlgorithm,
+                OrdinaryDiffEqRosenbrockAdaptiveAlgorithm,
+                OrdinaryDiffEqNewtonAlgorithm,
+                OrdinaryDiffEqNewtonAdaptiveAlgorithm,
+            }
+        ) &&
+            throw(ArgumentError("implicit algorithms of this family are not supported inside Reactant compilation"))
+        isimplicit(alg) && !adaptive &&
+            throw(ArgumentError("fixed-step implicit algorithms are not supported inside Reactant compilation"))
         !adaptive && isnothing(dt) &&
             throw(ArgumentError("dt is required for fixed-step solves inside Reactant compilation"))
         isempty(saveat) || throw(ArgumentError("saveat is not supported inside Reactant compilation"))
@@ -855,18 +867,20 @@ Base.@constprop :aggressive function _ode_init(
     else
         tType(dt)
     end
+    t_cache = isimplicit(_alg) ? _maybe_traced(t) : t
+    dt_cache = isimplicit(_alg) ? _maybe_traced(_dt) : _dt
     if _cache !== nothing
         cache = _cache
     elseif prob isa DAEProblem
         cache = alg_cache(
             _alg, du, u, res_prototype, rate_prototype, uEltypeNoUnits,
-            uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f, t, _dt,
+            uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f, t_cache, dt_cache,
             reltol_internal, p, calck, Val(isinplace(prob)), verbose_spec
         )
     else
         cache = alg_cache(
             _alg, u, rate_prototype, uEltypeNoUnits, uBottomEltypeNoUnits,
-            tTypeNoUnits, uprev, uprev2, f, t, _dt, reltol_internal, p, calck,
+            tTypeNoUnits, uprev, uprev2, f, t_cache, dt_cache, reltol_internal, p, calck,
             Val(isinplace(prob)), verbose_spec
         )
     end
@@ -1002,7 +1016,7 @@ Base.@constprop :aggressive function _ode_init(
     dt_before_tstop = _maybe_traced(tType(_dt))
     isout = false
     accept_step = _maybe_traced(false)
-    force_stepfail = false
+    force_stepfail = _maybe_traced(false)
     last_stepfail = _maybe_traced(false)
     do_error_check = true
     event_last_time = 0

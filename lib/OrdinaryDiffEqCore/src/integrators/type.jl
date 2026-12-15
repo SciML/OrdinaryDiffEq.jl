@@ -196,7 +196,7 @@ mutable struct ODEIntegrator{
     cache::CacheType
     callback_cache::CallbackCacheType
     kshortsize::Int
-    force_stepfail::Bool
+    force_stepfail::FlagType
     last_stepfail::FlagType
     just_hit_tstop::Bool
     next_step_tstop::FlagType

@@ -47,7 +47,11 @@ Return whether a nonlinear solve failed.
 packages use this predicate after [`nlsolve!`](@ref) to decide whether to abandon
 the current integrator step.
 """
-nlsolvefail(nlsolver::AbstractNLSolver) = nlsolvefail(get_status(nlsolver))
+function nlsolvefail(nlsolver::AbstractNLSolver)
+    # Stage-level early returns use host NLStatus; compiled solves signal failure via traced integrator.force_stepfail.
+    ReactantCore.within_compile() && return false
+    return nlsolvefail(get_status(nlsolver))
+end
 nlsolvefail(status::NLStatus) = Int8(status) <= 0
 
 relax(nlsolver::AbstractNLSolver) = relax(nlsolver.alg)
@@ -1049,10 +1053,16 @@ function build_nlsolver(
                 dae_jacobians = nothing
             end
 
+            new_W_cutoff = ReactantCore.within_compile() ?
+                ReactantCore.promote_to_traced(tTypeNoUnits(nlalg.new_W_dt_cutoff)) :
+                tType(nlalg.new_W_dt_cutoff)
+            dt_init = ReactantCore.within_compile() ?
+                ReactantCore.promote_to_traced(dt) :
+                tType(dt)
             nlcache = NLNewtonCache(
                 ustep, tstep, k, atmp, dz, J, W, true,
-                true, true, tType(dt), du1, uf, jac_config,
-                linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
+                true, true, dt_init, du1, uf, jac_config,
+                linsolve, weight, invγdt, new_W_cutoff, t,
                 dae_jacobians
             )
         end
@@ -1078,6 +1088,18 @@ function build_nlsolver(
     # build non-linear solver
     ηold = one(t)
 
+    if ReactantCore.within_compile()
+        nlsolver_tType = typeof(t)
+        _c = ReactantCore.promote_to_traced(tTypeNoUnits(c))
+        _α = ReactantCore.promote_to_traced(tTypeNoUnits(α))
+        _κ = ReactantCore.promote_to_traced(tTypeNoUnits(nlalg.κ))
+        _fcc = ReactantCore.promote_to_traced(tTypeNoUnits(nlalg.fast_convergence_cutoff))
+        return NLSolver{true, nlsolver_tType}(
+            z, tmp, ztmp, tTypeNoUnits(γ), _c, _α, nlalg, _κ,
+            _fcc, ηold, 0, nlalg.max_iter,
+            Divergence, nlcache
+        )
+    end
     return NLSolver{true, tTypeNoUnits}(
         z, tmp, ztmp, tTypeNoUnits(γ), c, α, nlalg, nlalg.κ,
         nlalg.fast_convergence_cutoff, ηold, 0, nlalg.max_iter,
