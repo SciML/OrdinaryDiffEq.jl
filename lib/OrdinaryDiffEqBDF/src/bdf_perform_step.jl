@@ -1,3 +1,10 @@
+# ABDF2 amplifies the parasitic mode by (dt / dtprev)^2 / 3. Use a
+# one-step method when growth would amplify that mode, which can otherwise
+# compound over successive steps after a short tstop.
+@inline function abdf2_step_rebound(dt, dtprev)
+    return !iszero(dtprev) && abs(dt / dtprev)^2 > 3
+end
+
 function initialize!(integrator, cache::ABDF2ConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -17,14 +24,12 @@ end
     alg = unwrap_alg(integrator, true)
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
-    # TODO: this doesn't look right
-    if integrator.iter == 1 && !integrator.derivative_discontinuity
-        cache.dtₙ₋₁ = dtₙ
+    if (integrator.iter == 1 && !integrator.derivative_discontinuity) ||
+            abdf2_step_rebound(dtₙ, dtₙ₋₁)
         cache.eulercache.nlsolver.method = DIRK
         cache.eulercache.nlsolver.γ = 1
         cache.eulercache.nlsolver.α = 1
         perform_step!(integrator, cache.eulercache, repeat_step)
-        cache.fsalfirstprev = integrator.fsalfirst
         return
     end
 
@@ -108,13 +113,12 @@ end
     alg = unwrap_alg(integrator, true)
     uₙ, uₙ₋₁, uₙ₋₂, dtₙ = integrator.u, integrator.uprev, integrator.uprev2, integrator.dt
 
-    if integrator.iter == 1 && !integrator.derivative_discontinuity
-        cache.dtₙ₋₁ = dtₙ
+    if (integrator.iter == 1 && !integrator.derivative_discontinuity) ||
+            abdf2_step_rebound(dtₙ, dtₙ₋₁)
         cache.eulercache.nlsolver.method = DIRK
         cache.eulercache.nlsolver.γ = 1
         cache.eulercache.nlsolver.α = 1
         perform_step!(integrator, cache.eulercache, repeat_step)
-        cache.fsalfirstprev .= integrator.fsalfirst
         nlsolver.tmp = tmp
         return
     end
@@ -585,8 +589,16 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
     return
 end
 
+# Rescaling QNDF2's second difference amplifies roundoff by the squared
+# step ratio. Fixed stepping can jump straight back to the requested dt.
+# The existing history restart does not estimate the first step's error.
+@inline function qndf2_fixed_step_rebound(integrator, dtprev)
+    return !integrator.opts.adaptive && !iszero(dtprev) &&
+        abs(integrator.dt) > 16 * abs(dtprev)
+end
+
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
-    if integrator.derivative_discontinuity
+    if integrator.derivative_discontinuity || qndf2_fixed_step_rebound(integrator, cache.dtₙ₋₁)
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,
@@ -715,7 +727,7 @@ function initialize!(integrator, cache::QNDF2Cache)
 end
 
 function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
-    if integrator.derivative_discontinuity
+    if integrator.derivative_discontinuity || qndf2_fixed_step_rebound(integrator, cache.dtₙ₋₁)
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,

@@ -5,6 +5,34 @@ using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
 using SciMLBase: derivative_discontinuity!, get_proposed_dt
 
+@testset "BDF2 steps after close time stops" begin
+    decay! = (du, u, p, t) -> (du .= -u)
+    decay = (u, p, t) -> -u
+    stops = [0.3, nextfloat(0.3)]
+    for prob in (
+            ODEProblem(decay, 1.0, (0.0, 1.0)),
+            ODEProblem(decay!, [1.0], (0.0, 1.0)),
+        )
+        sol = solve(prob, ABDF2(); tstops = stops)
+        @test sol.retcode == ReturnCode.Success
+        @test all(t -> t in sol.t, stops)
+        @test only(sol.u[end]) ≈ exp(-1) atol = 0.01
+    end
+
+    constant_rate! = (du, u, p, t) -> (du .= 1)
+    constant_rate = (u, p, t) -> 1.0
+    for prob in (
+                ODEProblem(constant_rate, 0.0, (0.75, 1.25)),
+                ODEProblem(constant_rate!, [0.0], (0.75, 1.25)),
+            ), alg in (ABDF2(), QNDF2()), gap in (4eps(), 1.0e-12, 1.0e-8)
+        stops = [1.0, 1.0 + gap]
+        sol = solve(prob, alg; adaptive = false, dt = 0.125, tstops = stops)
+        @test sol.retcode == ReturnCode.Success
+        @test all(t -> t in sol.t, stops)
+        @test only(sol.u[end]) ≈ 0.5
+    end
+end
+
 foop = (u, p, t) -> u * p
 proboop = ODEProblem(foop, ones(2), (0.0, 1000.0), 1.0)
 
