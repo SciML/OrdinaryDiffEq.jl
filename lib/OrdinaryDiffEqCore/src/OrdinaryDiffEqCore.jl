@@ -70,7 +70,6 @@ import DiffEqBase: get_tstops, get_tstops_array
 using SciMLBase: check_error!, _vec, _reshape, unwrap_cache
 
 using FastBroadcast: @..
-using FastClosures: @closure
 
 using FunctionWrappers: FunctionWrapper
 import FunctionWrappersWrappers

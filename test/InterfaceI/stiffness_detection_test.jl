@@ -137,3 +137,50 @@ end
         @test all(==(1), sol.alg_choice)
     end
 end
+
+@testset "Matrix state with broadcastable tolerances" begin
+    u0 = [1.0 2.0; 3.0 4.0]
+    expected = exp(-2) .* u0
+    inplace! = (du, u, p, t) -> (du .= -2 .* u; nothing)
+    outplace = (u, p, t) -> -2 .* u
+    for f in (outplace, inplace!), alg in (DefaultODEAlgorithm(), AutoTsit5(Rodas5P()))
+        prob = ODEProblem(f, u0, (0.0, 1.0))
+        sol = solve(prob, alg; abstol = [1.0e-8, 2.0e-8], reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs, Array(sol.u[end]) .- expected) < 1.0e-6
+    end
+end
+
+@testset "Float16 stiffness estimate" begin
+    k = Float16[1, 1]
+    g = Float16[0.002, 0.002]
+    z = zeros(Float16, 2)
+    u = ones(Float16, 2)
+    est = OrdinaryDiffEqCore.eigen_est_from_stages(
+        k, z, g, z, u, u, Float16(0.001), Float16(0.001),
+        OrdinaryDiffEqCore.ODE_DEFAULT_NORM, 0.0f0
+    )
+    @test isfinite(est)
+    @test est ≈ 500 atol = 1
+
+    function oscillator!(du, u, p, t)
+        for i in 1:2:length(u)
+            du[i] = -p * u[i + 1]
+            du[i + 1] = p * u[i]
+        end
+        return nothing
+    end
+    p = Float16(500)
+    tfinal = 0.04f0
+    u0 = repeat(Float16[1, 0.2], 64)
+    prob = ODEProblem(oscillator!, u0, (0.0f0, tfinal), p)
+    sol = solve(
+        prob, AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()));
+        dt = 0.002f0, abstol = Float16(0.001), reltol = Float16(0.001)
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.njacs == 0
+    θ = Float32(p) * Float32(tfinal)
+    expected = repeat(Float16[cos(θ) - 0.2sin(θ), sin(θ) + 0.2cos(θ)], 64)
+    @test maximum(abs, Float32.(sol.u[end]) .- Float32.(expected)) < 0.1
+end
