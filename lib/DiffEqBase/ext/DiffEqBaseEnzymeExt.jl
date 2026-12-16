@@ -82,6 +82,11 @@ module DiffEqBaseEnzymeExt
         return Enzyme.EnzymeRules.augmented_rule_return_type(config, RTA)(primal, shadow, tup)
     end
 
+    # Solves running on several threads can share an argument, e.g. the `p` of every
+    # trajectory of an `EnsembleThreads` solve, and then also its shadow. Every addition to
+    # a shadow of an argument holds this lock, or concurrent ones overwrite each other.
+    const SHADOW_LOCK = ReentrantLock()
+
     # Accumulate a reverse-pass cotangent `darg` into the Enzyme shadow `dval`.
     # Ordinary array shadows take a broadcasted add. An `MTKParameters` shadow
     # cannot be broadcast against its structural `NamedTuple` tangent, so its
@@ -110,7 +115,7 @@ module DiffEqBaseEnzymeExt
         (hasproperty(dval, :prob) && hasproperty(dval.prob, :p)) || return nothing
         pdval = p isa MixedDuplicated ? p.dval[] : p.dval
         rta && pdval === p.val && return nothing
-        _accumulate_shadow!(pdval, SciMLBase.unwrap_parameters(dval.prob.p))
+        @lock SHADOW_LOCK _accumulate_shadow!(pdval, SciMLBase.unwrap_parameters(dval.prob.p))
         return nothing
     end
 
@@ -174,10 +179,10 @@ module DiffEqBaseEnzymeExt
                 # accumulates nowhere, exactly as if it were `Const`.
                 if ptr isa MixedDuplicated
                     rta && ptr.dval[] === ptr.val && continue
-                    _accumulate_tangent!(ptr.dval[], darg)
+                    @lock SHADOW_LOCK _accumulate_tangent!(ptr.dval[], darg)
                 else
                     rta && ptr.dval === ptr.val && continue
-                    _accumulate_tangent!(ptr.dval, darg)
+                    @lock SHADOW_LOCK _accumulate_tangent!(ptr.dval, darg)
                 end
             end
             Enzyme.make_zero!(dval.u)
