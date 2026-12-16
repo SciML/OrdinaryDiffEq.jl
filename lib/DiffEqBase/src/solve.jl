@@ -774,6 +774,16 @@ Base.@constprop :aggressive function solve(
     end
 end
 
+# Before Julia 1.12 Enzyme throws a `MixedReturnException` for a custom rule, here the one
+# on `solve_up`, whose return type stores both floats and pointers inline, as `RODESolution`
+# does. Inferring `Any` under Enzyme makes it pass the solution boxed, which is supported.
+enzyme_return(sol) = sol
+@static if VERSION < v"1.12"
+    @inline function enzyme_return(sol::SciMLBase.AbstractRODESolution)
+        return EnzymeCore.within_autodiff() ? Ref{Any}(sol)[] : sol
+    end
+end
+
 Base.@constprop :aggressive function solve_up(
         prob::AbstractDEProblem, sensealg, u0, p,
         args...; originator = SciMLBase.ChainRulesOriginator(),
@@ -783,7 +793,7 @@ Base.@constprop :aggressive function solve_up(
     if isnothing(alg) && (isempty(args) || first(args) === nothing)
         alg = prepare_alg(alg, u0, p, prob)
     end
-    return if isnothing(alg) || !(alg isa AbstractDEAlgorithm) # Default algorithm handling
+    sol = if isnothing(alg) || !(alg isa AbstractDEAlgorithm) # Default algorithm handling
         _prob = get_concrete_problem(
             prob, !(prob isa DiscreteProblem); alg, u0,
             p, kwargs...
@@ -806,6 +816,7 @@ Base.@constprop :aggressive function solve_up(
             solve_call(_prob, _alg; kwargs...)
         end
     end
+    return enzyme_return(sol)
 end
 
 function solve(prob::AbstractNoiseProblem, args...; kwargs...)

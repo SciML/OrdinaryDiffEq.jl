@@ -17,6 +17,8 @@ using Printf: Printf, @printf
 
 using DocStringExtensions: DocStringExtensions, TYPEDEF
 
+using EnzymeCore: EnzymeCore
+
 using FunctionWrappers: FunctionWrapper
 
 using MuladdMacro: MuladdMacro, @muladd
