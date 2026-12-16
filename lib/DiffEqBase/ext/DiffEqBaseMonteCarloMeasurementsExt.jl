@@ -1,8 +1,8 @@
 module DiffEqBaseMonteCarloMeasurementsExt
 
-using DiffEqBase
-import DiffEqBase: value
-using MonteCarloMeasurements
+import DiffEqBase
+import SciMLBase: value
+import MonteCarloMeasurements
 
 # Support adaptive steps should be errorless
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
@@ -11,12 +11,7 @@ using MonteCarloMeasurements
             N,
         }, t
     ) where {N}
-    return sqrt(
-        mean(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((value(x) for x in u), Iterators.repeated(t))
-        )
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::AbstractArray{
@@ -28,12 +23,7 @@ end
             N,
         }
     ) where {N}
-    return sqrt(
-        mean(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((value(x) for x in u), Iterators.repeated(value.(t)))
-        )
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::MonteCarloMeasurements.AbstractParticles, t)
     return abs(value(u))

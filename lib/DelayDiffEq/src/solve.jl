@@ -138,13 +138,25 @@ function SciMLBase.__init(
     tdir = sign(last(tspan) - t0)
     tTypeNoUnits = typeof(one(tType))
 
+    if has_constant_lags(prob)
+        for lag in constant_lags
+            if tdir * lag < zero(lag)
+                throw(
+                    ArgumentError(
+                        "constant_lags must point back in time: nonnegative for a forward tspan, nonpositive for a reversed tspan. Got lag $lag for tspan $tspan."
+                    )
+                )
+            end
+        end
+    end
+
     # Allow positive dtmax, but auto-convert
     dtmax > zero(dtmax) && tdir < zero(tdir) && (dtmax *= tdir)
 
     # no fixed-point iterations for constrained algorithms,
     # and thus `dtmax` should match minimal lag
     if isconstrained(alg) && has_constant_lags(prob)
-        min_lag = minimum(abs, constant_lags)
+        min_lag = minimum(abs, Iterators.filter(!iszero, constant_lags); init = abs(dtmax))
         old_dtmax = abs(dtmax)
         dtmax = tdir * min(old_dtmax, min_lag)
         if min_lag < old_dtmax
@@ -547,7 +559,8 @@ function SciMLBase.__init(
         SciMLBase.initialize_dae!(integrator)
         initialize_solution!(integrator)
         OrdinaryDiffEqCore.initialize_callbacks!(integrator, initialize_save)
-        if save_on && save_start
+        if save_on && save_start &&
+                (!isdefined(opts, :save_discretes) || opts.save_discretes)
             SciMLBase.save_discretes_if_enabled!(integrator, opts.callback; skip_duplicates = true)
         end
         DiffEqBase.initialize!(integrator)
@@ -612,7 +625,8 @@ function DiffEqBase.solve!(integrator::DDEIntegrator)
     end
     sol.retcode == ReturnCode.Default || return sol
 
-    return integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    return integrator.sol
 end
 
 function OrdinaryDiffEqCore.initialize_callbacks!(
@@ -663,7 +677,8 @@ function OrdinaryDiffEqCore.initialize_callbacks!(
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
-    return integrator.derivative_discontinuity = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 function initialize_tstops_d_discontinuities_propagated(
@@ -688,7 +703,8 @@ function initialize_tstops_d_discontinuities_propagated(
         maxlag = tdir * (tf - t0)
         next_order = neutral ? order_discontinuity_t0 : order_discontinuity_t0 + 1
         for lag in constant_lags
-            if tdir * lag < maxlag
+            # a zero lag maps a discontinuity onto itself
+            if !iszero(lag) && tdir * lag < maxlag
                 t = tdir * (t0 + lag)
                 push!(tstops_propagated, t)
 

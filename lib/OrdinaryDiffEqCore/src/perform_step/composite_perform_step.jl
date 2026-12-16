@@ -1,27 +1,28 @@
 function init_ith_default_cache(cache::DefaultCache, algs, i)
+    args = default_cache_args(cache.args...)
     return if i == 1
         if !isdefined(cache, :cache1)
-            cache.cache1 = alg_cache(algs[1], cache.args...)
+            cache.cache1 = alg_cache(algs[1], args...)
         end
     elseif i == 2
         if !isdefined(cache, :cache2)
-            cache.cache2 = alg_cache(algs[2], cache.args...)
+            cache.cache2 = alg_cache(algs[2], args...)
         end
     elseif i == 3
         if !isdefined(cache, :cache3)
-            cache.cache3 = alg_cache(algs[3], cache.args...)
+            cache.cache3 = alg_cache(algs[3], args...)
         end
     elseif i == 4
         if !isdefined(cache, :cache4)
-            cache.cache4 = alg_cache(algs[4], cache.args...)
+            cache.cache4 = alg_cache(algs[4], args...)
         end
     elseif i == 5
         if !isdefined(cache, :cache5)
-            cache.cache5 = alg_cache(algs[5], cache.args...)
+            cache.cache5 = alg_cache(algs[5], args...)
         end
     elseif i == 6
         if !isdefined(cache, :cache6)
-            cache.cache6 = alg_cache(algs[6], cache.args...)
+            cache.cache6 = alg_cache(algs[6], args...)
         end
     end
 end
@@ -176,6 +177,26 @@ function perform_step!(integrator, cache::CompositeCache, repeat_step = false)
     end
 end
 
+@inline function finalize_step!(integrator, cache::CompositeCache, accepted)
+    return finalize_step!(integrator, @inbounds(cache.caches[cache.current]), accepted)
+end
+
+@inline function finalize_step!(integrator, cache::DefaultCache, accepted)
+    return if cache.current == 1
+        finalize_step!(integrator, cache.cache1, accepted)
+    elseif cache.current == 2
+        finalize_step!(integrator, cache.cache2, accepted)
+    elseif cache.current == 3
+        finalize_step!(integrator, cache.cache3, accepted)
+    elseif cache.current == 4
+        finalize_step!(integrator, cache.cache4, accepted)
+    elseif cache.current == 5
+        finalize_step!(integrator, cache.cache5, accepted)
+    elseif cache.current == 6
+        finalize_step!(integrator, cache.cache6, accepted)
+    end
+end
+
 choose_algorithm!(integrator, cache::OrdinaryDiffEqCache) = nothing
 
 function choose_algorithm!(
@@ -218,6 +239,39 @@ function choose_algorithm!(
             )
         end
     end
+end
+
+function choose_algorithm!(integrator, cache::CompositeCache)
+    new_current = cache.choice_function(integrator)
+    old_current = cache.current
+    new_current == old_current && return nothing
+    u = integrator.u
+    cache.current = new_current
+    if new_current == 1
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[1], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[1]))
+    elseif new_current == 2
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[2], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[2]))
+    else
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[new_current], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[new_current]))
+    end
+    reset_alg_dependent_opts!(
+        integrator, integrator.alg.algs[old_current],
+        integrator.alg.algs[new_current]
+    )
+    transfer_cache!(
+        integrator, cache.caches[old_current],
+        cache.caches[new_current]
+    )
+    return nothing
 end
 
 function choose_algorithm!(integrator, cache::DefaultCache)
