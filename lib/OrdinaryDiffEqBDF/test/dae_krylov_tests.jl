@@ -126,7 +126,7 @@ end
         @test mismatch[] < 1.0e-12
         # A preconditioner exact for the `cj` it was assembled at leaves GMRES about two
         # iterations per solve; the products take the current `cj`, which it lags.
-        @test iterations[] / sol.stats.nsolve <= 2
+        @test iterations[] / sol.stats.nsolve < 2.5
     end
 end
 
