@@ -1,8 +1,8 @@
 module DiffEqBaseMonteCarloMeasurementsExt
 
-using DiffEqBase
-import DiffEqBase: value
-using MonteCarloMeasurements
+import DiffEqBase
+import SciMLBase: value
+import MonteCarloMeasurements
 
 # Support adaptive steps should be errorless
 @inline function DiffEqBase.ODE_DEFAULT_NORM(

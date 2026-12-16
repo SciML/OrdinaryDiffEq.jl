@@ -109,6 +109,7 @@ function nlsolve!(
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
     @label REDO
+    refactorize_W = nlsolver isa NLSolver && nlsolver.refactorize_W
     # Initialize γW for JET
     γW = one(integrator.dt)
     if isnewton(nlsolver)
@@ -129,13 +130,22 @@ function nlsolve!(
         else
             γW = nlsolver.γ * integrator.dt / nlsolver.α
         end
-        always_new || update_W!(nlsolver, integrator, cache, γW, repeat_step)
+        if !always_new
+            if refactorize_W
+                update_W!(nlsolver, integrator, cache, γW, repeat_step, Val(:refactorize_W))
+            else
+                update_W!(nlsolver, integrator, cache, γW, repeat_step)
+            end
+        end
     end
 
     (; maxiters, κ, fast_convergence_cutoff) = nlsolver
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
+    if refactorize_W && !(always_new && isnewton(nlsolver))
+        nlsolver.refactorize_W = false
+    end
     nlsolver.status = check_div′ ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
@@ -149,6 +159,10 @@ function nlsolve!(
                 integrator.u = _stage_of_z(nlsolver, integrator)
             end
             update_W!(nlsolver, integrator, cache, γW, repeat_step, (true, true))
+            if refactorize_W
+                nlsolver.refactorize_W = false
+                refactorize_W = false
+            end
         end
         nlsolver.iter = iter
 
