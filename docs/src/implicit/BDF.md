@@ -43,12 +43,13 @@ with the selected `autodiff` backend (also when `DAEFunction.jvp` is supplied), 
 step's `cj = α/(γ h)` is used at every stage, and `stats.njacs` stays zero. The `DAEFunction`
 fields `jac`, `jac_u`, `jac_du`, `vjp`, `Wfact`, `Wfact_t`, `jac_prototype`, `sparsity` and
 `colorvec` are not used for it (`jac` and `jac_prototype` still serve the DAE initialization);
-a SciMLOperator `jac_prototype` is not supported. Finite differences must be centered,
-`AutoFiniteDiff(; fdtype = Val(:central))`; other finite-difference backends throw an
-`ArgumentError`. A Krylov `linsolve` with `concrete_jac = true` or with an out-of-place
-`DAEProblem` throws an `ArgumentError`; `concrete_jac = true` with a factorization `linsolve`
-uses the assembled Newton matrix. Complex states are supported with
-`AutoFiniteDiff(; fdtype = Val(:central))` (ForwardDiff cannot differentiate complex numbers).
+a SciMLOperator `jac_prototype` is not supported. Finite-difference backends throw an
+`ArgumentError`: their directional step is sized by the norm of the whole state, so a large
+component can make the product wrong and a wrong solution be accepted. A Krylov `linsolve`
+with `concrete_jac = true` or with an out-of-place `DAEProblem` throws an `ArgumentError`; `concrete_jac = true` with a factorization `linsolve`
+uses the assembled Newton matrix. Complex states are not supported matrix-free (ForwardDiff
+cannot differentiate complex numbers); use the assembled matrix with
+`AutoFiniteDiff(; fdtype = Val(:central))` and a factorization `linsolve`.
 
 The linear solves work as on the ODE Krylov path: without `precs` the error-weight
 preconditioner is installed, the tolerances are set the same way, and a linear solve that
@@ -58,8 +59,6 @@ its residual under the refreshed left preconditioner, applied as the Krylov back
 of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14` and `1e-16`. A zero
 correction for a nonzero residual rejects the step.
 
-On the stiff Robertson DAE, use `AutoForwardDiff()` with `KrylovJL_BICGSTAB()`, or centered
-finite differences with `KrylovJL_GMRES()` when using tight tolerances.
 The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
 release with its tolerance update
 ([LinearSolve.jl#1484](https://github.com/SciML/LinearSolve.jl/pull/1484)); earlier releases

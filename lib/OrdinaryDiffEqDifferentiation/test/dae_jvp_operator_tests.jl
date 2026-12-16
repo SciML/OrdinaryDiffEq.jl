@@ -16,7 +16,8 @@ end
 
 @testset "Matrix-free DAE Newton operator at a large cj" begin
     u, du, v = [1.0, 1.0], [-1.0, -2.0], [1.0, 0.5]
-    for autodiff in (AutoForwardDiff(), AutoFiniteDiff(; fdtype = Val(:central))), cj in (1.0, 1.0e6, 1.0e10)
+    autodiff = AutoForwardDiff()
+    for cj in (1.0, 1.0e6, 1.0e10)
         J = dae_jvp_cache(DAEFunction{true}(manufactured!), copy(u), nothing, 0.0; autodiff)
         update_coefficients!(J, copy(u), nothing, 0.0; du = copy(du))
         set_dae_jvp_cj!(J, cj)
@@ -32,29 +33,27 @@ end
 # iteration applies it scaled by the inverse size of its residual.
 @testset "Matrix-free DAE Newton operator on views and with a scale" begin
     u, du, cj = [1.0, 1.0], [-1.0, -2.0], 10.0
-    for autodiff in (AutoForwardDiff(), AutoFiniteDiff(; fdtype = Val(:central)))
-        J = dae_jvp_cache(DAEFunction{true}(manufactured!), copy(u), nothing, 0.0; autodiff)
-        update_coefficients!(J, copy(u), nothing, 0.0; du = copy(du))
-        set_dae_jvp_cj!(J, cj)
-        V = [1.0 0.0; 0.5 1.0]
-        JV = zeros(2, 2)
-        mul!(view(JV, :, 1), J, view(V, :, 1))
-        @test JV[:, 1] ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
-        set_dae_jvp_scale!(J, 1.0e-16)
-        @test mul!(zeros(2), J, V[:, 1]) ≈ 1.0e-16 * [3 * (cj + 1), -1.5] rtol = 1.0e-6
-        set_dae_jvp_scale!(J, 1.0)
-        @test mul!(zeros(2), J, V[:, 1]) ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
-    end
+    autodiff = AutoForwardDiff()
+    J = dae_jvp_cache(DAEFunction{true}(manufactured!), copy(u), nothing, 0.0; autodiff)
+    update_coefficients!(J, copy(u), nothing, 0.0; du = copy(du))
+    set_dae_jvp_cj!(J, cj)
+    V = [1.0 0.0; 0.5 1.0]
+    JV = zeros(2, 2)
+    mul!(view(JV, :, 1), J, view(V, :, 1))
+    @test JV[:, 1] ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
+    set_dae_jvp_scale!(J, 1.0e-16)
+    @test mul!(zeros(2), J, V[:, 1]) ≈ 1.0e-16 * [3 * (cj + 1), -1.5] rtol = 1.0e-6
+    set_dae_jvp_scale!(J, 1.0)
+    @test mul!(zeros(2), J, V[:, 1]) ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
 end
 
-@testset "Matrix-free DAE Newton operator rejects non-centered finite differences" begin
+@testset "Matrix-free DAE Newton operator rejects finite differences" begin
     f = DAEFunction{true}(manufactured!)
+    central = AutoFiniteDiff(; fdtype = Val(:central))
     for autodiff in (
-            AutoFiniteDiff(), AutoFiniteDiff(; fdtype = Val(:complex)),
-            ADTypes.AutoSparse(AutoFiniteDiff()), ADTypes.AutoFiniteDifferences(; fdm = nothing),
+            central, ADTypes.AutoSparse(central), AutoFiniteDiff(),
+            AutoFiniteDiff(; fdtype = Val(:complex)), ADTypes.AutoFiniteDifferences(; fdm = nothing),
         )
         @test_throws ArgumentError dae_jvp_cache(f, [1.0, 1.0], nothing, 0.0; autodiff)
     end
-    centered = ADTypes.AutoSparse(AutoFiniteDiff(; fdtype = Val(:central)))
-    @test dae_jvp_cache(f, [1.0, 1.0], nothing, 0.0; autodiff = centered) !== nothing
 end

@@ -5,11 +5,7 @@ using SciMLOperators: MatrixOperator
 using LinearAlgebra: LinearAlgebra, I, Diagonal, SymTridiagonal, mul!
 using Random: Random
 import ForwardDiff
-using ADTypes: AutoForwardDiff, AutoFiniteDiff
-
-# Forward differences destabilize stiff DAEs through the matrix-free operator, so the
-# finite-difference tests use the centered stencil.
-const centered_fd = AutoFiniteDiff(; fdtype = Val(:central))
+using ADTypes: AutoForwardDiff, AutoFiniteDiff, AutoFiniteDifferences, AutoSparse
 using SciMLBase: DAEProblem, successful_retcode
 
 # https://github.com/SciML/OrdinaryDiffEq.jl/issues/1673
@@ -49,13 +45,11 @@ end
     )
     exact = [reduced.u[end]; sin(reduced.u[end][1])]
     @test reference.u[end] ≈ exact rtol = 1.0e-6
-    for autodiff in (AutoForwardDiff(), centered_fd)
-        sol = solve(prob, DFBDF(; autodiff, linsolve = KrylovJL_GMRES()); opts...)
-        @test successful_retcode(sol)
-        @test sol.stats.njacs == 0
-        @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-6
-        @test sol.u[end] ≈ exact rtol = 1.0e-6
-    end
+    sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); opts...)
+    @test successful_retcode(sol)
+    @test sol.stats.njacs == 0
+    @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-6
+    @test sol.u[end] ≈ exact rtol = 1.0e-6
 
     # User `precs` replace the error-weight preconditioner.
     linsolve = KrylovJL_GMRES(; precs = Returns((I, I)))
@@ -68,10 +62,10 @@ end
 # with no correction.
 @testset "Matrix-free DAE solve of a uniformly scaled residual" begin
     opts = (; abstol = 1.0e-8, reltol = 1.0e-8)
-    for s in (1.0, 1.0e-14, 1.0e-16), autodiff in (AutoForwardDiff(), centered_fd)
+    for s in (1.0, 1.0e-14, 1.0e-16)
         scaled! = (r, du, u, p, t) -> (@. r = s * (du + u); nothing)
         prob = DAEProblem(scaled!, -ones(4), ones(4), (0.0, 1.0))
-        sol = solve(prob, DFBDF(; autodiff, linsolve = KrylovJL_GMRES()); opts...)
+        sol = solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); opts...)
         @test successful_retcode(sol)
         @test sol.stats.njacs == 0
         @test sol.u[end] ≈ fill(exp(-1), 4) rtol = 1.0e-5
@@ -95,16 +89,14 @@ end
         manufactured!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false]
     )
     maxerr(sol) = maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t))
-    for autodiff in (AutoForwardDiff(), centered_fd)
-        alg = DFBDF(; autodiff, linsolve = KrylovJL_GMRES())
-        sol = solve(prob, alg; abstol = 1.0e-7, reltol = 1.0e-7)
-        @test successful_retcode(sol)
-        @test maxerr(sol) < 1.0e-6
-        # At this tolerance the step size collapses; the solve must not report `Success`
-        # with a wrong state.
-        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
-        @test !successful_retcode(sol) || maxerr(sol) < 1.0e-6
-    end
+    alg = DFBDF(; linsolve = KrylovJL_GMRES())
+    sol = solve(prob, alg; abstol = 1.0e-7, reltol = 1.0e-7)
+    @test successful_retcode(sol)
+    @test maxerr(sol) < 1.0e-6
+    # At this tolerance the step size collapses; the solve must not report `Success`
+    # with a wrong state.
+    sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+    @test !successful_retcode(sol) || maxerr(sol) < 1.0e-6
 end
 
 function swapped!(res, du, u, p, t)
@@ -162,12 +154,9 @@ end
 @testset "Vector reltol with a zero component" begin
     prob = DAEProblem(scaled_decay!, -[1.0, 2.0, 3.0], ones(3), (0.0, 1.0))
     exact = exp.(-[1.0, 2.0, 3.0])
-    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB()),
-            autodiff in (AutoForwardDiff(), centered_fd)
-        autodiff isa AutoFiniteDiff && linsolve isa LinearSolve.KrylovJL &&
-            nameof(linsolve.KrylovAlg) == :bicgstab! && continue
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB())
         sol = solve(
-            prob, DFBDF(; linsolve, autodiff); abstol = 1.0e-8, reltol = [0.0, 1.0e-7, 1.0e-7]
+            prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = [0.0, 1.0e-7, 1.0e-7]
         )
         @test successful_retcode(sol)
         @test sol.u[end] ≈ exact atol = 1.0e-6
@@ -223,8 +212,7 @@ end
     @test mul!(zeros(2), integrator.cache.nlsolver.cache.W, ones(2)) == ones(2)
 end
 
-# Forward differences destabilize the matrix-free operator on stiff DAEs, so finite
-# differences are limited to the centered stencil (issue #1673's Robertson DAE).
+# Issue #1673's Robertson DAE.
 function robertson!(r, du, u, p, t)
     r[1] = du[1] + 0.04u[1] - 1.0e4 * u[2] * u[3]
     r[2] = du[2] - 0.04u[1] + 1.0e4 * u[2] * u[3] + 3.0e7 * u[2]^2
@@ -238,27 +226,45 @@ end
         differential_vars = [true, true, false]
     )
     reference = solve(prob, DFBDF(); abstol = 1.0e-12, reltol = 1.0e-10)
-    supported = (
-        (KrylovJL_GMRES(), AutoForwardDiff()), (KrylovJL_FGMRES(), AutoForwardDiff()),
-        (KrylovJL_BICGSTAB(), AutoForwardDiff()),
-        (KrylovJL_GMRES(), centered_fd), (KrylovJL_FGMRES(), centered_fd),
-    )
-    for (linsolve, autodiff) in supported
-        sol = solve(prob, DFBDF(; linsolve, autodiff); abstol = 1.0e-9, reltol = 1.0e-6)
+    for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB())
+        sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-9, reltol = 1.0e-6)
         @test successful_retcode(sol)
         @test sol.t[end] == 1.0e5
         @test sol.stats.njacs == 0
         @test maximum(abs(sum(u) - 1) for u in sol.u) < 1.0e-5
         @test maximum(abs, sol.u[end] - reference.u[end]) < 1.0e-5
     end
-    unsupported = (
-        (KrylovJL_GMRES(), AutoFiniteDiff()), (KrylovJL_FGMRES(), AutoFiniteDiff()),
-        (KrylovJL_BICGSTAB(), AutoFiniteDiff()),
-        (KrylovJL_GMRES(), AutoFiniteDiff(; fdtype = Val(:complex))),
+end
+
+# A finite-difference product steps the whole state by one length, set by its norm. A
+# component of 1e9 made the step in `u[2]` about 6e3, and the centered stencil returned
+# `Success` with `u[2] ≈ 3e-9`.
+@testset "Finite differences are rejected on the matrix-free DAE path" begin
+    F! = (r, du, u, p, t) -> (r[1] = u[1] - 1.0e9; r[2] = u[2] + u[2]^3 - t; nothing)
+    prob = DAEProblem(F!, zeros(2), [1.0e9, 0.0], (0.0, 0.1); differential_vars = [false, false])
+    opts = (;
+        dt = 0.1, abstol = 1.0e-6, reltol = 1.0e-6, initializealg = SciMLBase.NoInit(),
     )
-    for (linsolve, autodiff) in unsupported
-        @test_throws ArgumentError init(prob, DFBDF(; linsolve, autodiff))
+    exact = 0.0990288524
+    central = AutoFiniteDiff(; fdtype = Val(:central))
+    finite_differences = (
+        central, AutoSparse(central), AutoFiniteDiff(),
+        AutoFiniteDiff(; fdtype = Val(:backward)), AutoFiniteDiff(; fdtype = Val(:complex)),
+        AutoFiniteDifferences(; fdm = nothing),
+    )
+    for alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+        for autodiff in finite_differences
+            @test_throws ArgumentError init(
+                prob, alg(; autodiff, linsolve = KrylovJL_GMRES()); opts...
+            )
+        end
+        sol = solve(prob, alg(; linsolve = KrylovJL_GMRES()); opts...)
+        @test successful_retcode(sol)
+        @test sol.u[end][2] ≈ exact rtol = 1.0e-6
     end
+    sol = solve(prob, DFBDF(; autodiff = central); opts...)
+    @test successful_retcode(sol)
+    @test sol.u[end][2] ≈ exact rtol = 1.0e-6
 end
 
 # Requires LinearSolve >= 5.19.1 (https://github.com/SciML/LinearSolve.jl/pull/1484), where
@@ -299,19 +305,20 @@ end
     @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-8
 end
 
-# Complex states are supported with centered finite differences (ForwardDiff cannot dual a
-# complex number, and throws).
+# ForwardDiff cannot dual a complex number and finite differences are rejected, so complex
+# states take the assembled Newton matrix.
 @testset "Complex states on the matrix-free DAE path" begin
     for T in (ComplexF64, ComplexF32)
         u0 = T[1 + 2im, 0.5 - 1im]
         prob = DAEProblem(decay!, -u0, u0, (real(T)(0), real(T)(1)))
-        sol = solve(
-            prob, DFBDF(; autodiff = centered_fd, linsolve = KrylovJL_GMRES());
-            abstol = 1.0e-6, reltol = 1.0e-6
-        )
-        @test successful_retcode(sol)
-        @test sol.u[end] ≈ u0 * exp(-1) rtol = (T == ComplexF64 ? 1.0e-6 : 1.0e-4)
+        central = AutoFiniteDiff(; fdtype = Val(:central))
         @test_throws ArgumentError solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()))
+        @test_throws ArgumentError init(
+            prob, DFBDF(; autodiff = central, linsolve = KrylovJL_GMRES())
+        )
+        sol = solve(prob, DFBDF(; autodiff = central); abstol = 1.0e-6, reltol = 1.0e-6)
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ u0 * exp(-1) rtol = (T == ComplexF64 ? 1.0e-5 : 1.0e-4)
     end
 end
 
@@ -382,38 +389,31 @@ end
 # the step size moves past the cutoff that schedules a `precs` refresh. It once kept the
 # first step's `cj` on a 10% step-size change.
 @testset "Matrix-free W takes the current BDF coefficient" begin
-    for autodiff in (AutoForwardDiff(), centered_fd)
-        prob = DAEProblem(decay!, [-1.0], [1.0], (0.0, 1.0))
-        integrator = init(
-            prob, DFBDF(; linsolve = KrylovJL_GMRES(), autodiff, max_order = Val(1));
-            dt = 1.0e-3, initializealg = SciMLBase.NoInit()
-        )
-        rtol = autodiff isa AutoFiniteDiff ? 1.0e-8 : 1.0e-12
-        for h in (1.0e-3, 1.1e-3)
-            set_proposed_dt!(integrator, h)
-            step!(integrator)
-            @test integrator.t - integrator.tprev ≈ h
-            W = integrator.cache.nlsolver.cache.W
-            @test only(mul!([0.0], W, [1.0])) ≈ 1 + 1 / (integrator.t - integrator.tprev) rtol = rtol
-        end
-        @test integrator.stats.njacs == 0
+    prob = DAEProblem(decay!, [-1.0], [1.0], (0.0, 1.0))
+    integrator = init(
+        prob, DFBDF(; linsolve = KrylovJL_GMRES(), max_order = Val(1));
+        dt = 1.0e-3, initializealg = SciMLBase.NoInit()
+    )
+    for h in (1.0e-3, 1.1e-3)
+        set_proposed_dt!(integrator, h)
+        step!(integrator)
+        @test integrator.t - integrator.tprev ≈ h
+        W = integrator.cache.nlsolver.cache.W
+        @test only(mul!([0.0], W, [1.0])) ≈ 1 + 1 / (integrator.t - integrator.tprev) rtol = 1.0e-12
     end
+    @test integrator.stats.njacs == 0
 end
 
-# A centered finite-difference product evaluates both perturbed points of each of its two
-# pushforwards; `stats.nf` once charged one evaluation per pushforward.
 @testset "stats.nf counts every residual evaluation of a matrix-free DAE step" begin
-    for autodiff in (AutoForwardDiff(), centered_fd)
-        calls = Ref(0)
-        counted!(r, du, u, p, t) = (calls[] += 1; @. r = du + u; nothing)
-        prob = DAEProblem(counted!, [-1.0], [1.0], (0.0, 1.0))
-        integrator = init(
-            prob, DFBDF(; linsolve = KrylovJL_GMRES(), autodiff); dt = 0.01,
-            initializealg = SciMLBase.NoInit()
-        )
-        calls₀, nf₀ = calls[], integrator.stats.nf
-        step!(integrator)
-        step!(integrator)
-        @test calls[] - calls₀ == integrator.stats.nf - nf₀
-    end
+    calls = Ref(0)
+    counted!(r, du, u, p, t) = (calls[] += 1; @. r = du + u; nothing)
+    prob = DAEProblem(counted!, [-1.0], [1.0], (0.0, 1.0))
+    integrator = init(
+        prob, DFBDF(; linsolve = KrylovJL_GMRES()); dt = 0.01,
+        initializealg = SciMLBase.NoInit()
+    )
+    calls₀, nf₀ = calls[], integrator.stats.nf
+    step!(integrator)
+    step!(integrator)
+    @test calls[] - calls₀ == integrator.stats.nf - nf₀
 end
