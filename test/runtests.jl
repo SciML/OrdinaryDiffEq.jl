@@ -202,6 +202,12 @@ function ad_ii()
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 
+function ad_iii()
+    is_APPVEYOR && return
+    activate_ad_env()
+    return @time @safetestset "Mooncake HVP Tests" include("AD/mooncake_hvp_tests.jl")
+end
+
 function odeinterface_group()
     # Don't run ODEInterface tests on prerelease
     (is_APPVEYOR || !isempty(VERSION.prerelease)) && return
@@ -325,6 +331,7 @@ end
                 "Downstream" => downstream_group,
                 "AD_I" => ad_i,
                 "AD_II" => ad_ii,
+                "AD_III" => ad_iii,
                 "ODEInterfaceRegression" => odeinterface_group,
                 "GPU" => gpu_group,
             ),
@@ -349,7 +356,7 @@ end
                 "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
-                "AD" => ["AD_I", "AD_II"],
+                "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.
             # sublibrary Pkg.test is done explicitly above; sublib_env/lib_dir
