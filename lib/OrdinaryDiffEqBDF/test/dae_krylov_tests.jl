@@ -503,23 +503,6 @@ end
             differential_vars = [false, false]
         )
     end
-    for (linsolve, autodiff) in supported
-        alg = DFBDF(; linsolve, autodiff)
-        prob = algebraic(rows!(1.0e20, 1.0))
-        @test_throws ErrorException solve(
-            prob, alg; dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit()
-        )
-        prob = algebraic(rows!(1.0e16, 1.0), Float64, 1.0)
-        @test_throws ErrorException solve(prob, alg; initializealg = SciMLBase.NoInit())
-        # Within the scale the norm resolves, the rows are solved.
-        prob = algebraic(rows!(1.0e4, 1.0), Float64, 1.0)
-        sol = solve(prob, alg; initializealg = SciMLBase.NoInit())
-        @test successful_retcode(sol)
-        @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-3
-    end
-
-    # Zero, subnormal and extreme row scales, complex states, Float32 and large weights
-    # (`abstol = 1e-8`): the solve may throw or fail, but never succeeds wrong.
     # The exact solution is `[1 + t, 1 + c t]`; an accepted solve must be within `atol` of it.
     function never_wrong(prob, alg, c, atol; kw...)
         sol = try
@@ -531,6 +514,31 @@ end
         successful_retcode(sol) || return true
         return maximum(maximum(abs, u .- [1 + t, 1 + c * t]) for (u, t) in zip(sol.u, sol.t)) <= atol
     end
+    for (linsolve, autodiff) in supported
+        alg = DFBDF(; linsolve, autodiff)
+        # BICGSTAB resolves row 2 with some BLAS kernels, and then it may succeed.
+        if linsolve === KrylovJL_BICGSTAB()
+            prob = algebraic(rows!(1.0e20, 1.0))
+            @test never_wrong(prob, alg, 1, 1.0e-3; dt = 0.1, adaptive = false)
+            prob = algebraic(rows!(1.0e16, 1.0), Float64, 1.0)
+            @test never_wrong(prob, alg, 1, 1.0e-2)
+        else
+            prob = algebraic(rows!(1.0e20, 1.0))
+            @test_throws ErrorException solve(
+                prob, alg; dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit()
+            )
+            prob = algebraic(rows!(1.0e16, 1.0), Float64, 1.0)
+            @test_throws ErrorException solve(prob, alg; initializealg = SciMLBase.NoInit())
+        end
+        # Within the scale the norm resolves, the rows are solved.
+        prob = algebraic(rows!(1.0e4, 1.0), Float64, 1.0)
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit())
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-3
+    end
+
+    # Zero, subnormal and extreme row scales, complex states, Float32 and large weights
+    # (`abstol = 1e-8`): the solve may throw or fail, but never succeeds wrong.
     cases = (
         (1.0e20, nextfloat(0.0), 10, Float64), (1.0e20, 1.0, 1, ComplexF64),
         (1.0f20, 1.0f0, 1, Float32), (1.0f10, 1.0f0, 1, Float32),

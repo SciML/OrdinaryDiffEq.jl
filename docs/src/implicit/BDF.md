@@ -115,7 +115,8 @@ needs more than one error tolerance, or has a size estimate that is zero, subnor
 finite, the solve throws an `ErrorException` that asks for a row-equilibrating `precs` or a
 factorization `linsolve`. So `F` above with one fixed `DFBDF`
 step of `0.1` from `u = [1, 1]`, and the adaptive solve at `1e16` over `(0, 1)` with the
-default tolerances, throw rather than return `Success` with `u₂` wrong.
+default tolerances, do not return `Success` with `u₂` wrong: they throw, or with
+`KrylovJL_BICGSTAB` on some BLAS kernels return the correct value.
 
 With a user `precs`, `Pl` is used as given and no row is checked, so rows of `Pl \ F` many
 orders of magnitude below the others can still return `Success` with a wrong algebraic
