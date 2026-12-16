@@ -43,6 +43,15 @@ end
 function do_newJ(integrator, alg, cache, repeat_step)::Bool # for FIRK
     integrator.iter <= 1 && return true
     repeat_step && return false
+    if cache isa AdaptiveRadauCache && !integrator.opts.adaptive
+        f = integrator.f
+        return !(
+            !integrator.derivative_discontinuity &&
+                f isa SciMLBase.ODEFunction && f.W_prototype === nothing &&
+                cache.J isa SciMLOperators.MatrixOperator && SciMLOperators.isconstant(cache.J) &&
+                SciMLOperators.isconstant(f.mass_matrix)
+        )
+    end
     first(islinearfunction(integrator)) && return false
     integrator.opts.adaptive || return true
     alg_can_repeat_jac(alg) || return true
@@ -185,6 +194,9 @@ function initialize!(integrator, cache::RadauIIA3ConstantCache)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
+    integrator.k[3] = zero(integrator.fsalfirst)
+    integrator.k[4] = zero(integrator.fsalfirst)
+    cache.cont1 = cache.cont2 = zero(integrator.u)
     return nothing
 end
 
@@ -195,15 +207,17 @@ function initialize!(integrator, cache::RadauIIA3Cache)
     integrator.k[2] = integrator.fsallast
     integrator.k[3] = zero(integrator.fsallast)
     integrator.k[4] = zero(integrator.fsallast)
+    recursivefill!(cache.cont1, false)
+    recursivefill!(cache.cont2, false)
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
         (; abstol, reltol) = integrator.opts
         if reltol isa Number
-            cache.rtol = reltol^(2 / 3) / 10
+            cache.rtol = reltol^(3 / 4) / 10
             cache.atol = cache.rtol * (abstol / reltol)
         else
-            @.. cache.rtol = reltol^(2 / 3) / 10
+            @.. cache.rtol = reltol^(3 / 4) / 10
             @.. cache.atol = cache.rtol * (abstol / reltol)
         end
     end
@@ -223,6 +237,7 @@ function initialize!(integrator, cache::RadauIIA5ConstantCache)
     integrator.k[3] = zero(integrator.fsalfirst)
     integrator.k[4] = zero(integrator.fsalfirst)
     integrator.k[5] = zero(integrator.fsalfirst)
+    cache.cont1 = cache.cont2 = cache.cont3 = zero(integrator.u)
     return nothing
 end
 
@@ -234,6 +249,9 @@ function initialize!(integrator, cache::RadauIIA5Cache)
     integrator.k[3] = zero(integrator.fsallast)
     integrator.k[4] = zero(integrator.fsallast)
     integrator.k[5] = zero(integrator.fsallast)
+    recursivefill!(cache.cont1, false)
+    recursivefill!(cache.cont2, false)
+    recursivefill!(cache.cont3, false)
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
@@ -264,6 +282,7 @@ function initialize!(integrator, cache::RadauIIA9ConstantCache)
     integrator.k[5] = zero(integrator.fsalfirst)
     integrator.k[6] = zero(integrator.fsalfirst)
     integrator.k[7] = zero(integrator.fsalfirst)
+    cache.cont1 = cache.cont2 = cache.cont3 = cache.cont4 = cache.cont5 = zero(integrator.u)
     return nothing
 end
 
@@ -277,6 +296,9 @@ function initialize!(integrator, cache::RadauIIA9Cache)
     integrator.k[5] = similar(integrator.fsallast)
     integrator.k[6] = similar(integrator.fsallast)
     integrator.k[7] = similar(integrator.fsallast)
+    for c in (cache.cont1, cache.cont2, cache.cont3, cache.cont4, cache.cont5)
+        recursivefill!(c, false)
+    end
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
@@ -314,6 +336,7 @@ function initialize!(integrator, cache::AdaptiveRadauConstantCache)
     integrator.k[2] = integrator.fsallast
     for i in 3:(max_stages + 2)
         integrator.k[i] = zero(integrator.fsallast)
+        cache.cont[i - 2] = zero(integrator.u)
     end
     return nothing
 end
@@ -330,6 +353,7 @@ function initialize!(integrator, cache::AdaptiveRadauCache)
     # before anything has written them
     for i in 3:(max_stages + 2)
         integrator.k[i] = zero(integrator.fsallast)
+        recursivefill!(cache.cont[i - 2], false)
     end
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -362,11 +386,12 @@ end
         w2 = @.. uzero
         integrator.k[3] = uzero
         integrator.k[4] = uzero
+        cache.cont1 = cache.cont2 = uzero
     else
         c2′ = dt / cache.dtprev
         c1′ = c1 * c2′
-        k3 = (integrator.k[3] - integrator.k[4]) / c1m1
-        k4 = k3 - (integrator.k[3] / c1)
+        k3 = (cache.cont1 - cache.cont2) / c1m1
+        k4 = k3 - (cache.cont1 / c1)
         z1 = @.. c1′ * (k3 + (c1′ - c1m1) * k4)
         z2 = @.. c2′ * (k3 + (c2′ - c1m1) * k4)
         w1 = @.. TI11 * z1 + TI12 * z2
@@ -466,12 +491,13 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] = z1
+    integrator.k[4] = z2
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-        end
+        cache.cont1 = z1
+        cache.cont2 = z2
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -516,11 +542,13 @@ end
         @.. w2 = uzero
         @.. integrator.k[3] = uzero
         @.. integrator.k[4] = uzero
+        @.. cache.cont1 = uzero
+        @.. cache.cont2 = uzero
     else
         c2′ = dt / cache.dtprev
         c1′ = c1 * c2′
-        k3 = (integrator.k[3] - integrator.k[4]) / c1m1
-        k4 = k3 - (integrator.k[3] / c1)
+        k3 = (cache.cont1 - cache.cont2) / c1m1
+        k4 = k3 - (cache.cont1 / c1)
         @.. z1 = c1′ * (k3 + (c1′ - c1m1) * k4)
         @.. z2 = c2′ * (k3 + (c2′ - c1m1) * k4)
         @.. w1 = TI11 * z1 + TI12 * z2
@@ -648,12 +676,13 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] .= z1
+    integrator.k[4] .= z2
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-        end
+        @.. cache.cont1 = z1
+        @.. cache.cont2 = z2
     end
 
     f(fsallast, u, p, t + dt)
@@ -707,13 +736,14 @@ end
         integrator.k[3] = uzero
         integrator.k[4] = uzero
         integrator.k[5] = uzero
+        cache.cont1 = cache.cont2 = cache.cont3 = uzero
     else
         c3′ = dt / cache.dtprev
         c1′ = c1 * c3′
         c2′ = c2 * c3′
-        z1 = integrator.k[3]
-        z2 = integrator.k[4]
-        z3 = integrator.k[5]
+        z1 = cache.cont1
+        z2 = cache.cont2
+        z3 = cache.cont3
         k1 = (z2 - z3) / c2m1 #first derivative on [c2, 1]
         tmp = (z1 - z2) / c1mc2 #first derivative on [c1, c2]
         k2 = (tmp - k1) / c1m1 #second derivative on [c1, 1]
@@ -852,13 +882,15 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] = z1
+    integrator.k[4] = z2
+    integrator.k[5] = z3
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-            integrator.k[5] = z3
-        end
+        cache.cont1 = z1
+        cache.cont2 = z2
+        cache.cont3 = z3
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -917,13 +949,16 @@ end
         @.. integrator.k[3] = uzero
         @.. integrator.k[4] = uzero
         @.. integrator.k[5] = uzero
+        @.. cache.cont1 = uzero
+        @.. cache.cont2 = uzero
+        @.. cache.cont3 = uzero
     else
         c3′ = dt / cache.dtprev
         c1′ = c1 * c3′
         c2′ = c2 * c3′
-        @.. z1 = integrator.k[3]
-        @.. z2 = integrator.k[4]
-        @.. z3 = integrator.k[5]
+        @.. z1 = cache.cont1
+        @.. z2 = cache.cont2
+        @.. z3 = cache.cont3
         @.. k1 = (z2 - z3) / c2m1 #first derivative on [c2, 1]
         @.. tmp = (z1 - z2) / c1mc2 #first derivative on [c1, c2]
         @.. k2 = (tmp - k1) / c1m1 #second derivative on [c1, 1]
@@ -1132,13 +1167,15 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] .= z1
+    integrator.k[4] .= z2
+    integrator.k[5] .= z3
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-            integrator.k[5] .= z3
-        end
+        @.. cache.cont1 = z1
+        @.. cache.cont2 = z2
+        @.. cache.cont3 = z3
     end
 
     f(fsallast, u, p, t + dt)
@@ -1212,17 +1249,18 @@ end
         integrator.k[5] = map(zero, u)
         integrator.k[6] = map(zero, u)
         integrator.k[7] = map(zero, u)
+        cache.cont1 = cache.cont2 = cache.cont3 = cache.cont4 = cache.cont5 = map(zero, u)
     else
         c5′ = dt / cache.dtprev
         c1′ = c1 * c5′
         c2′ = c2 * c5′
         c3′ = c3 * c5′
         c4′ = c4 * c5′
-        z1 = integrator.k[3]
-        z2 = integrator.k[4]
-        z3 = integrator.k[5]
-        z4 = integrator.k[6]
-        z5 = integrator.k[7]
+        z1 = cache.cont1
+        z2 = cache.cont2
+        z3 = cache.cont3
+        z4 = cache.cont4
+        z5 = cache.cont5
         k3 = @.. (z4 - z5) / c4m1 # first derivative on [c4, 1]
         tmp1 = @.. (z3 - z4) / c3mc4 # first derivative on [c3, c4]
         k4 = @.. (tmp1 - k3) / c3m1 # second derivative on [c3, 1]
@@ -1429,15 +1467,19 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] = z1
+    integrator.k[4] = z2
+    integrator.k[5] = z3
+    integrator.k[6] = z4
+    integrator.k[7] = z5
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] = z1
-            integrator.k[4] = z2
-            integrator.k[5] = z3
-            integrator.k[6] = z4
-            integrator.k[7] = z5
-        end
+        cache.cont1 = z1
+        cache.cont2 = z2
+        cache.cont3 = z3
+        cache.cont4 = z4
+        cache.cont5 = z5
     end
 
     integrator.fsallast = f(u, p, t + dt)
@@ -1521,17 +1563,20 @@ end
         integrator.k[5] = map(zero, u)
         integrator.k[6] = map(zero, u)
         integrator.k[7] = map(zero, u)
+        for c in (cache.cont1, cache.cont2, cache.cont3, cache.cont4, cache.cont5)
+            @.. c = uzero
+        end
     else
         c5′ = dt / cache.dtprev
         c1′ = c1 * c5′
         c2′ = c2 * c5′
         c3′ = c3 * c5′
         c4′ = c4 * c5′
-        @.. z1 = integrator.k[3]
-        @.. z2 = integrator.k[4]
-        @.. z3 = integrator.k[5]
-        @.. z4 = integrator.k[6]
-        @.. z5 = integrator.k[7]
+        @.. z1 = cache.cont1
+        @.. z2 = cache.cont2
+        @.. z3 = cache.cont3
+        @.. z4 = cache.cont4
+        @.. z5 = cache.cont5
         @.. k1 = (z4 - z5) / c4m1 # first derivative on [c4, 1]
         @.. tmp = (z3 - z4) / c3mc4 # first derivative on [c3, c4]
         @.. k2 = (tmp - k1) / c3m1 # second derivative on [c3, 1]
@@ -1834,15 +1879,19 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    integrator.k[3] .= z1
+    integrator.k[4] .= z2
+    integrator.k[5] .= z3
+    integrator.k[6] .= z4
+    integrator.k[7] .= z5
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            integrator.k[3] .= z1
-            integrator.k[4] .= z2
-            integrator.k[5] .= z3
-            integrator.k[6] .= z4
-            integrator.k[7] .= z5
-        end
+        @.. cache.cont1 = z1
+        @.. cache.cont2 = z2
+        @.. cache.cont3 = z3
+        @.. cache.cont4 = z4
+        @.. cache.cont5 = z5
     end
 
     f(fsallast, u, p, t + dt)
@@ -1902,6 +1951,7 @@ end
             z[i] = @.. map(zero, u)
             w[i] = @.. map(zero, u)
             integrator.k[i + 2] = map(zero, u)
+            cache.cont[i] = map(zero, u)
         end
     else
         c_prime = Vector{typeof(dt)}(undef, num_stages) #time stepping
@@ -1910,10 +1960,10 @@ end
         cmax = tabs[end].c
         for i in 1:num_stages
             weight = _stage_weight(cmax, 1, c[i])
-            z[i] = @.. weight * integrator.k[3]
+            z[i] = @.. weight * cache.cont[1]
             for j in 2:length(cmax)
                 weight = _stage_weight(cmax, j, c[i])
-                z[i] = @.. z[i] + weight * integrator.k[j + 2]
+                z[i] = @.. z[i] + weight * cache.cont[j]
             end
         end
         derivatives[1, 1] = @.. z[1] / c[1]
@@ -2107,19 +2157,21 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    cmax = tabs[end].c
+    for j in eachindex(cmax)
+        weight = _stage_weight(c, 1, cmax[j])
+        kj = @.. weight * z[1]
+        for i in 2:num_stages
+            weight = _stage_weight(c, i, cmax[j])
+            kj = @.. kj + weight * z[i]
+        end
+        integrator.k[j + 2] = kj
+    end
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            cmax = tabs[end].c
-            for j in eachindex(cmax)
-                weight = _stage_weight(c, 1, cmax[j])
-                kj = @.. weight * z[1]
-                for i in 2:num_stages
-                    weight = _stage_weight(c, i, cmax[j])
-                    kj = @.. kj + weight * z[i]
-                end
-                integrator.k[j + 2] = kj
-            end
+        for j in eachindex(cmax)
+            cache.cont[j] = integrator.k[j + 2]
         end
     end
 
@@ -2168,11 +2220,20 @@ end
     end
     (; rtol, atol) = cache
 
-    (new_jac = do_newJ(integrator, alg, cache, repeat_step)) &&
-        (firk_new_J!(J, W1, integrator, cache, W2); cache.W_γdt = dt; cache.jage = 0)
-    new_W = do_newW(integrator, alg, new_jac, cache.W_γdt)
-    new_W && (cache.W_γdt = dt)
-    if is_lazy_W(W1)
+    new_jac = do_newJ(integrator, alg, cache, repeat_step)
+    if new_jac
+        firk_new_J!(J, W1, integrator, cache, W2)
+        cache.jage = 0
+    end
+    lazy_W = is_lazy_W(W1)
+    # Fixed-step stage preconditioners must follow shifts when a tstop changes dt.
+    new_W = cache.W_index != index || (!adaptive && lazy_W && dt != cache.W_γdt) ||
+        do_newW(integrator, alg, new_jac, cache.W_γdt)
+    if new_W
+        cache.W_γdt = dt
+        cache.W_index = index
+    end
+    if lazy_W
         set_W_gamma!(W1, γdt)
         for i in 1:((num_stages - 1) ÷ 2)
             set_W_gamma!(W2[i], αdt[i] + βdt[i] * im)
@@ -2202,15 +2263,16 @@ end
             @.. z[i] = map(zero, u)
             @.. w[i] = map(zero, u)
             integrator.k[i + 2] = map(zero, u)
+            @.. cache.cont[i] = map(zero, u)
         end
     else
         cmax = tabs[end].c
         for i in 1:num_stages
             weight = _stage_weight(cmax, 1, c[i])
-            @.. z[i] = weight * integrator.k[3]
+            @.. z[i] = weight * cache.cont[1]
             for j in 2:length(cmax)
                 weight = _stage_weight(cmax, j, c[i])
-                @.. z[i] += weight * integrator.k[j + 2]
+                @.. z[i] += weight * cache.cont[j]
             end
         end
         @.. derivatives[1, 1] = z[1] / c[1]
@@ -2480,18 +2542,20 @@ end
         end
     end
 
+    # dense output, also of a rejected step; the next initial guess reads `cont`
+    cmax = tabs[end].c
+    for j in eachindex(cmax)
+        weight = _stage_weight(c, 1, cmax[j])
+        @.. integrator.k[j + 2] = weight * z[1]
+        for i in 2:num_stages
+            weight = _stage_weight(c, i, cmax[j])
+            @.. integrator.k[j + 2] += weight * z[i]
+        end
+    end
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            cmax = tabs[end].c
-            for j in eachindex(cmax)
-                weight = _stage_weight(c, 1, cmax[j])
-                @.. integrator.k[j + 2] = weight * z[1]
-                for i in 2:num_stages
-                    weight = _stage_weight(c, i, cmax[j])
-                    @.. integrator.k[j + 2] += weight * z[i]
-                end
-            end
+        for j in eachindex(cmax)
+            @.. cache.cont[j] = integrator.k[j + 2]
         end
     end
 
@@ -2732,10 +2796,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            for i in 1:num_stages
-                integrator.k[i + 2] = z[i]
-            end
+        for i in 1:num_stages
+            integrator.k[i + 2] = z[i]
         end
     end
 
@@ -2924,10 +2986,8 @@ end
 
     if OrdinaryDiffEqCore.get_EEst(integrator) <= oneunit(OrdinaryDiffEqCore.get_EEst(integrator))
         cache.dtprev = dt
-        if alg.extrapolant != :constant
-            for i in 1:num_stages
-                integrator.k[i + 2] .= z[i]
-            end
+        for i in 1:num_stages
+            integrator.k[i + 2] .= z[i]
         end
     end
 

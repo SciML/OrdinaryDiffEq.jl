@@ -30,7 +30,8 @@ end
 
 function decay!(du, u, p, t)
     du[1] = -u[1]
-    return du[2] = -2u[2]
+    du[2] = -2u[2]
+    return
 end
 
 function decay(u, p, t)
@@ -122,7 +123,8 @@ end
     tspan = (0.0u"s", 1.0u"s")
     function decay_unitful!(du, u, p, t)
         du[1] = -u[1] / 1u"s"
-        return du[2] = -2u[2] / 1u"s"
+        du[2] = -2u[2] / 1u"s"
+        return
     end
     prob = ODEProblem(decay_unitful!, u0, tspan)
     # Expected defaults for this problem (vector Quantity{Float64} in meters).
@@ -143,7 +145,8 @@ end
     # index-1 semi-explicit DAE: u' = -u, 0 = u - v
     function f!(out, du, u, p, t)
         out[1] = du[1] + u[1]
-        return out[2] = u[1] - u[2]
+        out[2] = u[1] - u[2]
+        return
     end
     u0 = Float32[1, 1]
     du0 = Float32[-1, 0]
