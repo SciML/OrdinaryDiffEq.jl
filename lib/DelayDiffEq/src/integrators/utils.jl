@@ -8,11 +8,12 @@ values and interpolation data with the current values and a full set of interpol
 function advance_or_update_ode_integrator!(integrator, always_calc_begin = false)
     ode_integrator = integrator.integrator
 
-    return if ode_integrator.t != integrator.t + integrator.dt
+    if ode_integrator.t != integrator.t + integrator.dt
         advance_ode_integrator!(integrator, always_calc_begin)
     else
         update_ode_integrator!(integrator, always_calc_begin)
     end
+    return
 end
 
 # Helper function to get the current cache from composite algorithm caches
@@ -71,9 +72,7 @@ function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = 
             true, true
         )
     end
-    @inbounds for i in 1:length(k)
-        copyat_or_push!(ode_integrator.k, i, k[i])
-    end
+    copyto_ode_k!(ode_integrator, k)
 
     # move ODE integrator to interval [t, t+dt]
     ode_integrator.t = t + dt
@@ -165,9 +164,19 @@ function move_back_ode_integrator!(integrator::DDEIntegrator)
     # constant extrapolation is used (and interpolation data of solution at initial
     # time point is not complete!)
     if length(sol.t) > 1
-        recursivecopy!(ode_integrator.k, sol.k[end])
+        copyto_ode_k!(ode_integrator, sol.k[end])
+        iscomposite(integrator.alg) && (ode_integrator.cache.current = sol.alg_choice[end])
     end
 
+    return nothing
+end
+
+# A composite algorithm can switch to a method with fewer interpolation entries.
+function copyto_ode_k!(ode_integrator, k)
+    length(ode_integrator.k) > length(k) && resize!(ode_integrator.k, length(k))
+    @inbounds for i in 1:length(k)
+        copyat_or_push!(ode_integrator.k, i, k[i])
+    end
     return nothing
 end
 
@@ -287,9 +296,12 @@ function add_next_discontinuities!(integrator, order, t = integrator.t)
         maxlag = integrator.tdir * (integrator.sol.prob.tspan[end] - t)
 
         for lag in constant_lags
-            if integrator.tdir * lag < maxlag
+            # a zero lag maps a discontinuity onto itself
+            if !iszero(lag) && integrator.tdir * lag < maxlag
                 # calculate discontinuity and add it to heap of discontinuities and time stops
-                d = Discontinuity(integrator.tdir * (t + lag), next_order)
+                d = eltype(integrator.d_discontinuities_propagated)(
+                    integrator.tdir * (t + lag), next_order
+                )
                 push!(integrator.d_discontinuities_propagated, d)
                 push!(integrator.tstops_propagated, d.t)
             end

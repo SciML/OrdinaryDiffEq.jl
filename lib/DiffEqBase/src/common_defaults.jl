@@ -14,8 +14,20 @@ end
 function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractVectorOfArray)
     return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.u, init = zero(real(value(eltype(x)))))
 end
+
+@generated function _partition_mapreduce(f, op, xs::T, init) where {T <: Tuple}
+    N = length(T.parameters)
+    expr = :(init)
+    for i in 1:N
+        expr = :(op($expr, f(xs[$i])))
+    end
+    return expr
+end
+
 function UNITLESS_ABS2(x::RecursiveArrayTools.ArrayPartition)
-    return mapreduce(UNITLESS_ABS2, abs2_and_sum, x.x, init = zero(real(value(eltype(x)))))
+    return _partition_mapreduce(
+        UNITLESS_ABS2, abs2_and_sum, x.x, zero(real(value(eltype(x))))
+    )
 end
 
 function UNITLESS_ABS2(x::RecursiveArrayTools.AbstractRaggedVectorOfArray)
@@ -30,9 +42,8 @@ function UNITLESS_ABS2(f::F, x::AbstractArray) where {F}
     )
 end
 function UNITLESS_ABS2(f::F, x::RecursiveArrayTools.ArrayPartition) where {F}
-    return mapreduce(
-        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x;
-        init = zero(real(value(eltype(x))))
+    return _partition_mapreduce(
+        UNITLESS_ABS2 ∘ f, abs2_and_sum, x.x, zero(real(value(eltype(x))))
     )
 end
 
@@ -66,6 +77,14 @@ function ODE_DEFAULT_NORM(f::F, u::Union{AbstractFloat, Complex}, t) where {F}
     return @fastmath abs(f(u))
 end
 
+function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: AbstractFloat}
+    x = zero(T)
+    @inbounds @simd for ui in u
+        x += abs2(ui)
+    end
+    return sqrt(x / max(length(u), 1))
+end
+
 function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: Union{AbstractFloat, Complex}}
     x = zero(T)
     @inbounds @fastmath for ui in u
@@ -97,6 +116,12 @@ function ODE_DEFAULT_NORM(
         x += abs2(f(ui))
     end
     return Base.FastMath.sqrt_fast(real(x) / max(length(u), 1))
+end
+
+function ODE_DEFAULT_NORM(
+        u::StaticArraysCore.StaticArray{<:Tuple, T}, t
+    ) where {T <: AbstractFloat}
+    return sqrt(sum(abs2, u) / max(length(u), 1))
 end
 
 function ODE_DEFAULT_NORM(
