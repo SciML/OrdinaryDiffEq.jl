@@ -7,7 +7,7 @@ using LinearAlgebra: Symmetric, cholesky
 using LineSearches
 using Test
 
-using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego
+using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego, prob_ode_vanderpol_stiff
 
 for prob in (prob_ode_lorenz, prob_ode_orego)
     sol1 = solve(prob, Trapezoid(), reltol = 1.0e-12, abstol = 1.0e-12)
@@ -19,6 +19,46 @@ for prob in (prob_ode_lorenz, prob_ode_orego)
     @test sol2.retcode == SciMLBase.ReturnCode.Success
     @test sol2.t[end] == last(prob.tspan)
     @test sol2.stats.nf <= sol1.stats.nf + 20
+end
+
+@testset "line search on stiff problems" begin
+    for prob in (prob_ode_orego, prob_ode_vanderpol_stiff), alg in (Trapezoid, TRBDF2, KenCarp4)
+        tols = (; reltol = 1.0e-8, abstol = 1.0e-10)
+        reference = solve(prob, alg(); tols...)
+        sol = solve(prob, alg(nlsolve = NLNewton(relax = BackTracking())); tols...)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-2
+        @test sol.stats.naccept <= 1.05 * reference.stats.naccept
+    end
+end
+
+@testset "line search slope and search direction" begin
+    rhs!(du, u, p, t) = (du[1] = -50 * (u[1] - cos(t)); nothing)
+    slopes = Tuple{Float64, Float64}[]
+    function recording_search(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+        push!(slopes, (ϕ0, dϕ0))
+        return BackTracking()(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
+    end
+    function solve_with(linesearch, jacobian)
+        jac!(J, u, p, t) = (J[1, 1] = jacobian; nothing)
+        prob = ODEProblem(ODEFunction(rhs!; jac = jac!), [1.5], (0.0, 1.0))
+        return solve(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = linesearch));
+            dt = 0.1, adaptive = false, reltol = 1.0e-5, abstol = 1.0e-5
+        )
+    end
+
+    reference = solve_with(nothing, -50.0)
+    for linesearch in (recording_search, HagerZhang())
+        sol = solve_with(linesearch, -50.0)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ reference.u[end] rtol = 1.0e-5
+    end
+    @test !isempty(slopes)
+    @test all(((ϕ0, dϕ0),) -> dϕ0 == -ϕ0 < 0, slopes)
+
+    # The residual grows along this direction, so the search shrinks the step to nothing.
+    @test solve_with(BackTracking(), 50.0).retcode == SciMLBase.ReturnCode.ConvergenceFailure
 end
 
 
