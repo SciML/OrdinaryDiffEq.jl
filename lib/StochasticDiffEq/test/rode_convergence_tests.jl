@@ -579,6 +579,18 @@ end
     end
 end
 
+@testset "RandomTaylor respects the time scale of quadratic decay" begin
+    decay(u, rate, t, W) = -rate * u^2
+    decay!(du, u, rate, t, W) = (du[1] = decay(u[1], rate, t, W))
+    for order in (5 // 2, 3), (rhs, u0, inplace) in ((decay, 1.0, false), (decay!, [1.0], true))
+        for rate in (1.0, 2.0^20)
+            grid = collect(range(0.0, 1 / rate; length = 129))
+            sol = grid_solution(rhs, u0, RandomTaylor(; order), grid, zero(grid), 32; inplace, p = rate)
+            @test abs(only(sol.u[end]) - 0.5) < 2 / 32^3
+        end
+    end
+end
+
 @testset "RandomTaylor on a smooth path with holder = 1" begin
     path = [cos(3s) / 2 for s in COARSE_GRID]
     exact = decay_exact(COARSE_GRID, path)

@@ -151,8 +151,8 @@ matching coefficient, built from derivatives of the right-hand side of order ``a
 the noise argument and ``i - 1`` nested derivatives in the state. The integrals are
 computed exactly for the piecewise linear path through the grid points. The derivatives
 are replaced by finite differences of `f`, central in the noise argument with spacing
-`abs(dt)^holder` and one-sided in the state with all points inside the step, so only
-evaluations of `f` are needed. `f` may depend on `t`.
+`abs(dt)^holder` and one-sided in the state, so only evaluations of `f` are needed.
+`f` may depend on `t`; nested differences can evaluate it beyond the step endpoint.
 
 ## Method Properties
 
