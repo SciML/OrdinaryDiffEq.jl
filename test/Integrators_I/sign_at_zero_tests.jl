@@ -6,7 +6,8 @@ import DiffEqBase
 # Without a hook, a condition that is exactly 0 has a sign of 0, and a sign of 0 never starts
 # an event. So a crossing that starts from exactly 0 is not detected. Each case below asserts
 # the miss without the hook (today's behaviour, which stays the default) and the detection
-# with the hook.
+# with the hook. The hook gives the sign of every value within the callback's `abstol` of 0
+# (the zero band), not only of an exact zero; case 8 needs the band.
 
 const ALGS = (Tsit5(), Rodas5P())
 const KINDS = (:cc, :vcc)
@@ -363,6 +364,47 @@ end
     @test sol.u[end][4] ≈ V atol = 1.0e-8
     @test minimum(u -> gap_wall(u, 0.0, nothing), sol.u) ≥ -1.0e-12
     @test minimum(u -> gap_blocks(u, 0.0, nothing), sol.u) ≥ -1.0e-12
+end
+
+@testset "Case 8: a value held near zero after a LeftRootFind event, $kind, $(nameof(typeof(alg)))" for kind in KINDS, alg in ALGS
+    # A speed v moves down (v' = -1) and crosses 0 at t = 0.7. The downcrossing makes it stick
+    # (v' = 0), so v keeps the value that LeftRootFind left: not 0, but a tiny value on the
+    # side it came from. A time event at t = 2 drives it up (v' = 1). The hook returns the
+    # side that the last event gave, so that the departure is an upcrossing at t = 2. The
+    # held value is in the zero band (within the callback's `abstol` of 0), where the hook
+    # gives the sign; an exactly-zero rule would read the tiny value as positive and miss it.
+    # p = [mode, side]: mode 0 moving down, 1 stuck, 2 driven up.
+    f!(du, u, p, t) = (du[1] = p[1] == 0 ? -1.0 : p[1] == 1 ? 0.0 : 1.0; nothing)
+    function run(hook)
+        downs, ups = Float64[], Float64[]
+        down!(integrator) = (push!(downs, integrator.t); integrator.p .= (1.0, -1.0))
+        up!(integrator) = (push!(ups, integrator.t); integrator.p[2] = 1.0)
+        cb = make_callback(
+            kind, (u, t, integrator) -> u[1], up!, down!; hook,
+            rootfind = SciMLBase.LeftRootFind
+        )
+        drive = DiscreteCallback((u, t, integrator) -> t == 2.0, integrator -> (integrator.p[1] = 2.0))
+        prob = ODEProblem(f!, [0.7], (0.0, 3.0), [0.0, 1.0])
+        sol = solve(prob, alg; callback = CallbackSet(cb, drive), tstops = [2.0], TOL...)
+        return sol, downs, ups
+    end
+    side(u, t, integrator) = integrator.p[2]
+
+    sol, downs, ups = run(nothing)
+    @test SciMLBase.successful_retcode(sol)
+    @test length(downs) == 1
+    held = sol(1.5)[1]
+    @test 0 < held <= 10eps()                         # not 0, but in the zero band
+    @test isempty(ups)                                # missed: the held value reads as positive
+
+    sol, downs, ups = run(side)
+    @test SciMLBase.successful_retcode(sol)
+    @test length(downs) == 1
+    @test downs[1] ≈ 0.7 atol = 1.0e-12
+    @test 0 < abs(sol(1.5)[1]) <= 10eps()
+    @test length(ups) == 1
+    @test ups[1] ≈ 2.0 atol = 1.0e-12
+    @test sol.u[end][1] ≈ 1.0 atol = 1.0e-10
 end
 
 @testset "Hook that breaks the contract does not loop, $(nameof(typeof(alg)))" for alg in ALGS

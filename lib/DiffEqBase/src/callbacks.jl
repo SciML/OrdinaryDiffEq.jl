@@ -209,33 +209,41 @@ function _sign_from_hook(state, integrator, callback, abst, idx...)
     return sign(hook(state, abst, integrator, idx...))
 end
 
+# The zero band: at the sample points of event detection (the step ends and the
+# interpolation points), the hook gives the sign of every condition value within
+# `callback.abstol` of zero, not only of an exact zero. The root search does not use it.
+@inline _in_zero_band(callback, c) = abs(c) <= callback.abstol
+
 """
     _sign_at(integrator, callback, abst, c[, idx])
 
 Return the sign of the condition value `c` that was evaluated at `abst`. With a
-`sign_at_zero` hook, an exactly-zero `c` takes the sign that the hook returns.
+`sign_at_zero` hook, a `c` within `callback.abstol` of zero takes the sign that the hook
+returns, unless the hook returns `0`.
 """
 @inline function _sign_at(integrator, callback, abst, c, idx...)
-    (_sign_at_zero(callback) === nothing || !iszero(c)) && return sign(c)
+    (_sign_at_zero(callback) === nothing || !_in_zero_band(callback, c)) && return sign(c)
     return _hook_sign(integrator, callback, abst, c, idx...)
 end
-# Out of line, so that the inlined `_sign_at` is only the `iszero` test in the common case
+# Out of line, so that the inlined `_sign_at` is only the band test in the common case
 @noinline function _hook_sign(integrator, callback, abst, c, idx...)
-    return oftype(sign(c), _call_sign_hook(integrator, callback, abst, idx...))
+    s = _call_sign_hook(integrator, callback, abst, idx...)
+    return iszero(s) ? sign(c) : oftype(sign(c), s)
 end
 
 """
     _signs_at_zero!(signs, conditions, integrator, callback, abst)
 
-For a `VectorContinuousCallback`, give each exactly-zero entry of `conditions` the sign that
-the hook returns, in `signs`. Return `true` if the callback has a hook and an entry of
-`conditions` is exactly zero (only then can `signs` differ from `sign.(conditions)`).
+For a `VectorContinuousCallback`, give each entry of `conditions` within `callback.abstol` of
+zero the sign that the hook returns (unless it is `0`), in `signs`. Return `true` if the
+callback has a hook and an entry of `conditions` is in that band (only then can `signs` differ
+from `sign.(conditions)`).
 """
 function _signs_at_zero!(signs, conditions, integrator, callback, abst)
     _sign_at_zero(callback) === nothing && return false
     first_zero = 0
     for idx in 1:(callback.len)
-        if iszero(ArrayInterface.allowed_getindex(conditions, idx))
+        if _in_zero_band(callback, ArrayInterface.allowed_getindex(conditions, idx))
             first_zero = idx
             break
         end
@@ -245,9 +253,9 @@ function _signs_at_zero!(signs, conditions, integrator, callback, abst)
     state = _callback_state(integrator, callback, abst)
     for idx in first_zero:(callback.len)
         c = ArrayInterface.allowed_getindex(conditions, idx)
-        iszero(c) || continue
+        _in_zero_band(callback, c) || continue
         s = _sign_from_hook(state, integrator, callback, abst, idx)
-        ArrayInterface.allowed_setindex!(signs, oftype(sign(c), s), idx)
+        iszero(s) || ArrayInterface.allowed_setindex!(signs, oftype(sign(c), s), idx)
     end
     return true
 end
@@ -289,15 +297,19 @@ end
 
 Return the value that the root finder gets for the condition value `c` at `abst`. With a
 hook, the value at the bracket start `start_t` has the sign `start_sign` (for a
-`VectorContinuousCallback`, the vector of signs, read at `idx`), and an exactly-zero
-value elsewhere has the sign that the hook returns, both as `±floatmin`. The root is then the
-time where the condition leaves the side that the hook gave, not the bracket start. Without a
-hook, return `c`.
+`VectorContinuousCallback`, the vector of signs, read at `idx`), and an exactly-zero value
+elsewhere has the sign that the hook returns, both as `±floatmin`. The root is then the time
+where the condition leaves the side that the hook gave, not the bracket start. The zero band
+of `_sign_at` does not apply here: a value near zero keeps its own sign, so that the root is
+where the condition crosses zero. Without a hook, return `c`.
 """
 function _root_value(integrator, callback, abst, c, start_t, start_sign, idx...)
     _sign_at_zero(callback) === nothing && return c
-    s = abst == start_t ? _start_sign(start_sign, idx...) :
-        _sign_at(integrator, callback, abst, c, idx...)
+    s = if abst == start_t
+        _start_sign(start_sign, idx...)
+    else
+        iszero(c) ? _hook_sign(integrator, callback, abst, c, idx...) : sign(c)
+    end
     sign(c) == s && return c
     return oftype(c, s * floatmin(typeof(value(c))))
 end
@@ -780,7 +792,7 @@ function check_event_occurrence_upto(integrator, callback::VectorContinuousCallb
     @. top_sign = sign(top_condition)
     if _signs_at_zero!(top_sign, top_condition, integrator, callback, top_t)
         # `findall_events!` reads `top_condition`; give it the signs, which hold the hook's
-        # sign where the condition is exactly zero.
+        # sign where the condition is in the zero band.
         copyto!(top_condition, top_sign)
     end
 
