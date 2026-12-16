@@ -1,4 +1,6 @@
 using OrdinaryDiffEqFIRK, Test
+using ForwardDiff: derivative
+using LinearAlgebra: Diagonal, I
 using SciMLBase: successful_retcode
 
 @testset "FIRK Newton convergence with a stale contraction estimate" begin
@@ -155,5 +157,50 @@ end
         @test sol_dom.stats.nreject > 0
         @test 0.2 in sol_dom.t
         @test isapprox(sol_dom.u[end][1], exp(-10.0); rtol = 1.0e-6, atol = 1.0e-9)
+    end
+end
+
+@testset "ForwardDiff stage sensitivity" begin
+    h = 0.1
+    q = sqrt(3) / 6
+    A = [1 / 4 1 / 4 - q; 1 / 4 + q 1 / 4]
+    a = 1 .+ 2h .* [1 / 2 - q, 1 / 2 + q]
+    stages = (I - h * A * Diagonal(a)) \ (h * A * ones(2))
+    expected = h * sum(a .* stages .+ 1) / 2
+
+    rhs(u, p, t) = (1 + 2t) * (u - 1) + p
+    f!(du, u, p, t) = (du[1] = rhs(u[1], p, t); nothing)
+    f(u, p, t) = [rhs(u[1], p, t)]
+    for fun in (f!, f)
+        @testset "in-place=$(fun === f!)" begin
+            sensitivity = derivative(0.0) do p
+                sol = solve(
+                    ODEProblem(fun, [1.0], (0.0, h), p), GaussLegendre(num_stages = 2);
+                    dt = h, adaptive = false, reltol = 1.0e-8, abstol = 1.0e-10
+                )
+                @test successful_retcode(sol)
+                @test sol.t[end] == h
+                return sol.u[end][1]
+            end
+            @test abs(sensitivity - expected) < 2.0e-9
+        end
+    end
+end
+
+@testset "Float16 scaled correction norm overflow" begin
+    f!(du, u, p, t) = (fill!(du, p); nothing)
+    f(u, p, t) = fill(p, length(u))
+    for fun in (f!, f)
+        @testset "in-place=$(fun === f!)" begin
+            sol = solve(
+                ODEProblem(fun, Float16[1, 1], (Float16(0), Float16(1)), Float16(4)),
+                GaussLegendre(num_stages = 1);
+                dt = Float16(1), adaptive = false,
+                reltol = Float16(1.0e-3), abstol = Float16(1.0e-6)
+            )
+            @test successful_retcode(sol)
+            @test sol.t[end] == Float16(1)
+            @test sol.u[end] == Float16[5, 5]
+        end
     end
 end
