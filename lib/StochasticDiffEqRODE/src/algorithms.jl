@@ -152,7 +152,9 @@ the noise argument and ``i - 1`` nested derivatives in the state. The integrals 
 computed exactly for the piecewise linear path through the grid points. The derivatives
 are replaced by finite differences of `f`, central in the noise argument with spacing
 `abs(dt)^holder` and one-sided in the state, so only evaluations of `f` are needed.
-`f` may depend on `t`; nested differences can evaluate it beyond the step endpoint.
+`f` may depend on `t`. At orders that include terms with three nested integrals, the
+scheme evaluates `f` at times up to `t + 2dt`. On the final step this reaches one step
+past the end of `tspan`.
 
 ## Method Properties
 
@@ -190,7 +192,7 @@ for a right-hand side that oscillates quickly in `W` the asymptotic rate is reac
 on small steps.
 
 In the package tests the root mean square error on Wiener paths decays at rates of
-about 1.9, 2.1 and 2.9 for orders 1.5, 2 and 2.5, and on fractional Brownian paths with
+about 1.9, 2.1 and 2.8 for orders 1.5, 2 and 2.5, and on fractional Brownian paths with
 Hurst index 0.3 at rates of about 1.1 and 1.6 for orders 1 and 1.6.
 
 ## References
