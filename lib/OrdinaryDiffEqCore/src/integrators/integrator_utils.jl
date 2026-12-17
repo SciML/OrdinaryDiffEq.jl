@@ -184,7 +184,13 @@ and accept any noise process. Called by the integrator loop after a step is
 accepted.
 """
 function apply_step!(integrator, step_completed = true)
-    update_uprev!(integrator, step_completed)
+    # Downstream packages specialize the one-argument `update_uprev!` and `update_fsal!`.
+    # A clock-only advance computes no new state, so it keeps the extrapolation history.
+    if step_completed || !alg_extrapolates(integrator.alg)
+        update_uprev!(integrator)
+    else
+        copy_to_uprev!(integrator)
+    end
 
     #Update dt if adaptive or if fixed and the dt is allowed to change
     if integrator.opts.adaptive || integrator.dtchangeable
@@ -194,7 +200,11 @@ function apply_step!(integrator, step_completed = true)
     end
     _set_dt_before_tstop!(integrator, integrator.dt)
 
-    update_fsal!(integrator, step_completed)
+    if step_completed
+        update_fsal!(integrator)
+    else
+        update_fsal!(integrator, false)
+    end
 
     # Shorten dt to hit the next tstop after update_fsal!, which for DDEs calls
     # handle_discontinuities! using integrator.dt to track propagated discontinuities
@@ -627,11 +637,11 @@ function final_progress(integrator)
     )
 end
 
-@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
-@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
-function _saveat_admits_endpoint(saveat, t)::Bool
-    return saveat isa Number || t ∈ saveat || isempty(saveat)
-end
+# Whether the final time is saved wherever the solve stops. A schedule of times does not ask for
+# that: a scheduled time which the solve reaches is saved by `savevalues!`.
+_saveat_allows_endpoint(saveat) = saveat isa Number || isempty(saveat)
+_endpoint_allowed(integrator::ODEIntegrator) = integrator.saveat_allows_endpoint
+_endpoint_allowed(integrator) = _saveat_allows_endpoint(integrator.opts.saveat_cache)
 
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
@@ -640,7 +650,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    _endpoint_allowed(integrator) ||
                     integrator.t == _get_tspan_end(integrator)
             )
         )
@@ -727,7 +737,7 @@ function commit_step!(integrator, cache::DefaultCache)
 end
 
 # Want to extend loopfooter! for DDEIntegrator
-loopfooter!(integrator::ODEIntegrator, step_completed = true) = _loopfooter!(integrator, step_completed)
+loopfooter!(integrator::ODEIntegrator) = _loopfooter!(integrator)
 
 """
     finalize_step!(integrator, cache, accepted)
@@ -1344,14 +1354,18 @@ function on_callbacks_complete!(integrator)
     return nothing
 end
 
-function update_uprev!(integrator, step_completed = true)
-    if step_completed && alg_extrapolates(integrator.alg)
+function update_uprev!(integrator)
+    if alg_extrapolates(integrator.alg)
         if isinplace(integrator.sol.prob)
             recursivecopy!(integrator.uprev2, integrator.uprev)
         else
             integrator.uprev2 = integrator.uprev
         end
     end
+    return copy_to_uprev!(integrator)
+end
+
+function copy_to_uprev!(integrator)
     if isinplace(integrator.sol.prob)
         recursivecopy!(integrator.uprev, integrator.u)
         if integrator.alg isa DAEAlgorithm
