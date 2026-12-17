@@ -18,3 +18,7 @@ versions = ["1"]
 
 [Sundials]
 versions = ["1"]
+
+[Enzyme]
+versions = ["lts", "1"]
+num_threads = 4
