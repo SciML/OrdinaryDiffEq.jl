@@ -140,6 +140,28 @@ end
 end
 
 @testset "reinit! with fixed clocks" begin
+    @testset "An explicit save must agree with the active schedule" begin
+        prob = save_discretes_test_prob(; clock = (p, span) -> 0.1:0.1:0.2)
+        cb = DiscreteCallback(
+            (u, t, i) -> t == 0.05, i -> (i.p[1] = 4.0; nothing);
+            initialize_save_discretes = false, saved_clock_partitions = (1,)
+        )
+        mismatch = "Tried to save periodic discrete value"
+        @test_throws mismatch solve(
+            prob, Tsit5(); callback = cb, adaptive = false, dt = 0.05, tstops = [0.05]
+        )
+
+        vector = VectorContinuousCallback(
+            (out, u, t, i) -> (out[1] = t - 0.05; nothing), (i, idx) -> nothing, 1;
+            initialize_save_discretes = false, saved_clock_partitions = ((1,),)
+        )
+        integ = init(prob, Tsit5(); initialize_save = false)
+        reinit!(integ; t0 = 0.05, initialize_save = false)
+        @test_throws mismatch SciMLBase.save_discretes!(integ, cb; skip_duplicates = true)
+        @test_throws mismatch SciMLBase.save_discretes!(integ, vector, 1; skip_duplicates = true)
+        @test isempty(integ.sol[:h])
+    end
+
     @testset "A rounded event time preserves the next clock slot" for (times, events, span) in (
             (0.8:0.1:0.9, [0.7 + 0.1, 0.9], (0.0, 1.0)),
             (0.8:-0.1:0.7, [nextfloat(0.8), 0.7], (1.0, 0.0)),

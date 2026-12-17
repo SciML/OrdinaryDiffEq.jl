@@ -1646,16 +1646,15 @@ end
 function can_save_discrete(partition, integ, boundary)
     times = current_time(partition)
     times isa AbstractRange || return true
-    # Initializers, events and finalizers can share a periodic clock. Only the
-    # next scheduled tick can be written, even when the solve ends between ticks.
+    # SciMLBase validates explicit event saves on an active schedule, including
+    # duplicate suppression and rounding. An empty schedule has no active tick.
+    boundary || return !isempty(times)
     i = length(state_values(partition)) + 1
     i <= length(times) || return false
     tick = times[i]
-    # A callback may fire a rounding step before its independently computed
-    # tick. Only automatic boundary saves must leave that tick for the event.
+    # Automatic boundary saves must leave a future tick for the event.
     t = integ.t
     tick ≈ t || return false
-    boundary || return true
     scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
     return integ.tdir > 0 ? scheduled <= t : scheduled >= t
 end
