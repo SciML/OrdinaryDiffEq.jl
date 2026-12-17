@@ -39,32 +39,42 @@ Return whether the noise process `W` supports saving its trajectory
 is_noise_saveable(::Nothing) = false
 """
     reinit_noise!(W, dt)
+    reinit_noise!(W, dt, t0, u, p; reset = true)
 
 Reset the noise process `W` to its initial state for a fresh integration with step
 `dt` (used by `reinit!`). No-op when `W` is `nothing`.
+
+The five-argument form resets `W` at the integration start time `t0` and prepares
+the pending increment of width `dt` from the current state `u` and parameters `p`,
+so it can be consumed or bridged to a shorter step. A process whose preparation
+cannot be undone without another reset, such as a `NoiseApproximation`, is only
+reset; its first increment is prepared by the `reset = false` call. With
+`reset = false`, prepare the first increment of the already reset process at `t0`
+when `dt` is wider than the pending one or no increment is pending yet.
 """
 reinit_noise!(::Nothing, dt) = nothing
+reinit_noise!(W, dt, t0, u, p; reset = true) = reset ? reinit_noise!(W, dt) : nothing
 
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
 @inline _get_W(integrator) = hasfield(typeof(integrator), :W) ? getfield(integrator, :W) : nothing
 @inline _get_P(integrator) = hasfield(typeof(integrator), :P) ? getfield(integrator, :P) : nothing
 
-# `fix_dt_at_bounds!`/`modify_dt_for_tstops!` can shorten `dt` after the pending
-# noise increment was already drawn for the longer step (e.g. `add_tstop!` called
-# between `init` and the first `step!`). Shrinking the step from the same start
-# time is exactly the situation a step rejection describes, so reuse the rejection
-# path: it bridges the drawn increment down to `dt` and keeps the remainder of the
-# path on the RSWM stack. Growing the step cannot be bridged, so the increment is
-# left alone; `perform_step!` then sees the noise the process was already
-# committed to.
-function shrink_noise_to_integrator_dt!(integrator)
+# Rejection bridges a pending increment down to a shorter step and retains the
+# remaining path. A restart can also refill a longer increment at its origin.
+function sync_noise_to_integrator_dt!(integrator)
     W = _get_W(integrator)
     isnothing(W) && return nothing
-    if abs(integrator.dt) < abs(W.dt)
-        reject_noise!(W, integrator.dt, integrator.u, integrator.p)
-        reject_noise!(_get_P(integrator), integrator.dt, integrator.u, integrator.p)
-        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+    dt = integrator.dt
+    if integrator isa ODEIntegrator && integrator.restart_noise_pending
+        integrator.restart_noise_pending = false
+        reinit_noise!(W, dt, integrator.t, integrator.u, integrator.p; reset = false)
+        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
+    end
+    if abs(dt) < abs(W.dt)
+        reject_noise!(W, dt, integrator.u, integrator.p)
+        reject_noise!(_get_P(integrator), dt, integrator.u, integrator.p)
+        integrator.sqdt = integrator.tdir * sqrt(abs(dt))
     end
     return nothing
 end
@@ -132,7 +142,7 @@ function loopheader!(integrator, step_completed = true)
     # `apply_step!` already recorded it for an accepted step, before shortening `dt`.
     accepted || _set_dt_before_tstop!(integrator, integrator.dt)
     modify_dt_for_tstops!(integrator)
-    shrink_noise_to_integrator_dt!(integrator)
+    sync_noise_to_integrator_dt!(integrator)
     integrator.force_stepfail = false
     return nothing
 end

@@ -219,6 +219,7 @@ mutable struct ODEIntegrator{
     W::WType
     P::PType
     sqdt::SqdtType
+    restart_noise_pending::Bool
     # SDE/RODE fields: populated by SDE packages, Nothing for pure ODE.
     noise::NoiseType
     c::CType
