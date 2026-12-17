@@ -2641,28 +2641,36 @@ end
 _stage_input_ulp(x::AbstractFloat) = eps(abs(x))
 _stage_input_ulp(x::Complex) = max(eps(abs(real(x))), eps(abs(imag(x))))
 
+function _gausslegendre_stage_input_bounds(uprev, z, J)
+    ulps = [_stage_input_ulp.(uprev .+ _vec(zj)) for zj in z]
+    all(v -> all(isfinite, v), ulps) || return nothing
+    abs_J = abs.(J)
+    bounds = [abs_J * v for v in ulps]
+    return all(v -> all(isfinite, v), bounds) ? bounds : nothing
+end
+
 function _gausslegendre_residual_within_roundoff(
-        r, zi, mag, dt_abs, factor, use_stage_input, uprev, z, J, A, stage, component
+        r, zi, mag, dt_abs, factor, use_stage_input, uprev, z, J, A, stage, component,
+        stage_input_bounds
     )
     z_abs = abs(zi)
     drift_abs = dt_abs * mag
-    _within_roundoff_bound(r, z_abs, drift_abs, factor) && return true
+    _within_roundoff_bound(r, z_abs, drift_abs, factor) && return (true, stage_input_bounds)
 
     # Cap the residual in state units even when the Jacobian overestimates sensitivity.
     use_stage_input && _within_roundoff_bound(r, abs(uprev[component]), z_abs, factor) ||
-        return false
+        return (false, stage_input_bounds)
 
-    # Propagate one ulp of each rounded stage input through |J| and the collocation row.
-    input_bound = zero(dt_abs)
-    for j in eachindex(z)
-        zj = _vec(z[j])
-        rhs_bound = zero(dt_abs)
-        for (k, u) in enumerate(uprev)
-            rhs_bound += abs(J[component, k]) * _stage_input_ulp(u + zj[k])
-        end
-        input_bound += abs(A[stage, j]) * rhs_bound
+    if stage_input_bounds === nothing
+        stage_input_bounds = _gausslegendre_stage_input_bounds(uprev, z, J)
+        stage_input_bounds === nothing && return (false, stage_input_bounds)
     end
-    return _within_roundoff_bound(r, z_abs, drift_abs, factor, dt_abs * input_bound)
+    input_bound = zero(dt_abs)
+    for j in eachindex(stage_input_bounds)
+        input_bound += abs(A[stage, j]) * stage_input_bounds[j][component]
+    end
+    within_bound = _within_roundoff_bound(r, z_abs, drift_abs, factor, dt_abs * input_bound)
+    return (within_bound, stage_input_bounds)
 end
 
 function _dw_within_roundoff(dw, uprev, z, factor)
@@ -2713,6 +2721,7 @@ end
         r = zeros(eltype(uprev_local), num_stages * n)
         roundoff = check_roundoff && all(fi -> eltype(fi) <: GaussLegendreRoundoffFloat, ff)
         use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
+        stage_input_bounds = nothing
         for i in 1:num_stages
             acc = @.. A[i, 1] * ff[1]
             mag = roundoff ? abs.(acc) : nothing
@@ -2729,9 +2738,9 @@ end
             @views r[ri] .= _vec(resid)
             if roundoff
                 for (l, (rl, zl, ml)) in enumerate(zip(resid, z[i], mag))
-                    roundoff = _gausslegendre_residual_within_roundoff(
+                    roundoff, stage_input_bounds = _gausslegendre_residual_within_roundoff(
                         rl, zl, ml, dt_abs, roundoff_factor, use_stage_input,
-                        uprev_vec, z, J_local, A, i, l
+                        uprev_vec, z, J_local, A, i, l, stage_input_bounds
                     )
                     roundoff || break
                 end
@@ -2963,6 +2972,7 @@ end
 
         roundoff = check_roundoff
         use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
+        stage_input_bounds = nothing
         k1_vec = _vec(ks[1])
         for i in 1:num_stages
             z_vec = _vec(z[i])
@@ -2981,9 +2991,9 @@ end
                 r_l = z_vec[l] - dt_local * acc_l
                 ubuff[ri_offset + l] = r_l
                 if roundoff
-                    roundoff = _gausslegendre_residual_within_roundoff(
+                    roundoff, stage_input_bounds = _gausslegendre_residual_within_roundoff(
                         r_l, z_vec[l], mag_l, dt_abs, roundoff_factor,
-                        use_stage_input, uprev_vec, z, J_local, A, i, l
+                        use_stage_input, uprev_vec, z, J_local, A, i, l, stage_input_bounds
                     )
                 end
             end

@@ -1,7 +1,8 @@
 using OrdinaryDiffEqFIRK, Test
 using ForwardDiff: derivative
-using LinearAlgebra: Diagonal, I
+using LinearAlgebra: Diagonal, I, mul!
 using SciMLBase: successful_retcode
+using SparseArrays: nonzeros, spdiagm
 
 @testset "FIRK Newton convergence with a stale contraction estimate" begin
     function switched!(du, u, p, t)
@@ -100,6 +101,34 @@ end
                 abs(u[1] - (1 + (u0 - 1) * exp(-100t))) for (t, u) in zip(sol.t, sol.u)
             ) <= 1.0e-7 + 4eps(T)
         end
+    end
+end
+
+@testset "GaussLegendre roundoff with a sparse Jacobian" begin
+    n = 64
+    dt = 0.01
+    diagonal = fill(-132.0, n)
+    diagonal[[1, n]] .+= 16
+    off_diagonal = fill(16.0, n - 1)
+    J = spdiagm(-1 => off_diagonal, 0 => diagonal, 1 => off_diagonal)
+    f!(du, u, p, t) = (mul!(du, p, u .- 1); nothing)
+    jac!(j, u, p, t) = (copyto!(nonzeros(j), nonzeros(p)); nothing)
+    f(u, p, t) = p * (u .- 1)
+    jac(u, p, t) = p
+
+    # The all-ones vector is an eigenvector with eigenvalue -100.
+    # Three-stage GaussLegendre advances that mode by the [3/3] Padé factor at -1.
+    expected = 1 + 0.01 * (1 - 1 / 2 + 1 / 10 - 1 / 120) / (1 + 1 / 2 + 1 / 10 + 1 / 120)
+    for fun in (ODEFunction(f!; jac = jac!, jac_prototype = J), ODEFunction(f; jac, jac_prototype = J))
+        sol = solve(
+            ODEProblem(fun, fill(1.01, n), (0.0, dt), J),
+            GaussLegendre(num_stages = 3, extrapolant = :constant);
+            dt, adaptive = false
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == dt
+        @test maximum(abs.(sol.u[end] .- expected)) <= 4eps(expected)
+        @test sol.stats.nsolve == 2
     end
 end
 
