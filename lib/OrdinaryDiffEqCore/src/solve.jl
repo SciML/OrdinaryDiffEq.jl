@@ -1054,7 +1054,7 @@ Base.@constprop :aggressive function _ode_init(
         typeof(noise), typeof(c), typeof(rate_constants),
     }(
         sol, u, du, k, t, tType(_dt), f, p,
-        uprev, uprev2, duprev, tprev, tType(tspan[end]), saveat,
+        uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
         _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
