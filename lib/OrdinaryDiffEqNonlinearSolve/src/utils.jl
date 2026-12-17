@@ -87,8 +87,8 @@ solves when it gets a new `W`. `cache` is the integrator cache passed to `nlsolv
 A Newton solve can stop after one iteration on a rate that an earlier solve
 measured. With `true`, a solve with a new `W` measures the rate again first, as
 CVODE does after a linear solver setup. The default is `false`; solver packages add
-methods for their caches. Stages of a linear function and
-`NLNewton(always_new = true)` keep the rate either way.
+methods for their caches. Only `NLNewton` restarts: other nonlinear solvers, stages
+of a linear function and `NLNewton(always_new = true)` keep the rate either way.
 """
 restart_rate_on_new_W(cache) = false
 
