@@ -8,28 +8,33 @@ const DiffEqArray = OrdinaryDiffEqCore.DiffEqArray
 
 # Minimal index provider with one discrete-parameter partition so initialization
 # can save through `saved_clock_partitions` without ModelingToolkit.
-struct SaveDiscretesSys{F}
+struct SaveDiscretesSys{F, C}
     sc::SymbolCache
     clock::F
+    collection::C
 end
+SaveDiscretesSys(sc, clock) = SaveDiscretesSys(sc, clock, tuple)
 SymbolicIndexingInterface.symbolic_container(s::SaveDiscretesSys) = s.sc
 
 function SciMLBase.create_parameter_timeseries_collection(sys::SaveDiscretesSys, ps, tspan)
     times = sys.clock === nothing ? Float64[] : sys.clock(ps, tspan)
     times === nothing && return nothing
     dea = DiffEqArray(Vector{Float64}[], times)
-    return ParameterTimeseriesCollection((dea,), deepcopy(ps))
+    return ParameterTimeseriesCollection(sys.collection(dea), deepcopy(ps))
 end
 function SciMLBase.get_saveable_values(::SaveDiscretesSys, p::Vector{Float64}, tsidx)
     return copy(p)
 end
 
-function save_discretes_test_prob(; clock = nothing, tspan = (0.0, 0.2), initialization_data = nothing)
+function save_discretes_test_prob(;
+        clock = nothing, tspan = (0.0, 0.2), initialization_data = nothing,
+        collection = tuple, partition = 1
+    )
     sc = SymbolCache(
         [:x], Dict(:h => 1), :t;
-        timeseries_parameters = Dict(:h => ParameterTimeseriesIndex(1, 1))
+        timeseries_parameters = Dict(:h => ParameterTimeseriesIndex(partition, 1))
     )
-    sys = SaveDiscretesSys(sc, clock)
+    sys = SaveDiscretesSys(sc, clock, collection)
     f!(du, u, p, t) = (du[1] = -u[1] + p[1]; nothing)
     return ODEProblem(ODEFunction(f!; sys, initialization_data), [1.0], tspan, [0.0])
 end
@@ -139,7 +144,49 @@ end
     @test !is_timeseries_parameter(sol, :k)
 end
 
+@testset "Clock partition aliases survive a restart" for (collection, partition) in (
+        (x -> (; clock = x), 1), (x -> (; clock = x), :clock),
+        (x -> [x], CartesianIndex(1)),
+    )
+    prob = save_discretes_test_prob(; collection, partition)
+    cb = DiscreteCallback(
+        (u, t, i) -> t == 0.1, i -> (i.p[1] += 1; nothing);
+        saved_clock_partitions = (partition,)
+    )
+    prob.p[1] = 2.0
+    integ = init(prob, Tsit5(); callback = cb, tstops = [0.1])
+    for value in (2.0, 4.0)
+        if value == 4.0
+            integ.p[1] = value
+            reinit!(integ; tstops = [0.1])
+        end
+        sol = solve!(integ)
+        @test SciMLBase.successful_retcode(sol)
+        clock = get_parameter_timeseries_collection(sol)[partition]
+        @test current_time(clock) == [0.0, 0.1]
+        @test state_values(clock) == [[value], [value + 1]]
+    end
+end
+
 @testset "reinit! with fixed clocks" begin
+    @testset "An unscheduled rounded first tick" for (times, tspan) in (
+            (0.8:0.1:0.8, (0.7 + 0.1, 1.0)), (0.8:-0.1:0.8, (nextfloat(0.8), 0.5)),
+        )
+        prob = save_discretes_test_prob(; clock = (p, span) -> times, tspan)
+        cb = DiscreteCallback(
+            (u, t, i) -> false, identity; saved_clock_partitions = (1,)
+        )
+        prob.p[1] = 2.0
+        sol = solve(prob, Tsit5(); callback = cb)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol[:h] == [2.0]
+        integ = init(prob, Tsit5(); callback = cb, initialize_save = false)
+        @test isempty(integ.sol[:h])
+        integ.p[1] = 4.0
+        reinit!(integ; reinit_callbacks = false)
+        @test solve!(integ)[:h] == [4.0]
+    end
+
     @testset "An explicit save must agree with the active schedule" begin
         prob = save_discretes_test_prob(; clock = (p, span) -> 0.1:0.1:0.2)
         cb = DiscreteCallback(
