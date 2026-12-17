@@ -186,16 +186,27 @@ function downstream_group()
     return @time @safetestset "DynamicQuantities + Measurements Tests" include("Downstream/dynamicquantities_measurements.jl")
 end
 
-function ad_group()
-    # Enzyme and Mooncake run on both AD lanes; Zygote runs on Julia <= 1.11.
+# Enzyme and Mooncake run on both lanes of the AD groups; Zygote runs on Julia <= 1.11.
+function ad_i()
     is_APPVEYOR && return
     activate_ad_env()
     @time @safetestset "Mooncake Extension Imports" include("AD/mooncake_extension_imports.jl")
-    @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    return @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+end
+
+function ad_ii()
+    is_APPVEYOR && return
+    activate_ad_env()
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
     @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
     @time @safetestset "Step Control of Tracked States Tests" include("AD/stepcontrol_tracked.jl")
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
+end
+
+function ad_iii()
+    is_APPVEYOR && return
+    activate_ad_env()
+    return @time @safetestset "Mooncake HVP Tests" include("AD/mooncake_hvp_tests.jl")
 end
 
 function odeinterface_group()
@@ -319,7 +330,9 @@ end
                 "AlgConvergence_I" => algconvergence_i,
                 "AlgConvergence_III" => algconvergence_iii,
                 "Downstream" => downstream_group,
-                "AD" => ad_group,
+                "AD_I" => ad_i,
+                "AD_II" => ad_ii,
+                "AD_III" => ad_iii,
                 "ODEInterfaceRegression" => odeinterface_group,
                 "GPU" => gpu_group,
             ),
@@ -344,6 +357,7 @@ end
                 "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
+                "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.
             # sublibrary Pkg.test is done explicitly above; sublib_env/lib_dir
