@@ -21,6 +21,10 @@ function activate_modelingtoolkit_env()
     return Pkg.instantiate()
 end
 
+function activate_enzyme_env()
+    return activate_group_env(joinpath(@__DIR__, "enzyme"); parent = dirname(@__DIR__))
+end
+
 function activate_sundials_env()
     Pkg.activate(joinpath(@__DIR__, "sundials"))
     return Pkg.instantiate()
@@ -30,7 +34,7 @@ end
     # Core tests — basic DiffEqBase functionality, no downstream solvers needed
     if TEST_GROUP ∉ (
             "QA", "Static", "Downstream", "Downstream2",
-            "ModelingToolkit", "Sundials",
+            "ModelingToolkit", "Sundials", "Enzyme",
         )
         @time @safetestset "Callbacks" include("callbacks.jl")
         @time @safetestset "Callback root solve verbosity" include("callback_root_verbosity.jl")
@@ -63,7 +67,7 @@ end
     # the Core tests above have already loaded some.
     if TEST_GROUP ∉ (
             "Core", "Static", "Downstream", "Downstream2",
-            "ModelingToolkit", "Sundials",
+            "ModelingToolkit", "Sundials", "Enzyme",
         ) && isempty(VERSION.prerelease)
         qa_cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no $(joinpath(@__DIR__, "qa", "run.jl"))`
         @time @testset "QA" begin
@@ -125,6 +129,12 @@ end
         activate_modelingtoolkit_env()
         @time @safetestset "Null DE Handling" include("modelingtoolkit/null_de.jl")
         @time @safetestset "ModelingToolkit events" include("modelingtoolkit/events.jl")
+    end
+
+    # Enzyme tests — separate environment that also resolves on LTS
+    if TEST_GROUP == "Enzyme" && isempty(VERSION.prerelease)
+        activate_enzyme_env()
+        @time @safetestset "Enzyme through threaded solves" include("enzyme/threaded_accumulation.jl")
     end
 
     # Sundials tests — only run when DiffEqBase itself changes
