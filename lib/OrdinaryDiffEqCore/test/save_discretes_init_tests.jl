@@ -176,6 +176,24 @@ end
         end
     end
 
+    @testset "Automatic vector saves leave the next tick pending" for enabled in (false, true)
+        clock = (p, span) -> 0.8:0.1:0.9
+        prob = save_discretes_test_prob(; clock, tspan = (prevfloat(0.8), 0.8))
+        cb = VectorContinuousCallback(
+            (out, u, t, i) -> (out[1] = 1.0; nothing), (i, idx) -> nothing, 1;
+            saved_clock_partitions = ((1,),), save_positions = (false, enabled),
+            finalize = (c, u, t, i) -> (i.p[1] = 7.0; nothing)
+        )
+        integ = init(
+            prob, Tsit5(); callback = cb, adaptive = false, dt = 0.1,
+            save_everystep = false, save_end = true
+        )
+        @test isempty(integ.sol[:h])
+        @test solve!(integ)[:h] == (enabled ? [7.0] : Float64[])
+        reinit!(integ; t0 = 0.0, tf = prevfloat(0.8))
+        @test isempty(solve!(integ)[:h])
+    end
+
     @testset "A finalizer cannot create a tick" for epoch in (0.0, 1.0e9)
         clock = (p, span) -> first(span):0.5:last(span)
         prob = save_discretes_test_prob(; clock, tspan = (epoch, epoch + 0.5))

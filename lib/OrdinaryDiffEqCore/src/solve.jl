@@ -1065,7 +1065,7 @@ Base.@constprop :aggressive function _ode_init(
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
-        _alg, dtcache, dtchangeable, false, false, 0,
+        _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
         success_iter,
@@ -1617,13 +1617,13 @@ end
 # The callback set survives reinit!, but its clock partitions may be inactive
 # on the new span. Check before projecting a saved subsystem, including saves
 # from events and finalizers.
-function save_callback_partitions!(integ, partitions, skip_duplicates)
+function save_callback_partitions!(integ, partitions, skip_duplicates; boundary = false)
     isempty(partitions) && return
     sol = SciMLBase.get_sol(integ)
     hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return
     for idx in partitions
         idx in eachindex(sol.discretes) || continue
-        can_save_discrete(sol.discretes[idx], integ) || continue
+        can_save_discrete(sol.discretes[idx], integ, boundary) || continue
         SciMLBase.save_discretes!(integ, idx; skip_duplicates)
     end
     return nothing
@@ -1643,7 +1643,7 @@ function SciMLBase.save_discretes!(
     return save_callback_partitions!(integ, cb.saved_clock_partitions[i], skip_duplicates)
 end
 
-function can_save_discrete(partition, integ)
+function can_save_discrete(partition, integ, boundary)
     times = current_time(partition)
     times isa AbstractRange || return true
     # Initializers, events and finalizers can share a periodic clock. Only the
@@ -1655,29 +1655,40 @@ function can_save_discrete(partition, integ)
     # tick. Only automatic boundary saves must leave that tick for the event.
     t = integ.t
     tick ≈ t || return false
-    integ.saving_discrete_boundary || return true
+    boundary || return true
     scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
     return integ.tdir > 0 ? scheduled <= t : scheduled >= t
 end
 
-function save_boundary_discretes!(save, integ; kwargs...)
-    return save(integ, integ.opts.callback; kwargs...)
-end
-function save_boundary_discretes!(save, integ::ODEIntegrator; kwargs...)
-    # Duplicate suppression is also available on explicit event saves.
-    previous = integ.saving_discrete_boundary
-    integ.saving_discrete_boundary = true
-    try
-        return save(integ, integ.opts.callback; kwargs...)
-    finally
-        integ.saving_discrete_boundary = previous
+# Apply the boundary rule at the two automatic save sites. Explicit event
+# saves can also request duplicate suppression, including vector events.
+const ClockCallback = Union{ContinuousCallback, VectorContinuousCallback, SciMLBase.DiscreteCallback}
+
+function save_boundary_discretes!(integ, cb, skip_duplicates)
+    if cb isa VectorContinuousCallback
+        for partitions in cb.saved_clock_partitions
+            save_callback_partitions!(integ, partitions, true; boundary = true)
+        end
+        return nothing
     end
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates; boundary = true)
+end
+
+function SciMLBase.save_discretes_if_enabled!(integ::ODEIntegrator, cb::ClockCallback; skip_duplicates = false)
+    cb.save_positions[2] && cb.initialize_save_discretes || return
+    return save_boundary_discretes!(integ, cb, skip_duplicates)
+end
+
+function SciMLBase.save_final_discretes!(integ::ODEIntegrator, cb::ClockCallback)
+    cb.finalize === _DEFAULT_CALLBACK_HOOKS.finalize && return
+    cb.save_positions[2] || return
+    return save_boundary_discretes!(integ, cb, true)
 end
 
 function save_initial_discretes!(integrator, initialize_save)
     initialize_save || return
     isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return
-    return save_boundary_discretes!(SciMLBase.save_discretes_if_enabled!, integrator; skip_duplicates = true)
+    return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
 end
 
 function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
