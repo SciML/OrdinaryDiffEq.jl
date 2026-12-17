@@ -96,6 +96,10 @@ end
         err = errors[selected == k ? 1 : selected == k + 1 ? 2 : 3]
         @test OrdinaryDiffEqCore.get_EEst(integ) == err
         fill!(cache.stald.ssdat, 1)
+        # After a failed attempt (`polynomial_history` sets consfailcnt = 1) the step must not grow.
+        @test OrdinaryDiffEqCore.stepsize_controller!(integ, cache, integ.alg) ≈
+            clamp(err^(1 / (selected + 1)) * 1.2, 1, 5.0)
+        cache.consfailcnt = 0
         q = OrdinaryDiffEqCore.stepsize_controller!(integ, cache, integ.alg)
         @test q ≈ clamp(err^(1 / (selected + 1)) * 1.2, 0.1, 5.0)
         @test all(iszero, cache.stald.ssdat)
