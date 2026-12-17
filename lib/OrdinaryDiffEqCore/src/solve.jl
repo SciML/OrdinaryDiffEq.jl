@@ -1054,7 +1054,7 @@ Base.@constprop :aggressive function _ode_init(
         typeof(noise), typeof(c), typeof(rate_constants),
     }(
         sol, u, du, k, t, tType(_dt), f, p,
-        uprev, uprev2, duprev, tprev, tType(tspan[end]), saveat,
+        uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
         _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
@@ -1272,7 +1272,13 @@ function _solve_loop!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
-            loopheader!(integrator, step_completed)
+            # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
+            # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.
+            if step_completed
+                loopheader!(integrator)
+            else
+                loopheader!(integrator, false)
+            end
             if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
                 return false
             end
@@ -1286,7 +1292,11 @@ function _solve_loop!(integrator::ODEIntegrator)
 
             should_exit = integrator.next_step_tstop
 
-            loopfooter!(integrator, step_completed)
+            if step_completed
+                loopfooter!(integrator)
+            else
+                _loopfooter!(integrator, false)
+            end
             if isempty(integrator.opts.tstops) || should_exit
                 break
             end
