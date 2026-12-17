@@ -539,8 +539,7 @@ function discrete_storage_provider(sol)
     return ss === nothing ? sys : SciMLBase.SavedSubsystemWithFallback(ss, sys)
 end
 
-function may_have_discrete_storage(integrator, tspan)
-    sol = integrator.sol
+function may_have_discrete_storage(sol, p, tspan)
     has_discrete_storage(sol) || return false
     sol.discretes === nothing || return true
     # A parameter map can activate the first clock even on the original span.
@@ -548,7 +547,7 @@ function may_have_discrete_storage(integrator, tspan)
     sys = discrete_storage_provider(sol)
     return Base.promote_op(
         SciMLBase.create_parameter_timeseries_collection, typeof(sys),
-        typeof(parameter_values(integrator)), typeof(tspan)
+        typeof(p), typeof(tspan)
     ) !== Nothing
 end
 
@@ -629,18 +628,11 @@ function reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
     return nothing
 end
 
-function restart_buffers!(integrator::ODEIntegrator{A, I, U}) where {A, I, U}
-    if integrator.restart_buffers === nothing
-        integrator.restart_buffers = RestartBuffers(U[], Array[], 0)
-    end
-    return integrator.restart_buffers
-end
-
 # Keep a shallow snapshot of each mutable parameter object. Registering a
 # buffer before visiting its contents preserves shared and cyclic references.
 function snapshot_parameters(integrator, p)
     isbitstype(typeof(p)) && return ()
-    cache = restart_buffers!(integrator)
+    cache = integrator.restart_buffers
     cache.used = 0
     saved = IdDict{Any, Any}()
     snapshot_parameters!(saved, p, cache)
@@ -799,7 +791,7 @@ function stage_restart_solution(sol, initial)
 end
 
 function snapshot_states!(integrator, u)
-    buffers = restart_buffers!(integrator).states
+    buffers = integrator.restart_buffers.states
     extrapolates = alg_extrapolates(integrator.alg)
     if isempty(buffers) || axes(first(buffers)) != axes(u)
         empty!(buffers)
@@ -936,7 +928,7 @@ function SciMLBase.reinit!(
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     rebuild = erase_sol && integrator.opts.save_discretes
-    check_storage = initialize_dae && rebuild && may_have_discrete_storage(integrator, tspan)
+    check_storage = initialize_dae && rebuild && integrator.restart_buffers !== nothing
     validate_after_init = check_storage && needs_initialized_parameters(integrator, reinit_prob)
     saved_p = check_storage ? snapshot_parameters(integrator, old_p) : nothing
     if reinit_prob

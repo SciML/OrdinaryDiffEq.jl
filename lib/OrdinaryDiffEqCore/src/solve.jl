@@ -1041,6 +1041,16 @@ Base.@constprop :aggressive function _ode_init(
     # `integrator.EEst = oneunit(EEstT)`).
     set_EEst!(controller_cache, EEst)
 
+    # Keep the integrator field concrete for forward-over-reverse AD. Only
+    # providers whose initialization can change clock storage need a cache.
+    # The numerical buffers themselves are allocated on the first restart.
+    restart_buffers = if (
+            isdae || SciMLBase.has_initializeprob(prob.f) ||
+                prob isa SciMLBase.ImplicitDiscreteProblem
+        ) && may_have_discrete_storage(sol, p, tspan)
+        RestartBuffers(uType[], Array[], 0)
+    end
+
     integrator = ODEIntegrator{
         typeof(_alg), isinplace(prob), uType, typeof(du),
         tType, typeof(p), typeof(eigen_est),
@@ -1051,7 +1061,7 @@ Base.@constprop :aggressive function _ode_init(
         typeof(initializealg), typeof(differential_vars),
         typeof(controller_cache), typeof(_rng),
         typeof(W), typeof(P), typeof(sqdt),
-        typeof(noise), typeof(c), typeof(rate_constants),
+        typeof(noise), typeof(c), typeof(rate_constants), typeof(restart_buffers),
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
@@ -1073,7 +1083,7 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants, nothing
+        noise, c, rate_constants, restart_buffers
     )
 
     _despecialize_callbacks!(integrator)

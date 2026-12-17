@@ -494,6 +494,7 @@ end
     prob = ODEProblem(f, ones(100_000), (0.0, 1.0), zeros(100_000))
     integ = init(prob, Tsit5(); dt = 0.25, adaptive = false, save_everystep = false, dense = false)
     @test integ.sol.discretes === nothing
+    @test isconcretetype(fieldtype(typeof(integ), :restart_buffers))
     reinit!(integ)
     if !conditional
         @test integ.restart_buffers === nothing
