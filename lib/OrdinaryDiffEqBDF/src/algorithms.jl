@@ -932,6 +932,7 @@ SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
     domains = (:stiff,),
     coverage = :recommended,
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -943,5 +944,6 @@ SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
     coverage = :core,
     roles = (:recommended, :reference),
     dense = true,
+    static = true,
     autodiff = true,
 )

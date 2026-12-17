@@ -23,6 +23,7 @@ struct AlgorithmSpec
     applicable::Any
     solve_kwargs::NamedTuple
     supports_dense::Bool
+    supports_inplace::Bool
     supports_static::Bool
     supports_autodiff::Bool
     unavailable_reason::Union{Nothing, String}
@@ -41,6 +42,7 @@ function AlgorithmSpec(;
         applicable = nothing,
         solve_kwargs::NamedTuple = NamedTuple(),
         supports_dense::Bool = true,
+        supports_inplace::Bool = true,
         supports_static::Bool = false,
         supports_autodiff::Bool = false,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
@@ -62,6 +64,7 @@ function AlgorithmSpec(;
         applicable,
         solve_kwargs,
         supports_dense,
+        supports_inplace,
         supports_static,
         supports_autodiff,
         reason,
@@ -358,6 +361,20 @@ function _external_catalog_specs(env::Module)
             kwargs_fn = (_ctx, _e) -> (simd = false,),
             supports_dense = true,
         ),
+        _optional_symbol_spec(
+            env;
+            id = :irkgl16_simd,
+            name = "IRKGL16 SIMD",
+            pkg_sym = :IRKGaussLegendre,
+            alg_sym = :IRKGL16,
+            provider = :irkgl,
+            families = (:implicit_rk,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:external, :irkgl, :implicit_rk, :simd, :rhs_calls_unavailable),
+            kwargs_fn = (_ctx, _e) -> (simd = true,),
+            supports_dense = true,
+        ),
     ]
 end
 
@@ -400,13 +417,16 @@ function _default_provider_for_type(T)
     return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
 end
 
-function _wrap_applicable(app, mass_matrix::Bool)
-    if app === nothing && mass_matrix
+function _wrap_applicable(app, mass_matrix::Bool, inplace::Bool)
+    if app === nothing && mass_matrix && inplace
         return nothing
     end
     return function (ctx, env)
         if !mass_matrix && ctx.has_mass_matrix
             return (false, "Algorithm does not support mass matrices")
+        end
+        if !inplace && ctx.isinplace && !ctx.has_static_variant
+            return (false, "Algorithm does not support in-place problems")
         end
         app === nothing && return true
         return applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
@@ -434,9 +454,10 @@ function _spec_from_scimlbase(T, entry::SciMLBase.ODEAlgSpec)
         coverage = entry.coverage,
         roles = entry.roles,
         tags = entry.tags,
-        applicable = _wrap_applicable(entry.applicable, entry.mass_matrix),
+        applicable = _wrap_applicable(entry.applicable, entry.mass_matrix, entry.inplace),
         solve_kwargs = solve_kwargs,
         supports_dense = entry.dense,
+        supports_inplace = entry.inplace,
         supports_static = entry.static,
         supports_autodiff = supports_autodiff,
     )

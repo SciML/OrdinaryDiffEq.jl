@@ -18,8 +18,8 @@ ENV["GKSwstype"] = "100"
     tsit = only(s for s in unavail_cat.specs if s.id === :tsit5)
     @test tsit.unavailable_reason === nothing
     @test count(s -> s.id === :tsit5, unavail_cat.specs) == 1
-    cvode = only(s for s in unavail_cat.specs if s.id === :cvode_bdf)
-    @test cvode.unavailable_reason !== nothing
+    lsoda_spec = only(s for s in unavail_cat.specs if s.id === :lsoda)
+    @test lsoda_spec.unavailable_reason !== nothing
 
     register_catalog_provider!(
         :custom_test_provider, _env -> [
@@ -140,9 +140,25 @@ end
     )
     plan = benchmark_plan(prob, profile; reference = sol, env = @__MODULE__)
     # Any external providers not loaded in this test env appear explicitly in plan.skipped
-    @test any(d -> d.spec_id === :dopri5, plan.skipped)
+    @test any(d -> d.spec_id === :lsoda, plan.skipped)
     report = execute_plan(plan; verbose = None())
-    @test occursin("dopri5", exclusion_table(report))
+    @test occursin("lsoda", exclusion_table(report))
+
+    # external = :none excludes external providers even if loaded in the session
+    no_ext_plan = benchmark_plan(
+        prob,
+        NonstiffODE(
+            coverage = :comprehensive,
+            outputs = (:endpoint,),
+            external = :none,
+            abstols = [1.0e-5, 1.0e-7],
+            reltols = [1.0e-4, 1.0e-6],
+            numruns = 1,
+        );
+        reference = sol,
+        env = @__MODULE__,
+    )
+    @test all(d.provider === :ordinarydiffeq for d in no_ext_plan.dispositions if d.included)
 end
 
 struct _DummyCatalogAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
@@ -181,4 +197,80 @@ OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyNonODEAlg}) = _DummyNonODESpec(
     @test dummy.factory(nothing, @__MODULE__) isa _DummyCatalogAlg
     # Non-ODE AbstractAlgSpec subtypes are ignored cleanly by the ODE catalog
     @test !any(s -> s.id === :_dummynonodealg, cat_trait.specs)
+end
+
+@testset "Out-of-place-only ODEAlgSpec (inplace = false), SDC, and extra_setups :lanes" begin
+    using OrdinaryDiffEqSIMDRK: MER5v2
+    using OrdinaryDiffEqSDC: SDC
+    using StaticArrays: SA
+
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(MER5v2).inplace === false
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(MER5v2).static === true
+    sdc_specs = OrdinaryDiffEq.SciMLBase.alg_spec(SDC)
+    @test sdc_specs isa Tuple
+    @test length(sdc_specs) == 2
+
+    f_iip(du, u, p, t) = (du[1] = -u[1]; nothing)
+    f_oop(u, p, t) = -u
+    prob_iip = ODEProblem(f_iip, [1.0], (0.0, 1.0))
+    prob_static = ODEProblem{false}(f_oop, SA[1.0], (0.0, 1.0))
+    sol_iip = solve(prob_iip, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+    sol_static = solve(prob_static, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+
+    # Without static_prob, inplace = false solver (MER5v2) is skipped on an in-place problem
+    plan_no_static = benchmark_plan(
+        prob_iip,
+        NonstiffODE(
+            coverage = :comprehensive,
+            outputs = (:endpoint,),
+            external = :none,
+            include_simd = true,
+            include_sdc = true,
+            abstols = [1.0e-5, 1.0e-6],
+            reltols = [1.0e-3, 1.0e-4],
+            numruns = 1,
+        );
+        reference = sol_iip,
+        env = @__MODULE__,
+    )
+    mer_disp = only(d for d in plan_no_static.skipped if d.spec_id === :mer5v2)
+    @test occursin("in-place", mer_disp.reason)
+    @test any(d -> d.spec_id === :sdc_fe_4_4 && d.included, plan_no_static.dispositions)
+    @test any(d -> d.spec_id === :sdc_fe_4_7 && d.included, plan_no_static.dispositions)
+
+    # With static_prob, MER5v2 runs ONLY as prob_choice == 2 ("MER5v2 Static")
+    extra = [
+        Dict{Symbol, Any}(
+            :alg => Tsit5(),
+            :name => "EndpointOnlyExtra",
+            :tags => [:ordinarydiffeq, :explicit_rk],
+            :lanes => (:endpoint,),
+        ),
+    ]
+    plan_with_static = benchmark_plan(
+        prob_iip,
+        NonstiffODE(
+            coverage = :comprehensive,
+            outputs = (:endpoint, :dense),
+            external = :none,
+            include_static = true,
+            include_simd = true,
+            abstols = [1.0e-5, 1.0e-6],
+            reltols = [1.0e-3, 1.0e-4],
+            numruns = 1,
+        );
+        static_prob = prob_static,
+        reference = [sol_iip, sol_static],
+        dense_reference = [sol_iip, sol_static],
+        extra_setups = extra,
+        env = @__MODULE__,
+    )
+    ep_lane = only(l for l in plan_with_static.lanes if l.name === :endpoint)
+    dense_lane = only(l for l in plan_with_static.lanes if l.name === :dense_output)
+    mer_setups = [s for s in ep_lane.setups if occursin("MER5v2", get(s, :name, ""))]
+    @test length(mer_setups) == 1
+    @test mer_setups[1][:name] == "MER5v2 Static"
+    @test mer_setups[1][:prob_choice] == 2
+    @test any(s -> get(s, :name, "") == "EndpointOnlyExtra", ep_lane.setups)
+    @test !any(s -> get(s, :name, "") == "EndpointOnlyExtra", dense_lane.setups)
 end

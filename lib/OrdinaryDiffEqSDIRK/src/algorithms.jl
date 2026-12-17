@@ -1800,6 +1800,7 @@ SciMLBase.alg_spec(::Type{<:TRBDF2}) = SciMLBase.ODEAlgSpec(
     coverage = :core,
     roles = (:reference,),
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -1810,6 +1811,7 @@ SciMLBase.alg_spec(::Type{<:KenCarp4}) = SciMLBase.ODEAlgSpec(
     domains = (:stiff,),
     coverage = :recommended,
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -1820,6 +1822,7 @@ SciMLBase.alg_spec(::Type{<:KenCarp47}) = SciMLBase.ODEAlgSpec(
     domains = (:stiff,),
     coverage = :comprehensive,
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -1830,5 +1833,6 @@ SciMLBase.alg_spec(::Type{<:Kvaerno5}) = SciMLBase.ODEAlgSpec(
     domains = (:stiff,),
     coverage = :comprehensive,
     dense = true,
+    static = true,
     autodiff = true,
 )

@@ -572,9 +572,12 @@ function benchmark_plan(
         disp = CandidateDisposition(spec.id, spec.name, spec.provider, true, reason)
         push!(dispositions, disp)
 
+        run_primary = spec.supports_inplace || !ctx.isinplace
         if want_endpoint
-            push!(endpoint_setups, _spec_to_setup(spec, ctx, env, profile))
-            push!(endpoint_ids, spec.id)
+            if run_primary
+                push!(endpoint_setups, _spec_to_setup(spec, ctx, env, profile))
+                push!(endpoint_ids, spec.id)
+            end
             if static_prob !== nothing && profile.include_static && spec.supports_static
                 push!(
                     endpoint_setups,
@@ -589,8 +592,10 @@ function benchmark_plan(
 
         if want_dense
             if spec.supports_dense
-                push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
-                push!(dense_ids, spec.id)
+                if run_primary
+                    push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
+                    push!(dense_ids, spec.id)
+                end
                 if static_prob !== nothing && profile.include_static && spec.supports_static
                     push!(
                         dense_setups,
@@ -616,10 +621,13 @@ function benchmark_plan(
     all_extras = vcat(profile.extra_setups, extra_setups === nothing ? Dict{Symbol, Any}[] : [Dict{Symbol, Any}(s) for s in extra_setups])
     for (idx, extra) in enumerate(all_extras)
         s = Dict{Symbol, Any}(extra)
+        target_lanes = pop!(s, :lanes, nothing)
         sid = Symbol(get(s, :spec_id, Symbol("extra_", idx)))
         s[:spec_id] = sid
-        want_endpoint && (push!(endpoint_setups, s); push!(endpoint_ids, sid))
-        want_dense && (push!(dense_setups, deepcopy(s)); push!(dense_ids, sid))
+        in_ep = target_lanes === nothing || :endpoint in target_lanes
+        in_dense = target_lanes === nothing || :dense_output in target_lanes || :dense in target_lanes
+        want_endpoint && in_ep && (push!(endpoint_setups, s); push!(endpoint_ids, sid))
+        want_dense && in_dense && (push!(dense_setups, deepcopy(s)); push!(dense_ids, sid))
         push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
     end
 

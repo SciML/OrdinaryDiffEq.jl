@@ -474,6 +474,7 @@ SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = SciMLBase.ODEAlgSpec(
     coverage = :core,
     roles = (:reference,),
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -484,6 +485,7 @@ SciMLBase.alg_spec(::Type{<:Rodas4P}) = SciMLBase.ODEAlgSpec(
     domains = (:stiff,),
     coverage = :recommended,
     dense = true,
+    static = true,
     autodiff = true,
 )
 
@@ -495,5 +497,6 @@ SciMLBase.alg_spec(::Type{<:Rodas5P}) = SciMLBase.ODEAlgSpec(
     coverage = :core,
     roles = (:recommended, :reference),
     dense = true,
+    static = true,
     autodiff = true,
 )

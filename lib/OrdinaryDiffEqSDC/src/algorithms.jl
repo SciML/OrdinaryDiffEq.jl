@@ -132,3 +132,26 @@ function SDC(;
         step_update, threading, linsolve, nlsolve, autodiff, _unwrap_val(concrete_jac)
     )
 end
+
+SciMLBase.alg_spec(::Type{<:SDC}) = (
+    SciMLBase.ODEAlgSpec(
+        id = :sdc_fe_4_4,
+        name = "SDC-FE (4 nodes, 4 sweeps)",
+        families = (:sdc,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        tags = (:explicit, :order_5),
+        dense = true,
+        kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 4),
+    ),
+    SciMLBase.ODEAlgSpec(
+        id = :sdc_fe_4_7,
+        name = "SDC-FE (4 nodes, 7 sweeps)",
+        families = (:sdc,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        tags = (:explicit, :order_7),
+        dense = true,
+        kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 7),
+    ),
+)
