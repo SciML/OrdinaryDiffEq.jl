@@ -82,6 +82,27 @@ end
     end
 end
 
+@testset "GaussLegendre fixed steps near a nonzero equilibrium" begin
+    f!(du, u, p, t) = (du[1] = -100 * (u[1] - 1); nothing)
+    f(u, p, t) = [-100 * (u[1] - 1)]
+    for fun in (f!, f), T in (Float32, Float64)
+        @testset "$T in-place=$(fun === f!)" begin
+            u0 = T(1.01)
+            prob = ODEProblem(fun, [u0], (zero(T), one(T)))
+            sol = solve(
+                prob, GaussLegendre(num_stages = 3);
+                dt = T(0.01), adaptive = false
+            )
+            @test successful_retcode(sol)
+            @test sol.t[end] == one(T)
+            # The [3/3] Padé factor at -1 gives a peak discretization error below 4e-8.
+            @test maximum(
+                abs(u[1] - (1 + (u0 - 1) * exp(-100t))) for (t, u) in zip(sol.t, sol.u)
+            ) <= 1.0e-7 + 4eps(T)
+        end
+    end
+end
+
 @testset "GaussLegendre convergence finite/overflow/underflow/domain edge cases" begin
     @test OrdinaryDiffEqFIRK._gausslegendre_roundoff_factor(Float16, 600) == zero(Float16)
     @test OrdinaryDiffEqFIRK._gausslegendre_roundoff_factor(Float64, 3) > 0

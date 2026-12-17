@@ -2630,18 +2630,39 @@ function _gausslegendre_roundoff_factor(::Type{T}, num_stages::Int) where {T}
     return u / (one(RT) - u)
 end
 
-function _within_roundoff_bound(val, s1, s2, factor)
+function _within_roundoff_bound(val, s1, s2, factor, input_bound = zero(factor))
     (isfinite(val) && isfinite(s1) && isfinite(s2)) || return false
     total = s1 + s2
     bound = isfinite(total) ? factor * total : factor * s1 + factor * s2
+    bound += input_bound
     return isfinite(bound) && abs(val) <= bound
 end
 
-function _stage_within_roundoff(r, z, dt_abs, mag, factor)
-    return all(
-        t -> _within_roundoff_bound(t[1], abs(t[2]), dt_abs * t[3], factor),
-        zip(r, z, mag)
+_stage_input_ulp(x::AbstractFloat) = eps(abs(x))
+_stage_input_ulp(x::Complex) = max(eps(abs(real(x))), eps(abs(imag(x))))
+
+function _gausslegendre_residual_within_roundoff(
+        r, zi, mag, dt_abs, factor, use_stage_input, uprev, z, J, A, stage, component
     )
+    z_abs = abs(zi)
+    drift_abs = dt_abs * mag
+    _within_roundoff_bound(r, z_abs, drift_abs, factor) && return true
+
+    # Cap the residual in state units even when the Jacobian overestimates sensitivity.
+    use_stage_input && _within_roundoff_bound(r, abs(uprev[component]), z_abs, factor) ||
+        return false
+
+    # Propagate one ulp of each rounded stage input through |J| and the collocation row.
+    input_bound = zero(dt_abs)
+    for j in eachindex(z)
+        zj = _vec(z[j])
+        rhs_bound = zero(dt_abs)
+        for (k, u) in enumerate(uprev)
+            rhs_bound += abs(J[component, k]) * _stage_input_ulp(u + zj[k])
+        end
+        input_bound += abs(A[stage, j]) * rhs_bound
+    end
+    return _within_roundoff_bound(r, z_abs, drift_abs, factor, dt_abs * input_bound)
 end
 
 function _dw_within_roundoff(dw, uprev, z, factor)
@@ -2667,6 +2688,9 @@ end
     check_roundoff = roundoff_factor > zero(roundoff_factor) &&
         dt_local isa GaussLegendreRoundoffFloat &&
         eltype(uprev_local) <: GaussLegendreRoundoffFloat
+    check_stage_input = J_local isa GaussLegendreRoundoffFloat ||
+        J_local isa AbstractMatrix{<:GaussLegendreRoundoffFloat}
+    uprev_vec = _vec(uprev_local)
     dt_abs = check_roundoff ? abs(dt_local) : zero(roundoff_factor)
     W_full = kron(I(num_stages), I(n)) - dt_local * kron(A, J_local)
     LU_full = lu(W_full)
@@ -2688,6 +2712,7 @@ end
 
         r = zeros(eltype(uprev_local), num_stages * n)
         roundoff = check_roundoff && all(fi -> eltype(fi) <: GaussLegendreRoundoffFloat, ff)
+        use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
         for i in 1:num_stages
             acc = @.. A[i, 1] * ff[1]
             mag = roundoff ? abs.(acc) : nothing
@@ -2703,7 +2728,13 @@ end
             resid = @.. z[i] - dt_local * acc
             @views r[ri] .= _vec(resid)
             if roundoff
-                roundoff = _stage_within_roundoff(resid, z[i], dt_abs, mag, roundoff_factor)
+                for (l, (rl, zl, ml)) in enumerate(zip(resid, z[i], mag))
+                    roundoff = _gausslegendre_residual_within_roundoff(
+                        rl, zl, ml, dt_abs, roundoff_factor, use_stage_input,
+                        uprev_vec, z, J_local, A, i, l
+                    )
+                    roundoff || break
+                end
             end
         end
         if !all(isfinite, r)
@@ -2889,7 +2920,7 @@ end
 end
 
 @muladd function _gausslegendre_substep!(
-        u_dest, uprev_local, t_local, dt_local, J_local,
+        u_dest, uprev_local, t_local, dt_local, J_local, new_jac,
         cache::GaussLegendreCache, integrator, alg
     )
     (;
@@ -2906,6 +2937,9 @@ end
         dt_local isa GaussLegendreRoundoffFloat &&
         eltype(uprev_local) <: GaussLegendreRoundoffFloat &&
         eltype(ks[1]) <: GaussLegendreRoundoffFloat
+    check_stage_input = check_roundoff && J_local isa AbstractMatrix{<:GaussLegendreRoundoffFloat} &&
+        (new_jac || first(islinearfunction(integrator)))
+    uprev_vec = _vec(uprev_local)
     dt_abs = check_roundoff ? abs(dt_local) : zero(roundoff_factor)
 
     W .= kron(I(num_stages), I(n)) .- dt_local .* kron(A, J_local)
@@ -2928,6 +2962,7 @@ end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
         roundoff = check_roundoff
+        use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
         k1_vec = _vec(ks[1])
         for i in 1:num_stages
             z_vec = _vec(z[i])
@@ -2946,8 +2981,9 @@ end
                 r_l = z_vec[l] - dt_local * acc_l
                 ubuff[ri_offset + l] = r_l
                 if roundoff
-                    roundoff = _within_roundoff_bound(
-                        r_l, abs(z_vec[l]), dt_abs * mag_l, roundoff_factor
+                    roundoff = _gausslegendre_residual_within_roundoff(
+                        r_l, z_vec[l], mag_l, dt_abs, roundoff_factor,
+                        use_stage_input, uprev_vec, z, J_local, A, i, l
                     )
                 end
             end
@@ -2988,7 +3024,6 @@ end
             break
         end
         if roundoff
-            uprev_vec = _vec(uprev_local)
             for i in 1:num_stages
                 z_vec = _vec(z[i])
                 dw_vec = _vec(dw[i])
@@ -3107,7 +3142,7 @@ end
         end
     end
 
-    ok = _gausslegendre_substep!(u, uprev, t, dt, J, cache, integrator, alg)
+    ok = _gausslegendre_substep!(u, uprev, t, dt, J, new_jac, cache, integrator, alg)
     if !ok
         integrator.force_stepfail = true
         integrator.stats.nnonlinconvfail += 1
