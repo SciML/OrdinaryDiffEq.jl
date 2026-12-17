@@ -604,7 +604,7 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
         end
 
         integrator.stats.nsolve += 2
-        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2)
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2)
             cache.status = Divergence
             break
         end
@@ -1194,7 +1194,7 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
             )
         end
         integrator.stats.nsolve += 3
-        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2) ||
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2) |
                 _linsolve_failed(integrator, linres3)
             cache.status = Divergence
             break

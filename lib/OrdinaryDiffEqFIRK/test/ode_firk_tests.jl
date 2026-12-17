@@ -524,15 +524,22 @@ end
 struct FailNthLdiv <: LinearSolve.SciMLLinearSolveAlgorithm
     calls::Threads.Atomic{Int}
     fail_at::Int
+    singular_at::Int
 end
-FailNthLdiv(fail_at) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at)
+FailNthLdiv(fail_at; singular_at = 0) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at, singular_at)
 LinearSolve.needs_concrete_A(::FailNthLdiv) = true
 function LinearSolve.SciMLBase.solve!(
         cache::LinearSolve.LinearCache, alg::FailNthLdiv, args...; kwargs...
     )
     n = Threads.atomic_add!(alg.calls, 1) + 1
     cache.u .= cache.A \ cache.b
-    retcode = n == alg.fail_at ? ReturnCode.Failure : ReturnCode.Success
+    retcode = if n == alg.fail_at
+        ReturnCode.Failure
+    elseif n == alg.singular_at
+        ReturnCode.Singular
+    else
+        ReturnCode.Success
+    end
     return LinearSolve.SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
 end
 
@@ -568,6 +575,17 @@ end
         sol = solve(linprob, mkalg(linalg))
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.nsolve == linalg.calls[]
+    end
+end
+
+@testset "FIRK reports a singular solve after an earlier stage fails" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage) in ((RadauIIA5, 2), (RadauIIA9, 2), (RadauIIA9, 3))
+        linsolve = FailNthLdiv(1; singular_at = stage)
+        sol = solve(prob, solver(; linsolve); adaptive = false, dt = 0.1)
+        @test sol.retcode === ReturnCode.Singular
+        @test sol.stats.nsolve == linsolve.calls[]
     end
 end
 

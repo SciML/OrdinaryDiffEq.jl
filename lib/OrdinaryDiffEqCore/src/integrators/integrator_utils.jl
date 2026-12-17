@@ -307,6 +307,7 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
     step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
     if integrator.singular_stepfail && !step_accepted &&
             integrator.opts.adaptive && _dt_near_underflow(integrator.dt)
+        SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
         return ReturnCode.Singular
     end
     code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
@@ -315,6 +316,23 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
         return ReturnCode.Singular
     end
     return code
+end
+
+@inline function SciMLBase.report_integrator_failure(
+        integrator::ODEIntegrator, reason::Val{failure}
+    ) where {failure}
+    if integrator.singular_stepfail && !integrator.accept_step &&
+            failure in (:dt_min_unstable, :dt_epsilon, :newton_convergence)
+        @SciMLMessage(
+            () -> "A singular matrix prevented a solver step at t=$(integrator.t).",
+            integrator.opts.verbose, failure
+        )
+        return nothing
+    end
+    return invoke(
+        SciMLBase.report_integrator_failure, Tuple{SciMLBase.DEIntegrator, typeof(reason)},
+        integrator, reason
+    )
 end
 
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators

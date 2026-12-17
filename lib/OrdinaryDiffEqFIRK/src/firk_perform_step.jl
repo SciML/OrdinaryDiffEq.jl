@@ -2,6 +2,7 @@
 _linsolve_failed(linres) = !SciMLBase.successful_retcode(linres.retcode) &&
     linres.retcode != SciMLBase.ReturnCode.Default
 
+# Inspect every result in a batch so a later solve can still record singularity.
 function _linsolve_failed(integrator, linres)
     if _linsolve_failed(linres)
         linres.retcode === SciMLBase.ReturnCode.Singular &&
@@ -1086,7 +1087,7 @@ end
 
         drain_jvp_count!(integrator, alg, W2)
         integrator.stats.nsolve += 2
-        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2)
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2)
             cache.status = Divergence
             break
         end
@@ -1790,7 +1791,7 @@ end
         drain_jvp_count!(integrator, alg, W2)
         drain_jvp_count!(integrator, alg, W3)
         integrator.stats.nsolve += 3
-        if _linsolve_failed(integrator, linres1) || _linsolve_failed(integrator, linres2) ||
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2) |
                 _linsolve_failed(integrator, linres3)
             cache.status = Divergence
             break
