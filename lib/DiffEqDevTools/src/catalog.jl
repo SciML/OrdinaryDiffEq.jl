@@ -320,8 +320,8 @@ function _external_catalog_specs(env::Module)
         ),
         _optional_symbol_spec(
             env;
-            id = :arkode_explicit,
-            name = "ARKODE Explicit",
+            id = :arkode_order6,
+            name = "ARKODE order 6",
             pkg_sym = :Sundials,
             alg_sym = :ARKODE,
             provider = :sundials,
