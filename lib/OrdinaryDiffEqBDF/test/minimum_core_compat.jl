@@ -47,6 +47,14 @@ mktempdir() do scratch
         @test sol.t[end] == 1.0
         @test sol.u[end] ≈ exp(-1) rtol = 0.002
         println("Standalone PID solve: ", sol.retcode, ", t = ", sol.t[end])
+        halve!(u, integrator, p, t) = (u .*= 0.5; nothing)
+        limited = solve(
+            ODEProblem((du, u, p, t) -> fill!(du, 0.0), [1.0], (0.0, 1.0)), MOOSE234();
+            step_limiter = halve!, dt = 1.0, abstol = 1.0e-6, reltol = 1.0e-6,
+        )
+        @test limited.u[end] == [0.5]
+        @test limited(0.5) ≈ [0.75]
+        println("Standalone MOOSE234 limiter midpoint: ", only(limited(0.5)))
         """
         run(`$(Base.julia_cmd()) --startup-file=no --project=$env -e $smoke_test`)
     end

@@ -127,6 +127,18 @@ Return whether `alg` provides a special interpolant for its stiff branch
 has_stiff_interpolation(alg) = false
 
 """
+    needs_step_limiter_interpolation_refresh(alg) -> Bool
+
+Return whether the solver needs to rebuild its interpolation data after a custom
+solve-level step limiter runs on an accepted step. Defaults to `false`. Algorithms
+that opt in must support rebuilding the current step with `ode_addsteps!`.
+"""
+needs_step_limiter_interpolation_refresh(alg) = false
+
+get_current_needs_step_limiter_interpolation_refresh(alg, cache) =
+    needs_step_limiter_interpolation_refresh(alg)
+
+"""
     get_current_has_stiff_interpolation(alg, cache) -> Bool
 
 `has_stiff_interpolation` for the algorithm that is currently active, which for a
@@ -192,6 +204,10 @@ end
 
 function get_current_has_stiff_interpolation(alg::CompositeAlgorithm, cache)
     return _eval_index(has_stiff_interpolation, alg.algs, cache.current)::Bool
+end
+
+function get_current_needs_step_limiter_interpolation_refresh(alg::CompositeAlgorithm, cache)
+    return _eval_index(needs_step_limiter_interpolation_refresh, alg.algs, cache.current)::Bool
 end
 
 function get_current_resumes_dt_after_tstop(alg::CompositeAlgorithm, cache)

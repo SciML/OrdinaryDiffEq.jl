@@ -422,9 +422,7 @@ function perform_step!(
             calck_values[1 + j] = u isa Number ? u_history[j] : copy(u_history[j])
         end
         _resample_at_chebyshev!(integrator.k, calck_values, calck_thetas, n)
-        for j in (n + 1):(max_order + 1)
-            integrator.k[j] = zero(u)
-        end
+        cache.ndense = n
     end
     return nothing
 end
@@ -574,9 +572,7 @@ function perform_step!(
             equi_ts[1 + j] = (ts[j] - t) / dt
         end
         _resample_at_chebyshev_direct_iip!(integrator.k, u, u_history, equi_ts, n)
-        for j in (n + 1):(max_order + 1)
-            fill!(integrator.k[j], zero(eltype(u)))
-        end
+        cache.ndense = n
     end
     return nothing
 end
