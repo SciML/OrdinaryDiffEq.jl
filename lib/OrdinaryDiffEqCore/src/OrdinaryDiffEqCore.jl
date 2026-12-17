@@ -242,11 +242,22 @@ state size changes (e.g. from a `resize!` callback). No-op fallback.
 resize_J_W!(args...) = nothing
 """
     resize_nlsolver!(integrator, i)
+    resize_nlsolver!(integrator, cache, i, alg)
 
 Resize the nonlinear solver's internal buffers to state length `i` after the state
-size changes. No-op fallback.
+size changes. The four-argument form targets a specific cache and its algorithm
+when the integrator has multiple caches. The fallback does nothing.
 """
 resize_nlsolver!(args...) = nothing
+
+"""
+    extra_state_buffers(integrator, cache)
+
+Return an iterator over mutable, state-sized arrays that need component edits or
+length changes in addition to the arrays in `full_cache(integrator)`. For a
+history of state arrays, yield the individual states. The fallback is empty.
+"""
+extra_state_buffers(integrator, cache) = ()
 
 """
     MethodType
@@ -447,7 +458,7 @@ include("precompilation_setup.jl")
             :OrdinaryDiffEqImplicitSecondOrderAlgorithm, :OrdinaryDiffEqInterpolation, :OrdinaryDiffEqLinearExponentialAlgorithm, :OrdinaryDiffEqMutableCache, :OrdinaryDiffEqNewtonAdaptiveAlgorithm, :OrdinaryDiffEqNewtonAlgorithm,
             :OrdinaryDiffEqPartitionedAlgorithm, :OrdinaryDiffEqRosenbrockAdaptiveAlgorithm, :OrdinaryDiffEqRosenbrockAlgorithm, :PartitionedAlgorithm, :perform_step!, :step_end_time, :PIController,
             :PIDController, :PolyesterThreads, :post_newton_controller!, :PredictiveController,
-            :qmax_default, :qmin_default, :reinit_controller!, :resize_J_W!, :resize_nlsolver!, :restore_controller!,
+            :qmax_default, :qmin_default, :reinit_controller!, :resize_J_W!, :resize_nlsolver!, :restore_controller!, :extra_state_buffers,
             :RosenbrockAlgorithm, :Sequential, :set_EEst!, :set_new_W!, :setup_controller_cache, :set_W_γdt!,
             :SlowConvergence, :snapshot_controller, :step_accept_controller!, :step_reject_controller!, :stepsize_controller!, :StochasticDiffEqAdaptiveAlgorithm, :StochasticDiffEqAlgorithm,
             :StochasticDiffEqCompositeAlgorithm, :StochasticDiffEqJumpAdaptiveAlgorithm, :StochasticDiffEqJumpAlgorithm, :StochasticDiffEqJumpDiffusionAdaptiveAlgorithm,
