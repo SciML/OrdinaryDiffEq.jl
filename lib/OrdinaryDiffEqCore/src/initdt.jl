@@ -35,6 +35,38 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
     return dt
 end
 
+
+# Same epsilon fallback as the Hairer-Wanner path: a near-floor step below
+# machine precision is replaced by the default small step, still respecting
+# `dtmax`.
+function _cvhin_tiny_fallback(h0, smalldt, dtmin, dtmax_tdir, _fType, oneunit_tType)
+    if typeof(one(_fType)) <: AbstractFloat &&
+            abs(h0) < 10eps(_fType) * oneunit_tType
+        return max(convert(_fType, dtmin), min(convert(_fType, smalldt), abs(dtmax_tdir)))
+    end
+    return h0
+end
+
+# Remaining span from the integrator (updated by `reinit!`), falling back to the
+# problem's tspan for integrators that do not track it.
+_initdt_tdist(prob, integrator) = abs(prob.tspan[2] - prob.tspan[1])
+function _initdt_tdist(prob, integrator::ODEIntegrator)
+    return abs(integrator.tspan_end - integrator.t)
+end
+
+# The span floor on the upper bound is only meaningful when the restrictive
+# component's state is within its tolerance; otherwise it can overshoot the
+# RHS domain.
+function _tolerance_dominated(u0, sk)
+    u0 isa Number && return abs(u0) <= abs(sk)
+    return any(abs.(u0) .<= abs.(sk))
+end
+
+# Startup-estimate selector. Methods whose established startup policy must be
+# preserved extend this with `false`, keeping the Hairer-Wanner estimate.
+use_cvhin_initdt(integrator::SciMLBase.AbstractODEIntegrator) = use_cvhin_initdt(integrator.alg)
+use_cvhin_initdt(alg) = true
+
 @muladd function _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, noise_prototype, order, integrator
@@ -177,9 +209,9 @@ end
         end
     end
 
-    if g !== nothing
+    if g !== nothing || !use_cvhin_initdt(integrator)
         # =================================================================
-        # STOCHASTIC PATH: Hairer-Wanner with diffusion terms
+        # HAIRER-WANNER PATH: diffusion terms folded in when `g !== nothing`
         # =================================================================
 
         if u0 isa Array
@@ -191,19 +223,30 @@ end
         end
         d₀ = internalnorm(tmp, t)
 
-        # d₁: fold in diffusion terms
+        # d₁: fold in diffusion terms when present
         # Pre-initialize g₀ so JET doesn't flag it as potentially undefined
         g₀ = nothing
-        if noise_prototype !== nothing
-            g₀ = zero(noise_prototype)
+        if g !== nothing
+            if noise_prototype !== nothing
+                g₀ = zero(noise_prototype)
+            else
+                g₀ = zero(u0)
+            end
+            g(g₀, u0, p, t)
+            g₀ .*= 3
+            d₁ = internalnorm(
+                max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            )
         else
-            g₀ = zero(u0)
+            if u0 isa Array
+                @inbounds @simd ivdep for i in eachindex(u0)
+                    tmp[i] = f₀[i] / sk[i] * oneunit_tType
+                end
+            else
+                @.. broadcast = false tmp = f₀ / sk * oneunit_tType
+            end
+            d₁ = internalnorm(tmp, t)
         end
-        g(g₀, u0, p, t)
-        g₀ .*= 3
-        d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
-        )
 
         # Better than checking any(x->any(isnan, x), f₀)
         # because it also checks if partials are NaN
@@ -260,22 +303,33 @@ end
             tdir * max(dtmin, 100dt₀), tiny_first, tdir, smalldt, dtmin, integrator
         )
 
-        # d₂: fold in diffusion terms
-        if noise_prototype !== nothing
-            g₁ = zero(noise_prototype)
+        # d₂: fold in diffusion terms when present
+        if g !== nothing
+            if noise_prototype !== nothing
+                g₁ = zero(noise_prototype)
+            else
+                g₁ = zero(u0)
+            end
+            g(g₁, u₁, p, t + dt₀_tdir)
+            g₁ .*= 3
+            ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+            d₂ = internalnorm(
+                max.(
+                    internalnorm.(f₁ .- f₀ .+ ΔgMax, t),
+                    internalnorm.(f₁ .- f₀ .- ΔgMax, t)
+                ) ./ sk,
+                t
+            ) / dt₀
         else
-            g₁ = zero(u0)
+            if u0 isa Array
+                @inbounds @simd ivdep for i in eachindex(u0)
+                    tmp[i] = (f₁[i] - f₀[i]) / sk[i] * oneunit_tType
+                end
+            else
+                @.. broadcast = false tmp = (f₁ - f₀) / sk * oneunit_tType
+            end
+            d₂ = internalnorm(tmp, t) / dt₀ * oneunit_tType
         end
-        g(g₁, u₁, p, t + dt₀_tdir)
-        g₁ .*= 3
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
-        d₂ = internalnorm(
-            max.(
-                internalnorm.(f₁ .- f₀ .+ ΔgMax, t),
-                internalnorm.(f₁ .- f₀ .- ΔgMax, t)
-            ) ./ sk,
-            t
-        ) / dt₀
         # Hairer has d₂ = sqrt(sum(abs2,tmp))/dt₀, note the lack of norm correction
 
         max_d₁d₂ = max(d₁, d₂)
@@ -335,8 +389,9 @@ end
         end
 
         # CVHin Step 1: Compute lower and upper bounds on |h|
-        tspan = prob.tspan
-        tdist = abs(tspan[2] - tspan[1])
+        # An unbounded horizon has no finite span to scale the trial step by.
+        tdist = _initdt_tdist(prob, integrator)
+        tdist = isfinite(tdist) ? tdist : oneunit_tType
         hlb = 100 * eps(_fType) * oneunit_tType
 
         # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
@@ -361,17 +416,18 @@ end
 
         hub = convert(_fType, 0.1) * tdist
         if hub * hub_inv > oneunit_tType
-            # hub_inv-derived bound, but don't let it crush hub below 1% of
-            # tdist — otherwise problems where a single component has u0≈0 with
-            # tight abstol (e.g. Waltman's component-5 abstol=1e-9 with f₀≈1)
-            # pin hub to that component's per-step accuracy ceiling and leave
-            # the integrator unable to recover.
-            hub = max(oneunit_tType / hub_inv, convert(_fType, 0.01) * tdist)
+            hub = oneunit_tType / hub_inv
+            if _tolerance_dominated(u0, sk)
+                hub = max(hub, convert(_fType, 0.01) * tdist)
+            end
         end
         hub = min(hub, abs(dtmax_tdir))
 
         if hub < hlb
-            return tdir * max(dtmin, sqrt(hlb * hub))
+            h0 = _cvhin_tiny_fallback(
+                sqrt(hlb * hub), smalldt, dtmin, dtmax_tdir, _fType, oneunit_tType
+            )
+            return tdir * max(dtmin, min(h0, abs(dtmax_tdir)))
         end
 
         # CVHin Step 2: Iterative refinement
@@ -484,6 +540,13 @@ end
 end
 
 # ODE iip entry point
+"""
+    ode_determine_initdt(u0, t, tdir, dtmax, abstol, reltol, internalnorm, prob, integrator) -> dt
+
+Choose a signed initial timestep for an ODE or DAE using the solver's startup
+estimate, tolerances, and timestep bounds. The sign follows the integration
+direction `tdir`.
+"""
 function ode_determine_initdt(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob::SciMLBase.AbstractODEProblem{uType, tType, true},
@@ -591,25 +654,31 @@ _lift_primal_rate(::Type, f₀) = f₀
         throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
 
-    if g !== nothing
+    if g !== nothing || !use_cvhin_initdt(integrator)
         # =================================================================
-        # STOCHASTIC PATH: Hairer-Wanner with diffusion terms
+        # HAIRER-WANNER PATH: diffusion terms folded in when `g !== nothing`
         # =================================================================
 
         d₀ = internalnorm(u0 ./ sk, t)
 
-        # d₁: fold in diffusion terms
+        # d₁: fold in diffusion terms when present
         # Pre-initialize g₀ so JET doesn't flag it as potentially undefined
-        g₀ = 3g(u0, p, t)
-        if any(x -> any(isnan, x), g₀)
-            @SciMLMessage(
-                "First function call for g produced NaNs. Exiting.",
-                integrator.opts.verbose, :init_NaN
+        g₀ = nothing
+        if g !== nothing
+            g₀ = 3g(u0, p, t)
+            if DiffEqBase.NAN_CHECK(g₀)
+                @SciMLMessage(
+                    "First function call for g produced NaNs. Exiting.",
+                    integrator.opts.verbose, :init_NaN
+                )
+                return tdir * dtmin
+            end
+            d₁ = internalnorm(
+                max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
             )
+        else
+            d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
         end
-        d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
-        )
 
         # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
         if isnan(d₁)
@@ -636,16 +705,20 @@ _lift_primal_rate(::Type, f₀) = f₀
         # Avoids AD issues
         _bool_equal(f₀, f₁) && return tdir * max(dtmin, 100dt₀)
 
-        # d₂: fold in diffusion terms
-        g₁ = 3g(u₁, p, t + dt₀_tdir)
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
-        d₂ = internalnorm(
-            max.(
-                internalnorm.(f₁ .- f₀ .+ ΔgMax, t),
-                internalnorm.(f₁ .- f₀ .- ΔgMax, t)
-            ) ./ sk,
-            t
-        ) / dt₀
+        # d₂: fold in diffusion terms when present
+        if g !== nothing
+            g₁ = 3g(u₁, p, t + dt₀_tdir)
+            ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+            d₂ = internalnorm(
+                max.(
+                    internalnorm.(f₁ .- f₀ .+ ΔgMax, t),
+                    internalnorm.(f₁ .- f₀ .- ΔgMax, t)
+                ) ./ sk,
+                t
+            ) / dt₀
+        else
+            d₂ = internalnorm((f₁ .- f₀) ./ sk .* oneunit_tType, t) / dt₀ * oneunit_tType
+        end
 
         max_d₁d₂ = max(d₁, d₂)
         if max_d₁d₂ <= 1 // Int64(10)^(15)
@@ -690,8 +763,9 @@ _lift_primal_rate(::Type, f₀) = f₀
         end
 
         # CVHin Step 1: Compute lower and upper bounds
-        tspan = prob.tspan
-        tdist = abs(tspan[2] - tspan[1])
+        # An unbounded horizon has no finite span to scale the trial step by.
+        tdist = _initdt_tdist(prob, integrator)
+        tdist = isfinite(tdist) ? tdist : oneunit_tType
         hlb = 100 * eps(_fType) * oneunit_tType
 
         # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
@@ -708,11 +782,17 @@ _lift_primal_rate(::Type, f₀) = f₀
         hub = convert(_fType, 0.1) * tdist
         if hub * hub_inv > oneunit_tType
             hub = oneunit_tType / hub_inv
+            if typeof(one(_fType)) <: AbstractFloat && _tolerance_dominated(u0, sk)
+                hub = max(hub, convert(_fType, 0.01) * tdist)
+            end
         end
         hub = min(hub, abs(dtmax_tdir))
 
         if hub < hlb
-            return tdir * max(dtmin, sqrt(hlb * hub))
+            h0 = _cvhin_tiny_fallback(
+                sqrt(hlb * hub), smalldt, dtmin, dtmax_tdir, _fType, oneunit_tType
+            )
+            return tdir * max(dtmin, min(h0, abs(dtmax_tdir)))
         end
 
         # CVHin Step 2: Iterative refinement

@@ -264,3 +264,6 @@ This method is only fourth order for these systems, the method is second order o
     year = {2024},}", "", ""
 )
 struct RKN4 <: OrdinaryDiffEqAlgorithm end
+
+# Preserve the established startup policy for partitioned second-order methods.
+OrdinaryDiffEqCore.use_cvhin_initdt(::OrdinaryDiffEqAdaptivePartitionedAlgorithm) = false

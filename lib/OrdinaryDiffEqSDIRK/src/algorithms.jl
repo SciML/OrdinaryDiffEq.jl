@@ -1790,3 +1790,6 @@ function BHR553(;
         step_limiter!, autodiff, _unwrap_val(concrete_jac)
     )
 end
+
+# Preserve the established startup policy for this method.
+OrdinaryDiffEqCore.use_cvhin_initdt(::Trapezoid) = false

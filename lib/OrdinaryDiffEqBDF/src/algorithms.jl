@@ -923,3 +923,6 @@ end
 @truncate_stacktrace DNordsieckBDF
 
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
+
+# Preserve the established startup policy for this method.
+OrdinaryDiffEqCore.use_cvhin_initdt(::NordsieckBDF) = false

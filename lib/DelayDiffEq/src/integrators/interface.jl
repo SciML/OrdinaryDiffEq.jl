@@ -737,3 +737,6 @@ function DiffEqBase.step!(integrator::DDEIntegrator)
         OrdinaryDiffEqCore.handle_tstop!(integrator)
     end
 end
+
+# Preserve the established startup policy for delay solves.
+OrdinaryDiffEqCore.use_cvhin_initdt(::DDEIntegrator) = false

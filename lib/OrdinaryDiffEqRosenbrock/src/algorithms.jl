@@ -464,3 +464,6 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RosenbrockW6S4OS, Scholz4_7, Veldd4, Velds4,
     },
 ) = true
+
+# Preserve the established startup policy for this method.
+OrdinaryDiffEqCore.use_cvhin_initdt(::Rosenbrock23) = false
