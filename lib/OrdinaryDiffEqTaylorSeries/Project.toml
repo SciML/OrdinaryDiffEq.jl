@@ -30,6 +30,7 @@ TruncatedStacktraces = "781d530d-4396-4725-bb49-402e4bee1e77"
 [extras]
 ComponentArrays = "b0b7db55-cfe3-40fc-9ded-d10e2dbeff66"
 DiffEqDevTools = "f3b72e0c-5b89-59e1-b016-84e28bfd966d"
+ElasticArrays = "fdbdab4c-e67f-52f5-8c3f-e7b388dad3d4"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 OffsetArrays = "6fe1bfb0-de20-5000-8ca7-80f57d26f881"
 ODEProblemLibrary = "fdc4e326-1af4-4b90-96e7-779fcce2daa5"
@@ -49,6 +50,7 @@ SciMLTesting = "2.4"
 CommonSolve = "0.2.6"
 DiffEqBase = "7"
 DiffEqDevTools = "3"
+ElasticArrays = "1"
 FastBroadcast = "1.3"
 ForwardDiff = "1"
 FunctionWrappers = "1.1.3"
@@ -75,4 +77,4 @@ TruncatedStacktraces = "1.4"
 julia = "1.10"
 
 [targets]
-test = ["ComponentArrays", "DiffEqDevTools", "ForwardDiff", "OffsetArrays", "Random", "SafeTestsets", "StaticArrays", "Test", "ODEProblemLibrary", "OrderedCollections", "Pkg", "SciMLTesting"]
+test = ["ComponentArrays", "DiffEqDevTools", "ElasticArrays", "ForwardDiff", "OffsetArrays", "Random", "SafeTestsets", "StaticArrays", "Test", "ODEProblemLibrary", "OrderedCollections", "Pkg", "SciMLTesting"]

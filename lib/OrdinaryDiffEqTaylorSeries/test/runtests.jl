@@ -146,6 +146,72 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
             expected = OffsetArray(exp.(-(1:3) .* 0.01) .* [1.0, 2.0, 3.0], 0:2)
             @test integrator.u ≈ expected rtol = 1.0e-4
         end
+
+        @testset "In-place Taylor2 buffers follow a tuple resize" begin
+            using RecursiveArrayTools, ElasticArrays
+
+            function partition_growth!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -(Float64(LinearIndices(u)[i]) + 1) * u[i]
+                end
+                return nothing
+            end
+            u0 = ArrayPartition([1.0, 2.0], [3.0])
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(partition_growth!, u0, (0.0, 1.0))
+            integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            resize!(integrator, (3, 2))
+            integrator.uprev.x[1] .= [1.0, 2.0, 3.0]
+            integrator.uprev.x[2] .= [4.0, 5.0]
+            step!(integrator)
+            @test axes(integrator.cache.taylor_u) == axes(integrator.u)
+            @test axes(integrator.cache.taylor_du) == axes(integrator.u)
+            reference = solve(
+                ODEProblem{true, SciMLBase.FullSpecialize}(
+                    partition_growth!, ArrayPartition([1.0, 2.0, 3.0], [4.0, 5.0]), (0.0, 0.01)
+                ),
+                ExplicitTaylor2(); dt = 0.01, adaptive = false
+            )
+            @test integrator.u ≈ reference.u[end] rtol = 1.0e-12
+            expected = exp.(-(2:6) .* 0.01) .* [1.0, 2.0, 3.0, 4.0, 5.0]
+            @test collect(integrator.u) ≈ expected rtol = 1.0e-4
+
+            f_matrix = (du, u, p, t) -> du .= u
+            condition_matrix = (u, t, integrator) -> t - 0.5
+            affect_matrix! = function (integrator)
+                resize!(integrator, (2, 3))
+                integrator.u .= 1
+                return nothing
+            end
+            prob_matrix = ODEProblem(f_matrix, ElasticArray(ones(2, 2)), (0.0, 1.0))
+            integrator_matrix = init(
+                prob_matrix, ExplicitTaylor2(); dt = 0.25, adaptive = false,
+                callback = ContinuousCallback(condition_matrix, affect_matrix!)
+            )
+            solve!(integrator_matrix)
+            @test SciMLBase.successful_retcode(integrator_matrix.sol.retcode)
+            @test size(integrator_matrix.u) == (2, 3)
+            @test axes(integrator_matrix.cache.taylor_u) == axes(integrator_matrix.u)
+            @test axes(integrator_matrix.cache.taylor_du) == axes(integrator_matrix.u)
+            reference_matrix = solve(
+                ODEProblem(f_matrix, ElasticArray(ones(2, 3)), (0.5, 1.0)),
+                ExplicitTaylor2(); dt = 0.25, adaptive = false
+            )
+            @test integrator_matrix.u ≈ reference_matrix.u[end] rtol = 1.0e-12
+
+            f_vector = (du, u, p, t) -> du .= -u
+            prob_vector = ODEProblem(f_vector, ElasticArray([1.0]), (0.0, 1.0))
+            integrator_vector = init(prob_vector, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            resize!(integrator_vector, 2)
+            integrator_vector.uprev[2] = 2.0
+            step!(integrator_vector)
+            @test axes(integrator_vector.cache.taylor_u) == axes(integrator_vector.u)
+            @test axes(integrator_vector.cache.taylor_du) == axes(integrator_vector.u)
+            reference_vector = solve(
+                ODEProblem(f_vector, ElasticArray([1.0, 2.0]), (0.0, 0.01)),
+                ExplicitTaylor2(); dt = 0.01, adaptive = false
+            )
+            @test integrator_vector.u ≈ reference_vector.u[end] rtol = 1.0e-12
+        end
     end
 
     using ForwardDiff

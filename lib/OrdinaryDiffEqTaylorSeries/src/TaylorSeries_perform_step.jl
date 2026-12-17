@@ -28,7 +28,11 @@ needs_mapped_taylor(x) = false
 end
 @inline make_taylor(all::Vararg{X, P}) where {P, X} = TaylorScalar(all)
 
-taylor_buffer(x, dx) = needs_mapped_taylor(x) ? make_taylor(x, dx) : nothing
+function taylor_buffer(x, dx)
+    needs_mapped_taylor(x) || return nothing
+    buffer = similar(x, TaylorScalar{promote_type(eltype(x), eltype(dx)), 1}, axes(x))
+    return fill_taylor!(buffer, x, dx)
+end
 
 @inline fill_taylor!(::Nothing, x, dx) = make_taylor(x, dx)
 @inline function fill_taylor!(buffer, x, dx)

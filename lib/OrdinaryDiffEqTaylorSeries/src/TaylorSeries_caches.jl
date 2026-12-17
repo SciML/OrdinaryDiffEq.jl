@@ -39,7 +39,7 @@ function alg_cache(
 end
 # `@cache` only puts fields typed `uType`/`rateType`/... into `full_cache`, so the
 # structured Taylor work arrays are resized through the non-user cache hook.
-function resize_non_user_cache!(integrator::ODEIntegrator, cache::ExplicitTaylor2Cache, i::Int)
+function resize_non_user_cache!(integrator::ODEIntegrator, cache::ExplicitTaylor2Cache, i)
     cache.taylor_u === nothing || resize!(cache.taylor_u, i)
     cache.taylor_du === nothing || resize!(cache.taylor_du, i)
     return nothing
