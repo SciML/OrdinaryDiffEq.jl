@@ -9,7 +9,8 @@ function f(u, p, t)
 end
 function g(du, u, p, t)
     x[] += 1
-    return @. du = 5 * u
+    @. du = 5 * u
+    return
 end
 
 u0 = [1.0, 1.0]

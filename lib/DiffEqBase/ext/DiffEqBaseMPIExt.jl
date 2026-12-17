@@ -1,10 +1,10 @@
 module DiffEqBaseMPIExt
 
-using DiffEqBase
+import SciMLBase
 import MPI
 
 if isdefined(MPI, :AbstractMultiRequest)
-    function DiffEqBase.anyeltypedual(
+    function SciMLBase.anyeltypedual(
             ::Type{T},
             counter = 0
         ) where {T <: MPI.AbstractMultiRequest}

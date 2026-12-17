@@ -11,12 +11,14 @@ struct DiagonalFourierOperator{T, uType <: AbstractVector{T}, fftType, ifftType}
     plan_fft!::fftType
     plan_ifft!::ifftType
     tmp::uType
+    skew_hermitian::Bool
 end
 
 function DiagonalFourierOperator(diag, plan_fft!_prototype, plan_ifft!_prototype)
     tmp = similar(diag)
     return DiagonalFourierOperator(
-        diag, plan_fft!_prototype(tmp), plan_ifft!_prototype(tmp), tmp
+        diag, plan_fft!_prototype(tmp), plan_ifft!_prototype(tmp), tmp,
+        all(z -> iszero(real(z)), diag)
     )
 end
 
@@ -24,24 +26,34 @@ function DiagonalFourierOperator(diag::Vector{T}) where {T <: Complex}
     return DiagonalFourierOperator(diag, FFTW.plan_fft!, FFTW.plan_ifft!)
 end
 
-function LinearAlgebra.exp(D::DiagonalFourierOperator, t)
-    exp_kernel = similar(D.diag)
-    D.tmp .= D.diag
-    D.tmp .*= t
-    exp_kernel .= exp.(D.tmp)
-    return DiagonalFourierOperator(exp_kernel, D.plan_fft!, D.plan_ifft!, D.tmp)
+struct FourierPropagator{T, D <: DiagonalFourierOperator{T}} <: AbstractSciMLOperator{T}
+    increment::D
 end
 
-@inline @fastmath function apply_kernel!(du, u, tmp, kernel, op_fft!, op_ifft!)
-    copyto!(tmp, u)
-    op_fft! * tmp
-    tmp .*= kernel
-    op_ifft! * tmp
-    copyto!(du, tmp)
+function LinearAlgebra.exp(D::DiagonalFourierOperator, t)
+    # For unitary propagation the identity contribution is exact outside the FFT.
+    D.tmp .= D.diag .* t
+    use_increment = D.skew_hermitian && t isa Real
+    kernel = use_increment ? expm1.(D.tmp) : exp.(D.tmp)
+    op = DiagonalFourierOperator(kernel, D.plan_fft!, D.plan_ifft!, D.tmp, false)
+    return use_increment ? FourierPropagator(op) : op
+end
+
+@inline @fastmath function apply_kernel!(D::DiagonalFourierOperator, u)
+    copyto!(D.tmp, u)
+    D.plan_fft! * D.tmp
+    D.tmp .*= D.diag
+    D.plan_ifft! * D.tmp
+    return D.tmp
 end
 
 function (D::DiagonalFourierOperator)(du, u, _, _, _)
-    return apply_kernel!(du, u, D.tmp, D.diag, D.plan_fft!, D.plan_ifft!)
+    return copyto!(du, apply_kernel!(D, u))
+end
+
+function (P::FourierPropagator)(du, u, _, _, _)
+    increment = apply_kernel!(P.increment, u)
+    return du .= u .+ increment
 end
 
 cpu_init(u0::Vector, ::Vector{T}) where {T <: Real} = u0
@@ -56,7 +68,7 @@ function create_semilinear_problem(
         nonlinear_part!::Function
     ) where {T <: Real}
     domain_size = dτ * nb_pts
-    τ = Vector{T}(range(-domain_size / 2.0, domain_size / 2.0, nb_pts))
+    τ = collect(range(-domain_size / 2; step = dτ, length = nb_pts))
 
     u0_good_type = cpu_init(u0, τ)
 
@@ -133,7 +145,7 @@ function lle_scan_test(
         nb_pts,
         T(dτ),
         T(t_max),
-        1.0e-1 * exp.(2im * π * rand(T, nb_pts)),
+        T(0.1) .* cispi.(2 .* rand(T, nb_pts)),
         T(Δ_min),
         T(Δ_max),
         T(S)
