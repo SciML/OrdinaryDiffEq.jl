@@ -1055,7 +1055,7 @@ Base.@constprop :aggressive function _ode_init(
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
-        _alg, dtcache, dtchangeable, false, 0,
+        _alg, dtcache, dtchangeable, false, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
         success_iter,
@@ -1613,7 +1613,7 @@ function save_callback_partitions!(integ, partitions, skip_duplicates)
     hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return
     for idx in partitions
         idx in eachindex(sol.discretes) || continue
-        can_save_discrete(sol.discretes[idx], integ.t, integ.tdir) || continue
+        can_save_discrete(sol.discretes[idx], integ) || continue
         SciMLBase.save_discretes!(integ, idx; skip_duplicates)
     end
     return nothing
@@ -1633,7 +1633,7 @@ function SciMLBase.save_discretes!(
     return save_callback_partitions!(integ, cb.saved_clock_partitions[i], skip_duplicates)
 end
 
-function can_save_discrete(partition, t, tdir)
+function can_save_discrete(partition, integ)
     times = current_time(partition)
     times isa AbstractRange || return true
     # Initializers, events and finalizers can share a periodic clock. Only the
@@ -1641,17 +1641,33 @@ function can_save_discrete(partition, t, tdir)
     i = length(state_values(partition)) + 1
     i <= length(times) || return false
     tick = times[i]
-    # Match the periodic writer's tolerance only for ticks already reached in solver time.
-    # Even one representable step ahead belongs to the callback.
+    # A callback may fire a rounding step before its independently computed
+    # tick. Only automatic boundary saves must leave that tick for the event.
+    t = integ.t
     tick ≈ t || return false
+    integ.saving_discrete_boundary || return true
     scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
-    return tdir > 0 ? scheduled <= t : scheduled >= t
+    return integ.tdir > 0 ? scheduled <= t : scheduled >= t
+end
+
+function save_boundary_discretes!(save, integ; kwargs...)
+    return save(integ, integ.opts.callback; kwargs...)
+end
+function save_boundary_discretes!(save, integ::ODEIntegrator; kwargs...)
+    # Duplicate suppression is also available on explicit event saves.
+    previous = integ.saving_discrete_boundary
+    integ.saving_discrete_boundary = true
+    try
+        return save(integ, integ.opts.callback; kwargs...)
+    finally
+        integ.saving_discrete_boundary = previous
+    end
 end
 
 function save_initial_discretes!(integrator, initialize_save)
     initialize_save || return
     isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return
-    return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+    return save_boundary_discretes!(SciMLBase.save_discretes_if_enabled!, integrator; skip_duplicates = true)
 end
 
 function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)

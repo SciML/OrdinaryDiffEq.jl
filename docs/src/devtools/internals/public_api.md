@@ -407,6 +407,9 @@ finalization. Index providers can associate a parameter value with each of these
 saves by its solution index. A continuation with `erase_sol = false` appends to
 the same history. With `erase_sol = true`, the solver rebuilds the collection
 using the new span and initialized parameters before initializing callbacks.
+The rebuilt collection must have the same concrete type as the original.
+Call `init` again if the span or parameters change that type, including a
+change to or from `nothing`.
 
 ```@docs
 OrdinaryDiffEqCore.save_discrete_state!

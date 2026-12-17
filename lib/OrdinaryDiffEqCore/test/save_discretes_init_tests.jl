@@ -140,6 +140,42 @@ end
 end
 
 @testset "reinit! with fixed clocks" begin
+    @testset "A rounded event time preserves the next clock slot" for (times, events, span) in (
+            (0.8:0.1:0.9, [0.7 + 0.1, 0.9], (0.0, 1.0)),
+            (0.8:-0.1:0.7, [nextfloat(0.8), 0.7], (1.0, 0.0)),
+        )
+        clock = (p, span) -> times
+        prob = save_discretes_test_prob(; clock, tspan = span)
+        fired = Float64[]
+        function record!(i)
+            push!(fired, i.t)
+            i.p[1] = 6.0 + length(fired)
+            return nothing
+        end
+        cb = DiscreteCallback(
+            (u, t, i) -> t in events, record!;
+            initialize_save_discretes = false, saved_clock_partitions = (1,)
+        )
+        sol = solve(prob, Tsit5(); callback = cb, adaptive = false, dt = 0.1, tstops = events)
+        @test SciMLBase.successful_retcode(sol)
+        @test fired == events
+        @test sol[:h] == [7.0, 8.0]
+
+        # Explicit saves can also request duplicate suppression. This does
+        # not make them automatic initialization or finalization saves.
+        vector = VectorContinuousCallback(
+            (out, u, t, i) -> (out[1] = t - first(times); nothing), (i, idx) -> nothing, 1;
+            saved_clock_partitions = ((1,),)
+        )
+        for callback in (cb, vector)
+            integ = init(prob, Tsit5(); callback, initialize_save = false)
+            reinit!(integ; t0 = first(events), initialize_save = false)
+            integ.p[1] = 7.0
+            SciMLBase.save_discretes!(integ, callback; skip_duplicates = true)
+            @test integ.sol[:h] == [7.0]
+        end
+    end
+
     @testset "A finalizer cannot create a tick" for epoch in (0.0, 1.0e9)
         clock = (p, span) -> first(span):0.5:last(span)
         prob = save_discretes_test_prob(; clock, tspan = (epoch, epoch + 0.5))

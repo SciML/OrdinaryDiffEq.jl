@@ -184,6 +184,7 @@ mutable struct ODEIntegrator{
     dtcache::tType
     dtchangeable::Bool
     callback_finalization_started::Bool
+    saving_discrete_boundary::Bool
     callback_initialization_count::Int32
     dtpropose::tType
     tdir::tdirType
