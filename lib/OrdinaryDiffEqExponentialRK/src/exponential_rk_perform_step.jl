@@ -32,7 +32,8 @@ function initialize!(integrator, cache::ExpRKConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 function initialize!(integrator, cache::ExpRKCache)
     # Pre-start fsal
@@ -43,7 +44,8 @@ function initialize!(integrator, cache::ExpRKCache)
     integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 ###########################################
@@ -75,7 +77,8 @@ function perform_step!(integrator, cache::LawsonEulerConstantCache, repeat_step 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::LawsonEulerCache, repeat_step = false)
@@ -129,7 +132,8 @@ function perform_step!(integrator, cache::NorsettEulerConstantCache, repeat_step
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::NorsettEulerCache, repeat_step = false)
@@ -195,7 +199,8 @@ function perform_step!(integrator, cache::ETDRK2ConstantCache, repeat_step = fal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::ETDRK2Cache, repeat_step = false)
@@ -305,7 +310,8 @@ function perform_step!(integrator, cache::ETDRK3ConstantCache, repeat_step = fal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::ETDRK3Cache, repeat_step = false)
@@ -439,7 +445,8 @@ function perform_step!(integrator, cache::ETDRK4ConstantCache, repeat_step = fal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::ETDRK4Cache, repeat_step = false)
@@ -568,7 +575,7 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
             0.5w1_half[:, 2] - 0.75w1_half[:, 3] + 0.5w1_half[:, 4] + w1[:, 4] -
                 0.25w1[:, 3] +
                 0.5w2_half[:, 3] - w2[:, 4] + 0.25w2[:, 3] - 0.5w2_half[:, 4] +
-                0.5w3_half[:, 3] - w2[:, 4] + 0.25w3[:, 3] - 0.5w3_half[:, 4] +
+                0.5w3_half[:, 3] - w3[:, 4] + 0.25w3[:, 3] - 0.5w3_half[:, 4] +
                 w4[:, 4] - 0.25w4[:, 3] - 0.25w4_half[:, 3] + 0.5w4_half[:, 4]
         )
         F5 = _compute_nl(f, U5, p, t + halfdt, A) + Au
@@ -610,7 +617,8 @@ function perform_step!(integrator, cache::HochOst4ConstantCache, repeat_step = f
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
@@ -667,12 +675,12 @@ function perform_step!(integrator, cache::HochOst4Cache, repeat_step = false)
                 0.25w1[:, 3] +
                 0.5w2_half[:, 3] - w2[:, 4] +
                 0.25w2[:, 3] - 0.5w2_half[:, 4] +
-                0.5w3_half[:, 3] - w2[:, 4] +
+                0.5w3_half[:, 3] - w3[:, 4] +
                 0.25w3[:, 3] - 0.5w3_half[:, 4] +
                 w4[:, 4] - 0.25w4[:, 3] -
                 0.25w4_half[:, 3] + 0.5w4_half[:, 4]
         ) # tmp is U5
-        _compute_nl!(F5, f, tmp, p, t + dt, A, rtmp)
+        _compute_nl!(F5, f, tmp, p, t + halfdt, A, rtmp)
         F5 .+= Au
         if isa(f, SplitFunction)
             integrator.stats.nf2 += 4
@@ -803,7 +811,8 @@ function perform_step!(integrator, cache::FriedliConstantCache, repeat_step = fa
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
@@ -903,18 +912,29 @@ end
 #############################################
 # Embedded ExpRK pair integrators
 
+@inline _expRK_pair_stage(f, u, p, t, Au, ::Nothing) = f.f2(u, p, t) + Au
+@inline function _expRK_pair_stage(f, u, p, t, Au, a::Number)
+    # The tableau uses the coefficient frozen at the start of the step.
+    stage_rate = _expRK_updated_coefficient(f.f1.f, u, p, t)
+    correction = if stage_rate isa ExpRKFixedExactScalar && a isa ExpRKFixedExactScalar
+        # Subtract the actions to avoid overflow in fixed-width coefficient arithmetic.
+        stage_rate * u - a * u
+    else
+        (stage_rate - a) * u
+    end
+    return f.f2(u, p, t) + correction + Au
+end
+
 function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
-    update_expRK_operators!(cache, alg, f, dt)
-
-    Au = A * uprev
+    ops, Au, a = _expRK_pair_step_data!(cache, alg, f, A, uprev, p, t, dt)
     F1 = integrator.fsalfirst
     halfdt = dt / 2
     threequarterdt = 3dt / 4
     nf2 = 2
-    if alg.krylov
+    if ops === nothing
         kwargs = _arnoldi_kwargs(alg, A, integrator, nothing)
         # Krylov on F1 (first column)
         Ks = arnoldi(A, F1; kwargs...)
@@ -975,19 +995,19 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
             _expRK_EEst!(integrator, utilde, u)
         end
     else
-        A21, A31, A32, B1, B2, B3, E1, E2, E3, E4 = cache.ops
+        A21, A31, A32, B1, B2, B3, E1, E2, E3, E4 = ops
         # stage 1 (fsaled)
         # stage 2
         U2 = uprev + dt * (A21 * F1)
-        F2 = f.f2(U2, p, t + halfdt) + Au
+        F2 = _expRK_pair_stage(f, U2, p, t + halfdt, Au, a)
         # stage 3
         U3 = uprev + dt * (A31 * F1 + A32 * F2)
-        F3 = f.f2(U3, p, t + threequarterdt) + Au
+        F3 = _expRK_pair_stage(f, U3, p, t + threequarterdt, Au, a)
         # update u with the third order estimate
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3)
         if integrator.opts.adaptive
             # the second order estimate uses the nonlinearity at the new solution
-            F4 = f.f2(u, p, t + dt) + Au
+            F4 = _expRK_pair_stage(f, u, p, t + dt, Au, a)
             nf2 += 1
             utilde = dt * (E1 * F1 + E2 * F2 + E3 * F3 + E4 * F4)
             _expRK_EEst!(integrator, utilde, u)
@@ -1004,7 +1024,8 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::ERK32ZBCache, repeat_step = false)
@@ -1144,13 +1165,11 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
     (; t, dt, uprev, f, p) = integrator
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
-    update_expRK_operators!(cache, alg, f, dt)
-
-    Au = A * uprev
+    ops, Au, a = _expRK_pair_step_data!(cache, alg, f, A, uprev, p, t, dt)
     F1 = integrator.fsalfirst
     halfdt = dt / 2
     sixthdt = dt / 6
-    if alg.krylov
+    if ops === nothing
         kwargs = _arnoldi_kwargs(alg, A, integrator, nothing)
         # Krylov on F1 (first column)
         Ks = arnoldi(A, F1; kwargs...)
@@ -1243,20 +1262,20 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
         end
     else
         A21, A31, A32, A41, A42, A43, A51, A52, A53, A54,
-            B1, B2, B3, B4, B5, E1, E2, E3, E4, E5 = cache.ops
+            B1, B2, B3, B4, B5, E1, E2, E3, E4, E5 = ops
         # stage 1 (fsaled)
         # stage 2
         U2 = uprev + dt * (A21 * F1)
-        F2 = f.f2(U2, p, t + sixthdt) + Au
+        F2 = _expRK_pair_stage(f, U2, p, t + sixthdt, Au, a)
         # stage 3
         U3 = uprev + dt * (A31 * F1 + A32 * F2)
-        F3 = f.f2(U3, p, t + halfdt) + Au
+        F3 = _expRK_pair_stage(f, U3, p, t + halfdt, Au, a)
         # stage 4
         U4 = uprev + dt * (A41 * F1 + A42 * F2 + A43 * F3)
-        F4 = f.f2(U4, p, t + halfdt) + Au
+        F4 = _expRK_pair_stage(f, U4, p, t + halfdt, Au, a)
         # stage 5 is the third order estimate
         U5 = uprev + dt * (A51 * F1 + A52 * F2 + A53 * F3 + A54 * F4)
-        F5 = f.f2(U5, p, t + dt) + Au
+        F5 = _expRK_pair_stage(f, U5, p, t + dt, Au, a)
         integrator.stats.nf2 += 4
         # update u with the fourth order estimate
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3 + B4 * F4 + B5 * F5)
@@ -1271,7 +1290,8 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::ERK43ZBCache, repeat_step = false)
@@ -1504,7 +1524,8 @@ function perform_step!(integrator, cache::Exp4ConstantCache, repeat_step = false
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::Exp4Cache, repeat_step = false)
@@ -1599,7 +1620,8 @@ function perform_step!(integrator, cache::EPIRK4s3AConstantCache, repeat_step = 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EPIRK4s3ACache, repeat_step = false)
@@ -1681,7 +1703,8 @@ function perform_step!(integrator, cache::EPIRK4s3BConstantCache, repeat_step = 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EPIRK4s3BCache, repeat_step = false)
@@ -1776,7 +1799,8 @@ function perform_step!(integrator, cache::EPIRK5s3ConstantCache, repeat_step = f
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EPIRK5s3Cache, repeat_step = false)
@@ -1872,7 +1896,8 @@ function perform_step!(integrator, cache::EXPRB53s3ConstantCache, repeat_step = 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EXPRB53s3Cache, repeat_step = false)
@@ -1981,7 +2006,8 @@ function perform_step!(integrator, cache::EPIRK5P1ConstantCache, repeat_step = f
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EPIRK5P1Cache, repeat_step = false)
@@ -2100,7 +2126,8 @@ function perform_step!(integrator, cache::EPIRK5P2ConstantCache, repeat_step = f
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::EPIRK5P2Cache, repeat_step = false)
@@ -2207,7 +2234,8 @@ function perform_step!(integrator, cache::Exprb32ConstantCache, repeat_step = fa
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::Exprb32Cache, repeat_step = false)
@@ -2293,7 +2321,8 @@ function perform_step!(integrator, cache::Exprb43ConstantCache, repeat_step = fa
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function perform_step!(integrator, cache::Exprb43Cache, repeat_step = false)
@@ -2364,7 +2393,8 @@ function initialize!(integrator, cache::ETD2ConstantCache)
     rate_prototype = lin
     integrator.fsallast = ETD2Fsal(rate_prototype)
     integrator.k[1] = lin + nl
-    return integrator.k[2] = zero(rate_prototype)
+    integrator.k[2] = zero(rate_prototype)
+    return
 end
 
 function perform_step!(integrator, cache::ETD2ConstantCache, repeat_step = false)
@@ -2389,7 +2419,8 @@ function perform_step!(integrator, cache::ETD2ConstantCache, repeat_step = false
     integrator.k[2] = lin + nl
     integrator.fsallast.lin = lin
     integrator.fsallast.nl = nl
-    return integrator.fsallast.nlprev = nlprev
+    integrator.fsallast.nlprev = nlprev
+    return
 end
 
 function initialize!(integrator, cache::ETD2Cache)
@@ -2406,7 +2437,8 @@ function initialize!(integrator, cache::ETD2Cache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.k[1] = lin + nl
-    return integrator.k[2] = zero(rate_prototype)
+    integrator.k[2] = zero(rate_prototype)
+    return
 end
 
 function perform_step!(integrator, cache::ETD2Cache, repeat_step = false)
@@ -2433,5 +2465,6 @@ function perform_step!(integrator, cache::ETD2Cache, repeat_step = false)
     f.f2(fsallast.nl, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.k[2] = fsallast.lin + fsallast.nl
+    @.. broadcast = false integrator.k[2] = fsallast.lin + fsallast.nl
+    return
 end
