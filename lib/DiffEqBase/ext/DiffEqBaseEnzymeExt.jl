@@ -83,23 +83,53 @@ module DiffEqBaseEnzymeExt
     end
 
     # Solves running on several threads can share an argument, e.g. the `p` of every
-    # trajectory of an `EnsembleThreads` solve, and then also its shadow. Every addition to
-    # a shadow of an argument holds this lock, or concurrent ones overwrite each other.
+    # trajectory of an `EnsembleThreads` solve, and then also its shadow. Enzyme's generated
+    # code adds to shadows atomically when Julia has several threads, so additions here are
+    # atomic too: a lock would not exclude the generated ones. Arrays without atomic
+    # elements take the lock, which only orders the additions made by this rule.
     const SHADOW_LOCK = ReentrantLock()
+    const AtomicElement = Union{Float32, Float64, ComplexF32, ComplexF64}
+
+    _add_to_shadow!(d, s) = (@lock SHADOW_LOCK d .+= s; nothing)
+    _add_to_shadow!(d::Array{<:AtomicElement}, s) = _atomic_add!(d, d, LinearIndices(d), s)
+    function _add_to_shadow!(d::SubArray{<:AtomicElement, <:Any, <:Array}, s)
+        a = parent(d)
+        return _atomic_add!(d, a, view(LinearIndices(a), parentindices(d)...), s)
+    end
+
+    # `d .+= s`, where `d[k]` is stored at `a[inds[k]]`.
+    function _atomic_add!(d, a, inds, s)
+        if !(s isa AbstractArray) || axes(s) != axes(d)
+            s = zero(d) .+= s
+        end
+        GC.@preserve a for (i, x) in zip(inds, s)
+            _atomic_add!(pointer(a, i), x)
+        end
+        return nothing
+    end
+    @inline function _atomic_add!(ptr::Ptr{T}, x) where {T <: AbstractFloat}
+        unsafe_modify!(ptr, +, convert(T, x), :monotonic)
+        return nothing
+    end
+    @inline function _atomic_add!(ptr::Ptr{Complex{T}}, x) where {T}
+        _atomic_add!(Ptr{T}(ptr), real(x))
+        _atomic_add!(Ptr{T}(ptr) + sizeof(T), imag(x))
+        return nothing
+    end
 
     # Accumulate a reverse-pass cotangent `darg` into the Enzyme shadow `dval`.
-    # Ordinary array shadows take a broadcasted add. An `MTKParameters` shadow
+    # Ordinary array shadows take an elementwise add. An `MTKParameters` shadow
     # cannot be broadcast against its structural `NamedTuple` tangent, so its
     # differentiable buffers (`tunable`, `caches`) are accumulated directly.
-    @inline _accumulate_tangent!(dval, darg) = (dval .+= darg; nothing)
+    @inline _accumulate_tangent!(dval, darg) = _add_to_shadow!(dval, darg)
     @inline _accumulate_tangent!(dval, ::Nothing) = nothing
     @inline function _accumulate_tangent!(dval, darg::NamedTuple)
         if hasproperty(darg, :tunable) && darg.tunable !== nothing
-            dval.tunable .+= darg.tunable
+            _add_to_shadow!(dval.tunable, darg.tunable)
         end
         if hasproperty(darg, :caches) && darg.caches !== nothing
             for (c, dc) in zip(dval.caches, darg.caches)
-                dc === nothing || (c .+= dc)
+                dc === nothing || _add_to_shadow!(c, dc)
             end
         end
         nothing
@@ -115,7 +145,7 @@ module DiffEqBaseEnzymeExt
         (hasproperty(dval, :prob) && hasproperty(dval.prob, :p)) || return nothing
         pdval = p isa MixedDuplicated ? p.dval[] : p.dval
         rta && pdval === p.val && return nothing
-        @lock SHADOW_LOCK _accumulate_shadow!(pdval, SciMLBase.unwrap_parameters(dval.prob.p))
+        _accumulate_shadow!(pdval, SciMLBase.unwrap_parameters(dval.prob.p))
         return nothing
     end
 
@@ -126,13 +156,13 @@ module DiffEqBaseEnzymeExt
     # still dropped, as before this rule handled it.
     function _accumulate_shadow!(dp, ds)
         if dp isa AbstractArray{<:Number} && ds isa AbstractArray{<:Number}
-            dp .+= ds
+            _add_to_shadow!(dp, ds)
             fill!(ds, false)
         elseif typeof(dp) === typeof(ds) && SciMLStructures.isscimlstructure(dp)
             tp, _, aliases = SciMLStructures.canonicalize(SciMLStructures.Tunable(), dp)
             ts, _, aliases_s = SciMLStructures.canonicalize(SciMLStructures.Tunable(), ds)
             if aliases && aliases_s
-                tp .+= ts
+                _add_to_shadow!(tp, ts)
                 fill!(ts, false)
             end
         end
@@ -179,10 +209,10 @@ module DiffEqBaseEnzymeExt
                 # accumulates nowhere, exactly as if it were `Const`.
                 if ptr isa MixedDuplicated
                     rta && ptr.dval[] === ptr.val && continue
-                    @lock SHADOW_LOCK _accumulate_tangent!(ptr.dval[], darg)
+                    _accumulate_tangent!(ptr.dval[], darg)
                 else
                     rta && ptr.dval === ptr.val && continue
-                    @lock SHADOW_LOCK _accumulate_tangent!(ptr.dval, darg)
+                    _accumulate_tangent!(ptr.dval, darg)
                 end
             end
             Enzyme.make_zero!(dval.u)
