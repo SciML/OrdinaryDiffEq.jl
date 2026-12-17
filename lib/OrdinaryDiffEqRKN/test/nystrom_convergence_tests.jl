@@ -674,3 +674,11 @@ end
     orders = log2.(global_errors[1:(end - 1)] ./ global_errors[2:end])
     @test all(o -> o > 3.5, orders)
 end
+
+@testset "IRKN4 restart stages at their own times" begin
+    # v' = a(t) with a kink at 0.5: v(0.75) = 0.25^2 / 2 + 0.25 / 64
+    a(t) = t > 0.5 ? t - 0.5 + 1 / 64 : 0.0
+    prob = SecondOrderODEProblem((v, x, p, t) -> a(t), 0.0, 0.0, (0.0, 0.75))
+    sol = solve(prob, IRKN4(); dt = 0.125, d_discontinuities = [0.5])
+    @test abs(first(sol.u[end]) - 0.03515625) < 1.0e-3
+end
