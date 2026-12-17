@@ -108,9 +108,16 @@ function _collect_lane_failures!(failures::Vector{BenchmarkFailure}, lane::LaneS
 end
 
 function _build_lane_appxsol(prob, ref)
-    ref === nothing && return nothing
-    if prob isa AbstractArray && !(ref isa AbstractArray)
-        return [ref for _ in eachindex(prob)]
+    if prob isa AbstractArray
+        if ref === nothing || ref isa SciMLBase.AbstractTimeseriesSolution || !(ref isa AbstractArray)
+            return [ref for _ in eachindex(prob)]
+        end
+        length(ref) == length(prob) || throw(
+            ArgumentError(
+                "Expected `reference` vector length ($(length(ref))) to match problem vector length ($(length(prob)))."
+            )
+        )
+        return ref
     end
     return ref
 end
@@ -305,10 +312,11 @@ function report_summary_markdown(report::BenchmarkReport; error_floor::Real = 0.
                 println(io, "| ", wp.name, " | 0/", wp.N, " | — | — | ", join(wp.tags, ", "), " |")
             else
                 best_i = usable[argmin(errs[usable])]
+                min_time = minimum(wp.times[usable])
                 println(
                     io,
                     "| ", wp.name, " | ", length(usable), "/", wp.N, " | ",
-                    @sprintf("%.3g", errs[best_i]), " | ", @sprintf("%.3g", wp.times[best_i]),
+                    @sprintf("%.3g", errs[best_i]), " | ", @sprintf("%.3g", min_time),
                     " | ", join(wp.tags, ", "), " |",
                 )
             end

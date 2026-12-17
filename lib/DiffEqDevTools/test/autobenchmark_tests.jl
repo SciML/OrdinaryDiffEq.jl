@@ -274,3 +274,162 @@ end
     @test any(s -> get(s, :name, "") == "EndpointOnlyExtra", ep_lane.setups)
     @test !any(s -> get(s, :name, "") == "EndpointOnlyExtra", dense_lane.setups)
 end
+
+
+struct _DummyNoMMStiffAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
+OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyNoMMStiffAlg}) =
+    OrdinaryDiffEq.SciMLBase.ODEAlgSpec(
+    id = :dummy_no_mm_stiff,
+    name = "DummyNoMMStiff",
+    provider = :ordinarydiffeq,
+    families = (:stabilized_rk,),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+    mass_matrix = false,
+)
+
+struct _DummyUnspecifiedMMStiffAlg <: OrdinaryDiffEq.SciMLBase.AbstractODEAlgorithm end
+OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyUnspecifiedMMStiffAlg}) =
+    OrdinaryDiffEq.SciMLBase.ODEAlgSpec(
+    id = :dummy_unspecified_mm_stiff,
+    name = "DummyUnspecifiedMMStiff",
+    provider = :ordinarydiffeq,
+    families = (:stabilized_rk,),
+    domains = (:stiff,),
+    coverage = :comprehensive,
+)
+
+@testset "Review regressions: mass_matrix, static references, dense validation, min time, docstrings" begin
+    using OrdinaryDiffEqFIRK: RadauIIA5
+    using StaticArrays: SA
+
+    # 1. default_catalog docstring is attached to default_catalog
+    @test occursin("AlgorithmCatalog", string(@doc default_catalog))
+
+    # 2. mass_matrix semantics: explicit true included, nothing/false excluded on mass-matrix ODEs
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Rodas5P).mass_matrix === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(FBDF).mass_matrix === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(RadauIIA5).mass_matrix === true
+    @test OrdinaryDiffEq.SciMLBase.alg_spec(Tsit5).mass_matrix === nothing
+    mm_f = ODEFunction((du, u, p, t) -> (du[1] = -u[1]; du[2] = u[1] - u[2]; nothing); mass_matrix = [1.0 0.0; 0.0 0.0])
+    mm_prob = ODEProblem(mm_f, [1.0, 1.0], (0.0, 1.0))
+    mm_sol = solve(mm_prob, Rodas5P(); abstol = 1.0e-10, reltol = 1.0e-10)
+    mm_plan = benchmark_plan(
+        mm_prob,
+        StiffODE(
+            coverage = :comprehensive,
+            outputs = (:endpoint,),
+            external = :none,
+            abstols = [1.0e-4],
+            reltols = [1.0e-4],
+            numruns = 1,
+        );
+        reference = mm_sol,
+        env = @__MODULE__,
+    )
+    @test any(d -> d.spec_id === :rodas5p && d.included, mm_plan.dispositions)
+    @test any(d -> d.spec_id === :fbdf && d.included, mm_plan.dispositions)
+    @test any(d -> d.spec_id === :radauiia5 && d.included, mm_plan.dispositions)
+    @test any(d -> d.spec_id === :dummy_no_mm_stiff && !d.included && occursin("does not support mass matrices", d.reason), mm_plan.skipped)
+    @test any(d -> d.spec_id === :dummy_unspecified_mm_stiff && !d.included && occursin("does not declare mass-matrix support", d.reason), mm_plan.skipped)
+
+    # 3. static_prob with analytic ODE (reference = nothing) and with single shared ODESolution
+    f_ana_iip = ODEFunction(
+        (du, u, p, t) -> (du[1] = -u[1]; nothing);
+        analytic = (u0, p, t) -> u0 .* exp(-t),
+    )
+    f_ana_oop = ODEFunction(
+        (u, p, t) -> -u;
+        analytic = (u0, p, t) -> u0 * exp(-t),
+    )
+    prob_ana_iip = ODEProblem(f_ana_iip, [1.0], (0.0, 1.0))
+    prob_ana_static = ODEProblem{false}(f_ana_oop, SA[1.0], (0.0, 1.0))
+    ana_report = autobenchmark(
+        prob_ana_iip,
+        NonstiffODE(
+            coverage = :core,
+            outputs = (:endpoint,),
+            external = :none,
+            include_static = true,
+            abstols = [1.0e-4, 1.0e-6],
+            reltols = [1.0e-4, 1.0e-6],
+            numruns = 1,
+        );
+        static_prob = prob_ana_static,
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test any(wp -> occursin("Static", wp.name), ana_report.endpoint.wps)
+
+    f_iip(du, u, p, t) = (du[1] = -u[1]; nothing)
+    f_oop(u, p, t) = -u
+    prob_iip = ODEProblem(f_iip, [1.0], (0.0, 1.0))
+    prob_static = ODEProblem{false}(f_oop, SA[1.0], (0.0, 1.0))
+    sol_shared = solve(prob_iip, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+    shared_report = autobenchmark(
+        prob_iip,
+        NonstiffODE(
+            coverage = :core,
+            outputs = (:endpoint,),
+            external = :none,
+            include_static = true,
+            abstols = [1.0e-4, 1.0e-6],
+            reltols = [1.0e-4, 1.0e-6],
+            numruns = 1,
+        );
+        static_prob = prob_static,
+        reference = sol_shared,
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test any(wp -> occursin("Static", wp.name), shared_report.endpoint.wps)
+    @test_throws ArgumentError DiffEqDevTools._build_lane_appxsol([prob_iip, prob_static], [sol_shared])
+
+    # 4. Non-interpolating reference rejected when :dense lane is requested
+    sol_nodense = solve(prob_iip, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12, save_everystep = false)
+    @test_throws ArgumentError benchmark_plan(
+        prob_iip,
+        NonstiffODE(coverage = :core, outputs = (:endpoint, :dense), external = :none);
+        reference = sol_nodense,
+        env = @__MODULE__,
+    )
+    @test_throws ArgumentError benchmark_plan(
+        prob_iip,
+        NonstiffODE(coverage = :core, outputs = (:endpoint, :dense), external = :none);
+        reference = TestSolution(sol_nodense),
+        env = @__MODULE__,
+    )
+
+    # 5. report_summary_markdown Min time (s) reports minimum usable time, not time at best error
+    wp_synth = WorkPrecision(
+        prob_iip,
+        [1.0e-4, 1.0e-6],
+        [1.0e-4, 1.0e-6],
+        DiffEqDevTools.StructArrays.StructArray((final = [1.0e-3, 1.0e-8],)),
+        [0.012, 0.456],
+        nothing,
+        [nothing, nothing],
+        "SynthAlg",
+        :final,
+        2,
+        [:explicit_rk],
+    )
+    wpset_synth = WorkPrecisionSet([wp_synth], 1, [1.0e-4, 1.0e-6], [1.0e-4, 1.0e-6], prob_iip, Dict[], ["SynthAlg"], :final, 1, [:final])
+    plan_synth = benchmark_plan(
+        prob_iip,
+        NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = sol_shared,
+        env = @__MODULE__,
+    )
+    rep_synth = BenchmarkReport(
+        plan_synth,
+        Dict(:endpoint => wpset_synth),
+        [:endpoint],
+        BenchmarkFailure[],
+        CandidateDisposition[],
+        Dict{Symbol, Any}(),
+        plan_synth.fingerprint,
+    )
+    md_synth = report_summary_markdown(rep_synth)
+    @test occursin("| SynthAlg | 2/2 | 1e-08 | 0.012 |", md_synth)
+end

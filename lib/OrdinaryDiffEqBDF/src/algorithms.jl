@@ -934,6 +934,7 @@ SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
@@ -946,4 +947,5 @@ SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )

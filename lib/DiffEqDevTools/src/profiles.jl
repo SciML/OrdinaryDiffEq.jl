@@ -503,6 +503,18 @@ end
 Expand `profile` and `prob` into a deterministic, inspectable [`BenchmarkPlan`](@ref)
 without executing any solves.
 """
+
+function _ref_supports_dense(ref)
+    ref === nothing && return false
+    if ref isa SciMLBase.AbstractTimeseriesSolution
+        return ref.dense
+    end
+    if ref isa AbstractArray
+        return !isempty(ref) && all(_ref_supports_dense, ref)
+    end
+    return true
+end
+
 function benchmark_plan(
         prob,
         profile::AbstractBenchmarkProfile;
@@ -650,6 +662,14 @@ function benchmark_plan(
     end
     if want_dense && !isempty(dense_setups)
         dense_ref = dense_reference === nothing ? reference : dense_reference
+        if !ctx.has_analytic && !_ref_supports_dense(dense_ref)
+            throw(
+                ArgumentError(
+                    "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
+                        "pass an interpolating `reference` or `dense_reference`."
+                )
+            )
+        end
         push!(
             lanes,
             LaneSpec(

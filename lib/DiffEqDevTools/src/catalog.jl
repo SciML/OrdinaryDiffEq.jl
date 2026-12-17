@@ -378,14 +378,6 @@ function _external_catalog_specs(env::Module)
     ]
 end
 
-"""
-    default_catalog(; env::Module = Main) -> AlgorithmCatalog
-
-Construct the default [`AlgorithmCatalog`](@ref) combining built-in solver specifications
-(from OrdinaryDiffEqCore when loaded), optional external solver specifications, and any
-providers registered via [`register_catalog_provider!`](@ref).
-"""
-
 function _unwrap_unionall(T)
     u = T
     while u isa UnionAll
@@ -417,13 +409,16 @@ function _default_provider_for_type(T)
     return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
 end
 
-function _wrap_applicable(app, mass_matrix::Bool, inplace::Bool)
-    if app === nothing && mass_matrix && inplace
+function _wrap_applicable(app, mass_matrix::Union{Nothing, Bool}, inplace::Bool)
+    if app === nothing && mass_matrix === true && inplace
         return nothing
     end
     return function (ctx, env)
-        if !mass_matrix && ctx.has_mass_matrix
-            return (false, "Algorithm does not support mass matrices")
+        if mass_matrix !== true && ctx.has_mass_matrix
+            reason = mass_matrix === false ?
+                "Algorithm does not support mass matrices" :
+                "Algorithm does not declare mass-matrix support"
+            return (false, reason)
         end
         if !inplace && ctx.isinplace && !ctx.has_static_variant
             return (false, "Algorithm does not support in-place problems")
@@ -489,6 +484,13 @@ function _scimlbase_catalog_specs()
 end
 
 
+"""
+    default_catalog(; env::Module = Main) -> AlgorithmCatalog
+
+Construct the default [`AlgorithmCatalog`](@ref) combining built-in solver specifications
+(from OrdinaryDiffEqCore when loaded), optional external solver specifications, and any
+providers registered via [`register_catalog_provider!`](@ref).
+"""
 function default_catalog(; env::Module = Main)
     specs = _scimlbase_catalog_specs()
     seen_ids = Set(s.id for s in specs)

@@ -303,4 +303,5 @@ SciMLBase.alg_spec(::Type{<:RadauIIA5}) = SciMLBase.ODEAlgSpec(
     roles = (:recommended,),
     dense = true,
     autodiff = true,
+    mass_matrix = true,
 )

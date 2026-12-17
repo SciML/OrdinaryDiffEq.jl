@@ -1802,6 +1802,7 @@ SciMLBase.alg_spec(::Type{<:TRBDF2}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:KenCarp4}) = SciMLBase.ODEAlgSpec(
@@ -1813,6 +1814,7 @@ SciMLBase.alg_spec(::Type{<:KenCarp4}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:KenCarp47}) = SciMLBase.ODEAlgSpec(
@@ -1824,6 +1826,7 @@ SciMLBase.alg_spec(::Type{<:KenCarp47}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:Kvaerno5}) = SciMLBase.ODEAlgSpec(
@@ -1835,4 +1838,5 @@ SciMLBase.alg_spec(::Type{<:Kvaerno5}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )

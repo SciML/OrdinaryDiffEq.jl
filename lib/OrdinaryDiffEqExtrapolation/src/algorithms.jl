@@ -746,4 +746,5 @@ SciMLBase.alg_spec(::Type{<:ImplicitEulerExtrapolation}) = SciMLBase.ODEAlgSpec(
     coverage = :comprehensive,
     dense = true,
     autodiff = true,
+    mass_matrix = true,
 )

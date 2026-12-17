@@ -476,6 +476,7 @@ SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:Rodas4P}) = SciMLBase.ODEAlgSpec(
@@ -487,6 +488,7 @@ SciMLBase.alg_spec(::Type{<:Rodas4P}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
 
 SciMLBase.alg_spec(::Type{<:Rodas5P}) = SciMLBase.ODEAlgSpec(
@@ -499,4 +501,5 @@ SciMLBase.alg_spec(::Type{<:Rodas5P}) = SciMLBase.ODEAlgSpec(
     dense = true,
     static = true,
     autodiff = true,
+    mass_matrix = true,
 )
