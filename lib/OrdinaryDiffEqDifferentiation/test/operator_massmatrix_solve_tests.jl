@@ -8,6 +8,7 @@ using SciMLOperators
 using SparseArrays
 using StaticArrays
 using LinearAlgebra
+using LinearSolve
 using Random
 using Test
 import ArrayInterface
@@ -147,6 +148,64 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == 1.0
         @test maximum(abs, sol.u[end] - exact) < 1.0e-6
+    end
+end
+
+# A dense W, a sparse W and a Krylov solve with a concrete W must all give the analytic
+# endpoint. P u' = A u, so u = exp(inv(P) A t) u0.
+@testset "Non-diagonal MatrixOperator mass matrix" begin
+    P = [2.0 0.25 0.0; 0.1 3.0 0.2; 0.0 0.4 1.5]
+    A = [-1.0 0.1 0.0; 0.3 -2.0 0.4; 0.0 0.2 -1.5]
+    f!(du, u, p, t) = mul!(du, A, u)
+    jac!(J, u, p, t) = (J .= A; nothing)
+    exact(t) = exp(P \ A * t) * ones(3)
+    krylov = (; linsolve = KrylovJL_GMRES(), concrete_jac = true)
+    cases = ((zeros(3, 3), P, (;)), (sparse(A), sparse(P), (;)), (sparse(A), sparse(P), krylov))
+    for (jac_prototype, M, kwargs) in cases
+        f = ODEFunction(f!; jac = jac!, jac_prototype, mass_matrix = MatrixOperator(M))
+        prob = ODEProblem(f, ones(3), (0.0, 1.0))
+        for alg in (Rosenbrock23(; kwargs...), Rosenbrock32(; kwargs...), Rodas5P(; kwargs...))
+            # The callback makes Rodas5P rebuild W for its dense output.
+            hits = Ref(0)
+            callback = ContinuousCallback((u, t, integrator) -> t - 0.37, integrator -> hits[] += 1)
+            sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8, callback)
+            @test SciMLBase.successful_retcode(sol)
+            @test hits[] == 1
+            @test sol.u[end] ≈ exact(1.0) rtol = 1.0e-5
+            @test sol(0.35) ≈ exact(0.35) rtol = 1.0e-5
+        end
+    end
+end
+
+# The example of #2000. Halving the step must divide the error by 2^order.
+@testset "Rosenbrock order with a non-diagonal MatrixOperator and a sparse W" begin
+    N = 30
+    A = sprand(MersenneTwister(12), N, N, 0.5)
+    M = sprand(MersenneTwister(123), N, N, 0.5)
+    f!(du, u, p, t) = mul!(du, A, u)
+    jac!(J, u, p, t) = (J .= A; nothing)
+    f = ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = MatrixOperator(M))
+    prob = ODEProblem(f, ones(N), (0.0, 1.0))
+    exact = exp(Matrix(M) \ Matrix(A)) * ones(N)
+    for (alg, order) in ((Rosenbrock23(), 2), (Rosenbrock32(), 3))
+        errors = map((1 / 64, 1 / 128)) do dt
+            norm(solve(prob, alg; dt, adaptive = false).u[end] - exact)
+        end
+        @test log2(errors[1] / errors[2]) ≈ order atol = 0.1
+    end
+end
+
+# Here the update makes the mass diagonal, so the stored starting value must not be used.
+@testset "Rosenbrock23 with an updating MatrixOperator" begin
+    A = MatrixOperator(-Matrix{Float64}(I, 2, 2))
+    zero_offdiag!(M, u, p, t) = (M[1, 2] = M[2, 1] = 0.0; M)
+    for alg in (Rosenbrock23(), Rosenbrock32())
+        mm = MatrixOperator([2.0 0.25; 0.25 3.0]; update_func! = zero_offdiag!)
+        prob = ODEProblem(ODEFunction(A; mass_matrix = mm), ones(2), (0.0, 1.0))
+        sol = solve(prob, alg; dt = 0.001, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        # diag(2, 3) u' = -u
+        @test sol.u[end] ≈ exp.(-1 ./ [2.0, 3.0]) rtol = 1.0e-5
     end
 end
 
