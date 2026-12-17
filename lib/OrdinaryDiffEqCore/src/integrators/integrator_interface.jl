@@ -993,7 +993,6 @@ function SciMLBase.reinit!(
         u0 = integrator.u
     end
 
-    clear_singular_stepfail!(integrator)
     if !validate_after_init || implicit_discrete
         reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
         reset_solution_start!(integrator, u0, saveat, erase_sol)
@@ -1002,6 +1001,7 @@ function SciMLBase.reinit!(
         # As in __init, choose the initial step after callback and cache initialization.
         reset_dt && (integrator.dt = zero(integrator.dt))
     end
+    clear_singular_stepfail!(integrator)
 
     if initialize_dae && !implicit_discrete
         validate_after_init || SciMLBase.initialize_dae!(integrator)
