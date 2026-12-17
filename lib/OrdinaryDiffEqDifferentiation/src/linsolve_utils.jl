@@ -128,3 +128,17 @@ function wrapprecs(linsolver, W, weight)
 end
 
 Base.resize!(p::LinearSolve.LinearCache, i) = p
+
+# Honor the user's `linsolve` in the mass matrix solves of the automatic first step size.
+function OrdinaryDiffEqCore.initdt_mass_solver(
+        linsolve::SciMLBase.AbstractLinearAlgorithm, M, b, u, p, t
+    )
+    cache = init(LinearProblem(M, copy(b), (nothing, u, p, t)), linsolve)
+    return function (x)
+        cache.b = copy(x)
+        sol = solve!(cache)
+        SciMLBase.successful_retcode(sol) ||
+            error("linear solve with the mass matrix failed: $(sol.retcode)")
+        return copy(sol.u) # the next solve reuses `sol.u`
+    end
+end

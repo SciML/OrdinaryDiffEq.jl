@@ -67,6 +67,7 @@ sol = solve(prob, Rodas5())
 
 # https://github.com/SciML/OrdinaryDiffEq.jl/issues/5248
 # The initial dt of M u' = f(u) must match that of the equivalent u' = M⁻¹ f(u).
+using LinearSolve: KLUFactorization, KrylovJL_GMRES, LinearSolveFunction, LUFactorization
 using SciMLOperators: MatrixOperator
 using StaticArrays: SA, SMatrix
 let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1.0]
@@ -86,6 +87,22 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
     ref = init(ODEProblem((u, p, t) -> A * u, u0, (0.0, 1.0)), Rodas5P()).dt
     for fun in (f!, f)
         @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
+    end
+
+    # In-place methods use the `linsolve` of the algorithm, once for each of the two solves
+    solved = Matrix{Float64}[]
+    linsolve = LinearSolveFunction(
+        (A, b, u, p, newA, Pl, Pr, solverdata; kwargs...) -> begin
+            push!(solved, copy(A))
+            copyto!(u, A \ b)
+        end
+    )
+    prob_M = ODEProblem(ODEFunction(f!; mass_matrix = M), u0, (0.0, 1.0))
+    @test init(prob_M, Rodas5P(; linsolve)).dt ≈ ref
+    @test solved == [M, M]
+    # KLU does not support the dense M, so `lu` is used instead
+    for linsolve in (LUFactorization(), KrylovJL_GMRES(), KLUFactorization())
+        @test init(prob_M, Rodas5P(; linsolve)).dt ≈ ref rtol = 1.0e-6
     end
 
     # Matrix-shaped state: M acts on vec(u)
