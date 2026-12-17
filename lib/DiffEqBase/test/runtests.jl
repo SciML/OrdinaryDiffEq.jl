@@ -5,10 +5,6 @@ using Test
 
 const TEST_GROUP = get(ENV, "GROUP", "Core")
 
-function activate_qa_env()
-    return activate_group_env(joinpath(@__DIR__, "qa"); parent = [dirname(@__DIR__), joinpath(@__DIR__, "..", "..", "..")])
-end
-
 function activate_downstream_env()
     Pkg.activate(joinpath(@__DIR__, "downstream"))
     return Pkg.instantiate()
@@ -62,18 +58,16 @@ end
         @time @safetestset "Verbose Inference" include("verbose_inference.jl")
     end
 
-    # QA tests — Aqua/ExplicitImports quality checks. Runs last among the
-    # in-process groups: `activate_qa_env()` leaves the QA environment active,
-    # so the groups above must resolve before it runs.
+    # QA tests — Aqua/ExplicitImports quality checks. Runs in a subprocess: its
+    # package-wide checks must see DiffEqBase without extensions, and under `ALL`
+    # the Core tests above have already loaded some.
     if TEST_GROUP ∉ (
             "Core", "Static", "Downstream", "Downstream2",
             "ModelingToolkit", "Sundials",
         ) && isempty(VERSION.prerelease)
-        activate_qa_env()
-        # Plain @testset, not @safetestset: the env switch above makes
-        # SafeTestsets unreachable inside the @eval'd testset module.
+        qa_cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no $(joinpath(@__DIR__, "qa", "run.jl"))`
         @time @testset "QA" begin
-            include("qa/qa.jl")
+            @test success(run(ignorestatus(qa_cmd)))
         end
     end
 
