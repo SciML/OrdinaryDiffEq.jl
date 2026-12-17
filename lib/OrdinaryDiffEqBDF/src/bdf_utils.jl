@@ -643,6 +643,44 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
+# Algebraic sensitivities of an index-1 DAE are fixed by the constraint. A
+# ForwardDiff seed that does not already lie on that constraint changes those
+# partials by O(1) on the first step, and the jump does not shrink with `dt`.
+# The default error norm folds partials in, so DFBDF then rejects every startup
+# step. Differential components keep that norm; algebraic components contribute
+# their primal value only. A Float64 state is unchanged.
+function _dfbdf_error_norm(integrator, atmp)
+    internalnorm = integrator.opts.internalnorm
+    t = integrator.t
+    dvars = integrator.differential_vars
+    if dvars === nothing || !_dfbdf_has_algebraic(dvars) || !_dfbdf_has_dual(atmp)
+        return internalnorm(atmp, t)
+    end
+    return internalnorm(_dfbdf_algebraic_primal(atmp, dvars), t)
+end
+
+_dfbdf_has_algebraic(dvars::Bool) = !dvars
+_dfbdf_has_algebraic(dvars) = any(!, dvars)
+
+_dfbdf_has_dual(x::Number) = !isa(SciMLBase.value(x), typeof(x))
+_dfbdf_has_dual(x::AbstractArray) = !isempty(x) && _dfbdf_has_dual(first(x))
+_dfbdf_has_dual(_) = false
+
+function _dfbdf_algebraic_primal(atmp::Number, dvars)
+    isdiff = dvars isa Bool ? dvars : first(dvars)
+    return isdiff ? atmp : convert(typeof(atmp), SciMLBase.value(atmp))
+end
+
+function _dfbdf_algebraic_primal(atmp::AbstractArray, dvars)
+    if dvars isa Bool
+        return dvars ? atmp :
+               map(a -> convert(typeof(a), SciMLBase.value(a)), atmp)
+    end
+    return map(atmp, dvars) do a, isdiff
+        isdiff ? a : convert(typeof(a), SciMLBase.value(a))
+    end
+end
+
 function clear_qndf2_history!(integrator, cache)
     cache.dtₙ₋₁ = zero(integrator.dt)
     cache.dtₙ₋₂ = zero(integrator.dt)
