@@ -169,26 +169,38 @@ function OrdinaryDiffEqCore.perform_step!(
     )
     algs = integrator.alg.algs
     OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, cache.current)
+    history_cache = integrator.history.integrator.cache
     if cache.current == 1
-        integrator.history.integrator.cache.cache1 = cache.cache1
+        share_history_cache!(history_cache, Val(:cache1), cache.cache1, algs, 1)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache1), repeat_step)
     elseif cache.current == 2
-        integrator.history.integrator.cache.cache2 = cache.cache2
+        share_history_cache!(history_cache, Val(:cache2), cache.cache2, algs, 2)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache2), repeat_step)
     elseif cache.current == 3
-        integrator.history.integrator.cache.cache3 = cache.cache3
+        share_history_cache!(history_cache, Val(:cache3), cache.cache3, algs, 3)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache3), repeat_step)
     elseif cache.current == 4
-        integrator.history.integrator.cache.cache4 = cache.cache4
+        share_history_cache!(history_cache, Val(:cache4), cache.cache4, algs, 4)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache4), repeat_step)
     elseif cache.current == 5
-        integrator.history.integrator.cache.cache5 = cache.cache5
+        share_history_cache!(history_cache, Val(:cache5), cache.cache5, algs, 5)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache5), repeat_step)
     elseif cache.current == 6
-        integrator.history.integrator.cache.cache6 = cache.cache6
+        share_history_cache!(history_cache, Val(:cache6), cache.cache6, algs, 6)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache6), repeat_step)
     end
     return
+end
+
+# The history integrator's sub-caches wrap `prob.h` instead of the history function, so a
+# sub-cache that stores `f` has a different type and the history needs its own instance.
+function share_history_cache!(history_cache, ::Val{name}, subcache, algs, i) where {name}
+    if fieldtype(typeof(history_cache), name) === typeof(subcache)
+        setfield!(history_cache, name, subcache)
+    else
+        OrdinaryDiffEqCore.init_ith_default_cache(history_cache, algs, i)
+    end
+    return nothing
 end
 
 # initialize the integrator
@@ -218,7 +230,7 @@ function SciMLBase.derivative_discontinuity!(integrator::DDEIntegrator, bool::Bo
     # See ODEIntegrator counterpart: plain assignment; the order-independent merge
     # lives in apply_callback! / apply_discrete_callback!.
     integrator.derivative_discontinuity = bool
-    return
+    return bool
 end
 
 # return next integration time step
@@ -287,18 +299,24 @@ end
 
 DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache, i) = nothing
 
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
+    for _cache in cache.caches
+        DiffEqBase.resize_non_user_cache!(integrator, _cache, i)
+    end
+    return nothing
+end
+
 function DiffEqBase.resize_non_user_cache!(
         integrator::DDEIntegrator,
         cache::RosenbrockMutableCache, i
     )
-    cache.J = similar(cache.J, i, i)
-    cache.W = similar(cache.W, i, i)
+    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i, cache.alg)
 
     # jac and grad configs after DI integration are Tuples, and resizing needs cache
     # before DI integration, these just need the config and the integrator
     if cache.jac_config isa Tuple
-        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator)
-        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator)
+        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator, cache.alg)
+        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator, cache.alg)
     else
         OrdinaryDiffEqDifferentiation.resize_jac_config!(cache.jac_config, i)
         OrdinaryDiffEqDifferentiation.resize_grad_config!(cache.grad_config, i)
@@ -591,7 +609,7 @@ end
 
 @inline function DiffEqBase.get_du!(out, integrator::DDEIntegrator)
     out .= integrator.fsallast
-    return
+    return out
 end
 
 SciMLBase.has_stats(::DDEIntegrator) = true

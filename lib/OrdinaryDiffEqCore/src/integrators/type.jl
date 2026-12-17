@@ -172,6 +172,8 @@ mutable struct ODEIntegrator{
     uprev2::uType
     duprev::duType
     tprev::tType
+    tspan_end::tType
+    saveat_allows_endpoint::Bool
     alg::algType
     dtcache::tType
     dtchangeable::Bool

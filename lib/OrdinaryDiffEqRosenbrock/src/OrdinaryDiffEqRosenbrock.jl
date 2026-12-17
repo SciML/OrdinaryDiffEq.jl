@@ -3,18 +3,19 @@ module OrdinaryDiffEqRosenbrock
 import OrdinaryDiffEqCore: alg_adaptive_order, isWmethod, isfsal, _unwrap_val,
     OrdinaryDiffEqRosenbrockAlgorithm, @cache,
     alg_cache, initialize!,
-    calculate_residuals!, OrdinaryDiffEqMutableCache,
+    OrdinaryDiffEqMutableCache,
     OrdinaryDiffEqConstantCache, _ode_interpolant, _ode_interpolant!,
     _vec, perform_step!, trivial_limiter!,
     OrdinaryDiffEqRosenbrockAdaptiveAlgorithm,
     OrdinaryDiffEqRosenbrockAlgorithm, generic_solver_docstring,
     initialize!, perform_step!, get_fsalfirstlast,
     constvalue, only_diagonal_mass_matrix,
-    calculate_residuals, has_stiff_interpolation, ODEIntegrator,
+    has_stiff_interpolation, ODEIntegrator,
     _ode_addsteps!,
     DerivativeOrderNotPossibleError, _fixup_ad,
     copyat_or_push!, DifferentialVarsUndefined, resize_J_W!,
     find_algebraic_vars_eqs, _diff_alg_vars
+import DiffEqBase: calculate_residuals, calculate_residuals!
 using MuladdMacro: MuladdMacro, @muladd
 using FastBroadcast: FastBroadcast, @..
 using RecursiveArrayTools: RecursiveArrayTools, recursivefill!
