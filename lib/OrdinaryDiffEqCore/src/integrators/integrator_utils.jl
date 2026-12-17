@@ -399,7 +399,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
         saved = true
         curt = integrator.tdir * pop!(saveat)
         if curt != integrator.t # If <t, interpolate
-            Θ = (curt - integrator.tprev) / integrator.dt
+            Θ = _interpolation_theta(curt, integrator.tprev, integrator.t, integrator.dt)
             val = interp_at_saveat(Θ, integrator, integrator.opts.save_idxs, Val{0})
             copyat_or_push!(integrator.sol.t, integrator.saveiter, curt)
             save_val = val

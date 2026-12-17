@@ -148,6 +148,147 @@ const γₖ = ntuple(k -> sum(Int64(1) // j for j in 1:k), 6)
     end
 end
 
+# A mass-matrix step that ends on a tstop can straddle a jump in the algebraic
+# equations, e.g. an input that switches at the tstop. The variables the jump moves
+# then carry it in their predictor-corrector difference, which does not shrink with
+# dt, so every retry shrinks and stops short of the tstop.
+#
+# Solving the same step with `f` evaluated just before the tstop gives its left
+# limit `uleft`. The step is judged without the error of the algebraic variables in
+# which `u` and `uleft` differ, provided that `uleft` passes the full error test and
+# an algebraic equation is discontinuous at the tstop. `error_coeff` is the method's
+# error estimate per unit of `uleft - predictor`.
+#
+# Only a diagonal mass matrix matches algebraic variables with algebraic equations
+# (`get_differential_vars`); any other structure keeps the full error test.
+#
+# Returns `(moved, uleft)` for such a step and `nothing` otherwise.
+function _algebraic_jump_at_tstop(integrator, cache, u, predictor, error_coeff, repeat_step)
+    OrdinaryDiffEqCore.get_EEst(integrator) > 1 || return nothing
+    _step_reaches_tstop(integrator) || return nothing
+    ArrayInterface.fast_scalar_indexing(u) || return nothing
+    ArrayInterface.ismutable(u) && eltype(u) <: AbstractFloat || return nothing
+    (; t, dt, tdir, uprev) = integrator
+    t isa AbstractFloat || return nothing
+    differential = OrdinaryDiffEqCore.get_differential_vars(integrator.f, u)
+    differential isa AbstractArray || return nothing
+    algebraic = .!differential
+    any(algebraic) || return nothing
+
+    tstop = tdir * SciMLBase.first_tstop(integrator)
+    tleft = tdir > 0 ? prevfloat(min(t + dt, tstop)) : nextfloat(max(t + dt, tstop))
+    uleft = _solve_step_at(integrator, cache, predictor, tleft, repeat_step)
+    uleft === nothing && return nothing
+
+    (; abstol, reltol) = integrator.opts
+    moved = @. algebraic & (abs(u - uleft) > abstol + reltol * max(abs(uprev), abs(u)))
+    any(moved) || return nothing
+    err = @. error_coeff * (uleft - predictor)
+    _bdf_error_norm(err, nothing, uprev, uleft, integrator) <= 1 || return nothing
+    _algebraic_equation_jumps(integrator, uleft, algebraic, tleft) || return nothing
+    return moved, uleft
+end
+
+# The step's nonlinear solve with `f` evaluated at `tstage`, leaving the solver's
+# convergence history as the step's own solve did. `nothing` if it fails.
+function _solve_step_at(integrator, cache, predictor, tstage, repeat_step)
+    (; nlsolver) = cache
+    (; t, dt, tdir, force_stepfail) = integrator
+    (; c, ηold, status, nfails, prev_θ) = nlsolver
+    cstage = (tstage - t) / dt
+    # The solver computes `t + c * dt`, which can round past `tstage`.
+    decrement = eps(cstage)
+    while tdir * muladd(cstage, dt, t) > tdir * tstage
+        cstage -= decrement
+        decrement *= 2
+    end
+    nlsolver.c = cstage
+    if integrator isa SciMLBase.DEIntegrator{<:Any, true}
+        copyto!(nlsolver.z, predictor)
+    else
+        nlsolver.z = copy(predictor)
+    end
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    solution = nlsolvefail(nlsolver) ? nothing : copy(z)
+    nlsolver.c, nlsolver.ηold, nlsolver.status = c, ηold, status
+    nlsolver.nfails, nlsolver.prev_θ = nfails, prev_θ
+    integrator.force_stepfail = force_stepfail
+    return solution
+end
+
+# Whether an algebraic equation changes between `tleft` and the end of the step by
+# far more than over the preceding interval of the same length.
+function _algebraic_equation_jumps(integrator, uleft, algebraic, tleft)
+    (; t, dt, p, f) = integrator
+    tend = t + dt
+    before = _eval_rhs(integrator, f, uleft, p, tleft - (tend - tleft))
+    left = _eval_rhs(integrator, f, uleft, p, tleft)
+    right = _eval_rhs(integrator, f, uleft, p, tend)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
+    return any(eachindex(left, algebraic)) do i
+        algebraic[i] &&
+            abs(right[i] - left[i]) > 100 * (abs(left[i] - before[i]) + abs(left[i]))
+    end
+end
+
+function _eval_rhs(integrator, f, u, p, t)
+    SciMLBase.isinplace(f) || return f(u, p, t)
+    du = similar(integrator.fsalfirst)
+    f(du, u, p, t)
+    return du
+end
+
+_jump_landing_accepted(integrator, cache) = cache.restart_at_tstop && integrator.accept_step
+
+# Whether the current step ends on the next tstop, within the rounding window
+# `modify_dt_for_tstops!` uses when it shortens a step onto a tstop.
+function _step_reaches_tstop(integrator)
+    SciMLBase.has_tstop(integrator) || return false
+    (; t, dt, tdir) = integrator
+    tstop = SciMLBase.first_tstop(integrator)
+    tol = if t isa AbstractFloat && isfinite(t) && isfinite(tstop)
+        100 * eps(float(max(abs(t), abs(tstop)) / oneunit(t))) * oneunit(t)
+    else
+        zero(t)
+    end
+    return tdir * (t + dt) >= tstop - tol
+end
+
+# A landing polynomial ends at the left limit in the moved variables; the accepted
+# state at the tstop contains the post-jump constraint value.
+function _bdf_interpolation_endpoint(u, uleft, moved)
+    return @. ifelse(moved, uleft, u)
+end
+
+# QNDF's backward differences for the polynomial that ends at `endpoint`, from the
+# differences `D` that built the predictor.
+function _qndf_differences(endpoint, uprev, D, order)
+    differences = [endpoint - uprev]
+    for j in 1:(order - 1)
+        push!(differences, differences[j] - D[j])
+    end
+    return differences
+end
+
+@inline function _bdf_error_norm!(atmp, buf, err, algebraic_rows, uprev, u, integrator)
+    t = integrator.t
+    (; abstol, reltol, internalnorm) = integrator.opts
+    if algebraic_rows === nothing
+        calculate_residuals!(atmp, err, uprev, u, abstol, reltol, internalnorm, t)
+    else
+        @.. broadcast = false buf = ifelse(algebraic_rows, zero(err), err)
+        calculate_residuals!(atmp, buf, uprev, u, abstol, reltol, internalnorm, t)
+    end
+    return internalnorm(atmp, t)
+end
+
+@inline function _bdf_error_norm(err, algebraic_rows, uprev, u, integrator)
+    t = integrator.t
+    (; abstol, reltol, internalnorm) = integrator.opts
+    e = algebraic_rows === nothing ? err : @. ifelse(algebraic_rows, zero(err), err)
+    return internalnorm(calculate_residuals(e, uprev, u, abstol, reltol, internalnorm, t), t)
+end
+
 error_constant(integrator, alg::QNDF, k) = qndf_error_constant(alg, integrator.cache.γₖ, k)
 
 qndf_error_constant(alg::QNDF, γₖ, k) = alg.kappa[k] * γₖ[k] + inv(k + 1)
@@ -191,7 +332,7 @@ function calc_finite_difference_weights(ts, t, order, ::Val{N}) where {N}
     return c
 end
 
-function reinitFBDF!(integrator, cache)
+function reinitFBDF!(integrator, cache, restart = integrator.derivative_discontinuity)
     # This function is used to initialize arrays that store past history information.
     # It will be used in the first-time step advancing and event handling.
     (;
@@ -200,7 +341,7 @@ function reinitFBDF!(integrator, cache)
     ) = cache
     (; t, dt, uprev) = integrator
 
-    if integrator.derivative_discontinuity
+    if restart
         order = cache.order = 1
         consfailcnt = cache.consfailcnt = cache.nconsteps = 0
         cache.qwait = 3 # order + 2, matching nconsteps >= order + 2 for failure-free runs
@@ -617,6 +758,7 @@ function reset_qndf1_history!(integrator, cache)
 end
 
 function reset_qndf_history!(cache)
+    cache.restart_at_tstop = false
     cache.order = 1
     cache.prevorder = 1
     cache.dtprev = one(cache.dtprev)
