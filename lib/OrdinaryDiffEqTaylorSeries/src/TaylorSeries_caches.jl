@@ -37,6 +37,14 @@ function alg_cache(
         alg.stage_limiter!, alg.step_limiter!, alg.thread
     )
 end
+# `@cache` only puts fields typed `uType`/`rateType`/... into `full_cache`, so the
+# structured Taylor work arrays are resized through the non-user cache hook.
+function resize_non_user_cache!(integrator::ODEIntegrator, cache::ExplicitTaylor2Cache, i::Int)
+    cache.taylor_u === nothing || resize!(cache.taylor_u, i)
+    cache.taylor_du === nothing || resize!(cache.taylor_du, i)
+    return nothing
+end
+
 struct ExplicitTaylor2ConstantCache <: OrdinaryDiffEqConstantCache end
 function alg_cache(
         alg::ExplicitTaylor2, u, rate_prototype, ::Type{uEltypeNoUnits},

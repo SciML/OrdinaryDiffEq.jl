@@ -119,6 +119,33 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
             @test integrator.u.x ≈ fill(exp(-1.0), 50_000) rtol = 1.0e-6
             @test integrator.u.y ≈ fill(2 * exp(-1.0), 50_000) rtol = 1.0e-6
         end
+
+        @testset "In-place Taylor2 buffers follow a resized state" begin
+            function offset_growth!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -(i + 1) * u[i]
+                end
+                return nothing
+            end
+            u0 = OffsetArray([1.0, 2.0], 0:1)
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(offset_growth!, u0, (0.0, 1.0))
+            integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            resize!(integrator, 3)
+            integrator.uprev[2] = 3.0
+            step!(integrator)
+            @test axes(integrator.u) == (0:2,)
+            @test axes(integrator.cache.taylor_u) == axes(integrator.u)
+            @test axes(integrator.cache.taylor_du) == axes(integrator.u)
+            reference = solve(
+                ODEProblem{true, SciMLBase.FullSpecialize}(
+                    offset_growth!, OffsetArray([1.0, 2.0, 3.0], 0:2), (0.0, 0.01)
+                ),
+                ExplicitTaylor2(); dt = 0.01, adaptive = false
+            )
+            @test integrator.u ≈ reference.u[end] rtol = 1.0e-12
+            expected = OffsetArray(exp.(-(1:3) .* 0.01) .* [1.0, 2.0, 3.0], 0:2)
+            @test integrator.u ≈ expected rtol = 1.0e-4
+        end
     end
 
     using ForwardDiff
