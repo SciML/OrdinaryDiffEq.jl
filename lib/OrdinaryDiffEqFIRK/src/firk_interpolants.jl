@@ -1,3 +1,30 @@
+# The interpolants are Lagrange polynomials through (0, 0) and (c[i], k[i + 2]), so
+# moving each node value along a line moves the whole polynomial along that line.
+function OrdinaryDiffEqCore.dense_endpoint_weights(
+        cache::Union{RadauIIA3ConstantCache, RadauIIA3Cache}, k, dt
+    )
+    (; c1) = cache.tab
+    return (zero(c1), zero(c1), c1, one(c1))
+end
+function OrdinaryDiffEqCore.dense_endpoint_weights(
+        cache::Union{RadauIIA5ConstantCache, RadauIIA5Cache}, k, dt
+    )
+    (; c1, c2) = cache.tab
+    return (zero(c1), zero(c1), c1, c2, one(c1))
+end
+function OrdinaryDiffEqCore.dense_endpoint_weights(
+        cache::Union{RadauIIA9ConstantCache, RadauIIA9Cache}, k, dt
+    )
+    (; c1, c2, c3, c4) = cache.tab
+    return (zero(c1), zero(c1), c1, c2, c3, c4, one(c1))
+end
+function OrdinaryDiffEqCore.dense_endpoint_weights(
+        cache::Union{AdaptiveRadauConstantCache, AdaptiveRadauCache}, k, dt
+    )
+    (; c) = cache.tabs[end]
+    return vcat(zeros(eltype(c), 2), c)
+end
+
 @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Union{RadauIIA3ConstantCache, RadauIIA3Cache},
         idxs::Nothing, T::Type{Val{0}}, differential_vars

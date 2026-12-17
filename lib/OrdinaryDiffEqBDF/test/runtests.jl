@@ -25,6 +25,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "DAE AD Tests" include("dae_ad_tests.jl")
     @time @safetestset "DAE AutoSparse Tests" include("dae_autosparse_tests.jl")
     @time @safetestset "DAE Event Tests" include("dae_event.jl")
+    @time @safetestset "Step limiter dense output" include("step_limiter_dense_output_tests.jl")
     @time @safetestset "DAE derivative_discontinuity! Tests" include("dae_derivative_discontinuity_tests.jl")
     @time @safetestset "DAE Initialization Tests" include("dae_initialization_tests.jl")
     @time @safetestset "DAE Reinitialization Tests" include("dae_reinit_tests.jl")

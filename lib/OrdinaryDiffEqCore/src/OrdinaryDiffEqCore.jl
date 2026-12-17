@@ -465,6 +465,7 @@ include("precompilation_setup.jl")
             :standardtag, :concrete_jac, :has_autodiff, :has_dtnew_modification,
             :dtnew_modification, :resumes_dt_after_tstop,
             :has_special_newton_error, :has_stiff_interpolation, :alg_can_repeat_jac,
+            :dense_endpoint_weights, :dense_startpoint_weights, :addsteps_ignores_endpoint,
             :allows_null_u0, :isaposteriori, :isdiscretealg, :isdp8,
             :isesdirk, :isfirk, :isnewton, :only_diagonal_mass_matrix, :fsal_typeof,
             :ssp_coefficient, :fac_default_gamma, :qsteady_max_default, :qsteady_min_default,
