@@ -120,6 +120,12 @@ function DEOptions{
     )
 end
 
+mutable struct RestartBuffers{U}
+    states::Vector{U}
+    parameters::Vector{Array}
+    used::Int
+end
+
 """
     ODEIntegrator
 
@@ -223,4 +229,6 @@ mutable struct ODEIntegrator{
     noise::NoiseType
     c::CType
     rate_constants::RCType
+    # Allocated on demand for restarts that may change discrete storage.
+    restart_buffers::Union{Nothing, RestartBuffers{uType}}
 end

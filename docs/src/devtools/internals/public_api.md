@@ -400,6 +400,18 @@ OrdinaryDiffEqCore.fix_dt_at_bounds!
 OrdinaryDiffEqCore.handle_tstop!
 ```
 
+## Discrete parameter history
+
+Several state saves can share a time during initialization, event handling or
+finalization. Index providers can associate a parameter value with each of these
+saves by its solution index. A continuation with `erase_sol = false` appends to
+the same history. With `erase_sol = true`, the solver rebuilds the collection
+using the new span and initialized parameters before initializing callbacks.
+
+```@docs
+OrdinaryDiffEqCore.save_discrete_state!
+```
+
 ## Dense output / interpolation
 
 ```@docs

@@ -1073,7 +1073,7 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants
+        noise, c, rate_constants, nothing
     )
 
     _despecialize_callbacks!(integrator)
@@ -1601,10 +1601,57 @@ function initialize_callbacks!(integrator, initialize_save = true)
     # reset this as it is now handled so the integrators should proceed as normal
     integrator.derivative_discontinuity = false
 
-    return if initialize_save &&
-            (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
-        SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+    return save_initial_discretes!(integrator, initialize_save)
+end
+
+# The callback set survives reinit!, but its clock partitions may be inactive
+# on the new span. Check before projecting a saved subsystem, including saves
+# from events and finalizers.
+function save_callback_partitions!(integ, partitions, skip_duplicates)
+    isempty(partitions) && return
+    sol = SciMLBase.get_sol(integ)
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return
+    for idx in partitions
+        idx in eachindex(sol.discretes) || continue
+        can_save_discrete(sol.discretes[idx], integ.t, integ.tdir) || continue
+        SciMLBase.save_discretes!(integ, idx; skip_duplicates)
     end
+    return nothing
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::Union{ContinuousCallback, SciMLBase.DiscreteCallback};
+        skip_duplicates = false
+    )
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates)
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::VectorContinuousCallback, i; skip_duplicates = false
+    )
+    isempty(cb.saved_clock_partitions) && return
+    return save_callback_partitions!(integ, cb.saved_clock_partitions[i], skip_duplicates)
+end
+
+function can_save_discrete(partition, t, tdir)
+    times = current_time(partition)
+    times isa AbstractRange || return true
+    # Initializers, events and finalizers can share a periodic clock. Only the
+    # next scheduled tick can be written, even when the solve ends between ticks.
+    i = length(state_values(partition)) + 1
+    i <= length(times) || return false
+    tick = times[i]
+    # Match the periodic writer's tolerance only for ticks already reached in solver time.
+    # Even one representable step ahead belongs to the callback.
+    tick ≈ t || return false
+    scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
+    return tdir > 0 ? scheduled <= t : scheduled >= t
+end
+
+function save_initial_discretes!(integrator, initialize_save)
+    initialize_save || return
+    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return
+    return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
 end
 
 function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
