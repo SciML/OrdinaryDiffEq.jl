@@ -345,7 +345,7 @@ function init_vector_time(
         Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing,
     }(
         sol, u, nothing, k, t_batch, dt_batch, f, p,
-        uprev, uprev, nothing, tprev, tspan_end, nothing,
+        uprev, uprev, nothing, tprev, tspan_end, false,
         alg, dt_batch, isdtchangeable(alg), false, 0,
         dtpropose, direction, eigen_est, controller_cache,
         0, 0, 0, 0, cache, nothing,
