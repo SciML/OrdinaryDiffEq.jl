@@ -674,7 +674,7 @@ end
 function _dfbdf_algebraic_primal(atmp::AbstractArray, dvars)
     if dvars isa Bool
         return dvars ? atmp :
-               map(a -> convert(typeof(a), SciMLBase.value(a)), atmp)
+            map(a -> convert(typeof(a), SciMLBase.value(a)), atmp)
     end
     return map(atmp, dvars) do a, isdiff
         isdiff ? a : convert(typeof(a), SciMLBase.value(a))

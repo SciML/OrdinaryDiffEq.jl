@@ -141,11 +141,15 @@ end
     # The report also fails for a nonzero algebraic start. The same closed
     # form gives u1(t) = u0_1*exp(-p*t), so the p-column scales with u0_1.
     cases = (
-        (label = "zero algebraic start", du0 = [-0.5, 0.0], u0 = [1.0, 0.0],
-            J_ref = J_ref, endpoint = endpoint),
-        (label = "nonzero algebraic start", du0 = [-0.25, 0.0], u0 = [0.5, 0.5],
+        (
+            label = "zero algebraic start", du0 = [-0.5, 0.0], u0 = [1.0, 0.0],
+            J_ref = J_ref, endpoint = endpoint,
+        ),
+        (
+            label = "nonzero algebraic start", du0 = [-0.25, 0.0], u0 = [0.5, 0.5],
             J_ref = [e 0.0 -e / 8; -e 0.0 e / 8],
-            endpoint = [0.5 * e, 1 - 0.5 * e]),
+            endpoint = [0.5 * e, 1 - 0.5 * e],
+        ),
     )
     for (label, f) in (("iip", residual!), ("oop", residual)), case in cases
         @testset "$label, $(case.label)" begin
