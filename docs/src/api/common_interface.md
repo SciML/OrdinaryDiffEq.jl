@@ -175,8 +175,9 @@ by a linear operator use matrix-free GMRES at this size. For a generated CSC
 Jacobian, a supplied `ODEFunction.colorvec` or explicit
 `autodiff = AutoSparse(...)` also selects GMRES. The mass-matrix shift,
 including the shift by `I`, can add entries that invalidate the supplied
-sparsity pattern or coloring. With a `jvp` callback and no `jac` callback, the
-default uses matrix-free GMRES with the supplied Jacobian–vector product.
+sparsity pattern or coloring. A supplied `jvp` callback selects matrix-free GMRES
+with the supplied Jacobian–vector product, even when a `jac` callback is also
+present.
 
 Set `concrete_jac = false` on either default algorithm constructor to use
 matrix-free GMRES with the default linear solver even when the sparse prototype

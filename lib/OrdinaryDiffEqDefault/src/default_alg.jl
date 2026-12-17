@@ -46,12 +46,13 @@ storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
 available for the scalar type. Otherwise, including for a linear-operator RHS, the
 default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. With a `jvp` callback and
-no `jac` callback, the default uses matrix-free GMRES with the supplied
-Jacobian–vector product. Set `concrete_jac = false` to select the matrix-free route
-with the default linear solver. For in-place problems, an explicit `linsolve` takes
-precedence. Passing `linsolve = nothing` lets each stiff method select its own
-linear solver. See [Default algorithm](@ref) for supported mass matrices.
+entries that invalidate the supplied pattern or coloring. A supplied `jvp`
+callback selects matrix-free GMRES with the supplied Jacobian–vector product,
+even when a `jac` callback is also present. Set `concrete_jac = false` to select
+the matrix-free route with the default linear solver. For in-place problems, an
+explicit `linsolve` takes precedence. Passing `linsolve = nothing` lets each stiff
+method select its own linear solver. See [Default algorithm](@ref) for supported
+mass matrices.
 
 # Keywords
 
@@ -115,7 +116,7 @@ function DiffEqBase.prepare_alg(
         explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
         if SciMLBase.isinplace(prob) && fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
                 concrete_jac(fbdf) !== false &&
-                (!SciMLBase.has_jvp(prob.f) || SciMLBase.has_jac(prob.f)) &&
+                !SciMLBase.has_jvp(prob.f) &&
                 has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
             linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
             if linsolve !== nothing
@@ -314,11 +315,11 @@ Above 500 states, a CPU CSC Jacobian prototype with compatible mass-matrix
 storage selects sparse LU for `FBDF`; a linear RHS operator uses GMRES by default.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. With a `jvp` callback
-and no `jac` callback, the default uses matrix-free GMRES with the supplied
-Jacobian–vector product. An explicit `linsolve` takes precedence for in-place
-problems. Passing `linsolve = nothing` lets each stiff method select its own
-linear solver.
+entries that invalidate the supplied pattern or coloring. A supplied `jvp`
+callback selects matrix-free GMRES with the supplied Jacobian–vector product,
+even when a `jac` callback is also present. An explicit `linsolve` takes precedence
+for in-place problems. Passing `linsolve = nothing` lets each stiff method select
+its own linear solver.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords

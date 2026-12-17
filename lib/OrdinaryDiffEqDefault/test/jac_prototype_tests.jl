@@ -275,26 +275,54 @@ end
 
 @testset "Large sparse Jacobian prototype with a supplied JVP" begin
     n = 501
+    tf = 0.02
+    jvp_calls = Ref(0)
     rhs!(du::Vector{Float64}, u::Vector{Float64}, p, t) = (du .= -60 .* u; nothing)
-    jvp!(Jv, v, u, p, t) = (Jv .= -60 .* v; nothing)
+    function jvp!(Jv, v, u, p, t)
+        jvp_calls[] += 1
+        Jv .= -60 .* v
+        return nothing
+    end
     jac!(J, u, p, t) = (fill!(nonzeros(J), -60); nothing)
-    for (jac, slot) in ((nothing, 6), (jac!, 5))
+    jac_prototype = spdiagm(0 => ones(n))
+    mass_matrix = Diagonal(fill(2.0, n))
+    reference = exp(-60 * tf / 2)
+    for jac in (nothing, jac!)
         f = ODEFunction{true, SciMLBase.FullSpecialize}(
-            rhs!; jvp = jvp!, jac, jac_prototype = spdiagm(0 => ones(n))
+            rhs!; jvp = jvp!, jac, jac_prototype, mass_matrix
         )
-        prob = ODEProblem(f, ones(n), (0.0, 0.02))
-        for (constructor, alg) in (
-                (DefaultODEAlgorithm, DefaultODEAlgorithm(; stiffalgfirst = true)),
-                (DefaultImplicitODEAlgorithm, DefaultImplicitODEAlgorithm()),
+        prob = ODEProblem(f, ones(n), (0.0, tf); reltol = 1.0e-7, abstol = 1.0e-9)
+        for (label, args) in (
+                ("solve(prob)", ()),
+                ("DefaultODEAlgorithm", (DefaultODEAlgorithm(),)),
+                ("DefaultImplicitODEAlgorithm", (DefaultImplicitODEAlgorithm(),)),
             )
-            @testset "$constructor with Jacobian callback $(jac !== nothing)" begin
-                sol = solve(prob, alg; reltol = 1.0e-7, abstol = 1.0e-9)
+            @testset "$label with Jacobian callback $(jac !== nothing)" begin
+                jvp_calls[] = 0
+                sol = solve(prob, args...)
                 @test sol.retcode == ReturnCode.Success
-                @test sol.t[end] == 0.02
-                @test first(sol.alg_choice) == slot
-                @test maximum(abs, sol.u[end] .- exp(-1.2)) < 1.0e-6
+                @test sol.t[end] == tf
+                @test all(==(6), sol.alg_choice)
+                @test sol.stats.njacs == 0
+                @test jvp_calls[] > 0
+                @test maximum(abs, sol.u[end] .- reference) < 1.0e-6
             end
         end
+    end
+
+    @testset "Explicit direct solver with both callbacks" begin
+        f = ODEFunction{true, SciMLBase.FullSpecialize}(
+            rhs!; jvp = jvp!, jac = jac!, jac_prototype, mass_matrix
+        )
+        prob = ODEProblem(f, ones(n), (0.0, tf))
+        linsolve = LUFactorization()
+        sol = solve(prob, DefaultODEAlgorithm(; linsolve); reltol = 1.0e-7, abstol = 1.0e-9)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test all(==(5), sol.alg_choice)
+        @test sol.alg.algs[5].linsolve === linsolve
+        @test sol.stats.njacs > 0
+        @test maximum(abs, sol.u[end] .- reference) < 1.0e-6
     end
 end
 
