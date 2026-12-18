@@ -1107,10 +1107,15 @@ defer_initdt(integrator) = supports_deferred_initdt(integrator) &&
     initdt_pending(integrator) -> Bool
 
 Whether the first step size of `integrator` is still to be chosen automatically, i.e.
-whether `__init` or `reinit!` deferred it because no step could be taken yet.
+whether `__init` or `reinit!` deferred it because no step could be taken yet. As in
+`reinit!` and the SDE `solve` default, a zero step size before the first step of an
+adaptive integrator means "choose automatically", also if `dt = 0` was passed explicitly.
+
+The algorithm check is resolved at compile time, so for fixed-step algorithms the
+automatic step size selection is not compiled into `solve!` and `step!`.
 """
-initdt_pending(integrator) = iszero(integrator.iter) && integrator.opts.adaptive &&
-    iszero(integrator.dt)
+initdt_pending(integrator) = anyadaptive(integrator.alg) && iszero(integrator.iter) &&
+    integrator.opts.adaptive && iszero(integrator.dt)
 
 """
     handle_pending_initdt!(integrator)

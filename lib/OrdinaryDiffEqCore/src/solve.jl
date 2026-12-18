@@ -1336,6 +1336,8 @@ function handle_dt!(integrator)
         integrator.dt *= integrator.tdir # Allow positive dt, but auto-convert
     end
 end
+# An explicit `dt = 0` on an adaptive solve leaves the first step size to be chosen
+# automatically before the first step (see `initdt_pending`).
 function handle_dt!(integrator, dt)
     return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive &&
             !defer_initdt(integrator)
