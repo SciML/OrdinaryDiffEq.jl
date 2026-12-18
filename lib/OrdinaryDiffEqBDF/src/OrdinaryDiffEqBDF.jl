@@ -31,6 +31,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
+using DiffEqBase: stepcontrol_value
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
 

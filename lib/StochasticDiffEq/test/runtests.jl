@@ -34,6 +34,9 @@ const is_APPVEYOR = Sys.iswindows() && haskey(ENV, "APPVEYOR")
         @time @safetestset "Inference Tests" begin
             include("inference_test.jl")
         end
+        @time @safetestset "Dual Constants Tests" begin
+            include("dual_constants_test.jl")
+        end
         @time @safetestset "Linear RODE Tests" begin
             include("rode_linear_tests.jl")
         end

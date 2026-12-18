@@ -8,7 +8,8 @@ import FunctionWrappers: FunctionWrapper
 using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
     has_continuous_callback
 import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM
+    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM, calculate_residuals,
+    componentwise
 import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
@@ -192,20 +193,27 @@ function wrapfun_iip_opaque(
 end
 
 
-function promote_tspan(u0::AbstractArray{<:ForwardDiff.Dual}, p, tspan, prob, kwargs)
+# The time span is promoted to duals only if continuous callbacks need dual event times.
+# Otherwise time stays primal, and the solve is identical to the solve of the sensitivity
+# system, also for complex states.
+function _promote_dual_tspan(::Type{D}, tspan, prob, kwargs) where {D}
     if (haskey(kwargs, :callback) && has_continuous_callback(kwargs[:callback])) ||
             (haskey(prob.kwargs, :callback) && has_continuous_callback(prob.kwargs[:callback]))
-        return _promote_tspan(eltype(u0).(tspan), kwargs)
+        return _promote_tspan(D.(tspan), kwargs)
     else
         return _promote_tspan(tspan, kwargs)
     end
+end
+
+function promote_tspan(u0::AbstractArray{<:ForwardDiff.Dual}, p, tspan, prob, kwargs)
+    return _promote_dual_tspan(eltype(u0), tspan, prob, kwargs)
 end
 
 function promote_tspan(
         u0::AbstractArray{<:Complex{<:ForwardDiff.Dual}}, p, tspan, prob,
         kwargs
     )
-    return _promote_tspan(real(eltype(u0)).(tspan), kwargs)
+    return _promote_dual_tspan(real(eltype(u0)), tspan, prob, kwargs)
 end
 
 function promote_tspan(
@@ -262,19 +270,141 @@ function hasdualpromote(u0, t::Number)
     )
 end
 
-@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::Any) = sqrt(sse(u))
+# The norm of a dual (or of an array of duals) is the RMS norm over all its components,
+# i.e., the norm of the corresponding state of the sensitivity system.
+@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::Any) = sqrt(sse(u) / totallength(u))
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         t::Any
     ) where {Tag, T}
     return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
-@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual) = sqrt(sse(u))
+@inline function ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual)
+    return sqrt(sse(u) / totallength(u))
+end
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         ::ForwardDiff.Dual
     ) where {Tag, T}
     return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
+end
+
+# Duals and complex numbers of duals with tag `T` and `N` partials.
+const DualOrComplexDual{T, N} = Union{
+    ForwardDiff.Dual{T, <:Any, N}, Complex{<:ForwardDiff.Dual{T, <:Any, N}},
+}
+
+# The value and the partials of a dual are the states of the corresponding sensitivity
+# system. For a complex number of duals, they are the complex numbers formed by the values
+# and by the partials of its real and imaginary parts, which are the states of the
+# sensitivity system of a complex state.
+_dual_value(x::ForwardDiff.Dual) = ForwardDiff.value(x)
+_dual_value(z::Complex{<:ForwardDiff.Dual}) = complex(real(z).value, imag(z).value)
+_dual_partials(x::ForwardDiff.Dual) = x.partials.values
+function _dual_partials(z::Complex{<:ForwardDiff.Dual})
+    return map(complex, real(z).partials.values, imag(z).partials.values)
+end
+
+# Inverse of `_dual_value` and `_dual_partials`.
+function _from_components(::Type{T}, value::Real, partials) where {T}
+    return ForwardDiff.Dual{T}(value, ForwardDiff.Partials(partials))
+end
+function _from_components(::Type{T}, value::Complex, partials) where {T}
+    return complex(
+        ForwardDiff.Dual{T}(real(value), ForwardDiff.Partials(map(real, partials))),
+        ForwardDiff.Dual{T}(imag(value), ForwardDiff.Partials(map(imag, partials)))
+    )
+end
+
+# The components of a dual (or a complex number of duals) are processed separately.
+# Nested duals recurse.
+@inline function componentwise(
+        f::F, x::DualOrComplexDual{T, N}, xs::DualOrComplexDual{T, N}...
+    ) where {F, T, N}
+    ys = (x, xs...)
+    g(zs...) = componentwise(f, zs...)
+    value = g(map(_dual_value, ys)...)
+    partials = map(g, map(_dual_partials, ys)...)
+    return _from_components(T, value, partials)
+end
+
+# Sum of squares and number of the components of a complex number of duals, analogous
+# to `sse` and `totallength` of duals.
+_complex_dual_sse(x::Number) = abs2(x)
+function _complex_dual_sse(x::Union{ForwardDiff.Dual, Complex{<:ForwardDiff.Dual}})
+    return _complex_dual_sse(_dual_value(x)) + sum(_complex_dual_sse, _dual_partials(x))
+end
+_complex_dual_length(::Number) = 1
+function _complex_dual_length(x::Union{ForwardDiff.Dual, Complex{<:ForwardDiff.Dual}})
+    return _complex_dual_length(_dual_value(x)) +
+        sum(_complex_dual_length, _dual_partials(x))
+end
+
+# As for duals: the norm is the RMS norm over all components (of all elements).
+for TT in (Any, ForwardDiff.Dual)
+    @eval begin
+        @inline function ODE_DEFAULT_NORM(u::Complex{<:ForwardDiff.Dual}, ::$TT)
+            return sqrt(_complex_dual_sse(u) / _complex_dual_length(u))
+        end
+    end
+    for AT in (AbstractArray, Array)
+        @eval begin
+            @inline function ODE_DEFAULT_NORM(
+                    u::$AT{<:Complex{<:ForwardDiff.Dual}}, ::$TT
+                )
+                init = _complex_dual_sse(zero(eltype(u)))
+                n = length(u) * _complex_dual_length(zero(eltype(u)))
+                return sqrt(__sum(_complex_dual_sse, u; init) / n)
+            end
+        end
+    end
+end
+
+# Tolerances and `δ` are constants of the integration, not states, so they must not carry
+# partials: the integrators strip AD values from them before they reach the residuals.
+@noinline function _throw_dual_constant()
+    throw(
+        ArgumentError(
+            "the tolerances and `δ` of the residuals must not be `ForwardDiff.Dual` numbers"
+        )
+    )
+end
+@inline function _check_constants(xs...)
+    any(x -> x isa ForwardDiff.Dual, xs) && _throw_dual_constant()
+    return nothing
+end
+
+# The residuals of a dual solve are identical to the residuals of the corresponding
+# sensitivity system: the value and each partial are scaled by their own magnitude.
+@inline function calculate_residuals(
+        ũ::DualOrComplexDual{T, N}, u₀::DualOrComplexDual{T, N},
+        u₁::DualOrComplexDual{T, N}, α, ρ, internalnorm, t
+    ) where {T, N}
+    _check_constants(α, ρ)
+    return componentwise(ũ, u₀, u₁) do x, y, z
+        calculate_residuals(x, y, z, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
+        α, ρ, internalnorm, t
+    ) where {T, N}
+    _check_constants(α, ρ)
+    return componentwise(u₀, u₁) do x, y
+        calculate_residuals(x, y, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        E₁::DualOrComplexDual{T, N}, E₂::DualOrComplexDual{T, N},
+        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
+        α::Real, ρ::Real, δ::Real, scalarnorm, t
+    ) where {T, N}
+    _check_constants(α, ρ, δ)
+    return componentwise(E₁, E₂, u₀, u₁) do a, b, x, y
+        calculate_residuals(a, b, x, y, α, ρ, δ, scalarnorm, t)
+    end
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})

@@ -563,8 +563,11 @@ end
                 else
                     du2 = mass_matrix * du1 - du
                 end
-                EEst = norm(du2) /
-                    norm(integrator.opts.abstol .+ integrator.opts.reltol .* k2)
+                EEst = norm(stepcontrol_value(du2, t)) /
+                    norm(
+                    integrator.opts.abstol .+
+                        integrator.opts.reltol .* stepcontrol_value(k2, t)
+                )
                 OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
             end
         else
@@ -858,8 +861,11 @@ end
                     mul!(_vec(du2), mass_matrix, _vec(du1))
                     @.. du2 -= du
                 end
-                EEst = norm(du2) /
-                    norm(integrator.opts.abstol .+ integrator.opts.reltol .* ks[2])
+                EEst = norm(stepcontrol_value(du2, t)) /
+                    norm(
+                    integrator.opts.abstol .+
+                        integrator.opts.reltol .* stepcontrol_value(ks[2], t)
+                )
                 OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
             end
         else
