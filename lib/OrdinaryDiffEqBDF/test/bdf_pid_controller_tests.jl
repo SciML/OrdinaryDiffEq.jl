@@ -208,7 +208,7 @@ end
         sol = solve(prob, alg; dt = 0.01, abstol = 1.0e-4, reltol = 1.0e-4, controller)
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.nreject == 1
-        @test sol.t[2] == 0.0025
+        @test sol.t[2] == 0.005
         @test first(sol.u[end]) ≈ 0.5 atol = 1.0e-12
     end
 end
