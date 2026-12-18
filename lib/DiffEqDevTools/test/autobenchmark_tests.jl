@@ -548,3 +548,54 @@ end
     )
     @test isempty(dense_ok.failures)
 end
+
+@testset "UniformScaling mass matrix classification" begin
+    using LinearAlgebra: Diagonal, I
+    using SciMLLogging: None
+
+    rhs! = (du, u, p, t) -> begin
+        du[1] = -u[1]
+        du[2] = -2.0 * u[2]
+        nothing
+    end
+    prob_us = ODEProblem(ODEFunction(rhs!; mass_matrix = 2.0I), [1.0, 2.0], (0.0, 1.0))
+    prob_diag = ODEProblem(ODEFunction(rhs!; mass_matrix = Diagonal([2.0, 2.0])), [1.0, 2.0], (0.0, 1.0))
+
+    prof = StiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    ctx_us = benchmark_context(prob_us, prof; env = @__MODULE__)
+    ctx_diag = benchmark_context(prob_diag, prof; env = @__MODULE__)
+    @test ctx_us.has_mass_matrix
+    @test ctx_us.mass_matrix_structure === :diagonal
+    @test ctx_diag.mass_matrix_structure === :diagonal
+
+    ref_us = solve(prob_us, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+    ref_diag = solve(prob_diag, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+
+    plan_us = benchmark_plan(prob_us, prof; reference = ref_us, env = @__MODULE__)
+    plan_diag = benchmark_plan(prob_diag, prof; reference = ref_diag, env = @__MODULE__)
+    us_ids = Set(plan_us.lanes[1].spec_ids)
+    diag_ids = Set(plan_diag.lanes[1].spec_ids)
+    @test :trbdf2 in us_ids
+    @test :rosenbrock23 in us_ids
+    @test :trbdf2 in diag_ids
+    @test :rosenbrock23 in diag_ids
+    rep_us = autobenchmark(prob_us, prof; reference = ref_us, env = @__MODULE__, verbose = None())
+    rep_diag = autobenchmark(prob_diag, prof; reference = ref_diag, env = @__MODULE__, verbose = None())
+    @test isempty(rep_us.failures)
+    @test isempty(rep_diag.failures)
+
+    for nm in ("TRBDF2", "Rosenbrock23")
+        wp_u = only([wp for wp in rep_us.endpoint.wps if wp.name == nm])
+        wp_d = only([wp for wp in rep_diag.endpoint.wps if wp.name == nm])
+        @test isfinite(wp_u.errors.final[1]) && wp_u.errors.final[1] < 1.0e-3
+        @test isfinite(wp_d.errors.final[1]) && wp_d.errors.final[1] < 1.0e-3
+        @test isapprox(wp_u.errors.final[1], wp_d.errors.final[1]; rtol = 1.0e-2, atol = 1.0e-10)
+    end
+end

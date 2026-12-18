@@ -204,7 +204,8 @@ function benchmark_context(
     has_mm = hasproperty(f, :mass_matrix) && f.mass_matrix !== I
     mm_struct = if !has_mm
         :none
-    elseif f.mass_matrix isa LinearAlgebra.Diagonal ||
+    elseif f.mass_matrix isa LinearAlgebra.UniformScaling ||
+            f.mass_matrix isa LinearAlgebra.Diagonal ||
             (f.mass_matrix isa AbstractMatrix && LinearAlgebra.isdiag(f.mass_matrix))
         :diagonal
     else
