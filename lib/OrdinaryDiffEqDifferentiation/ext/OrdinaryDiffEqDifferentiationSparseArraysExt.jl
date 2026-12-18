@@ -4,8 +4,10 @@ using OrdinaryDiffEqDifferentiation
 import ADTypes
 import DifferentiationInterface as DI
 import OrdinaryDiffEqCore: alg_autodiff
-import SparseArrays
-import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix
+import LinearSolve
+import SciMLBase: remake
+import LinearAlgebra: Diagonal, lu
+import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix, nnz
 
 # Override the sparse checking functions
 OrdinaryDiffEqDifferentiation.is_sparse(::AbstractSparseMatrix) = true
@@ -226,6 +228,270 @@ function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
                 W[i, i] = muladd(λ, invdtgamma, J[i, i])
             end
             return true
+        end
+    end
+    return true
+end
+
+@inline function _column_covers(Wrows, wrange, Srows, srange)
+    wp = first(wrange)
+    wend = last(wrange)
+    @inbounds for sp in srange
+        r = Srows[sp]
+        while wp <= wend && Wrows[wp] < r
+            wp += 1
+        end
+        (wp <= wend && Wrows[wp] == r) || return false
+    end
+    return true
+end
+
+function _same_pattern(A::SparseMatrixCSC, B::SparseMatrixCSC)
+    size(A) == size(B) && nnz(A) == nnz(B) || return false
+    rowvals(A) == rowvals(B) || return false
+    @inbounds for j in axes(A, 2)
+        length(nzrange(A, j)) == length(nzrange(B, j)) || return false
+    end
+    return true
+end
+
+function _merge_sorted!(out, a, b)
+    i = firstindex(a)
+    la = lastindex(a)
+    j = firstindex(b)
+    lb = lastindex(b)
+    @inbounds while i <= la && j <= lb
+        ra = a[i]
+        rb = b[j]
+        if ra == rb
+            push!(out, ra)
+            i += 1
+            j += 1
+        elseif ra < rb
+            push!(out, ra)
+            i += 1
+        else
+            push!(out, rb)
+            j += 1
+        end
+    end
+    append!(out, @view a[i:la])
+    append!(out, @view b[j:lb])
+    return out
+end
+
+function _fill_same_pattern!(
+        W::SparseMatrixCSC, mass_matrix::Diagonal, invdtgamma, J::SparseMatrixCSC
+    )
+    Wrows = rowvals(W)
+    Wnz = nonzeros(W)
+    Jnz = nonzeros(J)
+    d = parent(mass_matrix)
+    m = size(W, 1)
+    @inbounds for j in axes(W, 2)
+        aj = j <= m ? -d[j] : zero(eltype(d))
+        found = false
+        for p in nzrange(W, j)
+            i = Wrows[p]
+            if i == j
+                found = true
+                Wnz[p] = muladd(aj, invdtgamma, Jnz[p])
+            else
+                Wnz[p] = muladd(zero(aj), invdtgamma, Jnz[p])
+            end
+        end
+        j <= m && !found && !iszero(d[j]) && return false
+    end
+    return true
+end
+
+function _pattern_covers(W, J, diagonal)
+    Wrows, Jrows = rowvals(W), rowvals(J)
+    @inbounds for j in axes(W, 2)
+        _column_covers(Wrows, nzrange(W, j), Jrows, nzrange(J, j)) || return false
+        !iszero(diagonal[j]) && !_is_stored(W, j, j) && return false
+    end
+    return true
+end
+
+function _union_pattern(
+        W::SparseMatrixCSC{T, Ti}, J::SparseMatrixCSC, needs_diagonal
+    ) where {T, Ti}
+    m, n = size(W)
+    colptr = Vector{Ti}(undef, n + 1)
+    colptr[1] = one(Ti)
+    rows = Ti[]
+    Wrows, Jrows = rowvals(W), rowvals(J)
+    @inbounds for j in 1:n
+        _merge_sorted!(rows, @view(Wrows[nzrange(W, j)]), @view(Jrows[nzrange(J, j)]))
+        if needs_diagonal(j)
+            pos = searchsortedfirst(rows, j, Int(colptr[j]), length(rows), Base.Order.Forward)
+            if pos > length(rows) || rows[pos] != j
+                insert!(rows, pos, j)
+            end
+        end
+        colptr[j + 1] = length(rows) + 1
+    end
+    return SparseMatrixCSC{T, Ti}(m, n, colptr, rows, Vector{T}(undef, length(rows)))
+end
+
+function _fill_diagonal_W!(W, diagonal, invdtgamma, J)
+    Wrows, Wnz = rowvals(W), nonzeros(W)
+    Jrows, Jnz = rowvals(J), nonzeros(J)
+    @inbounds for j in axes(W, 2)
+        aj = -diagonal[j]
+        jrange = nzrange(J, j)
+        jp = first(jrange)
+        for p in nzrange(W, j)
+            i = Wrows[p]
+            jv = zero(eltype(Jnz))
+            if jp <= last(jrange) && Jrows[jp] == i
+                jv = Jnz[jp]
+                jp += 1
+            end
+            Wnz[p] = muladd(i == j ? aj : zero(aj), invdtgamma, jv)
+        end
+    end
+    return W
+end
+
+function OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W::SparseMatrixCSC, mass_matrix::Diagonal, dtgamma::Number, J::SparseMatrixCSC
+    )::Nothing
+    @boundscheck axes(W) == axes(J) || OrdinaryDiffEqDifferentiation._throwWJerror(W, J)
+    @boundscheck axes(mass_matrix) == axes(W) ||
+        OrdinaryDiffEqDifferentiation._throwWMerror(W, mass_matrix)
+    invdtgamma = inv(dtgamma)
+    # The positional fill can return `false` after writing, so it must not overwrite J's values.
+    if nonzeros(W) !== nonzeros(J) && _same_pattern(W, J) &&
+            _fill_same_pattern!(W, mass_matrix, invdtgamma, J)
+        return nothing
+    end
+    diagonal = parent(mass_matrix)
+    if _pattern_covers(W, J, diagonal)
+        _fill_diagonal_W!(W, diagonal, invdtgamma, J)
+    else
+        widened = _union_pattern(W, J, j -> !iszero(diagonal[j]))
+        copyto!(W, _fill_diagonal_W!(widened, diagonal, invdtgamma, J))
+    end
+    return nothing
+end
+
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, workspace,
+        alg::Union{LinearSolve.LUFactorization, LinearSolve.UMFPACKFactorization}, ::Diagonal
+    )
+    if !_owns_compact_storage(A, workspace)
+        # Each cache must start with its own symbolic factorization.
+        refresh = alg.reuse_symbolic ? remake(alg; reuse_symbolic = false) : nothing
+        return _compact_sparse(A), refresh
+    end
+    if alg.reuse_symbolic && !alg.check_pattern
+        _copy_compact_values!(workspace, A) && return workspace, nothing
+        expanded = _union_pattern(workspace, _compact_sparse(A), Returns(false))
+        _copy_compact_values!(expanded, A)
+        copyto!(workspace, expanded)
+        return workspace, remake(alg; reuse_symbolic = false)
+    end
+    return _compact_lu_matrix(A, workspace), nothing
+end
+
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, workspace, ::LinearSolve.GenericFactorization{typeof(lu)}, ::Diagonal
+    )
+    return _compact_lu_matrix(A, workspace), nothing
+end
+
+function OrdinaryDiffEqDifferentiation._factorization_matrix(
+        A::SparseMatrixCSC, workspace, alg::Union{Nothing, LinearSolve.KLUFactorization}, ::Diagonal
+    )
+    alg !== nothing && alg.reuse_symbolic && !alg.check_pattern && return A, nothing
+    # Symbolic analysis can alias the CSC indices of the factorization input.
+    return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), nothing
+end
+
+function _compact_sparse(A::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    m, n = size(A)
+    rows, values = rowvals(A), nonzeros(A)
+    colptr = Vector{Ti}(undef, n + 1)
+    colptr[1] = one(Ti)
+    total = 0
+    @inbounds for j in 1:n
+        for p in nzrange(A, j)
+            iszero(values[p]) || (total += 1)
+        end
+        colptr[j + 1] = Ti(total + 1)
+    end
+    compact_rows = Vector{Ti}(undef, total)
+    compact_values = Vector{T}(undef, total)
+    k = 1
+    @inbounds for j in 1:n
+        for p in nzrange(A, j)
+            v = values[p]
+            if !iszero(v)
+                compact_rows[k] = rows[p]
+                compact_values[k] = v
+                k += 1
+            end
+        end
+    end
+    return SparseMatrixCSC{T, Ti}(m, n, colptr, compact_rows, compact_values)
+end
+
+_owns_compact_storage(A, workspace) = false
+function _owns_compact_storage(A::SparseMatrixCSC{T, Ti}, workspace::SparseMatrixCSC{T, Ti}) where {T, Ti}
+    return A !== workspace && size(A) == size(workspace)
+end
+
+function _compact_lu_matrix(A, workspace; replace_on_pattern_change = false)
+    _owns_compact_storage(A, workspace) || return _compact_sparse(A)
+    _copy_active_values!(workspace, A) && return workspace
+    compact = _compact_sparse(A)
+    return replace_on_pattern_change ? compact : copyto!(workspace, compact)
+end
+
+function _copy_active_values!(workspace, A)
+    rows, values = rowvals(A), nonzeros(A)
+    compact_rows, compact_values = rowvals(workspace), nonzeros(workspace)
+    @inbounds for j in axes(A, 2)
+        compact_range = nzrange(workspace, j)
+        k = first(compact_range)
+        for p in nzrange(A, j)
+            if !iszero(values[p])
+                if k > last(compact_range) || rows[p] != compact_rows[k]
+                    return false
+                end
+                compact_values[k] = values[p]
+                k += 1
+            end
+        end
+        k <= last(compact_range) && return false
+    end
+    return true
+end
+
+function _copy_compact_values!(workspace, A)
+    rows, values = rowvals(A), nonzeros(A)
+    compact_rows, compact_values = rowvals(workspace), nonzeros(workspace)
+    @inbounds for j in axes(A, 2)
+        compact_range = nzrange(workspace, j)
+        k = first(compact_range)
+        for p in nzrange(A, j)
+            row = rows[p]
+            while k <= last(compact_range) && compact_rows[k] < row
+                compact_values[k] = zero(eltype(compact_values))
+                k += 1
+            end
+            if k <= last(compact_range) && compact_rows[k] == row
+                compact_values[k] = values[p]
+                k += 1
+            elseif !iszero(values[p])
+                return false
+            end
+        end
+        while k <= last(compact_range)
+            compact_values[k] = zero(eltype(compact_values))
+            k += 1
         end
     end
     return true
