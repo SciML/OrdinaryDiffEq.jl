@@ -47,7 +47,8 @@ prob = ODEProblem{false}(f_ode, u0, tspan)
 @test_broken @inferred(ODEProblem(f_ode, u0, tspan)) == ODEProblem(f_ode, u0, tspan)
 
 function f_2ndorder(dv, u, v, p, t)
-    return dv .= 2.0 .* v
+    dv .= 2.0 .* v
+    return
 end
 u0 = ones(2)
 v0 = ones(2)
