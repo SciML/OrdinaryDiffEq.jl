@@ -1201,13 +1201,17 @@ end
     get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
         numruns, solution_runs, appxsol_setup = nothing,
-        sample_error_runs = 10^7, parallel_type = :none, kwargs...
+        sample_error_runs = 10^7, parallel_type = :none, estimator = :sample_mean,
+        kwargs...
     )
 
 Estimate the sampling error of an RODE solver setup. `numruns` may be one sample count
 or a collection of counts; the return value is respectively a scalar or a collection of
 sampling-error estimates. `solution_runs` controls the number of independent sample
 means of the endpoint that are drawn for each count.
+
+The default `estimator = :sample_mean` returns 1.96 times the spread of the sample
+means around their own mean:
 
   - For scalar states, the estimate is `1.96` times the standard deviation of the sample
     means: the half-width of a normal-approximation 95% confidence interval.
@@ -1217,7 +1221,23 @@ means of the endpoint that are drawn for each count.
 
 The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
 of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
-result. Set `parallel_type = :threads` to parallelize the solution samples.
+`:sample_mean` result. Set `parallel_type = :threads` to parallelize the solution samples.
+
+Set `estimator = :legacy` for the historical statistic retained to reproduce earlier
+results: 1.96 times the standard deviation of the Euclidean distances from a reference
+endpoint, divided by `sqrt(numruns)`. It is not a confidence half-width. For an analytic
+solution the reference is its Monte Carlo mean using `sample_error_runs` terminal-noise
+draws; otherwise it is the mean of the numerical sample means and `sample_error_runs`
+is unused. The legacy analytic reference draws Wiener terminal values when the problem
+has no explicit noise process or carries a `WienerProcess`, `WienerProcess!`, or
+`RealWienerProcess`. Each draw is the noise value at the start of the interval plus an
+independent Wiener increment over the interval, so a process that starts away from zero
+keeps its starting value. The increment follows the process convention: it has the
+noise value's element type for a `WienerProcess` or `WienerProcess!` (complex for a
+complex-valued process) and is real-valued for a `RealWienerProcess`. The reference
+uses the actual terminal noise of the supplied path for a `NoiseGrid` or `NoiseWrapper`
+(which ignores `sample_error_runs`). Any other explicit noise process is rejected with
+an `ArgumentError`; use `estimator = :sample_mean` for those problems.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
@@ -1225,8 +1245,21 @@ function get_sample_errors(
         numruns, error_estimate = :final,
         sample_error_runs = Int(1.0e7),
         solution_runs,
-        parallel_type = :none, kwargs...
+        parallel_type = :none, estimator = :sample_mean, kwargs...
     )
+    estimator in (:legacy, :sample_mean) || throw(ArgumentError("unknown estimator: $estimator"))
+    legacy_reference = nothing
+    if estimator == :legacy && SciMLBase.has_analytic(prob.f)
+        legacy_reference = _legacy_reference_kind(prob)
+        if legacy_reference == :gaussian && sample_error_runs < 1
+            throw(
+                ArgumentError(
+                    "sample_error_runs must be positive for " *
+                        "estimator = :legacy with an analytic solution"
+                )
+            )
+        end
+    end
     maxnumruns = findmax(numruns)[1]
 
     tmp_solutions_full = map(1:solution_runs) do i
@@ -1258,6 +1291,55 @@ function get_sample_errors(
         tmp_solutions = vec(tmp_solutions)
     end
 
+    if estimator == :legacy
+        if SciMLBase.has_analytic(prob.f)
+            analytical_mean_end = if legacy_reference == :terminal
+                noise = prob.noise isa NoiseWrapper ? deepcopy(prob.noise) : copy(prob.noise)
+                W = first(noise(prob.tspan[2]))
+                prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
+            else
+                noise_start, increment_kind = _sample_error_noise_start(prob)
+                noise_scale = sqrt(prob.tspan[2] - prob.tspan[1])
+                mean(1:sample_error_runs) do i
+                    W = _wiener_terminal_noise(noise_start, increment_kind, noise_scale)
+                    prob.f.analytic(prob.u0, prob.p, prob.tspan[2], W)
+                end
+            end
+        else
+            analytical_mean_end = mean(
+                mean(
+                    tmp_solutions[i].u[end]
+                        for i in 1:length(tmp_solutions)
+                )
+                    for tmp_solutions in tmp_solutions_full
+            )
+        end
+
+        if numruns isa Number
+            mean_solution_ends = [
+                mean([tmp_solutions[i].u[end] for i in 1:maxnumruns])
+                    for tmp_solutions in tmp_solutions_full
+            ]
+            return sample_error = 1.96std(
+                norm(mean_sol_end - analytical_mean_end)
+                    for mean_sol_end in mean_solution_ends
+            ) /
+                sqrt(numruns)
+        else
+            return map(1:length(numruns)) do i
+                mean_solution_ends = [
+                    mean([tmp_solutions[i].u[end] for i in 1:numruns[i]])
+                        for tmp_solutions in tmp_solutions_full
+                ]
+                sample_error = 1.96std(
+                    norm(mean_sol_end - analytical_mean_end)
+                        for mean_sol_end in mean_solution_ends
+                ) /
+                    sqrt(numruns[i])
+            end
+        end
+    end
+
     sample_error(n) = 1.96 * _sample_mean_spread(
         [
             mean(tmp_solutions[i].u[end] for i in 1:n)
@@ -1266,6 +1348,61 @@ function get_sample_errors(
     )
     return numruns isa Number ? sample_error(numruns) :
         map(i -> sample_error(numruns[i]), 1:length(numruns))
+end
+
+function _wiener_increment_kind(noise)
+    hasproperty(noise, :dist) || return nothing
+    if noise.dist === WienerProcess(0.0, 0.0).dist ||
+            noise.dist === WienerProcess!(0.0, [0.0]).dist
+        return :typed
+    elseif noise.dist === RealWienerProcess(0.0, 0.0).dist
+        return :real
+    end
+    return nothing
+end
+
+_is_standard_wiener(noise) = _wiener_increment_kind(noise) !== nothing
+
+function _wiener_terminal_noise(noise_start, increment_kind, noise_scale)
+    if noise_start isa Number
+        increment = increment_kind === :real ? randn() : randn(typeof(noise_start))
+        return noise_start + noise_scale * increment
+    end
+    T = increment_kind === :real ? Float64 : eltype(noise_start)
+    return noise_start .+ noise_scale .* randn(T, size(noise_start))
+end
+
+function _legacy_reference_kind(prob::AbstractRODEProblem)
+    noise = hasproperty(prob, :noise) ? prob.noise : nothing
+    noise === nothing && return :gaussian
+    noise isa Union{NoiseGrid, NoiseWrapper} && return :terminal
+    _is_standard_wiener(noise) && return :gaussian
+    throw(
+        ArgumentError(
+            "estimator = :legacy cannot sample a reference endpoint from the " *
+                "supplied noise process $(typeof(noise)); " *
+                "use estimator = :sample_mean"
+        )
+    )
+end
+
+function _sample_error_noise_start(prob::AbstractRODEProblem)
+    if prob isa Union{SDEProblem, RODEProblem} && prob.noise !== nothing
+        noise = prob.noise isa NoiseWrapper ? deepcopy(prob.noise) : copy(prob.noise)
+        return first(noise(prob.tspan[1])), _wiener_increment_kind(prob.noise)
+    end
+    prototype = prob.u0
+    if prob isa RODEProblem
+        prob.u0 isa AbstractArray && prob.rand_prototype !== nothing &&
+            (prototype = prob.rand_prototype)
+    elseif prob isa SDEProblem
+        if prob.f isa SciMLBase.DynamicalSDEFunction
+            prototype = prob.u0.x[1]
+        elseif !(prototype isa Number) && prob.noise_rate_prototype isa AbstractMatrix
+            prototype = prob.noise_rate_prototype[1, :]
+        end
+    end
+    return zero(prototype), :typed
 end
 
 function _sample_mean_spread(means)
