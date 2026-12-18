@@ -33,7 +33,7 @@ function pareto_frontier(
         for j in 1:n
             e = Float64(errs[j])
             t = Float64(wp.times[j])
-            (isnan(e) || isnan(t) || !isfinite(e) || !isfinite(t) || e <= 0 || t <= 0) &&
+            (isnan(e) || isnan(t) || !isfinite(e) || !isfinite(t) || e < 0 || t <= 0) &&
                 continue
             push!(
                 raw,
@@ -264,26 +264,52 @@ function rank_methods(
     ]
 end
 
+function _lane_spec_for(report::BenchmarkReport, lname::Symbol)
+    for l in report.plan.lanes
+        l.name === lname && return l
+    end
+    return nothing
+end
+
+function _series_entries(report::BenchmarkReport, lname::Symbol, wp_set::WorkPrecisionSet)
+    lspec = _lane_spec_for(report, lname)
+    seen = Dict{Tuple{Symbol, String}, Int}()
+    entries = NamedTuple{
+        (:index, :spec_id, :name, :occ, :key, :wp),
+        Tuple{Int, Symbol, String, Int, Tuple{Symbol, String, Int}, WorkPrecision},
+    }[]
+    for (idx, wp) in enumerate(wp_set.wps)
+        aname = String(wp.name)
+        sid = _find_spec_id(lspec, wp_set, idx, aname)
+        base_k = (sid, aname)
+        occ = get(seen, base_k, 0) + 1
+        seen[base_k] = occ
+        push!(entries, (index = idx, spec_id = sid, name = aname, occ = occ, key = (sid, aname, occ), wp = wp))
+    end
+    return entries
+end
+
 """
     summarize_reports(reports::AbstractVector{<:BenchmarkReport};
         lane = :endpoint, error_estimate = nothing) -> Vector{NamedTuple}
 
 Aggregate method performance across multiple [`BenchmarkReport`](@ref) results for `lane`.
 Returns a sorted vector of `NamedTuple`s with fields
-`(; algorithm_name, problems_run, wins, pareto_appearances, mean_rank, median_area,
-failure_count)`.
+`(; algorithm_id, algorithm_name, problems_run, wins, pareto_appearances, mean_rank,
+median_area, failure_count)`, keying configurations by `(algorithm_id, algorithm_name)` so
+distinct configurations sharing a display name are tracked separately.
 """
 function summarize_reports(
         reports::AbstractVector{<:BenchmarkReport};
         lane::Symbol = :endpoint,
         error_estimate::Union{Nothing, Symbol} = nothing
     )
-    ranks_by_alg = Dict{String, Vector{Int}}()
-    areas_by_alg = Dict{String, Vector{Float64}}()
-    wins_by_alg = Dict{String, Int}()
-    pareto_by_alg = Dict{String, Int}()
-    fails_by_alg = Dict{String, Int}()
-    problems_by_alg = Dict{String, Set{String}}()
+    ranks_by_cfg = Dict{Tuple{Symbol, String}, Vector{Int}}()
+    areas_by_cfg = Dict{Tuple{Symbol, String}, Vector{Float64}}()
+    wins_by_cfg = Dict{Tuple{Symbol, String}, Int}()
+    pareto_by_cfg = Dict{Tuple{Symbol, String}, Int}()
+    fails_by_cfg = Dict{Tuple{Symbol, String}, Int}()
+    problems_by_cfg = Dict{Tuple{Symbol, String}, Set{String}}()
 
     for rep in reports
         prob_name = rep.plan.problem_name
@@ -291,53 +317,57 @@ function summarize_reports(
         if haskey(lanes_dict, lane)
             wp_set = lanes_dict[lane]
             metric = something(error_estimate, Symbol(wp_set.error_estimate))
+            entries = _series_entries(rep, lane, wp_set)
+            id_by_idx = Dict{Int, Tuple{Symbol, String}}(e.index => (e.spec_id, e.name) for e in entries)
             ranked = rank_methods(wp_set; ranking = :coverage_area, error_estimate = metric)
             ps = pareto_summary(rep; lane = lane, error_estimate = metric, rtol = 0.0)
-            frontier_algs = Set(p.algorithm_name for p in ps.frontier if p.is_strict_pareto)
-            winner = isempty(ranked) || !isfinite(ranked[1].area) ? nothing : ranked[1].name
+            frontier_idxs = Set(p.index for p in ps.frontier if p.is_strict_pareto)
+            winner_idx = isempty(ranked) || !isfinite(ranked[1].area) ? nothing : ranked[1].index
 
             for r in ranked
-                aname = r.name
-                push!(get!(problems_by_alg, aname, Set{String}()), prob_name)
-                push!(get!(ranks_by_alg, aname, Int[]), r.rank)
+                cfg = get(id_by_idx, r.index, (Symbol(r.name), r.name))
+                push!(get!(problems_by_cfg, cfg, Set{String}()), prob_name)
+                push!(get!(ranks_by_cfg, cfg, Int[]), r.rank)
                 if isfinite(r.area)
-                    push!(get!(areas_by_alg, aname, Float64[]), r.area)
+                    push!(get!(areas_by_cfg, cfg, Float64[]), r.area)
                 end
-                if winner !== nothing && aname == winner
-                    wins_by_alg[aname] = get(wins_by_alg, aname, 0) + 1
+                if winner_idx !== nothing && r.index == winner_idx
+                    wins_by_cfg[cfg] = get(wins_by_cfg, cfg, 0) + 1
                 end
-                if aname in frontier_algs
-                    pareto_by_alg[aname] = get(pareto_by_alg, aname, 0) + 1
+                if r.index in frontier_idxs
+                    pareto_by_cfg[cfg] = get(pareto_by_cfg, cfg, 0) + 1
                 end
             end
         end
 
         for f in rep.failures
             f.lane == lane || continue
-            fails_by_alg[f.algorithm_name] = get(fails_by_alg, f.algorithm_name, 0) + 1
-            get!(ranks_by_alg, f.algorithm_name, Int[])
-            get!(problems_by_alg, f.algorithm_name, Set{String}())
+            cfg = (f.algorithm_id, f.algorithm_name)
+            fails_by_cfg[cfg] = get(fails_by_cfg, cfg, 0) + 1
+            get!(ranks_by_cfg, cfg, Int[])
+            get!(problems_by_cfg, cfg, Set{String}())
         end
     end
 
-    algs = sort!(collect(keys(ranks_by_alg)))
+    cfgs = sort!(collect(keys(ranks_by_cfg)); by = c -> (String(c[1]), c[2]))
     rows = [
         begin
-            rs = ranks_by_alg[alg]
-            as = get(areas_by_alg, alg, Float64[])
+            rs = ranks_by_cfg[cfg]
+            as = get(areas_by_cfg, cfg, Float64[])
             (
-                algorithm_name = alg,
-                problems_run = length(get(problems_by_alg, alg, Set{String}())),
-                wins = get(wins_by_alg, alg, 0),
-                pareto_appearances = get(pareto_by_alg, alg, 0),
+                algorithm_id = cfg[1],
+                algorithm_name = cfg[2],
+                problems_run = length(get(problems_by_cfg, cfg, Set{String}())),
+                wins = get(wins_by_cfg, cfg, 0),
+                pareto_appearances = get(pareto_by_cfg, cfg, 0),
                 mean_rank = isempty(rs) ? Inf : Float64(mean(rs)),
                 median_area = isempty(as) ? Inf : Float64(median(as)),
-                failure_count = get(fails_by_alg, alg, 0),
+                failure_count = get(fails_by_cfg, cfg, 0),
             )
         end
-            for alg in algs
+            for cfg in cfgs
     ]
-    return sort!(rows; by = r -> (-r.wins, r.mean_rank, r.median_area, r.algorithm_name))
+    return sort!(rows; by = r -> (-r.wins, r.mean_rank, r.median_area, r.algorithm_name, String(r.algorithm_id)))
 end
 
 """
@@ -381,7 +411,25 @@ function Base.show(io::IO, d::ReportDiff)
 end
 
 function _failure_key(f::BenchmarkFailure)
-    return (f.lane, f.algorithm_id, f.abstol, f.reltol)
+    return (f.lane, f.algorithm_id, f.algorithm_name, f.abstol, f.reltol)
+end
+
+function _wp_point_dt(wp::WorkPrecision, j::Int)
+    wp.dts === nothing && return nothing
+    j <= length(wp.dts) || return nothing
+    val = wp.dts[j]
+    return val === nothing ? nothing : Float64(val)
+end
+
+function _error_change_ratio(be::Float64, ce::Float64)
+    if be == 0.0 && ce == 0.0
+        return 1.0
+    elseif be == 0.0
+        return Inf
+    elseif ce == 0.0
+        return 0.0
+    end
+    return ce / be
 end
 
 """
@@ -389,11 +437,12 @@ end
         time_rtol = 0.2, error_rtol = 0.5,
         allow_provenance_mismatch::Bool = false) -> ReportDiff
 
-Compare `current` against `baseline` across matching lanes, algorithms, and tolerance
-points. By default requires matching `problem_name` and `fingerprint` (set
-`allow_provenance_mismatch = true` to override with a warning). Classifies changes where
-runtime or error shifts beyond `time_rtol` or `error_rtol` into `regressions`,
-`improvements`, or `unchanged`.
+Compare `current` against `baseline` across matching lanes, solver configurations, and
+tolerance / fixed-step (`dt`) points. By default requires matching `problem_name` and
+`fingerprint` (set `allow_provenance_mismatch = true` to override with a warning).
+Classifies changes where runtime or error shifts beyond `time_rtol` or `error_rtol`
+(including exact zero-error measurements) into `regressions`, `improvements`, or
+`unchanged`.
 """
 function diff_reports(
         baseline::BenchmarkReport,
@@ -445,54 +494,70 @@ function diff_reports(
 
         bwps = base_lanes[lname]
         cwps = curr_lanes[lname]
-        bmap = Dict{String, WorkPrecision}(String(wp.name) => wp for wp in bwps.wps)
-        cmap = Dict{String, WorkPrecision}(String(wp.name) => wp for wp in cwps.wps)
+        bentries = _series_entries(baseline, lname, bwps)
+        centries = _series_entries(current, lname, cwps)
+        bmap = Dict(e.key => e for e in bentries)
+        cmap = Dict(e.key => e for e in centries)
 
         l_reg = NamedTuple[]
         l_imp = NamedTuple[]
         l_unc = NamedTuple[]
 
-        for name in sort!(collect(setdiff(keys(cmap), keys(bmap))))
-            push!(added_algs, (lname, name))
+        for k in sort!(collect(setdiff(keys(cmap), keys(bmap))); by = x -> (String(x[1]), x[2], x[3]))
+            push!(added_algs, (lname, cmap[k].name))
         end
-        for name in sort!(collect(setdiff(keys(bmap), keys(cmap))))
-            push!(removed_algs, (lname, name))
+        for k in sort!(collect(setdiff(keys(bmap), keys(cmap))); by = x -> (String(x[1]), x[2], x[3]))
+            push!(removed_algs, (lname, bmap[k].name))
         end
 
         metric = Symbol(cwps.error_estimate)
-        for name in sort!(collect(intersect(keys(bmap), keys(cmap))))
-            bwp = bmap[name]
-            cwp = cmap[name]
+        for k in sort!(collect(intersect(keys(bmap), keys(cmap))); by = x -> (String(x[1]), x[2], x[3]))
+            bentry = bmap[k]
+            centry = cmap[k]
+            bwp = bentry.wp
+            cwp = centry.wp
             (metric in propertynames(bwp.errors) && metric in propertynames(cwp.errors)) ||
                 continue
             berrs = getproperty(bwp.errors, metric)
             cerrs = getproperty(cwp.errors, metric)
 
-            bpts = Dict{Tuple{Float64, Float64}, Tuple{Float64, Float64}}(
-                (Float64(bwp.abstols[j]), Float64(bwp.reltols[j])) =>
-                    (Float64(berrs[j]), Float64(bwp.times[j]))
-                    for j in 1:min(length(bwp.abstols), length(bwp.reltols), length(berrs), length(bwp.times))
-            )
+            b_occ = Dict{Tuple{Float64, Float64, Union{Nothing, Float64}}, Int}()
+            bpts = Dict{Tuple{Float64, Float64, Union{Nothing, Float64}, Int}, Tuple{Float64, Float64}}()
+            nb = min(length(bwp.abstols), length(bwp.reltols), length(berrs), length(bwp.times))
+            for j in 1:nb
+                base_pt_k = (Float64(bwp.abstols[j]), Float64(bwp.reltols[j]), _wp_point_dt(bwp, j))
+                occ = get(b_occ, base_pt_k, 0) + 1
+                b_occ[base_pt_k] = occ
+                bpts[(base_pt_k..., occ)] = (Float64(berrs[j]), Float64(bwp.times[j]))
+            end
 
-            for j in 1:min(length(cwp.abstols), length(cwp.reltols), length(cerrs), length(cwp.times))
-                tol_key = (Float64(cwp.abstols[j]), Float64(cwp.reltols[j]))
-                haskey(bpts, tol_key) || continue
-                be, bt = bpts[tol_key]
+            c_occ = Dict{Tuple{Float64, Float64, Union{Nothing, Float64}}, Int}()
+            nc = min(length(cwp.abstols), length(cwp.reltols), length(cerrs), length(cwp.times))
+            for j in 1:nc
+                dt_val = _wp_point_dt(cwp, j)
+                base_pt_k = (Float64(cwp.abstols[j]), Float64(cwp.reltols[j]), dt_val)
+                occ = get(c_occ, base_pt_k, 0) + 1
+                c_occ[base_pt_k] = occ
+                pt_k = (base_pt_k..., occ)
+                haskey(bpts, pt_k) || continue
+                be, bt = bpts[pt_k]
                 ce = Float64(cerrs[j])
                 ct = Float64(cwp.times[j])
                 if !(
-                        isfinite(be) && be > 0 && isfinite(bt) && bt > 0 &&
-                            isfinite(ce) && ce > 0 && isfinite(ct) && ct > 0
+                        isfinite(be) && be >= 0 && isfinite(bt) && bt > 0 &&
+                            isfinite(ce) && ce >= 0 && isfinite(ct) && ct > 0
                     )
                     continue
                 end
                 t_ratio = ct / bt
-                e_ratio = ce / be
+                e_ratio = _error_change_ratio(be, ce)
                 rec = (
                     lane = lname,
-                    algorithm_name = name,
-                    abstol = tol_key[1],
-                    reltol = tol_key[2],
+                    algorithm_id = centry.spec_id,
+                    algorithm_name = centry.name,
+                    abstol = base_pt_k[1],
+                    reltol = base_pt_k[2],
+                    dt = dt_val,
                     error_metric = metric,
                     baseline_error = be,
                     current_error = ce,

@@ -20,7 +20,22 @@ function _sanitize_meta_value(v)
     if v === nothing || v isa Bool || v isa Number || v isa Symbol || v isa AbstractString
         return v
     elseif v isa AbstractDict
-        return Dict{Symbol, Any}(Symbol(k) => _sanitize_meta_value(val) for (k, val) in pairs(v))
+        entries = Pair{Any, Any}[
+            (
+                (k isa Symbol || k isa AbstractString || k isa Number || k isa Bool) ? k : string(k)
+            ) => _sanitize_meta_value(val)
+                for (k, val) in pairs(v)
+        ]
+        if isempty(entries)
+            return v isa AbstractDict{Symbol} ? Dict{Symbol, Any}() :
+                v isa AbstractDict{String} ? Dict{String, Any}() : Dict{Any, Any}()
+        elseif all(pair -> pair.first isa Symbol, entries)
+            return Dict{Symbol, Any}(pair.first => pair.second for pair in entries)
+        elseif all(pair -> pair.first isa String, entries)
+            return Dict{String, Any}(pair.first => pair.second for pair in entries)
+        end
+        return Dict{Any, Any}(entries)
+
     elseif v isa Tuple
         return Tuple(_sanitize_meta_value(x) for x in v)
     elseif v isa NamedTuple
@@ -58,12 +73,16 @@ function _stat_int_or_nothing(s, field::Symbol)
 end
 
 function _sanitize_one_stat(s)
-    return (
-        nf = _stat_int_or_nothing(s, :nf),
-        nf2 = _stat_int_or_nothing(s, :nf2),
-        naccept = _stat_int_or_nothing(s, :naccept),
-        nreject = _stat_int_or_nothing(s, :nreject),
-    )
+    ks = Symbol[]
+    vs = Any[]
+    for k in propertynames(s)
+        val = getproperty(s, k)
+        if val === nothing || val isa Number || val isa Bool
+            push!(ks, k)
+            push!(vs, val)
+        end
+    end
+    return NamedTuple{Tuple(ks)}(Tuple(vs))
 end
 
 function _sanitize_stats(stats)
@@ -236,6 +255,8 @@ Load a [`BenchmarkReport`](@ref) previously written by [`save_report`](@ref). Va
 the on-disk format version and, when `expected_fingerprint` is supplied, checks that
 `report.fingerprint == expected_fingerprint`. Throws an `ArgumentError` on mismatch
 unless `allow_stale = true`, in which case a warning is logged instead.
+Only load files from a trusted source. Julia deserializes the file before checking its
+format version or fingerprint.
 """
 function load_report(
         path::AbstractString;
@@ -273,6 +294,9 @@ function _first_tag_of_kind(tags::Vector{Symbol}, kind::Symbol)
 end
 
 function _find_spec_id(lane_spec::Union{Nothing, LaneSpec}, wp_set::WorkPrecisionSet, i::Int, name::String)
+    if lane_spec !== nothing && i <= length(lane_spec.spec_ids)
+        return lane_spec.spec_ids[i]
+    end
     if i <= length(wp_set.setups)
         setup = wp_set.setups[i]
         if setup isa AbstractDict && haskey(setup, :spec_id)
