@@ -17,6 +17,8 @@ SciMLBase.isautodifferentiable(alg::GlobalRichardson) =
     SciMLBase.isautodifferentiable(alg.alg)
 SciMLBase.forwarddiffs_model(alg::GlobalRichardson) =
     SciMLBase.forwarddiffs_model(alg.alg)
+SciMLBase.forwarddiffs_model_time(alg::GlobalRichardson) =
+    SciMLBase.forwarddiffs_model_time(alg.alg)
 SciMLBase.forwarddiff_chunksize(alg::GlobalRichardson) =
     SciMLBase.forwarddiff_chunksize(alg.alg)
 
@@ -36,10 +38,11 @@ function SciMLBase.__solve(
     ) do _dt
         # The outer solve has already merged the callback of the problem into `kwargs`.
         # `merge_callbacks = false` lets that callback replace the one in `prob.kwargs`,
-        # so each affect acts once and `sol.prob` keeps its callback.
+        # so each affect acts once and `sol.prob` keeps its callback. It comes after
+        # `otheropts`, so a `merge_callbacks = true` in `prob.kwargs` does not override it.
         sol = solve(
             prob, alg.alg, args...; dt = _dt, adaptive = false,
-            merge_callbacks = false, otheropts...
+            otheropts..., merge_callbacks = false
         )
         # Convert Vector{Vector{T}} to Matrix{T} for Richardson.jl compatibility
         reduce(hcat, sol.(tstops))

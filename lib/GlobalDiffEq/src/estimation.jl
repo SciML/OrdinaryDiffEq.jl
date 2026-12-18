@@ -102,6 +102,7 @@ SciMLBase.isautodifferentiable(::GlobalErrorEstimation) = false
 # The outer solve wraps `f` based on these traits, and the inner solves keep that wrapper.
 # Without them, an implicit solver finds no dual signature.
 SciMLBase.forwarddiffs_model(alg::GlobalErrorEstimation) = SciMLBase.forwarddiffs_model(alg.alg)
+SciMLBase.forwarddiffs_model_time(alg::GlobalErrorEstimation) = SciMLBase.forwarddiffs_model_time(alg.alg)
 SciMLBase.forwarddiff_chunksize(alg::GlobalErrorEstimation) = SciMLBase.forwarddiff_chunksize(alg.alg)
 
 """

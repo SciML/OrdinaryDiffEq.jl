@@ -19,6 +19,8 @@ import DiffEqBase: SciMLBase
     for inner in (SSPRK33(), Rodas5P(), Rodas5P(autodiff = AutoForwardDiff(chunksize = 2)))
         for alg in (GlobalRichardson(inner), GlobalErrorEstimation(inner), GlobalAdjoint(inner))
             @test SciMLBase.forwarddiffs_model(alg) == SciMLBase.forwarddiffs_model(inner)
+            @test SciMLBase.forwarddiffs_model_time(alg) ==
+                SciMLBase.forwarddiffs_model_time(inner)
             @test SciMLBase.forwarddiff_chunksize(alg) == SciMLBase.forwarddiff_chunksize(inner)
         end
     end
@@ -30,5 +32,14 @@ import DiffEqBase: SciMLBase
     @test SciMLBase.successful_retcode(
         solve(prob, GlobalErrorEstimation(Rodas5P(); gtol = 1.0e-5))
     )
-    @test SciMLBase.successful_retcode(solve(prob, GlobalAdjoint(Rodas5P(); gtol = 1.0e-4)))
+    # ReverseDiffVJP keeps the test on the outer trait wrapper. The default EnzymeVJP takes
+    # about 16 minutes to compile through the Rodas5P interpolation.
+    adjoint_sol = solve(
+        prob, GlobalAdjoint(
+            Rodas5P(); sensealg = InterpolatingAdjoint(autojacvec = ReverseDiffVJP()),
+            gtol = 1.0e-4, samples = 1
+        )
+    )
+    @test SciMLBase.successful_retcode(adjoint_sol)
+    @test adjoint_sol.u[end][1] ≈ exp(-1.0) atol = 1.0e-4
 end

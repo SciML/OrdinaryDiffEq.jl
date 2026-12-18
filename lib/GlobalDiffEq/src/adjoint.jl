@@ -181,6 +181,7 @@ SciMLBase.isautodifferentiable(::GlobalAdjoint) = false
 # As for GlobalErrorEstimation: without these traits, an implicit inner solver (needed for
 # a DAE) finds no dual signature in the wrapper of `f`.
 SciMLBase.forwarddiffs_model(alg::GlobalAdjoint) = SciMLBase.forwarddiffs_model(alg.alg)
+SciMLBase.forwarddiffs_model_time(alg::GlobalAdjoint) = SciMLBase.forwarddiffs_model_time(alg.alg)
 SciMLBase.forwarddiff_chunksize(alg::GlobalAdjoint) = SciMLBase.forwarddiff_chunksize(alg.alg)
 SciMLBase.has_global_error(::GlobalAdjoint) = true
 
