@@ -613,6 +613,7 @@ end
 
 @testset "Astra 6.3 round-3 regressions: failure variant attribution, report-index summary & dt_convergence reload" begin
     using ADTypes: AutoFiniteDiff, AutoForwardDiff
+    import Plots
     using RecipesBase: apply_recipe
     using SciMLLogging: None
 

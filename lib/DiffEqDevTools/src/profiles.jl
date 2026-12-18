@@ -394,9 +394,6 @@ end
 function _evaluate_spec(spec::AlgorithmSpec, ctx::BenchmarkContext, env::Module, exclude_set::Set{Symbol})
     spec.id in exclude_set && return (false, "excluded by profile/caller")
     spec.unavailable_reason !== nothing && return (false, spec.unavailable_reason)
-    if !spec.supports_mass_matrix && ctx.has_mass_matrix
-        return (false, "$(spec.name) does not support non-identity mass matrices")
-    end
     if spec.applicable !== nothing
         res = spec.applicable(ctx, env)
         if res isa Tuple
@@ -694,10 +691,10 @@ function benchmark_plan(
             continue
         end
 
-        run_primary = (spec.supports_inplace || !ctx.isinplace) &&
-            (!primary_has_mm || spec.supports_mass_matrix)
-        run_static = static_prob !== nothing && profile.include_static && spec.supports_static &&
-            (!static_has_mm || spec.supports_mass_matrix)
+        run_primary_shape = spec.supports_inplace || !ctx.isinplace
+        run_static_shape = static_prob !== nothing && profile.include_static && spec.supports_static
+        run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix)
+        run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix)
         run_primary_dense = run_primary && spec.supports_dense &&
             (!primary_explicit_mm || spec.supports_differential_vars_dense)
         run_static_dense = run_static && spec.supports_dense &&
@@ -711,7 +708,10 @@ function benchmark_plan(
 
         if !will_run_ep && !will_run_dense
             skip_reason = if !run_primary && !run_static
-                if static_prob !== nothing && !profile.include_static && spec.supports_static
+                if (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
+                        (primary_has_mm || static_has_mm)
+                    "$(spec.name) does not support non-identity mass matrices"
+                elseif static_prob !== nothing && !profile.include_static && spec.supports_static
                     "in-place problem requires static variant (include_static = false on profile)"
                 else
                     "specification cannot run on primary or static problem variant"

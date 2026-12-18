@@ -1015,3 +1015,37 @@ end
     @test length(pl_id_ok.lanes) == 1
     @test pl_id_ok.lanes[1].spec_ids == [:custom_tsit_no_mm]
 end
+
+
+@testset "Static-only spec runs on explicit static variant when primary has mass matrix" begin
+    using LinearAlgebra: I
+    using StaticArrays: SVector
+    using SciMLLogging: None
+
+    exact(u0, p, t) = u0 .* exp(-t)
+    primary = ODEProblem(
+        ODEFunction((du, u, p, t) -> (du .= -2 .* u; nothing); analytic = exact, mass_matrix = 2.0I),
+        [1.0, 2.0],
+        (0.0, 1.0),
+    )
+    static_p = ODEProblem(
+        ODEFunction((u, p, t) -> -u; analytic = exact),
+        SVector(1.0, 2.0),
+        (0.0, 1.0),
+    )
+    spec = AlgorithmSpec(
+        id = :static_only,
+        name = "Static Tsit5",
+        provider = :custom,
+        families = (:explicit_rk,),
+        factory = (_ctx, _env) -> Tsit5(),
+        supports_mass_matrix = false,
+        supports_inplace = false,
+        supports_static = true,
+    )
+    profile = NonstiffODE(outputs = (:endpoint,), numruns = 1, abstols = [1.0e-6], reltols = [1.0e-6])
+    r = autobenchmark(primary, profile; static_prob = static_p, catalog = AlgorithmCatalog([spec]), verbose = None())
+    @test r.lane_order == [:endpoint]
+    @test only(only(r.plan.lanes).setups)[:prob_choice] == 2
+    @test only(only(r.endpoint.wps).errors.final) < 1.0e-6
+end
