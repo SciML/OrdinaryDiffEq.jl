@@ -21,7 +21,11 @@ function resize_non_user_cache!(
     )
     # The Jacobian and history rebuild need the resized state buffers.
     length(integrator.u) == length(integrator.uprev) == i || return nothing
-    resize_nlsolver!(integrator, cache, i)
+    # Resize the owned solver directly, including with older NonlinearSolve releases.
+    (; nlsolver) = cache
+    resize!(nlsolver, integrator, i)
+    nlsolver.alg isa NLNewton && resize!(nlsolver.cache.linsolve, i)
+    isnewton(nlsolver) && (nlsolver.cache.firstcall = true)
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)
     resize_bdf_buffers!(cache.dense, i)
