@@ -377,6 +377,8 @@ function left_preconditioned_norm(alg, Pl, b, buf)
     isnothing(Pl) && return LinearAlgebra.norm(b)
     if alg isa LinearSolve.IterativeSolversJL
         LinearAlgebra.ldiv!(Pl, copyto!(buf, b))
+    elseif alg isa LinearSolve.KrylovJL && !get(alg.kwargs, :ldiv, true)
+        LinearAlgebra.mul!(buf, Pl, b)
     else
         LinearAlgebra.ldiv!(buf, Pl, b)
     end

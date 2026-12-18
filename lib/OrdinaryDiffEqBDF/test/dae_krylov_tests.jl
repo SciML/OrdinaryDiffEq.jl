@@ -212,6 +212,22 @@ end
     @test mul!(zeros(2), integrator.cache.nlsolver.cache.W, ones(2)) == ones(2)
 end
 
+# With `ldiv = false` Krylov.jl applies the left preconditioner with `mul!`.
+struct MulOnlyPrec{V}
+    d::V
+end
+LinearAlgebra.mul!(y::AbstractVector, P::MulOnlyPrec, x::AbstractVector) = (y .= P.d .* x; y)
+@testset "Matrix-free DAE solve with an ldiv = false preconditioner" begin
+    prob = DAEProblem(decay!, -ones(2), ones(2), (0.0, 1.0))
+    linsolve = KrylovJL_GMRES(;
+        precs = Returns((MulOnlyPrec(fill(0.5, 2)), I)), ldiv = false,
+        warm_start = LinearSolve.WarmStart.None
+    )
+    sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = 1.0e-8)
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
+end
+
 # Issue #1673's Robertson DAE.
 function robertson!(r, du, u, p, t)
     r[1] = du[1] + 0.04u[1] - 1.0e4 * u[2] * u[3]
