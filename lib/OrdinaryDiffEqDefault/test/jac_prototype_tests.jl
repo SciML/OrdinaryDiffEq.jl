@@ -3,6 +3,7 @@ using ADTypes: AutoFiniteDiff, AutoSparse, KnownJacobianSparsityDetector
 using DiffEqBase: prepare_alg
 using ForwardDiff: derivative
 using LinearSolve: KrylovJL_GMRES, LUFactorization, SupernodalLUFactorization
+import LinearSolve
 import SciMLBase
 using SciMLOperators: MatrixOperator
 using SparseMatrixColorings: ConstantColoringAlgorithm
@@ -167,11 +168,14 @@ end
     end
     f = ODEFunction(rhs!; jac = jac!, jac_prototype = spdiagm(0 => ones(n)))
     prob = ODEProblem(f, zeros(n), (0.0, 1.0), 1.0e10)
-    for options in ((adaptive = false, dt = 0.25), (adaptive = true,))
+    linsolve = init(prob, DefaultImplicitODEAlgorithm()).alg.algs[5].linsolve
+    @test linsolve isa SupernodalLUFactorization
+    @test linsolve.reuse_symbolic == (pkgversion(LinearSolve) >= v"5.17.6")
+    for options in ((adaptive = false, dt = 0.25), (adaptive = true, maxiters = 30))
         @testset "adaptive = $(options.adaptive)" begin
             sol = solve(
                 prob, DefaultImplicitODEAlgorithm();
-                options..., maxiters = 300, reltol = 1.0e-7, abstol = 1.0e-9
+                options..., reltol = 1.0e-7, abstol = 1.0e-9
             )
             endpoint_error = maximum(abs, sol.u[end] .- [zeros(n - 1); 1.0])
             @test sol.retcode == ReturnCode.Success
@@ -179,6 +183,34 @@ end
             @test endpoint_error < 1.0e-7
         end
     end
+end
+
+@testset "Globally coupled sparse Jacobian uses matrix-free FBDF" begin
+    n = 2000
+    tf = 0.04
+    function coupled!(du, u, p, t)
+        du .= -50 .* u
+        du[1] += 25 * sum(u) / length(u)
+        return nothing
+    end
+    jac_prototype = spdiagm(0 => ones(n))
+    jac_prototype[1, :] .= 1
+    prob = ODEProblem(
+        ODEFunction(coupled!; jac_prototype, mass_matrix = 2I), ones(n), (0.0, tf)
+    )
+    integrator = init(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-7, abstol = 1.0e-9)
+    @test integrator.alg.algs[5].linsolve === nothing
+    @test integrator.alg.algs[6].linsolve isa typeof(KrylovJL_GMRES())
+    sol = solve!(integrator)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == tf
+    @test all(==(6), sol.alg_choice)
+    decay = exp(-25 * tf)
+    mean_exact = exp((-25 + 12.5 / n) * tf)
+    exact = fill(decay, n)
+    exact[1] = decay * (1 + n * (mean_exact / decay - 1))
+    @test maximum(abs, sol.u[end] .- exact) < 2.0e-7
+    @test sol.stats.nf < n
 end
 
 @testset "Large CSC with mixed factorization and state types" begin

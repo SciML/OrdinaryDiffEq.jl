@@ -46,10 +46,12 @@ matrix selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
 available for the scalar type. Otherwise, including for a linear-operator RHS, the
 default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. With a `jvp` callback and
-no `jac` callback, the default uses matrix-free GMRES with the supplied
-Jacobian–vector product. Set `concrete_jac = false` to select the matrix-free route
-with the default linear solver. For in-place problems, an explicit `linsolve` takes
+entries that invalidate the supplied pattern or coloring. A generated Jacobian
+whose prototype stores a row in every column also selects GMRES, since coloring
+then needs one RHS evaluation per state. With a `jvp` callback and no `jac`
+callback, the default uses matrix-free GMRES with the supplied Jacobian–vector
+product. Set `concrete_jac = false` to select the matrix-free route with the
+default linear solver. For in-place problems, an explicit `linsolve` takes
 precedence. Passing `linsolve = nothing` lets each stiff method select its own
 linear solver. See [Default algorithm](@ref) for linear solver selection.
 
@@ -210,6 +212,23 @@ function has_sparse_jacobian_storage(f, explicit_sparse_ad)
         f.mass_matrix isa UniformScaling
 end
 
+const SUPERNODAL_MATCHING_SAFEGUARD = v"5.17.6"
+
+# A row stored in every column shares a row with every other column, so a
+# graph coloring of a generated Jacobian needs one color per state.
+function has_fully_coupled_row(jac_prototype::SparseMatrixCSC)
+    ncols = size(jac_prototype, 2)
+    rowcounts = zeros(Int, size(jac_prototype, 1))
+    for col in 1:ncols
+        for k in nzrange(jac_prototype, col)
+            row = rowvals(jac_prototype)[k]
+            rowcounts[row] += 1
+            rowcounts[row] >= ncols && return true
+        end
+    end
+    return false
+end
+
 function default_sparse_linsolve(u0, prob, concrete_jac)
     isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
     f = prob.f
@@ -227,7 +246,14 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
         Time = SciMLBase.value(eltype(prob.tspan))
         promote_type(J, M, Time) === T || return nothing
     end
-    return LinearSolve.SupernodalLUFactorization(; matching = true)
+    # An explicit Jacobian callback is not colored, so only generated ones care.
+    if f.jac === nothing && has_fully_coupled_row(f.jac_prototype)
+        return nothing
+    end
+    # Before this release a reused analysis keeps the matching and scaling of the
+    # matrix it was built on, which can lose most of the working precision.
+    reuse_symbolic = pkgversion(LinearSolve) >= SUPERNODAL_MATCHING_SAFEGUARD
+    return LinearSolve.SupernodalLUFactorization(; matching = true, reuse_symbolic)
 end
 
 function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad)
@@ -310,11 +336,12 @@ Above 500 states, a CPU CSC Jacobian prototype with an identity or scalar mass
 matrix selects sparse LU for `FBDF`; a linear RHS operator uses GMRES by default.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. With a `jvp` callback
-and no `jac` callback, the default uses matrix-free GMRES with the supplied
-Jacobian–vector product. An explicit `linsolve` takes precedence for in-place
-problems. Passing `linsolve = nothing` lets each stiff method select its own
-linear solver.
+entries that invalidate the supplied pattern or coloring; a prototype with a row
+stored in every column also selects GMRES, since coloring then needs one RHS
+evaluation per state. With a `jvp` callback and no `jac` callback, the default
+uses matrix-free GMRES with the supplied Jacobian–vector product. An explicit
+`linsolve` takes precedence for in-place problems. Passing `linsolve = nothing`
+lets each stiff method select its own linear solver.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
