@@ -158,6 +158,7 @@ end
     weights::wType
     iters_from_event::Int
     fd_weights::fdWeightsType
+    ndense::Int # points in the saved step's polynomial
 end
 
 function alg_cache(
@@ -203,7 +204,7 @@ function alg_cache(
     return DFBDFConstantCache(
         nlsolver, ts, ts_tmp, t_old, u_history, order, prev_order, u₀,
         u_corrector, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, terkm2,
-        terkm1, terk, terkp1, r, weights, iters_from_event, fd_weights
+        terkm1, terk, terkp1, r, weights, iters_from_event, fd_weights, 1
     )
 end
 
@@ -241,6 +242,7 @@ end
     iters_from_event::Int
     dense::Vector{uType}
     fd_weights::fdWeightsType
+    ndense::Int # points in the saved step's polynomial
 end
 
 function alg_cache(
@@ -294,7 +296,7 @@ function alg_cache(
         fsalfirst, nlsolver, ts, ts_tmp, t_old, u_history, order, prev_order,
         u_corrector, u₀, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, tmp, atmp,
         terkm2, terkm1, terk, terkp1, terk_tmp, terkp1_tmp, r, weights, equi_ts,
-        iters_from_event, dense, fd_weights
+        iters_from_event, dense, fd_weights, 1
     )
 end
 
