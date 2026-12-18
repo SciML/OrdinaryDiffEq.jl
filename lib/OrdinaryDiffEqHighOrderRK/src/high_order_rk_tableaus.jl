@@ -1140,8 +1140,11 @@ function DP8ConstantCache(T::Type, T2::Type)
     c10 = convert(T2, 3 // 5)
     c11 = convert(T2, 6 // 7)
     c6 = convert(T2, 4 // 3 * c7)
-    c5 = convert(T2, (6 + sqrt(6)) / 10 * c6)
-    c4 = convert(T2, (6 - sqrt(6)) / 10 * c6)
+    # Symbolic number types would keep the radical as an unevaluated expression.
+    W = promote_type(T2, Float64) <: AbstractFloat ? promote_type(T2, Float64) : Float64
+    sqrt6 = sqrt(convert(W, 6))
+    c5 = convert(T2, W === Float64 ? 0.2816496580927726 : (6 + sqrt6) / 30)
+    c4 = convert(T2, (6 - sqrt6) / 30)
     c3 = convert(T2, 2 // 3 * c4)
     c2 = convert(T2, 2 // 3 * c3)
     b1 = convert(T, big" 5.42937341165687622380535766363e-2")
