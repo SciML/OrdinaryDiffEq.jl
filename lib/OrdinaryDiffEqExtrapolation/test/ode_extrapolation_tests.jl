@@ -359,7 +359,8 @@ end
                 !Threads.atomic_cas!(p.fired, false, true)
             wait(@async nothing)
         end
-        return du .= -u
+        du .= -u
+        return
     end
     fired = fill(false, 2)
     pinned = fill(false, 2)

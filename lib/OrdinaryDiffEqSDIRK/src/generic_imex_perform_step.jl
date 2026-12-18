@@ -34,9 +34,9 @@ end
 # ===========================================================================
 #
 # The stage variables are defined by `M zᵢ = dt f(uᵢ)` (see the Newton residual
-# in OrdinaryDiffEqNonlinearSolve), but the FSAL vectors always hold the plain
-# derivative `f(u)`: that is what `initialize!` below stores, and what Core's
-# `reset_fsal!` stores after a callback or discontinuity. The explicit first
+# in OrdinaryDiffEqNonlinearSolve), but the FSAL vectors hold the plain derivative
+# `f(u)` on differential rows: that is what `initialize!` below stores, and what
+# Core's `reset_fsal!` stores after a callback or discontinuity. The explicit first
 # stage consumes the FSAL as `z₁` and the stiffly-accurate tail produces the
 # next FSAL from `z_s`, so both ends convert. Getting this wrong costs a full
 # `O(dt)` blunder on the first step of every solve, i.e. global order 1.
@@ -48,12 +48,16 @@ end
 # as a stage value. Those keep `fsallast = z_s/dt`, which is `du/dt` and so is
 # also what the Hermite interpolant wants; they retain general `M` support.
 #
-# An algebraic row (`d == 0`) maps to zero rather than `Inf`: `M z₁ = dt f₁`
-# constrains nothing there and the later stages' Newton solves absorb the choice.
+# An algebraic row (`d == 0`) has `f(u) = 0`, which says nothing about `z₁`. The FSAL
+# vector holds `du/dt = z_s/dt` there, so the next step starts from the derivative of
+# the algebraic variable and the embedded error estimate sees a complete set of stages.
+# A split function stores `f(u)` on every row, and its algebraic rows map to zero.
 @inline _mmdiv(x, ::Nothing) = x
 @inline _mmdiv(x, d) = iszero(d) ? zero(x) : x / d
-@inline _mmmul(z, ::Nothing) = z
-@inline _mmmul(z, d) = d * z
+@inline _fsal_to_stage(x, ::Nothing) = x
+@inline _fsal_to_stage(x, d) = iszero(d) ? x : x / d
+@inline _stage_to_fsal(z, ::Nothing) = z
+@inline _stage_to_fsal(z, d) = iszero(d) ? z : d * z
 
 # A SciMLOperators mass matrix may depend on `(u, p, t)`, so its diagonal is read at
 # the point each conversion belongs to: `(uprev, t)` for the first stage and
@@ -72,7 +76,7 @@ end
 
 # A scalar mass matrix (`λ * I`, or a SciMLOperators `ScalarOperator`, which reports
 # `axes(M) == ()`) has no `diag`; its diagonal is the scalar itself, which
-# broadcasts in `_mmdiv`/`_mmmul`.
+# broadcasts in `_mmdiv`, `_fsal_to_stage` and `_stage_to_fsal`.
 _mmdiag_values(mass_matrix::UniformScaling, u, p, t) = mass_matrix.λ
 _mmdiag_values(mass_matrix::AbstractMatrix, u, p, t) = diag(mass_matrix)
 function _mmdiag_values(mass_matrix, u, p, t)
@@ -148,8 +152,10 @@ end
                 !repeat_step && !integrator.last_stepfail
             f_impl(zs[1], integrator.uprev, p, integrator.t)
             @.. broadcast = false zs[1] = dt * _mmdiv(zs[1], mmd)
-        else
+        elseif is_imex
             @.. broadcast = false zs[1] = dt * _mmdiv(integrator.fsalfirst, mmd)
+        else
+            @.. broadcast = false zs[1] = dt * _fsal_to_stage(integrator.fsalfirst, mmd)
         end
         if is_imex
             @.. broadcast = false ks[1] = dt * _mmdiv(integrator.fsalfirst, mmd) - zs[1]
@@ -1377,7 +1383,7 @@ end
         # explicit first stage next step, which wants `f(u)`: `M z_s = dt f(u_s)`
         # and `u == u_s` when stiffly accurate, so scale by the diagonal.
         mmd_end = _mmdiag_end(mmd, integrator.f.mass_matrix, u, p, t + dt)
-        @.. broadcast = false integrator.fsallast = _mmmul(zs[s], mmd_end) / dt
+        @.. broadcast = false integrator.fsallast = _stage_to_fsal(zs[s], mmd_end) / dt
     end
 
     # ---------------- :ie_dd2-specific DAE EEst tail ----------------
@@ -1459,7 +1465,7 @@ end
             z1 = dt .* _mmdiv.(f_impl(uprev, p, t), mmd)
             k1 = dt .* _mmdiv.(integrator.fsalfirst, mmd) - z1
         else
-            z1 = dt .* _mmdiv.(integrator.fsalfirst, mmd)
+            z1 = dt .* _fsal_to_stage.(integrator.fsalfirst, mmd)
         end
     else
         # See the matching branch in `_perform_step_iip!` above. `u` is immutable
@@ -2460,7 +2466,7 @@ end
             # The ladder leaves `z_s/dt`, but this feeds an explicit first stage
             # next step, which wants `f(u)`. See `_perform_step_iip!` above.
             mmd_end = _mmdiag_end(mmd, integrator.f.mass_matrix, u, p, t + dt)
-            integrator.fsallast = _mmmul.(integrator.fsallast, mmd_end)
+            integrator.fsallast = _stage_to_fsal.(integrator.fsallast, mmd_end)
         end
         integrator.k[1] = integrator.fsalfirst
         integrator.k[2] = integrator.fsallast

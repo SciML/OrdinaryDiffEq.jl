@@ -1,0 +1,56 @@
+# Trajectories solved on several threads share `p`, so the reverse passes of their
+# `solve_up` rules all add to the same shadow, and so does Enzyme's own code for a loop
+# body that reads `p`. The array is long so that the additions of different threads overlap.
+using DiffEqBase, OrdinaryDiffEqTsit5, SciMLSensitivity, Test
+using Enzyme: Enzyme
+
+@test Threads.nthreads() > 1
+
+f!(du, u, p, t) = (du[1] = sum(p) * u[1]; nothing)
+trajectory(p) = sum(
+    Array(solve(ODEProblem(f!, [1.0], (0.0, 1.0), p), Tsit5(); dt = 0.5, adaptive = false))
+)
+trajectory_and_read(p) = trajectory(p) + sum(p)
+function threaded_loss(p, f::F, n) where {F}
+    out = zeros(n)
+    Threads.@threads for i in 1:n
+        out[i] = f(p)
+    end
+    return sum(out)
+end
+
+p = fill(1.0e-6, 10^6)
+mode = Enzyme.set_runtime_activity(Enzyme.Reverse)
+n = 64
+@testset "$f" for f in (trajectory, trajectory_and_read)
+    single = Enzyme.gradient(mode, f, p)[1]
+    for _ in 1:5
+        g = Enzyme.gradient(mode, threaded_loss, p, Enzyme.Const(f), Enzyme.Const(n))[1]
+        @test maximum(abs, g .- n .* single) < 1.0e-8
+    end
+end
+
+# `BigFloat` has no atomic additions and takes the lock.
+const add! = Base.get_extension(DiffEqBase, :DiffEqBaseEnzymeExt)._add_to_shadow!
+@testset "Concurrent additions, $T" for T in (Float32, Float64, ComplexF32, ComplexF64, BigFloat)
+    m = T === BigFloat ? 100 : 10^4
+    s = T <: Complex ? T.(1:m, 2:(m + 1)) : T.(1:m)
+    d = zeros(T, m, 2)
+    Threads.@threads for i in 1:n
+        add!(vec(d), [s; s])
+        add!(view(d, :, 2), s)
+    end
+    @test d == [n .* s (2n) .* s]
+end
+
+@testset "Additions broadcast" begin
+    for (d, s) in (
+            (ones(2, 3), 2), (ones(2, 3), [1, 2]), (ones(2, 3), [1 2 3; 4 5 6]),
+            (ones(2, 3), [1 2; 3 4; 5 6]'), (view(ones(3, 4), 2:3, [4, 1]), [1 2; 3 4]),
+        )
+        expected = d .+ s
+        add!(d, s)
+        @test d == expected
+    end
+    @test_throws DimensionMismatch add!(ones(2), ones(3))
+end
