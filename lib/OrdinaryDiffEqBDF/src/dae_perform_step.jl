@@ -160,7 +160,9 @@ end
             est, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, _dae_algebraic_primal_error_norm(integrator, atmp)
+        )
     end
 
     ################################### Finalize
@@ -236,7 +238,9 @@ end
             atmp, tmp, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, _dae_algebraic_primal_error_norm(integrator, atmp)
+        )
     end
 
     ################################### Finalize
