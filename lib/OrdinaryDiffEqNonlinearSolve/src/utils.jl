@@ -476,8 +476,9 @@ Construct the nonlinear solver used by an implicit integrator algorithm.
   - `iip`: `Val(true)` for an in-place problem and `Val(false)` for an
     out-of-place problem.
   - `verbose`: the integrator's differential-equation verbosity configuration.
-  - `du0`: for an in-place DAE, the initial derivative. A matrix-free Newton matrix is
-    linearized at `(du0, u)` before the linear solver builds its preconditioners.
+  - `du0`: for an in-place DAE, the initial derivative. The linear solver builds its
+    preconditioners with `du0` as the derivative, and a matrix-free Newton matrix is
+    linearized at `(du0, u)` with the first step's coefficient when `dt` is nonzero.
 
 # Returns
 
@@ -990,7 +991,9 @@ function build_nlsolver(
                 zero(tstep), true, t, false, precondition, postcondition
             )
         else
-            du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
+            # The `du` that `precs` sees at `init`; `dolinsolve` replaces it with the
+            # integrator's `du` for every new `W`.
+            du = !isdae ? nothing : du0 === nothing ? k : du0
             # The two partial wrappers and the algorithm prepared for them, or `nothing` when
             # the user supplies the Jacobian(s). Prepared before the linear solver is built
             # from a `J` that cannot hold the pattern.
@@ -1016,7 +1019,10 @@ function build_nlsolver(
             # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
             matrix_free_dae = isdae && J isa AbstractSciMLOperator
             # `init` builds `precs`, which may apply `W`, before any Newton iterate exists.
-            matrix_free_dae && du0 !== nothing && update_coefficients!(W, u, p, t; du = du0)
+            if matrix_free_dae && du0 !== nothing
+                cj = iszero(dt) ? nothing : α * inv(γ * dt)
+                update_coefficients!(W, u, p, t; du = du0, cj)
+            end
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,

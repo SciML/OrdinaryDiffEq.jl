@@ -411,13 +411,17 @@ function prepare_jvp(f::SciMLBase.AbstractDiffEqFunction, du, u, p, t, autodiff)
 end
 
 """
-    update_coefficients!(J::JVPCache, u, p, t; du = nothing)
+    update_coefficients!(J::JVPCache, u, p, t; du = nothing, cj = nothing)
 
 Move the linearization point to `u`. For a `dae_jvp_cache` operator, `du` is the `du` paired
-with `u`, and the DAE Newton matrix is linearized at `(du, u)`.
+with `u`, and the DAE Newton matrix is linearized at `(du, u)`; `cj` sets its `du`
+coefficient as `set_dae_jvp_cj!` does.
 """
-function SciMLOperators.update_coefficients!(J::JVPCache, u, p, t; du = nothing)
+function SciMLOperators.update_coefficients!(
+        J::JVPCache, u, p, t; du = nothing, cj = nothing
+    )
     du === nothing || set_dae_point!(J.jvp_op, du, u)
+    cj === nothing || set_dae_jvp_cj!(J, cj)
     J.u = u
     J.p = p
     J.t = t

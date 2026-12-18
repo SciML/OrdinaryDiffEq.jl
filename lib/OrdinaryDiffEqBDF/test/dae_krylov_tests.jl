@@ -240,6 +240,24 @@ end
     @test successful_retcode(sol)
     @test sol.u[end] ≈ [2.0] rtol = 1.0e-6
 
+    # With a fixed step the first `precs` sees the first step's `cj = 1/dt` and `du0`:
+    # `W = cj - 1 = 9` for `F = du - u`, which `cj = 1` would make singular.
+    G! = (r, du, u, p, t) -> (r[1] = du[1] - u[1]; nothing)
+    prob = DAEProblem(G!, [1.0], [1.0], (0.0, 1.0))
+    seen = Tuple{Float64, Float64}[]
+    precs = function (A, p)
+        a = only(mul!(zeros(1), A, ones(1)))
+        push!(seen, (a, only(p[1])))
+        return (LinearAlgebra.lu(fill(a, 1, 1)), I)
+    end
+    sol = solve(
+        prob, DImplicitEuler(; linsolve = KrylovJL_GMRES(; precs)); dt = 0.1,
+        adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ [inv(0.9)^10] rtol = 1.0e-8
+    @test first(seen)[1] ≈ 9
+    @test first(seen)[2] == 1
 end
 
 # Issue #1673's Robertson DAE.
