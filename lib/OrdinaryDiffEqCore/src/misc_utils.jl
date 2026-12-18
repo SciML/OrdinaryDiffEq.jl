@@ -49,8 +49,9 @@ function constvalue(::Type{T}) where {T}
     return R === T ? T : constvalue(R)
 end
 function constvalue(x)
-    _x = SciMLBase.value(x)
-    return _x isa Complex ? SciMLBase.value(real(_x)) : SciMLBase.value(_x)
+    v = SciMLBase.value(x)
+    r = v isa Complex ? real(v) : v
+    return r === x ? x : constvalue(r)
 end
 
 """
