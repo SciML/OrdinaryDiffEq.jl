@@ -599,3 +599,209 @@ end
         @test isapprox(wp_u.errors.final[1], wp_d.errors.final[1]; rtol = 1.0e-2, atol = 1.0e-10)
     end
 end
+
+
+@testset "Astra round-4 regressions: external fallbacks, identity mass matrices, lane refs, dispositions & budget fingerprint" begin
+    using LinearAlgebra: Diagonal, I
+    using SciMLLogging: None
+    using StaticArrays: SA
+
+    # 1 & 2. External fallback mass-matrix gating and IRKGL16 supports_dense = false
+    fake_ext_mod = Module(:_FakeExtFallbackEnv)
+    Core.eval(fake_ext_mod, :(using OrdinaryDiffEq))
+    Core.eval(
+        fake_ext_mod,
+        :(
+            module Sundials
+            struct CVODE_Adams end
+            struct CVODE_BDF end
+            end
+        ),
+    )
+    Core.eval(
+        fake_ext_mod,
+        :(
+            module IRKGaussLegendre
+            struct IRKGL16
+                simd::Bool
+            end
+            IRKGL16(; simd::Bool = false) = IRKGL16(simd)
+            end
+        ),
+    )
+    Core.eval(fake_ext_mod, :(using .Sundials: CVODE_Adams, CVODE_BDF))
+    Core.eval(fake_ext_mod, :(using .IRKGaussLegendre: IRKGL16))
+
+    f_lin_iip! = (du, u, p, t) -> (du[1] = -u[1]; du[2] = -2.0 * u[2]; nothing)
+    prob_id = ODEProblem(
+        ODEFunction(f_lin_iip!; analytic = (u0, p, t) -> [u0[1] * exp(-t), u0[2] * exp(-2.0 * t)]),
+        [1.0, 2.0],
+        (0.0, 1.0),
+    )
+    prob_mm_diag = ODEProblem(
+        ODEFunction(f_lin_iip!; mass_matrix = Diagonal([2.0, 2.0])),
+        [1.0, 2.0],
+        (0.0, 1.0),
+    )
+    ref_mm_diag = solve(prob_mm_diag, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+
+    # Stiff non-identity mass matrix excludes CVODE_BDF with mass-matrix reason, while identity control admits it
+    stiff_ext_prof = StiffODE(
+        coverage = :recommended,
+        outputs = (:endpoint,),
+        external = :available,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    stiff_mm_plan = benchmark_plan(prob_mm_diag, stiff_ext_prof; reference = ref_mm_diag, env = fake_ext_mod)
+    @test !(:cvode_bdf in stiff_mm_plan.lanes[1].spec_ids)
+    cvode_mm_skip = only([d for d in stiff_mm_plan.skipped if d.spec_id === :cvode_bdf])
+    @test !cvode_mm_skip.included
+    @test occursin("mass", lowercase(cvode_mm_skip.reason))
+    stiff_mm_rep = execute_plan(stiff_mm_plan; verbose = None())
+    @test isempty(stiff_mm_rep.failures)
+    @test any(wp -> wp.name == "Rodas5P" && isfinite(wp.errors.final[1]), stiff_mm_rep.endpoint.wps)
+
+    stiff_id_plan = benchmark_plan(prob_id, stiff_ext_prof; env = fake_ext_mod)
+    @test :cvode_bdf in stiff_id_plan.lanes[1].spec_ids
+
+    # Nonstiff non-identity mass matrix excludes CVODE_Adams and both IRKGL16 fallbacks; identity control admits them
+    nonstiff_ext_prof = NonstiffODE(
+        coverage = :comprehensive,
+        outputs = (:endpoint, :dense),
+        external = :available,
+        include_simd = true,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    ns_mm_plan = benchmark_plan(prob_mm_diag, nonstiff_ext_prof; reference = ref_mm_diag, env = fake_ext_mod)
+    for bad_id in (:cvode_adams, :irkgl16, :irkgl16_simd)
+        d = only([x for x in ns_mm_plan.dispositions if x.spec_id === bad_id])
+        @test !d.included
+        @test occursin("mass", lowercase(d.reason))
+    end
+
+    # Identity endpoint+dense retains IRKGL16 in endpoint lane and skips it in dense_output lane
+    ns_id_plan = benchmark_plan(prob_id, nonstiff_ext_prof; env = fake_ext_mod)
+    ep_lane = only([l for l in ns_id_plan.lanes if l.name === :endpoint])
+    dense_lane = only([l for l in ns_id_plan.lanes if l.name === :dense_output])
+    @test :cvode_adams in ep_lane.spec_ids
+    @test :irkgl16 in ep_lane.spec_ids
+    @test :irkgl16_simd in ep_lane.spec_ids
+    @test !(:irkgl16 in dense_lane.spec_ids)
+    @test !(:irkgl16_simd in dense_lane.spec_ids)
+    @test any(d -> d.spec_id === :irkgl16 && occursin("dense", lowercase(d.reason)), ns_id_plan.skipped)
+    @test any(d -> d.spec_id === :irkgl16_simd && occursin("dense", lowercase(d.reason)), ns_id_plan.skipped)
+
+    # Dense-only profile marks IRKGL16 as included = false in dispositions and produces finite :L2 for compatible solvers
+    dense_only_ext = NonstiffODE(
+        coverage = :comprehensive,
+        outputs = (:dense,),
+        external = :available,
+        include_simd = true,
+        exclude = [:dummy_scimlbase_alg],
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    ns_dense_only_plan = benchmark_plan(prob_id, dense_only_ext; env = fake_ext_mod)
+    for id_sym in (:irkgl16, :irkgl16_simd)
+        d = only([x for x in ns_dense_only_plan.dispositions if x.spec_id === id_sym])
+        @test !d.included
+        @test occursin("dense", lowercase(d.reason))
+    end
+    ns_dense_only_rep = execute_plan(ns_dense_only_plan; verbose = None())
+    @test isempty(ns_dense_only_rep.failures)
+    @test any(wp -> wp.name == "Tsit5" && isfinite(wp.errors.L2[1]), ns_dense_only_rep.dense_output.wps)
+
+    # 3. Equivalent identity mass matrix representations select identical nonstiff algorithms and match errors
+    id_mats = (I, 1.0I, Diagonal(ones(2)), Matrix{Float64}(I, 2, 2))
+    ns_core_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-6],
+        reltols = [1.0e-6],
+        numruns = 1,
+    )
+    ref_ids = nothing
+    ref_tsit_err = nothing
+    for M in id_mats
+        pM = ODEProblem(
+            ODEFunction(f_lin_iip!; mass_matrix = M, analytic = (u0, p, t) -> [u0[1] * exp(-t), u0[2] * exp(-2.0 * t)]),
+            [1.0, 2.0],
+            (0.0, 1.0),
+        )
+        ctxM = benchmark_context(pM, ns_core_prof; env = @__MODULE__)
+        @test !ctxM.has_mass_matrix
+        @test ctxM.mass_matrix_structure === :none
+        plM = benchmark_plan(pM, ns_core_prof; env = @__MODULE__)
+        @test !isempty(plM.lanes)
+        idsM = plM.lanes[1].spec_ids
+        @test :tsit5 in idsM
+        if ref_ids === nothing
+            ref_ids = idsM
+        else
+            @test idsM == ref_ids
+        end
+        repM = execute_plan(plM; verbose = None())
+        @test isempty(repM.failures)
+        tsit_wp = only([wp for wp in repM.endpoint.wps if wp.name == "Tsit5"])
+        @test isfinite(tsit_wp.errors.final[1]) && tsit_wp.errors.final[1] < 1.0e-5
+        if ref_tsit_err === nothing
+            ref_tsit_err = tsit_wp.errors.final[1]
+        else
+            @test isapprox(tsit_wp.errors.final[1], ref_tsit_err; rtol = 1.0e-6, atol = 1.0e-12)
+        end
+    end
+
+    # 4. Dense-only benchmark with dense_reference (no reference) succeeds; nonanalytic static variant missing ref throws at plan time
+    prob_nonana = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    ref_dense_only = solve(prob_nonana, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+    rep_dense_kw = autobenchmark(
+        prob_nonana,
+        NonstiffODE(coverage = :core, outputs = (:dense,), external = :none, abstols = [1.0e-6], reltols = [1.0e-6], numruns = 1);
+        dense_reference = ref_dense_only,
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test isempty(rep_dense_kw.failures)
+    tsit_d = only([wp for wp in rep_dense_kw.dense_output.wps if wp.name == "Tsit5"])
+    @test isfinite(tsit_d.errors.L2[1]) && tsit_d.errors.L2[1] < 1.0e-5
+
+    prob_nonana_static = ODEProblem((u, p, t) -> SA[-u[1], -2.0 * u[2]], SA[1.0, 2.0], (0.0, 1.0))
+    @test_throws ArgumentError benchmark_plan(
+        prob_id,
+        NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, include_static = true);
+        static_prob = prob_nonana_static,
+        env = @__MODULE__,
+    )
+
+    # 5. Unscheduled OOP-only candidate (MER5v2 with in-place primary + static_prob + include_static=false) is marked skipped
+    using OrdinaryDiffEqSIMDRK: MER5v2
+    prof_no_static_simd = NonstiffODE(
+        coverage = :comprehensive,
+        outputs = (:endpoint,),
+        external = :none,
+        include_static = false,
+        include_simd = true,
+    )
+    pl_no_static = benchmark_plan(prob_id, prof_no_static_simd; static_prob = prob_nonana_static, env = @__MODULE__)
+    mer_disp = only([d for d in pl_no_static.dispositions if d.spec_id === :mer5v2])
+    @test !mer_disp.included
+    @test any(d -> d.spec_id === :mer5v2 && !d.included, pl_no_static.skipped)
+    @test !(:mer5v2 in pl_no_static.lanes[1].spec_ids)
+
+    # 6. Budget fields (numruns, maxiters, timeout) affect plan fingerprint
+    fp_base = benchmark_plan(prob_id, NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 1, maxiters = 10000, timeout = nothing); env = @__MODULE__).fingerprint
+    fp_same = benchmark_plan(prob_id, NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 1, maxiters = 10000, timeout = nothing); env = @__MODULE__).fingerprint
+    fp_runs = benchmark_plan(prob_id, NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 12, maxiters = 10000, timeout = nothing); env = @__MODULE__).fingerprint
+    fp_iters = benchmark_plan(prob_id, NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 1, maxiters = 5000, timeout = nothing); env = @__MODULE__).fingerprint
+    fp_tout = benchmark_plan(prob_id, NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 1, maxiters = 10000, timeout = 30.0); env = @__MODULE__).fingerprint
+    @test fp_base == fp_same
+    @test fp_runs != fp_base
+    @test fp_iters != fp_base
+    @test fp_tout != fp_base
+end

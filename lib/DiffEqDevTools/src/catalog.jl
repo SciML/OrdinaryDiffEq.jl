@@ -195,10 +195,21 @@ function _optional_symbol_spec(
         supports_dense::Bool = false,
         supports_static::Bool = false,
         supports_autodiff::Bool = false,
+        supports_mass_matrix::Bool = false,
     )
     ctor = _resolve_solver(env, pkg_sym, alg_sym)
     reason = ctor === nothing ?
         "Symbol :$(alg_sym) (package $(pkg_sym)) is not loaded in $(nameof(env))" : nothing
+    combined_applicable = if supports_mass_matrix
+        applicable
+    else
+        (ctx, e) -> begin
+            if ctx.has_mass_matrix
+                return (false, "$(name) does not support non-identity mass matrices")
+            end
+            return applicable === nothing ? true : applicable(ctx, e)
+        end
+    end
     return AlgorithmSpec(;
         id,
         name,
@@ -209,7 +220,7 @@ function _optional_symbol_spec(
         coverage,
         roles,
         tags,
-        applicable,
+        applicable = combined_applicable,
         solve_kwargs,
         supports_dense,
         supports_static,
@@ -279,6 +290,7 @@ function _external_catalog_specs(env::Module)
             coverage = :comprehensive,
             tags = (:external, :odeinterface, :firk),
             supports_dense = false,
+            supports_mass_matrix = true,
         ),
         _optional_symbol_spec(
             env;
@@ -291,6 +303,7 @@ function _external_catalog_specs(env::Module)
             coverage = :comprehensive,
             tags = (:external, :odeinterface, :rosenbrock),
             supports_dense = false,
+            supports_mass_matrix = true,
         ),
         _optional_symbol_spec(
             env;
@@ -359,7 +372,7 @@ function _external_catalog_specs(env::Module)
             coverage = :comprehensive,
             tags = (:external, :irkgl, :implicit_rk),
             kwargs_fn = (_ctx, _e) -> (simd = false,),
-            supports_dense = true,
+            supports_dense = false,
         ),
         _optional_symbol_spec(
             env;
@@ -373,7 +386,7 @@ function _external_catalog_specs(env::Module)
             coverage = :comprehensive,
             tags = (:external, :irkgl, :implicit_rk, :simd, :rhs_calls_unavailable),
             kwargs_fn = (_ctx, _e) -> (simd = true,),
-            supports_dense = true,
+            supports_dense = false,
         ),
     ]
 end

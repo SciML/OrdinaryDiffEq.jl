@@ -188,6 +188,20 @@ end
 
 Inspect `prob` and `env` to construct a [`BenchmarkContext`](@ref) for `profile`.
 """
+function _is_identity_mass_matrix(M)
+    (M === nothing || M === I) && return true
+    if M isa LinearAlgebra.UniformScaling
+        return M.λ == 1
+    elseif M isa LinearAlgebra.Diagonal
+        return all(x -> x == 1, M.diag)
+    elseif M isa AbstractMatrix
+        size(M, 1) == size(M, 2) || return false
+        LinearAlgebra.isdiag(M) || return false
+        return all(i -> M[i, i] == 1, axes(M, 1))
+    end
+    return false
+end
+
 function benchmark_context(
         prob,
         profile::AbstractBenchmarkProfile;
@@ -201,7 +215,7 @@ function benchmark_context(
     iip = SciMLBase.isinplace(prob)
     analytic = SciMLBase.has_analytic(f)
     has_jac = hasproperty(f, :jac) && f.jac !== nothing
-    has_mm = hasproperty(f, :mass_matrix) && f.mass_matrix !== I
+    has_mm = hasproperty(f, :mass_matrix) && !_is_identity_mass_matrix(f.mass_matrix)
     mm_struct = if !has_mm
         :none
     elseif f.mass_matrix isa LinearAlgebra.UniformScaling ||
@@ -324,6 +338,10 @@ end
 Fully expanded, inspectable benchmark execution plan produced by [`benchmark_plan`](@ref).
 Inspect `plan` (or `show(plan)`) before running [`execute_plan`](@ref) to review all
 lanes, included/skipped configurations, budgets, and plot views.
+
+The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata,
+problem context (`state_dim`, `isinplace`, `has_static_variant`), execution `budget`
+(`numruns`, `maxiters`, `timeout`), and planned lanes and setups.
 """
 struct BenchmarkPlan
     problem_name::String
@@ -491,11 +509,18 @@ function _build_plot_plan(lanes::Vector{LaneSpec}; best_n::Int = 2)
     return PlotPlan(specs)
 end
 
-function _plan_fingerprint(problem_name::String, profile::AbstractBenchmarkProfile, ctx::BenchmarkContext, lanes::Vector{LaneSpec})
+function _plan_fingerprint(
+        problem_name::String,
+        profile::AbstractBenchmarkProfile,
+        ctx::BenchmarkContext,
+        lanes::Vector{LaneSpec},
+        budget::NamedTuple
+    )
     io = IOBuffer()
     println(io, "problem=", problem_name)
     println(io, "profile=", nameof(typeof(profile)), "|coverage=", profile.coverage, "|external=", profile.external)
     println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant)
+    println(io, "budget=numruns=", budget.numruns, "|maxiters=", budget.maxiters, "|timeout=", budget.timeout)
     for lane in lanes
         println(io, "lane=", lane.name, "|abstols=", lane.abstols, "|reltols=", lane.reltols, "|errs=", lane.error_estimates)
         for (s, sid) in zip(lane.setups, lane.spec_ids)
@@ -513,10 +538,16 @@ function _ref_supports_dense(ref)
     return true
 end
 
-function _validate_dense_references(plan_prob, dense_ref, dense_setups)
+function _validate_lane_references(
+        lane_name::Symbol,
+        plan_prob,
+        lane_ref,
+        setups;
+        require_dense::Bool = false
+    )
     if plan_prob isa AbstractArray
-        refs = _build_lane_appxsol(plan_prob, dense_ref)
-        used_idxs = unique(Int(get(s, :prob_choice, 1)) for s in dense_setups)
+        refs = _build_lane_appxsol(plan_prob, lane_ref)
+        used_idxs = unique(Int(get(s, :prob_choice, 1)) for s in setups)
         for idx in used_idxs
             1 <= idx <= length(plan_prob) || throw(
                 ArgumentError("Setup `prob_choice = $idx` out of bounds for $(length(plan_prob)) problems.")
@@ -524,16 +555,21 @@ function _validate_dense_references(plan_prob, dense_ref, dense_setups)
             p = plan_prob[idx]
             r = refs[idx]
             if r === nothing
-                SciMLBase.has_analytic(p.f) || throw(
-                    ArgumentError(
-                        "Dense benchmark lane requires an interpolating reference (`dense = true`) " *
-                            "for problem index $idx, which has no analytic solution."
+                if !SciMLBase.has_analytic(p.f)
+                    kind = require_dense ? "Dense benchmark lane (:$lane_name)" : "Benchmark lane (:$lane_name)"
+                    hint = require_dense ?
+                        "pass an interpolating `reference` or `dense_reference`" :
+                        "provide `reference = ...` (or a per-problem reference vector matching `[prob, static_prob]`)"
+                    throw(
+                        ArgumentError(
+                            "$kind requires a reference solution for problem index $idx, which has no analytic solution; $hint."
+                        )
                     )
-                )
-            elseif !_ref_supports_dense(r)
+                end
+            elseif require_dense && !_ref_supports_dense(r)
                 throw(
                     ArgumentError(
-                        "Dense benchmark lane requires an interpolating reference (with `dense = true`) " *
+                        "Dense benchmark lane (:$lane_name) requires an interpolating reference (with `dense = true`) " *
                             "for problem index $idx; pass an interpolating `reference` or `dense_reference`."
                     )
                 )
@@ -541,17 +577,22 @@ function _validate_dense_references(plan_prob, dense_ref, dense_setups)
         end
         return nothing
     end
-    if dense_ref === nothing
-        SciMLBase.has_analytic(plan_prob.f) || throw(
-            ArgumentError(
-                "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
-                    "pass an interpolating `reference` or `dense_reference`."
+    if lane_ref === nothing
+        if !SciMLBase.has_analytic(plan_prob.f)
+            kind = require_dense ? "Dense benchmark lane (:$lane_name)" : "Benchmark lane (:$lane_name)"
+            hint = require_dense ?
+                "pass an interpolating `reference` or `dense_reference`" :
+                "provide `reference = ...`"
+            throw(
+                ArgumentError(
+                    "$kind requires a reference solution because the problem has no analytic solution; $hint."
+                )
             )
-        )
-    elseif !_ref_supports_dense(dense_ref)
+        end
+    elseif require_dense && !_ref_supports_dense(lane_ref)
         throw(
             ArgumentError(
-                "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
+                "Dense benchmark lane (:$lane_name) requires an interpolating reference (with `dense = true`); " *
                     "pass an interpolating `reference` or `dense_reference`."
             )
         )
@@ -585,13 +626,6 @@ function benchmark_plan(
         best_n::Int = 2,
     )
     ctx = benchmark_context(prob, profile; env, static_prob)
-    if reference === nothing && !ctx.has_analytic
-        throw(
-            ArgumentError(
-                "Problem $(problem_name) has no analytic solution; provide `reference = ...` to benchmark_plan / autobenchmark."
-            )
-        )
-    end
     cat = catalog === nothing ? default_catalog(; env) : catalog
     candidates = catalog_specs(
         cat; domain = ctx.domain, coverage = profile.coverage, external = profile.external
@@ -637,16 +671,36 @@ function benchmark_plan(
             continue
         end
 
+        run_primary = spec.supports_inplace || !ctx.isinplace
+        run_static = static_prob !== nothing && profile.include_static && spec.supports_static
+        will_run_ep = want_endpoint && (run_primary || run_static)
+        will_run_dense = want_dense && spec.supports_dense && (run_primary || run_static)
+
+        if !will_run_ep && !will_run_dense
+            skip_reason = if !run_primary && !run_static
+                if static_prob !== nothing && !profile.include_static && spec.supports_static
+                    "in-place problem requires static variant (include_static = false on profile)"
+                else
+                    "specification cannot run on primary or static problem variant"
+                end
+            else
+                "dense_output lane skipped: specification marks supports_dense = false"
+            end
+            disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, skip_reason)
+            push!(dispositions, disp)
+            push!(skipped, disp)
+            continue
+        end
+
         disp = CandidateDisposition(spec.id, spec.name, spec.provider, true, reason)
         push!(dispositions, disp)
 
-        run_primary = spec.supports_inplace || !ctx.isinplace
         if want_endpoint
             if run_primary
                 push!(endpoint_setups, _spec_to_setup(spec, ctx, env, profile))
                 push!(endpoint_ids, spec.id)
             end
-            if static_prob !== nothing && profile.include_static && spec.supports_static
+            if run_static
                 push!(
                     endpoint_setups,
                     _spec_to_setup(
@@ -664,7 +718,7 @@ function benchmark_plan(
                     push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
                     push!(dense_ids, spec.id)
                 end
-                if static_prob !== nothing && profile.include_static && spec.supports_static
+                if run_static
                     push!(
                         dense_setups,
                         _spec_to_setup(
@@ -694,13 +748,30 @@ function benchmark_plan(
         s[:spec_id] = sid
         in_ep = target_lanes === nothing || :endpoint in target_lanes
         in_dense = target_lanes === nothing || :dense_output in target_lanes || :dense in target_lanes
-        want_endpoint && in_ep && (push!(endpoint_setups, s); push!(endpoint_ids, sid))
-        want_dense && in_dense && (push!(dense_setups, deepcopy(s)); push!(dense_ids, sid))
-        push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
+        emitted_extra = false
+        if want_endpoint && in_ep
+            push!(endpoint_setups, s)
+            push!(endpoint_ids, sid)
+            emitted_extra = true
+        end
+        if want_dense && in_dense
+            push!(dense_setups, deepcopy(s))
+            push!(dense_ids, sid)
+            emitted_extra = true
+        end
+        if emitted_extra
+            push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
+        else
+            edisp = CandidateDisposition(sid, String(_setup_name(s)), :user, false, "explicit override setup targets no requested lane")
+            push!(dispositions, edisp)
+            push!(skipped, edisp)
+        end
     end
 
+    bench_prob = static_prob === nothing ? prob : [prob, static_prob]
     lanes = LaneSpec[]
     if want_endpoint && !isempty(endpoint_setups)
+        _validate_lane_references(:endpoint, bench_prob, reference, endpoint_setups; require_dense = false)
         push!(
             lanes,
             LaneSpec(
@@ -718,7 +789,7 @@ function benchmark_plan(
     end
     if want_dense && !isempty(dense_setups)
         dense_ref = dense_reference === nothing ? reference : dense_reference
-        _validate_dense_references(static_prob === nothing ? prob : [prob, static_prob], dense_ref, dense_setups)
+        _validate_lane_references(:dense_output, bench_prob, dense_ref, dense_setups; require_dense = true)
         push!(
             lanes,
             LaneSpec(
@@ -739,6 +810,7 @@ function benchmark_plan(
         if !isempty(ad_candidates)
             ad_setups = with_autodiff_variants(ad_candidates; ad_backends = profile.ad_backends)
             ad_ids = [Symbol(get(s, :spec_id, :ad_variant)) for s in ad_setups]
+            _validate_lane_references(:autodiff_variants, bench_prob, reference, ad_setups; require_dense = false)
             push!(
                 lanes,
                 LaneSpec(
@@ -758,8 +830,7 @@ function benchmark_plan(
 
     plot_plan = _build_plot_plan(lanes; best_n)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
-    bench_prob = static_prob === nothing ? prob : [prob, static_prob]
-    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes)
+    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget)
     return BenchmarkPlan(
         String(problem_name),
         bench_prob,
