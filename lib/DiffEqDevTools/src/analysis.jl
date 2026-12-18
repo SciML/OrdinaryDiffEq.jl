@@ -274,13 +274,14 @@ end
 function _series_entries(report::BenchmarkReport, lname::Symbol, wp_set::WorkPrecisionSet)
     lspec = _lane_spec_for(report, lname)
     seen = Dict{Tuple{Symbol, String}, Int}()
+    used_lane_idxs = Set{Int}()
     entries = NamedTuple{
         (:index, :spec_id, :name, :occ, :key, :wp),
         Tuple{Int, Symbol, String, Int, Tuple{Symbol, String, Int}, WorkPrecision},
     }[]
     for (idx, wp) in enumerate(wp_set.wps)
         aname = String(wp.name)
-        sid = _find_spec_id(lspec, wp_set, idx, aname)
+        sid = _find_spec_id(lspec, wp_set, idx, aname; used_lane_idxs = used_lane_idxs)
         base_k = (sid, aname)
         occ = get(seen, base_k, 0) + 1
         seen[base_k] = occ
@@ -442,7 +443,9 @@ tolerance / fixed-step (`dt`) points. By default requires matching `problem_name
 `fingerprint` (set `allow_provenance_mismatch = true` to override with a warning).
 Classifies changes where runtime or error shifts beyond `time_rtol` or `error_rtol`
 (including exact zero-error measurements) into `regressions`, `improvements`, or
-`unchanged`.
+`unchanged`. Because [`BenchmarkFailure`](@ref) records do not carry a fixed step-size
+(`dt`) field, failure changes are matched one-to-one by multiplicity on
+`(lane, algorithm_id, algorithm_name, abstol, reltol)`.
 """
 function diff_reports(
         baseline::BenchmarkReport,
@@ -589,10 +592,37 @@ function diff_reports(
         )
     end
 
-    bfail_keys = Set(_failure_key(f) for f in baseline.failures)
-    cfail_keys = Set(_failure_key(f) for f in current.failures)
-    new_failures = [f for f in current.failures if !(_failure_key(f) in bfail_keys)]
-    resolved_failures = [f for f in baseline.failures if !(_failure_key(f) in cfail_keys)]
+    bfail_counts = Dict{Any, Int}()
+    for f in baseline.failures
+        k = _failure_key(f)
+        bfail_counts[k] = get(bfail_counts, k, 0) + 1
+    end
+    new_failures = BenchmarkFailure[]
+    for f in current.failures
+        k = _failure_key(f)
+        rem = get(bfail_counts, k, 0)
+        if rem > 0
+            bfail_counts[k] = rem - 1
+        else
+            push!(new_failures, f)
+        end
+    end
+
+    cfail_counts = Dict{Any, Int}()
+    for f in current.failures
+        k = _failure_key(f)
+        cfail_counts[k] = get(cfail_counts, k, 0) + 1
+    end
+    resolved_failures = BenchmarkFailure[]
+    for f in baseline.failures
+        k = _failure_key(f)
+        rem = get(cfail_counts, k, 0)
+        if rem > 0
+            cfail_counts[k] = rem - 1
+        else
+            push!(resolved_failures, f)
+        end
+    end
 
     return ReportDiff(
         baseline.plan.problem_name,

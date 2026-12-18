@@ -293,24 +293,133 @@ function _first_tag_of_kind(tags::Vector{Symbol}, kind::Symbol)
     return nothing
 end
 
-function _find_spec_id(lane_spec::Union{Nothing, LaneSpec}, wp_set::WorkPrecisionSet, i::Int, name::String)
-    if lane_spec !== nothing && i <= length(lane_spec.spec_ids)
-        return lane_spec.spec_ids[i]
-    end
-    if i <= length(wp_set.setups)
-        setup = wp_set.setups[i]
-        if setup isa AbstractDict && haskey(setup, :spec_id)
-            return Symbol(setup[:spec_id])
+function _setup_tags_vec(d::AbstractDict)
+    haskey(d, :tags) || return nothing
+    raw = d[:tags]
+    (raw isa AbstractVector || raw isa Tuple) || return nothing
+    return Symbol[Symbol(t) for t in raw]
+end
+
+function _match_lane_entry(
+        lane_spec::LaneSpec,
+        used_lane_idxs::Union{Nothing, Set{Int}},
+        setup_sid::Union{Nothing, Symbol},
+        setup_name::String,
+        setup_prob_choice,
+        setup_tags::Union{Nothing, Vector{Symbol}};
+        check_sid::Bool,
+        check_name::Bool,
+        check_prob::Bool,
+        check_tags::Bool
+    )
+    n = min(length(lane_spec.setups), length(lane_spec.spec_ids))
+    for j in 1:n
+        used_lane_idxs !== nothing && (j in used_lane_idxs) && continue
+        lsetup = lane_spec.setups[j]
+        lsid = lane_spec.spec_ids[j]
+        if check_sid
+            lsetup_sid = (lsetup isa AbstractDict && haskey(lsetup, :spec_id)) ? Symbol(lsetup[:spec_id]) : lsid
+            (lsetup_sid == setup_sid || lsid == setup_sid) || continue
         end
+        if check_name
+            (lsetup isa AbstractDict && haskey(lsetup, :name) && String(lsetup[:name]) == setup_name) || continue
+        end
+        if check_prob
+            lprob = lsetup isa AbstractDict ? get(lsetup, :prob_choice, nothing) : nothing
+            lprob == setup_prob_choice || continue
+        end
+        if check_tags
+            ltags = lsetup isa AbstractDict ? _setup_tags_vec(lsetup) : nothing
+            (ltags !== nothing && ltags == setup_tags) || continue
+        end
+        return j
     end
+    return nothing
+end
+
+function _find_spec_id(
+        lane_spec::Union{Nothing, LaneSpec},
+        wp_set::WorkPrecisionSet,
+        i::Int,
+        name::String;
+        used_lane_idxs::Union{Nothing, Set{Int}} = nothing
+    )
+    setup = (i <= length(wp_set.setups) && wp_set.setups[i] isa AbstractDict) ? wp_set.setups[i] : nothing
+    setup_sid = (setup !== nothing && haskey(setup, :spec_id)) ? Symbol(setup[:spec_id]) : nothing
+    setup_name = (setup !== nothing && haskey(setup, :name)) ? String(setup[:name]) : name
+    setup_prob_choice = setup !== nothing ? get(setup, :prob_choice, nothing) : nothing
+    setup_tags = setup !== nothing ? _setup_tags_vec(setup) : nothing
+
     if lane_spec !== nothing
-        for (j, setup) in enumerate(lane_spec.setups)
-            if haskey(setup, :name) && String(setup[:name]) == name && j <= length(lane_spec.spec_ids)
-                return lane_spec.spec_ids[j]
+        matched_j = nothing
+        if setup_sid !== nothing
+            if setup_tags !== nothing
+                matched_j = _match_lane_entry(
+                    lane_spec, used_lane_idxs, setup_sid, setup_name, setup_prob_choice, setup_tags;
+                    check_sid = true, check_name = true, check_prob = true, check_tags = true
+                )
+            end
+            if matched_j === nothing
+                matched_j = _match_lane_entry(
+                    lane_spec, used_lane_idxs, setup_sid, setup_name, setup_prob_choice, setup_tags;
+                    check_sid = true, check_name = true, check_prob = true, check_tags = false
+                )
+            end
+            if matched_j === nothing
+                matched_j = _match_lane_entry(
+                    lane_spec, used_lane_idxs, setup_sid, setup_name, setup_prob_choice, setup_tags;
+                    check_sid = true, check_name = false, check_prob = true, check_tags = false
+                )
+            end
+            if matched_j === nothing
+                matched_j = _match_lane_entry(
+                    lane_spec, used_lane_idxs, setup_sid, setup_name, setup_prob_choice, setup_tags;
+                    check_sid = true, check_name = false, check_prob = false, check_tags = false
+                )
+            end
+            if matched_j !== nothing
+                used_lane_idxs !== nothing && push!(used_lane_idxs, matched_j)
+                return lane_spec.spec_ids[matched_j]
+            end
+            return setup_sid
+        end
+
+        if i <= length(lane_spec.setups) && i <= length(lane_spec.spec_ids) &&
+                (used_lane_idxs === nothing || !(i in used_lane_idxs))
+            lsetup = lane_spec.setups[i]
+            lname_ok = !(lsetup isa AbstractDict && haskey(lsetup, :name)) ||
+                String(lsetup[:name]) == setup_name
+            lprob_ok = !(lsetup isa AbstractDict) ||
+                get(lsetup, :prob_choice, nothing) == setup_prob_choice
+            if lname_ok && lprob_ok
+                used_lane_idxs !== nothing && push!(used_lane_idxs, i)
+                return lane_spec.spec_ids[i]
             end
         end
+
+        matched_j = _match_lane_entry(
+            lane_spec, used_lane_idxs, nothing, setup_name, setup_prob_choice, setup_tags;
+            check_sid = false, check_name = true, check_prob = true, check_tags = false
+        )
+        if matched_j === nothing
+            matched_j = _match_lane_entry(
+                lane_spec, used_lane_idxs, nothing, setup_name, setup_prob_choice, setup_tags;
+                check_sid = false, check_name = true, check_prob = false, check_tags = false
+            )
+        end
+        if matched_j !== nothing
+            used_lane_idxs !== nothing && push!(used_lane_idxs, matched_j)
+            return lane_spec.spec_ids[matched_j]
+        end
+
+        if length(wp_set.wps) == length(lane_spec.spec_ids) && i <= length(lane_spec.spec_ids) &&
+                (used_lane_idxs === nothing || !(i in used_lane_idxs))
+            used_lane_idxs !== nothing && push!(used_lane_idxs, i)
+            return lane_spec.spec_ids[i]
+        end
     end
-    return Symbol(name)
+
+    return setup_sid !== nothing ? setup_sid : Symbol(name)
 end
 
 function _empty_report_table()
@@ -356,9 +465,10 @@ function _append_report_rows!(tbl, report::BenchmarkReport, lane::Union{Nothing,
         metrics = isempty(wp_set.active_error_estimates) ? Symbol[Symbol(wp_set.error_estimate)] :
             wp_set.active_error_estimates
 
+        used_lane_idxs = Set{Int}()
         for (i, wp) in enumerate(wp_set.wps)
             alg_name = String(wp.name)
-            alg_id = _find_spec_id(lspec, wp_set, i, alg_name)
+            alg_id = _find_spec_id(lspec, wp_set, i, alg_name; used_lane_idxs = used_lane_idxs)
             wp_tags = Symbol.(collect(wp.tags))
             disp_tags[alg_id] = wp_tags
             fam = _first_tag_of_kind(wp_tags, :family)

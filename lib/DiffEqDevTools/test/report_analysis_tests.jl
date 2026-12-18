@@ -21,6 +21,7 @@ end
         coverage = :core,
         accuracies = (:l2, :linf),
         outputs = (:endpoint, :dense),
+        external = :none,
         abstols = [1.0e-4, 1.0e-6],
         reltols = [1.0e-2, 1.0e-4],
         numruns = 1,
@@ -113,6 +114,7 @@ end
         coverage = :core,
         accuracies = (:l2,),
         outputs = (:endpoint,),
+        external = :none,
         abstols = [1.0e-4, 1.0e-6, 1.0e-8],
         reltols = [1.0e-2, 1.0e-4, 1.0e-6],
         numruns = 1,
@@ -426,4 +428,184 @@ end
     end
     @test loaded_stiff.metadata[:budget]["numruns"] == rep_stiff.metadata[:budget]["numruns"]
     @test loaded_stiff.metadata == rep_stiff.metadata
+end
+
+
+@testset "Astra round-2 regressions: filtered same-name ID resolution & failure multiplicity" begin
+    using SciMLLogging: None
+    using StaticArrays: SA
+
+    # 1. Filtering out the FIRST of two same-name setups preserves the retained setup's spec_id
+    #    both live and after save_report/load_report (tables, diffs, summaries).
+    f_lin = ODEFunction((u, p, t) -> -u; analytic = (u0, p, t) -> u0 * exp(-t))
+    prob_lin = ODEProblem(f_lin, 1.0, (0.0, 1.0))
+    prof_same = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-4, 1.0e-6, 1.0e-8],
+        reltols = [1.0e-4, 1.0e-6, 1.0e-8],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(
+                :alg => Tsit5(),
+                :name => "Tsit5",
+                :spec_id => :production,
+                :tags => [:explicit_rk, :prod],
+            ),
+            Dict{Symbol, Any}(
+                :alg => Tsit5(),
+                :name => "Tsit5",
+                :spec_id => :experiment,
+                :tags => [:explicit_rk, :exp],
+            ),
+        ],
+    )
+    base_same = autobenchmark(prob_lin, prof_same; catalog = AlgorithmCatalog(AlgorithmSpec[]), problem_name = "same_name_filter", verbose = None())
+    base_wps = base_same.endpoint
+    @test length(base_wps.wps) == 2
+
+    # Retain only :experiment (drop first series :production) and slow it down 10x
+    filt_wps = filter_by_tags(base_wps, :exp)
+    @test length(filt_wps.wps) == 1
+    base_copy_wps = deepcopy(base_wps)
+    for wp in base_copy_wps.wps
+        wp.times .= 1.0
+    end
+    base_norm = BenchmarkReport(
+        base_same.plan,
+        Dict(:endpoint => base_copy_wps),
+        [:endpoint],
+        BenchmarkFailure[],
+        base_same.skipped,
+        base_same.metadata,
+        base_same.fingerprint,
+    )
+    slow_filt_wps = deepcopy(filt_wps)
+    slow_filt_wps.wps[1].times .= 10.0
+    curr_filt = BenchmarkReport(
+        base_same.plan,
+        Dict(:endpoint => slow_filt_wps),
+        [:endpoint],
+        BenchmarkFailure[],
+        base_same.skipped,
+        base_same.metadata,
+        base_same.fingerprint,
+    )
+
+    for (label, b_rep, c_rep) in (
+            ("live", base_norm, curr_filt),
+            (
+                "reloaded",
+                begin
+                    mktempdir() do d
+                        p1 = joinpath(d, "b.jls")
+                        save_report(p1, base_norm)
+                        load_report(p1)
+                    end
+                end,
+                begin
+                    mktempdir() do d
+                        p2 = joinpath(d, "c.jls")
+                        save_report(p2, curr_filt)
+                        load_report(p2)
+                    end
+                end,
+            ),
+        )
+        ftbl = report_table(c_rep)
+        @test !isempty(ftbl.algorithm_id)
+        @test all(==(:experiment), ftbl.algorithm_id)
+        @test !any(==(:production), ftbl.algorithm_id)
+
+        fdiff = diff_reports(b_rep, c_rep; time_rtol = 0.2, error_rtol = 0.2)
+        @test length(fdiff.regressions) == 3
+        @test all(r -> r.algorithm_id === :experiment, fdiff.regressions)
+        @test !any(r -> r.algorithm_id === :production, fdiff.regressions)
+
+        fsum = summarize_reports([c_rep]; lane = :endpoint)
+        @test length(fsum) == 1
+        @test fsum[1].algorithm_id === :experiment
+    end
+
+    # Also verify filtering a static variant preserves its lane-suffixed :tsit5_static ID
+    f_iip = ODEFunction((du, u, p, t) -> (du .= -u; nothing); analytic = (u0, p, t) -> u0 .* exp(-t))
+    f_oop = ODEFunction((u, p, t) -> -u; analytic = (u0, p, t) -> u0 .* exp(-t))
+    prob_iip = ODEProblem(f_iip, [1.0, 2.0], (0.0, 1.0))
+    prob_sa = ODEProblem(f_oop, SA[1.0, 2.0], (0.0, 1.0))
+    prof_static = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        include_static = true,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    rep_static = autobenchmark(prob_iip, prof_static; static_prob = prob_sa, problem_name = "static_filter", verbose = None())
+    only_static_wps = filter_by_tags(rep_static.endpoint, :static)
+    @test !isempty(only_static_wps.wps)
+    rep_only_static = BenchmarkReport(
+        rep_static.plan,
+        Dict(:endpoint => only_static_wps),
+        [:endpoint],
+        BenchmarkFailure[],
+        rep_static.skipped,
+        rep_static.metadata,
+        rep_static.fingerprint,
+    )
+    st_ids = unique(report_table(rep_only_static).algorithm_id)
+    @test :tsit5_static in st_ids
+    @test all(id -> endswith(String(id), "_static"), st_ids)
+    mktempdir() do d
+        ps = joinpath(d, "s.jls")
+        save_report(ps, rep_only_static)
+        r_ids = unique(report_table(load_report(ps)).algorithm_id)
+        @test r_ids == st_ids
+    end
+
+    # 2. Fixed-step failure multiplicity: 1 failure (maxiters=12) vs 2 failures (maxiters=6)
+    #    at identical tolerances with dts = [0.25, 0.125, 0.0625] on u' = -u.
+    fixed_setup = [
+        Dict{Symbol, Any}(
+            :alg => Tsit5(),
+            :name => "Tsit5 Fixed",
+            :spec_id => :tsit5_fixed,
+            :dts => [0.25, 0.125, 0.0625],
+            :adaptive => false,
+            :tags => [:explicit_rk],
+        ),
+    ]
+    prof_m12 = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-6, 1.0e-6, 1.0e-6],
+        reltols = [1.0e-6, 1.0e-6, 1.0e-6],
+        numruns = 1,
+        maxiters = 12,
+        extra_setups = deepcopy(fixed_setup),
+    )
+    prof_m6 = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-6, 1.0e-6, 1.0e-6],
+        reltols = [1.0e-6, 1.0e-6, 1.0e-6],
+        numruns = 1,
+        maxiters = 6,
+        extra_setups = deepcopy(fixed_setup),
+    )
+    rep_m12 = autobenchmark(prob_lin, prof_m12; catalog = AlgorithmCatalog(AlgorithmSpec[]), problem_name = "fixed_fail_mult", verbose = None())
+    rep_m6 = autobenchmark(prob_lin, prof_m6; catalog = AlgorithmCatalog(AlgorithmSpec[]), problem_name = "fixed_fail_mult", verbose = None())
+    @test length(rep_m12.failures) == 1
+    @test length(rep_m6.failures) == 2
+
+    df_fwd = diff_reports(rep_m12, rep_m6; allow_provenance_mismatch = true)
+    @test length(df_fwd.new_failures) == 1
+    @test isempty(df_fwd.resolved_failures)
+    df_rev = diff_reports(rep_m6, rep_m12; allow_provenance_mismatch = true)
+    @test isempty(df_rev.new_failures)
+    @test length(df_rev.resolved_failures) == 1
+    @test occursin("multiplicity", string(@doc diff_reports))
 end
