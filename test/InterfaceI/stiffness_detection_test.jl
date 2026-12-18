@@ -1,5 +1,7 @@
 using OrdinaryDiffEq, Test, ADTypes
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqExplicitRK
+import OrdinaryDiffEqCore, OrdinaryDiffEqExplicitTableaus
 import ODEProblemLibrary: prob_ode_vanderpol
 using ForwardDiff: Dual
 
@@ -100,4 +102,85 @@ for (i, prob) in enumerate(probArr)
     @test length(sol.t) < 570
     @test SciMLBase.successful_retcode(sol)
     @test is_switching_fb(sol)
+end
+
+@testset "Lorenz is not detected as stiff" begin
+    function lorenz!(du, u, p, t)
+        du[1] = p[1] * (u[2] - u[1])
+        du[2] = u[1] * (p[2] - u[3]) - u[2]
+        du[3] = u[1] * u[2] - p[3] * u[3]
+        return nothing
+    end
+    function lorenz(u, p, t)
+        return [
+            p[1] * (u[2] - u[1]),
+            u[1] * (p[2] - u[3]) - u[2],
+            u[1] * u[2] - p[3] * u[3],
+        ]
+    end
+    p = [10.0, 28.0, 8 / 3]
+    u0 = [1.0, 0.0, 0.0]
+    tspan = (0.0, 30.0)
+    for prob in (
+                ODEProblem(lorenz!, u0, tspan, p),
+                ODEProblem(lorenz, u0, tspan, p),
+            ), alg in (
+                AutoTsit5(Rodas5P()), AutoDP5(Rodas5P()),
+                AutoVern6(Rodas5P()), AutoVern7(Rodas5P()),
+                AutoVern8(Rodas5P()), AutoVern9(Rodas5P()),
+                OrdinaryDiffEqCore.AutoAlgSwitch(
+                    ExplicitRK(OrdinaryDiffEqExplicitTableaus.Verner7()), Rodas5P()
+                ),
+            )
+        sol = solve(prob, alg)
+        @test SciMLBase.successful_retcode(sol)
+        @test all(==(1), sol.alg_choice)
+    end
+end
+
+@testset "Matrix state with broadcastable tolerances" begin
+    u0 = [1.0 2.0; 3.0 4.0]
+    expected = exp(-2) .* u0
+    inplace! = (du, u, p, t) -> (du .= -2 .* u; nothing)
+    outplace = (u, p, t) -> -2 .* u
+    for f in (outplace, inplace!), alg in (DefaultODEAlgorithm(), AutoTsit5(Rodas5P()))
+        prob = ODEProblem(f, u0, (0.0, 1.0))
+        sol = solve(prob, alg; abstol = [1.0e-8, 2.0e-8], reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs, Array(sol.u[end]) .- expected) < 1.0e-6
+    end
+end
+
+@testset "Float16 stiffness estimate" begin
+    k = Float16[1, 1]
+    g = Float16[0.002, 0.002]
+    z = zeros(Float16, 2)
+    u = ones(Float16, 2)
+    est = OrdinaryDiffEqCore.eigen_est_from_stages(
+        k, z, g, z, u, u, Float16(0.001), Float16(0.001),
+        OrdinaryDiffEqCore.ODE_DEFAULT_NORM, 0.0f0
+    )
+    @test isfinite(est)
+    @test est ≈ 500 atol = 1
+
+    function oscillator!(du, u, p, t)
+        for i in 1:2:length(u)
+            du[i] = -p * u[i + 1]
+            du[i + 1] = p * u[i]
+        end
+        return nothing
+    end
+    p = Float16(500)
+    tfinal = 0.04f0
+    u0 = repeat(Float16[1, 0.2], 64)
+    prob = ODEProblem(oscillator!, u0, (0.0f0, tfinal), p)
+    sol = solve(
+        prob, AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()));
+        dt = 0.002f0, abstol = Float16(0.001), reltol = Float16(0.001)
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.njacs == 0
+    θ = Float32(p) * Float32(tfinal)
+    expected = repeat(Float16[cos(θ) - 0.2sin(θ), sin(θ) + 0.2cos(θ)], 64)
+    @test maximum(abs, Float32.(sol.u[end]) .- Float32.(expected)) < 0.1
 end
