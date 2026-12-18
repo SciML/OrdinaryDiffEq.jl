@@ -1562,11 +1562,16 @@ function perform_step!(
         terkp1 *= j * dt / (tdt - ts[j])
     end
 
-    lte = -1 / (1 + k)
-    for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+    # No past steps: the divided difference is the full step, not an O(dt^2) error.
+    if iters_from_event == 0 && k == 1 && mass_matrix === I
+        lte = (u - u₀) / 2 - (dt / 2) * integrator.fsalfirst
+    else
+        lte = -1 / (1 + k)
+        for j in 2:k
+            lte -= bdf_coeffs[k, j] * r[j]
+        end
+        lte *= terkp1
     end
-    lte *= terkp1
 
     if integrator.opts.adaptive
         for i in 1:(k + 1)
@@ -1801,11 +1806,17 @@ function perform_step!(
         @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
     end
 
-    lte = -1 / (1 + k)
-    for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+    # No past steps: the divided difference is the full step, not an O(dt^2) error.
+    if cache.iters_from_event == 0 && k == 1 && mass_matrix === I
+        f₀ = integrator.fsalfirst
+        @.. broadcast = false terk_tmp = (u - u₀) / 2 - (dt / 2) * f₀
+    else
+        lte = -1 / (1 + k)
+        for j in 2:k
+            lte -= bdf_coeffs[k, j] * r[j]
+        end
+        @.. broadcast = false terk_tmp = lte * terkp1_tmp
     end
-    @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
         for i in 1:(k + 1)
