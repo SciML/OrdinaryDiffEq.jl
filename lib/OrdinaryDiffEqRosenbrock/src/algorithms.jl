@@ -464,3 +464,46 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RosenbrockW6S4OS, Scholz4_7, Veldd4, Velds4,
     },
 ) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = SciMLBase.ODEAlgSpec(
+        id = :rosenbrock23,
+        name = "Rosenbrock23",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:reference,),
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "Rosenbrock23 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:Rodas4P}) = SciMLBase.ODEAlgSpec(
+        id = :rodas4p,
+        name = "Rodas4P",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :recommended,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:Rodas5P}) = SciMLBase.ODEAlgSpec(
+        id = :rodas5p,
+        name = "Rodas5P",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+end
