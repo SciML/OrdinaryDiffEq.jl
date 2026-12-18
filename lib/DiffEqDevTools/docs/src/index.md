@@ -81,4 +81,13 @@ DiffEqDevTools.plot_views
 DiffEqDevTools.failure_table
 DiffEqDevTools.exclusion_table
 DiffEqDevTools.report_summary_markdown
+DiffEqDevTools.save_report
+DiffEqDevTools.load_report
+DiffEqDevTools.report_table
+DiffEqDevTools.pareto_frontier
+DiffEqDevTools.pareto_summary
+DiffEqDevTools.rank_methods
+DiffEqDevTools.summarize_reports
+DiffEqDevTools.ReportDiff
+DiffEqDevTools.diff_reports
 ```
