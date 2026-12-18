@@ -95,6 +95,16 @@ function jet_input(u::AbstractVector)
     return view(u, jet_indices(u))
 end
 
+# A RHS may return a different array container than the state (an `SVector`
+# state with a `Vector` RHS, for example). TaylorDiff's seed and append
+# operations require both arrays to share one concrete type, so restore the
+# state's container when the axes agree.
+align_jet_container(u, du) = du
+function align_jet_container(u::AbstractArray, du::AbstractArray)
+    axes(u) == axes(du) || return du
+    return convert(typeof(u), du)
+end
+
 function build_jet(
         f::ODEFunction{iip}, p, order, state = nothing, buffer_order = order
     ) where {iip}
@@ -145,7 +155,7 @@ function build_jet(
         f0 = similar(u0)
         f(f0, u0, p, t0)
     else
-        f0 = f(u0, p, t0)
+        f0 = align_jet_container(u0, f(u0, p, t0))
     end
     u = TaylorDiff.make_seed(u0, f0, Val(1))
     for index in 2:P
@@ -154,7 +164,7 @@ function build_jet(
             fu = similar(u)
             f(fu, u, p, t)
         else
-            fu = f(u, p, t)
+            fu = align_jet_container(u, f(u, p, t))
         end
         d = TaylorDiff.get_coefficient(fu, index - 1) / index
         u = TaylorDiff.append_coefficient(u, d)
