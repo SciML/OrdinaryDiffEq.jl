@@ -373,7 +373,13 @@ function get_fresh_jacobian(integrator, cache::OrdinaryDiffEqCache)
         else
             zero(cache.J)
         end
-        calc_J!(Jfresh, integrator, cache)
+        pending_resize = sparse_jacobian_resize_pending(cache)
+        try
+            calc_J!(Jfresh, integrator, cache)
+        finally
+            # Preparing the diagnostic copy leaves the solver's Jacobian pending.
+            pending_resize && (cache.jac_config[1].resize_pending = true)
+        end
         Jfresh
     elseif SciMLBase.isinplace(integrator.sol.prob)
         nothing
@@ -908,7 +914,8 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
 
     # check if we need to update J or W
-    new_jac, new_W = do_newJW(integrator, alg, nlsolver, repeat_step, newJW)
+    new_jac, new_W = sparse_jacobian_resize_pending(lcache) ?
+        (true, true) : do_newJW(integrator, alg, nlsolver, repeat_step, newJW)
 
     if new_jac && isnewton(lcache)
         lcache.J_t = t
@@ -1096,7 +1103,7 @@ function _calc_rosenbrock_differentiation!(alg, integrator, cache, dtd1, dtgamma
     nlsolver = nothing
     # we need to skip calculating `J` and `W` when a step is repeated
     new_jac = new_W = false
-    if !repeat_step
+    if !repeat_step || sparse_jacobian_resize_pending(cache)
         jac_reuse = get_jac_reuse(cache)
         if isWmethod(alg) && jac_reuse !== nothing
             # W-methods with reuse enabled: use CVODE-inspired reuse logic
@@ -1120,7 +1127,7 @@ function _calc_rosenbrock_differentiation!(alg, integrator, cache, dtd1, dtgamma
         end
     end
     # If the Jacobian is not updated, we won't have to update ∂/∂t either.
-    _calc_tderivative!(alg, integrator, cache, dtd1, repeat_step || !new_jac)
+    _calc_tderivative!(alg, integrator, cache, dtd1, !new_jac)
     return new_W
 end
 
@@ -1621,6 +1628,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
             cache.J = if is_sparse(cache.J) && isdefined(cache, :jac_config) &&
                     cache.jac_config !== nothing && alg_autodiff(alg) isa AutoSparse &&
                     cache.jac_config[1] !== nothing &&
+                    !sparse_jacobian_resize_pending(cache) &&
                     size(sparsity_pattern(cache.jac_config[1])) == (i, i)
                 convert.(eltype(cache.J), sparsity_pattern(cache.jac_config[1]))
             else
