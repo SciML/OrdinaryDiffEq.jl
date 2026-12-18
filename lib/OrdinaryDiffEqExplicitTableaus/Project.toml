@@ -26,7 +26,7 @@ OrdinaryDiffEqLowOrderRK = {path = "../OrdinaryDiffEqLowOrderRK"}
 
 [compat]
 SciMLTesting = "2.8"
-DiffEqBase = "7"
+DiffEqBase = "7.5"
 DiffEqDevTools = "3"
 ODEProblemLibrary = "1"
 OrdinaryDiffEq = "7"
