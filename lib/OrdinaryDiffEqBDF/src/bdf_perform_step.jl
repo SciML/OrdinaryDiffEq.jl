@@ -1485,9 +1485,15 @@ function perform_step!(
         end
     end
 
-    terkp1 = (u - u₀)
-    for j in 1:(k + 1)
-        terkp1 *= j * dt / (tdt - ts[j])
+    startup = integrator.opts.adaptive && iters_from_event == 0 && mass_matrix === I
+    if startup
+        # With no history, use the implicit/explicit Euler difference for the BDF1 LTE.
+        terkp1 = @.. broadcast = false u - uprev - dt * integrator.fsalfirst
+    else
+        terkp1 = u - u₀
+        for j in 1:(k + 1)
+            terkp1 *= j * dt / (tdt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)
@@ -1505,15 +1511,19 @@ function perform_step!(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        eest = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, eest)
 
-        terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
-
-        atmp = calculate_residuals(
-            terk, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.internalnorm, t
-        )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        if startup
+            cache.terk = 2 * eest
+        else
+            terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
+            atmp = calculate_residuals(
+                terk, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            cache.terk = integrator.opts.internalnorm(atmp, t)
+        end
 
         if k > 1
             terkm1 = estimate_terk(integrator, cache, k, Val(max_order), u)
@@ -1724,9 +1734,14 @@ function perform_step!(
     end
 
     #for terkp1, we could use corrector and predictor to make an estimation.
-    @.. broadcast = false terkp1_tmp = (u - u₀)
-    for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
+    startup = integrator.opts.adaptive && cache.iters_from_event == 0 && mass_matrix === I
+    if startup
+        @.. broadcast = false terkp1_tmp = u - uprev - dt * integrator.fsalfirst
+    else
+        @.. broadcast = false terkp1_tmp = u - u₀
+        for j in 1:(k + 1)
+            @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
+        end
     end
 
     lte = -1 / (1 + k)
@@ -1744,13 +1759,18 @@ function perform_step!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
-        estimate_terk!(integrator, cache, k + 1, Val(max_order))
-        calculate_residuals!(
-            atmp, terk_tmp, uprev, u, abstol, reltol,
-            internalnorm, t
-        )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        eest = internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, eest)
+        if startup
+            cache.terk = 2 * eest
+        else
+            estimate_terk!(integrator, cache, k + 1, Val(max_order))
+            calculate_residuals!(
+                atmp, terk_tmp, uprev, u, abstol, reltol,
+                internalnorm, t
+            )
+            cache.terk = internalnorm(atmp, t)
+        end
 
         if k > 1
             estimate_terk!(integrator, cache, k, Val(max_order))

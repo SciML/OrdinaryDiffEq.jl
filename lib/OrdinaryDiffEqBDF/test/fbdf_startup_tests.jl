@@ -94,6 +94,24 @@ end
     end
 end
 
+@testset "FBDF first step without history" begin
+    abstol, reltol = 1.0e-8, 1.0e-6
+    h = sqrt(0.01 * (abstol + reltol))
+    for t0 in (0.0, 1.0), iip in (false, true)
+        @testset "t0=$t0 iip=$iip" begin
+            prob = startup_problem((u, t) -> -u, 1.0, (t0, t0 + 1), iip)
+            integ = init(prob, FBDF(); abstol, reltol)
+            @test integ.dt ≈ h rtol = 100eps()
+            step!(integ)
+            @test integ.stats.nreject == 0
+            @test integ.t ≈ t0 + h rtol = 100eps()
+            @test state_value(integ.u) ≈ inv(1 + h) rtol = 100eps()
+            defect = h^2 / (2 * (1 + h) * (abstol + reltol))
+            @test OrdinaryDiffEqCore.get_EEst(integ) ≈ defect rtol = 1.0e-6
+        end
+    end
+end
+
 @testset "FBDF SDIRK startup" begin
     for iip in (false, true)
         @testset "iip=$iip" begin
