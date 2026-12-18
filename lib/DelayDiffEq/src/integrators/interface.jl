@@ -230,7 +230,7 @@ function SciMLBase.derivative_discontinuity!(integrator::DDEIntegrator, bool::Bo
     # See ODEIntegrator counterpart: plain assignment; the order-independent merge
     # lives in apply_callback! / apply_discrete_callback!.
     integrator.derivative_discontinuity = bool
-    return
+    return bool
 end
 
 # return next integration time step
@@ -693,7 +693,7 @@ end
 
 @inline function DiffEqBase.get_du!(out, integrator::DDEIntegrator)
     out .= integrator.fsallast
-    return
+    return out
 end
 
 SciMLBase.has_stats(::DDEIntegrator) = true
