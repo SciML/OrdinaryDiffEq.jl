@@ -218,14 +218,12 @@ struct MulOnlyPrec{V}
 end
 LinearAlgebra.mul!(y::AbstractVector, P::MulOnlyPrec, x::AbstractVector) = (y .= P.d .* x; y)
 @testset "Matrix-free DAE solve with an ldiv = false preconditioner" begin
-    prob = DAEProblem(decay!, -ones(2), ones(2), (0.0, 1.0))
-    linsolve = KrylovJL_GMRES(;
-        precs = Returns((MulOnlyPrec(fill(0.5, 2)), I)), ldiv = false,
-        warm_start = LinearSolve.WarmStart.None
-    )
+    F! = (r, du, u, p, t) -> (r[1] = du[1] + u[1]^2; nothing)
+    prob = DAEProblem(F!, [-1.0], [1.0], (0.0, 1.0))
+    linsolve = KrylovJL_GMRES(; precs = Returns((MulOnlyPrec([0.5]), I)), ldiv = false)
     sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = 1.0e-8)
     @test successful_retcode(sol)
-    @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
+    @test sol.u[end] ≈ [0.5] rtol = 1.0e-5
 end
 
 # `precs` is first built when the integrator is initialized, before any Newton iterate: the
@@ -241,6 +239,7 @@ end
     )
     @test successful_retcode(sol)
     @test sol.u[end] ≈ [2.0] rtol = 1.0e-6
+
 end
 
 # Issue #1673's Robertson DAE.
