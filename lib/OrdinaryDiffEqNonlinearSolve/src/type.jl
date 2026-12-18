@@ -158,10 +158,12 @@ possible) to solve `g(z) = 0`.
   - `relax`: optional damping parameter in `[0, 1)` or, for in-place problems, a
     callable line search `search(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)` returning
     `(step_size, merit)`. Here `ϕ` gives the scaled residual norm and `α0` is the full
-    step factor. A finite full trial already evaluated by the search can replace the
-    selected trial if its merit is lower or the reported merit is nonfinite. Equal
-    merits preserve the selected step. Return `nothing` as the merit to use the
-    step selected by the search.
+    step factor. When `merit` is a real number without a resolvable decrease below
+    `ϕ0`, or is nonfinite, the full step `α0` is used to avoid false convergence.
+    Otherwise a finite full trial already evaluated by the search replaces the
+    selected trial only if its merit is strictly lower. Equal merits preserve the
+    selected step. Return `nothing` as the merit to use the step selected by the
+    search.
   - `predictor`: optional callable seeding each stage solve, `predictor(uprev, p, t, dt)`
     out of place and `predictor(upred, uprev, p, t, dt)` in place, returning a guess
     for the stage value at stage time `t`. Applied to every implicit stage of any

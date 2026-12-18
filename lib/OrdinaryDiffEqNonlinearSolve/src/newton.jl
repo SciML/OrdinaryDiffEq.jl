@@ -1045,10 +1045,10 @@ function relax!(
         (; uprev, t, p, dt, opts, isdae) = integrator
         (; z, tmp, ztmp, γ, iter, α, cache, method) = nlsolver
         (; ustep, atmp, tstep, k, invγdt) = cache
+        _uprev = isdae ? get_dae_uprev(integrator, uprev) : uprev
         function resid(z)
             # recompute residual (rhs)
             if isdae
-                _uprev = get_dae_uprev(integrator, uprev)
                 b, ustep2 = _compute_rhs!(
                     tmp, ztmp, ustep, α, tstep, k, invγdt, p, _uprev, f::TF, z
                 )
@@ -1064,15 +1064,21 @@ function relax!(
             ndz = opts.internalnorm(atmp, t)
             return ndz
         end
+        # A step within the relative precision of `z` leaves nothing to search.
+        mapreduce(
+            (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
+        ) && return dz
         α0 = one(eltype(ustep))
-        full_merit = Ref{Any}(nothing)
+        local z0 = @.. atmp = nlsolver.z - dz * zero(α0)
+        ϕ0 = resid(z0)
+        full_merit = Ref{Union{Nothing, typeof(ϕ0)}}(nothing)
         function ϕ(α)
             local z = @.. atmp = nlsolver.z - dz * α
-            merit = resid(z)
+            trial_merit = resid(z)
             if α == α0
-                full_merit[] = merit
+                full_merit[] = trial_merit
             end
-            return merit
+            return trial_merit
         end
         function dϕ(α)
             ϵ = sqrt(eps())
@@ -1085,26 +1091,25 @@ function relax!(
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
-        # A step within the relative precision of `z` leaves nothing to search.
-        mapreduce(
-            (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
-        ) && return dz
-        ϕ0 = ϕ(zero(α0))
         # `W * dz` is the stage residual, so moving along the Newton step shrinks the residual
         # in proportion and the slope of its norm is `-ϕ0`. A finite difference cannot measure
         # it near the root, where the probe moves `z` by less than its rounding error.
         step_size, merit = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
-        full = full_merit[]
         # A vanishing step without a resolvable decrease can look converged.
-        if full isa Real && isfinite(full) && merit isa Real && full != merit &&
-                (!isfinite(merit) || full < merit || merit >= (1 - sqrt(eps(one(ϕ0)))) * ϕ0)
-            step_size = α0
+        if merit isa Real
+            if !(merit < (1 - sqrt(eps(one(ϕ0)))) * ϕ0)
+                step_size = α0
+            else
+                full = full_merit[]
+                if full isa Real && isfinite(full) && full < merit
+                    step_size = α0
+                end
+            end
         end
         @.. dz = dz * step_size
 
         # The Newton convergence norm scales the correction at the current iterate.
         if isdae
-            _uprev = get_dae_uprev(integrator, uprev)
             @.. ustep = _uprev + z
         else
             compute_ustep!(ustep, tmp, γ, z, method)

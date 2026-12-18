@@ -2,8 +2,8 @@ using Test
 using LineSearches: BackTracking
 using OrdinaryDiffEqBDF: DImplicitEuler
 using OrdinaryDiffEqNonlinearSolve: NLNewton
-using OrdinaryDiffEqSDIRK: ImplicitEuler, ODEProblem, DAEProblem, solve
-using SciMLBase: successful_retcode
+using OrdinaryDiffEqSDIRK: ImplicitEuler, TRBDF2, ODEProblem, DAEProblem, solve
+using SciMLBase: ReturnCode, successful_retcode
 
 @testset "Newton line search" begin
     @testset "Rejected full trial does not cause false convergence" begin
@@ -66,6 +66,45 @@ using SciMLBase: successful_retcode
         @test successful_retcode(sol)
         @test sol.t[end] == 1.0
         @test only(sol.u[end]) ≈ 0.5
+    end
+
+    @testset "Vanishing step without a decrease does not cause false convergence" begin
+        f!(du, u, p, t) = (du[1] = u[1]^2)
+        prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+        function search(ϕ, dϕ, ϕdϕ, initial_step, ϕ0, dϕ0)
+            return 1.0e-16, ϕ0
+        end
+
+        sol = solve(
+            prob, ImplicitEuler(; nlsolve = NLNewton(; relax = search));
+            dt = 1.0, adaptive = false
+        )
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    @testset "Domain barrier does not cause false convergence" begin
+        function rhs!(du, u, p, t)
+            if u[1] < 0.0
+                du[1] = NaN
+                return nothing
+            end
+            du[1] = t < 0.05 ? 54.1421356 * (u[1] - 0.5) : -50.0 * (u[1] - 0.8)
+            return nothing
+        end
+        prob = ODEProblem(rhs!, [0.5], (0.0, 0.1))
+        reference = solve(prob, TRBDF2(); dt = 1.0e-4, adaptive = false)
+        sol = solve(
+            prob, TRBDF2(nlsolve = NLNewton(relax = BackTracking()));
+            dt = 0.1, adaptive = true, reltol = 1.0e-4, abstol = 1.0e-6
+        )
+        @test successful_retcode(sol)
+        @test only(sol.u[end]) ≈ only(reference.u[end]) atol = 1.0e-2
+
+        fixed = solve(
+            prob, ImplicitEuler(nlsolve = NLNewton(relax = BackTracking()));
+            dt = 0.1, adaptive = false, reltol = 1.0e-4, abstol = 1.0e-6
+        )
+        @test fixed.retcode == ReturnCode.ConvergenceFailure
     end
 
     @testset "Nonfinite full trial permits damping" begin
