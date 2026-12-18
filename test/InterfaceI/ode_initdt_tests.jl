@@ -73,7 +73,7 @@ using StaticArrays: SA, SMatrix
 let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1.0]
     for alg in (Rodas5P(), Rosenbrock23())
         ref = init(ODEProblem((u, p, t) -> -u / 2, u0, (0.0, 1.0)), alg).dt
-        for M in (Matrix(2.0I, 2, 2), Diagonal([2.0, 2.0]), MatrixOperator(Matrix(2.0I, 2, 2))),
+        for M in (Matrix(2.0I, 2, 2), Diagonal([2.0, 2.0]), 2.0I, MatrixOperator(Matrix(2.0I, 2, 2))),
                 fun in (f!, f)
             integ = init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), alg)
             @test integ.dt ≈ ref
@@ -104,6 +104,36 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
     for linsolve in (LUFactorization(), KrylovJL_GMRES(), KLUFactorization())
         @test init(prob_M, Rodas5P(; linsolve)).dt ≈ ref rtol = 1.0e-6
     end
+
+    # If `linsolve` fails only for the second solve, `lu` is used for it
+    M = [1.0 0.1; 0.0 2.0]
+    mass_solves = Ref(0)
+    linsolve = LinearSolveFunction(
+        (A, b, u, p, newA, Pl, Pr, solverdata; kwargs...) -> begin
+            if A isa AbstractMatrix && A == M
+                mass_solves[] += 1
+                mass_solves[] == 2 && error("second solve with the mass matrix fails")
+            end
+            copyto!(u, A \ b)
+        end
+    )
+    prob_M = ODEProblem(
+        ODEFunction((du, u, p, t) -> (du .= (-u[1], -u[2] + t); nothing); mass_matrix = M),
+        [1.0, 0.0], (0.0, 1.0)
+    )
+    @test init(prob_M, Rodas5P(; linsolve)).dt ≈ init(prob_M, Rodas5P()).dt
+    @test mass_solves[] == 2
+
+    # A Float64 M with Float32 states must not change the buffer type `f` is called with
+    f32! = (du::Vector{Float32}, u, p, t) -> (du .= -u; nothing)
+    jac32! = (J, u, p, t) -> (copyto!(J, -I(2)); nothing)
+    prob32 = ODEProblem(
+        ODEFunction(f32!; mass_matrix = [2.0 0.0; 0.0 2.0], jac = jac32!),
+        Float32[1, 2], (0.0f0, 1.0f0)
+    )
+    sol = solve(prob32, Rodas5P(autodiff = AutoFiniteDiff()); reltol = 1.0f-6, abstol = 1.0f-7)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ exp(-0.5f0) .* Float32[1, 2] rtol = 1.0f-5
 
     # Matrix-shaped state: M acts on vec(u)
     U0 = [1.0 2.0; 3.0 4.0]
