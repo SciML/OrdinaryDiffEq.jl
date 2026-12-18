@@ -228,6 +228,21 @@ LinearAlgebra.mul!(y::AbstractVector, P::MulOnlyPrec, x::AbstractVector) = (y .=
     @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
 end
 
+# `precs` is first built when the integrator is initialized, before any Newton iterate: the
+# operator is then linearized at the supplied `du0`, where `F` is defined. DNordsieckBDF's
+# predictor starts Newton at `du0`; DFBDF's starts at `du = 0`, outside the domain of `F`.
+@testset "Matrix-free DAE precs applied at initialization" begin
+    F! = (r, du, u, p, t) -> (r[1] = log(du[1] - 0.5) - log(0.5); nothing)
+    prob = DAEProblem(F!, [1.0], [1.0], (0.0, 1.0))
+    precs = (A, p) -> (Diagonal(mul!(zeros(1), A, ones(1))), I)
+    sol = solve(
+        prob, DNordsieckBDF(; linsolve = KrylovJL_GMRES(; precs));
+        initializealg = SciMLBase.NoInit()
+    )
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ [2.0] rtol = 1.0e-6
+end
+
 # Issue #1673's Robertson DAE.
 function robertson!(r, du, u, p, t)
     r[1] = du[1] + 0.04u[1] - 1.0e4 * u[2] * u[3]

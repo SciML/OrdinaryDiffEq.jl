@@ -454,7 +454,7 @@ is_split_W(W) = W isa WOperator && W.J isa AbstractMatrix
 """
     build_nlsolver(alg, [nlalg,] u, uprev, p, t, dt, f, rate_prototype,
                    uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, γ, c, [α,]
-                   iip, verbose) -> AbstractNLSolver
+                   iip, verbose; du0 = nothing) -> AbstractNLSolver
 
 Construct the nonlinear solver used by an implicit integrator algorithm.
 
@@ -476,6 +476,8 @@ Construct the nonlinear solver used by an implicit integrator algorithm.
   - `iip`: `Val(true)` for an in-place problem and `Val(false)` for an
     out-of-place problem.
   - `verbose`: the integrator's differential-equation verbosity configuration.
+  - `du0`: for an in-place DAE, the initial derivative. A matrix-free Newton matrix is
+    linearized at `(du0, u)` before the linear solver builds its preconditioners.
 
 # Returns
 
@@ -510,12 +512,12 @@ function build_nlsolver(
         ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits},
         ::Type{tTypeNoUnits}, γ, c,
-        iip, verbose
+        iip, verbose; kwargs...
     ) where {F, uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits,
-        tTypeNoUnits, γ, c, 1, iip, verbose
+        tTypeNoUnits, γ, c, 1, iip, verbose; kwargs...
     )
 end
 
@@ -524,11 +526,11 @@ function build_nlsolver(
         ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits},
         ::Type{tTypeNoUnits}, γ, c, α,
-        iip, verbose
+        iip, verbose; kwargs...
     ) where {F, uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return build_nlsolver(
         alg, alg.nlsolve, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
-        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose
+        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose; kwargs...
     )
 end
 
@@ -815,7 +817,7 @@ function build_nlsolver(
         f::F, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits},
         γ, c, α,
-        ::Val{true}, verbose
+        ::Val{true}, verbose; du0 = nothing
     ) where {
         F, uEltypeNoUnits, uBottomEltypeNoUnits,
         tTypeNoUnits,
@@ -1013,6 +1015,8 @@ function build_nlsolver(
             end
             # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
             matrix_free_dae = isdae && J isa AbstractSciMLOperator
+            # `init` builds `precs`, which may apply `W`, before any Newton iterate exists.
+            matrix_free_dae && du0 !== nothing && update_coefficients!(W, u, p, t; du = du0)
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,
