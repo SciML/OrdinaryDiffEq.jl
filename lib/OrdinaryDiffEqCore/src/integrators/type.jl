@@ -120,6 +120,12 @@ function DEOptions{
     )
 end
 
+mutable struct RestartBuffers{U}
+    states::Vector{U}
+    parameters::Vector{Array}
+    used::Int
+end
+
 """
     ODEIntegrator
 
@@ -157,7 +163,7 @@ mutable struct ODEIntegrator{
         uType, duType, tType, pType, eigenType, tdirType,
         ksEltype, SolType, F, CacheType, O, FSALType, EventErrorType,
         CallbackCacheType, IA, DV, CC, RNGType, WType, PType, SqdtType,
-        NoiseType, CType, RCType,
+        NoiseType, CType, RCType, RestartType,
     } <:
     SciMLBase.AbstractODEIntegrator{algType, IIP, uType, tType}
     sol::SolType
@@ -173,7 +179,7 @@ mutable struct ODEIntegrator{
     duprev::duType
     tprev::tType
     tspan_end::tType
-    saveat_active::Any
+    saveat_allows_endpoint::Bool
     alg::algType
     dtcache::tType
     dtchangeable::Bool
@@ -223,4 +229,5 @@ mutable struct ODEIntegrator{
     noise::NoiseType
     c::CType
     rate_constants::RCType
+    restart_buffers::RestartType
 end
