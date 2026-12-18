@@ -2654,8 +2654,8 @@ function SSPSDIRK2ESDIRKIMEXTableau(T, T2)
     Ai[2, 1] = convert(T, 1 // 2)
     Ai[2, 2] = γT
     bi = T[convert(T, 1 // 2), convert(T, 1 // 2)]
-    c = T2[one(T2), one(T2)]
     c2 = convert(T2, 3 // 4)
+    c = T2[γ, c2]
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, true, Int[], γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
