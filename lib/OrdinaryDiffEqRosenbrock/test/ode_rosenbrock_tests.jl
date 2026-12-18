@@ -374,6 +374,8 @@ end
         sim = test_convergence((1 / 2) .^ (8:-1:5), prob, Rosenbrock32())
         @test sim.𝒪est[:final] ≈ 3 atol = 0.2
         sol = solve(prob, Rosenbrock23(); abstol = 1.0e-6, reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == prob.tspan[end]
         @test length(sol.t) < 60
     end
 end
