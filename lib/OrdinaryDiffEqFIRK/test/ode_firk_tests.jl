@@ -589,6 +589,29 @@ end
     end
 end
 
+@testset "FIRK stage recomputation reports a singular solve" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage, options) in (
+            (RadauIIA3, 1, (;)),
+            (RadauIIA5, 2, (;)),
+            (RadauIIA9, 3, (;)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5, threading = OrdinaryDiffEqCore.BaseThreads())),
+        )
+        linsolve = FailNthLdiv(0; singular_at = 100)
+        integrator = init(prob, solver(; linsolve, options...); adaptive = false, dt = 0.1)
+        step!(integrator)
+        @test !integrator.force_stepfail
+        @test !integrator.singular_stepfail
+
+        linsolve.calls[] = linsolve.singular_at - stage
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
+    end
+end
+
 @testset "Singular mass-matrix DAE surfaces ReturnCode.Singular in FIRK" begin
     M_sing = Diagonal([1.0, 0.0])
     sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
@@ -608,5 +631,12 @@ end
             kw in ((;), (; adaptive = false, dt = 0.1))
         sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
         @test sol.retcode === ReturnCode.Singular
+    end
+
+    for solver in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau)
+        integrator = init(prob_oop, solver(); dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit())
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
     end
 end

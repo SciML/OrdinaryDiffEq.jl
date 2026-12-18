@@ -957,7 +957,7 @@ function _ode_addsteps!(
 end
 
 function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
-    (; t, dt, uprev, u, f, p, fsallast, fslafirst, k) = integrator
+    (; t, dt, uprev, u, f, p, fsallast, k) = integrator
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
         T33, T34, T35, T41, T42, T43, T44, T45, T51,
@@ -1297,7 +1297,7 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
     return
 end
 
-function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_step = false)
+function _ode_addsteps!(integrator, cache::AdaptiveRadauConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p, k) = integrator
     (; tabs, num_stages, index) = cache
     tab = tabs[index]
