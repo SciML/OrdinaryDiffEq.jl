@@ -1399,7 +1399,7 @@ function _wp_points(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = 
     errs = getproperty(wp.errors, metric)
     pts = [
         (log10(e), log10(t)) for (e, t) in zip(errs, wp.times)
-            if !isnan(e) && !isnan(t) && e > 0 && t > 0
+            if isfinite(e) && isfinite(t) && e > 0 && t > 0
     ]
     return sort!(pts; by = first)
 end
@@ -1415,7 +1415,7 @@ end
     wp_area(wp::WorkPrecision) -> Float64
 
 Trapezoidal area under the log₁₀(time)-vs-log₁₀(error) curve of `wp`, using the
-tolerances that produced a usable (positive, non-`NaN`) error and time. Lower is
+tolerances that produced a usable (positive, finite) error and time. Lower is
 better. Returns `Inf` when fewer than two such points exist.
 
 The area grows with the width of the error range covered, so it only compares methods

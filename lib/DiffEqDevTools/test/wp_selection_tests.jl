@@ -150,3 +150,40 @@ end
         @test ad_set.setups[2][:alg].autodiff isa AutoFiniteDiff
     end
 end
+
+
+@testset "wp_area ignores non-finite errors" begin
+    using StructArrays: StructArray
+    prob_inf = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    wp_fin = WorkPrecision(
+        prob_inf,
+        [1.0e-5, 1.0e-7],
+        [1.0e-5, 1.0e-7],
+        StructArray((final = [1.0e-5, 1.0e-7],)),
+        [0.01, 0.1],
+        nothing,
+        nothing,
+        "FiniteControl",
+        :final,
+        2,
+        Symbol[],
+    )
+    wp_inf = WorkPrecision(
+        prob_inf,
+        [1.0e-3, 1.0e-5, 1.0e-7],
+        [1.0e-3, 1.0e-5, 1.0e-7],
+        StructArray((final = [Inf, 1.0e-5, 1.0e-7],)),
+        [0.001, 0.01, 0.1],
+        nothing,
+        nothing,
+        "WithInf",
+        :final,
+        3,
+        Symbol[],
+    )
+    a_fin = wp_area(wp_fin)
+    a_inf = wp_area(wp_inf)
+    @test isfinite(a_fin)
+    @test isfinite(a_inf)
+    @test a_inf == a_fin
+end
