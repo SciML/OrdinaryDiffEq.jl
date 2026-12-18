@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
-using SciMLBase: AutoDespecialize, DAEFunction, DAEProblem, successful_retcode
+using SciMLBase: AutoDespecialize, DAEFunction, DAEProblem, NoInit, successful_retcode
+using ForwardDiff
 import DifferentiationInterface as DI
 
 afd_cs3 = AutoForwardDiff(chunksize = 3)
@@ -113,4 +114,60 @@ end
         sum(sum, sol.u)
     end
     @test DI.gradient(f_loss, AutoForwardDiff(), [0.04, 3.0e7, 1.0e4]) ≈ [0, 0, 0] atol = 1.0e-8
+end
+
+# Semi-explicit index-1 DAE from the issue report:
+#   du1 + p*u1 = 0,  u1 + u2 = 1
+# so u1(t) = u0_1*exp(-p*t) and u2 = 1 - u1. The algebraic initial value does
+# not appear once the constraint holds. At t = 0.25 and p = 0.5 the reported
+# Jacobian, printed to four digits, is [0.8825 0 -0.2206; -0.8825 0 0.2206].
+# `atol` is half a unit in that last digit. The endpoint is printed to six
+# digits, so its `atol` is half a unit in that digit. `e/4` is `0.25*exp(-p*t)`.
+@testset "DABDF2 ForwardDiff Jacobian on an index-1 DAE" begin
+    e = exp(-0.125)
+    J_ref = [e 0.0 -e / 4; -e 0.0 e / 4]
+    endpoint = [e, 1 - e]
+
+    function dabdf2_residual!(res, du, u, p, t)
+        res[1] = du[1] + p[1] * u[1]
+        res[2] = u[1] + u[2] - 1
+        return nothing
+    end
+    function dabdf2_residual(du, u, p, t)
+        res = similar(u, promote_type(eltype(du), eltype(u), typeof(t)))
+        dabdf2_residual!(res, du, u, p, t)
+        return res
+    end
+
+    # The report also fails for a nonzero algebraic start. The same closed
+    # form gives u1(t) = u0_1*exp(-p*t), so the p-column scales with u0_1.
+    cases = (
+        (
+            label = "zero algebraic start", du0 = [-0.5, 0.0], u0 = [1.0, 0.0],
+            J_ref = J_ref, endpoint = endpoint,
+        ),
+        (
+            label = "nonzero algebraic start", du0 = [-0.25, 0.0], u0 = [0.5, 0.5],
+            J_ref = [e 0.0 -e / 8; -e 0.0 e / 8],
+            endpoint = [0.5 * e, 1 - 0.5 * e],
+        ),
+    )
+    for (label, f) in (("iip", dabdf2_residual!), ("oop", dabdf2_residual)), case in cases
+        @testset "$label, $(case.label)" begin
+            prob = DAEProblem(
+                f, case.du0, case.u0, (0.0, 0.25), [0.5];
+                differential_vars = [true, false], initializealg = NoInit(),
+                abstol = 1.0e-10, reltol = 1.0e-10,
+            )
+            x0 = [case.u0[1], case.u0[2], 0.5]
+            final(x) = solve(
+                prob, DABDF2(); u0 = x[1:2], p = x[3:3], save_everystep = false
+            ).u[end]
+            J = ForwardDiff.jacobian(final, x0)
+            @test J ≈ case.J_ref atol = 5.0e-5
+            sol = solve(prob, DABDF2())
+            @test successful_retcode(sol)
+            @test sol.u[end] ≈ case.endpoint atol = 5.0e-7
+        end
+    end
 end
