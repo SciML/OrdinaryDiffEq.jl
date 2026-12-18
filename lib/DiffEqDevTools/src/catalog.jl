@@ -6,9 +6,16 @@ const _CATALOG_PROVIDERS = Dict{Symbol, Function}()
         domains = (:nonstiff,), coverage = :recommended, roles = (), tags = (),
         applicable = nothing, solve_kwargs = NamedTuple(), supports_dense = true,
         supports_inplace = true, supports_static = false, supports_autodiff = false,
-        supports_mass_matrix = true, unavailable_reason = nothing)
+        supports_mass_matrix = true, supports_differential_vars_dense = true,
+        unavailable_reason = nothing)
 
 Specification for a benchmarkable solver configuration in an [`AlgorithmCatalog`](@ref).
+
+Set `supports_mass_matrix = false` to exclude the specification from both endpoint and dense
+lanes on problems with a non-identity mass matrix. Set `supports_differential_vars_dense = false`
+when the algorithm's dense interpolant requires `differential_vars::Nothing` (so it should be
+skipped in `:dense_output` lanes on explicit `AbstractMatrix` mass matrices while remaining
+eligible for `:endpoint` lanes on explicit identity matrices).
 """
 struct AlgorithmSpec
     id::Symbol
@@ -27,6 +34,7 @@ struct AlgorithmSpec
     supports_static::Bool
     supports_autodiff::Bool
     supports_mass_matrix::Bool
+    supports_differential_vars_dense::Bool
     unavailable_reason::Union{Nothing, String}
 end
 
@@ -47,6 +55,7 @@ function AlgorithmSpec(;
         supports_static::Bool = false,
         supports_autodiff::Bool = false,
         supports_mass_matrix::Bool = true,
+        supports_differential_vars_dense::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
@@ -70,6 +79,7 @@ function AlgorithmSpec(;
         supports_static,
         supports_autodiff,
         supports_mass_matrix,
+        supports_differential_vars_dense,
         reason,
     )
 end
@@ -461,10 +471,25 @@ function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
     return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
 end
 
+const _DIFF_VARS_INCOMPATIBLE_DENSE_MODULES = Set{Symbol}(
+    (
+        :OrdinaryDiffEqFunctionMap,
+        :OrdinaryDiffEqHighOrderRK,
+        :OrdinaryDiffEqLowOrderRK,
+        :OrdinaryDiffEqRKN,
+        :OrdinaryDiffEqSSPRK,
+        :OrdinaryDiffEqTsit5,
+        :OrdinaryDiffEqVerner,
+    )
+)
+
 function _spec_from_scimlbase(T, entry)
     provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
     supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
     solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
+    owner_mod = nameof(parentmodule(_unwrap_unionall(T)))
+    supports_diff_vars_dense = (entry.mass_matrix === true) ||
+        !(owner_mod in _DIFF_VARS_INCOMPATIBLE_DENSE_MODULES)
     return AlgorithmSpec(
         id = entry.id,
         name = entry.name,
@@ -482,6 +507,7 @@ function _spec_from_scimlbase(T, entry)
         supports_static = entry.static,
         supports_autodiff = supports_autodiff,
         supports_mass_matrix = (entry.mass_matrix === true),
+        supports_differential_vars_dense = supports_diff_vars_dense,
     )
 end
 

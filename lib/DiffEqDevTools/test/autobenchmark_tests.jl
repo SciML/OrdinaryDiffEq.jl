@@ -936,3 +936,82 @@ end
     ).fingerprint
     @test fp_a != fp_b
 end
+
+
+@testset "Astra 6.3 round-3 regressions: VCABM/SDC dense on explicit identity & custom supports_mass_matrix=false" begin
+    using LinearAlgebra: Diagonal, I
+    using OrdinaryDiffEqAdamsBashforthMoulton: VCABM
+    using OrdinaryDiffEqSDC: SDC
+    using SciMLLogging: None
+
+    # 1. VCABM and SDC dense interpolants accept differential_vars::BitVector on Diagonal(ones(2))
+    #    while Tsit5 remains skipped in dense lanes.
+    f_decay! = (du, u, p, t) -> (du .= -u; nothing)
+    ana_decay = (u0, p, t) -> u0 .* exp(-t)
+    p_diag_id = ODEProblem(ODEFunction(f_decay!; mass_matrix = Diagonal(ones(2)), analytic = ana_decay), [1.0, 2.0], (0.0, 1.0))
+    p_unif_id = ODEProblem(ODEFunction(f_decay!; mass_matrix = I, analytic = ana_decay), [1.0, 2.0], (0.0, 1.0))
+
+    full_cat = default_catalog(; env = @__MODULE__)
+    vcabm_sdc_cat = AlgorithmCatalog(
+        [s for s in full_cat.specs if s.id in (:vcabm, :sdc_fe_4_4, :sdc_fe_4_7, :tsit5)]
+    )
+    prof_dense_sdc = NonstiffODE(
+        coverage = :comprehensive,
+        include_sdc = true,
+        outputs = (:dense,),
+        external = :none,
+        abstols = [1.0e-6],
+        reltols = [1.0e-6],
+        numruns = 1,
+    )
+    rep_diag_sdc = autobenchmark(p_diag_id, prof_dense_sdc; catalog = vcabm_sdc_cat, env = @__MODULE__, verbose = None())
+    rep_unif_sdc = autobenchmark(p_unif_id, prof_dense_sdc; catalog = vcabm_sdc_cat, env = @__MODULE__, verbose = None())
+    @test rep_diag_sdc.lane_order == [:dense_output]
+    @test isempty(rep_diag_sdc.failures)
+    diag_dense_ids = Set(rep_diag_sdc.plan.lanes[1].spec_ids)
+    @test :vcabm in diag_dense_ids
+    @test :sdc_fe_4_4 in diag_dense_ids
+    @test :sdc_fe_4_7 in diag_dense_ids
+    @test !(:tsit5 in diag_dense_ids)
+    for nm in ("VCABM", "SDC-FE (4 nodes, 4 sweeps)", "SDC-FE (4 nodes, 7 sweeps)")
+        wp_d = only([wp for wp in rep_diag_sdc.dense_output.wps if wp.name == nm])
+        wp_u = only([wp for wp in rep_unif_sdc.dense_output.wps if wp.name == nm])
+        @test isfinite(wp_d.errors.L2[1]) && wp_d.errors.L2[1] < 1.0e-3
+        @test isapprox(wp_d.errors.L2[1], wp_u.errors.L2[1]; rtol = 1.0e-6, atol = 1.0e-12)
+    end
+
+    # 2. Custom AlgorithmSpec declaring supports_mass_matrix = false is excluded on 2.0I and Diagonal([2.0, 2.0])
+    #    while remaining eligible on identity mass matrices.
+    custom_tsit = AlgorithmSpec(
+        id = :custom_tsit_no_mm,
+        name = "CustomTsitNoMM",
+        factory = (_ctx, _env) -> Tsit5(),
+        families = (:explicit_rk,),
+        provider = :custom,
+        domains = (:nonstiff,),
+        coverage = :core,
+        supports_dense = true,
+        supports_mass_matrix = false,
+    )
+    custom_cat = AlgorithmCatalog([custom_tsit])
+    prof_custom = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :available,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    for M_nonid in (2.0I, Diagonal([2.0, 2.0]))
+        p_nonid = ODEProblem(ODEFunction(f_decay!; mass_matrix = M_nonid), [1.0, 2.0], (0.0, 1.0))
+        ref_nonid = solve(p_nonid, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+        pl_nonid = benchmark_plan(p_nonid, prof_custom; reference = ref_nonid, catalog = custom_cat, env = @__MODULE__)
+        @test isempty(pl_nonid.lanes)
+        disp = only([d for d in pl_nonid.dispositions if d.spec_id === :custom_tsit_no_mm])
+        @test !disp.included
+        @test occursin("mass", lowercase(disp.reason))
+    end
+    pl_id_ok = benchmark_plan(p_unif_id, prof_custom; catalog = custom_cat, env = @__MODULE__)
+    @test length(pl_id_ok.lanes) == 1
+    @test pl_id_ok.lanes[1].spec_ids == [:custom_tsit_no_mm]
+end

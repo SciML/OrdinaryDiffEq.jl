@@ -298,7 +298,9 @@ Aggregate method performance across multiple [`BenchmarkReport`](@ref) results f
 Returns a sorted vector of `NamedTuple`s with fields
 `(; algorithm_id, algorithm_name, problems_run, wins, pareto_appearances, mean_rank,
 median_area, failure_count)`, keying configurations by `(algorithm_id, algorithm_name)` so
-distinct configurations sharing a display name are tracked separately.
+distinct configurations sharing a display name are tracked separately. `problems_run` counts
+distinct input reports (by position in `reports`, regardless of `problem_name` collisions)
+in which each configuration ran.
 """
 function summarize_reports(
         reports::AbstractVector{<:BenchmarkReport};
@@ -310,10 +312,9 @@ function summarize_reports(
     wins_by_cfg = Dict{Tuple{Symbol, String}, Int}()
     pareto_by_cfg = Dict{Tuple{Symbol, String}, Int}()
     fails_by_cfg = Dict{Tuple{Symbol, String}, Int}()
-    problems_by_cfg = Dict{Tuple{Symbol, String}, Set{String}}()
+    problems_by_cfg = Dict{Tuple{Symbol, String}, Set{Int}}()
 
-    for rep in reports
-        prob_name = rep.plan.problem_name
+    for (rep_idx, rep) in enumerate(reports)
         lanes_dict = getfield(rep, :lanes)
         if haskey(lanes_dict, lane)
             wp_set = lanes_dict[lane]
@@ -327,7 +328,7 @@ function summarize_reports(
 
             for r in ranked
                 cfg = get(id_by_idx, r.index, (Symbol(r.name), r.name))
-                push!(get!(problems_by_cfg, cfg, Set{String}()), prob_name)
+                push!(get!(problems_by_cfg, cfg, Set{Int}()), rep_idx)
                 push!(get!(ranks_by_cfg, cfg, Int[]), r.rank)
                 if isfinite(r.area)
                     push!(get!(areas_by_cfg, cfg, Float64[]), r.area)
@@ -346,7 +347,7 @@ function summarize_reports(
             cfg = (f.algorithm_id, f.algorithm_name)
             fails_by_cfg[cfg] = get(fails_by_cfg, cfg, 0) + 1
             get!(ranks_by_cfg, cfg, Int[])
-            get!(problems_by_cfg, cfg, Set{String}())
+            get!(problems_by_cfg, cfg, Set{Int}())
         end
     end
 
@@ -358,7 +359,7 @@ function summarize_reports(
             (
                 algorithm_id = cfg[1],
                 algorithm_name = cfg[2],
-                problems_run = length(get(problems_by_cfg, cfg, Set{String}())),
+                problems_run = length(get(problems_by_cfg, cfg, Set{Int}())),
                 wins = get(wins_by_cfg, cfg, 0),
                 pareto_appearances = get(pareto_by_cfg, cfg, 0),
                 mean_rank = isempty(rs) ? Inf : Float64(mean(rs)),

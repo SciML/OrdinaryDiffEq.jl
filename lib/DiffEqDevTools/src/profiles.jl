@@ -394,6 +394,9 @@ end
 function _evaluate_spec(spec::AlgorithmSpec, ctx::BenchmarkContext, env::Module, exclude_set::Set{Symbol})
     spec.id in exclude_set && return (false, "excluded by profile/caller")
     spec.unavailable_reason !== nothing && return (false, spec.unavailable_reason)
+    if !spec.supports_mass_matrix && ctx.has_mass_matrix
+        return (false, "$(spec.name) does not support non-identity mass matrices")
+    end
     if spec.applicable !== nothing
         res = spec.applicable(ctx, env)
         if res isa Tuple
@@ -661,6 +664,9 @@ function benchmark_plan(
     want_endpoint = :endpoint in profile.outputs || isempty(profile.outputs)
     want_dense = :dense in profile.outputs || :dense_output in profile.outputs ||
         :interpolation in profile.outputs
+    primary_has_mm = hasproperty(prob.f, :mass_matrix) && !_is_identity_mass_matrix(prob.f.mass_matrix)
+    static_has_mm = static_prob !== nothing && hasproperty(static_prob.f, :mass_matrix) &&
+        !_is_identity_mass_matrix(static_prob.f.mass_matrix)
     primary_explicit_mm = _has_explicit_matrix_mass_matrix(prob)
     static_explicit_mm = static_prob !== nothing && _has_explicit_matrix_mass_matrix(static_prob)
 
@@ -688,15 +694,17 @@ function benchmark_plan(
             continue
         end
 
-        run_primary = spec.supports_inplace || !ctx.isinplace
-        run_static = static_prob !== nothing && profile.include_static && spec.supports_static
+        run_primary = (spec.supports_inplace || !ctx.isinplace) &&
+            (!primary_has_mm || spec.supports_mass_matrix)
+        run_static = static_prob !== nothing && profile.include_static && spec.supports_static &&
+            (!static_has_mm || spec.supports_mass_matrix)
         run_primary_dense = run_primary && spec.supports_dense &&
-            (!primary_explicit_mm || spec.supports_mass_matrix)
+            (!primary_explicit_mm || spec.supports_differential_vars_dense)
         run_static_dense = run_static && spec.supports_dense &&
-            (!static_explicit_mm || spec.supports_mass_matrix)
+            (!static_explicit_mm || spec.supports_differential_vars_dense)
         explicit_mm_blocked_dense = spec.supports_dense && (
-            (run_primary && primary_explicit_mm && !spec.supports_mass_matrix) ||
-                (run_static && static_explicit_mm && !spec.supports_mass_matrix)
+            (run_primary && primary_explicit_mm && !spec.supports_differential_vars_dense) ||
+                (run_static && static_explicit_mm && !spec.supports_differential_vars_dense)
         )
         will_run_ep = want_endpoint && (run_primary || run_static)
         will_run_dense = want_dense && (run_primary_dense || run_static_dense)
@@ -711,7 +719,7 @@ function benchmark_plan(
             elseif !spec.supports_dense
                 "dense_output lane skipped: specification marks supports_dense = false"
             else
-                "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with non-mass-matrix dense interpolants"
+                "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with this solver's dense interpolant"
             end
             disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, skip_reason)
             push!(dispositions, disp)
@@ -767,7 +775,7 @@ function benchmark_plan(
                     skipped,
                     CandidateDisposition(
                         spec.id, spec.name, spec.provider, false,
-                        "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with non-mass-matrix dense interpolants"
+                        "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with this solver's dense interpolant"
                     ),
                 )
             end

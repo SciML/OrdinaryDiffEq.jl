@@ -609,3 +609,122 @@ end
     @test length(df_rev.resolved_failures) == 1
     @test occursin("multiplicity", string(@doc diff_reports))
 end
+
+
+@testset "Astra 6.3 round-3 regressions: failure variant attribution, report-index summary & dt_convergence reload" begin
+    using ADTypes: AutoFiniteDiff, AutoForwardDiff
+    using RecipesBase: apply_recipe
+    using SciMLLogging: None
+
+    # 1. Failure rows preserve per-(lane, algorithm_id, algorithm_name) AD variant tags live,
+    #    under lane filtering, and after save_report/load_report.
+    f_decay2! = (du, u, p, t) -> (du[1] = -u[1]; du[2] = -2.0 * u[2]; nothing)
+    prob_decay2 = ODEProblem(
+        ODEFunction(f_decay2!; analytic = (u0, p, t) -> [u0[1] * exp(-t), u0[2] * exp(-2.0 * t)]),
+        [1.0, 2.0],
+        (0.0, 1.0),
+    )
+    rodas_spec = only([s for s in default_catalog(; env = @__MODULE__).specs if s.id === :rodas5p])
+    rodas_cat = AlgorithmCatalog([rodas_spec])
+    prof_ad_fail = StiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        ad_backends = (AutoForwardDiff(), AutoFiniteDiff()),
+        maxiters = 1,
+        numruns = 1,
+        abstols = [1.0e-7],
+        reltols = [1.0e-7],
+    )
+    rep_ad_fail = autobenchmark(prob_decay2, prof_ad_fail; catalog = rodas_cat, env = @__MODULE__, verbose = None())
+    @test length(rep_ad_fail.failures) == 4
+
+    reloaded_ad_fail = mktempdir() do d
+        p = joinpath(d, "ad_fail.jls")
+        save_report(p, rep_ad_fail)
+        load_report(p)
+    end
+
+    for r_check in (rep_ad_fail, reloaded_ad_fail)
+        tbl_all = report_table(r_check)
+        fail_idxs = findall(s -> s !== :ok && s !== :failed, tbl_all.status)
+        @test length(fail_idxs) == 4
+        by_key = Dict(
+            (tbl_all.lane[k], tbl_all.algorithm_name[k]) => tbl_all.variant[k]
+                for k in fail_idxs
+        )
+        @test by_key[(:endpoint, "Rodas5P")] === nothing
+        @test by_key[(:autodiff_variants, "Rodas5P")] === :autodiff_default
+        @test by_key[(:autodiff_variants, "Rodas5P (ForwardDiff)")] === :autodiff_forwarddiff
+        @test by_key[(:autodiff_variants, "Rodas5P (FiniteDiff)")] === :autodiff_finitediff
+
+        tbl_ep = report_table(r_check; lane = :endpoint)
+        ep_fidxs = findall(s -> s !== :ok && s !== :failed, tbl_ep.status)
+        @test length(ep_fidxs) == 1
+        @test tbl_ep.variant[ep_fidxs[1]] === nothing
+
+        tbl_ad = report_table(r_check; lane = :autodiff_variants)
+        ad_fidxs = findall(s -> s !== :ok && s !== :failed, tbl_ad.status)
+        @test length(ad_fidxs) == 3
+        ad_by_name = Dict(tbl_ad.algorithm_name[k] => tbl_ad.variant[k] for k in ad_fidxs)
+        @test ad_by_name["Rodas5P"] === :autodiff_default
+        @test ad_by_name["Rodas5P (ForwardDiff)"] === :autodiff_forwarddiff
+        @test ad_by_name["Rodas5P (FiniteDiff)"] === :autodiff_finitediff
+    end
+
+    # 2. summarize_reports counts distinct input reports even when both use default problem_name "ODE"
+    tsit_spec = only([s for s in default_catalog(; env = @__MODULE__).specs if s.id === :tsit5])
+    tsit_cat = AlgorithmCatalog([tsit_spec])
+    p_rate1 = ODEProblem(ODEFunction((u, p, t) -> -u; analytic = (u0, p, t) -> u0 * exp(-t)), 1.0, (0.0, 1.0))
+    p_rate3 = ODEProblem(ODEFunction((u, p, t) -> -3.0 * u; analytic = (u0, p, t) -> u0 * exp(-3.0 * t)), 1.0, (0.0, 1.0))
+    prof_one = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5, 1.0e-7],
+        reltols = [1.0e-5, 1.0e-7],
+        numruns = 1,
+    )
+    r_def1 = autobenchmark(p_rate1, prof_one; catalog = tsit_cat, env = @__MODULE__, verbose = None())
+    r_def3 = autobenchmark(p_rate3, prof_one; catalog = tsit_cat, env = @__MODULE__, verbose = None())
+    @test r_def1.plan.problem_name == "ODE"
+    @test r_def3.plan.problem_name == "ODE"
+    s_def = summarize_reports([r_def1, r_def3]; lane = :endpoint)
+    @test length(s_def) == 1
+    @test s_def[1].problems_run == 2
+    @test s_def[1].wins == 2
+
+    # 3. Fixed-step :dts survives save_report/load_report so view = :dt_convergence plots cleanly
+    dts_in = [0.25, 0.125, 0.0625]
+    prof_dts = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-6, 1.0e-6, 1.0e-6],
+        reltols = [1.0e-6, 1.0e-6, 1.0e-6],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(
+                :alg => Tsit5(),
+                :name => "Tsit5 Fixed",
+                :spec_id => :tsit5_fixed_dt,
+                :dts => dts_in,
+                :adaptive => false,
+                :tags => [:explicit_rk],
+            ),
+        ],
+    )
+    rep_dts = autobenchmark(p_rate1, prof_dts; catalog = AlgorithmCatalog(AlgorithmSpec[]), env = @__MODULE__, verbose = None())
+    reloaded_dts = mktempdir() do d
+        p = joinpath(d, "dts.jls")
+        save_report(p, rep_dts)
+        load_report(p)
+    end
+    @test haskey(reloaded_dts.endpoint.setups[1], :dts)
+    @test reloaded_dts.endpoint.setups[1][:dts] == dts_in
+    live_series = apply_recipe(Dict{Symbol, Any}(:view => :dt_convergence), rep_dts.endpoint)
+    series = apply_recipe(Dict{Symbol, Any}(:view => :dt_convergence), reloaded_dts.endpoint)
+    @test length(series) == 2
+    @test all(sd -> sd.args[1] == [dts_in], series)
+    @test [sd.args for sd in series] == [sd.args for sd in live_series]
+end

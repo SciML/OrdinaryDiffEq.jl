@@ -59,6 +59,10 @@ function _sanitize_setup(d::AbstractDict)
             out[ks] = [x isa Symbol ? x : Symbol(x) for x in v]
         elseif v isa Tuple && all(x -> x isa Symbol || x isa AbstractString, v)
             out[ks] = Tuple(x isa Symbol ? x : Symbol(x) for x in v)
+        elseif v isa AbstractVector && all(x -> x isa Number || x isa Bool, v)
+            out[ks] = collect(v)
+        elseif v isa Tuple && all(x -> x isa Number || x isa Bool, v)
+            out[ks] = v
         end
     end
     return out
@@ -455,9 +459,7 @@ function _append_report_rows!(tbl, report::BenchmarkReport, lane::Union{Nothing,
     end
 
     lane_specs = Dict{Symbol, LaneSpec}(l.name => l for l in report.plan.lanes)
-    disp_tags = Dict{Symbol, Vector{Symbol}}(
-        d.spec_id => Symbol[] for d in report.plan.dispositions
-    )
+    series_tags = Dict{Tuple{Symbol, Symbol, String}, Vector{Symbol}}()
 
     for lname in target_lanes
         wp_set = lanes_dict[lname]
@@ -470,7 +472,7 @@ function _append_report_rows!(tbl, report::BenchmarkReport, lane::Union{Nothing,
             alg_name = String(wp.name)
             alg_id = _find_spec_id(lspec, wp_set, i, alg_name; used_lane_idxs = used_lane_idxs)
             wp_tags = Symbol.(collect(wp.tags))
-            disp_tags[alg_id] = wp_tags
+            series_tags[(lname, alg_id, alg_name)] = wp_tags
             fam = _first_tag_of_kind(wp_tags, :family)
             prov = _first_tag_of_kind(wp_tags, :provider)
             var = _first_tag_of_kind(wp_tags, :variant)
@@ -515,7 +517,7 @@ function _append_report_rows!(tbl, report::BenchmarkReport, lane::Union{Nothing,
         lane !== nothing && f.lane != lane && continue
         lspec = get(lane_specs, f.lane, nothing)
         default_metric = lspec === nothing ? :unknown : lspec.default_error_estimate
-        ftags = get(disp_tags, f.algorithm_id, Symbol[])
+        ftags = get(series_tags, (f.lane, f.algorithm_id, f.algorithm_name), Symbol[])
         push!(tbl.problem, problem)
         push!(tbl.lane, f.lane)
         push!(tbl.algorithm_id, f.algorithm_id)
