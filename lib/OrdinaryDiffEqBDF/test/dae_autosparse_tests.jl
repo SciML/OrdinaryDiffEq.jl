@@ -78,13 +78,17 @@ end
 @testset "Known sparsity pattern with stored zeros" begin
     # The pattern's entries are all stored zeros; they are still structural.
     P = sparse([1, 2, 2], [1, 1, 2], [0.0, 0.0, 0.0], 2, 2)
-    backend = AutoSparse(AutoFiniteDiff(); sparsity_detector = ADTypes.KnownJacobianSparsityDetector(P), coloring_algorithm = GreedyColoringAlgorithm())
+    sparsity_detector = ADTypes.KnownJacobianSparsityDetector(P)
+    coloring_algorithm = GreedyColoringAlgorithm()
+    backend = AutoSparse(AutoFiniteDiff(); sparsity_detector, coloring_algorithm)
     prob = DAEProblem(decay!, [-1.0, -1.0], [1.0, 1.0], (0.0, 0.4); differential_vars = [true, false])
     sol = solve(prob, DFBDF(autodiff = backend); initializealg = SciMLBase.NoInit(), abstol = 1.0e-10, reltol = 1.0e-10)
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-0.4), 2) atol = 1.0e-7 rtol = 1.0e-7
 
-    integrator = init(prob, DFBDF(autodiff = backend); initializealg = NoInit())
+    # A power-of-two step keeps subtraction roundoff small for this linear residual.
+    jacobian_backend = AutoSparse(AutoFiniteDiff(; absstep = 0.25); sparsity_detector, coloring_algorithm)
+    integrator = init(prob, DFBDF(autodiff = jacobian_backend); initializealg = NoInit())
     nlcache = integrator.cache.nlsolver.cache
     pattern(A) = findnz(A)[1:2]
     @test pattern(nlcache.J) == pattern(P)
