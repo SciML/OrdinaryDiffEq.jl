@@ -435,7 +435,7 @@ function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
     return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
 end
 
-function _spec_from_scimlbase(T, entry::SciMLBase.ODEAlgSpec)
+function _spec_from_scimlbase(T, entry)
     provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
     supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
     solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
@@ -460,7 +460,7 @@ end
 
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    isdefined(SciMLBase, :alg_spec) || return specs
+    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && isdefined(SciMLBase, :ODEAlgSpec)) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
     for m in methods(SciMLBase.alg_spec)

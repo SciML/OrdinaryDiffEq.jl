@@ -70,11 +70,13 @@ end
 OrdinaryDiffEqCore.has_stage_limiter(::Union{DP8, PFRK87, TanYam7, TsitPap8}) = true
 
 
-SciMLBase.alg_spec(::Type{<:DP8}) = SciMLBase.ODEAlgSpec(
-    id = :dp8,
-    name = "DP8",
-    families = (:explicit_rk,),
-    domains = (:nonstiff,),
-    coverage = :recommended,
-    dense = true,
-)
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:DP8}) = SciMLBase.ODEAlgSpec(
+        id = :dp8,
+        name = "DP8",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+    )
+end

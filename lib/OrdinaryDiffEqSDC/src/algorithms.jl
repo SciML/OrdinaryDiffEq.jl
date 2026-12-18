@@ -133,25 +133,27 @@ function SDC(;
     )
 end
 
-SciMLBase.alg_spec(::Type{<:SDC}) = (
-    SciMLBase.ODEAlgSpec(
-        id = :sdc_fe_4_4,
-        name = "SDC-FE (4 nodes, 4 sweeps)",
-        families = (:sdc,),
-        domains = (:nonstiff,),
-        coverage = :comprehensive,
-        tags = (:explicit, :order_5),
-        dense = true,
-        kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 4),
-    ),
-    SciMLBase.ODEAlgSpec(
-        id = :sdc_fe_4_7,
-        name = "SDC-FE (4 nodes, 7 sweeps)",
-        families = (:sdc,),
-        domains = (:nonstiff,),
-        coverage = :comprehensive,
-        tags = (:explicit, :order_7),
-        dense = true,
-        kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 7),
-    ),
-)
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:SDC}) = (
+        SciMLBase.ODEAlgSpec(
+            id = :sdc_fe_4_4,
+            name = "SDC-FE (4 nodes, 4 sweeps)",
+            families = (:sdc,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:explicit, :order_5),
+            dense = true,
+            kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 4),
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :sdc_fe_4_7,
+            name = "SDC-FE (4 nodes, 7 sweeps)",
+            families = (:sdc,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:explicit, :order_7),
+            dense = true,
+            kwargs = (sweeper = SDCSweeper.FE, num_nodes = 4, num_sweeps = 7),
+        ),
+    )
+end

@@ -202,6 +202,7 @@ end
 @testset "Out-of-place-only ODEAlgSpec (inplace = false), SDC, and extra_setups :lanes" begin
     using OrdinaryDiffEqSIMDRK: MER5v2
     using OrdinaryDiffEqSDC: SDC
+    using LinearAlgebra: mul!
     using StaticArrays: SA
 
     @test OrdinaryDiffEq.SciMLBase.alg_spec(MER5v2).inplace === false
@@ -301,10 +302,12 @@ OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyUnspecifiedMMStiffAlg}) =
 
 @testset "Review regressions: mass_matrix, static references, dense validation, min time, docstrings" begin
     using OrdinaryDiffEqFIRK: RadauIIA5
+    using LinearAlgebra: mul!
     using StaticArrays: SA
 
     # 1. default_catalog docstring is attached to default_catalog
     @test occursin("AlgorithmCatalog", string(@doc default_catalog))
+    @test occursin("benchmark_plan(", string(@doc benchmark_plan))
 
     # 2. mass_matrix semantics: explicit true included, nothing/false excluded on mass-matrix ODEs
     @test OrdinaryDiffEq.SciMLBase.alg_spec(Rodas5P).mass_matrix === true
@@ -432,4 +435,116 @@ OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyUnspecifiedMMStiffAlg}) =
     )
     md_synth = report_summary_markdown(rep_synth)
     @test occursin("| SynthAlg | 2/2 | 1e-08 | 0.012 |", md_synth)
+end
+
+
+@testset "Astra review regressions: diagonal vs non-diagonal mass matrices and per-problem dense refs" begin
+    using LinearAlgebra: mul!
+    using StaticArrays: SA
+
+    # 1. Diagonal vs non-diagonal mass matrix execution
+    M_diag = [2.0 0.0; 0.0 1.0]
+    M_full = [2.0 0.25; 0.25 1.0]
+    f_diag = ODEFunction(
+        (du, u, p, t) -> (mul!(du, M_diag, u); du .*= -1; nothing);
+        mass_matrix = M_diag,
+        analytic = (u0, p, t) -> u0 .* exp(-t),
+    )
+    f_full = ODEFunction(
+        (du, u, p, t) -> (mul!(du, M_full, u); du .*= -1; nothing);
+        mass_matrix = M_full,
+        analytic = (u0, p, t) -> u0 .* exp(-t),
+    )
+    prob_diag = ODEProblem(f_diag, [1.0, 2.0], (0.0, 1.0))
+    prob_full = ODEProblem(f_full, [1.0, 2.0], (0.0, 1.0))
+
+    stiff_prof = StiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5, 1.0e-7],
+        reltols = [1.0e-5, 1.0e-7],
+        numruns = 1,
+    )
+    ctx_diag = benchmark_context(prob_diag, stiff_prof; env = @__MODULE__)
+    ctx_full = benchmark_context(prob_full, stiff_prof; env = @__MODULE__)
+    @test ctx_diag.has_mass_matrix && ctx_diag.mass_matrix_structure === :diagonal
+    @test ctx_full.has_mass_matrix && ctx_full.mass_matrix_structure === :general
+
+    # Diagonal mass matrix retains Rosenbrock23 and Rodas5P and runs cleanly
+    rep_diag = autobenchmark(prob_diag, stiff_prof; env = @__MODULE__, verbose = None())
+    @test any(d -> d.spec_id === :rosenbrock23 && d.included, rep_diag.plan.dispositions)
+    @test any(d -> d.spec_id === :rodas5p && d.included, rep_diag.plan.dispositions)
+    @test isempty(rep_diag.failures)
+
+    # Non-diagonal mass matrix skips Rosenbrock23 & TRBDF2 with reason and runs Rodas5P cleanly
+    rep_full = autobenchmark(prob_full, stiff_prof; env = @__MODULE__, verbose = None())
+    @test any(d -> d.spec_id === :rodas5p && d.included, rep_full.plan.dispositions)
+    @test any(d -> d.spec_id === :rosenbrock23 && !d.included && occursin("diagonal", d.reason), rep_full.plan.skipped)
+    @test any(d -> d.spec_id === :trbdf2 && !d.included && occursin("diagonal", d.reason), rep_full.plan.skipped)
+    @test isempty(rep_full.failures)
+    rodas_wp = only(wp for wp in rep_full.endpoint.wps if wp.name == "Rodas5P")
+    @test all(isfinite, rodas_wp.errors.final)
+    @test minimum(rodas_wp.errors.final) < 1.0e-5
+
+    # 2. Mixed per-problem dense reference: [dense_sol, nothing] with analytic static variant
+    f_num_iip(du, u, p, t) = (du[1] = -u[1]; nothing)
+    f_ana_oop = ODEFunction((u, p, t) -> -u; analytic = (u0, p, t) -> u0 * exp(-t))
+    prob_num = ODEProblem(f_num_iip, [1.0], (0.0, 1.0))
+    prob_ana_s = ODEProblem{false}(f_ana_oop, SA[1.0], (0.0, 1.0))
+    sol_num_dense = solve(prob_num, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+    mixed_rep = autobenchmark(
+        prob_num,
+        NonstiffODE(
+            coverage = :core,
+            outputs = (:dense,),
+            external = :none,
+            include_static = true,
+            abstols = [1.0e-7],
+            reltols = [1.0e-7],
+            numruns = 1,
+        );
+        static_prob = prob_ana_s,
+        reference = [sol_num_dense, nothing],
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test isempty(mixed_rep.failures)
+    tsit_wps = [wp for wp in mixed_rep.dense_output.wps if occursin("Tsit5", wp.name)]
+    @test length(tsit_wps) == 2
+    @test all(wp -> isfinite(wp.errors.L2[1]) && wp.errors.L2[1] < 1.0e-6, tsit_wps)
+
+    # 3. Explicit non-dense numerical reference on an analytic problem:
+    #    endpoint succeeds, dense throws ArgumentError, interpolating dense_reference succeeds
+    f_ana_iip = ODEFunction(
+        (du, u, p, t) -> (du[1] = -u[1]; nothing);
+        analytic = (u0, p, t) -> u0 .* exp(-t),
+    )
+    prob_ana = ODEProblem(f_ana_iip, [1.0], (0.0, 1.0))
+    sol_ana_nodense = solve(prob_ana, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12, save_everystep = false)
+    sol_ana_dense = solve(prob_ana, Tsit5(); abstol = 1.0e-12, reltol = 1.0e-12)
+
+    ep_only = autobenchmark(
+        prob_ana,
+        NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = sol_ana_nodense,
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test isempty(ep_only.failures)
+    @test_throws ArgumentError benchmark_plan(
+        prob_ana,
+        NonstiffODE(coverage = :core, outputs = (:dense,), external = :none);
+        reference = sol_ana_nodense,
+        env = @__MODULE__,
+    )
+    dense_ok = autobenchmark(
+        prob_ana,
+        NonstiffODE(coverage = :core, outputs = (:dense,), external = :none, abstols = [1.0e-6], reltols = [1.0e-6], numruns = 1);
+        reference = sol_ana_nodense,
+        dense_reference = sol_ana_dense,
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test isempty(dense_ok.failures)
 end

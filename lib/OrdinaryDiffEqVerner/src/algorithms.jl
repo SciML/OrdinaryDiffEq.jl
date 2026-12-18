@@ -168,45 +168,47 @@ end
 OrdinaryDiffEqCore.has_stage_limiter(::Union{Vern6, Vern7, Vern8, Vern9}) = true
 
 
-SciMLBase.alg_spec(::Type{<:Vern6}) = SciMLBase.ODEAlgSpec(
-    id = :vern6,
-    name = "Vern6",
-    families = (:explicit_rk,),
-    domains = (:nonstiff,),
-    coverage = :recommended,
-    roles = (:reference,),
-    dense = true,
-    static = true,
-)
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:Vern6}) = SciMLBase.ODEAlgSpec(
+        id = :vern6,
+        name = "Vern6",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        roles = (:reference,),
+        dense = true,
+        static = true,
+    )
 
-SciMLBase.alg_spec(::Type{<:Vern7}) = SciMLBase.ODEAlgSpec(
-    id = :vern7,
-    name = "Vern7",
-    families = (:explicit_rk,),
-    domains = (:nonstiff,),
-    coverage = :core,
-    roles = (:recommended, :reference),
-    dense = true,
-    static = true,
-)
+    SciMLBase.alg_spec(::Type{<:Vern7}) = SciMLBase.ODEAlgSpec(
+        id = :vern7,
+        name = "Vern7",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+    )
 
-SciMLBase.alg_spec(::Type{<:Vern8}) = SciMLBase.ODEAlgSpec(
-    id = :vern8,
-    name = "Vern8",
-    families = (:explicit_rk,),
-    domains = (:nonstiff,),
-    coverage = :recommended,
-    dense = true,
-    static = true,
-)
+    SciMLBase.alg_spec(::Type{<:Vern8}) = SciMLBase.ODEAlgSpec(
+        id = :vern8,
+        name = "Vern8",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        static = true,
+    )
 
-SciMLBase.alg_spec(::Type{<:Vern9}) = SciMLBase.ODEAlgSpec(
-    id = :vern9,
-    name = "Vern9",
-    families = (:explicit_rk,),
-    domains = (:nonstiff,),
-    coverage = :core,
-    roles = (:reference,),
-    dense = true,
-    static = true,
-)
+    SciMLBase.alg_spec(::Type{<:Vern9}) = SciMLBase.ODEAlgSpec(
+        id = :vern9,
+        name = "Vern9",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:reference,),
+        dense = true,
+        static = true,
+    )
+end

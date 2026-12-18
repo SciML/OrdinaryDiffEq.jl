@@ -419,12 +419,14 @@ OrdinaryDiffEqCore.has_stage_limiter(
 ) = true
 
 
-SciMLBase.alg_spec(::Type{<:ROCK2}) = SciMLBase.ODEAlgSpec(
-    id = :rock2,
-    name = "ROCK2",
-    families = (:stabilized_rk,),
-    domains = (:stiff,),
-    coverage = :comprehensive,
-    dense = true,
-    mass_matrix = false,
-)
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:ROCK2}) = SciMLBase.ODEAlgSpec(
+        id = :rock2,
+        name = "ROCK2",
+        families = (:stabilized_rk,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+end

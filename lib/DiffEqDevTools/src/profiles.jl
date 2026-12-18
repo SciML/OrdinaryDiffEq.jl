@@ -12,6 +12,7 @@ struct BenchmarkContext
     has_analytic::Bool
     has_jac::Bool
     has_mass_matrix::Bool
+    mass_matrix_structure::Symbol
     has_callbacks::Bool
     jacobian_structure::Symbol
     device::Symbol
@@ -201,6 +202,14 @@ function benchmark_context(
     analytic = SciMLBase.has_analytic(f)
     has_jac = hasproperty(f, :jac) && f.jac !== nothing
     has_mm = hasproperty(f, :mass_matrix) && f.mass_matrix !== I
+    mm_struct = if !has_mm
+        :none
+    elseif f.mass_matrix isa LinearAlgebra.Diagonal ||
+            (f.mass_matrix isa AbstractMatrix && LinearAlgebra.isdiag(f.mass_matrix))
+        :diagonal
+    else
+        :general
+    end
     has_cb = hasproperty(prob, :kwargs) && haskey(prob.kwargs, :callback)
     jac_struct = if hasproperty(f, :jac_prototype) && f.jac_prototype !== nothing
         nameof(typeof(f.jac_prototype)) == :SparseMatrixCSC ? :sparse : :structured
@@ -215,6 +224,7 @@ function benchmark_context(
         analytic,
         has_jac,
         has_mm,
+        mm_struct,
         has_cb,
         jac_struct,
         :cpu,
@@ -494,6 +504,60 @@ function _plan_fingerprint(problem_name::String, profile::AbstractBenchmarkProfi
     return bytes2hex(sha256(take!(io)))
 end
 
+function _ref_supports_dense(ref)
+    ref === nothing && return false
+    if ref isa SciMLBase.AbstractTimeseriesSolution
+        return ref.dense
+    end
+    return true
+end
+
+function _validate_dense_references(plan_prob, dense_ref, dense_setups)
+    if plan_prob isa AbstractArray
+        refs = _build_lane_appxsol(plan_prob, dense_ref)
+        used_idxs = unique(Int(get(s, :prob_choice, 1)) for s in dense_setups)
+        for idx in used_idxs
+            1 <= idx <= length(plan_prob) || throw(
+                ArgumentError("Setup `prob_choice = $idx` out of bounds for $(length(plan_prob)) problems.")
+            )
+            p = plan_prob[idx]
+            r = refs[idx]
+            if r === nothing
+                SciMLBase.has_analytic(p.f) || throw(
+                    ArgumentError(
+                        "Dense benchmark lane requires an interpolating reference (`dense = true`) " *
+                            "for problem index $idx, which has no analytic solution."
+                    )
+                )
+            elseif !_ref_supports_dense(r)
+                throw(
+                    ArgumentError(
+                        "Dense benchmark lane requires an interpolating reference (with `dense = true`) " *
+                            "for problem index $idx; pass an interpolating `reference` or `dense_reference`."
+                    )
+                )
+            end
+        end
+        return nothing
+    end
+    if dense_ref === nothing
+        SciMLBase.has_analytic(plan_prob.f) || throw(
+            ArgumentError(
+                "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
+                    "pass an interpolating `reference` or `dense_reference`."
+            )
+        )
+    elseif !_ref_supports_dense(dense_ref)
+        throw(
+            ArgumentError(
+                "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
+                    "pass an interpolating `reference` or `dense_reference`."
+            )
+        )
+    end
+    return nothing
+end
+
 """
     benchmark_plan(prob, profile::AbstractBenchmarkProfile; reference = nothing,
         dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
@@ -501,20 +565,11 @@ end
         best_n::Int = 2) -> BenchmarkPlan
 
 Expand `profile` and `prob` into a deterministic, inspectable [`BenchmarkPlan`](@ref)
-without executing any solves.
+without executing any solves. When the `:dense` output lane is requested, every numerical
+reference used by a dense-lane setup must support continuous interpolation (`dense = true`),
+even when the problem also provides an analytic solution; omitted (`nothing`) per-problem
+entries are permitted only for problems that define an analytic solution.
 """
-
-function _ref_supports_dense(ref)
-    ref === nothing && return false
-    if ref isa SciMLBase.AbstractTimeseriesSolution
-        return ref.dense
-    end
-    if ref isa AbstractArray
-        return !isempty(ref) && all(_ref_supports_dense, ref)
-    end
-    return true
-end
-
 function benchmark_plan(
         prob,
         profile::AbstractBenchmarkProfile;
@@ -662,14 +717,7 @@ function benchmark_plan(
     end
     if want_dense && !isempty(dense_setups)
         dense_ref = dense_reference === nothing ? reference : dense_reference
-        if !ctx.has_analytic && !_ref_supports_dense(dense_ref)
-            throw(
-                ArgumentError(
-                    "Dense benchmark lane requires an interpolating reference (with `dense = true`); " *
-                        "pass an interpolating `reference` or `dense_reference`."
-                )
-            )
-        end
+        _validate_dense_references(static_prob === nothing ? prob : [prob, static_prob], dense_ref, dense_setups)
         push!(
             lanes,
             LaneSpec(
