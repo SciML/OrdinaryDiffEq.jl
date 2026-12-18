@@ -3,6 +3,7 @@ const RK_WITH_SPECIAL_INTERPOLATIONS = Union{
     Vern7ConstantCache, Vern7Cache,
     Vern8ConstantCache, Vern8Cache,
     Vern9ConstantCache, Vern9Cache,
+    RKV76IIaConstantCache, RKV76IIaCache,
 }
 
 function _ode_interpolant(
@@ -1422,4 +1423,175 @@ end
             k[20][idxs] * b26Θdiff
     ) * invdt3
     out
+end
+
+## RKV76IIa
+@inline function rkv76iia_weights(Θ, r, ::Type{Val{0}})
+    return ntuple(Val(16)) do i
+        Θ * @evalpoly(Θ, r[i, 1], r[i, 2], r[i, 3], r[i, 4], r[i, 5], r[i, 6], r[i, 7])
+    end
+end
+
+@inline function rkv76iia_weights(Θ, r, ::Type{Val{1}})
+    return ntuple(Val(16)) do i
+        @evalpoly(
+            Θ, r[i, 1], 2 * r[i, 2], 3 * r[i, 3], 4 * r[i, 4], 5 * r[i, 5], 6 * r[i, 6],
+            7 * r[i, 7]
+        )
+    end
+end
+
+@inline function rkv76iia_weights(Θ, r, ::Type{Val{2}})
+    return ntuple(Val(16)) do i
+        @evalpoly(
+            Θ, 2 * r[i, 2], 6 * r[i, 3], 12 * r[i, 4], 20 * r[i, 5], 30 * r[i, 6],
+            42 * r[i, 7]
+        )
+    end
+end
+
+@inline function rkv76iia_weights(Θ, r, ::Type{Val{3}})
+    return ntuple(Val(16)) do i
+        @evalpoly(Θ, 6 * r[i, 3], 24 * r[i, 4], 60 * r[i, 5], 120 * r[i, 6], 210 * r[i, 7])
+    end
+end
+
+@inline rkv76iia_widen(rate, ::Type) = rate
+@inline rkv76iia_widen(rate, ::Type{T}) where {T <: Union{Float16, Float32}} = 1.0 * rate
+
+@inline rkv76iia_round(value, native, ::Type) = value
+@inline rkv76iia_round(value, native, ::Type{T}) where {T <: Union{Float16, Float32}} =
+    convert(typeof(native), value)
+
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{0}})
+    return rkv76iia_round(y₀ + dt * (Θ * base + correction), y₀ + dt * Θ * k1, native)
+end
+
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{1}})
+    return rkv76iia_round(base + correction, oneunit(Θ) * k1, native)
+end
+
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{2}})
+    return rkv76iia_round(correction / dt, oneunit(Θ) * k1 / oneunit(dt), native)
+end
+
+@inline function rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, ::Type{Val{3}})
+    return rkv76iia_round(
+        (correction / dt) / dt, (oneunit(Θ) * k1 / oneunit(dt)) / oneunit(dt), native
+    )
+end
+
+@inline rkv76iia_allfinite(value::Number) = isfinite(value)
+@inline rkv76iia_allfinite(values::AbstractArray{<:Number}) = all(isfinite, values)
+@inline rkv76iia_allfinite(value) = true
+
+@inline rkv76iia_replace_nonfinite(value::Number, retry) = isfinite(value) ? value : retry
+@inline function rkv76iia_replace_nonfinite(value::Complex, retry::Complex)
+    return complex(
+        rkv76iia_replace_nonfinite(real(value), real(retry)),
+        rkv76iia_replace_nonfinite(imag(value), imag(retry))
+    )
+end
+@inline rkv76iia_replace_nonfinite(values::AbstractArray, retry) =
+    map(rkv76iia_replace_nonfinite, values, retry)
+
+@muladd function rkv76iia_correction(b, base, k4, k5, k6, k7, k8, k9, k11, k12, k13, k14, k15, k16)
+    return @inbounds (k4 - base) * b[4] + (k5 - base) * b[5] + (k6 - base) * b[6] +
+        (k7 - base) * b[7] + (k8 - base) * b[8] + (k9 - base) * b[9] +
+        (k11 - base) * b[11] + (k12 - base) * b[12] + (k13 - base) * b[13] +
+        (k14 - base) * b[14] + (k15 - base) * b[15] + (k16 - base) * b[16]
+end
+
+@inline function rkv76iia_dense(Θ, dt, y₀, b, native, deriv, k1, rates::Vararg{Any, 12})
+    # The weights sum to Θ. Evaluate the departure from the initial slope so
+    # a constant RHS does not depend on cancellation between large weights.
+    base = rkv76iia_widen(k1, native)
+    widened = map(k -> rkv76iia_widen(k, native), rates)
+    correction = rkv76iia_correction(b, base, widened...)
+    value = rkv76iia_dense_output(Θ, dt, y₀, k1, base, correction, native, deriv)
+    if native === Float64 && !rkv76iia_allfinite(value)
+        # Leave headroom for large centered weights. Retain components whose
+        # unscaled evaluation was finite, including small or constant ones.
+        scale = 0x1p-512
+        scaled_base = scale * base
+        scaled_rates = map(k -> scale * k, widened)
+        scaled_correction = rkv76iia_correction(b, scaled_base, scaled_rates...)
+        scaled = rkv76iia_dense_output(
+            Θ, dt, scale * y₀, scaled_base, scaled_base, scaled_correction, native, deriv
+        )
+        return rkv76iia_replace_nonfinite(value, 0x1p512 * scaled)
+    end
+    return value
+end
+
+function _ode_interpolant(
+        Θ, dt, y₀, y₁, k, cache::RKV76IIaConstantCache,
+        idxs::Nothing, T::Union{Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}}},
+        differential_vars::Nothing
+    )
+    (; a, r) = cache.interp
+    b = rkv76iia_weights(Θ, r, T)
+    return @inbounds rkv76iia_dense(
+        Θ, dt, y₀, b, eltype(a), T, k[1], k[4], k[5], k[6], k[7], k[8], k[9],
+        k[11], k[12], k[13], k[14], k[15], k[16]
+    )
+end
+
+function _ode_interpolant(
+        Θ, dt, y₀, y₁, k, cache::RKV76IIaCache,
+        idxs::Nothing, T::Union{Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}}},
+        differential_vars::Nothing
+    )
+    (; a, r) = cache.interp
+    b = Ref(rkv76iia_weights(Θ, r, T))
+    native, deriv = Ref(eltype(a)), Ref(T)
+    return @inbounds @.. broadcast = false rkv76iia_dense(
+        Θ, dt, y₀, b, native, deriv, k[1], k[4], k[5], k[6], k[7], k[8], k[9],
+        k[11], k[12], k[13], k[14], k[15], k[16]
+    )
+end
+
+function _ode_interpolant(
+        Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
+        idxs, T::Union{Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}}},
+        differential_vars::Nothing
+    )
+    (; a, r) = cache.interp
+    b = rkv76iia_weights(Θ, r, T)
+    return rkv76iia_dense(
+        Θ, dt, y₀[idxs], b, eltype(a), T, k[1][idxs], k[4][idxs], k[5][idxs],
+        k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs],
+        k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]
+    )
+end
+
+function _ode_interpolant!(
+        out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
+        idxs::Nothing, T::Union{Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}}},
+        differential_vars::Nothing
+    )
+    (; a, r) = cache.interp
+    b = Ref(rkv76iia_weights(Θ, r, T))
+    native, deriv = Ref(eltype(a)), Ref(T)
+    @inbounds @.. broadcast = false out = rkv76iia_dense(
+        Θ, dt, y₀, b, native, deriv, k[1], k[4], k[5], k[6], k[7], k[8], k[9],
+        k[11], k[12], k[13], k[14], k[15], k[16]
+    )
+    return out
+end
+
+function _ode_interpolant!(
+        out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
+        idxs, T::Union{Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}}},
+        differential_vars::Nothing
+    )
+    (; a, r) = cache.interp
+    b = Ref(rkv76iia_weights(Θ, r, T))
+    native, deriv = Ref(eltype(a)), Ref(T)
+    @views @.. broadcast = false out = rkv76iia_dense(
+        Θ, dt, y₀[idxs], b, native, deriv, k[1][idxs], k[4][idxs], k[5][idxs],
+        k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs],
+        k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]
+    )
+    return out
 end
