@@ -8,9 +8,8 @@ import FunctionWrappers: FunctionWrapper
 using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
     has_continuous_callback
 import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM, calculate_residuals,
-    componentwise
-import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
+    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM, componentwise, _componentwise
+import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, __sum
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
 
@@ -270,25 +269,6 @@ function hasdualpromote(u0, t::Number)
     )
 end
 
-# The norm of a dual (or of an array of duals) is the RMS norm over all its components,
-# i.e., the norm of the corresponding state of the sensitivity system.
-@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::Any) = sqrt(sse(u) / totallength(u))
-@inline function ODE_DEFAULT_NORM(
-        u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
-        t::Any
-    ) where {Tag, T}
-    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
-end
-@inline function ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual)
-    return sqrt(sse(u) / totallength(u))
-end
-@inline function ODE_DEFAULT_NORM(
-        u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
-        ::ForwardDiff.Dual
-    ) where {Tag, T}
-    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
-end
-
 # Duals and complex numbers of duals with tag `T` and `N` partials.
 const DualOrComplexDual{T, N} = Union{
     ForwardDiff.Dual{T, <:Any, N}, Complex{<:ForwardDiff.Dual{T, <:Any, N}},
@@ -305,107 +285,71 @@ function _dual_partials(z::Complex{<:ForwardDiff.Dual})
     return map(complex, real(z).partials.values, imag(z).partials.values)
 end
 
+# Components of the arguments of `_componentwise` for a state with tag `T` and `N` partials:
+# duals with the same tag are states, all other arguments are constants of all components.
+_value(::Type{T}, y::DualOrComplexDual{T}) where {T} = _dual_value(y)
+_value(::Type, y) = y
+_partials(::Type{T}, ::Val{N}, y::DualOrComplexDual{T, N}) where {T, N} = _dual_partials(y)
+_partials(::Type, ::Val{N}, y) where {N} = ntuple(Returns(y), Val(N))
+
 # Inverse of `_dual_value` and `_dual_partials`.
+_to_partials(value, partials::Tuple) = ForwardDiff.Partials(partials)
+_to_partials(value, ::Tuple{}) = ForwardDiff.Partials{0, typeof(value)}(())
 function _from_components(::Type{T}, value::Real, partials) where {T}
-    return ForwardDiff.Dual{T}(value, ForwardDiff.Partials(partials))
+    return ForwardDiff.Dual{T}(value, _to_partials(value, partials))
 end
 function _from_components(::Type{T}, value::Complex, partials) where {T}
+    re, im = real(value), imag(value)
     return complex(
-        ForwardDiff.Dual{T}(real(value), ForwardDiff.Partials(map(real, partials))),
-        ForwardDiff.Dual{T}(imag(value), ForwardDiff.Partials(map(imag, partials)))
+        ForwardDiff.Dual{T}(re, _to_partials(re, map(real, partials))),
+        ForwardDiff.Dual{T}(im, _to_partials(im, map(imag, partials)))
     )
 end
 
 # The components of a dual (or a complex number of duals) are processed separately.
 # Nested duals recurse.
-@inline function componentwise(
-        f::F, x::DualOrComplexDual{T, N}, xs::DualOrComplexDual{T, N}...
-    ) where {F, T, N}
+@inline function _componentwise(f::F, x::DualOrComplexDual{T, N}, xs...) where {F, T, N}
     ys = (x, xs...)
-    g(zs...) = componentwise(f, zs...)
-    value = g(map(_dual_value, ys)...)
-    partials = map(g, map(_dual_partials, ys)...)
+    g(zs...) = _componentwise(f, zs...)
+    value = g(map(y -> _value(T, y), ys)...)
+    partials = map(g, map(y -> _partials(T, Val(N), y), ys)...)
     return _from_components(T, value, partials)
 end
 
-# Sum of squares and number of the components of a complex number of duals, analogous
-# to `sse` and `totallength` of duals.
-_complex_dual_sse(x::Number) = abs2(x)
-function _complex_dual_sse(x::Union{ForwardDiff.Dual, Complex{<:ForwardDiff.Dual}})
-    return _complex_dual_sse(_dual_value(x)) + sum(_complex_dual_sse, _dual_partials(x))
-end
-_complex_dual_length(::Number) = 1
-function _complex_dual_length(x::Union{ForwardDiff.Dual, Complex{<:ForwardDiff.Dual}})
-    return _complex_dual_length(_dual_value(x)) +
-        sum(_complex_dual_length, _dual_partials(x))
+# Arrays of duals are states with several components per element: they are broadcast over
+# like other arrays, with `f` applied to the components of each element.
+@inline function componentwise(f::F, x::AbstractArray{<:DualOrComplexDual}, xs...) where {F}
+    g(y, ys...) = _componentwise(f, y, ys...)
+    return invoke(componentwise, Tuple{Any, Any, Vararg{Any}}, g, x, xs...)
 end
 
-# As for duals: the norm is the RMS norm over all components (of all elements).
-for TT in (Any, ForwardDiff.Dual)
-    @eval begin
-        @inline function ODE_DEFAULT_NORM(u::Complex{<:ForwardDiff.Dual}, ::$TT)
-            return sqrt(_complex_dual_sse(u) / _complex_dual_length(u))
-        end
-    end
-    for AT in (AbstractArray, Array)
-        @eval begin
-            @inline function ODE_DEFAULT_NORM(
-                    u::$AT{<:Complex{<:ForwardDiff.Dual}}, ::$TT
-                )
-                init = _complex_dual_sse(zero(eltype(u)))
-                n = length(u) * _complex_dual_length(zero(eltype(u)))
-                return sqrt(__sum(_complex_dual_sse, u; init) / n)
-            end
-        end
-    end
+# Sum of squares and number of the components of a dual or a complex number of duals.
+# A complex component is formed by the corresponding components of the real and the
+# imaginary part, so its square is the sum of their squares.
+_component_sse(x::Real) = abs2(x)
+function _component_sse(x::ForwardDiff.Dual)
+    s = _component_sse(ForwardDiff.value(x))
+    return s + sum(_component_sse, x.partials.values; init = zero(s))
+end
+_component_sse(z::Complex{<:ForwardDiff.Dual}) = _component_sse(real(z)) + _component_sse(imag(z))
+_ncomponents(::Real) = 1
+function _ncomponents(x::ForwardDiff.Dual)
+    return _ncomponents(ForwardDiff.value(x)) + sum(_ncomponents, x.partials.values; init = 0)
+end
+_ncomponents(z::Complex{<:ForwardDiff.Dual}) = _ncomponents(real(z))
+
+# The norm of a dual (or of an array of duals) is the RMS norm over all its components,
+# i.e., the norm of the corresponding state of the sensitivity system.
+@inline function ODE_DEFAULT_NORM(u::DualOrComplexDual, t)
+    return sqrt(_component_sse(u) / _ncomponents(u))
+end
+@inline function ODE_DEFAULT_NORM(u::AbstractArray{<:DualOrComplexDual}, t)
+    init = _component_sse(zero(eltype(u)))
+    return sqrt(__sum(_component_sse, u; init) / __sum(_ncomponents, u; init = 0))
 end
 
-# Tolerances and `δ` are constants of the integration, not states, so they must not carry
-# partials: the integrators strip AD values from them before they reach the residuals.
-@noinline function _throw_dual_constant()
-    throw(
-        ArgumentError(
-            "the tolerances and `δ` of the residuals must not be `ForwardDiff.Dual` numbers"
-        )
-    )
-end
-@inline function _check_constants(xs...)
-    any(x -> x isa ForwardDiff.Dual, xs) && _throw_dual_constant()
-    return nothing
-end
-
-# The residuals of a dual solve are identical to the residuals of the corresponding
-# sensitivity system: the value and each partial are scaled by their own magnitude.
-@inline function calculate_residuals(
-        ũ::DualOrComplexDual{T, N}, u₀::DualOrComplexDual{T, N},
-        u₁::DualOrComplexDual{T, N}, α, ρ, internalnorm, t
-    ) where {T, N}
-    _check_constants(α, ρ)
-    return componentwise(ũ, u₀, u₁) do x, y, z
-        calculate_residuals(x, y, z, α, ρ, internalnorm, t)
-    end
-end
-
-@inline function calculate_residuals(
-        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
-        α, ρ, internalnorm, t
-    ) where {T, N}
-    _check_constants(α, ρ)
-    return componentwise(u₀, u₁) do x, y
-        calculate_residuals(x, y, α, ρ, internalnorm, t)
-    end
-end
-
-@inline function calculate_residuals(
-        E₁::DualOrComplexDual{T, N}, E₂::DualOrComplexDual{T, N},
-        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
-        α::Real, ρ::Real, δ::Real, scalarnorm, t
-    ) where {T, N}
-    _check_constants(α, ρ, δ)
-    return componentwise(E₁, E₂, u₀, u₁) do a, b, x, y
-        calculate_residuals(a, b, x, y, α, ρ, δ, scalarnorm, t)
-    end
-end
+# Tolerances and `δ` must not be duals, see `DiffEqBase._check_constants`
+DiffEqBase._isdual(::ForwardDiff.Dual) = true
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})
     # Type piracy. Should upstream

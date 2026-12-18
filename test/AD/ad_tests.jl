@@ -422,6 +422,25 @@ end
     @test ForwardDiff.derivative(θ -> first(event_time(θ)), 2.0) ≈ 1.0 rtol = 1.0e-6
 end
 
+# Static arrays of complex duals use the same norm as `Vector`s: the solves take the same
+# steps, also with dual time.
+@testset "Complex dual SVector solve takes the steps of the Vector solve" begin
+    sclogistic(u, p, t) = SVector(p * u[1] * (1 - u[1]))
+    p, tspan = 2.0, (0.0, 2.0)
+    u0 = cdual(0.5 - 0.2im, 1.0e3im)
+    sv = solve(ODEProblem(sclogistic, SVector(u0), tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6)
+    v = solve(ODEProblem(clogistic, [u0], tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6)
+    @test length(sv.t) == length(v.t)
+    @test sv.t ≈ v.t rtol = 1.0e-12
+    @test cvalue(only(last(sv.u))) ≈ cvalue(only(last(v.u))) rtol = 1.0e-12
+    @test cpartial(only(last(sv.u))) ≈ cpartial(only(last(v.u))) rtol = 1.0e-12
+
+    final(f, u, tf) = only(last(solve(ODEProblem(f, u, (0.0, tf), p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6).u))
+    d_sv = ForwardDiff.derivative(tf -> real(final(sclogistic, SVector(0.5 - 0.2im), tf)), 2.0)
+    d_v = ForwardDiff.derivative(tf -> real(final(clogistic, [0.5 - 0.2im], tf)), 2.0)
+    @test d_sv ≈ d_v rtol = 1.0e-12
+end
+
 # Scalar dual states (real and complex) are scaled and measured as the states of the
 # sensitivity system as well: the norm of a dual is the RMS norm over its components. The
 # solutions agree only up to rounding, since scalar and array states take different code

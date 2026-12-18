@@ -10,13 +10,15 @@
 # =============================================================================
 
 # The step size is computed from `DiffEqBase.stepcontrol_value`s, i.e., from the values of
-# states tracked by reverse-mode AD. The helpers below apply it to the elements; arrays that
-# are tracked as a whole (`ReverseDiff.TrackedArray`) are converted before broadcasting.
+# states tracked by reverse-mode AD. The helpers below take elements or whole arrays: arrays
+# must be passed as a whole rather than broadcast over, so that `DiffEqBase.componentwise`
+# determines the components from their element type.
 
 # `abstol + internalnorm(u, t) * reltol`, for each component of `u`
-@muladd @inline function _initdt_scale(u, abstol, reltol, internalnorm::F, t) where {F}
-    return DiffEqBase.componentwise(DiffEqBase.stepcontrol_value(u, t)) do x
-        abstol + internalnorm(x, t) * reltol
+@inline function _initdt_scale(u, abstol, reltol, internalnorm::F, t) where {F}
+    u = DiffEqBase.stepcontrol_value(u, t)
+    return DiffEqBase.componentwise(u, abstol, reltol) do x, a, r
+        @muladd a + internalnorm(x, t) * r
     end
 end
 
@@ -430,11 +432,10 @@ _lift_primal_rate(::Type, f₀) = f₀
         return tdir * max(smalldt, dtmin)
     end
 
-    # Arrays tracked as a whole by reverse-mode AD are replaced by their values before the
-    # elementwise computations, see `DiffEqBase.stepcontrol_value`
+    # The helpers are applied to whole arrays, see `_initdt_scale`
     u0_sc = DiffEqBase.stepcontrol_value(u0, t)
-    sk = @.. broadcast = false _initdt_scale(u0_sc, abstol, reltol, internalnorm, t)
-    d₀ = internalnorm(_initdt_scaled.(u0_sc, sk, t), t)
+    sk = _initdt_scale(u0_sc, abstol, reltol, internalnorm, t)
+    d₀ = internalnorm(_initdt_scaled(u0_sc, sk, t), t)
 
     inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
     f₀ = _lift_primal_rate(inferredtype, f(u0, p, t))
@@ -469,13 +470,13 @@ _lift_primal_rate(::Type, f₀) = f₀
         end
         g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
         d₁ = internalnorm(
-            _initdt_scaled.(
-                _initdt_maxnorm.(f₀_sc .+ g₀_sc, f₀_sc .- g₀_sc, internalnorm, t), sk, t
+            _initdt_scaled(
+                _initdt_maxnorm(f₀_sc .+ g₀_sc, f₀_sc .- g₀_sc, internalnorm, t), sk, t
             ),
             t
         )
     else
-        d₁ = internalnorm(_initdt_scaled.(f₀_sc, sk, t) .* oneunit_tType, t)
+        d₁ = internalnorm(_initdt_scaled(f₀_sc, sk, t) .* oneunit_tType, t)
     end
 
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
@@ -509,10 +510,10 @@ _lift_primal_rate(::Type, f₀) = f₀
     if g !== nothing
         g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
         g₁_sc = DiffEqBase.stepcontrol_value(3g(u₁, p, t + dt₀_tdir), t)
-        ΔgMax = _initdt_maxnorm.(g₀_sc .- g₁_sc, g₀_sc .+ g₁_sc, internalnorm, t)
+        ΔgMax = _initdt_maxnorm(g₀_sc .- g₁_sc, g₀_sc .+ g₁_sc, internalnorm, t)
         d₂ = internalnorm(
-            _initdt_scaled.(
-                _initdt_maxnorm.(
+            _initdt_scaled(
+                _initdt_maxnorm(
                     f₁_sc .- f₀_sc .+ ΔgMax, f₁_sc .- f₀_sc .- ΔgMax, internalnorm, t
                 ),
                 sk, t
@@ -520,7 +521,7 @@ _lift_primal_rate(::Type, f₀) = f₀
             t
         ) / dt₀
     else
-        d₂ = internalnorm(_initdt_scaled.(f₁_sc .- f₀_sc, sk, t) .* oneunit_tType, t) /
+        d₂ = internalnorm(_initdt_scaled(f₁_sc .- f₀_sc, sk, t) .* oneunit_tType, t) /
             dt₀ * oneunit_tType
     end
 

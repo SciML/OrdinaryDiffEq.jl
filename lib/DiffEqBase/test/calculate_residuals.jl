@@ -1,4 +1,5 @@
 using Test, RecursiveArrayTools
+using StaticArrays: SVector
 using DiffEqBase: DiffEqBase, calculate_residuals, calculate_residuals!, componentwise,
     ODE_DEFAULT_NORM
 using ForwardDiff: ForwardDiff, Dual
@@ -60,6 +61,19 @@ end
 
     @test componentwise(/, 1.0, 2.0) == 0.5
     @test components(componentwise(/, ũ, u₀)) ≈ components(ũ) ./ components(u₀)
+    # other arguments, such as tolerances, are constants of all components
+    @test components(componentwise((x, a) -> a + abs(x) * ρ, u₀, α)) ≈
+        α .+ abs.(components(u₀)) .* ρ
+    # arrays are processed elementwise, with the components given by their element type
+    @test componentwise(/, [ũ, u₀], [u₀, u₁]) == componentwise.(/, [ũ, u₀], [u₀, u₁])
+    @test componentwise((x, a) -> x / a, [ũ, u₀], [2.0, 4.0]) ==
+        componentwise.((x, a) -> x / a, [ũ, u₀], [2.0, 4.0])
+    @test componentwise(/, [1.0, 2.0], [4.0, 8.0]) == [0.25, 0.25]
+    # the components of a dual without partials are its value
+    @test componentwise(/, Dual{Tag1}(1.5), Dual{Tag1}(2.0)) === Dual{Tag1}(0.75)
+    @test ODE_DEFAULT_NORM(Dual{Tag1}(-1.5), t) == 1.5
+    @test calculate_residuals(Dual{Tag1}(0.3), Dual{Tag1}(1.5), Dual{Tag1}(-1.2), α, ρ, ODE_DEFAULT_NORM, t) ==
+        Dual{Tag1}(scalar_residual(0.3, 1.5, -1.2, α, ρ))
 
     @test components(calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)) ≈ reference
     @test components(calculate_residuals(u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)) ≈
@@ -177,6 +191,18 @@ end
     @test ODE_DEFAULT_NORM(out, Dual{Tag1}(t, 1.0, 0.0)) ≈ ODE_DEFAULT_NORM(out, t)
     @test ODE_DEFAULT_NORM([ñ, n₀], t) ≈
         sqrt(sum(abs2, mapreduce(components, vcat, [ñ, n₀])) / 8)
+
+    # static arrays use the same norm, also for dual time
+    S = SVector(ũ, u₀, u₁)
+    for τ in (t, Dual{Tag1}(t, 1.0, 0.0))
+        @test @inferred(ODE_DEFAULT_NORM(S, τ)) isa Float64
+        @test ODE_DEFAULT_NORM(S, τ) ≈ ODE_DEFAULT_NORM([ũ, u₀, u₁], t)
+    end
+
+    # complex numbers of duals without partials
+    z = complex(Dual{Tag1}(1.0), Dual{Tag1}(2.0))
+    @test ODE_DEFAULT_NORM(z, t) ≈ sqrt(5.0)
+    @test componentwise(/, z, Dual{Tag1}(2.0)) == complex(Dual{Tag1}(0.5), Dual{Tag1}(1.0))
 end
 
 using DiffEqBase: stepcontrol_value
@@ -237,6 +263,17 @@ using Tracker: Tracker
                 α, ρ, ODE_DEFAULT_NORM, t
             )
             @test untrack.(r) == calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+
+            # for tracked time, residuals are tracked and differentiated as plain numbers:
+            # the derivatives with respect to `ũ` are the inverse scales
+            r = calculate_residuals(track(ũ), track(u₀), track(u₁), α, ρ, ODE_DEFAULT_NORM, tracked_t)
+            @test [untrack(x) for x in r] ≈ calculate_residuals(ũ, u₀, u₁, α, ρ, ODE_DEFAULT_NORM, t)
+            scales = α .+ max.(abs.(u₀), abs.(u₁)) .* ρ
+            loss(x) = sum(calculate_residuals(x[1:2], x[3:4], x[5:6], α, ρ, ODE_DEFAULT_NORM, x[7]))
+            g = name == "ReverseDiff" ? ReverseDiff.gradient(loss, vcat(ũ, u₀, u₁, t)) :
+                Tracker.data(only(Tracker.gradient(loss, vcat(ũ, u₀, u₁, t))))
+            @test all(isfinite, g)
+            @test g[1:2] ≈ inv.(scales)
         end
     end
 end

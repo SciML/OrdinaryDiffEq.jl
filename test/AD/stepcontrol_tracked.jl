@@ -57,3 +57,20 @@ const kwargs = (; reltol = 1.0e-10, abstol = 1.0e-10, sensealg = DiffEqBase.Sens
     loss_plain(u) = sum(last(solve(oop, alg; reltol = 1.0e-10, abstol = 1.0e-10, u0 = u).u))
     @test g_rd ≈ ForwardDiff.gradient(loss_plain, u0) rtol = implicit ? 1.0e-5 : 1.0e-6
 end
+
+# With tracked time, error estimates and step sizes are tracked as well. The elementwise
+# step-control computations are then differentiated as computations on plain numbers, not
+# on states of a sensitivity system. Tracker does not support tracked time spans
+# (`nextfloat` is not defined for `Tracker.TrackedReal`).
+@testset "Tracked time span with automatic initial step size" begin
+    function loss(x)
+        prob = remake(oop; u0 = x[1:2], tspan = (zero(x[3]), x[3]))
+        return sum(last(solve(prob, Tsit5(); kwargs...).u))
+    end
+    x = [1.0, 1.0, 0.2]
+
+    g_fd = ForwardDiff.gradient(loss, x)
+    g_rd = ReverseDiff.gradient(loss, x)
+    @test all(isfinite, g_rd)
+    @test g_rd ≈ g_fd rtol = 1.0e-6
+end

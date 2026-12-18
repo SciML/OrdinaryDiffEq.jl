@@ -71,7 +71,7 @@ which scales with the magnitude of the state but not its dimensionality, with sp
 methods for scalars, `Array`s, static arrays, and nested array types. Pass a custom callable
 via the `internalnorm` solver keyword to override it.
 """
-ODE_DEFAULT_NORM(u::Union{AbstractFloat, Complex}, t) = @fastmath abs(u)
+ODE_DEFAULT_NORM(u::Union{AbstractFloat, Complex{<:AbstractFloat}}, t) = @fastmath abs(u)
 
 function ODE_DEFAULT_NORM(f::F, u::Union{AbstractFloat, Complex}, t) where {F}
     return @fastmath abs(f(u))
@@ -85,7 +85,7 @@ function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: AbstractFloat}
     return sqrt(x / max(length(u), 1))
 end
 
-function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: Union{AbstractFloat, Complex}}
+function ODE_DEFAULT_NORM(u::Array{T}, t) where {T <: Union{AbstractFloat, Complex{<:AbstractFloat}}}
     x = zero(T)
     @inbounds @fastmath for ui in u
         x += abs2(ui)
@@ -127,7 +127,7 @@ end
 function ODE_DEFAULT_NORM(
         u::StaticArraysCore.StaticArray{<:Tuple, T},
         t
-    ) where {T <: Union{AbstractFloat, Complex}}
+    ) where {T <: Union{AbstractFloat, Complex{<:AbstractFloat}}}
     return Base.FastMath.sqrt_fast(real(sum(abs2, u)) / max(length(u), 1))
 end
 

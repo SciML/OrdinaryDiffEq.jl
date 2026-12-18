@@ -40,6 +40,10 @@ dual_states = (
     @test integrator.opts.abstol === 1.0e-3
     @test integrator.opts.reltol === 1.0e-3
 
+    # and so is a user-supplied dual `delta`
+    integrator = init(prob, alg; delta = Dual{InnerTag}(0.5, 1.0, 1.0), rng = Xoshiro(1))
+    @test integrator.opts.delta === 0.5
+
     sol = solve(prob, alg; rng = Xoshiro(1))
     @test SciMLBase.successful_retcode(sol)
     @test eltype(sol.u[end]) === eltype(u0)

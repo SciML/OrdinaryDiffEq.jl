@@ -617,7 +617,7 @@ function _sde_init(
         fullnormalize, failfactor,
         # `delta` weighs the drift error against the diffusion error: like the
         # tolerances, it is a real constant, not a state, so it carries no AD partials.
-        delta = convert.(_real_value_type(uBottomEltypeNoUnits), delta),
+        delta = convert.(_real_value_type(uBottomEltypeNoUnits), SciMLBase.value.(real.(delta))),
         maxiters, dtmax, dtmin,
         internalnorm, isoutofdomain, unstable_check,
         verbose, force_dtmin,
