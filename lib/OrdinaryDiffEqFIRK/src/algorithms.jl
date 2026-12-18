@@ -292,3 +292,18 @@ function GaussLegendre(;
         _unwrap_val(concrete_jac)
     )
 end
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:RadauIIA5}) = SciMLBase.ODEAlgSpec(
+        id = :radauiia5,
+        name = "RadauIIA5",
+        families = (:firk,),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:recommended,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+end
