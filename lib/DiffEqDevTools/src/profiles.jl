@@ -13,6 +13,7 @@ struct BenchmarkContext
     has_jac::Bool
     has_mass_matrix::Bool
     mass_matrix_structure::Symbol
+    mass_matrix_representation::Symbol
     has_callbacks::Bool
     jacobian_structure::Symbol
     device::Symbol
@@ -181,13 +182,6 @@ function _detect_providers(env::Module)
     return providers
 end
 
-"""
-    benchmark_context(prob, profile::AbstractBenchmarkProfile; env = Main,
-        static_prob = nothing, dense_output = :dense in profile.outputs,
-        accuracy_regime = first(profile.accuracies)) -> BenchmarkContext
-
-Inspect `prob` and `env` to construct a [`BenchmarkContext`](@ref) for `profile`.
-"""
 function _is_identity_mass_matrix(M)
     (M === nothing || M === I) && return true
     if M isa LinearAlgebra.UniformScaling
@@ -202,6 +196,17 @@ function _is_identity_mass_matrix(M)
     return false
 end
 
+function _has_explicit_matrix_mass_matrix(p)
+    return hasproperty(p, :f) && hasproperty(p.f, :mass_matrix) && p.f.mass_matrix isa AbstractMatrix
+end
+
+"""
+    benchmark_context(prob, profile::AbstractBenchmarkProfile; env = Main,
+        static_prob = nothing, dense_output = :dense in profile.outputs,
+        accuracy_regime = first(profile.accuracies)) -> BenchmarkContext
+
+Inspect `prob` and `env` to construct a [`BenchmarkContext`](@ref) for `profile`.
+"""
 function benchmark_context(
         prob,
         profile::AbstractBenchmarkProfile;
@@ -225,6 +230,14 @@ function benchmark_context(
     else
         :general
     end
+    mm_repr = if !hasproperty(f, :mass_matrix) || f.mass_matrix === nothing ||
+            f.mass_matrix isa LinearAlgebra.UniformScaling
+        :uniform_scaling
+    elseif f.mass_matrix isa AbstractMatrix
+        :matrix
+    else
+        :operator
+    end
     has_cb = hasproperty(prob, :kwargs) && haskey(prob.kwargs, :callback)
     jac_struct = if hasproperty(f, :jac_prototype) && f.jac_prototype !== nothing
         nameof(typeof(f.jac_prototype)) == :SparseMatrixCSC ? :sparse : :structured
@@ -240,6 +253,7 @@ function benchmark_context(
         has_jac,
         has_mm,
         mm_struct,
+        mm_repr,
         has_cb,
         jac_struct,
         :cpu,
@@ -341,7 +355,8 @@ lanes, included/skipped configurations, budgets, and plot views.
 
 The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata,
 problem context (`state_dim`, `isinplace`, `has_static_variant`), execution `budget`
-(`numruns`, `maxiters`, `timeout`), and planned lanes and setups.
+(`numruns`, `maxiters`, `timeout`), lane names, tolerances and error estimates, and each
+setup's ID, name, and tags. Algorithm objects and solver keyword values are omitted.
 """
 struct BenchmarkPlan
     problem_name::String
@@ -646,6 +661,8 @@ function benchmark_plan(
     want_endpoint = :endpoint in profile.outputs || isempty(profile.outputs)
     want_dense = :dense in profile.outputs || :dense_output in profile.outputs ||
         :interpolation in profile.outputs
+    primary_explicit_mm = _has_explicit_matrix_mass_matrix(prob)
+    static_explicit_mm = static_prob !== nothing && _has_explicit_matrix_mass_matrix(static_prob)
 
     for spec in candidates
         if profile isa NonstiffODE
@@ -673,8 +690,16 @@ function benchmark_plan(
 
         run_primary = spec.supports_inplace || !ctx.isinplace
         run_static = static_prob !== nothing && profile.include_static && spec.supports_static
+        run_primary_dense = run_primary && spec.supports_dense &&
+            (!primary_explicit_mm || spec.supports_mass_matrix)
+        run_static_dense = run_static && spec.supports_dense &&
+            (!static_explicit_mm || spec.supports_mass_matrix)
+        explicit_mm_blocked_dense = spec.supports_dense && (
+            (run_primary && primary_explicit_mm && !spec.supports_mass_matrix) ||
+                (run_static && static_explicit_mm && !spec.supports_mass_matrix)
+        )
         will_run_ep = want_endpoint && (run_primary || run_static)
-        will_run_dense = want_dense && spec.supports_dense && (run_primary || run_static)
+        will_run_dense = want_dense && (run_primary_dense || run_static_dense)
 
         if !will_run_ep && !will_run_dense
             skip_reason = if !run_primary && !run_static
@@ -683,8 +708,10 @@ function benchmark_plan(
                 else
                     "specification cannot run on primary or static problem variant"
                 end
-            else
+            elseif !spec.supports_dense
                 "dense_output lane skipped: specification marks supports_dense = false"
+            else
+                "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with non-mass-matrix dense interpolants"
             end
             disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, skip_reason)
             push!(dispositions, disp)
@@ -713,27 +740,34 @@ function benchmark_plan(
         end
 
         if want_dense
-            if spec.supports_dense
-                if run_primary
-                    push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
-                    push!(dense_ids, spec.id)
-                end
-                if run_static
-                    push!(
-                        dense_setups,
-                        _spec_to_setup(
-                            spec, ctx, env, profile;
-                            prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
-                        ),
-                    )
-                    push!(dense_ids, Symbol(spec.id, :_static))
-                end
-            else
+            if run_primary_dense
+                push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
+                push!(dense_ids, spec.id)
+            end
+            if run_static_dense
+                push!(
+                    dense_setups,
+                    _spec_to_setup(
+                        spec, ctx, env, profile;
+                        prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
+                    ),
+                )
+                push!(dense_ids, Symbol(spec.id, :_static))
+            end
+            if !spec.supports_dense
                 push!(
                     skipped,
                     CandidateDisposition(
                         spec.id, spec.name, spec.provider, false,
                         "dense_output lane skipped: specification marks supports_dense = false"
+                    ),
+                )
+            elseif explicit_mm_blocked_dense
+                push!(
+                    skipped,
+                    CandidateDisposition(
+                        spec.id, spec.name, spec.provider, false,
+                        "dense_output lane skipped: explicit AbstractMatrix mass_matrix supplies differential_vars incompatible with non-mass-matrix dense interpolants"
                     ),
                 )
             end

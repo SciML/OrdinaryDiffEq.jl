@@ -5,8 +5,8 @@ const _CATALOG_PROVIDERS = Dict{Symbol, Function}()
     AlgorithmSpec(; id, name, factory, families = (), provider = :ordinarydiffeq,
         domains = (:nonstiff,), coverage = :recommended, roles = (), tags = (),
         applicable = nothing, solve_kwargs = NamedTuple(), supports_dense = true,
-        supports_static = false, supports_autodiff = false,
-        unavailable_reason = nothing)
+        supports_inplace = true, supports_static = false, supports_autodiff = false,
+        supports_mass_matrix = true, unavailable_reason = nothing)
 
 Specification for a benchmarkable solver configuration in an [`AlgorithmCatalog`](@ref).
 """
@@ -26,6 +26,7 @@ struct AlgorithmSpec
     supports_inplace::Bool
     supports_static::Bool
     supports_autodiff::Bool
+    supports_mass_matrix::Bool
     unavailable_reason::Union{Nothing, String}
 end
 
@@ -45,6 +46,7 @@ function AlgorithmSpec(;
         supports_inplace::Bool = true,
         supports_static::Bool = false,
         supports_autodiff::Bool = false,
+        supports_mass_matrix::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
@@ -67,6 +69,7 @@ function AlgorithmSpec(;
         supports_inplace,
         supports_static,
         supports_autodiff,
+        supports_mass_matrix,
         reason,
     )
 end
@@ -176,6 +179,13 @@ function _lsoda_applicable(ctx, _e)
     return true
 end
 
+function _odeinterface_mm_applicable(ctx, _e)
+    if ctx.has_mass_matrix && ctx.mass_matrix_representation === :uniform_scaling
+        return (false, "ODEInterfaceDiffEq requires a materialized mass matrix (non-unit UniformScaling unsupported)")
+    end
+    return true
+end
+
 function _optional_symbol_spec(
         env::Module;
         id::Symbol,
@@ -225,6 +235,7 @@ function _optional_symbol_spec(
         supports_dense,
         supports_static,
         supports_autodiff,
+        supports_mass_matrix,
         unavailable_reason = reason,
     )
 end
@@ -291,6 +302,7 @@ function _external_catalog_specs(env::Module)
             tags = (:external, :odeinterface, :firk),
             supports_dense = false,
             supports_mass_matrix = true,
+            applicable = _odeinterface_mm_applicable,
         ),
         _optional_symbol_spec(
             env;
@@ -304,6 +316,7 @@ function _external_catalog_specs(env::Module)
             tags = (:external, :odeinterface, :rosenbrock),
             supports_dense = false,
             supports_mass_matrix = true,
+            applicable = _odeinterface_mm_applicable,
         ),
         _optional_symbol_spec(
             env;
@@ -468,6 +481,7 @@ function _spec_from_scimlbase(T, entry)
         supports_inplace = entry.inplace,
         supports_static = entry.static,
         supports_autodiff = supports_autodiff,
+        supports_mass_matrix = (entry.mass_matrix === true),
     )
 end
 
@@ -503,6 +517,11 @@ end
 Construct the default [`AlgorithmCatalog`](@ref) combining built-in solver specifications
 (from OrdinaryDiffEqCore when loaded), optional external solver specifications, and any
 providers registered via [`register_catalog_provider!`](@ref).
+
+Legacy fallback entries for external packages without co-located `SciMLBase.alg_spec`
+definitions enforce conservative capability guards (for example, `ODEInterfaceDiffEq`
+`radau`/`rodas` fallbacks require a materialized mass matrix and are skipped on non-unit
+`UniformScaling` mass matrices).
 """
 function default_catalog(; env::Module = Main)
     specs = _scimlbase_catalog_specs()

@@ -805,3 +805,134 @@ end
     @test fp_iters != fp_base
     @test fp_tout != fp_base
 end
+
+
+@testset "Astra round-5 regressions: explicit identity dense gating, ODEInterface UniformScaling, docstrings, setup ID fingerprint" begin
+    using LinearAlgebra: Diagonal, I
+    using SciMLLogging: None
+
+    # 1. Explicit identity matrices (Diagonal(ones(2)), Matrix(I, 2, 2)) keep Tsit5 in :endpoint
+    #    while skipping incompatible non-mass-matrix dense interpolants so Rodas5P dense succeeds.
+    f_id! = (du, u, p, t) -> (du .= -u; nothing)
+    ana_id = (u0, p, t) -> u0 .* exp(-t)
+    id_mats = (I, 1.0I, Diagonal(ones(2)), Matrix{Float64}(I, 2, 2))
+    for M in id_mats
+        prob_m = ODEProblem(ODEFunction(f_id!; mass_matrix = M, analytic = ana_id), [1.0, 2.0], (0.0, 1.0))
+        prof_both = NonstiffODE(
+            coverage = :core,
+            outputs = (:endpoint, :dense),
+            external = :none,
+            abstols = [1.0e-6],
+            reltols = [1.0e-6],
+            numruns = 1,
+        )
+        rep_both = autobenchmark(
+            prob_m,
+            prof_both;
+            extra_setups = [Dict{Symbol, Any}(:alg => Rodas5P(), :name => "control", :spec_id => :rodas5p_control)],
+            env = @__MODULE__,
+            verbose = None(),
+        )
+        @test isempty(rep_both.failures)
+        ep_tsit = only([wp for wp in rep_both.endpoint.wps if wp.name == "Tsit5"])
+        @test isfinite(ep_tsit.errors.final[1]) && ep_tsit.errors.final[1] < 1.0e-5
+        dense_ctrl = only([wp for wp in rep_both.dense_output.wps if wp.name == "control"])
+        @test isfinite(dense_ctrl.errors.L2[1]) && dense_ctrl.errors.L2[1] < 1.0e-5
+        @test all(wp -> hasproperty(wp.errors, :L2) && isfinite(wp.errors.L2[1]), rep_both.dense_output.wps)
+        if M isa AbstractMatrix
+            @test !any(wp -> wp.name == "Tsit5", rep_both.dense_output.wps)
+            @test any(d -> d.spec_id === :tsit5 && occursin("differential_vars", d.reason), rep_both.skipped)
+        else
+            @test any(wp -> wp.name == "Tsit5" && isfinite(wp.errors.L2[1]), rep_both.dense_output.wps)
+        end
+    end
+
+    # Dense-only reproducer on Diagonal(ones(2)) with Rodas5P control succeeds and skips Tsit5 in dispositions
+    prob_diag_id = ODEProblem(
+        ODEFunction(f_id!; mass_matrix = Diagonal(ones(2)), analytic = ana_id),
+        [1.0, 2.0],
+        (0.0, 1.0),
+    )
+    prof_dense_only = NonstiffODE(
+        coverage = :core,
+        outputs = (:dense,),
+        external = :none,
+        abstols = [1.0e-6],
+        reltols = [1.0e-6],
+        numruns = 1,
+    )
+    rep_dense_only = autobenchmark(
+        prob_diag_id,
+        prof_dense_only;
+        extra_setups = [Dict{Symbol, Any}(:alg => Rodas5P(), :name => "control", :spec_id => :rodas5p_control)],
+        env = @__MODULE__,
+        verbose = None(),
+    )
+    @test isempty(rep_dense_only.failures)
+    @test length(rep_dense_only.dense_output.wps) == 1
+    @test rep_dense_only.dense_output.wps[1].name == "control"
+    @test isfinite(rep_dense_only.dense_output.wps[1].errors.L2[1])
+    tsit_disp = only([d for d in rep_dense_only.plan.dispositions if d.spec_id === :tsit5])
+    @test !tsit_disp.included
+
+    # 2. Public benchmark_context docstring is attached and describes BenchmarkContext
+    bc_doc = string(@doc benchmark_context)
+    @test occursin("BenchmarkContext", bc_doc)
+    @test occursin("Inspect", bc_doc)
+
+    # 3. Legacy ODEInterfaceDiffEq radau/rodas skip non-unit UniformScaling (2.0I) but admit Diagonal([2.0, 2.0])
+    fake_odei_mod = Module(:_FakeODEInterfaceEnv)
+    Core.eval(fake_odei_mod, :(using OrdinaryDiffEq))
+    Core.eval(
+        fake_odei_mod,
+        :(
+            module ODEInterfaceDiffEq
+            struct radau end
+            struct rodas end
+            end
+        ),
+    )
+    Core.eval(fake_odei_mod, :(using .ODEInterfaceDiffEq: radau, rodas))
+
+    prob_2i = ODEProblem(ODEFunction(f_id!; mass_matrix = 2.0I), [1.0, 2.0], (0.0, 1.0))
+    prob_2d = ODEProblem(ODEFunction(f_id!; mass_matrix = Diagonal([2.0, 2.0])), [1.0, 2.0], (0.0, 1.0))
+    ref_2i = solve(prob_2i, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+    ref_2d = solve(prob_2d, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+    stiff_comp = StiffODE(
+        coverage = :comprehensive,
+        outputs = (:endpoint,),
+        external = :available,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    pl_2i = benchmark_plan(prob_2i, stiff_comp; reference = ref_2i, env = fake_odei_mod)
+    pl_2d = benchmark_plan(prob_2d, stiff_comp; reference = ref_2d, env = fake_odei_mod)
+    @test :rodas5p in pl_2i.lanes[1].spec_ids
+    @test :rodas5p in pl_2d.lanes[1].spec_ids
+    @test !(:radau in pl_2i.lanes[1].spec_ids)
+    @test !(:rodas in pl_2i.lanes[1].spec_ids)
+    @test any(d -> d.spec_id === :radau && occursin("UniformScaling", d.reason), pl_2i.skipped)
+    @test any(d -> d.spec_id === :rodas && occursin("UniformScaling", d.reason), pl_2i.skipped)
+    @test :radau in pl_2d.lanes[1].spec_ids
+    @test :rodas in pl_2d.lanes[1].spec_ids
+
+    # 4. BenchmarkPlan docstring documents exact setup fields hashed and changing setup ID changes fingerprint
+    bp_doc = string(@doc BenchmarkPlan)
+    @test occursin("omitted", bp_doc)
+    prob_fp = ODEProblem(ODEFunction(f_id!; analytic = ana_id), [1.0, 2.0], (0.0, 1.0))
+    prof_fp = NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, numruns = 1)
+    fp_a = benchmark_plan(
+        prob_fp,
+        prof_fp;
+        extra_setups = [Dict{Symbol, Any}(:alg => Tsit5(), :name => "custom", :spec_id => :custom_a)],
+        env = @__MODULE__,
+    ).fingerprint
+    fp_b = benchmark_plan(
+        prob_fp,
+        prof_fp;
+        extra_setups = [Dict{Symbol, Any}(:alg => Tsit5(), :name => "custom", :spec_id => :custom_b)],
+        env = @__MODULE__,
+    ).fingerprint
+    @test fp_a != fp_b
+end
