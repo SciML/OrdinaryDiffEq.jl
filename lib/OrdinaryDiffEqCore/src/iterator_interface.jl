@@ -1,12 +1,16 @@
 # Shared implementation — no type annotation so SDE can call it too.
 function _step!(integrator)
     if integrator.opts.advance_to_tstop
-        while integrator.tdir * integrator.t < first(integrator.opts.tstops)
+        while !isempty(integrator.opts.tstops) &&
+                integrator.tdir * integrator.t < first(integrator.opts.tstops)
             loopheader!(integrator)
             (integrator.do_error_check && check_error!(integrator) != ReturnCode.Success) &&
                 return integrator.sol.retcode
             perform_step!(integrator, integrator.cache)
             _loopfooter!(integrator)
+            if integrator.sol.retcode ∉ (ReturnCode.Default, ReturnCode.Success)
+                return check_error!(integrator)
+            end
         end
     else
         loopheader!(integrator)
