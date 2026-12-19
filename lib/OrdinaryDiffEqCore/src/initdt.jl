@@ -29,6 +29,90 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
     return dt
 end
 
+# The initial step estimate is for `u' = M⁻¹ f(u)` when the mass matrix `M` is not the identity.
+function _has_nontrivial_massmatrix(f)
+    mm = f.mass_matrix
+    return !_is_identity_massmatrix(mm) &&
+        (!(f isa DynamicalODEFunction) || any(!_is_identity_massmatrix, mm))
+end
+
+"""
+    initdt_mass_solver(linsolve, M, b, u, p, t) -> solve
+
+Return a function `solve(x)` that returns the solution of `M y = x` in a new array, for the
+mass matrix `M` and vectors `x` like `b`, and throws if it fails. The automatic choice of the
+first step size uses it to estimate the step of `u' = M⁻¹ f(u)`.
+
+`linsolve` is the linear solver chosen by the user, or `nothing`. This fallback ignores it and
+uses `lu`. OrdinaryDiffEqDifferentiation adds a method for LinearSolve.jl algorithms.
+"""
+function initdt_mass_solver(linsolve, M, b, u, p, t)
+    F = _initdt_factorize(M)
+    return x -> F \ x
+end
+
+_initdt_factorize(M::Union{Diagonal, UniformScaling}) = M
+_initdt_factorize(M::AbstractMatrix) = lu(M)
+_initdt_factorize(M::SciMLOperators.AbstractSciMLOperator) =
+    _initdt_factorize(convert(AbstractMatrix, M))
+
+# The linear solver chosen by the user for the current algorithm, or `nothing`.
+function _initdt_linsolve(integrator)
+    alg = unwrap_alg(integrator, true)
+    return hasproperty(alg, :linsolve) ? alg.linsolve : nothing
+end
+
+# `M⁻¹ x` with the shape and container type of `x`; the element type is that of the solve,
+# so the result is not a buffer for `f`. Never mutates `x`, which may alias
+# `integrator.fsallast`: overwriting it would corrupt the FSAL derivative.
+_initdt_mass_solve(solve, x) = ArrayInterface.restructure(x, solve(vec(x)))
+
+# `(solve, M⁻¹ x)`, or `nothing` if the mass matrix cannot be factorized or the solve fails.
+# `linsolve` is chosen for `W` and may not support `M` (e.g. a sparse factorization and a
+# dense `M`), so `lu` is tried if it fails. Never calls `f` or `g` inside the `try`.
+function _initdt_mass_solver_and_solve(linsolve, M, x, u, p, t)
+    if linsolve !== nothing && !(M isa Union{Diagonal, UniformScaling})
+        res = _try_initdt_mass_solve(linsolve, M, x, u, p, t)
+        res === nothing || return res
+    end
+    return _try_initdt_mass_solve(nothing, M, x, u, p, t)
+end
+function _try_initdt_mass_solve(linsolve, M, x, u, p, t)
+    return try
+        if M isa SciMLOperators.AbstractSciMLOperator
+            M = SciMLOperators.update_coefficients(M, u, p, t)
+        end
+        solve = initdt_mass_solver(linsolve, M, vec(x), u, p, t)
+        (solve, _initdt_mass_solve(solve, x))
+    catch
+        nothing
+    end
+end
+
+# `M⁻¹ x` with the `solve` of `_initdt_mass_solver_and_solve`, or `nothing` if it fails.
+# A solve that succeeded for one right-hand side may fail for the next (e.g. an iterative
+# solver that reaches its iteration limit), so `lu` is tried if it fails. `u`, `p` and `t`
+# must be those `solve` was created with, so that both solves use the same `M`.
+function _initdt_mass_resolve(solve, M, x, u, p, t)
+    y = try
+        _initdt_mass_solve(solve, x)
+    catch
+        nothing
+    end
+    y === nothing || return y
+    res = _try_initdt_mass_solve(nothing, M, x, u, p, t)
+    return res === nothing ? nothing : last(res)
+end
+
+function _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
+    result_dt = tdir * max(smalldt, dtmin)
+    @SciMLMessage(
+        lazy"Mass matrix could not be factorized, using default small timestep: dt = $(result_dt)",
+        integrator.opts.verbose, :near_singular
+    )
+    return result_dt
+end
+
 @muladd function _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, noise_prototype, order, integrator
@@ -127,53 +211,23 @@ end
     d₀ = internalnorm(tmp, t)
 
     #=
-    Try/catch around the linear solving. This will catch singular matrices defined
-    by DAEs and thus we use the _tType(1//10^(6)) default from Hairer. Note that
-    this will not always catch singular matrices, an example from Andreas:
-
-    julia> A = fill(rand(), 2, 2)
-    2×2 Array{Float64,2}:
-     0.637947  0.637947
-     0.637947  0.637947
-
-    julia> inv(A)
-    2×2 Array{Float64,2}:
-      9.0072e15  -9.0072e15
-     -9.0072e15   9.0072e15
-
-    The only way to make this more correct is to check
-
-    issingular(A) = rank(A) < min(size(A)...)
-
-    but that would introduce another svdfact in rank (which may not be possible
-    anyways if the mass_matrix is not actually an array). Instead we stick to the
-    user-chosen factorization. Sometimes this will cause `ftmp` to be absurdly
-    large like shown there, but that later gets caught in the quick estimates
-    below which then makes it spit out the default
-
-    dt₀ = _tType(1//10^(6))
-
-    so that is a a cheaper way to get to the same place than an svdfact and
-    still works for matrix-free definitions of the mass matrix.
+    With a mass matrix M the estimate is for u' = M⁻¹ f(u). Singular mass matrices
+    (DAEs) never get here: they set `integrator.isdae` and return early above. If M
+    cannot be factorized or the solve fails, fall back to the small default step.
+    A nearly singular M is not detected; it makes M⁻¹ f₀ absurdly large, which the
+    estimates below turn into a tiny step. That is cheaper than a rank check and
+    also works for mass matrices that are not plain arrays.
     =#
-
-    ftmp = nothing
-    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
-            !(prob.f isa DynamicalODEFunction) ||
-                any(!_is_identity_massmatrix, prob.f.mass_matrix)
+    # `M⁻¹ f₀` may have another element type than the buffer of `f` (e.g. a Float64 M
+    # and Float32 states), so `f₁` is evaluated into a buffer like this one.
+    rate_prototype = f₀
+    mass_solve = nothing
+    if _has_nontrivial_massmatrix(f)
+        res = _initdt_mass_solver_and_solve(
+            _initdt_linsolve(integrator), f.mass_matrix, f₀, u0, p, t
         )
-        ftmp = zero(f₀)
-        try
-            integrator.alg.linsolve(ftmp, copy(prob.f.mass_matrix), f₀, true)
-            copyto!(f₀, ftmp)
-        catch
-            result_dt = tdir * max(smalldt, dtmin)
-            @SciMLMessage(
-                lazy"Mass matrix appears singular, using default small timestep: dt = $(result_dt)",
-                integrator.opts.verbose, :near_singular
-            )
-            return result_dt
-        end
+        res === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
+        mass_solve, f₀ = res
     end
 
     # d₁: fold in diffusion terms when g !== nothing
@@ -242,15 +296,12 @@ end
     else
         @.. broadcast = false u₁ = u0 + dt₀_tdir * f₀
     end
-    f₁ = zero(f₀)
+    f₁ = zero(rate_prototype)
     f(f₁, u₁, p, t + dt₀_tdir)
 
-    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
-            !(prob.f isa DynamicalODEFunction) ||
-                any(!_is_identity_massmatrix, prob.f.mass_matrix)
-        )
-        integrator.alg.linsolve(ftmp, prob.f.mass_matrix, f₁, false)
-        copyto!(f₁, ftmp)
+    if mass_solve !== nothing
+        f₁ = _initdt_mass_resolve(mass_solve, f.mass_matrix, f₁, u0, p, t)
+        f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 
     # Constant zone before callback
@@ -421,6 +472,15 @@ _lift_primal_rate(::Type, f₀) = f₀
         throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
 
+    # Estimate for u' = M⁻¹ f(u); see the comment in `_ode_initdt_iip`.
+    # Out-of-place methods solve with `W \ b` and don't use `linsolve`, so neither does this.
+    mass_solve = nothing
+    if f₀ isa AbstractArray && _has_nontrivial_massmatrix(f)
+        res = _initdt_mass_solver_and_solve(nothing, f.mass_matrix, f₀, u0, p, t)
+        res === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
+        mass_solve, f₀ = res
+    end
+
     # d₁: fold in diffusion terms when g !== nothing
     # Pre-initialize g₀ so JET doesn't flag it as potentially undefined in the d₂ block
     g₀ = nothing
@@ -459,6 +519,10 @@ _lift_primal_rate(::Type, f₀) = f₀
 
     u₁ = @.. broadcast = false u0 + dt₀_tdir * f₀
     f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + dt₀_tdir))
+    if mass_solve !== nothing
+        f₁ = _initdt_mass_resolve(mass_solve, f.mass_matrix, f₁, u0, p, t)
+        f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
+    end
 
     # Constant zone before callback
     # Just return first guess
