@@ -1791,8 +1791,6 @@ function BHR553(;
     )
 end
 
-# Preserve the established startup policy for this method.
-OrdinaryDiffEqCore.use_cvhin_initdt(::Trapezoid) = false
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
     SciMLBase.alg_spec(::Type{<:TRBDF2}) = SciMLBase.ODEAlgSpec(

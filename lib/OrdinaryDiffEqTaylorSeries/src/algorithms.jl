@@ -191,6 +191,3 @@ Base.@kwdef struct ExplicitTaylorAdaptiveOrder{P, Q, StageLimiter, StepLimiter, 
     step_limiter!::StepLimiter = trivial_limiter!
     thread::Thread = Serial()
 end
-
-# Preserve the established startup policy for this method.
-OrdinaryDiffEqCore.use_cvhin_initdt(::ExplicitTaylorAdaptiveOrder) = false

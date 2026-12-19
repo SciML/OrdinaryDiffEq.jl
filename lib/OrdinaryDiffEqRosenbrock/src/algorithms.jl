@@ -465,8 +465,6 @@ OrdinaryDiffEqCore.has_stage_limiter(
     },
 ) = true
 
-# Preserve the established startup policy for this method.
-OrdinaryDiffEqCore.use_cvhin_initdt(::Rosenbrock23) = false
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
     SciMLBase.alg_spec(::Type{<:Rosenbrock23}) = SciMLBase.ODEAlgSpec(

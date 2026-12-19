@@ -33,6 +33,9 @@ BDF methods are recommended for:
   - **`QNDF`**: Adaptive order quasi-constant timestep BDF, best general choice for large systems
   - **`FBDF`**: Fixed-leading coefficient BDF, often more efficient than QNDF
 
+`FBDF`, `QNDF`, `QNDF1`, and `QNDF2` use the CVHin estimator when they select
+the initial step of an ODE solve.
+
 ## Optional FBDF time filtering
 
 `FBDF(time_filter = true)` adds embedded candidates to the fixed-coefficient

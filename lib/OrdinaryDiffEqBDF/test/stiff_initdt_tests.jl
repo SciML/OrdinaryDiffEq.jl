@@ -77,6 +77,34 @@ using OrdinaryDiffEqSDIRK
         @test isapprox(sum(sol.u[end]), 1.0, atol = 1.0e-6)
     end
 
+    @testset "Restrictive startup probe bound" begin
+        for isinplace in (false, true)
+            for rate_constant in (1.0e3, 1.0e18)
+                evaluated = Tuple{Float64, Float64}[]
+                function rhs(u, p, t)
+                    arg = min((u[1] + 100.5) / 101, 1.001)
+                    push!(evaluated, (t, arg))
+                    return [-rate_constant * log(arg), 0.0]
+                end
+                rhs!(du, u, p, t) = copyto!(du, rhs(u, p, t))
+                prob = ODEProblem(isinplace ? rhs! : rhs, [1.5, 0.0], (0.0, 20_000.0))
+                abstol, reltol = 1.0e-6, 1.0e-3
+                cap = (0.1 * 1.5 + abstol + reltol * 1.5) / (rate_constant * log(1.001))
+                for alg in (FBDF(), QNDF())
+                    empty!(evaluated)
+                    integ = init(prob, alg; abstol, reltol)
+                    @test 0 < integ.dt <= cap
+                    @test all(((t, arg),) -> 0 <= t <= cap && arg > 0, evaluated)
+                    if rate_constant == 1.0e3
+                        @test any(((t, arg),) -> t > 0, evaluated)
+                    else
+                        @test all(iszero ∘ first, evaluated)
+                    end
+                end
+            end
+        end
+    end
+
     @testset "Backward integration" begin
         function f_back!(du, u, p, t)
             du[1] = -u[1]

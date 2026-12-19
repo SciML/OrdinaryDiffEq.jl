@@ -180,15 +180,15 @@ stiff_decay = ODEProblem((du, u, p, t) -> (du .= -1.0e16 .* u; nothing), [1.0], 
 # An unbounded horizon must still produce a finite trial step.
 @testset "Automatic initdt on an unbounded tspan" begin
     for (nm, f) in (
-            ("in-place", (du, u, p, t) -> (du .= 0.0; nothing)),
-            ("out-of-place", (u, p, t) -> zero(u)),
-        )
+                ("in-place", (du, u, p, t) -> (du .= 0.0; nothing)),
+                ("out-of-place", (u, p, t) -> zero(u)),
+            ), alg in (Tsit5(), FBDF())
         evaluated = Float64[]
         tracked = nm == "in-place" ?
             (du, u, p, t) -> (push!(evaluated, t); f(du, u, p, t)) :
             (u, p, t) -> (push!(evaluated, t); f(u, p, t))
         prob = ODEProblem(tracked, [1.0], (0.0, Inf))
-        integ = init(prob, Tsit5())
+        integ = init(prob, alg)
         @test isfinite(integ.dt) && integ.dt > 0
         @test all(isfinite, evaluated)
         step!(integ)
@@ -198,32 +198,35 @@ stiff_decay = ODEProblem((du, u, p, t) -> (du .= -1.0e16 .* u; nothing), [1.0], 
 end
 
 # A positive dtmax below the heuristic step must still bound the trial step.
-@testset "Automatic initdt respects a small dtmax" begin
+@testset "CVHin initdt respects a small dtmax" begin
     for (nm, prob) in (
             ("in-place", ODEProblem((du, u, p, t) -> (du .= 1.0; nothing), Float32[1.0], (0.0f0, 1.0f0))),
             ("out-of-place", ODEProblem((u, p, t) -> one.(u), Float32[1.0], (0.0f0, 1.0f0))),
         )
-        integ = init(prob, Tsit5(); dtmax = 1.0f-6)
+        integ = init(prob, FBDF(); dtmax = 1.0f-6)
         @test isfinite(integ.dt) && 0 < abs(integ.dt) <= 1.0f-6
     end
 end
 
 # The Euler startup probe must stay inside the RHS domain.
 @testset "Automatic initdt keeps the probe in the RHS domain" begin
-    for (nm, f) in (
-            ("in-place", (du, u, p, t) -> (du[1] = -1.0e4 * log(u[1] + 0.5); nothing)),
-            ("out-of-place", (u, p, t) -> [-1.0e4 * log(u[1] + 0.5)]),
-        )
+    for passive in (false, true), isinplace in (false, true)
         seen = Float64[]
-        tracked = nm == "in-place" ?
-            (du, u, p, t) -> (push!(seen, u[1]); f(du, u, p, t)) :
-            (u, p, t) -> (push!(seen, u[1]); f(u, p, t))
-        prob = ODEProblem(tracked, [1.5], (0.0, 0.1))
+        function rhs(u, p, t)
+            push!(seen, u[1] + 0.5)
+            rate = -1.0e4 * log(u[1] + 0.5)
+            return passive ? [rate, 0.0] : [rate]
+        end
+        rhs!(du, u, p, t) = copyto!(du, rhs(u, p, t))
+        prob = ODEProblem(isinplace ? rhs! : rhs, passive ? [1.5, 0.0] : [1.5], (0.0, 0.1))
         integ = init(prob, Tsit5())
         @test isfinite(integ.dt) && integ.dt > 0
-        @test all(>(-0.5), seen)
+        @test all(>(0), seen)
         sol = solve(prob, Tsit5())
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end][1] ≈ 0.5 atol = 1.0e-2
+        if passive
+            @test all(iszero ∘ last, sol.u)
+        end
     end
 end

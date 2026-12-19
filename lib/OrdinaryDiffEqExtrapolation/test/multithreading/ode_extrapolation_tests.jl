@@ -515,9 +515,7 @@ testTol = 0.2
         )
         s1 = solve(prob_ode_bigfloat2Dlinear, ExtrapolationMidpointDeuflhard())
         s2 = solve(prob_ode_2Dlinear, ExtrapolationMidpointDeuflhard())
-        # Adaptive stepping may differ across precisions, so compare the
-        # BigFloat reference with the Float64 solution at the latter's times.
-        @test all(t -> all(abs.(s1(t) .- s2(t)) .< 5.0e-14), s2.t)
+        @test all(all(s1[i] - s2[i] .< 5.0e-14) for i in 1:length(s1))
 
         prob_ode_2Dlinear = ODEProblem(
             ODEFunction(
@@ -529,7 +527,7 @@ testTol = 0.2
         )
         s1 = solve(prob_ode_bigfloat2Dlinear, ExtrapolationMidpointDeuflhard())
         s2 = solve(prob_ode_2Dlinear, ExtrapolationMidpointDeuflhard())
-        @test all(t -> all(abs.(s1(t) .- s2(t)) .< 5.0e-2), s2.t)
+        @test all(all(s1[i] - s2[i] .< 5.0e-6) for i in 1:length(s1))
     end
 
     # Test for Julia 1.12 threading compatibility (Issue #2612)
