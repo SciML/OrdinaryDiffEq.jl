@@ -1079,7 +1079,7 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants, restart_buffers
+        noise, c, rate_constants, restart_buffers, false
     )
 
     _despecialize_callbacks!(integrator)
@@ -1160,7 +1160,12 @@ function finish_init!(
         end
     end
 
-    handle_dt!(integrator, dt)
+    if isnothing(dt) && iszero(integrator.dt) &&
+            integrator.opts.adaptive && !has_tstop(integrator)
+        integrator.initdt_pending = true
+    else
+        handle_dt!(integrator, dt)
+    end
 
     # Noise process initialization for SDE/RODE integrators
     if !isnothing(integrator.W)
@@ -1277,6 +1282,9 @@ function _solve_loop!(integrator::ODEIntegrator)
     step_completed = true
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
+        if integrator.tdir * integrator.t < first_tstop && !prepare_initial_step!(integrator)
+            return integrator.sol
+        end
         while integrator.tdir * integrator.t < first_tstop
             # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
             # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.

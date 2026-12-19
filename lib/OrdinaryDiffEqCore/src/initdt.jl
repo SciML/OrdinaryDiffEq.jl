@@ -162,6 +162,14 @@ end
             !(prob.f isa DynamicalODEFunction) ||
                 any(!_is_identity_massmatrix, prob.f.mass_matrix)
         )
+        if !hasproperty(integrator.alg, :linsolve)
+            result_dt = tdir * max(smalldt, dtmin)
+            @SciMLMessage(
+                lazy"Mass matrix appears singular, using default small timestep: dt = $(result_dt)",
+                integrator.opts.verbose, :near_singular
+            )
+            return result_dt
+        end
         ftmp = zero(f₀)
         try
             integrator.alg.linsolve(ftmp, copy(prob.f.mass_matrix), f₀, true)
@@ -245,7 +253,7 @@ end
     f₁ = zero(f₀)
     f(f₁, u₁, p, t + dt₀_tdir)
 
-    if !_is_identity_massmatrix(prob.f.mass_matrix) && (
+    if hasproperty(integrator.alg, :linsolve) && !_is_identity_massmatrix(prob.f.mass_matrix) && (
             !(prob.f isa DynamicalODEFunction) ||
                 any(!_is_identity_massmatrix, prob.f.mass_matrix)
         )

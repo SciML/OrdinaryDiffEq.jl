@@ -1,5 +1,27 @@
 using StochasticDiffEq, JumpProcesses, DiffEqBase, Statistics, OrdinaryDiffEq
 using Test, LinearAlgebra
+using Random: Xoshiro
+
+@testset "Poisson-only first step respects a late stop" begin
+    seen = Float64[]
+    integrator_ref = Ref{Any}()
+    rate(u, p, t) = [100.0]
+    function change(u, p, t, counts, mark)
+        push!(seen, integrator_ref[].P.dt)
+        return counts
+    end
+    prob = JumpProblem(
+        DiscreteProblem([1.0], (0.0, 1.0)), Direct(), RegularJump(rate, change, 1)
+    )
+    integrator = init(prob, TauLeaping(); dt = 0.02, adaptive = false, rng = Xoshiro(123))
+    integrator_ref[] = integrator
+    reinit!(integrator)
+    add_tstop!(integrator, 0.01)
+    step!(integrator)
+    @test isnothing(integrator.W)
+    @test integrator.t == 0.01
+    @test only(seen) == 0.01
+end
 
 function regular_rate(out, u, p, t)
     out[1] = (0.1 / 1000.0) * u[1] * u[2]

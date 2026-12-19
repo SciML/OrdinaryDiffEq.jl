@@ -1002,6 +1002,9 @@ function SciMLBase.reinit!(
         reset_dt && (integrator.dt = zero(integrator.dt))
     end
 
+    initdt_pending = integrator.initdt_pending
+    integrator.initdt_pending = false
+
     if initialize_dae && !implicit_discrete
         validate_after_init || SciMLBase.initialize_dae!(integrator)
         update_uprev!(integrator)
@@ -1035,16 +1038,38 @@ function SciMLBase.reinit!(
         initialize!(integrator, integrator.cache)
     end
 
-    if reset_dt && iszero(integrator.dt) && !isempty(integrator.opts.tstops)
-        auto_dt_reset!(integrator)
+    if (reset_dt || initdt_pending) && iszero(integrator.dt)
+        if has_tstop(integrator)
+            auto_dt_reset!(integrator)
+        else
+            integrator.initdt_pending = true
+            integrator.dtpropose = integrator.dt
+        end
     end
 
-    reinit_noise!(_get_W(integrator), integrator.dt)
+    if !integrator.initdt_pending
+        bound_initial_noise_step!(integrator)
+    end
+    reinit_noise!(integrator)
 
     # Starting-time discontinuity handling: mirrors `__init`.
     handle_starting_time_discontinuity!(integrator)
 
     return nothing
+end
+
+@inline function prepare_initial_step!(integrator)
+    integrator.initdt_pending || return true
+    has_tstop(integrator) || return false
+    if integrator.do_error_check && integrator.sol.retcode ∉ (ReturnCode.Default, ReturnCode.Success)
+        check_error!(integrator)
+        return false
+    end
+    iszero(integrator.dt) && auto_dt_reset!(integrator)
+    bound_initial_noise_step!(integrator)
+    reinit_noise!(integrator; reset = false)
+    integrator.initdt_pending = false
+    return true
 end
 
 # Extensible initdt hook: ODE defaults to ode_determine_initdt.
@@ -1057,12 +1082,15 @@ Convenience wrapper that calls [`ode_determine_initdt`](@ref) with the fields of
 """
 function _determine_initdt(integrator)
     tdir = integrator.tdir
-    dtmax = tdir * min(
-        abs(integrator.opts.dtmax), abs(first_tstop(integrator) - tdir * integrator.t)
-    )
+    # An empty stop queue (e.g. a callback terminated or popped the last stop
+    # during `initialize`) has no stop to bound the first step against.
+    dtmax = abs(integrator.opts.dtmax)
+    if has_tstop(integrator)
+        dtmax = min(dtmax, abs(first_tstop(integrator) - tdir * integrator.t))
+    end
     return ode_determine_initdt(
         integrator.u, integrator.t,
-        tdir, dtmax,
+        tdir, tdir * dtmax,
         integrator.opts.abstol, integrator.opts.reltol,
         integrator.opts.internalnorm, integrator.sol.prob,
         integrator

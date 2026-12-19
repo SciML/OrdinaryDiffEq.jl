@@ -230,4 +230,5 @@ mutable struct ODEIntegrator{
     c::CType
     rate_constants::RCType
     restart_buffers::RestartType
+    initdt_pending::Bool
 end
