@@ -12,6 +12,230 @@ end
 
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
+    @time @safetestset "In-place Taylor jet state indexing" begin
+        include("jet_state_indexing.jl")
+    end
+
+    @time @safetestset "Sparse Taylor states" begin
+        include("sparse_taylor_jets.jl")
+    end
+
+    @testset "Taylor methods with mutable static states" begin
+        using StaticArrays
+
+        decay!(du, u, p, t) = (du .= -u; nothing)
+        u0 = MVector(1.0, 2.0)
+        prob = ODEProblem{true, SciMLBase.FullSpecialize}(decay!, u0, (0.0, 0.1))
+        for alg in (
+                ExplicitTaylor2(), ExplicitTaylor(order = Val(5)),
+                ExplicitTaylorAdaptiveOrder(min_order = Val(3), max_order = Val(5)),
+            )
+            sol = solve(prob, alg; dt = 0.001, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test typeof(sol.u[end]) == typeof(u0)
+            @test sol.u[end] ≈ exp(-0.1) .* u0 rtol = 1.0e-6
+        end
+    end
+
+    @testset "Taylor jet cache distinguishes state axes" begin
+        using OffsetArrays
+
+        decay(u, p, t) = -(firstindex(u) + 2) .* u
+        states = (
+            [1.0, 2.0], [1.0, 2.0, 3.0],
+            OffsetArray([1.0, 2.0], 0:1), OffsetArray([1.0, 2.0], 2:3),
+            OffsetArray([1.0, 2.0, 3.0], 0:2), [1.0, 2.0],
+            OffsetArray([1.0, 2.0], 0:1),
+        )
+        for alg in (
+                    ExplicitTaylor2(), ExplicitTaylor(order = Val(5)),
+                    ExplicitTaylorAdaptiveOrder(min_order = Val(3), max_order = Val(5)),
+                ), u0 in states
+            prob = ODEProblem{false, SciMLBase.FullSpecialize}(decay, u0, (0.0, 0.1))
+            sol = solve(prob, alg; dt = 0.0005, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test axes(sol.u[end]) == axes(u0)
+            @test sol.u[end] ≈ exp(-(firstindex(u0) + 2) * 0.1) .* u0 rtol = 1.0e-6
+        end
+    end
+
+    @testset "Taylor methods preserve array axes and structure" begin
+        using OffsetArrays, StaticArrays, ComponentArrays
+
+        offset_iip!(du, u, p, t) = (du[0] = -u[0]; du[1] = -u[1]; nothing)
+        offset_oop(u, p, t) = OffsetArray([-u[0], -u[1]], axes(u, 1))
+        component_iip!(du, u, p, t) = (du.x = -u.x; du.y = -u.y; nothing)
+        component_oop(u, p, t) = ComponentArray(x = -u.x, y = -u.y)
+        static_oop(u, p, t) = -u
+
+        cases = (
+            (OffsetArray([1.0, 2.0], 0:1), offset_iip!, true),
+            (OffsetArray([1.0, 2.0], 0:1), offset_oop, false),
+            (Vector([1.0, 2.0]), static_oop, false),
+            (SVector(1.0, 2.0), static_oop, false),
+            (ComponentArray(x = 1.0, y = 2.0), component_iip!, true),
+            (ComponentArray(x = 1.0, y = 2.0), component_oop, false),
+        )
+        for (u0, f, iip) in cases
+            prob = ODEProblem{iip, SciMLBase.FullSpecialize}(f, u0, (0.0, 0.1))
+            for alg in (ExplicitTaylor2(), ExplicitTaylor(order = Val(5)))
+                sol = solve(prob, alg; dt = 0.01, adaptive = false)
+                @test SciMLBase.successful_retcode(sol)
+                @test typeof(sol.u[end]) == typeof(u0)
+                @test axes(sol.u[end]) == axes(u0)
+                @test parent(sol.u[end]) ≈ exp(-0.1) .* parent(u0) rtol = 2.0e-6
+            end
+        end
+
+        @testset "SVector state with a Vector RHS" begin
+            vector_oop(u, p, t) = [-u[1], -2u[2]]
+            u0 = SVector(1.0, 1.0)
+            prob = ODEProblem{false, SciMLBase.FullSpecialize}(vector_oop, u0, (0.0, 0.1))
+            expected = SVector(exp(-0.1), exp(-0.2))
+            for alg in (
+                    ExplicitTaylor(order = Val(5)),
+                    ExplicitTaylorAdaptiveOrder(min_order = Val(3), max_order = Val(5)),
+                )
+                sol = solve(prob, alg; dt = 0.005, adaptive = false)
+                @test SciMLBase.successful_retcode(sol)
+                @test sol.u[end] isa SVector
+                @test sol.u[end] ≈ expected atol = 1.0e-10
+            end
+        end
+
+        @testset "Taylor2 stores the structured RHS value" begin
+            u0 = ComponentArray(x = 1.0, y = 2.0)
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(component_iip!, u0, (0.0, 0.1))
+            integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            step!(integrator)
+            @test integrator.k[2] == u0
+            @test integrator.k[3] == -u0
+        end
+
+        @testset "In-place Taylor2 step! on a ComponentVector does not allocate state buffers" begin
+            function indexed_decay!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -u[i]
+                end
+                return nothing
+            end
+            u0 = ComponentArray(x = ones(50_000), y = fill(2.0, 50_000))
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(indexed_decay!, u0, (0.0, 1.0))
+            integrator = init(
+                prob, ExplicitTaylor2(); dt = 0.001, adaptive = false,
+                save_everystep = false, dense = false
+            )
+            foreach(_ -> step!(integrator), 1:5)
+            allocs = minimum(_ -> (@allocated step!(integrator)), 1:5)
+            @test allocs < sizeof(parent(u0))
+            solve!(integrator)
+            @test SciMLBase.successful_retcode(integrator.sol)
+            @test integrator.t ≈ 1.0
+            @test typeof(integrator.u) == typeof(u0)
+            @test integrator.u.x ≈ fill(exp(-1.0), 50_000) rtol = 1.0e-6
+            @test integrator.u.y ≈ fill(2 * exp(-1.0), 50_000) rtol = 1.0e-6
+        end
+
+        @testset "In-place Taylor2 buffers follow a resized state" begin
+            function offset_growth!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -(i + 1) * u[i]
+                end
+                return nothing
+            end
+            u0 = OffsetArray([1.0, 2.0], 0:1)
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(offset_growth!, u0, (0.0, 1.0))
+            integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            resize!(integrator, 3)
+            integrator.uprev[2] = 3.0
+            step!(integrator)
+            @test axes(integrator.u) == (0:2,)
+            @test axes(integrator.cache.taylor_u) == axes(integrator.u)
+            @test axes(integrator.cache.taylor_du) == axes(integrator.u)
+            reference = solve(
+                ODEProblem{true, SciMLBase.FullSpecialize}(
+                    offset_growth!, OffsetArray([1.0, 2.0, 3.0], 0:2), (0.0, 0.01)
+                ),
+                ExplicitTaylor2(); dt = 0.01, adaptive = false
+            )
+            @test integrator.u ≈ reference.u[end] rtol = 1.0e-12
+            expected = OffsetArray(exp.(-(1:3) .* 0.01) .* [1.0, 2.0, 3.0], 0:2)
+            @test integrator.u ≈ expected rtol = 1.0e-4
+        end
+
+        @testset "In-place Taylor2 buffers follow a tuple resize" begin
+            using RecursiveArrayTools, ElasticArrays
+
+            function partition_growth!(du, u, p, t)
+                for i in eachindex(u, du)
+                    du[i] = -(Float64(LinearIndices(u)[i]) + 1) * u[i]
+                end
+                return nothing
+            end
+            u0 = ArrayPartition([1.0, 2.0], [3.0])
+            prob = ODEProblem{true, SciMLBase.FullSpecialize}(partition_growth!, u0, (0.0, 1.0))
+            integrator = init(prob, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            resize!(integrator, (3, 2))
+            integrator.uprev.x[1] .= [1.0, 2.0, 3.0]
+            integrator.uprev.x[2] .= [4.0, 5.0]
+            step!(integrator)
+            @test axes(integrator.cache.taylor_u) == axes(integrator.u)
+            @test axes(integrator.cache.taylor_du) == axes(integrator.u)
+            reference = solve(
+                ODEProblem{true, SciMLBase.FullSpecialize}(
+                    partition_growth!, ArrayPartition([1.0, 2.0, 3.0], [4.0, 5.0]), (0.0, 0.01)
+                ),
+                ExplicitTaylor2(); dt = 0.01, adaptive = false
+            )
+            @test integrator.u ≈ reference.u[end] rtol = 1.0e-12
+            expected = exp.(-(2:6) .* 0.01) .* [1.0, 2.0, 3.0, 4.0, 5.0]
+            @test collect(integrator.u) ≈ expected rtol = 1.0e-4
+
+            f_matrix = (du, u, p, t) -> du .= u
+            condition_matrix = (u, t, integrator) -> t - 0.5
+            affect_matrix! = function (integrator)
+                resize!(integrator, (2, 3))
+                integrator.u .= 1
+                return nothing
+            end
+            prob_matrix = ODEProblem(f_matrix, ElasticArray(ones(2, 2)), (0.0, 1.0))
+            integrator_matrix = init(
+                prob_matrix, ExplicitTaylor2(); dt = 0.25, adaptive = false,
+                callback = ContinuousCallback(condition_matrix, affect_matrix!)
+            )
+            # ElasticArrays 1.0.0 returns a fixed-size Matrix from `similar`,
+            # so its state cannot be tuple-resized.
+            if integrator_matrix.u isa ElasticArray
+                solve!(integrator_matrix)
+                @test SciMLBase.successful_retcode(integrator_matrix.sol.retcode)
+                @test size(integrator_matrix.u) == (2, 3)
+                @test axes(integrator_matrix.cache.taylor_u) == axes(integrator_matrix.u)
+                @test axes(integrator_matrix.cache.taylor_du) == axes(integrator_matrix.u)
+                reference_matrix = solve(
+                    ODEProblem(f_matrix, ElasticArray(ones(2, 3)), (0.5, 1.0)),
+                    ExplicitTaylor2(); dt = 0.25, adaptive = false
+                )
+                @test integrator_matrix.u ≈ reference_matrix.u[end] rtol = 1.0e-12
+            end
+
+            f_vector = (du, u, p, t) -> du .= -u
+            prob_vector = ODEProblem(f_vector, ElasticArray([1.0]), (0.0, 1.0))
+            integrator_vector = init(prob_vector, ExplicitTaylor2(); dt = 0.01, adaptive = false)
+            if integrator_vector.u isa ElasticArray
+                resize!(integrator_vector, 2)
+                integrator_vector.uprev[2] = 2.0
+                step!(integrator_vector)
+                @test axes(integrator_vector.cache.taylor_u) == axes(integrator_vector.u)
+                @test axes(integrator_vector.cache.taylor_du) == axes(integrator_vector.u)
+                reference_vector = solve(
+                    ODEProblem(f_vector, ElasticArray([1.0, 2.0]), (0.0, 0.01)),
+                    ExplicitTaylor2(); dt = 0.01, adaptive = false
+                )
+                @test integrator_vector.u ≈ reference_vector.u[end] rtol = 1.0e-12
+            end
+        end
+    end
+
     using ForwardDiff
     import OrdinaryDiffEqCore
     using OrdinaryDiffEqCore: PIDController
