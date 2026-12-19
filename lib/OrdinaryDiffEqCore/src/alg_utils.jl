@@ -865,6 +865,16 @@ function beta1_default(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}, beta2)
     return isadaptive(alg) ? 7controller_order(alg) // (10alg_order(alg)) : 0
 end
 
+# `PIDController` already divides its exponents by the controller order in the
+# update formula, so its default gains are the historical unscaled ones, i.e.
+# the inverse of the scaled PI defaults.
+function pid_beta_defaults(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm})
+    k = controller_order(alg)
+    beta2 = -beta2_default(alg) / k
+    beta1 = beta1_default(alg, beta2) / k
+    return beta1, beta2, zero(beta1)
+end
+
 """
     gamma_default(alg)
 

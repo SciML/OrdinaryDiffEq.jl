@@ -853,17 +853,24 @@ function _erroldinit(erroldinit, qoldinit)
 end
 
 # Before OrdinaryDiffEqCore 5 the PI exponents were unscaled with `beta2 > 0`;
-# a positive `beta2` can only mean that convention.
-function _pi_betas(alg, beta1, beta2)
-    beta2 > 0 || return beta1, beta2
+# a positive `beta2` can only mean that convention. An omitted `beta1` already
+# resolves to the scaled default, so only a supplied `beta1` is converted.
+function _pi_legacy_betas(alg, beta1, beta2)
     k = controller_order(alg)
+    beta1 = beta1 === nothing ? beta1_default(alg, beta2) : beta1 * k
+    beta2 = -beta2 * k
     Base.depwarn(
         "`PIController(beta1, beta2)` with `beta2 > 0` uses the pre-v5 convention; " *
             "the exponents are now `beta/k` as in `PIDController`, with `beta2 < 0`. " *
-            "Interpreting it as `beta1 = $(beta1 * k), beta2 = $(-beta2 * k)`.",
+            "Interpreting it as `beta1 = $beta1, beta2 = $beta2`.",
         :PIController
     )
-    return beta1 * k, -beta2 * k
+    return beta1, beta2
+end
+
+function _pi_betas(alg, beta1, beta2)
+    beta2 > 0 || return beta1, beta2
+    return _pi_legacy_betas(alg, beta1, beta2)
 end
 
 # Two-positional-arg form (beta1, beta2 explicit). Keyword-only knobs ride
@@ -887,9 +894,12 @@ function PIController(
         beta1 = nothing, beta2 = nothing, erroldinit = 1 // 10^4, qoldinit = nothing,
         kwargs...
     ) where {QT}
-    beta2 = beta2 === nothing ? beta2_default(alg) : beta2
-    beta1 = beta1 === nothing ? beta1_default(alg, beta2) : beta1
-    beta1, beta2 = _pi_betas(alg, beta1, beta2)
+    if beta2 !== nothing && beta2 > 0
+        beta1, beta2 = _pi_legacy_betas(alg, beta1, beta2)
+    else
+        beta2 = beta2 === nothing ? beta2_default(alg) : beta2
+        beta1 = beta1 === nothing ? beta1_default(alg, beta2) : beta1
+    end
     erroldinit = _erroldinit(erroldinit, qoldinit)
     basic = resolve_basic(NamedTuple(kwargs), alg, QT)
     return PIController{typeof(basic), QT}(basic, QT(beta1), QT(beta2), QT(erroldinit))
@@ -1145,9 +1155,7 @@ function PIDController(
         kwargs...
     ) where {QT}
     if beta === nothing
-        beta2 = QT(beta2_default(alg))
-        beta1 = QT(beta1_default(alg, beta2))
-        beta3 = QT(zero(beta1))
+        beta1, beta2, beta3 = map(QT, pid_beta_defaults(alg))
     else
         beta1, beta2, beta3 = beta
     end

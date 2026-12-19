@@ -116,3 +116,23 @@ end
     @test proposed(AdaptiveRadau(), 0.0; num_stages = 5) == growth
     @test proposed(AdaptiveRadau(), 1.0e-200; num_stages = 5) == growth
 end
+
+@testset "legacy PI beta2 keeps the default beta1 exponent" begin
+    alg = Tsit5()
+    k = OrdinaryDiffEqCore.controller_order(alg)
+    legacy = PIController(Float64, alg; beta2 = 2 // 25)
+    @test legacy.beta1 / k ≈ 7 // 50
+    @test -legacy.beta2 / k ≈ 2 // 25
+    # A supplied legacy beta1 is converted; an omitted one already uses the default.
+    both = PIController(Float64, alg; beta1 = 7 // 50, beta2 = 2 // 25)
+    @test both.beta1 == legacy.beta1
+    @test both.beta2 == legacy.beta2
+end
+
+@testset "PID default gains keep the historical PI34 values" begin
+    alg = Tsit5()
+    pid = PIDController(Float64, alg)
+    @test pid.beta[1] ≈ 7 // 50
+    @test pid.beta[2] ≈ 2 // 25
+    @test iszero(pid.beta[3])
+end

@@ -405,12 +405,14 @@ function QNDF(;
     dt_deadband_min, dt_deadband_max = deprecated_qsteady(
         dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
     )
+    qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1)
+    )
 
     return QNDF(
         max_order, linsolve, nlsolve, κ, tol,
         extrapolant, kappa, step_limiter!, autodiff,
-        _unwrap_val(concrete_jac), qmax,
-        something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1),
+        _unwrap_val(concrete_jac), qmax, dt_deadband_min, dt_deadband_max,
     )
 end
 
@@ -564,14 +566,16 @@ function FBDF(;
     dt_deadband_min, dt_deadband_max = deprecated_qsteady(
         dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
     )
+    qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 10 // 9)
+    )
 
     return FBDF(
         max_order, linsolve, nlsolve, κ, tol, extrapolant,
         step_limiter!, autodiff,
         stald, Float64(stald_rrcut), Float64(stald_vrrtol), Float64(stald_vrrt2),
         Float64(stald_sqtol), Float64(stald_rrtol), Float64(stald_tiny),
-        _unwrap_val(concrete_jac),
-        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 10 // 9),
+        _unwrap_val(concrete_jac), qmax, dt_deadband_min, dt_deadband_max,
         time_filter,
     )
 end
@@ -783,12 +787,14 @@ function DFBDF(;
     dt_deadband_min, dt_deadband_max = deprecated_qsteady(
         dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
     )
+    qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1)
+    )
 
     return DFBDF(
         max_order, linsolve, nlsolve, κ, tol, extrapolant,
         autodiff,
-        _unwrap_val(concrete_jac),
-        qmax, something(dt_deadband_min, 1 // 2), something(dt_deadband_max, 1 // 1),
+        _unwrap_val(concrete_jac), qmax, dt_deadband_min, dt_deadband_max,
     )
 end
 
@@ -873,10 +879,13 @@ function NordsieckBDF(;
     dt_deadband_min, dt_deadband_max = deprecated_qsteady(
         dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
     )
+    qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmax, something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
+    )
     return NordsieckBDF(
         max_order, linsolve, nlsolve, tol, extrapolant, step_limiter!,
         autodiff, _unwrap_val(concrete_jac), stald, qmax,
-        something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
+        dt_deadband_min, dt_deadband_max
     )
 end
 
@@ -935,10 +944,12 @@ function DNordsieckBDF(;
     dt_deadband_min, dt_deadband_max = deprecated_qsteady(
         dt_deadband_min, dt_deadband_max, qsteady_min, qsteady_max
     )
+    qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmax, something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
+    )
     return DNordsieckBDF(
         max_order, linsolve, nlsolve, tol, extrapolant, autodiff,
-        _unwrap_val(concrete_jac), stald, qmax,
-        something(dt_deadband_min, 1 // 1), something(dt_deadband_max, 1 // 1)
+        _unwrap_val(concrete_jac), stald, qmax, dt_deadband_min, dt_deadband_max
     )
 end
 

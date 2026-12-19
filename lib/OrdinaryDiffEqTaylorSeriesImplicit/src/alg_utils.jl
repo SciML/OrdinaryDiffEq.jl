@@ -50,7 +50,7 @@ end
 pade_error_constant(P, Q) = factorial(P) * factorial(Q) // (factorial(P + Q) * factorial(P + Q + 1))
 
 # Keep dt constant when the controller would change it only slightly.
-OrdinaryDiffEqCore.qsteady_max_default(::ImplicitTaylor) = 6 // 5
+OrdinaryDiffEqCore.dt_deadband_min_default(::ImplicitTaylor) = 5 // 6
 
 function OrdinaryDiffEqCore.default_controller(QT, alg::ImplicitTaylor)
     return alg.controller === :Predictive ? OrdinaryDiffEqCore.PredictiveController(QT, alg) :
