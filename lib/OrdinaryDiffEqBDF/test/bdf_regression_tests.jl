@@ -1,9 +1,9 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, ForwardDiff, Test, LinearAlgebra
 using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
-using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
+using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton, NonlinearSolveAlg
 using RecursiveArrayTools: ArrayPartition
-using SciMLBase: derivative_discontinuity!, get_proposed_dt
+using SciMLBase: derivative_discontinuity!, get_proposed_dt, set_proposed_dt!
 
 foop = (u, p, t) -> u * p
 proboop = ODEProblem(foop, ones(2), (0.0, 1000.0), 1.0)
@@ -275,6 +275,147 @@ end
     end
 end
 
+# A user-supplied dt = 0.1 has ~1.4% local error on u₁' = u₁²; the BDF1 estimate must reject it.
+@testset "issue #4740 first-step error control" begin
+    @testset "QNDF1/QNDF2 reject oversized first step (#4740)" begin
+        clock_oop(u, p, t) = [u[1]^2, one(t)]
+        clock_iip(du, u, p, t) = (du[1] = u[1]^2; du[2] = one(t); nothing)
+        u1exact(t) = inv(1 - t)
+        algs = (QNDF1(), QBDF1(), QNDF2(), QBDF2())
+        quiet = DEVerbosity(SciMLLogging.None())
+        for f in (clock_oop, clock_iip), alg in algs
+            integ = init(
+                ODEProblem(f, [1.0, 0.0], (0.0, 0.5)), alg;
+                dt = 0.1, abstol = 1.0e-10, reltol = 1.0e-10, adaptive = true,
+                verbose = quiet
+            )
+            step!(integ)
+            @test integ.t < 0.05
+            @test abs((integ.u[1] - u1exact(integ.t)) / u1exact(integ.t)) < 1.0e-4
+            @test OrdinaryDiffEqCore.get_EEst(integ) <= one(OrdinaryDiffEqCore.get_EEst(integ))
+            sol = solve(
+                ODEProblem(f, [1.0, 0.0], (0.0, 0.5)), alg;
+                dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-8, adaptive = true,
+                verbose = quiet
+            )
+            @test sol.retcode == ReturnCode.Success
+            @test sol.stats.nreject > 0
+            @test abs((sol.u[end][1] - 2.0) / 2.0) < 1.0e-3
+        end
+
+        fI_oop(u, p, t) = -u
+        fM_oop(u, p, t) = -2u
+        fI_iip(du, u, p, t) = (du[1] = -u[1]; nothing)
+        fM_iip(du, u, p, t) = (du[1] = -2u[1]; nothing)
+        for (iip, fI, fM) in ((false, fI_oop, fM_oop), (true, fI_iip, fM_iip)), alg in algs
+            probI = ODEProblem(fI, [1.0], (0.0, 1.0))
+            probM = ODEProblem(ODEFunction{iip}(fM; mass_matrix = 2 * I), [1.0], (0.0, 1.0))
+            kw = (; dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-8, adaptive = true, verbose = quiet)
+            integI = init(probI, alg; kw...)
+            integM = init(probM, alg; kw...)
+            step!(integI)
+            step!(integM)
+            @test 0.5 < integM.t / integI.t < 2
+            solI = solve(probI, alg; kw...)
+            solM = solve(probM, alg; kw...)
+            @test solI.retcode == ReturnCode.Success
+            @test solM.retcode == ReturnCode.Success
+            @test solM.stats.naccept ≈ solI.stats.naccept rtol = 0.05
+        end
+    end
+
+    @testset "QBDF2 ROBER rejects oversized first step (#4740)" begin
+        function rober!(du, u, p, t)
+            y₁, y₂, y₃ = u
+            du[1] = -0.04y₁ + 1.0e4 * y₂ * y₃
+            du[2] = 0.04y₁ - 3.0e7 * y₂^2 - 1.0e4 * y₂ * y₃
+            du[3] = 3.0e7 * y₂^2
+            return nothing
+        end
+        integ = init(
+            ODEProblem(rober!, [1.0, 0.0, 0.0], (0.0, 1.0e3)), QBDF2();
+            dt = 1.0e-2, abstol = 1.0e-4, reltol = 1.0e-4, adaptive = true,
+            verbose = DEVerbosity(SciMLLogging.None())
+        )
+        step!(integ)
+        @test 0 < integ.t < 1.0e-2
+    end
+
+    @testset "QNDF2/QBDF2 reject an oversized restart step after a discontinuity" begin
+        f_oop(u, p, t) = p[1] .* u .^ 2
+        f_iip(du, u, p, t) = (du .= p[1] .* u .^ 2; nothing)
+        for f in (f_oop, f_iip), alg in (QNDF2(), QBDF2())
+            integ = init(
+                ODEProblem(f, [1.0], (0.0, 2.0), [0.0]), alg;
+                dt = 0.1, dtmax = 0.1, abstol = 1.0e-10, reltol = 1.0e-10
+            )
+            for _ in 1:4
+                step!(integ)
+            end
+            t_event = integ.t
+            integ.p[1] = 1.0
+            derivative_discontinuity!(integ, true)
+            set_proposed_dt!(integ, 0.1)
+            step!(integ)
+            elapsed = integ.t - t_event
+            @test 0 < elapsed < 0.05
+            @test integ.u[1] ≈ inv(1 - elapsed) rtol = 1.0e-4
+        end
+    end
+end
+
+@testset "Fixed-order BDF startup with scaled mass matrices" begin
+    for alg in (QNDF1(), QBDF1(), QNDF2(), QBDF2()), iip in (false, true),
+            (scale, t0, dt, tol) in ((1.0e-8, 0.0, 0.1, 1.0e-8), (1.0e16, 1.0e6, 1.0e-3, 1.0e-6)),
+            kind in (:uniform, :dense, :singular)
+        mass = if kind === :uniform
+            scale * I
+        elseif kind === :dense
+            scale * [2.0 1.0; 1.0 2.0]
+        else
+            Diagonal([scale, 0.0])
+        end
+        f = if kind === :singular
+            (u, p, t) -> [-scale * u[1], scale * (u[2] - u[1])]
+        else
+            (u, p, t) -> -(mass * u)
+        end
+        f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+        prob = ODEProblem(
+            ODEFunction{iip}(iip ? f! : f; mass_matrix = mass),
+            ones(2), (t0, t0 + 0.1)
+        )
+        integ = init(prob, alg; dt, abstol = tol, reltol = tol)
+        step!(integ)
+        @test integ.t > t0
+        @test maximum(abs, integ.u .- exp(-(integ.t - t0))) < 10tol
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(abs, sol.u[end] .- exp(-0.1)) < 1.0e-3
+    end
+end
+
+@testset "Fixed-order BDF mass-matrix startup with NonlinearSolveAlg" begin
+    f(u, p, t) = [-2u[1], 2(u[2] - u[1])]
+    f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+    for alg in (QNDF1, QBDF1, QNDF2, QBDF2), iip in (false, true)
+        prob = ODEProblem(
+            ODEFunction{iip}(iip ? f! : f; mass_matrix = Diagonal([2.0, 0.0])),
+            ones(2), (0.0, 0.1)
+        )
+        integ = init(
+            prob, alg(; nlsolve = NonlinearSolveAlg());
+            dt = 0.1, abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        step!(integ)
+        @test 0 < integ.t < 0.05
+        @test maximum(abs, integ.u .- exp(-integ.t)) < 1.0e-6
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test maximum(abs, sol.u[end] .- exp(-0.1)) < 1.0e-3
+    end
+end
+
 @testset "QNDF1/QNDF2 startup completes after rejected attempts" begin
     function rober!(du, u, p, t)
         y₁, y₂, y₃ = u
@@ -296,9 +437,8 @@ end
 
 # With a user `dt`, the first attempts can all be rejected. Until a step is
 # accepted there is no history, so every attempt must be a consistent BDF1 step
-# however many attempts came before it. The first step is accepted without an
-# error estimate, so `u₁` is checked against the exact solution `1 / (c - t)`
-# through the first accepted point, where `u₁(t₁)` is the BDF1 root.
+# however many attempts came before it. `u₁` is checked against the exact solution
+# `1 / (c - t)` through the first accepted point, where `u₁(t₁)` is the BDF1 root.
 @testset "QNDF1/QNDF2 startup after rejected attempts is consistent" begin
     clock_oop(u, p, t) = [u[1]^2, one(t)]
     clock_iip(du, u, p, t) = (du[1] = u[1]^2; du[2] = one(t); nothing)
