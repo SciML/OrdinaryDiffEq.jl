@@ -6,6 +6,7 @@ using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqBDF
 using Test
+import Serialization
 
 function _analysis_test_prob()
     f = (du, u, p, t) -> begin
@@ -728,4 +729,63 @@ end
     @test length(series) == 2
     @test all(sd -> sd.args[1] == [dts_in], series)
     @test [sd.args for sd in series] == [sd.args for sd in live_series]
+end
+
+@testset "Legacy 15-field NonstiffODE report deserialization & include_tuning round-trip" begin
+    prob = _analysis_test_prob()
+    for (ab, rl) in ((nothing, nothing), ([1.0e-4, 1.0e-6], [1.0e-4, 1.0e-6]))
+        prof_new = NonstiffODE(
+            coverage = :core,
+            outputs = (:endpoint,),
+            external = :none,
+            abstols = ab,
+            reltols = rl,
+            numruns = 1,
+        )
+        # Emit a genuine legacy 15-field NonstiffODE byte stream (without include_tuning)
+        buf = IOBuffer()
+        serializer = Serialization.Serializer(buf)
+        Serialization.serialize_type(serializer, NonstiffODE)
+        for f in (
+                :coverage, :accuracies, :outputs, :external,
+                :include_static, :include_simd, :include_sdc,
+                :abstols, :reltols, :numruns, :maxiters, :timeout,
+                :reference_ids, :exclude, :extra_setups,
+            )
+            Serialization.serialize(serializer, getfield(prof_new, f))
+        end
+        seekstart(buf)
+        loaded_prof = Serialization.deserialize(buf)
+        @test loaded_prof isa NonstiffODE
+        @test loaded_prof.include_tuning === false
+        @test loaded_prof.abstols == ab
+        @test loaded_prof.reltols == rl
+        @test loaded_prof.coverage === :core
+        @test loaded_prof.reference_ids == prof_new.reference_ids
+
+        # Round-trip save_report/load_report for both include_tuning values
+        mktempdir() do d
+            ref = TestSolution(solve(prob, Vern7(); abstol = 1.0e-10, reltol = 1.0e-10))
+            for tune in (false, true)
+                pt = NonstiffODE(
+                    coverage = :core,
+                    outputs = (:endpoint,),
+                    external = :none,
+                    include_tuning = tune,
+                    abstols = ab,
+                    reltols = rl,
+                    numruns = 1,
+                )
+                rt = autobenchmark(prob, pt; reference = ref, env = @__MODULE__, problem_name = "rt_$(tune)")
+                rp = joinpath(d, "rt_$(tune).jls")
+                save_report(rp, rt)
+                reloaded = load_report(rp)
+                @test reloaded.plan.profile.include_tuning === tune
+                @test reloaded.fingerprint == rt.fingerprint
+                @test reloaded.endpoint.names == rt.endpoint.names
+                @test reloaded.endpoint.abstols == rt.endpoint.abstols
+                @test reloaded.endpoint.wps[1].errors.final ≈ rt.endpoint.wps[1].errors.final
+            end
+        end
+    end
 end
