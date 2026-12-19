@@ -73,6 +73,52 @@ end
     @test !isfinite(sol.u[end]) || abs(sol.u[end]) > 1
 end
 
+@testset "SDC fixed-step damping depends on the nodes and step update" begin
+    z = -1.0e8
+    prob = ODEProblem((u, p, t) -> z * u, 1.0, (0.0, 1.0))
+    function amplification(;
+            num_nodes, num_sweeps, sweeper, node_type = SDCNodes.Legendre,
+            quad_type = SDCQuadrature.RadauRight, step_update = SDCStepUpdate.Quadrature
+        )
+        alg = SDC(; num_nodes, num_sweeps, sweeper, node_type, quad_type, step_update)
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        return sol.u[end]
+    end
+
+    for (sweeper, thresholds) in (
+            (SDCSweeper.LU, (2, 3, 4, 5)),
+            (SDCSweeper.MIN_SR_S, (2, 4, 6, 7)),
+            (SDCSweeper.BE, (2, 2, 2, 2)),
+        )
+        for (num_nodes, num_sweeps) in zip(2:5, thresholds)
+            @test abs(amplification(; num_nodes, num_sweeps = num_sweeps - 1, sweeper)) > 1
+            @test abs(amplification(; num_nodes, num_sweeps, sweeper)) < 1
+        end
+    end
+
+    for num_nodes in 2:5, sweeper in (SDCSweeper.LU, SDCSweeper.BE)
+        @test abs(
+            amplification(;
+                num_nodes, num_sweeps = 1, sweeper, step_update = SDCStepUpdate.LastNode
+            )
+        ) < 1.0e-6
+    end
+
+    equidistant_be(num_sweeps) = amplification(;
+        num_nodes = 4, num_sweeps, sweeper = SDCSweeper.BE, node_type = SDCNodes.Equidistant
+    )
+    @test equidistant_be(2) ≈ 7 / 6 rtol = 1.0e-5
+    @test abs(equidistant_be(3)) < 1
+
+    lobatto = amplification(;
+        num_nodes = 2, num_sweeps = 1, sweeper = SDCSweeper.LU,
+        quad_type = SDCQuadrature.Lobatto, step_update = SDCStepUpdate.LastNode
+    )
+    @test lobatto ≈ (1 + z / 2) / (1 - z / 2) rtol = 1.0e-7
+end
+
 @testset "stiff system, in-place, autodiff Jacobian" begin
     function stiff!(du, u, p, t)
         du[1] = -1.0e4 * u[1]
