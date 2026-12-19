@@ -11,7 +11,10 @@ doi:10.1016/j.aml.2024.109036.
 
 EXPRK6S16_DESCRIPTION = """
 6th order exponential-RK scheme with stiff order 6, using 15 internal stages. It
-takes fixed steps of the nominal `dt`, shortened only to land on `tstops` and the
+treats the linear part of a split problem as constant; time- or state-dependent
+split linear operators are not supported. Use a non-split problem in Krylov mode
+for a varying Jacobian. The solver takes fixed steps of the nominal `dt`,
+shortened only to land on `tstops` and the
 final time, and evaluates off-grid `saveat` values and dense output by cubic
 Hermite interpolation between steps. The default cached mode requires a
 `SplitODEProblem`; `krylov = true` also accepts an unsplit `ODEProblem`, using
@@ -32,8 +35,9 @@ EXPRK_KRYLOV_HELP = """
     """ * EXPRK_KRYLOV_ARNOLDI_HELP
 
 EXPRK6S16_KRYLOV_HELP = """
-    - `krylov`: Krylov mode computes φ-function actions with matrix-vector products.
-        Cached mode requires a `SplitODEProblem` and reuses the precomputed operators.
+    - `krylov`: `false` (the default) caches exponential operators and requires a `SplitODEProblem`.
+        `true` computes φ-function actions with Krylov matrix-vector products.
+        `krylov = :auto` requires constant split operators. It uses Krylov for nonsplit problems and matrix-free split operators with a vector state, and caching for concretizable or scalar split operators.
         Performance depends on operator structure and the number of steps.
     """ * EXPRK_KRYLOV_ARNOLDI_HELP
 
@@ -63,7 +67,6 @@ for (Alg, Description, Ref) in [
         (:ExpRK6s16, EXPRK6S16_DESCRIPTION, REF6),
     ]
     KrylovHelp = Alg === :ExpRK6s16 ? EXPRK6S16_KRYLOV_HELP : EXPRK_KRYLOV_HELP
-    KrylovType = Alg === :ExpRK6s16 ? Bool : Union{Bool, Val{:auto}}
     @eval begin
         @doc generic_solver_docstring(
             $Description,
@@ -77,7 +80,7 @@ for (Alg, Description, Ref) in [
             iop = 0,
             """
         )
-        struct $Alg{StepLimiter, AD, CJ, K <: $KrylovType} <:
+        struct $Alg{StepLimiter, AD, CJ, K <: Union{Bool, Val{:auto}}} <:
             OrdinaryDiffEqExponentialAlgorithm
             step_limiter!::StepLimiter
             krylov::K
@@ -98,7 +101,6 @@ for (Alg, Description, Ref) in [
         autodiff = _fixup_ad(autodiff)
         step_limiter = _resolve_step_limiter_keyword(step_limiter, kwargs)
         krylov = if krylov === :auto || krylov isa Val{:auto}
-            $(Alg !== :ExpRK6s16) || throw(ArgumentError("ExpRK6s16 requires an explicit Boolean krylov setting"))
             Val(:auto)
         else
             convert(Bool, krylov)
