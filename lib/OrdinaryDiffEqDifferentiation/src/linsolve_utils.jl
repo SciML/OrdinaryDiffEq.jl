@@ -10,7 +10,7 @@ issuccess_W(W::Number) = !iszero(W)
 issuccess_W(::Any) = true
 
 """
-    set_linear_reltol!(linsolve, reltol; default_algorithm = linsolve.alg isa LinearSolve.DefaultLinearSolver) -> linsolve
+    set_linear_reltol!(linsolve, reltol; default_algorithm = false) -> linsolve
 
 Point the LinearSolve.jl cache `linsolve` at relative tolerance `reltol`.
 
@@ -26,9 +26,7 @@ tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
 """
-function set_linear_reltol!(
-        linsolve, reltol; default_algorithm = linsolve.alg isa LinearSolve.DefaultLinearSolver
-    )
+function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
     use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
             (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg)) &&
@@ -70,7 +68,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
         LinearSolve.reinit!(linsolve; A)
     end
 
-    set_linear_reltol!(linsolve, reltol)
+    set_linear_reltol!(linsolve, reltol; default_algorithm = true)
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
