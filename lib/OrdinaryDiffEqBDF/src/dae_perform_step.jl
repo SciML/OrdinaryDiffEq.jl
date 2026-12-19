@@ -109,6 +109,7 @@ end
 end
 
 function initialize!(integrator, cache::DABDF2ConstantCache)
+    _dabdf2_init_seeds!(integrator, cache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.du
@@ -161,7 +162,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(
-            integrator, _dae_algebraic_primal_error_norm!(integrator, atmp)
+            integrator, _dae_algebraic_primal_error_norm!(integrator, atmp, cache.inconsistent_seeds)
         )
     end
 
@@ -182,6 +183,7 @@ end
 end
 
 function initialize!(integrator, cache::DABDF2Cache)
+    _dabdf2_init_seeds!(integrator, cache)
     integrator.kshortsize = 2
     (; k₁, k₂) = cache.eulercache
     resize!(integrator.k, integrator.kshortsize)
@@ -239,7 +241,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(
-            integrator, _dae_algebraic_primal_error_norm!(integrator, atmp)
+            integrator, _dae_algebraic_primal_error_norm!(integrator, atmp, cache.inconsistent_seeds)
         )
     end
 

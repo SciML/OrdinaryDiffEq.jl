@@ -152,7 +152,10 @@ end
             endpoint = [0.5 * e, 1 - 0.5 * e],
         ),
     )
-    for (label, f) in (("iip", dabdf2_residual!), ("oop", dabdf2_residual)), case in cases
+    swapped(du, u, p, t) = reverse(dabdf2_residual(du, u, p, t))
+    for (label, f) in (
+                ("iip", dabdf2_residual!), ("oop", dabdf2_residual), ("swapped", swapped),
+            ), case in cases
         @testset "$label, $(case.label)" begin
             prob = DAEProblem(
                 f, case.du0, case.u0, (0.0, 0.25), [0.5];
@@ -212,11 +215,46 @@ end
     x0 = [1.0, 0.0, 0.5]
     x = [ForwardDiff.Dual(x0[i], ntuple(j -> i == j ? 1.0 : 0.0, 3)) for i in 1:3]
     integrator = init(prob, DABDF2(); u0 = x[1:2], p = x[3:3], save_everystep = false)
+    step!(integrator)
+    step!(integrator)
+    atmp = integrator.cache.atmp
+    # The initial constraint tangent is (1, 1, 0). The parameter seed and
+    # the direction (1, -1, 0) are both consistent.
+    sample = 2 * x[1] + x[3]
+    atmp .= sample
+    @test dabdf2_norm_alloc(integrator, atmp) == 0
+    @test atmp[1] == sample
+    @test ForwardDiff.value(atmp[2]) == ForwardDiff.value(sample)
+    @test ForwardDiff.partials(atmp[2]) ≈ ForwardDiff.partials(x[1] - x[2] + x[3])
+
     for _ in 1:20
         step!(integrator)
     end
-    atmp = integrator.cache.atmp
+    atmp .= sample
     dabdf2_norm_alloc(integrator, atmp)
+    @test atmp[2] == sample
     @test dabdf2_norm_alloc(integrator, atmp) == 0
     @test dabdf2_step_alloc(integrator) == 0
+end
+
+@testset "DABDF2 dense algebraic sensitivities" begin
+    function forced!(res, du, u, p, t)
+        res[1] = du[1]
+        res[2] = u[2] - 1 - p * sin(5t)^3
+        return nothing
+    end
+    forced(du, u, p, t) = [du[1], u[2] - 1 - p * sin(5t)^3]
+    p = ForwardDiff.Dual{typeof(ForwardDiff.Tag(forced, Float64))}(0.0, 1.0)
+    for f in (forced!, forced)
+        prob = DAEProblem(
+            f, zeros(2), ones(2), (0.0, 2.0), p;
+            differential_vars = [true, false], initializealg = NoInit()
+        )
+        sol = solve(prob, DABDF2(); dt = 1.0e-4, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        err = maximum(0.0:0.01:2.0) do t
+            abs(ForwardDiff.partials(sol(t)[2], 1) - sin(5t)^3)
+        end
+        @test err < 1.0e-3
+    end
 end

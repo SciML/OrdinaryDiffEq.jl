@@ -643,80 +643,92 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
-# Algebraic sensitivities of an index-1 DAE are fixed by the constraint. A
-# ForwardDiff seed that does not already lie on that constraint changes those
-# partials by O(1) on the first step, and the jump does not shrink with `dt`.
-# The default error norm folds partials in, so a DAE BDF method then rejects
-# every step after its startup step. Differential components keep that norm;
-# algebraic components contribute their primal value only. A non-dual state
-# (e.g. Float64) is unchanged.
-function _dae_algebraic_primal_error_norm(integrator, atmp)
-    internalnorm = integrator.opts.internalnorm
-    t = integrator.t
-    dvars = integrator.differential_vars
-    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
-        return internalnorm(atmp, t)
+_dabdf2_seed_basis(::Type{T}) where {T} = SciMLBase.value(T) === T ? nothing : T[]
+
+# The scalar default norm is Euclidean on a dual's partials when its primal is
+# zero. Polarization gives the component along a unit tangent without assuming
+# a specific dual representation.
+function _dabdf2_project(x, basis, t)
+    primal = SciMLBase.value(x)
+    tangent = x - primal
+    for b in basis
+        scale = ODE_DEFAULT_NORM(tangent, t)
+        iszero(scale) && break
+        v = tangent / scale
+        coeff = (ODE_DEFAULT_NORM(v + b, t)^2 - ODE_DEFAULT_NORM(v - b, t)^2) / 4
+        tangent -= (scale * coeff) * b
     end
-    return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
+    return primal + tangent
 end
 
-function _dae_algebraic_primal_error_norm!(integrator, atmp)
-    internalnorm = integrator.opts.internalnorm
-    t = integrator.t
-    dvars = integrator.differential_vars
-    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
-        return internalnorm(atmp, t)
+function _dabdf2_init_seeds!(integrator, cache)
+    (; f, du, u, p, t, differential_vars) = integrator
+    basis = cache.inconsistent_seeds
+    basis === nothing && return nothing
+    empty!(basis)
+    if !integrator.opts.adaptive || differential_vars === nothing || all(differential_vars)
+        return nothing
     end
-    if atmp isa AbstractArray && ArrayInterface.ismutable(atmp)
-        _dae_algebraic_primal!(atmp, dvars)
-        return internalnorm(atmp, t)
-    end
-    return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
-end
-
-_dae_has_algebraic(dvars::Bool) = !dvars
-_dae_has_algebraic(dvars) = any(!, dvars)
-
-_dae_has_dual(x::Number) = !isa(SciMLBase.value(x), typeof(x))
-function _dae_has_dual(x::AbstractArray{T}) where {T}
-    isconcretetype(T) && return SciMLBase.value(T) !== T
-    return !isempty(x) && _dae_has_dual(first(x))
-end
-_dae_has_dual(_) = false
-
-function _dae_algebraic_primal(atmp::Number, dvars)
-    isdiff = dvars isa Bool ? dvars : first(dvars)
-    return isdiff ? atmp : convert(typeof(atmp), SciMLBase.value(atmp))
-end
-
-function _dae_algebraic_primal(atmp::AbstractArray, dvars)
-    if dvars isa Bool
-        return dvars ? atmp :
-            map(a -> convert(typeof(a), SciMLBase.value(a)), atmp)
-    end
-    return map(atmp, dvars) do a, isdiff
-        isdiff ? a : convert(typeof(a), SciMLBase.value(a))
-    end
-end
-
-function _dae_algebraic_primal!(atmp::AbstractArray, dvars)
-    T = eltype(atmp)
-    if dvars isa Bool
-        if !dvars
-            @.. broadcast = false atmp = convert(T, SciMLBase.value(atmp))
-        end
-    elseif atmp isa Array
-        @inbounds for i in eachindex(atmp, dvars)
-            if !dvars[i]
-                atmp[i] = convert(T, SciMLBase.value(atmp[i]))
-            end
-        end
+    if SciMLBase.isinplace(f)
+        r = cache.atmp
+        f(r, du, u, p, t)
     else
-        @.. broadcast = false atmp = ifelse(
-            dvars, atmp, convert(T, SciMLBase.value(atmp))
-        )
+        r = f(du, u, p, t)
     end
-    return atmp
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    # differential_vars labels columns, not residual rows. Probe the dependence
+    # on du in a pure tangent direction, leaving the primal point unchanged.
+    δ = zero(eltype(u))
+    for ri in r
+        δ = ri - SciMLBase.value(ri)
+        !iszero(δ) && break
+    end
+    iszero(δ) && return nothing
+    δ /= ODE_DEFAULT_NORM(δ, t)
+    if SciMLBase.isinplace(f)
+        (; z, tmp) = cache.nlsolver
+        z .= du .+ δ
+        f(tmp, z, u, p, t)
+        probe = tmp
+    else
+        probe = f(du .+ δ, u, p, t)
+    end
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    depends_on_du(i) = !iszero(probe[i] - r[i])
+    ndiff = differential_vars isa Bool ? 0 : count(differential_vars)
+    separated = count(depends_on_du, eachindex(r)) == ndiff
+
+    # For coupled residual rows, use the full residual tangent space. Every
+    # consistent direction is orthogonal to it, even in a mixed seed chunk.
+    for i in eachindex(r)
+        separated && depends_on_du(i) && continue
+        tangent = r[i] - SciMLBase.value(r[i])
+        scale = ODE_DEFAULT_NORM(tangent, t)
+        iszero(scale) && continue
+        v = _dabdf2_project(tangent / scale, basis, t)
+        n = ODE_DEFAULT_NORM(v, t)
+        n > sqrt(eps(one(n))) && push!(basis, v / n)
+    end
+    return nothing
+end
+
+function _dae_algebraic_primal_error_norm!(
+        integrator, atmp, basis = integrator.cache.inconsistent_seeds
+    )
+    (; t, differential_vars) = integrator
+    internalnorm = integrator.opts.internalnorm
+    # Only the Euler and first BDF2 derivatives use u₀. The last estimate
+    # containing either derivative is the one for step four, including retries.
+    if integrator.success_iter > 3 || basis === nothing || isempty(basis)
+        return internalnorm(atmp, t)
+    end
+    project(x, isdiff) = isdiff ? x : _dabdf2_project(x, basis, t)
+    if atmp isa AbstractArray && ArrayInterface.ismutable(atmp)
+        atmp .= project.(atmp, differential_vars)
+    else
+        atmp = project.(atmp, differential_vars)
+    end
+    return internalnorm(atmp, t)
 end
 
 function clear_qndf2_history!(integrator, cache)

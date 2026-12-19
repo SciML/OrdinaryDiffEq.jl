@@ -30,7 +30,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
-import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
+import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!, ODE_DEFAULT_NORM
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
 
