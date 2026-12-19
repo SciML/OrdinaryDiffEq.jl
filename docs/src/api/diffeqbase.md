@@ -37,6 +37,30 @@ Private = false
 Filter = x -> x === SciMLBase.AutoRespecialize
 ```
 
+### Precompiling `AutoRespecialize` problems for the default algorithm
+
+The OrdinaryDiffEqDefault precompile workload does not include `AutoRespecialize` problems
+by default, so the first `solve(prob)` of such a problem in a session can spend tens of
+seconds compiling. To include them, set the `PrecompileAutoDePSpecialize` preference in the
+`LocalPreferences.toml` next to your `Project.toml`:
+
+```toml
+[OrdinaryDiffEqDefault]
+PrecompileAutoDePSpecialize = true
+```
+
+Julia only reads preferences for packages that the project lists. If OrdinaryDiffEqDefault
+is not a direct dependency, for example when the project lists only OrdinaryDiffEq, also
+add this to `Project.toml`:
+
+```toml
+[extras]
+OrdinaryDiffEqDefault = "50262376-6c5a-4cf5-baba-aaf4f84d72d7"
+```
+
+Restart Julia afterwards. Enabling the preference makes OrdinaryDiffEqDefault take longer to
+precompile.
+
 ## Default callback behavior
 
 ```@docs
