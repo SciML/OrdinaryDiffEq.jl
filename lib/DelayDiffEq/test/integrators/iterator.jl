@@ -1,4 +1,5 @@
 using DelayDiffEq, DDEProblemLibrary
+using DelayDiffEq: SciMLBase
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqTsit5
 using Test
@@ -95,4 +96,28 @@ end
     for i in Base.Iterators.take(integrator, 12)
     end
     @test integrator.iter == 24
+end
+
+# A change flagged with `derivative_discontinuity!` between steps is seen by the delayed terms
+function f_bolus!(du, u, h, p, t)
+    du[1] = -0.5 * u[1]
+    du[2] = 0.5 * h(p, t - 10)[1] - 0.2 * u[2]
+    return nothing
+end
+@testset "derivative_discontinuity! between steps: $(nameof(typeof(alg))), t = $td, constant_lags = $constant_lags" for alg in (BS3(), Tsit5()),
+        td in (0.0, 2.0), constant_lags in ((), (10,))
+    prob = DDEProblem(f_bolus!, zeros(2), Returns(zeros(2)), (0.0, 20.0); constant_lags)
+    integrator = init(
+        prob, MethodOfSteps(alg); tstops = [td], abstol = 1.0e-10, reltol = 1.0e-10
+    )
+    while integrator.t < td
+        step!(integrator)
+    end
+    integrator.u[1] += 10
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    solve!(integrator)
+    @test SciMLBase.successful_retcode(integrator.sol)
+    # The bolus reaches the second component after the delay of 10
+    s = 20 - td - 10
+    @test integrator.u[2] ≈ 0.5 * 10 / (0.2 - 0.5) * (exp(-0.5 * s) - exp(-0.2 * s)) rtol = 1.0e-6
 end

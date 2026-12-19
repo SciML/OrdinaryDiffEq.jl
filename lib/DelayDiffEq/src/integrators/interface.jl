@@ -666,10 +666,30 @@ function OrdinaryDiffEqCore.handle_callback_modifiers!(integrator::DDEIntegrator
     )
 end
 
-# recalculate interpolation data and update the ODE integrator
+# A change flagged with `derivative_discontinuity!` outside of a callback is handled like a
+# change by a callback, so that it is saved in the history and its discontinuity is tracked
+function OrdinaryDiffEqCore.on_derivative_discontinuity_at_init!(integrator::DDEIntegrator)
+    DiffEqBase.reeval_internals_due_to_modification!(integrator, false)
+    OrdinaryDiffEqCore.handle_callback_modifiers!(integrator)
+    OrdinaryDiffEqCore.update_uprev!(integrator)
+    return OrdinaryDiffEqCore.update_fsal!(integrator)
+end
+
+function DiffEqBase.reeval_internals_due_to_modification!(
+        integrator::DDEIntegrator, continuous_modification::Bool = true;
+        callback_initializealg = nothing
+    )
+    return DiffEqBase.reeval_internals_due_to_modification!(
+        integrator, Val{true}, continuous_modification; callback_initializealg
+    )
+end
+
+# Update the ODE integrator of the history. The interpolation data is recalculated only after a
+# continuous modification, which can change the time of the current step.
 function DiffEqBase.reeval_internals_due_to_modification!(
         integrator::DDEIntegrator,
-        ::Type{Val{not_initialization}} = Val{true};
+        ::Type{Val{not_initialization}},
+        continuous_modification::Bool = true;
         callback_initializealg = nothing
     ) where {not_initialization}
     ode_integrator = integrator.integrator
@@ -682,7 +702,7 @@ function DiffEqBase.reeval_internals_due_to_modification!(
         )
         OrdinaryDiffEqCore.update_uprev!(integrator)
     end
-    if not_initialization
+    if not_initialization && continuous_modification
         # update interpolation data of the integrator using the old dense history
         # of the ODE integrator
         resize!(integrator.k, integrator.kshortsize)
@@ -709,6 +729,7 @@ function DiffEqBase.reeval_internals_due_to_modification!(
     end
 
     integrator.derivative_discontinuity = false
+    integrator.reeval_fsal = true
     return
 end
 
