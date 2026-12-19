@@ -323,10 +323,7 @@ function modify_dt_for_tstops!(integrator)
         tdir_t = integrator.tdir * integrator.t
         tdir_tstop = first_tstop(integrator)
         distance_to_tstop = abs(tdir_tstop - tdir_t)
-        # Floating-point tolerance so that a dt whose nominal value matches
-        # distance_to_tstop to within rounding still triggers the tstop
-        # branch.  Without this, accumulated `t + dt + dt + …` can drift
-        # just past the last tstop and produce a spurious micro-step.
+        # Snap window covers accumulated `t + dt` drift; on snap dt equals distance_to_tstop.
         tstop_tol = if integrator.t isa AbstractFloat && isfinite(tdir_tstop) &&
                 isfinite(integrator.t)
             100 * eps(
@@ -341,15 +338,29 @@ function modify_dt_for_tstops!(integrator)
 
         if integrator.opts.adaptive
             original_dt = abs(integrator.dt)
+            step_tol = min(tstop_tol, original_dt / 2)
+            reject_retry = !integrator.accept_step && integrator.stats.nreject > 0
+            if reject_retry && original_dt < distance_to_tstop <= original_dt + step_tol &&
+                    integrator.t isa AbstractFloat && integrator.dt isa AbstractFloat
+                # Round toward t so the retry integrates its clock interval without growing.
+                retry_t = integrator.t + integrator.dt
+                if abs(retry_t - integrator.t) > original_dt
+                    retry_t = integrator.tdir > 0 ? prevfloat(retry_t) : nextfloat(retry_t)
+                end
+                original_dt = abs(retry_t - integrator.t)
+            end
             integrator.dtpropose = integrator.tdir * original_dt
-            if original_dt + tstop_tol < distance_to_tstop
+            if distance_to_tstop > abs(integrator.opts.dtmax) ||
+                    original_dt + step_tol < distance_to_tstop ||
+                    (reject_retry && original_dt < distance_to_tstop)
                 _set_tstop_flag!(integrator, false)
+                integrator.dt = integrator.tdir * original_dt
             else
                 _set_tstop_flag!(
                     integrator, true, integrator.tdir * tdir_tstop
                 )
+                integrator.dt = integrator.tdir * distance_to_tstop
             end
-            integrator.dt = integrator.tdir * min(original_dt, distance_to_tstop)
         elseif iszero(integrator.dtcache) && integrator.dtchangeable
             integrator.dt = integrator.tdir * distance_to_tstop
             _set_tstop_flag!(
@@ -358,15 +369,18 @@ function modify_dt_for_tstops!(integrator)
         elseif integrator.dtchangeable && !integrator.force_stepfail
             # always try to step! with dtcache, but lower if a tstop
             # however, if force_stepfail then don't set to dtcache, and no tstop worry
-            if abs(integrator.dtcache) + tstop_tol < distance_to_tstop
+            dtcache_abs = min(abs(integrator.dtcache), abs(integrator.opts.dtmax))
+            step_tol = min(tstop_tol, dtcache_abs / 2)
+            if distance_to_tstop > abs(integrator.opts.dtmax) ||
+                    dtcache_abs + step_tol < distance_to_tstop
                 _set_tstop_flag!(integrator, false)
+                integrator.dt = integrator.tdir * dtcache_abs
             else
                 _set_tstop_flag!(
                     integrator, true, integrator.tdir * tdir_tstop
                 )
+                integrator.dt = integrator.tdir * distance_to_tstop
             end
-            integrator.dt = integrator.tdir *
-                min(abs(integrator.dtcache), distance_to_tstop)
         else
             _set_tstop_flag!(integrator, false)
         end
