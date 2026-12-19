@@ -241,10 +241,9 @@ See [`AutoAlgSwitch`](@ref) for the switching options accepted through `kwargs`.
 AutoDP5(alg; kwargs...) = AutoAlgSwitch(DP5(), alg; kwargs...)
 
 @doc explicit_rk_docstring(
-    "4th order Runge-Kutta method designed for periodic problems.",
+    "5th order Runge-Kutta method designed for periodic problems.",
     "Anas5",
-    extra_keyword_description = """- `w`: a periodicity estimate, which when accurate the method becomes 5th order
-    (and is otherwise 4th order with less error for better estimates).""",
+    extra_keyword_description = "- `w`: angular frequency estimate used for phase fitting.",
     extra_keyword_default = "w = 1",
     references = """@article{anastassi2005optimized,
     title={An optimized Runge--Kutta method for the solution of orbital problems},
