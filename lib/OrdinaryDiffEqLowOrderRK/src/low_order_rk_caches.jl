@@ -686,6 +686,10 @@ end
     k6::rateType
     tmp::uType
     fsalfirst::rateType
+    update::rateType
+    bspl::rateType
+    dense3::rateType
+    dense4::rateType
     tab::TabType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -728,6 +732,14 @@ struct RKO65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
     c5::T2
     c6::T2
 
+    d0::T1
+    d2::T1
+    d3::T1
+    d4::T1
+    d5::T1
+    d6::T1
+    d7::T1
+
     function RKO65ConstantCache(::Type{T1}, ::Type{T2}) where {T1, T2}
         # elements of Butcher Table
         α21 = T1(1 // 6)
@@ -761,9 +773,20 @@ struct RKO65ConstantCache{T1, T2} <: OrdinaryDiffEqConstantCache
         c4 = T2(1 // 1)
         c5 = T2(4 // 5)
         c6 = T2(1 // 1)
+
+        # Θ²(1 - Θ)² terms of the quartic interpolant, the only one matching the end values
+        # and slopes that satisfies the order conditions up to order 4 for all Θ.
+        # d0 weighs f(uprev), d7 weighs f(u), d2 to d6 the stages.
+        d0 = T1(-5 // 2)
+        d2 = T1(540 // 133)
+        d3 = T1(-80 // 7)
+        d4 = T1(-5 // 6)
+        d5 = T1(375 // 38)
+        d6 = T1(-5 // 3)
+        d7 = T1(5 // 2)
         return new{T1, T2}(
             α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65,
-            β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6
+            β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6, d0, d2, d3, d4, d5, d6, d7
         )
     end
 end
@@ -794,11 +817,15 @@ function alg_cache(
     k6 = zero(rate_prototype)
 
     fsalfirst = zero(rate_prototype)
+    update = zero(rate_prototype)
+    bspl = zero(rate_prototype)
+    dense3 = zero(rate_prototype)
+    dense4 = zero(rate_prototype)
 
     tab = RKO65ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return RKO65Cache(
-        u, uprev, k, k1, k2, k3, k4, k5, k6, tmp, fsalfirst, tab, alg.stage_limiter!,
-        alg.step_limiter!, alg.thread
+        u, uprev, k, k1, k2, k3, k4, k5, k6, tmp, fsalfirst, update, bspl, dense3, dense4,
+        tab, alg.stage_limiter!, alg.step_limiter!, alg.thread
     )
 end
 
