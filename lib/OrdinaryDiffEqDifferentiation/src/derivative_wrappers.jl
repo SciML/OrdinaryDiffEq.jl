@@ -227,13 +227,17 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         end
 
     elseif dense isa AutoFiniteDiff
-        sparsity, colorvec = sparsity_colorvec(integrator.f, x)
+        maxcolor = if alg_autodiff(alg) isa AutoSparse
+            maximum(ncolors(jac_config[1]))
+        else
+            maximum(sparsity_colorvec(integrator.f, x)[2])
+        end
         if dense.fdtype == Val(:forward)
-            integrator.stats.nf += maximum(colorvec) + 1
+            integrator.stats.nf += maxcolor + 1
         elseif dense.fdtype == Val(:central)
-            integrator.stats.nf += 2 * maximum(colorvec)
+            integrator.stats.nf += 2 * maxcolor
         elseif dense.fdtype == Val(:complex)
-            integrator.stats.nf += maximum(colorvec)
+            integrator.stats.nf += maxcolor
         end
     else
         integrator.stats.nf += 1
