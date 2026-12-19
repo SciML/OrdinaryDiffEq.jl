@@ -226,17 +226,42 @@ function _condition_return_type(condition, signature)
     return isconcretetype(T) ? T : Any
 end
 
-function _build_callback_cache(u, max_len, ::Val{true}, ::Type{uBottomEltype}) where {uBottomEltype}
+# Residual buffers are flat vectors: `similar` on an `ArrayPartition` keeps the
+# partition structure when the residual length equals the state length, and
+# writing through that view falls back to scalar writes into the partitions.
+_flat_callback_prototype(p::RecursiveArrayTools.ArrayPartition) =
+    _flat_callback_prototype(first(p.x))
+_flat_callback_prototype(p) = p
+
+_build_callback_cache(u, max_len, inplace, uEltype) =
+    _build_callback_cache(u, max_len, inplace, uEltype, nothing)
+function _build_callback_cache(
+        u, max_len, ::Val{true}, ::Type{uBottomEltype}, prototype::Nothing
+    ) where {uBottomEltype}
     T = real(uBottomEltype)
-    return DiffEqBase.CallbackCache(u, max_len, T, T)
+    return DiffEqBase.CallbackCache(_flat_callback_prototype(u), max_len, T, T)
 end
-function _build_callback_cache(u, max_len, ::Val{false}, ::Type{uBottomEltype}) where {uBottomEltype}
+function _build_callback_cache(
+        u, max_len, ::Val{true}, ::Type{uBottomEltype}, prototype
+    ) where {uBottomEltype}
+    T = real(uBottomEltype)
+    return DiffEqBase.CallbackCache(_flat_callback_prototype(prototype), max_len, T, T)
+end
+function _build_callback_cache(
+        u, max_len, ::Val{false}, ::Type{uBottomEltype}, prototype::Nothing
+    ) where {uBottomEltype}
     T = real(uBottomEltype)
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
+function _build_callback_cache(
+        u, max_len, ::Val{false}, ::Type{uBottomEltype}, prototype
+    ) where {uBottomEltype}
+    T = real(uBottomEltype)
+    return DiffEqBase.CallbackCache(_flat_callback_prototype(prototype), max_len, T, T)
+end
 
 DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
-    (:resume_dt_after_tstop,)
+    (:resume_dt_after_tstop, :callback_residual_prototype)
 
 Base.@constprop :aggressive function SciMLBase.__init(
         prob::Union{
@@ -424,6 +449,7 @@ Base.@constprop :aggressive function _ode_init(
             saveat isa Number || prob.tspan[1] in saveat,
         save_end = nothing,
         callback = nothing,
+        callback_residual_prototype = nothing,
         dense = save_everystep && isempty(saveat) &&
             !default_linear_interpolation(prob, alg),
         calck = (callback !== nothing && !isempty(callback)) ||
@@ -713,7 +739,9 @@ Base.@constprop :aggressive function _ode_init(
 
     max_len_cb = DiffEqBase.max_vector_callback_length_int(callbacks_internal)
     callback_cache = max_len_cb === nothing ? nothing :
-        _build_callback_cache(u, max_len_cb, Val(isinplace(prob)), uBottomEltype)
+        _build_callback_cache(
+            u, max_len_cb, Val(isinplace(prob)), uBottomEltype, callback_residual_prototype
+        )
     # Whether an erased callback set holds a vector callback is not visible in its type,
     # so there the field admits both states and the integrator type stays fixed. The
     # cache type is inferred, not built: a callback-free solve constructs nothing.
@@ -721,7 +749,8 @@ Base.@constprop :aggressive function _ode_init(
         Union{
             Nothing,
             Base.promote_op(
-                _build_callback_cache, typeof(u), Int, Val{isinplace(prob)}, Type{uBottomEltype}
+                _build_callback_cache, typeof(u), Int, Val{isinplace(prob)},
+                Type{uBottomEltype}, typeof(callback_residual_prototype)
             ),
         }
     else
