@@ -462,6 +462,14 @@ end
     @test @inferred(OrdinaryDiffEqCore.get_current_adaptive_order(integ.alg.algs[2], integ.cache)) isa Int
 end
 
+@testset "Out-of-place RadauIIA3 in an AutoSwitch composite (#5280)" begin
+    prob = ODEProblem((u, p, t) -> -1000 * (u - 0.5), 1.0, (0.0, 1.0))
+    sol = solve(prob, AutoTsit5(RadauIIA3()))
+    @test sol.retcode == ReturnCode.Success
+    @test 2 in sol.alg_choice
+    @test sol.u[end] ≈ 0.5 atol = 1.0e-5
+end
+
 @testset "Dense output with extrapolant = :constant" begin
     f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
     f(u, p, t) = cos(t) .* u
