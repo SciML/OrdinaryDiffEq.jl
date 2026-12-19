@@ -3,6 +3,29 @@ using OrdinaryDiffEqDefault, OrdinaryDiffEqTsit5, OrdinaryDiffEqVerner,
 using Test, LinearSolve, LinearAlgebra, SparseArrays, StaticArrays
 import SciMLBase
 
+@testset "Null ODE" begin
+    prob = ODEProblem((u, p, t) -> nothing, nothing, (0.0, 1.0))
+    for (name, args) in (
+                ("implicit argument", ()),
+                ("default algorithm", (DefaultODEAlgorithm(),)),
+                ("implicit algorithm", (DefaultImplicitODEAlgorithm(),)),
+            ), entry in (:solve, :init)
+        @testset "$name, $entry" begin
+            sol = if entry === :solve
+                solve(prob, args...)
+            else
+                integrator = init(prob, args...)
+                solve!(integrator)
+                @test integrator.t == 1.0
+                integrator.sol
+            end
+            @test sol.retcode == ReturnCode.Success
+            @test all(isempty, sol.u)
+            @test sol.t[end] == 1.0
+        end
+    end
+end
+
 f_2dlinear = (du, u, p, t) -> (@. du = p * u)
 
 prob_ode_2Dlinear = ODEProblem(f_2dlinear, rand(4, 2), (0.0, 1.0), 1.01)
@@ -91,22 +114,75 @@ function exrober(du, u, p, t)
     return
 end
 
-for n in (100, 600)
-    stiffalg = n < 50 ? 4 : n < 500 ? 5 : 6
-    linsolve = n < 500 ? nothing : KrylovJL_GMRES()
-    jac_prototype = sparse(I(n + 3))
-    jac_prototype[1:3, 1:3] .= 1.0
+rober_p = (0.04, 3.0e7, 1.0e4)
+rober_ref = solve(
+    ODEProblem(exrober, [1.0, 0.0, 0.0], (0.0, 100.0), rober_p), Rodas5P();
+    abstol = 1.0e-14, reltol = 1.0e-12
+)
+sparse_rober_prototype(n) = (jp = sparse(I(n + 3)); jp[1:3, 1:3] .= 1.0; jp)
+# An all-zero dense prototype is read as an empty sparsity pattern, so the dense case uses `ones`.
+for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(n + 3, n + 3))
+    krylov = n > 500 && !(jac_prototype isa SparseMatrixCSC)
+    stiffalg = krylov ? 6 : 5
+    linsolve = if krylov
+        KrylovJL_GMRES()
+    elseif n > 500
+        SupernodalLUFactorization(; matching = true)
+    end
+    rober_tspan = (0.0, n == 100 && jac_prototype isa SparseMatrixCSC ? 100.0 : 10.0)
 
     prob_ex_rober = ODEProblem(
         ODEFunction(exrober; jac_prototype),
-        vcat([1.0, 0.0, 0.0], ones(n)), (0.0, 100.0), (0.04, 3.0e7, 1.0e4)
+        vcat([1.0, 0.0, 0.0], ones(n)), rober_tspan, rober_p
     )
     global sol = solve(prob_ex_rober)
     fsol = solve(prob_ex_rober, AutoTsit5(FBDF(; autodiff = AutoFiniteDiff(), linsolve)))
-    # test that default has the same performance as AutoTsit5(Rosenbrock23()) (which we expect it to use for this).
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == rober_tspan[end]
+    @test sol.u[end][1:3] ≈ rober_ref(rober_tspan[end]) rtol = 1.0e-2
+    # test that default has the same performance as AutoTsit5(FBDF()) (which we expect it to use for this).
     @test sol.stats.naccept == fsol.stats.naccept
     @test sol.stats.nf == fsol.stats.nf
     @test unique(sol.alg_choice) == [1, stiffalg]
+end
+
+@testset "Default large FBDF uses sparse jac_prototype" begin
+    n = 600
+    dx = 1 / (n + 1)
+    function heat!(du, u, p, t)
+        @inbounds for i in eachindex(u)
+            du[i] = (
+                (i > 1 ? u[i - 1] : 0.0) - 2u[i] +
+                    (i < n ? u[i + 1] : 0.0)
+            ) / dx^2
+        end
+        return nothing
+    end
+    x = (1:n) .* dx
+    λ(k) = -4 / dx^2 * sin(k * π * dx / 2)^2
+    heat_exact(t) = exp(λ(1) * t) .* sin.(π .* x) .+ exp(λ(2) * t) .* sin.(2π .* x)
+    jacobian = sparse(Tridiagonal(ones(n - 1), fill(-2.0, n), ones(n - 1))) / dx^2
+    heat_jac!(J, u, p, t) = copyto!(J, jacobian)
+    jac_prototype = copy(jacobian)
+    colorvec = mod1.(1:n, 3)
+
+    for (name, jac, coloring, slot) in (
+            ("Finite differences", nothing, nothing, 5),
+            ("Analytic Jacobian with coloring", heat_jac!, colorvec, 5),
+            ("Finite differences with coloring", nothing, colorvec, 6),
+        )
+        @testset "$name" begin
+            f = ODEFunction(heat!; jac_prototype, jac, colorvec = coloring)
+            prob = ODEProblem(f, heat_exact(0.0), (0.0, 0.05))
+            alg = DefaultODEAlgorithm(; autodiff = AutoFiniteDiff())
+            sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.t[end] == 0.05
+            @test unique(sol.alg_choice) == [2, slot]
+            @test (slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0)
+            @test maximum(abs, sol.u[end] .- heat_exact(0.05)) < 1.0e-5
+        end
+    end
 end
 
 function swaplinear(u, p, t)
