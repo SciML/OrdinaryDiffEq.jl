@@ -92,9 +92,9 @@ disco_controller(alg) = OrdinaryDiffEqCore.PIController(alg; discontinuity_detec
             ("Float64", ODEProblem((u, p, t) -> kink(u), 0.1, (0.0, 1.5)), identity),
             ("Vector, out-of-place", ODEProblem((u, p, t) -> [kink(u[1])], [0.1], (0.0, 1.5)), first),
         )
-        zero_func_calls = Ref(0)
+        scan_calls = Ref(0)
         function condition(u, t, integrator)
-            integrator isa OrdinaryDiffEqCore.zero_func_struct && (zero_func_calls[] += 1)
+            integrator.t < t < integrator.t + integrator.dt && (scan_calls[] += 1)
             return getu(u) - 1
         end
         sol = solve(
@@ -102,7 +102,7 @@ disco_controller(alg) = OrdinaryDiffEqCore.PIController(alg; discontinuity_detec
             reltol = 1.0e-8, abstol = 1.0e-10, controller = disco_controller(Tsit5())
         )
         @test sol.retcode == ReturnCode.Success
-        @test zero_func_calls[] > 0
+        @test scan_calls[] > 0
         @test getu(sol.u[end]) ≈ u_kink(1.5) rtol = 1.0e-6
         @test getu(sol(1.0)) ≈ u_kink(1.0) rtol = 1.0e-6
     end
@@ -110,9 +110,9 @@ disco_controller(alg) = OrdinaryDiffEqCore.PIController(alg; discontinuity_detec
     # u' = 1 before t = 0.3 and u' = -1 after it, from u(0) = 0: u(t) = 0.6 - t for t ≥ 0.3.
     @testset "Time-only discontinuity, scalar out-of-place state" begin
         prob = ODEProblem((u, p, t) -> t < 0.3 ? 1.0 : -1.0, 0.0, (0.0, 1.0))
-        zero_func_calls = Ref(0)
+        scan_calls = Ref(0)
         function condition(u, t, integrator)
-            integrator isa OrdinaryDiffEqCore.zero_func_struct && (zero_func_calls[] += 1)
+            integrator.t < t < integrator.t + integrator.dt && (scan_calls[] += 1)
             return t - 0.3
         end
         sol = solve(
@@ -120,7 +120,7 @@ disco_controller(alg) = OrdinaryDiffEqCore.PIController(alg; discontinuity_detec
             reltol = 1.0e-8, abstol = 1.0e-10, controller = disco_controller(Tsit5())
         )
         @test sol.retcode == ReturnCode.Success
-        @test zero_func_calls[] > 0
+        @test scan_calls[] > 0
         @test sol.u[end] ≈ -0.4 atol = 1.0e-6
         @test sol(0.3) ≈ 0.3 atol = 1.0e-6
     end
