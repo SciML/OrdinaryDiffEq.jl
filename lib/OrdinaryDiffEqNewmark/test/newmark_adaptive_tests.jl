@@ -114,13 +114,12 @@ end
         @test sol.retcode == ReturnCode.Success
         @test harmonic_maxerr(sol) < 1.0e-1
     end
-    # generalized-α: the loci move to β = 1/(6κ), γ = 1/(2κ), κ = (1-αf)/(1-αm)
+    # generalized-α: the loci move to β = 1/(6κ), γ = 1/(2κ), κ = (1-αf)/(1-αm).
+    # The constructor's β bound excludes the position locus.
     κ = (1 - 0.2) / (1 - 0.1)
-    @test_throws ArgumentError solve(
-        prob_iip, GeneralizedAlpha(0.1, 0.2, 1 / (6κ), 1 / (2κ)), dt = 0.1
-    )
-    @test_throws ArgumentError solve(
-        prob_oop, GeneralizedAlpha(0.1, 0.2, 1 / (6κ), 1 / (2κ)), dt = 0.1
+    @test_throws AssertionError GeneralizedAlpha(0.1, 0.2, 1 / (6κ), 1 / (2κ))
+    @test_throws ArgumentError OrdinaryDiffEqNewmark.zx_band_check(
+        1 / (6κ), 1 / (2κ), 0.1, 0.2
     )
 end
 
