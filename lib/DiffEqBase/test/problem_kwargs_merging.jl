@@ -164,6 +164,46 @@ end
     @test !haskey(DiffEqBase.merge_problem_kwargs(unset), :erase_callbacks)
 end
 
+struct CallbackCacheAlg{OwnsErasure, C} <: SciMLBase.AbstractODEAlgorithm
+    cache::C
+end
+CallbackCacheAlg{OwnsErasure}(cache::C) where {OwnsErasure, C} =
+    CallbackCacheAlg{OwnsErasure, C}(cache)
+SciMLBase.isadaptive(::CallbackCacheAlg) = true
+DiffEqBase.solver_specific_kwargs(::CallbackCacheAlg{true}) = (:erase_callbacks,)
+function DiffEqBase.prepare_alg(::CallbackCacheAlg{OwnsErasure, Nothing}, u0, p, prob) where {OwnsErasure}
+    return CallbackCacheAlg{OwnsErasure !== false}(Ref(prob))
+end
+function SciMLBase.__init(prob::ODEProblem, alg::CallbackCacheAlg; callback, erase_callbacks = nothing, kwargs...)
+    same_problem = alg.cache[] === prob
+    alg.cache[] = prob
+    return (; same_problem, callback, erase_callbacks)
+end
+SciMLBase.__solve(prob::ODEProblem, alg::CallbackCacheAlg; kwargs...) =
+    SciMLBase.__init(prob, alg; kwargs...)
+
+@testset "prepared algorithm caches the concrete problem" begin
+    cb = ContinuousCallback((u, t, integrator) -> t - 0.5, integrator -> nothing)
+    prob = ODEProblem{false, SciMLBase.AutoSpecialize}((u, p, t) -> -u, 1.0, (0.0, 1.0); callback = cb)
+    @testset "$(nameof(run))" for run in (init, solve)
+        @test run(prob, CallbackCacheAlg{false}(nothing)).same_problem
+        @testset "solver owns erasure from $owns_erasure" for (owns_erasure, alg) in (
+                "dispatch" => CallbackCacheAlg{true}(nothing),
+                "preparation" => CallbackCacheAlg{:after_prepare}(nothing),
+            )
+            result = run(prob, alg; erase_callbacks = false)
+            @test result.same_problem
+            @test result.erase_callbacks === false
+            if VERSION >= v"1.12"
+                @test result.callback isa CallbackSet{Vector{Any}, Vector{Any}}
+                @test only(result.callback.continuous_callbacks) === cb
+            else
+                @test result.callback === cb
+            end
+        end
+    end
+end
+
 struct ErasureOwningAlg <: SciMLBase.AbstractODEAlgorithm end
 SciMLBase.isadaptive(::ErasureOwningAlg) = true
 DiffEqBase.solver_specific_kwargs(::ErasureOwningAlg) = (:erase_callbacks,)
