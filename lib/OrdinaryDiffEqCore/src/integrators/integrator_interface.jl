@@ -354,8 +354,51 @@ function SciMLBase.add_saveat!(integrator::ODEIntegrator, t)
     return push!(integrator.opts.saveat, integrator.tdir * t)
 end
 
+function fill_grown_history_slots!(v, oldlen)
+    v isa AbstractArray || return nothing
+    length(v) > oldlen || return nothing
+    applicable(zero, eltype(v)) || return nothing
+    fill!(view(v, (firstindex(v) + oldlen):lastindex(v)), zero(eltype(v)))
+    return nothing
+end
+
+function fill_grown_cache_history!(cache, oldlen)
+    hasfield(typeof(cache), :uprev3) && fill_grown_history_slots!(cache.uprev3, oldlen)
+    return nothing
+end
+
+function fill_grown_cache_history!(cache::CompositeCache, oldlen)
+    return foreach(c -> fill_grown_cache_history!(c, oldlen), cache.caches)
+end
+
+function fill_grown_cache_history!(cache::DefaultCache, oldlen)
+    for field in (:cache1, :cache2, :cache3, :cache4, :cache5, :cache6)
+        isdefined(cache, field) && fill_grown_cache_history!(getfield(cache, field), oldlen)
+    end
+    return nothing
+end
+
+function fill_grown_step_history!(integrator, oldlen)
+    fill_grown_history_slots!(integrator.uprev, oldlen)
+    fill_grown_history_slots!(integrator.uprev2, oldlen)
+    if integrator.alg isa DAEAlgorithm
+        fill_grown_history_slots!(integrator.duprev, oldlen)
+    end
+    return fill_grown_cache_history!(integrator.cache, oldlen)
+end
+
+_isdiscrete_resize_cache(cache) = isdiscretecache(cache)
+_isdiscrete_resize_cache(cache::CompositeCache) = all(_isdiscrete_resize_cache, cache.caches)
+function _isdiscrete_resize_cache(cache::DefaultCache)
+    return all(
+        _isdiscrete_resize_cache,
+        (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+    )
+end
+
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator
+    oldlen = integrator.u isa AbstractArray ? length(integrator.u) : 0
 
     for c in full_cache(integrator)
         # Skip nothings which may exist in the cache since extra variables
@@ -367,7 +410,9 @@ function resize!(integrator::ODEIntegrator, i::Int)
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
-    return resize_non_user_cache!(integrator, cache, i)
+    resize_non_user_cache!(integrator, cache, i)
+    _isdiscrete_resize_cache(cache) || fill_grown_step_history!(integrator, oldlen)
+    return nothing
 end
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
 function resize!(integrator::ODEIntegrator, i::NTuple{N, Int}) where {N}

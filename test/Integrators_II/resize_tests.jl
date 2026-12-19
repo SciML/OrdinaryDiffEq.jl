@@ -1,9 +1,10 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
-using PreallocationTools: get_tmp
-using LinearAlgebra: I
-using SciMLOperators: FunctionOperator
 using OrdinaryDiffEqCore: CompositeAlgorithm
+using OrdinaryDiffEqFunctionMap: FunctionMap
+using PreallocationTools: get_tmp
+using LinearAlgebra: I, norm
+using SciMLOperators: FunctionOperator
 import OrdinaryDiffEqDifferentiation.DI
 
 f(du, u, p, t) = du .= u
@@ -256,6 +257,182 @@ runSim(Rosenbrock23(autodiff = AutoFiniteDiff()))
     u_modified!(integrator, true)
     @test_nowarn step!(integrator)
     @test length(integrator.u) == 2
+end
+
+# On Julia 1.10, `zero` of a `Vector{Vector{Float64}}` throws, so the outer type defines its own.
+struct Blocks <: AbstractVector{Vector{Float64}}
+    data::Vector{Vector{Float64}}
+end
+Base.size(u::Blocks) = size(u.data)
+Base.getindex(u::Blocks, i::Int) = u.data[i]
+Base.setindex!(u::Blocks, x, i::Int) = (u.data[i] = x)
+function Base.similar(::Blocks, ::Type{Vector{Float64}}, dims::Dims{1})
+    return Blocks(Vector{Vector{Float64}}(undef, dims))
+end
+Base.zero(u::Blocks) = Blocks(map(zero, u.data))
+Base.resize!(u::Blocks, n::Integer) = (resize!(u.data, n); u)
+
+@testset "resize! with nested vector state" begin
+    function rhs!(du, u, p, t)
+        for j in eachindex(u)
+            du[j] = ones(length(u[j]))
+        end
+        return nothing
+    end
+
+    i = init(
+        ODEProblem(rhs!, Blocks([[1.0, 2.0], [3.0, 4.0]]), (0.0, 1.0)), Euler();
+        dt = 0.125, save_everystep = false, internalnorm = (x, t) -> norm(x)
+    )
+    step!(i)
+    resize!(i, 3)
+    for c in SciMLBase.full_cache(i)
+        if c isa Blocks && !isassigned(c, 3)
+            c[3] = zeros(3)
+        end
+    end
+    i.u[3] = [5.0, 6.0, 7.0]
+    derivative_discontinuity!(i, true)
+    solve!(i)
+    @test i.u isa Blocks
+    @test i.sol.retcode == ReturnCode.Success
+    @test i.u == [[2.0, 3.0], [4.0, 5.0], [5.875, 6.875, 7.875]]
+end
+
+# Grown history slots must be defined; leftover Array capacity is treated as poison.
+@testset "resize! initializes grown step history" begin
+    fdecay!(du, u, p, t) = (du .= -p[1] .* u; nothing)
+    poison = 2.4e77
+    v = resize!(fill!(Vector{Float64}(undef, 10), poison), 5)
+    resize!(v, 10)
+    @test all(==(poison), v[6:10])
+
+    integ = init(ODEProblem(fdecay!, ones(10), (0.0, 1.0), 50.0), ImplicitEuler())
+    fill!(integ.uprev, poison)
+    fill!(integ.uprev2, poison)
+    resize!(integ, 5)
+    resize!(integ, 10)
+    @test integ.uprev[1:5] == fill(poison, 5)
+    @test all(iszero, integ.uprev[6:10])
+    @test all(iszero, integ.uprev2[6:10])
+
+    function grow_and_poison!(integ; poison_uprev3 = false)
+        resize!(integ, 15)
+        integ.uprev[11:15] .= poison
+        integ.uprev2[11:15] .= poison
+        poison_uprev3 && (integ.cache.uprev3[11:15] .= poison)
+        resize!(integ, 10)
+        resize!(integ, 15)
+        integ.u[11:15] .= 1.0
+        return nothing
+    end
+
+    grew = Ref(false)
+    cb = DiscreteCallback(
+        (u, t, integ) -> !grew[] && t >= 0.5,
+        function (integ)
+            grow_and_poison!(integ)
+            grew[] = true
+            derivative_discontinuity!(integ, true)
+        end
+    )
+    sol = solve(
+        ODEProblem(fdecay!, ones(10), (0.0, 1.0), 50.0), ImplicitEuler();
+        callback = cb, tstops = [0.5], reltol = 1.0e-4, abstol = 1.0e-6
+    )
+    @test sol.retcode == ReturnCode.Success
+
+    integ = init(ODEProblem(fdecay!, ones(10), (0.0, 1.0), 50.0), Trapezoid())
+    fill!(integ.cache.uprev3, poison)
+    resize!(integ, 5)
+    resize!(integ, 10)
+    @test all(iszero, integ.cache.uprev3[6:10])
+
+    grew[] = false
+    cb3 = DiscreteCallback(
+        (u, t, integ) -> !grew[] && t >= 0.5,
+        function (integ)
+            grow_and_poison!(integ; poison_uprev3 = true)
+            grew[] = true
+            derivative_discontinuity!(integ, true)
+        end
+    )
+    sol3 = solve(
+        ODEProblem(fdecay!, ones(10), (0.0, 1.0), 50.0), Trapezoid();
+        callback = cb3, tstops = [0.5], reltol = 1.0e-4, abstol = 1.0e-6
+    )
+    @test sol3.retcode == ReturnCode.Success
+
+    for (alg, callback) in ((ImplicitEuler(), cb), (Trapezoid(), cb3))
+        grew[] = false
+        decay = solve(
+            ODEProblem(fdecay!, ones(10), (0.0, 1.0), 1.0), alg;
+            callback, tstops = [0.5], dtmax = 0.01, reltol = 1.0e-8, abstol = 1.0e-10
+        )
+        @test decay.retcode == ReturnCode.Success
+        expected = vcat(fill(exp(-1.0), 10), fill(exp(-0.5), 5))
+        hmax = maximum(diff(decay.t))
+        # Stability-factor bounds include 1e-8 for floating-point and nonlinear-solve error.
+        bound = if alg isa ImplicitEuler
+            expm1(hmax / 2) + 1.0e-8
+        else
+            expm1(hmax^2 / (12 * (1 - hmax^2 / 4))) + 1.0e-8
+        end
+        @test maximum(abs.(decay.u[end] .- expected)) <= bound
+    end
+end
+
+@testset "resize! initializes composite Trapezoid history ($n)" for n in (2, 6)
+    f!(du, u, p, t) = (du .= -50 .* u; nothing)
+    prob = ODEProblem(f!, ones(10), (0.0, 1.0))
+    algs = ntuple(i -> i == 2 ? Trapezoid() : Tsit5(), n)
+    alg = CompositeAlgorithm(algs, _ -> 2)
+    integ = init(prob, alg; reltol = 1.0e-5, abstol = 1.0e-26, dtmax = 0.001)
+    for _ in 1:4
+        step!(integ)
+    end
+    @test integ.cache.current == 2
+    uprev3 = n == 2 ? integ.cache.caches[2].uprev3 : integ.cache.cache2.uprev3
+    prefix = uprev3[1:5]
+    uprev3[6:10] .= 2.4e77
+    resize!(integ, 5)
+    resize!(integ, 10)
+    @test uprev3[1:5] == prefix
+    @test all(iszero, uprev3[6:10])
+
+    integ.u[6:10] .= integ.u[1]
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.t == last(prob.tspan)
+    @test integ.u ≈ fill(exp(-50 * last(prob.tspan)), 10) rtol = 0.012
+end
+
+@enum Health Susceptible Infected Recovered
+
+@testset "resize! with enum-valued FunctionMap" begin
+    function recover!(next, u, p, t)
+        next .= ifelse.(u .== Infected, Recovered, u)
+        return nothing
+    end
+    callback = DiscreteCallback(
+        (u, t, integrator) -> t == 1,
+        function (integrator)
+            resize!(integrator, 3)
+            integrator.u[3] = Infected
+            return nothing
+        end
+    )
+    prob = DiscreteProblem(recover!, Health[Susceptible, Infected], (0, 2))
+    for alg in (
+            FunctionMap(),
+            CompositeAlgorithm((FunctionMap(), FunctionMap()), _ -> 1),
+            CompositeAlgorithm(ntuple(_ -> FunctionMap(), 3), _ -> 1),
+            CompositeAlgorithm(ntuple(_ -> FunctionMap(), 6), _ -> 1),
+        )
+        sol = solve(prob, alg; callback, dt = 1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] == Health[Susceptible, Recovered, Recovered]
+    end
 end
 
 @testset "resize! with composite members on different AD backends" begin
