@@ -886,6 +886,9 @@ function perform_step!(
 end
 
 function initialize!(integrator, cache::LinearExponentialCache)
+    if cache.exp_matrix_cache !== nothing
+        cache.exp_matrix_cache.valid = false
+    end
     # Pre-start fsal
     integrator.fsalfirst = zero(cache.rtmp)
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
@@ -900,6 +903,30 @@ function initialize!(integrator, cache::LinearExponentialCache)
     return
 end
 
+function _matrix_matches_snapshot(A::AbstractMatrix, snapshot::AbstractMatrix)
+    size(A) == size(snapshot) || return false
+    @inbounds for idx in eachindex(A, snapshot)
+        A[idx] === snapshot[idx] || return false
+    end
+    return true
+end
+
+function _refresh_snapshot(snapshot::AbstractMatrix, A::AbstractMatrix)
+    if size(snapshot) == size(A)
+        copyto!(snapshot, A)
+        return snapshot
+    end
+    return copy(A)
+end
+
+function _can_reuse_exp_matrix(
+        exp_matrix_cache::LinearExponentialMatrixCache, dt, A
+    )
+    return exp_matrix_cache.valid &&
+        exp_matrix_cache.dt === dt &&
+        _matrix_matches_snapshot(A, exp_matrix_cache.snapshot)
+end
+
 function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     (; tmp, KsCache, exp_cache) = cache
@@ -908,7 +935,30 @@ function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = 
     A = convert(AbstractMatrix, f.f) # assume f to be an ODEFunction wrapped around a linear operator
 
     if alg.krylov == :off
-        E = exponential!(dt * A, exp_method, exp_cache)
+        exp_matrix_cache = cache.exp_matrix_cache
+        if SciMLOperators.isconstant(f.f) &&
+                exp_matrix_cache !== nothing &&
+                A isa typeof(exp_matrix_cache.snapshot) &&
+                isbitstype(eltype(A))
+            if integrator.derivative_discontinuity
+                exp_matrix_cache.valid = false
+            end
+            if _can_reuse_exp_matrix(exp_matrix_cache, dt, A)
+                E = exp_matrix_cache.matrix
+            else
+                E = exponential!(dt * A, exp_method, exp_cache)
+                if E isa typeof(exp_matrix_cache.matrix)
+                    exp_matrix_cache.matrix = E
+                    exp_matrix_cache.dt = dt
+                    exp_matrix_cache.snapshot = _refresh_snapshot(
+                        exp_matrix_cache.snapshot, A
+                    )
+                    exp_matrix_cache.valid = true
+                end
+            end
+        else
+            E = exponential!(dt * A, exp_method, exp_cache)
+        end
         mul!(tmp, E, u)
     elseif alg.krylov == :simple
         Ks, expv_cache = KsCache
