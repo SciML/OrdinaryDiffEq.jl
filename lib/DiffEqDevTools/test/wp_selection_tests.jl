@@ -187,3 +187,86 @@ end
     @test isfinite(a_inf)
     @test a_inf == a_fin
 end
+
+@testset "Public count-first vs report penalized ranking & stochastic attempted count" begin
+    using StructArrays: StructArray
+    # Single-tolerance failed (all-NaN) vs successful curve in both orders
+    prob_one = prob_ode_linear
+    ok_wp = WorkPrecision(
+        prob_one, [1.0e-5], [1.0e-5],
+        StructArray((final = [1.55e-9],)), [0.002], nothing, nothing,
+        "Good", :final, 1, [:rk],
+    )
+    bad_wp = WorkPrecision(
+        prob_one, [1.0e-5], [1.0e-5],
+        StructArray((final = [NaN],)), [NaN], nothing, nothing,
+        "AllNaN", :final, 1, [:rk],
+    )
+    for (first_wp, second_wp) in ((bad_wp, ok_wp), (ok_wp, bad_wp))
+        wps_pair = WorkPrecisionSet(
+            [first_wp, second_wp], 1, [1.0e-5], [1.0e-5], prob_one,
+            [Dict{Symbol, Any}(), Dict{Symbol, Any}()], [first_wp.name, second_wp.name], :final, 1, [:final],
+        )
+        @test best_by_tag(wps_pair, :rk; n = 1).names == ["Good"]
+        @test best_of_families(wps_pair, [:rk]; n = 1).names == ["Good"]
+        @test DiffEqDevTools._wp_report_rank(ok_wp) < DiffEqDevTools._wp_report_rank(bad_wp)
+    end
+
+    # Public :area preserves count-first ordering (3/3 beats faster 2/3),
+    # while report ranking lets a fast 7/8 beat a 30x slower 8/8.
+    errs3 = [1.0e-3, 1.0e-5, 1.0e-7]
+    wp_3of3 = WorkPrecision(
+        prob_one, fill(1.0e-5, 3), fill(1.0e-5, 3),
+        StructArray((final = errs3,)), [0.5, 0.5, 0.5], nothing, nothing,
+        "Full3of3", :final, 3, [:rk],
+    )
+    wp_2of3 = WorkPrecision(
+        prob_one, fill(1.0e-5, 3), fill(1.0e-5, 3),
+        StructArray((final = errs3,)), [0.1, 0.1, NaN], nothing, nothing,
+        "Fast2of3", :final, 3, [:rk],
+    )
+    wps_cov = WorkPrecisionSet(
+        [wp_2of3, wp_3of3], 3, fill(1.0e-5, 3), fill(1.0e-5, 3), prob_one,
+        [Dict{Symbol, Any}(), Dict{Symbol, Any}()], ["Fast2of3", "Full3of3"], :final, 1, [:final],
+    )
+    @test best_by_tag(wps_cov, :rk; n = 1).names == ["Full3of3"]
+
+    errs8 = 10.0 .^ range(-3, -10; length = 8)
+    wp_7of8 = WorkPrecision(
+        prob_one, fill(1.0e-6, 8), fill(1.0e-6, 8),
+        StructArray((final = errs8,)), [1.0e-5, 2.0e-5, 3.0e-5, 4.0e-5, 5.0e-5, 6.0e-5, 7.0e-5, NaN],
+        nothing, nothing, "Fast7of8", :final, 8, [:extrapolation],
+    )
+    wp_8of8 = WorkPrecision(
+        prob_one, fill(1.0e-6, 8), fill(1.0e-6, 8),
+        StructArray((final = errs8,)), fill(3.0e-4, 8),
+        nothing, nothing, "Slow8of8", :final, 8, [:extrapolation],
+    )
+    @test DiffEqDevTools._wp_report_rank(wp_7of8) < DiffEqDevTools._wp_report_rank(wp_8of8)
+
+    # Stochastic / merged curves where wp.N is setup count (1 vs 2) while length(wp.times) == 4
+    errs4 = [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5]
+    wp_s1 = WorkPrecision(
+        prob_one, fill(1.0e-4, 4), fill(1.0e-4, 4),
+        StructArray((final = errs4,)), fill(2.0e-3, 4),
+        nothing, nothing, "SlowSetupCount1", :final, 1, [:sde],
+    )
+    wp_s2 = WorkPrecision(
+        prob_one, fill(1.0e-4, 4), fill(1.0e-4, 4),
+        StructArray((final = errs4,)), fill(1.0e-3, 4),
+        nothing, nothing, "FastSetupCount2", :final, 2, [:sde],
+    )
+    wp_s2_miss = WorkPrecision(
+        prob_one, fill(1.0e-4, 4), fill(1.0e-4, 4),
+        StructArray((final = errs4,)), [1.0e-3, 1.0e-3, 1.0e-3, NaN],
+        nothing, nothing, "Miss1of4", :final, 2, [:sde],
+    )
+    wps_merged = WorkPrecisionSet(
+        [wp_s1, wp_s2], 4, fill(1.0e-4, 4), fill(1.0e-4, 4), prob_one,
+        [Dict{Symbol, Any}(), Dict{Symbol, Any}()], ["SlowSetupCount1", "FastSetupCount2"], :final, 1, [:final],
+    )
+    @test best_by_tag(wps_merged, :sde; n = 1).names == ["FastSetupCount2"]
+    @test DiffEqDevTools._wp_report_rank(wp_s1) == (0, log10(2.0e-3))
+    @test DiffEqDevTools._wp_report_rank(wp_s2) == (0, log10(1.0e-3))
+    @test DiffEqDevTools._wp_report_rank(wp_s2_miss)[2] ≈ log10(1.0e-3) + 0.125
+end

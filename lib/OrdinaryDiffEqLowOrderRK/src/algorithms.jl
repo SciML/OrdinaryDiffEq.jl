@@ -559,7 +559,6 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         families = (:explicit_rk,),
         domains = (:nonstiff,),
         coverage = :core,
-        roles = (:reference,),
         dense = true,
     )
 end
