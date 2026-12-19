@@ -88,11 +88,14 @@ function _disco_zero_value(z::zero_func_struct, θ)
     return zero_condition(z.callback, z.out, u, z.tprev + θ * z.dt, z, z.ind)
 end
 
-function _disco_interpolant(z::zero_func_struct, θ)
+_disco_interpolant(z::zero_func_struct, θ) = _with_step_cache(_disco_interpolant, z.cache, z, θ)
+
+# The condition reads the whole state, whatever `save_idxs` keeps.
+function _disco_interpolant(cache, z::zero_func_struct, θ)
     ArrayInterface.ismutable(z.u₁) || return ode_interpolant(
-        θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars
+        θ, z.dt, z.uprev, z.u, z.k, cache, nothing, Val{0}, z.differential_vars
     )
-    ode_interpolant!(z.u₁, θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars)
+    ode_interpolant!(z.u₁, θ, z.dt, z.uprev, z.u, z.k, cache, nothing, Val{0}, z.differential_vars)
     return z.u₁
 end
 
