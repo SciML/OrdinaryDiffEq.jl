@@ -1282,6 +1282,175 @@ function _fbdf_time_filter(
     return u_bdf, f(u_bdf, p, tdt)
 end
 
+function _fbdf_use_rk_start(integrator, cache)
+    return cache.rkcache !== nothing && cache.iters_from_event == 0 &&
+        integrator.opts.adaptive
+end
+
+# Run the SDIRK start step on FBDF's nlsolver (shared W) as one full step and two
+# half steps. The accepted state is the two-half-step result; its Richardson error
+# estimate for this order-2 method is the full/half difference divided by three.
+# Returns `(success, u_mid)` with `u_mid` the half-step state at `t + dt/2`, or
+# `(false, nothing)` on a nonlinear-solve failure.
+function _fbdf_rk_setup!(cache)
+    (; nlsolver, rkcache) = cache
+    nlsolver.method = DIRK
+    nlsolver.γ = rkcache.tab.Ai[1, 1]
+    nlsolver.α = 1
+    return nothing
+end
+
+function _fbdf_run_rk_start!(integrator, cache::FBDFConstantCache, repeat_step)
+    _fbdf_rk_setup!(cache)
+    (; nlsolver, rkcache) = cache
+    (; abstol, reltol, internalnorm) = integrator.opts
+    t0, dt0, uprev0 = integrator.t, integrator.dt, integrator.uprev
+    half_dt = dt0 / 2
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt, integrator.uprev = t0, dt0, uprev0
+        return false, nothing
+    end
+    u_full = integrator.u
+    integrator.dt = half_dt
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt, integrator.uprev = t0, dt0, uprev0
+        return false, nothing
+    end
+    u_mid = integrator.u
+    integrator.t = t0 + half_dt
+    integrator.uprev = u_mid
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt, integrator.uprev = t0, dt0, uprev0
+        return false, nothing
+    end
+    u_half = integrator.u
+    integrator.t, integrator.dt, integrator.uprev = t0, dt0, uprev0
+    integrator.u = u_half
+    est = @.. (u_half - u_full) / 3
+    atmp = calculate_residuals(est, uprev0, u_half, abstol, reltol, internalnorm, t0)
+    OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t0))
+    return true, u_mid
+end
+
+function _fbdf_run_rk_start!(integrator, cache::FBDFCache, repeat_step)
+    _fbdf_rk_setup!(cache)
+    (; nlsolver, rkcache, u_history, u₀, atmp, terk_tmp) = cache
+    (; abstol, reltol, internalnorm) = integrator.opts
+    t0, dt0 = integrator.t, integrator.dt
+    half_dt = dt0 / 2
+    copyto!(u_history[2], integrator.uprev)
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt = t0, dt0
+        copyto!(integrator.uprev, u_history[2])
+        return false, nothing
+    end
+    copyto!(u₀, integrator.u)
+    integrator.dt = half_dt
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt = t0, dt0
+        copyto!(integrator.uprev, u_history[2])
+        return false, nothing
+    end
+    copyto!(u_history[1], integrator.u)
+    copyto!(integrator.uprev, u_history[1])
+    integrator.t = t0 + half_dt
+    perform_step!(integrator, rkcache, repeat_step)
+    if nlsolvefail(nlsolver)
+        integrator.t, integrator.dt = t0, dt0
+        copyto!(integrator.uprev, u_history[2])
+        return false, nothing
+    end
+    integrator.t, integrator.dt = t0, dt0
+    copyto!(integrator.uprev, u_history[2])
+    @.. broadcast = false terk_tmp = (integrator.u - u₀) / 3
+    calculate_residuals!(
+        atmp, terk_tmp, integrator.uprev, integrator.u, abstol, reltol, internalnorm, t0
+    )
+    OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t0))
+    return true, u_history[1]
+end
+
+# Without history FBDF can only take a BDF1 step. Instead take an L-stable SDIRK2 step
+# and leave (t + dt/2, t) in u_history so the next step (after `reinitFBDF!` shifts in
+# t + dt) has three points and runs BDF2.
+function _fbdf_rk_start!(
+        integrator, cache::FBDFConstantCache{max_order}, repeat_step
+    ) where {max_order}
+    ok, u_mid = _fbdf_run_rk_start!(integrator, cache, repeat_step)
+    ok || return
+    (; t, dt, uprev, u) = integrator
+    (; ts, ts_tmp, u_history) = cache
+    (; abstol, reltol, internalnorm) = integrator.opts
+    ts[1], ts[2] = t + dt / 2, t
+    if uprev isa AbstractArray && ArrayInterface.ismutable(uprev)
+        copyto!(u_history[1], u_mid)
+        copyto!(u_history[2], uprev)
+    else
+        u_history[1], u_history[2] = u_mid, uprev
+    end
+    cache.rk_seeded = true
+    # Order-2 derivative estimates for the controller, as an FBDF step at k = 2 with
+    # this history would compute them.
+    cache.order = 2
+    cache.filter_order = 0
+    ts_tmp[1], ts_tmp[2], ts_tmp[3] = t + dt, ts[1], ts[2]
+    terk = estimate_terk(integrator, cache, 3, Val(max_order), u)
+    cache.terk = internalnorm(calculate_residuals(terk, uprev, u, abstol, reltol, internalnorm, t), t)
+    terkm1 = estimate_terk(integrator, cache, 2, Val(max_order), u)
+    cache.terkm1 = internalnorm(calculate_residuals(terkm1, uprev, u, abstol, reltol, internalnorm, t), t)
+    cache.terkp1 = zero(cache.terk)
+
+    if integrator.opts.calck
+        thetas = [one(t), one(t) / 2, zero(t)]
+        _resample_at_chebyshev!(integrator.k, [u, u_mid, uprev], thetas, 3)
+        for j in 4:(max_order + 1)
+            integrator.k[j] = zero(u)
+        end
+    end
+    return nothing
+end
+
+function _fbdf_rk_start!(
+        integrator, cache::FBDFCache{max_order}, repeat_step
+    ) where {max_order}
+    ok, u_mid = _fbdf_run_rk_start!(integrator, cache, repeat_step)
+    ok || return
+    (; t, dt, uprev, u) = integrator
+    (; ts, ts_tmp, u_history, atmp, terk_tmp, equi_ts) = cache
+    (; abstol, reltol, internalnorm) = integrator.opts
+    copyto!(u_history[2], uprev)
+    u_mid === u_history[1] || copyto!(u_history[1], u_mid)
+
+    ts[1], ts[2] = t + dt / 2, t
+    cache.rk_seeded = true
+    # Order-2 derivative estimates for the controller, as an FBDF step at k = 2 with
+    # this history would compute them.
+    cache.order = 2
+    cache.filter_order = 0
+    ts_tmp[1], ts_tmp[2], ts_tmp[3] = t + dt, ts[1], ts[2]
+    estimate_terk!(integrator, cache, 3, Val(max_order))
+    calculate_residuals!(atmp, terk_tmp, uprev, u, abstol, reltol, internalnorm, t)
+    cache.terk = internalnorm(atmp, t)
+    estimate_terk!(integrator, cache, 2, Val(max_order))
+    calculate_residuals!(atmp, terk_tmp, uprev, u, abstol, reltol, internalnorm, t)
+    cache.terkm1 = internalnorm(atmp, t)
+    cache.terkp1 = zero(cache.terkp1)
+
+    if integrator.opts.calck
+        equi_ts[1], equi_ts[2], equi_ts[3] = one(t), one(t) / 2, zero(t)
+        _resample_at_chebyshev_direct_iip!(integrator.k, u, u_history, equi_ts, 3)
+        for j in 4:(max_order + 1)
+            fill!(integrator.k[j], zero(eltype(u)))
+        end
+    end
+    return nothing
+end
+
 function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max_order}
     integrator.kshortsize = max_order + 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -1296,6 +1465,8 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
+    # History from a previous solve (`reinit!`) is not valid for the restart dt rescale.
+    cache.iters_from_event = 0
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return
@@ -1306,6 +1477,8 @@ function perform_step!(
         repeat_step = false
     ) where {max_order}
     reinitFBDF!(integrator, cache)
+    _fbdf_use_rk_start(integrator, cache) &&
+        return _fbdf_rk_start!(integrator, cache, repeat_step)
     (;
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
@@ -1369,6 +1542,7 @@ function perform_step!(
     α₀ = 1 #bdf_coeffs[k,1]
     nlsolver.γ = β₀
     nlsolver.α = α₀
+    nlsolver.c = 1
 
     nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
@@ -1388,11 +1562,16 @@ function perform_step!(
         terkp1 *= j * dt / (tdt - ts[j])
     end
 
-    lte = -1 / (1 + k)
-    for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+    # No past steps: the divided difference is the full step, not an O(dt^2) error.
+    if iters_from_event == 0 && k == 1 && mass_matrix === I
+        lte = (u - u₀) / 2 - (dt / 2) * integrator.fsalfirst
+    else
+        lte = -1 / (1 + k)
+        for j in 2:k
+            lte -= bdf_coeffs[k, j] * r[j]
+        end
+        lte *= terkp1
     end
-    lte *= terkp1
 
     if integrator.opts.adaptive
         for i in 1:(k + 1)
@@ -1544,6 +1723,8 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
+    # History from a previous solve (`reinit!`) is not valid for the restart dt rescale.
+    cache.iters_from_event = 0
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return
@@ -1554,6 +1735,8 @@ function perform_step!(
         repeat_step = false
     ) where {max_order}
     reinitFBDF!(integrator, cache)
+    _fbdf_use_rk_start(integrator, cache) &&
+        return _fbdf_rk_start!(integrator, cache, repeat_step)
     (; ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver, terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
@@ -1602,6 +1785,7 @@ function perform_step!(
     α₀ = 1
     nlsolver.γ = β₀
     nlsolver.α = α₀
+    nlsolver.c = 1
     nlsolver.method = COEFFICIENT_MULTISTEP
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
@@ -1622,11 +1806,17 @@ function perform_step!(
         @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
     end
 
-    lte = -1 / (1 + k)
-    for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+    # No past steps: the divided difference is the full step, not an O(dt^2) error.
+    if cache.iters_from_event == 0 && k == 1 && mass_matrix === I
+        f₀ = integrator.fsalfirst
+        @.. broadcast = false terk_tmp = (u - u₀) / 2 - (dt / 2) * f₀
+    else
+        lte = -1 / (1 + k)
+        for j in 2:k
+            lte -= bdf_coeffs[k, j] * r[j]
+        end
+        @.. broadcast = false terk_tmp = lte * terkp1_tmp
     end
-    @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
         for i in 1:(k + 1)

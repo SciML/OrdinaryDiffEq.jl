@@ -127,7 +127,7 @@ end
     # machinery below may run: `f1 + f2` goes to the implicit solve instead, which is what a
     # non-split solve of the same method does (#4149).
     is_imex = integrator.f isa SplitFunction && issplit(alg)
-    predictor = _predictor(alg)
+    predictor = something(tab.predictor, _predictor(alg))
     # A callable `predictor` on the nlsolve algorithm overwrites `nlsolver.z`
     # inside `nlsolve!`; collapse to the zero fill so the interpolant work is
     # not computed then thrown away.
@@ -175,7 +175,9 @@ end
         # Always assign nlsolver.c = c[1]: later stages overwrite c (SDIRK2 sets
         # c[2] = 0), and a stale c makes the next step's stage-1 Newton evaluate
         # the DDE residual at the wrong time (#3648 / #3690).
-        if E === :ie_dd2 && predictor == Predictor.MaxOrder &&
+        if tab.no_history_seed
+            zs[1] .= zero(eltype(zs[1]))
+        elseif E === :ie_dd2 && predictor == Predictor.MaxOrder &&
                 integrator.success_iter > 0 && !integrator.reeval_fsal
             current_extrapolant!(u, t + dt, integrator)
             @.. broadcast = false zs[1] = u - uprev
@@ -222,6 +224,8 @@ end
                 copyto!(zs[2], zs[1])
             elseif predictor == Predictor.StageExtrap
                 copyto!(zs[2], zs[1])
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[2] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 # A rejected attempt overwrites `integrator.k`, so after `last_stepfail`
                 # it no longer holds the interpolation data for [tprev, t] and the
@@ -317,6 +321,8 @@ end
                 copyto!(zs[3], zs[2])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[3] = zs[2] + (zs[2] - zs[1]) * ((c[3] - c[2]) / (c[2] - c[1]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[3] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[3], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -407,6 +413,8 @@ end
                 copyto!(zs[4], zs[3])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[4] = zs[3] + (zs[3] - zs[2]) * ((c[4] - c[3]) / (c[3] - c[2]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[4] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[4], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -498,6 +506,8 @@ end
                 copyto!(zs[5], zs[4])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[5] = zs[4] + (zs[4] - zs[3]) * ((c[5] - c[4]) / (c[4] - c[3]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[5] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[5], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -590,6 +600,8 @@ end
                 copyto!(zs[6], zs[5])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[6] = zs[5] + (zs[5] - zs[4]) * ((c[6] - c[5]) / (c[5] - c[4]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[6] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[6], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -683,6 +695,8 @@ end
                 copyto!(zs[7], zs[6])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[7] = zs[6] + (zs[6] - zs[5]) * ((c[7] - c[6]) / (c[6] - c[5]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[7] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[7], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -777,6 +791,8 @@ end
                 copyto!(zs[8], zs[7])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[8] = zs[7] + (zs[7] - zs[6]) * ((c[8] - c[7]) / (c[7] - c[6]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[8] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[8], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -872,6 +888,8 @@ end
                 copyto!(zs[9], zs[8])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[9] = zs[8] + (zs[8] - zs[7]) * ((c[9] - c[8]) / (c[8] - c[7]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[9] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[9], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -968,6 +986,8 @@ end
                 copyto!(zs[10], zs[9])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[10] = zs[9] + (zs[9] - zs[8]) * ((c[10] - c[9]) / (c[9] - c[8]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[10] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[10], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -1065,6 +1085,8 @@ end
                 copyto!(zs[11], zs[10])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[11] = zs[10] + (zs[10] - zs[9]) * ((c[11] - c[10]) / (c[10] - c[9]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[11] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[11], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -1163,6 +1185,8 @@ end
                 copyto!(zs[12], zs[11])
             elseif predictor == Predictor.StageExtrap
                 @.. broadcast = false zs[12] = zs[11] + (zs[11] - zs[10]) * ((c[12] - c[11]) / (c[11] - c[10]))
+            elseif tab.no_history_seed
+                @.. broadcast = false zs[12] = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 fill!(zs[12], zero(eltype(u)))
             elseif predictor == Predictor.MaxOrder
@@ -1333,7 +1357,7 @@ end
                     @.. broadcast = false tmp = tmp + ebtilde[j] * ks[j]
                 end
             end
-            if can_smooth_est(nlsolver) && _esdirk_smooth_est(alg)
+            if can_smooth_est(nlsolver) && something(tab.smooth_est, _esdirk_smooth_est(alg))
                 est = nlsolver.cache.dz
                 linres = dolinsolve(
                     integrator, nlsolver.cache.linsolve; b = _vec(tmp),
@@ -1424,7 +1448,7 @@ end
     # machinery below may run: `f1 + f2` goes to the implicit solve instead, which is what a
     # non-split solve of the same method does (#4149).
     is_imex = integrator.f isa SplitFunction && issplit(alg)
-    predictor = _predictor(alg)
+    predictor = something(tab.predictor, _predictor(alg))
     # See `_perform_step_iip!` above: a callable nlsolve `predictor` makes all
     # of this seeding dead work.
     stage_predictor(nlsolver.alg) === nothing || (predictor = Predictor.Trivial)
@@ -1471,7 +1495,9 @@ end
         # See the matching branch in `_perform_step_iip!` above. `u` is immutable
         # here (scalar / SVector out-of-place), so the MaxOrder seed uses the
         # allocating `current_extrapolant` rather than the in-place variant.
-        if E === :ie_dd2 && predictor == Predictor.MaxOrder &&
+        if tab.no_history_seed
+            z1 = zero(u)
+        elseif E === :ie_dd2 && predictor == Predictor.MaxOrder &&
                 integrator.success_iter > 0 && !integrator.reeval_fsal
             z1 = current_extrapolant(t + dt, integrator) - uprev
         elseif tab.stage1_extrapolation && (
@@ -1512,6 +1538,8 @@ end
                 z_guess = z1
             elseif predictor == Predictor.StageExtrap
                 z_guess = z1
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1580,6 +1608,8 @@ end
                 z_guess = z2
             elseif predictor == Predictor.StageExtrap
                 z_guess = z2 + (z2 - z1) * ((c[3] - c[2]) / (c[2] - c[1]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1645,6 +1675,8 @@ end
                 z_guess = z3
             elseif predictor == Predictor.StageExtrap
                 z_guess = z3 + (z3 - z2) * ((c[4] - c[3]) / (c[3] - c[2]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1710,6 +1742,8 @@ end
                 z_guess = z4
             elseif predictor == Predictor.StageExtrap
                 z_guess = z4 + (z4 - z3) * ((c[5] - c[4]) / (c[4] - c[3]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1775,6 +1809,8 @@ end
                 z_guess = z5
             elseif predictor == Predictor.StageExtrap
                 z_guess = z5 + (z5 - z4) * ((c[6] - c[5]) / (c[5] - c[4]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1840,6 +1876,8 @@ end
                 z_guess = z6
             elseif predictor == Predictor.StageExtrap
                 z_guess = z6 + (z6 - z5) * ((c[7] - c[6]) / (c[6] - c[5]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1905,6 +1943,8 @@ end
                 z_guess = z7
             elseif predictor == Predictor.StageExtrap
                 z_guess = z7 + (z7 - z6) * ((c[8] - c[7]) / (c[7] - c[6]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -1970,6 +2010,8 @@ end
                 z_guess = z8
             elseif predictor == Predictor.StageExtrap
                 z_guess = z8 + (z8 - z7) * ((c[9] - c[8]) / (c[8] - c[7]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -2035,6 +2077,8 @@ end
                 z_guess = z9
             elseif predictor == Predictor.StageExtrap
                 z_guess = z9 + (z9 - z8) * ((c[10] - c[9]) / (c[9] - c[8]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -2100,6 +2144,8 @@ end
                 z_guess = z10
             elseif predictor == Predictor.StageExtrap
                 z_guess = z10 + (z10 - z9) * ((c[11] - c[10]) / (c[10] - c[9]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -2165,6 +2211,8 @@ end
                 z_guess = z11
             elseif predictor == Predictor.StageExtrap
                 z_guess = z11 + (z11 - z10) * ((c[12] - c[11]) / (c[11] - c[10]))
+            elseif tab.no_history_seed
+                z_guess = (uprev - tmp) * inv(γ)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
                 z_guess = zero(u)
             elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
@@ -2392,7 +2440,7 @@ end
                     tmp_est = tmp_est + ebtilde[1] * k1 + ebtilde[2] * k2 + ebtilde[3] * k3 + ebtilde[4] * k4 + ebtilde[5] * k5 + ebtilde[6] * k6 + ebtilde[7] * k7 + ebtilde[8] * k8 + ebtilde[9] * k9 + ebtilde[10] * k10 + ebtilde[11] * k11 + ebtilde[12] * k12
                 end
             end
-            if can_smooth_est(nlsolver) && _esdirk_smooth_est(alg)
+            if can_smooth_est(nlsolver) && something(tab.smooth_est, _esdirk_smooth_est(alg))
                 integrator.stats.nsolve += 1
                 est = _reshape(get_W(nlsolver) \ _vec(tmp_est), axes(tmp_est))
             else

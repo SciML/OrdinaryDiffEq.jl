@@ -93,3 +93,59 @@ end
     @test integ.stats.naccept == 2 * first_naccept
     @test integ.stats.nreject == 2 * first_nreject
 end
+
+@testset "FBDF rk_start rejects inaccurate first steps" begin
+    γ = 1 - sqrt(2) / 2
+    for inplace in (false, true)
+        f1 = inplace ? ((du, u, p, t) -> (du .= t^2)) : ((u, p, t) -> t^2)
+        prob1 = ODEProblem(f1, inplace ? [0.0] : 0.0, (0.0, 0.005))
+        sol1 = solve(
+            prob1, FBDF(rk_start = true); dt = 0.005, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        u1 = inplace ? sol1.u[end][1] : sol1.u[end]
+        @test sol1.retcode == ReturnCode.Success
+        @test sol1.stats.nreject >= 1
+        @test abs(u1 - 0.005^3 / 3) < 5.0e-10
+
+        f2 = inplace ?
+            ((du, u, p, t) -> (du .= 1 + (t - γ) * (t - 1))) :
+            ((u, p, t) -> 1 + (t - γ) * (t - 1))
+        prob2 = ODEProblem(f2, inplace ? [0.0] : 0.0, (0.0, 1.0))
+        sol2 = solve(
+            prob2, FBDF(rk_start = true); dt = 1.0, abstol = 1.0e-6, reltol = 1.0e-6
+        )
+        u2 = inplace ? sol2.u[end][1] : sol2.u[end]
+        @test sol2.retcode == ReturnCode.Success
+        @test sol2.stats.nreject >= 1
+        @test abs(u2 - (1 + 1 / 3 - (1 + γ) / 2 + γ)) < 1.0e-4
+    end
+end
+
+@testset "FBDF rk_start retry after a callback" begin
+    prob = ODEProblem((u, p, t) -> t < 0.5 ? zero(u) : -sqrt(u), 1.0, (0.0, 0.6))
+    cb = DiscreteCallback(
+        (u, t, integrator) -> t == 0.5,
+        integrator -> (integrator.u = 2.0; set_proposed_dt!(integrator, 0.1); nothing)
+    )
+    sol = solve(
+        prob, FBDF(rk_start = true); callback = cb, tstops = [0.499999, 0.5],
+        abstol = 1.0e-8, reltol = 1.0e-8
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test sol.stats.nreject >= 1
+    @test sol.t[end] == 0.6
+    @test sol.u[end] ≈ (sqrt(2) - 0.05)^2 atol = 1.0e-6
+end
+
+@testset "Fixed-step FBDF stays on its grid after a callback" begin
+    for inplace in (false, true), time_filter in (false, true)
+        f = inplace ? ((du, u, p, t) -> (du .= .-u)) : ((u, p, t) -> -u)
+        prob = ODEProblem(f, [1.0], (0.0, 2.0))
+        cb = DiscreteCallback((u, t, integrator) -> isapprox(t, 1.0; atol = 1.0e-8), Returns(nothing))
+        sol = solve(
+            prob, FBDF(; time_filter); dt = 0.1, adaptive = false, callback = cb,
+            abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        @test all(t -> isapprox(10t, round(10t); atol = 1.0e-8), sol.t)
+    end
+end
