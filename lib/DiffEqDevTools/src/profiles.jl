@@ -35,12 +35,15 @@ _profile_domain(::AbstractBenchmarkProfile) = :ode
 """
     NonstiffODE(; coverage = :recommended, accuracies = (:standard,),
         outputs = (:endpoint,), external = :available, include_static = true,
-        include_simd = false, include_sdc = false, abstols = nothing, reltols = nothing,
+        include_simd = false, include_sdc = false,
+        include_tuning = (coverage === :comprehensive),
+        abstols = nothing, reltols = nothing,
         numruns = 20, maxiters = 10000, timeout = nothing,
-        reference_ids = (:dp5, :tsit5, :vern6, :vern7, :vern9),
+        reference_ids = (:tsit5, :vern7),
         exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
 
 Declarative benchmark profile for non-stiff initial-value ODE problems.
+Tuning variants enabled by `include_tuning` run on the `:endpoint` lane only.
 """
 struct NonstiffODE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -50,6 +53,7 @@ struct NonstiffODE <: AbstractBenchmarkProfile
     include_static::Bool
     include_simd::Bool
     include_sdc::Bool
+    include_tuning::Bool
     abstols::Union{Nothing, Vector{Float64}}
     reltols::Union{Nothing, Vector{Float64}}
     numruns::Int
@@ -68,12 +72,13 @@ function NonstiffODE(;
         include_static::Bool = true,
         include_simd::Bool = false,
         include_sdc::Bool = false,
+        include_tuning::Bool = (coverage === :comprehensive),
         abstols = nothing,
         reltols = nothing,
         numruns::Int = 20,
         maxiters::Int = 10000,
         timeout = nothing,
-        reference_ids = (:dp5, :tsit5, :vern6, :vern7, :vern9),
+        reference_ids = (:tsit5, :vern7),
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
@@ -86,6 +91,7 @@ function NonstiffODE(;
         include_static,
         include_simd,
         include_sdc,
+        include_tuning,
         abstols === nothing ? nothing : Float64.(collect(abstols)),
         reltols === nothing ? nothing : Float64.(collect(reltols)),
         numruns,
@@ -423,6 +429,9 @@ function _spec_to_setup(
     end
     append!(tags, spec.tags)
     append!(tags, extra_tags)
+    if name_suffix == "Static"
+        filter!(t -> t !== :reference, tags)
+    end
     unique!(tags)
     entry = Dict{Symbol, Any}(
         :alg => alg,
@@ -437,48 +446,77 @@ function _spec_to_setup(
     return entry
 end
 
-function _build_plot_plan(lanes::Vector{LaneSpec}; best_n::Int = 2)
+const _LANE_LABELS = Dict{Symbol, String}(
+    :endpoint => "Endpoint",
+    :dense_output => "Dense Output",
+    :autodiff_variants => "AutoDiff Variants",
+)
+
+const _FAMILY_LABELS = Dict{Symbol, String}(
+    :adams => "Adams",
+    :bdf => "BDF",
+    :explicit_rk => "Explicit RK",
+    :exponential => "Exponential",
+    :extrapolation => "Extrapolation",
+    :firk => "FIRK",
+    :implicit_rk => "Implicit RK",
+    :multistep => "Multistep",
+    :rosenbrock => "Rosenbrock",
+    :sdc => "SDC",
+    :sdirk => "SDIRK",
+    :ssprk => "SSPRK",
+    :stabilized_rk => "Stabilized RK",
+    :symplectic => "Symplectic",
+)
+
+_lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
+_family_label(fam::Symbol) = get(_FAMILY_LABELS, fam, titlecase(replace(string(fam), "_" => " ")))
+
+function _build_plot_plan(
+        lanes::Vector{LaneSpec};
+        best_n::Int = 1,
+        include_all::Bool = false,
+        all_error_estimates::Bool = false,
+    )
     specs = PlotSpec[]
     for lane in lanes
-        has_ref = any(s -> :reference in get(s, :tags, Symbol[]), lane.setups)
+        has_ref = any(s -> :reference in get(s, :tags, Symbol[]) && :static ∉ get(s, :tags, Symbol[]), lane.setups)
         ref_tags = has_ref ? [:reference] : nothing
         has_ext = any(s -> :external in get(s, :tags, Symbol[]), lane.setups)
+        has_static = any(s -> :static in get(s, :tags, Symbol[]), lane.setups)
 
         fams = Symbol[]
+        tuning_fams = Symbol[]
         for s in lane.setups
-            alg_tags = auto_tags(s[:alg])
-            all_tags = vcat(alg_tags, get(s, :tags, Symbol[]))
+            stags = get(s, :tags, Symbol[])
+            all_tags = _combined_tags(s[:alg], stags, get(s, :auto_tags, true))
+            if :tuning in stags
+                for t in all_tags
+                    tag_kind(t) === :family && t ∉ tuning_fams && push!(tuning_fams, t)
+                end
+                continue
+            end
             for t in all_tags
                 tag_kind(t) === :family && t ∉ fams && push!(fams, t)
             end
         end
         sort!(fams)
+        sort!(tuning_fams)
 
-        for err in lane.error_estimates
-            suffix = length(lane.error_estimates) > 1 ? "_$(err)" : ""
+        errs = all_error_estimates ? lane.error_estimates : [lane.default_error_estimate]
+        lane_lbl = _lane_label(lane.name)
+        for err in errs
+            before_count = length(specs)
+            suffix = length(errs) > 1 ? "_$(err)" : ""
             lane_tag = length(lanes) > 1 ? "$(lane.name)_" : ""
-            push!(
-                specs,
-                PlotSpec(
-                    "$(lane_tag)all$(suffix)",
-                    "$(lane.name) — all methods ($(err))",
-                    lane.name,
-                    :all,
-                    err,
-                    nothing,
-                    nothing,
-                    ref_tags,
-                    best_n,
-                ),
-            )
-            if !isempty(fams)
+            if include_all
                 push!(
                     specs,
                     PlotSpec(
-                        "$(lane_tag)best_of_families$(suffix)",
-                        "$(lane.name) — best of families ($(err))",
+                        "$(lane_tag)all$(suffix)",
+                        "$(lane_lbl): All Methods ($(err))",
                         lane.name,
-                        :best_of_families,
+                        :all,
                         err,
                         nothing,
                         nothing,
@@ -487,12 +525,29 @@ function _build_plot_plan(lanes::Vector{LaneSpec}; best_n::Int = 2)
                     ),
                 )
             end
+            if !isempty(fams)
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)best_of_families$(suffix)",
+                        "$(lane_lbl): Best of Families ($(err))",
+                        lane.name,
+                        :best_of_families,
+                        err,
+                        nothing,
+                        nothing,
+                        nothing,
+                        best_n,
+                    ),
+                )
+            end
             for fam in fams
+                fam_lbl = _family_label(fam)
                 push!(
                     specs,
                     PlotSpec(
                         "$(lane_tag)family_$(fam)$(suffix)",
-                        "$(lane.name) — family $(fam) ($(err))",
+                        "$(lane_lbl): $(fam_lbl) ($(err))",
                         lane.name,
                         :family,
                         err,
@@ -508,12 +563,61 @@ function _build_plot_plan(lanes::Vector{LaneSpec}; best_n::Int = 2)
                     specs,
                     PlotSpec(
                         "$(lane_tag)external_baselines$(suffix)",
-                        "$(lane.name) — external baselines ($(err))",
+                        "$(lane_lbl): Cross-Package Comparison ($(err))",
                         lane.name,
                         :tags,
                         err,
                         nothing,
                         [:external],
+                        ref_tags,
+                        best_n,
+                    ),
+                )
+            end
+            if has_static
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)static_comparison$(suffix)",
+                        "$(lane_lbl): Static vs Mutable ($(err))",
+                        lane.name,
+                        :static_comparison,
+                        err,
+                        nothing,
+                        nothing,
+                        nothing,
+                        best_n,
+                    ),
+                )
+            end
+            for fam in tuning_fams
+                fam_lbl = _family_label(fam)
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)tuning_$(fam)$(suffix)",
+                        "$(lane_lbl): $(fam_lbl) Tuning ($(err))",
+                        lane.name,
+                        :tuning,
+                        err,
+                        fam,
+                        nothing,
+                        nothing,
+                        best_n,
+                    ),
+                )
+            end
+            if length(specs) == before_count && !isempty(lane.setups)
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)all$(suffix)",
+                        "$(lane_lbl): All Methods ($(err))",
+                        lane.name,
+                        :all,
+                        err,
+                        nothing,
+                        nothing,
                         ref_tags,
                         best_n,
                     ),
@@ -619,13 +723,21 @@ end
     benchmark_plan(prob, profile::AbstractBenchmarkProfile; reference = nothing,
         dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
         static_prob = nothing, extra_setups = nothing, exclude = nothing,
-        best_n::Int = 2) -> BenchmarkPlan
+        best_n::Int = 1, include_all::Bool = false,
+        all_error_estimates::Bool = false) -> BenchmarkPlan
 
 Expand `profile` and `prob` into a deterministic, inspectable [`BenchmarkPlan`](@ref)
 without executing any solves. When the `:dense` output lane is requested, every numerical
 reference used by a dense-lane setup must support continuous interpolation (`dense = true`),
 even when the problem also provides an analytic solution; omitted (`nothing`) per-problem
 entries are permitted only for problems that define an analytic solution.
+
+Generated `best_of_families` report views rank curves using coverage-penalized mean log₁₀
+time (`_wp_report_rank`, counting attempted tolerances via `length(wp.times)`), whereas public
+[`best_by_tag`](@ref) and [`best_of_families`](@ref) preserve count-first `:area` ordering.
+By default (`include_all = false`), the combined `"all"` view is omitted for classified
+lanes, while a fallback `"all"` view is still emitted when no other plot view applies (for
+example, custom-only lanes with `:auto_tags => false`).
 """
 function benchmark_plan(
         prob,
@@ -638,7 +750,9 @@ function benchmark_plan(
         static_prob = nothing,
         extra_setups = nothing,
         exclude = nothing,
-        best_n::Int = 2,
+        best_n::Int = 1,
+        include_all::Bool = false,
+        all_error_estimates::Bool = false,
     )
     ctx = benchmark_context(prob, profile; env, static_prob)
     cat = catalog === nothing ? default_catalog(; env) : catalog
@@ -681,6 +795,12 @@ function benchmark_plan(
                 push!(skipped, disp)
                 continue
             end
+            if !profile.include_tuning && :tuning in spec.tags
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "tuning specifications disabled on NonstiffODE profile")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
         end
 
         ok, reason = _evaluate_spec(spec, ctx, env, exclude_set)
@@ -695,9 +815,10 @@ function benchmark_plan(
         run_static_shape = static_prob !== nothing && profile.include_static && spec.supports_static
         run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix)
         run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix)
-        run_primary_dense = run_primary && spec.supports_dense &&
+        is_tuning = :tuning in spec.tags
+        run_primary_dense = !is_tuning && run_primary && spec.supports_dense &&
             (!primary_explicit_mm || spec.supports_differential_vars_dense)
-        run_static_dense = run_static && spec.supports_dense &&
+        run_static_dense = !is_tuning && run_static && spec.supports_dense &&
             (!static_explicit_mm || spec.supports_differential_vars_dense)
         explicit_mm_blocked_dense = spec.supports_dense && (
             (run_primary && primary_explicit_mm && !spec.supports_differential_vars_dense) ||
@@ -707,7 +828,9 @@ function benchmark_plan(
         will_run_dense = want_dense && (run_primary_dense || run_static_dense)
 
         if !will_run_ep && !will_run_dense
-            skip_reason = if !run_primary && !run_static
+            skip_reason = if is_tuning && !want_endpoint
+                "endpoint-only tuning specification skipped: profile does not request :endpoint lane"
+            elseif !run_primary && !run_static
                 if (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
                         (primary_has_mm || static_has_mm)
                     "$(spec.name) does not support non-identity mass matrices"
@@ -762,7 +885,9 @@ function benchmark_plan(
                 )
                 push!(dense_ids, Symbol(spec.id, :_static))
             end
-            if !spec.supports_dense
+            if is_tuning
+                # Tuning variants run on the endpoint lane only.
+            elseif !spec.supports_dense
                 push!(
                     skipped,
                     CandidateDisposition(
@@ -870,7 +995,7 @@ function benchmark_plan(
         end
     end
 
-    plot_plan = _build_plot_plan(lanes; best_n)
+    plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
     fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget)
     return BenchmarkPlan(
