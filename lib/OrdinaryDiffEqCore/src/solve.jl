@@ -690,9 +690,7 @@ Base.@constprop :aggressive function _ode_init(
         resType = typeof(res_prototype)
     end
 
-    if isnothing(alias.alias_tstops) || alias.alias_tstops
-        tstops = tstops
-    else
+    if !isnothing(alias.alias_tstops) && !alias.alias_tstops
         tstops = recursivecopy(tstops)
     end
 
