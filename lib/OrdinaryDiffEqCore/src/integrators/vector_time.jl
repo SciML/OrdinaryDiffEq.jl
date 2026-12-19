@@ -342,7 +342,7 @@ function init_vector_time(
         typeof(alg), true, typeof(u), Nothing, typeof(t_batch), typeof(p), T,
         typeof(direction), typeof(k), typeof(sol), typeof(f), typeof(cache), typeof(opts),
         typeof(fsalfirst), T, Nothing, Nothing, Nothing, typeof(controller_cache),
-        Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing,
+        Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing,
     }(
         sol, u, nothing, k, t_batch, dt_batch, f, p,
         uprev, uprev, nothing, tprev, tspan_end, false,
@@ -353,7 +353,7 @@ function init_vector_time(
         false, false, 0, 1, last_event_error, false, false, false,
         false, true, false, opts, stats, nothing, nothing,
         fsalfirst, fsallast, nothing, false, t_batch, nothing, nothing, nothing,
-        nothing, nothing, nothing,
+        nothing, nothing, nothing, nothing,
     )
     if any(active)
         initialize!(integrator, cache)
