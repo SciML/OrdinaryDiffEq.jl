@@ -1,6 +1,8 @@
 using DelayDiffEq, DDEProblemLibrary, DiffEqDevTools, DiffEqCallbacks
+using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqVerner
+using Unitful
 using Test
 
 const prob = prob_dde_constant_1delay_scalar
@@ -162,4 +164,37 @@ end
     @test sol.retcode == ReturnCode.Success
     @test fired[] == 1
     @test 9.0 in sol.t
+end
+
+# https://github.com/SciML/OrdinaryDiffEq.jl/issues/5193
+@testset "event a few ulps before a propagated discontinuity" begin
+    # u'(t) = -u(t - 0.1) with unit history, solved by the method of steps
+    exact(t) = sum((-1)^k * (t - (k - 1) / 10)^k / factorial(k) for k in 0:(floor(Int, 10t) + 1))
+    dde = DDEProblem(
+        (u, h, p, t) -> -h(p, t - 0.1), [1.0], (p, t) -> [1.0], (0.0, 1.0);
+        constant_lags = [0.1]
+    )
+    # the lag propagates to 0.1 + 0.1 + 0.1 == nextfloat(0.3)
+    @testset "$(nameof(typeof(alg))), event at $te" for alg in (Tsit5(), BS3()),
+            te in (0.3, prevfloat(0.3))
+
+        cb = ContinuousCallback((u, t, integrator) -> t - te, integrator -> nothing)
+        sol = solve(dde, MethodOfSteps(alg); callback = cb)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end][1] ≈ exact(1.0) rtol = 1.0e-3
+        @test any(≈(0.4), sol.t)
+    end
+
+    @testset "unitful time" begin
+        unitful = DDEProblem(
+            (u, h, p, t) -> -h(p, t - 0.1u"s") / 1u"s", [1.0], (p, t) -> [1.0],
+            (0.0u"s", 1.0u"s"); constant_lags = [0.1u"s"]
+        )
+        cb = ContinuousCallback((u, t, integrator) -> t / 1u"s" - 0.3, integrator -> nothing)
+        sol = solve(unitful, MethodOfSteps(Tsit5()); callback = cb, dt = 0.01u"s")
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0u"s"
+        @test sol.u[end][1] ≈ exact(1.0) rtol = 1.0e-3
+    end
 end
