@@ -38,16 +38,23 @@ function setup_controller_cache(
     return JVODEControllerCache{QT, E, typeof(cache), eltype(disco_probs)}(resolved, cache, oneunit(E))
 end
 
-# Algorithm owns the stepsize logic; controller cache delegates back to
-# alg-level dispatch (mirroring how DummyControllerCache used to behave).
+function post_newton_controller!(integrator, cache::DummyControllerCache, ::JVODE)
+    integrator.dt /= get_failfactor(integrator, cache)
+    return nothing
+end
+
+function post_newton_controller!(integrator, cache::JVODEControllerCache, ::JVODE)
+    integrator.dt /= get_failfactor(integrator, cache)
+    return nothing
+end
+
+# The controller cache delegates step-size selection to the algorithm.
 @inline stepsize_controller!(integrator, ::JVODEControllerCache, alg) =
     stepsize_controller!(integrator, alg)
 @inline step_accept_controller!(integrator, ::JVODEControllerCache, alg, q) =
     step_accept_controller!(integrator, alg, q)
 @inline step_reject_controller!(integrator, ::JVODEControllerCache, alg) =
     step_reject_controller!(integrator, alg)
-@inline post_newton_controller!(integrator, ::JVODEControllerCache, alg) =
-    post_newton_controller!(integrator, alg)
 @inline accept_step_controller(
     integrator, cache::JVODEControllerCache, alg,
 ) = get_EEst(cache) <= 1
@@ -72,9 +79,4 @@ end
 
 function step_reject_controller!(integrator, alg::JVODE)
     return integrator.dt *= integrator.cache.η
-end
-
-function post_newton_controller!(integrator, ::JVODE)
-    integrator.dt /= get_failfactor(integrator)
-    return nothing
 end
