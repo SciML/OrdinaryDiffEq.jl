@@ -160,9 +160,13 @@ end
                 abstol = 1.0e-10, reltol = 1.0e-10,
             )
             x0 = [case.u0[1], case.u0[2], 0.5]
-            final(x) = solve(
-                prob, DABDF2(); u0 = x[1:2], p = x[3:3], save_everystep = false
-            ).u[end]
+            function final(x)
+                sol = solve(
+                    prob, DABDF2(); u0 = x[1:2], p = x[3:3], save_everystep = false
+                )
+                @test successful_retcode(sol)
+                return sol.u[end]
+            end
             J = ForwardDiff.jacobian(final, x0)
             @test J ≈ case.J_ref atol = 5.0e-5
             sol = solve(prob, DABDF2())
@@ -170,4 +174,49 @@ end
             @test sol.u[end] ≈ case.endpoint atol = 5.0e-7
         end
     end
+end
+
+# The adaptive in-place path owns `cache.atmp`, so the algebraic-primal error
+# norm must rewrite it in place. A `map` copy allocates on every step.
+function dabdf2_norm_alloc(integrator, atmp)
+    OrdinaryDiffEqBDF._dae_algebraic_primal_error_norm!(integrator, atmp)
+    return @allocated OrdinaryDiffEqBDF._dae_algebraic_primal_error_norm!(
+        integrator, atmp
+    )
+end
+
+function dabdf2_step_alloc(integrator)
+    step!(integrator)
+    return @allocated step!(integrator)
+end
+
+@testset "DABDF2 algebraic primal error norm allocates nothing" begin
+    function dabdf2_residual!(res, du, u, p, t)
+        res[1] = du[1] + p[1] * u[1]
+        res[2] = u[1] + u[2] - 1
+        return nothing
+    end
+    function dabdf2_jac!(J, du, u, p, gamma, t)
+        J[1, 1] = gamma + p[1]
+        J[1, 2] = 0.0
+        J[2, 1] = 1.0
+        J[2, 2] = 1.0
+        return nothing
+    end
+    prob = DAEProblem(
+        DAEFunction(dabdf2_residual!; jac = dabdf2_jac!), [-0.5, 0.0], [1.0, 0.0],
+        (0.0, 0.25), [0.5];
+        differential_vars = [true, false], initializealg = NoInit(),
+        abstol = 1.0e-10, reltol = 1.0e-10,
+    )
+    x0 = [1.0, 0.0, 0.5]
+    x = [ForwardDiff.Dual(x0[i], ntuple(j -> i == j ? 1.0 : 0.0, 3)) for i in 1:3]
+    integrator = init(prob, DABDF2(); u0 = x[1:2], p = x[3:3], save_everystep = false)
+    for _ in 1:20
+        step!(integrator)
+    end
+    atmp = integrator.cache.atmp
+    dabdf2_norm_alloc(integrator, atmp)
+    @test dabdf2_norm_alloc(integrator, atmp) == 0
+    @test dabdf2_step_alloc(integrator) == 0
 end

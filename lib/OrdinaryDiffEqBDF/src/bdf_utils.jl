@@ -654,7 +654,21 @@ function _dae_algebraic_primal_error_norm(integrator, atmp)
     internalnorm = integrator.opts.internalnorm
     t = integrator.t
     dvars = integrator.differential_vars
-    if dvars === nothing || !_dae_has_algebraic(dvars) || !_dae_has_dual(atmp)
+    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
+        return internalnorm(atmp, t)
+    end
+    return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
+end
+
+function _dae_algebraic_primal_error_norm!(integrator, atmp)
+    internalnorm = integrator.opts.internalnorm
+    t = integrator.t
+    dvars = integrator.differential_vars
+    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
+        return internalnorm(atmp, t)
+    end
+    if atmp isa AbstractArray && ArrayInterface.ismutable(atmp)
+        _dae_algebraic_primal!(atmp, dvars)
         return internalnorm(atmp, t)
     end
     return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
@@ -664,7 +678,10 @@ _dae_has_algebraic(dvars::Bool) = !dvars
 _dae_has_algebraic(dvars) = any(!, dvars)
 
 _dae_has_dual(x::Number) = !isa(SciMLBase.value(x), typeof(x))
-_dae_has_dual(x::AbstractArray) = !isempty(x) && _dae_has_dual(first(x))
+function _dae_has_dual(x::AbstractArray{T}) where {T}
+    isconcretetype(T) && return SciMLBase.value(T) !== T
+    return !isempty(x) && _dae_has_dual(first(x))
+end
 _dae_has_dual(_) = false
 
 function _dae_algebraic_primal(atmp::Number, dvars)
@@ -680,6 +697,26 @@ function _dae_algebraic_primal(atmp::AbstractArray, dvars)
     return map(atmp, dvars) do a, isdiff
         isdiff ? a : convert(typeof(a), SciMLBase.value(a))
     end
+end
+
+function _dae_algebraic_primal!(atmp::AbstractArray, dvars)
+    T = eltype(atmp)
+    if dvars isa Bool
+        if !dvars
+            @.. broadcast = false atmp = convert(T, SciMLBase.value(atmp))
+        end
+    elseif atmp isa Array
+        @inbounds for i in eachindex(atmp, dvars)
+            if !dvars[i]
+                atmp[i] = convert(T, SciMLBase.value(atmp[i]))
+            end
+        end
+    else
+        @.. broadcast = false atmp = ifelse(
+            dvars, atmp, convert(T, SciMLBase.value(atmp))
+        )
+    end
+    return atmp
 end
 
 function clear_qndf2_history!(integrator, cache)
