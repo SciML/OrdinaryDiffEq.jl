@@ -10,6 +10,7 @@ end
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "IRKC Tests" include("irkc_tests.jl")
+    @time @safetestset "Tstop Stage Time Tests" include("tstop_stage_time_tests.jl")
 end
 
 # Run QA tests (AllocCheck, JET, Aqua) - skip on pre-release Julia

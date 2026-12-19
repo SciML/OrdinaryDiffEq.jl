@@ -28,6 +28,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "Extrapolation Tests" include("ode_extrapolation_tests.jl")
     @time @safetestset "Extrapolation In-place Consistency Tests" include("extrapolation_inplace_consistency_tests.jl")
     @time @safetestset "Extrapolation Time Reversal Tests" include("extrapolation_time_reversal_tests.jl")
+    @time @safetestset "Extrapolation Tstop Stage Time Tests" include("tstop_stage_time_tests.jl")
     @time @safetestset "Threading Linear Solver Tests" include("threading_linsolve_tests.jl")
 end
 
