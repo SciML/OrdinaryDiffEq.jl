@@ -13,7 +13,7 @@ if PRINT_TESTS
 end
 
 # points and storage arrays used in the interpolation tests
-const interpolation_points = 0:(1 // 2^(4)):1
+const interpolation_points = 0:(1 // 2^4):1
 const interpolation_results_1d = fill(
     zero(prob_ode_linear.u0),
     length(interpolation_points)
@@ -62,10 +62,10 @@ function regression_test(
     show(stdout, alg)
     println()
 
-    sol = solve(prob_ode_linear, alg, dt = 1 // 2^(2), dense = true)
+    sol = solve(prob_ode_linear, alg, dt = 1 // 2^2, dense = true)
     @inferred sol(interpolation_results_1d, interpolation_points)
     @inferred sol(interpolation_points[1])
-    sol2 = solve(prob_ode_linear, alg, dt = 1 // 2^(4), dense = true, adaptive = false)
+    sol2 = solve(prob_ode_linear, alg, dt = 1 // 2^4, dense = true, adaptive = false)
     for i in eachindex(sol2.u)
         print_results(
             @test maximum(abs.(sol2.u[i] - interpolation_results_1d[i])) <
@@ -86,7 +86,7 @@ function regression_test(
         end
     end
 
-    sol = solve(prob_ode_linear_inplace, alg, dt = 1 // 2^(2), dense = true)
+    sol = solve(prob_ode_linear_inplace, alg, dt = 1 // 2^2, dense = true)
     sol(interpolation_results_1d_inplace, interpolation_points, idxs = 1:1)
     sol(interpolation_results_1d_inplace, interpolation_points)
     sol(interpolation_points[1], idxs = 1:1)
@@ -107,10 +107,10 @@ function regression_test(
         end
     end
 
-    sol = solve(prob_ode_2Dlinear, alg, dt = 1 // 2^(2), dense = true)
+    sol = solve(prob_ode_2Dlinear, alg, dt = 1 // 2^2, dense = true)
     sol(interpolation_results_2d, interpolation_points)
     sol(interpolation_points[1])
-    sol2 = solve(prob_ode_2Dlinear, alg, dt = 1 // 2^(4), dense = true, adaptive = false)
+    sol2 = solve(prob_ode_2Dlinear, alg, dt = 1 // 2^4, dense = true, adaptive = false)
     # `eachindex(sol2)` now returns `CartesianIndices` over the full solution
     # tensor (u_dims..., nsteps) under RecursiveArrayTools v4; iterate the
     # timestep axis via `sol2.u` so `sol2.u[i]` / `interpolation_results_2d[i]`
@@ -126,14 +126,14 @@ end
 
 # Some extra tests using Euler()
 prob = prob_ode_linear
-sol = solve(prob, Euler(), dt = 1 // 2^(2), dense = true)
-interpd_1d = sol(0:(1 // 2^(4)):1)
-sol2 = solve(prob, Euler(), dt = 1 // 2^(4), dense = true)
-sol3 = solve(prob, Euler(), dt = 1 // 2^(5), dense = true)
+sol = solve(prob, Euler(), dt = 1 // 2^2, dense = true)
+interpd_1d = sol(0:(1 // 2^4):1)
+sol2 = solve(prob, Euler(), dt = 1 // 2^4, dense = true)
+sol3 = solve(prob, Euler(), dt = 1 // 2^5, dense = true)
 
 prob = prob_ode_2Dlinear
-sol = solve(prob, Euler(), dt = 1 // 2^(2), dense = true)
-interpd = sol(0:(1 // 2^(4)):1)
+sol = solve(prob, Euler(), dt = 1 // 2^2, dense = true)
+interpd = sol(0:(1 // 2^4):1)
 
 for co in (:right, :left)
     ts = range(0, stop = last(sol.t), length = 3)
@@ -145,11 +145,11 @@ for co in (:right, :left)
     @test all(map((x, y) -> x == y, interpdrights.u, tmp))
 end
 
-interpd_idxs = sol(0:(1 // 2^(4)):1, idxs = 1:2:5)
+interpd_idxs = sol(0:(1 // 2^4):1, idxs = 1:2:5)
 
 @test minimum([isapprox(interpd_idxs.u[i], interpd.u[i][1:2:5], rtol = 1.0e-14) for i in 1:length(interpd.u)])
 
-interpd_single = sol(0:(1 // 2^(4)):1, idxs = 1)
+interpd_single = sol(0:(1 // 2^4):1, idxs = 1)
 
 @test interpd_single.u isa Vector{Float64}
 
@@ -158,17 +158,17 @@ interpd_single = sol(0:(1 // 2^(4)):1, idxs = 1)
 A = rand(4, 2)
 sol(A, 0.777)
 A == sol(0.777)
-sol2 = solve(prob, Euler(), dt = 1 // 2^(4), dense = true)
+sol2 = solve(prob, Euler(), dt = 1 // 2^4, dense = true)
 
 @test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd)) < 0.2
 
 # In-place fill of a VectorOfArray container.
-interpd_buf = [similar(sol.u[end]) for _ in 0:(1 // 2^(4)):1]
-sol(interpd_buf, 0:(1 // 2^(4)):1)
+interpd_buf = [similar(sol.u[end]) for _ in 0:(1 // 2^4):1]
+sol(interpd_buf, 0:(1 // 2^4):1)
 
 @test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd)) < 0.2
 
-sol = solve(prob, Euler(), dt = 1 // 2^(2), dense = false)
+sol = solve(prob, Euler(), dt = 1 // 2^2, dense = false)
 
 @test !(sol(0.6)[4, 2] ≈ 0)
 
@@ -386,18 +386,18 @@ regression_test(
 )
 
 prob = prob_ode_linear
-sol = solve(prob, BS5(), dt = 1 // 2^(1), dense = true, adaptive = false)
-interpd_1d_long = sol(0:(1 // 2^(7)):1)
-sol2 = solve(prob, BS5(), dt = 1 // 2^(7), dense = true, adaptive = false)
+sol = solve(prob, BS5(), dt = 1 // 2^1, dense = true, adaptive = false)
+interpd_1d_long = sol(0:(1 // 2^7):1)
+sol2 = solve(prob, BS5(), dt = 1 // 2^7, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd_1d_long)) < 2.0e-7)
 
 # DP8
 regression_test(DP8(), 2.0e-7, 3.0e-7; test_diff1 = true, nth_der = 1, dertol = 1.0e-15)
 
 prob = prob_ode_linear
-sol = solve(prob, DP8(), dt = 1 // 2^(2), dense = true)
-sol(interpd_1d_long, 0:(1 // 2^(7)):1) # inplace update
-sol2 = solve(prob, DP8(), dt = 1 // 2^(7), dense = true, adaptive = false)
+sol = solve(prob, DP8(), dt = 1 // 2^2, dense = true)
+sol(interpd_1d_long, 0:(1 // 2^7):1) # inplace update
+sol2 = solve(prob, DP8(), dt = 1 // 2^7, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd_1d_long)) < 2.0e-7)
 
 println("Verns")
@@ -411,9 +411,9 @@ regression_test(
 
 prob = remake(prob_ode_bigfloatlinear; u0 = big(0.5))
 
-sol = solve(prob, Vern6(), dt = 1 // 2^(2), dense = true)
-interpd_1d_big = sol(0:(1 // 2^(7)):1)
-sol2 = solve(prob, Vern6(), dt = 1 // 2^(7), dense = true, adaptive = false)
+sol = solve(prob, Vern6(), dt = 1 // 2^2, dense = true)
+interpd_1d_big = sol(0:(1 // 2^7):1)
+sol2 = solve(prob, Vern6(), dt = 1 // 2^7, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2[:] - interpd_1d_big)) < 5.0e-8)
 
 prob_ode_bigfloatveclinear = ODEProblem(
@@ -421,9 +421,9 @@ prob_ode_bigfloatveclinear = ODEProblem(
     big(1.01)
 )
 prob = prob_ode_bigfloatveclinear
-sol = solve(prob, Vern6(), dt = 1 // 2^(2), dense = true)
-interpd_big = sol(0:(1 // 2^(4)):1)
-sol2 = solve(prob, Vern6(), dt = 1 // 2^(4), dense = true, adaptive = false)
+sol = solve(prob, Vern6(), dt = 1 // 2^2, dense = true)
+interpd_big = sol(0:(1 // 2^4):1)
+sol2 = solve(prob, Vern6(), dt = 1 // 2^4, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd_big)) < 5.0e-8)
 
 # Vern7
@@ -497,16 +497,16 @@ regression_test(FBDF(), 1.0e-1, 1.5e-1; test_diff1 = true, nth_der = 1, dertol =
 regression_test(ExplicitRK(), 7.0e-5, 2.0e-4)
 
 prob = prob_ode_linear
-sol = solve(prob, ExplicitRK(), dt = 1 // 2^(2), dense = true)
+sol = solve(prob, ExplicitRK(), dt = 1 // 2^2, dense = true)
 # inplace interp of solution
-sol(interpd_1d_long, 0:(1 // 2^(7)):1)
-sol2 = solve(prob, ExplicitRK(), dt = 1 // 2^(7), dense = true, adaptive = false)
+sol(interpd_1d_long, 0:(1 // 2^7):1)
+sol2 = solve(prob, ExplicitRK(), dt = 1 // 2^7, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd_1d_long)) < 6.0e-5)
 
 prob = prob_ode_2Dlinear
-sol = solve(prob, ExplicitRK(), dt = 1 // 2^(2), dense = true)
-sol(interpd, 0:(1 // 2^(4)):1)
-sol2 = solve(prob, ExplicitRK(), dt = 1 // 2^(4), dense = true, adaptive = false)
+sol = solve(prob, ExplicitRK(), dt = 1 // 2^2, dense = true)
+sol(interpd, 0:(1 // 2^4):1)
+sol2 = solve(prob, ExplicitRK(), dt = 1 // 2^4, dense = true, adaptive = false)
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd)) < 2.0e-4)
 
 # ExplicitRK with Tsit5 tableau
@@ -519,23 +519,23 @@ regression_test(
 prob = prob_ode_linear
 sol = solve(
     prob, ExplicitRK(tableau = constructTsit5ExplicitRK()),
-    dt = 1 // 2^(2), dense = true
+    dt = 1 // 2^2, dense = true
 )
-sol(interpd_1d_long, 0:(1 // 2^(7)):1)
+sol(interpd_1d_long, 0:(1 // 2^7):1)
 sol2 = solve(
     prob, ExplicitRK(tableau = constructTsit5ExplicitRK()),
-    dt = 1 // 2^(7), dense = true, adaptive = false
+    dt = 1 // 2^7, dense = true, adaptive = false
 )
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd_1d_long)) < 1.0e-5)
 
 prob = prob_ode_2Dlinear
 sol = solve(
     prob, ExplicitRK(tableau = constructTsit5ExplicitRK()),
-    dt = 1 // 2^(2), dense = true
+    dt = 1 // 2^2, dense = true
 )
-sol(interpd, 0:(1 // 2^(4)):1)
+sol(interpd, 0:(1 // 2^4):1)
 sol2 = solve(
     prob, ExplicitRK(tableau = constructTsit5ExplicitRK()),
-    dt = 1 // 2^(4), dense = true, adaptive = false
+    dt = 1 // 2^4, dense = true, adaptive = false
 )
 print_results(@test maximum(map((x) -> maximum(abs.(x)), sol2 - interpd)) < 1.0e-5)
