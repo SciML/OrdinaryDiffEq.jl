@@ -1,4 +1,5 @@
-using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, Test
+using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, OrdinaryDiffEqFIRK, Test
+using OrdinaryDiffEqFIRK: AdaptiveRadau, RadauIIA9
 using OrdinaryDiffEqCore: AbstractControllerCache, IController, PIController,
     PIDController, PredictiveController, restore_controller!, snapshot_controller,
     sync_controllers!
@@ -87,4 +88,31 @@ end
     cache.EEst = 0.75
     @test restore_controller!(cache, snap) === nothing
     @test cache.EEst == 0.25
+end
+
+@testset "PredictiveController keeps a zero-error growth step" begin
+    growth_prob = ODEProblem(f!, [1.0, 2.0], (0.0, 1.0))
+    # RadauIIA9's qmax is 8. A previous accepted step of 1 and a current step
+    # of 1e-8 must still be allowed to grow, including when EEst^2 underflows.
+    growth = 8 * 1.0e-8
+
+    function proposed(alg, EEst; num_stages = nothing)
+        integ = init(growth_prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        num_stages === nothing || (integ.cache.num_stages = num_stages)
+        integ.dt = 1.0e-8
+        integ.success_iter = 1
+        integ.controller_cache.dtacc = 1.0
+        integ.controller_cache.erracc = 1.0e-2
+        OrdinaryDiffEqCore.set_EEst!(integ, EEst)
+        OrdinaryDiffEqCore.stepsize_controller!(integ, alg)
+        return OrdinaryDiffEqCore.step_accept_controller!(integ, alg)
+    end
+
+    @test proposed(RadauIIA9(), 0.0) == growth
+    @test proposed(RadauIIA9(), 1.0e-200) == growth
+    @test proposed(AdaptiveRadau(), 0.0) == growth
+    @test proposed(AdaptiveRadau(), 1.0e-200) == growth
+    # Match RadauIIA9's adaptive order so both Gustafsson copies see the same exponent.
+    @test proposed(AdaptiveRadau(), 0.0; num_stages = 5) == growth
+    @test proposed(AdaptiveRadau(), 1.0e-200; num_stages = 5) == growth
 end

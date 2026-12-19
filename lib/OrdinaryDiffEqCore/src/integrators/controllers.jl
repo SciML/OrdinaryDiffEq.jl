@@ -910,6 +910,9 @@ mutable struct PIControllerCache{T, E, NLPType} <: AbstractControllerCache
     # Previous EEst
     errold::T
     dt_factor::T
+    # Step-size divisor `1 / dt_factor`, kept so the applied step matches the
+    # historical `dt / q` arithmetic exactly.
+    q_accept::T
     EEst::E
 end
 
@@ -922,7 +925,7 @@ function setup_controller_cache(alg, cache, controller::PIController, ::Type{E},
     )
     T = QT
     return PIControllerCache{T, E, eltype(disco_probs)}(
-        resolved, one(T), T(resolved.erroldinit), one(T), oneunit(E),
+        resolved, one(T), T(resolved.erroldinit), one(T), one(T), oneunit(E),
     )
 end
 
@@ -934,42 +937,47 @@ end
     EEst = SciMLBase.value(get_EEst(integrator))
 
     if iszero(EEst)
-        dt_factor = qmax
+        q = inv(qmax)
     else
         k = controller_order(alg)
-        q11 = fastpower(EEst, -beta1 / k)
+        q11 = fastpower(EEst, beta1 / k)
+        q = q11 / fastpower(errold, -beta2 / k)
         cache.q11 = q11
-        @fastmath dt_factor = clamp(gamma * q11 * fastpower(errold, -beta2 / k), qmin, qmax)
+        @fastmath q = clamp(q / gamma, inv(qmax), inv(qmin))
     end
-    cache.dt_factor = dt_factor
+    cache.q_accept = q
+    cache.dt_factor = inv(q)
     return nothing
 end
 
 function step_accept_controller!(integrator, cache::PIControllerCache, alg)
-    (; controller, dt_factor) = cache
+    (; controller, dt_factor, q_accept) = cache
     (; dt_deadband_min, dt_deadband_max) = controller.basic
     EEst = SciMLBase.value(get_EEst(integrator))
 
     t = integrator.t
     dt = integrator.dt
+    q = q_accept
     if dt_deadband_min <= dt_factor <= dt_deadband_max
-        dt_factor = one(dt_factor)
+        q = one(q)
     end
     cache.errold = max(EEst, controller.erroldinit)
-    return handle_disco_accept!(integrator, controller.basic, t, dt * dt_factor)
+    return handle_disco_accept!(integrator, controller.basic, t, dt / q)
 end
 
 function step_reject_controller!(integrator, cache::PIControllerCache, alg)
     (; controller, q11) = cache
     (; qmin, gamma) = controller.basic
     handle_disco_reject!(integrator, controller.basic) && return integrator.dt
-    integrator.dt *= max(qmin, gamma * q11)
+    integrator.dt /= min(inv(qmin), q11 / gamma)
     return
 end
 
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::PIControllerCache{T}) where {T}
     cache.q11 = one(T)
     cache.errold = T(cache.controller.erroldinit)
+    cache.dt_factor = one(T)
+    cache.q_accept = one(T)
     return
 end
 
@@ -977,17 +985,22 @@ function sync_controllers!(cache1::PIControllerCache, cache2::PIControllerCache)
     cache1.q11 = cache2.q11
     cache1.errold = cache2.errold
     cache1.dt_factor = cache2.dt_factor
+    cache1.q_accept = cache2.q_accept
     return nothing
 end
 
 function snapshot_controller(cache::PIControllerCache)
-    return (; q11 = cache.q11, errold = cache.errold, dt_factor = cache.dt_factor)
+    return (;
+        q11 = cache.q11, errold = cache.errold, dt_factor = cache.dt_factor,
+        q_accept = cache.q_accept,
+    )
 end
 
 function restore_controller!(cache::PIControllerCache, snapshot::NamedTuple)
     cache.q11 = snapshot.q11
     cache.errold = snapshot.errold
     cache.dt_factor = snapshot.dt_factor
+    cache.q_accept = snapshot.q_accept
     return nothing
 end
 
@@ -1457,10 +1470,11 @@ function step_accept_controller!(integrator, cache::PredictiveControllerCache, a
 
     EEst = SciMLBase.value(get_EEst(integrator))
 
-    if integrator.success_iter > 0
+    if integrator.success_iter > 0 && !iszero(EEst)
         expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-        fac_gus = gamma * (integrator.dt / dtacc) * fastpower(erracc / EEst^2, expo)
-        dt_factor = min(dt_factor, clamp(fac_gus, qmin, qmax))
+        qgus = (dtacc / integrator.dt) * fastpower((EEst^2) / erracc, expo)
+        qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
+        dt_factor = min(dt_factor, inv(qgus))
     end
     if dt_deadband_min <= dt_factor <= dt_deadband_max
         dt_factor = one(dt_factor)

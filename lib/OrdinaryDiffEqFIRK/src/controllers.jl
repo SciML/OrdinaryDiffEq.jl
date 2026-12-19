@@ -19,11 +19,11 @@ function firk_step_accept_controller!(
 
     EEst = value(OrdinaryDiffEqCore.get_EEst(integrator))
 
-    if integrator.success_iter > 0
+    if integrator.success_iter > 0 && !iszero(EEst)
         expo = 1 / (get_current_adaptive_order(alg, cache) + 1)
-        fac_gus = gamma * (integrator.dt / ccache.dtacc) *
-            fastpower(ccache.erracc / EEst^2, expo)
-        dt_factor = min(dt_factor, clamp(fac_gus, qmin, qmax))
+        qgus = (ccache.dtacc / integrator.dt) * fastpower((EEst^2) / ccache.erracc, expo)
+        qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
+        dt_factor = min(dt_factor, inv(qgus))
     end
     if dt_deadband_min <= dt_factor <= dt_deadband_max
         dt_factor = one(dt_factor)
