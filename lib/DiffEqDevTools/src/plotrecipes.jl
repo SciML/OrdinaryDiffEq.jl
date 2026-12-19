@@ -123,6 +123,9 @@ end
         xguide --> key_to_label(x)
         yguide --> key_to_label(y)
         legend --> :outerright
+        size --> (880, max(500, 22 * length(wp_set.wps) + 140))
+        titlefontsize --> 11
+        legendfontsize --> 8
 
         ref_indices = reference_tags === nothing ? Int[] :
             findall(wp -> _has_any_tag(wp, _as_tags(reference_tags)), wp_set.wps)

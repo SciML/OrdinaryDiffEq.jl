@@ -670,6 +670,9 @@ broadcast, or allocating paths depending on the array type (dense, sparse, GPU).
 function jacobian2W!(
         W::AbstractMatrix, mass_matrix, dtgamma::Number, J::AbstractMatrix
     )::Nothing
+    # Broadcasting needs the array a `MatrixOperator` holds, not the operator.
+    mass_matrix isa MatrixOperator &&
+        return jacobian2W!(W, mass_matrix.A, dtgamma, J)
     # check size and dimension
     iijj = axes(W)
     @boundscheck (iijj == axes(J) && length(iijj) == 2) || _throwWJerror(W, J)
@@ -983,7 +986,15 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
-            new_W && jacobian2W!(W, mass_matrix, dtgamma, J)
+            if new_W
+                # The `Matrix` method of `jacobian2W!` reads the mass operator as is. Any
+                # other W takes the array it holds, so refresh that first if it is mutable.
+                if mass_matrix isa MatrixOperator && !(W isa Matrix && J isa Matrix) &&
+                        ArrayInterface.ismutable(mass_matrix.A)
+                    update_coefficients!(mass_matrix, uprev, p, t)
+                end
+                jacobian2W!(W, mass_matrix, dtgamma, J)
+            end
         end
     end
     if isnewton(nlsolver)
