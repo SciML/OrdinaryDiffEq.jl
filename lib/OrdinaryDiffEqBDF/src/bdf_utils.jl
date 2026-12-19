@@ -643,6 +643,82 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
+# Algebraic sensitivities of an index-1 DAE are fixed by the constraint. A
+# ForwardDiff seed that does not already lie on that constraint changes those
+# partials by O(1) on the first step, and the jump does not shrink with `dt`.
+# The default error norm folds partials in, so a DAE BDF method then rejects
+# every step after its startup step. Differential components keep that norm;
+# algebraic components contribute their primal value only. A non-dual state
+# (e.g. Float64) is unchanged.
+function _dae_algebraic_primal_error_norm(integrator, atmp)
+    internalnorm = integrator.opts.internalnorm
+    t = integrator.t
+    dvars = integrator.differential_vars
+    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
+        return internalnorm(atmp, t)
+    end
+    return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
+end
+
+function _dae_algebraic_primal_error_norm!(integrator, atmp)
+    internalnorm = integrator.opts.internalnorm
+    t = integrator.t
+    dvars = integrator.differential_vars
+    if dvars === nothing || !_dae_has_dual(atmp) || !_dae_has_algebraic(dvars)
+        return internalnorm(atmp, t)
+    end
+    if atmp isa AbstractArray && ArrayInterface.ismutable(atmp)
+        _dae_algebraic_primal!(atmp, dvars)
+        return internalnorm(atmp, t)
+    end
+    return internalnorm(_dae_algebraic_primal(atmp, dvars), t)
+end
+
+_dae_has_algebraic(dvars::Bool) = !dvars
+_dae_has_algebraic(dvars) = any(!, dvars)
+
+_dae_has_dual(x::Number) = !isa(SciMLBase.value(x), typeof(x))
+function _dae_has_dual(x::AbstractArray{T}) where {T}
+    isconcretetype(T) && return SciMLBase.value(T) !== T
+    return !isempty(x) && _dae_has_dual(first(x))
+end
+_dae_has_dual(_) = false
+
+function _dae_algebraic_primal(atmp::Number, dvars)
+    isdiff = dvars isa Bool ? dvars : first(dvars)
+    return isdiff ? atmp : convert(typeof(atmp), SciMLBase.value(atmp))
+end
+
+function _dae_algebraic_primal(atmp::AbstractArray, dvars)
+    if dvars isa Bool
+        return dvars ? atmp :
+            map(a -> convert(typeof(a), SciMLBase.value(a)), atmp)
+    end
+    return map(atmp, dvars) do a, isdiff
+        isdiff ? a : convert(typeof(a), SciMLBase.value(a))
+    end
+end
+
+function _dae_algebraic_primal!(atmp::AbstractArray, dvars)
+    T = eltype(atmp)
+    if dvars isa Bool
+        if !dvars
+            @.. broadcast = false atmp = convert(T, SciMLBase.value(atmp))
+        end
+    elseif atmp isa Array
+        @inbounds for i in eachindex(atmp, dvars)
+            if !dvars[i]
+                atmp[i] = convert(T, SciMLBase.value(atmp[i]))
+            end
+        end
+    else
+        @.. broadcast = false atmp = ifelse(
+            dvars, atmp, convert(T, SciMLBase.value(atmp))
+        )
+    end
+    return atmp
+end
+
 function clear_qndf2_history!(integrator, cache)
     cache.dtₙ₋₁ = zero(integrator.dt)
     cache.dtₙ₋₂ = zero(integrator.dt)
