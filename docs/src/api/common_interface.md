@@ -158,6 +158,35 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 
 ## Default algorithm
 
+For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
+`DefaultImplicitODEAlgorithm`, and `solve(prob)` use `FBDF` with LinearSolve's
+`SupernodalLUFactorization(; matching = true)` when the Jacobian prototype is a CPU
+`SparseMatrixCSC`, the mass matrix is `I` or a scalar multiple of it, and the
+factorization supports the scalar types. The default sparse route requires
+matching state and factorization scalar types among `Float16`, `Float32`,
+`Float64`, and `BigFloat`, including their complex counterparts. If the
+factorization is unavailable or the scalar types are incompatible, the default
+uses GMRES.
+
+For an ODE backed by a linear operator, the shifted matrix must also have known
+CSC storage, as with a CSC-backed `MatrixOperator`. Linear operators with dense
+or unknown shifted storage use GMRES.
+
+Dense or missing Jacobian prototypes and other mass matrices use matrix-free
+GMRES at this size. For a generated CSC Jacobian, a supplied
+`ODEFunction.colorvec` or explicit `autodiff = AutoSparse(...)` also selects
+GMRES. The mass-matrix shift,
+including the shift by `I`, can add entries that invalidate the supplied
+sparsity pattern or coloring. With a `jvp` callback and no `jac` callback, the
+default uses matrix-free GMRES with the supplied Jacobian–vector product.
+
+Set `concrete_jac = false` on either default algorithm constructor to use
+matrix-free GMRES with the default linear solver even when the sparse prototype
+and mass matrix support factorization.
+An explicit `linsolve` takes precedence for in-place problems. Passing
+`linsolve = nothing` lets each stiff method select its own linear solver.
+Out-of-place FBDF factors the shifted matrix directly.
+
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
 OrdinaryDiffEqDefault.DefaultImplicitODEAlgorithm
