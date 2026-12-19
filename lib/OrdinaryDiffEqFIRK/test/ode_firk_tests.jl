@@ -524,15 +524,22 @@ end
 struct FailNthLdiv <: LinearSolve.SciMLLinearSolveAlgorithm
     calls::Threads.Atomic{Int}
     fail_at::Int
+    singular_at::Int
 end
-FailNthLdiv(fail_at) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at)
+FailNthLdiv(fail_at; singular_at = 0) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at, singular_at)
 LinearSolve.needs_concrete_A(::FailNthLdiv) = true
 function LinearSolve.SciMLBase.solve!(
         cache::LinearSolve.LinearCache, alg::FailNthLdiv, args...; kwargs...
     )
     n = Threads.atomic_add!(alg.calls, 1) + 1
     cache.u .= cache.A \ cache.b
-    retcode = n == alg.fail_at ? ReturnCode.Failure : ReturnCode.Success
+    retcode = if n == alg.fail_at
+        ReturnCode.Failure
+    elseif n == alg.singular_at
+        ReturnCode.Singular
+    else
+        ReturnCode.Success
+    end
     return LinearSolve.SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
 end
 
@@ -568,5 +575,68 @@ end
         sol = solve(linprob, mkalg(linalg))
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.nsolve == linalg.calls[]
+    end
+end
+
+@testset "FIRK reports a singular solve after an earlier stage fails" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage) in ((RadauIIA5, 2), (RadauIIA9, 2), (RadauIIA9, 3))
+        linsolve = FailNthLdiv(1; singular_at = stage)
+        sol = solve(prob, solver(; linsolve); adaptive = false, dt = 0.1)
+        @test sol.retcode === ReturnCode.Singular
+        @test sol.stats.nsolve == linsolve.calls[]
+    end
+end
+
+@testset "FIRK stage recomputation reports a singular solve" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage, options) in (
+            (RadauIIA3, 1, (;)),
+            (RadauIIA5, 2, (;)),
+            (RadauIIA9, 3, (;)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5, threading = OrdinaryDiffEqCore.BaseThreads())),
+        )
+        linsolve = FailNthLdiv(0; singular_at = 100)
+        integrator = init(prob, solver(; linsolve, options...); adaptive = false, dt = 0.1)
+        step!(integrator)
+        @test !integrator.force_stepfail
+        @test !integrator.singular_stepfail
+
+        linsolve.calls[] = linsolve.singular_at - stage
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
+    end
+end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular in FIRK" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                RadauIIA3(; linsolve = LUFactorization()),
+                RadauIIA5(; linsolve = LUFactorization()),
+                RadauIIA9(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization(), threading = true),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
+
+    for solver in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau)
+        integrator = init(prob_oop, solver(); dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit())
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
     end
 end
