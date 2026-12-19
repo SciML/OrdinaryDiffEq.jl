@@ -926,3 +926,30 @@ const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
 
 # Preserve the established startup policy for this method.
 OrdinaryDiffEqCore.use_cvhin_initdt(::NordsieckBDF) = false
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
+        id = :qndf,
+        name = "QNDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :recommended,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
+        id = :fbdf,
+        name = "FBDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+end
