@@ -1344,7 +1344,13 @@ end
 
 # Compiled solves perform every step, so `step_completed` stays a host `Bool` there.
 function _solve_step!(integrator, step_completed)
-    loopheader!(integrator, step_completed)
+    # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
+    # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.
+    if step_completed
+        loopheader!(integrator)
+    else
+        loopheader!(integrator, false)
+    end
     if !ReactantCore.within_compile()
         if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
             return true, true, step_completed
@@ -1356,7 +1362,11 @@ function _solve_step!(integrator, step_completed)
             true
         end
         should_exit = integrator.next_step_tstop
-        loopfooter!(integrator, step_completed)
+        if step_completed
+            loopfooter!(integrator)
+        else
+            _loopfooter!(integrator, false)
+        end
         return isempty(integrator.opts.tstops) || should_exit, false, step_completed
     end
 
