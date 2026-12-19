@@ -123,6 +123,36 @@ if VERSION >= v"1.12"
     @test only(concrete_with.kwargs[:callback].continuous_callbacks) === despecialized_cb
 end
 
+# Callbacks follow the requested specialization: every despecializing level erases them,
+# `FullSpecialize` keeps them typed. `AutoRespecialize` extends `AutoSpecialize` and erases
+# them. The `@set` on `jac_prototype` in `promote_f` must keep the requested level, so an
+# explicit `FullSpecialize` keeps its marker and its callback with or without a prototype.
+@static if VERSION >= v"1.12"
+    erasure_rhs!(du, u, p, t) = (du .= -u; nothing)
+    erasure_callback = SciMLBase.DiscreteCallback(
+        (u, t, integrator) -> false, integrator -> nothing
+    )
+    for specialize in (
+                SciMLBase.AutoSpecialize, SciMLBase.AutoDespecialize,
+                SciMLBase.AutoRespecialize, SciMLBase.NoSpecialize, SciMLBase.FullSpecialize,
+            ), jac_prototype in (nothing, zeros(1, 1))
+        erasure_f = SciMLBase.ODEFunction{true, specialize}(erasure_rhs!; jac_prototype)
+        erasure_problem = ODEProblem(
+            erasure_f, [1.0], (0.0, 1.0); callback = erasure_callback
+        )
+        concrete = DiffEqBase.get_concrete_problem(erasure_problem, true)
+        erased = concrete.kwargs[:callback] isa
+            SciMLBase.CallbackSet{Vector{Any}, Vector{Any}}
+        @test erased == (specialize !== SciMLBase.FullSpecialize)
+        if specialize === SciMLBase.FullSpecialize
+            @test SciMLBase.specialization(concrete.f) === SciMLBase.FullSpecialize
+            @test concrete.kwargs[:callback] === erasure_callback
+        else
+            @test only(concrete.kwargs[:callback].discrete_callbacks) === erasure_callback
+        end
+    end
+end
+
 # Problems that `ConstructionBase.setproperties` cannot rebuild are left untouched.
 rode_problem = RODEProblem((u, p, t, W) -> u + W, 1.0, (0.0, 1.0))
 bv_problem = BVProblem(
