@@ -924,6 +924,7 @@ end
 
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
 
+OrdinaryDiffEqCore.use_cvhin_initdt(::Union{FBDF, QNDF, QNDF1, QNDF2}) = true
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
     SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
