@@ -144,6 +144,7 @@ function _sanitize_profile(profile::NonstiffODE)
         include_static = profile.include_static,
         include_simd = profile.include_simd,
         include_sdc = profile.include_sdc,
+        include_tuning = profile.include_tuning,
         abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
         reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
         numruns = profile.numruns,

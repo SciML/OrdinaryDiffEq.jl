@@ -33,8 +33,9 @@ const _ROLE_TAGS = Set([:recommended, :reference])
 const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint, :mass_matrix,
-        :matrix_free, :simd, :sparse, :static, :timeseries,
+        :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
+        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
+        :static, :timeseries, :tuning,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -63,6 +64,10 @@ function tag_kind(::Val{tag}) where {tag}
 end
 
 function _known_alg_order(alg)
+    if nameof(typeof(alg)) === :ARKODE && hasfield(typeof(alg), :order)
+        ord = getfield(alg, :order)
+        ord isa Integer && ord > 0 && return ord
+    end
     applicable(SciMLBase.alg_order, alg) || return nothing
     try
         return SciMLBase.alg_order(alg)
@@ -102,6 +107,16 @@ end
 
 function _combined_tags(alg, tags, include_auto_tags)
     combined = include_auto_tags ? auto_tags(alg) : Symbol[]
+    if include_auto_tags && !isempty(tags)
+        if :explicit in tags
+            filter!(t -> t !== :implicit, combined)
+        elseif :implicit in tags
+            filter!(t -> t !== :explicit, combined)
+        end
+        if any(t -> startswith(string(t), "order_"), tags)
+            filter!(t -> !startswith(string(t), "order_"), combined)
+        end
+    end
     append!(combined, tags)
     return unique!(combined)
 end
@@ -1427,15 +1442,17 @@ function wp_area(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = not
     return _trapezoid(pts)
 end
 
-# Rank key: most usable tolerance points first, then lowest mean log10 time across the
-# error range covered. Ranking on the mean rather than the raw area keeps methods that
-# reach a wider range of accuracies from being penalized for it.
+# Rank key: curves with at least two usable points beat degenerate curves. Among usable
+# curves, rank by mean log10 time across the covered error range plus a smooth penalty
+# for missing tolerance points so a single failed loose tolerance does not let a much
+# slower solver outrank a faster one.
 function _wp_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
     pts = _wp_points(wp; error_estimate)
-    length(pts) < 2 && return (-length(pts), Inf)
+    length(pts) < 2 && return (1, Inf)
     span = pts[end][1] - pts[1][1]
-    span == 0 && return (-length(pts), mean(p[2] for p in pts))
-    return (-length(pts), _trapezoid(pts) / span)
+    mean_log_time = span == 0 ? mean(p[2] for p in pts) : _trapezoid(pts) / span
+    missing_frac = (wp.N - length(pts)) / max(wp.N, 1)
+    return (0, mean_log_time + 0.5 * missing_frac)
 end
 
 function _best_indices(
