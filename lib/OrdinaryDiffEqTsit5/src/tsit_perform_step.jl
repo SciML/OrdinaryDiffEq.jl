@@ -202,6 +202,10 @@ function initialize!(integrator, cache::Tsit5Cache)
     return nothing
 end
 
+@inline tsit5_step_endpoint(integrator, t, dt) = t + dt
+@inline tsit5_step_endpoint(integrator, t::OrdinaryDiffEqCore.BatchTime, dt) =
+    integrator.controller_cache.lanes.next_t
+
 @muladd function perform_step!(integrator, cache::Tsit5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     T = constvalue(recursive_unitless_bottom_eltype(u))
@@ -228,15 +232,16 @@ end
         a61 * k1 + a62 * k2 + a63 * k3 + a64 * k4 +
             a65 * k5
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k6, tmp, p, t + dt)
+    endpoint = tsit5_step_endpoint(integrator, t, dt)
+    stage_limiter!(tmp, integrator, p, endpoint)
+    f(k6, tmp, p, endpoint)
     @.. broadcast = false thread = thread u = uprev +
         dt * (
         a71 * k1 + a72 * k2 + a73 * k3 + a74 * k4 +
             a75 * k5 + a76 * k6
     )
-    stage_limiter!(u, integrator, p, t + dt)
-    f(k7, u, p, t + dt)
+    stage_limiter!(u, integrator, p, endpoint)
+    f(k7, u, p, endpoint)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
         g7 = u

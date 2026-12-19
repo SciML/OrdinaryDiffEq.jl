@@ -10,6 +10,7 @@ end
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "Tsit5 Tests" include("tsit5_tests.jl")
+    @time @safetestset "Batched Tsit5" include("batched_tests.jl")
 end
 
 # Run QA tests (AllocCheck, JET, Aqua)
