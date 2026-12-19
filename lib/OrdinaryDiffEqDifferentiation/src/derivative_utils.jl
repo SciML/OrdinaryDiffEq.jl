@@ -288,7 +288,10 @@ See https://github.com/SciML/OrdinaryDiffEq.jl/issues/2653 for why the structure
 track `jac_prototype` rather than whatever `f.jac` happens to fill in.
 """
 function prepare_sparse_jac!(J, jac_prototype; nzval = false)
-    if ArrayInterface.same_sparsity_structure(J, jac_prototype)
+    if ArrayInterface.same_sparsity_structure(J, jac_prototype) ||
+            size(J) != size(jac_prototype)
+        # After `resize!`, `J` has the new state dimensions while `f.jac_prototype`
+        # still has the initial size, so avoid broadcasting from `jac_prototype`.
         set_all_nzval!(J, nzval)
     else
         # `jac_prototype`'s stored values must be made nonzero first: the broadcast

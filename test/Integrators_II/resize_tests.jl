@@ -2,6 +2,7 @@ using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardD
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using PreallocationTools: get_tmp
 using LinearAlgebra: I
+using SparseArrays: spdiagm
 using SciMLOperators: FunctionOperator
 using OrdinaryDiffEqCore: CompositeAlgorithm
 import OrdinaryDiffEqDifferentiation.DI
@@ -391,4 +392,39 @@ end
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))][1:n] rtol = 1.0e-5
     end
+end
+
+@testset "Rodas5P callback resize with sparse jac_prototype (#5208)" begin
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    function jac!(J, u, p, t)
+        for i in eachindex(u)
+            J[i, i] = -1.0
+        end
+        return nothing
+    end
+
+    # Growth: 2 -> 3 at t = 0.125
+    f_grow = ODEFunction(rhs!; jac = jac!, jac_prototype = spdiagm(fill(-1.0, 2)))
+    prob_grow = ODEProblem(f_grow, ones(2), (0.0, 0.25))
+    cb_grow = DiscreteCallback(
+        (u, t, integ) -> t == 0.125,
+        integ -> begin
+            resize!(integ, 3)
+            integ.u[3] = 1.0
+        end
+    )
+    sol_grow = solve(prob_grow, Rodas5P(); callback = cb_grow, tstops = [0.125])
+    @test sol_grow.retcode == ReturnCode.Success
+    @test sol_grow.u[end] ≈ [exp(-0.25), exp(-0.25), exp(-0.125)] rtol = 1.0e-5
+
+    # Shrinkage: 3 -> 1 at t = 0.125
+    f_shrink = ODEFunction(rhs!; jac = jac!, jac_prototype = spdiagm(fill(-1.0, 3)))
+    prob_shrink = ODEProblem(f_shrink, ones(3), (0.0, 0.25))
+    cb_shrink = DiscreteCallback(
+        (u, t, integ) -> t == 0.125,
+        integ -> resize!(integ, 1)
+    )
+    sol_shrink = solve(prob_shrink, Rodas5P(); callback = cb_shrink, tstops = [0.125])
+    @test sol_shrink.retcode == ReturnCode.Success
+    @test sol_shrink.u[end] ≈ [exp(-0.25)] rtol = 1.0e-5
 end
