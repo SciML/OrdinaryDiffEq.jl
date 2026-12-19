@@ -181,7 +181,7 @@ function SHLDDRK_2NConstantCache(::Type{T1}, ::Type{T2}) where {T1, T2}
     return SHLDDRK_2NConstantCache(
         α21, α31, α41, α51, β11, β21, β31, β41, β51, c21, c31, c41, c51,
         α22, α32, α42, α52, α62, β12, β22, β32, β42, β52, β62, c22, c32,
-        c42, c52, c62, 1
+        c42, c52, c62, 0
     )
 end
 
@@ -208,7 +208,7 @@ function alg_cache(
         constvalue(tTypeNoUnits)
     )
     return SHLDDRK_2NCache(
-        u, uprev, k, tmp, fsalfirst, tab, 1, alg.stage_limiter!,
+        u, uprev, k, tmp, fsalfirst, tab, 0, alg.stage_limiter!,
         alg.step_limiter!, alg.thread
     )
 end
@@ -4105,7 +4105,8 @@ function CKLLSRK85_4FM_4RConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     A₁4 = convert(T, BigInt(18466735994895) // BigInt(7394178462407))
     A₁5 = convert(T, BigInt(2786140924985) // BigInt(14262827431161))
     A₁6 = convert(T, BigInt(28327099865656) // BigInt(21470840267743))
-    A₁7 = convert(T, BigInt(0) // BigInt(1))
+    # The last stage is FSAL: its Butcher row equals the weights `Bᵢ`.
+    A₁7 = convert(T, BigInt(583593328277) // BigInt(7028929464160))
     Aᵢ₁ = (A₁1, A₁2, A₁3, A₁4, A₁5, A₁6, A₁7)
 
     A₂1 = convert(T, BigInt(0) // BigInt(1))
@@ -4114,7 +4115,7 @@ function CKLLSRK85_4FM_4RConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     A₂4 = convert(T, BigInt(-23893000145797) // BigInt(9614512377075))
     A₂5 = convert(T, BigInt(6556893593075) // BigInt(12530787773541))
     A₂6 = convert(T, BigInt(-5015572218207) // BigInt(5719938983072))
-    A₂7 = convert(T, BigInt(0) // BigInt(1))
+    A₂7 = convert(T, BigInt(6078825123673) // BigInt(15200143133108))
     Aᵢ₂ = (A₂1, A₂2, A₂3, A₂4, A₂5, A₂6, A₂7)
 
     A₃1 = convert(T, BigInt(0) // BigInt(1))
@@ -4123,7 +4124,7 @@ function CKLLSRK85_4FM_4RConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     A₃4 = convert(T, BigInt(4579492417936) // BigInt(7930641522963))
     A₃5 = convert(T, BigInt(-2255846922213) // BigInt(30066310003000))
     A₃6 = convert(T, BigInt(3212719728776) // BigInt(7037340048693))
-    A₃7 = convert(T, BigInt(0) // BigInt(1))
+    A₃7 = convert(T, BigInt(363006049056) // BigInt(22366003978609))
     Aᵢ₃ = (A₃1, A₃2, A₃3, A₃4, A₃5, A₃6, A₃7)
 
     B1 = convert(T, BigInt(1147876221211) // BigInt(13910763665259))
@@ -4174,8 +4175,8 @@ function CKLLSRK85_4FM_4RConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     )
     C7 = convert(
         T2,
-        BigInt(194373043039840208108258122050794558876) //
-            BigInt(388106905684556737922360607016380520227)
+        BigInt(10080656201464544854470416559927892686684507764909323128482338987553650863149) //
+            BigInt(10080656201464544854470416511700437683292577156594610554964997529098878817120)
     )
     Cᵢ = (C1, C2, C3, C4, C5, C6, C7)
 
@@ -4369,6 +4370,8 @@ function alg_cache(
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tmp = zero(u)
     k = zero(rate_prototype)
+    # These methods are not adaptive, so steps are not rejected and retried;
+    # `fsalfirst` may share memory with `k` when `k` is not needed for interpolation.
     if calck
         fsalfirst = zero(rate_prototype)
     else
@@ -4435,6 +4438,8 @@ function alg_cache(
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tmp = zero(u)
     k = zero(rate_prototype)
+    # These methods are not adaptive, so steps are not rejected and retried;
+    # `fsalfirst` may share memory with `k` when `k` is not needed for interpolation.
     if calck
         fsalfirst = zero(rate_prototype)
     else
@@ -4470,6 +4475,8 @@ function alg_cache(
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k = zero(rate_prototype)
+    # `perform_step!` recomputes `fsalfirst` at the start of every step, so it may
+    # share memory with `k` when `k` is not needed for interpolation.
     if calck
         fsalfirst = zero(rate_prototype)
     else
@@ -4513,11 +4520,9 @@ function alg_cache(
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     k = zero(rate_prototype)
-    if calck
-        fsalfirst = zero(rate_prototype)
-    else
-        fsalfirst = k
-    end
+    # Separate from `k`: `perform_step!` overwrites `k` with stage derivatives, and a
+    # rejected step is retried starting from `fsalfirst`.
+    fsalfirst = zero(rate_prototype)
     utilde = zero(u)
     tmp = zero(u)
     if eltype(u) === uEltypeNoUnits
@@ -4564,11 +4569,9 @@ function alg_cache(
     recursivefill!(atmp, false)
     k = zero(rate_prototype)
     gprev = zero(u)
-    if calck
-        fsalfirst = zero(rate_prototype)
-    else
-        fsalfirst = k
-    end
+    # Separate from `k`: `perform_step!` overwrites `k` with stage derivatives, and a
+    # rejected step is retried starting from `fsalfirst`.
+    fsalfirst = zero(rate_prototype)
     tab = _lowstorage_2rp_tableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return LowStorageRK2RPCache(
         u, uprev, k, gprev, fsalfirst, tmp, atmp, tab, alg.stage_limiter!,
@@ -4612,11 +4615,9 @@ function alg_cache(
     uᵢ₋₂ = zero(u)
     fᵢ₋₂ = zero(rate_prototype)
     gprev = zero(u)
-    if calck
-        fsalfirst = zero(rate_prototype)
-    else
-        fsalfirst = k
-    end
+    # Separate from `k`: `perform_step!` overwrites `k` with stage derivatives, and a
+    # rejected step is retried starting from `fsalfirst`.
+    fsalfirst = zero(rate_prototype)
     tab = _lowstorage_3rp_tableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return LowStorageRK3RPCache(
         u, uprev, k, uᵢ₋₁, uᵢ₋₂, fᵢ₋₂, gprev, fsalfirst, tmp, atmp, tab,
@@ -4659,11 +4660,9 @@ function alg_cache(
     fᵢ₋₂ = zero(rate_prototype)
     fᵢ₋₃ = zero(rate_prototype)
     gprev = zero(u)
-    if calck
-        fsalfirst = zero(rate_prototype)
-    else
-        fsalfirst = k
-    end
+    # Separate from `k`: `perform_step!` overwrites `k` with stage derivatives, and a
+    # rejected step is retried starting from `fsalfirst`.
+    fsalfirst = zero(rate_prototype)
     tab = _lowstorage_4rp_tableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return LowStorageRK4RPCache(
         u, uprev, k, uᵢ₋₁, uᵢ₋₂, uᵢ₋₃, fᵢ₋₂, fᵢ₋₃, gprev, fsalfirst, tmp,
@@ -4703,11 +4702,9 @@ function alg_cache(
     fᵢ₋₃ = zero(rate_prototype)
     fᵢ₋₄ = zero(rate_prototype)
     gprev = zero(u)
-    if calck
-        fsalfirst = zero(rate_prototype)
-    else
-        fsalfirst = k
-    end
+    # Separate from `k`: `perform_step!` overwrites `k` with stage derivatives, and a
+    # rejected step is retried starting from `fsalfirst`.
+    fsalfirst = zero(rate_prototype)
     tab = _lowstorage_5rp_tableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     return LowStorageRK5RPCache(
         u, uprev, k, uᵢ₋₁, uᵢ₋₂, uᵢ₋₃, uᵢ₋₄, fᵢ₋₂, fᵢ₋₃, fᵢ₋₄, gprev,
