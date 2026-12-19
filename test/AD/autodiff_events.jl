@@ -119,7 +119,7 @@ end
     g2 = DI.gradient(θ -> test_f2(θ, ReverseDiffAdjoint()), backend, p)
     g3 = DI.gradient(θ -> test_f2(θ, ReverseDiffAdjoint(), IController()), backend, p)
     g4 = DI.gradient(
-        θ -> test_f2(θ, ReverseDiffAdjoint(), PIController(7 // 50, 2 // 25)),
+        θ -> test_f2(θ, ReverseDiffAdjoint(), PIController(7 // 10, -2 // 5)),
         backend,
         p
     )

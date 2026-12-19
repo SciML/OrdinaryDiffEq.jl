@@ -96,11 +96,11 @@ end
         err = errors[selected == k ? 1 : selected == k + 1 ? 2 : 3]
         @test OrdinaryDiffEqCore.get_EEst(integ) == err
         fill!(cache.stald.ssdat, 1)
-        q = OrdinaryDiffEqCore.stepsize_controller!(integ, cache, integ.alg)
-        @test q ≈ clamp(err^(1 / (selected + 1)) * 1.2, 0.1, 5.0)
+        OrdinaryDiffEqCore.stepsize_controller!(integ, cache, integ.alg)
+        @test cache.dt_factor ≈ inv(clamp(err^(1 / (selected + 1)) * 1.2, 0.1, 5.0))
         @test all(iszero, cache.stald.ssdat)
         @test cache.order == k
-        OrdinaryDiffEqCore.step_accept_controller!(integ, cache, integ.alg, q)
+        OrdinaryDiffEqCore.step_accept_controller!(integ, cache, integ.alg)
         @test cache.order == max(k, expected)
         @test cache.nconsteps == (expected > k ? 1 : 43)
     end

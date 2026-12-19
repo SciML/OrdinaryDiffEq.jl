@@ -19,7 +19,7 @@ run_qa(
                 # OrdinaryDiffEqCore internals (not in the public extension API)
                 :_resolved_QT, :resolve_basic,
                 :get_current_alg_order,
-                :qsteady_min_default, :qsteady_max_default,
+                :dt_deadband_min_default, :dt_deadband_max_default,
                 :ode_interpolant, :ode_interpolant!,
                 :trivial_limiter!,
                 # OrdinaryDiffEqTsit5 first-step caches (owner-internal)

@@ -34,9 +34,10 @@ isfsal(alg::PSRK3p5q4) = false
 isfsal(alg::PSRK3p6q5) = false
 isfsal(alg::PSRK4p7q6) = false
 
-beta2_default(alg::DP5) = 4 // 100
+# Hairer's DOPRI5 gains (β = 0.04, expo1 = 1/5 - 0.75β) in the PID-style scaling.
+beta2_default(alg::DP5) = -4controller_order(alg) // 100
 
-beta1_default(alg::DP5, beta2) = typeof(beta2)(1 // alg_order(alg)) - 3beta2 / 4
+beta1_default(alg::DP5, beta2) = typeof(beta2)(controller_order(alg) // alg_order(alg)) + 3beta2 / 4
 
 alg_stability_size(alg::DP5) = 3.3066
 

@@ -1,3 +1,9 @@
+# AitkenNeville probes each order `i` with the PI exponent `1 / (i + 1)`.
+function _with_order_beta1(controller::PIController, alg, i)
+    beta1 = OrdinaryDiffEqCore.controller_order(alg) / (i + 1)
+    return @set controller.beta1 = oftype(controller.beta1, beta1)
+end
+
 function initialize!(integrator, cache::AitkenNevilleCache)
     integrator.kshortsize = 2
     (; k, fsalfirst) = cache
@@ -99,24 +105,22 @@ function perform_step!(integrator, cache::AitkenNevilleCache, repeat_step = fals
             )
             EEst = integrator.opts.internalnorm(atmp, t)
 
-            beta1 = integrator.controller_cache.controller.beta1
+            controller = integrator.controller_cache.controller
             e = OrdinaryDiffEqCore.get_EEst(integrator)
             qold = integrator.controller_cache.q11
 
-            integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+            integrator.controller_cache.controller = _with_order_beta1(controller, alg, i)
             OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
-            dtpropose = step_accept_controller!(
-                integrator, alg,
-                stepsize_controller!(integrator, alg)
-            )
+            stepsize_controller!(integrator, alg)
+            dtpropose = step_accept_controller!(integrator, alg)
             OrdinaryDiffEqCore.set_EEst!(integrator, e)
-            integrator.controller_cache.controller.beta1 = beta1
+            integrator.controller_cache.controller = controller
             integrator.controller_cache.q11 = qold
 
             work = A / dtpropose
 
             if work < minimum_work
-                integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+                integrator.controller_cache.controller = _with_order_beta1(controller, alg, i)
                 cache.dtpropose = dtpropose
                 cache.cur_order = i
                 minimum_work = work
@@ -225,24 +229,22 @@ function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_ste
             )
             EEst = integrator.opts.internalnorm(atmp, t)
 
-            beta1 = integrator.controller_cache.controller.beta1
+            controller = integrator.controller_cache.controller
             e = OrdinaryDiffEqCore.get_EEst(integrator)
             qold = integrator.controller_cache.q11
 
-            integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+            integrator.controller_cache.controller = _with_order_beta1(controller, alg, i)
             OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
-            dtpropose = step_accept_controller!(
-                integrator, alg,
-                stepsize_controller!(integrator, alg)
-            )
+            stepsize_controller!(integrator, alg)
+            dtpropose = step_accept_controller!(integrator, alg)
             OrdinaryDiffEqCore.set_EEst!(integrator, e)
-            integrator.controller_cache.controller.beta1 = beta1
+            integrator.controller_cache.controller = controller
             integrator.controller_cache.q11 = qold
 
             work = A / dtpropose
 
             if work < minimum_work
-                integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+                integrator.controller_cache.controller = _with_order_beta1(controller, alg, i)
                 cache.dtpropose = dtpropose
                 cache.cur_order = i
                 minimum_work = work

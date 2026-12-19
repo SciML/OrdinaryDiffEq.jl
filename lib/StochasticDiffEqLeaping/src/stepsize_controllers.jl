@@ -1,10 +1,3 @@
-@inline function step_accept_controller!(integrator, alg::TauLeaping, q)
-    return step_accept_controller!(integrator, alg)
-end
-@inline function step_accept_controller!(integrator, alg::CaoTauLeaping, q)
-    return step_accept_controller!(integrator, alg)
-end
-
 function stepsize_controller!(integrator, alg::TauLeaping)
     return nothing
 end

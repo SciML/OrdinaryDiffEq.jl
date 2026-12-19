@@ -647,6 +647,7 @@ end
     α_bar::tsType
     dd_c::fdWeightsType
     dd_D::fdWeightsType
+    dt_factor::EEstType # dt_new / dt proposed by the last `stepsize_controller!`
 end
 
 function alg_cache(
@@ -718,7 +719,7 @@ function alg_cache(
         nlsolver, ts, ts_tmp, t_old, u_history, order, prev_order,
         u_corrector, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, terkm2,
         terkm1, terk, terkp1, r, weights, iters_from_event, fd_weights, stald,
-        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D
+        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D, one(terkm2)
     )
 end
 
@@ -764,6 +765,7 @@ end
     α_bar::tsType
     dd_c::fdWeightsType
     dd_D::fdWeightsType
+    dt_factor::EEstType # dt_new / dt proposed by the last `stepsize_controller!`
 end
 
 @truncate_stacktrace FBDFCache 1
@@ -845,7 +847,7 @@ function alg_cache(
         u_corrector, u₀, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, tmp, atmp,
         terkm2, terkm1, terk, terkp1, terk_tmp, terkp1_tmp, r, weights, equi_ts,
         iters_from_event, dense, alg.step_limiter!, fd_weights, stald,
-        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D
+        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D, one(terkm2)
     )
 end
 

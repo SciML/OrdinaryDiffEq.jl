@@ -17,7 +17,7 @@ const ODEC_INTERNAL = (
     :_determine_initdt, :_get_fdtype, :_get_fwd_chunksize, :_get_fwd_chunksize_int,
     :_initialize_dae!, :_ode_init, :accept_noise!, :concrete_jac, :get_chunksize,
     :handle_callback_modifiers!, :has_autodiff, :is_noise_saveable, :noise_curt,
-    :ode_determine_initdt, :qsteady_max_default, :qsteady_min_default,
+    :ode_determine_initdt, :dt_deadband_max_default, :dt_deadband_min_default,
     :reinit_noise!, :reject_noise!, :save_noise!, :standardtag,
 )
 

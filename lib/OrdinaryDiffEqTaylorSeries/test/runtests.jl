@@ -520,9 +520,9 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
         ) where {E}
         return TaylorHistoryControllerCache(oneunit(E), zeros(4), 0)
     end
-    OrdinaryDiffEqCore.stepsize_controller!(integrator, ::TaylorHistoryControllerCache, alg) = 1.0
+    OrdinaryDiffEqCore.stepsize_controller!(integrator, ::TaylorHistoryControllerCache, alg) = nothing
     function OrdinaryDiffEqCore.step_accept_controller!(
-            integrator, cache::TaylorHistoryControllerCache, alg, q
+            integrator, cache::TaylorHistoryControllerCache, alg
         )
         pop!(cache.history)
         pushfirst!(cache.history, OrdinaryDiffEqCore.get_EEst(integrator))

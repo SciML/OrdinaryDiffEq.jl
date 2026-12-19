@@ -31,6 +31,7 @@ GlobalDiffEqSciMLSensitivityExt = "SciMLSensitivity"
 DiffEqBase = {path = "../DiffEqBase"}
 OrdinaryDiffEqCore = {path = "../OrdinaryDiffEqCore"}
 OrdinaryDiffEqRosenbrock = {path = "../OrdinaryDiffEqRosenbrock"}
+OrdinaryDiffEqSSPRK = {path = "../OrdinaryDiffEqSSPRK"}
 OrdinaryDiffEqTsit5 = {path = "../OrdinaryDiffEqTsit5"}
 
 [compat]
@@ -42,7 +43,7 @@ FastBroadcast = "1.3"
 ForwardDiff = "0.10, 1"
 LinearAlgebra = "1"
 MuladdMacro = "0.2.4"
-OrdinaryDiffEqCore = "4"
+OrdinaryDiffEqCore = "5"
 OrdinaryDiffEqRosenbrock = "2.7"
 OrdinaryDiffEqSSPRK = "2"
 OrdinaryDiffEqTsit5 = "2"

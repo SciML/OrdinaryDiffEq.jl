@@ -24,15 +24,26 @@ struct JVODE{bType, aType, qType} <: OrdinaryDiffEqAdamsVarOrderVarStepAlgorithm
     addon::aType
     qmin::qType
     qmax::qType
-    qsteady_min::qType
-    qsteady_max::qType
+    dt_deadband_min::qType
+    dt_deadband_max::qType
 end
 
 function JVODE(
         algorithm = :Adams; bias1 = 6, bias2 = 6, bias3 = 10,
-        addon = 1 // 10^6, qmin = float(1 / 5), qmax = float(10), qsteady_min = float(1), qsteady_max = float(3 // 2)
+        addon = 1 // 10^6, qmin = float(1 / 5), qmax = float(10),
+        dt_deadband_min = float(2 // 3), dt_deadband_max = float(3 // 2),
+        qsteady_min = nothing, qsteady_max = nothing
     )
-    return JVODE(algorithm, bias1, bias2, bias3, addon, qmin, qmax, qsteady_min, qsteady_max)
+    # JVODE's old `qsteady_max` was also its CVODE-style growth threshold on
+    # `dt_new / dt`, so it maps to both deadband edges; that threshold made
+    # `qsteady_min` irrelevant.
+    if qsteady_min !== nothing || qsteady_max !== nothing
+        Base.depwarn("`qsteady_min` / `qsteady_max` are deprecated; use `dt_deadband_min` / `dt_deadband_max`.", :JVODE)
+        if qsteady_max !== nothing
+            dt_deadband_min, dt_deadband_max = float(inv(qsteady_max)), float(qsteady_max)
+        end
+    end
+    return JVODE(algorithm, bias1, bias2, bias3, addon, qmin, qmax, dt_deadband_min, dt_deadband_max)
 end
 """
 !!! warning "Experimental"

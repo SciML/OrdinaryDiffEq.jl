@@ -814,6 +814,15 @@ function _digest_beta1_beta2(alg, cache, ::Val{QT}, _beta1, _beta2) where {QT}
 end
 
 """
+    controller_order(alg) -> Real
+
+The order `k = min(alg_order(alg), alg_adaptive_order(alg)) + 1` that
+[`PIController`](@ref) and [`PIDController`](@ref) divide their `beta`
+exponents by.
+"""
+controller_order(alg) = min(alg_order(alg), alg_adaptive_order(alg)) + 1
+
+"""
     beta2_default(alg) -> Real
 
 Return the algorithm-specific default integral gain for [`PIController`](@ref).
@@ -824,10 +833,12 @@ Return the algorithm-specific default integral gain for [`PIController`](@ref).
 
 # Returns
 
-- `Real`: For adaptive algorithms, `2 // (5 * alg_order(alg))`; otherwise `0`.
+- `Real`: For adaptive algorithms, `-2k // (5 * alg_order(alg))` with
+  `k = controller_order(alg)` (i.e. `-2 // 5` when `k == alg_order(alg)`);
+  otherwise `0`.
 """
 function beta2_default(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm})
-    return isadaptive(alg) ? 2 // (5alg_order(alg)) : 0
+    return isadaptive(alg) ? -2controller_order(alg) // (5alg_order(alg)) : 0
 end
 
 """
@@ -846,10 +857,12 @@ override both should normally override `beta2_default` first.
 
 # Returns
 
-- `Real`: For adaptive algorithms, `7 // (10 * alg_order(alg))`; otherwise `0`.
+- `Real`: For adaptive algorithms, `7k // (10 * alg_order(alg))` with
+  `k = controller_order(alg)` (i.e. `7 // 10` when `k == alg_order(alg)`);
+  otherwise `0`.
 """
 function beta1_default(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}, beta2)
-    return isadaptive(alg) ? 7 // (10alg_order(alg)) : 0
+    return isadaptive(alg) ? 7controller_order(alg) // (10alg_order(alg)) : 0
 end
 
 """
@@ -878,12 +891,14 @@ default; `true` for FIRK methods).
 fac_default_gamma(alg) = false
 
 """
-    qsteady_min_default(alg) -> Real
+    dt_deadband_min_default(alg) -> Real
 
 Return the lower edge of the algorithm-specific step-size deadband.
 
-If the proposed step-size factor lies inside
-`[qsteady_min, qsteady_max]`, the controller holds `dt` constant.
+If the proposed step-size factor `dt_new / dt` lies inside
+`[dt_deadband_min, dt_deadband_max]`, the controller holds `dt` constant.
+Adaptive implicit algorithms widen this default to `5 // 6` to reduce
+Jacobian recomputation; BDF methods may specialize it further.
 
 # Arguments
 
@@ -893,17 +908,19 @@ If the proposed step-size factor lies inside
 
 - `Real`: The lower deadband edge. The generic default is `1`.
 """
-qsteady_min_default(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) = 1
+dt_deadband_min_default(alg) = 1
+dt_deadband_min_default(alg::OrdinaryDiffEqAdaptiveImplicitAlgorithm) = 5 // 6
+# But don't re-use Jacobian if not adaptive: too risky and cannot pull back.
+# `1 // 0` (Inf) makes the deadband empty.
+dt_deadband_min_default(alg::OrdinaryDiffEqImplicitAlgorithm) = isadaptive(alg) ? 1 // 1 : 1 // 0
 
 """
-    qsteady_max_default(alg) -> Real
+    dt_deadband_max_default(alg) -> Real
 
 Return the upper edge of the algorithm-specific step-size deadband.
 
-If the proposed step-size factor lies inside
-`[qsteady_min, qsteady_max]`, the controller holds `dt` constant.
-Adaptive implicit algorithms widen this default to `6 // 5` to reduce
-Jacobian recomputation; BDF methods may specialize it further.
+If the proposed step-size factor `dt_new / dt` lies inside
+`[dt_deadband_min, dt_deadband_max]`, the controller holds `dt` constant.
 
 # Arguments
 
@@ -913,13 +930,7 @@ Jacobian recomputation; BDF methods may specialize it further.
 
 - `Real`: The upper deadband edge. The generic default is `1`.
 """
-qsteady_max_default(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) = 1
-# Generic fallbacks for non-ODE algorithms (SDE, RODE) calling __init
-qsteady_min_default(alg) = 1
-qsteady_max_default(alg) = 1
-qsteady_max_default(alg::OrdinaryDiffEqAdaptiveImplicitAlgorithm) = 6 // 5
-# But don't re-use Jacobian if not adaptive: too risky and cannot pull back
-qsteady_max_default(alg::OrdinaryDiffEqImplicitAlgorithm) = isadaptive(alg) ? 1 // 1 : 0
+dt_deadband_max_default(alg) = 1
 
 """
     qmax_first_step_default(alg)
@@ -935,11 +946,11 @@ qmax_first_step_default(alg) = 10000
 """
     failfactor_default(alg)
 
-Algorithm-specific default for the post-Newton-failure dt shrink factor
-used by [`post_newton_controller!`](@ref). Generic fallback is `2`
-(halve `dt` on each failed Newton solve).
+Algorithm-specific default for the factor multiplying `dt` after a failed
+nonlinear solve, used by [`post_newton_controller!`](@ref). Generic fallback
+is `1 // 2` (halve `dt` on each failed Newton solve).
 """
-failfactor_default(alg) = 2
+failfactor_default(alg) = 1 // 2
 #TODO
 #SciMLBase.nlsolve_default(::QNDF, ::Val{κ}) = 1//2
 

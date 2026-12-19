@@ -167,7 +167,7 @@ end
         est = max(est, integrator.opts.internalnorm(atmp.x[2], t))
         # A vanishing acceleration difference carries no step-size information, and
         # EEst = 0 makes the controller grow dt by qmax every step; a marginal
-        # accept holds dt inside the controller's qsteady window instead.
+        # accept holds dt inside the controller's deadband instead.
         iszero(est) && (est = one(est))
         OrdinaryDiffEqCore.set_EEst!(integrator, est)
     end
@@ -269,7 +269,7 @@ function zx_constant_cache_estimate!(
     est = max(est, integrator.opts.internalnorm(atmp, t))
     # A vanishing acceleration difference carries no step-size information, and
     # EEst = 0 makes the controller grow dt by qmax every step; a marginal
-    # accept holds dt inside the controller's qsteady window instead.
+    # accept holds dt inside the controller's deadband instead.
     iszero(est) && (est = one(est))
     OrdinaryDiffEqCore.set_EEst!(integrator, est)
     return nothing
