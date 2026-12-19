@@ -219,3 +219,26 @@ for alg in (
     i = findfirst(≈(log(50.0)), sol.t)
     @test worst_interior_error(sol, sol.t[i - 1], sol.t[i]) < 1.0e-8
 end
+
+# Stage limiters may use `integrator.u` as a reference state. Until the final update, the
+# lazy and non-lazy methods must not overwrite it with intermediate stages (#5160).
+@testset "Stage limiters see the unmodified state" begin
+    for Alg in (Vern6, Vern7, Vern8, Vern9), lazy in (true, false)
+        unmodified = Ref(true)
+        function limiter!(v, integrator, p, t)
+            if v !== integrator.u
+                unmodified[] &= integrator.u == integrator.uprev
+            end
+            # Bound each stage to within 0.02 of the reference state.
+            @. v = clamp(v, integrator.u - 0.02, integrator.u + 0.02)
+            return nothing
+        end
+        prob_limiter = ODEProblem(f!, [1.0], (0.0, 0.3))
+        sol = solve(
+            prob_limiter, Alg(; lazy); dt = 0.1, adaptive = false,
+            stage_limiter = limiter!
+        )
+        @test unmodified[]
+        @test OrdinaryDiffEqCore.SciMLBase.successful_retcode(sol)
+    end
+end
