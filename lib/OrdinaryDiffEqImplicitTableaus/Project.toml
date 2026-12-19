@@ -20,7 +20,7 @@ path = "../DiffEqDevTools"
 
 [compat]
 SciMLTesting = "2.8"
-DiffEqBase = "7"
+DiffEqBase = "7.5"
 DiffEqDevTools = "3"
 Pkg = "1"
 Test = "<0.0.1, 1"
