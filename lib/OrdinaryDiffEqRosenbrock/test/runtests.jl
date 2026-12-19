@@ -21,6 +21,7 @@ end
 
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
+    @time @safetestset "Batched Rodas5P" include("batched_rodas_tests.jl")
     @time @safetestset "DAE Rosenbrock AD Tests" include("dae_rosenbrock_ad_tests.jl")
     @time @safetestset "Callback-truncated interpolation" include("callback_truncated_interpolation.jl")
     @time @safetestset "Rosenbrock AD Tests" include("rosenbrock_ad_tests.jl")

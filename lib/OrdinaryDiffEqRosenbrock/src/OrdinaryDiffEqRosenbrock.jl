@@ -9,7 +9,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order, isWmethod, isfsal, _unwrap_val,
     OrdinaryDiffEqRosenbrockAdaptiveAlgorithm,
     OrdinaryDiffEqRosenbrockAlgorithm, generic_solver_docstring,
     initialize!, perform_step!, get_fsalfirstlast,
-    constvalue, only_diagonal_mass_matrix,
+    constvalue, only_diagonal_mass_matrix, BatchTime,
     has_stiff_interpolation, ODEIntegrator,
     _ode_addsteps!,
     DerivativeOrderNotPossibleError, _fixup_ad,
@@ -136,6 +136,7 @@ end
 
 include("algorithms.jl")
 include("alg_utils.jl")
+include("column_derivatives.jl")
 include("rosenbrock_caches.jl")
 include("rosenbrock_tableaus.jl")
 include("interp_func.jl")

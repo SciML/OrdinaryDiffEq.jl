@@ -54,6 +54,7 @@ function alg_cache(
 end
 
 get_fsalfirstlast(cache::Tsit5Cache, u) = (cache.k1, cache.k7)
+OrdinaryDiffEqCore.supports_vector_time(::Tsit5) = true
 
 function alg_cache(
         alg::Tsit5, u, rate_prototype, ::Type{uEltypeNoUnits},
