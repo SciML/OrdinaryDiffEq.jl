@@ -1,6 +1,7 @@
 using DelayDiffEq, DDEProblemLibrary, DiffEqDevTools
 using OrdinaryDiffEqVerner
 using OrdinaryDiffEqTsit5
+using OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NLFunctional, NLAnderson
 using LinearAlgebra
 using Test
@@ -100,4 +101,32 @@ end
     @test_broken sol_scalar.stats.nfpconvfail == sol.stats.nfpconvfail
     @test_broken sol_scalar.t ≈ sol.t
     @test_broken sol_scalar.u ≈ sol[1, :]
+end
+
+# u = t^2, so t - lag(u, p, t) reaches t0 = 1 where u = 1.6, at t = sqrt(1.6)
+@testset "breaking point after a failed fixed-point solve" begin
+    f(u, h, p, t) = 2t + 1.0e-6 * h(p, t - 0.01)
+    prob_bp = DDEProblem(
+        f, 1.0, (p, t) -> 1.0, (1.0, 2.0);
+        dependent_lags = ((u, p, t) -> t - 1 + 0.1 * (1.6 - u),)
+    )
+    alg = MethodOfSteps(Tsit5(); fpsolve = NLFunctional(; max_iter = 1))
+    integrator = init(prob_bp, alg; dt = 0.5, failfactor = 2, abstol = 1.0e-12, reltol = 1.0e-12)
+    solve!(integrator)
+
+    @test integrator.stats.nfpconvfail > 0
+    @test getfield.(integrator.tracked_discontinuities, :t) ≈ [1.0, sqrt(1.6)] atol = 1.0e-6
+end
+
+# A failed Newton solve leaves no stages to search; t - lag(u, p, t) stays below t0 = 1
+@testset "no breaking point after a failed Newton solve" begin
+    lag(u, p, t) = 0.4 + 0.2u
+    f(u, h, p, t) = -10 * (u - t) - 10 * (u - t)^3 + h(p, t - lag(u, p, t))
+    prob_nl = DDEProblem(f, 1.0, (p, t) -> 1.0, (1.0, 1.5); dependent_lags = (lag,))
+    alg = MethodOfSteps(FBDF(; nlsolve = NLNewton(; max_iter = 2)))
+    integrator = init(prob_nl, alg; dt = 0.5, failfactor = 2, abstol = 1.0e-8, reltol = 1.0e-8)
+    solve!(integrator)
+
+    @test integrator.stats.nnonlinconvfail > 0
+    @test getfield.(integrator.tracked_discontinuities, :t) == [1.0]
 end

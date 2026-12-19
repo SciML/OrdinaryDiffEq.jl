@@ -1,5 +1,13 @@
 # accept/reject computed integration step, propose next step, and apply callbacks
 function OrdinaryDiffEqCore.loopfooter!(integrator::DDEIntegrator)
+    dt_trial = integrator.dt
+    # a failed fixed-point iteration leaves the stages of its last iterate, a failed inner
+    # solve leaves none to search
+    has_stages = !integrator.force_stepfail || (
+        integrator.history.isout &&
+            OrdinaryDiffEqNonlinearSolve.nlsolvefail(integrator.fpsolver)
+    )
+
     # apply same logic as in OrdinaryDiffEqCore
     OrdinaryDiffEqCore._loopfooter!(integrator)
 
@@ -8,8 +16,13 @@ function OrdinaryDiffEqCore.loopfooter!(integrator::DDEIntegrator)
         move_back_ode_integrator!(integrator)
 
         # track propagated discontinuities for dependent delays
-        if integrator.opts.adaptive && integrator.iter > 0 && has_dependent_lags(integrator)
+        if has_stages && integrator.opts.adaptive && integrator.iter > 0 &&
+                has_dependent_lags(integrator)
+            # a forced failure has already divided dt by failfactor; search the trial step
+            dt_next = integrator.dt
+            integrator.dt = dt_trial
             track_propagated_discontinuities!(integrator)
+            integrator.dt = dt_next
         end
     end
 
