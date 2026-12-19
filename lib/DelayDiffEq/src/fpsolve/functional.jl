@@ -85,8 +85,8 @@ function compute_step_fixedpoint!(
     (; cache) = fpsolver
     ode_integrator = integrator.integrator
 
-    # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    # The default repeat_step = false lets Newton rebuild its Jacobian after a history update.
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
 
     # compute residuals
     dz = integrator.u .- ode_integrator.u
@@ -116,8 +116,8 @@ function compute_step_fixedpoint!(
     (; dz, atmp) = cache
     ode_integrator = integrator.integrator
 
-    # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    # The default repeat_step = false lets Newton rebuild its Jacobian after a history update.
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
 
     # compute residuals
     @.. dz = integrator.u - ode_integrator.u
