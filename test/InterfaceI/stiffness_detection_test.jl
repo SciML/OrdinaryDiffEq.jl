@@ -1,7 +1,8 @@
 using OrdinaryDiffEq, Test, ADTypes
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 import ODEProblemLibrary: prob_ode_vanderpol
-using ForwardDiff: Dual
+using ForwardDiff: Dual, Tag
+import OrdinaryDiffEqCore
 
 # Create Van der Pol problem with same structure as the new ODEProblemLibrary implementation
 # New implementation uses: u[1] = x, u[2] = y, p[1] = μ
@@ -100,4 +101,17 @@ for (i, prob) in enumerate(probArr)
     @test length(sol.t) < 570
     @test SciMLBase.successful_retcode(sol)
     @test is_switching_fb(sol)
+end
+
+# `constvalue` strips all dual layers from types (#4996)
+@testset "constvalue strips nested dual types" begin
+    for B in (Float32, Float64)
+        D1 = Dual{typeof(Tag(identity, B)), B, 1}
+        D2 = Dual{typeof(Tag(abs, D1)), D1, 1}
+        D3 = Dual{typeof(Tag(sin, D2)), D2, 1}
+        for T in (B, D1, D2, D3), S in (T, Complex{T})
+            @test OrdinaryDiffEqCore.constvalue(S) === B
+            @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
+        end
+    end
 end
