@@ -454,7 +454,7 @@ is_split_W(W) = W isa WOperator && W.J isa AbstractMatrix
 """
     build_nlsolver(alg, [nlalg,] u, uprev, p, t, dt, f, rate_prototype,
                    uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, γ, c, [α,]
-                   iip, verbose) -> AbstractNLSolver
+                   iip, verbose; du0 = nothing) -> AbstractNLSolver
 
 Construct the nonlinear solver used by an implicit integrator algorithm.
 
@@ -476,6 +476,9 @@ Construct the nonlinear solver used by an implicit integrator algorithm.
   - `iip`: `Val(true)` for an in-place problem and `Val(false)` for an
     out-of-place problem.
   - `verbose`: the integrator's differential-equation verbosity configuration.
+  - `du0`: for an in-place DAE, the initial derivative. The linear solver builds its
+    preconditioners with `du0` as the derivative, and a matrix-free Newton matrix is
+    linearized at `(du0, u)` with the first step's coefficient when `dt` is nonzero.
 
 # Returns
 
@@ -510,12 +513,12 @@ function build_nlsolver(
         ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits},
         ::Type{tTypeNoUnits}, γ, c,
-        iip, verbose
+        iip, verbose; kwargs...
     ) where {F, uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits,
-        tTypeNoUnits, γ, c, 1, iip, verbose
+        tTypeNoUnits, γ, c, 1, iip, verbose; kwargs...
     )
 end
 
@@ -524,11 +527,11 @@ function build_nlsolver(
         ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits},
         ::Type{tTypeNoUnits}, γ, c, α,
-        iip, verbose
+        iip, verbose; kwargs...
     ) where {F, uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return build_nlsolver(
         alg, alg.nlsolve, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
-        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose
+        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, iip, verbose; kwargs...
     )
 end
 
@@ -815,7 +818,7 @@ function build_nlsolver(
         f::F, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits},
         γ, c, α,
-        ::Val{true}, verbose
+        ::Val{true}, verbose; du0 = nothing
     ) where {
         F, uEltypeNoUnits, uBottomEltypeNoUnits,
         tTypeNoUnits,
@@ -988,7 +991,9 @@ function build_nlsolver(
                 zero(tstep), true, t, false, precondition, postcondition
             )
         else
-            du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
+            # The `du` that `precs` sees at `init`; `dolinsolve` replaces it with the
+            # integrator's `du` for every new `W`.
+            du = !isdae ? nothing : du0 === nothing ? k : du0
             # The two partial wrappers and the algorithm prepared for them, or `nothing` when
             # the user supplies the Jacobian(s). Prepared before the linear solver is built
             # from a `J` that cannot hold the pattern.
@@ -1011,6 +1016,13 @@ function build_nlsolver(
             else
                 (;)
             end
+            # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
+            matrix_free_dae = isdae && J isa AbstractSciMLOperator
+            # `init` builds `precs`, which may apply `W`, before any Newton iterate exists.
+            if matrix_free_dae && du0 !== nothing
+                cj = iszero(dt) ? nothing : α * inv(γ * dt)
+                update_coefficients!(W, u, p, t; du = du0, cj)
+            end
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,
@@ -1019,8 +1031,9 @@ function build_nlsolver(
                 verbose = verbose.linear_verbosity
             )
 
-            # Build separated DAE Jacobian cache if applicable
-            if isdae
+            # Build separated DAE Jacobian cache if applicable. A matrix-free W never
+            # forms J_u or J_du.
+            if isdae && !matrix_free_dae
                 # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
                 J_du = similar(J)
                 if J_du isa AbstractSparseMatrix

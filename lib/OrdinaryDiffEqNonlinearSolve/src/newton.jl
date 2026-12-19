@@ -802,7 +802,12 @@ end
     end
 
     # update W
-    if W isa Union{WOperator, StaticWOperator}
+    matrix_free_dae = isdae && W isa AbstractSciMLOperator
+    if matrix_free_dae
+        # The matrix-free `dae_jvp_cache` is linearized at this iterate's `(du, u)`;
+        # `_compute_rhs!` left `du` in `ztmp`.
+        update_coefficients!(W, ustep, p, tstep; du = ztmp)
+    elseif W isa Union{WOperator, StaticWOperator}
         update_coefficients!(W, ustep, p, tstep)
     elseif W isa AbstractSciMLOperator
         # logic for generic AbstractSciMLOperator does not yet support partial state updates, so provide full state
@@ -831,6 +836,10 @@ end
             linres.retcode != SciMLBase.ReturnCode.Default
         return convert(eltype(atmp), Inf)
     end
+    # A nonsingular `W` maps a nonzero residual to a nonzero correction.
+    if matrix_free_dae && iszero(dz) && !iszero(b)
+        return convert(eltype(atmp), Inf)
+    end
 
     if SciMLBase.has_stats(integrator)
         integrator.stats.nsolve += 1
@@ -842,7 +851,10 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
+    # The matrix-free DAE `W` takes the current `cj` every stage (see `_calc_W!`), so it is
+    # never stale; `W_γdt` there records only when the preconditioners were last refreshed.
+    !matrix_free_dae && !(W_γdt ≈ γdt) &&
+        (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
