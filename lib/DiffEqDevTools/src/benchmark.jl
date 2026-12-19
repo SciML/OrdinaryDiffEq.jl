@@ -65,8 +65,12 @@ end
 
 function _known_alg_order(alg)
     if nameof(typeof(alg)) === :ARKODE && hasfield(typeof(alg), :order)
-        ord = getfield(alg, :order)
-        ord isa Integer && ord > 0 && return ord
+        has_etable = hasfield(typeof(alg), :etable) && getfield(alg, :etable) !== nothing
+        has_itable = hasfield(typeof(alg), :itable) && getfield(alg, :itable) !== nothing
+        if !has_etable && !has_itable
+            ord = getfield(alg, :order)
+            ord isa Integer && ord > 0 && return ord
+        end
     end
     applicable(SciMLBase.alg_order, alg) || return nothing
     try
@@ -1442,16 +1446,30 @@ function wp_area(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = not
     return _trapezoid(pts)
 end
 
-# Rank key: curves with at least two usable points beat degenerate curves. Among usable
-# curves, rank by mean log10 time across the covered error range plus a smooth penalty
-# for missing tolerance points so a single failed loose tolerance does not let a much
-# slower solver outrank a faster one.
+# Public `:area` rank key: most usable tolerance points first, then lowest mean log10 time
+# across the error range covered. Ranking on the mean rather than the raw area keeps methods
+# that reach a wider range of accuracies from being penalized for it.
 function _wp_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
     pts = _wp_points(wp; error_estimate)
-    length(pts) < 2 && return (1, Inf)
+    length(pts) < 2 && return (-length(pts), Inf)
+    span = pts[end][1] - pts[1][1]
+    span == 0 && return (-length(pts), mean(p[2] for p in pts))
+    return (-length(pts), _trapezoid(pts) / span)
+end
+
+# Report comparison rank key: separates degenerate (0 valid points), single-point (1 valid
+# point), and multi-point curves. Among multi-point curves, penalizes missing tolerances
+# smoothly using `length(wp.times)` (not `wp.N`, which counts setups for stochastic/ensemble
+# benchmarks) so one failed loose tolerance does not let a much slower solver win.
+function _wp_report_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    pts = _wp_points(wp; error_estimate)
+    npts = length(pts)
+    npts == 0 && return (2, Inf)
+    npts == 1 && return (1, pts[1][2])
     span = pts[end][1] - pts[1][1]
     mean_log_time = span == 0 ? mean(p[2] for p in pts) : _trapezoid(pts) / span
-    missing_frac = (wp.N - length(pts)) / max(wp.N, 1)
+    attempted = max(length(wp.times), npts, 1)
+    missing_frac = (attempted - npts) / attempted
     return (0, mean_log_time + 0.5 * missing_frac)
 end
 
@@ -1515,6 +1533,27 @@ function _best_family_indices(
     indices = Int[]
     for tag in family_tags
         append!(indices, _best_indices(wp_set, tag, n, metric; error_estimate))
+    end
+    return sort!(unique!(indices))
+end
+
+function _best_report_indices(
+        wp_set::WorkPrecisionSet, tag::Symbol, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    candidates = findall(wp -> tag in wp.tags, wp_set.wps)
+    isempty(candidates) && return candidates
+    perm = sortperm([_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates])
+    return candidates[perm[1:min(n, length(perm))]]
+end
+
+function _best_report_family_indices(
+        wp_set::WorkPrecisionSet, family_tags, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    indices = Int[]
+    for tag in family_tags
+        append!(indices, _best_report_indices(wp_set, tag, n; error_estimate))
     end
     return sort!(unique!(indices))
 end

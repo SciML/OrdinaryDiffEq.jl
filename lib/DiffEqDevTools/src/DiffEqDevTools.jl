@@ -25,7 +25,7 @@ using Dates: Dates, UTC, now
 import Distributed
 using Printf: @sprintf
 using SHA: sha256
-using Serialization: serialize, deserialize
+using Serialization: Serialization, serialize, deserialize
 import Statistics
 using Statistics: mean, median
 

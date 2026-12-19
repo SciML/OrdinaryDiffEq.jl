@@ -564,3 +564,36 @@ function report_table(
     end
     return tbl
 end
+
+# Preserve readability of format-1 saved reports written before `include_tuning::Bool` was
+# inserted into `NonstiffODE` (between `include_sdc` and `abstols`).
+function Serialization.deserialize(s::Serialization.AbstractSerializer, ::Type{NonstiffODE})
+    coverage = Serialization.deserialize(s)
+    accuracies = Serialization.deserialize(s)
+    outputs = Serialization.deserialize(s)
+    external = Serialization.deserialize(s)
+    include_static = Serialization.deserialize(s)
+    include_simd = Serialization.deserialize(s)
+    include_sdc = Serialization.deserialize(s)
+    next_val = Serialization.deserialize(s)
+    if next_val isa Bool
+        include_tuning = next_val
+        abstols = Serialization.deserialize(s)
+    else
+        include_tuning = false
+        abstols = next_val
+    end
+    reltols = Serialization.deserialize(s)
+    numruns = Serialization.deserialize(s)
+    maxiters = Serialization.deserialize(s)
+    timeout = Serialization.deserialize(s)
+    reference_ids = Serialization.deserialize(s)
+    exclude = Serialization.deserialize(s)
+    extra_setups = Serialization.deserialize(s)
+    return NonstiffODE(
+        coverage, accuracies, outputs, external,
+        include_static, include_simd, include_sdc, include_tuning,
+        abstols, reltols, numruns, maxiters, timeout,
+        reference_ids, exclude, extra_setups,
+    )
+end

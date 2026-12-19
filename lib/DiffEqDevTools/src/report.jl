@@ -188,8 +188,8 @@ function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
         primary_set = _subset_wps(wp_set, primary_indices; error_estimate = spec.error_estimate)
         fams = _auto_detect_families(primary_set)
         isempty(fams) && return _subset_wps(wp_set, Int[]; error_estimate = spec.error_estimate)
-        best_local = _best_family_indices(
-            primary_set, fams, spec.best_n, :area; error_estimate = spec.error_estimate
+        best_local = _best_report_family_indices(
+            primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
         )
         best = [primary_indices[i] for i in best_local]
         ref_indices = spec.reference_tags === nothing ? Int[] :
@@ -205,10 +205,11 @@ function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
             wp_set, sort!(union(indices, ref_indices)); error_estimate = spec.error_estimate
         )
     elseif spec.kind === :tags && spec.tags !== nothing
+        main_tags = _as_tags(spec.tags)
         ref_tags = spec.reference_tags === nothing ? nothing : _as_tags(spec.reference_tags)
-        indices = findall(wp -> _has_any_tag(wp, _as_tags(spec.tags)) && :tuning ∉ wp.tags, wp_set.wps)
+        indices = findall(wp -> _has_all_tags(wp, main_tags) && :tuning ∉ wp.tags, wp_set.wps)
         ref_indices = ref_tags === nothing ? Int[] :
-            findall(wp -> _has_any_tag(wp, ref_tags) && :static ∉ wp.tags, wp_set.wps)
+            findall(wp -> _has_all_tags(wp, ref_tags) && :static ∉ wp.tags, wp_set.wps)
         return _subset_wps(
             wp_set, sort!(union(indices, ref_indices)); error_estimate = spec.error_estimate
         )

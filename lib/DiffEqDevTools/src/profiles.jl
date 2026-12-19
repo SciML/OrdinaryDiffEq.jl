@@ -43,6 +43,7 @@ _profile_domain(::AbstractBenchmarkProfile) = :ode
         exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
 
 Declarative benchmark profile for non-stiff initial-value ODE problems.
+Tuning variants enabled by `include_tuning` run on the `:endpoint` lane only.
 """
 struct NonstiffODE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -488,7 +489,7 @@ function _build_plot_plan(
         tuning_fams = Symbol[]
         for s in lane.setups
             stags = get(s, :tags, Symbol[])
-            all_tags = vcat(auto_tags(s[:alg]), stags)
+            all_tags = _combined_tags(s[:alg], stags, get(s, :auto_tags, true))
             if :tuning in stags
                 for t in all_tags
                     tag_kind(t) === :family && t ∉ tuning_fams && push!(tuning_fams, t)
@@ -505,6 +506,7 @@ function _build_plot_plan(
         errs = all_error_estimates ? lane.error_estimates : [lane.default_error_estimate]
         lane_lbl = _lane_label(lane.name)
         for err in errs
+            before_count = length(specs)
             suffix = length(errs) > 1 ? "_$(err)" : ""
             lane_tag = length(lanes) > 1 ? "$(lane.name)_" : ""
             if include_all
@@ -601,6 +603,22 @@ function _build_plot_plan(
                         fam,
                         nothing,
                         nothing,
+                        best_n,
+                    ),
+                )
+            end
+            if length(specs) == before_count && !isempty(lane.setups)
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane_tag)all$(suffix)",
+                        "$(lane_lbl): All Methods ($(err))",
+                        lane.name,
+                        :all,
+                        err,
+                        nothing,
+                        nothing,
+                        ref_tags,
                         best_n,
                     ),
                 )
@@ -713,6 +731,13 @@ without executing any solves. When the `:dense` output lane is requested, every 
 reference used by a dense-lane setup must support continuous interpolation (`dense = true`),
 even when the problem also provides an analytic solution; omitted (`nothing`) per-problem
 entries are permitted only for problems that define an analytic solution.
+
+Generated `best_of_families` report views rank curves using coverage-penalized mean log₁₀
+time (`_wp_report_rank`, counting attempted tolerances via `length(wp.times)`), whereas public
+[`best_by_tag`](@ref) and [`best_of_families`](@ref) preserve count-first `:area` ordering.
+By default (`include_all = false`), the combined `"all"` view is omitted for classified
+lanes, while a fallback `"all"` view is still emitted when no other plot view applies (for
+example, custom-only lanes with `:auto_tags => false`).
 """
 function benchmark_plan(
         prob,
@@ -803,7 +828,9 @@ function benchmark_plan(
         will_run_dense = want_dense && (run_primary_dense || run_static_dense)
 
         if !will_run_ep && !will_run_dense
-            skip_reason = if !run_primary && !run_static
+            skip_reason = if is_tuning && !want_endpoint
+                "endpoint-only tuning specification skipped: profile does not request :endpoint lane"
+            elseif !run_primary && !run_static
                 if (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
                         (primary_has_mm || static_has_mm)
                     "$(spec.name) does not support non-identity mass matrices"

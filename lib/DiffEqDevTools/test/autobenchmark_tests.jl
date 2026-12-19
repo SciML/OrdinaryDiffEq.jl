@@ -10,8 +10,11 @@ import OrdinaryDiffEqSDC
 module _MockSundials
     struct ARKODE
         order::Int
+        etable::Any
+        itable::Any
     end
 end
+SciMLBase.alg_order(::_MockSundials.ARKODE) = 5
 
 ENV["GKSwstype"] = "100"
 
@@ -1098,10 +1101,11 @@ end
     dense_errs = unique(s.error_estimate for s in plan_opt_in.plot_plan.specs if s.lane === :dense_output)
     @test Set(dense_errs) == Set([:final, :l2, :L2])
 
-    # 3. _wp_rank smooth penalty: fast 7/8 beats 30x slower 8/8; 1-point curve still loses
+    # 3. _wp_report_rank smooth penalty: fast 7/8 beats 30x slower 8/8; 1-point beats 0-point
     ts_fast = [1.0e-5, 2.0e-5, 3.0e-5, 4.0e-5, 5.0e-5, 6.0e-5, 7.0e-5, NaN]
     ts_slow = fill(3.0e-4, 8)
-    ts_degen = [1.0e-6; fill(NaN, 7)]
+    ts_degen1 = [1.0e-6; fill(NaN, 7)]
+    ts_degen0 = fill(NaN, 8)
     errs = 10.0 .^ range(-3, -10; length = 8)
     abs_t = fill(1.0e-6, 8)
     wp_fast = WorkPrecision(
@@ -1112,25 +1116,37 @@ end
         prob, abs_t, abs_t, (final = errs,), ts_slow, nothing,
         nothing, "Slow8of8", :final, 8, [:extrapolation]
     )
-    wp_degen = WorkPrecision(
-        prob, abs_t, abs_t, (final = errs,), ts_degen, nothing,
+    wp_degen1 = WorkPrecision(
+        prob, abs_t, abs_t, (final = errs,), ts_degen1, nothing,
         nothing, "Degen1of8", :final, 8, [:extrapolation]
     )
-    @test DiffEqDevTools._wp_rank(wp_fast) < DiffEqDevTools._wp_rank(wp_slow)
-    @test DiffEqDevTools._wp_rank(wp_slow) < DiffEqDevTools._wp_rank(wp_degen)
+    wp_degen0 = WorkPrecision(
+        prob, abs_t, abs_t, (final = errs,), ts_degen0, nothing,
+        nothing, "Degen0of8", :final, 8, [:extrapolation]
+    )
+    @test DiffEqDevTools._wp_report_rank(wp_fast) < DiffEqDevTools._wp_report_rank(wp_slow)
+    @test DiffEqDevTools._wp_report_rank(wp_slow) < DiffEqDevTools._wp_report_rank(wp_degen1)
+    @test DiffEqDevTools._wp_report_rank(wp_degen1) < DiffEqDevTools._wp_report_rank(wp_degen0)
 
-    # 4. _combined_tags resolves explicit/implicit and order_* conflicts
-    fake_alg = OrdinaryDiffEqSDC.SDC(sweeper = OrdinaryDiffEqSDC.SDCSweeper.FE, num_nodes = 4, num_sweeps = 4)
-    @test !OrdinaryDiffEqCore.isimplicit(fake_alg)
-    @test OrdinaryDiffEqCore.isimplicit(OrdinaryDiffEqSDC.SDC(sweeper = OrdinaryDiffEqSDC.SDCSweeper.BE, num_nodes = 4, num_sweeps = 4))
-    merged_sdc = DiffEqDevTools._combined_tags(fake_alg, [:explicit, :order_5], true)
-    @test :explicit in merged_sdc
-    @test :implicit ∉ merged_sdc
-    @test :order_5 in merged_sdc
-    @test count(t -> startswith(string(t), "order_"), merged_sdc) == 1
+    # 4. _combined_tags resolves explicit/implicit and order_* conflicts even when overriding implicit BE
+    fe_alg = OrdinaryDiffEqSDC.SDC(sweeper = OrdinaryDiffEqSDC.SDCSweeper.FE, num_nodes = 4, num_sweeps = 4)
+    be_alg = OrdinaryDiffEqSDC.SDC(sweeper = OrdinaryDiffEqSDC.SDCSweeper.BE, num_nodes = 4, num_sweeps = 4)
+    @test !OrdinaryDiffEqCore.isimplicit(fe_alg)
+    @test OrdinaryDiffEqCore.isimplicit(be_alg)
+    @test :implicit in auto_tags(be_alg)
+    be_auto_orders = filter(t -> startswith(string(t), "order_"), auto_tags(be_alg))
+    @test !isempty(be_auto_orders)
+    override_order = :order_7 in be_auto_orders ? :order_9 : :order_7
+    merged_be = DiffEqDevTools._combined_tags(be_alg, [:explicit, override_order], true)
+    @test :explicit in merged_be
+    @test :implicit ∉ merged_be
+    @test override_order in merged_be
+    @test filter(t -> startswith(string(t), "order_"), merged_be) == [override_order]
 
-    # Mock ARKODE explicit order override in _known_alg_order
-    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(6)) == 6
+    # Mock ARKODE order override respects explicit/implicit tableaux
+    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(6, nothing, nothing)) == 6
+    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(4, :DORMAND_PRINCE_7_4_5, nothing)) == 5
+    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(4, nothing, :IMPLICIT_TABLE)) == 5
 
     # 5. PlotSpec variant tags, tuning lane isolation, static :reference stripping, and plot(spec => subset)
     @test tag_kind(:tuning) === :variant
@@ -1187,8 +1203,9 @@ end
     ext_view = only(filter(v -> v.first.kind === :family && v.first.family === :extrapolation, views_ep))
     @test all(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, ext_view.second.wps)
     plt_ext = plot(ext_view)
-    @test plt_ext[:plot_title] !== nothing || plt_ext[1][:title] == ext_view.first.title
+    @test plt_ext[1][:title] == ext_view.first.title
     @test plt_ext[:size][1] >= 880
+    @test any(s -> s[:linestyle] == :dash, plt_ext.series_list)
     bof_view = only(filter(v -> v.first.kind === :best_of_families, views_ep))
     @test all(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, bof_view.second.wps)
     tune_view = only(filter(v -> v.first.kind === :tuning && v.first.family === :extrapolation, views_ep))
@@ -1197,4 +1214,50 @@ end
     static_view = only(filter(v -> v.first.kind === :static_comparison, views_ep))
     @test any(wp -> :static in wp.tags, static_view.second.wps)
     @test any(wp -> :static ∉ wp.tags, static_view.second.wps)
+
+    # 6. Multi-tag :tags PlotSpec preserves intersection semantics & custom-only lane emits fallback :all
+    custom_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "blue", :tags => [:blue], :auto_tags => false),
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "red", :tags => [:red], :auto_tags => false),
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "both", :tags => [:blue, :red], :auto_tags => false),
+        ],
+    )
+    custom_rep = autobenchmark(
+        prob, custom_prof;
+        catalog = AlgorithmCatalog(AlgorithmSpec[]),
+        env = @__MODULE__,
+        problem_name = "CustomOnly",
+        verbose = None(),
+    )
+    fallback_views = plot_views(custom_rep)
+    @test length(fallback_views) == 1
+    @test fallback_views[1].first.kind === :all
+    @test Set(fallback_views[1].second.names) == Set(["blue", "red", "both"])
+
+    inter_spec = PlotSpec("inter", "both", :endpoint, :tags, :final, nothing, [:blue, :red], nothing, 1)
+    @test plot_views(custom_rep; plot_plan = PlotPlan([inter_spec]))[1].second.names == ["both"]
+    ref_inter_spec = PlotSpec("rinter", "both ref", :endpoint, :tags, :final, nothing, [:none], [:blue, :red], 1)
+    @test plot_views(custom_rep; plot_plan = PlotPlan([ref_inter_spec]))[1].second.names == ["both"]
+
+    # 7. Dense-only comprehensive profile skips tuning with endpoint-only reason (no false mass-matrix error)
+    p_dense_only = NonstiffODE(
+        coverage = :comprehensive,
+        outputs = (:dense,),
+        external = :none,
+        abstols = [1.0e-4],
+        reltols = [1.0e-4],
+        numruns = 1,
+    )
+    plan_do = benchmark_plan(prob_iip, p_dense_only; reference = sol_iip, env = @__MODULE__, problem_name = "DenseOnlyTuning")
+    tune_skips = filter(d -> occursin("serial", lowercase(d.name)) || occursin("romberg", lowercase(d.name)), plan_do.skipped)
+    @test !isempty(tune_skips)
+    @test all(d -> occursin("endpoint-only tuning", d.reason), tune_skips)
+    @test all(d -> !occursin("mass_matrix", d.reason) && !occursin("mass matrix", d.reason), tune_skips)
 end
