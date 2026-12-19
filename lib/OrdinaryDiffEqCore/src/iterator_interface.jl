@@ -2,6 +2,7 @@
 function _step!(integrator)
     if integrator.opts.advance_to_tstop
         while integrator.tdir * integrator.t < first(integrator.opts.tstops)
+            handle_pending_initdt!(integrator)
             loopheader!(integrator)
             (integrator.do_error_check && check_error!(integrator) != ReturnCode.Success) &&
                 return integrator.sol.retcode
@@ -9,6 +10,7 @@ function _step!(integrator)
             _loopfooter!(integrator)
         end
     else
+        handle_pending_initdt!(integrator)
         loopheader!(integrator)
         (integrator.do_error_check && check_error!(integrator) != ReturnCode.Success) &&
             return integrator.sol.retcode
