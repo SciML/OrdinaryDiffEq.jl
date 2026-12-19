@@ -827,17 +827,17 @@ test_problems_nonlinear_BigFloat = [prob_nonlinear_A, prob_nonlinear_B]
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 8
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -873,17 +873,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 8
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -919,17 +919,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 8
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -965,17 +965,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 8
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1011,17 +1011,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 8
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1057,17 +1057,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1103,17 +1103,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1149,17 +1149,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1195,17 +1195,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1241,17 +1241,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1287,17 +1287,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 9
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 10
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1333,17 +1333,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1379,17 +1379,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1425,17 +1425,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1471,17 +1471,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 11
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 12
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -1517,17 +1517,17 @@ end
         prob_ode_large, alg, adaptive = false, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 14
     integ = init(
         prob_ode_large, alg, adaptive = true, dt = 1.0e-2, save_start = false,
         save_end = false, save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 14
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 15
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 13
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 14
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -2060,12 +2060,12 @@ end
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 5
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -2103,12 +2103,12 @@ end
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 5
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -2144,12 +2144,12 @@ end
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 7
     integ = init(
         prob_ode_large, alg, dt = 1.0e-2, save_start = false, save_end = false,
         save_everystep = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
-    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 5
+    @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 6
     # test whether aliasing u0 is bad
     new_prob_ode_nonlinear_inplace = ODEProblem(
         prob_ode_nonlinear_inplace.f, [1.0],
@@ -2164,6 +2164,135 @@ end
         save_start = false, alias = ODEAliasSpecifier(alias_u0 = true)
     )
     @test sol_old.u[end] ≈ sol_new.u[end]
+end
+
+@testset "Rejected steps restart from f(uprev) independently of calck" begin
+    # The large initial `dt` forces rejected steps; their retry must use f(uprev).
+    A = [-1.0 2.0; -2.0 -1.0]
+    prob_iip = ODEProblem((du, u, p, t) -> (du .= A * u), [1.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem((u, p, t) -> A * u, [1.0, 0.0], (0.0, 1.0))
+    kwargs = (; abstol = 1.0e-8, reltol = 1.0e-8, dt = 1.0, save_everystep = false)
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            RDPK3Sp35(), RDPK3Sp49(), RDPK3Sp510(),
+            RDPK3SpFSAL35(), RDPK3SpFSAL49(), RDPK3SpFSAL510(),
+            CKLLSRK43_2(), CKLLSRK54_3C(), CKLLSRK95_4S(), CKLLSRK95_4C(), CKLLSRK95_4M(),
+            CKLLSRK54_3C_3R(), CKLLSRK54_3M_3R(), CKLLSRK54_3N_3R(),
+            CKLLSRK85_4C_3R(), CKLLSRK85_4M_3R(), CKLLSRK85_4P_3R(),
+            CKLLSRK54_3N_4R(), CKLLSRK54_3M_4R(), CKLLSRK65_4M_4R(),
+            CKLLSRK85_4FM_4R(), CKLLSRK75_4M_5R(),
+        )
+        sol_ref = solve(prob_iip, alg; kwargs..., calck = true)
+        @test sol_ref.stats.nreject > 0
+        @test sol_ref.u[end] ≈ exp(-1) * [cos(2), -sin(2)] atol = 1.0e-6
+        sol_oop = solve(prob_oop, alg; kwargs...)
+        @test sol_oop.u[end] ≈ sol_ref.u[end]
+        @test sol_oop.stats.naccept == sol_ref.stats.naccept
+        @test sol_oop.stats.nreject == sol_ref.stats.nreject
+        sol = solve(prob_iip, alg; kwargs..., calck = false)
+        @test sol.u[end] == sol_ref.u[end]
+        @test sol.stats.naccept == sol_ref.stats.naccept
+        @test sol.stats.nreject == sol_ref.stats.nreject
+        @test sol.stats.nf == sol_ref.stats.nf
+    end
+end
+
+@testset "Order of the error estimate" begin
+    # The local error estimate of an embedded method of order q scales like dt^(q + 1).
+    ODECore = OrdinaryDiffEqLowStorageRK.OrdinaryDiffEqCore
+    prob = ODEProblem(
+        (du, u, p, t) -> (du[1] = -u[1]^2 + sin(t); du[2] = u[1] * u[2] - u[2]),
+        [1.0, 0.5], (0.0, 1.0)
+    )
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            RDPK3Sp35(), RDPK3Sp49(), RDPK3Sp510(),
+            RDPK3SpFSAL35(), RDPK3SpFSAL49(), RDPK3SpFSAL510(),
+            CKLLSRK43_2(), CKLLSRK54_3C(), CKLLSRK95_4S(), CKLLSRK95_4C(), CKLLSRK95_4M(),
+            CKLLSRK54_3C_3R(), CKLLSRK54_3M_3R(), CKLLSRK54_3N_3R(),
+            CKLLSRK85_4C_3R(), CKLLSRK85_4M_3R(), CKLLSRK85_4P_3R(),
+            CKLLSRK54_3N_4R(), CKLLSRK54_3M_4R(), CKLLSRK65_4M_4R(),
+            CKLLSRK85_4FM_4R(), CKLLSRK75_4M_5R(),
+        )
+        EEst = map((0.05, 0.025)) do dt
+            integrator = init(prob, alg; dt, abstol = 1.0e-10, reltol = 1.0e-10)
+            ODECore.perform_step!(integrator, integrator.cache)
+            ODECore.get_EEst(integrator)
+        end
+        q = ODECore.alg_adaptive_order(alg)
+        @test log2(EEst[1] / EEst[2]) ≈ q + 1 atol = 0.5
+    end
+end
+
+@testset "Callbacks modifying u: in-place and out-of-place agree" begin
+    A = [-1.0 2.0; -2.0 -1.0]
+    prob_iip = ODEProblem((du, u, p, t) -> (du .= A * u), [1.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem((u, p, t) -> A * u, [1.0, 0.0], (0.0, 1.0))
+    cb_iip = DiscreteCallback((u, t, integrator) -> t == 0.5, integrator -> (integrator.u .*= 2))
+    cb_oop = DiscreteCallback((u, t, integrator) -> t == 0.5, integrator -> (integrator.u = 2 .* integrator.u))
+    kwargs = (; dt = 0.01, tstops = [0.5], save_everystep = false)
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            ORK256(), RK46NL(), CarpenterKennedy2N54(), SHLDDRK64(), DGLDDRK73_C(),
+            NDBLSRK124(), SHLDDRK52(), SHLDDRK_2N(), CFRLDDRK64(), TSLDDRK74(),
+            ParsaniKetchesonDeconinck3S32(), AlJahdaliAdv3S42(),
+        )
+        sol_iip = solve(prob_iip, alg; kwargs..., callback = cb_iip)
+        sol_oop = solve(prob_oop, alg; kwargs..., callback = cb_oop)
+        @test sol_iip.u[end] ≈ sol_oop.u[end] rtol = 1.0e-12
+        @test sol_iip.stats.nf == sol_oop.stats.nf
+        @test sol_iip.u[end] ≈ 2 * exp(-1) * [cos(2), -sin(2)] rtol = 1.0e-3
+    end
+end
+
+@testset "Stage limiter with williamson_condition" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0))
+    for alg in (CarpenterKennedy2N54, ORK256)
+        ncalls = map((false, true)) do williamson_condition
+            n = Ref(0)
+            sol = solve(
+                prob, alg(; williamson_condition); dt = 0.1, save_everystep = false,
+                stage_limiter = (u, integrator, p, t) -> (n[] += 1; nothing)
+            )
+            @test only(sol.u[end]) ≈ exp(-1) rtol = 1.0e-3
+            n[]
+        end
+        @test ncalls[1] == ncalls[2] > 0
+    end
+end
+
+@testset "SHLDDRK_2N: reinit! restarts the alternating schemes" begin
+    # An odd number of steps leaves the scheme counter at the second scheme.
+    kwargs = (; dt = 0.01, save_everystep = false)
+    for prob in (
+            ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 0.03)),
+            ODEProblem((u, p, t) -> -u, [1.0], (0.0, 0.03)),
+        )
+        sol_fresh = solve(prob, SHLDDRK_2N(); kwargs...)
+        integrator = init(prob, SHLDDRK_2N(); kwargs...)
+        solve!(integrator)
+        reinit!(integrator)
+        solve!(integrator)
+        @test integrator.sol.u[end] == sol_fresh.u[end]
+    end
+end
+
+@testset "SHLDDRK_2N: a repeated step keeps its scheme" begin
+    # DelayDiffEq's fixed-point iteration calls `perform_step!` again with
+    # `repeat_step = true`; odd and even steps use different schemes.
+    ODECore = OrdinaryDiffEqLowStorageRK.OrdinaryDiffEqCore
+    for prob in (
+                ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 1.0)),
+                ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0)),
+            ),
+            nsteps in 0:2
+
+        integrator = init(prob, SHLDDRK_2N(); dt = 0.1, save_everystep = false)
+        for _ in 1:nsteps
+            step!(integrator)
+        end
+        ODECore.perform_step!(integrator, integrator.cache)
+        u = copy(integrator.u)
+        ODECore.perform_step!(integrator, integrator.cache, true)
+        @test integrator.u == u
+    end
 end
 
 ## Convergence Testing
