@@ -42,8 +42,10 @@ p0 = Reactant.to_rarray(Float32[-1])
     @test Array(maxiters_sol.u[end]) == Float32[1, 2]
 end
 
-implicit_solver = CompiledODESolve(f, Rosenbrock23(), (;))
-@test_throws ArgumentError Reactant.@jit implicit_solver(u0, p0)
+fixed_implicit_solver = CompiledODESolve(
+    f, Rosenbrock23(), (; adaptive = false, dt = 0.1f0)
+)
+@test_throws ArgumentError Reactant.@jit fixed_implicit_solver(u0, p0)
 fixed_solver_without_dt = CompiledODESolve(f, Tsit5(), (; adaptive = false))
 @test_throws ArgumentError Reactant.@jit fixed_solver_without_dt(u0, p0)
 
@@ -397,3 +399,5 @@ end
 end
 
 include("adams_history.jl")
+
+include("implicit_tests.jl")

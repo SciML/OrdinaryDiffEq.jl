@@ -84,9 +84,9 @@ function _reactant_nlsolve!(nlsolver, integrator, cache, repeat_step)
     ReactantCore.@trace track_numbers = false while !done & (iter < maxiters)
         iter, ndz, ndzprev, prev_θ, θ_saved, η, converged, done =
             _reactant_nlsolve_step!(
-                integrator, γW_val, κ_val, check_div′,
-                iter, ndz, ndzprev, prev_θ, θ_saved, η, zold, converged, done
-            )
+            integrator, γW_val, κ_val, check_div′,
+            iter, ndz, ndzprev, prev_θ, θ_saved, η, zold, converged, done
+        )
     end
 
     nl = integrator.cache.nlsolver

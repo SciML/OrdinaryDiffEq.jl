@@ -440,7 +440,13 @@ function modify_dt_for_tstops!(integrator)
             integrator.dt = integrator.tdir * step
         elseif integrator.dtchangeable
             zero_dt = iszero(integrator.dtcache)
-            if integrator.force_stepfail
+            if ReactantCore.within_compile()
+                original_dt = ifelse(zero_dt, distance_to_tstop, abs(integrator.dtcache))
+                step, step_is_tstop = step_to_tstop(original_dt, distance_to_tstop, tstop_tol)
+                fail_dt = ifelse(zero_dt, integrator.tdir * distance_to_tstop, integrator.dt)
+                integrator.dt = ifelse(integrator.force_stepfail, fail_dt, integrator.tdir * step)
+                is_tstop = ifelse(integrator.force_stepfail, zero_dt, step_is_tstop)
+            elseif integrator.force_stepfail
                 integrator.dt = ifelse(
                     zero_dt, integrator.tdir * distance_to_tstop, integrator.dt
                 )

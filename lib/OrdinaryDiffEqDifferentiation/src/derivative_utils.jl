@@ -204,33 +204,33 @@ function _calc_tderivative!(alg, integrator, cache, dtd1, repeat_step)
                 if ReactantCore.within_compile()
                     reactant_tgrad!(linsolve_tmp, dT, tf, t)
                 else
-                autodiff_alg = gpu_safe_autodiff(ADTypes.dense_ad(alg_autodiff(alg)), u)
+                    autodiff_alg = gpu_safe_autodiff(ADTypes.dense_ad(alg_autodiff(alg)), u)
 
-                # Convert t to eltype(dT) if using ForwardDiff, to make FunctionWrappers work
-                t = autodiff_alg isa AutoForwardDiff ? convert(eltype(dT), t) : t
+                    # Convert t to eltype(dT) if using ForwardDiff, to make FunctionWrappers work
+                    t = autodiff_alg isa AutoForwardDiff ? convert(eltype(dT), t) : t
 
-                grad_config_tup = cache.grad_config
+                    grad_config_tup = cache.grad_config
 
-                if autodiff_alg isa AutoFiniteDiff
-                    grad_config = diffdir(integrator) > 0 ? grad_config_tup[1] :
-                        grad_config_tup[2]
-                else
-                    grad_config = grad_config_tup[1]
-                end
-
-                if integrator.iter == 1
-                    try
-                        DI.derivative!(
-                            tf, linsolve_tmp, dT, grad_config, autodiff_alg, t
-                        )
-                    catch e
-                        throw(FirstAutodiffTgradError(e))
+                    if autodiff_alg isa AutoFiniteDiff
+                        grad_config = diffdir(integrator) > 0 ? grad_config_tup[1] :
+                            grad_config_tup[2]
+                    else
+                        grad_config = grad_config_tup[1]
                     end
-                else
-                    DI.derivative!(tf, linsolve_tmp, dT, grad_config, autodiff_alg, t)
-                end
 
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+                    if integrator.iter == 1
+                        try
+                            DI.derivative!(
+                                tf, linsolve_tmp, dT, grad_config, autodiff_alg, t
+                            )
+                        catch e
+                            throw(FirstAutodiffTgradError(e))
+                        end
+                    else
+                        DI.derivative!(tf, linsolve_tmp, dT, grad_config, autodiff_alg, t)
+                    end
+
+                    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                 end
             end
         end
