@@ -8,15 +8,23 @@
     """
     - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and Polyester to the active project, run `import FastBroadcast` and `using Polyester`, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
     """,
     """
     stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
     step_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    thread = Serial(),
     """
 )
 Base.@kwdef struct Euler{StageLimiter, StepLimiter} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
+    thread::Union{Serial, Threaded} = Serial()
+end
+
+Euler(stage_limiter!, step_limiter!) = Euler(stage_limiter!, step_limiter!, Serial())
+function Euler{S, L}(stage_limiter!, step_limiter!) where {S, L}
+    return Euler{S, L}(stage_limiter!, step_limiter!, Serial())
 end
 
 @doc generic_solver_docstring(
