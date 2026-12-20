@@ -170,17 +170,24 @@ end
         end
         return nothing
     end
+    function oscillator(u, p, t)
+        du = similar(u)
+        oscillator!(du, u, p, t)
+        return du
+    end
     p = Float16(500)
     tfinal = 0.04f0
-    u0 = repeat(Float16[1, 0.2], 64)
-    prob = ODEProblem(oscillator!, u0, (0.0f0, tfinal), p)
-    sol = solve(
-        prob, AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()));
-        dt = 0.002f0, abstol = Float16(0.001), reltol = Float16(0.001)
-    )
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.stats.njacs == 0
     θ = Float32(p) * Float32(tfinal)
-    expected = repeat(Float16[cos(θ) - 0.2sin(θ), sin(θ) + 0.2cos(θ)], 64)
-    @test maximum(abs, Float32.(sol.u[end]) .- Float32.(expected)) < 0.1
+    for (f, n) in ((oscillator!, 1), (oscillator, 64))
+        u0 = repeat(Float16[1, 0.2], n)
+        prob = ODEProblem(f, u0, (0.0f0, tfinal), p)
+        sol = solve(
+            prob, AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()));
+            dt = 0.002f0, abstol = Float16(0.001), reltol = Float16(0.001)
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.njacs == 0
+        expected = repeat(Float16[cos(θ) - 0.2sin(θ), sin(θ) + 0.2cos(θ)], n)
+        @test maximum(abs, Float32.(sol.u[end]) .- Float32.(expected)) < 0.1
+    end
 end
