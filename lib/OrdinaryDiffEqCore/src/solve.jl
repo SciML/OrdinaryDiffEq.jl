@@ -602,11 +602,7 @@ Base.@constprop :aggressive function _ode_init(
         throw(ArgumentError("alias kwarg must be an ODEAliasSpecifier"))
     end
 
-    if isnothing(alias.alias_f) || alias.alias_f
-        f = prob.f
-    else
-        f = deepcopy(prob.f)
-    end
+    f = alias.alias_f === false ? deepcopy(prob.f) : prob.f
 
     if isnothing(alias.alias_p) || alias.alias_p
         p = prob.p
@@ -1041,6 +1037,16 @@ Base.@constprop :aggressive function _ode_init(
     # `integrator.EEst = oneunit(EEstT)`).
     set_EEst!(controller_cache, EEst)
 
+    # Keep the integrator field concrete for forward-over-reverse AD. Only
+    # providers whose initialization can change clock storage need a cache.
+    # The numerical buffers themselves are allocated on the first restart.
+    restart_buffers = if (
+            isdae || SciMLBase.has_initializeprob(prob.f) ||
+                prob isa SciMLBase.ImplicitDiscreteProblem
+        ) && may_have_discrete_storage(sol, p, tspan)
+        RestartBuffers(uType[], Array[], 0)
+    end
+
     integrator = ODEIntegrator{
         typeof(_alg), isinplace(prob), uType, typeof(du),
         tType, typeof(p), typeof(eigen_est),
@@ -1051,7 +1057,7 @@ Base.@constprop :aggressive function _ode_init(
         typeof(initializealg), typeof(differential_vars),
         typeof(controller_cache), typeof(_rng),
         typeof(W), typeof(P), typeof(sqdt),
-        typeof(noise), typeof(c), typeof(rate_constants),
+        typeof(noise), typeof(c), typeof(rate_constants), typeof(restart_buffers),
     }(
         sol, u, du, k, t, tType(_dt), f, p,
         uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
@@ -1073,7 +1079,7 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants
+        noise, c, rate_constants, restart_buffers
     )
 
     _despecialize_callbacks!(integrator)
@@ -1601,10 +1607,97 @@ function initialize_callbacks!(integrator, initialize_save = true)
     # reset this as it is now handled so the integrators should proceed as normal
     integrator.derivative_discontinuity = false
 
-    return if initialize_save &&
-            (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
-        SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+    return save_initial_discretes!(integrator, initialize_save)
+end
+
+# A collection may accept more indices than it returns from eachindex.
+# In particular a named tuple has both field names and positional indices.
+has_clock_partition(collection, idx) = idx in eachindex(collection)
+has_clock_partition(collection::NamedTuple, idx) = idx isa Union{Int, Symbol} && haskey(collection, idx)
+has_clock_partition(collection::AbstractArray, idx) = idx isa Union{Integer, CartesianIndex} && checkbounds(Bool, collection, idx)
+
+# The callback set survives reinit!, but its clock partitions may be inactive
+# on the new span. Check before projecting a saved subsystem, including saves
+# from events and finalizers.
+function save_callback_partitions!(integ, partitions, skip_duplicates; phase = :event)
+    isempty(partitions) && return
+    sol = SciMLBase.get_sol(integ)
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return
+    for idx in partitions
+        has_clock_partition(parent(sol.discretes), idx) || continue
+        can_save_discrete(sol.discretes[idx], integ, phase) || continue
+        SciMLBase.save_discretes!(integ, idx; skip_duplicates)
     end
+    return nothing
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::Union{ContinuousCallback, SciMLBase.DiscreteCallback};
+        skip_duplicates = false
+    )
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates)
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::VectorContinuousCallback, i; skip_duplicates = false
+    )
+    isempty(cb.saved_clock_partitions) && return
+    return save_callback_partitions!(integ, cb.saved_clock_partitions[i], skip_duplicates)
+end
+
+function can_save_discrete(partition, integ, phase)
+    times = current_time(partition)
+    times isa AbstractRange || return true
+    # SciMLBase validates explicit event saves on an active schedule, including
+    # duplicate suppression and rounding. An empty schedule has no active tick.
+    phase === :event && return !isempty(times)
+    i = length(state_values(partition)) + 1
+    i <= length(times) || return false
+    tick = times[i]
+    # Automatic boundary saves must leave a future tick for the event.
+    t = integ.t
+    tick ≈ t || return false
+    scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
+    (integ.tdir > 0 ? scheduled <= t : scheduled >= t) && return true
+    # A decimal start can round one representable time short of the first
+    # tick. Only initialization may publish it, and only if a stop (including
+    # the end time) does not already own it. At coarse precision a single
+    # representable step can span half a clock period or more.
+    phase === :initialize && i == 1 && t isa AbstractFloat || return false
+    scheduled == nextfloat(t, Int(integ.tdir)) || return false
+    2 * abs(scheduled - t) < abs(step(times)) || return false
+    return isempty(integ.opts.tstops) || first(integ.opts.tstops) != integ.tdir * scheduled
+end
+
+# Apply the boundary rule at the two automatic save sites. Explicit event
+# saves can also request duplicate suppression, including vector events.
+const ClockCallback = Union{ContinuousCallback, VectorContinuousCallback, SciMLBase.DiscreteCallback}
+
+function save_boundary_discretes!(integ, cb, skip_duplicates, phase)
+    if cb isa VectorContinuousCallback
+        for partitions in cb.saved_clock_partitions
+            save_callback_partitions!(integ, partitions, true; phase)
+        end
+        return nothing
+    end
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates; phase)
+end
+
+function SciMLBase.save_discretes_if_enabled!(integ::ODEIntegrator, cb::ClockCallback; skip_duplicates = false)
+    cb.save_positions[2] && cb.initialize_save_discretes || return
+    return save_boundary_discretes!(integ, cb, skip_duplicates, :initialize)
+end
+
+function SciMLBase.save_final_discretes!(integ::ODEIntegrator, cb::ClockCallback)
+    cb.finalize === _DEFAULT_CALLBACK_HOOKS.finalize && return
+    cb.save_positions[2] || return
+    return save_boundary_discretes!(integ, cb, true, :finalize)
+end
+
+function save_initial_discretes!(integrator, initialize_save)
+    initialize_save || return
+    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return
+    return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
 end
 
 function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
