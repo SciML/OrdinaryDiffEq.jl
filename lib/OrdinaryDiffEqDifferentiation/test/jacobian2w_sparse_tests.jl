@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton
+import LinearSolve
 using LinearSolve: GenericFactorization, KLUFactorization, LUFactorization, UMFPACKFactorization
 using LinearAlgebra
 using SparseArrays
@@ -234,9 +235,23 @@ end
     @test nnz(Windex) == 4
 end
 
+@testset "Nonfinite mass shift can populate implicit zeros" begin
+    J = spdiagm([2.0, 3.0])
+    M = Diagonal([0.0, 1.0])
+    W = copy(J)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.0, J)
+    @test isequal(Matrix(W), muladd.(-Matrix(M), Inf, Matrix(J)))
+    @test nnz(W) == 4
+end
+
+function generic_sparse_lu_test_backends()
+    # LinearSolve 5.19.1 provides a working GenericFactorization(lu) on sparse inputs.
+    return pkgversion(LinearSolve) >= v"5.19.1" ? (GenericFactorization(lu),) : ()
+end
+
 @testset "Compact sparse LU input" begin
     for alg in (
-                GenericFactorization(lu), LUFactorization(), LUFactorization(; check_pattern = false),
+                generic_sparse_lu_test_backends()..., LUFactorization(), LUFactorization(; check_pattern = false),
                 UMFPACKFactorization(), UMFPACKFactorization(; check_pattern = false),
             ),
             couplings in ((0.0, 0.0, 1.0, 2.0, 0.0), (1.0, 0.0, 0.0, 2.0, 0.0))
@@ -300,7 +315,7 @@ end
 end
 
 @testset "Sparse LU matrix replacement" begin
-    for alg in (GenericFactorization(lu), LUFactorization(), UMFPACKFactorization())
+    for alg in (generic_sparse_lu_test_backends()..., LUFactorization(), UMFPACKFactorization())
         @testset "$(typeof(alg))" begin
             A0 = sparse([2.0 1.0; 0.0 3.0])
             cache = init(
@@ -509,19 +524,30 @@ end
         end
     end
 
-    @testset "unchecked reusing KLU keeps W pass-through" begin
+    @testset "unchecked KLU reuses compact symbolic analysis until activation" begin
         n = 6
-        prob = switched_diffusion_problem(n)
+        prob = switched_diffusion_problem(n; disable_at = 0.0, reactivate_at = 1 / 32)
         alg = Rodas5P(; linsolve = KLUFactorization(; reuse_symbolic = true, check_pattern = false))
         integ = init(prob, alg; dt = 1 / 128, adaptive = false)
         prototype = prob.f.jac_prototype
         full_nnz = n^3 + 6 * n^2 * (n - 1)
-        for t in (1 / 64, 3 / 64, 5 / 64)
+        line_nnz = n^3 + 2 * n^2 * (n - 1)
+        symbolic = nothing
+        for (t, operand_nnz, reuse_symbolic) in (
+                (1 / 128, line_nnz, false), (1 / 64, line_nnz, true),
+                (3 / 64, full_nnz, false), (5 / 64, full_nnz, true),
+            )
             step!(integ, t - integ.t, true)
-            W, A = integ.cache.W, integ.cache.linsolve.A
+            W, lincache = integ.cache.W, integ.cache.linsolve
+            A = lincache.A
             @test nnz(W) == full_nnz
             @test rowvals(W) == rowvals(prototype)
-            @test A === W
+            @test all(j -> nzrange(W, j) == nzrange(prototype, j), axes(W, 2))
+            @test A !== W
+            @test A == W
+            @test nnz(A) == operand_nnz
+            @test (lincache.cacheval === symbolic) == reuse_symbolic
+            symbolic = lincache.cacheval
             @test integ.t == t
             @test integ.u ≈ fill(exp(-t), n^3) rtol = 1.0e-12
         end

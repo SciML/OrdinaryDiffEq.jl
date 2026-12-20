@@ -383,6 +383,12 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
     @boundscheck axes(mass_matrix) == axes(W) ||
         OrdinaryDiffEqDifferentiation._throwWMerror(W, mass_matrix)
     invdtgamma = inv(dtgamma)
+    if !iszero(muladd(zero(eltype(mass_matrix)), invdtgamma, zero(eltype(J))))
+        return invoke(
+            OrdinaryDiffEqDifferentiation.jacobian2W!,
+            Tuple{AbstractMatrix, Any, Number, AbstractMatrix}, W, mass_matrix, dtgamma, J
+        )
+    end
     # The positional fill can return `false` after writing, so it must not overwrite J's values.
     if nonzeros(W) !== nonzeros(J) && _same_pattern(W, J) &&
             _fill_same_pattern!(W, mass_matrix, invdtgamma, J)
@@ -426,7 +432,15 @@ end
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
         A::SparseMatrixCSC, workspace, alg::Union{Nothing, LinearSolve.KLUFactorization}, ::Diagonal
     )
-    alg !== nothing && alg.reuse_symbolic && !alg.check_pattern && return A, nothing
+    if alg !== nothing && alg.reuse_symbolic && !alg.check_pattern
+        if !_owns_compact_storage(A, workspace)
+            return _compact_sparse(A), remake(alg; reuse_symbolic = false)
+        end
+        _copy_compact_values!(workspace, A) && return workspace, nothing
+        expanded = _union_pattern(workspace, _compact_sparse(A), Returns(false))
+        _copy_compact_values!(expanded, A)
+        return expanded, remake(alg; reuse_symbolic = false)
+    end
     # Symbolic analysis can alias the CSC indices of the factorization input.
     return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), nothing
 end
