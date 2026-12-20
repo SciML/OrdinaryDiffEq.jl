@@ -62,25 +62,29 @@ function dolinsolve(
     return _dolinsolve(alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
 end
 
-_factorization_matrix(A, workspace, alg, mass_matrix) = (A, nothing)
+_factorization_matrix(A, workspace, alg, mass_matrix) = (A, false)
 
 function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
     default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
-    refresh_alg = nothing
+    refresh_symbolic = false
     if !isnothing(A)
         if integrator isa DEIntegrator
             (; u, p, t) = integrator
             du = hasproperty(integrator, :du) ? integrator.du : nothing
             linsolve.p = (du, u, p, t)
         end
-        factorization_A, refresh_alg = _factorization_matrix(
+        factorization_A, refresh_symbolic = _factorization_matrix(
             A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
         )
         LinearSolve.reinit!(linsolve; A = factorization_A)
     end
 
     set_linear_reltol!(linsolve, reltol; default_algorithm)
-    linres = isnothing(refresh_alg) ? solve!(linsolve) : solve!(linsolve, refresh_alg)
+    linres = if refresh_symbolic
+        solve!(linsolve, SciMLBase.remake(linsolve.alg; reuse_symbolic = false))
+    else
+        solve!(linsolve)
+    end
 
     # TODO: this ignores the add of the `f` count for add_steps!
     drain_jvp_count!(integrator, _alg, linsolve.A)

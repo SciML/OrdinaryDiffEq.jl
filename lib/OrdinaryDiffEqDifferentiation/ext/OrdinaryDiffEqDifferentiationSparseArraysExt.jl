@@ -5,7 +5,6 @@ import ADTypes
 import DifferentiationInterface as DI
 import OrdinaryDiffEqCore: alg_autodiff
 import LinearSolve
-import SciMLBase: remake
 import LinearAlgebra: Diagonal, lu
 import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix, nnz
 
@@ -410,23 +409,22 @@ function OrdinaryDiffEqDifferentiation._factorization_matrix(
     )
     if !_owns_compact_storage(A, workspace)
         # Each cache must start with its own symbolic factorization.
-        refresh = alg.reuse_symbolic ? remake(alg; reuse_symbolic = false) : nothing
-        return _compact_sparse(A), refresh
+        return _compact_sparse(A), alg.reuse_symbolic
     end
     if alg.reuse_symbolic && !alg.check_pattern
-        _copy_compact_values!(workspace, A) && return workspace, nothing
+        _copy_compact_values!(workspace, A) && return workspace, false
         expanded = _union_pattern(workspace, _compact_sparse(A), Returns(false))
         _copy_compact_values!(expanded, A)
         copyto!(workspace, expanded)
-        return workspace, remake(alg; reuse_symbolic = false)
+        return workspace, true
     end
-    return _compact_lu_matrix(A, workspace), nothing
+    return _compact_lu_matrix(A, workspace), false
 end
 
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
         A::SparseMatrixCSC, workspace, ::LinearSolve.GenericFactorization{typeof(lu)}, ::Diagonal
     )
-    return _compact_lu_matrix(A, workspace), nothing
+    return _compact_lu_matrix(A, workspace), false
 end
 
 function OrdinaryDiffEqDifferentiation._factorization_matrix(
@@ -434,15 +432,15 @@ function OrdinaryDiffEqDifferentiation._factorization_matrix(
     )
     if alg !== nothing && alg.reuse_symbolic && !alg.check_pattern
         if !_owns_compact_storage(A, workspace)
-            return _compact_sparse(A), remake(alg; reuse_symbolic = false)
+            return _compact_sparse(A), true
         end
-        _copy_compact_values!(workspace, A) && return workspace, nothing
+        _copy_compact_values!(workspace, A) && return workspace, false
         expanded = _union_pattern(workspace, _compact_sparse(A), Returns(false))
         _copy_compact_values!(expanded, A)
-        return expanded, remake(alg; reuse_symbolic = false)
+        return expanded, true
     end
     # Symbolic analysis can alias the CSC indices of the factorization input.
-    return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), nothing
+    return _compact_lu_matrix(A, workspace; replace_on_pattern_change = true), false
 end
 
 function _compact_sparse(A::SparseMatrixCSC{T, Ti}) where {T, Ti}
