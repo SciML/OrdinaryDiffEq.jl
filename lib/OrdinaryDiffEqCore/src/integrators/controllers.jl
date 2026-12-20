@@ -858,7 +858,8 @@ end
     (; beta1, beta2) = controller
     EEst = SciMLBase.value(get_EEst(integrator))
 
-    ReactantCore.@trace track_numbers = false if iszero(EEst)
+    local q
+    @trace_if if iszero(EEst)
         q = inv(qmax)
     else
         q11 = controller_fastpower(EEst, beta1)

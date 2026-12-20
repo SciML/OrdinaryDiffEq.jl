@@ -103,7 +103,7 @@ function loopheader!(integrator, step_completed = true)
             handle_step_rejection!(integrator)
         end
     else
-        ReactantCore.@trace track_numbers = false if integrator.iter > 0
+        @trace_if if integrator.iter > 0
             accepted = _accept_or_reject_step!(integrator)
         end
     end
@@ -112,7 +112,7 @@ function loopheader!(integrator, step_completed = true)
     choose_algorithm!(integrator, integrator.cache)
     fix_dt_at_bounds!(integrator)
     # `apply_step!` already recorded it for an accepted step, before shortening `dt`.
-    ReactantCore.@trace track_numbers = false if !accepted
+    @trace_if if !accepted
         _set_dt_before_tstop!(integrator, integrator.dt)
     end
     modify_dt_for_tstops!(integrator)
@@ -123,9 +123,9 @@ end
 
 function _accept_or_reject_step!(integrator)
     accepted = _maybe_traced(false)
-    ReactantCore.@trace track_numbers = false if (!integrator.force_stepfail) &&
+    @trace_if if (!integrator.force_stepfail) &
             (
-            !integrator.opts.adaptive || integrator.accept_step ||
+            !integrator.opts.adaptive | integrator.accept_step |
                 isaposteriori(integrator.alg)
         )
         # ACCEPT
@@ -425,7 +425,7 @@ function modify_dt_for_tstops!(integrator)
         # of the unitless magnitude keeps the `oneunit` scaling for Unitful times.
         tstop_tol = zero(distance_to_tstop)
         if eltype(integrator.sol.prob.tspan) <: AbstractFloat
-            ReactantCore.@trace track_numbers = false if isfinite(tdir_tstop) & isfinite(integrator.t)
+            @trace_if if isfinite(tdir_tstop) & isfinite(integrator.t)
                 t_mag = max(abs(integrator.t), abs(tdir_tstop))
                 tstop_tol = tstop_tolerance(float(t_mag / oneunit(integrator.t))) *
                     oneunit(integrator.t)
@@ -867,7 +867,7 @@ function _loopfooter!(integrator, step_completed = true)
     elseif integrator.opts.adaptive
         q = stepsize_controller!(integrator, integrator.alg)
         integrator.isout = integrator.opts.isoutofdomain(integrator.u, integrator.p, ttmp)
-        ReactantCore.@trace track_numbers = false if !integrator.isout
+        @trace_if if !integrator.isout
             integrator.accept_step = accept_step_controller(integrator, integrator.alg)
         else
             integrator.accept_step = false
@@ -876,7 +876,7 @@ function _loopfooter!(integrator, step_completed = true)
             integrator.accept_step = integrator.accept_step | (abs(integrator.dt) <= timedepentdtmin(integrator))
         end
         finalize_step!(integrator, integrator.cache, integrator.accept_step)
-        ReactantCore.@trace track_numbers = false if integrator.accept_step # Accept
+        @trace_if if integrator.accept_step # Accept
             _accept_step!(integrator, q, ttmp)
         else # Reject
             increment_reject!(integrator.stats)
@@ -1303,7 +1303,8 @@ Return the exact target when the current step is set to land on a time stop,
 or `proposed_time` otherwise. Endpoint stages can call this without consuming the stop.
 """
 function step_end_time(integrator, proposed_time)
-    ReactantCore.@trace track_numbers = false if _get_next_step_tstop(integrator)
+    local tend
+    @trace_if if _get_next_step_tstop(integrator)
         tend = _get_tstop_target(integrator)
     else
         tend = proposed_time

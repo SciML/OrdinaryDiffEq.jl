@@ -1369,7 +1369,10 @@ function _solve_step!(integrator, step_completed)
         end
         return isempty(integrator.opts.tstops) || should_exit, false, step_completed
     end
+    return _traced_solve_step!(integrator)
+end
 
+function _traced_solve_step!(integrator)
     failed = _maybe_traced(false)
     if integrator.do_error_check
         failed, _ = DiffEqBase.staged_check_error(integrator)

@@ -1,3 +1,18 @@
+macro trace_if(expr)
+    return esc(
+        quote
+            if ReactantCore.within_compile()
+                # Keep the trace macro's boxed temporaries out of host inference.
+                let
+                    ReactantCore.@trace track_numbers = false $expr
+                end
+            else
+                $expr
+            end
+        end
+    )
+end
+
 function _check_traced_time_grid(prob, dt, dtmax, adaptive, stage_limiter!)
     tstart, tend = prob.tspan
     tmag = max(abs(tstart), abs(tend))
