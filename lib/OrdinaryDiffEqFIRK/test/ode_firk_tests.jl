@@ -653,7 +653,8 @@ end
         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         integrator.dt = floatmin(Float16)
         @test SciMLBase.check_error(integrator) === ReturnCode.Success
-        integrator.dt /= 4
+        integrator.dt /= 2
+        @test isfinite(inv(integrator.dt))
         @test SciMLBase.check_error(integrator) === ReturnCode.Singular
         integrator.dt = Float16(NaN)
         @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN

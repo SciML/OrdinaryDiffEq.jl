@@ -323,11 +323,11 @@ function _singular_retry_overflows(dt, cache)
 end
 
 function _singular_retry_cannot_advance(integrator)
-    (; t, dt, cache) = integrator
+    (; dt, cache) = integrator
     dt_val = constvalue(dt)
     isfinite(dt_val) || return false
-    t_val = constvalue(t)
-    t_val + dt_val == t_val && return true
+    # A proposal that rounds to the current time can still let the controller grow the step.
+    iszero(dt_val) && return true
     active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
     return _singular_retry_overflows(dt_val, active_cache)
 end

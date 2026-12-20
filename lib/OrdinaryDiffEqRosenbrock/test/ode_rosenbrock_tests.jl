@@ -907,6 +907,18 @@ end
     @test SciMLBase.check_error(integrator) === ReturnCode.Singular
 end
 
+@testset "Singular Rodas5P step checks the stored stage scales" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    integrator = init(prob, Rodas5P(); dt = 0.125, dtmin = 0.0)
+    integrator.dt = 8.0e-307
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt))
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
 @testset "Rosenbrock retry scale checks use the nominal timestep" begin
     f!(du, u, p, t) = (du[1] = -u[1]; nothing)
     prob = ODEProblem(f!, [1.0], (0.0, 1.0))
