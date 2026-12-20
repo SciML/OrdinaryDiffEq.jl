@@ -742,10 +742,9 @@ end
             reltols = rl,
             numruns = 1,
         )
-        # Emit a genuine legacy 15-field NonstiffODE byte stream (without include_tuning)
+        # Emit a legacy 15-field NonstiffODE payload (without include_tuning) using public API
         buf = IOBuffer()
         serializer = Serialization.Serializer(buf)
-        Serialization.serialize_type(serializer, NonstiffODE)
         for f in (
                 :coverage, :accuracies, :outputs, :external,
                 :include_static, :include_simd, :include_sdc,
@@ -754,14 +753,17 @@ end
             )
             Serialization.serialize(serializer, getfield(prof_new, f))
         end
+        Serialization.serialize(serializer, :trailing_sentinel)
         seekstart(buf)
-        loaded_prof = Serialization.deserialize(buf)
+        deserializer = Serialization.Serializer(buf)
+        loaded_prof = Serialization.deserialize(deserializer, NonstiffODE)
         @test loaded_prof isa NonstiffODE
         @test loaded_prof.include_tuning === false
         @test loaded_prof.abstols == ab
         @test loaded_prof.reltols == rl
         @test loaded_prof.coverage === :core
         @test loaded_prof.reference_ids == prof_new.reference_ids
+        @test Serialization.deserialize(deserializer) === :trailing_sentinel
 
         # Round-trip save_report/load_report for both include_tuning values
         mktempdir() do d

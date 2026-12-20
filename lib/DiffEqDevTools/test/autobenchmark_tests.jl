@@ -1206,14 +1206,158 @@ end
     @test plt_ext[1][:title] == ext_view.first.title
     @test plt_ext[:size][1] >= 880
     @test any(s -> s[:linestyle] == :dash, plt_ext.series_list)
+    @test any(s -> endswith(s[:label], " (Pareto)") && s[:linestyle] == :dash, plt_ext.series_list)
+    # Original report setups are never mutated with internal overlay roles
+    @test all(s -> !haskey(s, :_reference_role), rep_st.lanes[:endpoint].setups)
+    # In-family curves stay solid and unsuffixed (matched by data, not just label)
+    rk_view = only(filter(v -> v.first.kind === :family && v.first.family === :explicit_rk, views_ep))
+    rk_wps = [wp for wp in rk_view.second.wps if :explicit_rk in wp.tags && :static ∉ wp.tags && :tuning ∉ wp.tags]
+    plt_rk = plot(rk_view)
+    for wp in rk_wps
+        xs = getproperty(wp.errors, :final)
+        ys = wp.times
+        matching = filter(s -> s[:x] == xs && s[:y] == ys && s[:label] == wp.name, plt_rk.series_list)
+        @test length(matching) == 1
+        @test matching[1][:linestyle] != :dash
+    end
     bof_view = only(filter(v -> v.first.kind === :best_of_families, views_ep))
     @test all(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, bof_view.second.wps)
     tune_view = only(filter(v -> v.first.kind === :tuning && v.first.family === :extrapolation, views_ep))
     @test any(wp -> :tuning in wp.tags, tune_view.second.wps)
     @test any(wp -> :extrapolation in wp.tags && :tuning ∉ wp.tags, tune_view.second.wps)
+    plt_tune = plot(tune_view)
+    @test any(s -> s[:linestyle] == :dash, plt_tune.series_list)
     static_view = only(filter(v -> v.first.kind === :static_comparison, views_ep))
     @test any(wp -> :static in wp.tags, static_view.second.wps)
     @test any(wp -> :static ∉ wp.tags, static_view.second.wps)
+
+    # 5b. Degenerate 1-point solver does not steal a Pareto reference slot & Best-of-Families is Pareto-aware
+    tols_p = [1.0e-3, 1.0e-5, 1.0e-7]
+    wp_dom_a = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-4, 1.0e-6, 1.0e-8],), [2.0e-4, 3.0e-4, 4.0e-4], nothing, nothing, "DomA", :final, 3, [:rk])
+    wp_dom_b = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-3, 1.0e-5, 1.0e-7],), [1.5e-4, 2.5e-4, 3.5e-4], nothing, nothing, "DomB", :final, 3, [:rk])
+    wp_onept = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-12, NaN, NaN],), [1.0e-9, NaN, NaN], nothing, nothing, "OnePt", :final, 3, [:rk])
+    wp_fast_inacc = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-1, 1.0e-1, 1.0e-1],), [1.0e-4, 1.0e-4, 1.0e-4], nothing, nothing, "FastInacc", :final, 3, [:rk])
+    set_par = WorkPrecisionSet(
+        [wp_dom_a, wp_dom_b, wp_onept, wp_fast_inacc], 4, tols_p, tols_p, prob_iip,
+        [Dict{Symbol, Any}() for _ in 1:4], ["DomA", "DomB", "OnePt", "FastInacc"],
+        :final, 1, [:final],
+    )
+    par_refs = DiffEqDevTools._pareto_reference_indices(set_par; error_estimate = :final, max_pareto = 2)
+    @test "OnePt" ∉ [set_par.wps[i].name for i in par_refs]
+    @test "DomA" in [set_par.wps[i].name for i in par_refs]
+    # Explicit Pareto-aware family winner prefers DomB (3 unique strict Pareto pts, faster mean time than DomA)
+    # over FastInacc (1 unique stalled Pareto pt) and OnePt (degenerate 1-point curve)
+    win_idx = only(DiffEqDevTools._best_report_pareto_indices(set_par, :rk, 1; error_estimate = :final))
+    @test set_par.wps[win_idx].name == "DomB"
+
+    # 5c. Zero-error Pareto overlay regression (exact zero errors remain eligible for Pareto frontier)
+    wp_heun = WorkPrecision(
+        prob_iip, tols_p, tols_p, (final = [0.03125, 0.0, 0.0],), [1.0e-5, 5.85e-6, 7.0e-6],
+        nothing, nothing, "Heun", :final, 3, [:explicit_rk],
+    )
+    wp_euler = WorkPrecision(
+        prob_iip, tols_p, tols_p, (final = [1.0e-3, 5.0e-4, 2.5e-4],), [1.14e-5, 2.2e-5, 4.4e-5],
+        nothing, nothing, "Euler", :final, 3, [:explicit_rk],
+    )
+    wp_imp = WorkPrecision(
+        prob_iip, tols_p, tols_p, (final = [2.0e-3, 1.0e-3, 5.0e-4],), [3.0e-5, 6.0e-5, 1.2e-4],
+        nothing, nothing, "ImplicitEuler", :final, 3, [:sdirk],
+    )
+    wp_zero_set = WorkPrecisionSet(
+        [wp_heun, wp_euler, wp_imp], 3, tols_p, tols_p, prob_iip,
+        [Dict{Symbol, Any}() for _ in 1:3], ["Heun", "Euler", "ImplicitEuler"],
+        :final, 1, [:final],
+    )
+    sdirk_spec = PlotSpec(
+        "family_sdirk", "Endpoint: SDIRK (final)", :endpoint, :family, :final,
+        :sdirk, [:sdirk], [:reference, :pareto_reference], 1,
+    )
+    rk_fixed_spec = PlotSpec(
+        "family_explicit_rk", "Endpoint: Explicit RK (final)", :endpoint, :family, :final,
+        :explicit_rk, [:explicit_rk], [:reference, :pareto_reference], 1,
+    )
+    zero_plan = BenchmarkPlan(
+        "ZeroPareto", prob_iip, p_static_tune,
+        benchmark_context(prob_iip, p_static_tune; env = @__MODULE__),
+        LaneSpec[], CandidateDisposition[], CandidateDisposition[],
+        PlotPlan([sdirk_spec, rk_fixed_spec]),
+        (numruns = 1, maxiters = 1000, timeout = nothing), "fp_zero",
+    )
+    zero_rep = BenchmarkReport(
+        zero_plan, Dict(:endpoint => wp_zero_set), [:endpoint],
+        BenchmarkFailure[], CandidateDisposition[], Dict{Symbol, Any}(), "fp_zero",
+    )
+    sdirk_view = only(plot_views(zero_rep; plot_plan = PlotPlan([sdirk_spec])))
+    plt_sdirk_v = plot(sdirk_view)
+    plt_sdirk_a = plot(autoplot(zero_rep)["family_sdirk"])
+    @test any(s -> s[:label] == "Heun (Pareto)" && s[:linestyle] == :dash, plt_sdirk_v.series_list)
+    @test all(s -> !startswith(s[:label], "Euler"), plt_sdirk_v.series_list)
+    @test any(s -> s[:label] == "ImplicitEuler" && s[:linestyle] != :dash, plt_sdirk_v.series_list)
+    # Plain autoplot subset carries _reference_role, so plot(autoplot(...)["family_sdirk"]) matches
+    @test any(s -> s[:label] == "Heun (Pareto)" && s[:linestyle] == :dash, plt_sdirk_a.series_list)
+    @test all(s -> !startswith(s[:label], "Euler"), plt_sdirk_a.series_list)
+    for plt_z in (plt_sdirk_v, plt_sdirk_a)
+        @test plt_z[1][:xaxis][:scale] == :identity
+        xl = Plots.xlims(plt_z)
+        @test all(isfinite, xl) && xl[1] < xl[2]
+        @test xl[1] <= 0.0 && xl[2] >= 0.03125
+    end
+    # Positive-only control keeps default :log10 x-axis; explicit xscale override still wins
+    @test plt_ext[1][:xaxis][:scale] == :log10
+    plt_sdirk_log = plot(sdirk_view; xscale = :log10)
+    @test plt_sdirk_log[1][:xaxis][:scale] == :log10
+    # In-family winner stays unsuffixed and solid
+    rk_fixed_view = only(plot_views(zero_rep; plot_plan = PlotPlan([rk_fixed_spec])))
+    plt_rk_fixed = plot(rk_fixed_view)
+    heun_matches = filter(s -> s[:x] == wp_heun.errors.final && s[:y] == wp_heun.times, plt_rk_fixed.series_list)
+    @test length(heun_matches) == 1
+    @test heun_matches[1][:label] == "Heun"
+    @test heun_matches[1][:linestyle] != :dash
+
+    # 5d. Saved report reproducibility: default :best_of_families preserves :time ranking, explicit :best_of_families_pareto uses Pareto
+    wp_fast = WorkPrecision(
+        prob_iip, tols_p, tols_p, (final = [0.1, 0.01, 0.001],), [1.0, 2.0, 3.0],
+        nothing, nothing, "Fast", :final, 3, [:rk],
+    )
+    wp_wide = WorkPrecision(
+        prob_iip, tols_p, tols_p, (final = [0.001, 0.0001, 0.00001],), [2.0, 3.0, 4.0],
+        nothing, nothing, "Wide", :final, 3, [:rk],
+    )
+    fw_set = WorkPrecisionSet(
+        [wp_fast, wp_wide], 2, tols_p, tols_p, prob_iip,
+        [Dict{Symbol, Any}() for _ in 1:2], ["Fast", "Wide"], :final, 1, [:final],
+    )
+    fw_time_spec = PlotSpec("best_of_families", "Best (:time)", :endpoint, :best_of_families, :final, nothing, nothing, nothing, 1)
+    fw_par_spec = PlotSpec("best_of_families", "Best (:pareto)", :endpoint, :best_of_families_pareto, :final, nothing, nothing, nothing, 1)
+    fw_plan = BenchmarkPlan(
+        "RankContract", prob_iip, p_static_tune,
+        benchmark_context(prob_iip, p_static_tune; env = @__MODULE__),
+        LaneSpec[], CandidateDisposition[], CandidateDisposition[],
+        PlotPlan([fw_time_spec]),
+        (numruns = 1, maxiters = 1000, timeout = nothing), "fp_fw",
+    )
+    fw_rep = BenchmarkReport(
+        fw_plan, Dict(:endpoint => fw_set), [:endpoint],
+        BenchmarkFailure[], CandidateDisposition[], Dict{Symbol, Any}(), "fp_fw",
+    )
+    mktempdir() do d
+        path = joinpath(d, "fw.jls")
+        save_report(path, fw_rep)
+        reloaded = load_report(path; expected_fingerprint = "fp_fw")
+        @test autoplot(reloaded)["best_of_families"].names == ["Fast"]
+        @test autoplot(reloaded; plot_plan = PlotPlan([fw_par_spec]))["best_of_families"].names == ["Wide"]
+    end
+    @test_throws ArgumentError benchmark_plan(prob_iip, p_static_tune; best_ranking = :bogus, env = @__MODULE__)
+    plan_par = benchmark_plan(
+        prob_iip, p_static_tune; static_prob = prob_s, reference = [sol_iip, sol_s],
+        best_ranking = :pareto, env = @__MODULE__, problem_name = "ParetoModePlan",
+    )
+    @test any(s -> s.id == "endpoint_best_of_families" && s.kind === :best_of_families_pareto, plan_par.plot_plan.specs)
+    plan_time = benchmark_plan(
+        prob_iip, p_static_tune; static_prob = prob_s, reference = [sol_iip, sol_s],
+        env = @__MODULE__, problem_name = "TimeModePlan",
+    )
+    @test any(s -> s.id == "endpoint_best_of_families" && s.kind === :best_of_families, plan_time.plot_plan.specs)
 
     # 6. Multi-tag :tags PlotSpec preserves intersection semantics & custom-only lane emits fallback :all
     custom_prof = NonstiffODE(
@@ -1245,6 +1389,53 @@ end
     @test plot_views(custom_rep; plot_plan = PlotPlan([inter_spec]))[1].second.names == ["both"]
     ref_inter_spec = PlotSpec("rinter", "both ref", :endpoint, :tags, :final, nothing, [:none], [:blue, :red], 1)
     @test plot_views(custom_rep; plot_plan = PlotPlan([ref_inter_spec]))[1].second.names == ["both"]
+
+    # 6b. Sole custom setup with [:external, :tuning] falls back to :all instead of emitting 0 views (external-only control kept)
+    ext_tune_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "ext_tune_only", :tags => [:external, :tuning], :auto_tags => false),
+        ],
+    )
+    ext_tune_rep = autobenchmark(
+        prob, ext_tune_prof;
+        catalog = AlgorithmCatalog(AlgorithmSpec[]),
+        env = @__MODULE__,
+        problem_name = "ExtTuneOnly",
+        verbose = None(),
+    )
+    et_views = plot_views(ext_tune_rep)
+    @test length(et_views) == 1
+    @test et_views[1].first.kind === :all
+    @test et_views[1].second.names == ["ext_tune_only"]
+
+    ext_only_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "ext_only", :tags => [:external], :auto_tags => false),
+        ],
+    )
+    ext_only_rep = autobenchmark(
+        prob, ext_only_prof;
+        catalog = AlgorithmCatalog(AlgorithmSpec[]),
+        env = @__MODULE__,
+        problem_name = "ExtOnly",
+        verbose = None(),
+    )
+    eo_views = plot_views(ext_only_rep)
+    @test length(eo_views) == 1
+    @test eo_views[1].first.id == "external_baselines"
+    @test eo_views[1].second.names == ["ext_only"]
 
     # 7. Dense-only comprehensive profile skips tuning with endpoint-only reason (no false mass-matrix error)
     p_dense_only = NonstiffODE(
