@@ -1,14 +1,17 @@
-function OrdinaryDiffEqCore._singular_retry_overflows(
-        dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
-    )
-    γ = SciMLBase.value(nlsolver.γ)
-    iszero(γ) && return false
-    dtgamma = γ * dt
-    return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
-        (
-        nlsolver.method !== DIRK &&
-            OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
-    )
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
+        )
+        γ = SciMLBase.value(nlsolver.γ)
+        iszero(γ) && return false
+        dtgamma = γ * dt
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
+            (
+            nlsolver.method !== DIRK &&
+                OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
+        )
+    end
 end
 
 ## initialize!
