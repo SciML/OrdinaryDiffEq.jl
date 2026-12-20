@@ -487,8 +487,9 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
             f.jac(J_u, duprev, uprev, p, cj_zero, t)
             f.jac(J_du, duprev, uprev, p, cj_one, t)
         end
-        # J_du currently holds J_u + 1*J_du, subtract J_u to get pure J_du
-        @.. broadcast = false J_du = J_du - J_u
+        # J_du holds the combined Jacobian at cj=1. Subtract J_u with the same
+        # assembly path so matching sparse layouts keep their stored positions.
+        dae_jacobian2W!(J_du, J_du, J_u, -cj_one)
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
