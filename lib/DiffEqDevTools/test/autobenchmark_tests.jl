@@ -1206,14 +1206,43 @@ end
     @test plt_ext[1][:title] == ext_view.first.title
     @test plt_ext[:size][1] >= 880
     @test any(s -> s[:linestyle] == :dash, plt_ext.series_list)
+    @test any(s -> endswith(s[:label], " (Pareto)") && s[:linestyle] == :dash, plt_ext.series_list)
+    # Original report setups are never mutated with internal overlay roles
+    @test all(s -> !haskey(s, :_reference_role), rep_st.lanes[:endpoint].setups)
+    # In-family curves stay solid even if they are Pareto winners
+    rk_view = only(filter(v -> v.first.kind === :family && v.first.family === :explicit_rk, views_ep))
+    rk_names = Set(wp.name for wp in rk_view.second.wps if :explicit_rk in wp.tags && :static ∉ wp.tags && :tuning ∉ wp.tags)
+    plt_rk = plot(rk_view)
+    @test all(s -> !(s[:label] in rk_names) || s[:linestyle] != :dash, plt_rk.series_list)
     bof_view = only(filter(v -> v.first.kind === :best_of_families, views_ep))
     @test all(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, bof_view.second.wps)
     tune_view = only(filter(v -> v.first.kind === :tuning && v.first.family === :extrapolation, views_ep))
     @test any(wp -> :tuning in wp.tags, tune_view.second.wps)
     @test any(wp -> :extrapolation in wp.tags && :tuning ∉ wp.tags, tune_view.second.wps)
+    plt_tune = plot(tune_view)
+    @test any(s -> s[:linestyle] == :dash, plt_tune.series_list)
     static_view = only(filter(v -> v.first.kind === :static_comparison, views_ep))
     @test any(wp -> :static in wp.tags, static_view.second.wps)
     @test any(wp -> :static ∉ wp.tags, static_view.second.wps)
+
+    # 5b. Degenerate 1-point solver does not steal a Pareto reference slot & Best-of-Families is Pareto-aware
+    tols_p = [1.0e-3, 1.0e-5, 1.0e-7]
+    wp_dom_a = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-4, 1.0e-6, 1.0e-8],), [2.0e-4, 3.0e-4, 4.0e-4], nothing, nothing, "DomA", :final, 3, [:rk])
+    wp_dom_b = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-3, 1.0e-5, 1.0e-7],), [1.5e-4, 2.5e-4, 3.5e-4], nothing, nothing, "DomB", :final, 3, [:rk])
+    wp_onept = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-12, NaN, NaN],), [1.0e-9, NaN, NaN], nothing, nothing, "OnePt", :final, 3, [:rk])
+    wp_fast_inacc = WorkPrecision(prob_iip, tols_p, tols_p, (final = [1.0e-1, 1.0e-1, 1.0e-1],), [1.0e-4, 1.0e-4, 1.0e-4], nothing, nothing, "FastInacc", :final, 3, [:rk])
+    set_par = WorkPrecisionSet(
+        [wp_dom_a, wp_dom_b, wp_onept, wp_fast_inacc], 4, tols_p, tols_p, prob_iip,
+        [Dict{Symbol, Any}() for _ in 1:4], ["DomA", "DomB", "OnePt", "FastInacc"],
+        :final, 1, [:final],
+    )
+    par_refs = DiffEqDevTools._pareto_reference_indices(set_par; error_estimate = :final, max_pareto = 2)
+    @test "OnePt" ∉ [set_par.wps[i].name for i in par_refs]
+    @test "DomA" in [set_par.wps[i].name for i in par_refs]
+    # Pareto-aware family winner prefers DomB (3 unique strict Pareto pts, faster mean time than DomA)
+    # over FastInacc (1 unique stalled Pareto pt) and OnePt (degenerate 1-point curve)
+    win_idx = only(DiffEqDevTools._best_report_indices(set_par, :rk, 1; error_estimate = :final))
+    @test set_par.wps[win_idx].name == "DomB"
 
     # 6. Multi-tag :tags PlotSpec preserves intersection semantics & custom-only lane emits fallback :all
     custom_prof = NonstiffODE(
@@ -1245,6 +1274,53 @@ end
     @test plot_views(custom_rep; plot_plan = PlotPlan([inter_spec]))[1].second.names == ["both"]
     ref_inter_spec = PlotSpec("rinter", "both ref", :endpoint, :tags, :final, nothing, [:none], [:blue, :red], 1)
     @test plot_views(custom_rep; plot_plan = PlotPlan([ref_inter_spec]))[1].second.names == ["both"]
+
+    # 6b. Sole custom setup with [:external, :tuning] falls back to :all instead of emitting 0 views (external-only control kept)
+    ext_tune_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "ext_tune_only", :tags => [:external, :tuning], :auto_tags => false),
+        ],
+    )
+    ext_tune_rep = autobenchmark(
+        prob, ext_tune_prof;
+        catalog = AlgorithmCatalog(AlgorithmSpec[]),
+        env = @__MODULE__,
+        problem_name = "ExtTuneOnly",
+        verbose = None(),
+    )
+    et_views = plot_views(ext_tune_rep)
+    @test length(et_views) == 1
+    @test et_views[1].first.kind === :all
+    @test et_views[1].second.names == ["ext_tune_only"]
+
+    ext_only_prof = NonstiffODE(
+        coverage = :core,
+        outputs = (:endpoint,),
+        external = :none,
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+        extra_setups = [
+            Dict{Symbol, Any}(:alg => Tsit5(), :name => "ext_only", :tags => [:external], :auto_tags => false),
+        ],
+    )
+    ext_only_rep = autobenchmark(
+        prob, ext_only_prof;
+        catalog = AlgorithmCatalog(AlgorithmSpec[]),
+        env = @__MODULE__,
+        problem_name = "ExtOnly",
+        verbose = None(),
+    )
+    eo_views = plot_views(ext_only_rep)
+    @test length(eo_views) == 1
+    @test eo_views[1].first.id == "external_baselines"
+    @test eo_views[1].second.names == ["ext_only"]
 
     # 7. Dense-only comprehensive profile skips tuning with endpoint-only reason (no false mass-matrix error)
     p_dense_only = NonstiffODE(

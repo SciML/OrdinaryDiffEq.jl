@@ -481,8 +481,9 @@ function _build_plot_plan(
     specs = PlotSpec[]
     for lane in lanes
         has_ref = any(s -> :reference in get(s, :tags, Symbol[]) && :static ∉ get(s, :tags, Symbol[]), lane.setups)
-        ref_tags = has_ref ? [:reference] : nothing
-        has_ext = any(s -> :external in get(s, :tags, Symbol[]), lane.setups)
+        overlay_ref_tags = has_ref ? [:reference, :pareto_reference] : [:pareto_reference]
+        all_ref_tags = has_ref ? [:reference] : nothing
+        has_ext = any(s -> :external in get(s, :tags, Symbol[]) && :tuning ∉ get(s, :tags, Symbol[]), lane.setups)
         has_static = any(s -> :static in get(s, :tags, Symbol[]), lane.setups)
 
         fams = Symbol[]
@@ -520,7 +521,7 @@ function _build_plot_plan(
                         err,
                         nothing,
                         nothing,
-                        ref_tags,
+                        all_ref_tags,
                         best_n,
                     ),
                 )
@@ -553,7 +554,7 @@ function _build_plot_plan(
                         err,
                         fam,
                         [fam],
-                        ref_tags,
+                        overlay_ref_tags,
                         best_n,
                     ),
                 )
@@ -569,7 +570,7 @@ function _build_plot_plan(
                         err,
                         nothing,
                         [:external],
-                        ref_tags,
+                        overlay_ref_tags,
                         best_n,
                     ),
                 )
@@ -602,7 +603,7 @@ function _build_plot_plan(
                         err,
                         fam,
                         nothing,
-                        nothing,
+                        overlay_ref_tags,
                         best_n,
                     ),
                 )
@@ -618,7 +619,7 @@ function _build_plot_plan(
                         err,
                         nothing,
                         nothing,
-                        ref_tags,
+                        all_ref_tags,
                         best_n,
                     ),
                 )

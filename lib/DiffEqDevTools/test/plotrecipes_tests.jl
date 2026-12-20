@@ -130,6 +130,37 @@ end
         @test plt[1][1][:x] ≈ getproperty(wp[4].errors, wp[4].error_estimate)
     end
 
+    @testset "two-tier standard and Pareto reference styling" begin
+        plt = @test_nowarn plot(
+            wp; reference_tags = [:reference], pareto_reference_names = ["Tsit5"]
+        )
+        @test labels(plt) == ["Rosenbrock23", "Tsit5 (Pareto)", "DP5", "BS3"]
+        @test plt[1][1][:linestyle] == :dash
+        @test plt[1][1][:seriesalpha] == 0.65
+        @test plt[1][2][:linestyle] == :dash
+        @test plt[1][2][:linewidth] == 2
+        @test plt[1][2][:seriesalpha] == 0.85
+        @test plt[1][3][:linewidth] == 3
+        c_std = plt[1][1][:seriescolor]
+        c_par = plt[1][2][:seriescolor]
+        @test c_std == :black || (hasproperty(c_std, :r) && c_std.r == 0 && c_std.g == 0 && c_std.b == 0)
+        @test c_par == :red || (hasproperty(c_par, :r) && c_par.r == 1 && c_par.g == 0 && c_par.b == 0)
+
+        # Pareto reference takes precedence over standard reference tag/name
+        plt_ov = @test_nowarn plot(
+            wp; reference_tags = [:reference], pareto_reference_names = ["Rosenbrock23"]
+        )
+        @test labels(plt_ov) == ["Rosenbrock23 (Pareto)", "DP5", "Tsit5", "BS3"]
+
+        # Custom reference_style without :color works cleanly
+        plt_nocol = @test_nowarn plot(
+            wp; reference_tags = [:reference],
+            reference_style = (linestyle = :dot, linewidth = 1, alpha = 0.4),
+        )
+        @test plt_nocol[1][1][:linestyle] == :dot
+        @test plt_nocol[1][1][:seriesalpha] == 0.4
+    end
+
     # With nothing to contrast against, references are still drawn
     @test labels(@test_nowarn plot(wp, tags = [:reference], reference_tags = [:reference])) ==
         ["Rosenbrock23"]

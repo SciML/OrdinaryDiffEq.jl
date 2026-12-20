@@ -1543,7 +1543,21 @@ function _best_report_indices(
     )
     candidates = findall(wp -> tag in wp.tags, wp_set.wps)
     isempty(candidates) && return candidates
-    perm = sortperm([_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates])
+    ranks = [_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates]
+    multi_local = findall(r -> r[1] == 0, ranks)
+    seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
+    if !isempty(multi_local)
+        multi_sub = _subset_wps(wp_set, candidates[multi_local]; error_estimate)
+        for pt in pareto_frontier(multi_sub; error_estimate, rtol = 0.0)
+            key = multi_local[pt.index]
+            push!(get!(seen, key, Set{Tuple{Float64, Float64}}()), (pt.error, pt.time))
+        end
+    end
+    keys_for_sort = [
+        (ranks[idx][1], -(haskey(seen, idx) ? length(seen[idx]) : 0), ranks[idx][2], idx)
+            for idx in eachindex(candidates)
+    ]
+    perm = sortperm(keys_for_sort)
     return candidates[perm[1:min(n, length(perm))]]
 end
 
