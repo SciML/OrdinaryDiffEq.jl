@@ -881,6 +881,21 @@ end
     end
 end
 
+@testset "Recoverable singular Rosenbrock step with Float16 time" begin
+    dt = Float16(0.0625)
+    tspan = (zero(dt), 2dt)
+    f = ODEFunction((u, p, t) -> p * (u - 1); jac = (u, p, t) -> p)
+    alg = Rosenbrock23()
+    probe = init(ODEProblem(f, 1.0, tspan, 1.0), alg; dt, dtmin = zero(dt))
+    # Make the first step's W exactly singular. A smaller step has a nonsingular W.
+    p = inv(dt * probe.cache.d)
+    sol = solve(ODEProblem(f, 1.0, tspan, p), alg; dt, dtmin = zero(dt))
+    @test SciMLBase.successful_retcode(sol)
+    @test length(sol.t) > 1 && sol.t[2] < dt
+    @test sol.t[end] == last(tspan)
+    @test all(==(1.0), sol.u)
+end
+
 @testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
     M_sing = Diagonal([1.0, 0.0])
     sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)

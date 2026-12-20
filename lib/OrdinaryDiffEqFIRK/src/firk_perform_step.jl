@@ -1,3 +1,32 @@
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{RadauIIA3Cache, RadauIIA3ConstantCache}
+    )
+    (; α, β) = cache.tab
+    return !isfinite(α / dt) || !isfinite(β / dt)
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{RadauIIA5Cache, RadauIIA5ConstantCache}
+    )
+    (; γ, α, β) = cache.tab
+    return any(c -> !isfinite(c / dt), (γ, α, β))
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{RadauIIA9Cache, RadauIIA9ConstantCache}
+    )
+    (; γ, α1, β1, α2, β2) = cache.tab
+    return any(c -> !isfinite(c / dt), (γ, α1, β1, α2, β2))
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{AdaptiveRadauCache, AdaptiveRadauConstantCache}
+    )
+    (; γ, α, β) = cache.tabs[cache.index]
+    return !isfinite(γ / dt) ||
+        any(c -> !isfinite(c / dt), α) || any(c -> !isfinite(c / dt), β)
+end
+
 # Matches the Newton solve, which does not treat a `Default` retcode as a failure.
 _linsolve_failed(linres) = !SciMLBase.successful_retcode(linres.retcode) &&
     linres.retcode != SciMLBase.ReturnCode.Default

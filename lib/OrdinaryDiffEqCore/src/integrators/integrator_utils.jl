@@ -293,11 +293,24 @@ new step or fresh-Jacobian retry.
 clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
 clear_singular_stepfail!(integrator) = nothing
 
-@inline function _dt_near_underflow(dt)
+@inline function _step_reciprocal_overflows(dt)
     dt_val = SciMLBase.value(dt)
     T = typeof(real(one(dt_val)))
-    T <: AbstractFloat || return false
-    return abs(dt_val) <= 1024 * floatmin(T) * oneunit(dt_val)
+    return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
+end
+
+# Implicit methods can specialize this for the actual time scale used to form W.
+function _singular_retry_overflows(dt, cache)
+    if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
+        return _singular_retry_overflows(dt, cache.nlsolver)
+    end
+    return _step_reciprocal_overflows(dt)
+end
+
+function _singular_retry_cannot_advance(integrator)
+    (; t, dt, cache) = integrator
+    active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
+    return t + dt == t || _singular_retry_overflows(dt, active_cache)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)
@@ -306,7 +319,7 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
     end
     step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
     if integrator.singular_stepfail && !step_accepted &&
-            integrator.opts.adaptive && _dt_near_underflow(integrator.dt)
+            integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
         SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
         return ReturnCode.Singular
     end

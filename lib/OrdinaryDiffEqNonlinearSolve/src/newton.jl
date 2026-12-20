@@ -1,3 +1,14 @@
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
+    )
+    dtgamma = nlsolver.γ * dt
+    return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
+        (
+        nlsolver.method !== DIRK &&
+            OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / nlsolver.α)
+    )
+end
+
 ## initialize!
 
 @muladd function initialize!(

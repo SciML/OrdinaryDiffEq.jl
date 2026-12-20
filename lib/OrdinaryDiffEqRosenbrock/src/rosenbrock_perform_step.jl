@@ -1,3 +1,21 @@
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{Rosenbrock23Cache, Rosenbrock32Cache}
+    )
+    return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.d)
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{Rosenbrock23ConstantCache, Rosenbrock32ConstantCache}
+    )
+    return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.d)
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(
+        dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
+    )
+    return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.gamma)
+end
+
 @inline function _rosenbrock_linsolve_failed!(integrator, linres)
     integrator.stats.nsolve += 1
     if !SciMLBase.successful_retcode(linres.retcode) &&
