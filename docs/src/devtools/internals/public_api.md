@@ -414,6 +414,7 @@ Call `init` again if the span or parameters change that type, including a
 change to or from `nothing`.
 
 ```@docs
+OrdinaryDiffEqCore.save_discrete_start!
 OrdinaryDiffEqCore.save_discrete_state!
 ```
 

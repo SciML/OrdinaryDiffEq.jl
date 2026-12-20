@@ -486,6 +486,8 @@ end
     prob = save_discretes_test_prob(; clock, initialization_data)
     cb = DiscreteCallback((u, t, i) -> false, i -> nothing; saved_clock_partitions = (1,))
     integ = init(prob, Tsit5(); callback = cb)
+    initialized = copy(only(integ.sol.u))
+    @test initialized == [3.0]
     sol = solve!(integ)
     times, states, ks = copy(sol.t), deepcopy(sol.u), deepcopy(sol.k)
     state, prev, p = copy(integ.u), copy(integ.uprev), integ.p
@@ -503,12 +505,14 @@ end
     @test SciMLBase.successful_retcode(integ.sol)
 
     for (n, u0) in enumerate(([2.0], integ.uprev, view(integ.u, :)))
-        start = copy(u0)
         reinit!(integ, u0)
         @test calls[] == n + 1
-        @test integ.sol.u == [start]
+        @test integ.sol.u == [initialized]
+        @test first(integ.sol.u) !== integ.u
+        @test integ.sol[:h] == [7.0]
         @test integ.u == [3.0]
         @test SciMLBase.successful_retcode(solve!(integ))
+        @test first(integ.sol.u) == initialized
     end
 end
 
@@ -1112,8 +1116,15 @@ end
 
 struct RecordedClock
     slots::Vector{Tuple{Union{Nothing, Int}, Float64, Float64, Bool}}
+    starts::Vector{Tuple{Float64, Float64}}
 end
+RecordedClock(slots) = RecordedClock(slots, Tuple{Float64, Float64}[])
 (clock::RecordedClock)(p, span) = Float64[]
+
+function OrdinaryDiffEqCore.save_discrete_start!(sys::SaveDiscretesSys{RecordedClock}, integ)
+    push!(sys.clock.starts, (integ.sol.t[1], integ.p[1]))
+    return nothing
+end
 
 function OrdinaryDiffEqCore.save_discrete_state!(
         sys::SaveDiscretesSys{RecordedClock}, integ, i, finalizing
@@ -1131,6 +1142,7 @@ end
         save_start = true, save_end = true, save_discretes
     )
     @test isempty(clock.slots)
+    @test clock.starts == (save_discretes ? [(0.0, 0.0)] : [])
     step!(integ)
     integ.p[1] = 4.0
     SciMLBase.savevalues!(integ, true)
@@ -1155,4 +1167,50 @@ end
         reinit!(integ; t0, tf = 1.5, erase_sol = false, reinit_callbacks = false)
     end
     @test clock.slots == (save_discretes ? [(nothing, 1.0, 7.0, false), (nothing, 1.125, 7.0, false)] : [])
+    @test clock.starts == (save_discretes ? [(0.0, 0.0)] : [])
+end
+
+@testset "Restart metadata uses the mapped state" for save_idxs in (nothing, [:y, :h])
+    clock = RecordedClock(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[])
+    sc = SymbolCache(
+        [:x, :y], Dict(:h => 1), :t;
+        timeseries_parameters = Dict(:h => ParameterTimeseriesIndex(1, 1))
+    )
+    iprob = SciMLBase.NonlinearProblem{false}((u, p) -> nothing, nothing)
+    pmap = (vp, sol) -> [7.0]
+    initialization_data = SciMLBase.OverrideInitData(iprob, nothing, sol -> [2.0, 3.0], pmap)
+    f = ODEFunction((du, u, p, t) -> (fill!(du, 0.0); nothing); sys = SaveDiscretesSys(sc, clock), initialization_data)
+    prob = ODEProblem(f, [1.0, 1.0], (0.0, 0.2), [0.0])
+    integ = init(
+        prob, Tsit5(); initializealg = SciMLBase.OverrideInit(), save_start = true,
+        save_idxs, save_end = false, save_everystep = false, initialize_save = false
+    )
+    saved = save_idxs === nothing ? [2.0, 3.0] : [3.0]
+    @test integ.sol.u[1] == saved
+    reinit!(integ, [1.0, 1.0]; reinit_callbacks = false, initialize_save = false)
+    @test integ.u == [2.0, 3.0]
+    @test integ.p == [7.0]
+    @test integ.sol.u[1] == saved
+    @test clock.starts == [(0.0, 7.0), (0.0, 7.0)]
+end
+
+@testset "Initial state metadata without callbacks" for save_start in (false, true),
+        save_discretes in (false, true)
+    clock = RecordedClock(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[])
+    prob = save_discretes_test_prob(; clock)
+    integ = init(
+        prob, Tsit5(); save_start, save_end = false, save_everystep = false,
+        save_discretes, initialize_save = false
+    )
+    @test clock.starts == (save_discretes && save_start ? [(0.0, 0.0)] : [])
+    empty!(clock.starts)
+    integ.p[1] = 7.0
+    reinit!(integ; t0 = 0.125, reinit_callbacks = false, initialize_save = false)
+    expected = save_discretes && save_start ? [(0.125, 7.0)] : []
+    @test clock.starts == expected
+    sol = solve!(integ)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t == (save_start ? [0.125] : Float64[])
+    @test clock.starts == expected
+    @test isempty(clock.slots)
 end

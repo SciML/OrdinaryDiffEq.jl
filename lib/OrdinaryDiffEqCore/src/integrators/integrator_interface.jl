@@ -721,6 +721,16 @@ function restore_parameters!(saved)
     return nothing
 end
 
+function copy_solution_start!(integrator, u0)
+    if integrator.opts.save_idxs === nothing
+        copyat_or_push!(integrator.sol.u, 1, u0)
+    else
+        selected = u0[integrator.opts.save_idxs]
+        copyat_or_push!(integrator.sol.u, 1, selected, Val{false})
+    end
+    return nothing
+end
+
 function reset_solution_start!(integrator, u0, saveat, erase_sol)
     if erase_sol
         if integrator.opts.save_start
@@ -737,12 +747,7 @@ function reset_solution_start!(integrator, u0, saveat, erase_sol)
 
         if integrator.opts.save_start || (!isempty(saveat) && saveat[1] == integrator.t)
             copyat_or_push!(integrator.sol.t, 1, integrator.t)
-            if integrator.opts.save_idxs === nothing
-                copyat_or_push!(integrator.sol.u, 1, u0)
-            else
-                u_initial = u0[integrator.opts.save_idxs]
-                copyat_or_push!(integrator.sol.u, 1, u_initial, Val{false})
-            end
+            copy_solution_start!(integrator, u0)
         end
         if integrator.sol.u_analytic !== nothing
             resize!(integrator.sol.u_analytic, 0)
@@ -1006,6 +1011,11 @@ function SciMLBase.reinit!(
     if initialize_dae && !implicit_discrete
         validate_after_init || SciMLBase.initialize_dae!(integrator)
         update_uprev!(integrator)
+        # A restart stages the input before initialization. The first state
+        # must agree with the mapped parameters, just as it does on init.
+        if erase_sol && !isempty(integrator.sol.t)
+            copy_solution_start!(integrator, integrator.u)
+        end
     end
     if erase_sol && !check_storage && (initialize_dae || !integrator.opts.save_discretes)
         discretes = reinit_discrete_storage!(integrator, tspan)
@@ -1022,7 +1032,11 @@ function SciMLBase.reinit!(
     end
 
     integrator.callback_finalization_started = false
-    erase_sol || record_discrete_state!(integrator, nothing)
+    if !erase_sol
+        record_discrete_state!(integrator, nothing)
+    elseif integrator.opts.save_start
+        record_discrete_start!(integrator)
+    end
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     elseif discretes !== nothing

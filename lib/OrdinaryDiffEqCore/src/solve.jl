@@ -1124,6 +1124,7 @@ function finish_init!(
                     copyat_or_push!(ks, 1, [ks_prototype])
                 end
             end
+            record_discrete_start!(integrator)
         else
             integrator.saveiter = 0 # Starts at 0 so first save is at 1
             integrator.saveiter_dense = 0
