@@ -253,6 +253,25 @@ function generic_sparse_lu_test_backends()
     return pkgversion(LinearSolve) >= v"5.19.1" ? (GenericFactorization(lu),) : ()
 end
 
+@testset "Explicit zero policy retains the assembled input" begin
+    W = spdiagm(0 => fill(4.0, 5), 1 => zeros(4))
+    mass_matrix = Diagonal(ones(5))
+    b = collect(1.0:5.0)
+    for mode in (LinearSolve.NonstructuralZeros.None, LinearSolve.NonstructuralZeros.Persistent, LinearSolve.NonstructuralZeros.Present)
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = mode)
+        cache = init(LinearProblem(copy(W), b), KLUFactorization(); assumptions)
+        for coupling in (0.0, 1.0, 0.0)
+            W[1, 2] = coupling
+            result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                nothing, cache; A = W, b, mass_matrix, factorization_workspace = cache.A
+            )
+            @test result.u ≈ Matrix(W) \ b
+            @test rowvals(cache.A) == rowvals(W)
+            @test all(j -> nzrange(cache.A, j) == nzrange(W, j), axes(W, 2))
+        end
+    end
+end
+
 @testset "Compact sparse LU input" begin
     for alg in (
                 generic_sparse_lu_test_backends()..., LUFactorization(), LUFactorization(; check_pattern = false),

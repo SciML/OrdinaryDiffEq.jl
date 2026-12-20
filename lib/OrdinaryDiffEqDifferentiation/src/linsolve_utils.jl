@@ -49,7 +49,9 @@ returns the LinearSolve result.
 
 For a sparse LU solve with a diagonal `mass_matrix`, callers may pass privately
 owned CSC storage as `factorization_workspace`. The solve uses that storage
-for the compact factorization input when its dimensions match `A`.
+for the compact factorization input when its dimensions match `A` and the
+zero policy is `NonstructuralZeros.Auto`. Explicit policies receive the full
+stored pattern and control reduction in LinearSolve.
 """
 function dolinsolve(
         integrator, linsolve;
@@ -74,9 +76,13 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factori
             du = hasproperty(integrator, :du) ? integrator.du : nothing
             linsolve.p = (du, u, p, t)
         end
-        factorization_A, refresh_symbolic = _factorization_matrix(
-            A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
-        )
+        factorization_A = A
+        if mass_matrix isa Diagonal && is_sparse_csc(A) &&
+                linsolve.assumptions.nonstructural_zeros == LinearSolve.NonstructuralZeros.Auto
+            factorization_A, refresh_symbolic = _factorization_matrix(
+                A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
+            )
+        end
         LinearSolve.reinit!(linsolve; A = factorization_A)
     end
 
