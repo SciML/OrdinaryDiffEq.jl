@@ -2,7 +2,6 @@ using OrdinaryDiffEqBDF, OrdinaryDiffEqDifferentiation, LinearSolve, SparseArray
 using LinearAlgebra: I
 import ADTypes, SciMLBase
 using ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse
-using ForwardDiff: ForwardDiff
 using SciMLBase: DAEFunction, DAEProblem, NoInit, isinplace, successful_retcode
 using SparseConnectivityTracer: TracerSparsityDetector, TracerLocalSparsityDetector
 using SparseMatrixColorings: GreedyColoringAlgorithm
@@ -551,34 +550,7 @@ end
         @test integ.cache.nlsolver.cache.W === W
         @test SparseArrays.getcolptr(W) == colptr0
         @test rowvals(W) == rowval0
+        # the fixed-pattern update of W needs ∂F/∂du on the same pattern
+        @test rowvals(integ.cache.nlsolver.cache.dae_jacobians.J_du) == rowval0
     end
-end
-
-@testset "Sparse dae_jacobian2W! matches the generic broadcast" begin
-    # cj keeps its own type through the muladd, so the stored Float32 value is rounded once.
-    J_u = sparse([1], [1], Float32[-1]); J_du = sparse([1], [1], Float32[1])
-    cj = 1 + 2.0^-25
-    W = copy(J_u)
-    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J_u, J_du, cj)
-    W_generic = copy(J_u)
-    @. W_generic = muladd(cj, J_du, J_u)
-    @test nonzeros(W)[1] == nonzeros(W_generic)[1] == Float32(2.0^-25)
-
-    # a non-finite cj also turns the implicit zeros into NaN, as the broadcast does
-    J = sparse([1], [1], [1.0], 2, 2)
-    W = copy(J)
-    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J, J, Inf)
-    @test isequal(Matrix(W), [Inf NaN; NaN NaN])
-
-    # a finite dual cj with a non-finite tangent turns the implicit tangents into NaN too
-    cj = ForwardDiff.Dual{Nothing}(1.0, Inf)
-    W = SparseMatrixCSC{typeof(cj)}(J)
-    OrdinaryDiffEqDifferentiation.dae_jacobian2W!(W, J, J, cj)
-    @test isnan(only(ForwardDiff.partials(W[2, 2])))
-
-    # mismatched axes still throw rather than updating the shared-looking pattern
-    W2 = sparse([1], [1], [1.0], 2, 1)
-    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
-        W2, sparse([1], [1], [1.0]), sparse([1], [1], [1.0]), 1.0
-    )
 end

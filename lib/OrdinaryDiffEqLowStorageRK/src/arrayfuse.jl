@@ -25,7 +25,8 @@ end
 
 @inline function Base.copyto!(af::ArrayFuse, src::Broadcast.Broadcasted)
     @. af.visible = af.p[1] * af.visible + af.p[2] * src
-    return @. af.hidden = af.hidden + af.p[3] * af.visible
+    @. af.hidden = af.hidden + af.p[3] * af.visible
+    return af.hidden
 end
 
 @inline function Base.materialize!(af::ArrayFuse, src::Broadcast.Broadcasted)
@@ -39,7 +40,9 @@ end
 
 @inline function Base.setindex!(af::ArrayFuse, value, index::Int)
     af.visible[index] = af.p[1] * af.visible[index] + af.p[2] * value
-    return af.hidden[index] = muladd(af.p[3], af.visible[index], af.hidden[index])
+    hidden_value = muladd(af.p[3], af.visible[index], af.hidden[index])
+    af.hidden[index] = hidden_value
+    return hidden_value
 end
 
 @inline Base.size(af::ArrayFuse) = length(af.visible)

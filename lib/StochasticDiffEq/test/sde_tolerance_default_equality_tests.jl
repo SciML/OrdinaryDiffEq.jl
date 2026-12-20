@@ -13,10 +13,12 @@ function expected_sde_default_tolerances(u0)
 end
 
 function linear_sde!(du, u, p, t)
-    return du[1] = 1.01u[1]
+    du[1] = 1.01u[1]
+    return
 end
 function linear_noise!(du, u, p, t)
-    return du[1] = 0.87u[1]
+    du[1] = 0.87u[1]
+    return
 end
 
 @testset "SDE default tolerances equal explicit 1e-2 (SOSRI, EM, SRIW1)" begin

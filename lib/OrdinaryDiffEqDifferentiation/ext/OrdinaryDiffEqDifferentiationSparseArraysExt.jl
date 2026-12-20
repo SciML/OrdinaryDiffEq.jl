@@ -208,6 +208,27 @@ OrdinaryDiffEqDifferentiation.spzeros(T::Type, m::Integer, n::Integer) = spzeros
 OrdinaryDiffEqDifferentiation.get_nzval(A::AbstractSparseMatrix) = nonzeros(A)
 OrdinaryDiffEqDifferentiation.set_all_nzval!(A::AbstractSparseMatrix, val) = (nonzeros(A) .= val; A)
 
+function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
+    )::Nothing
+    if axes(W) == axes(J_u) == axes(J_du) &&
+            all(j -> nzrange(W, j) == nzrange(J_u, j) == nzrange(J_du, j), axes(W, 2)) &&
+            rowvals(W) == rowvals(J_u) == rowvals(J_du) &&
+            iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u))))
+        # A fixed Jacobian prototype can store zeros needed at later steps.
+        vals, u, du = nonzeros(W), nonzeros(J_u), nonzeros(J_du)
+        @inbounds @simd for i in eachindex(vals, u, du)
+            vals[i] = muladd(cj, du[i], u[i])
+        end
+        return nothing
+    end
+    return invoke(
+        OrdinaryDiffEqDifferentiation.dae_jacobian2W!,
+        Tuple{AbstractMatrix, AbstractMatrix, AbstractMatrix, Number},
+        W, J_u, J_du, cj
+    )
+end
+
 function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
         W::SparseMatrixCSC, λ, invdtgamma, J
     )
@@ -229,26 +250,6 @@ function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
         end
     end
     return true
-end
-
-# A sparse broadcast into `W` rewrites its stored pattern (it drops the entries whose result is
-# zero), which a linear solver that analyzed `W` earlier cannot see; when the three matrices
-# share one stored pattern, update only the values. A `cj` that does not map the implicit zeros to
-# zero (non-finite, or a dual with a non-finite tangent) is left to the broadcast.
-function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
-        W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
-    )::Nothing
-    if iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u)))) &&
-            size(W) == size(J_u) == size(J_du) &&
-            SparseArrays.getcolptr(W) == SparseArrays.getcolptr(J_u) == SparseArrays.getcolptr(J_du) &&
-            rowvals(W) == rowvals(J_u) == rowvals(J_du)
-        nonzeros(W) .= muladd.(cj, nonzeros(J_du), nonzeros(J_u))
-        return nothing
-    end
-    @invoke OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
-        W::AbstractMatrix, J_u::AbstractMatrix, J_du::AbstractMatrix, cj::Number
-    )
-    return nothing
 end
 
 end

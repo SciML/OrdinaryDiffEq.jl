@@ -7,7 +7,8 @@ function initialize!(integrator, cache::EulerConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::EulerConstantCache, repeat_step = false)
@@ -19,7 +20,8 @@ function perform_step!(integrator, cache::EulerConstantCache, repeat_step = fals
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::EulerCache, u) = (cache.fsalfirst, cache.k)
@@ -52,7 +54,8 @@ function initialize!(integrator, cache::Union{HeunConstantCache, RalstonConstant
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -172,7 +175,8 @@ function initialize!(integrator, cache::MidpointConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -246,7 +250,8 @@ function initialize!(integrator, cache::RK4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RK4ConstantCache, repeat_step = false)
@@ -414,7 +419,7 @@ end
 end
 
 function initialize!(integrator, cache::Anas5ConstantCache)
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -425,7 +430,8 @@ function initialize!(integrator, cache::Anas5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::Anas5ConstantCache, repeat_step = false)
@@ -458,26 +464,16 @@ end
     integrator.fsallast = k7
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
+    integrator.k[2] = k7
     integrator.u = u
 end
 
 get_fsalfirstlast(cache::Anas5Cache, u) = (cache.k1, cache.k7)
 function initialize!(integrator, cache::Anas5Cache)
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
+    integrator.k[2] = cache.k7
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k7  # setup pointers
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
@@ -503,7 +499,7 @@ end
     a63 += (189 // 100) * a65
     a64 += (-459 // 200) * a65
     @tight_loop_macros for i in uidx
-        @inbounds tmp[i] = uprev[i] + a21 * k1[i]
+        @inbounds tmp[i] = uprev[i] + dt * a21 * k1[i]
     end
     stage_limiter!(tmp, integrator, p, t + c2 * dt)
     f(k2, tmp, p, t + c2 * dt)

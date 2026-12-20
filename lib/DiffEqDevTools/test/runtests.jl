@@ -22,6 +22,9 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @testset "Analyticless Stochastic WP" begin
         include("analyticless_stochastic_wp.jl")
     end
+    @time @testset "Sample Errors" begin
+        include("sample_error_tests.jl")
+    end
     @time @testset "Convergence retain_solutions" begin
         include("retain_solutions_tests.jl")
     end
@@ -45,6 +48,12 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     end
     @time @testset "Timeout" begin
         include("timeout_tests.jl")
+    end
+    @time @testset "Autobenchmark Profiles & Reports" begin
+        include("autobenchmark_tests.jl")
+    end
+    @time @testset "Report Persistence & Analysis" begin
+        include("report_analysis_tests.jl")
     end
 end
 
