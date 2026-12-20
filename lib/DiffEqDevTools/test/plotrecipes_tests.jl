@@ -75,7 +75,14 @@ gr()
     @test all(plt[1][i][:x] ≈ getproperty(wp[i].errors, wp[i].error_estimate) for i in 1:4)
     @test all(plt[1][i][:label] == wp_names[i] for i in 1:4)
 
-    @test_nowarn plot(wp, x = :dts, y = :final)
+    plt_dts = @test_nowarn plot(wp, x = :dts, y = :final)
+    @test length(plt_dts.series_list) == 4
+    @test all(plt_dts[1][i][:x] == dts for i in 1:3)
+    @test all(plt_dts[1][i][:label] == wp_names[i] for i in 1:4)
+    plt_dts_id = @test_nowarn plot(wp, x = :dts, y = :final, xscale = :identity)
+    @test length(plt_dts_id.series_list) == 4
+    @test plt_dts_id[1][:xaxis][:scale] == :identity
+    @test all(plt_dts_id[1][i][:x] == dts for i in 1:3)
 
     plt = @test_nowarn plot(wp, view = :dt_convergence, legend = :bottomright)
     @test all(plt[1][i][:x] == plt[1][i + 3][:x] == dts == wp.setups[i][:dts] for i in 1:3)

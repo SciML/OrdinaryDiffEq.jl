@@ -133,10 +133,10 @@ end
         )
     end
     if view == :benchmark
-        has_zero_x = any(
-            wp -> any(v -> v isa Real && isfinite(v) && v == 0, get_val_from_wp(wp, x)),
-            wp_set.wps,
-        )
+        has_zero_x = any(wp_set.wps) do wp
+            xs = get_val_from_wp(wp, x)
+            xs !== nothing && any(v -> v isa Real && isfinite(v) && v == 0, xs)
+        end
         seriestype --> :path
         xscale --> (has_zero_x ? :identity : :log10)
         yscale --> :log10
