@@ -642,4 +642,20 @@ end
         @test integrator.force_stepfail
         @test integrator.singular_stepfail
     end
+
+    @testset "AdaptiveRadau retries respect the stored scale precision" begin
+        prob = SciMLBase.remake(prob_iip; tspan = (Float16(0), Float16(1)))
+        integrator = init(
+            prob, AdaptiveRadau(); dt = Float16(0.125), dtmin = Float16(0),
+            initializealg = SciMLBase.NoInit()
+        )
+        integrator.accept_step = false
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.dt = floatmin(Float16)
+        @test SciMLBase.check_error(integrator) === ReturnCode.Success
+        integrator.dt /= 4
+        @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+        integrator.dt = Float16(NaN)
+        @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN
+    end
 end

@@ -13,7 +13,15 @@ end
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
     )
-    return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.gamma)
+    invdt = inv(dt)
+    if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.gamma)
+        return true
+    end
+    if cache isa RosenbrockCache
+        scale_type = typeof(SciMLBase.value(zero(eltype(cache.dtC))))
+        return any(c -> !isfinite(convert(scale_type, SciMLBase.value(c) * invdt)), cache.tab.C)
+    end
+    return any(c -> !isfinite(SciMLBase.value(c) * invdt), cache.tab.C)
 end
 
 @inline function _rosenbrock_linsolve_failed!(integrator, linres)

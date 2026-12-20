@@ -309,8 +309,12 @@ end
 
 function _singular_retry_cannot_advance(integrator)
     (; t, dt, cache) = integrator
+    dt_val = SciMLBase.value(dt)
+    isfinite(dt_val) || return false
+    t_val = SciMLBase.value(t)
+    t_val + dt_val == t_val && return true
     active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
-    return t + dt == t || _singular_retry_overflows(dt, active_cache)
+    return _singular_retry_overflows(dt_val, active_cache)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)

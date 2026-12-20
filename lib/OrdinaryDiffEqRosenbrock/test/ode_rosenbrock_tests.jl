@@ -896,6 +896,16 @@ end
     @test all(==(1.0), sol.u)
 end
 
+@testset "A singular ROS2 retry needs a finite unscaled reciprocal" begin
+    prob = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+    integrator = init(prob, ROS2(); dt = 0.1, dtmin = 0.0)
+    integrator.dt = ldexp(1.0, -1024)
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
 @testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
     M_sing = Diagonal([1.0, 0.0])
     sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)

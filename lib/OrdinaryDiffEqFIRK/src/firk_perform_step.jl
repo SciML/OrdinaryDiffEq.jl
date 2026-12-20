@@ -1,30 +1,41 @@
+_firk_retry_scale_overflows(dt, c) = !isfinite(SciMLBase.value(c) / dt)
+
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RadauIIA3Cache, RadauIIA3ConstantCache}
     )
     (; α, β) = cache.tab
-    return !isfinite(α / dt) || !isfinite(β / dt)
+    return any(c -> _firk_retry_scale_overflows(dt, c), (α, β))
 end
 
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RadauIIA5Cache, RadauIIA5ConstantCache}
     )
     (; γ, α, β) = cache.tab
-    return any(c -> !isfinite(c / dt), (γ, α, β))
+    return any(c -> _firk_retry_scale_overflows(dt, c), (γ, α, β))
 end
 
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RadauIIA9Cache, RadauIIA9ConstantCache}
     )
     (; γ, α1, β1, α2, β2) = cache.tab
-    return any(c -> !isfinite(c / dt), (γ, α1, β1, α2, β2))
+    return any(c -> _firk_retry_scale_overflows(dt, c), (γ, α1, β1, α2, β2))
 end
 
 function OrdinaryDiffEqCore._singular_retry_overflows(
-        dt, cache::Union{AdaptiveRadauCache, AdaptiveRadauConstantCache}
+        dt, cache::AdaptiveRadauConstantCache
     )
     (; γ, α, β) = cache.tabs[cache.index]
-    return !isfinite(γ / dt) ||
-        any(c -> !isfinite(c / dt), α) || any(c -> !isfinite(c / dt), β)
+    return _firk_retry_scale_overflows(dt, γ) ||
+        any(c -> _firk_retry_scale_overflows(dt, c), α) ||
+        any(c -> _firk_retry_scale_overflows(dt, c), β)
+end
+
+function OrdinaryDiffEqCore._singular_retry_overflows(dt, cache::AdaptiveRadauCache)
+    (; γ, α, β) = cache.tabs[cache.index]
+    # The in-place method stores the real and imaginary scales in time precision.
+    scale_type = typeof(SciMLBase.value(zero(eltype(cache.αdt))))
+    overflows(c) = !isfinite(convert(scale_type, SciMLBase.value(c) / dt))
+    return _firk_retry_scale_overflows(dt, γ) || any(overflows, α) || any(overflows, β)
 end
 
 # Matches the Newton solve, which does not treat a `Default` retcode as a failure.
