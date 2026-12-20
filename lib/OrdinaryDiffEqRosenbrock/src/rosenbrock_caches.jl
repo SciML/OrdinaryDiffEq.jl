@@ -157,6 +157,8 @@ end
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -193,6 +195,8 @@ end
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -269,7 +273,7 @@ function alg_cache(
     end
 
     return Rosenbrock23Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
         fsalfirst, fsallast, dT, J, W, tmp, atmp, weight, tab, tf, uf,
         linsolve_tmp,
         linsolve, jac_config, grad_config, reltol, alg, algebraic_vars, alg.step_limiter!,
@@ -339,7 +343,8 @@ function alg_cache(
         find_algebraic_vars_eqs(f.mass_matrix)[1]
 
     return Rosenbrock32Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
+        fsalfirst, fsallast, dT, J, W,
         tmp, atmp, weight, tab, tf, uf, linsolve_tmp, linsolve, jac_config,
         grad_config, reltol, alg, algebraic_vars, alg.step_limiter!, alg.stage_limiter!,
         _make_jac_reuse_state(

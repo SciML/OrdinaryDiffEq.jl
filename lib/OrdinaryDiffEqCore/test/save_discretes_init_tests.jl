@@ -144,6 +144,15 @@ end
     @test !is_timeseries_parameter(sol, :k)
 end
 
+@testset "reinit! clears a previously failed singular step" begin
+    integrator = init(save_discretes_test_prob(), Tsit5())
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test integrator.singular_stepfail
+    reinit!(integrator)
+    @test !integrator.singular_stepfail
+    @test SciMLBase.successful_retcode(solve!(integrator))
+end
+
 @testset "Clock partition aliases survive a restart" for (collection, partition) in (
         (x -> (; clock = x), 1), (x -> (; clock = x), :clock),
         (x -> [x], CartesianIndex(1)),
