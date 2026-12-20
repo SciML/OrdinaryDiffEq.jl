@@ -152,6 +152,19 @@ end
         )
         @test labels(plt_ov) == ["Rosenbrock23 (Pareto)", "DP5", "Tsit5", "BS3"]
 
+        # Scalar AbstractString selectors match one-element vectors
+        plt_std_str = @test_nowarn plot(wp; reference_names = "DP5")
+        plt_std_vec = @test_nowarn plot(wp; reference_names = ["DP5"])
+        @test labels(plt_std_str) == labels(plt_std_vec)
+        @test plt_std_str[1][1][:linestyle] == :dash
+        @test plt_std_str[1][1][:seriescolor] == plt_std_vec[1][1][:seriescolor]
+
+        plt_par_str = @test_nowarn plot(wp; pareto_reference_names = "Tsit5")
+        plt_par_vec = @test_nowarn plot(wp; pareto_reference_names = ["Tsit5"])
+        @test labels(plt_par_str) == labels(plt_par_vec)
+        @test plt_par_str[1][1][:linestyle] == :dash
+        @test plt_par_str[1][1][:seriescolor] == plt_par_vec[1][1][:seriescolor]
+
         # Custom reference_style without :color works cleanly
         plt_nocol = @test_nowarn plot(
             wp; reference_tags = [:reference],

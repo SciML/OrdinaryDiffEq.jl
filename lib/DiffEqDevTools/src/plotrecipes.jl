@@ -97,6 +97,12 @@ function key_to_label(key::Symbol)
     end
 end
 
+function _as_name_set(names)
+    names === nothing && return Set{String}()
+    names isa AbstractString && return Set{String}([String(names)])
+    return Set{String}(String.(names))
+end
+
 function _setup_reference_role(wp_set::WorkPrecisionSet, i::Int)
     setups = wp_set.setups
     if setups isa AbstractVector && i <= length(setups) && setups[i] isa AbstractDict
@@ -150,12 +156,10 @@ end
             )
         else
             from_roles = false
-            pareto_name_set = pareto_reference_names === nothing ? Set{String}() :
-                Set(String.(pareto_reference_names))
+            pareto_name_set = _as_name_set(pareto_reference_names)
             pareto_ref_indices = isempty(pareto_name_set) ? Int[] :
                 findall(wp -> wp.name in pareto_name_set, wp_set.wps)
-            ref_name_set = reference_names === nothing ? Set{String}() :
-                Set(String.(reference_names))
+            ref_name_set = _as_name_set(reference_names)
             std_ref_indices = findall(
                 i -> i ∉ pareto_ref_indices && (
                     (reference_tags !== nothing && _has_any_tag(wp_set.wps[i], _as_tags(reference_tags))) ||

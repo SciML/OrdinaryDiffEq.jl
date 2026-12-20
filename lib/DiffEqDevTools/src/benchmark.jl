@@ -1537,27 +1537,39 @@ function _best_family_indices(
     return sort!(unique!(indices))
 end
 
+function _valid_nonnegative_count(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    metric = something(error_estimate, Symbol(wp.error_estimate))
+    metric in propertynames(wp.errors) || throw(
+        ArgumentError(
+            "Error estimate :$metric is not available in WorkPrecision $(wp.name); " *
+                "available estimates: $(propertynames(wp.errors))"
+        )
+    )
+    errs = getproperty(wp.errors, metric)
+    n = min(length(errs), length(wp.times), length(wp.abstols), length(wp.reltols))
+    count = 0
+    for j in 1:n
+        e = Float64(errs[j])
+        t = Float64(wp.times[j])
+        if isfinite(e) && e >= 0 && isfinite(t) && t > 0
+            count += 1
+        end
+    end
+    return count
+end
+
+function _pareto_eligibility_tier(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    n = _valid_nonnegative_count(wp; error_estimate)
+    return n >= 2 ? 0 : (n == 1 ? 1 : 2)
+end
+
 function _best_report_indices(
         wp_set::WorkPrecisionSet, tag::Symbol, n::Int;
         error_estimate::Union{Nothing, Symbol} = nothing
     )
     candidates = findall(wp -> tag in wp.tags, wp_set.wps)
     isempty(candidates) && return candidates
-    ranks = [_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates]
-    multi_local = findall(r -> r[1] == 0, ranks)
-    seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
-    if !isempty(multi_local)
-        multi_sub = _subset_wps(wp_set, candidates[multi_local]; error_estimate)
-        for pt in pareto_frontier(multi_sub; error_estimate, rtol = 0.0)
-            key = multi_local[pt.index]
-            push!(get!(seen, key, Set{Tuple{Float64, Float64}}()), (pt.error, pt.time))
-        end
-    end
-    keys_for_sort = [
-        (ranks[idx][1], -(haskey(seen, idx) ? length(seen[idx]) : 0), ranks[idx][2], idx)
-            for idx in eachindex(candidates)
-    ]
-    perm = sortperm(keys_for_sort)
+    perm = sortperm([_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates])
     return candidates[perm[1:min(n, length(perm))]]
 end
 
@@ -1568,6 +1580,42 @@ function _best_report_family_indices(
     indices = Int[]
     for tag in family_tags
         append!(indices, _best_report_indices(wp_set, tag, n; error_estimate))
+    end
+    return sort!(unique!(indices))
+end
+
+function _best_report_pareto_indices(
+        wp_set::WorkPrecisionSet, tag::Symbol, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    candidates = findall(wp -> tag in wp.tags, wp_set.wps)
+    isempty(candidates) && return candidates
+    tiers = [_pareto_eligibility_tier(wp_set.wps[i]; error_estimate) for i in candidates]
+    multi_local = findall(==(0), tiers)
+    seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
+    if !isempty(multi_local)
+        multi_sub = _subset_wps(wp_set, candidates[multi_local]; error_estimate)
+        for pt in pareto_frontier(multi_sub; error_estimate, rtol = 0.0)
+            key = multi_local[pt.index]
+            push!(get!(seen, key, Set{Tuple{Float64, Float64}}()), (pt.error, pt.time))
+        end
+    end
+    ranks = [_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates]
+    keys_for_sort = [
+        (tiers[idx], -(haskey(seen, idx) ? length(seen[idx]) : 0), ranks[idx][2], idx)
+            for idx in eachindex(candidates)
+    ]
+    perm = sortperm(keys_for_sort)
+    return candidates[perm[1:min(n, length(perm))]]
+end
+
+function _best_report_pareto_family_indices(
+        wp_set::WorkPrecisionSet, family_tags, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    indices = Int[]
+    for tag in family_tags
+        append!(indices, _best_report_pareto_indices(wp_set, tag, n; error_estimate))
     end
     return sort!(unique!(indices))
 end

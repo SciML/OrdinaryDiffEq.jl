@@ -189,7 +189,7 @@ function _pareto_reference_indices(
     pool = findall(wp -> :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
     isempty(pool) && (pool = collect(eachindex(wp_set.wps)))
     isempty(pool) && return Int[]
-    multi = filter(i -> _wp_report_rank(wp_set.wps[i]; error_estimate)[1] == 0, pool)
+    multi = filter(i -> _valid_nonnegative_count(wp_set.wps[i]; error_estimate) >= 2, pool)
     !isempty(multi) && (pool = multi)
     pool_set = _subset_wps(wp_set, pool; error_estimate)
     seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
@@ -200,8 +200,9 @@ function _pareto_reference_indices(
     ranked = sort!(
         collect(keys(seen));
         by = i -> begin
+            tier = _pareto_eligibility_tier(pool_set.wps[i]; error_estimate)
             r = _wp_report_rank(pool_set.wps[i]; error_estimate)
-            (r[1], -length(seen[i]), r[2], i)
+            (tier, -length(seen[i]), r[2], i)
         end,
     )
     return [pool[i] for i in ranked[1:min(max_pareto, length(ranked))]]
@@ -285,14 +286,20 @@ end
 function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
     if spec.kind === :all
         return _subset_wps(wp_set, collect(eachindex(wp_set.wps)); error_estimate = spec.error_estimate)
-    elseif spec.kind === :best_of_families
+    elseif spec.kind === :best_of_families || spec.kind === :best_of_families_pareto
         primary_indices = findall(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
         primary_set = _subset_wps(wp_set, primary_indices; error_estimate = spec.error_estimate)
         fams = _auto_detect_families(primary_set)
         isempty(fams) && return _subset_wps(wp_set, Int[]; error_estimate = spec.error_estimate)
-        best_local = _best_report_family_indices(
-            primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
-        )
+        best_local = if spec.kind === :best_of_families_pareto
+            _best_report_pareto_family_indices(
+                primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
+            )
+        else
+            _best_report_family_indices(
+                primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
+            )
+        end
         best = [primary_indices[i] for i in best_local]
         _, std_ref_tags = _split_overlay_reference_tags(spec.reference_tags)
         ref_indices = isempty(std_ref_tags) ? Int[] :

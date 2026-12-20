@@ -477,7 +477,12 @@ function _build_plot_plan(
         best_n::Int = 1,
         include_all::Bool = false,
         all_error_estimates::Bool = false,
+        best_ranking::Symbol = :time,
     )
+    best_ranking in (:time, :pareto) || throw(
+        ArgumentError("Unknown best_ranking :$best_ranking; expected :time or :pareto")
+    )
+    best_kind = best_ranking === :pareto ? :best_of_families_pareto : :best_of_families
     specs = PlotSpec[]
     for lane in lanes
         has_ref = any(s -> :reference in get(s, :tags, Symbol[]) && :static ∉ get(s, :tags, Symbol[]), lane.setups)
@@ -533,7 +538,7 @@ function _build_plot_plan(
                         "$(lane_tag)best_of_families$(suffix)",
                         "$(lane_lbl): Best of Families ($(err))",
                         lane.name,
-                        :best_of_families,
+                        best_kind,
                         err,
                         nothing,
                         nothing,
@@ -725,7 +730,7 @@ end
         dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
         static_prob = nothing, extra_setups = nothing, exclude = nothing,
         best_n::Int = 1, include_all::Bool = false,
-        all_error_estimates::Bool = false) -> BenchmarkPlan
+        all_error_estimates::Bool = false, best_ranking::Symbol = :time) -> BenchmarkPlan
 
 Expand `profile` and `prob` into a deterministic, inspectable [`BenchmarkPlan`](@ref)
 without executing any solves. When the `:dense` output lane is requested, every numerical
@@ -733,9 +738,14 @@ reference used by a dense-lane setup must support continuous interpolation (`den
 even when the problem also provides an analytic solution; omitted (`nothing`) per-problem
 entries are permitted only for problems that define an analytic solution.
 
-Generated `best_of_families` report views rank curves using coverage-penalized mean log₁₀
-time (`_wp_report_rank`, counting attempted tolerances via `length(wp.times)`), whereas public
-[`best_by_tag`](@ref) and [`best_of_families`](@ref) preserve count-first `:area` ordering.
+By default (`best_ranking = :time`), generated `best_of_families` report views rank curves
+using coverage-penalized mean log₁₀ time (`_wp_report_rank`, counting attempted tolerances
+via `length(wp.times)`), preserving reproducibility for saved plans. Pass
+`best_ranking = :pareto` to emit `:best_of_families_pareto` views that rank multi-point
+candidates (at least 2 finite nonnegative-error, positive-time points) by unique strict
+Pareto frontier point count first, breaking ties by coverage-penalized mean log₁₀ time.
+Public [`best_by_tag`](@ref) and [`best_of_families`](@ref) preserve count-first `:area`
+ordering.
 By default (`include_all = false`), the combined `"all"` view is omitted for classified
 lanes, while a fallback `"all"` view is still emitted when no other plot view applies (for
 example, custom-only lanes with `:auto_tags => false`).
@@ -754,6 +764,7 @@ function benchmark_plan(
         best_n::Int = 1,
         include_all::Bool = false,
         all_error_estimates::Bool = false,
+        best_ranking::Symbol = :time,
     )
     ctx = benchmark_context(prob, profile; env, static_prob)
     cat = catalog === nothing ? default_catalog(; env) : catalog
@@ -996,7 +1007,7 @@ function benchmark_plan(
         end
     end
 
-    plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates)
+    plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
     fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget)
     return BenchmarkPlan(
