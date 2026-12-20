@@ -540,17 +540,27 @@ end
             differential_vars = repeat([true, true, false], m)
         )
         integ = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8, initializealg = NoInit())
-        W = integ.cache.nlsolver.cache.W
-        colptr0, rowval0 = copy(SparseArrays.getcolptr(W)), copy(rowvals(W))
+        nlcache = integ.cache.nlsolver.cache
+        W = nlcache.W
+        J_du = nlcache.dae_jacobians.J_du
+        stored_rows = copy(rowvals(W))
+        stored_columns = [nzrange(W, j) for j in axes(W, 2)]
+        expected_J_du = spdiagm(0 => repeat([-1.0, -1.0, 0.0], m))
+
+        OrdinaryDiffEqDifferentiation.calc_J_dae!(nlcache.J, J_du, integ, nlcache)
+        @test rowvals(J_du) == stored_rows
+        @test [nzrange(J_du, j) for j in axes(J_du, 2)] == stored_columns
+        @test J_du ≈ expected_J_du
+
         for _ in 1:20
             step!(integ)
+            @test nlcache.W === W
+            @test rowvals(W) == rowvals(J_du) == stored_rows
+            @test [nzrange(W, j) for j in axes(W, 2)] == stored_columns
+            @test [nzrange(J_du, j) for j in axes(J_du, 2)] == stored_columns
         end
         @test integ.t > 0
         @test integ.stats.nw > 1
-        @test integ.cache.nlsolver.cache.W === W
-        @test SparseArrays.getcolptr(W) == colptr0
-        @test rowvals(W) == rowval0
-        # the fixed-pattern update of W needs ∂F/∂du on the same pattern
-        @test rowvals(integ.cache.nlsolver.cache.dae_jacobians.J_du) == rowval0
+        @test J_du ≈ expected_J_du
     end
 end
