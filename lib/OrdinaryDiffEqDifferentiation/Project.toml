@@ -35,6 +35,7 @@ RecursiveFactorization = "0.2, 1"
 SparseArrays = "1.10"
 ConcreteStructs = "0.2.3"
 ArrayInterface = "7.28"
+CUDA = "6"
 StaticArrays = "1.9.18"
 StaticArraysCore = "1.4.3"
 SparseMatrixColorings = "0.4.23"
@@ -45,6 +46,7 @@ SafeTestsets = "0.1.0"
 SciMLOperators = "1.27"
 
 [weakdeps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
 [deps]
@@ -101,4 +103,5 @@ path = "../OrdinaryDiffEqSDIRK"
 path = "../OrdinaryDiffEqDefault"
 
 [extensions]
+OrdinaryDiffEqDifferentiationCUDAExt = ["CUDA", "SparseArrays"]
 OrdinaryDiffEqDifferentiationSparseArraysExt = "SparseArrays"

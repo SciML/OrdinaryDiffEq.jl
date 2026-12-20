@@ -337,8 +337,33 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
     W_γdt ≈ γdt && return nothing
-    rmul!(get_fu(nlcache), 2 / (1 + γdt / W_γdt))
+    rmul!(get_fu(nlcache), stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
     return nothing
+end
+
+"""
+    stale_W_scale(method, isdae, γdt, W_γdt)
+
+Factor applied to a Newton increment computed with a `W` assembled at `W_γdt` when the
+stage needs `γdt` (Kennedy & Carpenter, "Diagonally Implicit Runge-Kutta Methods for
+Ordinary Differential Equations. A Review", 2016, eq. 90).
+
+For a DIRK stage of an ODE, `W = J - I/W_γdt` while the residual is scaled by the
+*current* `1/γdt`, so on an eigenmode `λ` the stale iteration matrix `W(W_γdt)⁻¹ W(γdt)` is
+`(λ - 1/γdt)/(λ - 1/W_γdt)`, running from `1` (stiff) to `1/r` (nonstiff) with
+`r = γdt/W_γdt`. The factor `2/(1 + W_γdt/γdt) = 2r/(1 + r)` balances the two ends: for an
+unchanged `J`, `r > 0` and real `λ ≤ 0`, a linear stage contracts by at most
+`|r - 1|/(r + 1)`.
+
+The DAE (`W_γdt` stores `cj = α/(γdt)`) and coefficient-multistep (effective step
+`γdt/α`) conventions differ and keep `2/(1 + γdt/W_γdt)`.
+"""
+function stale_W_scale(method, isdae, γdt, W_γdt)
+    return if isdae || method === COEFFICIENT_MULTISTEP
+        2 / (1 + γdt / W_γdt)
+    else
+        2 / (1 + W_γdt / γdt)
+    end
 end
 
 """
@@ -818,7 +843,7 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(W_γdt ≈ γdt) && (rmul!(dz, 2 / (1 + γdt / W_γdt)))
+    !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
@@ -1056,10 +1081,20 @@ function relax!(
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
+        # A step within the relative precision of `z` leaves nothing to search.
+        mapreduce(
+            (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
+        ) && return dz
         α0 = one(eltype(ustep))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        @.. dz = dz * α
+        ϕ0 = ϕ(zero(α0))
+        # `W * dz` is the stage residual, so moving along the Newton step shrinks the residual
+        # in proportion and the slope of its norm is `-ϕ0`. A finite difference cannot measure
+        # it near the root, where the probe moves `z` by less than its rounding error.
+        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
+        # Without a resolvable decrease, take the full step: a vanishing one would look converged.
+        if ϕα < (1 - sqrt(eps(one(ϕ0)))) * ϕ0
+            @.. dz = dz * α
+        end
         return dz
     end
 end

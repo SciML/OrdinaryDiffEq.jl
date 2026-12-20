@@ -210,6 +210,27 @@ OrdinaryDiffEqDifferentiation.spzeros(T::Type, m::Integer, n::Integer) = spzeros
 OrdinaryDiffEqDifferentiation.get_nzval(A::AbstractSparseMatrix) = nonzeros(A)
 OrdinaryDiffEqDifferentiation.set_all_nzval!(A::AbstractSparseMatrix, val) = (nonzeros(A) .= val; A)
 
+function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
+        W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
+    )::Nothing
+    if axes(W) == axes(J_u) == axes(J_du) &&
+            all(j -> nzrange(W, j) == nzrange(J_u, j) == nzrange(J_du, j), axes(W, 2)) &&
+            rowvals(W) == rowvals(J_u) == rowvals(J_du) &&
+            iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u))))
+        # A fixed Jacobian prototype can store zeros needed at later steps.
+        vals, u, du = nonzeros(W), nonzeros(J_u), nonzeros(J_du)
+        @inbounds @simd for i in eachindex(vals, u, du)
+            vals[i] = muladd(cj, du[i], u[i])
+        end
+        return nothing
+    end
+    return invoke(
+        OrdinaryDiffEqDifferentiation.dae_jacobian2W!,
+        Tuple{AbstractMatrix, AbstractMatrix, AbstractMatrix, Number},
+        W, J_u, J_du, cj
+    )
+end
+
 function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
         W::SparseMatrixCSC, λ, invdtgamma, J
     )
