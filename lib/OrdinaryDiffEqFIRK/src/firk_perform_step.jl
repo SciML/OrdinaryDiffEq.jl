@@ -99,8 +99,8 @@ end
 # column. Positions in J's pattern are always kept (matching entrywise setindex!,
 # which stores the computed value even when it is zero); positions only in the mass
 # pattern are kept when `v !== zero(v)`, the same predicate `setindex!` uses to
-# insert into an unstored position (`-0.0` counts as nonzero). Values are computed
-# with `muladd`, so every stored entry is bitwise identical to the entrywise loop.
+# insert into an unstored position (`-0.0` counts as nonzero). Values use the same
+# `muladd` formula as the entrywise loop.
 function firk_W!(
         W::SparseMatrixCSC, J::SparseMatrixCSC,
         mass_matrix::Union{UniformScaling, Diagonal}, scale

@@ -24,8 +24,11 @@ testTol = 0.5
             expected[II] = muladd(scale, mass_matrix[Tuple(II)...], J[II])
         end
 
-        @test W == expected
-        if !(scale isa Complex)
+        if scale isa Complex
+            # Complex muladd can round differently in the two loops.
+            @test W ≈ expected rtol = 2eps(Float64)
+        else
+            @test W == expected
             # entrywise setindex! densifies the pattern with signed zeros on
             # complex scales; on real scales the merged pattern is identical
             @test all(c -> nzrange(W, c) == nzrange(expected, c), axes(W, 2))
