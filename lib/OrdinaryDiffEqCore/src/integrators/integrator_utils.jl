@@ -293,13 +293,25 @@ new step or fresh-Jacobian retry.
 clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
 clear_singular_stepfail!(integrator) = nothing
 
+"""
+    _step_reciprocal_overflows(dt) -> Bool
+
+Check whether a finite floating-point step scale has a nonfinite reciprocal in
+its underlying numeric type.
+"""
 @inline function _step_reciprocal_overflows(dt)
     dt_val = SciMLBase.value(dt)
     T = typeof(real(one(dt_val)))
     return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
 end
 
-# Implicit methods can specialize this for the actual time scale used to form W.
+"""
+    _singular_retry_overflows(dt, cache) -> Bool
+
+Check whether the proposed retry would overflow the time coefficients in an
+implicit solve. Solver caches can specialize this for the scales used to form
+the iteration matrix and evaluate the stages.
+"""
 function _singular_retry_overflows(dt, cache)
     if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
         return _singular_retry_overflows(dt, cache.nlsolver)

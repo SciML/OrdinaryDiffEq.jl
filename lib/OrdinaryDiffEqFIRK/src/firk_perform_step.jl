@@ -1,4 +1,4 @@
-_firk_retry_scale_overflows(dt, c) = !isfinite(SciMLBase.value(c) / dt)
+_firk_retry_scale_overflows(dt, c) = !isfinite(value(c) / dt)
 
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RadauIIA3Cache, RadauIIA3ConstantCache}
@@ -33,8 +33,8 @@ end
 function OrdinaryDiffEqCore._singular_retry_overflows(dt, cache::AdaptiveRadauCache)
     (; γ, α, β) = cache.tabs[cache.index]
     # The in-place method stores the real and imaginary scales in time precision.
-    scale_type = typeof(SciMLBase.value(zero(eltype(cache.αdt))))
-    overflows(c) = !isfinite(convert(scale_type, SciMLBase.value(c) / dt))
+    scale_type = typeof(value(zero(eltype(cache.αdt))))
+    overflows(c) = !isfinite(convert(scale_type, value(c) / dt))
     return _firk_retry_scale_overflows(dt, γ) || any(overflows, α) || any(overflows, β)
 end
 

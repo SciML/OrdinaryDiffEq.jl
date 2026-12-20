@@ -18,10 +18,10 @@ function OrdinaryDiffEqCore._singular_retry_overflows(
         return true
     end
     if cache isa RosenbrockCache
-        scale_type = typeof(SciMLBase.value(zero(eltype(cache.dtC))))
-        return any(c -> !isfinite(convert(scale_type, SciMLBase.value(c) * invdt)), cache.tab.C)
+        scale_type = typeof(constvalue(zero(eltype(cache.dtC))))
+        return any(c -> !isfinite(convert(scale_type, constvalue(c) * invdt)), cache.tab.C)
     end
-    return any(c -> !isfinite(SciMLBase.value(c) * invdt), cache.tab.C)
+    return any(c -> !isfinite(constvalue(c) * invdt), cache.tab.C)
 end
 
 @inline function _rosenbrock_linsolve_failed!(integrator, linres)
