@@ -1,6 +1,7 @@
 using OrdinaryDiffEqSDC
 using SciMLBase
 using Test
+using LinearAlgebra: Diagonal
 import OrdinaryDiffEqCore: AbstractNLSolver, AbstractNLSolverAlgorithm
 using OrdinaryDiffEqCore: Divergence
 import OrdinaryDiffEqNonlinearSolve: build_nlsolver, markfirststage!, nlsolve!, nlsolvefail,
@@ -24,6 +25,15 @@ final_error(sol) = maximum(abs.(sol.u[end] .- rotation_exact(sol.t[end])))
     @test_throws ArgumentError solve(ROTATION, SDC(num_sweeps = 0))
     # With a `dt`, zero sweeps is forward Euler.
     @test solve(ROTATION, SDC(num_sweeps = 0); dt = 0.1).u[2] ≈ [1.0, 0.1]
+end
+
+@testset "SDC reports a singular node when the retry scale overflows" begin
+    f = ODEFunction((u, p, t) -> [u[1], u[1] - 1]; mass_matrix = Diagonal([1.0, 0.0]))
+    for dt in (0.125, Float16(0.125))
+        prob = ODEProblem(f, [0.0, 0.0], (zero(dt), one(dt)))
+        sol = solve(prob, SDC(); dt, dtmin = zero(dt), initializealg = SciMLBase.NoInit())
+        @test sol.retcode === SciMLBase.ReturnCode.Singular
+    end
 end
 
 @testset "SDC honours the requested tolerance" begin

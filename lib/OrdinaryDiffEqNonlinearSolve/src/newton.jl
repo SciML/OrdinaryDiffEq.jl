@@ -1,11 +1,13 @@
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
     )
-    dtgamma = nlsolver.γ * dt
+    γ = SciMLBase.value(nlsolver.γ)
+    iszero(γ) && return false
+    dtgamma = γ * dt
     return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
         (
         nlsolver.method !== DIRK &&
-            OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / nlsolver.α)
+            OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
     )
 end
 

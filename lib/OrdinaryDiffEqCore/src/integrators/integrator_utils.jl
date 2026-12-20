@@ -304,6 +304,9 @@ function _singular_retry_overflows(dt, cache)
     if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
         return _singular_retry_overflows(dt, cache.nlsolver)
     end
+    if hasfield(typeof(cache), :nlsolvers) && cache.nlsolvers isa AbstractVector{<:AbstractNLSolver}
+        return any(solver -> _singular_retry_overflows(dt, solver), cache.nlsolvers)
+    end
     return _step_reciprocal_overflows(dt)
 end
 
