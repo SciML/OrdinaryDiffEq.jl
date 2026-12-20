@@ -815,3 +815,88 @@ end
     @test sol_uniform.u[end][1] ≈ sol_diagonal.u[end][1] atol = 1.0e-6
     @test sol_uniform_iip.u[end][1] ≈ sol_uniform.u[end][1] atol = 1.0e-6
 end
+
+struct FailRosenbrockLinearSolve <: LinearSolve.SciMLLinearSolveAlgorithm
+    calls::Base.RefValue{Int}
+    fail_at::Base.RefValue{Int}
+end
+
+LinearSolve.needs_concrete_A(::FailRosenbrockLinearSolve) = true
+
+function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::FailRosenbrockLinearSolve; kwargs...)
+    alg.calls[] += 1
+    cache.u .= cache.A \ cache.b
+    retcode = alg.calls[] == alg.fail_at[] ? ReturnCode.Failure : ReturnCode.Success
+    return SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
+end
+
+@testset "Failed Rosenbrock linear solves preserve the accepted step" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    u0 = [1.0, 2.0]
+    prob = ODEProblem(decay!, u0, (0.0, 1.0))
+
+    for (solver, fixed_stages) in ((Rosenbrock23, (2,)), (Rosenbrock32, (2, 3)), (Rodas5P, (2, 3)))
+        for stage in fixed_stages
+            linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(stage))
+            integ = init(
+                prob, solver(; linsolve); adaptive = false, dt = 0.2,
+                save_start = false, save_end = true, save_everystep = false
+            )
+            sol = solve!(integ)
+            @test sol.retcode === ReturnCode.ConvergenceFailure
+            @test integ.t == 0.0
+            @test integ.u == u0
+            @test sol.t == [0.0]
+            @test sol.u == [u0]
+            @test sol.stats.nsolve == linsolve.calls[] == stage
+        end
+
+        linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(typemax(Int)))
+        integ = init(
+            prob, solver(; linsolve); adaptive = false, dt = 0.2, dense = true,
+            save_start = false, save_end = true, save_everystep = false
+        )
+        step!(integ)
+        accepted_t, accepted_u = integ.t, copy(integ.u)
+        accepted_k = deepcopy(integ.k)
+        accepted_fsal = copy(integ.fsallast)
+        linsolve.fail_at[] = linsolve.calls[] + last(fixed_stages)
+        sol = solve!(integ)
+        @test sol.retcode === ReturnCode.ConvergenceFailure
+        @test integ.t == accepted_t
+        @test integ.u == accepted_u
+        @test integ.k == accepted_k
+        @test integ.fsallast == accepted_fsal
+        @test sol.t == [accepted_t]
+        @test sol.u == [accepted_u]
+        @test sol.k == [accepted_k]
+        @test sol.stats.nsolve == linsolve.calls[] == linsolve.fail_at[]
+
+        linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(3))
+        sol = solve(prob, solver(; linsolve); dt = 0.2, reltol = 1.0e-10, abstol = 1.0e-12)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exp(-1.0) .* u0 rtol = 3.0e-7
+        @test sol(0.5) ≈ exp(-0.5) .* u0 rtol = 3.0e-7
+        @test sol.stats.nsolve == linsolve.calls[]
+    end
+end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                Rosenbrock23(; linsolve = LinearSolve.LUFactorization()),
+                Rodas4(; linsolve = LinearSolve.LUFactorization()),
+                Rodas5P(; linsolve = LinearSolve.LUFactorization()),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
+end
