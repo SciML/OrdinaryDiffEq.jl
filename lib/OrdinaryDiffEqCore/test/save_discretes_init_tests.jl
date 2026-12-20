@@ -605,6 +605,39 @@ end
     @test (@allocated reinit!(integ; t0 = 1.0, tf = 1.5)) < sizeof(integ.u)
 end
 
+@testset "Restarting with a saved subset allocates it once" for initializealg in (
+        SciMLBase.NoInit(), SciMLBase.OverrideInit(),
+    )
+    u0 = collect(1.0:100_000.0)
+    mapped = reverse(u0)
+    iprob = SciMLBase.NonlinearProblem{false}((u, p) -> nothing, nothing)
+    mapping = initializealg isa SciMLBase.NoInit ? nothing : (sol -> mapped)
+    initialization_data = SciMLBase.OverrideInitData(iprob, nothing, mapping, nothing)
+    f = ODEFunction(
+        (du, u, p, t) -> fill!(du, 0.0); sys = SymbolCache(), initialization_data
+    )
+    prob = ODEProblem(f, u0, (0.0, 1.0))
+    save_idxs = collect(1:2:length(u0))
+    integ = init(
+        prob, Tsit5(); dt = 0.25, adaptive = false, save_everystep = false,
+        dense = false, save_idxs, initializealg
+    )
+    reinit!(integ, u0)
+    # One selection uses half the state. Allocating a second one reaches this bound.
+    @test (@allocated reinit!(integ, u0)) < sizeof(integ.u)
+    expected = initializealg isa SciMLBase.NoInit ? u0 : mapped
+    @test integ.u == expected
+    @test only(integ.sol.u) == expected[save_idxs]
+    @test !Base.mightalias(only(integ.sol.u), integ.u)
+
+    if initializealg isa SciMLBase.NoInit
+        # The input view changes as the new state is copied into the live buffer.
+        reinit!(integ, view(integ.u, length(u0):-1:1))
+        @test integ.u == mapped
+        @test only(integ.sol.u) == mapped[save_idxs]
+    end
+end
+
 @testset "Reuse restart buffers for wrapped parameters and rejected spans" for active in (false, true)
     clock = (p, span) -> p.buf[1] > 0 && iszero(first(span)) ? Float64[] : nothing
     sys = SaveDiscretesSys(SymbolCache(), clock)
