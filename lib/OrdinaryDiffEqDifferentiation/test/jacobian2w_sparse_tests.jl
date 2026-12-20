@@ -233,6 +233,10 @@ end
     OrdinaryDiffEqDifferentiation.jacobian2W!(Windex, I, 0.5, Jindex)
     @test Matrix(Windex) == [-2.0 4.0; 5.0 -2.0]
     @test nnz(Windex) == 4
+    Mboxed = Diagonal(Any[1.0, 0.0])
+    Wboxed = copy(Jindex)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(Wboxed, Mboxed, 0.5, Jindex)
+    @test Matrix(Wboxed) == [-2.0 4.0; 5.0 0.0]
 end
 
 @testset "Nonfinite mass shift can populate implicit zeros" begin

@@ -383,7 +383,7 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
     @boundscheck axes(mass_matrix) == axes(W) ||
         OrdinaryDiffEqDifferentiation._throwWMerror(W, mass_matrix)
     invdtgamma = inv(dtgamma)
-    if !iszero(muladd(zero(eltype(mass_matrix)), invdtgamma, zero(eltype(J))))
+    if !iszero(zero(invdtgamma) * invdtgamma)
         return invoke(
             OrdinaryDiffEqDifferentiation.jacobian2W!,
             Tuple{AbstractMatrix, Any, Number, AbstractMatrix}, W, mass_matrix, dtgamma, J
