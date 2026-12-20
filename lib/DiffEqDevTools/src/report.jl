@@ -184,28 +184,49 @@ function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
     if spec.kind === :all
         return _subset_wps(wp_set, collect(eachindex(wp_set.wps)); error_estimate = spec.error_estimate)
     elseif spec.kind === :best_of_families
-        fams = _auto_detect_families(wp_set)
+        primary_indices = findall(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
+        primary_set = _subset_wps(wp_set, primary_indices; error_estimate = spec.error_estimate)
+        fams = _auto_detect_families(primary_set)
         isempty(fams) && return _subset_wps(wp_set, Int[]; error_estimate = spec.error_estimate)
+        best_local = _best_report_family_indices(
+            primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
+        )
+        best = [primary_indices[i] for i in best_local]
         ref_indices = spec.reference_tags === nothing ? Int[] :
             findall(wp -> _has_any_tag(wp, _as_tags(spec.reference_tags)), wp_set.wps)
-        best = _best_family_indices(
-            wp_set, fams, spec.best_n, :area; error_estimate = spec.error_estimate
-        )
         return _subset_wps(
             wp_set, sort!(union(best, ref_indices)); error_estimate = spec.error_estimate
         )
     elseif spec.kind === :family && spec.family !== nothing
-        indices = findall(wp -> spec.family in wp.tags, wp_set.wps)
+        indices = findall(wp -> spec.family in wp.tags && :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
         ref_indices = spec.reference_tags === nothing ? Int[] :
-            findall(wp -> _has_any_tag(wp, _as_tags(spec.reference_tags)), wp_set.wps)
+            findall(wp -> _has_any_tag(wp, _as_tags(spec.reference_tags)) && :static ∉ wp.tags, wp_set.wps)
         return _subset_wps(
             wp_set, sort!(union(indices, ref_indices)); error_estimate = spec.error_estimate
         )
     elseif spec.kind === :tags && spec.tags !== nothing
-        indices = _selected_indices(
-            wp_set; tags = spec.tags, include_tags = spec.reference_tags
+        main_tags = _as_tags(spec.tags)
+        ref_tags = spec.reference_tags === nothing ? nothing : _as_tags(spec.reference_tags)
+        indices = findall(wp -> _has_all_tags(wp, main_tags) && :tuning ∉ wp.tags, wp_set.wps)
+        ref_indices = ref_tags === nothing ? Int[] :
+            findall(wp -> _has_all_tags(wp, ref_tags) && :static ∉ wp.tags, wp_set.wps)
+        return _subset_wps(
+            wp_set, sort!(union(indices, ref_indices)); error_estimate = spec.error_estimate
         )
-        return _subset_wps(wp_set, indices; error_estimate = spec.error_estimate)
+    elseif spec.kind === :static_comparison
+        static_idxs = findall(wp -> :static in wp.tags, wp_set.wps)
+        base_names = Set(replace(wp_set.wps[i].name, r" Static$" => "") for i in static_idxs)
+        base_idxs = findall(wp -> :static ∉ wp.tags && wp.name in base_names, wp_set.wps)
+        return _subset_wps(
+            wp_set, sort!(union(static_idxs, base_idxs)); error_estimate = spec.error_estimate
+        )
+    elseif spec.kind === :tuning && spec.family !== nothing
+        indices = findall(
+            wp -> spec.family in wp.tags && :static ∉ wp.tags &&
+                (:tuning in wp.tags || :ordinarydiffeq in wp.tags),
+            wp_set.wps,
+        )
+        return _subset_wps(wp_set, sort!(indices); error_estimate = spec.error_estimate)
     end
     throw(ArgumentError("Unsupported PlotSpec kind :$(spec.kind)"))
 end
@@ -330,4 +351,13 @@ function report_summary_markdown(report::BenchmarkReport; error_floor::Real = 0.
     println(io)
     println(io, exclusion_table(report))
     return String(take!(io))
+end
+
+@recipe function f(view::Pair{PlotSpec, WorkPrecisionSet})
+    spec, subset = view
+    title --> spec.title
+    if spec.reference_tags !== nothing
+        reference_tags --> spec.reference_tags
+    end
+    return subset
 end
