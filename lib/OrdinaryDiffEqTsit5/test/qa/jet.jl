@@ -1,6 +1,7 @@
 import OrdinaryDiffEqTsit5
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqCore
+using SciMLBase
 using JET
 using Test
 
@@ -9,6 +10,19 @@ using Test
     test_package(
         OrdinaryDiffEqTsit5, target_modules = (OrdinaryDiffEqTsit5,), mode = :typo
     )
+
+    # `AutoSpecialize` stores callbacks type-erased, which JET reports as dynamic dispatch.
+    # `FullSpecialize` does not, so everything else in the solver loop has to be inferred.
+    @testset "FullSpecialize solve is type stable" begin
+        decay!(du, u, p, t) = (du .= .-u; nothing)
+        prob = ODEProblem{true, SciMLBase.FullSpecialize}(decay!, [1.0, 1.0], (0.0, 1.0))
+        for kwargs in ((;), (; saveat = 0.1), (; saveat = [0.5, 1.0]))
+            integrator = init(prob, Tsit5(); kwargs...)
+            @test all(isconcretetype, fieldtypes(typeof(integrator)))
+            @test all(isconcretetype, fieldtypes(typeof(integrator.opts)))
+            @test_opt target_modules = (OrdinaryDiffEqCore, OrdinaryDiffEqTsit5) solve!(integrator)
+        end
+    end
 
     # Test individual solver type stability
     @testset "Solver Type Stability Tests" begin
