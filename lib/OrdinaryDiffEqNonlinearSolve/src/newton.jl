@@ -1168,11 +1168,6 @@ end
 
 ## resize!
 
-function resize_derivative_context(integrator, alg)
-    return alg === integrator.alg ? integrator :
-        (; integrator.f, integrator.u, integrator.dt, integrator.sol, alg)
-end
-
 function Base.resize!(
         nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i::Int, alg = integrator.alg
     )
@@ -1182,13 +1177,12 @@ function Base.resize!(
     resize!(nlcache.dz, i)
     resize!(nlcache.du1, i)
 
-    context = resize_derivative_context(integrator, alg)
-    resize_jac_config!(nlcache, context)
+    resize_jac_config!(nlcache, integrator, alg)
     resize!(nlcache.weight, i)
-    resize_dae_jacobians!(nlcache, context, i)
+    resize_dae_jacobians!(nlcache, integrator, i, alg)
 
     # resize J and W (or rather create new ones of appropriate size and type)
-    resize_J_W!(nlcache, context, i)
+    resize_J_W!(nlcache, integrator, i, alg)
 
     return nothing
 end
@@ -1200,14 +1194,14 @@ mutable struct JacConfigResizeTarget{U, C, D}
     du1::D
 end
 
-function resized_jac_config(uf, jac_config, du1, integrator)
+function resized_jac_config(uf, jac_config, du1, integrator, alg = integrator.alg)
     target = JacConfigResizeTarget(uf, jac_config, du1)
-    resize_jac_config!(target, integrator)
+    resize_jac_config!(target, integrator, alg)
     return target.jac_config
 end
 
 # `resize_J_W!` resizes `J_du`; the wrappers' fixed arguments and their configs are resized here.
-function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int)
+function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int, alg = integrator.alg)
     dae_jac = nlcache.dae_jacobians
     (dae_jac isa DAEJacobiansCache && dae_jac.uf_u !== nothing) || return nothing
     (; J_du, uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
@@ -1215,8 +1209,8 @@ function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int)
     resize!(uf_du.u_fixed, i)
     nlcache.dae_jacobians = DAEJacobiansCache(
         J_du, uf_u, uf_du,
-        resized_jac_config(uf_u, jac_config_u, nlcache.du1, integrator),
-        resized_jac_config(uf_du, jac_config_du, nlcache.du1, integrator)
+        resized_jac_config(uf_u, jac_config_u, nlcache.du1, integrator, alg),
+        resized_jac_config(uf_du, jac_config_du, nlcache.du1, integrator, alg)
     )
     return nothing
 end
@@ -1230,9 +1224,8 @@ function Base.resize!(
     nlcache.du1 === nothing || resize!(nlcache.du1, i)
     nlcache.weight === nothing || resize!(nlcache.weight, i)
     nlcache.dz === nothing || resize!(nlcache.dz, i)
-    context = resize_derivative_context(integrator, alg)
-    nlcache.jac_config === nothing || resize_jac_config!(nlcache, context)
-    nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, context, i)
+    nlcache.jac_config === nothing || resize_jac_config!(nlcache, integrator, alg)
+    nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i, alg)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
     # `nlcache.linsolve` is re-pointed by `initialize!` when it rebuilds the inner cache on the

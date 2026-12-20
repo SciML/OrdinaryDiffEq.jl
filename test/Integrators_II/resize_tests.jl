@@ -304,26 +304,28 @@ end
         ones(n), (0.0, 0.5)
     )
 
-    alg = CompositeAlgorithm((Tsit5(), Rosenbrock23()), i -> length(i.u) == 1 ? 2 : 1)
-    integ = init(operator_problem(1), alg; reltol = 1.0e-8, abstol = 1.0e-10)
-    step!(integ)
-    t1 = integ.t
-    resize!(integ, 2)
-    integ.u[2] = 0.375
-    integ.uprev[2] = 0.375
-    u_modified!(integ, true)
-    solve!(integ)
-    @test integ.sol.retcode == ReturnCode.Success
-    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
-
-    for (n, m) in ((1, 2), (2, 1))
-        integ = init(operator_problem(n), CompositeAlgorithm((Tsit5(), Rosenbrock23()), _ -> 2))
+    for stiff_alg in (Rosenbrock23(), ImplicitEuler(), FBDF())
+        alg = CompositeAlgorithm((Tsit5(), stiff_alg), i -> length(i.u) == 1 ? 2 : 1)
+        integ = init(operator_problem(1), alg; reltol = 1.0e-8, abstol = 1.0e-10)
         step!(integ)
-        resize!(integ, m)
-        integ.u .= 1
-        integ.uprev .= 1
+        t1 = integ.t
+        resize!(integ, 2)
+        integ.u[2] = 0.375
+        integ.uprev[2] = 0.375
         u_modified!(integ, true)
-        @test_throws DimensionMismatch step!(integ)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
+
+        for (n, m) in ((1, 2), (2, 1))
+            integ = init(operator_problem(n), CompositeAlgorithm((Tsit5(), stiff_alg), _ -> 2))
+            step!(integ)
+            resize!(integ, m)
+            integ.u .= 1
+            integ.uprev .= 1
+            u_modified!(integ, true)
+            @test_throws DimensionMismatch step!(integ)
+        end
     end
 end
 

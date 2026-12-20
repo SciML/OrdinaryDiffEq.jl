@@ -2,6 +2,8 @@ using OrdinaryDiffEqBDF, LinearAlgebra, OffsetArrays, Test
 using ADTypes: AutoFiniteDiff
 using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
+using OrdinaryDiffEqSDIRK: ImplicitEuler
+using SciMLOperators: MatrixOperator
 
 const A = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
 const U0 = [1.0, -0.5]
@@ -136,6 +138,22 @@ decay!(du, u, p, t) = (du .= -u; nothing)
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u ≈ exp(-TF) .* expected rtol = 1.0e-7
     end
+end
+
+@testset "Composite FBDF resize! with fixed-size operator Jacobian" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (foreach(k -> J[k, k] = -1, axes(J, 1)); nothing)
+    prob = ODEProblem(
+        ODEFunction(f!; jac = jac!, jac_prototype = MatrixOperator(Matrix(-1.0I, 1, 1))),
+        [1.0], (0.0, 0.5)
+    )
+    integ = init(prob, CompositeAlgorithm((ImplicitEuler(), FBDF()), _ -> 2))
+    step!(integ)
+    resize!(integ, 2)
+    integ.u .= 1.0
+    integ.uprev .= 1.0
+    u_modified!(integ, true)
+    @test_throws DimensionMismatch step!(integ)
 end
 
 @testset "QNDF history resize with offset axes ($offset)" for offset in (-2, 2)
