@@ -667,7 +667,8 @@ _update_sparse_diagonal!(W, λ, invdtgamma, J) = false
 Form the linear-system matrix `W = J - M/dtgamma` in place from the Jacobian `J`
 and mass matrix `M`. When `W` and `J` are CPU `SparseMatrixCSC` matrices and
 `M` is `Diagonal`, assembly retains stored positions and adds positions required
-by `J` and the nonzero mass diagonal.
+by `J` and the nonzero mass diagonal. Use independent CSC index and value
+buffers for `W` when `J` must remain usable after assembly.
 """
 function jacobian2W!(
         W::AbstractMatrix, mass_matrix, dtgamma::Number, J::AbstractMatrix

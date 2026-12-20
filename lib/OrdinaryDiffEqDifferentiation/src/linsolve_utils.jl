@@ -51,7 +51,9 @@ For a sparse LU solve with a diagonal `mass_matrix`, callers may pass privately
 owned CSC storage as `factorization_workspace`. The solve uses that storage
 for the compact factorization input when its dimensions match `A` and the
 zero policy is `NonstructuralZeros.Auto`. Explicit policies receive the full
-stored pattern and control reduction in LinearSolve.
+stored pattern and control reduction in LinearSolve. Wrapped caches also
+receive the full pattern, as do unchecked sparse LU solvers that already
+reduce the matrix in LinearSolve and reuse symbolic analysis.
 """
 function dolinsolve(
         integrator, linsolve;
@@ -67,6 +69,20 @@ end
 
 _factorization_matrix(A, workspace, alg, mass_matrix) = (A, false)
 
+# A wrapper can ignore a one-shot symbolic refresh. A second reduction can
+# also change the factor pattern without changing our compact workspace.
+function _can_compact_lu(cache)
+    cache isa LinearSolve.LinearCache || return false
+    cache.assumptions.nonstructural_zeros == LinearSolve.NonstructuralZeros.Auto || return false
+    alg = cache.alg
+    if alg isa Union{LinearSolve.KLUFactorization, LinearSolve.UMFPACKFactorization} &&
+            alg.reuse_symbolic && !alg.check_pattern
+        reduction = cache.sparse_reduction
+        return isnothing(reduction) || !reduction.active
+    end
+    return true
+end
+
 function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
     default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
     refresh_symbolic = false
@@ -77,8 +93,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factori
             linsolve.p = (du, u, p, t)
         end
         factorization_A = A
-        if mass_matrix isa Diagonal && is_sparse_csc(A) &&
-                linsolve.assumptions.nonstructural_zeros == LinearSolve.NonstructuralZeros.Auto
+        if mass_matrix isa Diagonal && is_sparse_csc(A) && _can_compact_lu(linsolve)
             factorization_A, refresh_symbolic = _factorization_matrix(
                 A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
             )

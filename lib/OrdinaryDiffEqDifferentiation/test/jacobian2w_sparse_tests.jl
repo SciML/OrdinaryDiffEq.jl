@@ -2,6 +2,7 @@ using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 import LinearSolve
+import ForwardDiff
 using LinearSolve: GenericFactorization, KLUFactorization, LUFactorization, UMFPACKFactorization
 using LinearAlgebra
 using SparseArrays
@@ -32,6 +33,12 @@ for mm in (I, 2.0 * I)
     @test Matrix(W) ≈ Matrix(J) - OrdinaryDiffEqDifferentiation._scalar_massmatrix_λ(mm) *
         invdtgamma * Matrix(I, 2, 2)
 end
+
+W = copy(J)
+@test OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
+    W, -1.0, invdtgamma, J
+)
+@test Matrix(W) ≈ Matrix(J) - invdtgamma * Matrix(I, 2, 2)
 
 # Bitwise check: the pattern-stable fill must produce exactly the values the
 # broadcast / copyto! paths produced, including a stored -0.0 in J.
@@ -87,6 +94,13 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wpartial, I, dtgamma, Jpartial)
 
             mm isa Diagonal || continue
             Jshared = sparse(rows, cols, collect(1.0:length(rows)), 2, 2)
+            original = copy(Jshared)
+            Wowned = copy(Jshared)
+            OrdinaryDiffEqDifferentiation.jacobian2W!(Wowned, mm, dtgamma, Jshared)
+            @test Matrix(Wowned) == expected
+            @test SparseArrays.getcolptr(Jshared) == SparseArrays.getcolptr(original)
+            @test rowvals(Jshared) == rowvals(original)
+            @test nonzeros(Jshared) == nonzeros(original)
             Wshared = SparseMatrixCSC(
                 2, 2, copy(SparseArrays.getcolptr(Jshared)), copy(rowvals(Jshared)),
                 nonzeros(Jshared)
@@ -375,6 +389,62 @@ end
             @test nnz(A0) == 2
         end
     end
+end
+
+@testset "Unchecked LU receives the assembled matrix during sparse reduction" begin
+    mass_matrix = Diagonal(ones(6))
+    b = collect(1.0:6.0)
+    for alg in (
+            KLUFactorization(; check_pattern = false),
+            UMFPACKFactorization(; check_pattern = false),
+        )
+        @testset "$(typeof(alg))" begin
+            W = sparse(triu(ones(6, 6)))
+            fill!(nonzeros(W), 0.0)
+            W[diagind(W)] .= 4.0
+            W[1, 3] = 2.0
+            cache = init(LinearProblem(copy(W), b), alg)
+            workspace = nothing
+            for (a, c) in ((2.0, 0.0), (2.0, 3.0), (0.0, 3.0), (2.0, 0.0))
+                W[1, 3], W[2, 3] = a, c
+                result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                    nothing, cache; A = W, b, mass_matrix, factorization_workspace = workspace
+                )
+                workspace = cache.A
+                @test successful_retcode(result)
+                @test result.u ≈ Matrix(W) \ b
+                @test W * result.u ≈ b
+                @test nnz(cache.A) == nnz(W) == 21
+            end
+        end
+    end
+end
+
+@testset "Unchecked LU keeps the pattern through a dual RHS update" begin
+    function switched_solve(s)
+        W = spdiagm(0 => [2.0, 4.0, 8.0])
+        W[1, 3] = 7.0
+        W[1, 2] = 1.0
+        W[1, 2] = 0.0
+        b = s .* [0.75, 4.0, 1.0]
+        mass_matrix = Diagonal(ones(3))
+        cache = init(LinearProblem(copy(W), b), LUFactorization(; check_pattern = false))
+        values = similar(b, 3, 2)
+        workspace = nothing
+        for i in 1:2
+            W[1, 2] = i - 1
+            result = OrdinaryDiffEqDifferentiation.dolinsolve(
+                nothing, cache; A = W, b, mass_matrix, factorization_workspace = workspace
+            )
+            workspace = cache.A
+            @test successful_retcode(result)
+            values[:, i] .= result.u
+        end
+        return values
+    end
+    reference = [-0.0625 -0.5625; 1.0 1.0; 0.125 0.125]
+    @test switched_solve(2.0) ≈ 2reference
+    @test ForwardDiff.derivative(switched_solve, 2.0) ≈ reference
 end
 
 @testset "Unchecked sparse LU with diagonal mass matrices" begin
