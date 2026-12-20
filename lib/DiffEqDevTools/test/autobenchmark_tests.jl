@@ -1296,6 +1296,16 @@ end
     # Plain autoplot subset carries _reference_role, so plot(autoplot(...)["family_sdirk"]) matches
     @test any(s -> s[:label] == "Heun (Pareto)" && s[:linestyle] == :dash, plt_sdirk_a.series_list)
     @test all(s -> !startswith(s[:label], "Euler"), plt_sdirk_a.series_list)
+    for plt_z in (plt_sdirk_v, plt_sdirk_a)
+        @test plt_z[1][:xaxis][:scale] == :identity
+        xl = Plots.xlims(plt_z)
+        @test all(isfinite, xl) && xl[1] < xl[2]
+        @test xl[1] <= 0.0 && xl[2] >= 0.03125
+    end
+    # Positive-only control keeps default :log10 x-axis; explicit xscale override still wins
+    @test plt_ext[1][:xaxis][:scale] == :log10
+    plt_sdirk_log = plot(sdirk_view; xscale = :log10)
+    @test plt_sdirk_log[1][:xaxis][:scale] == :log10
     # In-family winner stays unsuffixed and solid
     rk_fixed_view = only(plot_views(zero_rep; plot_plan = PlotPlan([rk_fixed_spec])))
     plt_rk_fixed = plot(rk_fixed_view)

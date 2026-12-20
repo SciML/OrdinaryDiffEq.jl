@@ -133,8 +133,12 @@ end
         )
     end
     if view == :benchmark
+        has_zero_x = any(
+            wp -> any(v -> v isa Real && isfinite(v) && v == 0, get_val_from_wp(wp, x)),
+            wp_set.wps,
+        )
         seriestype --> :path
-        xscale --> :log10
+        xscale --> (has_zero_x ? :identity : :log10)
         yscale --> :log10
         markershape --> :auto
         xguide --> key_to_label(x)

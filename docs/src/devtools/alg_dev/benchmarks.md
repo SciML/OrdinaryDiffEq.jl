@@ -127,7 +127,10 @@ When generating report plans with [`benchmark_plan`](@ref), `best_ranking = :tim
 (default) keeps coverage-penalized mean log₁₀ time ordering for `best_of_families`
 views, while `best_ranking = :pareto` opts into `:best_of_families_pareto` (ranking
 multi-point curves by unique strict Pareto point count first, then coverage-penalized
-mean log₁₀ time).
+mean log₁₀ time). When the displayed error series includes exact zero values,
+the benchmark plot recipe defaults `xscale` to `:identity` instead of `:log10`
+so all curves remain visible on finite axes (an explicit `xscale` keyword still
+overrides this default).
 
 For example, `auto_tags(KenCarp4())` includes `:order_4`, `:adaptive`, `:implicit`,
 `:sdirk`, `:esdirk`, and `:split`. Explicit setup tags are appended without duplicates.
