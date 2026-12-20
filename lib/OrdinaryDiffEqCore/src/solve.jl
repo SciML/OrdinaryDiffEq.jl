@@ -499,6 +499,10 @@ Base.@constprop :aggressive function _ode_init(
             throw(ArgumentError("implicit algorithms of this family are not supported inside Reactant compilation"))
         isimplicit(alg) && !adaptive &&
             throw(ArgumentError("fixed-step implicit algorithms are not supported inside Reactant compilation"))
+        isimplicit(alg) && !isinplace(prob) &&
+            throw(ArgumentError("out-of-place implicit algorithms are not supported inside Reactant compilation"))
+        isimplicit(alg) && !_is_identity_massmatrix(prob.f.mass_matrix) &&
+            throw(ArgumentError("mass-matrix problems are not supported with implicit algorithms inside Reactant compilation"))
         !adaptive && isnothing(dt) &&
             throw(ArgumentError("dt is required for fixed-step solves inside Reactant compilation"))
         isempty(saveat) || throw(ArgumentError("saveat is not supported inside Reactant compilation"))
@@ -867,8 +871,8 @@ Base.@constprop :aggressive function _ode_init(
     else
         tType(dt)
     end
-    t_cache = isimplicit(_alg) ? _maybe_traced(t) : t
-    dt_cache = isimplicit(_alg) ? _maybe_traced(_dt) : _dt
+    t_cache = ReactantCore.within_compile() && isimplicit(_alg) ? _maybe_traced(t) : t
+    dt_cache = ReactantCore.within_compile() && isimplicit(_alg) ? _maybe_traced(_dt) : _dt
     if _cache !== nothing
         cache = _cache
     elseif prob isa DAEProblem

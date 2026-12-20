@@ -98,3 +98,59 @@ end
         @test Array(res) ≈ expected rtol = 1.0e-4 atol = 1.0e-5
     end
 end
+
+function nonauton_nonlinear_rhs!(du, u, A, t)
+    du .= A * u .- 0.1 .* (u .^ 2) .+ sin(t)
+    return nothing
+end
+
+function nonauton_nonlinear_endpoint(alg, u, A)
+    prob = ODEProblem(nonauton_nonlinear_rhs!, u, (0.0, 0.5), A)
+    sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-6)
+    return sol.u[end], sol.retcode
+end
+
+@testset "Out-of-place implicit rejection" begin
+    oop_rhs(u, A, t) = A * u
+    u0 = [1.0, 0.5]
+    A0 = [-50.0 1.0; 1.0 -2.0]
+    for alg in (Rosenbrock23(), TRBDF2())
+        fn_oop = (u, A) -> solve(ODEProblem(oop_rhs, u, (0.0, 0.5), A), alg).u[end]
+        @test_throws ArgumentError Reactant.@jit fn_oop(
+            Reactant.to_rarray(u0), Reactant.to_rarray(A0)
+        )
+    end
+end
+
+@testset "Non-autonomous nonlinear implicit solvers" for (name, alg) in (
+        ("Rosenbrock23", Rosenbrock23()),
+        ("TRBDF2", TRBDF2()),
+    )
+    u0 = [1.0, 0.5]
+    A0 = [-50.0 1.0; 1.0 -2.0]
+    host_u, host_rc = nonauton_nonlinear_endpoint(alg, u0, A0)
+    @test host_rc == ReturnCode.Success
+    compiled_u, compiled_rc = Reactant.@jit nonauton_nonlinear_endpoint(
+        alg, Reactant.to_rarray(u0), Reactant.to_rarray(A0)
+    )
+    @test compiled_rc == ReturnCode.Success
+    @test Array(compiled_u) ≈ host_u rtol = 1.0e-4 atol = 1.0e-5
+end
+
+@testset "Compiled implicit executable reuse" begin
+    u1 = [1.0, 0.5]
+    A1 = [-50.0 1.0; 1.0 -2.0]
+    u2 = [0.7, 1.3]
+    A2 = [-30.0 0.5; 1.0 -3.0]
+    fn_an = ODEFunction(stiff_rhs!; jac = stiff_jac!)
+    compiled = Reactant.compile(
+        (u, A) -> first(_implicit_endpoint(fn_an, Rosenbrock23(), u, A)),
+        (Reactant.to_rarray(u1), Reactant.to_rarray(A1)),
+    )
+    for (u, A) in ((u1, A1), (u2, A2))
+        host_u, host_rc = _implicit_endpoint(fn_an, Rosenbrock23(), u, A)
+        @test host_rc == ReturnCode.Success
+        res = compiled(Reactant.to_rarray(u), Reactant.to_rarray(A))
+        @test Array(res) ≈ host_u rtol = 1.0e-4 atol = 1.0e-5
+    end
+end
