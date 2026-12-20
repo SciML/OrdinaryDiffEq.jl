@@ -352,4 +352,48 @@ end
     end
 end
 
+
+@testset "Initial-state aliasing rejection and host parity" begin
+    function alias_endpoint(u, p; alias = ODEAliasSpecifier())
+        prob = ODEProblem(f!, u, (0.0f0, 1.0f0), p)
+        sol = solve(
+            prob, Tsit5(); adaptive = false, dt = 0.125f0, alias
+        )
+        return (; sol.retcode, endpoint = sol.u[end], buffer = u)
+    end
+    u_host = Float32[1]
+    p_host = Float32[-1]
+    host = alias_endpoint(u_host, p_host; alias = ODEAliasSpecifier(; alias_u0 = true))
+    @test host.retcode == ReturnCode.Success
+    @test host.endpoint ≈ Float32[exp(-1.0f0)] rtol = 5.0f-4
+    @test u_host == host.endpoint
+
+    u_dev = Reactant.to_rarray(Float32[1])
+    p_dev = Reactant.to_rarray(Float32[-1])
+    @test_throws ArgumentError Reactant.@jit alias_endpoint(
+        u_dev, p_dev; alias = ODEAliasSpecifier(; alias_u0 = true)
+    )
+    default_compiled = Reactant.@jit alias_endpoint(u_dev, p_dev)
+    @test default_compiled.retcode == ReturnCode.Success
+    @test Array(default_compiled.endpoint) ≈ Float32[exp(-1.0f0)] rtol = 5.0f-4
+    @test Array(default_compiled.buffer) == Float32[1]
+end
+
+@testset "Callable tstops and CallbackSet validation" begin
+    callable_tstops = CompiledODESolve(
+        f, Tsit5(), (; tstops = (p, span) -> Float32[0.5])
+    )
+    @test_throws ArgumentError Reactant.@jit callable_tstops(u0, p0)
+
+    empty_cb = CompiledODESolve(f, Tsit5(), (; callback = CallbackSet()))
+    sol_cb = Reactant.@jit empty_cb(u0, p0)
+    @test sol_cb.retcode == ReturnCode.Success
+    @test Array(sol_cb.u[end]) ≈ Float32[exp(-1.0f0), 2exp(-1.0f0)] rtol = 5.0f-4
+
+    nonempty_cb = CompiledODESolve(
+        f, Tsit5(), (; callback = DiscreteCallback((u, t, integrator) -> false, terminate!))
+    )
+    @test_throws ArgumentError Reactant.@jit nonempty_cb(u0, p0)
+end
+
 include("adams_history.jl")

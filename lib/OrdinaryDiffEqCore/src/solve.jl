@@ -490,9 +490,11 @@ Base.@constprop :aggressive function _ode_init(
         !adaptive && isnothing(dt) &&
             throw(ArgumentError("dt is required for fixed-step solves inside Reactant compilation"))
         isempty(saveat) || throw(ArgumentError("saveat is not supported inside Reactant compilation"))
-        isempty(tstops) || throw(ArgumentError("tstops are not supported inside Reactant compilation"))
+        ((tstops isa Union{AbstractArray, Tuple}) && isempty(tstops)) ||
+            throw(ArgumentError("tstops are not supported inside Reactant compilation"))
         isempty(d_discontinuities) || throw(ArgumentError("d_discontinuities are not supported inside Reactant compilation"))
-        isnothing(callback) || throw(ArgumentError("callbacks are not supported inside Reactant compilation"))
+        DiffEqBase.has_callbacks((; callback)) &&
+            throw(ArgumentError("callbacks are not supported inside Reactant compilation"))
         isnothing(save_idxs) || throw(ArgumentError("save_idxs is not supported inside Reactant compilation"))
         isoutofdomain === ODE_DEFAULT_ISOUTOFDOMAIN ||
             throw(ArgumentError("isoutofdomain is not supported inside Reactant compilation"))
@@ -629,6 +631,9 @@ Base.@constprop :aggressive function _ode_init(
     alias
     if !(alias isa ODEAliasSpecifier)
         throw(ArgumentError("alias kwarg must be an ODEAliasSpecifier"))
+    end
+    if ReactantCore.within_compile() && alias.alias_u0 === true
+        throw(ArgumentError("alias_u0 = true is not supported inside Reactant compilation"))
     end
 
     f = alias.alias_f === false ? deepcopy(prob.f) : prob.f
