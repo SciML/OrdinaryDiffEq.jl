@@ -1,4 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, DiffEqDevTools, Test, LinearAlgebra, LinearSolve, ADTypes
+using ForwardDiff: Dual
 using RecursiveArrayTools: ArrayPartition
 import ODEProblemLibrary: prob_ode_linear,
     prob_ode_2Dlinear,
@@ -904,6 +905,13 @@ end
     OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
     @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
     @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
+@testset "Rosenbrock retry scale checks use the nominal timestep" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    cache = init(prob, Rodas5P(); dt = 0.125).cache
+    @test !OrdinaryDiffEqCore._singular_retry_overflows(Dual(0.0625, 1.0), cache)
 end
 
 @testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin

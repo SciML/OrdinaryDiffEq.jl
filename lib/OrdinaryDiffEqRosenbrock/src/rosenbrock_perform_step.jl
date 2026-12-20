@@ -13,8 +13,9 @@ end
 function OrdinaryDiffEqCore._singular_retry_overflows(
         dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
     )
-    invdt = inv(dt)
-    if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.gamma)
+    dt_val = constvalue(dt)
+    invdt = inv(dt_val)
+    if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt_val * cache.tab.gamma)
         return true
     end
     if cache isa RosenbrockCache

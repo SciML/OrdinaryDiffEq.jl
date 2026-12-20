@@ -300,7 +300,7 @@ Check whether a finite floating-point step scale has a nonfinite reciprocal in
 its underlying numeric type.
 """
 @inline function _step_reciprocal_overflows(dt)
-    dt_val = SciMLBase.value(dt)
+    dt_val = constvalue(dt)
     T = typeof(real(one(dt_val)))
     return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
 end
@@ -324,9 +324,9 @@ end
 
 function _singular_retry_cannot_advance(integrator)
     (; t, dt, cache) = integrator
-    dt_val = SciMLBase.value(dt)
+    dt_val = constvalue(dt)
     isfinite(dt_val) || return false
-    t_val = SciMLBase.value(t)
+    t_val = constvalue(t)
     t_val + dt_val == t_val && return true
     active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
     return _singular_retry_overflows(dt_val, active_cache)
