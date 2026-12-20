@@ -1004,6 +1004,7 @@ Base.@constprop :aggressive function _ode_init(
     accept_step = _maybe_traced(false)
     force_stepfail = false
     last_stepfail = _maybe_traced(false)
+    singular_stepfail = false
     do_error_check = true
     event_last_time = 0
     vector_event_last_time = 1
@@ -1105,7 +1106,7 @@ Base.@constprop :aggressive function _ode_init(
         iter, saveiter, saveiter_dense, cache,
         callback_cache,
         kshortsize, force_stepfail,
-        last_stepfail,
+        last_stepfail, singular_stepfail,
         just_hit_tstop, next_step_tstop, tstop_target, dt_before_tstop,
         resume_dt_after_tstop, do_error_check,
         event_last_time,
@@ -1360,6 +1361,7 @@ function _solve_step!(integrator, step_completed)
         if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
             return true, true, step_completed
         end
+        clear_singular_stepfail!(integrator)
         step_completed = if integrator.next_step_tstop
             handle_tstop_step!(integrator)
         else
