@@ -7,7 +7,7 @@ const _CATALOG_PROVIDERS = Dict{Symbol, Function}()
         applicable = nothing, solve_kwargs = NamedTuple(), supports_dense = true,
         supports_inplace = true, supports_static = false, supports_autodiff = false,
         supports_mass_matrix = true, supports_differential_vars_dense = true,
-        unavailable_reason = nothing)
+        unavailable_reason = nothing, noise_types = ())
 
 Specification for a benchmarkable solver configuration in an [`AlgorithmCatalog`](@ref).
 
@@ -36,6 +36,7 @@ struct AlgorithmSpec
     supports_mass_matrix::Bool
     supports_differential_vars_dense::Bool
     unavailable_reason::Union{Nothing, String}
+    noise_types::Tuple{Vararg{Symbol}}
 end
 
 function AlgorithmSpec(;
@@ -57,6 +58,7 @@ function AlgorithmSpec(;
         supports_mass_matrix::Bool = true,
         supports_differential_vars_dense::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
+        noise_types = (),
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
         ArgumentError("Unknown coverage level :$coverage; expected :core, :recommended, or :comprehensive")
@@ -81,6 +83,7 @@ function AlgorithmSpec(;
         supports_mass_matrix,
         supports_differential_vars_dense,
         reason,
+        Tuple{Vararg{Symbol}}(noise_types),
     )
 end
 
@@ -491,7 +494,9 @@ end
 
 function _default_provider_for_type(T)
     mod_str = String(nameof(parentmodule(T)))
-    return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
+    startswith(mod_str, "OrdinaryDiffEq") && return :ordinarydiffeq
+    startswith(mod_str, "StochasticDiffEq") && return :stochasticdiffeq
+    return Symbol(lowercase(mod_str))
 end
 
 function _wrap_applicable(app, mass_matrix::Union{Nothing, Bool}, inplace::Bool)
@@ -560,9 +565,42 @@ function _spec_from_scimlbase(T, entry)
     )
 end
 
+function _wrap_sde_applicable(app)
+    app === nothing && return nothing
+    return (ctx, env) -> applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+end
+
+function _spec_from_scimlbase_sde(T, entry)
+    provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
+    supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
+    solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
+    return AlgorithmSpec(
+        id = entry.id,
+        name = entry.name,
+        factory = _wrap_constructor(entry.constructor, T, solve_kwargs),
+        families = entry.families,
+        provider = provider,
+        domains = entry.domains,
+        coverage = entry.coverage,
+        roles = entry.roles,
+        tags = entry.tags,
+        applicable = _wrap_sde_applicable(entry.applicable),
+        solve_kwargs = solve_kwargs,
+        supports_dense = entry.dense,
+        supports_inplace = true,
+        supports_static = entry.static,
+        supports_autodiff = supports_autodiff,
+        supports_mass_matrix = false,
+        supports_differential_vars_dense = true,
+        noise_types = entry.noise_types,
+    )
+end
+
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && isdefined(SciMLBase, :ODEAlgSpec)) || return specs
+    has_ode_spec = isdefined(SciMLBase, :ODEAlgSpec)
+    has_sde_spec = isdefined(SciMLBase, :SDEAlgSpec)
+    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && (has_ode_spec || has_sde_spec)) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
     for m in methods(SciMLBase.alg_spec)
@@ -574,8 +612,13 @@ function _scimlbase_catalog_specs()
         raw === nothing && continue
         entries = raw isa SciMLBase.AbstractAlgSpec ? (raw,) : raw
         for entry in entries
-            entry isa SciMLBase.ODEAlgSpec || continue
-            spec = _spec_from_scimlbase(T, entry)
+            spec = if has_ode_spec && entry isa SciMLBase.ODEAlgSpec
+                _spec_from_scimlbase(T, entry)
+            elseif has_sde_spec && entry isa SciMLBase.SDEAlgSpec
+                _spec_from_scimlbase_sde(T, entry)
+            else
+                continue
+            end
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)
             push!(specs, spec)
@@ -623,17 +666,18 @@ const _COVERAGE_ORDER = Dict{Symbol, Int}(:core => 1, :recommended => 2, :compre
 
 """
     catalog_specs(catalog::AlgorithmCatalog; domain = nothing, coverage = :comprehensive,
-        external = :available) -> Vector{AlgorithmSpec}
+        external = :available, noise_type = nothing) -> Vector{AlgorithmSpec}
 
 Filter an [`AlgorithmCatalog`](@ref) by `domain`, `coverage` level (`:core`,
-`:recommended`, or `:comprehensive`), and `external` policy (`:available`, `:only`, or
-`:none`).
+`:recommended`, or `:comprehensive`), `external` policy (`:available`, `:only`, or
+`:none`), and optional `noise_type`.
 """
 function catalog_specs(
         catalog::AlgorithmCatalog;
         domain::Union{Nothing, Symbol} = nothing,
         coverage::Symbol = :comprehensive,
         external::Symbol = :available,
+        noise_type::Union{Nothing, Symbol} = nothing,
     )
     haskey(_COVERAGE_ORDER, coverage) || throw(
         ArgumentError("Unknown coverage level :$coverage; expected :core, :recommended, or :comprehensive")
@@ -645,9 +689,10 @@ function catalog_specs(
     return filter(catalog.specs) do spec
         (domain === nothing || domain in spec.domains) || return false
         _COVERAGE_ORDER[spec.coverage] <= max_level || return false
-        is_ext = spec.provider !== :ordinarydiffeq
+        is_ext = !(spec.provider in (:ordinarydiffeq, :stochasticdiffeq))
         external === :none && is_ext && return false
         external === :only && !is_ext && return false
+        (noise_type === nothing || noise_type in spec.noise_types) || return false
         return true
     end
 end

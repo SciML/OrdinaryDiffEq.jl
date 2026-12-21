@@ -396,3 +396,109 @@ Alternative stability-optimized adaptive SRA method for additive noise problems.
   - Rößler A., "Runge–Kutta Methods for the Strong Approximation of Solutions of Stochastic Differential Equations", SIAM J. Numer. Anal., 48 (3), pp. 922–952
 """
 struct SOSRA2 <: StochasticDiffEqAdaptiveAlgorithm end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:SRIW1}) = SciMLBase.SDEAlgSpec(
+        id = :sriw1,
+        name = "SRIW1",
+        families = (:sri,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SRIW2}) = SciMLBase.SDEAlgSpec(
+        id = :sriw2,
+        name = "SRIW2",
+        families = (:sri,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SRI}) = SciMLBase.SDEAlgSpec(
+        id = :sri,
+        name = "SRI",
+        families = (:sri,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SOSRI}) = SciMLBase.SDEAlgSpec(
+        id = :sosri,
+        name = "SOSRI",
+        families = (:sri,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SOSRI2}) = SciMLBase.SDEAlgSpec(
+        id = :sosri2,
+        name = "SOSRI2",
+        families = (:sri,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SRA1}) = SciMLBase.SDEAlgSpec(
+        id = :sra1,
+        name = "SRA1",
+        families = (:sra,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:reference,),
+        dense = true,
+        noise_types = (:additive,),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SRA2}) = SciMLBase.SDEAlgSpec(
+        id = :sra2,
+        name = "SRA2",
+        families = (:sra,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:additive,),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SRA3}) = SciMLBase.SDEAlgSpec(
+        id = :sra3,
+        name = "SRA3",
+        families = (:sra,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:additive,),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SOSRA}) = SciMLBase.SDEAlgSpec(
+        id = :sosra,
+        name = "SOSRA",
+        families = (:sra,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        noise_types = (:additive,),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SOSRA2}) = SciMLBase.SDEAlgSpec(
+        id = :sosra2,
+        name = "SOSRA2",
+        families = (:sra,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:additive,),
+    )
+end

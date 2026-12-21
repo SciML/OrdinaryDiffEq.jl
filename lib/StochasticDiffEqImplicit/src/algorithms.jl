@@ -597,3 +597,51 @@ function SKenCarp(;
         autodiff, _unwrap_val(concrete_jac),
     )
 end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:ImplicitEM}) = SciMLBase.SDEAlgSpec(
+        id = :implicit_em,
+        name = "ImplicitEM",
+        families = (:implicit_sde,),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:reference,),
+        dense = true,
+        autodiff = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:ImplicitRKMil}) = SciMLBase.SDEAlgSpec(
+        id = :implicit_rkmil,
+        name = "ImplicitRKMil",
+        families = (:implicit_sde,),
+        domains = (:stiff,),
+        coverage = :core,
+        dense = true,
+        autodiff = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:ISSEM}) = SciMLBase.SDEAlgSpec(
+        id = :issem,
+        name = "ISSEM",
+        families = (:implicit_sde,),
+        domains = (:stiff,),
+        coverage = :recommended,
+        dense = true,
+        autodiff = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SKenCarp}) = SciMLBase.SDEAlgSpec(
+        id = :skencarp,
+        name = "SKenCarp",
+        families = (:implicit_sde,),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        autodiff = true,
+        noise_types = (:additive,),
+    )
+end

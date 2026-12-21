@@ -134,23 +134,67 @@ function execute_plan(plan::BenchmarkPlan; verbose = nothing)
     failures = BenchmarkFailure[]
 
     for lane in plan.lanes
-        appxsol = _build_lane_appxsol(plan.prob, lane.reference)
-        extra_kwargs = Dict{Symbol, Any}(pairs(lane.solve_kwargs))
-        extra_kwargs[:numruns] = plan.budget.numruns
-        extra_kwargs[:maxiters] = plan.budget.maxiters
-        plan.budget.timeout !== nothing && (extra_kwargs[:timeout] = plan.budget.timeout)
-        verbose !== nothing && (extra_kwargs[:verbose] = verbose)
-        appxsol !== nothing && (extra_kwargs[:appxsol] = appxsol)
+        wp_set = if plan.prob isa AbstractRODEProblem
+            test_dt = get(lane.solve_kwargs, :test_dt, nothing)
+            rode_kwargs = Dict{Symbol, Any}()
+            for (k, v) in pairs(lane.solve_kwargs)
+                k in (:test_dt, :trajectories, :expected_value) && continue
+                rode_kwargs[k] = v
+            end
+            rode_kwargs[:numruns] = plan.budget.numruns
+            rode_kwargs[:maxiters] = plan.budget.maxiters
+            plan.budget.timeout !== nothing && (rode_kwargs[:timeout] = plan.budget.timeout)
+            verbose !== nothing && (rode_kwargs[:verbose] = verbose)
+            WorkPrecisionSet(
+                plan.prob,
+                lane.abstols,
+                lane.reltols,
+                lane.setups,
+                test_dt;
+                error_estimates = lane.error_estimates,
+                error_estimate = lane.default_error_estimate,
+                pairs(rode_kwargs)...,
+            )
+        elseif plan.prob isa AbstractEnsembleProblem
+            test_dt = get(lane.solve_kwargs, :test_dt, nothing)
+            ens_kwargs = Dict{Symbol, Any}()
+            for (k, v) in pairs(lane.solve_kwargs)
+                k in (:test_dt, :numruns_error, :parallel_type) && continue
+                ens_kwargs[k] = v
+            end
+            ens_kwargs[:numruns] = plan.budget.numruns
+            ens_kwargs[:maxiters] = plan.budget.maxiters
+            plan.budget.timeout !== nothing && (ens_kwargs[:timeout] = plan.budget.timeout)
+            verbose !== nothing && (ens_kwargs[:verbose] = verbose)
+            WorkPrecisionSet(
+                plan.prob,
+                lane.abstols,
+                lane.reltols,
+                lane.setups,
+                test_dt;
+                error_estimates = lane.error_estimates,
+                error_estimate = lane.default_error_estimate,
+                pairs(ens_kwargs)...,
+            )
+        else
+            appxsol = _build_lane_appxsol(plan.prob, lane.reference)
+            extra_kwargs = Dict{Symbol, Any}(pairs(lane.solve_kwargs))
+            extra_kwargs[:numruns] = plan.budget.numruns
+            extra_kwargs[:maxiters] = plan.budget.maxiters
+            plan.budget.timeout !== nothing && (extra_kwargs[:timeout] = plan.budget.timeout)
+            verbose !== nothing && (extra_kwargs[:verbose] = verbose)
+            appxsol !== nothing && (extra_kwargs[:appxsol] = appxsol)
 
-        wp_set = WorkPrecisionSet(
-            plan.prob,
-            lane.abstols,
-            lane.reltols,
-            lane.setups;
-            error_estimates = lane.error_estimates,
-            error_estimate = lane.default_error_estimate,
-            pairs(extra_kwargs)...,
-        )
+            WorkPrecisionSet(
+                plan.prob,
+                lane.abstols,
+                lane.reltols,
+                lane.setups;
+                error_estimates = lane.error_estimates,
+                error_estimate = lane.default_error_estimate,
+                pairs(extra_kwargs)...,
+            )
+        end
         lane_results[lane.name] = wp_set
         push!(lane_order, lane.name)
         _collect_lane_failures!(failures, lane, wp_set)

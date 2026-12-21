@@ -20,8 +20,9 @@ const _FAMILY_TAGS = Set(
     [
         :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
         :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :euler_maruyama, :implicit_sde, :milstein, :partitioned, :rk, :rkn, :rosenbrock,
+        :sdc, :sdirk, :sra, :sri, :srock, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :weak_srk,
     ]
 )
 const _TRAIT_TAGS = Set(
@@ -30,12 +31,12 @@ const _TRAIT_TAGS = Set(
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :stochasticdiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
         :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
