@@ -868,7 +868,7 @@ end
 # `PIDController` already divides its exponents by the controller order in the
 # update formula, so its default gains are the historical unscaled ones, i.e.
 # the inverse of the scaled PI defaults.
-function pid_beta_defaults(alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm})
+function pid_beta_defaults(alg)
     k = controller_order(alg)
     beta2 = -beta2_default(alg) / k
     beta1 = beta1_default(alg, beta2) / k

@@ -18,6 +18,18 @@ dts = 1 .// (2 .^ (10:-1:5))
     end
 end
 
+@testset "JVODE rational legacy keywords" begin
+    alg = JVODE(; qmin = 1 // 5, qmax = 10 // 1, qsteady_min = 1 // 1, qsteady_max = 3 // 2)
+    @test alg.qmin == 1 // 5
+    @test alg.qmax == 10 // 1
+    @test alg.dt_deadband_min == 2 // 3
+    @test alg.dt_deadband_max == 3 // 2
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    sol = solve(ODEProblem(f!, [1.0], (0.0, 1.0)), alg; reltol = 1.0e-6, abstol = 1.0e-6)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end][1] ≈ exp(-1) atol = 1.0e-4
+end
+
 @testset "JVODE corrector failure recovery" begin
     function lorenz!(du, u, p, t)
         du[1] = 10 * (u[2] - u[1])

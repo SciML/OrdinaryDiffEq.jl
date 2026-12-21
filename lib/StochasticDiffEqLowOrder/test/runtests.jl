@@ -23,6 +23,8 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test isdefined(StochasticDiffEqLowOrder, :PCEuler)
     end
 
+    @time @safetestset "LambaEM PID controller defaults" include("lamba_pid_controller_tests.jl")
+
     @time @safetestset "RKMil OOP adaptive error estimate (ggprime)" begin
         using StochasticDiffEqLowOrder
         using StochasticDiffEqLowOrder.SciMLBase

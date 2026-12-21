@@ -40,9 +40,12 @@ function JVODE(
     if qsteady_min !== nothing || qsteady_max !== nothing
         Base.depwarn("`qsteady_min` / `qsteady_max` are deprecated; use `dt_deadband_min` / `dt_deadband_max`.", :JVODE)
         if qsteady_max !== nothing
-            dt_deadband_min, dt_deadband_max = float(inv(qsteady_max)), float(qsteady_max)
+            dt_deadband_min, dt_deadband_max = inv(qsteady_max), qsteady_max
         end
     end
+    qmin, qmax, dt_deadband_min, dt_deadband_max = promote(
+        qmin, qmax, dt_deadband_min, dt_deadband_max
+    )
     return JVODE(algorithm, bias1, bias2, bias3, addon, qmin, qmax, dt_deadband_min, dt_deadband_max)
 end
 """
