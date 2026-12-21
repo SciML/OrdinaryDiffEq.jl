@@ -842,7 +842,7 @@ end
     end
 
     # update W
-    matrix_free_dae = isdae && W isa AbstractSciMLOperator
+    matrix_free_dae = isdae && W isa OrdinaryDiffEqDifferentiation.JVPCache
     if matrix_free_dae
         # The matrix-free `dae_jvp_cache` is linearized at this iterate's `(du, u)`;
         # `_compute_rhs!` left `du` in `ztmp`.
