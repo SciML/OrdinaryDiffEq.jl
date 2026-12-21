@@ -5,6 +5,7 @@ import OrdinaryDiffEqCore: issplit, OrdinaryDiffEqNewtonAlgorithm,
     OrdinaryDiffEqMutableCache,
     @cache, alg_cache, perform_step!,
     get_fsalfirstlast, _fixup_ad
+using OrdinaryDiffEqCore: step_end_time
 import SciMLBase: alg_order, _unwrap_val
 import DiffEqBase: initialize!
 

@@ -16,6 +16,7 @@ import OrdinaryDiffEqCore: alg_maximum_order, get_current_adaptive_order,
     constvalue, Sequential, BaseThreads, PolyesterThreads,
     _fixup_ad,
     get_fsalfirstlast
+using OrdinaryDiffEqCore: step_end_time
 import OrdinaryDiffEqCore: default_controller, AbstractControllerCache, setup_controller_cache,
     get_qmin, get_qmax
 import OrdinaryDiffEqCore
@@ -56,6 +57,14 @@ using Reexport: Reexport, @reexport
     reinit!, savevalues!, set_abstol!, set_proposed_dt!, set_reltol!, set_t!, set_u!,
     set_ut!, terminate!, u_modified!, EnsembleAnalysis, EnsembleDistributed, EnsembleSerial,
     EnsembleSplitThreads, EnsembleSummary, EnsembleThreads
+
+# Time after `j` of the `n` sub-steps of size `dt_sub`. The last sub-step of a step that
+# lands on a tstop is evaluated at the tstop itself, which `t + n * dt_sub` can miss by a
+# rounding error.
+@inline function _substep_time(integrator, t, j, n, dt_sub)
+    tsub = t + j * dt_sub
+    return j == n ? oftype(tsub, step_end_time(integrator, tsub)) : tsub
+end
 
 include("utils.jl")
 include("algorithms.jl")

@@ -354,7 +354,7 @@ function perform_step!(
                 end
                 @.. broadcast = false diff1[1] = u_tmps[1] - u_tmps2[1]
 
-                f(k_tmps[1], u_tmps[1], p, t + j * dt_temp)
+                f(k_tmps[1], u_tmps[1], p, _substep_time(integrator, t, j, sequence[index], dt_temp))
                 OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             end
 
@@ -418,7 +418,7 @@ function perform_step!(
                             u_tmps2[slot]
                         f(
                             k_tmps[slot], u_tmps[slot], p,
-                            t + j * dt_temp
+                            _substep_time(integrator, t, j, sequence[index], dt_temp)
                         )
                     end
 
@@ -513,7 +513,7 @@ function perform_step!(
 
                     integrator.stats.nsolve += 1
                     @.. broadcast = false u_tmps[1] = u_tmps[1] - k_tmps[1]
-                    f(k_tmps[1], u_tmps[1], p, t + j * dt_temp)
+                    f(k_tmps[1], u_tmps[1], p, _substep_time(integrator, t, j, sequence[n_curr + 1], dt_temp))
                     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                 end
 
@@ -553,7 +553,7 @@ function perform_step!(
     end
 
     cache.step_no = cache.step_no + 1
-    f(integrator.fsallast, integrator.u, p, t + dt)
+    f(integrator.fsallast, integrator.u, p, step_end_time(integrator, t + dt))
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -621,7 +621,7 @@ function perform_step!(
                     end
                 end
                 diff1 = u_tmp - u_tmp2
-                k_copy = f(u_tmp, p, t + j * dt_temp)
+                k_copy = f(u_tmp, p, _substep_time(integrator, t, j, sequence[index], dt_temp))
                 OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             end
 
@@ -657,7 +657,7 @@ function perform_step!(
                             end
                         end
                         diff1 = u_tmp - u_tmp2
-                        k_copy = f(u_tmp, p, t + j * dt_temp)
+                        k_copy = f(u_tmp, p, _substep_time(integrator, t, j, sequence[index], dt_temp))
                     end
                     T[index, 1] = u_tmp
                 end
@@ -735,7 +735,7 @@ function perform_step!(
                     k = _reshape(W \ -_vec(dt_temp * k_copy), axes(uprev))
                     integrator.stats.nsolve += 1
                     u_tmp = u_tmp + k
-                    k_copy = f(u_tmp, p, t + j * dt_temp)
+                    k_copy = f(u_tmp, p, _substep_time(integrator, t, j, sequence[n_curr + 1], dt_temp))
                     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                 end
 
@@ -773,7 +773,7 @@ function perform_step!(
 
     # Use extrapolated value of u
     integrator.u = T[n_curr + 1, n_curr + 1]
-    k_temp = f(integrator.u, p, t + dt)
+    k_temp = f(integrator.u, p, step_end_time(integrator, t + dt))
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k_temp
     integrator.k[1] = integrator.fsalfirst
@@ -1713,7 +1713,7 @@ function perform_step!(
         @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
     end
 
-    f(cache.k, integrator.u, p, t + dt) # Update FSAL
+    f(cache.k, integrator.u, p, step_end_time(integrator, t + dt)) # Update FSAL
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -2045,7 +2045,7 @@ function perform_step!(
 
     # Save the latest approximation and update FSAL
     integrator.u = u
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -2599,7 +2599,7 @@ function perform_step!(
                     2 * _reshape(
                     W \
                         -_vec(
-                        dt_int * f(u_temp1, p, t + (j - 1) * dt_int) -
+                        dt_int * f(u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int)) -
                             (u_temp1 - u_temp2)
                     ),
                     axes(uprev)
@@ -2658,7 +2658,7 @@ function perform_step!(
                                     -_vec(
                                     dt_int * f(
                                         u_temp3, p,
-                                        t + (j - 1) * dt_int
+                                        _substep_time(integrator, t, j - 1, j_int, dt_int)
                                     ) -
                                         (u_temp3 - u_temp4)
                                 ),
@@ -2713,7 +2713,7 @@ function perform_step!(
                                     -_vec(
                                     dt_int * f(
                                         u_temp3, p,
-                                        t + (j - 1) * dt_int
+                                        _substep_time(integrator, t, j - 1, j_int, dt_int)
                                     ) -
                                         (u_temp3 - u_temp4)
                                 ),
@@ -2810,7 +2810,7 @@ function perform_step!(
                         W \
                             -_vec(
                             dt_int *
-                                f(u_temp1, p, t + (j - 1) * dt_int) -
+                                f(u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int)) -
                                 (u_temp1 - u_temp2)
                         ),
                         axes(uprev)
@@ -2878,7 +2878,7 @@ function perform_step!(
 
     # Save the latest approximation and update FSAL
     integrator.u = u
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     return
@@ -2960,7 +2960,7 @@ function perform_step!(
             @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
             @.. broadcast = false diff1[1] = u_temp1 - u_temp2
             for j in 2:(j_int + 1)
-                f(k, cache.u_temp1, p, t + (j - 1) * dt_int)
+                f(k, cache.u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))
                 OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                 @.. broadcast = false linsolve_tmps[1] = k - (u_temp1 - u_temp2) / dt_int
 
@@ -3051,7 +3051,7 @@ function perform_step!(
                             f(
                                 k_tmps[slot],
                                 cache.u_temp3[slot],
-                                p, t + (j - 1) * dt_int_temp
+                                p, _substep_time(integrator, t, j - 1, j_int_temp, dt_int_temp)
                             )
                             @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot] -
                                 (
@@ -3152,7 +3152,7 @@ function perform_step!(
                         @.. broadcast = false u_temp3[tid] = u_temp4[tid] - ktmp # Euler starting step
                         @.. broadcast = false diff1[tid] = u_temp3[tid] - u_temp4[tid]
                         for j in 2:(j_int_temp + 1)
-                            f(ktmp, cache.u_temp3[tid], p, t + (j - 1) * dt_int_temp)
+                            f(ktmp, cache.u_temp3[tid], p, _substep_time(integrator, t, j - 1, j_int_temp, dt_int_temp))
                             @.. broadcast = false linsolvetmp = ktmp -
                                 (u_temp3[tid] - u_temp4[tid]) /
                                 dt_int_temp
@@ -3280,7 +3280,7 @@ function perform_step!(
                 integrator.stats.nsolve += 1
                 @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
                 for j in 2:(j_int + 1)
-                    f(k, cache.u_temp1, p, t + (j - 1) * dt_int)
+                    f(k, cache.u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))
                     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                     @.. broadcast = false linsolve_tmps[1] = k - (u_temp1 - u_temp2) / dt_int
 
@@ -3347,7 +3347,7 @@ function perform_step!(
         @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
     end
 
-    f(cache.k, integrator.u, p, t + dt) # Update FSAL
+    f(cache.k, integrator.u, p, step_end_time(integrator, t + dt)) # Update FSAL
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
@@ -3419,7 +3419,7 @@ function perform_step!(
             for j in 2:(j_int + 1)
                 T[i + 1] = u_temp1 +
                     _reshape(
-                    W \ -_vec(dt_int * f(u_temp1, p, t + (j - 1) * dt_int)),
+                    W \ -_vec(dt_int * f(u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))),
                     axes(uprev)
                 )
                 OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -3475,7 +3475,7 @@ function perform_step!(
                                     -_vec(
                                     dt_int * f(
                                         u_temp3, p,
-                                        t + (j - 1) * dt_int
+                                        _substep_time(integrator, t, j - 1, j_int, dt_int)
                                     )
                                 ),
                                 axes(uprev)
@@ -3528,7 +3528,7 @@ function perform_step!(
                                     -_vec(
                                     dt_int * f(
                                         u_temp3, p,
-                                        t + (j - 1) * dt_int
+                                        _substep_time(integrator, t, j - 1, j_int, dt_int)
                                     )
                                 ),
                                 axes(uprev)
@@ -3623,7 +3623,7 @@ function perform_step!(
                         W \
                             -_vec(
                             dt_int *
-                                f(u_temp1, p, t + (j - 1) * dt_int)
+                                f(u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))
                         ),
                         axes(uprev)
                     )
@@ -3690,7 +3690,7 @@ function perform_step!(
 
     # Save the latest approximation and update FSAL
     integrator.u = u
-    integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, step_end_time(integrator, t + dt))
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     return
@@ -3774,7 +3774,7 @@ function perform_step!(
             @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
             @.. broadcast = false diff1[1] = u_temp1 - u_temp2
             for j in 2:(j_int + 1)
-                f(k, cache.u_temp1, p, t + (j - 1) * dt_int)
+                f(k, cache.u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))
                 OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                 @.. broadcast = false linsolve_tmps[1] = k
 
@@ -3865,7 +3865,7 @@ function perform_step!(
                             f(
                                 k_tmps[slot],
                                 cache.u_temp3[slot],
-                                p, t + (j - 1) * dt_int_temp
+                                p, _substep_time(integrator, t, j - 1, j_int_temp, dt_int_temp)
                             )
                             @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot]
 
@@ -3971,7 +3971,7 @@ function perform_step!(
                             f(
                                 k_tmps[slot],
                                 cache.u_temp3[slot],
-                                p, t + (j - 1) * dt_int_temp
+                                p, _substep_time(integrator, t, j - 1, j_int_temp, dt_int_temp)
                             )
                             @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot]
 
@@ -4115,7 +4115,7 @@ function perform_step!(
                 @.. broadcast = false k = -k
                 @.. broadcast = false u_temp1 = u_temp2 + k # Euler starting step
                 for j in 2:(j_int + 1)
-                    f(k, cache.u_temp1, p, t + (j - 1) * dt_int)
+                    f(k, cache.u_temp1, p, _substep_time(integrator, t, j - 1, j_int, dt_int))
                     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
                     @.. broadcast = false linsolve_tmps[1] = k
 
@@ -4177,6 +4177,6 @@ function perform_step!(
         @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
     end
 
-    f(cache.k, integrator.u, p, t + dt) # Update FSAL
+    f(cache.k, integrator.u, p, step_end_time(integrator, t + dt)) # Update FSAL
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end

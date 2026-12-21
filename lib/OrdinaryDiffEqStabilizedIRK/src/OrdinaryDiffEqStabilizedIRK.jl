@@ -10,6 +10,7 @@ import OrdinaryDiffEqCore: default_controller, IController,
     get_fsalfirstlast, increment_nf!, set_EEst!,
     generic_solver_docstring, _fixup_ad,
     get_W, isnewton
+using OrdinaryDiffEqCore: step_end_time
 
 import SciMLBase: alg_order, _unwrap_val, _reshape, _vec
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
