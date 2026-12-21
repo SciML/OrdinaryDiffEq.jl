@@ -71,7 +71,7 @@ end
 end
 
 @testset "unsupported mass matrix is rejected" begin
-    fm = ODEFunction((du, u, p, t) -> (du .= -u); mass_matrix = Diagonal([1.0, 2.0, 3.0]))
+    fm = ODEFunction((du, u, p, t) -> (du .= -u); mass_matrix = [1.0 0.1 0.0; 0.0 2.0 0.0; 0.0 0.0 3.0])
     mprob = ODEProblem(fm, ones(3), (0.0, 1.0))
     @test_throws ArgumentError solve(mprob, NordsieckBDF(linsolve = LHLFactorization()))
 end
@@ -117,7 +117,7 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
     c = integ.cache.nlsolver.cache
-    @test c.W.J !== c.J
+    @test (c.W.J === c.J) == ODEDiff._lhl_diagonal_mass()
     @test c.J == [-1.0 0.0; 1.0 -1.0]
     @test c.W * ones(2) ≈ [-1 - c.W_γdt, 0.0]
 end
@@ -175,4 +175,40 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-0.05), 2) atol = 2.0e-6
+end
+
+@testset "diagonal and index-1 mass matrices with LHL" begin
+    for m in (2.0, 0.0)
+        M = Diagonal([3.0, m])
+        A = [-3.0 0.0; 1.0 -1.0 - m]
+        f! = (du, u, p, t) -> mul!(du, A, u)
+        prob = ODEProblem(ODEFunction(f!; mass_matrix = M), ones(2), (0.0, 1.0))
+        alg = FBDF(linsolve = LHLFactorization())
+        if isdefined(LinearSolve, :supports_diagonal_mass_matrix)
+            sol = solve(prob, alg; dt = 1.0e-5, abstol = 1.0e-9, reltol = 1.0e-9)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
+        else
+            @test_throws ArgumentError init(prob, alg)
+        end
+        for J in (A, sparse(A))
+            residual! = (r, du, u, p, t) -> (r .= A * u - M * du)
+            jac! = (out, du, u, p, cj, t) -> copyto!(out, J - cj * M)
+            f = DAEFunction(residual!; jac = jac!, jac_prototype = copy(J))
+            pr = DAEProblem(
+                f, -ones(2), ones(2), (0.0, 1.0); differential_vars = [true, !iszero(m)]
+            )
+            it = init(
+                pr, DNordsieckBDF(linsolve = LHLFactorization());
+                dt = 1.0e-5, abstol = 1.0e-9, reltol = 1.0e-9
+            )
+            sol = solve!(it)
+            c = it.cache.nlsolver.cache
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
+            @test (c.W.J === c.J) == isdefined(LinearSolve, :supports_diagonal_mass_matrix)
+            @test c.W * ones(2) ≈ (J - c.W_γdt * M) * ones(2)
+            @test it.stats.nw > it.stats.njacs
+        end
+    end
 end
