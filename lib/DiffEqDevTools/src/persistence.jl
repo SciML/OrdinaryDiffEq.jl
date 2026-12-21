@@ -241,6 +241,77 @@ function _sanitize_profile(profile::DAE)
     )
 end
 
+function _sanitize_profile(profile::NonlinearRootfind)
+    return NonlinearRootfind(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        include_bounded = profile.include_bounded,
+        require_bounds = profile.require_bounds,
+        require_sparse_jac = profile.require_sparse_jac,
+        require_krylov = profile.require_krylov,
+        require_autodiff = profile.require_autodiff,
+        error_estimates = profile.error_estimates,
+        default_error_estimate = profile.default_error_estimate,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::NonlinearLeastSquares)
+    return NonlinearLeastSquares(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        include_bounded = profile.include_bounded,
+        require_bounds = profile.require_bounds,
+        require_sparse_jac = profile.require_sparse_jac,
+        require_krylov = profile.require_krylov,
+        require_autodiff = profile.require_autodiff,
+        error_estimates = profile.error_estimates,
+        default_error_estimate = profile.default_error_estimate,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::IntervalNonlinear)
+    return IntervalNonlinear(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        require_bracketing = profile.require_bracketing,
+        require_autodiff = profile.require_autodiff,
+        error_estimates = profile.error_estimates,
+        default_error_estimate = profile.default_error_estimate,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
 _sanitize_profile(profile::AbstractBenchmarkProfile) = profile
 
 function _sanitize_lane(lane::LaneSpec)

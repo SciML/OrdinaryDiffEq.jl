@@ -13,6 +13,7 @@ import SciMLBase
 using SciMLBase: AbstractODEAlgorithm, AbstractODEProblem,
     AbstractSDEProblem, AbstractEnsembleProblem, AbstractDAEProblem,
     AbstractDEAlgorithm, AbstractTimeseriesSolution,
+    AbstractNonlinearProblem, AbstractNonlinearSolution,
     DAEProblem, EnsembleProblem, EnsembleSolution, EnsembleThreads,
     NonlinearProblem, ODEProblem, ReturnCode, SDDEProblem, SDEProblem, remake
 using CommonSolve: init, solve, step!
@@ -60,6 +61,7 @@ include("plotrecipes.jl")
 include("autoplot.jl")
 include("catalog.jl")
 include("profiles.jl")
+include("nonlinear_profiles.jl")
 include("report.jl")
 include("persistence.jl")
 include("analysis.jl")
@@ -97,6 +99,7 @@ export AlgorithmSpec, AlgorithmCatalog, CandidateDisposition,
     default_catalog, catalog_specs, register_catalog_provider!,
     unregister_catalog_provider!
 export AbstractBenchmarkProfile, NonstiffODE, StiffODE, NonstiffDDE, StiffDDE, DAE,
+    NonlinearRootfind, NonlinearLeastSquares, IntervalNonlinear,
     BenchmarkContext, benchmark_context, LaneSpec, PlotSpec, PlotPlan,
     BenchmarkPlan, benchmark_plan
 export BenchmarkFailure, BenchmarkReport, execute_plan, autobenchmark,

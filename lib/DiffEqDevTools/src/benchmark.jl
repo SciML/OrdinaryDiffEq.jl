@@ -18,10 +18,12 @@ _preset_algorithm_tags(alg) = Symbol[]
 
 const _FAMILY_TAGS = Set(
     [
-        :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
-        :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :adams, :amf, :bdf, :bounded, :bracketing, :esdirk, :exponential, :explicit_rk,
+        :extrapolation, :firk, :fixed_point, :higher_order, :imex, :implicit_rk,
+        :krylov, :least_squares, :linear, :low_storage_rk, :multirate, :multistep,
+        :newton, :partitioned, :pseudo_transient, :quasi_newton, :rk, :rkn,
+        :rosenbrock, :sdc, :sdirk, :secant, :spectral, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :trust_region,
     ]
 )
 const _TRAIT_TAGS = Set(
@@ -30,15 +32,28 @@ const _TRAIT_TAGS = Set(
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
-const _VARIANT_TAGS = Set(
+const _PROVIDER_TAGS = Set(
     [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
-        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :bracketingnonlinearsolve, :daskr, :dassl, :delaydiffeq, :external,
+        :fastlevenbergmarquardt, :fixedpoint_acceleration, :leastsquaresoptim,
+        :lsoda, :minpack, :nlsolve, :nonlinearsolve, :odeinterface,
+        :ordinarydiffeq, :petsc, :siamfanlequations, :simplenonlinearsolve,
+        :speedmapping, :sundials,
     ]
 )
-const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
+const _VARIANT_TAGS = Set(
+    [
+        :bounds, :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
+        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
+        :sparse_jac, :static, :timeseries, :tuning,
+    ]
+)
+const _DOMAIN_TAGS = Set(
+    [
+        :bv, :dae, :dde, :interval_nonlinear, :nlls, :nonlinear, :nonstiff,
+        :ode, :pde, :rode, :sde, :stiff,
+    ]
+)
 
 """
     tag_kind(tag::Symbol) -> Symbol
@@ -352,9 +367,12 @@ Use `appxsol` as a numerical reference when the problem has no analytic solution
 `tags` attaches metadata symbols used by [`filter_by_tags`](@ref) and the plot recipe.
 They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
 `error_estimates` requests multiple error metrics from one solve (for example
-`[:final, :l2, :L2]`), deriving default `timeseries_errors` and `dense_errors` flags when
-not explicitly provided. `timeout` gives a per-tolerance wall-clock budget in seconds; see
-[`WorkPrecisionSet`](@ref). Additional keyword arguments are forwarded to `solve`.
+`[:final, :l2, :L2]` for differential equations, or `[:l2, :l∞]` for nonlinear problems),
+deriving default `timeseries_errors` and `dense_errors` flags when not explicitly provided.
+For nonlinear problems (`NonlinearProblem`, `NonlinearLeastSquaresProblem`,
+`IntervalNonlinearProblem`), supported norms are `:l2`, `:l∞`, and `:linf`. `timeout` gives
+a per-tolerance wall-clock budget in seconds; see [`WorkPrecisionSet`](@ref). Additional
+keyword arguments are forwarded to `solve`.
 """
 mutable struct WorkPrecision
     prob::Any
@@ -395,9 +413,10 @@ is used by [`filter_by_tags`](@ref), [`best_of_families`](@ref), [`autoplot`](@r
 and the plot recipe to build family and cross-family comparisons.
 
 `error_estimates` requests several error metrics from a single run (for example
-`[:final, :l2, :L2]`), so plots for each metric can be drawn without re-solving; the
-computed metrics are reported by [`available_errors`](@ref). `error_estimate` remains
-the metric the plot recipe defaults to.
+`[:final, :l2, :L2]` for differential equations, or `[:l2, :l∞]` for nonlinear problems),
+so plots for each metric can be drawn without re-solving; the computed metrics are reported
+by [`available_errors`](@ref). For nonlinear problems, supported norms are `:l2`, `:l∞`,
+and `:linf`. `error_estimate` remains the metric the plot recipe defaults to.
 
 `timeout` is a per-tolerance wall-clock budget in seconds. A solve is never
 interrupted, but once one exceeds the budget its repeated timing runs are skipped and
@@ -429,8 +448,9 @@ end
     available_errors(wp_set::WorkPrecisionSet) -> Vector{Symbol}
 
 Return the error estimates computed for `wp_set`, i.e. the `error_estimates` requested
-from [`WorkPrecisionSet`](@ref) or, when none were, the single `error_estimate`. Each
-one is a valid `x` for the plot recipe.
+from [`WorkPrecisionSet`](@ref) or, when none were, the single `error_estimate`. For
+nonlinear problems, supported norms are `:l2`, `:l∞`, and `:linf`. Each one is a valid
+`x` for the plot recipe.
 """
 available_errors(wp_set::WorkPrecisionSet) = wp_set.active_error_estimates
 
@@ -728,13 +748,49 @@ function WorkPrecision(
     )
 end
 
-# Work precision information for a nonlinear problem.
+const _NonlinearWPProb = Union{
+    AbstractNonlinearProblem,
+    AbstractVector{<:AbstractNonlinearProblem},
+}
+
+function _nonlinear_requested_errors(error_estimate::Symbol, error_estimates)
+    requested = Symbol[]
+    if error_estimates !== nothing
+        for e in error_estimates
+            e in requested || push!(requested, e)
+        end
+    end
+    error_estimate in requested || push!(requested, error_estimate)
+    for e in requested
+        if !(e === :l2 || e === :l∞ || e === :linf)
+            error("Unsupported norm used: $(e).")
+        end
+    end
+    return requested
+end
+
+function _compute_nonlinear_errors(err, requested_errors::Vector{Symbol})
+    d = Dict{Symbol, Float64}()
+    for e in requested_errors
+        if e === :l2
+            d[e] = Float64(norm(err, 2))
+        elseif e === :l∞ || e === :linf
+            d[e] = Float64(norm(err, Inf))
+        else
+            error("Unsupported norm used: $(e).")
+        end
+    end
+    return d
+end
+
+# Work precision information for nonlinear problems (including NLLS and interval rootfinding).
 function WorkPrecision(
-        prob::NonlinearProblem, alg, abstols, reltols, dts = nothing; name = nothing,
-        appxsol = nothing, error_estimate = :l2, error_estimates = nothing, numruns = 20, seconds = 2,
-        timeout = nothing, tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true,
-        kwargs...
+        prob::_NonlinearWPProb, alg, abstols, reltols, dts = nothing; name = nothing,
+        appxsol = nothing, error_estimate = :l2, error_estimates = nothing, numruns = 20,
+        seconds = 2, timeout = nothing, timeseries_errors = nothing, dense_errors = nothing,
+        tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true, kwargs...
     )
+    requested_errors = _nonlinear_requested_errors(error_estimate, error_estimates)
     N = length(abstols)
     errors = Vector{Dict{Symbol, Float64}}(undef, N)
     times = Vector{Float64}(undef, N)
@@ -744,14 +800,20 @@ function WorkPrecision(
     end
 
     if haskey(kwargs, :prob_choice)
-        _prob = prob[kwargs[:prob_choice]]
+        pc = kwargs[:prob_choice]
+        _prob = prob[pc]
+        cur_appxsol = appxsol isa AbstractArray && !(appxsol isa AbstractNonlinearSolution) ?
+            appxsol[pc] : appxsol
     elseif prob isa AbstractArray
         _prob = prob[1]
+        cur_appxsol = appxsol isa AbstractArray && !(appxsol isa AbstractNonlinearSolution) ?
+            appxsol[1] : appxsol
     else
         _prob = prob
+        cur_appxsol = appxsol
     end
 
-    let _prob = _prob
+    let _prob = _prob, cur_appxsol = cur_appxsol
         for i in 1:N
             t_start = time()
             sol = solve(_prob, alg; kwargs..., abstol = abstols[i], reltol = reltols[i])
@@ -759,19 +821,13 @@ function WorkPrecision(
             stats[i] = sol.stats
 
             if _timed_out(timeout, time() - t_start, name, abstols[i])
-                errors[i] = Dict{Symbol, Float64}(error_estimate => NaN)
+                errors[i] = Dict{Symbol, Float64}(e => NaN for e in requested_errors)
                 times[i] = NaN
                 continue
             end
 
-            err = appxsol === nothing ? sol.resid : (sol .- appxsol)
-            if error_estimate == :l2
-                errors[i] = Dict(error_estimate => norm(err, 2))
-            elseif error_estimate == :l∞ || error_estimate == :linf
-                errors[i] = Dict(error_estimate => norm(err, Inf))
-            else
-                error("Unsupported norm used: $(error_estimate).")
-            end
+            err = cur_appxsol === nothing ? sol.resid : (sol .- cur_appxsol)
+            errors[i] = _compute_nonlinear_errors(err, requested_errors)
 
             benchmark_f = let dts = dts, _prob = _prob, alg = alg, sol = sol,
                     abstols = abstols, reltols = reltols, kwargs = kwargs

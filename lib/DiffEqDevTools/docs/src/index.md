@@ -69,6 +69,9 @@ DiffEqDevTools.StiffODE
 DiffEqDevTools.NonstiffDDE
 DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
+DiffEqDevTools.NonlinearRootfind
+DiffEqDevTools.NonlinearLeastSquares
+DiffEqDevTools.IntervalNonlinear
 DiffEqDevTools.BenchmarkContext
 DiffEqDevTools.benchmark_context
 DiffEqDevTools.LaneSpec

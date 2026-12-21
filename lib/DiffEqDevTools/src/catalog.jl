@@ -7,7 +7,7 @@ const _CATALOG_PROVIDERS = Dict{Symbol, Function}()
         applicable = nothing, solve_kwargs = NamedTuple(), supports_dense = true,
         supports_inplace = true, supports_static = false, supports_autodiff = false,
         supports_mass_matrix = true, supports_differential_vars_dense = true,
-        unavailable_reason = nothing)
+        unavailable_reason = nothing, extra = NamedTuple())
 
 Specification for a benchmarkable solver configuration in an [`AlgorithmCatalog`](@ref).
 
@@ -36,6 +36,7 @@ struct AlgorithmSpec
     supports_mass_matrix::Bool
     supports_differential_vars_dense::Bool
     unavailable_reason::Union{Nothing, String}
+    extra::NamedTuple
 end
 
 function AlgorithmSpec(;
@@ -57,6 +58,7 @@ function AlgorithmSpec(;
         supports_mass_matrix::Bool = true,
         supports_differential_vars_dense::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
+        extra::NamedTuple = NamedTuple(),
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
         ArgumentError("Unknown coverage level :$coverage; expected :core, :recommended, or :comprehensive")
@@ -81,6 +83,7 @@ function AlgorithmSpec(;
         supports_mass_matrix,
         supports_differential_vars_dense,
         reason,
+        extra,
     )
 end
 
@@ -489,9 +492,24 @@ function _type_has_autodiff(T)
     return u isa DataType && (:autodiff in fieldnames(u))
 end
 
+const _NATIVE_NONLINEAR_PROVIDERS = Set{Symbol}(
+    (:nonlinearsolve, :simplenonlinearsolve, :bracketingnonlinearsolve)
+)
+
 function _default_provider_for_type(T)
     mod_str = String(nameof(parentmodule(T)))
-    return startswith(mod_str, "OrdinaryDiffEq") ? :ordinarydiffeq : Symbol(lowercase(mod_str))
+    startswith(mod_str, "OrdinaryDiffEq") && return :ordinarydiffeq
+    startswith(mod_str, "NonlinearSolve") && return :nonlinearsolve
+    return Symbol(lowercase(mod_str))
+end
+
+function _call_applicable(app, ctx, env)
+    if applicable(app, ctx, env)
+        return app(ctx, env)
+    elseif applicable(app, ctx)
+        return app(ctx)
+    end
+    return app()
 end
 
 function _wrap_applicable(app, mass_matrix::Union{Nothing, Bool}, inplace::Bool)
@@ -509,7 +527,20 @@ function _wrap_applicable(app, mass_matrix::Union{Nothing, Bool}, inplace::Bool)
             return (false, "Algorithm does not support in-place problems")
         end
         app === nothing && return true
-        return applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+        return _call_applicable(app, ctx, env)
+    end
+end
+
+function _wrap_nonlinear_applicable(app, inplace::Bool)
+    if app === nothing && inplace
+        return nothing
+    end
+    return function (ctx, env)
+        if !inplace && ctx.isinplace && !ctx.has_static_variant
+            return (false, "Algorithm does not support in-place problems")
+        end
+        app === nothing && return true
+        return _call_applicable(app, ctx, env)
     end
 end
 
@@ -560,9 +591,49 @@ function _spec_from_scimlbase(T, entry)
     )
 end
 
+function _spec_from_scimlbase_nonlinear(T, entry)
+    provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
+    supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
+    solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
+    extra = merge(
+        entry.extra,
+        (
+            spec_kind = :nonlinear,
+            nlls = entry.nlls,
+            bracketing = entry.bracketing,
+            bounds = entry.bounds,
+            sparse_jac = entry.sparse_jac,
+            krylov = entry.krylov,
+        ),
+    )
+    return AlgorithmSpec(
+        id = entry.id,
+        name = entry.name,
+        factory = _wrap_constructor(entry.constructor, T, solve_kwargs),
+        families = entry.families,
+        provider = provider,
+        domains = entry.domains,
+        coverage = entry.coverage,
+        roles = entry.roles,
+        tags = entry.tags,
+        applicable = _wrap_nonlinear_applicable(entry.applicable, entry.inplace),
+        solve_kwargs = solve_kwargs,
+        supports_dense = false,
+        supports_inplace = entry.inplace,
+        supports_static = entry.static,
+        supports_autodiff = supports_autodiff,
+        supports_mass_matrix = false,
+        supports_differential_vars_dense = false,
+        extra = extra,
+    )
+end
+
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && isdefined(SciMLBase, :ODEAlgSpec)) || return specs
+    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec)) || return specs
+    has_ode_spec = isdefined(SciMLBase, :ODEAlgSpec)
+    has_nl_spec = isdefined(SciMLBase, :NonlinearAlgSpec)
+    (has_ode_spec || has_nl_spec) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
     for m in methods(SciMLBase.alg_spec)
@@ -574,8 +645,13 @@ function _scimlbase_catalog_specs()
         raw === nothing && continue
         entries = raw isa SciMLBase.AbstractAlgSpec ? (raw,) : raw
         for entry in entries
-            entry isa SciMLBase.ODEAlgSpec || continue
-            spec = _spec_from_scimlbase(T, entry)
+            spec = if has_ode_spec && entry isa SciMLBase.ODEAlgSpec
+                _spec_from_scimlbase(T, entry)
+            elseif has_nl_spec && entry isa SciMLBase.NonlinearAlgSpec
+                _spec_from_scimlbase_nonlinear(T, entry)
+            else
+                continue
+            end
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)
             push!(specs, spec)
@@ -645,7 +721,13 @@ function catalog_specs(
     return filter(catalog.specs) do spec
         (domain === nothing || domain in spec.domains) || return false
         _COVERAGE_ORDER[spec.coverage] <= max_level || return false
-        is_ext = spec.provider !== :ordinarydiffeq
+        is_ext = if :external in spec.tags
+            true
+        elseif get(spec.extra, :spec_kind, :ode) === :nonlinear
+            !(spec.provider in _NATIVE_NONLINEAR_PROVIDERS)
+        else
+            spec.provider !== :ordinarydiffeq
+        end
         external === :none && is_ext && return false
         external === :only && !is_ext && return false
         return true

@@ -109,7 +109,8 @@ end
 
 function _build_lane_appxsol(prob, ref)
     if prob isa AbstractArray
-        if ref === nothing || ref isa SciMLBase.AbstractTimeseriesSolution || !(ref isa AbstractArray)
+        if ref === nothing || ref isa SciMLBase.AbstractTimeseriesSolution ||
+                ref isa SciMLBase.AbstractNonlinearSolution || !(ref isa AbstractArray)
             return [ref for _ in eachindex(prob)]
         end
         length(ref) == length(prob) || throw(

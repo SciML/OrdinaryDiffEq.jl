@@ -392,6 +392,18 @@ function _detect_providers(env::Module)
     (isdefined(env, :DelayDiffEq) || isdefined(env, :MethodOfSteps)) && push!(providers, :delaydiffeq)
     (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
     (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
+    (
+        isdefined(env, :NonlinearSolve) || isdefined(env, :NonlinearSolveFirstOrder) ||
+            isdefined(env, :NewtonRaphson) || isdefined(env, :TrustRegion)
+    ) && push!(providers, :nonlinearsolve)
+    (
+        isdefined(env, :SimpleNonlinearSolve) || isdefined(env, :SimpleNewtonRaphson) ||
+            isdefined(env, :SimpleTrustRegion)
+    ) && push!(providers, :simplenonlinearsolve)
+    (
+        isdefined(env, :BracketingNonlinearSolve) || isdefined(env, :Brent) ||
+            isdefined(env, :Bisection)
+    ) && push!(providers, :bracketingnonlinearsolve)
     return providers
 end
 
@@ -443,9 +455,9 @@ function benchmark_context(
         accuracy_regime::Symbol = isempty(profile.accuracies) ? :standard : first(profile.accuracies),
     )
     f = prob.f
-    state_dim = length(prob.u0)
+    state_dim = hasproperty(prob, :u0) ? length(prob.u0) : 1
     iip = SciMLBase.isinplace(prob)
-    analytic = SciMLBase.has_analytic(f)
+    analytic = hasproperty(f, :analytic) && SciMLBase.has_analytic(f)
     has_jac = hasproperty(f, :jac) && f.jac !== nothing
     has_mm = hasproperty(f, :mass_matrix) && !_is_identity_mass_matrix(f.mass_matrix)
     mm_struct = if !has_mm
@@ -704,18 +716,30 @@ const _LANE_LABELS = Dict{Symbol, String}(
 const _FAMILY_LABELS = Dict{Symbol, String}(
     :adams => "Adams",
     :bdf => "BDF",
+    :bounded => "Bounded",
+    :bracketing => "Bracketing",
     :explicit_rk => "Explicit RK",
     :exponential => "Exponential",
     :extrapolation => "Extrapolation",
     :firk => "FIRK",
+    :fixed_point => "Fixed Point",
+    :higher_order => "Higher Order",
     :implicit_rk => "Implicit RK",
+    :krylov => "Krylov",
+    :least_squares => "Least Squares",
     :multistep => "Multistep",
+    :newton => "Newton",
+    :pseudo_transient => "Pseudo-Transient",
+    :quasi_newton => "Quasi-Newton",
     :rosenbrock => "Rosenbrock",
     :sdc => "SDC",
     :sdirk => "SDIRK",
+    :secant => "Secant",
+    :spectral => "Spectral",
     :ssprk => "SSPRK",
     :stabilized_rk => "Stabilized RK",
     :symplectic => "Symplectic",
+    :trust_region => "Trust Region",
 )
 
 _lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
