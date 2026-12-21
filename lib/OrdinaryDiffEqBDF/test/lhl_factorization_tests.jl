@@ -76,6 +76,24 @@ end
     @test_throws ArgumentError solve(mprob, NordsieckBDF(linsolve = LHLFactorization()))
 end
 
+@testset "DAE Wfact_t gets a writable Newton matrix" begin
+    calls = Ref(0)
+    f! = (r, du, u, p, t) -> (r .= du .+ u)
+    function wf!(W, u, p, h, t)
+        calls[] += 1
+        W[1, 1] = 1 + inv(h)
+    end
+    prob = DAEProblem(
+        DAEFunction(f!; Wfact_t = wf!), [-1.0], [1.0],
+        (0.0, 1.0); differential_vars = [true]
+    )
+    alg = DNordsieckBDF(linsolve = LHLFactorization(), max_order = Val(1))
+    sol = solve(prob, alg; dt = 1.0, adaptive = false)
+    @test calls[] == 1
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ [0.5]
+end
+
 @testset "DNordsieckBDF updates the scalar shift without reducing J_u again" begin
     A = [-4.0 0.0 1.0; 1.0 -5.0 0.0; 0.0 1.0 -6.0]
     u0 = [1.0, 0.5, 0.75]
