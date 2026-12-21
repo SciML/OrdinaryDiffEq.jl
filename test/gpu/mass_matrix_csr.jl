@@ -165,3 +165,13 @@ end
     integrator = (; cache = (; nlsolver = (; cache = (; J = M))))
     @test isnothing(OrdinaryDiffEqCore.instability_jacobian(integrator))
 end
+
+@testset "Empty CSR destinations for mass matrix assembly" begin
+    J = CuSparseMatrixCSR(spdiagm([5.0, 7.0]))
+    for W in (similar(J, size(J)), CuSparseMatrixCSR(spzeros(2, 2))), c in (2.0, 4.0)
+        jacobian2W!(W, I, inv(c), J)
+        @test Array(W.rowPtr) == [1, 2, 3]
+        @test Array(W.colVal) == [1, 2]
+        @test Array(nonzeros(W)) == [5.0, 7.0] .- c
+    end
+end

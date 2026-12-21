@@ -98,3 +98,54 @@ using OrdinaryDiffEqBDF: SciMLBase, NLNewton
     @test nnz(cache.dae_jacobians.J_du) == 2
     @test nnz(cache.W) == 4 && iszero(Array(cache.W)[2, 1])
 end
+
+@testset "Empty CSR destinations for DAE assembly" begin
+    J = CuSparseMatrixCSR(spdiagm([5.0, 7.0]))
+    D = CuSparseMatrixCSR(spdiagm(ones(2)))
+    for W in (similar(J, size(J)), CuSparseMatrixCSR(spzeros(2, 2))), c in (2.0, 4.0)
+        dae_jacobian2W!(W, J, D, c)
+        @test Array(W.rowPtr) == [1, 2, 3]
+        @test Array(W.colVal) == [1, 2]
+        @test Array(nonzeros(W)) == [5.0, 7.0] .+ c
+    end
+end
+
+@testset "Combined Jacobian extraction reuses the value buffer" begin
+    n = 8192
+    J = CuSparseMatrixCSR(spdiagm(0 => fill(3.0, n), 1 => ones(n - 1)))
+    D = copy(J)
+    v = CUDA.ones(Float64, n)
+    expected = Array(J * v)
+    nonzeros(D) .*= 3
+    dae_jacobian2W!(D, D, J, -1.0)
+    bytes = CUDA.@allocated dae_jacobian2W!(D, D, J, -1.0)
+    @test Array(D * v) == expected
+    @test bytes < sizeof(nonzeros(D))
+end
+
+@testset "DNordsieckBDF fills a dimensioned empty Newton cache" begin
+    J = CuSparseMatrixCSR(spdiagm([-2.0, -3.0]))
+    D = CuSparseMatrixCSR(spdiagm([-1.0, -1.0]))
+    function residual!(res, du, u, p, t)
+        mul!(res, J, u)
+        res .-= du
+        return nothing
+    end
+    ju!(A, du, u, p, t) = copyto!(A, J)
+    jdu!(A, du, u, p, t) = copyto!(A, D)
+    f = SciMLBase.DAEFunction{true}(
+        residual!; jac_u = ju!, jac_du = jdu!, jac_prototype = similar(J, size(J))
+    )
+    prob = SciMLBase.DAEProblem(f, CuArray([-2.0, -3.0]), CUDA.ones(Float64, 2), (0.0, 0.1))
+    alg = DNordsieckBDF(linsolve = QRFactorization(), nlsolve = NLNewton(always_new = true))
+    integ = init(prob, alg; dt = 0.001, initializealg = SciMLBase.NoInit())
+    nl = integ.cache.nlsolver
+    before = integ.stats.nw
+    OrdinaryDiffEqDifferentiation.update_W!(integ, integ.cache, integ.dt, false, (true, true))
+    W = nl.cache.W
+    cj = OrdinaryDiffEqDifferentiation.dae_cj(nl, integ)
+    @test integ.stats.nw == before + 1
+    @test Array(W.rowPtr) == [1, 2, 3]
+    @test Array(W.colVal) == [1, 2]
+    @test Array(nonzeros(W)) == [-2.0, -3.0] .- cj
+end

@@ -27,6 +27,47 @@ end
 
 _csr_data(A) = (A.rowPtr, A.colVal, nonzeros(A))
 
+# A dimensioned similar(A, size(A)) can be an empty output with just one
+# pointer. A row kernel cannot discover the missing entries in that layout.
+_has_rows(A) = length(A.rowPtr) == size(A, 1) + 1
+
+# One thread per stored entry avoids serializing a dense constraint row.
+# Only write speculatively when a retry can still read both original inputs.
+function _match_entries!(missing, W, M, shift, J, write)
+    p = (CUDA.blockIdx().x - 1i32) * CUDA.blockDim().x + CUDA.threadIdx().x
+    wr, wc, wv = W
+    mr, mc, mv = M
+    jr, jc, jv = J
+    @inbounds begin
+        if (p <= length(wr) && !(wr[p] == mr[p] == jr[p])) ||
+                (p <= length(wc) && !(wc[p] == mc[p] == jc[p]))
+            CUDA.@atomic missing[1] |= 1i32
+        elseif write && p <= length(wc)
+            wv[p] = muladd(shift, mv[p], jv[p])
+        end
+    end
+    return
+end
+
+function _try_matching!(W, M, shift, J)
+    w, m, j = nonzeros(W), nonzeros(M), nonzeros(J)
+    length(w) == length(m) == length(j) || return false
+    # Offset aliases need independent copies. An exact alias can be updated
+    # elementwise after the layout check succeeds.
+    w !== j && _overlap(w, j) && return false
+    w !== m && _overlap(w, m) && return false
+    write = w !== j && w !== m
+    n = max(length(W.rowPtr), length(w))
+    threads = min(n, 256)
+    missing = CUDA.zeros(Int32, 1)
+    CUDA.@cuda threads = threads blocks = cld(n, threads) _match_entries!(
+        missing, _csr_data(W), _csr_data(M), shift, _csr_data(J), write
+    )
+    iszero(only(Array(missing))) || return false
+    write || (w .= muladd.(shift, m, j))
+    return true
+end
+
 function _fill_rows!(missing, W, M, shift, J, ::Val{dae}) where {dae}
     i = (CUDA.blockIdx().x - 1i32) * CUDA.blockDim().x + CUDA.threadIdx().x
     wr, wc, wv = W
@@ -117,6 +158,10 @@ end
 # A cursor can miss an entry even when W is large enough if a source row
 # is unsorted or has duplicates. Sort and sum only those inputs privately.
 function _include_csr!(rows, cols, A)
+    if !_has_rows(A)
+        isempty(nonzeros(A)) || throw(DimensionMismatch("incomplete CSR row pointers"))
+        return _pack_csr(A, spzeros(eltype(A), reverse(size(A))...))
+    end
     r, c, canonical = _csr_coordinates(A)
     append!(rows, r)
     append!(cols, c)
@@ -125,6 +170,10 @@ function _include_csr!(rows, cols, A)
 end
 
 function _assemble_csr!(W, M, shift, J, dae)
+    complete = _has_rows(W) && _has_rows(J) && (!(M isa CuSparseMatrixCSR) || _has_rows(M))
+    if complete && M isa CuSparseMatrixCSR && _try_matching!(W, M, shift, J)
+        return nothing
+    end
     # A missing slot requires a retry, so do not overwrite either input.
     source = _overlap(nonzeros(W), nonzeros(J)) ? copy(J) : J
     if M isa CuSparseMatrixCSR
@@ -133,12 +182,12 @@ function _assemble_csr!(W, M, shift, J, dae)
         _overlap(nonzeros(W), M) && (M = copy(M))
     end
     data = M isa CuSparseMatrixCSR ? _csr_data(M) : M
-    _fill_csr!(W, data, shift, source, dae) && return nothing
+    complete && _fill_csr!(W, data, shift, source, dae) && return nothing
 
     # For DAEs keep exactly the positions stored by either current partial,
     # including numerical zeros. Only mass-matrix updates keep W-only slots.
     rows, cols = Int[], Int[]
-    if dae isa Val{false}
+    if dae isa Val{false} && _has_rows(W)
         wr, wc, _ = _csr_coordinates(W)
         rows = wr
         cols = Int.(wc)
