@@ -1,3 +1,33 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23Cache, Rosenbrock32Cache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23ConstantCache, Rosenbrock32ConstantCache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
+        )
+        dt_val = constvalue(dt)
+        invdt = inv(dt_val)
+        if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt_val * cache.tab.gamma)
+            return true
+        end
+        if cache isa RosenbrockCache
+            scale_type = typeof(constvalue(zero(eltype(cache.dtC))))
+            return any(c -> !isfinite(convert(scale_type, constvalue(c) * invdt)), cache.tab.C)
+        end
+        return any(c -> !isfinite(constvalue(c) * invdt), cache.tab.C)
+    end
+end
+
 @inline function _rosenbrock_linsolve_failed!(integrator, linres)
     integrator.stats.nsolve += 1
     if !SciMLBase.successful_retcode(linres.retcode) &&
