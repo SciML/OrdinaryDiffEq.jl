@@ -1093,7 +1093,7 @@ function instability_jacobian(integrator)
     jac isa Number && return jac
     jac isa AbstractMatrix || return nothing
     # device-backed J is not worth fetching
-    return ArrayInterface.fast_scalar_indexing(jac) ? jac : nothing
+    return ArrayInterface.fast_scalar_indexing(jac) && !_device_sparse(jac) ? jac : nothing
 end
 
 # Jacobian entries worth reporting, plus the rows and columns they touch
