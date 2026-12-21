@@ -30,7 +30,7 @@ const _TRAIT_TAGS = Set(
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
@@ -437,6 +437,7 @@ _needs_dense(error_estimates) = any(e -> e ∈ DENSE_ERRORS, error_estimates)
 function WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -566,6 +567,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -577,6 +582,7 @@ end
 function WorkPrecision(
         prob::AbstractBVProblem, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -706,6 +712,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -815,6 +825,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,
@@ -1202,6 +1213,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,

@@ -411,6 +411,49 @@ function _external_catalog_specs(env::Module)
             kwargs_fn = (_ctx, _e) -> (simd = true,),
             supports_dense = false,
         ),
+        _optional_symbol_spec(
+            env;
+            id = :ida,
+            name = "IDA",
+            pkg_sym = :Sundials,
+            alg_sym = :IDA,
+            provider = :sundials,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :core,
+            roles = (:reference,),
+            tags = (:external, :sundials, :bdf, :dae_residual),
+            supports_dense = false,
+            supports_mass_matrix = false,
+        ),
+        _optional_symbol_spec(
+            env;
+            id = :daskr,
+            name = "DASKR",
+            pkg_sym = :DASKR,
+            alg_sym = :daskr,
+            provider = :daskr,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :recommended,
+            tags = (:external, :daskr, :bdf, :dae_residual),
+            supports_dense = false,
+            supports_mass_matrix = false,
+        ),
+        _optional_symbol_spec(
+            env;
+            id = :dassl,
+            name = "DASSL",
+            pkg_sym = :DASSL,
+            alg_sym = :dassl,
+            provider = :dassl,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :comprehensive,
+            tags = (:external, :dassl, :bdf, :dae_residual),
+            supports_dense = false,
+            supports_mass_matrix = false,
+        ),
     ]
 end
 

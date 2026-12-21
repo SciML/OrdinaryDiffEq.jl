@@ -183,6 +183,64 @@ function _sanitize_profile(profile::StiffODE)
     )
 end
 
+function _sanitize_profile(profile::NonstiffDDE)
+    return NonstiffDDE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        fpsolve = profile.fpsolve === nothing ? nothing : string(profile.fpsolve),
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::StiffDDE)
+    return StiffDDE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        include_explicit = profile.include_explicit,
+        fpsolve = profile.fpsolve === nothing ? nothing : string(profile.fpsolve),
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::DAE)
+    return DAE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_mass_matrix = profile.include_mass_matrix,
+        include_dae_residual = profile.include_dae_residual,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
 _sanitize_profile(profile::AbstractBenchmarkProfile) = profile
 
 function _sanitize_lane(lane::LaneSpec)
