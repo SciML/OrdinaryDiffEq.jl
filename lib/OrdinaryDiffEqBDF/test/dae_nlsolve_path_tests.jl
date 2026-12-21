@@ -118,7 +118,7 @@ end
         return r
     end
     for p in ((0, 0.0), (2, 0.0), (4, 0.0), (2, 0.5)), iip in (true, false),
-            autodiff in (AutoForwardDiff(), AutoFiniteDiff()), initial_dt in (nothing, 1.0e-8)
+            autodiff in (AutoForwardDiff(), AutoFiniteDiff()), initial_dt in (nothing, 1.0e-3)
         @testset "p=$p iip=$iip autodiff=$autodiff dt=$initial_dt" begin
             prob = DAEProblem(
                 iip ? residual! : residual, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0), p;
@@ -130,7 +130,8 @@ end
             )
             step!(integrator)
             @test integrator.t > 0
-            @test initial_dt !== nothing || integrator.sol.stats.nreject > 0
+            # The forced step must reject so the retry path is exercised.
+            @test initial_dt === nothing || integrator.sol.stats.nreject > 0
             @test integrator.sol.u[1] == [1.0, 1.0]
             sol = solve!(integrator)
             @test successful_retcode(sol)
