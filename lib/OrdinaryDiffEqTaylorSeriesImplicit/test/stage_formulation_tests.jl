@@ -343,10 +343,17 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
             reference = make()
             # The underlying controller is the oracle: it resolves its own
             # history and deadband, without Taylor's Newton growth limit.
+            cache = reference.controller_cache
+            if cache isa OrdinaryDiffEqCore.PIControllerCache
+                cache.q_accept = convert(typeof(cache.q_accept), q)
+                cache.dt_factor = inv(cache.q_accept)
+            else
+                cache.dt_factor = convert(typeof(cache.dt_factor), inv(q))
+            end
             proposed = invoke(
                 OrdinaryDiffEqCore.step_accept_controller!,
-                Tuple{Any, typeof(reference.controller_cache), Any, Any},
-                reference, reference.controller_cache, alg, q
+                Tuple{Any, typeof(reference.controller_cache), Any},
+                reference, reference.controller_cache, alg
             )
             @test (abs(proposed) > abs(h)) == grows
 
@@ -358,7 +365,14 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
                 c, cause !== :recovery,
                 slow || cause === :recovery ? 1.0 : 0.0, alg
             )
-            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, alg, q)
+            cache = i.controller_cache
+            if cache isa OrdinaryDiffEqCore.PIControllerCache
+                cache.q_accept = convert(typeof(cache.q_accept), q)
+                cache.dt_factor = inv(cache.q_accept)
+            else
+                cache.dt_factor = convert(typeof(cache.dt_factor), inv(q))
+            end
+            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg)
             held = cause !== :fast
             expected = held && grows ? h : proposed
             @test next_h == expected

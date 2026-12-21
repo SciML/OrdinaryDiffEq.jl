@@ -910,15 +910,19 @@ function apply_newton_cap(state, dtnew)
     return dtnew
 end
 
+implicit_taylor_raw_q(cache::OrdinaryDiffEqCore.PIControllerCache) = cache.q_accept
+implicit_taylor_raw_q(cache::OrdinaryDiffEqCore.PredictiveControllerCache) = inv(cache.dt_factor)
+
 for C in (:PIControllerCache, :PredictiveControllerCache)
     @eval function OrdinaryDiffEqCore.step_accept_controller!(
-            integrator, cache::OrdinaryDiffEqCore.$C, alg::ImplicitTaylor, q
+            integrator, cache::OrdinaryDiffEqCore.$C, alg::ImplicitTaylor
         )
         state = newton_state(integrator.cache)
+        q = implicit_taylor_raw_q(cache)
         # Update the error controller’s accepted-step history once.
         dtnew = invoke(
             OrdinaryDiffEqCore.step_accept_controller!,
-            Tuple{Any, OrdinaryDiffEqCore.$C, Any, Any}, integrator, cache, alg, q
+            Tuple{Any, OrdinaryDiffEqCore.$C, Any}, integrator, cache, alg
         )
         controller_q = state.stage_auto ? integrator.dt / dtnew : q
         limited_q = newton_feedback!(state, q, integrator.dt, controller_q)

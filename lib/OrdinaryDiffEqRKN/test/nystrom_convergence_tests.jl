@@ -415,14 +415,14 @@ end
         @test sol_i.stats.naccept == sol_o.stats.naccept
         @test 19 <= sol_i.stats.naccept <= 21
         @test abs(sol_i.stats.nf - 5 * sol_i.stats.naccept) < 4
-        # adaptive time step — after unifying the per-method perform_step!s into
-        # the generic Nyström loop, IIP (`@..` broadcast) and OOP (scalar) paths
-        # diverge by per-step FP roundoff that compounds through the step
-        # controller on every Julia version. Same family-wide behaviour as the
-        # other DPRKN/ERKN methods.
+        # Adaptive IIP/OOP grids differ; compare both positions to the closed form within 1e-3.
         sol_i = solve(ode_i, alg)
         sol_o = solve(ode_o, alg)
-        @test_broken sol_i.t ≈ sol_o.t
+        ω = sqrt(15) / 4
+        u_exact(t) = exp(-t / 4) * (cos(ω * t) + sin(ω * t) / (4ω))
+        grid = range(0.0, 10.0; length = 21)
+        @test maximum(abs(sol_i(t).x[2][1] - u_exact(t)) for t in grid) < 1.0e-3
+        @test maximum(abs(sol_o(t).x[2][1] - u_exact(t)) for t in grid) < 1.0e-3
         @test_broken sol_i.u ≈ sol_o.u
     end
 

@@ -1,7 +1,7 @@
 module OrdinaryDiffEqHighOrderRK
 
 import OrdinaryDiffEqCore: qmax_default, qmin_default, beta2_default,
-    beta1_default,
+    beta1_default, controller_order,
     explicit_rk_docstring, OrdinaryDiffEqAdaptiveAlgorithm,
     trivial_limiter!,
     _ode_addsteps!, @cache, OrdinaryDiffEqMutableCache,

@@ -32,6 +32,7 @@ using MuladdMacro: MuladdMacro, @muladd
 using RecursiveArrayTools: RecursiveArrayTools, recursivefill!
 using LinearSolve: LinearSolve, GenericLUFactorization
 using FastPower: fastpower
+using Accessors: @set
 using SciMLOperators: SciMLOperators, WOperator
 import SciMLLogging: @SciMLMessage
 import OrdinaryDiffEqDifferentiation: calc_J,

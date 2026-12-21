@@ -9,7 +9,7 @@ prob = ODEProblem(f, 1.0, (0.0, 10.0))
 sol = solve(prob, Tsit5(), controller = IController())
 @test sol.retcode == ReturnCode.Success
 
-sol = solve(prob, Tsit5(), controller = PIController(7 // 50, 2 // 25))
+sol = solve(prob, Tsit5(), controller = PIController(7 // 10, -2 // 5))
 @test sol.retcode == ReturnCode.Success
 
 sol = solve(prob, Tsit5(), controller = PIDController(0.7, -0.4))
@@ -78,7 +78,7 @@ end
 
     function stepped(n)
         integ = init(
-            prob_decay, Tsit5(); controller = PIController(7 // 20, 1 // 5),
+            prob_decay, Tsit5(); controller = PIController(7 // 4, -1 // 1),
             abstol = 1.0e-8, reltol = 1.0e-8
         )
         for _ in 1:n
@@ -93,15 +93,15 @@ end
     )
 
     integ = stepped(12)
-    qoldinit = integ.controller_cache.controller.qoldinit
+    erroldinit = integ.controller_cache.controller.erroldinit
     mid_reinit!(integ)
-    @test integ.controller_cache.errold == qoldinit
+    @test integ.controller_cache.errold == erroldinit
     @test isone(integ.controller_cache.q11)
 
     integ = stepped(12)
     errold_before = integ.controller_cache.errold
     q11_before = integ.controller_cache.q11
-    @test errold_before != qoldinit
+    @test errold_before != erroldinit
     mid_reinit!(integ; reinit_controller = false)
     @test integ.controller_cache.errold == errold_before
     @test integ.controller_cache.q11 == q11_before
@@ -116,9 +116,9 @@ function OrdinaryDiffEqCore.setup_controller_cache(
     ) where {E}
     return DoublingControllerCache(zero(E))
 end
-OrdinaryDiffEqCore.stepsize_controller!(integ, ::DoublingControllerCache, alg) = 2
-function OrdinaryDiffEqCore.step_accept_controller!(integ, ::DoublingControllerCache, alg, q)
-    return integ.dt *= q
+OrdinaryDiffEqCore.stepsize_controller!(integ, ::DoublingControllerCache, alg) = nothing
+function OrdinaryDiffEqCore.step_accept_controller!(integ, ::DoublingControllerCache, alg)
+    return integ.dt *= 2
 end
 
 @testset "Callbacks see the accepted step when the accept hook mutates dt" begin
@@ -142,4 +142,30 @@ end
     @test seen[].proposed == 0.25
     @test seen[].dt == seen[].accepted_dt == 0.125
     @test seen[].interp ≈ exp(seen[].midpoint) rtol = 1.0e-7
+end
+
+@testset "Deprecated controller option spellings are converted" begin
+    alg = Tsit5()
+    opts = OrdinaryDiffEqCore.resolve_basic(
+        (; qsteady_min = 9 // 10, qsteady_max = 6 // 5, gamma = 6 // 5, failfactor = 2),
+        alg, Float64
+    )
+    @test opts.dt_deadband_min ≈ 5 / 6
+    @test opts.dt_deadband_max ≈ 10 / 9
+    @test opts.gamma ≈ 5 / 6
+    @test opts.failfactor ≈ 1 / 2
+
+    # Tsit5's PI defaults are the classic 0.7/p, 0.4/p exponents with k = p = 5.
+    pi_default = OrdinaryDiffEqCore.PIController(Float64, alg)
+    @test pi_default.beta1 ≈ 7 / 10
+    @test pi_default.beta2 ≈ -2 / 5
+    pi_old = OrdinaryDiffEqCore.PIController(Float64, alg; beta1 = 7 // 50, beta2 = 2 // 25)
+    @test pi_old.beta1 ≈ pi_default.beta1
+    @test pi_old.beta2 ≈ pi_default.beta2
+    @test PIController(7 // 10, -2 // 5; qoldinit = 1 // 1000).erroldinit == 1 // 1000
+
+    prob_exp = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    sol_old = solve(prob_exp, Tsit5(); controller = PIController(7 // 50, 2 // 25))
+    sol_new = solve(prob_exp, Tsit5(); controller = PIController(7 // 10, -2 // 5))
+    @test sol_old.t ≈ sol_new.t
 end

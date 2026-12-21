@@ -32,6 +32,7 @@ DiffEqDevTools = {path = "../DiffEqDevTools"}
 ImplicitDiscreteSolve = {path = "../ImplicitDiscreteSolve"}
 OrdinaryDiffEq = {path = "../.."}
 OrdinaryDiffEqCore = {path = "../OrdinaryDiffEqCore"}
+OrdinaryDiffEqDifferentiation = {path = "../OrdinaryDiffEqDifferentiation"}
 OrdinaryDiffEqNonlinearSolve = {path = "../OrdinaryDiffEqNonlinearSolve"}
 OrdinaryDiffEqRosenbrock = {path = "../OrdinaryDiffEqRosenbrock"}
 StochasticDiffEqCore = {path = "../StochasticDiffEqCore"}
@@ -63,7 +64,7 @@ ModelingToolkit = "11.23"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqDifferentiation = "3.3"
 OrdinaryDiffEqRosenbrock = "2"
-OrdinaryDiffEqCore = "4.15.1"
+OrdinaryDiffEqCore = "5"
 OrdinaryDiffEqNonlinearSolve = "2"
 Pkg = "1"
 PrecompileTools = "1"

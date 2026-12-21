@@ -2,7 +2,7 @@
 
 """
     JVODEController(;
-        qmin, qmax, qsteady_min, qsteady_max, gamma,
+        qmin, qmax, dt_deadband_min, dt_deadband_max, gamma,
         qmax_first_step, failfactor
     )
 
@@ -42,8 +42,8 @@ end
 # alg-level dispatch (mirroring how DummyControllerCache used to behave).
 @inline stepsize_controller!(integrator, ::JVODEControllerCache, alg) =
     stepsize_controller!(integrator, alg)
-@inline step_accept_controller!(integrator, ::JVODEControllerCache, alg, q) =
-    step_accept_controller!(integrator, alg, q)
+@inline step_accept_controller!(integrator, ::JVODEControllerCache, alg) =
+    step_accept_controller!(integrator, alg)
 @inline step_reject_controller!(integrator, ::JVODEControllerCache, alg) =
     step_reject_controller!(integrator, alg)
 @inline post_newton_controller!(integrator, ::JVODEControllerCache, alg) =
@@ -53,21 +53,18 @@ end
 ) = get_EEst(cache) <= 1
 
 function stepsize_controller!(integrator, alg::JVODE)
-    if iszero(get_EEst(integrator))
-        η = get_qmax(integrator)
-    else
-        η = integrator.cache.η
-        integrator.cache.ηold = η
+    if !iszero(get_EEst(integrator))
+        integrator.cache.ηold = integrator.cache.η
     end
-    return η
+    return nothing
 end
 
-function step_accept_controller!(integrator, alg::JVODE, η)
-    q = inv(η)
-    if q <= get_qsteady_max(integrator) && q >= get_qsteady_min(integrator)
-        q = one(q)
+function step_accept_controller!(integrator, alg::JVODE)
+    η = iszero(get_EEst(integrator)) ? get_qmax(integrator) : integrator.cache.η
+    if get_dt_deadband_min(integrator) <= η <= get_dt_deadband_max(integrator)
+        η = one(η)
     end
-    return integrator.dt / q  # dtnew
+    return integrator.dt * η  # dtnew
 end
 
 function step_reject_controller!(integrator, alg::JVODE)
@@ -75,6 +72,6 @@ function step_reject_controller!(integrator, alg::JVODE)
 end
 
 function post_newton_controller!(integrator, ::JVODE)
-    integrator.dt /= get_failfactor(integrator)
+    integrator.dt *= get_failfactor(integrator)
     return nothing
 end

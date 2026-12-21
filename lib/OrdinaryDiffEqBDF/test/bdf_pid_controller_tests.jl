@@ -322,3 +322,18 @@ end
         @test sol.t[2] === tdir * prevfloat(dt)
     end
 end
+
+@testset "BDF constructors promote mixed deadband types" begin
+    for alg in (
+            QNDF(qmax = 10, qsteady_min = 1, qsteady_max = 2),
+            QNDF(dt_deadband_min = 0.8, dt_deadband_max = 1.2),
+            FBDF(qmax = 10, qsteady_min = 1, qsteady_max = 2),
+            FBDF(dt_deadband_min = 0.8, dt_deadband_max = 1.2),
+            DFBDF(qmax = 10, qsteady_min = 1, qsteady_max = 2),
+            NordsieckBDF(dt_deadband_min = 0.8, dt_deadband_max = 1.2),
+            DNordsieckBDF(dt_deadband_min = 0.8, dt_deadband_max = 1.2),
+        )
+        @test alg.qmax isa typeof(alg.dt_deadband_min)
+        @test alg.dt_deadband_min isa typeof(alg.dt_deadband_max)
+    end
+end

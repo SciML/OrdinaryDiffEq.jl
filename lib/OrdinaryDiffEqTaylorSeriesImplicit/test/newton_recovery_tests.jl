@@ -1,5 +1,15 @@
 @testset "Implicit Taylor Newton recovery" begin
     ODTI = OrdinaryDiffEqTaylorSeriesImplicit
+    function seed_controller_divisor!(integrator, q)
+        cache = integrator.controller_cache
+        if cache isa OrdinaryDiffEqCore.PIControllerCache
+            cache.q_accept = convert(typeof(cache.q_accept), q)
+            cache.dt_factor = inv(cache.q_accept)
+        else
+            cache.dt_factor = convert(typeof(cache.dt_factor), inv(q))
+        end
+        return nothing
+    end
     square!(du, u, p, t) = (du .= u .^ 2; nothing)
     problem = ODEProblem(square!, [1.0], (0.0, 0.5))
 
@@ -61,7 +71,8 @@
             @test c.ηold == 1 # No rate was measured in the successful two-correction attempt.
             @test c.newton_failed == prior_failure && iszero(c.dt_cap)
             OrdinaryDiffEqCore.set_EEst!(i, 0.01)
-            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg, 0.2)
+            seed_controller_divisor!(i, 0.2)
+            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg)
             @test prior_failure ? next_h <= 0.1 : next_h > 0.1
             @test !c.newton_failed && !c.recovery_since_accept
         end
@@ -350,7 +361,8 @@
             c.dt_cap = abs(h)
             c.cap_probe, c.cap_streak = 2, 1
             OrdinaryDiffEqCore.set_EEst!(i, 0.01)
-            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg, 0.2)
+            seed_controller_divisor!(i, 0.2)
+            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg)
             @test sign(next_h) == direction
             @test abs(next_h) <= abs(h)
             @test !c.recovery_since_accept && !c.newton_failed
@@ -379,6 +391,30 @@
             step!(fresh)
             @test i.t ≈ fresh.t
             @test i.u ≈ fresh.u
+        end
+    end
+
+    @testset "Adaptive footer applies Newton recovery on accept" begin
+        decay!(du, u, p, t) = (du .= -10 .* u; nothing)
+        for controller in (:PI, :Predictive)
+            i = init(
+                ODEProblem(decay!, [1.0], (0.0, 1.0)),
+                ImplicitTaylor1L1(; extrapolant = :constant, controller);
+                dt = 0.1, abstol = 1.0e-8, reltol = 0.0
+            )
+            c = ODTI.newton_state(i.cache)
+            @test ODTI.implicit_taylor_stage!(i, i.cache, 0.0, 0.1, [1.0], i.u)
+            c.newton_failed = true
+            c.recovery_since_accept = true
+            c.dt_cap = abs(i.dt)
+            OrdinaryDiffEqCore.set_EEst!(i, 0.01)
+            OrdinaryDiffEqCore.stepsize_controller!(i, i.alg)
+            seed_controller_divisor!(i, 0.2)
+            dt = i.dt
+            next_h = OrdinaryDiffEqCore.step_accept_controller!(i, i.alg)
+            @test abs(next_h) <= abs(dt)
+            @test abs(next_h) <= c.dt_cap
+            @test !c.newton_failed && !c.recovery_since_accept
         end
     end
 end
