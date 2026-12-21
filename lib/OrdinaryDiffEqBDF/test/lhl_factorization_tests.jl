@@ -156,3 +156,23 @@ end
         sparse([1.0 0.0; 1.0 1.0]), sparse([1.0 1.0; 0.0 1.0])
     )
 end
+
+@testset "DNordsieckBDF initializes dense LHL prototypes with reference entries" begin
+    f! = (r, du, u, p, t) -> (r .= du .+ u)
+    function jac!(J, du, u, p, cj, t)
+        fill!(J, 0)
+        J[diagind(J)] .= 1 + cj
+        return nothing
+    end
+    f = DAEFunction(f!; jac = jac!, jac_prototype = zeros(BigFloat, 2, 2))
+    prob = DAEProblem(
+        f, -ones(BigFloat, 2), ones(BigFloat, 2), (0.0, 0.05);
+        differential_vars = trues(2)
+    )
+    sol = solve(
+        prob, DNordsieckBDF(linsolve = LHLFactorization());
+        dt = 1.0e-4, abstol = 1.0e-6, reltol = 1.0e-6
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ fill(exp(-0.05), 2) atol = 2.0e-6
+end

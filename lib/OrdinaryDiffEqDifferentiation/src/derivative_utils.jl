@@ -807,9 +807,12 @@ end
 @inline dae_cj(nlsolver, integrator) = nlsolver.α * dae_invγdt(nlsolver, integrator)
 
 function _dae_lhl_operator(J, u)
-    # A prototype only promises a pattern. Sparse LHL reads the values
-    # to select block kernels before the first Jacobian.
-    is_sparse_csc(J) && set_all_nzval!(J, zero(eltype(J)))
+    # WOperator and sparse LHL read the prototype before the first Jacobian.
+    if is_sparse_csc(J)
+        set_all_nzval!(J, zero(eltype(J)))
+    else
+        fill_stored!(J, zero(eltype(J)))
+    end
     return WOperator{true}(zero(eltype(J)) * I, one(eltype(J)), J, _vec(u))
 end
 
