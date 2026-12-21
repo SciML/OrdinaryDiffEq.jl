@@ -338,6 +338,7 @@ Base.lastindex(shoot::ShootoutSet) = lastindex(shoot.shootouts)
     WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, tags = Symbol[], auto_tags = true,
         timeout = nothing, kwargs...
     )
@@ -350,7 +351,9 @@ inputs for plotting a work-precision diagram.
 Use `appxsol` as a numerical reference when the problem has no analytic solution.
 `tags` attaches metadata symbols used by [`filter_by_tags`](@ref) and the plot recipe.
 They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
-`timeout` gives a per-tolerance wall-clock budget in seconds; see
+`error_estimates` requests multiple error metrics from one solve (for example
+`[:final, :l2, :L2]`), deriving default `timeseries_errors` and `dense_errors` flags when
+not explicitly provided. `timeout` gives a per-tolerance wall-clock budget in seconds; see
 [`WorkPrecisionSet`](@ref). Additional keyword arguments are forwarded to `solve`.
 """
 mutable struct WorkPrecision
@@ -460,8 +463,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -605,8 +609,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -726,7 +731,7 @@ end
 # Work precision information for a nonlinear problem.
 function WorkPrecision(
         prob::NonlinearProblem, alg, abstols, reltols, dts = nothing; name = nothing,
-        appxsol = nothing, error_estimate = :l2, numruns = 20, seconds = 2,
+        appxsol = nothing, error_estimate = :l2, error_estimates = nothing, numruns = 20, seconds = 2,
         timeout = nothing, tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true,
         kwargs...
     )

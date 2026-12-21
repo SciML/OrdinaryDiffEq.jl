@@ -315,6 +315,9 @@ _profile_domain(::StiffDDE) = :stiff
 Declarative benchmark profile for differential-algebraic equation problems, supporting
 mass-matrix `ODEProblem`s, fully implicit `DAEProblem`s, and paired `[mm_prob, dae_prob]`
 comparisons via `dae_prob`.
+
+Optional `DASKR` and `DASSL` residual solvers are automatically skipped when the residual
+`DAEProblem` carries callbacks, while `Sundials.IDA` remains eligible.
 """
 struct DAE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -402,6 +405,20 @@ function _is_identity_mass_matrix(M)
         size(M, 1) == size(M, 2) || return false
         LinearAlgebra.isdiag(M) || return false
         return all(i -> M[i, i] == 1, axes(M, 1))
+    end
+    return false
+end
+
+function _is_singular_mass_matrix(M)
+    (M === nothing || M === I) && return false
+    if M isa LinearAlgebra.UniformScaling
+        return iszero(M.λ)
+    elseif M isa LinearAlgebra.Diagonal
+        return any(iszero, M.diag)
+    elseif M isa AbstractMatrix
+        size(M, 1) == size(M, 2) || return false
+        LinearAlgebra.isdiag(M) || return false
+        return any(i -> iszero(M[i, i]), axes(M, 1))
     end
     return false
 end
@@ -972,10 +989,17 @@ function _validate_lane_references(
     return nothing
 end
 
+function _wrap_dde_setup!(setup::Dict{Symbol, Any}, mos, fpsolve)
+    setup[:alg] = fpsolve === nothing ? mos(setup[:alg]) : mos(setup[:alg]; fpsolve = fpsolve)
+    tags = get!(setup, :tags, Symbol[])
+    :dde in tags || push!(tags, :dde)
+    return setup
+end
+
 """
     benchmark_plan(prob, profile::AbstractBenchmarkProfile; reference = nothing,
         dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
-        static_prob = nothing, extra_setups = nothing, exclude = nothing,
+        static_prob = nothing, dae_prob = nothing, extra_setups = nothing, exclude = nothing,
         best_n::Int = 1, include_all::Bool = false,
         all_error_estimates::Bool = false, best_ranking::Symbol = :time) -> BenchmarkPlan
 
@@ -996,14 +1020,13 @@ ordering.
 By default (`include_all = false`), the combined `"all"` view is omitted for classified
 lanes, while a fallback `"all"` view is still emitted when no other plot view applies (for
 example, custom-only lanes with `:auto_tags => false`).
-"""
-function _wrap_dde_setup!(setup::Dict{Symbol, Any}, mos, fpsolve)
-    setup[:alg] = fpsolve === nothing ? mos(setup[:alg]) : mos(setup[:alg]; fpsolve = fpsolve)
-    tags = get!(setup, :tags, Symbol[])
-    :dde in tags || push!(tags, :dde)
-    return setup
-end
 
+For [`DAE`](@ref) profiles, pass `dae_prob` alongside a mass-matrix `ODEProblem` to run a
+paired `[prob, dae_prob]` comparison (`prob_choice = 1` for mass-matrix solvers and
+`prob_choice = 2` for residual DAE solvers). Passing both `static_prob` and `dae_prob`,
+passing `dae_prob` with a non-`DAE` profile, or passing `dae_prob` when `prob` is already
+an `AbstractDAEProblem` throws an `ArgumentError`.
+"""
 function benchmark_plan(
         prob,
         profile::AbstractBenchmarkProfile;
@@ -1172,10 +1195,14 @@ function benchmark_plan(
             continue
         end
 
+        primary_singular_mm = spec.id === :rosenbrock32 && hasproperty(eval_prob.f, :mass_matrix) &&
+            _is_singular_mass_matrix(eval_prob.f.mass_matrix)
+        static_singular_mm = spec.id === :rosenbrock32 && static_prob !== nothing &&
+            hasproperty(static_prob.f, :mass_matrix) && _is_singular_mass_matrix(static_prob.f.mass_matrix)
         run_primary_shape = spec.supports_inplace || !eval_ctx.isinplace
         run_static_shape = static_prob !== nothing && profile_include_static && spec.supports_static
-        run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix)
-        run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix)
+        run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix) && !primary_singular_mm
+        run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix) && !static_singular_mm
         is_tuning = :tuning in spec.tags
         run_primary_dense = !is_tuning && run_primary && spec.supports_dense &&
             (!primary_explicit_mm || spec.supports_differential_vars_dense)
@@ -1192,7 +1219,9 @@ function benchmark_plan(
             skip_reason = if is_tuning && !want_endpoint
                 "endpoint-only tuning specification skipped: profile does not request :endpoint lane"
             elseif !run_primary && !run_static
-                if (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
+                if primary_singular_mm || static_singular_mm
+                    "$(spec.name) does not support singular mass matrices (DAEs)"
+                elseif (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
                         (primary_has_mm || static_has_mm)
                     "$(spec.name) does not support non-identity mass matrices"
                 else

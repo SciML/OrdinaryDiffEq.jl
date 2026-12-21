@@ -189,6 +189,10 @@ function _lsoda_applicable(ctx, _e)
     return true
 end
 
+function _no_callbacks_applicable(name::String)
+    return (ctx, _e) -> !ctx.has_callbacks || (false, "$(name) is incompatible with callbacks")
+end
+
 function _odeinterface_mm_applicable(ctx, _e)
     if ctx.has_mass_matrix && ctx.mass_matrix_representation === :uniform_scaling
         return (false, "ODEInterfaceDiffEq requires a materialized mass matrix (non-unit UniformScaling unsupported)")
@@ -437,6 +441,7 @@ function _external_catalog_specs(env::Module)
             domains = (:dae,),
             coverage = :recommended,
             tags = (:external, :daskr, :bdf, :dae_residual),
+            applicable = _no_callbacks_applicable("DASKR"),
             supports_dense = false,
             supports_mass_matrix = false,
         ),
@@ -451,6 +456,7 @@ function _external_catalog_specs(env::Module)
             domains = (:dae,),
             coverage = :comprehensive,
             tags = (:external, :dassl, :bdf, :dae_residual),
+            applicable = _no_callbacks_applicable("DASSL"),
             supports_dense = false,
             supports_mass_matrix = false,
         ),

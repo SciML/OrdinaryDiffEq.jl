@@ -1651,3 +1651,79 @@ Base.show(io::IO, ::_MockFPSolve) = print(io, "MockFPSolve()")
         @test san_st.fpsolve isa String
     end
 end
+
+
+module _MockDAECallbackEnv
+    struct MockIDA end
+    struct MockDASKR end
+    struct MockDASSL end
+    IDA() = MockIDA()
+    daskr() = MockDASKR()
+    dassl() = MockDASSL()
+end
+
+@testset "Astra round 1 regressions: docstring, Rosenbrock32 singular MM, DASKR/DASSL callbacks" begin
+    # 1. benchmark_plan docstring restored with prose and dae_prob documentation
+    doc_str = string(@doc DiffEqDevTools.benchmark_plan)
+    @test occursin("without executing any solves", doc_str)
+    @test occursin("dae_prob", doc_str)
+
+    # 2. Rosenbrock32 skipped on singular diagonal mass matrices (StiffODE & DAE) and retained on nonsingular diagonal
+    function _rb32_mm!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+    M_sing = [1.0 0.0; 0.0 0.0]
+    prob_sing = ODEProblem(ODEFunction(_rb32_mm!; mass_matrix = M_sing), [1.0, 1.0], (0.0, 1.0))
+    ref_sing = solve(prob_sing, Rodas5P(), abstol = 1.0e-11, reltol = 1.0e-11)
+
+    stiff_sing_rep = autobenchmark(
+        prob_sing,
+        StiffODE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_sing, env = @__MODULE__, problem_name = "SingularStiff", verbose = None(),
+    )
+    @test !(:rosenbrock32 in stiff_sing_rep.plan.lanes[1].spec_ids)
+    rb_skip = only(d for d in stiff_sing_rep.plan.skipped if d.spec_id === :rosenbrock32)
+    @test occursin("singular mass matrix", lowercase(rb_skip.reason)) || occursin("singular mass matrices", lowercase(rb_skip.reason))
+    @test isempty(stiff_sing_rep.failures)
+
+    dae_sing_rep = autobenchmark(
+        prob_sing,
+        DAE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_sing, env = @__MODULE__, problem_name = "SingularDAE", verbose = None(),
+    )
+    @test !(:rosenbrock32 in dae_sing_rep.plan.lanes[1].spec_ids)
+    @test isempty(dae_sing_rep.failures)
+
+    using LinearAlgebra: Diagonal
+    prob_nonsing = ODEProblem(ODEFunction(_rb32_mm!; mass_matrix = Diagonal([2.0, 1.0])), [1.0, 1.0], (0.0, 1.0))
+    ref_nonsing = solve(prob_nonsing, Rodas5P(), abstol = 1.0e-11, reltol = 1.0e-11)
+    nonsing_plan = benchmark_plan(
+        prob_nonsing,
+        StiffODE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_nonsing, env = @__MODULE__, problem_name = "NonsingDiag",
+    )
+    @test :rosenbrock32 in nonsing_plan.lanes[1].spec_ids
+
+    # 3. DASKR and DASSL skipped when residual DAEProblem has callbacks; IDA retained
+    function _dae_cb_res!(out, du, u, p, t)
+        out[1] = -u[1] - du[1]
+        out[2] = u[1] - u[2]
+        return nothing
+    end
+    cb = SciMLBase.DiscreteCallback((u, t, integrator) -> false, integrator -> nothing)
+    dae_cb_prob = DAEProblem(_dae_cb_res!, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false], callback = cb)
+    cb_plan = benchmark_plan(
+        prob_sing,
+        DAE(coverage = :comprehensive, external = :available, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        dae_prob = dae_cb_prob, reference = ref_sing, env = _MockDAECallbackEnv, problem_name = "DAECallbackGuard",
+    )
+    @test :ida in cb_plan.lanes[1].spec_ids
+    @test !(:daskr in cb_plan.lanes[1].spec_ids)
+    @test !(:dassl in cb_plan.lanes[1].spec_ids)
+    daskr_skip = only(d for d in cb_plan.skipped if d.spec_id === :daskr)
+    dassl_skip = only(d for d in cb_plan.skipped if d.spec_id === :dassl)
+    @test occursin("callback", lowercase(daskr_skip.reason))
+    @test occursin("callback", lowercase(dassl_skip.reason))
+end
