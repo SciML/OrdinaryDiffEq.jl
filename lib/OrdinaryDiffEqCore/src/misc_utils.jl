@@ -288,6 +288,8 @@ _mass_matrix_for_checks(M) = M
 function _mass_matrix_for_checks(M::MatrixOperator)
     return _device_sparse(M.A) ? _mass_matrix_for_checks(M.A) : M
 end
+# ODE wrappers can expose a mass matrix without listing it in propertynames.
+_mass_matrix_for_init(f::SciMLBase.AbstractODEFunction) = _mass_matrix_for_checks(f.mass_matrix)
 _mass_matrix_for_init(f) = hasproperty(f, :mass_matrix) ?
     _mass_matrix_for_checks(f.mass_matrix) : nothing
 
