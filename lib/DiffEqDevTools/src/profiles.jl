@@ -392,6 +392,8 @@ function _detect_providers(env::Module)
     (isdefined(env, :DelayDiffEq) || isdefined(env, :MethodOfSteps)) && push!(providers, :delaydiffeq)
     (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
     (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
+    (isdefined(env, :LinearSolve) || isdefined(env, :LUFactorization)) && push!(providers, :linearsolve)
+    (isdefined(env, :Krylov) || isdefined(env, :KrylovJL_GMRES)) && push!(providers, :krylov)
     return providers
 end
 
@@ -699,24 +701,41 @@ const _LANE_LABELS = Dict{Symbol, String}(
     :endpoint => "Endpoint",
     :dense_output => "Dense Output",
     :autodiff_variants => "AutoDiff Variants",
+    :factorize => "Factorize",
+    :resolve => "Cached Re-solve",
 )
 
 const _FAMILY_LABELS = Dict{Symbol, String}(
     :adams => "Adams",
     :bdf => "BDF",
+    :cholesky => "Cholesky",
     :explicit_rk => "Explicit RK",
     :exponential => "Exponential",
     :extrapolation => "Extrapolation",
     :firk => "FIRK",
+    :gpu_offload => "GPU Offload",
     :implicit_rk => "Implicit RK",
+    :krylov => "Krylov",
+    :least_norm => "Least Norm",
+    :least_squares => "Least Squares",
+    :lu => "LU",
     :multistep => "Multistep",
+    :polyalgorithm => "Polyalgorithm",
+    :qr => "QR",
     :rosenbrock => "Rosenbrock",
     :sdc => "SDC",
     :sdirk => "SDIRK",
+    :sparse_cholesky => "Sparse Cholesky",
+    :sparse_lu => "Sparse LU",
+    :sparse_qr => "Sparse QR",
     :ssprk => "SSPRK",
     :stabilized_rk => "Stabilized RK",
+    :svd => "SVD",
+    :symmetric => "Symmetric",
     :symplectic => "Symplectic",
 )
+
+_write_profile_fingerprint_extra(::IO, ::AbstractBenchmarkProfile) = nothing
 
 _lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
 _family_label(fam::Symbol) = get(_FAMILY_LABELS, fam, titlecase(replace(string(fam), "_" => " ")))
@@ -907,6 +926,8 @@ function _plan_fingerprint(
             "|res=", profile.include_dae_residual,
             "|paired=", has_dae_prob,
         )
+    else
+        _write_profile_fingerprint_extra(io, profile)
     end
     println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant, "|dae_prob=", has_dae_prob)
     println(io, "budget=numruns=", budget.numruns, "|maxiters=", budget.maxiters, "|timeout=", budget.timeout)

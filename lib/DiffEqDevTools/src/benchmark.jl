@@ -18,10 +18,12 @@ _preset_algorithm_tags(alg) = Symbol[]
 
 const _FAMILY_TAGS = Set(
     [
-        :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
-        :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :adams, :amf, :bdf, :cholesky, :distributed, :esdirk, :exponential, :explicit_rk,
+        :extrapolation, :firk, :gpu_offload, :imex, :implicit_rk, :krylov, :least_norm,
+        :least_squares, :linear, :low_storage_rk, :lu, :multirate, :multistep, :partitioned,
+        :polyalgorithm, :qr, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :sparse_cholesky,
+        :sparse_lu, :sparse_qr, :ssprk, :stabilized, :stabilized_rk, :svd, :symmetric,
+        :symplectic, :taylor,
     ]
 )
 const _TRAIT_TAGS = Set(
@@ -30,12 +32,20 @@ const _TRAIT_TAGS = Set(
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set(
+    [
+        :cuda, :daskr, :dassl, :delaydiffeq, :external, :hypre, :krylov, :linearsolve,
+        :lsoda, :metal, :mumps, :odeinterface, :ordinarydiffeq, :pardiso, :paru, :petsc,
+        :sparspak, :sundials, :superlu_dist,
+    ]
+)
 const _VARIANT_TAGS = Set(
     [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
-        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :apple_accelerate, :blis, :cache_reuse, :dae_residual, :dense, :dense_output,
+        :direct, :dynamic, :endpoint, :extrapolation_tuning, :factorize, :gpu, :iterative,
+        :mass_matrix, :matrix_free, :mixed_precision, :mkl, :mpi, :offload, :pure_julia,
+        :rectangular, :recursive_factorization, :resolve, :simd, :sparse, :spd, :static,
+        :threaded, :timeseries, :tuning,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])

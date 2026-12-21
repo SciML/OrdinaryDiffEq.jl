@@ -69,6 +69,8 @@ DiffEqDevTools.StiffODE
 DiffEqDevTools.NonstiffDDE
 DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
+DiffEqDevTools.DenseLinearSolve
+DiffEqDevTools.SparseLinearSolve
 DiffEqDevTools.BenchmarkContext
 DiffEqDevTools.benchmark_context
 DiffEqDevTools.LaneSpec

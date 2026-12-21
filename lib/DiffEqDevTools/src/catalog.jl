@@ -7,7 +7,7 @@ const _CATALOG_PROVIDERS = Dict{Symbol, Function}()
         applicable = nothing, solve_kwargs = NamedTuple(), supports_dense = true,
         supports_inplace = true, supports_static = false, supports_autodiff = false,
         supports_mass_matrix = true, supports_differential_vars_dense = true,
-        unavailable_reason = nothing)
+        unavailable_reason = nothing, extra = NamedTuple())
 
 Specification for a benchmarkable solver configuration in an [`AlgorithmCatalog`](@ref).
 
@@ -36,6 +36,35 @@ struct AlgorithmSpec
     supports_mass_matrix::Bool
     supports_differential_vars_dense::Bool
     unavailable_reason::Union{Nothing, String}
+    extra::NamedTuple
+end
+
+function AlgorithmSpec(
+        id::Symbol,
+        name::String,
+        factory,
+        families::Tuple{Vararg{Symbol}},
+        provider::Symbol,
+        domains::Tuple{Vararg{Symbol}},
+        coverage::Symbol,
+        roles::Tuple{Vararg{Symbol}},
+        tags::Tuple{Vararg{Symbol}},
+        applicable,
+        solve_kwargs::NamedTuple,
+        supports_dense::Bool,
+        supports_inplace::Bool,
+        supports_static::Bool,
+        supports_autodiff::Bool,
+        supports_mass_matrix::Bool,
+        supports_differential_vars_dense::Bool,
+        unavailable_reason::Union{Nothing, String},
+    )
+    return AlgorithmSpec(
+        id, name, factory, families, provider, domains, coverage, roles, tags,
+        applicable, solve_kwargs, supports_dense, supports_inplace, supports_static,
+        supports_autodiff, supports_mass_matrix, supports_differential_vars_dense,
+        unavailable_reason, NamedTuple(),
+    )
 end
 
 function AlgorithmSpec(;
@@ -57,6 +86,7 @@ function AlgorithmSpec(;
         supports_mass_matrix::Bool = true,
         supports_differential_vars_dense::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
+        extra::NamedTuple = NamedTuple(),
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
         ArgumentError("Unknown coverage level :$coverage; expected :core, :recommended, or :comprehensive")
@@ -81,6 +111,7 @@ function AlgorithmSpec(;
         supports_mass_matrix,
         supports_differential_vars_dense,
         reason,
+        extra,
     )
 end
 
@@ -560,9 +591,70 @@ function _spec_from_scimlbase(T, entry)
     )
 end
 
+function _wrap_linear_applicable(app)
+    app === nothing && return nothing
+    return function (ctx, env)
+        if applicable(app, ctx, env)
+            return app(ctx, env)
+        elseif applicable(app, ctx)
+            return app(ctx)
+        else
+            return app()
+        end
+    end
+end
+
+function _wrap_linear_constructor(ctor, T, id::Symbol, solve_kwargs::NamedTuple)
+    if ctor !== nothing
+        return (ctx, env) -> applicable(ctor, ctx, env) ? ctor(ctx, env) : ctor()
+    elseif id === :default_linear_solver && !hasmethod(T, Tuple{})
+        return (_ctx, _env) -> nothing
+    end
+    return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
+end
+
+function _spec_from_linear_alg_spec(T, entry)
+    provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
+    solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
+    domains = isempty(entry.domains) ? (:linear,) : entry.domains
+    extra = (
+        linear_alg = true,
+        dense = entry.dense,
+        sparse = entry.sparse,
+        iterative = entry.iterative,
+        spd_only = entry.spd_only,
+        rectangular = entry.rectangular,
+        gpu = entry.gpu,
+        distributed = entry.distributed,
+    )
+    return AlgorithmSpec(
+        id = entry.id,
+        name = entry.name,
+        factory = _wrap_linear_constructor(entry.constructor, T, entry.id, solve_kwargs),
+        families = entry.families,
+        provider = provider,
+        domains = domains,
+        coverage = entry.coverage,
+        roles = entry.roles,
+        tags = entry.tags,
+        applicable = _wrap_linear_applicable(entry.applicable),
+        solve_kwargs = solve_kwargs,
+        supports_dense = entry.dense,
+        supports_inplace = true,
+        supports_static = false,
+        supports_autodiff = false,
+        supports_mass_matrix = false,
+        supports_differential_vars_dense = false,
+        extra = extra,
+    )
+end
+
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && isdefined(SciMLBase, :ODEAlgSpec)) || return specs
+    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec)) || return specs
+    has_ode = isdefined(SciMLBase, :ODEAlgSpec)
+    has_linear = isdefined(SciMLBase, :LinearAlgSpec)
+    (has_ode || has_linear) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
     for m in methods(SciMLBase.alg_spec)
@@ -574,8 +666,13 @@ function _scimlbase_catalog_specs()
         raw === nothing && continue
         entries = raw isa SciMLBase.AbstractAlgSpec ? (raw,) : raw
         for entry in entries
-            entry isa SciMLBase.ODEAlgSpec || continue
-            spec = _spec_from_scimlbase(T, entry)
+            spec = if has_ode && entry isa SciMLBase.ODEAlgSpec
+                _spec_from_scimlbase(T, entry)
+            elseif has_linear && entry isa SciMLBase.LinearAlgSpec
+                _spec_from_linear_alg_spec(T, entry)
+            else
+                continue
+            end
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)
             push!(specs, spec)
@@ -645,7 +742,9 @@ function catalog_specs(
     return filter(catalog.specs) do spec
         (domain === nothing || domain in spec.domains) || return false
         _COVERAGE_ORDER[spec.coverage] <= max_level || return false
-        is_ext = spec.provider !== :ordinarydiffeq
+        is_ext = :linear in spec.domains ?
+            (spec.provider !== :linearsolve && spec.provider !== :krylov) :
+            (spec.provider !== :ordinarydiffeq)
         external === :none && is_ext && return false
         external === :only && !is_ext && return false
         return true
