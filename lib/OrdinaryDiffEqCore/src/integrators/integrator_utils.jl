@@ -293,11 +293,43 @@ new step or fresh-Jacobian retry.
 clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
 clear_singular_stepfail!(integrator) = nothing
 
-@inline function _dt_near_underflow(dt)
-    dt_val = SciMLBase.value(dt)
+"""
+    _step_reciprocal_overflows(dt) -> Bool
+
+Check whether a finite floating-point step scale has a nonfinite reciprocal in
+its underlying numeric type.
+"""
+@inline function _step_reciprocal_overflows(dt)
+    dt_val = constvalue(dt)
     T = typeof(real(one(dt_val)))
-    T <: AbstractFloat || return false
-    return abs(dt_val) <= 1024 * floatmin(T) * oneunit(dt_val)
+    return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
+end
+
+"""
+    _singular_retry_overflows(dt, cache) -> Bool
+
+Check whether the proposed retry would overflow the time coefficients in an
+implicit solve. Solver caches can specialize this for the scales used to form
+the iteration matrix and evaluate the stages.
+"""
+function _singular_retry_overflows(dt, cache)
+    if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
+        return _singular_retry_overflows(dt, cache.nlsolver)
+    end
+    if hasfield(typeof(cache), :nlsolvers) && cache.nlsolvers isa AbstractVector{<:AbstractNLSolver}
+        return any(solver -> _singular_retry_overflows(dt, solver), cache.nlsolvers)
+    end
+    return _step_reciprocal_overflows(dt)
+end
+
+function _singular_retry_cannot_advance(integrator)
+    (; dt, cache) = integrator
+    dt_val = constvalue(dt)
+    isfinite(dt_val) || return false
+    # A proposal that rounds to the current time can still let the controller grow the step.
+    iszero(dt_val) && return true
+    active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
+    return _singular_retry_overflows(dt_val, active_cache)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)
@@ -306,7 +338,7 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
     end
     step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
     if integrator.singular_stepfail && !step_accepted &&
-            integrator.opts.adaptive && _dt_near_underflow(integrator.dt)
+            integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
         SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
         return ReturnCode.Singular
     end
@@ -1055,7 +1087,7 @@ function instability_jacobian(integrator)
     jac isa Number && return jac
     jac isa AbstractMatrix || return nothing
     # device-backed J is not worth fetching
-    return ArrayInterface.fast_scalar_indexing(jac) ? jac : nothing
+    return ArrayInterface.fast_scalar_indexing(jac) && !_device_sparse(jac) ? jac : nothing
 end
 
 # Jacobian entries worth reporting, plus the rows and columns they touch
