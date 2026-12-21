@@ -1,6 +1,8 @@
 using CUDA, CUDSS, LinearAlgebra, LinearSolve, OrdinaryDiffEqBDF,
     OrdinaryDiffEqDifferentiation, SparseArrays, Test
 using OrdinaryDiffEqBDF: SciMLBase
+import OrdinaryDiffEqCore
+using SciMLOperators: MatrixOperator
 using CUDA.cuSPARSE: CuSparseMatrixCSR
 using OrdinaryDiffEqDifferentiation: jacobian2W!
 
@@ -93,4 +95,20 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.stats.nw > 0
     @test Array(sol.u[end]) ≈ fill(exp(-0.4), 2) rtol = 1.0e-6
+end
+
+@testset "Device masks and diagnostics" begin
+    M = CuSparseMatrixCSR(spdiagm([1.0, 0.0]))
+    y0, y1 = CUDA.zeros(Float64, 2), CUDA.ones(Float64, 2)
+    for mass in (M, MatrixOperator(M))
+        mask = OrdinaryDiffEqCore.get_differential_vars((; mass_matrix = mass), y0)
+        @test mask isa CuVector{Bool}
+        out = similar(y0)
+        OrdinaryDiffEqCore.hermite_interpolant!(
+            out, 0.5, 1.0, y0, y1, (y0, 2 .* y1), nothing, Val{0}, mask
+        )
+        @test Array(out) == [0.25, 0.5]
+    end
+    integrator = (; cache = (; nlsolver = (; cache = (; J = M))))
+    @test isnothing(OrdinaryDiffEqCore.instability_jacobian(integrator))
 end

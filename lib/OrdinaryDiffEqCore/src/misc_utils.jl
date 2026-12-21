@@ -283,17 +283,23 @@ case dense output falls back to linear interpolation.
 """
 struct DifferentialVarsUndefined end
 
+_device_sparse(M) = false
 _mass_matrix_for_checks(M) = M
+function _mass_matrix_for_checks(M::MatrixOperator)
+    return _device_sparse(M.A) ? _mass_matrix_for_checks(M.A) : M
+end
 _mass_matrix_for_init(f) = hasproperty(f, :mass_matrix) ?
     _mass_matrix_for_checks(f.mass_matrix) : nothing
 
 """
-    get_differential_vars(f, idxs, timeseries::uType)
+    get_differential_vars(f, u)
 
 Returns an array of booleans for which values are the differential variables
 vs algebraic variables. Returns `nothing` for the cases where all variables
 are differential variables. Returns `DifferentialVarsUndefined` if it cannot
-be determined (i.e. the mass matrix is not diagonal).
+be determined (i.e. the mass matrix is not diagonal). When a sparse device
+matrix is checked on the host, copy the Boolean mask back to the device
+for interpolation.
 """
 get_differential_vars(f, u) = _differential_vars_from_mass_matrix(_mass_matrix_for_init(f), u)
 
@@ -315,7 +321,12 @@ function _differential_vars_from_mass_matrix(mm, u)
         elseif all(!iszero, mm)
             return trues(size(mm, 1))
         elseif !(mm isa SciMLOperators.AbstractSciMLOperator) && _isdiag(mm)
-            return reshape(diag(mm) .!= 0, size(u))
+            mask = reshape(diag(mm) .!= 0, size(u))
+            if !ArrayInterface.fast_scalar_indexing(u) &&
+                    ArrayInterface.fast_scalar_indexing(mask)
+                return copyto!(similar(u, Bool), Array(mask))
+            end
+            return mask
         else
             return DifferentialVarsUndefined()
         end
