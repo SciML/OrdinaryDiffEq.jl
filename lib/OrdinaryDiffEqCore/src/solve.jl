@@ -64,7 +64,7 @@ function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_i
         nothing, zeros(Float64, 1), zeros(Float64, 1)
     end
     zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
-    return IntervalNonlinearProblem{false}(F(zero_func), [zero(T), one(T)], SciMLBase.NullParameters())
+    return IntervalNonlinearProblem{false}(F(zero_func), [zero(one(T)), one(T)], SciMLBase.NullParameters())
 end
 
 # One problem type per callback type in the set: `maybe_discontinuity` is a run-time field, so this
@@ -234,6 +234,9 @@ function _build_callback_cache(u, max_len, ::Val{false}, ::Type{uBottomEltype}) 
     T = real(uBottomEltype)
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
+
+DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
+    (:resume_dt_after_tstop,)
 
 Base.@constprop :aggressive function SciMLBase.__init(
         prob::Union{
@@ -449,6 +452,7 @@ Base.@constprop :aggressive function _ode_init(
         dense_errors = false,
         advance_to_tstop = false,
         stop_at_next_tstop = false,
+        resume_dt_after_tstop = false,
         initialize_save = true,
         progress = false,
         progress_steps = 1000,
@@ -598,11 +602,7 @@ Base.@constprop :aggressive function _ode_init(
         throw(ArgumentError("alias kwarg must be an ODEAliasSpecifier"))
     end
 
-    if isnothing(alias.alias_f) || alias.alias_f
-        f = prob.f
-    else
-        f = deepcopy(prob.f)
-    end
+    f = alias.alias_f === false ? deepcopy(prob.f) : prob.f
 
     if isnothing(alias.alias_p) || alias.alias_p
         p = prob.p
@@ -964,10 +964,12 @@ Base.@constprop :aggressive function _ode_init(
     just_hit_tstop = false
     next_step_tstop = false
     tstop_target = zero(t)
+    dt_before_tstop = tType(_dt)
     isout = false
     accept_step = false
     force_stepfail = false
     last_stepfail = false
+    singular_stepfail = false
     do_error_check = true
     event_last_time = 0
     vector_event_last_time = 1
@@ -998,9 +1000,10 @@ Base.@constprop :aggressive function _ode_init(
     # rather than built, so no problem is constructed for a solve that has no use for it.
     # The zero function reads everything, `p` included, from its own state, so the
     # problem carries no parameters and its type does not depend on `p`.
+    # The bracket holds the step fraction θ, which has the unitless type of `one(tType)`.
     disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
     disco_prob_type = Base.promote_op(
-        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{tType},
+        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{typeof(one(tType))},
         SciMLBase.NullParameters
     )
     # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
@@ -1035,6 +1038,16 @@ Base.@constprop :aggressive function _ode_init(
     # `integrator.EEst = oneunit(EEstT)`).
     set_EEst!(controller_cache, EEst)
 
+    # Keep the integrator field concrete for forward-over-reverse AD. Only
+    # providers whose initialization can change clock storage need a cache.
+    # The numerical buffers themselves are allocated on the first restart.
+    restart_buffers = if (
+            isdae || SciMLBase.has_initializeprob(prob.f) ||
+                prob isa SciMLBase.ImplicitDiscreteProblem
+        ) && may_have_discrete_storage(sol, p, tspan)
+        RestartBuffers(uType[], Array[], 0)
+    end
+
     integrator = ODEIntegrator{
         typeof(_alg), isinplace(prob), uType, typeof(du),
         tType, typeof(p), typeof(eigen_est),
@@ -1045,19 +1058,20 @@ Base.@constprop :aggressive function _ode_init(
         typeof(initializealg), typeof(differential_vars),
         typeof(controller_cache), typeof(_rng),
         typeof(W), typeof(P), typeof(sqdt),
-        typeof(noise), typeof(c), typeof(rate_constants),
+        typeof(noise), typeof(c), typeof(rate_constants), typeof(restart_buffers),
     }(
         sol, u, du, k, t, tType(_dt), f, p,
-        uprev, uprev2, duprev, tprev,
-        _alg, dtcache, dtchangeable,
+        uprev, uprev2, duprev, tprev, tType(tspan[end]), _saveat_allows_endpoint(saveat),
+        _alg, dtcache, dtchangeable, false, 0,
         dtpropose, tdir, eigen_est,
         controller_cache,
         success_iter,
         iter, saveiter, saveiter_dense, cache,
         callback_cache,
         kshortsize, force_stepfail,
-        last_stepfail,
-        just_hit_tstop, next_step_tstop, tstop_target, do_error_check,
+        last_stepfail, singular_stepfail,
+        just_hit_tstop, next_step_tstop, tstop_target, dt_before_tstop,
+        resume_dt_after_tstop, do_error_check,
         event_last_time,
         vector_event_last_time,
         last_event_error, accept_step,
@@ -1066,11 +1080,27 @@ Base.@constprop :aggressive function _ode_init(
         opts, stats, initializealg, differential_vars,
         fsalfirst, fsallast, _rng, is_disco_step, disco_checkpoint,
         W, P, sqdt,
-        noise, c, rate_constants
+        noise, c, rate_constants, restart_buffers
     )
 
     _despecialize_callbacks!(integrator)
 
+    return _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save,
+        save_start, save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+end
+
+function finish_init!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    t = integrator.t
+    W = integrator.W
+    _alg = integrator.alg
+    isdae = integrator.isdae
     if initialize_integrator
         if isdae || SciMLBase.has_initializeprob(prob.f) ||
                 prob isa SciMLBase.ImplicitDiscreteProblem
@@ -1174,30 +1204,7 @@ function handle_starting_time_discontinuity!(integrator)
 end
 
 function SciMLBase.solve!(integrator::ODEIntegrator)
-    while !isempty(integrator.opts.tstops)
-        first_tstop = first(integrator.opts.tstops)
-        while integrator.tdir * integrator.t < first_tstop
-            loopheader!(integrator)
-            if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
-                return integrator.sol
-            end
-
-            # Use special tstop handling if flag is set, otherwise normal stepping
-            if integrator.next_step_tstop
-                handle_tstop_step!(integrator)
-            else
-                perform_step!(integrator, integrator.cache)
-            end
-
-            should_exit = integrator.next_step_tstop
-
-            loopfooter!(integrator)
-            if isempty(integrator.opts.tstops) || should_exit
-                break
-            end
-        end
-        handle_tstop!(integrator)
-    end
+    _solve_loop_with_callback_cleanup!(integrator) || return integrator.sol
     postamble!(integrator)
 
     f = integrator.sol.prob.f
@@ -1215,6 +1222,96 @@ function SciMLBase.solve!(integrator::ODEIntegrator)
         return integrator.sol
     end
     return integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Success)
+end
+
+function _finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    try
+        return finish_init!(
+            integrator, prob, initialize_integrator, initialize_save, save_start,
+            save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+            alg_choice, _tstops_cache, dt
+        )
+    catch
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
+        end
+        rethrow()
+    end
+end
+
+function _solve_loop_with_callback_cleanup!(integrator::ODEIntegrator)
+    try
+        return _solve_loop!(integrator)
+    catch
+        if !integrator.callback_finalization_started
+            finalize_callbacks_on_exception!(integrator)
+        end
+        rethrow()
+    end
+end
+
+function finalize_callbacks_on_exception!(integrator::ODEIntegrator)
+    integrator.callback_finalization_started = true
+    index = 0
+    for callbacks in (
+            integrator.opts.callback.continuous_callbacks,
+            integrator.opts.callback.discrete_callbacks,
+        )
+        for callback in callbacks
+            index += 1
+            index > integrator.callback_initialization_count && return nothing
+            try
+                callback.finalize(callback, integrator.u, integrator.t, integrator)
+            catch err
+                @error "Callback finalization failed while handling a solve exception" exception = (err, catch_backtrace())
+            end
+        end
+    end
+    return nothing
+end
+
+function _solve_loop!(integrator::ODEIntegrator)
+    step_completed = true
+    while !isempty(integrator.opts.tstops)
+        first_tstop = first(integrator.opts.tstops)
+        while integrator.tdir * integrator.t < first_tstop
+            # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
+            # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.
+            if step_completed
+                loopheader!(integrator)
+            else
+                loopheader!(integrator, false)
+            end
+            if integrator.do_error_check && check_error!(integrator) != ReturnCode.Success
+                return false
+            end
+
+            clear_singular_stepfail!(integrator)
+            step_completed = if integrator.next_step_tstop
+                handle_tstop_step!(integrator)
+            else
+                perform_step!(integrator, integrator.cache)
+                true
+            end
+
+            should_exit = integrator.next_step_tstop
+
+            if step_completed
+                loopfooter!(integrator)
+            else
+                _loopfooter!(integrator, false)
+            end
+            if isempty(integrator.opts.tstops) || should_exit
+                break
+            end
+        end
+        handle_tstop!(integrator)
+    end
+    return true
 end
 
 # Helpers
@@ -1474,7 +1571,14 @@ function initialize_callbacks!(integrator, initialize_save = true)
     callbacks = integrator.opts.callback
     integrator.derivative_discontinuity = true
 
-    derivative_discontinuity = initialize!(callbacks, u, t, integrator)
+    integrator.callback_initialization_count = 0
+    integrator.callback_finalization_started = false
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, false, callbacks.continuous_callbacks
+    )
+    derivative_discontinuity = initialize_callbacks_tracked!(
+        integrator, u, t, derivative_discontinuity, callbacks.discrete_callbacks
+    )
 
     # if the user modifies u, we need to fix previous values before initializing
     # FSAL in order for the starting derivatives to be correct
@@ -1505,8 +1609,116 @@ function initialize_callbacks!(integrator, initialize_save = true)
     # reset this as it is now handled so the integrators should proceed as normal
     integrator.derivative_discontinuity = false
 
-    return if initialize_save &&
-            (!isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes)
-        SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+    return save_initial_discretes!(integrator, initialize_save)
+end
+
+# A collection may accept more indices than it returns from eachindex.
+# In particular a named tuple has both field names and positional indices.
+has_clock_partition(collection, idx) = idx in eachindex(collection)
+has_clock_partition(collection::NamedTuple, idx) = idx isa Union{Int, Symbol} && haskey(collection, idx)
+has_clock_partition(collection::AbstractArray, idx) = idx isa Union{Integer, CartesianIndex} && checkbounds(Bool, collection, idx)
+
+# The callback set survives reinit!, but its clock partitions may be inactive
+# on the new span. Check before projecting a saved subsystem, including saves
+# from events and finalizers.
+function save_callback_partitions!(integ, partitions, skip_duplicates; phase = :event)
+    isempty(partitions) && return
+    sol = SciMLBase.get_sol(integ)
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return
+    for idx in partitions
+        has_clock_partition(parent(sol.discretes), idx) || continue
+        can_save_discrete(sol.discretes[idx], integ, phase) || continue
+        SciMLBase.save_discretes!(integ, idx; skip_duplicates)
     end
+    return nothing
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::Union{ContinuousCallback, SciMLBase.DiscreteCallback};
+        skip_duplicates = false
+    )
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates)
+end
+
+function SciMLBase.save_discretes!(
+        integ::ODEIntegrator, cb::VectorContinuousCallback, i; skip_duplicates = false
+    )
+    isempty(cb.saved_clock_partitions) && return
+    return save_callback_partitions!(integ, cb.saved_clock_partitions[i], skip_duplicates)
+end
+
+function can_save_discrete(partition, integ, phase)
+    times = current_time(partition)
+    times isa AbstractRange || return true
+    # SciMLBase validates explicit event saves on an active schedule, including
+    # duplicate suppression and rounding. An empty schedule has no active tick.
+    phase === :event && return !isempty(times)
+    i = length(state_values(partition)) + 1
+    i <= length(times) || return false
+    tick = times[i]
+    # Automatic boundary saves must leave a future tick for the event.
+    t = integ.t
+    tick ≈ t || return false
+    scheduled = t isa AbstractFloat ? oftype(t, tick) : tick
+    (integ.tdir > 0 ? scheduled <= t : scheduled >= t) && return true
+    # A decimal start can round one representable time short of the first
+    # tick. Only initialization may publish it, and only if a stop (including
+    # the end time) does not already own it. At coarse precision a single
+    # representable step can span half a clock period or more.
+    phase === :initialize && i == 1 && t isa AbstractFloat || return false
+    scheduled == nextfloat(t, Int(integ.tdir)) || return false
+    2 * abs(scheduled - t) < abs(step(times)) || return false
+    return isempty(integ.opts.tstops) || first(integ.opts.tstops) != integ.tdir * scheduled
+end
+
+# Apply the boundary rule at the two automatic save sites. Explicit event
+# saves can also request duplicate suppression, including vector events.
+const ClockCallback = Union{ContinuousCallback, VectorContinuousCallback, SciMLBase.DiscreteCallback}
+
+function save_boundary_discretes!(integ, cb, skip_duplicates, phase)
+    if cb isa VectorContinuousCallback
+        for partitions in cb.saved_clock_partitions
+            save_callback_partitions!(integ, partitions, true; phase)
+        end
+        return nothing
+    end
+    return save_callback_partitions!(integ, cb.saved_clock_partitions, skip_duplicates; phase)
+end
+
+function SciMLBase.save_discretes_if_enabled!(integ::ODEIntegrator, cb::ClockCallback; skip_duplicates = false)
+    cb.save_positions[2] && cb.initialize_save_discretes || return
+    return save_boundary_discretes!(integ, cb, skip_duplicates, :initialize)
+end
+
+function SciMLBase.save_final_discretes!(integ::ODEIntegrator, cb::ClockCallback)
+    cb.finalize === _DEFAULT_CALLBACK_HOOKS.finalize && return
+    cb.save_positions[2] || return
+    return save_boundary_discretes!(integ, cb, true, :finalize)
+end
+
+function save_initial_discretes!(integrator, initialize_save)
+    initialize_save || return
+    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return
+    return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
+end
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple)
+    callback = first(callbacks)
+    # Arm cleanup before entry: an initializer can acquire a resource and then throw.
+    integrator.callback_initialization_count += 1
+    callback.initialize(callback, u, t, integrator)
+    return initialize_callbacks_tracked!(
+        integrator, u, t, modified || integrator.derivative_discontinuity, Base.tail(callbacks)
+    )
+end
+
+initialize_callbacks_tracked!(integrator, u, t, modified, ::Tuple{}) = modified
+
+function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::AbstractVector)
+    for callback in callbacks
+        integrator.callback_initialization_count += 1
+        callback.initialize(callback, u, t, integrator)
+        modified |= integrator.derivative_discontinuity
+    end
+    return modified
 end

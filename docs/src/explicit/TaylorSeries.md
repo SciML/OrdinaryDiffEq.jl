@@ -6,7 +6,7 @@ CollapsedDocStrings = true
 
 Taylor series methods for ordinary differential equations using automatic differentiation. These methods achieve very high-order accuracy by computing Taylor expansions of the solution using automatic differentiation techniques through TaylorDiff.jl.
 
-!!! warn "Development Status"
+!!! warning "Development Status"
     
     These methods are still in development and may not be fully optimized or reliable for production use.
 
