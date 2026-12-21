@@ -2601,9 +2601,15 @@ function TRBDF2ESDIRKIMEXTableau(T, T2)
     )
 end
 
-# Alexander's 2-stage SDIRK (order 2, L-stable, stiffly accurate) with the embedded
-# order-1 pair b̂ = [1, 0]. Neither the method nor its estimate evaluates f(uprev),
-# which suits restarts after a state jump, where f(uprev) is off the slow manifold.
+"""
+    AlexanderSDIRK2ESDIRKIMEXTableau(T, T2; kwargs...)
+
+Construct the two-stage ESDIRK-IMEX Butcher tableau whose implicit part is
+Alexander's L-stable, stiffly accurate order-2 SDIRK method (element types `T`
+for coefficients, `T2` for abscissae). The embedded pair uses the order-1
+weights `[1, 0]`. Neither the method nor its estimate evaluates `f(uprev)`.
+Keyword arguments are forwarded to `ESDIRKIMEXTableau`.
+"""
 function AlexanderSDIRK2ESDIRKIMEXTableau(T, T2; kwargs...)
     s = 2
     γ = convert(T, 1 - sqrt(2) / 2)
