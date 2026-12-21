@@ -483,6 +483,7 @@ Base.@constprop :aggressive function _ode_init(
         seed = UInt64(0),
         kwargs...
     )
+    check_mm = _mass_matrix_for_init(prob.f)
     # ODE/DAE-specific validation (skip for RODE/SDE problems)
     if !(prob isa SciMLBase.AbstractRODEProblem)
         if prob isa SciMLBase.AbstractDAEProblem && alg isa OrdinaryDiffEqAlgorithm
@@ -499,14 +500,14 @@ Base.@constprop :aggressive function _ode_init(
             end
         end
 
-        if prob.f isa DynamicalODEFunction && prob.f.mass_matrix isa Tuple
-            if any(!_is_identity_massmatrix, prob.f.mass_matrix)
+        if prob.f isa DynamicalODEFunction && check_mm isa Tuple
+            if any(!_is_identity_massmatrix, check_mm)
                 error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
             end
         elseif !(prob isa SciMLBase.AbstractDiscreteProblem) &&
                 !(prob isa SciMLBase.AbstractDAEProblem) &&
                 !is_mass_matrix_alg(alg) &&
-                !_is_identity_massmatrix(prob.f.mass_matrix)
+                !_is_identity_massmatrix(check_mm)
             error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
         end
     end
@@ -525,8 +526,8 @@ Base.@constprop :aggressive function _ode_init(
     if alg isa OrdinaryDiffEqRosenbrockAdaptiveAlgorithm &&
             # https://github.com/SciML/OrdinaryDiffEq.jl/pull/2079 fixes this for Rosenbrock23 and 32
             !only_diagonal_mass_matrix(alg) &&
-            prob.f.mass_matrix isa AbstractMatrix &&
-            _is_zero_massmatrix(prob.f.mass_matrix)
+            check_mm isa AbstractMatrix &&
+            _is_zero_massmatrix(check_mm)
         # technically this should also warn for zero operators but those are hard to check for
         if (dense || !isempty(saveat))
             @SciMLMessage(
@@ -537,8 +538,8 @@ Base.@constprop :aggressive function _ode_init(
     end
 
     if only_diagonal_mass_matrix(alg) &&
-            prob.f.mass_matrix isa AbstractMatrix &&
-            !isdiag(prob.f.mass_matrix)
+            check_mm isa AbstractMatrix &&
+            !isdiag(check_mm)
         throw(ArgumentError("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)"))
     end
 
@@ -570,9 +571,9 @@ Base.@constprop :aggressive function _ode_init(
     else
         alg isa DAEAlgorithm || (
             !(prob isa SciMLBase.AbstractDiscreteProblem) &&
-                !_is_identity_massmatrix(prob.f.mass_matrix) &&
-                !(prob.f.mass_matrix isa Tuple) &&
-                ArrayInterface.issingular(prob.f.mass_matrix)
+                !_is_identity_massmatrix(check_mm) &&
+                !(check_mm isa Tuple) &&
+                ArrayInterface.issingular(check_mm)
         )
     end
     if alg isa CompositeAlgorithm && alg.choice_function isa AutoSwitch
@@ -905,6 +906,8 @@ Base.@constprop :aggressive function _ode_init(
         prob.differential_vars
     elseif !isnothing(W)
         nothing
+    elseif check_mm isa AbstractMatrix && check_mm !== prob.f.mass_matrix
+        _differential_vars_from_mass_matrix(check_mm, u)
     else
         get_differential_vars(f, u)
     end

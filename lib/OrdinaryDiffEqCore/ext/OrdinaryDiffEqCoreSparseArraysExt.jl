@@ -1,7 +1,17 @@
 module OrdinaryDiffEqCoreSparseArraysExt
 
-using SparseArrays: SparseMatrixCSC
-import OrdinaryDiffEqCore: _isdiag, find_algebraic_vars_eqs, _find_large_jac_entries!
+import ArrayInterface
+using SparseArrays: AbstractSparseMatrix, SparseMatrixCSC, nonzeros
+import OrdinaryDiffEqCore: _mass_matrix_for_checks, _isdiag, find_algebraic_vars_eqs, _find_large_jac_entries!
+
+# Sparse GPU wrappers can advertise fast scalar indexing even when their
+# storage is device-only. Keep the initialization checks sparse on the host.
+function _mass_matrix_for_checks(M::AbstractSparseMatrix)
+    if applicable(nonzeros, M) && !ArrayInterface.fast_scalar_indexing(nonzeros(M))
+        return SparseMatrixCSC(M)
+    end
+    return M
+end
 
 # Efficient O(nnz) isdiag check for sparse matrices.
 # Standard isdiag is O(n²) which is prohibitively slow for large sparse matrices.

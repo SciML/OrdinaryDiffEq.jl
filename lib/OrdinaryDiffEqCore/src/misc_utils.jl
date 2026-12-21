@@ -283,6 +283,10 @@ case dense output falls back to linear interpolation.
 """
 struct DifferentialVarsUndefined end
 
+_mass_matrix_for_checks(M) = M
+_mass_matrix_for_init(f) = hasproperty(f, :mass_matrix) ?
+    _mass_matrix_for_checks(f.mass_matrix) : nothing
+
 """
     get_differential_vars(f, idxs, timeseries::uType)
 
@@ -291,9 +295,10 @@ vs algebraic variables. Returns `nothing` for the cases where all variables
 are differential variables. Returns `DifferentialVarsUndefined` if it cannot
 be determined (i.e. the mass matrix is not diagonal).
 """
-function get_differential_vars(f, u)
-    if hasproperty(f, :mass_matrix)
-        mm = f.mass_matrix
+get_differential_vars(f, u) = _differential_vars_from_mass_matrix(_mass_matrix_for_init(f), u)
+
+function _differential_vars_from_mass_matrix(mm, u)
+    if !isnothing(mm)
         mm = mm isa MatrixOperator ? mm.A : mm
 
         if mm isa UniformScaling || mm isa SciMLOperators.IdentityOperator
@@ -370,6 +375,7 @@ which fails for GPU-backed mass matrices (e.g. `Diagonal{T, <:CuVector}`).
 _is_identity_massmatrix(mm::UniformScaling) = isone(mm.λ)
 _is_identity_massmatrix(mm::Diagonal) = all(isone, mm.diag)
 function _is_identity_massmatrix(mm::AbstractMatrix)
+    mm = _mass_matrix_for_checks(mm)
     return ArrayInterface.fast_scalar_indexing(mm) ? mm == I :
         _is_identity_massmatrix(Matrix(mm))
 end
