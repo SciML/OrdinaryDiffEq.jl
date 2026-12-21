@@ -195,6 +195,8 @@ DiffEqDevTools.StiffODE
 DiffEqDevTools.NonstiffDDE
 DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
+DiffEqDevTools.LocalOptimization
+DiffEqDevTools.GlobalOptimization
 DiffEqDevTools.BenchmarkContext
 DiffEqDevTools.benchmark_context
 DiffEqDevTools.LaneSpec

@@ -392,6 +392,15 @@ function _detect_providers(env::Module)
     (isdefined(env, :DelayDiffEq) || isdefined(env, :MethodOfSteps)) && push!(providers, :delaydiffeq)
     (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
     (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
+    (isdefined(env, :OptimizationOptimJL) || isdefined(env, :Optim)) && push!(providers, :optim)
+    (isdefined(env, :OptimizationBBO) || isdefined(env, :BlackBoxOptim)) && push!(providers, :blackboxoptim)
+    (isdefined(env, :OptimizationEvolutionary) || isdefined(env, :Evolutionary)) && push!(providers, :evolutionary)
+    (isdefined(env, :OptimizationMetaheuristics) || isdefined(env, :Metaheuristics)) && push!(providers, :metaheuristics)
+    (isdefined(env, :OptimizationNLopt) || isdefined(env, :NLopt)) && push!(providers, :nlopt)
+    (isdefined(env, :OptimizationNOMAD) || isdefined(env, :NOMAD)) && push!(providers, :nomad)
+    (isdefined(env, :OptimizationOptimisers) || isdefined(env, :Optimisers)) && push!(providers, :optimisers)
+    isdefined(env, :OptimizationPRIMA) && push!(providers, :prima)
+    isdefined(env, :OptimizationCMAEvolutionStrategy) && push!(providers, :cmaes)
     return providers
 end
 
@@ -699,23 +708,41 @@ const _LANE_LABELS = Dict{Symbol, String}(
     :endpoint => "Endpoint",
     :dense_output => "Dense Output",
     :autodiff_variants => "AutoDiff Variants",
+    :optimization => "Optimization",
 )
 
 const _FAMILY_LABELS = Dict{Symbol, String}(
     :adams => "Adams",
+    :augmented_lagrangian => "Augmented Lagrangian",
     :bdf => "BDF",
+    :conjugate_gradient => "Conjugate Gradient",
+    :direct_search => "Direct Search",
+    :evolutionary => "Evolutionary",
     :explicit_rk => "Explicit RK",
     :exponential => "Exponential",
     :extrapolation => "Extrapolation",
     :firk => "FIRK",
+    :first_order => "First Order",
+    :global_search => "Global Search",
     :implicit_rk => "Implicit RK",
+    :interior_point => "Interior Point",
+    :krylov => "Krylov",
+    :metaheuristic => "Metaheuristic",
     :multistep => "Multistep",
+    :newton => "Newton",
+    :quasi_newton => "Quasi-Newton",
+    :random_search => "Random Search",
     :rosenbrock => "Rosenbrock",
     :sdc => "SDC",
     :sdirk => "SDIRK",
+    :simplex => "Simplex",
+    :sqp => "SQP",
     :ssprk => "SSPRK",
     :stabilized_rk => "Stabilized RK",
+    :stochastic_approximation => "Stochastic Approximation",
+    :swarm => "Swarm",
     :symplectic => "Symplectic",
+    :trust_region => "Trust Region",
 )
 
 _lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
@@ -1050,6 +1077,14 @@ function benchmark_plan(
     if dae_prob !== nothing && !(profile isa DAE)
         throw(ArgumentError("`dae_prob` is only supported for the `DAE` benchmark profile."))
     end
+    if prob isa SciMLBase.AbstractOptimizationProblem
+        throw(
+            ArgumentError(
+                "Optimization problems require a `LocalOptimization` or `GlobalOptimization` profile, " *
+                    "got `$(nameof(typeof(profile)))`."
+            )
+        )
+    end
     if prob isa AbstractDAEProblem && dae_prob !== nothing
         throw(ArgumentError("Cannot pass `dae_prob` when `prob` is already an `AbstractDAEProblem`."))
     end
@@ -1138,6 +1173,7 @@ function benchmark_plan(
         (profile isa StiffDDE ? (profile.include_explicit ? (:rosenbrock, :sdirk, :esdirk, :explicit_rk) : (:rosenbrock, :sdirk, :esdirk)) : ())
 
     for (spec, eval_ctx, eval_prob, prob_choice, extra_tags) in candidate_entries
+        get(spec.extra, :spec_kind, :ode) === :ode || continue
         primary_has_mm = hasproperty(eval_prob.f, :mass_matrix) && !_is_identity_mass_matrix(eval_prob.f.mass_matrix)
         primary_explicit_mm = _has_explicit_matrix_mass_matrix(eval_prob)
 

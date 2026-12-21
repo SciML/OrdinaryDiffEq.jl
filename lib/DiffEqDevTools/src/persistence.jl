@@ -241,6 +241,51 @@ function _sanitize_profile(profile::DAE)
     )
 end
 
+function _sanitize_profile(profile::LocalOptimization)
+    return LocalOptimization(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_derivative_free = profile.include_derivative_free,
+        include_global = profile.include_global,
+        include_stochastic = profile.include_stochastic,
+        include_fixed_budget = profile.include_fixed_budget,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        maxiters = profile.maxiters,
+        numruns = profile.numruns,
+        timeout = profile.timeout,
+        opt_value = profile.opt_value,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::GlobalOptimization)
+    return GlobalOptimization(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_local = profile.include_local,
+        include_derivative_free = profile.include_derivative_free,
+        include_stochastic = profile.include_stochastic,
+        include_fixed_budget = profile.include_fixed_budget,
+        budgets = profile.budgets === nothing ? nothing : Int.(profile.budgets),
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        maxiters = profile.maxiters,
+        numruns = profile.numruns,
+        timeout = profile.timeout,
+        opt_value = profile.opt_value,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
 _sanitize_profile(profile::AbstractBenchmarkProfile) = profile
 
 function _sanitize_lane(lane::LaneSpec)

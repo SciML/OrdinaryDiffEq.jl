@@ -18,27 +18,43 @@ _preset_algorithm_tags(alg) = Symbol[]
 
 const _FAMILY_TAGS = Set(
     [
-        :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
-        :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :adams, :amf, :augmented_lagrangian, :bdf, :conjugate_gradient, :direct_search,
+        :esdirk, :evolutionary, :exponential, :explicit_rk, :extrapolation, :firk,
+        :first_order, :global_search, :imex, :implicit_rk, :interior_point, :krylov,
+        :linear, :low_storage_rk, :metaheuristic, :multirate, :multistep, :newton,
+        :partitioned, :quasi_newton, :random_search, :rk, :rkn, :rosenbrock, :sdc,
+        :sdirk, :simplex, :sqp, :ssprk, :stabilized, :stabilized_rk,
+        :stochastic_approximation, :swarm, :symplectic, :taylor, :trust_region,
     ]
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :derivative_free, :explicit, :fixed_budget, :fixed_step,
+        :global_opt, :implicit, :split, :stochastic, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
-const _VARIANT_TAGS = Set(
+const _PROVIDER_TAGS = Set(
     [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
-        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :blackboxoptim, :cmaes, :daskr, :dassl, :delaydiffeq, :external, :gcmaes,
+        :ipopt, :lbfgsb, :lsoda, :madnlp, :manopt, :metaheuristics,
+        :multistartoptimization, :nlopt, :nomad, :odeinterface, :optim, :optimisers,
+        :ordinarydiffeq, :prima, :quaddirect, :scipy, :sundials,
     ]
 )
-const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
+const _VARIANT_TAGS = Set(
+    [
+        :bounded, :constrained, :dae_residual, :dense, :dense_output, :dynamic,
+        :endpoint, :extrapolation_tuning, :mass_matrix, :matrix_free, :objective,
+        :objective_gap, :simd, :sparse, :static, :timeseries, :tuning, :unconstrained,
+    ]
+)
+const _DOMAIN_TAGS = Set(
+    [
+        :bv, :dae, :dde, :global_optimization, :local_optimization, :nonstiff, :ode,
+        :optimization, :pde, :rode, :sde, :stiff,
+    ]
+)
 
 """
     tag_kind(tag::Symbol) -> Symbol

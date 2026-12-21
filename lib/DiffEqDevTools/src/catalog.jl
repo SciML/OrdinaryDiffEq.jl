@@ -36,6 +36,7 @@ struct AlgorithmSpec
     supports_mass_matrix::Bool
     supports_differential_vars_dense::Bool
     unavailable_reason::Union{Nothing, String}
+    extra::NamedTuple
 end
 
 function AlgorithmSpec(;
@@ -57,6 +58,7 @@ function AlgorithmSpec(;
         supports_mass_matrix::Bool = true,
         supports_differential_vars_dense::Bool = true,
         unavailable_reason::Union{Nothing, AbstractString} = nothing,
+        extra::NamedTuple = NamedTuple(),
     )
     coverage in (:core, :recommended, :comprehensive) || throw(
         ArgumentError("Unknown coverage level :$coverage; expected :core, :recommended, or :comprehensive")
@@ -81,6 +83,7 @@ function AlgorithmSpec(;
         supports_mass_matrix,
         supports_differential_vars_dense,
         reason,
+        extra,
     )
 end
 
@@ -557,12 +560,57 @@ function _spec_from_scimlbase(T, entry)
         supports_autodiff = supports_autodiff,
         supports_mass_matrix = (entry.mass_matrix === true),
         supports_differential_vars_dense = supports_diff_vars_dense,
+        extra = (; spec_kind = :ode),
+    )
+end
+
+function _wrap_opt_applicable(app)
+    app === nothing && return nothing
+    return function (ctx, env)
+        return applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
+    end
+end
+
+function _opt_spec_from_scimlbase(T, entry)
+    provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
+    alg_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
+    opt_solve_kwargs = entry.solve_kwargs isa NamedTuple ? entry.solve_kwargs : NamedTuple(entry.solve_kwargs)
+    return AlgorithmSpec(
+        id = entry.id,
+        name = entry.name,
+        factory = _wrap_constructor(entry.constructor, T, alg_kwargs),
+        families = entry.families,
+        provider = provider,
+        domains = entry.domains,
+        coverage = entry.coverage,
+        roles = entry.roles,
+        tags = entry.tags,
+        applicable = _wrap_opt_applicable(entry.applicable),
+        solve_kwargs = opt_solve_kwargs,
+        supports_dense = false,
+        supports_inplace = true,
+        supports_static = true,
+        supports_autodiff = false,
+        supports_mass_matrix = false,
+        supports_differential_vars_dense = false,
+        extra = (;
+            spec_kind = :optimization,
+            global_opt = entry.global_opt,
+            derivative_free = entry.derivative_free,
+            stochastic = entry.stochastic,
+            fixed_budget = entry.fixed_budget,
+            alg_kwargs = alg_kwargs,
+            opt_solve_kwargs = opt_solve_kwargs,
+        ),
     )
 end
 
 function _scimlbase_catalog_specs()
     specs = AlgorithmSpec[]
-    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec) && isdefined(SciMLBase, :ODEAlgSpec)) || return specs
+    (isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :AbstractAlgSpec)) || return specs
+    has_ode_spec = isdefined(SciMLBase, :ODEAlgSpec)
+    has_opt_spec = isdefined(SciMLBase, :OptimizationAlgSpec)
+    (has_ode_spec || has_opt_spec) || return specs
     seen_types = Set{Any}()
     seen_ids = Set{Symbol}()
     for m in methods(SciMLBase.alg_spec)
@@ -574,8 +622,13 @@ function _scimlbase_catalog_specs()
         raw === nothing && continue
         entries = raw isa SciMLBase.AbstractAlgSpec ? (raw,) : raw
         for entry in entries
-            entry isa SciMLBase.ODEAlgSpec || continue
-            spec = _spec_from_scimlbase(T, entry)
+            spec = if has_ode_spec && entry isa SciMLBase.ODEAlgSpec
+                _spec_from_scimlbase(T, entry)
+            elseif has_opt_spec && entry isa SciMLBase.OptimizationAlgSpec
+                _opt_spec_from_scimlbase(T, entry)
+            else
+                continue
+            end
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)
             push!(specs, spec)
