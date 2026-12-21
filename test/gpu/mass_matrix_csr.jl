@@ -97,6 +97,59 @@ end
     @test Array(sol.u[end]) ≈ fill(exp(-0.4), 2) rtol = 1.0e-6
 end
 
+@testset "CUDA CSR storage layouts" begin
+    raw(Ti, ptr, col, val) = CuSparseMatrixCSR{Float64, Ti}(
+        CuArray(Ti.(ptr)), CuArray(Ti.(col)), CuArray(Float64.(val)), (2, 2)
+    )
+    storage(A) = (Array(A.rowPtr), Array(A.colVal), Array(nonzeros(A)))
+    @testset "Repeated diagonal in W" for M in (I, Diagonal(CUDA.ones(Float64, 2)))
+        W = raw(Int32, [1, 3, 4], [1, 1, 2], [2, 3, 7])
+        J = CuSparseMatrixCSR(spdiagm([5.0, 7.0]))
+        before = storage(J)
+        for dt in (0.5, 0.25)
+            jacobian2W!(W, M, dt, J)
+            expected = [5.0, 7.0] .- inv(dt)
+            @test Array(W * CUDA.ones(Float64, 2)) == expected
+            # CUDA 6.0 and 6.3 scalar-index diag(W). Sum the stored slots.
+            ptr, col, val = storage(W)
+            @test [sum(val[p] for p in ptr[i]:(ptr[i + 1] - 1) if col[p] == i) for i in 1:2] == expected
+            @test storage(J) == before
+        end
+    end
+
+    @testset "Unsorted inputs" for unsorted in (:J, :M, :both), empty in (false, true)
+        J = unsorted == :M ? CuSparseMatrixCSR(sparse([1.0 2; 3 4])) :
+            raw(Int32, [1, 3, 5], [2, 1, 2, 1], [2, 1, 4, 3])
+        M = unsorted == :J ? CuSparseMatrixCSR(sparse([5.0 6; 7 8])) :
+            raw(Int32, [1, 3, 5], [2, 1, 2, 1], [6, 5, 8, 7])
+        W = CuSparseMatrixCSR(empty ? spzeros(2, 2) : sparse(ones(2, 2)))
+        before = (storage(J), storage(M))
+        jacobian2W!(W, M, 0.5, J)
+        @test Array(W) == [-9.0 -10; -11 -12]
+        @test (storage(J), storage(M)) == before
+    end
+
+    @testset "Mixed index widths and a retained zero" begin
+        J = CuSparseMatrixCSR(spdiagm([1.0, 4.0]))
+        M = CuSparseMatrixCSR(sparse([0.0 1; 0 1]))
+        W = raw(Int64, [1, 1, 3], [1, 2], [8, 7])
+        @test eltype(W.rowPtr) == Int64
+        @test eltype(J.rowPtr) == eltype(M.rowPtr) == Int32
+        jacobian2W!(W, M, 0.5, J)
+        @test storage(W) == ([1, 3, 5], [1, 2, 1, 2], [1.0, -2, 0, 2])
+    end
+
+    @testset "Missing diagonal and nonfinite scale" begin
+        J = CuSparseMatrixCSR(sparse([0.0 2; 3 4]))
+        W = copy(J)
+        jacobian2W!(W, I, 0.25, J)
+        @test Array(W) == [-4.0 2; 3 0]
+        d = [0.0, 2.0]
+        jacobian2W!(W, Diagonal(CuArray(d)), 0.0, J)
+        @test isequal(Array(W), Array(J) - Inf * Matrix(Diagonal(d)))
+    end
+end
+
 @testset "Device masks and diagnostics" begin
     M = CuSparseMatrixCSR(spdiagm([1.0, 0.0]))
     y0, y1 = CUDA.zeros(Float64, 2), CUDA.ones(Float64, 2)

@@ -5,24 +5,7 @@ import CUDA: CuVector, i32
 import LinearAlgebra: Diagonal, I, UniformScaling
 import CUDA.cuSPARSE: CuSparseMatrixCSR
 import OrdinaryDiffEqDifferentiation
-import SparseArrays: nnz, nonzeros
-
-function same_csr_pattern(W, J_u, J_du)
-    rows, rows_u, rows_du = W.rowPtr, J_u.rowPtr, J_du.rowPtr
-    columns, columns_u, columns_du = W.colVal, J_u.colVal, J_du.colVal
-    nrows, ncols = length(rows), length(columns)
-    # Use a device array to select GPU broadcast and check both index streams
-    # in one reduction, with a single synchronization for the Boolean result.
-    domain = nrows >= ncols ? rows : columns
-    function entry_matches(i, _)
-        @inbounds return (i > nrows || rows[i] == rows_u[i] == rows_du[i]) &&
-            (i > ncols || columns[i] == columns_u[i] == columns_du[i])
-    end
-    matches = Base.Broadcast.instantiate(
-        Base.Broadcast.broadcasted(entry_matches, eachindex(domain), domain)
-    )
-    return mapreduce(identity, &, matches; init = true)
-end
+import SparseArrays: nonzeros, nzrange, rowvals, sparse, spzeros
 
 function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
         W::CuSparseMatrixCSR{T}, J_u::CuSparseMatrixCSR{T},
@@ -32,11 +15,8 @@ function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
         throw(DimensionMismatch("W, J_u, J_du must have matching axes"))
     # Match the coefficient conversion used by the allocating GPU path.
     shift = convert(T, cj)
-    if nnz(W) == nnz(J_u) == nnz(J_du) &&
-            iszero(muladd(shift, zero(T), zero(T))) &&
-            same_csr_pattern(W, J_u, J_du)
-        # Keep the factorization's structural indices and update the device values.
-        nonzeros(W) .= muladd.(shift, nonzeros(J_du), nonzeros(J_u))
+    if iszero(muladd(shift, zero(T), zero(T)))
+        _assemble_csr!(W, J_du, shift, J_u, Val(true))
     else
         # Nonfinite shifts can produce a dense device result. Convert it back to CSR
         # before copying so that the copy never falls back to scalar indexing.
@@ -47,7 +27,7 @@ end
 
 _csr_data(A) = (A.rowPtr, A.colVal, nonzeros(A))
 
-function _fill_rows!(missing, W, M, shift, J)
+function _fill_rows!(missing, W, M, shift, J, ::Val{dae}) where {dae}
     i = (CUDA.blockIdx().x - 1i32) * CUDA.blockDim().x + CUDA.threadIdx().x
     wr, wc, wv = W
     jr, jc, jv = J
@@ -64,17 +44,21 @@ function _fill_rows!(missing, W, M, shift, J)
         for p in wr[i]:(wr[i + 1] - 1i32)
             j = wc[p]
             v = zero(eltype(jv))
-            if q < qend && jc[q] == j
+            has_j = q < qend && jc[q] == j
+            if has_j
                 v = jv[q]
                 q += 1i32
             end
             if M isa Tuple
                 if r < rend && mc[r] == j
-                    v = muladd(-mv[r], shift, v)
+                    v = muladd(shift, mv[r], v)
                     r += 1i32
+                elseif dae && !has_j
+                    CUDA.@atomic missing[1] |= 1i32
+                    return
                 end
-            elseif i == j
-                v = muladd(-a, shift, v)
+            elseif i == j && !found
+                v = muladd(shift, a, v)
                 found = true
             end
             wv[p] = v
@@ -86,13 +70,13 @@ function _fill_rows!(missing, W, M, shift, J)
     return
 end
 
-function _fill_csr!(W, M, shift, J)
+function _fill_csr!(W, M, shift, J, dae)
     n = size(W, 1)
     iszero(n) && return true
     missing = CUDA.zeros(Int32, 1)
     threads = min(n, 256)
     CUDA.@cuda threads = threads blocks = cld(n, threads) _fill_rows!(
-        missing, _csr_data(W), M, shift, _csr_data(J)
+        missing, _csr_data(W), M, shift, _csr_data(J), dae
     )
     return iszero(only(Array(missing)))
 end
@@ -103,6 +87,74 @@ function _overlap(x::CuVector, y::CuVector)
         a, b = UInt(pointer(x)), UInt(pointer(y))
         return a < b + sizeof(y) && b < a + sizeof(x)
     end
+end
+
+# A CSR row is a CSC column of the transpose. Only the exceptional rebuild
+# needs host indices. Work in Int until packing the new layout for W.
+function _csr_coordinates(A)
+    ptr, cols = Array(A.rowPtr), Array(A.colVal)
+    rows = Vector{Int}(undef, length(cols))
+    canonical = true
+    for i in axes(A, 1)
+        previous = 0
+        for p in ptr[i]:(ptr[i + 1] - 1)
+            rows[p] = i
+            canonical &= previous < cols[p]
+            previous = cols[p]
+        end
+    end
+    return rows, cols, canonical
+end
+
+function _pack_csr(W::CuSparseMatrixCSR{T, Ti}, At) where {T, Ti}
+    ptr = Ti[first(nzrange(At, i)) for i in axes(At, 2)]
+    push!(ptr, length(nonzeros(At)) + 1)
+    return CuSparseMatrixCSR{T, Ti}(
+        CuVector(ptr), CuVector(Ti.(rowvals(At))), CuVector(nonzeros(At)), size(W)
+    )
+end
+
+# A cursor can miss an entry even when W is large enough if a source row
+# is unsorted or has duplicates. Sort and sum only those inputs privately.
+function _include_csr!(rows, cols, A)
+    r, c, canonical = _csr_coordinates(A)
+    append!(rows, r)
+    append!(cols, c)
+    canonical && return A
+    return _pack_csr(A, sparse(c, r, Array(nonzeros(A)), reverse(size(A))...))
+end
+
+function _assemble_csr!(W, M, shift, J, dae)
+    # A missing slot requires a retry, so do not overwrite either input.
+    source = _overlap(nonzeros(W), nonzeros(J)) ? copy(J) : J
+    if M isa CuSparseMatrixCSR
+        _overlap(nonzeros(W), nonzeros(M)) && (M = copy(M))
+    elseif M isa CuVector
+        _overlap(nonzeros(W), M) && (M = copy(M))
+    end
+    data = M isa CuSparseMatrixCSR ? _csr_data(M) : M
+    _fill_csr!(W, data, shift, source, dae) && return nothing
+
+    # For DAEs keep exactly the positions stored by either current partial,
+    # including numerical zeros. Only mass-matrix updates keep W-only slots.
+    rows, cols = Int[], Int[]
+    if dae isa Val{false}
+        wr, wc, _ = _csr_coordinates(W)
+        rows = wr
+        cols = Int.(wc)
+    end
+    source = _include_csr!(rows, cols, source)
+    if M isa CuSparseMatrixCSR
+        data = _csr_data(_include_csr!(rows, cols, M))
+    else
+        append!(rows, axes(W, 1))
+        append!(cols, axes(W, 1))
+    end
+    rebuilt = _pack_csr(W, spzeros(eltype(W), cols, rows, reverse(size(W))...))
+    _fill_csr!(rebuilt, data, shift, source, dae) ||
+        error("CSR union did not cover the input matrices")
+    copyto!(W, rebuilt)
+    return nothing
 end
 
 function OrdinaryDiffEqDifferentiation.jacobian2W!(
@@ -122,32 +174,23 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
         if mass_matrix isa UniformScaling
             copyto!(W, J + (-mass_matrix.λ * shift) * I)
         else
-            A = mass_matrix isa Diagonal ? one(J) : mass_matrix
-            mass_matrix isa Diagonal && copyto!(nonzeros(A), parent(mass_matrix))
+            A = if mass_matrix isa Diagonal
+                n = size(W, 1)
+                Ti = eltype(J.rowPtr)
+                CuSparseMatrixCSR{T, Ti}(
+                    CuVector(Ti.(1:(n + 1))), CuVector(Ti.(1:n)),
+                    copy(parent(mass_matrix)), size(W)
+                )
+            else
+                mass_matrix
+            end
             copyto!(W, CuSparseMatrixCSR(J - shift * A))
         end
         return nothing
     end
-    # A missing slot requires a retry, so do not overwrite either input.
-    source = _overlap(nonzeros(W), nonzeros(J)) ? copy(J) : J
-    M = if mass_matrix isa CuSparseMatrixCSR
-        _overlap(nonzeros(W), nonzeros(mass_matrix)) ? copy(mass_matrix) : mass_matrix
-    elseif mass_matrix isa Diagonal
-        d = parent(mass_matrix)
-        _overlap(nonzeros(W), d) ? copy(d) : d
-    else
-        mass_matrix.λ
-    end
-    data = M isa CuSparseMatrixCSR ? _csr_data(M) : M
-    if !_fill_csr!(W, data, shift, source)
-        # Sparse addition builds the union, including W-only slots. Recompute
-        # the values on the new layout since W may be partially updated.
-        widened = W + source + (M isa CuSparseMatrixCSR ? M : one(source))
-        _fill_csr!(widened, data, shift, source) ||
-            error("Sparse addition did not cover the mass matrix and Jacobian")
-        copyto!(W, widened)
-    end
-    return nothing
+    M = mass_matrix isa UniformScaling ? mass_matrix.λ :
+        mass_matrix isa Diagonal ? parent(mass_matrix) : mass_matrix
+    return _assemble_csr!(W, M, -shift, J, Val(false))
 end
 
 end
