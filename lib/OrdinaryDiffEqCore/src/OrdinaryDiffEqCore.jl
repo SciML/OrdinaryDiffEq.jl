@@ -473,7 +473,7 @@ include("precompilation_setup.jl")
             :_get_fwd_chunksize, :_get_fwd_chunksize_int, :_fixup_ad, :diffdir,
             :error_constant, :unitfulvalue,
             # Integrator step / cache / initialization hooks.
-            :_ode_init, :_determine_initdt, :ode_determine_initdt, :_initialize_dae!,
+            :_ode_init, :_determine_initdt, :ode_determine_initdt, :initial_timestep_order, :_initialize_dae!,
             :find_algebraic_vars_eqs, :apply_step!, :reset_alg_dependent_opts!,
             :mark_singular_stepfail!, :clear_singular_stepfail!,
             :_singular_retry_overflows, :_step_reciprocal_overflows,

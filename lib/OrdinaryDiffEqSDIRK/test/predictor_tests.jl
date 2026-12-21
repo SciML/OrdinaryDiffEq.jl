@@ -156,3 +156,19 @@ end
         @test SciMLBase.successful_retcode(sol)
     end
 end
+
+@testset "MaxOrder predictor on a moving-domain ODE" begin
+    for M in (Kvaerno3, KenCarp4, ESDIRK325L2SA), inplace in (false, true)
+        prob = inplace ?
+            ODEProblem(
+                (du, u, p, t) -> (du[1] = 3 + sqrt(u[1] - t) - sqrt(0.05 + 2t); nothing),
+                [0.05], (0.0, 0.2)
+            ) :
+            ODEProblem((u, p, t) -> 3 + sqrt(u - t) - sqrt(0.05 + 2t), 0.05, (0.0, 0.2))
+        sol = solve(prob, M(predictor = Predictor.MaxOrder); adaptive = false, dt = 0.1)
+        uend = inplace ? sol.u[end][1] : sol.u[end]
+        @test SciMLBase.successful_retcode(sol)
+        @test isfinite(uend)
+        @test abs(uend - 0.65) < 1.0e-4
+    end
+end

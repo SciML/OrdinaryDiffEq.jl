@@ -305,7 +305,29 @@ end
     )
 end
 
-# ODE iip entry point
+"""
+    initial_timestep_order(alg, cache) -> Int
+
+Return the denominator of the exponent in the automatic ODE initial timestep
+estimate. Defaults to [`get_current_alg_order`](@ref). Solver sublibraries can
+extend this hook to select the startup order independently of the step-size
+controller. A `CompositeAlgorithm` uses the value of its active member.
+"""
+initial_timestep_order(alg, cache) = get_current_alg_order(alg, cache)
+
+function initial_timestep_order(alg::CompositeAlgorithm, cache::CompositeCache)
+    current = cache.current
+    return _eval_index(initial_timestep_order, alg.algs, current, cache.caches[current])::Int
+end
+
+function initial_timestep_order(alg::CompositeAlgorithm, cache::DefaultCache)
+    current = cache.current
+    member = (:cache1, :cache2, :cache3, :cache4, :cache5, :cache6)[current]
+    # member caches are lazy and absent with `initialize_integrator = false`
+    isdefined(cache, member) || return get_current_alg_order(alg, cache)
+    return _eval_index(initial_timestep_order, alg.algs, current, getfield(cache, member))::Int
+end
+
 """
     ode_determine_initdt(u0, t, tdir, dtmax, abstol, reltol, internalnorm, prob, integrator) -> dt
 
@@ -321,7 +343,7 @@ function ode_determine_initdt(
     return _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, nothing, nothing,
-        get_current_alg_order(integrator.alg, integrator.cache), integrator
+        initial_timestep_order(integrator.alg, integrator.cache), integrator
     )
 end
 
@@ -501,7 +523,7 @@ function ode_determine_initdt(
     return _ode_initdt_oop(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, nothing,
-        get_current_alg_order(integrator.alg, integrator.cache), integrator
+        initial_timestep_order(integrator.alg, integrator.cache), integrator
     )
 end
 
