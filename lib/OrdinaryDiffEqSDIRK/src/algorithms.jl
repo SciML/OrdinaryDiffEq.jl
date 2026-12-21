@@ -13,10 +13,10 @@ function SDIRK_docstring(
         """ * extra_keyword_default
 
     keyword_default_description = """
-        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/) 
+        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/)
             to specify whether to use automatic differentiation via
             [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) or finite
-            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl). 
+            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl).
             Defaults to `AutoForwardDiff()` for automatic differentiation, which by default uses
             `chunksize = 0`, and thus uses the internal ForwardDiff.jl algorithm for the choice.
             To use `FiniteDiff.jl`, the `AutoFiniteDiff()` ADType can be used, which has a keyword argument
@@ -1788,5 +1788,65 @@ function BHR553(;
     return BHR553(
         linsolve, nlsolve, smooth_est, _resolve_predictor(predictor, extrapolant),
         step_limiter!, autodiff, _unwrap_val(concrete_jac)
+    )
+end
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:TRBDF2}) = SciMLBase.ODEAlgSpec(
+        id = :trbdf2,
+        name = "TRBDF2",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:reference,),
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "TRBDF2 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:KenCarp4}) = SciMLBase.ODEAlgSpec(
+        id = :kencarp4,
+        name = "KenCarp4",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :recommended,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "KenCarp4 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:KenCarp47}) = SciMLBase.ODEAlgSpec(
+        id = :kencarp47,
+        name = "KenCarp47",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "KenCarp47 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:Kvaerno5}) = SciMLBase.ODEAlgSpec(
+        id = :kvaerno5,
+        name = "Kvaerno5",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "Kvaerno5 only supports diagonal mass matrices"),
     )
 end

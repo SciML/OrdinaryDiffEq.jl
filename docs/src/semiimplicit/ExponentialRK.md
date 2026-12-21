@@ -48,7 +48,13 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
 
   - **`HochOst4`**: Fourth-order exponential RK with enhanced stability
   - **`Friedli`**: Fourth-order (stiff order 3) exponential RK scheme
+  - **`ExpRK6s16`**: Sixth-order exponential RK scheme with stiff order 6
   - **`Exp4`**: Fourth-order EPIRK scheme
+
+### Embedded exponential RK pairs
+
+  - **`ERK32ZB`**: Third-order pair with an embedded second-order estimate
+  - **`ERK43ZB`**: Fourth-order pair with an embedded third-order estimate
 
 ### Adaptive exponential Rosenbrock
 
@@ -70,12 +76,18 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
   - **For high stiffness in linear part**: `EPIRK4s3A` or `EPIRK4s3B`
   - **For maximum accuracy**: `EXPRB53s3`
 
+## Choosing operator caching or Krylov approximation
+
+`LawsonEuler`, `NorsettEuler` (`ETD1`), `ETDRK2`, `ETDRK3`, `ETDRK4`, `HochOst4`, and `Friedli` default to `krylov = false`. This caches the exponential operators for a `SplitODEProblem` and requires the split linear operator to have constant coefficients and support conversion to a matrix or scalar.
+
+Use `krylov = true` to compute exponential actions with Krylov approximation. With `krylov = :auto`, split operators must report constant coefficients through `SciMLOperators.isconstant`. This mode caches split operators whose `SciMLOperators.has_concretization` trait returns `true`, as well as constant scalar split operators. It selects Krylov for nonsplit problems and matrix-free split operators, which require a vector initial state in this mode. A custom operator with constant coefficients that supports matrix conversion can use `krylov = false` even when it leaves the concretization trait at its default.
+
 ## Implementation Requirements
 
 These methods require:
 
   - **Computation of matrix exponentials** `exp(A*dt)` and related functions
-  - **Krylov subspace methods** for large systems (automatic in most cases)
+  - **Krylov subspace methods** for large systems
   - **Proper problem formulation** with identified linear and nonlinear parts
 
 ## Installation
@@ -109,6 +121,14 @@ ETDRK3
 ETDRK4
 HochOst4
 Friedli
+ExpRK6s16
+```
+
+### Embedded Exponential Runge-Kutta Pairs
+
+```@docs; canonical=false
+ERK32ZB
+ERK43ZB
 ```
 
 ### Adaptive Exponential Rosenbrock Methods

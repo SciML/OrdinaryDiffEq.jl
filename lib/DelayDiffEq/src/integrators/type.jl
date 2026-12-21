@@ -82,6 +82,8 @@ mutable struct DDEIntegrator{
     just_hit_tstop::Bool
     next_step_tstop::Bool
     tstop_target::tType
+    "Smallest nonzero constant lag if it limits fixed time steps, zero otherwise."
+    fixed_step_lag::tType
     do_error_check::Bool
     event_last_time::Int
     vector_event_last_time::Int
@@ -109,7 +111,7 @@ mutable struct DDEIntegrator{
     c::CType  # Jump rate function (Nothing for non-jump problems)
 end
 
-function (integrator::DDEIntegrator)(t, deriv::Type = Val{0}; idxs = nothing)
+function (integrator::DDEIntegrator)(t, deriv::Type{D} = Val{0}; idxs = nothing) where {D}
     if SciMLBase.has_symbolic_idxs(idxs)
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
@@ -118,8 +120,8 @@ end
 
 function (integrator::DDEIntegrator)(
         val::AbstractArray, t::Union{Number, AbstractArray},
-        deriv::Type = Val{0}; idxs = nothing
-    )
+        deriv::Type{D} = Val{0}; idxs = nothing
+    ) where {D}
     return OrdinaryDiffEqCore.current_interpolant!(val, t, integrator, idxs, deriv)
 end
 

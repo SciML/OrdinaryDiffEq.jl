@@ -68,41 +68,40 @@ as `SciMLBase.name`.
 
 ```julia
 DAEProblem, DiscreteProblem, DynamicalODEProblem, EnsembleProblem, ODEProblem,
-SecondOrderODEProblem, SplitODEProblem, DAEFunction, DiscreteFunction,
-DynamicalODEFunction, ODEFunction, SplitFunction
+    SecondOrderODEProblem, SplitODEProblem, DAEFunction, DiscreteFunction,
+    DynamicalODEFunction, ODEFunction, SplitFunction
 ```
 
 ### Solving and solution inspection
 
 ```julia
 solve, solve!, init, step!,
-remake, ReturnCode, successful_retcode, DEStats,
-NLStats, NullParameters, AutoSpecialize, FullSpecialize,
-NoSpecialize, FunctionWrapperSpecialize, CheckInit, NoInit,
-OverrideInit
+    remake, ReturnCode, successful_retcode, DEStats,
+    NLStats, NullParameters, AutoSpecialize, FullSpecialize, NoSpecialize,
+    FunctionWrapperSpecialize, CheckInit, NoInit, OverrideInit
 ```
 
 ### Callbacks
 
 ```julia
 CallbackSet, ContinuousCallback, DiscreteCallback, VectorContinuousCallback,
-LeftRootFind, RightRootFind, NoRootFind
+    LeftRootFind, RightRootFind, NoRootFind
 ```
 
 ### Integrator interface
 
 ```julia
 add_saveat!, add_tstop!, auto_dt_reset!, change_t_via_interpolation!,
-check_error, check_error!, first_tstop, get_dt,
-get_du, get_du!, get_proposed_dt, get_tmp_cache,
-pop_tstop!, reinit!, savevalues!, set_abstol!,
-set_proposed_dt!, set_reltol!, set_t!, set_u!,
-set_ut!, terminate!, u_modified!
+    check_error, check_error!, first_tstop, get_dt,
+    get_du, get_du!, get_proposed_dt, get_tmp_cache,
+    pop_tstop!, reinit!, savevalues!, set_abstol!,
+    set_proposed_dt!, set_reltol!, set_t!, set_u!,
+    set_ut!, terminate!, u_modified!
 ```
 
 ### Ensembles
 
 ```julia
 EnsembleAnalysis, EnsembleDistributed, EnsembleSerial, EnsembleSplitThreads,
-EnsembleSummary, EnsembleThreads
+    EnsembleSummary, EnsembleThreads
 ```

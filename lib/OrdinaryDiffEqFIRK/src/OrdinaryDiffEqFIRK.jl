@@ -28,7 +28,7 @@ using MuladdMacro: @muladd
 using RecursiveArrayTools: recursivefill!
 import Polyester
 import LinearAlgebra
-using LinearAlgebra: I, UniformScaling, mul!, lu, dot
+using LinearAlgebra: I, Diagonal, UniformScaling, mul!, lu, dot
 import LinearSolve
 import FastBroadcast: @..
 import OrdinaryDiffEqCore
@@ -36,12 +36,13 @@ import OrdinaryDiffEqCore: _ode_interpolant, _ode_interpolant!, _ode_addsteps!,
     has_stiff_interpolation
 import FastPower: fastpower
 using OrdinaryDiffEqDifferentiation: build_J_W, build_jac_config,
-    calc_J!, dolinsolve, calc_J,
+    calc_J!, dolinsolve, calc_J, issuccess_W,
     islinearfunction, drain_jvp_count!, set_linear_reltol!
 import OrdinaryDiffEqDifferentiation: jvp_counter, JVPCache
 import ADTypes: AutoForwardDiff
 import SciMLOperators
 import SciMLOperators: AbstractSciMLOperator
+import SparseArrays: SparseMatrixCSC, nonzeros, nnz, rowvals, nzrange
 # Load-bearing runtime dependency: provides the nonlinear-solver machinery the FIRK
 # integrators dispatch into. The convergence-state names FIRK uses are owned by
 # OrdinaryDiffEqCore (imported above), so this is a module-only import to keep the
