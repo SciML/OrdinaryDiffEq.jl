@@ -127,11 +127,14 @@ for (Alg, desc, refs, is_W) in [
             concrete_jac::CJ
             max_jac_age::Int
             jac_reuse_gamma_tol::Float64
+            nonstructural_zeros::LinearSolve.NonstructuralZeros.T
         end
+        $Alg(args::Vararg{Any, 7}) = $Alg(args..., LinearSolve.NonstructuralZeros.Auto)
+
         function $Alg(;
                 autodiff = AutoForwardDiff(),
                 concrete_jac = nothing,
-                linsolve = nothing,
+                linsolve = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
                 step_limiter! = trivial_limiter!,
                 stage_limiter! = trivial_limiter!,
                 max_jac_age = $default_max_jac_age, jac_reuse_gamma_tol = 0.03
@@ -141,7 +144,7 @@ for (Alg, desc, refs, is_W) in [
                 linsolve, step_limiter!,
                 stage_limiter!, autodiff,
                 _unwrap_val(concrete_jac),
-                max_jac_age, jac_reuse_gamma_tol
+                max_jac_age, jac_reuse_gamma_tol, nonstructural_zeros
             )
         end
     end
@@ -167,11 +170,15 @@ struct RosenbrockW6S4OS{AD, F, CJ} <:
     concrete_jac::CJ
     max_jac_age::Int
     jac_reuse_gamma_tol::Float64
+    nonstructural_zeros::LinearSolve.NonstructuralZeros.T
 end
+RosenbrockW6S4OS(args::Vararg{Any, 5}) =
+    RosenbrockW6S4OS(args..., LinearSolve.NonstructuralZeros.Auto)
+
 function RosenbrockW6S4OS(;
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
-        linsolve = nothing,
+        linsolve = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         max_jac_age = 20, jac_reuse_gamma_tol = 0.03
     )
     autodiff = _fixup_ad(autodiff)
@@ -179,7 +186,7 @@ function RosenbrockW6S4OS(;
     return RosenbrockW6S4OS(
         linsolve, autodiff,
         _unwrap_val(concrete_jac),
-        max_jac_age, jac_reuse_gamma_tol
+        max_jac_age, jac_reuse_gamma_tol, nonstructural_zeros
     )
 end
 
@@ -321,11 +328,14 @@ for (Alg, desc, refs, is_W) in [
             concrete_jac::CJ
             max_jac_age::Int
             jac_reuse_gamma_tol::Float64
+            nonstructural_zeros::LinearSolve.NonstructuralZeros.T
         end
+        $Alg(args::Vararg{Any, 5}) = $Alg(args..., LinearSolve.NonstructuralZeros.Auto)
+
         function $Alg(;
                 autodiff = AutoForwardDiff(),
                 concrete_jac = nothing,
-                linsolve = nothing,
+                linsolve = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
                 max_jac_age = 20, jac_reuse_gamma_tol = 0.03
             )
             autodiff = _fixup_ad(autodiff)
@@ -333,7 +343,7 @@ for (Alg, desc, refs, is_W) in [
             return $Alg(
                 linsolve, autodiff,
                 _unwrap_val(concrete_jac),
-                max_jac_age, jac_reuse_gamma_tol
+                max_jac_age, jac_reuse_gamma_tol, nonstructural_zeros
             )
         end
     end
@@ -347,6 +357,7 @@ end
     HybridExplicitImplicitRK(
         tab; order, autodiff = AutoForwardDiff(),
         concrete_jac = nothing, linsolve = nothing,
+        nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         step_limiter! = trivial_limiter!, stage_limiter! = trivial_limiter!,
         max_jac_age = 20, jac_reuse_gamma_tol = 0.03
     )
@@ -380,6 +391,8 @@ algorithm.
     solver (defaults to `nothing`, letting the linear solver decide).
   - `linsolve`: LinearSolve.jl algorithm for the linear-implicit stages
     (defaults to `nothing`, i.e. the default linear solver).
+  - `nonstructural_zeros`: policy for stored zeros in sparse linear solves. Use
+    `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
   - `step_limiter!`, `stage_limiter!`: limiter functions applied after each step
     / explicit stage (default `trivial_limiter!`).
   - `max_jac_age`, `jac_reuse_gamma_tol`: Jacobian-reuse tuning knobs shared
@@ -403,14 +416,18 @@ struct HybridExplicitImplicitRK{TabType, AD, F, StepLimiter, StageLimiter, CJ} <
     concrete_jac::CJ
     max_jac_age::Int
     jac_reuse_gamma_tol::Float64
+    nonstructural_zeros::LinearSolve.NonstructuralZeros.T
 end
+
+HybridExplicitImplicitRK(args::Vararg{Any, 9}) =
+    HybridExplicitImplicitRK(args..., LinearSolve.NonstructuralZeros.Auto)
 
 function HybridExplicitImplicitRK(
         tab;
         order,
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
-        linsolve = nothing,
+        linsolve = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         step_limiter! = trivial_limiter!,
         stage_limiter! = trivial_limiter!,
         max_jac_age = 20, jac_reuse_gamma_tol = 0.03
@@ -420,7 +437,7 @@ function HybridExplicitImplicitRK(
         tab, order, linsolve, step_limiter!,
         stage_limiter!, autodiff,
         _unwrap_val(concrete_jac),
-        max_jac_age, jac_reuse_gamma_tol
+        max_jac_age, jac_reuse_gamma_tol, nonstructural_zeros
     )
 end
 
@@ -430,7 +447,7 @@ function HybridExplicitImplicitRK(;
         order,
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
-        linsolve = nothing,
+        linsolve = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         step_limiter! = trivial_limiter!,
         stage_limiter! = trivial_limiter!,
         max_jac_age = 20, jac_reuse_gamma_tol = 0.03
@@ -439,7 +456,7 @@ function HybridExplicitImplicitRK(;
         tab;
         order, autodiff, concrete_jac,
         linsolve, step_limiter!, stage_limiter!,
-        max_jac_age, jac_reuse_gamma_tol
+        max_jac_age, jac_reuse_gamma_tol, nonstructural_zeros
     )
 end
 
