@@ -1,4 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, DiffEqDevTools, Test, LinearAlgebra, LinearSolve, ADTypes
+using ForwardDiff: Dual
 using RecursiveArrayTools: ArrayPartition
 import ODEProblemLibrary: prob_ode_linear,
     prob_ode_2Dlinear,
@@ -879,6 +880,50 @@ end
         @test sol(0.5) ≈ exp(-0.5) .* u0 rtol = 3.0e-7
         @test sol.stats.nsolve == linsolve.calls[]
     end
+end
+
+@testset "Recoverable singular Rosenbrock step with Float16 time" begin
+    dt = Float16(0.0625)
+    tspan = (zero(dt), 2dt)
+    f = ODEFunction((u, p, t) -> p * (u - 1); jac = (u, p, t) -> p)
+    alg = Rosenbrock23()
+    probe = init(ODEProblem(f, 1.0, tspan, 1.0), alg; dt, dtmin = zero(dt))
+    # Make the first step's W exactly singular. A smaller step has a nonsingular W.
+    p = inv(dt * probe.cache.d)
+    sol = solve(ODEProblem(f, 1.0, tspan, p), alg; dt, dtmin = zero(dt))
+    @test SciMLBase.successful_retcode(sol)
+    @test length(sol.t) > 1 && sol.t[2] < dt
+    @test sol.t[end] == last(tspan)
+    @test all(==(1.0), sol.u)
+end
+
+@testset "A singular ROS2 retry needs a finite unscaled reciprocal" begin
+    prob = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+    integrator = init(prob, ROS2(); dt = 0.1, dtmin = 0.0)
+    integrator.dt = ldexp(1.0, -1024)
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
+@testset "Singular Rodas5P step checks the stored stage scales" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    integrator = init(prob, Rodas5P(); dt = 0.125, dtmin = 0.0)
+    integrator.dt = 8.0e-307
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt))
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
+@testset "Rosenbrock retry scale checks use the nominal timestep" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    cache = init(prob, Rodas5P(); dt = 0.125).cache
+    @test !OrdinaryDiffEqCore._singular_retry_overflows(Dual(0.0625, 1.0), cache)
 end
 
 @testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
