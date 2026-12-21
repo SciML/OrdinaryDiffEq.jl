@@ -487,8 +487,9 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
             f.jac(J_u, duprev, uprev, p, cj_zero, t)
             f.jac(J_du, duprev, uprev, p, cj_one, t)
         end
-        # J_du currently holds J_u + 1*J_du, subtract J_u to get pure J_du
-        @.. broadcast = false J_du = J_du - J_u
+        # J_du holds the combined Jacobian at cj=1. Subtract J_u with the same
+        # assembly path so matching sparse layouts keep their stored positions.
+        dae_jacobian2W!(J_du, J_du, J_u, -cj_one)
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
@@ -663,13 +664,18 @@ _update_sparse_diagonal!(W, λ, invdtgamma, J) = false
 """
     jacobian2W!(W, mass_matrix, dtgamma, J) -> nothing
 
-Form the linear-system matrix `W = M/dtgamma - J` in place from the Jacobian `J`
-and mass matrix `M` (with `M = I` handled specially), using scalar-indexed,
-broadcast, or allocating paths depending on the array type (dense, sparse, GPU).
+Form the linear-system matrix `W = J - M/dtgamma` in place from the Jacobian `J`
+and mass matrix `M`. When `W` and `J` are CPU `SparseMatrixCSC` matrices and
+`M` is `Diagonal`, assembly retains stored positions and adds positions required
+by `J` and the nonzero mass diagonal. Use independent CSC index and value
+buffers for `W` when `J` must remain usable after assembly.
 """
 function jacobian2W!(
         W::AbstractMatrix, mass_matrix, dtgamma::Number, J::AbstractMatrix
     )::Nothing
+    # Broadcasting needs the array a `MatrixOperator` holds, not the operator.
+    mass_matrix isa MatrixOperator &&
+        return jacobian2W!(W, mass_matrix.A, dtgamma, J)
     # check size and dimension
     iijj = axes(W)
     @boundscheck (iijj == axes(J) && length(iijj) == 2) || _throwWJerror(W, J)
@@ -983,7 +989,15 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
                 (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
-            new_W && jacobian2W!(W, mass_matrix, dtgamma, J)
+            if new_W
+                # The `Matrix` method of `jacobian2W!` reads the mass operator as is. Any
+                # other W takes the array it holds, so refresh that first if it is mutable.
+                if mass_matrix isa MatrixOperator && !(W isa Matrix && J isa Matrix) &&
+                        ArrayInterface.ismutable(mass_matrix.A)
+                    update_coefficients!(mass_matrix, uprev, p, t)
+                end
+                jacobian2W!(W, mass_matrix, dtgamma, J)
+            end
         end
     end
     if isnewton(nlsolver)

@@ -34,20 +34,110 @@ W = copy(J)
 )
 @test Matrix(W) ≈ Matrix(J) - invdtgamma * Matrix(I, 2, 2)
 
+# Bitwise check: the pattern-stable fill must produce exactly the values the
+# broadcast / copyto! paths produced, including a stored -0.0 in J.
+function bits(A)
+    return map(bitstring, Matrix(A))
+end
+
+Jzero = sparse([1, 1, 2, 2], [1, 2, 1, 2], [3.0, -0.0, 0.5, 2.0])
+for mm in (I, 3.5 * I, Diagonal([1.0, 0.0]))
+    local W = similar(Jzero)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(W, mm, dtgamma, Jzero)
+    # Off-diagonal entries of -M are +0.0 for a Diagonal mass matrix.
+    Wref = if mm isa UniformScaling
+        R = Matrix(Jzero)
+        λ = -mm.λ
+        for i in 1:2
+            R[i, i] = muladd(λ, invdtgamma, Jzero[i, i])
+        end
+        R
+    else
+        muladd.(Matrix(-mm), invdtgamma, Matrix(Jzero))
+    end
+    @test bits(W) == bits(Wref)
+end
+
+# Widening: W is grown once to `W ∪ J ∪ nz(M)`, then the pattern stays fixed.
 Jmissing = sparse([1, 2], [2, 1], [2.0, 3.0], 2, 2)
 Wmissing = copy(Jmissing)
 OrdinaryDiffEqDifferentiation.jacobian2W!(Wmissing, I, dtgamma, Jmissing)
 @test Matrix(Wmissing) ≈ Matrix(Jmissing) - invdtgamma * Matrix(I, 2, 2)
 @test nnz(Wmissing) == nnz(Jmissing) + 2
 
-# Partial diagonal: some columns take the fast write, others the insertion fallback.
+# Partial diagonal: the single missing diagonal slot is inserted.
 Jpartial = sparse([1, 1, 2], [1, 2, 1], [3.0, 1.0, 0.5], 2, 2)
 Wpartial = copy(Jpartial)
 OrdinaryDiffEqDifferentiation.jacobian2W!(Wpartial, I, dtgamma, Jpartial)
 @test Matrix(Wpartial) ≈ Matrix(Jpartial) - invdtgamma * Matrix(I, 2, 2)
 @test nnz(Wpartial) == nnz(Jpartial) + 1
 
-# CPU sparse storage is scalar-indexable, so it keeps the in-place diagonal write; a
+@testset "Aliased sparse Jacobian with missing diagonal entries" begin
+    for mm in (I, 3.5I, Diagonal([2.0, 1.0]))
+        for (rows, cols) in (
+                ([1, 1, 2], [1, 2, 1]),
+                ([1, 2, 2], [2, 1, 2]),
+                ([1, 2], [2, 1]),
+            )
+            Jalias = sparse(rows, cols, collect(1.0:length(rows)), 2, 2)
+            expected = Matrix(Jalias) - mm / dtgamma
+            OrdinaryDiffEqDifferentiation.jacobian2W!(Jalias, mm, dtgamma, Jalias)
+            @test Matrix(Jalias) == expected
+
+            mm isa Diagonal || continue
+            Jshared = sparse(rows, cols, collect(1.0:length(rows)), 2, 2)
+            original = copy(Jshared)
+            Wowned = copy(Jshared)
+            OrdinaryDiffEqDifferentiation.jacobian2W!(Wowned, mm, dtgamma, Jshared)
+            @test Matrix(Wowned) == expected
+            @test SparseArrays.getcolptr(Jshared) == SparseArrays.getcolptr(original)
+            @test rowvals(Jshared) == rowvals(original)
+            @test nonzeros(Jshared) == nonzeros(original)
+            Wshared = SparseMatrixCSC(
+                2, 2, copy(SparseArrays.getcolptr(Jshared)), copy(rowvals(Jshared)),
+                nonzeros(Jshared)
+            )
+            expected = Matrix(Jshared) - mm / dtgamma
+            OrdinaryDiffEqDifferentiation.jacobian2W!(Wshared, mm, dtgamma, Jshared)
+            @test Matrix(Wshared) == expected
+            @test all(j -> j in rowvals(Wshared)[nzrange(Wshared, j)], 1:2)
+        end
+    end
+end
+
+# A `Diagonal` mass matrix only needs its nonzero diagonal slots (nz(M)).
+Jdiag = sparse([1, 2, 1, 2], [1, 1, 2, 2], [1.0, 2.0, 0.5, 0.5], 2, 2)
+Wdiag = copy(Jdiag)
+OrdinaryDiffEqDifferentiation.jacobian2W!(
+    Wdiag, Diagonal([2.0, 0.0]), dtgamma, Jdiag
+)
+@test Matrix(Wdiag) ≈ Matrix(Jdiag) - invdtgamma * Diagonal([2.0, 0.0])
+@test nnz(Wdiag) == nnz(Jdiag)
+
+# A mass matrix that is neither scalar nor Diagonal keeps the broadcast path.
+Mfull = sparse([1.0 0.1; 0.0 1.0])
+Wfull = similar(J)
+fill!(nonzeros(Wfull), 0)
+OrdinaryDiffEqDifferentiation.jacobian2W!(Wfull, Mfull, dtgamma, J)
+@test Matrix(Wfull) ≈ Matrix(J) - invdtgamma * Matrix(Mfull)
+
+# Pattern stability: with a Jacobian entry that is exactly 0.0 in some calls,
+# the broadcast path would drop the slot and `nnz(W)` would oscillate. The
+# pattern-stable path keeps every stored slot.
+Jvarying = sparse([1, 1, 2, 2], [1, 2, 1, 2], [1.0, 1.0, 0.5, -1.0])
+Wstable = similar(Jvarying)
+nnz_hist = Int[]
+for val in (0.0, 1.0, 0.0, -2.0)
+    Jvarying[1, 2] = val
+    OrdinaryDiffEqDifferentiation.jacobian2W!(
+        Wstable, Diagonal([1.0, 0.0]), dtgamma, Jvarying
+    )
+    push!(nnz_hist, nnz(Wstable))
+end
+@test allequal(nnz_hist)
+@test Matrix(Wstable) ≈ Matrix(Jvarying) - invdtgamma * Diagonal([1.0, 0.0])
+
+# CPU sparse storage is scalar-indexable, so it keeps the in-place path; a
 # dense matrix is not sparse at all. Only GPU storage takes the allocating branch.
 W = similar(J)
 @test !OrdinaryDiffEqDifferentiation._use_allocating_sparse_W_path(W)
@@ -58,3 +148,69 @@ Jd = Matrix(J)
 Wd = similar(Jd)
 OrdinaryDiffEqDifferentiation.jacobian2W!(Wd, I, dtgamma, Jd)
 @test Wd ≈ Jd - invdtgamma * Matrix(I, 2, 2)
+
+@testset "Sparse index and value types" begin
+    Jbig = sparse([1, 2], [2, 1], BigFloat[4, 5], 2, 2)
+    for mm in (I, Diagonal(BigFloat[1, 0]))
+        Wbig = similar(Jbig)
+        OrdinaryDiffEqDifferentiation.jacobian2W!(Wbig, mm, big"0.5", Jbig)
+        @test Matrix(Wbig) == Matrix(Jbig) - 2 * mm
+        Wbig = copy(Jbig)
+        OrdinaryDiffEqDifferentiation.jacobian2W!(Wbig, mm, big"0.5", Wbig)
+        @test Matrix(Wbig) == Matrix(Jbig) - 2 * mm
+    end
+    Jindex = sparse(BigInt[1, 2], BigInt[2, 1], [4.0, 5.0], 2, 2)
+    Windex = copy(Jindex)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(Windex, I, 0.5, Jindex)
+    @test Matrix(Windex) == [-2.0 4.0; 5.0 -2.0]
+    @test nnz(Windex) == 4
+    Mboxed = Diagonal(Any[1.0, 0.0])
+    Wboxed = copy(Jindex)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(Wboxed, Mboxed, 0.5, Jindex)
+    @test Matrix(Wboxed) == [-2.0 4.0; 5.0 0.0]
+end
+
+@testset "Sparse diagonal assembly checks dimensions" begin
+    W = spzeros(2, 2)
+    M = Diagonal(ones(2))
+    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W, M, 0.25, spzeros(3, 3)
+    )
+    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W, Diagonal(ones(3)), 0.25, copy(W)
+    )
+end
+
+@testset "Nonfinite mass shift can populate implicit zeros" begin
+    J = spdiagm([2.0, 3.0])
+    M = Diagonal([0.0, 1.0])
+    W = copy(J)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.0, J)
+    @test isequal(Matrix(W), muladd.(-Matrix(M), Inf, Matrix(J)))
+    @test nnz(W) == 4
+end
+
+@testset "Mass diagonal shares the value buffer of W" begin
+    for reversed in (false, true)
+        W = sparse([1, 2], [1, 1], [1.0, 2.0], 2, 2)
+        d = nonzeros(W)
+        M = Diagonal(reversed ? view(d, 2:-1:1) : d)
+        J = copy(W)
+        expected = Matrix(J) - 4 * M
+        OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.25, J)
+        @test Matrix(W) == expected
+    end
+end
+
+@testset "W retains old slots and gains stored zeros from J" begin
+    W = sparse(Int32[2, 1], Int32[1, 2], [9.0, 9.0], 3, 3)
+    J = sparse([1, 3], [1, 2], [4.0, 0.0], 3, 3)
+    M = Diagonal([1.0, 0.0, 2.0])
+    for v in (0.0, 1.0, 0.0)
+        J[3, 2] = v
+        OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.25, J)
+        @test Matrix(W) == Matrix(J) - 4 * M
+        @test rowvals(W) == [1, 2, 1, 3, 3]
+        @test SparseArrays.getcolptr(W) == [1, 3, 5, 6]
+    end
+end

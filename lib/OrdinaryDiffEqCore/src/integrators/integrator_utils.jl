@@ -274,6 +274,99 @@ function last_step_failed(integrator::ODEIntegrator)
     return integrator.last_stepfail && !integrator.opts.adaptive
 end
 
+"""
+    mark_singular_stepfail!(integrator)
+
+Record that the current step attempt failed due to a singular matrix, Jacobian,
+or matrix pencil so `SciMLBase.check_error` can surface `ReturnCode.Singular` if
+step shrinkage or retry cannot recover.
+"""
+mark_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = true; nothing)
+mark_singular_stepfail!(integrator) = nothing
+
+"""
+    clear_singular_stepfail!(integrator)
+
+Reset the per-attempt `singular_stepfail` flag on `integrator` before starting a
+new step or fresh-Jacobian retry.
+"""
+clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
+clear_singular_stepfail!(integrator) = nothing
+
+"""
+    _step_reciprocal_overflows(dt) -> Bool
+
+Check whether a finite floating-point step scale has a nonfinite reciprocal in
+its underlying numeric type.
+"""
+@inline function _step_reciprocal_overflows(dt)
+    dt_val = constvalue(dt)
+    T = typeof(real(one(dt_val)))
+    return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
+end
+
+"""
+    _singular_retry_overflows(dt, cache) -> Bool
+
+Check whether the proposed retry would overflow the time coefficients in an
+implicit solve. Solver caches can specialize this for the scales used to form
+the iteration matrix and evaluate the stages.
+"""
+function _singular_retry_overflows(dt, cache)
+    if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
+        return _singular_retry_overflows(dt, cache.nlsolver)
+    end
+    if hasfield(typeof(cache), :nlsolvers) && cache.nlsolvers isa AbstractVector{<:AbstractNLSolver}
+        return any(solver -> _singular_retry_overflows(dt, solver), cache.nlsolvers)
+    end
+    return _step_reciprocal_overflows(dt)
+end
+
+function _singular_retry_cannot_advance(integrator)
+    (; dt, cache) = integrator
+    dt_val = constvalue(dt)
+    isfinite(dt_val) || return false
+    # A proposal that rounds to the current time can still let the controller grow the step.
+    iszero(dt_val) && return true
+    active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
+    return _singular_retry_overflows(dt_val, active_cache)
+end
+
+function SciMLBase.check_error(integrator::ODEIntegrator)
+    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
+        return integrator.sol.retcode
+    end
+    step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
+    if integrator.singular_stepfail && !step_accepted &&
+            integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
+        SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
+        return ReturnCode.Singular
+    end
+    code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
+    if integrator.singular_stepfail && !step_accepted &&
+            code in (ReturnCode.DtLessThanMin, ReturnCode.Unstable, ReturnCode.ConvergenceFailure)
+        return ReturnCode.Singular
+    end
+    return code
+end
+
+@inline function SciMLBase.report_integrator_failure(
+        integrator::ODEIntegrator, reason::Val{failure}
+    ) where {failure}
+    if integrator.singular_stepfail && !integrator.accept_step &&
+            failure in (:dt_min_unstable, :dt_epsilon, :newton_convergence)
+        @SciMLMessage(
+            () -> "A singular matrix prevented a solver step at t=$(integrator.t).",
+            integrator.opts.verbose, failure
+        )
+        return nothing
+    end
+    return invoke(
+        SciMLBase.report_integrator_failure, Tuple{SciMLBase.DEIntegrator, typeof(reason)},
+        integrator, reason
+    )
+end
+
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators
 # (e.g. DDEIntegrator in DelayDiffEq.jl which doesn't have these fields)
 _get_next_step_tstop(integrator::ODEIntegrator) = integrator.next_step_tstop
@@ -384,6 +477,37 @@ function handle_tstop_step!(integrator)
     return true
 end
 
+"""
+    OrdinaryDiffEqCore.save_discrete_state!(sys, integrator, i, finalizing)
+
+Record metadata for a system's discrete parameter history. Extend this method
+for the symbolic index provider `sys`. The default does nothing.
+
+The solver calls this hook after each state appended by `savevalues!` or endpoint
+saving, when discrete saving is enabled and a collection exists. This includes
+repeated saves at a single time. The index `i` identifies that saved state.
+When `reinit!` keeps the trajectory, the solver also calls this hook with
+`i = nothing` before restarting callbacks. This marks a continuation even
+if the preceding solve had no finalizer or was still in progress.
+For an ODEIntegrator, `finalizing` is true
+during finalization, including the automatic endpoint save. A continuation
+at the same time starts with `finalizing` false. The initial solution buffer is
+constructed separately. For an interpolated save, the saved time `integrator.sol.t[i]` can
+differ from `integrator.t`. The integrator contains the live parameters, which
+may change again before the next discrete sample. Copy any values you retain.
+Do not modify the integrator or issue more saves from this hook.
+"""
+save_discrete_state!(sys, integrator, i, finalizing) = nothing
+
+@inline function record_discrete_state!(integrator, i = integrator.saveiter)
+    sol = integrator.sol
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
+    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return nothing
+    finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
+    save_discrete_state!(SciMLBase.get_root_indp(sol.prob), integrator, i, finalizing)
+    return nothing
+end
+
 # Want to extend savevalues! for DDEIntegrator
 function savevalues!(integrator::ODEIntegrator, force_save = false, reduce_size = true)
     return _savevalues!(integrator, force_save, reduce_size)
@@ -433,6 +557,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
                 )
             end
         end
+        record_discrete_state!(integrator)
     end
     if force_save || (
             integrator.opts.save_everystep &&
@@ -460,6 +585,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
                 integrator.cache.current
             )
         end
+        record_discrete_state!(integrator)
     end
     post_savevalues!(integrator, reduce_size)
     return saved, savedexactly
@@ -644,6 +770,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.cache.current
             )
         end
+        record_discrete_state!(integrator)
         finalize_endpoint!(integrator)
     end
 end
