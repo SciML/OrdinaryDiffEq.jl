@@ -1,0 +1,96 @@
+using CUDA, CUDSS, LinearAlgebra, LinearSolve, OrdinaryDiffEqBDF,
+    OrdinaryDiffEqDifferentiation, SparseArrays, Test
+using OrdinaryDiffEqBDF: SciMLBase
+using CUDA.cuSPARSE: CuSparseMatrixCSR
+using OrdinaryDiffEqDifferentiation: jacobian2W!
+
+CUDA.allowscalar(false)
+
+@testset "CUDA CSR mass matrix assembly" begin
+    @testset "Stored zeros and changing layouts" for T in (Float32, Float64)
+        J = CuSparseMatrixCSR(sparse([1, 2, 3], [1, 3, 1], T[4, 2, 0], 3, 3))
+        M = CuSparseMatrixCSR(sparse([1, 2, 2], [1, 1, 3], T[1, 0, 0.5], 3, 3))
+        W = CuSparseMatrixCSR(sparse([1, 3], [2, 2], T[9, 9], 3, 3))
+        for v in (0, 1, -2, 0)
+            nonzeros(M) .= CuArray(T[1, v, 0.5])
+            nonzeros(J) .= CuArray(T[4, 2, v])
+            jacobian2W!(W, M, T(0.25), J)
+            @test Array(W) == Array(J) - 4 * Array(M)
+            @test Array(W.rowPtr) == [1, 3, 5, 7]
+            @test Array(W.colVal) == [1, 2, 1, 3, 1, 2]
+        end
+        for (i, j) in ((1, 3), (3, 3))
+            # Change indices while keeping the same stored count.
+            M = CuSparseMatrixCSR(sparse([1, 2, i], [1, 1, j], T[1, 2, 3], 3, 3))
+            jacobian2W!(W, M, T(0.25), J)
+            @test Array(W) == Array(J) - 4 * Array(M)
+        end
+        @test nnz(W) == 8
+    end
+
+    @testset "Diagonal and uniform mass" begin
+        J = CuSparseMatrixCSR(sparse([1, 2, 3], [2, 1, 3], [1.0, 3.0, 2.0], 3, 3))
+        d = CuArray([1.0, 0.0, 0.5])
+        W = copy(J)
+        for M in (Diagonal(d), I, 2.0I, Diagonal(d))
+            jacobian2W!(W, M, 0.25, J)
+            ref = M isa Diagonal ? Diagonal(Array(d)) : M
+            @test Array(W) == Array(J) - 4 * ref
+        end
+        @test nnz(W) == 5
+    end
+
+    @testset "Value updates and aliases" begin
+        J = CuSparseMatrixCSR(sparse([1, 2], [1, 1], [1.0, 2.0], 2, 2))
+        W = copy(J)
+        jacobian2W!(W, J, 1.0, J)
+        @test nnz(W) == 2
+        @test iszero(Array(W))
+        for dest in (:M, :J)
+            M = copy(J)
+            A = CuSparseMatrixCSR(sparse([1, 1], [1, 2], [3.0, 4.0], 2, 2))
+            W = dest == :M ? M : A
+            expected = Array(A) - 2 * Array(M)
+            jacobian2W!(W, M, 0.5, A)
+            @test Array(W) == expected
+            @test nnz(W) == 3
+        end
+        @test_throws DimensionMismatch jacobian2W!(W, CuSparseMatrixCSR(spzeros(3, 3)), 0.5, J)
+        jacobian2W!(W, J, 0.0, J)
+        @test isequal(Array(W), Array(J) - Inf * Array(J))
+    end
+end
+
+@testset "Overlapping device values" begin
+    J = CuSparseMatrixCSR(sparse([1, 2], [1, 1], [1.0, 2.0], 2, 2))
+    W = CuSparseMatrixCSR(spdiagm([1.0, 2.0]))
+    d = view(nonzeros(W), 1:2)
+    M = Diagonal(d)
+    expected = Array(J) - 4 * Diagonal(Array(d))
+    jacobian2W!(W, M, 0.25, J)
+    @test Array(W) == expected
+end
+
+@testset "FBDF with a CUDA CSR mass matrix" begin
+    function rhs!(du, u, p, t)
+        mul!(du, p.A, u)
+        return nothing
+    end
+    function jac!(J, u, p, t)
+        copyto!(nonzeros(J), nonzeros(p.A))
+        return nothing
+    end
+    # The second row enforces u₂ = u₁, so the first row gives 1.25u₁' = -u₁.
+    M = CuSparseMatrixCSR(sparse([1.0 0.25; 0.0 0.0]))
+    A = CuSparseMatrixCSR(sparse([1, 1, 2, 2], [1, 2, 1, 2], [-1.0, 0.0, 1.0, -1.0]))
+    f = ODEFunction{true}(rhs!; mass_matrix = M, jac = jac!, jac_prototype = copy(A))
+    prob = ODEProblem(f, CuArray(ones(2)), (0.0, 0.5), (; A))
+    sol = solve(
+        prob, FBDF(linsolve = LUFactorization()); dt = 1.0e-4,
+        initializealg = SciMLBase.NoInit(), abstol = 1.0e-8, reltol = 1.0e-8,
+        save_everystep = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.nw > 0
+    @test Array(sol.u[end]) ≈ fill(exp(-0.4), 2) rtol = 1.0e-6
+end
