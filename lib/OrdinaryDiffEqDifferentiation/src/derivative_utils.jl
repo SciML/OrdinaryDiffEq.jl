@@ -753,6 +753,7 @@ function _uses_split_W(alg, f)
     hasproperty(alg, :linsolve) || return false
     alg.linsolve isa LinearSolve.LHLFactorization || return false
     if alg isa DAEAlgorithm
+        SciMLBase.has_Wfact_t(f) && return false
         return f.jac_prototype isa Matrix || is_sparse_csc(f.jac_prototype) ||
             (isnothing(f.jac_prototype) && !(alg_autodiff(alg) isa AutoSparse))
     end
