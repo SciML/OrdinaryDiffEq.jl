@@ -31,12 +31,14 @@ end
     kk[1] = integrator.fsalfirst
 
     # Calc Middle
+    gprevstage = uprev
     for i in 2:(stages - 1)
         utilde = zero(kk[1])
         for j in 1:(i - 1)
             utilde = utilde + A[j, i] * kk[j]
         end
-        kk[i] = f(uprev + dt * utilde, p, t + c[i] * dt)
+        gprevstage = uprev + dt * utilde
+        kk[i] = f(gprevstage, p, t + c[i] * dt)
     end
 
     #Calc Last
@@ -57,9 +59,9 @@ end
     u = uprev + dt * accum
 
     if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm
-        n = maximum(abs.((kk[end] .- kk[end - 1]) / (u .- u_beforefinal)))
-        integrator.eigen_est = integrator.opts.internalnorm(n, t)
+        integrator.eigen_est = eigen_est_from_stages(
+            kk[end], kk[end - 1], u_beforefinal, gprevstage, uprev, u, integrator
+        )
     end
 
     has_limiter = integrator.opts.stage_limiter! !== trivial_limiter!
@@ -278,15 +280,16 @@ end
     runtime_split_stages!(f, A, c, utilde, u, tmp, uprev, kk, p, t, dt, stages)
     integrator.stats.nf += stages - 1
 
+    if integrator.alg isa CompositeAlgorithm
+        gprevstage = stages > 2 ? tmp : uprev
+        integrator.eigen_est = eigen_est_from_stages(
+            kk[end], kk[end - 1], u, gprevstage, uprev, u, integrator
+        )
+    end
+
     #Accumulate
     if !isfsal(alg.tableau)
         runtime_split_fsal!(u, α, utilde, uprev, kk, dt, stages)
-    end
-
-    if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm
-        @.. broadcast = false utilde = abs((kk[end] - kk[end - 1]) / (u - tmp))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(utilde, Inf), t)
     end
 
     has_limiter = integrator.opts.stage_limiter! !== trivial_limiter!
