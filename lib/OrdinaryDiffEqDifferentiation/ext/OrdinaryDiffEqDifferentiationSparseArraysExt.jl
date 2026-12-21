@@ -208,12 +208,16 @@ OrdinaryDiffEqDifferentiation.spzeros(T::Type, m::Integer, n::Integer) = spzeros
 OrdinaryDiffEqDifferentiation.get_nzval(A::AbstractSparseMatrix) = nonzeros(A)
 OrdinaryDiffEqDifferentiation.set_all_nzval!(A::AbstractSparseMatrix, val) = (nonzeros(A) .= val; A)
 
+function _same_csc_pattern(W, A, B)
+    return length(nonzeros(W)) == length(nonzeros(A)) == length(nonzeros(B)) &&
+        all(j -> nzrange(W, j) == nzrange(A, j) == nzrange(B, j), axes(W, 2)) &&
+        rowvals(W) == rowvals(A) == rowvals(B)
+end
+
 function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
         W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
     )::Nothing
-    if axes(W) == axes(J_u) == axes(J_du) &&
-            all(j -> nzrange(W, j) == nzrange(J_u, j) == nzrange(J_du, j), axes(W, 2)) &&
-            rowvals(W) == rowvals(J_u) == rowvals(J_du) &&
+    if axes(W) == axes(J_u) == axes(J_du) && _same_csc_pattern(W, J_u, J_du) &&
             iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u))))
         # A fixed Jacobian prototype can store zeros needed at later steps.
         vals, u, du = nonzeros(W), nonzeros(J_u), nonzeros(J_du)
@@ -254,7 +258,7 @@ end
 
 # Merge each column of J into the existing slots of W. Return false if the
 # pattern must grow. Values already written will be recomputed after widening.
-function _fill_diagonal_W!(W, d, invdtgamma, J)
+function _fill_sparse_W!(W, d::AbstractVector, invdtgamma, J)
     wr, wv = rowvals(W), nonzeros(W)
     jr, jv = rowvals(J), nonzeros(J)
     @inbounds for j in axes(W, 2)
@@ -264,6 +268,8 @@ function _fill_diagonal_W!(W, d, invdtgamma, J)
         q = first(col)
         for p in nzrange(W, j)
             i = wr[p]
+            # A skipped row means the current sum could be incomplete.
+            q <= last(col) && jr[q] < i && return false
             if q <= last(col) && jr[q] == i
                 v = jv[q]
                 q += 1
@@ -278,24 +284,71 @@ function _fill_diagonal_W!(W, d, invdtgamma, J)
     return true
 end
 
-# Only build a new pattern when a slot is missing. Include stored zeros in
-# both matrices, even when the new value at that position cancels.
-function _widen_diagonal_W(W, d, J)
+function _fill_sparse_W!(W, M::SparseMatrixCSC, invdtgamma, J)
+    wr, wv = rowvals(W), nonzeros(W)
+    jr, jv = rowvals(J), nonzeros(J)
+    mr, mv = rowvals(M), nonzeros(M)
+    if _same_csc_pattern(W, M, J)
+        @inbounds @simd for p in eachindex(wv, mv, jv)
+            wv[p] = muladd(-mv[p], invdtgamma, jv[p])
+        end
+        return true
+    end
+    @inbounds for j in axes(W, 2)
+        jc, mc = nzrange(J, j), nzrange(M, j)
+        q, r = first(jc), first(mc)
+        for p in nzrange(W, j)
+            i = wr[p]
+            q <= last(jc) && jr[q] < i && return false
+            r <= last(mc) && mr[r] < i && return false
+            if q <= last(jc) && jr[q] == i
+                v = jv[q]
+                q += 1
+            else
+                v = zero(eltype(J))
+            end
+            if r <= last(mc) && mr[r] == i
+                a = -mv[r]
+                r += 1
+            else
+                a = zero(-zero(eltype(M)))
+            end
+            wv[p] = muladd(a, invdtgamma, v)
+        end
+        q > last(jc) && r > last(mc) || return false
+    end
+    return true
+end
+
+# Rebuild only on a miss. Stored zeros in any CSC input are structural.
+function _widen_sparse_W(W, M, J)
     rows, cols = Int[], Int[]
-    for A in (W, J), j in axes(A, 2), p in nzrange(A, j)
+    matrices = M isa SparseMatrixCSC ? (W, J, M) : (W, J)
+    for A in matrices, j in axes(A, 2), p in nzrange(A, j)
         push!(rows, rowvals(A)[p])
         push!(cols, j)
     end
-    for j in eachindex(d)
-        iszero(d[j]) && continue
-        push!(rows, j)
-        push!(cols, j)
+    if M isa AbstractVector
+        for j in eachindex(M)
+            iszero(M[j]) && continue
+            push!(rows, j)
+            push!(cols, j)
+        end
     end
     return spzeros(eltype(W), rows, cols, size(W)...)
 end
 
+# Distinct vector headers (for example two calls to vec) can share storage.
+function _overlap(x::Vector, y::Vector)
+    GC.@preserve x y begin
+        a, b = UInt(pointer(x)), UInt(pointer(y))
+        return a < b + sizeof(y) && b < a + sizeof(x)
+    end
+end
+
 function OrdinaryDiffEqDifferentiation.jacobian2W!(
-        W::SparseMatrixCSC, mass_matrix::Diagonal, dtgamma::Number, J::SparseMatrixCSC
+        W::SparseMatrixCSC, mass_matrix::Union{Diagonal, SparseMatrixCSC},
+        dtgamma::Number, J::SparseMatrixCSC
     )::Nothing
     invdtgamma = inv(dtgamma)
     # Let the generic method report shape errors and handle implicit zeros
@@ -307,14 +360,18 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
             Tuple{AbstractMatrix, Any, Number, AbstractMatrix}, W, mass_matrix, dtgamma, J
         )
     end
-    # CSC values are vectors. A diagonal may also be a view into W, and
-    # a retry after widening must still see both original inputs.
-    d = parent(mass_matrix)
-    diagonal = d isa Vector && d !== nonzeros(W) ? d : copy(d)
-    source = nonzeros(W) === nonzeros(J) ? copy(J) : J
-    if !_fill_diagonal_W!(W, diagonal, invdtgamma, source)
-        widened = _widen_diagonal_W(W, diagonal, source)
-        _fill_diagonal_W!(widened, diagonal, invdtgamma, source)
+    # A retry after widening must see both original inputs. A diagonal may
+    # also be a view into W.
+    M = if mass_matrix isa Diagonal
+        d = parent(mass_matrix)
+        d isa Vector && !_overlap(d, nonzeros(W)) ? d : copy(d)
+    else
+        _overlap(nonzeros(W), nonzeros(mass_matrix)) ? copy(mass_matrix) : mass_matrix
+    end
+    source = _overlap(nonzeros(W), nonzeros(J)) ? copy(J) : J
+    if !_fill_sparse_W!(W, M, invdtgamma, source)
+        widened = _widen_sparse_W(W, M, source)
+        _fill_sparse_W!(widened, M, invdtgamma, source)
         copyto!(W, widened)
     end
     return nothing
