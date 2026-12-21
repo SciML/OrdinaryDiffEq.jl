@@ -175,3 +175,26 @@ end
         @test Array(nonzeros(W)) == [5.0, 7.0] .- c
     end
 end
+
+@testset "CSR rows spanning multiple tiles" begin
+    n = 129
+    # Put diagonals before, on and after a tile boundary. Leave a gap that
+    # forces a rebuild between two tiles of the last row.
+    J = spdiagm(ones(n))
+    for i in (32, 33, 34, 128)
+        J[i, :] .= 2.0
+    end
+    J[128, 128] = 0.0
+    dropzeros!(J)
+    U = CuSparseMatrixCSR(J)
+    W = copy(U)
+    for mass in (I, Diagonal(CUDA.ones(Float64, n)))
+        for dt in (0.25, 0.5)
+            jacobian2W!(W, mass, dt, U)
+            @test Array(W) == Matrix(J - inv(dt) * I)
+        end
+    end
+    M = sparse([32, 33, 128], [32, 65, 128], [0.5, 1.0, 2.0], n, n)
+    jacobian2W!(W, CuSparseMatrixCSR(M), 0.25, U)
+    @test Array(W) == Matrix(J - 4 * M)
+end

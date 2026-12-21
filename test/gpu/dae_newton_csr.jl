@@ -149,3 +149,70 @@ end
     @test Array(W.colVal) == [1, 2]
     @test Array(nonzeros(W)) == [-2.0, -3.0] .- cj
 end
+
+@testset "DNordsieckBDF refreshes a dense constraint row" begin
+    n = 257
+    A = spdiagm(0 => fill(-3.0, n), 1 => ones(n - 1), -1 => ones(n - 1))
+    A += sparse(ones(Int, n - 2), 3:n, ones(n - 2), n, n)
+    B = copy(A)
+    fill!(nonzeros(B), 0.0)
+    for i in 2:n
+        B[i, i] = -1.0
+    end
+    U = CuSparseMatrixCSR(A)
+    v = CUDA.ones(Float64, n)
+    for partial in (B, dropzeros(B))
+        D = CuSparseMatrixCSR(partial)
+        calls = zeros(Int, 2)
+        function res!(res, du, u, p, t)
+            mul!(res, U, u)
+            mul!(res, D, du, 1.0, 1.0)
+            return nothing
+        end
+        ju!(J, du, u, p, t) = (calls[1] += 1; copyto!(J, U))
+        jdu!(J, du, u, p, t) = (calls[2] += 1; copyto!(J, D))
+        f = SciMLBase.DAEFunction{true}(
+            res!; jac_u = ju!, jac_du = jdu!, jac_prototype = copy(U)
+        )
+        prob = SciMLBase.DAEProblem(f, zero(v), zero(v), (0.0, 0.1))
+        alg = DNordsieckBDF(linsolve = QRFactorization())
+        integ = init(prob, alg; dt = 0.001, initializealg = SciMLBase.NoInit())
+        function refresh!(dt, new_jac)
+            integ.dt = dt
+            return OrdinaryDiffEqDifferentiation.update_W!(
+                integ, integ.cache, dt, false, (new_jac, true)
+            )
+        end
+        refresh!(0.001, true)
+        cache = integ.cache.nlsolver.cache
+        W = cache.W
+        rows, cols, vals = W.rowPtr, W.colVal, nonzeros(W)
+        nw = integ.stats.nw
+        for dt in (0.002, 0.004)
+            bytes = CUDA.@allocated refresh!(dt, false)
+            @test bytes < sizeof(vals)
+            @test (W.rowPtr, W.colVal, nonzeros(W)) === (rows, cols, vals)
+            @test Array(rows) == Array(U.rowPtr) && Array(cols) == Array(U.colVal)
+            @test Array(W * v) == (A + inv(dt) * B) * ones(n)
+        end
+        @test calls == [1, 1] && integ.stats.nw == nw + 2
+        @test Array(nonzeros(cache.J)) == Array(nonzeros(U))
+        @test Array(nonzeros(cache.dae_jacobians.J_du)) == Array(nonzeros(D))
+    end
+end
+
+@testset "A single CSR worker cannot serialize a dense constraint row" begin
+    # Launch just the first row worker. Continuations must own the rest
+    # of this row, regardless of the relative speed of the GPU running CI.
+    ext = Base.get_extension(OrdinaryDiffEqDifferentiation, :OrdinaryDiffEqDifferentiationCUDAExt)
+    n = 257
+    U = CuSparseMatrixCSR(sparse(ones(Int, n), 1:n, ones(n), n, n))
+    D = CuSparseMatrixCSR(sparse([1], [1], [1.0], n, n))
+    W = copy(U)
+    fill!(nonzeros(W), 0.0)
+    missing = CUDA.zeros(Int32, 1)
+    CUDA.@cuda threads = 1 blocks = 1 ext._fill_rows!(
+        missing, ext._csr_data(W), ext._csr_data(D), 1.0, ext._csr_data(U), Val(true)
+    )
+    @test 0 < count(!iszero, Array(nonzeros(W))) < n
+end

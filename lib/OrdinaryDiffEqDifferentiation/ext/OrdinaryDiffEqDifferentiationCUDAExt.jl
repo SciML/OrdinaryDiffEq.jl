@@ -68,22 +68,68 @@ function _try_matching!(W, M, shift, J)
     return true
 end
 
+# Bound the serial work even when a constraint couples an entire row.
+# Short rows need only their row worker. Long rows split at aligned tile
+# boundaries, where a second set of workers picks up the merge.
+const ROW_TILE = 32i32
+
+@inline function _lower_bound(cols, lo, hi, key)
+    while lo < hi
+        mid = lo + ((hi - lo) >>> 1)
+        if @inbounds cols[mid] < key
+            lo = mid + 1i32
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+# Half-open column intervals assign every source slot to exactly one tile.
+# The two outer intervals also catch columns missing at either end of W.
+@inline function _slice_row(ptr, cols, i, wc, start, stop, left, right)
+    @inbounds begin
+        lo, hi = ptr[i], ptr[i + 1]
+        a = left ? _lower_bound(cols, lo, hi, wc[start]) : lo
+        b = right ? _lower_bound(cols, lo, hi, wc[stop]) : hi
+    end
+    return a, b
+end
+
 function _fill_rows!(missing, W, M, shift, J, ::Val{dae}) where {dae}
-    i = (CUDA.blockIdx().x - 1i32) * CUDA.blockDim().x + CUDA.threadIdx().x
+    worker = (CUDA.blockIdx().x - 1i32) * CUDA.blockDim().x + CUDA.threadIdx().x
     wr, wc, wv = W
     jr, jc, jv = J
-    i >= length(wr) && return
     @inbounds begin
-        q, qend = jr[i], jr[i + 1]
+        if worker < length(wr)
+            i = worker
+            start = wr[i]
+        else
+            # One potential continuation per tile boundary in the value buffer.
+            start = (worker - (length(wr) - 1)) * ROW_TILE + 1
+            start > length(wc) && return
+            i = _lower_bound(wr, 1, length(wr), start + 1) - 1
+            (start == wr[i] || wr[i + 1] - wr[i] <= ROW_TILE) && return
+        end
+        stop = wr[i + 1]
+        if stop - wr[i] > ROW_TILE
+            stop = min(stop, ((start - 1) ÷ ROW_TILE + 1) * ROW_TILE + 1)
+        end
+        left, right = start > wr[i], stop < wr[i + 1]
+        q, qend = _slice_row(jr, jc, i, wc, start, stop, left, right)
         if M isa Tuple
             mr, mc, mv = M
-            r, rend = mr[i], mr[i + 1]
+            r, rend = _slice_row(mr, mc, i, wc, start, stop, left, right)
         else
             a = M isa Number ? M : M[i]
-            found = iszero(a)
+            found = iszero(a) || (left && i < wc[start]) || (right && i >= wc[stop])
         end
-        for p in wr[i]:(wr[i + 1] - 1i32)
+        for p in start:(stop - 1)
             j = wc[p]
+            if (left || right) && p > wr[i] && wc[p - 1] >= j
+                CUDA.@atomic missing[1] |= 1i32
+                return
+            end
             v = zero(eltype(jv))
             has_j = q < qend && jc[q] == j
             if has_j
@@ -114,9 +160,10 @@ end
 function _fill_csr!(W, M, shift, J, dae)
     n = size(W, 1)
     iszero(n) && return true
+    workers = n + max(0, length(nonzeros(W)) - 1) ÷ ROW_TILE
     missing = CUDA.zeros(Int32, 1)
-    threads = min(n, 256)
-    CUDA.@cuda threads = threads blocks = cld(n, threads) _fill_rows!(
+    threads = min(workers, 256)
+    CUDA.@cuda threads = threads blocks = cld(workers, threads) _fill_rows!(
         missing, _csr_data(W), M, shift, _csr_data(J), dae
     )
     return iszero(only(Array(missing)))
