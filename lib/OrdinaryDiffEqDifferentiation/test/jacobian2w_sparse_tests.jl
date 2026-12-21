@@ -1,4 +1,5 @@
 using OrdinaryDiffEqDifferentiation
+using OrdinaryDiffEqDifferentiation: jacobian2W!
 using LinearAlgebra
 using SparseArrays
 using Test
@@ -90,11 +91,11 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(Wpartial, I, dtgamma, Jpartial)
             Wowned = copy(Jshared)
             OrdinaryDiffEqDifferentiation.jacobian2W!(Wowned, mm, dtgamma, Jshared)
             @test Matrix(Wowned) == expected
-            @test SparseArrays.getcolptr(Jshared) == SparseArrays.getcolptr(original)
+            @test all(j -> nzrange(Jshared, j) == nzrange(original, j), 1:2)
             @test rowvals(Jshared) == rowvals(original)
             @test nonzeros(Jshared) == nonzeros(original)
             Wshared = SparseMatrixCSC(
-                2, 2, copy(SparseArrays.getcolptr(Jshared)), copy(rowvals(Jshared)),
+                2, 2, [1, first(nzrange(Jshared, 2)), nnz(Jshared) + 1], copy(rowvals(Jshared)),
                 nonzeros(Jshared)
             )
             expected = Matrix(Jshared) - mm / dtgamma
@@ -114,7 +115,7 @@ OrdinaryDiffEqDifferentiation.jacobian2W!(
 @test Matrix(Wdiag) ≈ Matrix(Jdiag) - invdtgamma * Diagonal([2.0, 0.0])
 @test nnz(Wdiag) == nnz(Jdiag)
 
-# A mass matrix that is neither scalar nor Diagonal keeps the broadcast path.
+# A sparse mass matrix may couple different variables.
 Mfull = sparse([1.0 0.1; 0.0 1.0])
 Wfull = similar(J)
 fill!(nonzeros(Wfull), 0)
@@ -211,6 +212,90 @@ end
         OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.25, J)
         @test Matrix(W) == Matrix(J) - 4 * M
         @test rowvals(W) == [1, 2, 1, 3, 3]
-        @test SparseArrays.getcolptr(W) == [1, 3, 5, 6]
+        @test [nzrange(W, j) for j in 1:3] == [1:2, 3:4, 5:5]
+    end
+end
+
+@testset "Sparse mass matrix retains the union of all three patterns" begin
+    W = sparse(Int32[3, 1], Int32[1, 2], [9.0, 9.0], 3, 3)
+    J = sparse([1, 3, 2], [1, 2, 3], [4.0, 0.0, 2.0], 3, 3)
+    M = sparse([1, 2, 2], [1, 1, 3], [1.0, 0.0, 0.5], 3, 3)
+    for v in (0.0, 1.0, -2.0, 0.0)
+        M[2, 1] = v
+        J[3, 2] = v
+        OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.25, J)
+        @test Matrix(W) == Matrix(J) - 4 * Matrix(M)
+        @test rowvals(W) == [1, 2, 3, 1, 3, 2]
+        @test [nzrange(W, j) for j in 1:3] == [1:3, 4:5, 6:6]
+    end
+    # Move an entry without changing the number of stored entries.
+    M = sparse([1, 2, 1], [1, 1, 3], [1.0, 3.0, 0.5], 3, 3)
+    OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.25, J)
+    @test Matrix(W) == Matrix(J) - 4 * Matrix(M)
+    @test rowvals(W) == [1, 2, 3, 1, 3, 1, 2]
+    @test [nzrange(W, j) for j in 1:3] == [1:3, 4:5, 6:7]
+end
+
+@testset "Matched and aliased sparse mass matrices" begin
+    for T in (Float32, Float64, BigFloat)
+        M = sparse([1, 2], [1, 1], T[1, 2], 2, 2)
+        J = 2 * M
+        W = copy(J)
+        OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, T(0.5), J)
+        @test iszero(W)
+        @test nnz(W) == 2
+        for dest in (:M, :J)
+            A = copy(M)
+            B = sparse([1, 1], [1, 2], T[3, 4], 2, 2)
+            W = dest == :M ? A : B
+            expected = Matrix(B) - 2 * Matrix(A)
+            OrdinaryDiffEqDifferentiation.jacobian2W!(W, A, T(0.5), B)
+            @test Matrix(W) == expected
+            @test nnz(W) == 3
+        end
+    end
+    M = spdiagm([1.0, 2.0])
+    W = copy(M)
+    @test_throws DimensionMismatch OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W, spzeros(3, 3), 0.25, M
+    )
+    OrdinaryDiffEqDifferentiation.jacobian2W!(W, M, 0.0, M)
+    @test isequal(Matrix(W), muladd.(-Matrix(M), Inf, Matrix(M)))
+end
+
+@testset "Distinct sparse inputs sharing W storage" begin
+    for shared in (:diagonal, :jacobian, :mass)
+        buf = [1.0 2.0]
+        W = SparseMatrixCSC(2, 2, [1, 2, 3], [1, 2], vec(buf))
+        J = SparseMatrixCSC(
+            2, 2, [1, 3, 3], [1, 2], shared === :jacobian ? vec(buf) : [1.0, 2.0]
+        )
+        M = if shared === :mass
+            SparseMatrixCSC(2, 2, [1, 2, 3], [1, 2], vec(buf))
+        else
+            Diagonal(shared === :diagonal ? vec(buf) : [1.0, 2.0])
+        end
+        expected = Matrix(J) - 4 * Matrix(M)
+        jacobian2W!(W, M, 0.25, J)
+        @test Matrix(W) == expected
+        b = [3.0, 6.0]
+        @test expected * (W \ b) ≈ b
+    end
+end
+
+@testset "Widen before converting a value that still needs a summand" begin
+    for (T, x) in ((Int, 0.5), (Float64, 0.5im))
+        J = sparse([3.0 2.0; 0.0 1 + x])
+        M = Diagonal([1.0, x])
+        for A in (M, sparse(M))
+            W = spdiagm(ones(T, 2))
+            jacobian2W!(W, A, 1.0, J)
+            @test Matrix(W) == [2 2; 0 1]
+            if A isa SparseMatrixCSC
+                W = spdiagm(ones(T, 2))
+                jacobian2W!(W, J, 1.0, A)
+                @test Matrix(W) == [-2 -2; 0 -1]
+            end
+        end
     end
 end
