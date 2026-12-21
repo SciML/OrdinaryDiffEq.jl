@@ -217,14 +217,9 @@ end
 function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
         W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
     )::Nothing
-    if axes(W) == axes(J_u) == axes(J_du) && _same_csc_pattern(W, J_u, J_du) &&
+    if axes(W) == axes(J_u) == axes(J_du) &&
             iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u))))
-        # A fixed Jacobian prototype can store zeros needed at later steps.
-        vals, u, du = nonzeros(W), nonzeros(J_u), nonzeros(J_du)
-        @inbounds @simd for i in eachindex(vals, u, du)
-            vals[i] = muladd(cj, du[i], u[i])
-        end
-        return nothing
+        return _assemble_sparse_W!(W, J_du, cj, J_u, _add_partial)
     end
     return invoke(
         OrdinaryDiffEqDifferentiation.dae_jacobian2W!,
@@ -258,7 +253,7 @@ end
 
 # Merge each column of J into the existing slots of W. Return false if the
 # pattern must grow. Values already written will be recomputed after widening.
-function _fill_sparse_W!(W, d::AbstractVector, invdtgamma, J)
+function _fill_sparse_W!(W, d::AbstractVector, invdtgamma, J, _)
     wr, wv = rowvals(W), nonzeros(W)
     jr, jv = rowvals(J), nonzeros(J)
     @inbounds for j in axes(W, 2)
@@ -284,16 +279,13 @@ function _fill_sparse_W!(W, d::AbstractVector, invdtgamma, J)
     return true
 end
 
-function _fill_sparse_W!(W, M::SparseMatrixCSC, invdtgamma, J)
+_subtract_mass(a, shift, v) = muladd(-a, shift, v)
+_add_partial(a, shift, v) = muladd(shift, a, v)
+
+function _fill_sparse_W!(W, M::SparseMatrixCSC, shift, J, combine)
     wr, wv = rowvals(W), nonzeros(W)
     jr, jv = rowvals(J), nonzeros(J)
     mr, mv = rowvals(M), nonzeros(M)
-    if _same_csc_pattern(W, M, J)
-        @inbounds @simd for p in eachindex(wv, mv, jv)
-            wv[p] = muladd(-mv[p], invdtgamma, jv[p])
-        end
-        return true
-    end
     @inbounds for j in axes(W, 2)
         jc, mc = nzrange(J, j), nzrange(M, j)
         q, r = first(jc), first(mc)
@@ -301,29 +293,36 @@ function _fill_sparse_W!(W, M::SparseMatrixCSC, invdtgamma, J)
             i = wr[p]
             q <= last(jc) && jr[q] < i && return false
             r <= last(mc) && mr[r] < i && return false
-            if q <= last(jc) && jr[q] == i
+            has_j = q <= last(jc) && jr[q] == i
+            if has_j
                 v = jv[q]
                 q += 1
             else
                 v = zero(eltype(J))
             end
             if r <= last(mc) && mr[r] == i
-                a = -mv[r]
+                wv[p] = combine(mv[r], shift, v)
                 r += 1
+            elseif combine === _add_partial
+                # Drop couplings absent from both current DAE partials.
+                has_j || return false
+                wv[p] = combine(zero(eltype(M)), shift, v)
             else
-                a = zero(-zero(eltype(M)))
+                # Off-pattern entries of -M are positive zero.
+                wv[p] = muladd(zero(-zero(eltype(M))), shift, v)
             end
-            wv[p] = muladd(a, invdtgamma, v)
         end
         q > last(jc) && r > last(mc) || return false
     end
     return true
 end
 
-# Rebuild only on a miss. Stored zeros in any CSC input are structural.
-function _widen_sparse_W(W, M, J)
+# Keep the current union of the two partials for DAEs. The mass-matrix
+# path also preserves extra prototype entries in W.
+function _rebuild_sparse_W(W, M, J, combine)
     rows, cols = Int[], Int[]
-    matrices = M isa SparseMatrixCSC ? (W, J, M) : (W, J)
+    matrices = combine === _add_partial ? (J, M) :
+        M isa SparseMatrixCSC ? (W, J, M) : (W, J)
     for A in matrices, j in axes(A, 2), p in nzrange(A, j)
         push!(rows, rowvals(A)[p])
         push!(cols, j)
@@ -360,6 +359,21 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
             Tuple{AbstractMatrix, Any, Number, AbstractMatrix}, W, mass_matrix, dtgamma, J
         )
     end
+    return _assemble_sparse_W!(W, mass_matrix, invdtgamma, J, _subtract_mass)
+end
+
+function _assemble_sparse_W!(W, mass_matrix, shift, J, combine)
+    # Combined DAE Jacobian extraction writes back into J. Identical layouts
+    # read each slot once and cannot require a retry, even in this case.
+    if mass_matrix isa SparseMatrixCSC && _same_csc_pattern(W, mass_matrix, J)
+        wv, mv, jv = nonzeros(W), nonzeros(mass_matrix), nonzeros(J)
+        mv !== wv && _overlap(wv, mv) && (mv = copy(mv))
+        jv !== wv && _overlap(wv, jv) && (jv = copy(jv))
+        @inbounds @simd for p in eachindex(wv, mv, jv)
+            wv[p] = combine(mv[p], shift, jv[p])
+        end
+        return nothing
+    end
     # A retry after widening must see both original inputs. A diagonal may
     # also be a view into W.
     M = if mass_matrix isa Diagonal
@@ -369,10 +383,11 @@ function OrdinaryDiffEqDifferentiation.jacobian2W!(
         _overlap(nonzeros(W), nonzeros(mass_matrix)) ? copy(mass_matrix) : mass_matrix
     end
     source = _overlap(nonzeros(W), nonzeros(J)) ? copy(J) : J
-    if !_fill_sparse_W!(W, M, invdtgamma, source)
-        widened = _widen_sparse_W(W, M, source)
-        _fill_sparse_W!(widened, M, invdtgamma, source)
-        copyto!(W, widened)
+    if !_fill_sparse_W!(W, M, shift, source, combine)
+        rebuilt = _rebuild_sparse_W(W, M, source, combine)
+        _fill_sparse_W!(rebuilt, M, shift, source, combine) ||
+            error("CSC union did not cover the input matrices")
+        copyto!(W, rebuilt)
     end
     return nothing
 end
