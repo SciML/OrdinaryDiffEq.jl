@@ -2,7 +2,7 @@ using Test
 using LineSearches: BackTracking
 using OrdinaryDiffEqBDF: DImplicitEuler
 using OrdinaryDiffEqNonlinearSolve: NLNewton
-using OrdinaryDiffEqSDIRK: ImplicitEuler, TRBDF2, ODEProblem, DAEProblem, solve
+using OrdinaryDiffEqSDIRK: ImplicitEuler, TRBDF2, ODEFunction, ODEProblem, DAEProblem, solve
 using SciMLBase: ReturnCode, successful_retcode
 
 @testset "Newton line search" begin
@@ -30,23 +30,20 @@ using SciMLBase: ReturnCode, successful_retcode
         @test abs(1 - u^2 / 2 - u / scale) <= 1.0e-3
     end
 
-    @testset "A better full trial is accepted" begin
-        f!(du, u, p, t) = (du[1] = 1)
-        prob = ODEProblem(f!, [0.0], (0.0, 1.0))
-        function search(ϕ, dϕ, ϕdϕ, initial_step, ϕ0, dϕ0)
-            step = initial_step / 2
-            merit = ϕ(step)
-            ϕ(initial_step)
-            return step, merit
-        end
-
-        sol = solve(
-            prob, ImplicitEuler(; nlsolve = NLNewton(; relax = search, max_iter = 4));
-            dt = 1.0, adaptive = false
+    @testset "Armijo search keeps its accepted step" begin
+        R(x) = 1 - x + x^2 * (2 - 5.8x + 3.6x^2)
+        f!(du, u, p, t) = (du[1] = only(u) + R(only(u)); nothing)
+        jac!(J, u, p, t) = (
+            J[1, 1] = 1 + (only(u) - 1) *
+                (14.4only(u)^2 - 3only(u) + 1); nothing
         )
+        prob = ODEProblem(ODEFunction(f!; jac = jac!), [0.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NLNewton(relax = BackTracking(c_1 = 0.9), always_new = true)
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-10, reltol = 0.0)
         @test successful_retcode(sol)
-        @test sol.t[end] == 1.0
-        @test only(sol.u[end]) ≈ 1.0
+        @test abs(R(only(sol.u[end]))) < 1.0e-9
     end
 
     @testset "Custom step with tied trial merits (return_merit = $return_merit)" for return_merit in (true, false)

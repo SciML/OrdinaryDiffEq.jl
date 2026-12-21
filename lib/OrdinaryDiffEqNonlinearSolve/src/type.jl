@@ -161,10 +161,8 @@ possible) to solve `g(z) = 0`.
     `(step_size, merit)`. Here `ϕ` gives the scaled residual norm and `α0` is the full
     step factor. When `merit` is a real number without a resolvable decrease below
     `ϕ0`, or is nonfinite, the full step `α0` is used to avoid false convergence.
-    Otherwise a finite full trial already evaluated by the search replaces the
-    selected trial only if its merit is strictly lower. Equal merits preserve the
-    selected step. Return `nothing` as the merit to use the step selected by the
-    search.
+    Otherwise the step selected by the search is used. Return `nothing` as the merit
+    to use the step selected by the search.
   - `nonstructural_zeros`: policy for stored zeros in sparse Newton solves. Use
     `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
   - `predictor`: optional callable seeding each stage solve, `predictor(uprev, p, t, dt)`

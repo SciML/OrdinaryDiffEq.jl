@@ -1113,13 +1113,9 @@ function relax!(
         α0 = one(eltype(ustep))
         local z0 = @.. atmp = nlsolver.z - dz * zero(α0)
         ϕ0 = resid(z0)
-        full_merit = Ref{Union{Nothing, typeof(ϕ0)}}(nothing)
         function ϕ(α)
             local z = @.. atmp = nlsolver.z - dz * α
             trial_merit = resid(z)
-            if α == α0
-                full_merit[] = trial_merit
-            end
             return trial_merit
         end
         function dϕ(α)
@@ -1138,15 +1134,8 @@ function relax!(
         # it near the root, where the probe moves `z` by less than its rounding error.
         step_size, merit = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
         # A vanishing step without a resolvable decrease can look converged.
-        if merit isa Real
-            if !(merit < (1 - sqrt(eps(one(ϕ0)))) * ϕ0)
-                step_size = α0
-            else
-                full = full_merit[]
-                if full isa Real && isfinite(full) && full < merit
-                    step_size = α0
-                end
-            end
+        if merit isa Real && !(merit < (1 - sqrt(eps(one(ϕ0)))) * ϕ0)
+            step_size = α0
         end
         @.. dz = dz * step_size
 
