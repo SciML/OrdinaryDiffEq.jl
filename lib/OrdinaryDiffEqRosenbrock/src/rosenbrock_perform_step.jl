@@ -85,10 +85,7 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(
-            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            mass_matrix, factorization_workspace = cache.linsolve.A
-        )
+        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
     _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 
@@ -202,10 +199,7 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(
-            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            mass_matrix, factorization_workspace = cache.linsolve.A
-        )
+        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
     _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 
@@ -816,10 +810,7 @@ end
     if repeat_step || !new_W
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
     else
-        linres = dolinsolve(
-            integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp),
-            mass_matrix, factorization_workspace = cache.linsolve.A
-        )
+        linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
     _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 

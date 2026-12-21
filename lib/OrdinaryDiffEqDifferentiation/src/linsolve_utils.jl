@@ -37,7 +37,7 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
 end
 
 """
-    dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …, mass_matrix = nothing, factorization_workspace = nothing) -> linres
+    dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …) -> linres
 
 Solve the linear system with the LinearSolve.jl cache `linsolve`, optionally
 resetting its matrix `A`, unknown `linu`, right-hand side `b`, and tolerance
@@ -46,67 +46,30 @@ algorithm; callers holding a cache that stores it (e.g. `cache.alg`) should
 pass it so the call stays a static dispatch. Charges `stats.nf` for the
 Jacobian-vector products the solve applied (see `drain_jvp_count!`) and
 returns the LinearSolve result.
-
-For a sparse LU solve with a diagonal `mass_matrix`, callers may pass privately
-owned CSC storage as `factorization_workspace`. The solve uses that storage
-for the compact factorization input when its dimensions match `A` and the
-zero policy is `NonstructuralZeros.Auto`. Explicit policies receive the full
-stored pattern and control reduction in LinearSolve. Wrapped caches also
-receive the full pattern, as do unchecked sparse LU solvers that already
-reduce the matrix in LinearSolve and reuse symbolic analysis.
 """
 function dolinsolve(
         integrator, linsolve;
         alg = integrator === nothing ? nothing : unwrap_alg(integrator, true),
         A = nothing, linu = nothing, b = nothing,
-        reltol = integrator === nothing ? nothing : integrator.opts.reltol,
-        mass_matrix = nothing, factorization_workspace = nothing
+        reltol = integrator === nothing ? nothing : integrator.opts.reltol
     )
     b !== nothing && (linsolve.b = b)
     linu !== nothing && (linsolve.u = linu)
-    return _dolinsolve(alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
+    return _dolinsolve(alg, integrator, linsolve, A, reltol)
 end
 
-_factorization_matrix(A, workspace, alg, mass_matrix) = (A, false)
-
-# A wrapper can ignore a one-shot symbolic refresh. A second reduction can
-# also change the factor pattern without changing our compact workspace.
-function _can_compact_lu(cache)
-    cache isa LinearSolve.LinearCache || return false
-    cache.assumptions.nonstructural_zeros == LinearSolve.NonstructuralZeros.Auto || return false
-    alg = cache.alg
-    if alg isa Union{LinearSolve.KLUFactorization, LinearSolve.UMFPACKFactorization} &&
-            alg.reuse_symbolic && !alg.check_pattern
-        reduction = cache.sparse_reduction
-        return isnothing(reduction) || !reduction.active
-    end
-    return true
-end
-
-function _dolinsolve(_alg, integrator, linsolve, A, reltol, mass_matrix, factorization_workspace)
-    default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
-    refresh_symbolic = false
+function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     if !isnothing(A)
         if integrator isa DEIntegrator
             (; u, p, t) = integrator
             du = hasproperty(integrator, :du) ? integrator.du : nothing
             linsolve.p = (du, u, p, t)
         end
-        factorization_A = A
-        if mass_matrix isa Diagonal && is_sparse_csc(A) && _can_compact_lu(linsolve)
-            factorization_A, refresh_symbolic = _factorization_matrix(
-                A, factorization_workspace, default_algorithm ? nothing : linsolve.alg, mass_matrix
-            )
-        end
-        LinearSolve.reinit!(linsolve; A = factorization_A)
+        LinearSolve.reinit!(linsolve; A)
     end
 
     set_linear_reltol!(linsolve, reltol; default_algorithm = true)
-    linres = if refresh_symbolic
-        solve!(linsolve, SciMLBase.remake(linsolve.alg; reuse_symbolic = false))
-    else
-        solve!(linsolve)
-    end
+    linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
     drain_jvp_count!(integrator, _alg, linsolve.A)
