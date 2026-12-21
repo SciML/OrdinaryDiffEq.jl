@@ -4,7 +4,7 @@ using OrdinaryDiffEqDifferentiation
 import ADTypes
 import DifferentiationInterface as DI
 import OrdinaryDiffEqCore: alg_autodiff
-import SparseArrays
+import LinearAlgebra: Diagonal
 import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix
 
 # Override the sparse checking functions
@@ -250,6 +250,74 @@ function OrdinaryDiffEqDifferentiation._update_sparse_diagonal!(
         end
     end
     return true
+end
+
+# Merge each column of J into the existing slots of W. Return false if the
+# pattern must grow. Values already written will be recomputed after widening.
+function _fill_diagonal_W!(W, d, invdtgamma, J)
+    wr, wv = rowvals(W), nonzeros(W)
+    jr, jv = rowvals(J), nonzeros(J)
+    @inbounds for j in axes(W, 2)
+        a = -d[j]
+        found = iszero(a)
+        col = nzrange(J, j)
+        q = first(col)
+        for p in nzrange(W, j)
+            i = wr[p]
+            if q <= last(col) && jr[q] == i
+                v = jv[q]
+                q += 1
+            else
+                v = zero(eltype(J))
+            end
+            found |= i == j
+            wv[p] = muladd(i == j ? a : zero(a), invdtgamma, v)
+        end
+        found && q > last(col) || return false
+    end
+    return true
+end
+
+# Only build a new pattern when a slot is missing. Include stored zeros in
+# both matrices, even when the new value at that position cancels.
+function _widen_diagonal_W(W, d, J)
+    rows, cols = Int[], Int[]
+    for A in (W, J), j in axes(A, 2), p in nzrange(A, j)
+        push!(rows, rowvals(A)[p])
+        push!(cols, j)
+    end
+    for j in eachindex(d)
+        iszero(d[j]) && continue
+        push!(rows, j)
+        push!(cols, j)
+    end
+    return spzeros(eltype(W), rows, cols, size(W)...)
+end
+
+function OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W::SparseMatrixCSC, mass_matrix::Diagonal, dtgamma::Number, J::SparseMatrixCSC
+    )::Nothing
+    invdtgamma = inv(dtgamma)
+    # Let the generic method report shape errors and handle implicit zeros
+    # when multiplying them by the shift can produce NaN.
+    if axes(W) != axes(J) || axes(W) != axes(mass_matrix) ||
+            !iszero(zero(invdtgamma) * invdtgamma)
+        return invoke(
+            OrdinaryDiffEqDifferentiation.jacobian2W!,
+            Tuple{AbstractMatrix, Any, Number, AbstractMatrix}, W, mass_matrix, dtgamma, J
+        )
+    end
+    # CSC values are vectors. A diagonal may also be a view into W, and
+    # a retry after widening must still see both original inputs.
+    d = parent(mass_matrix)
+    diagonal = d isa Vector && d !== nonzeros(W) ? d : copy(d)
+    source = nonzeros(W) === nonzeros(J) ? copy(J) : J
+    if !_fill_diagonal_W!(W, diagonal, invdtgamma, source)
+        widened = _widen_diagonal_W(W, diagonal, source)
+        _fill_diagonal_W!(widened, diagonal, invdtgamma, source)
+        copyto!(W, widened)
+    end
+    return nothing
 end
 
 end
