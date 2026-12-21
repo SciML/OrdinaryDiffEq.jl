@@ -8,15 +8,23 @@
     """
     - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and Polyester to the active project, run `import FastBroadcast` and `using Polyester`, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
     """,
     """
     stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
     step_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    thread = Serial(),
     """
 )
 Base.@kwdef struct Euler{StageLimiter, StepLimiter} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
+    thread::Union{Serial, Threaded} = Serial()
+end
+
+Euler(stage_limiter!, step_limiter!) = Euler(stage_limiter!, step_limiter!, Serial())
+function Euler{S, L}(stage_limiter!, step_limiter!) where {S, L}
+    return Euler{S, L}(stage_limiter!, step_limiter!, Serial())
 end
 
 @doc generic_solver_docstring(
@@ -541,3 +549,24 @@ OrdinaryDiffEqCore.has_stage_limiter(
         PSRK4p7q6, RK4, RKM, RKO65, Ralston, Ralston4, SIR54, Stepanov5,
     },
 ) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:BS5}) = SciMLBase.ODEAlgSpec(
+        id = :bs5,
+        name = "BS5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DP5}) = SciMLBase.ODEAlgSpec(
+        id = :dp5,
+        name = "DP5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        dense = true,
+    )
+end

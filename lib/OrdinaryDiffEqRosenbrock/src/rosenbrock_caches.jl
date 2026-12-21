@@ -157,6 +157,8 @@ end
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -193,6 +195,8 @@ end
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -255,15 +259,21 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
-    algebraic_vars = f.mass_matrix === I ? nothing :
-        find_algebraic_vars_eqs(f.mass_matrix)[1]
+    mass_matrix = f.mass_matrix
+    algebraic_vars = if mass_matrix isa UniformScaling
+        # A nonzero UniformScaling has no algebraic variables; zero scaling
+        # makes every equation algebraic. Keep the mask type stable for inference.
+        fill(iszero(mass_matrix.λ), length(u))
+    else
+        find_algebraic_vars_eqs(mass_matrix)[1]
+    end
 
     return Rosenbrock23Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
         fsalfirst, fsallast, dT, J, W, tmp, atmp, weight, tab, tf, uf,
         linsolve_tmp,
         linsolve, jac_config, grad_config, reltol, alg, algebraic_vars, alg.step_limiter!,
@@ -325,7 +335,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -333,7 +343,8 @@ function alg_cache(
         find_algebraic_vars_eqs(f.mass_matrix)[1]
 
     return Rosenbrock32Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
+        fsalfirst, fsallast, dT, J, W,
         tmp, atmp, weight, tab, tf, uf, linsolve_tmp, linsolve, jac_config,
         grad_config, reltol, alg, algebraic_vars, alg.step_limiter!, alg.stage_limiter!,
         _make_jac_reuse_state(
@@ -577,7 +588,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -719,7 +730,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
