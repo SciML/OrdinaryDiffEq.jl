@@ -956,4 +956,64 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         autodiff = true,
         mass_matrix = true,
     )
+
+    SciMLBase.alg_spec(::Type{<:NordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :nordsieckbdf,
+        name = "NordsieckBDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DFBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dfbdf,
+        name = "DFBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DABDF2}) = SciMLBase.ODEAlgSpec(
+        id = :dabdf2,
+        name = "DABDF2",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :recommended,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DImplicitEuler}) = SciMLBase.ODEAlgSpec(
+        id = :dimpliciteuler,
+        name = "DImplicitEuler",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DNordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dnordsieckbdf,
+        name = "DNordsieckBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
 end
