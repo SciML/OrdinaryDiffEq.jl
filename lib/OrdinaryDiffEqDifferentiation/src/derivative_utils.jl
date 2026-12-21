@@ -761,7 +761,7 @@ function _uses_split_W(alg, f)
             !(f.mass_matrix isa Diagonal && _lhl_diagonal_mass())
         throw(
             ArgumentError(
-                "LHLFactorization requires a scalar mass matrix or a Diagonal supported by LinearSolve. Got $(typeof(f.mass_matrix))."
+                lazy"LHLFactorization requires a scalar mass matrix or a Diagonal supported by LinearSolve. Got $(typeof(f.mass_matrix))."
             )
         )
     end

@@ -73,7 +73,9 @@ end
 @testset "unsupported mass matrix is rejected" begin
     fm = ODEFunction((du, u, p, t) -> (du .= -u); mass_matrix = [1.0 0.1 0.0; 0.0 2.0 0.0; 0.0 0.0 3.0])
     mprob = ODEProblem(fm, ones(3), (0.0, 1.0))
-    @test_throws ArgumentError solve(mprob, NordsieckBDF(linsolve = LHLFactorization()))
+    alg = NordsieckBDF(linsolve = LHLFactorization())
+    @test_throws ArgumentError solve(mprob, alg)
+    @test_throws "Matrix{Float64}" solve(mprob, alg)
 end
 
 @testset "DAE Wfact_t gets a writable Newton matrix" begin
@@ -196,13 +198,15 @@ end
 end
 
 @testset "diagonal and index-1 mass matrices with LHL" begin
+    supports_diagonal = isdefined(LinearSolve, :supports_diagonal_mass_matrix) &&
+        LinearSolve.supports_diagonal_mass_matrix(LHLFactorization())
     for m in (2.0, 0.0)
         M = Diagonal([3.0, m])
         A = [-3.0 0.0; 1.0 -1.0 - m]
         f! = (du, u, p, t) -> mul!(du, A, u)
         prob = ODEProblem(ODEFunction(f!; mass_matrix = M), ones(2), (0.0, 1.0))
         alg = FBDF(linsolve = LHLFactorization())
-        if isdefined(LinearSolve, :supports_diagonal_mass_matrix)
+        if supports_diagonal
             sol = solve(prob, alg; dt = 1.0e-5, abstol = 1.0e-9, reltol = 1.0e-9)
             @test SciMLBase.successful_retcode(sol)
             @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
@@ -224,7 +228,7 @@ end
             c = it.cache.nlsolver.cache
             @test SciMLBase.successful_retcode(sol)
             @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
-            @test (c.W.J === c.J) == isdefined(LinearSolve, :supports_diagonal_mass_matrix)
+            @test (c.W.J === c.J) == supports_diagonal
             @test c.W * ones(2) ≈ (J - c.W_γdt * M) * ones(2)
             @test it.stats.nw > it.stats.njacs
         end
