@@ -872,6 +872,12 @@ end
     the derivative `du = zn[1]/h`, so the corrector solves
     `f((zn[1] + l[1]*acor)/h, ypred + acor, p, t) = 0` with leading coefficient
     `cj = l[1]/h` — the same role IDA's `cj` plays.
+
+    For in-place problems with a dense or fixed-pattern CSC Jacobian,
+    `linsolve = LinearSolve.LHLFactorization()` can reuse the reduction of
+    `∂f/∂u` across changes in `cj` when `∂f/∂du` is a scalar multiple of the
+    identity. Other derivative matrices use the assembled Newton matrix.
+    Large sparse blocks may still need a numeric LU factorization per shift.
     """,
     "DNordsieckBDF",
     "Fully Implicit Multistep Method",

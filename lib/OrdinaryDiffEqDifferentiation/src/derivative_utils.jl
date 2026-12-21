@@ -745,17 +745,17 @@ end
     _uses_split_W(alg, f) -> Bool
 
 Whether `alg`'s linear solver wants `W` left split as `J` and `gamma` (a `WOperator`)
-instead of assembled. True only for `LHLFactorization`, whose whole point is that a new
-`dtgamma` must not touch `J`, and only when the mass matrix is a multiple of `I` — a
-general one would need a Hessenberg–triangular reduction of the pencil, which is not
-implemented.
-
-Throws rather than degrading quietly on the combinations the reduction cannot serve.
+instead of assembled. For DAEs the Newton matrix is `J_u + cj * J_du`. The two
+partials become available at the first Jacobian evaluation, so the scalar-shift
+test is deferred until then.
 """
 function _uses_split_W(alg, f)
-    alg isa DAEAlgorithm && return false
     hasproperty(alg, :linsolve) || return false
     alg.linsolve isa LinearSolve.LHLFactorization || return false
+    if alg isa DAEAlgorithm
+        return f.jac_prototype isa Matrix || is_sparse_csc(f.jac_prototype) ||
+            (isnothing(f.jac_prototype) && !(alg_autodiff(alg) isa AutoSparse))
+    end
     if !_is_scalar_massmatrix(f.mass_matrix)
         throw(
             ArgumentError(
@@ -805,6 +805,53 @@ end
 # Do not use α/dtgamma: COEFFICIENT_MULTISTEP already puts /α in dtgamma.
 @inline dae_invγdt(nlsolver, integrator) = inv(nlsolver.γ * integrator.dt)
 @inline dae_cj(nlsolver, integrator) = nlsolver.α * dae_invγdt(nlsolver, integrator)
+
+function _dae_lhl_operator(J, u)
+    # A prototype only promises a pattern. Sparse LHL reads the values
+    # to select block kernels before the first Jacobian.
+    is_sparse_csc(J) && set_all_nzval!(J, zero(eltype(J)))
+    return WOperator{true}(zero(eltype(J)) * I, one(eltype(J)), J, _vec(u))
+end
+
+# LHL analyzes the stored CSC positions once. Keep a compact user partial
+# inside the declared union and reject new positions before reusing that plan.
+function _restore_lhl_pattern!(J, prototype)
+    if is_sparse_csc(J) && !ArrayInterface.same_sparsity_structure(J, prototype)
+        partial = copy(J)
+        copyto!(J, prototype)
+        set_all_nzval!(J, zero(eltype(J)))
+        dae_jacobian2W!(J, J, partial, one(eltype(J)))
+        ArrayInterface.same_sparsity_structure(J, prototype) ||
+            throw(DimensionMismatch("The DAE Jacobian exceeds the LHL jac_prototype pattern"))
+    end
+    return nothing
+end
+
+# Recheck the derivative partial only on a Jacobian refresh. A general
+# pencil needs separate assembly storage so a new cj can still read J_u.
+function _update_dae_lhl!(W, J_u, J_du, cj, new_jac, prototype)
+    λ = isempty(J_du) ? zero(eltype(J_du)) : J_du[1, 1]
+    if new_jac
+        _restore_lhl_pattern!(J_u, prototype)
+        if LinearAlgebra.isdiag(J_du) && all(i -> J_du[i, i] == λ, axes(J_du, 2))
+            W.J = J_u
+            mark_jacobian_updated!(W)
+        elseif W.J === J_u
+            W.J = similar(J_u)
+        end
+    end
+    if W.J === J_u
+        # Encode the shift directly with gamma = 1. This keeps cj exact
+        # even when inv(inv(cj)) would round to a different value.
+        W.mass_matrix = -(λ * cj) * I
+    else
+        W.mass_matrix = zero(eltype(J_u)) * I
+        dae_jacobian2W!(W.J, J_u, J_du, cj)
+        _restore_lhl_pattern!(W.J, prototype)
+        mark_jacobian_updated!(W)
+    end
+    return nothing
+end
 
 """
     dae_jacobian2W!(W, J_u, J_du, cj)
@@ -927,10 +974,9 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             # Update separated DAE Jacobian wrappers
             dae_jac = lcache.dae_jacobians
             if dae_jac !== nothing
-                # du at z=0 evaluation point: du = tmp * invγdt
-                du_pred = nlsolver.tmp .* invγdt
                 if dae_jac.uf_u !== nothing
-                    dae_jac.uf_u.du_fixed .= du_pred
+                    # du at z=0 evaluation point: du = tmp * invγdt
+                    dae_jac.uf_u.du_fixed .= nlsolver.tmp .* invγdt
                     dae_jac.uf_u.p = p
                     dae_jac.uf_u.t = t
                 end
@@ -944,7 +990,11 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
 
     # calculate W
-    if W isa WOperator
+    if isdae && W isa WOperator && _uses_split_W(alg, f)
+        J_du = lcache.dae_jacobians.J_du
+        new_jac && _calc_J_dae!(alg, integrator, J, J_du, lcache)
+        new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
+    elseif W isa WOperator
         if isnewton(nlsolver)
             # we will call `update_coefficients!` for u/p/t in NLNewton
             update_coefficients!(W; gamma = dtgamma)
@@ -1396,7 +1446,11 @@ function build_J_W(
         # kept split as the `J - M/dtgamma` a `WOperator` already represents.
         J = f.jac_prototype === nothing ? ArrayInterface.zeromatrix(u) :
             deepcopy(f.jac_prototype)
-        W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u))
+        W = if alg isa DAEAlgorithm
+            _dae_lhl_operator(J, u)
+        else
+            WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u))
+        end
     elseif IIP && f.jac_prototype !== nothing && concrete_jac(alg) === nothing &&
             (alg.linsolve === nothing || LinearSolve.needs_concrete_A(alg.linsolve))
 
@@ -1611,13 +1665,13 @@ function resize_J_W!(cache, integrator, i, alg = integrator.alg)
                     alg_autodiff(alg)
                 )
             end
-            cache.W = WOperator{SciMLBase.isinplace(integrator.sol.prob)}(
-                f.mass_matrix,
-                integrator.dt,
-                cache.J,
-                integrator.u,
-                cache.W.jacvec
-            )
+            cache.W = if alg isa DAEAlgorithm && _uses_split_W(alg, f)
+                _dae_lhl_operator(cache.J, integrator.u)
+            else
+                WOperator{SciMLBase.isinplace(integrator.sol.prob)}(
+                    f.mass_matrix, integrator.dt, cache.J, integrator.u, cache.W.jacvec
+                )
+            end
             cache.J = cache.W.J
         end
     else
