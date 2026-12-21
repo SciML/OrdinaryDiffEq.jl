@@ -643,92 +643,124 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
-_dabdf2_seed_basis(::Type{T}) where {T} = SciMLBase.value(T) === T ? nothing : T[]
+mutable struct DABDF2SeedHistory{U, T}
+    correction::Union{Nothing, U}
+    previous::T
+    older::T
+end
 
-# The scalar default norm is Euclidean on a dual's partials when its primal is
-# zero. Polarization gives the component along a unit tangent without assuming
-# a specific dual representation.
-function _dabdf2_project(x, basis, t)
-    primal = SciMLBase.value(x)
-    tangent = x - primal
-    for b in basis
-        scale = ODE_DEFAULT_NORM(tangent, t)
-        iszero(scale) && break
-        v = tangent / scale
-        coeff = (ODE_DEFAULT_NORM(v + b, t)^2 - ODE_DEFAULT_NORM(v - b, t)^2) / 4
-        tangent -= (scale * coeff) * b
+function _dabdf2_seed_history(u, dt)
+    T = eltype(u)
+    SciMLBase.value(T) === T && return nothing
+    weight = zero(inv(dt))
+    return DABDF2SeedHistory{typeof(u), typeof(weight)}(nothing, weight, weight)
+end
+
+_dabdf2_tangent(x) = x - SciMLBase.value(x)
+
+function _dabdf2_significant_correction(u, correction, t)
+    magnitude = ODE_DEFAULT_NORM(correction, t)
+    scale = max(one(magnitude), ODE_DEFAULT_NORM(u, t))
+    return magnitude > 8 * eps(scale) ? correction : zero(u)
+end
+
+function _dabdf2_user_jacobian(f, du, u, p, t, separated)
+    if SciMLBase.isinplace(f)
+        prototype = f.jac_prototype
+        J_u = prototype === nothing ? zeros(eltype(u), length(u), length(u)) :
+            fill!(similar(prototype, eltype(u)), zero(eltype(u)))
+        J_du = copy(J_u)
+        if separated
+            f.jac_u(J_u, du, u, p, t)
+            f.jac_du(J_du, du, u, p, t)
+        else
+            f.jac(J_u, du, u, p, zero(t), t)
+            f.jac(J_du, du, u, p, one(t), t)
+            J_du -= J_u
+        end
+    elseif separated
+        J_u = f.jac_u(du, u, p, t)
+        J_du = f.jac_du(du, u, p, t)
+    else
+        J_u = f.jac(du, u, p, zero(t), t)
+        J_du = f.jac(du, u, p, one(t), t) - J_u
     end
-    return primal + tangent
+    return J_u, J_du
+end
+
+function _dabdf2_seed_jacobian(integrator, r)
+    (; f, du, u, p, t, differential_vars) = integrator
+    separated = hasproperty(f, :jac_u) && f.jac_u !== nothing &&
+        hasproperty(f, :jac_du) && f.jac_du !== nothing
+    if SciMLBase.has_jac(f) || separated
+        J_u, J_du = _dabdf2_user_jacobian(f, du, u, p, t, separated)
+        mask = differential_vars isa Bool ? differential_vars : transpose(vec(differential_vars))
+        return ifelse.(mask, J_du, J_u)
+    end
+
+    x = ifelse.(differential_vars, du, u)
+    inplace = SciMLBase.isinplace(f)
+    function residual(x)
+        du_probe = ifelse.(differential_vars, x, du)
+        u_probe = ifelse.(differential_vars, u, x)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        if inplace
+            out = similar(r, eltype(x))
+            f(out, du_probe, u_probe, p, t)
+            return out
+        end
+        return f(du_probe, u_probe, p, t)
+    end
+    backend = dense_ad(alg_autodiff(integrator.alg))
+    return x isa Number ? DI.derivative(residual, backend, x) :
+        DI.jacobian(residual, backend, x)
 end
 
 function _dabdf2_init_seeds!(integrator, cache)
+    history = cache.seed_history
+    history === nothing && return nothing
+    history.correction = nothing
     (; f, du, u, p, t, differential_vars) = integrator
-    basis = cache.inconsistent_seeds
-    basis === nothing && return nothing
-    empty!(basis)
     if !integrator.opts.adaptive || differential_vars === nothing || all(differential_vars)
         return nothing
     end
-    if SciMLBase.isinplace(f)
-        r = cache.atmp
-        f(r, du, u, p, t)
-    else
-        r = f(du, u, p, t)
-    end
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    # differential_vars labels columns, not residual rows. Probe the dependence
-    # on du in a pure tangent direction, leaving the primal point unchanged.
-    δ = zero(eltype(u))
-    for ri in r
-        δ = ri - SciMLBase.value(ri)
-        !iszero(δ) && break
-    end
-    iszero(δ) && return nothing
-    δ /= ODE_DEFAULT_NORM(δ, t)
-    if SciMLBase.isinplace(f)
-        (; z, tmp) = cache.nlsolver
-        z .= du .+ δ
-        f(tmp, z, u, p, t)
-        probe = tmp
-    else
-        probe = f(du .+ δ, u, p, t)
-    end
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    depends_on_du(i) = !iszero(probe[i] - r[i])
-    ndiff = differential_vars isa Bool ? 0 : count(differential_vars)
-    separated = count(depends_on_du, eachindex(r)) == ndiff
 
-    # For coupled residual rows, use the full residual tangent space. Every
-    # consistent direction is orthogonal to it, even in a mixed seed chunk.
-    for i in eachindex(r)
-        separated && depends_on_du(i) && continue
-        tangent = r[i] - SciMLBase.value(r[i])
-        scale = ODE_DEFAULT_NORM(tangent, t)
-        iszero(scale) && continue
-        v = _dabdf2_project(tangent / scale, basis, t)
-        n = ODE_DEFAULT_NORM(v, t)
-        n > sqrt(eps(one(n))) && push!(basis, v / n)
+    inplace = SciMLBase.isinplace(f)
+    r = if inplace
+        f(cache.atmp, du, u, p, t)
+        cache.atmp
+    else
+        f(du, u, p, t)
     end
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    all(iszero ∘ _dabdf2_tangent, r) && return nothing
+
+    # Solving for (du on differential columns, u on algebraic columns) removes
+    # the derivative-dependent residual even when the equations mix both parts.
+    jac = SciMLBase.value.(_dabdf2_seed_jacobian(integrator, r))
+    integrator.stats.njacs += 1
+    if jac isa Number
+        iszero(jac) && return nothing
+        correction = _dabdf2_significant_correction(u, -_dabdf2_tangent(r) / jac, t)
+        iszero(correction) || (history.correction = correction)
+        return nothing
+    end
+
+    factor = lu!(convert(Matrix, jac); check = false)
+    issuccess(factor) || return nothing
+    correction = factor \ [-_dabdf2_tangent(ri) for ri in vec(r)]
+    state_correction = map(u, differential_vars, reshape(correction, size(u))) do ui, isdiff, ci
+        isdiff ? zero(ui) : _dabdf2_significant_correction(ui, ci, t)
+    end
+    all(iszero, state_correction) || (history.correction = state_correction)
     return nothing
 end
 
-function _dae_algebraic_primal_error_norm!(
-        integrator, atmp, basis = integrator.cache.inconsistent_seeds
-    )
-    (; t, differential_vars) = integrator
-    internalnorm = integrator.opts.internalnorm
-    # Only the Euler and first BDF2 derivatives use u₀. The last estimate
-    # containing either derivative is the one for step four, including retries.
-    if integrator.success_iter > 3 || basis === nothing || isempty(basis)
-        return internalnorm(atmp, t)
+function _dabdf2_start_seed_history!(history, dt)
+    if history !== nothing && history.correction !== nothing
+        history.previous = history.older = -inv(dt)
     end
-    project(x, isdiff) = isdiff ? x : _dabdf2_project(x, basis, t)
-    if atmp isa AbstractArray && ArrayInterface.ismutable(atmp)
-        atmp .= project.(atmp, differential_vars)
-    else
-        atmp = project.(atmp, differential_vars)
-    end
-    return internalnorm(atmp, t)
+    return nothing
 end
 
 function clear_qndf2_history!(integrator, cache)

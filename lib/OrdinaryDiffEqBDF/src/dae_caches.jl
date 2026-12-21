@@ -58,13 +58,13 @@ function alg_cache(
     return DImplicitEulerCache(u, uprev, uprev2, atmp, k₁, k₂, nlsolver)
 end
 
-@cache mutable struct DABDF2ConstantCache{N, dtType, rate_prototype, SeedBasis} <:
+@cache mutable struct DABDF2ConstantCache{N, dtType, rate_prototype, SeedHistory} <:
     OrdinaryDiffEqConstantCache
     nlsolver::N
     eulercache::DImplicitEulerConstantCache
     dtₙ₋₁::dtType
     fsalfirstprev::rate_prototype
-    inconsistent_seeds::SeedBasis
+    seed_history::SeedHistory
 end
 
 function alg_cache(
@@ -86,11 +86,11 @@ function alg_cache(
     fsalfirstprev = rate_prototype
 
     return DABDF2ConstantCache(
-        nlsolver, eulercache, dtₙ₋₁, fsalfirstprev, _dabdf2_seed_basis(eltype(u))
+        nlsolver, eulercache, dtₙ₋₁, fsalfirstprev, _dabdf2_seed_history(u, dt)
     )
 end
 
-@cache mutable struct DABDF2Cache{uType, rateType, uNoUnitsType, N, dtType, SeedBasis} <:
+@cache mutable struct DABDF2Cache{uType, rateType, uNoUnitsType, N, dtType, SeedHistory} <:
     DAEBDFMutableCache
     uₙ::uType
     uₙ₋₁::uType
@@ -101,7 +101,7 @@ end
     nlsolver::N
     eulercache::DImplicitEulerCache
     dtₙ₋₁::dtType
-    inconsistent_seeds::SeedBasis
+    seed_history::SeedHistory
 end
 
 function alg_cache(
@@ -131,7 +131,7 @@ function alg_cache(
 
     return DABDF2Cache(
         u, uprev, uprev2, fsalfirst, fsalfirstprev, atmp,
-        nlsolver, eulercache, dtₙ₋₁, _dabdf2_seed_basis(eltype(u))
+        nlsolver, eulercache, dtₙ₋₁, _dabdf2_seed_history(u, dt)
     )
 end
 

@@ -5,6 +5,7 @@ version = "2.5.0"
 
 [deps]
 FastBroadcast = "7034ab61-46d4-4ed7-9d0f-46aef9175898"
+DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 MuladdMacro = "46d2c3a1-f734-5fdb-9937-b9b9aeba4221"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -32,7 +33,6 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 DiffEqDevTools = "f3b72e0c-5b89-59e1-b016-84e28bfd966d"
 LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
-DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 ODEProblemLibrary = "fdc4e326-1af4-4b90-96e7-779fcce2daa5"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
@@ -72,7 +72,7 @@ OrdinaryDiffEqSDIRK = "2.9.1"
 TruncatedStacktraces = "1.4"
 SciMLBase = "3.46"
 SciMLOperators = "1.27"
-OrdinaryDiffEqCore = "4.21"
+OrdinaryDiffEqCore = "4.22"
 ArrayInterface = "7.28"
 Enzyme = "0.13.180"
 Preferences = "1.5.0"
@@ -92,4 +92,4 @@ SparseMatrixColorings = "0.4.23"
 StaticArrays = "1.9.18"
 
 [targets]
-test = ["DiffEqDevTools", "DifferentiationInterface", "ForwardDiff", "Random", "SafeTestsets", "StaticArrays", "Test", "ODEProblemLibrary", "NonlinearSolve", "OffsetArrays", "Enzyme", "LinearSolve", "Pkg", "SciMLTesting", "OrdinaryDiffEqRosenbrock", "SparseArrays", "SparseConnectivityTracer", "SparseMatrixColorings", "SciMLOperators"]
+test = ["DiffEqDevTools", "ForwardDiff", "Random", "SafeTestsets", "StaticArrays", "Test", "ODEProblemLibrary", "NonlinearSolve", "OffsetArrays", "Enzyme", "LinearSolve", "Pkg", "SciMLTesting", "OrdinaryDiffEqRosenbrock", "SparseArrays", "SparseConnectivityTracer", "SparseMatrixColorings", "SciMLOperators"]

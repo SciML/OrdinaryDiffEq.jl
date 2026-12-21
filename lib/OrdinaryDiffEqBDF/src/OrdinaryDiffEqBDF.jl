@@ -1,7 +1,7 @@
 module OrdinaryDiffEqBDF
 
 import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
-    alg_extrapolates,
+    alg_extrapolates, alg_autodiff,
     default_controller, IController,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqNewtonAdaptiveAlgorithm,
@@ -38,7 +38,8 @@ using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
-using LinearAlgebra: mul!, I, Diagonal
+using LinearAlgebra: mul!, I, Diagonal, lu!, issuccess
+import DifferentiationInterface as DI
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller
@@ -56,7 +57,7 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
-import ADTypes: AutoForwardDiff
+import ADTypes: AutoForwardDiff, dense_ad
 
 using Reexport: Reexport, @reexport
 import SciMLBase
