@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using NonlinearSolve: RobustMultiNewton, NewtonRaphson
+using NonlinearSolve: RobustMultiNewton, NewtonRaphson, TrustRegion
+using NonlinearSolveBase
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
 
@@ -40,4 +41,44 @@ single = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()))
         @test norm(ref.u[end] .- uexact) / norm(uexact) < 1.0e-4
         @test norm(sol.u[end] .- uexact) / norm(uexact) < 1.0e-4
     end
+end
+
+# An algorithm of another package may forward to a solver of this one. It has none of its fields.
+struct Forwarding{A} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+    inner::A
+end
+struct ForwardingCache{A, C} <: NonlinearSolveBase.AbstractNonlinearSolveCache
+    alg::A
+    inner::C
+end
+function Base.getproperty(cache::ForwardingCache, name::Symbol)
+    return name in (:alg, :inner) ? getfield(cache, name) : getproperty(cache.inner, name)
+end
+function Base.setproperty!(cache::ForwardingCache, name::Symbol, value)
+    return setproperty!(cache.inner, name, value)
+end
+function SciMLBase.__init(prob::NonlinearProblem, alg::Forwarding, args...; kwargs...)
+    return ForwardingCache(alg, init(prob, alg.inner, args...; kwargs...))
+end
+for f in (:step!, :reinit!)
+    @eval function NonlinearSolveBase.InternalAPI.$f(cache::ForwardingCache, args...; kwargs...)
+        return NonlinearSolveBase.InternalAPI.$f(cache.inner, args...; kwargs...)
+    end
+end
+for f in (:supports_deferred_residual, :refresh_residual!)
+    @eval NonlinearSolveBase.$f(cache::ForwardingCache) = NonlinearSolveBase.$f(cache.inner)
+end
+
+@testset "forwarding inner solver, $(nameof(typeof(inner.descent))), $(iip ? "in-place" : "out-of-place")" for
+    inner in (NewtonRaphson(), TrustRegion()), iip in (true, false)
+
+    f(u, p, t) = -u
+    f(du, u, p, t) = (du .= .-u; nothing)
+    sol = solve(
+        ODEProblem{iip}(f, ones(2), (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(Forwarding(inner)));
+        dt = 0.25, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ fill(1.25^-4, 2)
 end
