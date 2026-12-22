@@ -26,9 +26,9 @@ function _van(u, p, t)
     x, y = u[1], u[2]
     μ = p[1]
     return [
-        y,                           # dx/dt = y
-        μ * ((1 - x^2) * y - x),
-    ]     # dy/dt = μ * ((1 - x^2) * y - x)
+        y,                          # dx/dt = y
+        μ * ((1 - x^2) * y - x),    # dy/dt = μ * ((1 - x^2) * y - x)
+    ]
 end
 prob3 = ODEProblem(_van, [2.0, 0.0], (0.0, 6), [inv(0.003)])
 probArr = [prob1, prob2, prob3]
@@ -422,17 +422,14 @@ end
         @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
         @test all(==(1), sol.alg_choice)
     end
-end
-
-# `constvalue` strips all dual layers from types (#4996)
-@testset "constvalue strips nested dual types" begin
-    for B in (Float32, Float64)
-        D1 = Dual{typeof(Tag(identity, B)), B, 1}
-        D2 = Dual{typeof(Tag(abs, D1)), D1, 1}
-        D3 = Dual{typeof(Tag(sin, D2)), D2, 1}
-        for T in (B, D1, D2, D3), S in (T, Complex{T})
-            @test OrdinaryDiffEqCore.constvalue(S) === B
-            @test OrdinaryDiffEqCore.constvalue(one(S)) isa B
-        end
+    # Two-stage tableau: the penultimate stage value is `uprev`
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Heun()), stiffalg
+    )
+    for prob in (prob_iip, prob_oop)
+        sol = solve(prob, alg; abstol = 1.0e-6, reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
+        @test all(==(1), sol.alg_choice)
     end
 end

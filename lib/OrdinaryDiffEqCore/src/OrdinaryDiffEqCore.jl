@@ -234,17 +234,18 @@ recomputes/refactorizes `W` rather than reusing the existing one.
 """
 function get_new_W_γdt_cutoff end
 """
-    resize_J_W!(nlsolver, integrator, i)
+    resize_J_W!(cache, integrator, i)
 
-Resize the Jacobian and `W` matrices held by `nlsolver` to length `i` after the
-state size changes (e.g. from a `resize!` callback). No-op fallback.
+Resize the Jacobian and `W` matrices held by `cache` to length `i` after the state size changes (e.g. from a `resize!` callback).
+No-op fallback.
 """
 resize_J_W!(args...) = nothing
 """
     resize_nlsolver!(integrator, i)
+    resize_nlsolver!(integrator, cache, i)
 
-Resize the nonlinear solver's internal buffers to state length `i` after the state
-size changes. No-op fallback.
+Resize the nonlinear solver's internal buffers to state length `i` after the state size changes, for `integrator.cache` or the given sub-cache.
+No-op fallback.
 """
 resize_nlsolver!(args...) = nothing
 
@@ -475,6 +476,8 @@ include("precompilation_setup.jl")
             # Integrator step / cache / initialization hooks.
             :_ode_init, :_determine_initdt, :ode_determine_initdt, :_initialize_dae!,
             :find_algebraic_vars_eqs, :apply_step!, :reset_alg_dependent_opts!,
+            :mark_singular_stepfail!, :clear_singular_stepfail!,
+            :_singular_retry_overflows, :_step_reciprocal_overflows,
             :_is_identity_massmatrix, :_is_zero_massmatrix, :_diff_alg_vars,
             :handle_callback_modifiers!, :resolve_basic, :resolve_stage_step_limiters,
             :fix_dt_at_bounds!, :handle_tstop!, :initialize_d_discontinuities,

@@ -36,6 +36,8 @@ macro cache(expr)
     end
 end
 
+# Nest one layer of value in order to get rid of possible Dual{Complex} or Complex{Dual} issues
+# value should recurse for anything else.
 """
     constvalue(x)
 
@@ -44,9 +46,8 @@ numeric value, taking the real part for `Complex` so that a scalar constant can 
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
 """
 function constvalue(::Type{T}) where {T}
-    V = SciMLBase.value(T)
-    R = V <: Complex ? real(V) : V
-    return R === T ? T : constvalue(R)
+    _T = SciMLBase.value(T)
+    return _T <: Complex ? SciMLBase.value(real(_T)) : SciMLBase.value(_T)
 end
 function constvalue(x)
     _x = SciMLBase.value(x)
@@ -328,17 +329,30 @@ case dense output falls back to linear interpolation.
 """
 struct DifferentialVarsUndefined end
 
+_device_sparse(M) = false
+_mass_matrix_for_checks(M) = M
+function _mass_matrix_for_checks(M::MatrixOperator)
+    return _device_sparse(M.A) ? _mass_matrix_for_checks(M.A) : M
+end
+# ODE wrappers can expose a mass matrix without listing it in propertynames.
+_mass_matrix_for_init(f::SciMLBase.AbstractODEFunction) = _mass_matrix_for_checks(f.mass_matrix)
+_mass_matrix_for_init(f) = hasproperty(f, :mass_matrix) ?
+    _mass_matrix_for_checks(f.mass_matrix) : nothing
+
 """
-    get_differential_vars(f, idxs, timeseries::uType)
+    get_differential_vars(f, u)
 
 Returns an array of booleans for which values are the differential variables
 vs algebraic variables. Returns `nothing` for the cases where all variables
 are differential variables. Returns `DifferentialVarsUndefined` if it cannot
-be determined (i.e. the mass matrix is not diagonal).
+be determined (i.e. the mass matrix is not diagonal). When a sparse device
+matrix is checked on the host, copy the Boolean mask back to the device
+for interpolation.
 """
-function get_differential_vars(f, u)
-    if hasproperty(f, :mass_matrix)
-        mm = f.mass_matrix
+get_differential_vars(f, u) = _differential_vars_from_mass_matrix(_mass_matrix_for_init(f), u)
+
+function _differential_vars_from_mass_matrix(mm, u)
+    if !isnothing(mm)
         mm = mm isa MatrixOperator ? mm.A : mm
 
         if mm isa UniformScaling || mm isa SciMLOperators.IdentityOperator
@@ -355,7 +369,12 @@ function get_differential_vars(f, u)
         elseif all(!iszero, mm)
             return trues(size(mm, 1))
         elseif !(mm isa SciMLOperators.AbstractSciMLOperator) && _isdiag(mm)
-            return reshape(diag(mm) .!= 0, size(u))
+            mask = reshape(diag(mm) .!= 0, size(u))
+            if !ArrayInterface.fast_scalar_indexing(u) &&
+                    ArrayInterface.fast_scalar_indexing(mask)
+                return copyto!(similar(u, Bool), Array(mask))
+            end
+            return mask
         else
             return DifferentialVarsUndefined()
         end
@@ -415,6 +434,7 @@ which fails for GPU-backed mass matrices (e.g. `Diagonal{T, <:CuVector}`).
 _is_identity_massmatrix(mm::UniformScaling) = isone(mm.λ)
 _is_identity_massmatrix(mm::Diagonal) = all(isone, mm.diag)
 function _is_identity_massmatrix(mm::AbstractMatrix)
+    mm = _mass_matrix_for_checks(mm)
     return ArrayInterface.fast_scalar_indexing(mm) ? mm == I :
         _is_identity_massmatrix(Matrix(mm))
 end

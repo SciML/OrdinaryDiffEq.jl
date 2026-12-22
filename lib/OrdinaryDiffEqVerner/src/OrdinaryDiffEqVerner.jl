@@ -22,7 +22,7 @@ using TruncatedStacktraces: @truncate_stacktrace
 import OrdinaryDiffEqCore
 using Reexport: @reexport
 @reexport using SciMLBase
-using SciMLBase: ODEProblem
+using SciMLBase: SciMLBase, ODEProblem
 
 include("algorithms.jl")
 include("alg_utils.jl")

@@ -1,3 +1,19 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
+        )
+        γ = SciMLBase.value(nlsolver.γ)
+        iszero(γ) && return false
+        dtgamma = γ * dt
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
+            (
+            nlsolver.method !== DIRK &&
+                OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
+        )
+    end
+end
+
 ## initialize!
 
 @muladd function initialize!(
@@ -219,7 +235,7 @@ function initialize!(
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
-        if length(get_u(cache.cache)) != length(z)
+        if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
             new_prob = if cache.W !== nothing
                 # W-reuse: re-point the inner jacobian at the resized W via the same mapping
                 # used at build time. Only array sizes change, so the jac's concrete type —
@@ -257,6 +273,7 @@ function initialize!(
             end
             # re-point the estimator linsolve alias at the rebuilt inner cache
             cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
+            cache.needs_rebuild = false
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -534,13 +551,19 @@ end
             conditioning_kwargs(cache)...
         )
         if !SciMLBase.successful_retcode(innersol.retcode)
+            innersol.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             return convert(eltype(z), Inf)
         end
         active_u = innersol.u
         cache.stalled = false
     else
         recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        inner_solve_failed(nlcache) && return convert(eltype(z), Inf)
+        if inner_solve_failed(nlcache)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return convert(eltype(z), Inf)
+        end
         sync_inner_residual!(nlcache)
         fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
@@ -554,7 +577,11 @@ end
         # retcode alone, has the say.
         if inner_solve_failed(nlcache)
             sync_inner_residual!(nlcache)
-            stage_unsolved(nlcache, γΔt) && return convert(eltype(z), Inf)
+            if stage_unsolved(nlcache, γΔt)
+                nlcache.retcode === ReturnCode.Singular &&
+                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                return convert(eltype(z), Inf)
+            end
         end
         active_u = get_u(nlcache)
         cache.stalled = stalled_inner_step(
@@ -608,12 +635,18 @@ end
         # complete solve leaves no half-taken step behind, so nothing for the residual to veto.
         innersol = solve!(nlcache)
         if !SciMLBase.successful_retcode(innersol.retcode)
+            innersol.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             return convert(eltype(atmp), Inf)
         end
         cache.stalled = false
     else
         recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        inner_solve_failed(nlcache) && return convert(eltype(atmp), Inf)
+        if inner_solve_failed(nlcache)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return convert(eltype(atmp), Inf)
+        end
         # Both must precede `rescale_stale_W_rhs!`, which rewrites `fu` in place: a deferred
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
@@ -635,7 +668,11 @@ end
         # retcode alone, has the say.
         if inner_solve_failed(nlcache)
             sync_inner_residual!(nlcache)
-            stage_unsolved(nlcache, γΔt) && return convert(eltype(atmp), Inf)
+            if stage_unsolved(nlcache, γΔt)
+                nlcache.retcode === ReturnCode.Singular &&
+                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                return convert(eltype(atmp), Inf)
+            end
         end
     end
 
@@ -757,6 +794,10 @@ Equations II, Springer Series in Computational Mathematics. ISBN
                 "Use the in-place form (define f!(du, u, p, t)) or supply a concrete jac_prototype."
         )
     end
+    if !OrdinaryDiffEqDifferentiation.issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return convert(real(eltype(ztmp)), Inf)
+    end
     dz = _restructure_state(ztmp, W \ _vec(ztmp))
     dz = relax(dz, nlsolver, integrator, f)
     if SciMLBase.has_stats(integrator)
@@ -829,6 +870,8 @@ end
 
     if !SciMLBase.successful_retcode(linres.retcode) &&
             linres.retcode != SciMLBase.ReturnCode.Default
+        linres.retcode === SciMLBase.ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         return convert(eltype(atmp), Inf)
     end
 
@@ -1195,10 +1238,10 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
-    # `nlcache.linsolve` is re-pointed by `initialize!` when it rebuilds the inner cache on the
-    # next length mismatch, before any estimator solve — nothing to rebuild here.
+    # `initialize!` rebuilds the inner cache and estimator linear solver before use.
     nlcache.W_γdt = zero(nlcache.W_γdt)
     nlcache.new_W = true
     nlcache.J_t = zero(nlcache.J_t)
+    nlcache.needs_rebuild = true
     return nothing
 end

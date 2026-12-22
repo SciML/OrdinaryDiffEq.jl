@@ -22,7 +22,7 @@ import MuladdMacro: @muladd
 import FastBroadcast: @..
 import RecursiveArrayTools: recursivefill!, recursive_unitless_bottom_eltype,
     copyat_or_push!
-using FastBroadcast: Serial
+using FastBroadcast: Serial, Threaded
 using DiffEqBase: @tight_loop_macros, calculate_residuals, calculate_residuals!
 import DiffEqBase: prepare_alg, initialize!
 import OrdinaryDiffEqCore
