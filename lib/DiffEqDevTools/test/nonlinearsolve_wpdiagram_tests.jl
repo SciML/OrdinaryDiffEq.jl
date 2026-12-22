@@ -37,4 +37,12 @@ let
     @test all(vcat(getproperty.(getfield.(wp.wps, :errors), wp.error_estimate)...) .< 10.0e-9)
     plt = @test_nowarn plot(wp)
     @test length(plt.series_list) == 2
+
+    # Check explicit error_estimates keyword is consumed without leaking to solve.
+    wp_ee = WorkPrecisionSet(
+        static_prob, abstols, reltols, setups;
+        names = solnames, numruns = 10, error_estimate = :l2, error_estimates = [:l2]
+    )
+    @test all(isfinite, vcat(getproperty.(getfield.(wp_ee.wps, :errors), :l2)...))
+    @test all(isfinite, vcat(getfield.(wp_ee.wps, :times)...))
 end

@@ -1015,7 +1015,7 @@ function build_nlsolver(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,
                 alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-                assumptions = LinearSolve.OperatorAssumptions(true),
+                assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = nlalg.nonstructural_zeros),
                 verbose = verbose.linear_verbosity
             )
 
