@@ -51,7 +51,7 @@ end
 function constvalue(x)
     v = SciMLBase.value(x)
     r = v isa Complex ? real(v) : v
-    return r === x ? x : constvalue(r)
+    return r === x ? r : constvalue(r)
 end
 
 """
