@@ -368,12 +368,24 @@ function with_jac_sparsity(alg, J, uf_u, uf_du, du1, u)
     return remake(alg; autodiff)
 end
 
+# Only Newton has an outer correction loop. LinearSolve checks the numeric
+# factorization on every shift and preserves any explicit refinement count.
+_newton_lhl(linsolve) = linsolve
+@static if isdefined(LinearSolve, :lhl_for_newton)
+    _newton_lhl(linsolve::LinearSolve.LHLFactorization) = LinearSolve.lhl_for_newton(linsolve)
+end
+
 function _nlalg_with_linsolve(inner_alg, linsolve)
-    linsolve === nothing && return inner_alg
     !hasfield(typeof(inner_alg), :descent) && return inner_alg
     descent = inner_alg.descent
     !hasfield(typeof(descent), :linsolve) && return inner_alg
-    descent.linsolve !== nothing && return inner_alg
+    if descent.linsolve !== nothing
+        linsolve = descent.linsolve
+    end
+    if descent isa NonlinearSolveBase.NewtonDescent
+        linsolve = _newton_lhl(linsolve)
+    end
+    linsolve === descent.linsolve && return inner_alg
     return remake(inner_alg; descent = remake(descent; linsolve))
 end
 
@@ -1003,7 +1015,7 @@ function build_nlsolver(
                 nothing
             end
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
-            linsolver = default_krylov_warm_start(alg.linsolve)
+            linsolver = _newton_lhl(default_krylov_warm_start(alg.linsolve))
             precs = if isnothing(linsolver)
                 Pl = LinearSolve.InvPreconditioner(_WeightPreconditioner(_vec(weight)))
                 Pr = _WeightPreconditioner(_vec(weight))
