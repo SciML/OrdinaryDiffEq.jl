@@ -758,8 +758,8 @@ end
 function _evaluate_interpolant(
         f::F, Θ, dt, timeseries, i₋, i₊,
         cache, idxs,
-        deriv, ks, ts, p, differential_vars
-    ) where {F}
+        ::Type{deriv}, ks, ts, p, differential_vars
+    ) where {F, deriv}
     # Linear fallback when the per-step k storage is empty (e.g. SDE/SDDE
     # solutions that reuse OrdinaryDiffEqCore.InterpolationData but never
     # populate ks). Without this, ks[i₊] throws a BoundsError before we
@@ -781,8 +781,8 @@ end
 function evaluate_composite_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
         caches::Tuple{C1, C2, Vararg}, idxs,
-        deriv, ks, ts, p, cacheid, differential_vars
-    ) where {F, C1, C2}
+        ::Type{deriv}, ks, ts, p, cacheid, differential_vars
+    ) where {F, C1, C2, deriv}
     if (cacheid -= 1) != 0
         return evaluate_composite_cache(
             f, Θ, dt, timeseries, i₋, i₊, Base.tail(caches),
@@ -799,8 +799,8 @@ end
 function evaluate_composite_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
         caches::Tuple{C}, idxs,
-        deriv, ks, ts, p, _, differential_vars
-    ) where {F, C}
+        ::Type{deriv}, ks, ts, p, _, differential_vars
+    ) where {F, C, deriv}
     return _evaluate_interpolant(
         f, Θ, dt, timeseries, i₋, i₊,
         only(caches), idxs,
@@ -810,8 +810,8 @@ end
 
 function evaluate_default_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
-        cache::DefaultCache, idxs, deriv, ks, ts, p, cacheid, differential_vars
-    ) where {F}
+        cache::DefaultCache, idxs, ::Type{deriv}, ks, ts, p, cacheid, differential_vars
+    ) where {F, deriv}
     if cacheid == 1
         return _evaluate_interpolant(
             f, Θ, dt, timeseries, i₋, i₊,
@@ -847,8 +847,8 @@ end
 
 function evaluate_interpolant(
         f::F, Θ, dt, timeseries, i₋, i₊, cache, idxs,
-        deriv, ks, ts, id, p, differential_vars
-    ) where {F}
+        ::Type{deriv}, ks, ts, id, p, differential_vars
+    ) where {F, deriv}
     if i₋ == i₊ && deriv === Val{0}
         return linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
     elseif isdiscretecache(cache)
