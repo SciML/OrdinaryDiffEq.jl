@@ -244,13 +244,7 @@ function nlsolve!(
             iter > 1 ||
                 (
                 integrator.opts.adaptive &&
-                    (
-                    isnewton(nlsolver) ||
-                        (
-                        nlsolver.alg isa NonlinearSolveAlg &&
-                            nlsolver.cache.W !== nothing
-                    )
-                )
+                    isnewton(nlsolver)
             )
         )
         if (iter == 1 && ndz < 1.0e-5) ||

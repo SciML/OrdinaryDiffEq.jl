@@ -301,15 +301,16 @@ function prepare_sparse_jac!(J, jac_prototype; nzval = false)
 end
 
 """
-    calc_J(integrator, cache, next_step::Bool = false)
+    calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
 
 Return a new Jacobian object.
 
 If `integrator.f` has a custom Jacobian update function, then it will be called. Otherwise,
 either automatic or finite differencing will be used depending on the `uf` object of the
-cache. If `next_step`, then it will evaluate the Jacobian at the next step.
+cache. If `next_step`, then it will evaluate the Jacobian at the next step. `autodiff` is the
+backend to use in place of the one of the integrator's algorithm.
 """
-function calc_J(integrator, cache, next_step::Bool = false)
+function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
     (; dt, t, uprev, f, p, alg) = integrator
     if next_step
         t = t + dt
@@ -339,7 +340,7 @@ function calc_J(integrator, cache, next_step::Bool = false)
         else
             (; uf) = cache
             x = zero(uprev)
-            J = jacobian(uf, x, integrator)
+            J = jacobian(uf, x, integrator, autodiff)
         end
     else
         if SciMLBase.has_jac(f)
@@ -350,7 +351,7 @@ function calc_J(integrator, cache, next_step::Bool = false)
             uf.f = nlsolve_f(f, alg)
             uf.p = p
             uf.t = t
-            J = jacobian(uf, uprev, integrator)
+            J = jacobian(uf, uprev, integrator, autodiff)
         end
 
         if alg isa CompositeAlgorithm
