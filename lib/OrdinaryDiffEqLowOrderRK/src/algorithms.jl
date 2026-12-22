@@ -569,4 +569,54 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         coverage = :core,
         dense = true,
     )
+
+    SciMLBase.alg_spec(::Type{<:BS3}) = SciMLBase.ODEAlgSpec(
+        id = :bs3,
+        name = "BS3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:RK4}) = SciMLBase.ODEAlgSpec(
+        id = :rk4,
+        name = "RK4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen3}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen3,
+        name = "OwrenZen3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen4}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen4,
+        name = "OwrenZen4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen5}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen5,
+        name = "OwrenZen5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
 end

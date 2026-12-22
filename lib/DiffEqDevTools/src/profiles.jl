@@ -169,6 +169,210 @@ end
 
 _profile_domain(::StiffODE) = :stiff
 
+"""
+    NonstiffDDE(; coverage = :recommended, accuracies = (:standard,),
+        outputs = (:endpoint,), external = :none, include_static = false,
+        fpsolve = nothing, abstols = nothing, reltols = nothing,
+        numruns = 20, maxiters = 10000, timeout = nothing,
+        reference_ids = (:tsit5, :vern7),
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+
+Declarative benchmark profile for non-stiff delay differential equation problems.
+Loaded `OrdinaryDiffEq` explicit RK solvers are wrapped with `DelayDiffEq.MethodOfSteps`.
+"""
+struct NonstiffDDE <: AbstractBenchmarkProfile
+    coverage::Symbol
+    accuracies::Tuple{Vararg{Symbol}}
+    outputs::Tuple{Vararg{Symbol}}
+    external::Symbol
+    include_static::Bool
+    fpsolve::Any
+    abstols::Union{Nothing, Vector{Float64}}
+    reltols::Union{Nothing, Vector{Float64}}
+    numruns::Int
+    maxiters::Int
+    timeout::Union{Nothing, Float64}
+    reference_ids::Tuple{Vararg{Symbol}}
+    exclude::Vector{Symbol}
+    extra_setups::Vector{Dict{Symbol, Any}}
+end
+
+function NonstiffDDE(;
+        coverage::Symbol = :recommended,
+        accuracies = (:standard,),
+        outputs = (:endpoint,),
+        external::Symbol = :none,
+        include_static::Bool = false,
+        fpsolve = nothing,
+        abstols = nothing,
+        reltols = nothing,
+        numruns::Int = 20,
+        maxiters::Int = 10000,
+        timeout = nothing,
+        reference_ids = (:tsit5, :vern7),
+        exclude = Symbol[],
+        extra_setups = Dict{Symbol, Any}[],
+    )
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    return NonstiffDDE(
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        include_static,
+        fpsolve,
+        abstols === nothing ? nothing : Float64.(collect(abstols)),
+        reltols === nothing ? nothing : Float64.(collect(reltols)),
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
+end
+
+_profile_domain(::NonstiffDDE) = :nonstiff
+
+"""
+    StiffDDE(; coverage = :recommended, accuracies = (:standard,),
+        outputs = (:endpoint,), external = :none, include_static = false,
+        include_explicit = false, fpsolve = nothing, abstols = nothing,
+        reltols = nothing, numruns = 20, maxiters = 10000, timeout = nothing,
+        reference_ids = (:rosenbrock23, :rodas5p, :trbdf2),
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+
+Declarative benchmark profile for stiff delay differential equation problems.
+Loaded `OrdinaryDiffEq` Rosenbrock and SDIRK/ESDIRK solvers (plus explicit RK solvers when
+`include_explicit = true`) are wrapped with `DelayDiffEq.MethodOfSteps`.
+"""
+struct StiffDDE <: AbstractBenchmarkProfile
+    coverage::Symbol
+    accuracies::Tuple{Vararg{Symbol}}
+    outputs::Tuple{Vararg{Symbol}}
+    external::Symbol
+    include_static::Bool
+    include_explicit::Bool
+    fpsolve::Any
+    abstols::Union{Nothing, Vector{Float64}}
+    reltols::Union{Nothing, Vector{Float64}}
+    numruns::Int
+    maxiters::Int
+    timeout::Union{Nothing, Float64}
+    reference_ids::Tuple{Vararg{Symbol}}
+    exclude::Vector{Symbol}
+    extra_setups::Vector{Dict{Symbol, Any}}
+end
+
+function StiffDDE(;
+        coverage::Symbol = :recommended,
+        accuracies = (:standard,),
+        outputs = (:endpoint,),
+        external::Symbol = :none,
+        include_static::Bool = false,
+        include_explicit::Bool = false,
+        fpsolve = nothing,
+        abstols = nothing,
+        reltols = nothing,
+        numruns::Int = 20,
+        maxiters::Int = 10000,
+        timeout = nothing,
+        reference_ids = (:rosenbrock23, :rodas5p, :trbdf2),
+        exclude = Symbol[],
+        extra_setups = Dict{Symbol, Any}[],
+    )
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    return StiffDDE(
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        include_static,
+        include_explicit,
+        fpsolve,
+        abstols === nothing ? nothing : Float64.(collect(abstols)),
+        reltols === nothing ? nothing : Float64.(collect(reltols)),
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
+end
+
+_profile_domain(::StiffDDE) = :stiff
+
+"""
+    DAE(; coverage = :recommended, accuracies = (:standard,),
+        outputs = (:endpoint,), external = :available,
+        include_mass_matrix = true, include_dae_residual = true,
+        abstols = nothing, reltols = nothing, numruns = 20,
+        maxiters = 10000, timeout = nothing,
+        reference_ids = (:rodas5p, :fbdf, :dfbdf, :ida),
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+
+Declarative benchmark profile for differential-algebraic equation problems, supporting
+mass-matrix `ODEProblem`s, fully implicit `DAEProblem`s, and paired `[mm_prob, dae_prob]`
+comparisons via `dae_prob`.
+
+Optional `DASKR` and `DASSL` residual solvers are automatically skipped when the residual
+`DAEProblem` carries callbacks, while `Sundials.IDA` remains eligible.
+"""
+struct DAE <: AbstractBenchmarkProfile
+    coverage::Symbol
+    accuracies::Tuple{Vararg{Symbol}}
+    outputs::Tuple{Vararg{Symbol}}
+    external::Symbol
+    include_mass_matrix::Bool
+    include_dae_residual::Bool
+    abstols::Union{Nothing, Vector{Float64}}
+    reltols::Union{Nothing, Vector{Float64}}
+    numruns::Int
+    maxiters::Int
+    timeout::Union{Nothing, Float64}
+    reference_ids::Tuple{Vararg{Symbol}}
+    exclude::Vector{Symbol}
+    extra_setups::Vector{Dict{Symbol, Any}}
+end
+
+function DAE(;
+        coverage::Symbol = :recommended,
+        accuracies = (:standard,),
+        outputs = (:endpoint,),
+        external::Symbol = :available,
+        include_mass_matrix::Bool = true,
+        include_dae_residual::Bool = true,
+        abstols = nothing,
+        reltols = nothing,
+        numruns::Int = 20,
+        maxiters::Int = 10000,
+        timeout = nothing,
+        reference_ids = (:rodas5p, :fbdf, :dfbdf, :ida),
+        exclude = Symbol[],
+        extra_setups = Dict{Symbol, Any}[],
+    )
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    return DAE(
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        include_mass_matrix,
+        include_dae_residual,
+        abstols === nothing ? nothing : Float64.(collect(abstols)),
+        reltols === nothing ? nothing : Float64.(collect(reltols)),
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
+end
+
+_profile_domain(::DAE) = :dae
+
 function _detect_providers(env::Module)
     providers = Symbol[]
     (
@@ -181,8 +385,11 @@ function _detect_providers(env::Module)
     ) && push!(providers, :odeinterface)
     (
         isdefined(env, :Sundials) || isdefined(env, :CVODE_BDF) ||
-            isdefined(env, :CVODE_Adams)
+            isdefined(env, :CVODE_Adams) || isdefined(env, :IDA)
     ) && push!(providers, :sundials)
+    (isdefined(env, :DASKR) || isdefined(env, :daskr)) && push!(providers, :daskr)
+    (isdefined(env, :DASSL) || isdefined(env, :dassl)) && push!(providers, :dassl)
+    (isdefined(env, :DelayDiffEq) || isdefined(env, :MethodOfSteps)) && push!(providers, :delaydiffeq)
     (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
     (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
     return providers
@@ -198,6 +405,20 @@ function _is_identity_mass_matrix(M)
         size(M, 1) == size(M, 2) || return false
         LinearAlgebra.isdiag(M) || return false
         return all(i -> M[i, i] == 1, axes(M, 1))
+    end
+    return false
+end
+
+function _is_singular_mass_matrix(M)
+    (M === nothing || M === I) && return false
+    if M isa LinearAlgebra.UniformScaling
+        return iszero(M.λ)
+    elseif M isa LinearAlgebra.Diagonal
+        return any(iszero, M.diag)
+    elseif M isa AbstractMatrix
+        size(M, 1) == size(M, 2) || return false
+        LinearAlgebra.isdiag(M) || return false
+        return any(i -> iszero(M[i, i]), axes(M, 1))
     end
     return false
 end
@@ -284,6 +505,34 @@ function _default_tolerances(profile::NonstiffODE)
 end
 
 function _default_tolerances(profile::StiffODE)
+    abstols = profile.abstols !== nothing ? copy(profile.abstols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (7:12)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (4:7)) : (1.0 ./ 10.0 .^ (5:9)))
+        )
+    reltols = profile.reltols !== nothing ? copy(profile.reltols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (4:9)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (2:5)) : (1.0 ./ 10.0 .^ (2:6)))
+        )
+    return abstols, reltols
+end
+
+function _default_tolerances(profile::NonstiffDDE)
+    abstols = profile.abstols !== nothing ? copy(profile.abstols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (6:12)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (4:7)) : (1.0 ./ 10.0 .^ (5:9)))
+        )
+    reltols = profile.reltols !== nothing ? copy(profile.reltols) :
+        (
+            :high in profile.accuracies ? (1.0 ./ 10.0 .^ (3:9)) :
+            (:low in profile.accuracies ? (1.0 ./ 10.0 .^ (2:5)) : (1.0 ./ 10.0 .^ (3:7)))
+        )
+    return abstols, reltols
+end
+
+function _default_tolerances(profile::Union{StiffDDE, DAE})
     abstols = profile.abstols !== nothing ? copy(profile.abstols) :
         (
             :high in profile.accuracies ? (1.0 ./ 10.0 .^ (7:12)) :
@@ -639,12 +888,27 @@ function _plan_fingerprint(
         profile::AbstractBenchmarkProfile,
         ctx::BenchmarkContext,
         lanes::Vector{LaneSpec},
-        budget::NamedTuple
+        budget::NamedTuple;
+        has_dae_prob::Bool = false,
     )
     io = IOBuffer()
     println(io, "problem=", problem_name)
     println(io, "profile=", nameof(typeof(profile)), "|coverage=", profile.coverage, "|external=", profile.external)
-    println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant)
+    if profile isa NonstiffDDE
+        println(io, "dde=fpsolve=", profile.fpsolve === nothing ? "default" : string(profile.fpsolve))
+    elseif profile isa StiffDDE
+        println(
+            io, "dde=fpsolve=", profile.fpsolve === nothing ? "default" : string(profile.fpsolve),
+            "|include_explicit=", profile.include_explicit,
+        )
+    elseif profile isa DAE
+        println(
+            io, "dae=mm=", profile.include_mass_matrix,
+            "|res=", profile.include_dae_residual,
+            "|paired=", has_dae_prob,
+        )
+    end
+    println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant, "|dae_prob=", has_dae_prob)
     println(io, "budget=numruns=", budget.numruns, "|maxiters=", budget.maxiters, "|timeout=", budget.timeout)
     for lane in lanes
         println(io, "lane=", lane.name, "|abstols=", lane.abstols, "|reltols=", lane.reltols, "|errs=", lane.error_estimates)
@@ -725,10 +989,17 @@ function _validate_lane_references(
     return nothing
 end
 
+function _wrap_dde_setup!(setup::Dict{Symbol, Any}, mos, fpsolve)
+    setup[:alg] = fpsolve === nothing ? mos(setup[:alg]) : mos(setup[:alg]; fpsolve = fpsolve)
+    tags = get!(setup, :tags, Symbol[])
+    :dde in tags || push!(tags, :dde)
+    return setup
+end
+
 """
     benchmark_plan(prob, profile::AbstractBenchmarkProfile; reference = nothing,
         dense_reference = nothing, catalog = nothing, env = Main, problem_name = "ODE",
-        static_prob = nothing, extra_setups = nothing, exclude = nothing,
+        static_prob = nothing, dae_prob = nothing, extra_setups = nothing, exclude = nothing,
         best_n::Int = 1, include_all::Bool = false,
         all_error_estimates::Bool = false, best_ranking::Symbol = :time) -> BenchmarkPlan
 
@@ -749,6 +1020,12 @@ ordering.
 By default (`include_all = false`), the combined `"all"` view is omitted for classified
 lanes, while a fallback `"all"` view is still emitted when no other plot view applies (for
 example, custom-only lanes with `:auto_tags => false`).
+
+For [`DAE`](@ref) profiles, pass `dae_prob` alongside a mass-matrix `ODEProblem` to run a
+paired `[prob, dae_prob]` comparison (`prob_choice = 1` for mass-matrix solvers and
+`prob_choice = 2` for residual DAE solvers). Passing both `static_prob` and `dae_prob`,
+passing `dae_prob` with a non-`DAE` profile, or passing `dae_prob` when `prob` is already
+an `AbstractDAEProblem` throws an `ArgumentError`.
 """
 function benchmark_plan(
         prob,
@@ -759,6 +1036,7 @@ function benchmark_plan(
         env::Module = Main,
         problem_name::AbstractString = "ODE",
         static_prob = nothing,
+        dae_prob = nothing,
         extra_setups = nothing,
         exclude = nothing,
         best_n::Int = 1,
@@ -766,11 +1044,76 @@ function benchmark_plan(
         all_error_estimates::Bool = false,
         best_ranking::Symbol = :time,
     )
+    if static_prob !== nothing && dae_prob !== nothing
+        throw(ArgumentError("Cannot pass both `static_prob` and `dae_prob`."))
+    end
+    if dae_prob !== nothing && !(profile isa DAE)
+        throw(ArgumentError("`dae_prob` is only supported for the `DAE` benchmark profile."))
+    end
+    if prob isa AbstractDAEProblem && dae_prob !== nothing
+        throw(ArgumentError("Cannot pass `dae_prob` when `prob` is already an `AbstractDAEProblem`."))
+    end
+    is_dde = profile isa NonstiffDDE || profile isa StiffDDE
+    mos = nothing
+    if is_dde
+        mos = _resolve_solver(env, :DelayDiffEq, :MethodOfSteps)
+        mos === nothing && throw(
+            ArgumentError(
+                "$(nameof(typeof(profile))) requires `DelayDiffEq.MethodOfSteps` to be loaded in `env`."
+            )
+        )
+    end
+
     ctx = benchmark_context(prob, profile; env, static_prob)
     cat = catalog === nothing ? default_catalog(; env) : catalog
-    candidates = catalog_specs(
-        cat; domain = ctx.domain, coverage = profile.coverage, external = profile.external
-    )
+    candidate_entries = Tuple{AlgorithmSpec, BenchmarkContext, Any, Union{Nothing, Int}, Vector{Symbol}}[]
+    if profile isa DAE
+        if prob isa AbstractDAEProblem
+            if profile.include_dae_residual
+                for spec in catalog_specs(cat; domain = :dae, coverage = profile.coverage, external = profile.external)
+                    push!(candidate_entries, (spec, ctx, prob, nothing, [:dae_residual]))
+                end
+            end
+        elseif dae_prob !== nothing
+            ctx_mm = benchmark_context(prob, profile; env, static_prob = nothing)
+            ctx_dae = benchmark_context(dae_prob, profile; env, static_prob = nothing)
+            if profile.include_mass_matrix
+                for spec in catalog_specs(cat; domain = :stiff, coverage = profile.coverage, external = profile.external)
+                    spec.supports_mass_matrix || continue
+                    push!(candidate_entries, (spec, ctx_mm, prob, 1, [:mass_matrix]))
+                end
+            end
+            if profile.include_dae_residual
+                for spec in catalog_specs(cat; domain = :dae, coverage = profile.coverage, external = profile.external)
+                    push!(candidate_entries, (spec, ctx_dae, dae_prob, 2, [:dae_residual]))
+                end
+            end
+        else
+            if profile.include_mass_matrix
+                for spec in catalog_specs(cat; domain = :stiff, coverage = profile.coverage, external = profile.external)
+                    spec.supports_mass_matrix || continue
+                    push!(candidate_entries, (spec, ctx, prob, nothing, [:mass_matrix]))
+                end
+            end
+        end
+    elseif profile isa StiffDDE
+        raw_stiff = catalog_specs(cat; domain = :stiff, coverage = profile.coverage, external = profile.external)
+        for spec in raw_stiff
+            push!(candidate_entries, (spec, ctx, prob, nothing, Symbol[]))
+        end
+        if profile.include_explicit
+            seen_ids = Set(s.id for s in raw_stiff)
+            for spec in catalog_specs(cat; domain = :nonstiff, coverage = profile.coverage, external = profile.external)
+                spec.id in seen_ids && continue
+                :explicit_rk in spec.families || continue
+                push!(candidate_entries, (spec, ctx, prob, nothing, Symbol[]))
+            end
+        end
+    else
+        for spec in catalog_specs(cat; domain = ctx.domain, coverage = profile.coverage, external = profile.external)
+            push!(candidate_entries, (spec, ctx, prob, nothing, Symbol[]))
+        end
+    end
 
     exclude_set = Set{Symbol}(profile.exclude)
     exclude !== nothing && union!(exclude_set, exclude)
@@ -787,13 +1130,17 @@ function benchmark_plan(
     want_endpoint = :endpoint in profile.outputs || isempty(profile.outputs)
     want_dense = :dense in profile.outputs || :dense_output in profile.outputs ||
         :interpolation in profile.outputs
-    primary_has_mm = hasproperty(prob.f, :mass_matrix) && !_is_identity_mass_matrix(prob.f.mass_matrix)
     static_has_mm = static_prob !== nothing && hasproperty(static_prob.f, :mass_matrix) &&
         !_is_identity_mass_matrix(static_prob.f.mass_matrix)
-    primary_explicit_mm = _has_explicit_matrix_mass_matrix(prob)
     static_explicit_mm = static_prob !== nothing && _has_explicit_matrix_mass_matrix(static_prob)
+    profile_include_static = hasproperty(profile, :include_static) && profile.include_static
+    dde_allowed_fams = profile isa NonstiffDDE ? (:explicit_rk,) :
+        (profile isa StiffDDE ? (profile.include_explicit ? (:rosenbrock, :sdirk, :esdirk, :explicit_rk) : (:rosenbrock, :sdirk, :esdirk)) : ())
 
-    for spec in candidates
+    for (spec, eval_ctx, eval_prob, prob_choice, extra_tags) in candidate_entries
+        primary_has_mm = hasproperty(eval_prob.f, :mass_matrix) && !_is_identity_mass_matrix(eval_prob.f.mass_matrix)
+        primary_explicit_mm = _has_explicit_matrix_mass_matrix(eval_prob)
+
         if profile isa NonstiffODE
             if !profile.include_simd && :simd in spec.tags
                 disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "SIMD specifications disabled on NonstiffODE profile")
@@ -813,9 +1160,34 @@ function benchmark_plan(
                 push!(skipped, disp)
                 continue
             end
+        elseif is_dde
+            if spec.provider !== :ordinarydiffeq
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "non-OrdinaryDiffEq solver skipped for MethodOfSteps DDE wrapping")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
+            if :simd in spec.tags || :sdc in spec.families || :tuning in spec.tags
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "SIMD/SDC/tuning variant skipped on DDE profile")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
+            if !any(f -> f in dde_allowed_fams, spec.families)
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "algorithm family not enabled for $(nameof(typeof(profile))) MethodOfSteps wrapping")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
+            if !spec.supports_dense
+                disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, "MethodOfSteps requires dense interpolation support")
+                push!(dispositions, disp)
+                push!(skipped, disp)
+                continue
+            end
         end
 
-        ok, reason = _evaluate_spec(spec, ctx, env, exclude_set)
+        ok, reason = _evaluate_spec(spec, eval_ctx, env, exclude_set)
         if !ok
             disp = CandidateDisposition(spec.id, spec.name, spec.provider, false, reason)
             push!(dispositions, disp)
@@ -823,10 +1195,14 @@ function benchmark_plan(
             continue
         end
 
-        run_primary_shape = spec.supports_inplace || !ctx.isinplace
-        run_static_shape = static_prob !== nothing && profile.include_static && spec.supports_static
-        run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix)
-        run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix)
+        primary_singular_mm = spec.id === :rosenbrock32 && hasproperty(eval_prob.f, :mass_matrix) &&
+            _is_singular_mass_matrix(eval_prob.f.mass_matrix)
+        static_singular_mm = spec.id === :rosenbrock32 && static_prob !== nothing &&
+            hasproperty(static_prob.f, :mass_matrix) && _is_singular_mass_matrix(static_prob.f.mass_matrix)
+        run_primary_shape = spec.supports_inplace || !eval_ctx.isinplace
+        run_static_shape = static_prob !== nothing && profile_include_static && spec.supports_static
+        run_primary = run_primary_shape && (!primary_has_mm || spec.supports_mass_matrix) && !primary_singular_mm
+        run_static = run_static_shape && (!static_has_mm || spec.supports_mass_matrix) && !static_singular_mm
         is_tuning = :tuning in spec.tags
         run_primary_dense = !is_tuning && run_primary && spec.supports_dense &&
             (!primary_explicit_mm || spec.supports_differential_vars_dense)
@@ -843,13 +1219,13 @@ function benchmark_plan(
             skip_reason = if is_tuning && !want_endpoint
                 "endpoint-only tuning specification skipped: profile does not request :endpoint lane"
             elseif !run_primary && !run_static
-                if (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
+                if primary_singular_mm || static_singular_mm
+                    "$(spec.name) does not support singular mass matrices (DAEs)"
+                elseif (run_primary_shape || run_static_shape) && !spec.supports_mass_matrix &&
                         (primary_has_mm || static_has_mm)
                     "$(spec.name) does not support non-identity mass matrices"
-                elseif static_prob !== nothing && !profile.include_static && spec.supports_static
-                    "in-place problem requires static variant (include_static = false on profile)"
                 else
-                    "specification cannot run on primary or static problem variant"
+                    "algorithm does not support in-place problem without a static variant"
                 end
             elseif !spec.supports_dense
                 "dense_output lane skipped: specification marks supports_dense = false"
@@ -867,34 +1243,36 @@ function benchmark_plan(
 
         if want_endpoint
             if run_primary
-                push!(endpoint_setups, _spec_to_setup(spec, ctx, env, profile))
+                s = _spec_to_setup(spec, eval_ctx, env, profile; prob_choice, extra_tags)
+                is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
+                push!(endpoint_setups, s)
                 push!(endpoint_ids, spec.id)
             end
             if run_static
-                push!(
-                    endpoint_setups,
-                    _spec_to_setup(
-                        spec, ctx, env, profile;
-                        prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
-                    ),
+                s = _spec_to_setup(
+                    spec, eval_ctx, env, profile;
+                    prob_choice = 2, name_suffix = "Static", extra_tags = vcat(extra_tags, [:static])
                 )
+                is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
+                push!(endpoint_setups, s)
                 push!(endpoint_ids, Symbol(spec.id, :_static))
             end
         end
 
         if want_dense
             if run_primary_dense
-                push!(dense_setups, _spec_to_setup(spec, ctx, env, profile))
+                s = _spec_to_setup(spec, eval_ctx, env, profile; prob_choice, extra_tags)
+                is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
+                push!(dense_setups, s)
                 push!(dense_ids, spec.id)
             end
             if run_static_dense
-                push!(
-                    dense_setups,
-                    _spec_to_setup(
-                        spec, ctx, env, profile;
-                        prob_choice = 2, name_suffix = "Static", extra_tags = [:static]
-                    ),
+                s = _spec_to_setup(
+                    spec, eval_ctx, env, profile;
+                    prob_choice = 2, name_suffix = "Static", extra_tags = vcat(extra_tags, [:static])
                 )
+                is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
+                push!(dense_setups, s)
                 push!(dense_ids, Symbol(spec.id, :_static))
             end
             if is_tuning
@@ -947,7 +1325,7 @@ function benchmark_plan(
         end
     end
 
-    bench_prob = static_prob === nothing ? prob : [prob, static_prob]
+    bench_prob = static_prob !== nothing ? [prob, static_prob] : (dae_prob !== nothing ? [prob, dae_prob] : prob)
     lanes = LaneSpec[]
     if want_endpoint && !isempty(endpoint_setups)
         _validate_lane_references(:endpoint, bench_prob, reference, endpoint_setups; require_dense = false)
@@ -1009,7 +1387,7 @@ function benchmark_plan(
 
     plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
-    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget)
+    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget; has_dae_prob = dae_prob !== nothing)
     return BenchmarkPlan(
         String(problem_name),
         bench_prob,
