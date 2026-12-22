@@ -39,6 +39,43 @@ function alg_cache(
     return SSPRK22ConstantCache()
 end
 
+@cache struct SSPRK32Cache{uType, rateType, StageLimiter, StepLimiter, Thread} <:
+    SSPRKMutableCache
+    u::uType
+    uprev::uType
+    k::rateType
+    fsalfirst::rateType
+    stage_limiter!::StageLimiter
+    step_limiter!::StepLimiter
+    thread::Thread
+end
+
+struct SSPRK32ConstantCache <: SSPRKConstantCache end
+
+function alg_cache(
+        alg::SSPRK32, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
+        dt, reltol, p, calck,
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    k = zero(rate_prototype)
+    if calck
+        fsalfirst = zero(k)
+    else
+        fsalfirst = k
+    end
+    return SSPRK32Cache(u, uprev, k, fsalfirst, alg.stage_limiter!, alg.step_limiter!, alg.thread)
+end
+
+function alg_cache(
+        alg::SSPRK32, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
+        dt, reltol, p, calck,
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    return SSPRK32ConstantCache()
+end
+
 @cache struct SSPRK33Cache{uType, rateType, StageLimiter, StepLimiter, Thread} <:
     SSPRKMutableCache
     u::uType

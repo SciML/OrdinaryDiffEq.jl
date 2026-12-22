@@ -1,7 +1,7 @@
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{
-            SSPRK22ConstantCache, SSPRK33ConstantCache,
+            SSPRK22ConstantCache, SSPRK32ConstantCache, SSPRK33ConstantCache,
             SSPRK43ConstantCache, SSPRK432ConstantCache,
         },
         always_calc_begin = false, allow_calc_end = true,
@@ -16,7 +16,7 @@ end
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{
-            SSPRK22Cache, SSPRK33Cache, SSPRK43Cache,
+            SSPRK22Cache, SSPRK32Cache, SSPRK33Cache, SSPRK43Cache,
             SSPRK432Cache,
         }, always_calc_begin = false,
         allow_calc_end = true, force_calc_end = false

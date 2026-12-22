@@ -1,4 +1,4 @@
-function initialize!(integrator, cache::SSPRK22ConstantCache)
+function initialize!(integrator, cache::Union{SSPRK22ConstantCache, SSPRK32ConstantCache})
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 1
@@ -26,7 +26,7 @@ end
     return
 end
 
-function initialize!(integrator, cache::SSPRK22Cache)
+function initialize!(integrator, cache::Union{SSPRK22Cache, SSPRK32Cache})
     (; k, fsalfirst) = cache
 
     integrator.kshortsize = 1
@@ -49,6 +49,49 @@ end
     @.. broadcast = false thread = thread u = (uprev + u + dt * k) / 2
     stage_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
+end
+
+# Core 4.22 added the exact endpoint helper for stages landing on a tstop.
+@inline function _ssprk32_end_time(integrator, t)
+    @static if isdefined(OrdinaryDiffEqCore, :step_end_time)
+        return OrdinaryDiffEqCore.step_end_time(integrator, t)
+    else
+        return t
+    end
+end
+
+@muladd function perform_step!(integrator, cache::SSPRK32ConstantCache, repeat_step = false)
+    (; t, dt, uprev, f, p) = integrator
+    halfdt = dt / 2
+    tend = _ssprk32_end_time(integrator, t + dt)
+    integrator.fsalfirst = f(uprev, p, t)
+    integrator.k[1] = integrator.fsalfirst
+    u = uprev + halfdt * integrator.fsalfirst
+    u = u + halfdt * f(u, p, t + halfdt)
+    integrator.u = uprev / 3 + (2 // 3) * (u + halfdt * f(u, p, tend))
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
+    return nothing
+end
+
+@muladd function perform_step!(integrator, cache::SSPRK32Cache, repeat_step = false)
+    (; t, dt, uprev, u, f, p) = integrator
+    (; k, fsalfirst, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
+    halfdt = dt / 2
+    tmid = t + halfdt
+    tend = _ssprk32_end_time(integrator, t + dt)
+
+    f(fsalfirst, uprev, p, t)
+    @.. broadcast = false thread = thread u = uprev + halfdt * fsalfirst
+    stage_limiter!(u, integrator, p, tmid)
+    f(k, u, p, tmid)
+    @.. broadcast = false thread = thread u = u + halfdt * k
+    stage_limiter!(u, integrator, p, tend)
+    f(k, u, p, tend)
+    @.. broadcast = false thread = thread u = uprev / 3 + (2 // 3) * (u + halfdt * k)
+    stage_limiter!(u, integrator, p, tend)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
+    return nothing
 end
 
 function initialize!(integrator, cache::KYKSSPRK42Cache)

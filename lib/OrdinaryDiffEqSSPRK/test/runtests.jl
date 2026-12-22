@@ -10,6 +10,7 @@ end
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "SSPRK Tests" include("ode_ssprk_tests.jl")
+    @time @safetestset "SSPRK32 Tests" include("ssprk32_tests.jl")
 end
 
 # Run QA tests (AllocCheck, JET, Aqua)

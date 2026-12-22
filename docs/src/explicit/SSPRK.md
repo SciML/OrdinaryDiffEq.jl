@@ -36,6 +36,7 @@ The SSP coefficient determines the maximum allowable timestep for stability pres
 ### Second-order methods
 
   - **`SSPRK22`**: Two-stage, second-order (SSP coefficient = 1)
+  - **`SSPRK32`**: Three-stage, second-order (SSP coefficient = 2)
   - **`SSPRKMSVS32`**: Three-step multistep variant
 
 ### Third-order methods
@@ -75,6 +76,7 @@ first_steps("OrdinaryDiffEqSSPRK", "SSPRK22")
 
 ```@docs
 SSPRK22
+SSPRK32
 SSPRK33
 SSPRK53
 KYKSSPRK42
