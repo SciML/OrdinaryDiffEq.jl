@@ -98,7 +98,10 @@ function initialize!(
     if f isa DAEFunction
         nlp_params = (tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), f)
     else
-        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator))
+        nlp_params = (
+            tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+            get_mass_matrix(f),
+        )
     end
 
     refresh_stage_conditioners!(cache, tmp, γ, method, p)
@@ -233,7 +236,7 @@ function initialize!(
         else
             nlp_params = (
                 tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt,
-                nlsolve_f(integrator),
+                nlsolve_f(integrator), get_mass_matrix(f),
             )
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
@@ -548,6 +551,7 @@ end
         else
             nlp_params = (
                 tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+                get_mass_matrix(integrator.f),
             )
         end
         innersol = solve(
@@ -943,8 +947,12 @@ function compute_ustep!(ustep, tmp, γ, z, method)
     return ustep
 end
 
-function _compute_rhs(tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z) where {F}
-    mass_matrix = f.mass_matrix
+# `mass_matrix` is separate from `f` because the implicit part of a split function does not
+# carry the mass matrix of the whole problem.
+function _compute_rhs(
+        tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z,
+        mass_matrix = f.mass_matrix
+    ) where {F}
     ustep = compute_ustep(tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         # tmp = outertmp ./ hγ
@@ -977,9 +985,8 @@ end
 
 function _compute_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z, mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
@@ -1020,9 +1027,8 @@ end
 
 function _compute_rhs!(
         tmp::Array, ztmp::Array, ustep::Array, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z, mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
