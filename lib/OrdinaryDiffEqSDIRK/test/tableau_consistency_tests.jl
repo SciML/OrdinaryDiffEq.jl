@@ -65,6 +65,10 @@ end
         @test m.sig <: Union{Tuple{Any, Type, Type}, Tuple{Any, Any, Type, Type}}
     end
 
+    sig = Base.unwrap_unionall(only(methods(SDIRK.KenCarp4ESDIRKIMEXTableau)).sig)
+    @test !(sig.parameters[2] isa UnionAll) && sig.parameters[2] <: Type
+    @test !(sig.parameters[3] isa UnionAll) && sig.parameters[3] <: Type
+
     # Disable package caches and inlining so the trace observes the builder compiled
     # for this call, including when the package's normal workload already covers it.
     code = """
@@ -75,7 +79,9 @@ end
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project()))
             --compiled-modules=no --compile=yes --inline=no --trace-compile=$trace_path -e $code`
         run(cmd)
-        expected = "precompile(Tuple{typeof(OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau), Type{Float64}, Type{Float64}})"
-        @test occursin(expected, read(trace_path, String))
+        trace = read(trace_path, String)
+        builder = "typeof(OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau)"
+        @test occursin("precompile(Tuple{$builder, Type{Float64}, Type{Float64}})", trace) ||
+            occursin("precompile(Tuple{$builder, Core.TypeEgal{Float64}, Core.TypeEgal{Float64}})", trace)
     end
 end
