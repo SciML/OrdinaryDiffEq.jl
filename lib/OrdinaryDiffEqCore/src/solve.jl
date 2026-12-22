@@ -1169,9 +1169,7 @@ function finish_init!(
     # Noise process initialization for SDE/RODE integrators. The SDE/RODE `__init` then
     # prepares the pending noise increments. If the first step size is deferred, all of
     # that happens before the first step.
-    if !isnothing(integrator.W) && !initdt_pending(integrator)
-        prepare_noise_for_first_step!(integrator, false)
-    end
+    initdt_pending(integrator) || prepare_noise_for_first_step!(integrator; setup_next = false)
 
     # Starting-time discontinuity: if `d_discontinuities` names `t0`, advance
     # past it so the first step's RHS evaluations are on the post-discontinuity

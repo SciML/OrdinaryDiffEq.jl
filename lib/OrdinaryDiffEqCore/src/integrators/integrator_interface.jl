@@ -1158,9 +1158,7 @@ function SciMLBase.reinit!(
     # as in `__init`, the noise is prepared for the first step once its size is known
     reinit_noise!(_get_W(integrator), integrator.dt)
     reinit_noise!(_get_P(integrator), integrator.dt)
-    if !isnothing(_get_W(integrator)) && !initdt_pending(integrator)
-        prepare_noise_for_first_step!(integrator)
-    end
+    initdt_pending(integrator) || prepare_noise_for_first_step!(integrator)
 
     # Starting-time discontinuity handling: mirrors `__init`.
     handle_starting_time_discontinuity!(integrator)
@@ -1199,6 +1197,8 @@ end
 Whether the return code of `integrator` lets `solve!` and `step!` take a step:
 `check_error!` stops them for any return code other than `Default` and `Success`.
 """
+# Keep in sync with the return code check of `check_error` in DiffEqBase
+# (lib/DiffEqBase/src/check_error.jl).
 function may_step(integrator)
     retcode = integrator.sol.retcode
     return retcode == ReturnCode.Default || retcode == ReturnCode.Success
@@ -1246,14 +1246,16 @@ function handle_pending_initdt!(integrator)
 end
 
 """
-    prepare_noise_for_first_step!(integrator, setup_next = true)
+    prepare_noise_for_first_step!(integrator; setup_next = true)
 
 Once the first step size of an integrator with noise processes is chosen, shorten it to
 the next stop, set `integrator.sqdt` and the step size of the noise processes, and, if
 `setup_next`, prepare the pending noise increments for it with
-[`setup_noise_next_step!`](@ref). No-op without noise processes.
+[`setup_noise_next_step!`](@ref). No-op without a Brownian noise process
+(`_get_W(integrator) === nothing`); in particular, the jump process of a pure-jump
+integrator is not prepared (#5356).
 """
-function prepare_noise_for_first_step!(integrator, setup_next::Bool = true)
+function prepare_noise_for_first_step!(integrator; setup_next::Bool = true)
     W = _get_W(integrator)
     isnothing(W) && return nothing
     modify_dt_for_tstops!(integrator)
