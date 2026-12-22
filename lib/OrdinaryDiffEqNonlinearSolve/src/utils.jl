@@ -370,11 +370,9 @@ end
 
 # Only Newton has an outer correction loop. LinearSolve checks the numeric
 # factorization on every shift and preserves any explicit refinement count.
-function _newton_lhl(linsolve)
-    if isdefined(LinearSolve, :lhl_for_newton) && linsolve isa LinearSolve.LHLFactorization
-        return LinearSolve.lhl_for_newton(linsolve)
-    end
-    return linsolve
+_newton_lhl(linsolve) = linsolve
+@static if isdefined(LinearSolve, :lhl_for_newton)
+    _newton_lhl(linsolve::LinearSolve.LHLFactorization) = LinearSolve.lhl_for_newton(linsolve)
 end
 
 function _nlalg_with_linsolve(inner_alg, linsolve)

@@ -42,7 +42,7 @@ nsa(; kw...) = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()); 
         # The inner Newton solver's own choice takes precedence over the ODE's.
         inner = NewtonRaphson(linsolve = linear)
         for outer in (nothing, LUFactorization())
-            configured = OrdinaryDiffEqNonlinearSolve._nlalg_with_linsolve(inner, outer)
+            configured = @inferred OrdinaryDiffEqNonlinearSolve._nlalg_with_linsolve(inner, outer)
             @test configured.descent.linsolve === expected
         end
     end
