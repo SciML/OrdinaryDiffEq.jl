@@ -189,6 +189,10 @@ function _lsoda_applicable(ctx, _e)
     return true
 end
 
+function _no_callbacks_applicable(name::String)
+    return (ctx, _e) -> !ctx.has_callbacks || (false, "$(name) is incompatible with callbacks")
+end
+
 function _odeinterface_mm_applicable(ctx, _e)
     if ctx.has_mass_matrix && ctx.mass_matrix_representation === :uniform_scaling
         return (false, "ODEInterfaceDiffEq requires a materialized mass matrix (non-unit UniformScaling unsupported)")
@@ -410,6 +414,51 @@ function _external_catalog_specs(env::Module)
             tags = (:external, :irkgl, :implicit_rk, :simd, :rhs_calls_unavailable),
             kwargs_fn = (_ctx, _e) -> (simd = true,),
             supports_dense = false,
+        ),
+        _optional_symbol_spec(
+            env;
+            id = :ida,
+            name = "IDA",
+            pkg_sym = :Sundials,
+            alg_sym = :IDA,
+            provider = :sundials,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :core,
+            roles = (:reference,),
+            tags = (:external, :sundials, :bdf, :dae_residual),
+            supports_dense = false,
+            supports_mass_matrix = false,
+        ),
+        _optional_symbol_spec(
+            env;
+            id = :daskr,
+            name = "DASKR",
+            pkg_sym = :DASKR,
+            alg_sym = :daskr,
+            provider = :daskr,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :recommended,
+            tags = (:external, :daskr, :bdf, :dae_residual),
+            applicable = _no_callbacks_applicable("DASKR"),
+            supports_dense = false,
+            supports_mass_matrix = false,
+        ),
+        _optional_symbol_spec(
+            env;
+            id = :dassl,
+            name = "DASSL",
+            pkg_sym = :DASSL,
+            alg_sym = :dassl,
+            provider = :dassl,
+            families = (:bdf,),
+            domains = (:dae,),
+            coverage = :comprehensive,
+            tags = (:external, :dassl, :bdf, :dae_residual),
+            applicable = _no_callbacks_applicable("DASSL"),
+            supports_dense = false,
+            supports_mass_matrix = false,
         ),
     ]
 end

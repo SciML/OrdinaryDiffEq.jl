@@ -180,32 +180,160 @@ function autobenchmark(prob, profile::AbstractBenchmarkProfile; verbose = nothin
     return execute_plan(plan; verbose)
 end
 
+function _pareto_reference_indices(
+        wp_set::WorkPrecisionSet;
+        error_estimate::Union{Nothing, Symbol} = nothing,
+        max_pareto::Int = 2,
+    )
+    max_pareto <= 0 && return Int[]
+    pool = findall(wp -> :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
+    isempty(pool) && (pool = collect(eachindex(wp_set.wps)))
+    isempty(pool) && return Int[]
+    multi = filter(i -> _valid_nonnegative_count(wp_set.wps[i]; error_estimate) >= 2, pool)
+    !isempty(multi) && (pool = multi)
+    pool_set = _subset_wps(wp_set, pool; error_estimate)
+    seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
+    for pt in pareto_frontier(pool_set; error_estimate, rtol = 0.0)
+        push!(get!(seen, pt.index, Set{Tuple{Float64, Float64}}()), (pt.error, pt.time))
+    end
+    isempty(seen) && return Int[]
+    ranked = sort!(
+        collect(keys(seen));
+        by = i -> begin
+            tier = _pareto_eligibility_tier(pool_set.wps[i]; error_estimate)
+            r = _wp_report_rank(pool_set.wps[i]; error_estimate)
+            (tier, -length(seen[i]), r[2], i)
+        end,
+    )
+    return [pool[i] for i in ranked[1:min(max_pareto, length(ranked))]]
+end
+
+function _subset_wps_with_roles(
+        wp_set::WorkPrecisionSet,
+        indices::Vector{Int},
+        role_by_orig_idx::Dict{Int, Symbol};
+        error_estimate::Union{Nothing, Symbol} = nothing,
+    )
+    sub = _subset_wps(wp_set, indices; error_estimate)
+    if sub.setups isa AbstractVector
+        new_setups = similar(sub.setups, Any)
+        for (pos, orig_idx) in enumerate(indices)
+            orig = sub.setups[pos]
+            d = orig isa AbstractDict ? Dict{Symbol, Any}(Symbol(k) => v for (k, v) in pairs(orig)) :
+                Dict{Symbol, Any}()
+            if haskey(role_by_orig_idx, orig_idx)
+                d[:_reference_role] = role_by_orig_idx[orig_idx]
+            else
+                delete!(d, :_reference_role)
+            end
+            new_setups[pos] = d
+        end
+        return WorkPrecisionSet(
+            sub.wps, sub.N, sub.abstols, sub.reltols, sub.prob,
+            new_setups, sub.names, sub.error_estimate, sub.numruns,
+            sub.active_error_estimates,
+        )
+    end
+    return sub
+end
+
+function _split_overlay_reference_tags(reference_tags)
+    reference_tags === nothing && return false, Symbol[]
+    ts = _as_tags(reference_tags)
+    want_pareto = :pareto_reference in ts
+    std_tags = filter(t -> t !== :pareto_reference, ts)
+    return want_pareto, std_tags
+end
+
+function _execute_overlay_spec(
+        wp_set::WorkPrecisionSet,
+        spec::PlotSpec,
+        main_indices::Vector{Int};
+        std_match_all::Bool = false,
+        empty_returns_empty::Bool = false,
+    )
+    if empty_returns_empty && isempty(main_indices)
+        return _subset_wps(wp_set, Int[]; error_estimate = spec.error_estimate)
+    end
+    want_pareto, std_ref_tags = _split_overlay_reference_tags(spec.reference_tags)
+    std_ref_indices = if isempty(std_ref_tags)
+        Int[]
+    elseif std_match_all
+        findall(wp -> _has_all_tags(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
+    else
+        findall(wp -> _has_any_tag(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
+    end
+    pareto_ref_indices = (want_pareto && !isempty(main_indices)) ?
+        _pareto_reference_indices(wp_set; error_estimate = spec.error_estimate, max_pareto = 2) :
+        Int[]
+    main_set = Set(main_indices)
+    role_by_orig_idx = Dict{Int, Symbol}()
+    for i in std_ref_indices
+        i in main_set && continue
+        role_by_orig_idx[i] = :standard
+    end
+    for i in pareto_ref_indices
+        i in main_set && continue
+        role_by_orig_idx[i] = :pareto
+    end
+    all_indices = sort!(union(main_indices, std_ref_indices, pareto_ref_indices))
+    if isempty(role_by_orig_idx)
+        return _subset_wps(wp_set, all_indices; error_estimate = spec.error_estimate)
+    end
+    return _subset_wps_with_roles(wp_set, all_indices, role_by_orig_idx; error_estimate = spec.error_estimate)
+end
+
 function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
     if spec.kind === :all
         return _subset_wps(wp_set, collect(eachindex(wp_set.wps)); error_estimate = spec.error_estimate)
-    elseif spec.kind === :best_of_families
-        fams = _auto_detect_families(wp_set)
+    elseif spec.kind === :best_of_families || spec.kind === :best_of_families_pareto
+        primary_indices = findall(wp -> :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
+        primary_set = _subset_wps(wp_set, primary_indices; error_estimate = spec.error_estimate)
+        fams = _auto_detect_families(primary_set)
         isempty(fams) && return _subset_wps(wp_set, Int[]; error_estimate = spec.error_estimate)
-        ref_indices = spec.reference_tags === nothing ? Int[] :
-            findall(wp -> _has_any_tag(wp, _as_tags(spec.reference_tags)), wp_set.wps)
-        best = _best_family_indices(
-            wp_set, fams, spec.best_n, :area; error_estimate = spec.error_estimate
-        )
+        best_local = if spec.kind === :best_of_families_pareto
+            _best_report_pareto_family_indices(
+                primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
+            )
+        else
+            _best_report_family_indices(
+                primary_set, fams, spec.best_n; error_estimate = spec.error_estimate
+            )
+        end
+        best = [primary_indices[i] for i in best_local]
+        _, std_ref_tags = _split_overlay_reference_tags(spec.reference_tags)
+        ref_indices = isempty(std_ref_tags) ? Int[] :
+            findall(wp -> _has_any_tag(wp, std_ref_tags), wp_set.wps)
         return _subset_wps(
             wp_set, sort!(union(best, ref_indices)); error_estimate = spec.error_estimate
         )
     elseif spec.kind === :family && spec.family !== nothing
-        indices = findall(wp -> spec.family in wp.tags, wp_set.wps)
-        ref_indices = spec.reference_tags === nothing ? Int[] :
-            findall(wp -> _has_any_tag(wp, _as_tags(spec.reference_tags)), wp_set.wps)
-        return _subset_wps(
-            wp_set, sort!(union(indices, ref_indices)); error_estimate = spec.error_estimate
+        main_indices = findall(wp -> spec.family in wp.tags && :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
+        return _execute_overlay_spec(
+            wp_set, spec, main_indices; std_match_all = false, empty_returns_empty = true
         )
     elseif spec.kind === :tags && spec.tags !== nothing
-        indices = _selected_indices(
-            wp_set; tags = spec.tags, include_tags = spec.reference_tags
+        main_tags = _as_tags(spec.tags)
+        main_indices = findall(wp -> _has_all_tags(wp, main_tags) && :tuning ∉ wp.tags, wp_set.wps)
+        return _execute_overlay_spec(
+            wp_set, spec, main_indices; std_match_all = true, empty_returns_empty = false
         )
-        return _subset_wps(wp_set, indices; error_estimate = spec.error_estimate)
+    elseif spec.kind === :static_comparison
+        static_idxs = findall(wp -> :static in wp.tags, wp_set.wps)
+        base_names = Set(replace(wp_set.wps[i].name, r" Static$" => "") for i in static_idxs)
+        base_idxs = findall(wp -> :static ∉ wp.tags && wp.name in base_names, wp_set.wps)
+        return _subset_wps(
+            wp_set, sort!(union(static_idxs, base_idxs)); error_estimate = spec.error_estimate
+        )
+    elseif spec.kind === :tuning && spec.family !== nothing
+        main_indices = findall(
+            wp -> spec.family in wp.tags && :static ∉ wp.tags &&
+                (:tuning in wp.tags || :ordinarydiffeq in wp.tags),
+            wp_set.wps,
+        )
+        return _execute_overlay_spec(
+            wp_set, spec, main_indices; std_match_all = false, empty_returns_empty = true
+        )
     end
     throw(ArgumentError("Unsupported PlotSpec kind :$(spec.kind)"))
 end
@@ -330,4 +458,16 @@ function report_summary_markdown(report::BenchmarkReport; error_floor::Real = 0.
     println(io)
     println(io, exclusion_table(report))
     return String(take!(io))
+end
+
+@recipe function f(view::Pair{PlotSpec, WorkPrecisionSet})
+    spec, subset = view
+    title --> spec.title
+    if spec.reference_tags !== nothing && spec.kind ∉ (:family, :tags, :tuning)
+        _, std_ref_tags = _split_overlay_reference_tags(spec.reference_tags)
+        if !isempty(std_ref_tags)
+            reference_tags --> std_ref_tags
+        end
+    end
+    return subset
 end

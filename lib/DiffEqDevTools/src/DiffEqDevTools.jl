@@ -25,7 +25,7 @@ using Dates: Dates, UTC, now
 import Distributed
 using Printf: @sprintf
 using SHA: sha256
-using Serialization: serialize, deserialize
+using Serialization: Serialization, serialize, deserialize
 import Statistics
 using Statistics: mean, median
 
@@ -96,7 +96,7 @@ export autoplot
 export AlgorithmSpec, AlgorithmCatalog, CandidateDisposition,
     default_catalog, catalog_specs, register_catalog_provider!,
     unregister_catalog_provider!
-export AbstractBenchmarkProfile, NonstiffODE, StiffODE,
+export AbstractBenchmarkProfile, NonstiffODE, StiffODE, NonstiffDDE, StiffDDE, DAE,
     BenchmarkContext, benchmark_context, LaneSpec, PlotSpec, PlotPlan,
     BenchmarkPlan, benchmark_plan
 export BenchmarkFailure, BenchmarkReport, execute_plan, autobenchmark,
