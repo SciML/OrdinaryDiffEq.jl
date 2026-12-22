@@ -231,6 +231,7 @@ export AutoDespecialize, AutoRespecialize, AutoDePSpecialize
             :Tableau, :ODERKTableau,
             # Error-estimate residual hooks solvers call/extend
             :calculate_residuals, :calculate_residuals!, :componentwise, :stepcontrol_value,
+            :StepControlNorm,
             # Algorithm/dt setup hooks solvers specialize
             :prepare_alg, :solver_specific_kwargs, :prob2dtmin, :timedepentdtmin, :check_prob_alg_pairing,
             :default_factorize, :stripunits, Symbol("@tight_loop_macros"),

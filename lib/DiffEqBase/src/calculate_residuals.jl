@@ -20,16 +20,48 @@ otherwise. For other elements, `componentwise(f, xs...) = f(xs...)`.
 Return the state or state-like quantity `x` (a number or an array) as used in error
 estimates and in the selection of step sizes at time `t`.
 
-Step sizes are not differentiated with respect to the states of reverse-mode AD: norms of
-tracked states are computed from their values (see `ODE_DEFAULT_NORM`), unless the time `t`
-is tracked. The extensions for tracked types return the values of `x` for an untracked `t`,
-so that all computations of error estimates and step sizes are based on values. Otherwise,
-elementwise computations such as residuals and the scaling in the initial step size would
-be recorded and differentiated by evaluating them on derivative-carrying numbers, which do
-not represent states. For all other types, including `ForwardDiff.Dual` states whose
-partials are separate states of the sensitivity system, `stepcontrol_value(x, t) = x`.
+Step sizes are not differentiated with respect to the states of reverse-mode AD: the
+extensions for tracked types (`ReverseDiff`, `Tracker`) return the values of `x`, also for
+a tracked time `t`, so that all computations of error estimates and step sizes are based
+on values. Otherwise, elementwise computations such as residuals and the scaling in the
+initial step size would be recorded and differentiated by evaluating them on
+derivative-carrying numbers, which do not represent states. For all other types,
+including `ForwardDiff.Dual` states whose partials are separate states of the sensitivity
+system, `stepcontrol_value(x, t) = x`.
 """
 @inline stepcontrol_value(x, t) = x
+
+"""
+    StepControlNorm(internalnorm)
+
+Wrap the norm `internalnorm` used for error estimates and step size control, such that it
+is evaluated on the states of the sensitivity system for states with derivative
+information.
+
+`StepControlNorm(internalnorm)(x, t)` is `internalnorm(x, t)`, except for arguments that
+carry derivatives that are separate states of the sensitivity system:
+
+  - For a `ForwardDiff.Dual` `x`, or an array of them (also of complex numbers of duals),
+    `internalnorm` is evaluated on all components of `x`: the values and the partials,
+    which are the states of the corresponding sensitivity system (for complex numbers of
+    duals, the complex numbers formed by the values and by the partials of their real and
+    imaginary parts). The components are an array of size
+    `(number of components, size(x)...)`, without copies.
+  - A `ForwardDiff.Dual` time `t` is replaced by its value.
+
+Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
+control of the corresponding sensitivity system, for any `internalnorm`. The dispatch is
+on the arguments of every call, so that it covers all uses of the norm, e.g. with
+derivative-carrying residuals of plain states or with plain arguments.
+
+Integrators wrap the `internalnorm` they are given in `init`, before its first use.
+`StepControlNorm(n::StepControlNorm)` returns `n`.
+"""
+struct StepControlNorm{F} <: Function
+    norm::F
+end
+StepControlNorm(n::StepControlNorm) = n
+@inline (n::StepControlNorm)(x, t) = n.norm(x, t)
 
 """
     calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)

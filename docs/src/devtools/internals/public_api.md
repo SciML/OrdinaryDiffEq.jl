@@ -26,6 +26,7 @@ preserves each callback's crossing sign and event index types.
 DiffEqBase.CallbackCache
 DiffEqBase.EvalFunc
 DiffEqBase.OrdinaryDiffEqTag
+DiffEqBase.StepControlNorm
 DiffEqBase.apply_callback!
 DiffEqBase.apply_discrete_callback!
 DiffEqBase.calculate_residuals
