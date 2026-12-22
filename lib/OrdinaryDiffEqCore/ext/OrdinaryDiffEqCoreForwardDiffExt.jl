@@ -1,12 +1,14 @@
 module OrdinaryDiffEqCoreForwardDiffExt
 
 using ForwardDiff: ForwardDiff, Dual
-using OrdinaryDiffEqCore: OrdinaryDiffEqCore, _component_quotient
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore, _component_quotient, _layer
 
 # See the docstring of `eigen_est_from_stages`. Maximum quotient of the values of the layer
 # with tag `Tag` (the numbers without its partials) and of each of its partials, as for
-# separate components of the sensitivity system. The tag-based accessors extract the layer
-# regardless of how the dual numbers are nested.
+# separate components of the sensitivity system. Promotion of dual numbers with different tags
+# nests the inner tag inside the outer one, so `T` is the outermost layer of the components
+# and the tag-based accessors peel off exactly this layer; inner layers are handled by the
+# recursive calls.
 function OrdinaryDiffEqCore._component_quotient(
         ::Type{T}, k, kprev, g, gprev
     ) where {Tag, V, N, T <: Union{Dual{Tag, V, N}, Complex{Dual{Tag, V, N}}}}
@@ -19,8 +21,5 @@ function OrdinaryDiffEqCore._component_quotient(
     end
     return est
 end
-
-_layer(f, x) = f(x)
-_layer(f, x::Complex) = complex(f(real(x)), f(imag(x)))
 
 end

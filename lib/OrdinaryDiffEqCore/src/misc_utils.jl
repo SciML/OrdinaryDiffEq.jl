@@ -62,8 +62,9 @@ where `k`, `kprev` are the derivatives at the stage values `g`, `gprev`. This is
 componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hairer & Wanner,
 Solving Ordinary Differential Equations II, Section IV.2.
 
-A component contributes zero if both differences are zero, and infinity if only
-`gᵢ - gprevᵢ` is zero.
+A component contributes zero if both differences are zero, and infinity (i.e., the problem
+is considered stiff) if only `gᵢ - gprevᵢ` is zero. All components are compared on a common
+scale, so they must be given in the same units.
 
 With ForwardDiff dual numbers, the stages are those of the forward sensitivity system, and
 the estimate is that of the sensitivity system written out by hand: the value and each
@@ -71,16 +72,17 @@ partial of a component are separate components. For nested dual numbers, this ap
 recursively to each layer.
 """
 function eigen_est_from_stages(k, kprev, g, gprev)
+    bc = Broadcast.instantiate(Broadcast.broadcasted(_component_quotient, k, kprev, g, gprev))
     T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
-    return _eigen_est_from_stages(T, k, kprev, g, gprev)
-end
-
-function _eigen_est_from_stages(::Type{T}, k, kprev, g, gprev) where {T}
-    bc = Broadcast.instantiate(
-        Broadcast.broadcasted((x...) -> _component_quotient(T, x...), k, kprev, g, gprev)
-    )
     init = zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
     return maximum(bc; init)
+end
+
+# Quotient of a component. The number type is determined per component, so that containers
+# with an abstract element type are handled like containers with a concrete one.
+function _component_quotient(k, kprev, g, gprev)
+    T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
+    return _component_quotient(T, k, kprev, g, gprev)
 end
 
 # Quotient of a component with numbers of type `T`. The ForwardDiff extension adds methods for
@@ -96,9 +98,12 @@ function _eigen_est_quotient(Δk, Δg)
     return iszero(Δk) && iszero(Δg) ? zero(Δk / oneunit(Δg)) : Δk / Δg
 end
 
+# Apply `f` to a real number, or to the real and imaginary parts of a complex number
+_layer(f, x) = f(x)
+_layer(f, x::Complex) = complex(f(real(x)), f(imag(x)))
+
 # `SciMLBase.value` does not strip `Complex{<:Dual}`
-_value(x) = SciMLBase.value(x)
-_value(x::Complex) = complex(SciMLBase.value(real(x)), SciMLBase.value(imag(x)))
+_value(x) = _layer(SciMLBase.value, x)
 
 """
     diffdir(integrator) -> Int
