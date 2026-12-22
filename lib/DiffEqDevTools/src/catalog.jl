@@ -45,15 +45,15 @@ end
 
 function AlgorithmSpec(
         id::Symbol,
-        name::String,
-        factory::Any,
-        families::Tuple{Vararg{Symbol}},
+        name::AbstractString,
+        factory,
+        families,
         provider::Symbol,
-        domains::Tuple{Vararg{Symbol}},
+        domains,
         coverage::Symbol,
-        roles::Tuple{Vararg{Symbol}},
-        tags::Tuple{Vararg{Symbol}},
-        applicable::Any,
+        roles,
+        tags,
+        applicable,
         solve_kwargs::NamedTuple,
         supports_dense::Bool,
         supports_inplace::Bool,
@@ -61,18 +61,18 @@ function AlgorithmSpec(
         supports_autodiff::Bool,
         supports_mass_matrix::Bool,
         supports_differential_vars_dense::Bool,
-        unavailable_reason::Union{Nothing, String},
+        unavailable_reason::Union{Nothing, AbstractString},
     )
     return AlgorithmSpec(
         id,
-        name,
+        String(name),
         factory,
-        families,
+        Tuple{Vararg{Symbol}}(families),
         provider,
-        domains,
+        Tuple{Vararg{Symbol}}(domains),
         coverage,
-        roles,
-        tags,
+        Tuple{Vararg{Symbol}}(roles),
+        Tuple{Vararg{Symbol}}(tags),
         applicable,
         solve_kwargs,
         supports_dense,
@@ -81,7 +81,7 @@ function AlgorithmSpec(
         supports_autodiff,
         supports_mass_matrix,
         supports_differential_vars_dense,
-        unavailable_reason,
+        unavailable_reason === nothing ? nothing : String(unavailable_reason),
         (),
     )
 end
@@ -662,6 +662,7 @@ function _scimlbase_catalog_specs()
             spec = if has_ode_spec && entry isa SciMLBase.ODEAlgSpec
                 _spec_from_scimlbase(T, entry)
             elseif has_sde_spec && entry isa SciMLBase.SDEAlgSpec
+                isempty(entry.noise_types) && continue
                 _spec_from_scimlbase_sde(T, entry)
             else
                 continue
@@ -686,7 +687,8 @@ providers registered via [`register_catalog_provider!`](@ref).
 Legacy fallback entries for external packages without co-located `SciMLBase.alg_spec`
 definitions enforce conservative capability guards (for example, `ODEInterfaceDiffEq`
 `radau`/`rodas` fallbacks require a materialized mass matrix and are skipped on non-unit
-`UniformScaling` mass matrices).
+`UniformScaling` mass matrices). `SciMLBase.SDEAlgSpec` entries with empty `noise_types`
+are skipped during discovery so unusable stochastic specs never abort unrelated plans.
 """
 function default_catalog(; env::Module = Main)
     specs = _scimlbase_catalog_specs()

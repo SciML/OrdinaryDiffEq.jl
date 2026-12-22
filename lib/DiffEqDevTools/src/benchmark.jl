@@ -1085,12 +1085,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        LinearAlgebra.norm(Statistics.mean(solutions[i, j].u) - expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]

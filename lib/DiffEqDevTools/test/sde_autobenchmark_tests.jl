@@ -606,3 +606,148 @@ end
         @test app2_spec.applicable(ctx_ns, @__MODULE__) === true
     end
 end
+
+@testset "Astra round-2 regressions: vector weak target, failed direct solves, snapshot, sample budgets" begin
+    # 1. Vector direct weak and endpoint-wrapped weak errors with 2 and 3 trajectories
+    f_vec!(du, u, p, t) = (du[1] = -u[1]; du[2] = 0.0; nothing)
+    g_vec!(du, u, p, t) = (du[1] = 0.0; du[2] = 0.0; nothing)
+    analytic_vec(u0, p, t, W) = [u0[1] * exp(-t), u0[2]]
+    prob_vec = SDEProblem(SDEFunction(f_vec!, g_vec!; analytic = analytic_vec), [1.0, 2.0], (0.0, 0.1))
+    target_vec = [exp(-0.1), 2.0]
+    expected_vec_err = abs(0.95^2 - exp(-0.1))
+    for n in (2, 3)
+        dir_prof = NonstiffSDE(
+            coverage = :core,
+            error_mode = :weak,
+            expected_value = target_vec,
+            dts = [0.05],
+            abstols = [1.0e-2],
+            reltols = [1.0e-2],
+            numruns = 1,
+            numruns_error = n,
+            trajectories = 9,
+            exclude = [:dri1, :rdi1wm],
+        )
+        dir_rep = autobenchmark(prob_vec, dir_prof; env = @__MODULE__, problem_name = "VecDirectWeak_$n")
+        dir_wp = only(dir_rep.weak.wps)
+        @test isapprox(only(getproperty(dir_wp.errors, :weak_final)), expected_vec_err; atol = 1.0e-12)
+        @test dir_rep.weak.numruns == n
+
+        ens_vec = EnsembleProblem(prob_vec; output_func = (sol, i) -> (sol.u[end], false))
+        ens_prof = NonstiffSDE(
+            coverage = :core,
+            error_mode = :weak,
+            expected_value = target_vec,
+            dts = [0.05],
+            abstols = [1.0e-2],
+            reltols = [1.0e-2],
+            numruns = 1,
+            numruns_error = 9,
+            trajectories = n,
+            exclude = [:dri1, :rdi1wm],
+        )
+        ens_rep = autobenchmark(ens_vec, ens_prof; env = @__MODULE__, problem_name = "VecEnsWeak_$n")
+        ens_wp = only(ens_rep.weak.wps)
+        @test isapprox(only(getproperty(ens_wp.errors, :weak_final)), expected_vec_err; atol = 1.0e-12)
+        @test ens_rep.weak.numruns == n
+    end
+
+    # Seeded stochastic vector direct weak probe matches full endpoint mean formula
+    prob_vec_stoch = SDEProblem(
+        (du, u, p, t) -> (du[1] = 1.0; du[2] = 0.0; nothing),
+        (du, u, p, t) -> (du[1] = 1.0; du[2] = 0.0; nothing),
+        [0.0, 0.0],
+        (0.0, 0.1),
+    )
+    vec_stoch_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = [0.1, 0.0],
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        parallel_type = :none,
+        exclude = [:dri1, :rdi1wm],
+    )
+    Random.seed!(37)
+    vec_stoch_rep = autobenchmark(prob_vec_stoch, vec_stoch_prof; env = @__MODULE__, problem_name = "VecStochWeak")
+    vec_stoch_err = only(getproperty(only(vec_stoch_rep.weak.wps).errors, :weak_final))
+    Random.seed!(37)
+    s1 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false)
+    s2 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false)
+    manual_vec_err = sqrt(sum(abs2, ((s1.u[end] .+ s2.u[end]) ./ 2) .- [0.1, 0.0]))
+    @test isapprox(vec_stoch_err, manual_vec_err; atol = 1.0e-12)
+
+    # 2. Failed direct SDE trajectories produce nonfinite error and failure entry (never finite score)
+    prob_det = SDEProblem((u, p, t) -> 1.0, (u, p, t) -> 0.0, 0.0, (0.0, 0.1))
+    fail_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 0.1,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        maxiters = 1,
+        exclude = [:dri1, :rdi1wm],
+    )
+    fail_rep = autobenchmark(prob_det, fail_prof; env = @__MODULE__, problem_name = "FailDirectWeak")
+    @test length(fail_rep.failures) == 1
+    @test only(fail_rep.failures).algorithm_id === :em
+    @test !isfinite(only(getproperty(only(fail_rep.weak.wps).errors, :weak_final)))
+
+    ok_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 0.1,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        maxiters = 10,
+        exclude = [:dri1, :rdi1wm],
+    )
+    ok_rep = autobenchmark(prob_det, ok_prof; env = @__MODULE__, problem_name = "OkDirectWeak")
+    @test isempty(ok_rep.failures)
+    @test only(getproperty(only(ok_rep.weak.wps).errors, :weak_final)) == 0.0
+
+    # 3. Mutable expected_value is snapshotted for reproducible reports and fingerprints
+    mutable_target = [0.1]
+    prob_mut = SDEProblem((du, u, p, t) -> (du[1] = 1.0; nothing), (du, u, p, t) -> (du[1] = 0.0; nothing), [0.0], (0.0, 0.1))
+    mut_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = mutable_target,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        exclude = [:dri1, :rdi1wm],
+    )
+    rep_mut1 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget")
+    mutable_target[1] = 0.2
+    rep_mut2 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget")
+    @test rep_mut1.fingerprint == rep_mut2.fingerprint
+    @test rep_mut1.plan.profile.expected_value == [0.1]
+    @test only(getproperty(only(rep_mut1.weak.wps).errors, :weak_final)) == 0.0
+    @test only(getproperty(only(rep_mut2.weak.wps).errors, :weak_final)) == 0.0
+
+    mut_prof_fresh = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = mutable_target,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        exclude = [:dri1, :rdi1wm],
+    )
+    plan_fresh = benchmark_plan(prob_mut, mut_prof_fresh; env = @__MODULE__, problem_name = "MutableTarget")
+    @test plan_fresh.fingerprint != rep_mut1.fingerprint
+end

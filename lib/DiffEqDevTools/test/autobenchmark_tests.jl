@@ -16,6 +16,18 @@ module _MockSundials
 end
 SciMLBase.alg_order(::_MockSundials.ARKODE) = 5
 
+struct _UnavailableStochasticSolver <: SciMLBase.AbstractSDEAlgorithm end
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:_UnavailableStochasticSolver}) =
+        SciMLBase.SDEAlgSpec(
+        id = :unavailable_empty_noise_sde,
+        noise_types = (),
+        domains = (:weak, :nonstiff),
+        coverage = :comprehensive,
+        applicable = ctx -> false,
+    )
+end
+
 ENV["GKSwstype"] = "100"
 
 @testset "Catalog & Custom Provider Registration" begin
@@ -1773,10 +1785,16 @@ end
             @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
         end
 
-        # Verify 18-arg positional AlgorithmSpec compatibility
+        # Empty noise_types SDEAlgSpec must be skipped during discovery without breaking ODE plans
+        @test !any(s -> s.id === :unavailable_empty_noise_sde, cat_all.specs)
+
+        # Public execute_plan docstring must be attached to execute_plan
+        @test occursin("execute_plan(", string(@doc execute_plan))
+
+        # Verify 18-arg positional AlgorithmSpec compatibility and string conversion
         legacy_spec = AlgorithmSpec(
             :legacy_pos_spec,
-            "LegacyPosSpec",
+            SubString("LegacyPosSpec", 1, 13),
             (_ctx, _e) -> Tsit5(),
             (:explicit_rk,),
             :ordinarydiffeq,
@@ -1795,6 +1813,8 @@ end
             nothing,
         )
         @test legacy_spec.noise_types === ()
+        @test legacy_spec.name isa String
+        @test legacy_spec.name == "LegacyPosSpec"
         @test legacy_spec.id === :legacy_pos_spec
     finally
         unregister_catalog_provider!(:custom_sde_isolation_test)

@@ -102,7 +102,7 @@ function _normalize_sde_profile_args(
         dts_vec,
         tdt,
         appxsol_setup === nothing ? nothing : Dict{Symbol, Any}(Symbol(k) => v for (k, v) in pairs(appxsol_setup)),
-        expected_value,
+        expected_value === nothing ? nothing : deepcopy(expected_value),
         numruns_error,
         trajectories,
         parallel_type,
@@ -140,11 +140,15 @@ Fixed-step solvers (tagged `:fixed_step`) require explicit `dts` and are skipped
 For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
 `SciMLBase.EnsembleThreads()` on all ensemble solves. Direct `SDEProblem` benchmarks with
 `error_mode = :strong` require an analytic solution or `appxsol_setup` (with `test_dt` when
-non-analytic). Direct weak benchmarks with `expected_value` evaluate the weak error against
-that expectation via an endpoint-reducing ensemble using `numruns_error` trajectories; without
-`expected_value`, they require an analytic solution or `appxsol_setup` (with `test_dt` when
-non-analytic). `EnsembleProblem` benchmarks require `error_mode = :weak` and either
-`expected_value` or `appxsol_setup`, even when the wrapped problem has an analytic solution.
+non-analytic). Direct weak benchmarks with `expected_value` evaluate the norm of the mean endpoint minus
+the target via an endpoint-reducing ensemble using `numruns_error` trajectories (preserving
+full vector endpoints via `sol.u[end]`, propagating `NaN` for failed solves so they are
+recorded in `failures`, and snapshotting mutable targets). `expected_value` must match the
+endpoint shape (or the `output_func` return shape for `EnsembleProblem`). Without
+`expected_value`, direct weak runs require an analytic solution or `appxsol_setup` (with
+`test_dt` when non-analytic). `EnsembleProblem` benchmarks require `error_mode = :weak` and
+either `expected_value` or `appxsol_setup`, even when the wrapped problem has an analytic
+solution.
 """
 struct NonstiffSDE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -229,8 +233,9 @@ diagonal-only solvers (tagged `:diagonal_only`) are skipped on non-diagonal diff
 For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
 `SciMLBase.EnsembleThreads()` on all ensemble solves. Reference requirements match
 [`NonstiffSDE`](@ref): direct strong runs require an analytic solution or `appxsol_setup`
-(with `test_dt` when non-analytic); direct weak runs honor `expected_value` via an
-endpoint-reducing ensemble with `numruns_error` trajectories; `EnsembleProblem` runs require
+(with `test_dt` when non-analytic); direct weak runs honor `expected_value` (matching endpoint shape, mutable targets
+snapshotted, failed solves propagated as `NaN` into `failures`) via an endpoint-reducing
+ensemble with `numruns_error` trajectories; `EnsembleProblem` runs require
 `error_mode = :weak` and either `expected_value` or `appxsol_setup`, even when the wrapped
 problem is analytic.
 """
@@ -347,7 +352,7 @@ function _sde_lane_solve_kwargs(profile::Union{NonstiffSDE, StiffSDE})
     with_appx = profile.appxsol_setup === nothing ? with_dt :
         merge((appxsol_setup = deepcopy(profile.appxsol_setup),), with_dt)
     return profile.expected_value === nothing ? with_appx :
-        merge((expected_value = profile.expected_value,), with_appx)
+        merge((expected_value = deepcopy(profile.expected_value),), with_appx)
 end
 
 function benchmark_plan(prob, profile::Union{NonstiffSDE, StiffSDE}; kwargs...)
