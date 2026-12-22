@@ -325,3 +325,284 @@ end
     @test haskey(ens_report.lanes, :weak)
     @test all(wp -> all(isfinite, getproperty(wp.errors, :weak_final)), ens_report.weak.wps)
 end
+
+@testset "Astra round-1 regressions: weak target, serial callbacks, additive layout, fingerprint, validation" begin
+    # 1. Direct weak SDE with expected_value honors requested expectation and sample budget
+    f_bm(u, p, t) = 1.0
+    g_bm(u, p, t) = 1.0
+    analytic_bm(u0, p, t, W) = u0 + t + W
+    prob_bm_analytic = SDEProblem(SDEFunction(f_bm, g_bm; analytic = analytic_bm), 0.0, (0.0, 0.1))
+    prob_bm_nonanalytic = SDEProblem(f_bm, g_bm, 0.0, (0.0, 0.1))
+    target_mean = 0.1
+
+    direct_weak_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = target_mean,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 1,
+        parallel_type = :none,
+        exclude = [:dri1, :rdi1wm],
+    )
+    Random.seed!(37)
+    direct_rep = autobenchmark(prob_bm_analytic, direct_weak_prof; env = @__MODULE__, problem_name = "DirectWeakTarget")
+    direct_err = only(getproperty(only(direct_rep.weak.wps).errors, :weak_final))
+
+    ens_bm = EnsembleProblem(prob_bm_analytic; output_func = (sol, i) -> (sol[end], false))
+    ens_weak_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = target_mean,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        trajectories = 1,
+        parallel_type = :none,
+        exclude = [:dri1, :rdi1wm],
+    )
+    Random.seed!(37)
+    ens_rep = autobenchmark(ens_bm, ens_weak_prof; env = @__MODULE__, problem_name = "EnsWeakTarget")
+    ens_err = only(getproperty(only(ens_rep.weak.wps).errors, :weak_final))
+
+    Random.seed!(37)
+    ref_sol = solve(prob_bm_analytic, EM(); dt = 0.05, adaptive = false)
+    formula_err = abs(ref_sol[end] - target_mean)
+    @test isapprox(direct_err, formula_err; atol = 1.0e-12)
+    @test isapprox(ens_err, formula_err; atol = 1.0e-12)
+
+    # Non-analytic direct weak with expected_value only (no appxsol_setup / test_dt) succeeds
+    Random.seed!(37)
+    nonana_direct_rep = autobenchmark(prob_bm_nonanalytic, direct_weak_prof; env = @__MODULE__, problem_name = "NonAnalyticDirectWeak")
+    nonana_direct_err = only(getproperty(only(nonana_direct_rep.weak.wps).errors, :weak_final))
+    @test isapprox(nonana_direct_err, formula_err; atol = 1.0e-12)
+
+    # 2. Early ArgumentError for insufficient references
+    # Non-analytic direct strong with only expected_value must fail early
+    @test_throws ArgumentError benchmark_plan(
+        prob_bm_nonanalytic,
+        NonstiffSDE(error_mode = :strong, expected_value = target_mean);
+        env = @__MODULE__,
+    )
+    # Analytic ensemble without expected_value or appxsol_setup must fail early
+    @test_throws ArgumentError benchmark_plan(
+        ens_bm,
+        NonstiffSDE(error_mode = :weak);
+        env = @__MODULE__,
+    )
+
+    # 3. Serial ensemble callback isolation (parallel_type = :none -> EnsembleSerial)
+    active = Threads.Atomic{Int}(0)
+    peak = Threads.Atomic{Int}(0)
+    scratch = Ref{Float64}(0.0)
+    function _update_peak!(val)
+        while true
+            cur = peak[]
+            val <= cur && return nothing
+            Threads.atomic_cas!(peak, cur, val) == cur && return nothing
+        end
+    end
+    const_base = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 0.0, 0.0, (0.0, 0.1))
+    serial_ens = EnsembleProblem(
+        const_base;
+        prob_func = (prob, ctx) -> remake(prob, u0 = Float64(ctx.sim_id)),
+        output_func = (sol, i) -> begin
+            n = Threads.atomic_add!(active, 1) + 1
+            _update_peak!(n)
+            try
+                scratch[] = sol[end]
+                yield()
+                return (scratch[], false)
+            finally
+                Threads.atomic_sub!(active, 1)
+            end
+        end,
+    )
+    serial_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 4.5,
+        trajectories = 8,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        parallel_type = :none,
+        exclude = [:dri1, :rdi1wm],
+    )
+    for _ in 1:3
+        peak[] = 0
+        rep_serial = autobenchmark(serial_ens, serial_prof; env = @__MODULE__, problem_name = "SerialCallback")
+        @test peak[] == 1
+        @test only(getproperty(only(rep_serial.weak.wps).errors, :weak_final)) == 0.0
+    end
+
+    # Threaded path runs cleanly with a thread-safe callback
+    threaded_ens = EnsembleProblem(
+        const_base;
+        prob_func = (prob, ctx) -> remake(prob, u0 = Float64(ctx.sim_id)),
+        output_func = (sol, i) -> (sol[end], false),
+    )
+    threaded_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 4.5,
+        trajectories = 8,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        parallel_type = :threads,
+        exclude = [:dri1, :rdi1wm],
+    )
+    rep_threaded = autobenchmark(threaded_ens, threaded_prof; env = @__MODULE__, problem_name = "ThreadedCallback")
+    @test only(getproperty(only(rep_threaded.weak.wps).errors, :weak_final)) == 0.0
+
+    # 4. Additive noise layout filtering: matrix vs diagonal diffusion
+    prob_add_matrix = SDEProblem(
+        (du, u, p, t) -> (du .= -0.5 .* u),
+        (du, u, p, t) -> (du .= 0.1),
+        [1.0, 1.0],
+        (0.0, 0.1);
+        noise_rate_prototype = zeros(2, 2),
+    )
+    add_mat_prof = NonstiffSDE(
+        coverage = :core,
+        noise_type = :additive,
+        error_mode = :strong,
+        dts = [0.05],
+        test_dt = 0.025,
+        appxsol_setup = Dict(:alg => SOSRA(), :abstol => 1.0e-3, :reltol => 1.0e-3),
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 1,
+    )
+    add_mat_plan = benchmark_plan(prob_add_matrix, add_mat_prof; env = @__MODULE__, problem_name = "AdditiveMatrix")
+    mat_ids = Set(add_mat_plan.lanes[1].spec_ids)
+    @test :sra1 in mat_ids
+    @test :sosra in mat_ids
+    @test :em in mat_ids
+    for diag_id in (:rkmil, :sriw1, :sosri)
+        @test diag_id ∉ mat_ids
+        disp = only(d for d in add_mat_plan.skipped if d.spec_id === diag_id)
+        @test occursin("diagonal", lowercase(disp.reason))
+    end
+    add_mat_rep = execute_plan(add_mat_plan)
+    @test all(wp -> all(isfinite, getproperty(wp.errors, :final)), add_mat_rep.strong.wps)
+
+    # Diagonal additive still includes :rkmil, :sriw1, :sosri
+    prob_add_diag = remake(prob_sde_additivesystem, tspan = (0.0, 0.1))
+    add_diag_plan = benchmark_plan(prob_add_diag, add_mat_prof; env = @__MODULE__, problem_name = "AdditiveDiag")
+    diag_ids = Set(add_diag_plan.lanes[1].spec_ids)
+    @test :rkmil in diag_ids
+    @test :sriw1 in diag_ids
+    @test :sosri in diag_ids
+
+    # 5. Fingerprint includes numeric expected_value (shape and values)
+    p_fp1 = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = exp(-0.1),
+        trajectories = 8,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        exclude = [:dri1, :rdi1wm],
+    )
+    p_fp1_same = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = exp(-0.1),
+        trajectories = 8,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        exclude = [:dri1, :rdi1wm],
+    )
+    p_fp2 = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 1.0,
+        trajectories = 8,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        exclude = [:dri1, :rdi1wm],
+    )
+    fp_base = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.0, 1.0, (0.0, 0.1))
+    fp_ens = EnsembleProblem(fp_base; output_func = (sol, i) -> (sol[end], false))
+    plan_fp1 = benchmark_plan(fp_ens, p_fp1; env = @__MODULE__, problem_name = "FPCheck")
+    plan_fp1_same = benchmark_plan(fp_ens, p_fp1_same; env = @__MODULE__, problem_name = "FPCheck")
+    plan_fp2 = benchmark_plan(fp_ens, p_fp2; env = @__MODULE__, problem_name = "FPCheck")
+    @test plan_fp1.fingerprint == plan_fp1_same.fingerprint
+    @test plan_fp1.fingerprint != plan_fp2.fingerprint
+
+    rep_fp1 = execute_plan(plan_fp1)
+    rep_fp2 = execute_plan(plan_fp2)
+    mktempdir() do dir
+        path = joinpath(dir, "fp1.jls")
+        save_report(path, rep_fp1)
+        loaded = load_report(path; expected_fingerprint = rep_fp1.fingerprint)
+        @test loaded.fingerprint == rep_fp1.fingerprint
+        @test_throws ArgumentError load_report(path; expected_fingerprint = rep_fp2.fingerprint)
+    end
+    @test_throws ArgumentError diff_reports(rep_fp1, rep_fp2)
+
+    # 6. Lazy validation errors name the offending option
+    err_mode_exc = try
+        NonstiffSDE(error_mode = :bogus)
+        nothing
+    catch e
+        e
+    end
+    @test err_mode_exc isa ArgumentError
+    @test occursin("error_mode", err_mode_exc.msg)
+    @test occursin("bogus", err_mode_exc.msg)
+
+    dts_len_exc = try
+        NonstiffSDE(dts = [0.1, 0.05], abstols = [1.0e-2])
+        nothing
+    catch e
+        e
+    end
+    @test dts_len_exc isa ArgumentError
+    @test occursin("dts", dts_len_exc.msg)
+    @test occursin("abstols", dts_len_exc.msg)
+    @test tag_kind(:diagonal_only) === :trait
+
+    # 7. One- and two-argument applicable callback convention on SDEAlgSpec
+    if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+        app1_spec = DiffEqDevTools._spec_from_scimlbase_sde(
+            EM,
+            SciMLBase.SDEAlgSpec(
+                id = :mock_app1,
+                name = "MockApp1",
+                families = (:euler_maruyama,),
+                domains = (:nonstiff,),
+                noise_types = (:diagonal,),
+                applicable = ctx -> ctx.domain === :nonstiff,
+            ),
+        )
+        app2_spec = DiffEqDevTools._spec_from_scimlbase_sde(
+            EM,
+            SciMLBase.SDEAlgSpec(
+                id = :mock_app2,
+                name = "MockApp2",
+                families = (:euler_maruyama,),
+                domains = (:nonstiff,),
+                noise_types = (:diagonal,),
+                applicable = (ctx, _env) -> ctx.domain === :nonstiff,
+            ),
+        )
+        ctx_ns = benchmark_context(prob_bm_analytic, NonstiffSDE(); env = @__MODULE__)
+        @test app1_spec.applicable(ctx_ns, @__MODULE__) === true
+        @test app2_spec.applicable(ctx_ns, @__MODULE__) === true
+    end
+end

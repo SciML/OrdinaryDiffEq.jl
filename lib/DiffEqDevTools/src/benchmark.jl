@@ -27,7 +27,7 @@ const _FAMILY_TAGS = Set(
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :diagonal_only, :explicit, :fixed_step, :implicit, :split, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])

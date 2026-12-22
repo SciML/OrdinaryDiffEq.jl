@@ -617,6 +617,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         families = (:implicit_sde,),
         domains = (:stiff,),
         coverage = :core,
+        tags = (:diagonal_only,),
         dense = true,
         autodiff = true,
         noise_types = (:diagonal, :additive, :scalar),

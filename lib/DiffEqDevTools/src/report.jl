@@ -128,6 +128,12 @@ end
 Execute all [`LaneSpec`](@ref)s in `plan` via `WorkPrecisionSet`, collecting failures and
 provenance metadata into a [`BenchmarkReport`](@ref).
 """
+function _ensemble_alg(parallel_type::Symbol)
+    parallel_type === :threads && return SciMLBase.EnsembleThreads()
+    parallel_type === :none && return SciMLBase.EnsembleSerial()
+    throw(ArgumentError(lazy"Unknown parallel_type :$parallel_type; expected :none or :threads"))
+end
+
 function execute_plan(plan::BenchmarkPlan; verbose = nothing)
     lane_results = Dict{Symbol, WorkPrecisionSet}()
     lane_order = Symbol[]
@@ -136,25 +142,51 @@ function execute_plan(plan::BenchmarkPlan; verbose = nothing)
     for lane in plan.lanes
         wp_set = if plan.prob isa AbstractRODEProblem
             test_dt = get(lane.solve_kwargs, :test_dt, nothing)
-            rode_kwargs = Dict{Symbol, Any}()
-            for (k, v) in pairs(lane.solve_kwargs)
-                k in (:test_dt, :trajectories, :expected_value) && continue
-                rode_kwargs[k] = v
+            if lane.default_error_estimate in WEAK_ERRORS &&
+                    get(lane.solve_kwargs, :expected_value, nothing) !== nothing
+                ens_prob = EnsembleProblem(plan.prob; output_func = (sol, i) -> (sol[end], false))
+                ens_kwargs = Dict{Symbol, Any}()
+                for (k, v) in pairs(lane.solve_kwargs)
+                    k in (:test_dt, :numruns_error, :parallel_type, :trajectories) && continue
+                    ens_kwargs[k] = v
+                end
+                ens_kwargs[:trajectories] = get(lane.solve_kwargs, :numruns_error, 20)
+                ens_kwargs[:ensemblealg] = _ensemble_alg(get(lane.solve_kwargs, :parallel_type, :none))
+                ens_kwargs[:numruns] = plan.budget.numruns
+                ens_kwargs[:maxiters] = plan.budget.maxiters
+                plan.budget.timeout !== nothing && (ens_kwargs[:timeout] = plan.budget.timeout)
+                verbose !== nothing && (ens_kwargs[:verbose] = verbose)
+                WorkPrecisionSet(
+                    ens_prob,
+                    lane.abstols,
+                    lane.reltols,
+                    lane.setups,
+                    test_dt;
+                    error_estimates = lane.error_estimates,
+                    error_estimate = lane.default_error_estimate,
+                    pairs(ens_kwargs)...,
+                )
+            else
+                rode_kwargs = Dict{Symbol, Any}()
+                for (k, v) in pairs(lane.solve_kwargs)
+                    k in (:test_dt, :trajectories, :expected_value) && continue
+                    rode_kwargs[k] = v
+                end
+                rode_kwargs[:numruns] = plan.budget.numruns
+                rode_kwargs[:maxiters] = plan.budget.maxiters
+                plan.budget.timeout !== nothing && (rode_kwargs[:timeout] = plan.budget.timeout)
+                verbose !== nothing && (rode_kwargs[:verbose] = verbose)
+                WorkPrecisionSet(
+                    plan.prob,
+                    lane.abstols,
+                    lane.reltols,
+                    lane.setups,
+                    test_dt;
+                    error_estimates = lane.error_estimates,
+                    error_estimate = lane.default_error_estimate,
+                    pairs(rode_kwargs)...,
+                )
             end
-            rode_kwargs[:numruns] = plan.budget.numruns
-            rode_kwargs[:maxiters] = plan.budget.maxiters
-            plan.budget.timeout !== nothing && (rode_kwargs[:timeout] = plan.budget.timeout)
-            verbose !== nothing && (rode_kwargs[:verbose] = verbose)
-            WorkPrecisionSet(
-                plan.prob,
-                lane.abstols,
-                lane.reltols,
-                lane.setups,
-                test_dt;
-                error_estimates = lane.error_estimates,
-                error_estimate = lane.default_error_estimate,
-                pairs(rode_kwargs)...,
-            )
         elseif plan.prob isa AbstractEnsembleProblem
             test_dt = get(lane.solve_kwargs, :test_dt, nothing)
             ens_kwargs = Dict{Symbol, Any}()
@@ -162,6 +194,7 @@ function execute_plan(plan::BenchmarkPlan; verbose = nothing)
                 k in (:test_dt, :numruns_error, :parallel_type) && continue
                 ens_kwargs[k] = v
             end
+            ens_kwargs[:ensemblealg] = _ensemble_alg(get(lane.solve_kwargs, :parallel_type, :none))
             ens_kwargs[:numruns] = plan.budget.numruns
             ens_kwargs[:maxiters] = plan.budget.maxiters
             plan.budget.timeout !== nothing && (ens_kwargs[:timeout] = plan.budget.timeout)

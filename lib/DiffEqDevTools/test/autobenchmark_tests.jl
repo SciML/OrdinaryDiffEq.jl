@@ -1727,3 +1727,76 @@ end
     @test occursin("callback", lowercase(daskr_skip.reason))
     @test occursin("callback", lowercase(dassl_skip.reason))
 end
+
+@testset "SDE catalog isolation from ODE plans" begin
+    # Register a third-party SDE spec alongside any loaded StochasticDiffEq specs
+    register_catalog_provider!(
+        :custom_sde_isolation_test, _env -> [
+            AlgorithmSpec(
+                id = :mock_thirdparty_sde,
+                name = "MockThirdPartySDE",
+                factory = (_ctx, _e) -> error("SDE factory must never run for ODE plans"),
+                families = (:euler_maruyama,),
+                provider = :custom_sde_isolation_test,
+                domains = (:nonstiff, :stiff),
+                coverage = :core,
+                noise_types = (:diagonal,),
+            ),
+        ]
+    )
+    try
+        cat_all = default_catalog(; env = @__MODULE__)
+        unfiltered = catalog_specs(cat_all; domain = :nonstiff, coverage = :core)
+        @test any(s -> s.id === :mock_thirdparty_sde, unfiltered)
+
+        prob_lin = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 0.5))
+        ref_lin = solve(prob_lin, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
+
+        for prof in (
+                NonstiffODE(coverage = :core, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1),
+                NonstiffODE(coverage = :core, external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1),
+            )
+            ode_plan = benchmark_plan(prob_lin, prof; reference = ref_lin, env = @__MODULE__, problem_name = "ODEIsolationNonstiff")
+            for lane in ode_plan.lanes
+                @test !(:mock_thirdparty_sde in lane.spec_ids)
+                @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+            end
+        end
+
+        stiff_plan = benchmark_plan(
+            prob_lin,
+            StiffODE(coverage = :core, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+            reference = ref_lin, env = @__MODULE__, problem_name = "ODEIsolationStiff",
+        )
+        for lane in stiff_plan.lanes
+            @test !(:mock_thirdparty_sde in lane.spec_ids)
+            @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+        end
+
+        # Verify 18-arg positional AlgorithmSpec compatibility
+        legacy_spec = AlgorithmSpec(
+            :legacy_pos_spec,
+            "LegacyPosSpec",
+            (_ctx, _e) -> Tsit5(),
+            (:explicit_rk,),
+            :ordinarydiffeq,
+            (:nonstiff,),
+            :core,
+            (),
+            (),
+            nothing,
+            NamedTuple(),
+            true,
+            true,
+            false,
+            false,
+            true,
+            true,
+            nothing,
+        )
+        @test legacy_spec.noise_types === ()
+        @test legacy_spec.id === :legacy_pos_spec
+    finally
+        unregister_catalog_provider!(:custom_sde_isolation_test)
+    end
+end

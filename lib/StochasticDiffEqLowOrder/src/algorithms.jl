@@ -263,6 +263,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         families = (:milstein,),
         domains = (:nonstiff, :stiff),
         coverage = :core,
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )

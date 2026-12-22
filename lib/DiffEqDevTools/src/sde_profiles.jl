@@ -15,46 +15,106 @@ function _validate_sde_profile_args(
         reltols,
         dts,
     )
-    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError(lazy"Unknown coverage :$coverage"))
     (noise_type === :auto || noise_type in _VALID_SDE_NOISE_TYPES) || throw(
-        ArgumentError("Unknown noise_type :$noise_type; expected :auto or one of $(_VALID_SDE_NOISE_TYPES)")
+        ArgumentError(lazy"Unknown noise_type :$noise_type; expected :auto or one of $(_VALID_SDE_NOISE_TYPES)")
     )
     error_mode in _VALID_SDE_ERROR_MODES || throw(
-        ArgumentError("Unknown error_mode :$error_mode; expected :strong or :weak")
+        ArgumentError(lazy"Unknown error_mode :$error_mode; expected :strong or :weak")
     )
     interpretation in _VALID_SDE_INTERPRETATIONS || throw(
-        ArgumentError("Unknown interpretation :$interpretation; expected :ito or :stratonovich")
+        ArgumentError(lazy"Unknown interpretation :$interpretation; expected :ito or :stratonovich")
     )
     parallel_type in (:none, :threads) || throw(
-        ArgumentError("Unknown parallel_type :$parallel_type; expected :none or :threads")
+        ArgumentError(lazy"Unknown parallel_type :$parallel_type; expected :none or :threads")
     )
-    numruns_error > 0 || throw(ArgumentError("numruns_error must be positive, got $numruns_error"))
-    trajectories > 0 || throw(ArgumentError("trajectories must be positive, got $trajectories"))
+    numruns_error > 0 || throw(ArgumentError(lazy"numruns_error must be positive, got $numruns_error"))
+    trajectories > 0 || throw(ArgumentError(lazy"trajectories must be positive, got $trajectories"))
     if test_dt !== nothing && !(test_dt > 0)
-        throw(ArgumentError("test_dt must be positive, got $test_dt"))
+        throw(ArgumentError(lazy"test_dt must be positive, got $test_dt"))
     end
     if abstols !== nothing && reltols !== nothing && length(abstols) != length(reltols)
         throw(
             ArgumentError(
-                "abstols length ($(length(abstols))) must match reltols length ($(length(reltols)))."
+                lazy"abstols length ($(length(abstols))) must match reltols length ($(length(reltols)))."
             )
         )
     end
     if dts !== nothing && abstols !== nothing && length(dts) != length(abstols)
         throw(
             ArgumentError(
-                "dts length ($(length(dts))) must match abstols length ($(length(abstols)))."
+                lazy"dts length ($(length(dts))) must match abstols length ($(length(abstols)))."
             )
         )
     end
     if dts !== nothing && reltols !== nothing && length(dts) != length(reltols)
         throw(
             ArgumentError(
-                "dts length ($(length(dts))) must match reltols length ($(length(reltols)))."
+                lazy"dts length ($(length(dts))) must match reltols length ($(length(reltols)))."
             )
         )
     end
     return nothing
+end
+
+function _normalize_sde_profile_args(
+        coverage::Symbol,
+        accuracies,
+        outputs,
+        external::Symbol,
+        noise_type::Symbol,
+        error_mode::Symbol,
+        interpretation::Symbol,
+        include_fixed_step::Bool,
+        dts,
+        test_dt,
+        appxsol_setup,
+        expected_value,
+        numruns_error::Int,
+        trajectories::Int,
+        parallel_type::Symbol,
+        abstols,
+        reltols,
+        numruns::Int,
+        maxiters::Int,
+        timeout,
+        reference_ids,
+        exclude,
+        extra_setups,
+    )
+    dts_vec = dts === nothing ? nothing : Float64.(collect(dts))
+    abstols_vec = abstols === nothing ? nothing : Float64.(collect(abstols))
+    reltols_vec = reltols === nothing ? nothing : Float64.(collect(reltols))
+    tdt = test_dt === nothing ? nothing : Float64(test_dt)
+    _validate_sde_profile_args(
+        coverage, noise_type, error_mode, interpretation, parallel_type,
+        numruns_error, trajectories, tdt, abstols_vec, reltols_vec, dts_vec,
+    )
+    return (
+        coverage,
+        Tuple{Vararg{Symbol}}(accuracies),
+        Tuple{Vararg{Symbol}}(outputs),
+        external,
+        noise_type,
+        error_mode,
+        interpretation,
+        include_fixed_step,
+        dts_vec,
+        tdt,
+        appxsol_setup === nothing ? nothing : Dict{Symbol, Any}(Symbol(k) => v for (k, v) in pairs(appxsol_setup)),
+        expected_value,
+        numruns_error,
+        trajectories,
+        parallel_type,
+        abstols_vec,
+        reltols_vec,
+        numruns,
+        maxiters,
+        timeout === nothing ? nothing : Float64(timeout),
+        Tuple{Vararg{Symbol}}(reference_ids),
+        Symbol.(collect(exclude)),
+        [Dict{Symbol, Any}(s) for s in extra_setups],
+    )
 end
 
 """
@@ -71,11 +131,20 @@ end
 Declarative benchmark profile for non-stiff stochastic differential equation (`SDEProblem`)
 and weak `EnsembleProblem` benchmarks.
 
-When `noise_type = :auto` (default), problems with `noise_rate_prototype !== nothing`
-resolve to `:non_diagonal` and all others resolve to `:diagonal`. Fixed-step solvers
-(tagged `:fixed_step`) require explicit `dts` and are skipped when
-`!include_fixed_step || dts === nothing`. For problems without an analytic solution,
-either `appxsol_setup` or `expected_value` must be provided.
+When `noise_type = :auto` (default), `SciMLBase.is_diagonal_noise` selects `:diagonal`
+or `:non_diagonal`. Independently of `noise_type` (including explicit `noise_type = :additive`),
+diagonal-only solvers (tagged `:diagonal_only`) are skipped on non-diagonal diffusion layouts.
+Fixed-step solvers (tagged `:fixed_step`) require explicit `dts` and are skipped when
+`!include_fixed_step || dts === nothing`.
+
+For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
+`SciMLBase.EnsembleThreads()` on all ensemble solves. Direct `SDEProblem` benchmarks with
+`error_mode = :strong` require an analytic solution or `appxsol_setup` (with `test_dt` when
+non-analytic). Direct weak benchmarks with `expected_value` evaluate the weak error against
+that expectation via an endpoint-reducing ensemble using `numruns_error` trajectories; without
+`expected_value`, they require an analytic solution or `appxsol_setup` (with `test_dt` when
+non-analytic). `EnsembleProblem` benchmarks require `error_mode = :weak` and either
+`expected_value` or `appxsol_setup`, even when the wrapped problem has an analytic solution.
 """
 struct NonstiffSDE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -128,39 +197,13 @@ function NonstiffSDE(;
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
-    dts_vec = dts === nothing ? nothing : Float64.(collect(dts))
-    abstols_vec = abstols === nothing ? nothing : Float64.(collect(abstols))
-    reltols_vec = reltols === nothing ? nothing : Float64.(collect(reltols))
-    tdt = test_dt === nothing ? nothing : Float64(test_dt)
-    _validate_sde_profile_args(
-        coverage, noise_type, error_mode, interpretation, parallel_type,
-        numruns_error, trajectories, tdt, abstols_vec, reltols_vec, dts_vec,
+    norm = _normalize_sde_profile_args(
+        coverage, accuracies, outputs, external, noise_type, error_mode, interpretation,
+        include_fixed_step, dts, test_dt, appxsol_setup, expected_value,
+        numruns_error, trajectories, parallel_type, abstols, reltols,
+        numruns, maxiters, timeout, reference_ids, exclude, extra_setups,
     )
-    return NonstiffSDE(
-        coverage,
-        Tuple{Vararg{Symbol}}(accuracies),
-        Tuple{Vararg{Symbol}}(outputs),
-        external,
-        noise_type,
-        error_mode,
-        interpretation,
-        include_fixed_step,
-        dts_vec,
-        tdt,
-        appxsol_setup === nothing ? nothing : Dict{Symbol, Any}(Symbol(k) => v for (k, v) in pairs(appxsol_setup)),
-        expected_value,
-        numruns_error,
-        trajectories,
-        parallel_type,
-        abstols_vec,
-        reltols_vec,
-        numruns,
-        maxiters,
-        timeout === nothing ? nothing : Float64(timeout),
-        Tuple{Vararg{Symbol}}(reference_ids),
-        Symbol.(collect(exclude)),
-        [Dict{Symbol, Any}(s) for s in extra_setups],
-    )
+    return NonstiffSDE(norm...)
 end
 
 _profile_domain(profile::NonstiffSDE) = profile.error_mode === :weak ? :weak : :nonstiff
@@ -177,8 +220,19 @@ _profile_domain(profile::NonstiffSDE) = profile.error_mode === :weak ? :weak : :
         exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
 
 Declarative benchmark profile for stiff stochastic differential equation (`SDEProblem`)
-benchmarks. Set `include_explicit = true` to include non-stiff explicit SDE methods in the
-comparison alongside implicit and stabilized SROCK solvers.
+and weak `EnsembleProblem` benchmarks. Set `include_explicit = true` to include non-stiff
+explicit SDE methods in the comparison alongside implicit and stabilized SROCK solvers.
+
+When `noise_type = :auto` (default), `SciMLBase.is_diagonal_noise` selects `:diagonal`
+or `:non_diagonal`. Independently of `noise_type` (including explicit `noise_type = :additive`),
+diagonal-only solvers (tagged `:diagonal_only`) are skipped on non-diagonal diffusion layouts.
+For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
+`SciMLBase.EnsembleThreads()` on all ensemble solves. Reference requirements match
+[`NonstiffSDE`](@ref): direct strong runs require an analytic solution or `appxsol_setup`
+(with `test_dt` when non-analytic); direct weak runs honor `expected_value` via an
+endpoint-reducing ensemble with `numruns_error` trajectories; `EnsembleProblem` runs require
+`error_mode = :weak` and either `expected_value` or `appxsol_setup`, even when the wrapped
+problem is analytic.
 """
 struct StiffSDE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -233,40 +287,13 @@ function StiffSDE(;
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
-    dts_vec = dts === nothing ? nothing : Float64.(collect(dts))
-    abstols_vec = abstols === nothing ? nothing : Float64.(collect(abstols))
-    reltols_vec = reltols === nothing ? nothing : Float64.(collect(reltols))
-    tdt = test_dt === nothing ? nothing : Float64(test_dt)
-    _validate_sde_profile_args(
-        coverage, noise_type, error_mode, interpretation, parallel_type,
-        numruns_error, trajectories, tdt, abstols_vec, reltols_vec, dts_vec,
+    norm = _normalize_sde_profile_args(
+        coverage, accuracies, outputs, external, noise_type, error_mode, interpretation,
+        include_fixed_step, dts, test_dt, appxsol_setup, expected_value,
+        numruns_error, trajectories, parallel_type, abstols, reltols,
+        numruns, maxiters, timeout, reference_ids, exclude, extra_setups,
     )
-    return StiffSDE(
-        coverage,
-        Tuple{Vararg{Symbol}}(accuracies),
-        Tuple{Vararg{Symbol}}(outputs),
-        external,
-        noise_type,
-        error_mode,
-        interpretation,
-        include_fixed_step,
-        include_explicit,
-        dts_vec,
-        tdt,
-        appxsol_setup === nothing ? nothing : Dict{Symbol, Any}(Symbol(k) => v for (k, v) in pairs(appxsol_setup)),
-        expected_value,
-        numruns_error,
-        trajectories,
-        parallel_type,
-        abstols_vec,
-        reltols_vec,
-        numruns,
-        maxiters,
-        timeout === nothing ? nothing : Float64(timeout),
-        Tuple{Vararg{Symbol}}(reference_ids),
-        Symbol.(collect(exclude)),
-        [Dict{Symbol, Any}(s) for s in extra_setups],
-    )
+    return StiffSDE(norm[1:8]..., include_explicit, norm[9:end]...)
 end
 
 _profile_domain(::StiffSDE) = :stiff
@@ -290,50 +317,43 @@ function _default_tolerances(profile::Union{NonstiffSDE, StiffSDE})
     if length(abstols) != length(reltols)
         throw(
             ArgumentError(
-                "abstols length ($(length(abstols))) must match reltols length ($(length(reltols)))."
+                lazy"abstols length ($(length(abstols))) must match reltols length ($(length(reltols)))."
             )
         )
     end
     return abstols, reltols
 end
 
+function _sde_is_diagonal(base_prob)
+    if base_prob isa AbstractSDEProblem
+        return SciMLBase.is_diagonal_noise(base_prob)
+    end
+    return !(hasproperty(base_prob, :noise_rate_prototype) && base_prob.noise_rate_prototype !== nothing)
+end
+
 function _resolve_sde_noise_type(prob, profile::Union{NonstiffSDE, StiffSDE})
     profile.noise_type !== :auto && return profile.noise_type
     base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
-    if hasproperty(base_prob, :noise_rate_prototype) && base_prob.noise_rate_prototype !== nothing
-        return :non_diagonal
-    end
-    return :diagonal
+    return _sde_is_diagonal(base_prob) ? :diagonal : :non_diagonal
 end
 
 function _sde_lane_solve_kwargs(profile::Union{NonstiffSDE, StiffSDE})
-    ks = Symbol[]
-    vs = Any[]
-    if profile.test_dt !== nothing
-        push!(ks, :test_dt)
-        push!(vs, profile.test_dt)
-    end
-    if profile.appxsol_setup !== nothing
-        push!(ks, :appxsol_setup)
-        push!(vs, deepcopy(profile.appxsol_setup))
-    end
-    if profile.expected_value !== nothing
-        push!(ks, :expected_value)
-        push!(vs, profile.expected_value)
-    end
-    push!(ks, :numruns_error)
-    push!(vs, profile.numruns_error)
-    push!(ks, :trajectories)
-    push!(vs, profile.trajectories)
-    push!(ks, :parallel_type)
-    push!(vs, profile.parallel_type)
-    return NamedTuple{Tuple(ks)}(Tuple(vs))
+    base = (
+        numruns_error = profile.numruns_error,
+        trajectories = profile.trajectories,
+        parallel_type = profile.parallel_type,
+    )
+    with_dt = profile.test_dt === nothing ? base : merge((test_dt = profile.test_dt,), base)
+    with_appx = profile.appxsol_setup === nothing ? with_dt :
+        merge((appxsol_setup = deepcopy(profile.appxsol_setup),), with_dt)
+    return profile.expected_value === nothing ? with_appx :
+        merge((expected_value = profile.expected_value,), with_appx)
 end
 
 function benchmark_plan(prob, profile::Union{NonstiffSDE, StiffSDE}; kwargs...)
     throw(
         ArgumentError(
-            "$(nameof(typeof(profile))) requires an `AbstractRODEProblem` (e.g. `SDEProblem`) or `AbstractEnsembleProblem`, got `$(typeof(prob))`."
+            lazy"$(nameof(typeof(profile))) requires an `AbstractRODEProblem` (e.g. `SDEProblem`) or `AbstractEnsembleProblem`, got `$(typeof(prob))`."
         )
     )
 end
@@ -355,40 +375,58 @@ function benchmark_plan(
         all_error_estimates::Bool = false,
         best_ranking::Symbol = :time,
     )
-    static_prob !== nothing && throw(ArgumentError("`static_prob` is not supported for $(nameof(typeof(profile)))."))
+    static_prob !== nothing && throw(ArgumentError(lazy"`static_prob` is not supported for $(nameof(typeof(profile)))."))
     dae_prob !== nothing && throw(ArgumentError("`dae_prob` is only supported for the `DAE` benchmark profile."))
     base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
+    has_analytic = SciMLBase.has_analytic(base_prob.f)
     if prob isa AbstractEnsembleProblem
         base_prob isa AbstractRODEProblem || throw(
             ArgumentError(
-                "$(nameof(typeof(profile))) requires an `EnsembleProblem` wrapping an `AbstractRODEProblem`, got `$(typeof(base_prob))`."
+                lazy"$(nameof(typeof(profile))) requires an `EnsembleProblem` wrapping an `AbstractRODEProblem`, got `$(typeof(base_prob))`."
             )
         )
         profile.error_mode === :weak || throw(
             ArgumentError(
-                "$(nameof(typeof(profile))) on an `AbstractEnsembleProblem` requires `error_mode = :weak`."
+                lazy"$(nameof(typeof(profile))) on an `AbstractEnsembleProblem` requires `error_mode = :weak`."
             )
         )
-    end
-    if !SciMLBase.has_analytic(base_prob.f) &&
-            profile.appxsol_setup === nothing && profile.expected_value === nothing
-        throw(
+        (profile.appxsol_setup !== nothing || profile.expected_value !== nothing) || throw(
             ArgumentError(
-                "$(nameof(typeof(profile))) requires `appxsol_setup` or `expected_value` when `!has_analytic(prob.f)`."
+                lazy"$(nameof(typeof(profile))) on an `AbstractEnsembleProblem` requires `appxsol_setup` or `expected_value`."
             )
         )
-    end
-    if prob isa AbstractRODEProblem && !SciMLBase.has_analytic(base_prob.f) &&
-            profile.appxsol_setup !== nothing && profile.test_dt === nothing
-        throw(
+    elseif profile.error_mode === :strong
+        (has_analytic || profile.appxsol_setup !== nothing) || throw(
             ArgumentError(
-                "$(nameof(typeof(profile))) requires `test_dt` when `!has_analytic(prob.f)` and `appxsol_setup` is provided."
+                lazy"$(nameof(typeof(profile))) with `error_mode = :strong` requires `has_analytic(prob.f)` or `appxsol_setup`; `expected_value` alone cannot serve as a pathwise reference."
             )
         )
+        if !has_analytic && profile.appxsol_setup !== nothing && profile.test_dt === nothing
+            throw(
+                ArgumentError(
+                    lazy"$(nameof(typeof(profile))) requires `test_dt` when `!has_analytic(prob.f)` and `appxsol_setup` is provided."
+                )
+            )
+        end
+    else
+        (has_analytic || profile.appxsol_setup !== nothing || profile.expected_value !== nothing) || throw(
+            ArgumentError(
+                lazy"$(nameof(typeof(profile))) requires `appxsol_setup` or `expected_value` when `!has_analytic(prob.f)`."
+            )
+        )
+        if !has_analytic && profile.expected_value === nothing &&
+                profile.appxsol_setup !== nothing && profile.test_dt === nothing
+            throw(
+                ArgumentError(
+                    lazy"$(nameof(typeof(profile))) requires `test_dt` when `!has_analytic(prob.f)` and `appxsol_setup` is provided without `expected_value`."
+                )
+            )
+        end
     end
 
     ctx = benchmark_context(prob, profile; env, static_prob = nothing)
     cat = catalog === nothing ? default_catalog(; env) : catalog
+    is_diag_noise = _sde_is_diagonal(base_prob)
     noise_type = _resolve_sde_noise_type(prob, profile)
 
     candidates = AlgorithmSpec[]
@@ -414,7 +452,7 @@ function benchmark_plan(
     if profile.dts !== nothing && length(profile.dts) != length(abstols)
         throw(
             ArgumentError(
-                "dts length ($(length(profile.dts))) must match abstols length ($(length(abstols)))."
+                lazy"dts length ($(length(profile.dts))) must match abstols length ($(length(abstols)))."
             )
         )
     end
@@ -438,6 +476,16 @@ function benchmark_plan(
             disp = CandidateDisposition(
                 spec.id, spec.name, spec.provider, false,
                 "interpretation :ito skips Stratonovich specification",
+            )
+            push!(dispositions, disp)
+            push!(skipped, disp)
+            continue
+        end
+
+        if !is_diag_noise && :diagonal_only in spec.tags
+            disp = CandidateDisposition(
+                spec.id, spec.name, spec.provider, false,
+                "algorithm requires diagonal noise layout",
             )
             push!(dispositions, disp)
             push!(skipped, disp)

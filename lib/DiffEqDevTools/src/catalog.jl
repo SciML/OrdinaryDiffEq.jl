@@ -16,6 +16,10 @@ lanes on problems with a non-identity mass matrix. Set `supports_differential_va
 when the algorithm's dense interpolant requires `differential_vars::Nothing` (so it should be
 skipped in `:dense_output` lanes on explicit `AbstractMatrix` mass matrices while remaining
 eligible for `:endpoint` lanes on explicit identity matrices).
+
+A non-empty `noise_types` tuple marks the specification as stochastic (SDE), which keeps
+it out of ODE, DDE, and DAE benchmark plans while leaving unfiltered [`catalog_specs`](@ref)
+discovery intact.
 """
 struct AlgorithmSpec
     id::Symbol
@@ -38,6 +42,51 @@ struct AlgorithmSpec
     unavailable_reason::Union{Nothing, String}
     noise_types::Tuple{Vararg{Symbol}}
 end
+
+function AlgorithmSpec(
+        id::Symbol,
+        name::String,
+        factory::Any,
+        families::Tuple{Vararg{Symbol}},
+        provider::Symbol,
+        domains::Tuple{Vararg{Symbol}},
+        coverage::Symbol,
+        roles::Tuple{Vararg{Symbol}},
+        tags::Tuple{Vararg{Symbol}},
+        applicable::Any,
+        solve_kwargs::NamedTuple,
+        supports_dense::Bool,
+        supports_inplace::Bool,
+        supports_static::Bool,
+        supports_autodiff::Bool,
+        supports_mass_matrix::Bool,
+        supports_differential_vars_dense::Bool,
+        unavailable_reason::Union{Nothing, String},
+    )
+    return AlgorithmSpec(
+        id,
+        name,
+        factory,
+        families,
+        provider,
+        domains,
+        coverage,
+        roles,
+        tags,
+        applicable,
+        solve_kwargs,
+        supports_dense,
+        supports_inplace,
+        supports_static,
+        supports_autodiff,
+        supports_mass_matrix,
+        supports_differential_vars_dense,
+        unavailable_reason,
+        (),
+    )
+end
+
+_is_sde_spec(spec::AlgorithmSpec) = !isempty(spec.noise_types) || spec.provider === :stochasticdiffeq
 
 function AlgorithmSpec(;
         id::Symbol,
@@ -565,12 +614,10 @@ function _spec_from_scimlbase(T, entry)
     )
 end
 
-function _wrap_sde_applicable(app)
-    app === nothing && return nothing
-    return (ctx, env) -> applicable(app, ctx, env) ? app(ctx, env) : app(ctx)
-end
-
 function _spec_from_scimlbase_sde(T, entry)
+    isempty(entry.noise_types) && throw(
+        ArgumentError(lazy"SDEAlgSpec :$(entry.id) must declare at least one noise_type.")
+    )
     provider = entry.provider === nothing ? _default_provider_for_type(T) : entry.provider
     supports_autodiff = entry.autodiff === nothing ? _type_has_autodiff(T) : entry.autodiff
     solve_kwargs = entry.kwargs isa NamedTuple ? entry.kwargs : NamedTuple(entry.kwargs)
@@ -584,7 +631,7 @@ function _spec_from_scimlbase_sde(T, entry)
         coverage = entry.coverage,
         roles = entry.roles,
         tags = entry.tags,
-        applicable = _wrap_sde_applicable(entry.applicable),
+        applicable = _wrap_applicable(entry.applicable, true, true),
         solve_kwargs = solve_kwargs,
         supports_dense = entry.dense,
         supports_inplace = true,

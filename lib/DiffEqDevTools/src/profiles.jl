@@ -614,10 +614,11 @@ Fully expanded, inspectable benchmark execution plan produced by [`benchmark_pla
 Inspect `plan` (or `show(plan)`) before running [`execute_plan`](@ref) to review all
 lanes, included/skipped configurations, budgets, and plot views.
 
-The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata,
-problem context (`state_dim`, `isinplace`, `has_static_variant`), execution `budget`
-(`numruns`, `maxiters`, `timeout`), lane names, tolerances and error estimates, and each
-setup's ID, name, and tags. Algorithm objects and solver keyword values are omitted.
+The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata
+(including the shape and values of `expected_value` on SDE profiles), problem context
+(`state_dim`, `isinplace`, `has_static_variant`), execution `budget` (`numruns`, `maxiters`,
+`timeout`), lane names, tolerances and error estimates, and each setup's ID, name, and tags.
+Algorithm objects and solver keyword values are omitted.
 """
 struct BenchmarkPlan
     problem_name::String
@@ -898,6 +899,31 @@ function _build_plot_plan(
     return PlotPlan(specs)
 end
 
+function _fingerprint_expected_value(io::IO, val)
+    if val === nothing
+        print(io, "nothing")
+    elseif val isa Number
+        print(io, typeof(val), ":", repr(val))
+    elseif val isa AbstractArray
+        print(io, typeof(val), ":", size(val), ":[")
+        for (idx, x) in enumerate(val)
+            idx > 1 && print(io, ",")
+            _fingerprint_expected_value(io, x)
+        end
+        print(io, "]")
+    elseif val isa Tuple
+        print(io, "Tuple:(")
+        for (idx, x) in enumerate(val)
+            idx > 1 && print(io, ",")
+            _fingerprint_expected_value(io, x)
+        end
+        print(io, ")")
+    else
+        print(io, typeof(val), ":", repr(val))
+    end
+    return nothing
+end
+
 function _plan_fingerprint(
         problem_name::String,
         profile::AbstractBenchmarkProfile,
@@ -931,7 +957,7 @@ function _plan_fingerprint(
             "|dts=", profile.dts,
             "|test_dt=", profile.test_dt,
             "|has_appxsol_setup=", profile.appxsol_setup !== nothing,
-            "|has_expected_value=", profile.expected_value !== nothing,
+            "|expected_value=", sprint(_fingerprint_expected_value, profile.expected_value),
             "|numruns_error=", profile.numruns_error,
             "|trajectories=", profile.trajectories,
             "|parallel_type=", profile.parallel_type,
@@ -1144,6 +1170,7 @@ function benchmark_plan(
             push!(candidate_entries, (spec, ctx, prob, nothing, Symbol[]))
         end
     end
+    filter!(entry -> !_is_sde_spec(first(entry)), candidate_entries)
 
     exclude_set = Set{Symbol}(profile.exclude)
     exclude !== nothing && union!(exclude_set, exclude)

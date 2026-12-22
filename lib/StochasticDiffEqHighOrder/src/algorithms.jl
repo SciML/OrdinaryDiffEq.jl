@@ -405,6 +405,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         domains = (:nonstiff,),
         coverage = :core,
         roles = (:recommended, :reference),
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )
@@ -415,6 +416,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         families = (:sri,),
         domains = (:nonstiff,),
         coverage = :recommended,
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )
@@ -425,6 +427,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         families = (:sri,),
         domains = (:nonstiff,),
         coverage = :comprehensive,
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )
@@ -436,6 +439,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         domains = (:nonstiff,),
         coverage = :core,
         roles = (:recommended, :reference),
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )
@@ -446,6 +450,7 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
         families = (:sri,),
         domains = (:nonstiff,),
         coverage = :recommended,
+        tags = (:diagonal_only,),
         dense = true,
         noise_types = (:diagonal, :additive, :scalar),
     )
