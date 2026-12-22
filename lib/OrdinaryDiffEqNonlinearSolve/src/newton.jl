@@ -474,10 +474,15 @@ end
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
-# Reducing the lazy broadcast allocates nothing on the host and is one kernel on a GPU array.
 function maxabs_axpy(a, x, y)
-    bc = Broadcast.broadcasted((xi, yi) -> abs(xi + a * yi), x, y)
-    return maximum(Broadcast.instantiate(bc))
+    # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
+    ArrayInterface.fast_scalar_indexing(x) ||
+        return mapreduce((xi, yi) -> abs(xi + a * yi), max, x, y)
+    m = abs(a * zero(eltype(y)) + zero(eltype(x)))
+    for (xi, yi) in zip(x, y)
+        m = max(m, abs(xi + a * yi))
+    end
+    return m
 end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
