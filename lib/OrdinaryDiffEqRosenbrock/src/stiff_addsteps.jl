@@ -92,12 +92,12 @@ function _ode_addsteps!(
         ks = ntuple(Returns(k1), Val(20))
         # Last stage affect's ks for Rodas5,5P,6P
         for stage in 2:num_stages
-            u = uprev
+            u_stage = uprev
             for i in 1:(stage - 1)
-                u = @.. u + A[stage, i] * ks[i]
+                u_stage = @.. u_stage + A[stage, i] * ks[i]
             end
 
-            du = f(u, p, t + c[stage] * dt)
+            du = f(u_stage, p, t + c[stage] * dt)
 
             # Compute linsolve_tmp for current stage
             linsolve_tmp = zero(du)
