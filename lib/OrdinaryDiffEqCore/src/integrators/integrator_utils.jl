@@ -291,6 +291,99 @@ function last_step_failed(integrator::ODEIntegrator)
     return integrator.last_stepfail && !integrator.opts.adaptive
 end
 
+"""
+    mark_singular_stepfail!(integrator)
+
+Record that the current step attempt failed due to a singular matrix, Jacobian,
+or matrix pencil so `SciMLBase.check_error` can surface `ReturnCode.Singular` if
+step shrinkage or retry cannot recover.
+"""
+mark_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = true; nothing)
+mark_singular_stepfail!(integrator) = nothing
+
+"""
+    clear_singular_stepfail!(integrator)
+
+Reset the per-attempt `singular_stepfail` flag on `integrator` before starting a
+new step or fresh-Jacobian retry.
+"""
+clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
+clear_singular_stepfail!(integrator) = nothing
+
+"""
+    _step_reciprocal_overflows(dt) -> Bool
+
+Check whether a finite floating-point step scale has a nonfinite reciprocal in
+its underlying numeric type.
+"""
+@inline function _step_reciprocal_overflows(dt)
+    dt_val = constvalue(dt)
+    T = typeof(real(one(dt_val)))
+    return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
+end
+
+"""
+    _singular_retry_overflows(dt, cache) -> Bool
+
+Check whether the proposed retry would overflow the time coefficients in an
+implicit solve. Solver caches can specialize this for the scales used to form
+the iteration matrix and evaluate the stages.
+"""
+function _singular_retry_overflows(dt, cache)
+    if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
+        return _singular_retry_overflows(dt, cache.nlsolver)
+    end
+    if hasfield(typeof(cache), :nlsolvers) && cache.nlsolvers isa AbstractVector{<:AbstractNLSolver}
+        return any(solver -> _singular_retry_overflows(dt, solver), cache.nlsolvers)
+    end
+    return _step_reciprocal_overflows(dt)
+end
+
+function _singular_retry_cannot_advance(integrator)
+    (; dt, cache) = integrator
+    dt_val = constvalue(dt)
+    isfinite(dt_val) || return false
+    # A proposal that rounds to the current time can still let the controller grow the step.
+    iszero(dt_val) && return true
+    active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
+    return _singular_retry_overflows(dt_val, active_cache)
+end
+
+function SciMLBase.check_error(integrator::ODEIntegrator)
+    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
+        return integrator.sol.retcode
+    end
+    step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
+    if integrator.singular_stepfail && !step_accepted &&
+            integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
+        SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
+        return ReturnCode.Singular
+    end
+    code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
+    if integrator.singular_stepfail && !step_accepted &&
+            code in (ReturnCode.DtLessThanMin, ReturnCode.Unstable, ReturnCode.ConvergenceFailure)
+        return ReturnCode.Singular
+    end
+    return code
+end
+
+@inline function SciMLBase.report_integrator_failure(
+        integrator::ODEIntegrator, reason::Val{failure}
+    ) where {failure}
+    if integrator.singular_stepfail && !integrator.accept_step &&
+            failure in (:dt_min_unstable, :dt_epsilon, :newton_convergence)
+        @SciMLMessage(
+            () -> "A singular matrix prevented a solver step at t=$(integrator.t).",
+            integrator.opts.verbose, failure
+        )
+        return nothing
+    end
+    return invoke(
+        SciMLBase.report_integrator_failure, Tuple{SciMLBase.DEIntegrator, typeof(reason)},
+        integrator, reason
+    )
+end
+
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators
 # (e.g. DDEIntegrator in DelayDiffEq.jl which doesn't have these fields)
 _get_next_step_tstop(integrator::ODEIntegrator) = integrator.next_step_tstop
@@ -1017,7 +1110,7 @@ function instability_jacobian(integrator)
     jac isa Number && return jac
     jac isa AbstractMatrix || return nothing
     # device-backed J is not worth fetching
-    return ArrayInterface.fast_scalar_indexing(jac) ? jac : nothing
+    return ArrayInterface.fast_scalar_indexing(jac) && !_device_sparse(jac) ? jac : nothing
 end
 
 # Jacobian entries worth reporting, plus the rows and columns they touch
