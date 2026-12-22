@@ -763,21 +763,30 @@ end
 function OrdinaryDiffEqCore.handle_callback_modifiers!(integrator::DDEIntegrator)
     integrator.reeval_fsal = true # recalculate fsalfirst after applying step
 
+    # A non-trivial step limiter sets `reeval_fsal` as well, but it does not introduce a
+    # discontinuity of the solution
+    integrator.derivative_discontinuity || return nothing
+
     # update heap of discontinuities
     # discontinuity is assumed to be of order 0, i.e. solution x is discontinuous
-    return push!(
+    push!(
         integrator.opts.d_discontinuities,
         Discontinuity(integrator.tdir * integrator.t, 0)
     )
+    return nothing
 end
 
 # A change flagged with `derivative_discontinuity!` outside of a callback is handled like a
 # change by a callback, so that it is saved in the history and its discontinuity is tracked
 function OrdinaryDiffEqCore.on_derivative_discontinuity_at_init!(integrator::DDEIntegrator)
-    DiffEqBase.reeval_internals_due_to_modification!(integrator, false)
     OrdinaryDiffEqCore.handle_callback_modifiers!(integrator)
-    OrdinaryDiffEqCore.update_uprev!(integrator)
-    return OrdinaryDiffEqCore.update_fsal!(integrator)
+    DiffEqBase.reeval_internals_due_to_modification!(integrator, false)
+    # After a step, Core accepts it next, which updates `uprev` and the FSAL derivative
+    if iszero(integrator.iter)
+        OrdinaryDiffEqCore.update_uprev!(integrator)
+        OrdinaryDiffEqCore.update_fsal!(integrator)
+    end
+    return nothing
 end
 
 function DiffEqBase.reeval_internals_due_to_modification!(
@@ -834,7 +843,12 @@ function DiffEqBase.reeval_internals_due_to_modification!(
     end
 
     integrator.derivative_discontinuity = false
-    integrator.reeval_fsal = true
+    # Recompute the FSAL derivative after the modification in the next step. This also tells
+    # Core that the modification was handled. At initialization the FSAL derivative is
+    # computed afterwards, and a change flagged before the first step must still be handled.
+    if not_initialization
+        integrator.reeval_fsal = true
+    end
     return
 end
 
