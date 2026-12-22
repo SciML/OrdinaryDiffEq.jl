@@ -45,22 +45,22 @@ function DiffEqBase.savevalues!(
     )::Tuple{Bool, Bool}
     ode_integrator = integrator.integrator
 
-    # update time of ODE integrator (can be slightly modified (< 10ϵ) because of time stops)
+    # Align the history clock after the step has been snapped to a tstop.
     # OrdinaryDiffEqCore.get_EEst(integrator) has unitless type of integrator.t
     if OrdinaryDiffEqCore.get_EEst(integrator) isa AbstractFloat
         if ode_integrator.t != integrator.t
-            # Tolerance must match the `tstop_tol = 100 * eps(...)` that
-            # modify_dt_for_tstops! uses when deciding to set
-            # next_step_tstop / tstop_target: when `dt + tstop_tol` already
-            # reaches the next tstop, dt is left at `min(original_dt,
-            # distance_to_tstop)` but the step is then snapped to the tstop
-            # in fixed_t_for_tstop_error!. That can leave `ode_integrator.t`
-            # = `tprev + dt` behind by up to `tstop_tol` from
-            # `integrator.t = tstop_target`. Match that bound on the largest
-            # of the two times so the check tracks the snap-back budget
-            # rather than just the integer-1-ULP gap of the previous
-            # (no-snap) regime.
-            tol = 100 * eps(max(abs(integrator.t), abs(ode_integrator.t)))
+            scale = max(abs(integrator.t), abs(ode_integrator.t), abs(ode_integrator.tprev))
+            # Match the nominal snap budget in modify_dt_for_tstops!.
+            tol = 100 * eps(scale)
+            if integrator.t isa AbstractFloat && isfinite(scale)
+                # Allow for the four rounded sums and differences in the tstop comparison,
+                # history clock, and discrepancy check.
+                roundoff_scale = max(
+                    scale, abs(integrator.t - ode_integrator.tprev), abs(ode_integrator.dt) + tol
+                )
+                isinf(roundoff_scale) && (roundoff_scale = prevfloat(roundoff_scale))
+                tol += 4 * eps(roundoff_scale)
+            end
             abs(integrator.t - ode_integrator.t) <= tol ||
                 error("unexpected time discrepancy detected")
 
@@ -169,26 +169,38 @@ function OrdinaryDiffEqCore.perform_step!(
     )
     algs = integrator.alg.algs
     OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, cache.current)
+    history_cache = integrator.history.integrator.cache
     if cache.current == 1
-        integrator.history.integrator.cache.cache1 = cache.cache1
+        share_history_cache!(history_cache, Val(:cache1), cache.cache1, algs, 1)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache1), repeat_step)
     elseif cache.current == 2
-        integrator.history.integrator.cache.cache2 = cache.cache2
+        share_history_cache!(history_cache, Val(:cache2), cache.cache2, algs, 2)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache2), repeat_step)
     elseif cache.current == 3
-        integrator.history.integrator.cache.cache3 = cache.cache3
+        share_history_cache!(history_cache, Val(:cache3), cache.cache3, algs, 3)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache3), repeat_step)
     elseif cache.current == 4
-        integrator.history.integrator.cache.cache4 = cache.cache4
+        share_history_cache!(history_cache, Val(:cache4), cache.cache4, algs, 4)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache4), repeat_step)
     elseif cache.current == 5
-        integrator.history.integrator.cache.cache5 = cache.cache5
+        share_history_cache!(history_cache, Val(:cache5), cache.cache5, algs, 5)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache5), repeat_step)
     elseif cache.current == 6
-        integrator.history.integrator.cache.cache6 = cache.cache6
+        share_history_cache!(history_cache, Val(:cache6), cache.cache6, algs, 6)
         OrdinaryDiffEqCore.perform_step!(integrator, @inbounds(cache.cache6), repeat_step)
     end
     return
+end
+
+# The history integrator's sub-caches wrap `prob.h` instead of the history function, so a
+# sub-cache that stores `f` has a different type and the history needs its own instance.
+function share_history_cache!(history_cache, ::Val{name}, subcache, algs, i) where {name}
+    if fieldtype(typeof(history_cache), name) === typeof(subcache)
+        setfield!(history_cache, name, subcache)
+    else
+        OrdinaryDiffEqCore.init_ith_default_cache(history_cache, algs, i)
+    end
+    return nothing
 end
 
 # initialize the integrator
@@ -218,7 +230,7 @@ function SciMLBase.derivative_discontinuity!(integrator::DDEIntegrator, bool::Bo
     # See ODEIntegrator counterpart: plain assignment; the order-independent merge
     # lives in apply_callback! / apply_discrete_callback!.
     integrator.derivative_discontinuity = bool
-    return
+    return bool
 end
 
 # return next integration time step
@@ -237,7 +249,22 @@ end
 DiffEqBase.user_cache(integrator::DDEIntegrator) = user_cache(integrator.cache)
 DiffEqBase.u_cache(integrator::DDEIntegrator) = u_cache(integrator.cache)
 DiffEqBase.du_cache(integrator::DDEIntegrator) = du_cache(integrator.cache)
-DiffEqBase.full_cache(integrator::DDEIntegrator) = full_cache(integrator.cache)
+DiffEqBase.full_cache(integrator::DDEIntegrator) = dde_state_caches(integrator.cache, integrator.alg)
+
+# DelayDiffEq also supports Core releases without the algorithm-aware full_cache overloads.
+dde_state_caches(cache, alg) = full_cache(cache)
+
+function dde_state_caches(cache::OrdinaryDiffEqCore.CompositeCache, alg)
+    return Iterators.flatten(map(dde_state_caches, cache.caches, alg.algs))
+end
+
+function dde_state_caches(cache::OrdinaryDiffEqCore.DefaultCache, alg)
+    caches = ntuple(Val(6)) do i
+        OrdinaryDiffEqCore.init_ith_default_cache(cache, alg.algs, i)
+        getfield(cache, Symbol(:cache, i))
+    end
+    return Iterators.flatten(map(dde_state_caches, caches, alg.algs))
+end
 
 # Each distinct array is visited once: buffers alias and `deleteat!`/`addat!` are not idempotent.
 function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.cache)
@@ -245,7 +272,8 @@ function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.c
     seen = Any[]
     for c in Iterators.flatten(
             (
-                (ode_integrator.u,), ode_integrator.k, integrator.k, full_cache(cache),
+                (integrator.u, integrator.uprev, integrator.uprev2, ode_integrator.u),
+                ode_integrator.k, integrator.k, dde_state_caches(cache, integrator.alg),
                 (integrator.fsalfirst, integrator.fsallast),
             )
         )
@@ -257,19 +285,51 @@ function foreach_state_buffer(f, integrator::DDEIntegrator, cache = integrator.c
 end
 
 # The next step reads the step history, so grown entries must not keep leftover memory.
-function fill_grown_step_history!(integrator::DDEIntegrator, cache, oldlen)
-    uprev3 = hasfield(typeof(cache), :uprev3) ? cache.uprev3 : nothing
-    for v in (integrator.uprev, integrator.uprev2, uprev3)
+function fill_grown_step_history!(
+        integrator::DDEIntegrator, cache, oldlen, val = zero(eltype(integrator.u))
+    )
+    if cache isa OrdinaryDiffEqCore.CompositeCache
+        for subcache in cache.caches
+            fill_grown_step_history!(integrator, subcache, oldlen, val)
+        end
+        return nothing
+    end
+    if cache isa OrdinaryDiffEqCore.DefaultCache
+        for i in 1:6
+            name = Symbol(:cache, i)
+            isdefined(cache, name) || continue
+            fill_grown_step_history!(integrator, getfield(cache, name), oldlen, val)
+        end
+        return nothing
+    end
+    uprev2 = isdefined(cache, :uprev2) ? cache.uprev2 : nothing
+    uprev3 = isdefined(cache, :uprev3) ? cache.uprev3 : nothing
+    uprev4 = isdefined(cache, :uprev4) ? cache.uprev4 : nothing
+    for v in (integrator.uprev, integrator.uprev2, uprev2, uprev3, uprev4)
         (v isa AbstractArray && v !== integrator.u && length(v) > oldlen) || continue
-        fill!(view(v, (oldlen + 1):length(v)), zero(eltype(v)))
+        view(v, (oldlen + 1):length(v)) .= val
     end
     return nothing
 end
 
 function resize_solver_internals!(integrator::DDEIntegrator, cache, i)
-    OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
+    if cache === integrator.cache && isdefined(cache, :nlsolver)
+        # Older NonlinearSolve releases provide only the top-level hook.
+        OrdinaryDiffEqCore.resize_nlsolver!(integrator, i)
+    else
+        resize_dde_nlsolver!(integrator, cache, i)
+    end
     OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i)
     resize_fpsolver!(integrator, i)
+    return nothing
+end
+
+function resize_dde_nlsolver!(integrator, cache, i)
+    isdefined(cache, :nlsolver) || return nothing
+    nlsolver = cache.nlsolver
+    for solver in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
+        resize!(solver, integrator, i)
+    end
     return nothing
 end
 
@@ -287,22 +347,39 @@ end
 
 DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache, i) = nothing
 
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.CompositeCache, i)
+    for subcache in cache.caches
+        resize_dde_nlsolver!(integrator, subcache, i)
+        resize_non_user_cache!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::OrdinaryDiffEqCore.DefaultCache, i)
+    for k in 1:6
+        name = Symbol(:cache, k)
+        isdefined(cache, name) || continue
+        subcache = getfield(cache, name)
+        resize_dde_nlsolver!(integrator, subcache, i)
+        resize_non_user_cache!(integrator, subcache, i)
+    end
+    return nothing
+end
+
 function DiffEqBase.resize_non_user_cache!(
         integrator::DDEIntegrator,
         cache::RosenbrockMutableCache, i
     )
-    cache.J = similar(cache.J, i, i)
-    cache.W = similar(cache.W, i, i)
-
     # jac and grad configs after DI integration are Tuples, and resizing needs cache
     # before DI integration, these just need the config and the integrator
-    if cache.jac_config isa Tuple
-        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator)
-        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator)
+    if cache.jac_config isa Tuple || cache.jac_config === nothing
+        OrdinaryDiffEqDifferentiation.resize_jac_config!(cache, integrator, cache.alg)
+        OrdinaryDiffEqDifferentiation.resize_grad_config!(cache, integrator, cache.alg)
     else
         OrdinaryDiffEqDifferentiation.resize_jac_config!(cache.jac_config, i)
         OrdinaryDiffEqDifferentiation.resize_grad_config!(cache.grad_config, i)
     end
+    OrdinaryDiffEqCore.resize_J_W!(cache, integrator, i, cache.alg)
 
     return nothing
 end
@@ -321,12 +398,37 @@ function DiffEqBase.deleteat_non_user_cache!(integrator::DDEIntegrator, cache, i
 end
 
 # add component(s)
-function DiffEqBase.addat!(integrator::DDEIntegrator, idxs)
+"""
+    SciMLBase.addat!(integrator::DDEIntegrator, idxs)
+    SciMLBase.addat!(integrator::DDEIntegrator, idxs, val)
+
+Append `length(idxs)` components to a resizable integrator.
+With two arguments, only the number of indices is used and the new components start at zero.
+With three arguments, `idxs` must name the consecutive integer indices immediately after the current state.
+`val` may be a scalar or an array broadcastable to the new entries.
+The state and step history are updated before solver caches are rebuilt.
+"""
+function SciMLBase.addat!(integrator::DDEIntegrator, idxs)
+    n = length(integrator.u)
+    return SciMLBase.addat!(integrator, (n + 1):(n + length(idxs)), zero(eltype(integrator.u)))
+end
+
+function SciMLBase.addat!(integrator::DDEIntegrator, idxs, val)
     oldlen = length(integrator.u)
-    foreach_state_buffer(c -> addat!(c, idxs), integrator)
+    r = (oldlen + 1):(oldlen + length(idxs))
+    valid = all(zip(idxs, r)) do (idx, expected)
+        return idx isa Integer && !(idx isa Bool) && idx == expected
+    end
+    valid || throw(ArgumentError("`addat!` appends components, so `idxs` must be $r, got $idxs"))
+    isempty(r) && return nothing
+    # Converting first means a bad `val` throws before any buffer is grown.
+    added = similar(integrator.u, length(r)) .= val
+    foreach_state_buffer(c -> addat!(c, r), integrator)
+    integrator.u[r] .= added
+    fill_grown_step_history!(integrator, integrator.cache, oldlen, added)
     resize_solver_internals!(integrator, integrator.cache, length(integrator.u))
-    addat_non_user_cache!(integrator, integrator.cache, idxs)
-    fill_grown_step_history!(integrator, integrator.cache, oldlen)
+    addat_non_user_cache!(integrator, integrator.cache, r)
+    SciMLBase.derivative_discontinuity!(integrator, true)
     return nothing
 end
 
@@ -591,7 +693,7 @@ end
 
 @inline function DiffEqBase.get_du!(out, integrator::DDEIntegrator)
     out .= integrator.fsallast
-    return
+    return out
 end
 
 SciMLBase.has_stats(::DDEIntegrator) = true
@@ -626,13 +728,34 @@ end
 # OrdinaryDiffEq.jl#3636.
 OrdinaryDiffEqCore._get_next_step_tstop(integrator::DDEIntegrator) = integrator.next_step_tstop
 OrdinaryDiffEqCore._get_tstop_target(integrator::DDEIntegrator) = integrator.tstop_target
+
+function fixed_step_endpoint(integrator::DDEIntegrator)
+    (; t, tdir, fixed_step_lag, dtcache) = integrator
+    bound = iszero(dtcache) ? fixed_step_lag : min(fixed_step_lag, abs(dtcache))
+    return t + tdir * bound
+end
+
+function OrdinaryDiffEqCore.modify_dt_for_tstops!(integrator::DDEIntegrator)
+    invoke(OrdinaryDiffEqCore.modify_dt_for_tstops!, Tuple{Any}, integrator)
+    if !iszero(integrator.fixed_step_lag)
+        (; t, tdir, dt, next_step_tstop, tstop_target) = integrator
+        endpoint = next_step_tstop ? tstop_target : t + dt
+        endpoint = tdir * min(tdir * endpoint, tdir * fixed_step_endpoint(integrator))
+        # Align the step before Core prepares the noise for this interval.
+        integrator.dt = endpoint - t
+    end
+    return nothing
+end
+
 function OrdinaryDiffEqCore._set_tstop_flag!(
         integrator::DDEIntegrator, is_tstop::Bool, target = nothing
     )
-    integrator.next_step_tstop = is_tstop
     if is_tstop && target !== nothing
         integrator.tstop_target = target
+        is_tstop = iszero(integrator.fixed_step_lag) ||
+            integrator.tdir * target <= integrator.tdir * fixed_step_endpoint(integrator)
     end
+    integrator.next_step_tstop = is_tstop
     return nothing
 end
 

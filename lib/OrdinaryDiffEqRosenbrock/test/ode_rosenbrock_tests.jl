@@ -1,4 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, DiffEqDevTools, Test, LinearAlgebra, LinearSolve, ADTypes
+using ForwardDiff: Dual
 using RecursiveArrayTools: ArrayPartition
 import ODEProblemLibrary: prob_ode_linear,
     prob_ode_2Dlinear,
@@ -724,6 +725,31 @@ end
     end
 end
 
+# Every stage of a Rosenbrock step performs one linear solve, so `nsolve` must
+# agree between the out-of-place and in-place implementations.
+@testset "nsolve matches between OOP and IIP" begin
+    f_oop(u, p, t) = [-u[1] + u[2], -2 * u[2]]
+    function f_iip(du, u, p, t)
+        du[1] = -u[1] + u[2]
+        du[2] = -2 * u[2]
+        return nothing
+    end
+    u0 = [1.0, 1.0]
+    tspan = (0.0, 1.0)
+    prob_oop = ODEProblem(f_oop, u0, tspan)
+    prob_iip = ODEProblem(f_iip, u0, tspan)
+    for alg in (
+            Rosenbrock23(), Rosenbrock32(), ROS2(), ROS3(), ROS3P(), Rodas3(),
+            Rodas4(), Rodas4P(), Rodas5P(), GRK4A(), ROS34PW1a(), Rodas23W(),
+        )
+        stats_oop = solve(prob_oop, alg; adaptive = false, dt = 0.1).stats
+        stats_iip = solve(prob_iip, alg; adaptive = false, dt = 0.1).stats
+        @test stats_oop.naccept == stats_iip.naccept == 10
+        @test stats_oop.nsolve == stats_iip.nsolve
+    end
+    @test solve(prob_oop, Rodas4(); adaptive = false, dt = 0.1).stats.nsolve == 60
+end
+
 # Regression test for #4988: the Rosenbrock23 stage-3 right-hand side must use
 # dt*d*dT (as in Shampine & Reichelt's ode23s), not dt*dT. This only affects the
 # adaptive error estimate, and only for non-autonomous problems.
@@ -814,4 +840,133 @@ end
     @test sol_uniform.u[end][1] ≈ -1.0 atol = 1.0e-6
     @test sol_uniform.u[end][1] ≈ sol_diagonal.u[end][1] atol = 1.0e-6
     @test sol_uniform_iip.u[end][1] ≈ sol_uniform.u[end][1] atol = 1.0e-6
+end
+
+struct FailRosenbrockLinearSolve <: LinearSolve.SciMLLinearSolveAlgorithm
+    calls::Base.RefValue{Int}
+    fail_at::Base.RefValue{Int}
+end
+
+LinearSolve.needs_concrete_A(::FailRosenbrockLinearSolve) = true
+
+function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::FailRosenbrockLinearSolve; kwargs...)
+    alg.calls[] += 1
+    cache.u .= cache.A \ cache.b
+    retcode = alg.calls[] == alg.fail_at[] ? ReturnCode.Failure : ReturnCode.Success
+    return SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
+end
+
+@testset "Failed Rosenbrock linear solves preserve the accepted step" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    u0 = [1.0, 2.0]
+    prob = ODEProblem(decay!, u0, (0.0, 1.0))
+
+    for (solver, fixed_stages) in ((Rosenbrock23, (2,)), (Rosenbrock32, (2, 3)), (Rodas5P, (2, 3)))
+        for stage in fixed_stages
+            linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(stage))
+            integ = init(
+                prob, solver(; linsolve); adaptive = false, dt = 0.2,
+                save_start = false, save_end = true, save_everystep = false
+            )
+            sol = solve!(integ)
+            @test sol.retcode === ReturnCode.ConvergenceFailure
+            @test integ.t == 0.0
+            @test integ.u == u0
+            @test sol.t == [0.0]
+            @test sol.u == [u0]
+            @test sol.stats.nsolve == linsolve.calls[] == stage
+        end
+
+        linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(typemax(Int)))
+        integ = init(
+            prob, solver(; linsolve); adaptive = false, dt = 0.2, dense = true,
+            save_start = false, save_end = true, save_everystep = false
+        )
+        step!(integ)
+        accepted_t, accepted_u = integ.t, copy(integ.u)
+        accepted_k = deepcopy(integ.k)
+        accepted_fsal = copy(integ.fsallast)
+        linsolve.fail_at[] = linsolve.calls[] + last(fixed_stages)
+        sol = solve!(integ)
+        @test sol.retcode === ReturnCode.ConvergenceFailure
+        @test integ.t == accepted_t
+        @test integ.u == accepted_u
+        @test integ.k == accepted_k
+        @test integ.fsallast == accepted_fsal
+        @test sol.t == [accepted_t]
+        @test sol.u == [accepted_u]
+        @test sol.k == [accepted_k]
+        @test sol.stats.nsolve == linsolve.calls[] == linsolve.fail_at[]
+
+        linsolve = FailRosenbrockLinearSolve(Ref(0), Ref(3))
+        sol = solve(prob, solver(; linsolve); dt = 0.2, reltol = 1.0e-10, abstol = 1.0e-12)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exp(-1.0) .* u0 rtol = 3.0e-7
+        @test sol(0.5) ≈ exp(-0.5) .* u0 rtol = 3.0e-7
+        @test sol.stats.nsolve == linsolve.calls[]
+    end
+end
+
+@testset "Recoverable singular Rosenbrock step with Float16 time" begin
+    dt = Float16(0.0625)
+    tspan = (zero(dt), 2dt)
+    f = ODEFunction((u, p, t) -> p * (u - 1); jac = (u, p, t) -> p)
+    alg = Rosenbrock23()
+    probe = init(ODEProblem(f, 1.0, tspan, 1.0), alg; dt, dtmin = zero(dt))
+    # Make the first step's W exactly singular. A smaller step has a nonsingular W.
+    p = inv(dt * probe.cache.d)
+    sol = solve(ODEProblem(f, 1.0, tspan, p), alg; dt, dtmin = zero(dt))
+    @test SciMLBase.successful_retcode(sol)
+    @test length(sol.t) > 1 && sol.t[2] < dt
+    @test sol.t[end] == last(tspan)
+    @test all(==(1.0), sol.u)
+end
+
+@testset "A singular ROS2 retry needs a finite unscaled reciprocal" begin
+    prob = ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0))
+    integrator = init(prob, ROS2(); dt = 0.1, dtmin = 0.0)
+    integrator.dt = ldexp(1.0, -1024)
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
+@testset "Singular Rodas5P step checks the stored stage scales" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    integrator = init(prob, Rodas5P(); dt = 0.125, dtmin = 0.0)
+    integrator.dt = 8.0e-307
+    integrator.accept_step = false
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test isfinite(inv(integrator.dt))
+    @test isfinite(inv(integrator.dt * integrator.cache.tab.gamma))
+    @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+end
+
+@testset "Rosenbrock retry scale checks use the nominal timestep" begin
+    f!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 1.0))
+    cache = init(prob, Rodas5P(); dt = 0.125).cache
+    @test !OrdinaryDiffEqCore._singular_retry_overflows(Dual(0.0625, 1.0), cache)
+end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                Rosenbrock23(; linsolve = LinearSolve.LUFactorization()),
+                Rodas4(; linsolve = LinearSolve.LUFactorization()),
+                Rodas5P(; linsolve = LinearSolve.LUFactorization()),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
 end
