@@ -682,9 +682,12 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # when none is reusable (→ raw estimate).
     dz::dzType
     linsolve::lsType
-    W_γdt::tType
+    # `W`-reuse state read by `do_newJW`, with the meaning it has in `NLNewtonCache`.
     new_W::Bool
-    # `t` at which `J` was last evaluated; drives `isJcurrent` and hence the stale-Jacobian retry.
+    firststage::Bool
+    firstcall::Bool
+    W_γdt::tType
+    new_W_γdt_cutoff::tType
     J_t::tType
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool

@@ -1,5 +1,7 @@
 using OrdinaryDiffEq, Test, ADTypes
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
+using NonlinearSolve: NewtonRaphson
 import ODEProblemLibrary: prob_ode_vanderpol
 using ForwardDiff: Dual
 
@@ -31,6 +33,21 @@ probArr = [prob1, prob2, prob3]
 for prob in [prob2, prob3], u0 in [prob.u0, Dual.(prob.u0, prob.u0)]
     prob′ = remake(prob3; u0)
     @test_nowarn solve(prob′, AutoTsit5(Rosenbrock23(autodiff = AutoFiniteDiff())))
+end
+
+# The switch back reads `eigen_est`, which the stiff solver has to refresh with every new Jacobian.
+@testset "AutoTsit5 leaves the stiff solver, $(iip ? "in-place" : "out-of-place"), $(nameof(typeof(nlsolve)))" for iip in (true, false),
+        nlsolve in (NLNewton(), NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))
+
+    # stiff until t = 1, nonstiff afterwards
+    rate(t) = t < 1 ? 1.0e4 : 1.0
+    f(u, p, t) = [-rate(t) * (u[1] - cos(t)), u[1] - u[2]]
+    f(du, u, p, t) = (du .= f(u, p, t); nothing)
+    prob = ODEProblem{iip}(f, [0.0, 1.0], (0.0, 20.0))
+    sol = solve(prob, AutoTsit5(TRBDF2(; nlsolve)); tstops = [1.0])
+    stiff = sol.alg_choice .== 2
+    @test any(stiff[sol.t .< 1])
+    @test count(stiff[sol.t .> 1]) < count(sol.t .> 1) / 4
 end
 
 # Test if switching back and forth
