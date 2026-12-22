@@ -14,7 +14,7 @@ const standard_controllers = (
     "PID PI42" => PIDController(0.6, -0.2),
     "PID H211PI" => PIDController(1 // 6, 1 // 6),
     "PID H312PID" => PIDController(1 // 18, 1 // 9, 1 // 18),
-    "PID retry_cap" => PIDController(0.6, -0.2; retry_cap = 0.5),
+    "PID retry_cap" => PIDController(0.6, -0.2; retry_cap = 0.1),
     "PID clamp limiter" => PIDController(0.6, -0.2; limiter = x -> clamp(x, 0.2, 2.0)),
 )
 
@@ -74,6 +74,19 @@ end
         @test sol.stats.nreject > 0
         @test sol.u[end][1] ≈ u_end rtol = 5.0e-2
     end
+end
+
+@testset "Limiter argument type with rational controller options" begin
+    # The first trial step with dt = 0.25 gives an infinite error estimate. The
+    # limiter receives a floating-point factor also with rational `qmin`.
+    # Exact solution: u(t) = 1 / sqrt(2t + 1/100).
+    limiter(x::Float64) = clamp(x, 1 / 128, 2.0)
+    controller = PIDController(0.5, 0.0; qmin = 1 // 4, limiter)
+    prob = ODEProblem((u, p, t) -> -u .^ 3, [10.0], (0.0, 1.0))
+    sol = solve(prob, Tsit5(); controller, dt = 0.25, reltol = 1.0e-5, abstol = 1.0e-7)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.nreject > 0
+    @test sol.u[end][1] ≈ 10 / sqrt(201) rtol = 1.0e-4
 end
 
 @testset "Finite-time blow-up fails cleanly" begin

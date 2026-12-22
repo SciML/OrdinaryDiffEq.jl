@@ -941,7 +941,8 @@ rejects a step with a NaN or infinite error estimate, and its predicted step siz
 change is `limiter(0)` independent of `beta1, beta2, beta3`; for a nondecreasing
 limiter, this is the strongest reduction it allows. A custom `limiter` should
 satisfy `0 < limiter(0) < 1` so that such a step is retried with a smaller,
-nonzero step size.
+nonzero step size. The integrator may still accept the trial at `dtmin` when
+`force_dtmin = true`.
 
 For standalone `QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`, and `DNordsieckBDF`
 solves, the algorithm selects step size and order, so the PID gains and
@@ -1117,12 +1118,14 @@ end
 
     # A NaN or infinite error estimate carries no information for the filter,
     # and the step is rejected (`accept_step_controller`). Retry with
-    # `limiter(0)`, independent of the gains: the filter formula below maps NaN
-    # to NaN, and `Inf` to a factor that depends on the sign of `beta1`.
+    # `limiter(0)`, independent of the gains: for a non-finite error estimate,
+    # the output of the filter formula below depends on the gains and can be NaN.
     if !isfinite(EEst)
         # `err` holds inverse error estimates; zero stands for an infinite error.
         cache.err[1] = zero(eltype(cache.err))
-        cache.dt_factor = controller.limiter(zero(eltype(cache.err)))
+        # The filter formula below passes a floating-point factor to the limiter,
+        # also for rational controller options.
+        cache.dt_factor = controller.limiter(float(zero(eltype(cache.err))))
         return cache.dt_factor
     end
 
