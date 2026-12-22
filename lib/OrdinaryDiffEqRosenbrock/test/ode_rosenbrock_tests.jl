@@ -907,6 +907,24 @@ end
     end
 end
 
+@testset "Float16 time stops save the state at the stop" begin
+    f = ODEFunction(
+        (u, p, t) -> one(u);
+        jac = (u, p, t) -> zero(u), tgrad = (u, p, t) -> zero(u)
+    )
+    tf = Float16(0.125)
+    for adaptive in (true, false), (t0, tend) in ((zero(tf), tf), (tf, zero(tf)))
+        prob = ODEProblem(f, Float64(t0), (t0, tend))
+        sol = solve(
+            prob, Rosenbrock23(); adaptive, dt = copysign(Float16(0.115), tend - t0),
+            abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        @test sol.retcode === ReturnCode.Success
+        @test last(sol.t) == tend
+        @test isapprox(last(sol.u), Float64(tend); atol = 1.0e-8)
+    end
+end
+
 @testset "Recoverable singular Rosenbrock step with Float16 time" begin
     dt = Float16(0.0625)
     tspan = (zero(dt), 2dt)
