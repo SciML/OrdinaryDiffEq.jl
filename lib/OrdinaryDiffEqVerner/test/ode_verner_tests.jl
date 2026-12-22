@@ -221,7 +221,9 @@ for alg in (
 end
 
 # Stage limiters may use `integrator.u` as a reference state. Until the final update, the
-# lazy and non-lazy methods must not overwrite it with intermediate stages (#5160).
+# lazy and non-lazy methods must not overwrite it with intermediate stages when limiting
+# other stages (#5160). Vern6, Vern8 and Vern9 compute their last intermediate stage in
+# `integrator.u` itself, so limiter calls on `integrator.u` are not checked.
 @testset "Stage limiters see the unmodified state" begin
     for Alg in (Vern6, Vern7, Vern8, Vern9), lazy in (true, false)
         unmodified = Ref(true)

@@ -127,4 +127,14 @@ end
         @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
         @test all(==(1), sol.alg_choice)
     end
+    # Two-stage tableau: the penultimate stage value is `uprev`
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Heun()), stiffalg
+    )
+    for prob in (prob_iip, prob_oop)
+        sol = solve(prob, alg; abstol = 1.0e-6, reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
+        @test all(==(1), sol.alg_choice)
+    end
 end
