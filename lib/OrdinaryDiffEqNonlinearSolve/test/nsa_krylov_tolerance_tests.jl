@@ -3,6 +3,7 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, _inner_lintol
 using NonlinearSolve, NonlinearSolveBase
 using LinearSolve, LinearAlgebra, ADTypes, SciMLBase
+using SciMLBase.SciMLOperators: MatrixOperator
 using Test
 
 # 1D Allen-Cahn: stiff enough that the Newton path takes several Krylov iterations, and
@@ -40,6 +41,13 @@ end
     end
     @test reltol_after(KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-7) == 1.0e-7
 
+    # LinearSolve's default is a Krylov solver too when `W` is an operator.
+    linear = ODEProblem(ODEFunction(MatrixOperator([-2.0 1.0; 1.0 -2.0])), ones(2), (0.0, 1.0))
+    integ = init(linear, FBDF(nlsolve = nsa()); reltol = 1.0e-5)
+    step!(integ)
+    @test inner_lincache(integ).reltol == 1.0e-5
+    @test iszero(inner_lincache(integ).abstol)
+
     # A fixed-step run has no `reltol` to inherit; `NLNewton`'s `compute_step!` uses `eps`.
     @test reltol_after(
         FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
@@ -66,4 +74,16 @@ end
         @test sol.stats.nnonlinconvfail == 0
         @test norm(sol.u[end] .- ref.u[end]) / norm(ref.u[end]) < 100tol
     end
+end
+
+@testset "a Krylov descent has no absolute tolerance, $(iip ? "in-place" : "out-of-place")" for iip in (true, false)
+    f(u, p, t) = -u
+    f(du, u, p, t) = (du .= .-u; nothing)
+    sol = solve(
+        ODEProblem{iip}(f, fill(1.0e-15, 2), (0.0, 1.0)),
+        FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa());
+        dt = 0.05, abstol = 1.0e-23, reltol = 1.0e-5, maxiters = 500
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ./ 1.0e-15 ≈ fill(exp(-1), 2) rtol = 1.0e-4
 end

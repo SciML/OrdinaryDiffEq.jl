@@ -111,3 +111,19 @@ end
     @test loose.stats.naccept == exact.stats.naccept
     @test loose.stats.nw == exact.stats.nw
 end
+
+@testset "resize! keeps the operator Jacobian" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    grow!(integ) = (resize!(integ, 3); integ.u[3] = integ.u[1]; nothing)
+    integ = init(
+        ODEProblem(decay!, ones(2), (0.0, 1.0)),
+        TRBDF2(linsolve = LHLFactorization(), nlsolve = nsa());
+        callback = DiscreteCallback((u, t, integ) -> t == 0.5, grow!), tstops = [0.5],
+        reltol = 1.0e-6, abstol = 1.0e-8
+    )
+    sol = solve!(integ)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ fill(exp(-1), 3) rtol = 1.0e-3
+    nlcache = integ.cache.nlsolver.cache
+    @test nlcache.prob.f.jac_prototype === nlcache.W
+end
