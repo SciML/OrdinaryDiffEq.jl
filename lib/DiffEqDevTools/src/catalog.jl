@@ -40,30 +40,16 @@ struct AlgorithmSpec
 end
 
 function AlgorithmSpec(
-        id::Symbol,
-        name::String,
-        factory,
-        families::Tuple{Vararg{Symbol}},
-        provider::Symbol,
-        domains::Tuple{Vararg{Symbol}},
-        coverage::Symbol,
-        roles::Tuple{Vararg{Symbol}},
-        tags::Tuple{Vararg{Symbol}},
-        applicable,
-        solve_kwargs::NamedTuple,
-        supports_dense::Bool,
-        supports_inplace::Bool,
-        supports_static::Bool,
-        supports_autodiff::Bool,
-        supports_mass_matrix::Bool,
-        supports_differential_vars_dense::Bool,
-        unavailable_reason::Union{Nothing, String},
-    )
-    return AlgorithmSpec(
         id, name, factory, families, provider, domains, coverage, roles, tags,
         applicable, solve_kwargs, supports_dense, supports_inplace, supports_static,
         supports_autodiff, supports_mass_matrix, supports_differential_vars_dense,
-        unavailable_reason, NamedTuple(),
+        unavailable_reason,
+    )
+    return AlgorithmSpec(;
+        id, name, factory, families, provider, domains, coverage, roles, tags,
+        applicable, solve_kwargs, supports_dense, supports_inplace, supports_static,
+        supports_autodiff, supports_mass_matrix, supports_differential_vars_dense,
+        unavailable_reason, extra = NamedTuple(),
     )
 end
 
@@ -605,12 +591,10 @@ function _wrap_linear_applicable(app)
 end
 
 function _wrap_linear_constructor(ctor, T, id::Symbol, solve_kwargs::NamedTuple)
-    if ctor !== nothing
-        return (ctx, env) -> applicable(ctor, ctx, env) ? ctor(ctx, env) : ctor()
-    elseif id === :default_linear_solver && !hasmethod(T, Tuple{})
+    if ctor === nothing && id === :default_linear_solver && !hasmethod(T, Tuple{})
         return (_ctx, _env) -> nothing
     end
-    return (_ctx, _env) -> isempty(solve_kwargs) ? T() : T(; solve_kwargs...)
+    return _wrap_constructor(ctor, T, solve_kwargs)
 end
 
 function _spec_from_linear_alg_spec(T, entry)

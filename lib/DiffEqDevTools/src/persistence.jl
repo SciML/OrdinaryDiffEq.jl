@@ -246,31 +246,8 @@ function _sanitize_profile(profile::DAE)
     )
 end
 
-function _sanitize_profile(profile::DenseLinearSolve)
-    return DenseLinearSolve(;
-        coverage = profile.coverage,
-        accuracies = profile.accuracies,
-        outputs = profile.outputs,
-        external = profile.external,
-        include_iterative = profile.include_iterative,
-        include_cache_reuse = profile.include_cache_reuse,
-        include_gpu = profile.include_gpu,
-        include_distributed = profile.include_distributed,
-        spd = profile.spd,
-        rectangular = profile.rectangular,
-        abstols = profile.abstols,
-        reltols = profile.reltols,
-        numruns = profile.numruns,
-        maxiters = profile.maxiters,
-        timeout = profile.timeout,
-        reference_ids = profile.reference_ids,
-        exclude = copy(profile.exclude),
-        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
-    )
-end
-
-function _sanitize_profile(profile::SparseLinearSolve)
-    return SparseLinearSolve(;
+function _sanitize_profile(profile::_LinearBenchmarkProfile)
+    return typeof(profile)(;
         coverage = profile.coverage,
         accuracies = profile.accuracies,
         outputs = profile.outputs,

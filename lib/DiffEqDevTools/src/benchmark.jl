@@ -34,7 +34,7 @@ const _TRAIT_TAGS = Set(
 const _ROLE_TAGS = Set([:recommended, :reference])
 const _PROVIDER_TAGS = Set(
     [
-        :cuda, :daskr, :dassl, :delaydiffeq, :external, :hypre, :krylov, :linearsolve,
+        :cuda, :daskr, :dassl, :delaydiffeq, :external, :hypre, :linearsolve,
         :lsoda, :metal, :mumps, :odeinterface, :ordinarydiffeq, :pardiso, :paru, :petsc,
         :sparspak, :sundials, :superlu_dist,
     ]
@@ -48,7 +48,7 @@ const _VARIANT_TAGS = Set(
         :threaded, :timeseries, :tuning,
     ]
 )
-const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
+const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :linear_solver, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
 
 """
     tag_kind(tag::Symbol) -> Symbol
@@ -811,11 +811,14 @@ function WorkPrecision(
     )
 end
 
+_default_wp_error_estimate(prob) =
+    (isdefined(SciMLBase, :LinearProblem) && prob isa SciMLBase.LinearProblem) ? :relres : :final
+
 function WorkPrecisionSet(
         prob,
         abstols, reltols, setups;
         print_names = false, names = nothing, appxsol = nothing,
-        error_estimate = :final, error_estimates = nothing,
+        error_estimate = _default_wp_error_estimate(prob), error_estimates = nothing,
         test_dt = nothing, timeout = nothing, kwargs...
     )
     N = length(setups)
