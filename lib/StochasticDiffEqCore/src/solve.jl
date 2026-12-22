@@ -225,6 +225,9 @@ function _sde_init(
     )
     # NOTE: JumpProblem kwargs merge is already done by init_call / __solve
     # before reaching _sde_init. DO NOT call merge_problem_kwargs again here.
+    # Evaluate the norm on the states of the sensitivity system for every argument with
+    # derivative information, before its first use (`DiffEqBase.StepControlNorm`)
+    internalnorm = DiffEqBase.StepControlNorm(internalnorm)
 
     is_sde = _prob isa SDEProblem
 
@@ -616,8 +619,9 @@ function _sde_init(
         abstol, reltol,
         fullnormalize, failfactor,
         # `delta` weighs the drift error against the diffusion error: like the
-        # tolerances, it is a real constant, not a state, so it carries no AD partials.
-        delta = convert.(_real_value_type(uBottomEltypeNoUnits), delta),
+        # tolerances, it is a real constant, not a state, so it carries no AD partials,
+        # also if it is supplied by the user.
+        delta = convert.(_real_value_type(uBottomEltypeNoUnits), SciMLBase.value.(delta)),
         maxiters, dtmax, dtmin,
         internalnorm, isoutofdomain, unstable_check,
         verbose, force_dtmin,

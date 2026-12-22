@@ -484,6 +484,9 @@ Base.@constprop :aggressive function _ode_init(
         seed = UInt64(0),
         kwargs...
     )
+    # Evaluate the norm on the states of the sensitivity system for every argument with
+    # derivative information, before its first use (`DiffEqBase.StepControlNorm`)
+    internalnorm = DiffEqBase.StepControlNorm(internalnorm)
     check_mm = _mass_matrix_for_init(prob.f)
     # ODE/DAE-specific validation (skip for RODE/SDE problems)
     if !(prob isa SciMLBase.AbstractRODEProblem)

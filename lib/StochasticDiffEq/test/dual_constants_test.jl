@@ -1,9 +1,9 @@
-using StochasticDiffEq, SciMLBase, Test
+using StochasticDiffEq, SciMLBase, DiffEqBase, Test
 using ForwardDiff: ForwardDiff, Dual
 using Random: Xoshiro
 
 # Tolerances and `delta` are constants of the integration, not states: with dual states
-# they must be plain numbers, which the dual residuals of DiffEqBase require.
+# they are plain numbers.
 lv(u, p, t) = [p[1] * u[1] - p[2] * u[1] * u[2], -p[3] * u[2] + p[4] * u[1] * u[2]]
 lv!(du, u, p, t) = (du .= lv(u, p, t); nothing)
 noise(u, p, t) = 0.01 .* u
@@ -39,6 +39,11 @@ dual_states = (
     integrator = init(prob, alg; abstol = tol, reltol = tol, rng = Xoshiro(1))
     @test integrator.opts.abstol === 1.0e-3
     @test integrator.opts.reltol === 1.0e-3
+    # and so is a user-supplied dual `delta`
+    integrator = init(prob, alg; delta = Dual{InnerTag}(0.5, 1.0, 1.0), rng = Xoshiro(1))
+    @test integrator.opts.delta === 0.5
+    # the norm is evaluated on the states of the sensitivity system
+    @test integrator.opts.internalnorm isa DiffEqBase.StepControlNorm
 
     sol = solve(prob, alg; rng = Xoshiro(1))
     @test SciMLBase.successful_retcode(sol)
