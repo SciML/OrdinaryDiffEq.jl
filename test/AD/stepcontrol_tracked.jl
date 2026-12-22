@@ -57,3 +57,29 @@ const kwargs = (; reltol = 1.0e-10, abstol = 1.0e-10, sensealg = DiffEqBase.Sens
     loss_plain(u) = sum(last(solve(oop, alg; reltol = 1.0e-10, abstol = 1.0e-10, u0 = u).u))
     @test g_rd ≈ ForwardDiff.gradient(loss_plain, u0) rtol = implicit ? 1.0e-5 : 1.0e-6
 end
+
+# Step sizes are computed from values also for tracked time
+@testset "Step control with tracked time" begin
+    loss(x) = sum(
+        last(
+            solve(
+                ODEProblem(lv, x[1:2], (0.0, x[3]), p), Tsit5();
+                reltol = 1.0e-10, abstol = 1.0e-10,
+                sensealg = DiffEqBase.SensitivityADPassThrough()
+            ).u
+        )
+    )
+    x0 = [1.0, 1.0, 1.0]
+    g = ReverseDiff.gradient(loss, x0)
+    @test all(isfinite, g)
+    @test g ≈ ForwardDiff.gradient(loss, x0) rtol = 1.0e-6
+
+    t = Tracker.param(0.5)
+    r = DiffEqBase.calculate_residuals(
+        Tracker.param([1.0e-3, -2.0e-3]), Tracker.param([1.0, -2.0]), [1.5, 0.0],
+        1.0e-6, 1.0e-3, DiffEqBase.ODE_DEFAULT_NORM, t
+    )
+    @test r == DiffEqBase.calculate_residuals(
+        [1.0e-3, -2.0e-3], [1.0, -2.0], [1.5, 0.0], 1.0e-6, 1.0e-3, DiffEqBase.ODE_DEFAULT_NORM, 0.5
+    )
+end
