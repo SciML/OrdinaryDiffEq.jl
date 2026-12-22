@@ -1804,7 +1804,7 @@ end
             (),
             nothing,
             NamedTuple(),
-            true,
+            1,
             true,
             false,
             false,
@@ -1815,6 +1815,7 @@ end
         @test legacy_spec.noise_types === ()
         @test legacy_spec.name isa String
         @test legacy_spec.name == "LegacyPosSpec"
+        @test legacy_spec.supports_dense === true
         @test legacy_spec.id === :legacy_pos_spec
     finally
         unregister_catalog_provider!(:custom_sde_isolation_test)

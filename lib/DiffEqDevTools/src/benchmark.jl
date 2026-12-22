@@ -1033,6 +1033,14 @@ function WorkPrecisionSet(
     )
 end
 
+function _ensemble_weak_final_error(samples, expected_value)
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
+end
+
 function WorkPrecisionSet(
         prob::AbstractEnsembleProblem, abstols, reltols, setups,
         test_dt = nothing;
@@ -1085,7 +1093,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(Statistics.mean(solutions[i, j].u) - expected_value)
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]

@@ -751,3 +751,62 @@ end
     plan_fresh = benchmark_plan(prob_mut, mut_prof_fresh; env = @__MODULE__, problem_name = "MutableTarget")
     @test plan_fresh.fingerprint != rep_mut1.fingerprint
 end
+
+@testset "Astra round-3 regressions: Float16 weak overflow and profile target mutation" begin
+    prob_const = SDEProblem(
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        [100.0],
+        (0.0, 0.1),
+    )
+    ens_f16 = EnsembleProblem(prob_const; output_func = (sol, ctx) -> (Float16(sol.u[end][1]), false))
+    f16_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = 100.0,
+        trajectories = 1000,
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        parallel_type = :none,
+        exclude = [:dri1, :rdi1wm],
+    )
+    f16_rep = autobenchmark(ens_f16, f16_prof; env = @__MODULE__, problem_name = "Float16ConstWeak")
+    @test isempty(f16_rep.failures)
+    @test only(getproperty(only(f16_rep.weak.wps).errors, :weak_final)) == 0.0
+
+    # Mutating profile.expected_value after planning must not alter earlier plan/report/saved file
+    prob_pmut = SDEProblem(
+        (du, u, p, t) -> (du[1] = 1.0; nothing),
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        [0.0],
+        (0.0, 0.1),
+    )
+    pmut_prof = NonstiffSDE(
+        coverage = :core,
+        error_mode = :weak,
+        expected_value = [0.1],
+        dts = [0.05],
+        abstols = [1.0e-2],
+        reltols = [1.0e-2],
+        numruns = 1,
+        numruns_error = 2,
+        exclude = [:dri1, :rdi1wm],
+    )
+    plan_pmut = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap")
+    pmut_prof.expected_value[1] = 0.3
+    rep_pmut = execute_plan(plan_pmut)
+    @test rep_pmut.plan.profile.expected_value == [0.1]
+    @test only(getproperty(only(rep_pmut.weak.wps).errors, :weak_final)) == 0.0
+    mktempdir() do dir
+        path = joinpath(dir, "pmut.jls")
+        save_report(path, rep_pmut)
+        loaded = load_report(path; expected_fingerprint = plan_pmut.fingerprint)
+        @test loaded.plan.profile.expected_value == [0.1]
+        @test loaded.fingerprint == plan_pmut.fingerprint
+    end
+    plan_pmut_after = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap")
+    @test plan_pmut_after.profile.expected_value == [0.3]
+    @test plan_pmut_after.fingerprint != plan_pmut.fingerprint
+end

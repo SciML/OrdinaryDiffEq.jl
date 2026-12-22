@@ -144,7 +144,8 @@ non-analytic). Direct weak benchmarks with `expected_value` evaluate the norm of
 the target via an endpoint-reducing ensemble using `numruns_error` trajectories (preserving
 full vector endpoints via `sol.u[end]`, propagating `NaN` for failed solves so they are
 recorded in `failures`, and snapshotting mutable targets). `expected_value` must match the
-endpoint shape (or the `output_func` return shape for `EnsembleProblem`). Without
+endpoint shape (or the `output_func` return shape for `EnsembleProblem`; for scalar
+observations, a length-one array target is unwrapped to its scalar element). Without
 `expected_value`, direct weak runs require an analytic solution or `appxsol_setup` (with
 `test_dt` when non-analytic). `EnsembleProblem` benchmarks require `error_mode = :weak` and
 either `expected_value` or `appxsol_setup`, even when the wrapped problem has an analytic
@@ -233,8 +234,9 @@ diagonal-only solvers (tagged `:diagonal_only`) are skipped on non-diagonal diff
 For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
 `SciMLBase.EnsembleThreads()` on all ensemble solves. Reference requirements match
 [`NonstiffSDE`](@ref): direct strong runs require an analytic solution or `appxsol_setup`
-(with `test_dt` when non-analytic); direct weak runs honor `expected_value` (matching endpoint shape, mutable targets
-snapshotted, failed solves propagated as `NaN` into `failures`) via an endpoint-reducing
+(with `test_dt` when non-analytic); direct weak runs honor `expected_value` (matching endpoint shape, with length-one arrays
+accepted for scalar observations, mutable targets snapshotted, and failed solves propagated
+as `NaN` into `failures`) via an endpoint-reducing
 ensemble with `numruns_error` trajectories; `EnsembleProblem` runs require
 `error_mode = :weak` and either `expected_value` or `appxsol_setup`, even when the wrapped
 problem is analytic.
@@ -363,6 +365,15 @@ function benchmark_plan(prob, profile::Union{NonstiffSDE, StiffSDE}; kwargs...)
     )
 end
 
+function _snapshot_sde_profile(profile::P) where {P <: Union{NonstiffSDE, StiffSDE}}
+    profile.expected_value === nothing && return profile
+    vals = map(fieldnames(P)) do f
+        v = getfield(profile, f)
+        f === :expected_value ? deepcopy(v) : v
+    end
+    return P(vals...)
+end
+
 function benchmark_plan(
         prob::Union{AbstractRODEProblem, AbstractEnsembleProblem},
         profile::Union{NonstiffSDE, StiffSDE};
@@ -382,6 +393,7 @@ function benchmark_plan(
     )
     static_prob !== nothing && throw(ArgumentError(lazy"`static_prob` is not supported for $(nameof(typeof(profile)))."))
     dae_prob !== nothing && throw(ArgumentError("`dae_prob` is only supported for the `DAE` benchmark profile."))
+    profile = _snapshot_sde_profile(profile)
     base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
     has_analytic = SciMLBase.has_analytic(base_prob.f)
     if prob isa AbstractEnsembleProblem
