@@ -521,16 +521,26 @@ function update_W!(
     isnewton(nlsolver) || return nothing
     nlcache = nlsolver.cache
     new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
-    if new_W
+    isdae = integrator.alg isa DAEAlgorithm
+    # `f` may support only the backend chosen for the inner solver.
+    autodiff = something(
+        inner_autodiff(nlsolver.alg.alg), alg_autodiff(unwrap_alg(integrator, true))
+    )
+    if isdae && new_jac
+        nlcache.J_t = integrator.t
+        update_dae_jacobians!(nlsolver, integrator, autodiff)
+    end
+    if new_W && isdae
+        cj = dae_cj(nlsolver, integrator)
+        nlcache.W[] = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, cj)
+        set_W_γdt!(nlsolver, cj)
+        integrator.stats.nw += 1
+    elseif new_W
         (; uprev, p, t) = integrator
         mass_matrix = integrator.f.mass_matrix
         update_coefficients!(mass_matrix, uprev, p, t)
         J = if new_jac || !(nlcache.cache isa NonlinearSolveNoInitCache)
             nlcache.J_t = t
-            # `f` may support only the backend chosen for the inner solver.
-            autodiff = something(
-                inner_autodiff(nlsolver.alg.alg), alg_autodiff(unwrap_alg(integrator, true))
-            )
             nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), autodiff)
         else
             nlcache.J
@@ -562,7 +572,9 @@ end
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
         if integrator.f isa DAEFunction
-            nlp_params = (tmp, α, tstep, invγdt, p, dt, uprev, integrator.f)
+            nlp_params = (
+                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
+            )
         else
             nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
         end
