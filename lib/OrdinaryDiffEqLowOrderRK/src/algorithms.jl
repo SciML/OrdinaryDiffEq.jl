@@ -8,7 +8,7 @@
     """
     - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
-    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and Polyester to the active project, run `import FastBroadcast` and `using Polyester`, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
+    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and OhMyThreads (Polyester for FastBroadcast 1) to the active project, load both, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
     """,
     """
     stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
