@@ -5,12 +5,19 @@ module ExternalNonlinearSolverClient
     using OrdinaryDiffEqCore:
         AbstractNLSolver, Convergence, Divergence, FastConvergence, SlowConvergence,
         VerySlowConvergence, isfirststage
-    using OrdinaryDiffEqNonlinearSolve:
+    using OrdinaryDiffEqNonlinearSolve: OrdinaryDiffEqNonlinearSolve,
         NLAnderson, NLFunctional, NLNewton, NonlinearSolveAlg, anderson, anderson!, build_nlsolver,
         can_smooth_est, compute_step!, current_jacobian, du_alias_or_new, initial_η, markfirststage!,
         nlsolve!, nlsolvefail
     using OrdinaryDiffEqSDIRK: ImplicitEuler
     using SciMLBase: ODEProblem
+
+    # Nonlinear solvers of another package, with none of the fields of `NLSolver`.
+    struct WithoutJacobian <: AbstractNLSolver{Nothing, true} end
+    struct WithJacobian{JType} <: AbstractNLSolver{Nothing, true}
+        J::JType
+    end
+    OrdinaryDiffEqNonlinearSolve.current_jacobian(nlsolver::WithJacobian) = nlsolver.J
 
     function build_solver(prob, nlalg, iip; dt = 0.1)
         alg = ImplicitEuler(nlsolve = nlalg)
@@ -75,6 +82,8 @@ const ExternalClient = ExternalNonlinearSolverClient
     end
     oop_newton = ExternalClient.build_solver(oop_prob, ExternalClient.NLNewton(), Val(false))
     @test ExternalClient.current_jacobian(oop_newton) === nothing
+    @test ExternalClient.current_jacobian(ExternalClient.WithoutJacobian()) === nothing
+    @test ExternalClient.current_jacobian(ExternalClient.WithJacobian([2.0;;])) == [2.0;;]
     @test ExternalClient.markfirststage!(newton) === nothing
     @test ExternalClient.isfirststage(newton)
 

@@ -77,9 +77,10 @@ end
     for prob in (prob_iip, prob_oop), nlsolve in (NonlinearSolveAlg(), NLFunctional())
         sol = solve(prob, IRKC(; nlsolve); reltol = 1.0e-6, abstol = 1.0e-6, maxiters = 10^4)
         @test SciMLBase.successful_retcode(sol)
-        # A `W` solve scales the estimate by `γΔt`, so only the raw estimate, taken when no
-        # `W` solve is available, controls the error tightly.
-        smoothed = prob === prob_iip && nlsolve isa NonlinearSolveAlg
-        smoothed || @test sol.u[end] ≈ exact atol = 1.0e-4
+        @test sol.u[end] ≈ exact atol = 1.0e-4
+
+        integrator = init(prob, IRKC(; nlsolve); reltol = 1.0e-6, abstol = 1.0e-6, dt = 0.01)
+        step!(integrator)
+        @test integrator.stats.nreject > 0
     end
 end

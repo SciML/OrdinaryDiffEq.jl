@@ -65,7 +65,7 @@
     u += gtmp
 
     if integrator.opts.adaptive
-        Ed = dt * dt * drift_jacobian_action(integrator, ftmp) / 2
+        Ed = dt * dt * drift_jacobian_action(integrator, nlsolver, ftmp) / 2
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -156,7 +156,7 @@ end
     # adaptivity part
     if integrator.opts.adaptive
         if J === nothing
-            drift_jacobian_action!(z, integrator, tmp, k)
+            drift_jacobian_action!(z, integrator, nlsolver, tmp, k)
         else
             if has_Wfact(f)
                 # This means the Jacobian was never computed!

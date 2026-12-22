@@ -88,7 +88,8 @@ The value may be a matrix or an operator. It aliases solver-owned storage and ca
 current step when the solver reuses Jacobians. A solver-author caller must supply its own
 Jacobian action when this function returns `nothing`.
 """
-current_jacobian(nlsolver::AbstractNLSolver) = current_jacobian(nlsolver.cache)
+current_jacobian(::AbstractNLSolver) = nothing
+current_jacobian(nlsolver::NLSolver) = current_jacobian(nlsolver.cache)
 # Out-of-place `NLNewton` folds `J` into `W` and leaves its `J` field at the prototype.
 current_jacobian(::AbstractNLSolverCache) = nothing
 current_jacobian(cache::Union{NLNewtonCache, NonlinearSolveCache}) = cache.J

@@ -96,10 +96,7 @@
     end
 
     if integrator.opts.adaptive
-        J = current_jacobian(nlsolver)
-        Jf = J === nothing ? drift_jacobian_action(integrator, ftmp) :
-            _reshape(J * _vec(ftmp), axes(ftmp))
-        Ed = dt * dt * Jf / 2
+        Ed = dt * dt * drift_jacobian_action(integrator, nlsolver, ftmp) / 2
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -238,7 +235,7 @@ end
 
     if integrator.opts.adaptive
         if J === nothing
-            drift_jacobian_action!(z, integrator, fsalfirst, k)
+            drift_jacobian_action!(z, integrator, nlsolver, fsalfirst, k)
         else
             if has_Wfact(f)
                 # This means the Jacobian was never computed!
