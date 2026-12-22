@@ -53,6 +53,53 @@ ENV["GKSwstype"] = "100"
     muller = only(s for s in cat.specs if s.id === :muller)
     @test muller.extra.bracketing === false
 
+    # Backward-compatible 18-argument positional AlgorithmSpec constructor.
+    dummy_factory = (_ctx, _env) -> NewtonRaphson()
+    spec_kw = AlgorithmSpec(;
+        id = :compat_spec,
+        name = "CompatSpec",
+        factory = dummy_factory,
+        families = (:newton,),
+        provider = :custom,
+        domains = (:nonlinear,),
+        coverage = :core,
+        roles = (),
+        tags = (:custom,),
+        applicable = nothing,
+        solve_kwargs = NamedTuple(),
+        supports_dense = false,
+        supports_inplace = true,
+        supports_static = false,
+        supports_autodiff = true,
+        supports_mass_matrix = false,
+        supports_differential_vars_dense = false,
+        unavailable_reason = nothing,
+    )
+    spec_pos = AlgorithmSpec(
+        :compat_spec,
+        "CompatSpec",
+        dummy_factory,
+        (:newton,),
+        :custom,
+        (:nonlinear,),
+        :core,
+        (),
+        (:custom,),
+        nothing,
+        NamedTuple(),
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        nothing,
+    )
+    for fn in fieldnames(AlgorithmSpec)
+        @test getfield(spec_pos, fn) == getfield(spec_kw, fn)
+    end
+    @test spec_pos.extra == NamedTuple()
+
     # Tag classification recognizes nonlinear families, providers, and domains.
     @test tag_kind(:newton) === :family
     @test tag_kind(:trust_region) === :family
@@ -70,6 +117,39 @@ ENV["GKSwstype"] = "100"
 
     # benchmark_plan docstring stays attached.
     @test occursin("benchmark_plan(", string(@doc benchmark_plan))
+end
+
+@testset "Nonlinear applicability callbacks (0/1/2-arg)" begin
+    calls = Ref((0, 0, 0))
+    app0 = () -> (calls[] = (calls[][1] + 1, calls[][2], calls[][3]); false)
+    app1 = (_ctx) -> (calls[] = (calls[][1], calls[][2] + 1, calls[][3]); false)
+    app2 = (_ctx, _env) -> (calls[] = (calls[][1], calls[][2], calls[][3] + 1); false)
+    specs = [
+        AlgorithmSpec(
+            id = :cb0, name = "CB0", factory = (_c, _e) -> NewtonRaphson(),
+            domains = (:nonlinear,), provider = :nonlinearsolve, coverage = :core,
+            applicable = DiffEqDevTools._wrap_applicable(app0, true, true),
+            extra = (spec_kind = :nonlinear,),
+        ),
+        AlgorithmSpec(
+            id = :cb1, name = "CB1", factory = (_c, _e) -> NewtonRaphson(),
+            domains = (:nonlinear,), provider = :nonlinearsolve, coverage = :core,
+            applicable = DiffEqDevTools._wrap_applicable(app1, true, true),
+            extra = (spec_kind = :nonlinear,),
+        ),
+        AlgorithmSpec(
+            id = :cb2, name = "CB2", factory = (_c, _e) -> NewtonRaphson(),
+            domains = (:nonlinear,), provider = :nonlinearsolve, coverage = :core,
+            applicable = DiffEqDevTools._wrap_applicable(app2, true, true),
+            extra = (spec_kind = :nonlinear,),
+        ),
+    ]
+    prob = NonlinearProblem((u, p) -> u .- p, [0.0, 0.0], [1.0, 2.0])
+    prof = NonlinearRootfind(coverage = :core, external = :none, abstols = [1.0e-8], reltols = [1.0e-8], numruns = 1)
+    plan = benchmark_plan(prob, prof; catalog = AlgorithmCatalog(specs), env = @__MODULE__)
+    @test isempty(plan.lanes)
+    @test calls[] == (1, 1, 1)
+    @test Set(d.spec_id for d in plan.skipped) == Set([:cb0, :cb1, :cb2])
 end
 
 @testset "NonlinearRootfind profile" begin
@@ -93,16 +173,62 @@ end
     @test :trust_region in ep.spec_ids
     @test :bounded_trust_region ∉ ep.spec_ids
 
-    # Static variant adds :static setups on prob_choice = 2 and works with AbstractNonlinearSolution reference.
-    plan_s = benchmark_plan(prob, prof; env = @__MODULE__, static_prob = sprob, reference = ref)
-    ep_s = only(plan_s.lanes)
-    @test :newton_raphson_static in ep_s.spec_ids
-    @test :trust_region_static in ep_s.spec_ids
-    rep_s = execute_plan(plan_s)
-    @test hasproperty(rep_s, :endpoint)
-    @test all(isfinite, rep_s.endpoint.wps[1].errors.l2)
-    @test all(isfinite, rep_s.endpoint.wps[1].errors.l∞)
-    @test available_errors(rep_s.endpoint) == [:l2, :l∞]
+    # Shared raw vector, solution, and nested pair references preserve full state vector
+    # with static_prob enabled AND with include_static = false (regression for P0 #1).
+    f_lin(u, p) = u .- p
+    p_lin = NonlinearProblem(f_lin, zeros(2), [3.0, 4.0])
+    ps_lin = NonlinearProblem(f_lin, @SVector(zeros(2)), @SVector([3.0, 4.0]))
+    ref_lin_sol = solve(p_lin, NewtonRaphson(); abstol = 1.0e-15, reltol = 1.0e-15)
+    for r in ([3.0, 4.0], ref_lin_sol, [[3.0, 4.0], @SVector([3.0, 4.0])])
+        rep_pair = autobenchmark(
+            p_lin,
+            NonlinearRootfind(
+                coverage = :core, external = :none, include_static = true,
+                abstols = [1.0e-12], reltols = [1.0e-12], numruns = 1,
+            );
+            env = @__MODULE__, static_prob = ps_lin, reference = r,
+        )
+        @test Set(only(rep_pair.plan.lanes).spec_ids) ==
+            Set([:newton_raphson, :trust_region, :newton_raphson_static, :trust_region_static])
+        for wp in rep_pair.endpoint.wps
+            @test isapprox(wp.errors.l2[1], 0.0; atol = 1.0e-10)
+            @test isapprox(wp.errors.l∞[1], 0.0; atol = 1.0e-10)
+        end
+
+        rep_nostatic = autobenchmark(
+            p_lin,
+            NonlinearRootfind(
+                coverage = :core, external = :none, include_static = false,
+                abstols = [1.0e-12], reltols = [1.0e-12], numruns = 1,
+            );
+            env = @__MODULE__, static_prob = ps_lin, reference = r,
+        )
+        @test Set(only(rep_nostatic.plan.lanes).spec_ids) ==
+            Set([:newton_raphson, :trust_region])
+        for wp in rep_nostatic.endpoint.wps
+            @test isapprox(wp.errors.l2[1], 0.0; atol = 1.0e-10)
+            @test isapprox(wp.errors.l∞[1], 0.0; atol = 1.0e-10)
+        end
+    end
+
+    # Direct WorkPrecisionSet with paired [prob, static_prob] and raw vector reference.
+    wp_pair_direct = WorkPrecisionSet(
+        [p_lin, ps_lin], [1.0e-12], [1.0e-12],
+        [
+            Dict(:alg => NewtonRaphson(), :prob_choice => 1),
+            Dict(:alg => NewtonRaphson(), :prob_choice => 2),
+        ];
+        numruns = 1, appxsol = [3.0, 4.0], error_estimates = [:l2, :l∞],
+    )
+    for wp in wp_pair_direct.wps
+        @test isapprox(wp.errors.l2[1], 0.0; atol = 1.0e-10)
+        @test isapprox(wp.errors.l∞[1], 0.0; atol = 1.0e-10)
+    end
+
+    # Incompatible nested reference on single problem throws eagerly.
+    @test_throws ArgumentError benchmark_plan(
+        p_lin, prof; env = @__MODULE__, reference = [[3.0, 4.0], @SVector([3.0, 4.0])]
+    )
 
     # Sparse/Krylov filtering.
     prof_kry = NonlinearRootfind(
@@ -169,9 +295,14 @@ end
     @test :newton_raphson in only(plan_ib.lanes).spec_ids
     @test :bounded_trust_region in only(plan_ib.lanes).spec_ids
 
-    # Validation guards.
+    # Validation guards: only :endpoint output allowed.
     @test_throws ArgumentError NonlinearRootfind(outputs = (:dense_output,))
-    @test_throws ArgumentError NonlinearRootfind(error_estimates = (:final,))
+    @test_throws ArgumentError NonlinearRootfind(outputs = (:timeseries,))
+    @test_throws ArgumentError NonlinearRootfind(outputs = (:unknown_lane,))
+    @test_throws ArgumentError NonlinearLeastSquares(outputs = (:timeseries,))
+    @test_throws ArgumentError IntervalNonlinear(outputs = (:unknown_lane,))
+    @test length(benchmark_plan(prob, NonlinearRootfind(coverage = :core, external = :none, outputs = (:endpoint,)); env = @__MODULE__).lanes) == 1
+    @test_throws ErrorException NonlinearRootfind(error_estimates = (:final,))
     @test_throws ArgumentError benchmark_plan(prob, prof; env = @__MODULE__, dae_prob = prob)
     @test_throws ArgumentError benchmark_plan(prob, prof; env = @__MODULE__, dense_reference = ref)
 
@@ -214,7 +345,7 @@ end
     @test :newton_raphson in only(plan_rosen.lanes).spec_ids
 end
 
-@testset "NonlinearLeastSquares profile" begin
+@testset "NonlinearLeastSquares profile & fingerprint error source" begin
     fnlls(u, p) = [u[1]^2 - p[1], u[2]^2 - p[2], u[1] + u[2] - 1.0]
     prob = NonlinearLeastSquaresProblem(fnlls, [1.0, 1.0], [1.0, 2.0])
     prof = NonlinearLeastSquares(
@@ -245,6 +376,25 @@ end
         @test loaded.plan.profile isa NonlinearLeastSquares
         @test loaded.fingerprint == rep.fingerprint
     end
+
+    # Residual norm (sqrt(2)) vs reference error (0) must have distinct fingerprints
+    # and be rejected by default in diff_reports (regression for P0 #3).
+    p_ls = NonlinearLeastSquaresProblem((u, p) -> [u[1] - 1.0, u[1] - 3.0], [0.0])
+    prof_ls = NonlinearLeastSquares(
+        coverage = :core, external = :none,
+        abstols = [1.0e-8], reltols = [1.0e-8], numruns = 1,
+    )
+    plan_res_1 = benchmark_plan(p_ls, prof_ls; env = @__MODULE__)
+    plan_res_2 = benchmark_plan(p_ls, prof_ls; env = @__MODULE__)
+    plan_ref = benchmark_plan(p_ls, prof_ls; env = @__MODULE__, reference = [2.0])
+    @test plan_res_1.fingerprint == plan_res_2.fingerprint
+    @test plan_res_1.fingerprint != plan_ref.fingerprint
+
+    rep_res = execute_plan(plan_res_1)
+    rep_ref = execute_plan(plan_ref)
+    @test isapprox(rep_res.endpoint.wps[1].errors.l2[1], sqrt(2.0); atol = 1.0e-6)
+    @test isapprox(rep_ref.endpoint.wps[1].errors.l2[1], 0.0; atol = 1.0e-6)
+    @test_throws ArgumentError diff_reports(rep_res, rep_ref)
 end
 
 @testset "IntervalNonlinear profile" begin
@@ -302,4 +452,22 @@ end
         @test loaded.plan.profile isa IntervalNonlinear
         @test loaded.fingerprint == rep.fingerprint
     end
+
+    # Failed interval solves must be recorded as failures, never :ok or Pareto winners
+    # (regression for P0 #2).
+    p_sq = IntervalNonlinearProblem((u, p) -> u^2 - p, (1.0, 2.0), 2.0)
+    rep_fail = autobenchmark(
+        p_sq,
+        IntervalNonlinear(
+            coverage = :core, external = :none,
+            abstols = [1.0e-8], reltols = [1.0e-8],
+            maxiters = 1, numruns = 1,
+        );
+        env = @__MODULE__,
+    )
+    @test length(rep_fail.failures) == 3
+    tbl = report_table(rep_fail)
+    @test !isempty(tbl.status)
+    @test all(s -> s !== :ok, tbl.status)
+    @test isempty(pareto_frontier(rep_fail.endpoint))
 end

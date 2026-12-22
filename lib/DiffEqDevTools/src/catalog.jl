@@ -39,6 +39,34 @@ struct AlgorithmSpec
     extra::NamedTuple
 end
 
+function AlgorithmSpec(
+        id::Symbol,
+        name::String,
+        factory,
+        families::Tuple{Vararg{Symbol}},
+        provider::Symbol,
+        domains::Tuple{Vararg{Symbol}},
+        coverage::Symbol,
+        roles::Tuple{Vararg{Symbol}},
+        tags::Tuple{Vararg{Symbol}},
+        applicable,
+        solve_kwargs::NamedTuple,
+        supports_dense::Bool,
+        supports_inplace::Bool,
+        supports_static::Bool,
+        supports_autodiff::Bool,
+        supports_mass_matrix::Bool,
+        supports_differential_vars_dense::Bool,
+        unavailable_reason::Union{Nothing, String},
+    )
+    return AlgorithmSpec(
+        id, name, factory, families, provider, domains, coverage, roles, tags,
+        applicable, solve_kwargs, supports_dense, supports_inplace, supports_static,
+        supports_autodiff, supports_mass_matrix, supports_differential_vars_dense,
+        unavailable_reason, NamedTuple(),
+    )
+end
+
 function AlgorithmSpec(;
         id::Symbol,
         name::AbstractString = String(id),
@@ -531,18 +559,7 @@ function _wrap_applicable(app, mass_matrix::Union{Nothing, Bool}, inplace::Bool)
     end
 end
 
-function _wrap_nonlinear_applicable(app, inplace::Bool)
-    if app === nothing && inplace
-        return nothing
-    end
-    return function (ctx, env)
-        if !inplace && ctx.isinplace && !ctx.has_static_variant
-            return (false, "Algorithm does not support in-place problems")
-        end
-        app === nothing && return true
-        return _call_applicable(app, ctx, env)
-    end
-end
+
 
 function _wrap_constructor(ctor, T, solve_kwargs::NamedTuple)
     if ctor !== nothing
@@ -616,7 +633,7 @@ function _spec_from_scimlbase_nonlinear(T, entry)
         coverage = entry.coverage,
         roles = entry.roles,
         tags = entry.tags,
-        applicable = _wrap_nonlinear_applicable(entry.applicable, entry.inplace),
+        applicable = _wrap_applicable(entry.applicable, true, entry.inplace),
         solve_kwargs = solve_kwargs,
         supports_dense = false,
         supports_inplace = entry.inplace,

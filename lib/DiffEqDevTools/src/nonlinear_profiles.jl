@@ -1,37 +1,16 @@
 function _validate_nonlinear_error_estimates(error_estimates, default_error_estimate::Symbol)
-    errs = Symbol[]
-    for e in error_estimates
-        es = Symbol(e)
-        if !(es === :l2 || es === :l∞ || es === :linf)
-            throw(
-                ArgumentError(
-                    "Unsupported nonlinear error estimate :$es; expected :l2, :l∞, or :linf."
-                )
-            )
-        end
-        es in errs || push!(errs, es)
-    end
-    if !(default_error_estimate === :l2 || default_error_estimate === :l∞ || default_error_estimate === :linf)
-        throw(
-            ArgumentError(
-                "Unsupported nonlinear default_error_estimate :$default_error_estimate; expected :l2, :l∞, or :linf."
-            )
-        )
-    end
-    default_error_estimate in errs || push!(errs, default_error_estimate)
+    errs = _nonlinear_requested_errors(default_error_estimate, error_estimates)
     return Tuple{Vararg{Symbol}}(errs)
 end
 
 function _validate_nonlinear_outputs(outputs)
     outs = Tuple{Vararg{Symbol}}(outputs)
     for o in outs
-        if o === :dense || o === :dense_output || o === :interpolation
-            throw(
-                ArgumentError(
-                    "Dense output lane :$o is not supported for nonlinear benchmark profiles."
-                )
+        o === :endpoint || throw(
+            ArgumentError(
+                lazy"Unsupported nonlinear output lane :$o; only :endpoint is supported."
             )
-        end
+        )
     end
     return outs
 end
@@ -47,7 +26,13 @@ end
         exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
 
 Declarative benchmark profile for `NonlinearProblem` rootfinding benchmarks.
-Discovers co-located `SciMLBase.NonlinearAlgSpec` entries in the `:nonlinear` domain.
+Discovers co-located `SciMLBase.NonlinearAlgSpec` entries in the `:nonlinear` domain from
+loaded metadata-capable solver packages (for example `NonlinearSolve` releases that define
+`SciMLBase.alg_spec`).
+
+Only `:endpoint` is supported in `outputs`. Without `reference`, errors are measured from
+the residual norm (`sol.resid`); with `reference`, errors are measured from the state
+difference against that reference.
 
 When the benchmarked problem defines box bounds (`lb` or `ub` not `nothing`), only
 solvers declaring `bounds = true` are included. On unbounded problems, bounded solvers are
@@ -98,7 +83,7 @@ function NonlinearRootfind(;
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
-    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError(lazy"Unknown coverage :$coverage"))
     outs = _validate_nonlinear_outputs(outputs)
     errs = _validate_nonlinear_error_estimates(error_estimates, default_error_estimate)
     return NonlinearRootfind(
@@ -140,7 +125,12 @@ _profile_domain(::NonlinearRootfind) = :nonlinear
 
 Declarative benchmark profile for `NonlinearLeastSquaresProblem` benchmarks.
 Selects co-located `SciMLBase.NonlinearAlgSpec` entries marked with `:nlls` in `domains`
-or `nlls = true`.
+or `nlls = true` from loaded metadata-capable solver packages (for example
+`NonlinearSolve` releases that define `SciMLBase.alg_spec`).
+
+Only `:endpoint` is supported in `outputs`. Without `reference`, errors are measured from
+the residual norm (`sol.resid`); with `reference`, errors are measured from the state
+difference against that reference.
 """
 struct NonlinearLeastSquares <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -187,7 +177,7 @@ function NonlinearLeastSquares(;
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
-    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError(lazy"Unknown coverage :$coverage"))
     outs = _validate_nonlinear_outputs(outputs)
     errs = _validate_nonlinear_error_estimates(error_estimates, default_error_estimate)
     return NonlinearLeastSquares(
@@ -227,8 +217,14 @@ _profile_domain(::NonlinearLeastSquares) = :nlls
 
 Declarative benchmark profile for 1D `IntervalNonlinearProblem` rootfinding benchmarks.
 Discovers co-located `SciMLBase.NonlinearAlgSpec` entries in the `:interval_nonlinear`
-domain. Set `require_bracketing = false` to also include non-bracketing interval solvers
-such as `Muller`.
+domain from loaded metadata-capable solver packages (for example
+`BracketingNonlinearSolve` releases that define `SciMLBase.alg_spec`). Set
+`require_bracketing = false` to also include non-bracketing interval solvers such as
+`Muller`.
+
+Only `:endpoint` is supported in `outputs`. Without `reference`, errors are measured from
+the residual norm (`sol.resid`); with `reference`, errors are measured from the state
+difference against that reference.
 """
 struct IntervalNonlinear <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -267,7 +263,7 @@ function IntervalNonlinear(;
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
     )
-    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError(lazy"Unknown coverage :$coverage"))
     outs = _validate_nonlinear_outputs(outputs)
     errs = _validate_nonlinear_error_estimates(error_estimates, default_error_estimate)
     return IntervalNonlinear(
@@ -293,12 +289,6 @@ end
 _profile_domain(::IntervalNonlinear) = :interval_nonlinear
 
 const _AbstractNonlinearProfile = Union{NonlinearRootfind, NonlinearLeastSquares, IntervalNonlinear}
-
-function _default_nonlinear_problem_name(profile::_AbstractNonlinearProfile)
-    profile isa NonlinearLeastSquares && return "NonlinearLeastSquares"
-    profile isa IntervalNonlinear && return "IntervalNonlinear"
-    return "NonlinearRootfind"
-end
 
 function _default_tolerances(profile::Union{NonlinearRootfind, NonlinearLeastSquares})
     tols = :high in profile.accuracies ? (1.0 ./ 10.0 .^ (6:12)) :
@@ -369,10 +359,21 @@ function _nonlinear_candidate_specs(cat::AlgorithmCatalog, profile::_AbstractNon
     return specs
 end
 
+function _nonlinear_error_source_tag(bench_prob, norm_ref, setup)
+    r = if bench_prob isa AbstractArray
+        pc = Int(get(setup, :prob_choice, 1))
+        norm_ref[pc]
+    else
+        norm_ref
+    end
+    return r === nothing ? "residual" : "reference"
+end
+
 function _nonlinear_plan_fingerprint(
         problem_name::String,
         profile::_AbstractNonlinearProfile,
         ctx::BenchmarkContext,
+        bench_prob,
         lanes::Vector{LaneSpec},
         budget::NamedTuple,
         prob_bounded::Bool,
@@ -398,15 +399,28 @@ function _nonlinear_plan_fingerprint(
     println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant)
     println(io, "budget=numruns=", budget.numruns, "|maxiters=", budget.maxiters, "|timeout=", budget.timeout)
     for lane in lanes
+        norm_ref = _normalize_nonlinear_appxsol(bench_prob, lane.reference)
+        lane_mode = if bench_prob isa AbstractArray
+            join((r === nothing ? "residual" : "reference" for r in norm_ref), ",")
+        else
+            norm_ref === nothing ? "residual" : "reference"
+        end
         println(
             io, "lane=", lane.name,
+            "|error_source=", lane_mode,
             "|abstols=", join(lane.abstols, ","),
             "|reltols=", join(lane.reltols, ","),
             "|errors=", join(lane.error_estimates, ","),
             "|default=", lane.default_error_estimate,
         )
         for (sid, s) in zip(lane.spec_ids, lane.setups)
-            println(io, "  setup=", sid, "|name=", _setup_name(s), "|tags=", join(sort!(_setup_tags(s)), ","))
+            err_src = _nonlinear_error_source_tag(bench_prob, norm_ref, s)
+            println(
+                io, "  setup=", sid,
+                "|name=", _setup_name(s),
+                "|error_source=", err_src,
+                "|tags=", join(sort!(_setup_tags(s)), ","),
+            )
         end
     end
     return bytes2hex(sha256(take!(io)))
@@ -419,7 +433,7 @@ function benchmark_plan(
         dense_reference = nothing,
         catalog::Union{Nothing, AlgorithmCatalog} = nothing,
         env::Module = Main,
-        problem_name::AbstractString = _default_nonlinear_problem_name(profile),
+        problem_name::AbstractString = string(nameof(typeof(profile))),
         static_prob = nothing,
         dae_prob = nothing,
         extra_setups = nothing,
@@ -438,6 +452,10 @@ function benchmark_plan(
     if dense_reference !== nothing
         throw(ArgumentError("`dense_reference` is not supported for nonlinear benchmark profiles."))
     end
+
+    bench_prob = static_prob !== nothing ? [prob, static_prob] : prob
+    # Validate reference shape eagerly before building lanes or executing solves.
+    _normalize_nonlinear_appxsol(bench_prob, reference)
 
     ctx = benchmark_context(prob, profile; env, static_prob)
     cat = catalog === nothing ? default_catalog(; env) : catalog
@@ -522,7 +540,6 @@ function benchmark_plan(
         end
     end
 
-    bench_prob = static_prob !== nothing ? [prob, static_prob] : prob
     lanes = LaneSpec[]
     if !isempty(endpoint_setups)
         push!(
@@ -543,7 +560,7 @@ function benchmark_plan(
 
     plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
-    fingerprint = _nonlinear_plan_fingerprint(String(problem_name), profile, ctx, lanes, budget, prob_bounded)
+    fingerprint = _nonlinear_plan_fingerprint(String(problem_name), profile, ctx, bench_prob, lanes, budget, prob_bounded)
     return BenchmarkPlan(
         String(problem_name),
         bench_prob,

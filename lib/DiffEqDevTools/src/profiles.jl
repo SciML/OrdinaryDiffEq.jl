@@ -1050,6 +1050,14 @@ paired `[prob, dae_prob]` comparison (`prob_choice = 1` for mass-matrix solvers 
 `prob_choice = 2` for residual DAE solvers). Passing both `static_prob` and `dae_prob`,
 passing `dae_prob` with a non-`DAE` profile, or passing `dae_prob` when `prob` is already
 an `AbstractDAEProblem` throws an `ArgumentError`.
+
+For [`NonlinearRootfind`](@ref), [`NonlinearLeastSquares`](@ref), and
+[`IntervalNonlinear`](@ref) profiles, omitting `reference` measures errors from `sol.resid`,
+while passing `reference` measures errors from the state difference (`sol .- reference`).
+The plan fingerprint encodes this error source per setup so residual-norm and state-error
+reports are rejected by default in [`diff_reports`](@ref). For vector-state problems paired
+with `static_prob`, a numeric state vector is broadcast as one shared reference across both
+variants; pass a nested collection of states or solutions for per-problem references.
 """
 function benchmark_plan(
         prob,

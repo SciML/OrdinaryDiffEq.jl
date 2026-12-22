@@ -370,9 +370,9 @@ They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
 `[:final, :l2, :L2]` for differential equations, or `[:l2, :l∞]` for nonlinear problems),
 deriving default `timeseries_errors` and `dense_errors` flags when not explicitly provided.
 For nonlinear problems (`NonlinearProblem`, `NonlinearLeastSquaresProblem`,
-`IntervalNonlinearProblem`), supported norms are `:l2`, `:l∞`, and `:linf`. `timeout` gives
-a per-tolerance wall-clock budget in seconds; see [`WorkPrecisionSet`](@ref). Additional
-keyword arguments are forwarded to `solve`.
+`IntervalNonlinearProblem`), supported norms are `:l2`, `:l∞`, and `:linf` (default `:l2`).
+`timeout` gives a per-tolerance wall-clock budget in seconds; see [`WorkPrecisionSet`](@ref).
+Additional keyword arguments are forwarded to `solve`.
 """
 mutable struct WorkPrecision
     prob::Any
@@ -415,8 +415,9 @@ and the plot recipe to build family and cross-family comparisons.
 `error_estimates` requests several error metrics from a single run (for example
 `[:final, :l2, :L2]` for differential equations, or `[:l2, :l∞]` for nonlinear problems),
 so plots for each metric can be drawn without re-solving; the computed metrics are reported
-by [`available_errors`](@ref). For nonlinear problems, supported norms are `:l2`, `:l∞`,
-and `:linf`. `error_estimate` remains the metric the plot recipe defaults to.
+by [`available_errors`](@ref). For nonlinear problems, `error_estimate` defaults to `:l2`
+and supported norms are `:l2`, `:l∞`, and `:linf`. `error_estimate` remains the metric the
+plot recipe defaults to.
 
 `timeout` is a per-tolerance wall-clock budget in seconds. A solve is never
 interrupted, but once one exceeds the budget its repeated timing runs are skipped and
@@ -753,18 +754,72 @@ const _NonlinearWPProb = Union{
     AbstractVector{<:AbstractNonlinearProblem},
 }
 
+_is_valid_nonlinear_norm(e::Symbol) = e === :l2 || e === :l∞ || e === :linf
+
+function _is_single_nonlinear_ref(prob, ref)
+    ref === nothing && return true
+    (ref isa AbstractNonlinearSolution || ref isa AbstractTimeseriesSolution) && return true
+    ref isa Number && return true
+    if ref isa AbstractArray && eltype(ref) <: Number
+        if prob isa AbstractArray && !isempty(prob) &&
+                all(p -> p isa AbstractIntervalNonlinearProblem, prob)
+            return false
+        end
+        return true
+    end
+    return false
+end
+
+function _normalize_nonlinear_appxsol(prob, ref)
+    if prob isa AbstractArray
+        if _is_single_nonlinear_ref(prob, ref)
+            return [ref for _ in eachindex(prob)]
+        end
+        ref isa AbstractArray || throw(
+            ArgumentError(
+                lazy"Expected `reference` to be a single solution/state or an array matching problem vector length ($(length(prob)))."
+            )
+        )
+        length(ref) == length(prob) || throw(
+            ArgumentError(
+                lazy"Expected `reference` vector length ($(length(ref))) to match problem vector length ($(length(prob)))."
+            )
+        )
+        return ref
+    end
+    _is_single_nonlinear_ref(prob, ref) || throw(
+        ArgumentError(
+            lazy"Expected a single nonlinear reference solution or numeric state for a single problem, got $(typeof(ref))."
+        )
+    )
+    return ref
+end
+
+function _check_nonlinear_ref_shape(sol_u, ref)
+    ref === nothing && return nothing
+    ref_u = ref isa AbstractNonlinearSolution ? ref.u : ref
+    if (sol_u isa AbstractArray) != (ref_u isa AbstractArray) ||
+            (sol_u isa AbstractArray && size(sol_u) != size(ref_u))
+        throw(
+            ArgumentError(
+                lazy"Nonlinear reference shape ($(size(ref_u))) does not match solution shape ($(size(sol_u)))."
+            )
+        )
+    end
+    return nothing
+end
+
 function _nonlinear_requested_errors(error_estimate::Symbol, error_estimates)
     requested = Symbol[]
     if error_estimates !== nothing
         for e in error_estimates
-            e in requested || push!(requested, e)
+            es = Symbol(e)
+            es in requested || push!(requested, es)
         end
     end
     error_estimate in requested || push!(requested, error_estimate)
     for e in requested
-        if !(e === :l2 || e === :l∞ || e === :linf)
-            error("Unsupported norm used: $(e).")
-        end
+        _is_valid_nonlinear_norm(e) || error(lazy"Unsupported norm used: $(e).")
     end
     return requested
 end
@@ -777,7 +832,7 @@ function _compute_nonlinear_errors(err, requested_errors::Vector{Symbol})
         elseif e === :l∞ || e === :linf
             d[e] = Float64(norm(err, Inf))
         else
-            error("Unsupported norm used: $(e).")
+            error(lazy"Unsupported norm used: $(e).")
         end
     end
     return d
@@ -791,6 +846,7 @@ function WorkPrecision(
         tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true, kwargs...
     )
     requested_errors = _nonlinear_requested_errors(error_estimate, error_estimates)
+    norm_appxsol = _normalize_nonlinear_appxsol(prob, appxsol)
     N = length(abstols)
     errors = Vector{Dict{Symbol, Float64}}(undef, N)
     times = Vector{Float64}(undef, N)
@@ -802,15 +858,13 @@ function WorkPrecision(
     if haskey(kwargs, :prob_choice)
         pc = kwargs[:prob_choice]
         _prob = prob[pc]
-        cur_appxsol = appxsol isa AbstractArray && !(appxsol isa AbstractNonlinearSolution) ?
-            appxsol[pc] : appxsol
+        cur_appxsol = norm_appxsol[pc]
     elseif prob isa AbstractArray
         _prob = prob[1]
-        cur_appxsol = appxsol isa AbstractArray && !(appxsol isa AbstractNonlinearSolution) ?
-            appxsol[1] : appxsol
+        cur_appxsol = norm_appxsol[1]
     else
         _prob = prob
-        cur_appxsol = appxsol
+        cur_appxsol = norm_appxsol
     end
 
     let _prob = _prob, cur_appxsol = cur_appxsol
@@ -820,12 +874,14 @@ function WorkPrecision(
 
             stats[i] = sol.stats
 
-            if _timed_out(timeout, time() - t_start, name, abstols[i])
+            if _timed_out(timeout, time() - t_start, name, abstols[i]) ||
+                    !SciMLBase.successful_retcode(sol)
                 errors[i] = Dict{Symbol, Float64}(e => NaN for e in requested_errors)
                 times[i] = NaN
                 continue
             end
 
+            _check_nonlinear_ref_shape(sol.u, cur_appxsol)
             err = cur_appxsol === nothing ? sol.resid : (sol .- cur_appxsol)
             errors[i] = _compute_nonlinear_errors(err, requested_errors)
 
@@ -861,7 +917,8 @@ function WorkPrecisionSet(
         prob,
         abstols, reltols, setups;
         print_names = false, names = nothing, appxsol = nothing,
-        error_estimate = :final, error_estimates = nothing,
+        error_estimate = (prob isa _NonlinearWPProb ? :l2 : :final),
+        error_estimates = nothing,
         test_dt = nothing, timeout = nothing, kwargs...
     )
     N = length(setups)
@@ -871,9 +928,15 @@ function WorkPrecisionSet(
         names = [_setup_name(setup) for setup in setups]
     end
 
-    active = error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
-    timeseries_errors = error_estimates === nothing ? nothing : _needs_timeseries(active)
-    dense_errors = error_estimates === nothing ? nothing : _needs_dense(active)
+    if prob isa _NonlinearWPProb
+        active = _nonlinear_requested_errors(error_estimate, error_estimates)
+        timeseries_errors = nothing
+        dense_errors = nothing
+    else
+        active = error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
+        timeseries_errors = error_estimates === nothing ? nothing : _needs_timeseries(active)
+        dense_errors = error_estimates === nothing ? nothing : _needs_dense(active)
+    end
 
     for i in 1:N
         print_names && println(names[i])

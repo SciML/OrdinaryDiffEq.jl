@@ -13,7 +13,7 @@ import SciMLBase
 using SciMLBase: AbstractODEAlgorithm, AbstractODEProblem,
     AbstractSDEProblem, AbstractEnsembleProblem, AbstractDAEProblem,
     AbstractDEAlgorithm, AbstractTimeseriesSolution,
-    AbstractNonlinearProblem, AbstractNonlinearSolution,
+    AbstractIntervalNonlinearProblem, AbstractNonlinearProblem, AbstractNonlinearSolution,
     DAEProblem, EnsembleProblem, EnsembleSolution, EnsembleThreads,
     NonlinearProblem, ODEProblem, ReturnCode, SDDEProblem, SDEProblem, remake
 using CommonSolve: init, solve, step!
