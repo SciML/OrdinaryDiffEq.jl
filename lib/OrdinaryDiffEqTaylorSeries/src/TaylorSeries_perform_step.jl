@@ -17,7 +17,8 @@ end
 
 function initialize!(integrator, cache::ExplicitTaylor2ConstantCache)
     integrator.kshortsize = 2
-    return integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
+    integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
+    return
 end
 
 @muladd function perform_step!(
@@ -67,7 +68,8 @@ end
 
 function initialize!(integrator, cache::ExplicitTaylorConstantCache{P}) where {P}
     integrator.kshortsize = P
-    return integrator.k = typeof(integrator.k)(undef, P)
+    integrator.k = typeof(integrator.k)(undef, P)
+    return
 end
 
 @muladd function perform_step!(
