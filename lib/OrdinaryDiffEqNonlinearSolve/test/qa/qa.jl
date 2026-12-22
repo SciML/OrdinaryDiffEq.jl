@@ -5,8 +5,8 @@ using Aqua
     for name in (
             :NLNewton, :NLFunctional, :NLAnderson, :NonlinearSolveAlg,
             :HomotopyNonlinearSolveAlg, :build_nlsolver, :nlsolve!, :nlsolvefail,
-            :markfirststage!, :du_alias_or_new, :can_smooth_est, :compute_step!,
-            :initial_η, :anderson, :anderson!,
+            :markfirststage!, :du_alias_or_new, :can_smooth_est, :current_jacobian,
+            :compute_step!, :initial_η, :anderson, :anderson!,
         )
         @test Base.ispublic(OrdinaryDiffEqNonlinearSolve, name)
     end

@@ -89,6 +89,6 @@ export BrownFullBasicInit, ShampineCollocationInit
 
 # Solver-author interface called or extended by sibling integrator packages.
 @public build_nlsolver, nlsolve!, nlsolvefail, markfirststage!, refactorize_next_solve!, du_alias_or_new
-@public can_smooth_est, compute_step!, initial_η, anderson, anderson!, stage_predictor
+@public can_smooth_est, current_jacobian, compute_step!, initial_η, anderson, anderson!, stage_predictor
 
 end

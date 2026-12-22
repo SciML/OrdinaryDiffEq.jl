@@ -1,5 +1,6 @@
 using OrdinaryDiffEqStabilizedIRK, Test, LinearAlgebra, Random
 using OrdinaryDiffEqStabilizedIRK: maxeig!
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLFunctional
 import OrdinaryDiffEqCore
 
 @testset "alg_can_repeat_jac extends OrdinaryDiffEqCore" begin
@@ -60,4 +61,25 @@ end
 
     orders = [log2(eiip[i] / eiip[i + 1]) for i in 1:(length(dts) - 1)]
     @test minimum(orders) > 1.5
+end
+
+@testset "IRKC controls its step with every nonlinear solver" begin
+    A1 = [-50.0 0.0; 0.0 -50.0]
+    A2 = [0.0 1.0; 1.0 0.0]
+    u0 = [1.0, 1.0]
+    tspan = (0.0, 0.1)
+    exact = exp((A1 + A2) * 0.1) * u0
+    prob_iip = SplitODEProblem(
+        (du, u, p, t) -> mul!(du, A1, u), (du, u, p, t) -> mul!(du, A2, u), u0, tspan
+    )
+    prob_oop = SplitODEProblem((u, p, t) -> A1 * u, (u, p, t) -> A2 * u, u0, tspan)
+
+    for prob in (prob_iip, prob_oop), nlsolve in (NonlinearSolveAlg(), NLFunctional())
+        sol = solve(prob, IRKC(; nlsolve); reltol = 1.0e-6, abstol = 1.0e-6, maxiters = 10^4)
+        @test SciMLBase.successful_retcode(sol)
+        # A `W` solve scales the estimate by `γΔt`, so only the raw estimate, taken when no
+        # `W` solve is available, controls the error tightly.
+        smoothed = prob === prob_iip && nlsolve isa NonlinearSolveAlg
+        smoothed || @test sol.u[end] ≈ exact atol = 1.0e-4
+    end
 end

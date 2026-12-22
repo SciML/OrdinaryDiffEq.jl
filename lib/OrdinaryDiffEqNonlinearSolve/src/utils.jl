@@ -78,6 +78,21 @@ can_smooth_est(nlsolver::AbstractNLSolver) = can_smooth_est(nlsolver.cache)
 can_smooth_est(cache::AbstractNLSolverCache) = isnewton(cache)
 can_smooth_est(cache::NonlinearSolveCache) = cache.linsolve !== nothing
 
+"""
+    current_jacobian(nlsolver::AbstractNLSolver)
+
+Return the Jacobian `∂f/∂u` that `nlsolver` last built its `W` from, or `nothing` when it
+keeps none.
+
+The value may be a matrix or an operator. It aliases solver-owned storage and can lag the
+current step when the solver reuses Jacobians. A solver-author caller must supply its own
+Jacobian action when this function returns `nothing`.
+"""
+current_jacobian(nlsolver::AbstractNLSolver) = current_jacobian(nlsolver.cache)
+# Out-of-place `NLNewton` folds `J` into `W` and leaves its `J` field at the prototype.
+current_jacobian(::AbstractNLSolverCache) = nothing
+current_jacobian(cache::Union{NLNewtonCache, NonlinearSolveCache}) = cache.J
+
 is_always_new(nlsolver::AbstractNLSolver) = is_always_new(nlsolver.alg)
 check_div(nlsolver::AbstractNLSolver) = check_div(nlsolver.alg)
 check_div(alg) = isdefined(alg, :check_div) ? alg.check_div : true

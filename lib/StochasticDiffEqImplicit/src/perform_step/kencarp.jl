@@ -122,7 +122,7 @@
             else
                 tmp = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + chi2 * (g1 - g4)
             end
-            if alg.smooth_est # From Shampine
+            if alg.smooth_est && can_smooth_est(nlsolver) # From Shampine
                 E₁ = _reshape(
                     get_W(nlsolver) \ _vec(tmp),
                     axes(tmp)
@@ -313,14 +313,14 @@ end
             else
                 @.. g1 = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄
             end
-            if alg.smooth_est # From Shampine
+            if alg.smooth_est && can_smooth_est(nlsolver) # From Shampine
                 linres = dolinsolve(
                     integrator, nlsolver.cache.linsolve;
                     b = _vec(g1),
                     linu = _vec(E₁)
                 )
             else
-                E₁ .= dz
+                @.. E₁ = g1
             end
         else
             @.. E₁ = z₁ + z₂ + z₃ + z₄

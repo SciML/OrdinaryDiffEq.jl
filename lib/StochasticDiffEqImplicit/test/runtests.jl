@@ -104,6 +104,10 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Adaptive steps with every nonlinear solver" begin
+        include("nlsolve_capability_tests.jl")
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia

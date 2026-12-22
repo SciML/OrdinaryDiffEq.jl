@@ -13,7 +13,6 @@ import StochasticDiffEqCore: alg_cache, alg_order, alg_compatible,
     StochasticDiffEqAlgorithm, StochasticDiffEqAdaptiveAlgorithm,
     StochasticDiffEqNewtonAdaptiveAlgorithm, StochasticDiffEqNewtonAlgorithm,
     StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMutableCache,
-    StochasticDiffEqCompositeAlgorithm,
     unwrap_alg,
     @cache
 
@@ -29,12 +28,12 @@ import MuladdMacro: @muladd
 import SciMLBase
 import SciMLBase: is_diagonal_noise, has_Wfact, _vec, _reshape, _unwrap_val
 
-using OrdinaryDiffEqCore: current_extrapolant!,
+using OrdinaryDiffEqCore: current_extrapolant!, increment_nf!,
     isnewton, set_new_W!, get_W
 using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
-    markfirststage!, NLNewton
+    markfirststage!, NLNewton, can_smooth_est, current_jacobian
 import OrdinaryDiffEqDifferentiation
-using OrdinaryDiffEqDifferentiation: calc_J, calc_J!, dolinsolve
+using OrdinaryDiffEqDifferentiation: calc_J!, dolinsolve
 
 using JumpProcesses: JumpProblem
 using LinearAlgebra: LinearAlgebra, mul!, norm
@@ -50,6 +49,7 @@ include("alg_utils.jl")
 include("caches/sdirk_caches.jl")
 include("caches/implicit_split_step_caches.jl")
 include("caches/kencarp_caches.jl")
+include("perform_step/jacobian_action.jl")
 include("perform_step/sdirk.jl")
 include("perform_step/implicit_split_step.jl")
 include("perform_step/kencarp.jl")

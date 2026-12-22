@@ -65,13 +65,7 @@
     u += gtmp
 
     if integrator.opts.adaptive
-        if has_Wfact(f)
-            # This means the Jacobian was never computed!
-            J = f.jac(uprev, p, t)
-        else
-            J = calc_J(integrator, nlsolver.cache)
-        end
-        Ed = dt * (dt * J * ftmp) / 2
+        Ed = dt * dt * drift_jacobian_action(integrator, ftmp) / 2
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -122,7 +116,7 @@ end
     (; gtmp, gtmp2, dW_cache, nlsolver, k, dz) = cache
     (; z, tmp) = nlsolver
 
-    J = (isnewton(nlsolver) ? nlsolver.cache.J : nothing)
+    J = current_jacobian(nlsolver)
     alg = unwrap_alg(integrator, true)
     alg.symplectic ? a = dt / 2 : a = alg.theta * dt
     dW = integrator.W.dW
@@ -161,14 +155,17 @@ end
     ###
     # adaptivity part
     if integrator.opts.adaptive
-        if has_Wfact(f)
-            # This means the Jacobian was never computed!
-            f.jac(J, uprev, p, t)
+        if J === nothing
+            drift_jacobian_action!(z, integrator, tmp, k)
         else
-            calc_J!(J, integrator, nlsolver.cache)
+            if has_Wfact(f)
+                # This means the Jacobian was never computed!
+                f.jac(J, uprev, p, t)
+            else
+                calc_J!(J, integrator, nlsolver.cache)
+            end
+            mul!(vec(z), J, vec(tmp))
         end
-
-        mul!(vec(z), J, vec(tmp))
         @.. k = dt * dt * z / 2
         # k is Ed
         # dz is En

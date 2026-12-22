@@ -114,10 +114,12 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
     increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     # error estimate
-    if isnewton(nlsolver) && integrator.opts.adaptive
+    if integrator.opts.adaptive
         update_W!(integrator, cache, dt, false)
         tmp = dt * (0.5 * (cache.du₂ - du₂) + (0.5 - μs₁) * (cache.du₁ - du₁))
-        tmp = _reshape(get_W(nlsolver) \ _vec(tmp), axes(tmp))
+        if can_smooth_est(nlsolver)
+            tmp = _reshape(get_W(nlsolver) \ _vec(tmp), axes(tmp))
+        end
         atmp = calculate_residuals(
             tmp, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -250,12 +252,16 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
     increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     # error estimate
-    if isnewton(nlsolver) && integrator.opts.adaptive
+    if integrator.opts.adaptive
         update_W!(integrator, cache, dt, false)
         @.. broadcast = false gprev = dt * 0.5 * (du₂ - f2ⱼ₋₁) + dt * (0.5 - μs₁) * (du₁ - f1ⱼ₋₁)
 
-        linsolve = nlsolver.cache.linsolve
-        linres = dolinsolve(integrator, linsolve; b = _vec(gprev), linu = _vec(tmp))
+        if can_smooth_est(nlsolver)
+            linsolve = nlsolver.cache.linsolve
+            linres = dolinsolve(integrator, linsolve; b = _vec(gprev), linu = _vec(tmp))
+        else
+            @.. broadcast = false tmp = gprev
+        end
 
         calculate_residuals!(
             atmp, tmp, uprev, u, integrator.opts.abstol,

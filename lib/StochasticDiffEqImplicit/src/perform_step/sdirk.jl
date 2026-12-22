@@ -96,12 +96,10 @@
     end
 
     if integrator.opts.adaptive
-        if !isnewton(nlsolver)
-            is_compos = isa(integrator.alg, StochasticDiffEqCompositeAlgorithm)
-            J = calc_J(integrator, nlsolver.cache)
-        end
-
-        Ed = _reshape(dt * dt * (nlsolver.cache.J * _vec(ftmp)) / 2, axes(ftmp))
+        J = current_jacobian(nlsolver)
+        Jf = J === nothing ? drift_jacobian_action(integrator, ftmp) :
+            _reshape(J * _vec(ftmp), axes(ftmp))
+        Ed = dt * dt * Jf / 2
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -134,7 +132,7 @@ end
     (; fsalfirst, gtmp, gtmp2, nlsolver) = cache
     (; z, tmp) = nlsolver
     (; k, dz) = nlsolver.cache # alias to reduce memory
-    J = (isnewton(nlsolver) ? nlsolver.cache.J : nothing)
+    J = current_jacobian(nlsolver)
     alg = unwrap_alg(integrator, true)
     alg.symplectic ? a = dt / 2 : a = alg.theta * dt
     dW = integrator.W.dW
@@ -239,12 +237,15 @@ end
     end
 
     if integrator.opts.adaptive
-        if has_Wfact(f)
-            # This means the Jacobian was never computed!
-            f.jac(J, uprev, p, t)
+        if J === nothing
+            drift_jacobian_action!(z, integrator, fsalfirst, k)
+        else
+            if has_Wfact(f)
+                # This means the Jacobian was never computed!
+                f.jac(J, uprev, p, t)
+            end
+            mul!(vec(z), J, vec(fsalfirst))
         end
-
-        mul!(vec(z), J, vec(fsalfirst))
         @.. k = dt * dt * z / 2
 
         # k is Ed
