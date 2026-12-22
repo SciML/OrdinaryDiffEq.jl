@@ -660,3 +660,32 @@ end
         @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN
     end
 end
+
+@testset "AdaptiveRadau singular retry checks matrix storage precision" begin
+    f!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1; nothing)
+    prob = ODEProblem(
+        ODEFunction(f!; mass_matrix = ones(Float32, 2, 2)), zeros(Float32, 2), (0.0, 1.0)
+    )
+    sol = solve(
+        prob, AdaptiveRadau(; linsolve = LUFactorization()); dt = 1.5e-38, dtmin = 0.0,
+        initializealg = SciMLBase.NoInit()
+    )
+    @test sol.retcode === ReturnCode.Singular
+    @test last(sol.t) == 0.0
+
+    retry_dt = 1.0e-39
+    for (mass_scale, retcode) in ((1.0f0, ReturnCode.Singular), (0.01f0, ReturnCode.Success))
+        mass = fill(mass_scale, 2, 2)
+        prob = ODEProblem(ODEFunction(f!; mass_matrix = mass), zeros(Float32, 2), (0.0, 1.0))
+        integrator = init(
+            prob, AdaptiveRadau(; linsolve = LUFactorization()); dt = 0.1, dtmin = 0.0,
+            initializealg = SciMLBase.NoInit()
+        )
+        fill!(integrator.cache.J, 0)
+        integrator.accept_step = false
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.dt = retry_dt
+        @test eltype(integrator.cache.W1) === Float32
+        @test SciMLBase.check_error(integrator) === retcode
+    end
+end
