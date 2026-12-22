@@ -241,7 +241,10 @@ function initialize!(
                 # used at build time. Only array sizes change, so the jac's concrete type —
                 # and hence `cache.prob`'s concrete type — is preserved and `init` stays
                 # type-stable.
-                new_f = SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...)
+                assemble_W = cache.prob.f.jac isa WReuseJac
+                new_f = SciMLBase.remake(
+                    cache.prob.f; reuse_jac_kwargs(cache.W, assemble_W)...
+                )
                 SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
             else
                 SciMLBase.remake(cache.prob; u0 = copy(z), p = nlp_params)
@@ -456,14 +459,14 @@ Whether the residual still says the stage equation is unsolved. `γΔt · fu` ca
 of the iterate `u` it corrects, so `‖γΔt·fu‖ / max(‖u‖, ‖u + γΔt·fu‖)` is the relative residual
 of the stage equation — invariant to the problem's units, and independent of the inner solver's
 own tolerances, which `build_nlsolver` deliberately zeroes. At the cancellation floor of that
-subtraction there is nothing left to solve. A `NaN` residual is unsolved.
+subtraction there is nothing left to solve. A nonfinite residual is unsolved.
 """
 function stage_unsolved(nlcache, γΔt)
     fu = get_fu(nlcache)
     u = get_u(nlcache)
     resid = abs(γΔt) * maxabs(fu)
     scale = max(maxabs(u .+ γΔt .* fu), maxabs(u))
-    return !(resid <= roundoff_level(typeof(resid)) * scale)
+    return !(isfinite(resid) && resid <= roundoff_level(typeof(resid)) * scale)
 end
 
 # A step that moves the iterate by no more than a handful of ulps, and a residual that small
@@ -705,12 +708,15 @@ end
         fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(
+            nlcache, integrator; default_algorithm = cache.W isa AbstractSciMLOperator
+        )
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
+        drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
         # leaves behind is unmoved, so the outer displacement test accepts the stage first.

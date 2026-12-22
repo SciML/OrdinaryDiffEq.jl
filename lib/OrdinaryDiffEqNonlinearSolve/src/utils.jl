@@ -389,6 +389,12 @@ function _nlalg_with_linsolve(inner_alg, linsolve)
     return remake(inner_alg; descent = remake(descent; linsolve))
 end
 
+# The linear solver of the inner descent, `nothing` when unset or when it has none.
+function descent_linsolve(inner_alg)
+    descent = hasproperty(inner_alg, :descent) ? inner_alg.descent : nothing
+    return hasproperty(descent, :linsolve) ? descent.linsolve : nothing
+end
+
 # Analytic jacobian that copies the reused ODE `W` into the inner solver's own buffer each
 # evaluation, so its factorization refreshes when the ODE rewrites `W`. A bare operator
 # `jac_prototype` aliasing `W` would instead leave that factorization stale (its
@@ -397,12 +403,24 @@ end
 struct WReuseJac{W} <: Function
     W::Base.RefValue{W}
 end
-(j::WReuseJac)(J_out, z, p) = (copyto!(J_out, j.W[]); J_out)
+(j::WReuseJac)(J_out, z, p) = (assemble_reused_W!(J_out, j.W[]); J_out)
+
+assemble_reused_W!(J_out, W) = copyto!(J_out, concretize(W))
+# `concretize` of an operator `W` allocates the whole matrix.
+function assemble_reused_W!(J_out::Matrix, W::WOperator)
+    J = W.J
+    return if J isa MatrixOperator && J.A isa Matrix
+        jacobian2W!(J_out, W.mass_matrix, W.gamma, J.A)
+    else
+        copyto!(J_out, concretize(W))
+    end
+end
 
 # The reused ODE `W` as the jacobian for the inner NonlinearSolve: a matrix-free `WOperator`
 # passed through as an operator `jac_prototype` (applied via `mul!`, Krylov); a concrete W
-# reused via an analytic `WReuseJac`. Used at build time and after `resize!` so the inner
-# `NonlinearFunction`'s concrete type is preserved.
+# (or an operator `W` whose linear solver factorizes a matrix) reused via an analytic
+# `WReuseJac`. Used at build time and after `resize!` so the inner `NonlinearFunction`'s
+# concrete type is preserved.
 # Termination mode for the inner solve. The tolerances above are zero, so no criterion can
 # ever fire — the integrator decides convergence. NonlinearSolve's default
 # (`AbsNormSafeBestTerminationMode`) would nonetheless run its full per-iteration bookkeeping:
@@ -422,11 +440,13 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 # Zeroing `abstol`/`reltol` disables that criterion, but those same values are forwarded to the
 # descent's linear solver, where zero is an unreachable target that costs an iterative (Krylov)
 # solve its Newton-direction accuracy. `linsolve_kwargs` is splatted after them, so it restores
-# a usable tolerance for the linear solve alone.
+# a usable relative tolerance for the linear solve alone. The absolute one stays zero: the right
+# hand side is the stage residual, which vanishes at the root, and a Krylov solve that starts
+# below its absolute tolerance returns a zero increment on a stage that is not solved yet.
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
 """
-    set_inner_linear_reltol!(nlcache, integrator)
+    set_inner_linear_reltol!(nlcache, integrator; default_algorithm = false)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
 the way `dolinsolve` does for `NLNewton`.
@@ -435,21 +455,24 @@ The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov desce
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. Direct solvers
 keep the fixed tolerance: `set_linear_reltol!` skips anything that needs a concrete `A`,
-for which there is no tolerance to set.
+for which there is no tolerance to set. `default_algorithm` says that LinearSolve's default
+picks an iterative solver, as it does for an operator `W`.
 """
-function set_inner_linear_reltol!(nlcache, integrator)
+function set_inner_linear_reltol!(nlcache, integrator; default_algorithm = false)
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
     opts = integrator.opts
     # A fixed-step run has no `reltol` to inherit; `NLNewton` uses `eps` there.
     reltol = opts.adaptive ? opts.reltol : eps(real(eltype(get_u(nlcache))))
-    set_linear_reltol!(lincache, reltol)
+    set_linear_reltol!(lincache, reltol; default_algorithm)
     return nothing
 end
 
-function reuse_jac_kwargs(W)
-    return W isa AbstractSciMLOperator ? (; jac_prototype = W) :
-        (; jac = WReuseJac(Ref(W)), jac_prototype = (Z = similar(W); fill!(Z, 0); Z))
+function reuse_jac_kwargs(W, assemble)
+    assemble || return (; jac_prototype = W)
+    Z = similar(concretize(W))
+    fill!(Z, 0)
+    return (; jac = WReuseJac(Ref(W)), jac_prototype = Z)
 end
 
 """
@@ -916,6 +939,16 @@ function build_nlsolver(
             # linear solver) is reused as an operator: NonlinearSolve applies it via
             # `mul!` rather than rebuilding a residual-derived AD JVP.
             matrixfree_W = W isa WOperator && W.J isa AbstractSciMLOperator
+            inner_alg = _nlalg_with_linsolve(
+                nlalg.alg,
+                wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
+            )
+            # A linear operator `f` keeps an operator `W` whatever the linear solver is, so a
+            # factorization needs the matrix assembled.
+            assemble_W = !(W isa AbstractSciMLOperator) || (
+                matrixfree_W &&
+                    NonlinearSolveBase.needs_concrete_A(descent_linsolve(inner_alg))
+            )
             # `W` is the Jacobian of the *raw* stage residual, so handing it to the inner
             # solver as the Jacobian of a preconditioned one would be a lie; let the inner
             # solver differentiate the composition it actually solves.
@@ -938,7 +971,7 @@ function build_nlsolver(
                 if use_w_reuse
                     NonlinearProblem(
                         NonlinearFunction{true, SciMLBase.FullSpecialize}(
-                            nlf; reuse_jac_kwargs(W)...
+                            nlf; reuse_jac_kwargs(W, assemble_W)...
                         ),
                         ztmp, nlp_params
                     )
@@ -949,10 +982,6 @@ function build_nlsolver(
                     )
                 end
             end
-            inner_alg = _nlalg_with_linsolve(
-                nlalg.alg,
-                wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
-            )
             # The integrator owns the convergence decision, exactly as it does for `NLNewton`:
             # `nlsolve!` drives this cache one `step!` at a time and stops on its own weighted
             # `κ`/`η` test. Zero tolerances keep the inner solver's own criterion from ever
@@ -966,7 +995,7 @@ function build_nlsolver(
                 abstol = zero(uTolType), reltol = zero(uTolType),
                 termination_condition = _inner_termination(),
                 linsolve_kwargs = (;
-                    abstol = _inner_lintol(uTolType), reltol = _inner_lintol(uTolType),
+                    abstol = zero(uTolType), reltol = _inner_lintol(uTolType),
                 ),
                 conditioning_kwargs(precondition, postcondition)...
             )
@@ -1202,7 +1231,7 @@ function build_nlsolver(
                 abstol = zero(uTolType), reltol = zero(uTolType),
                 termination_condition = _inner_termination(),
                 linsolve_kwargs = (;
-                    abstol = _inner_lintol(uTolType), reltol = _inner_lintol(uTolType),
+                    abstol = zero(uTolType), reltol = _inner_lintol(uTolType),
                 ),
                 conditioning_kwargs(precondition, postcondition)...
             )
