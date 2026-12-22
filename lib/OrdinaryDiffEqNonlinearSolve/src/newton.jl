@@ -98,7 +98,7 @@ function initialize!(
     if f isa DAEFunction
         nlp_params = (tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), f)
     else
-        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, f)
+        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator))
     end
 
     refresh_stage_conditioners!(cache, tmp, γ, method, p)
@@ -231,7 +231,10 @@ function initialize!(
                 get_dae_uprev(integrator, uprev), f,
             )
         else
-            nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f)
+            nlp_params = (
+                tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt,
+                nlsolve_f(integrator),
+            )
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
@@ -543,7 +546,9 @@ end
         if integrator.f isa DAEFunction
             nlp_params = (tmp, α, tstep, invγdt, p, dt, uprev, integrator.f)
         else
-            nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
+            nlp_params = (
+                tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+            )
         end
         innersol = solve(
             NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;

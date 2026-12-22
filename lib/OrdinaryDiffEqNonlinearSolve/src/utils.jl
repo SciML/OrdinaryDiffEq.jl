@@ -921,7 +921,7 @@ function build_nlsolver(
                 nlp_params = if isdae
                     (tmp, ustep, α, tstep, k, invγdt, p, uprev, f)
                 else
-                    (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, f)
+                    (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, nf)
                 end
                 if use_w_reuse
                     NonlinearProblem(
@@ -1177,7 +1177,7 @@ function build_nlsolver(
             nlp_params = if isdae
                 (tmp, α, tstep, invγdt, p, uprev, f)
             else
-                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f)
+                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, nf)
             end
             inner_alg = _nlalg_with_linsolve(nlalg.alg, alg.linsolve)
             prob = NonlinearProblem(
