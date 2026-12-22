@@ -514,6 +514,8 @@ end
 # allocating broadcast into each of them only increases compile times.
 _add_term(acc, c, k) = @muladd @.. acc + c * k
 @noinline _add_term(acc::Array, c, k) = @muladd @.. acc + c * k
+_scale_term(c, k) = @.. c * k
+@noinline _scale_term(c, k::Array) = @.. c * k
 
 """
     _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt) -> ks, du, nf
@@ -532,7 +534,7 @@ and to run than updating and dynamically indexing a tuple of stages.
     dus = [Symbol(:du_, s) for s in 1:S]
     stages = map(2:S) do s
         update_u = [:(u = _add_term(u, A[$s, $i], $(ks[i]))) for i in 1:(s - 1)]
-        update_rhs = [:(rhs = _add_term(rhs, C[$s, $i] * invdt, $(ks[i]))) for i in 1:(s - 1)]
+        update_rhs = [:(rhs = _add_term(rhs, C[$s, $i] * invdt, $(ks[i]))) for i in 2:(s - 1)]
         evaluate_f = quote
             u = uprev
             $(update_u...)
@@ -544,7 +546,7 @@ and to run than updating and dynamically indexing a tuple of stages.
         end
         return quote
             $(dus[s]) = $evaluate_f
-            rhs = zero($(dus[s]))
+            rhs = _scale_term(C[$s, 1] * invdt, k_1)
             $(update_rhs...)
             if mass_matrix !== I
                 rhs = mass_matrix * rhs
