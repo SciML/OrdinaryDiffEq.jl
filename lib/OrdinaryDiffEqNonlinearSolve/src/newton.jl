@@ -885,13 +885,17 @@ end
     γdt = isdae ? α * invγdt : γ * dt
 
     !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
-    relax!(dz, nlsolver, integrator, f)
+    undamped_norm = relax!(dz, nlsolver, integrator, f)
 
-    calculate_residuals!(
-        atmp, dz, uprev, ustep, opts.abstol, opts.reltol,
-        opts.internalnorm, t
-    )
-    ndz = opts.internalnorm(atmp, t)
+    if undamped_norm === nothing
+        calculate_residuals!(
+            atmp, dz, uprev, ustep, opts.abstol, opts.reltol,
+            opts.internalnorm, t
+        )
+        ndz = opts.internalnorm(atmp, t)
+    else
+        ndz = undamped_norm
+    end
 
     # NDF and BDF are special because the truncation error is directly
     # proportional to the total displacement.
@@ -1062,7 +1066,7 @@ function relax!(
         dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
         r::Nothing
     ) where {TF}
-    return dz
+    return nothing
 end
 function relax!(
         dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
@@ -1071,7 +1075,7 @@ function relax!(
     if !iszero(r)
         rmul!(dz, 1 - r)
     end
-    return dz
+    return nothing
 end
 
 function relax!(
@@ -1109,7 +1113,7 @@ function relax!(
         # A step within the relative precision of `z` leaves nothing to search.
         mapreduce(
             (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
-        ) && return dz
+        ) && return nothing
         α0 = one(eltype(ustep))
         local z0 = @.. atmp = nlsolver.z - dz * zero(α0)
         ϕ0 = resid(z0)
@@ -1137,15 +1141,27 @@ function relax!(
         if merit isa Real && !(merit < (1 - sqrt(eps(one(ϕ0)))) * ϕ0)
             step_size = α0
         end
-        @.. dz = dz * step_size
-
         # The Newton convergence norm scales the correction at the current iterate.
         if isdae
             @.. ustep = _uprev + z
         else
             compute_ustep!(ustep, tmp, γ, z, method)
         end
-        return dz
+        undamped_norm = if merit === nothing
+            calculate_residuals!(
+                atmp, dz, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
+            )
+            norm = opts.internalnorm(atmp, t)
+            if abs(step_size) <= roundoff_level(typeof(α0)) * abs(α0) &&
+                    norm > nlsolver.κ
+                return convert(typeof(norm), Inf)
+            end
+            norm
+        else
+            nothing
+        end
+        @.. dz = dz * step_size
+        return undamped_norm
     end
 end
 

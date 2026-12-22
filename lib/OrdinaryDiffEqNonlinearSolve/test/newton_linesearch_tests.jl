@@ -65,6 +65,20 @@ using SciMLBase: ReturnCode, successful_retcode
         @test only(sol.u[end]) ≈ 0.5
     end
 
+    @testset "Omitted merit with a stalled search (step = $stalled_step)" for stalled_step in (0.0, 1.0e-16)
+        f!(du, u, p, t) = (du[1] = u[1] > 0.4 ? NaN : 1 - 12u[1]^2; nothing)
+        prob = ODEProblem(f!, [0.0], (0.0, 1.0))
+        function search(ϕ, dϕ, ϕdϕ, initial_step, ϕ0, dϕ0)
+            step = initial_step / 2
+            return isfinite(ϕ(step)) ? (step, nothing) : (stalled_step, nothing)
+        end
+        sol = solve(
+            prob, ImplicitEuler(; nlsolve = NLNewton(; relax = search, always_new = true));
+            dt = 1.0, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
     @testset "Vanishing step without a decrease does not cause false convergence" begin
         f!(du, u, p, t) = (du[1] = u[1]^2)
         prob = ODEProblem(f!, [1.0], (0.0, 1.0))
