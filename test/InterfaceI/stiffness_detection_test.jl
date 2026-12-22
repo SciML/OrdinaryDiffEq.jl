@@ -21,9 +21,9 @@ function _van(u, p, t)
     x, y = u[1], u[2]
     μ = p[1]
     return [
-        y,                           # dx/dt = y
-        μ * ((1 - x^2) * y - x),
-    ]     # dy/dt = μ * ((1 - x^2) * y - x)
+        y,                          # dx/dt = y
+        μ * ((1 - x^2) * y - x),    # dy/dt = μ * ((1 - x^2) * y - x)
+    ]
 end
 prob3 = ODEProblem(_van, [2.0, 0.0], (0.0, 6), [inv(0.003)])
 probArr = [prob1, prob2, prob3]

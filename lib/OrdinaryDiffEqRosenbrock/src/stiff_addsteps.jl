@@ -79,26 +79,26 @@ function _ode_addsteps!(
         uf.t = t
         if uprev isa AbstractArray
             J = DI.jacobian(uf, autodiff_alg, uprev)
-            W = factorize_W(cache.W, mass_matrix / dtgamma - J)
+            W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
         else
             J = DI.derivative(uf, autodiff_alg, uprev)
-            W = 1 / dtgamma - J
+            W = J - inv(dtgamma)
         end
 
         num_stages = size(A, 1)
         du = f(uprev, p, t)
         linsolve_tmp = @.. du + (dt * d[1]) * dT
-        k1 = _restructure_state(uprev, W \ _vec(linsolve_tmp))
+        k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
         # constant number for type stability make sure this is greater than num_stages
         ks = ntuple(Returns(k1), Val(20))
         # Last stage affect's ks for Rodas5,5P,6P
         for stage in 2:num_stages
-            u = uprev
+            u_stage = uprev
             for i in 1:(stage - 1)
-                u = @.. u + A[stage, i] * ks[i]
+                u_stage = @.. u_stage + A[stage, i] * ks[i]
             end
 
-            du = f(u, p, t + c[stage] * dt)
+            du = f(u_stage, p, t + c[stage] * dt)
 
             # Compute linsolve_tmp for current stage
             linsolve_tmp = zero(du)
@@ -113,7 +113,7 @@ function _ode_addsteps!(
                 linsolve_tmp = mass_matrix * linsolve_tmp
             end
             linsolve_tmp = @.. du + (dt * d[stage]) * dT + linsolve_tmp
-            ks = Base.setindex(ks, _restructure_state(uprev, W \ _vec(linsolve_tmp)), stage)
+            ks = Base.setindex(ks, _restructure_state(uprev, W \ -_vec(linsolve_tmp)), stage)
         end
 
         if size(H, 1) > 0
