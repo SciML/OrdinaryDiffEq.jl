@@ -20,22 +20,23 @@ const _FAMILY_TAGS = Set(
     [
         :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
         :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :euler_maruyama, :implicit_sde, :milstein, :partitioned, :rk, :rkn, :rosenbrock,
+        :sdc, :sdirk, :sra, :sri, :srock, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :weak_srk,
     ]
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :diagonal_only, :explicit, :fixed_step, :implicit, :split, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :stochasticdiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
         :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -1032,6 +1033,14 @@ function WorkPrecisionSet(
     )
 end
 
+function _ensemble_weak_final_error(samples, expected_value)
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
+end
+
 function WorkPrecisionSet(
         prob::AbstractEnsembleProblem, abstols, reltols, setups,
         test_dt = nothing;
@@ -1084,12 +1093,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]

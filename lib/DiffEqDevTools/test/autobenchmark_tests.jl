@@ -16,6 +16,18 @@ module _MockSundials
 end
 SciMLBase.alg_order(::_MockSundials.ARKODE) = 5
 
+struct _UnavailableStochasticSolver <: SciMLBase.AbstractSDEAlgorithm end
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:_UnavailableStochasticSolver}) =
+        SciMLBase.SDEAlgSpec(
+        id = :unavailable_empty_noise_sde,
+        noise_types = (),
+        domains = (:weak, :nonstiff),
+        coverage = :comprehensive,
+        applicable = ctx -> false,
+    )
+end
+
 ENV["GKSwstype"] = "100"
 
 @testset "Catalog & Custom Provider Registration" begin
@@ -1726,4 +1738,86 @@ end
     dassl_skip = only(d for d in cb_plan.skipped if d.spec_id === :dassl)
     @test occursin("callback", lowercase(daskr_skip.reason))
     @test occursin("callback", lowercase(dassl_skip.reason))
+end
+
+@testset "SDE catalog isolation from ODE plans" begin
+    # Register a third-party SDE spec alongside any loaded StochasticDiffEq specs
+    register_catalog_provider!(
+        :custom_sde_isolation_test, _env -> [
+            AlgorithmSpec(
+                id = :mock_thirdparty_sde,
+                name = "MockThirdPartySDE",
+                factory = (_ctx, _e) -> error("SDE factory must never run for ODE plans"),
+                families = (:euler_maruyama,),
+                provider = :custom_sde_isolation_test,
+                domains = (:nonstiff, :stiff),
+                coverage = :core,
+                noise_types = (:diagonal,),
+            ),
+        ]
+    )
+    try
+        cat_all = default_catalog(; env = @__MODULE__)
+        unfiltered = catalog_specs(cat_all; domain = :nonstiff, coverage = :core)
+        @test any(s -> s.id === :mock_thirdparty_sde, unfiltered)
+
+        prob_lin = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 0.5))
+        ref_lin = solve(prob_lin, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
+
+        for prof in (
+                NonstiffODE(coverage = :core, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1),
+                NonstiffODE(coverage = :core, external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1),
+            )
+            ode_plan = benchmark_plan(prob_lin, prof; reference = ref_lin, env = @__MODULE__, problem_name = "ODEIsolationNonstiff")
+            for lane in ode_plan.lanes
+                @test !(:mock_thirdparty_sde in lane.spec_ids)
+                @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+            end
+        end
+
+        stiff_plan = benchmark_plan(
+            prob_lin,
+            StiffODE(coverage = :core, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+            reference = ref_lin, env = @__MODULE__, problem_name = "ODEIsolationStiff",
+        )
+        for lane in stiff_plan.lanes
+            @test !(:mock_thirdparty_sde in lane.spec_ids)
+            @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+        end
+
+        # Empty noise_types SDEAlgSpec must be skipped during discovery without breaking ODE plans
+        @test !any(s -> s.id === :unavailable_empty_noise_sde, cat_all.specs)
+
+        # Public execute_plan docstring must be attached to execute_plan
+        @test occursin("execute_plan(", string(@doc execute_plan))
+
+        # Verify 18-arg positional AlgorithmSpec compatibility and string conversion
+        legacy_spec = AlgorithmSpec(
+            :legacy_pos_spec,
+            SubString("LegacyPosSpec", 1, 13),
+            (_ctx, _e) -> Tsit5(),
+            (:explicit_rk,),
+            :ordinarydiffeq,
+            (:nonstiff,),
+            :core,
+            (),
+            (),
+            nothing,
+            NamedTuple(),
+            1,
+            true,
+            false,
+            false,
+            true,
+            true,
+            nothing,
+        )
+        @test legacy_spec.noise_types === ()
+        @test legacy_spec.name isa String
+        @test legacy_spec.name == "LegacyPosSpec"
+        @test legacy_spec.supports_dense === true
+        @test legacy_spec.id === :legacy_pos_spec
+    finally
+        unregister_catalog_provider!(:custom_sde_isolation_test)
+    end
 end
