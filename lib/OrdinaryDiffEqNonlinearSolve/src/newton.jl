@@ -484,11 +484,55 @@ end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
 """
-    stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt) -> Bool
+    takes_full_newton_step(cache) -> Bool
+
+Whether every `step!` of the inner solver applies the undamped Newton increment `-W \\ fu` and
+nothing else: no line search, trust region or corrector that can withhold it. `false` for an
+algorithm that does not say.
+"""
+function takes_full_newton_step(cache)
+    nlcache = cache.cache
+    return cache.postcondition === nothing && defers_residual(nlcache) &&
+        hasproperty(nlcache.alg, :descent) &&
+        nlcache.alg.descent isa NonlinearSolveBase.NewtonDescent
+end
+
+"""
+    residual_in_state_units(cache, f) -> Bool
+
+Whether [`stage_unsolved`](@ref) can judge the stage residual. A mass matrix, a `precondition` or
+the residual form of a DAE scales each equation as the user likes, and then a residual at
+roundoff does not mean that its component is solved.
+"""
+function residual_in_state_units(cache, f)
+    return cache.precondition === nothing && !(f isa DAEFunction) && f.mass_matrix === I
+end
+
+"""
+    unmoved_iterate_unsolved(nlcache, γΔt, trust_residual) -> Bool
+
+Whether an iterate that the last `step!` did not move at all still has to be solved for. A
+solver that is still running has decided nothing yet: its trial may have been rejected, and no
+residual bound can rule that out. Only with `trust_residual`, which takes a full Newton step and
+a residual in the units of the state, is the residual asked.
+
+A full Newton step alone is not enough. Its `W` may come from a point where `f` is so much
+steeper that the increment is lost to rounding.
+"""
+function unmoved_iterate_unsolved(nlcache, γΔt, trust_residual)
+    !trust_residual && NonlinearSolveBase.not_terminated(nlcache) && return true
+    sync_inner_residual!(nlcache)
+    return stage_unsolved(nlcache, γΔt)
+end
+
+"""
+    stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt, trust_residual) -> Bool
 
 Whether the `step!` just taken produced no usable iterate: it moved the iterate by less than
 floating-point roundoff *and* failed to reduce the residual, while the residual itself says the
 stage equation is not yet solved.
+
+An exactly unmoved iterate is left to [`unmoved_iterate_unsolved`](@ref).
 
 The outer convergence test reads a small displacement as proximity to the root. That inference
 is only sound for a step that solves the Newton system, where the displacement is `W⁻¹F` and so
@@ -505,8 +549,9 @@ subtraction is a motionless iterate genuine convergence rather than a stalled st
 `ndisp` and `nz` are `‖u - u_before‖_∞` and `‖u_before‖_∞`, and `fnorm_prev` is `‖fu‖_∞` as it
 stood before the step.
 """
-function stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt)
+function stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt, trust_residual)
     ndisp > roundoff_level(typeof(ndisp)) * nz && return false
+    iszero(ndisp) && return unmoved_iterate_unsolved(nlcache, γΔt, trust_residual)
     sync_inner_residual!(nlcache)
     maxabs(get_fu(nlcache)) < fnorm_prev && return false
     return stage_unsolved(nlcache, γΔt)
@@ -585,7 +630,8 @@ end
         end
         active_u = get_u(nlcache)
         cache.stalled = stalled_inner_step(
-            nlcache, maxabs(z .- active_u), maxabs(z), fnorm_prev, γΔt
+            nlcache, maxabs(z .- active_u), maxabs(z), fnorm_prev, γΔt,
+            takes_full_newton_step(cache) && residual_in_state_units(cache, integrator.f)
         )
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
@@ -729,7 +775,8 @@ end
         @.. broadcast = false atmp = z - ztmp
         if !(nlcache isa NonlinearSolveNoInitCache)
             cache.stalled = stalled_inner_step(
-                nlcache, maxabs(atmp), maxabs(z), something(fnorm_prev), something(γΔt)
+                nlcache, maxabs(atmp), maxabs(z), something(fnorm_prev), something(γΔt),
+                takes_full_newton_step(cache) && residual_in_state_units(cache, integrator.f)
             )
         end
         calculate_residuals!(
