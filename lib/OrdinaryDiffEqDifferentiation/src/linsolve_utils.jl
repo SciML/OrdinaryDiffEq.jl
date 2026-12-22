@@ -131,7 +131,8 @@ Base.resize!(p::LinearSolve.LinearCache, i) = p
 function OrdinaryDiffEqCore.initdt_mass_solver(
         linsolve::SciMLBase.AbstractLinearAlgorithm, M, b, u, p, t
     )
-    cache = init(LinearProblem(M, copy(b), (nothing, u, p, t)), linsolve)
+    # Failures fall back to `lu`, so LinearSolve should not warn about them
+    cache = init(LinearProblem(M, copy(b), (nothing, u, p, t)), linsolve; verbose = false)
     return function (x)
         cache.b = copy(x)
         sol = solve!(cache)

@@ -30,10 +30,11 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
 end
 
 # The initial step estimate is for `u' = M⁻¹ f(u)` when the mass matrix `M` is not the identity.
-function _has_nontrivial_massmatrix(f)
+# The blocks of the tuple mass matrices of `DynamicalODEFunction`s are not supported and ignored.
+# So is the mass matrix of SDEs, whose diffusion terms would have to be scaled by `M⁻¹` as well.
+function _has_nontrivial_massmatrix(f, g)
     mm = f.mass_matrix
-    return !_is_identity_massmatrix(mm) &&
-        (!(f isa DynamicalODEFunction) || any(!_is_identity_massmatrix, mm))
+    return g === nothing && !(mm isa Tuple) && !_is_identity_massmatrix(mm)
 end
 
 """
@@ -52,6 +53,7 @@ function initdt_mass_solver(linsolve, M, b, u, p, t)
 end
 
 _initdt_factorize(M::Union{Diagonal, UniformScaling}) = M
+_initdt_factorize(M::SciMLOperators.ScalarOperator) = convert(Number, M) * I
 _initdt_factorize(M::AbstractMatrix) = lu(M)
 _initdt_factorize(M::SciMLOperators.AbstractSciMLOperator) =
     _initdt_factorize(convert(AbstractMatrix, M))
@@ -67,36 +69,43 @@ end
 # `integrator.fsallast`: overwriting it would corrupt the FSAL derivative.
 _initdt_mass_solve(solve, x) = ArrayInterface.restructure(x, solve(vec(x)))
 
-# `(solve, M⁻¹ x)`, or `nothing` if the mass matrix cannot be factorized or the solve fails.
+# `(solve, M, M⁻¹ x)` with the updated mass matrix `M`, or `nothing` if the mass matrix cannot be factorized or the solve fails.
 # `linsolve` is chosen for `W` and may not support `M` (e.g. a sparse factorization and a
-# dense `M`), so `lu` is tried if it fails. Never calls `f` or `g` inside the `try`.
+# dense `M`), so `lu` is tried if it fails. User code (`f`, `g` and the update function of
+# `M`) is called outside of the `try`, so that its errors are not swallowed.
 function _initdt_mass_solver_and_solve(linsolve, M, x, u, p, t)
-    if linsolve !== nothing && !(M isa Union{Diagonal, UniformScaling})
-        res = _try_initdt_mass_solve(linsolve, M, x, u, p, t)
-        res === nothing || return res
+    if M isa SciMLOperators.AbstractSciMLOperator
+        M = SciMLOperators.update_coefficients(M, u, p, t)
     end
-    return _try_initdt_mass_solve(nothing, M, x, u, p, t)
+    res = nothing
+    if linsolve !== nothing &&
+            !(M isa Union{Diagonal, UniformScaling, SciMLOperators.ScalarOperator})
+        res = _try_initdt_mass_solve(linsolve, M, x, u, p, t)
+    end
+    if res === nothing
+        res = _try_initdt_mass_solve(nothing, M, x, u, p, t)
+    end
+    return res === nothing ? nothing : (first(res), M, last(res))
 end
 function _try_initdt_mass_solve(linsolve, M, x, u, p, t)
     return try
-        if M isa SciMLOperators.AbstractSciMLOperator
-            M = SciMLOperators.update_coefficients(M, u, p, t)
-        end
         solve = initdt_mass_solver(linsolve, M, vec(x), u, p, t)
         (solve, _initdt_mass_solve(solve, x))
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
 end
 
 # `M⁻¹ x` with the `solve` of `_initdt_mass_solver_and_solve`, or `nothing` if it fails.
 # A solve that succeeded for one right-hand side may fail for the next (e.g. an iterative
-# solver that reaches its iteration limit), so `lu` is tried if it fails. `u`, `p` and `t`
-# must be those `solve` was created with, so that both solves use the same `M`.
+# solver that reaches its iteration limit), so `lu` is tried if it fails. `M` must be the
+# (updated) mass matrix `solve` was created with.
 function _initdt_mass_resolve(solve, M, x, u, p, t)
     y = try
         _initdt_mass_solve(solve, x)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
     y === nothing || return y
@@ -222,12 +231,12 @@ end
     # and Float32 states), so `f₁` is evaluated into a buffer like this one.
     rate_prototype = f₀
     mass_solve = nothing
-    if _has_nontrivial_massmatrix(f)
+    if _has_nontrivial_massmatrix(f, g)
         res = _initdt_mass_solver_and_solve(
             _initdt_linsolve(integrator), f.mass_matrix, f₀, u0, p, t
         )
         res === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
-        mass_solve, f₀ = res
+        mass_solve, mass_matrix, f₀ = res
     end
 
     # d₁: fold in diffusion terms when g !== nothing
@@ -300,7 +309,7 @@ end
     f(f₁, u₁, p, t + dt₀_tdir)
 
     if mass_solve !== nothing
-        f₁ = _initdt_mass_resolve(mass_solve, f.mass_matrix, f₁, u0, p, t)
+        f₁ = _initdt_mass_resolve(mass_solve, mass_matrix, f₁, u0, p, t)
         f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 
@@ -475,10 +484,10 @@ _lift_primal_rate(::Type, f₀) = f₀
     # Estimate for u' = M⁻¹ f(u); see the comment in `_ode_initdt_iip`.
     # Out-of-place methods solve with `W \ b` and don't use `linsolve`, so neither does this.
     mass_solve = nothing
-    if f₀ isa AbstractArray && _has_nontrivial_massmatrix(f)
+    if f₀ isa AbstractArray && _has_nontrivial_massmatrix(f, g)
         res = _initdt_mass_solver_and_solve(nothing, f.mass_matrix, f₀, u0, p, t)
         res === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
-        mass_solve, f₀ = res
+        mass_solve, mass_matrix, f₀ = res
     end
 
     # d₁: fold in diffusion terms when g !== nothing
@@ -520,7 +529,7 @@ _lift_primal_rate(::Type, f₀) = f₀
     u₁ = @.. broadcast = false u0 + dt₀_tdir * f₀
     f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + dt₀_tdir))
     if mass_solve !== nothing
-        f₁ = _initdt_mass_resolve(mass_solve, f.mass_matrix, f₁, u0, p, t)
+        f₁ = _initdt_mass_resolve(mass_solve, mass_matrix, f₁, u0, p, t)
         f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 

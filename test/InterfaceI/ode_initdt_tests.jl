@@ -68,7 +68,7 @@ sol = solve(prob, Rodas5())
 # https://github.com/SciML/OrdinaryDiffEq.jl/issues/5248
 # The initial dt of M u' = f(u) must match that of the equivalent u' = M⁻¹ f(u).
 using LinearSolve: KLUFactorization, KrylovJL_GMRES, LinearSolveFunction, LUFactorization
-using SciMLOperators: MatrixOperator
+using SciMLOperators: MatrixOperator, ScalarOperator
 using StaticArrays: SA, SMatrix
 let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1.0]
     for alg in (Rodas5P(), Rosenbrock23())
@@ -141,6 +141,19 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
     for M in (Diagonal(fill(2.0, 4)), Matrix(2.0I, 4, 4)), fun in (f!, f)
         @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), U0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
     end
+
+    # Rosenbrock23 does not support a `ScalarOperator` mass matrix (`find_algebraic_vars_eqs`)
+    ref = init(ODEProblem((u, p, t) -> -u / 2, u0, (0.0, 1.0)), Rodas5P()).dt
+    for M in (ScalarOperator(2.0), ScalarOperator(1.0; update_func = (a, u, p, t) -> 2.0)),
+            fun in (f!, f)
+        @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
+    end
+
+    # Errors of user code are not mistaken for a mass matrix that cannot be factorized
+    M = MatrixOperator(Matrix(2.0I, 2, 2); update_func = (A, u, p, t) -> error("user error"))
+    @test_throws ErrorException("user error") init(
+        ODEProblem(ODEFunction(f!; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()
+    )
 
     s0 = SA[1.0, 1.0]
     ref = init(ODEProblem((u, p, t) -> -u / 2, s0, (0.0, 1.0)), Rodas5P()).dt
