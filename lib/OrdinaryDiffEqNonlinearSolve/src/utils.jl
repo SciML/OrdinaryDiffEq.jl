@@ -985,7 +985,7 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition, false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1221,7 +1221,7 @@ function build_nlsolver(
                 W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf,
                 nothing, nothing, nothing, nothing, nothing,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition, false
             )
         else
             # Build separated DAE Jacobian cache if applicable
@@ -1430,9 +1430,13 @@ end
 ## resize
 
 function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, i::Int)
-    isdefined(integrator.cache, :nlsolver) || return
+    return resize_nlsolver!(integrator, integrator.cache, i)
+end
 
-    (; nlsolver) = integrator.cache
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache, i::Int)
+    isdefined(cache, :nlsolver) || return
+
+    (; nlsolver) = cache
 
     for nls in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
         resize!(nls, integrator, i)
