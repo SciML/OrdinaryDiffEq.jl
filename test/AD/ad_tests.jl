@@ -449,6 +449,50 @@ end
     end
 end
 
+# Any `internalnorm` is evaluated on the states of the sensitivity system, so a dual solve
+# with a user-supplied norm takes the steps of the solve of the sensitivity system with the
+# same norm. The maximum norm does not depend on the order of the components. (Out-of-place
+# solves of both evaluate the same operations; in-place broadcasts of duals round
+# differently, which matters for error estimates at the level of rounding errors.)
+lotka_volterra(u, p, t) = [p[1] * u[1] - p[2] * u[1] * u[2], -p[3] * u[2] + p[4] * u[1] * u[2]]
+const LVTag = typeof(ForwardDiff.Tag(lotka_volterra, Float64))
+function lotka_volterra_sensitivity(U, p, t)
+    u = [ForwardDiff.Dual{LVTag}(U[i], U[i + 2], U[i + 4]) for i in 1:2]
+    du = lotka_volterra(u, p, t)
+    return vcat(ForwardDiff.value.(du), ForwardDiff.partials.(du, 1), ForwardDiff.partials.(du, 2))
+end
+maxnorm(u, t) = maximum(abs, u)
+
+@testset "Dual solve with a user norm takes the steps of the sensitivity system" begin
+    p, tspan = [1.5, 1.0, 3.0, 1.0], (0.0, 5.0)
+    u0 = [ForwardDiff.Dual{LVTag}(1.0, 1.0, 0.0), ForwardDiff.Dual{LVTag}(1.0, 0.0, 1.0e3)]
+    kwargs = (; internalnorm = maxnorm, abstol = 1.0e-8, reltol = 1.0e-6)
+    sd = solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); kwargs...)
+    U0 = [1.0, 1.0, 1.0, 0.0, 0.0, 1.0e3]
+    sh = solve(ODEProblem(lotka_volterra_sensitivity, U0, tspan, p), Tsit5(); kwargs...)
+    @test sd.t == sh.t
+    @test ForwardDiff.value.(sd.u[end]) == sh.u[end][1:2]
+    @test ForwardDiff.partials.(sd.u[end], 1) == sh.u[end][3:4]
+    @test ForwardDiff.partials.(sd.u[end], 2) == sh.u[end][5:6]
+    # with the default norm, other steps are taken
+    @test solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6).t != sd.t
+end
+
+# Complex dual static arrays with dual time (from a continuous callback)
+@testset "Complex dual SVector solve with a continuous callback" begin
+    function event_time_svector(θ)
+        t_event = Ref{Any}(nothing)
+        cb = ContinuousCallback(
+            (u, t, i) -> real(u[1]) - 0.5, i -> (t_event[] = i.t; terminate!(i))
+        )
+        prob = ODEProblem((u, p, t) -> -u ./ 2, SVector(complex(θ, θ / 10), complex(θ, -θ)), (0.0, 10.0))
+        sol = solve(prob, Tsit5(); callback = cb, abstol = 1.0e-12, reltol = 1.0e-12)
+        @test SciMLBase.successful_retcode(sol)
+        return t_event[]
+    end
+    @test ForwardDiff.derivative(event_time_svector, 2.0) ≈ 1.0 rtol = 1.0e-6
+end
+
 @testset "$alg can handle ForwardDiff.Dual in t0 with rtol=$rtol when iip=$iip" for (alg, rtol) in SOLVERS_FOR_AD,
         iip in (
             true,
