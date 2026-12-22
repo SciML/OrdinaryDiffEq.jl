@@ -751,3 +751,105 @@ function IRI1(;
         autodiff, SciMLBase._unwrap_val(concrete_jac),
     )
 end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:DRI1}) = SciMLBase.SDEAlgSpec(
+        id = :dri1,
+        name = "DRI1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RDI1WM}) = SciMLBase.SDEAlgSpec(
+        id = :rdi1wm,
+        name = "RDI1WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :core,
+        tags = (:fixed_step, :weak),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RDI2WM}) = SciMLBase.SDEAlgSpec(
+        id = :rdi2wm,
+        name = "RDI2WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :recommended,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:PL1WM}) = SciMLBase.SDEAlgSpec(
+        id = :pl1wm,
+        name = "PL1WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :recommended,
+        tags = (:fixed_step, :weak),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI1}) = SciMLBase.SDEAlgSpec(
+        id = :ri1,
+        name = "RI1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI3}) = SciMLBase.SDEAlgSpec(
+        id = :ri3,
+        name = "RI3",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI5}) = SciMLBase.SDEAlgSpec(
+        id = :ri5,
+        name = "RI5",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI6}) = SciMLBase.SDEAlgSpec(
+        id = :ri6,
+        name = "RI6",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:W2Ito1}) = SciMLBase.SDEAlgSpec(
+        id = :w2ito1,
+        name = "W2Ito1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+end
