@@ -1452,3 +1452,278 @@ end
     @test all(d -> occursin("endpoint-only tuning", d.reason), tune_skips)
     @test all(d -> !occursin("mass_matrix", d.reason) && !occursin("mass matrix", d.reason), tune_skips)
 end
+
+
+module _MockDDEEnv
+    struct MockMethodOfSteps
+        alg::Any
+        fpsolve::Any
+    end
+    MethodOfSteps(alg; fpsolve = nothing) = MockMethodOfSteps(alg, fpsolve)
+end
+
+struct _MockFPSolve end
+Base.show(io::IO, ::_MockFPSolve) = print(io, "MockFPSolve()")
+
+@testset "Analytic dense_output missing :L2, DDE, and DAE Profiles" begin
+    # 1. Analytic WorkPrecisionSet with error_estimates always populates requested fields (no FieldError on :L2)
+    wp_set_analytic = WorkPrecisionSet(
+        prob_ode_linear,
+        [1.0e-4],
+        [1.0e-4],
+        [Dict{Symbol, Any}(:alg => Tsit5(), :dense => false, :name => "no_dense")];
+        error_estimate = :L2,
+        error_estimates = [:final, :l2, :L2],
+        numruns = 1,
+        verbose = None(),
+    )
+    @test :L2 in propertynames(wp_set_analytic.wps[1].errors)
+    @test :l2 in propertynames(wp_set_analytic.wps[1].errors)
+    @test :final in propertynames(wp_set_analytic.wps[1].errors)
+    dummy_plan = benchmark_plan(
+        prob_ode_linear,
+        NonstiffODE(coverage = :core, outputs = (:endpoint,), external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        env = @__MODULE__,
+        problem_name = "AnalyticL2Guard",
+    )
+    failures = DiffEqDevTools.BenchmarkFailure[]
+    DiffEqDevTools._collect_lane_failures!(failures, dummy_plan.lanes[1], wp_set_analytic)
+    @test failures isa Vector{DiffEqDevTools.BenchmarkFailure}
+
+    # 2. New co-located alg_specs and optional external DAE specs are discovered
+    cat = default_catalog(; env = @__MODULE__)
+    ids = Set(s.id for s in cat.specs)
+    for expected_id in (
+            :bs3, :rk4, :owrenzen3, :owrenzen4, :owrenzen5,
+            :rosenbrock32, :rodas4, :rodas5,
+            :sdirk2, :kencarp3, :kvaerno4,
+            :nordsieckbdf, :dfbdf, :dabdf2, :dimpliciteuler, :dnordsieckbdf,
+            :radauiia3, :radauiia9,
+            :ida, :daskr, :dassl,
+        )
+        @test expected_id in ids
+    end
+    for ext_id in (:ida, :daskr, :dassl)
+        ext_spec = only(s for s in cat.specs if s.id === ext_id)
+        @test ext_spec.unavailable_reason !== nothing
+    end
+
+    # 3. NonstiffDDE & StiffDDE planning with missing and mock MethodOfSteps
+    empty_env = Module(:EmptyDDEEnv)
+    @test_throws ArgumentError benchmark_plan(
+        prob_ode_linear, NonstiffDDE(); reference = solve(prob_ode_linear, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10),
+        env = empty_env,
+    )
+    @test_throws ArgumentError benchmark_plan(
+        prob_ode_linear, StiffDDE(); reference = solve(prob_ode_linear, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10),
+        env = empty_env,
+    )
+
+    ref_lin = solve(prob_ode_linear, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
+    dde_ns_prof = NonstiffDDE(
+        coverage = :comprehensive,
+        outputs = (:endpoint,),
+        fpsolve = _MockFPSolve(),
+        abstols = [1.0e-5],
+        reltols = [1.0e-5],
+        numruns = 1,
+    )
+    dde_ns_plan = benchmark_plan(
+        prob_ode_linear, dde_ns_prof;
+        reference = ref_lin, env = _MockDDEEnv, problem_name = "MockNonstiffDDE",
+    )
+    @test !isempty(dde_ns_plan.lanes[1].setups)
+    @test all(s -> s[:alg] isa _MockDDEEnv.MockMethodOfSteps, dde_ns_plan.lanes[1].setups)
+    @test all(s -> s[:alg].fpsolve isa _MockFPSolve, dde_ns_plan.lanes[1].setups)
+    @test all(s -> :dde in s[:tags] && :explicit_rk in s[:tags], dde_ns_plan.lanes[1].setups)
+    @test :bs3 in dde_ns_plan.lanes[1].spec_ids
+    @test :tsit5 in dde_ns_plan.lanes[1].spec_ids
+    @test !(:rodas5p in dde_ns_plan.lanes[1].spec_ids)
+
+    dde_st_plan = benchmark_plan(
+        prob_ode_linear,
+        StiffDDE(coverage = :comprehensive, include_explicit = false, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_lin, env = _MockDDEEnv, problem_name = "MockStiffDDE",
+    )
+    @test :rosenbrock23 in dde_st_plan.lanes[1].spec_ids
+    @test :rodas5p in dde_st_plan.lanes[1].spec_ids
+    @test :trbdf2 in dde_st_plan.lanes[1].spec_ids
+    @test !(:tsit5 in dde_st_plan.lanes[1].spec_ids)
+    @test !(:fbdf in dde_st_plan.lanes[1].spec_ids)
+    @test !(:radauiia5 in dde_st_plan.lanes[1].spec_ids)
+
+    dde_st_exp_plan = benchmark_plan(
+        prob_ode_linear,
+        StiffDDE(coverage = :comprehensive, include_explicit = true, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_lin, env = _MockDDEEnv, problem_name = "MockStiffDDEExp",
+    )
+    @test :tsit5 in dde_st_exp_plan.lanes[1].spec_ids
+    @test :rodas5p in dde_st_exp_plan.lanes[1].spec_ids
+
+    # 4. DAE validation, pure DAE, mass-matrix ODE, and paired [mm_prob, dae_prob] execution
+    function _lin_dae_mm!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+    M_dae = [1.0 0.0; 0.0 0.0]
+    mm_prob = ODEProblem(ODEFunction(_lin_dae_mm!; mass_matrix = M_dae), [1.0, 1.0], (0.0, 1.0))
+    function _lin_dae_res!(out, du, u, p, t)
+        out[1] = -u[1] - du[1]
+        out[2] = u[1] - u[2]
+        return nothing
+    end
+    dae_prob = DAEProblem(_lin_dae_res!, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
+    dae_ref = solve(mm_prob, Rodas5P(), abstol = 1.0e-11, reltol = 1.0e-11)
+
+    @test_throws ArgumentError benchmark_plan(
+        mm_prob, DAE(); static_prob = mm_prob, dae_prob = dae_prob, reference = dae_ref, env = @__MODULE__,
+    )
+    @test_throws ArgumentError benchmark_plan(
+        mm_prob, NonstiffODE(); dae_prob = dae_prob, reference = dae_ref, env = @__MODULE__,
+    )
+    @test_throws ArgumentError benchmark_plan(
+        dae_prob, DAE(); dae_prob = dae_prob, reference = dae_ref, env = @__MODULE__,
+    )
+
+    dae_only_plan = benchmark_plan(
+        dae_prob, DAE(coverage = :recommended, external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = dae_ref, env = @__MODULE__, problem_name = "PureDAE",
+    )
+    @test :dfbdf in dae_only_plan.lanes[1].spec_ids
+    @test :dabdf2 in dae_only_plan.lanes[1].spec_ids
+    @test all(s -> :dae_residual in s[:tags], dae_only_plan.lanes[1].setups)
+
+    mm_only_plan = benchmark_plan(
+        mm_prob, DAE(coverage = :recommended, external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = dae_ref, env = @__MODULE__, problem_name = "MMOnlyDAE",
+    )
+    @test :rodas5p in mm_only_plan.lanes[1].spec_ids
+    @test :fbdf in mm_only_plan.lanes[1].spec_ids
+    @test !(:bs3 in mm_only_plan.lanes[1].spec_ids)
+    @test !(:dfbdf in mm_only_plan.lanes[1].spec_ids)
+    @test all(s -> :mass_matrix in s[:tags], mm_only_plan.lanes[1].setups)
+
+    dae_paired_prof = DAE(
+        coverage = :core,
+        external = :none,
+        abstols = [1.0e-4, 1.0e-6],
+        reltols = [1.0e-4, 1.0e-6],
+        numruns = 1,
+    )
+    dae_rep = autobenchmark(
+        mm_prob, dae_paired_prof;
+        dae_prob = dae_prob,
+        reference = dae_ref,
+        env = @__MODULE__,
+        best_ranking = :pareto,
+        problem_name = "PairedDAE",
+        verbose = None(),
+    )
+    @test dae_rep.plan.prob isa Vector && length(dae_rep.plan.prob) == 2
+    mm_setups = filter(s -> :mass_matrix in s[:tags], dae_rep.plan.lanes[1].setups)
+    res_setups = filter(s -> :dae_residual in s[:tags], dae_rep.plan.lanes[1].setups)
+    @test !isempty(mm_setups) && all(s -> s[:prob_choice] == 1, mm_setups)
+    @test !isempty(res_setups) && all(s -> s[:prob_choice] == 2, res_setups)
+    dae_views = plot_views(dae_rep)
+    @test any(v -> v.first.kind === :best_of_families_pareto, dae_views)
+
+    # 5. save_report / load_report round-trip for NonstiffDDE, StiffDDE, and DAE
+    mktempdir() do tmpdir
+        # DAE report round-trip
+        dae_path = joinpath(tmpdir, "dae_rep.jls")
+        save_report(dae_path, dae_rep)
+        dae_loaded = load_report(dae_path)
+        @test dae_loaded.plan.profile isa DAE
+        @test dae_loaded.fingerprint == dae_rep.fingerprint
+
+        # NonstiffDDE & StiffDDE sanitization round-trip (fpsolve converted to String)
+        san_ns = DiffEqDevTools._sanitize_profile(dde_ns_prof)
+        @test san_ns isa NonstiffDDE
+        @test san_ns.fpsolve isa String
+        @test occursin("MockFPSolve", san_ns.fpsolve)
+
+        san_st = DiffEqDevTools._sanitize_profile(
+            StiffDDE(coverage = :core, include_explicit = true, fpsolve = _MockFPSolve())
+        )
+        @test san_st isa StiffDDE
+        @test san_st.include_explicit == true
+        @test san_st.fpsolve isa String
+    end
+end
+
+
+module _MockDAECallbackEnv
+    struct MockIDA end
+    struct MockDASKR end
+    struct MockDASSL end
+    IDA() = MockIDA()
+    daskr() = MockDASKR()
+    dassl() = MockDASSL()
+end
+
+@testset "Astra round 1 regressions: docstring, Rosenbrock32 singular MM, DASKR/DASSL callbacks" begin
+    # 1. benchmark_plan docstring restored with prose and dae_prob documentation
+    doc_str = string(@doc DiffEqDevTools.benchmark_plan)
+    @test occursin("without executing any solves", doc_str)
+    @test occursin("dae_prob", doc_str)
+
+    # 2. Rosenbrock32 skipped on singular diagonal mass matrices (StiffODE & DAE) and retained on nonsingular diagonal
+    function _rb32_mm!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+    M_sing = [1.0 0.0; 0.0 0.0]
+    prob_sing = ODEProblem(ODEFunction(_rb32_mm!; mass_matrix = M_sing), [1.0, 1.0], (0.0, 1.0))
+    ref_sing = solve(prob_sing, Rodas5P(), abstol = 1.0e-11, reltol = 1.0e-11)
+
+    stiff_sing_rep = autobenchmark(
+        prob_sing,
+        StiffODE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_sing, env = @__MODULE__, problem_name = "SingularStiff", verbose = None(),
+    )
+    @test !(:rosenbrock32 in stiff_sing_rep.plan.lanes[1].spec_ids)
+    rb_skip = only(d for d in stiff_sing_rep.plan.skipped if d.spec_id === :rosenbrock32)
+    @test occursin("singular mass matrix", lowercase(rb_skip.reason)) || occursin("singular mass matrices", lowercase(rb_skip.reason))
+    @test isempty(stiff_sing_rep.failures)
+
+    dae_sing_rep = autobenchmark(
+        prob_sing,
+        DAE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_sing, env = @__MODULE__, problem_name = "SingularDAE", verbose = None(),
+    )
+    @test !(:rosenbrock32 in dae_sing_rep.plan.lanes[1].spec_ids)
+    @test isempty(dae_sing_rep.failures)
+
+    using LinearAlgebra: Diagonal
+    prob_nonsing = ODEProblem(ODEFunction(_rb32_mm!; mass_matrix = Diagonal([2.0, 1.0])), [1.0, 1.0], (0.0, 1.0))
+    ref_nonsing = solve(prob_nonsing, Rodas5P(), abstol = 1.0e-11, reltol = 1.0e-11)
+    nonsing_plan = benchmark_plan(
+        prob_nonsing,
+        StiffODE(coverage = :comprehensive, external = :none, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        reference = ref_nonsing, env = @__MODULE__, problem_name = "NonsingDiag",
+    )
+    @test :rosenbrock32 in nonsing_plan.lanes[1].spec_ids
+
+    # 3. DASKR and DASSL skipped when residual DAEProblem has callbacks; IDA retained
+    function _dae_cb_res!(out, du, u, p, t)
+        out[1] = -u[1] - du[1]
+        out[2] = u[1] - u[2]
+        return nothing
+    end
+    cb = SciMLBase.DiscreteCallback((u, t, integrator) -> false, integrator -> nothing)
+    dae_cb_prob = DAEProblem(_dae_cb_res!, [-1.0, -1.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false], callback = cb)
+    cb_plan = benchmark_plan(
+        prob_sing,
+        DAE(coverage = :comprehensive, external = :available, abstols = [1.0e-5], reltols = [1.0e-5], numruns = 1);
+        dae_prob = dae_cb_prob, reference = ref_sing, env = _MockDAECallbackEnv, problem_name = "DAECallbackGuard",
+    )
+    @test :ida in cb_plan.lanes[1].spec_ids
+    @test !(:daskr in cb_plan.lanes[1].spec_ids)
+    @test !(:dassl in cb_plan.lanes[1].spec_ids)
+    daskr_skip = only(d for d in cb_plan.skipped if d.spec_id === :daskr)
+    dassl_skip = only(d for d in cb_plan.skipped if d.spec_id === :dassl)
+    @test occursin("callback", lowercase(daskr_skip.reason))
+    @test occursin("callback", lowercase(dassl_skip.reason))
+end

@@ -1,6 +1,7 @@
 using OrdinaryDiffEqLowOrderRK
 using FastBroadcast: Serial, Threaded
-using Polyester
+using OhMyThreads: OhMyThreads # threads FastBroadcast 2
+using Polyester: Polyester # threads FastBroadcast 1
 using SciMLBase
 using Test
 
@@ -22,7 +23,7 @@ using Test
 end
 
 @testset "Threaded Euler" begin
-    without_polyester = """
+    without_threads_package = """
     using OrdinaryDiffEqLowOrderRK, Test
     import FastBroadcast
 
@@ -35,7 +36,7 @@ end
     @test_throws MethodError step!(threaded)
     """
     project = dirname(Base.active_project())
-    child = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $without_polyester`
+    child = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $without_threads_package`
     @test success(child)
 
     f!(du, u, p, t) = fill!(du, 0.5)
