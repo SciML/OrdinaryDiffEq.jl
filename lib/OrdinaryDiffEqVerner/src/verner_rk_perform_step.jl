@@ -1554,7 +1554,8 @@ function initialize!(integrator, cache::RKV76IIaConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = zero(integrator.fsallast)
+    integrator.k[integrator.kshortsize] = zero(integrator.fsallast)
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKV76IIaConstantCache, repeat_step = false)

@@ -13,10 +13,10 @@ function BDF_docstring(
         """ * "\n" * extra_keyword_default
 
     keyword_default_description = """
-        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/) 
+        - `autodiff`: Uses [ADTypes.jl](https://sciml.github.io/ADTypes.jl/stable/)
             to specify whether to use automatic differentiation via
             [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) or finite
-            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl). 
+            differencing via [FiniteDiff.jl](https://github.com/JuliaDiff/FiniteDiff.jl).
             Defaults to `AutoForwardDiff()` for automatic differentiation, which by default uses
             `chunksize = 0`, and thus uses the internal ForwardDiff.jl algorithm for the choice.
             To use `FiniteDiff.jl`, the `AutoFiniteDiff()` ADType can be used, which has a keyword argument
@@ -872,6 +872,12 @@ end
     the derivative `du = zn[1]/h`, so the corrector solves
     `f((zn[1] + l[1]*acor)/h, ypred + acor, p, t) = 0` with leading coefficient
     `cj = l[1]/h` — the same role IDA's `cj` plays.
+
+    When the solver builds the Newton matrix for an in-place problem with a
+    dense or fixed-pattern CSC Jacobian, `linsolve = LinearSolve.LHLFactorization()` can reuse the reduction of
+    `∂f/∂u` across changes in `cj` when `∂f/∂du` is a scalar multiple of the
+    identity. Other derivative matrices use the assembled Newton matrix.
+    Large sparse blocks may still need a numeric LU factorization per shift.
     """,
     "DNordsieckBDF",
     "Fully Implicit Multistep Method",
@@ -923,3 +929,91 @@ end
 @truncate_stacktrace DNordsieckBDF
 
 const NordsieckBDFAlgs = Union{NordsieckBDF, DNordsieckBDF}
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:QNDF}) = SciMLBase.ODEAlgSpec(
+        id = :qndf,
+        name = "QNDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :recommended,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:FBDF}) = SciMLBase.ODEAlgSpec(
+        id = :fbdf,
+        name = "FBDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:NordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :nordsieckbdf,
+        name = "NordsieckBDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DFBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dfbdf,
+        name = "DFBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DABDF2}) = SciMLBase.ODEAlgSpec(
+        id = :dabdf2,
+        name = "DABDF2",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :recommended,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DImplicitEuler}) = SciMLBase.ODEAlgSpec(
+        id = :dimpliciteuler,
+        name = "DImplicitEuler",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DNordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dnordsieckbdf,
+        name = "DNordsieckBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+end

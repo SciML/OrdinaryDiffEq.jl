@@ -5,7 +5,7 @@ using FFTW
 using Test
 
 using OrdinaryDiffEqRKIP: RKIP
-using SciMLBase: SplitODEProblem, SplitFunction, solve
+using SciMLBase: SplitODEProblem, SplitFunction, solve, successful_retcode
 using SciMLOperators: AbstractSciMLOperator
 
 struct DiagonalFourierOperator{T, uType <: AbstractVector{T}, fftType, ifftType} <:
@@ -14,12 +14,14 @@ struct DiagonalFourierOperator{T, uType <: AbstractVector{T}, fftType, ifftType}
     plan_fft!::fftType
     plan_ifft!::ifftType
     tmp::uType
+    skew_hermitian::Bool
 end
 
 function DiagonalFourierOperator(diag, plan_fft!_prototype, plan_ifft!_prototype)
     tmp = similar(diag)
     return DiagonalFourierOperator(
-        diag, plan_fft!_prototype(tmp), plan_ifft!_prototype(tmp), tmp
+        diag, plan_fft!_prototype(tmp), plan_ifft!_prototype(tmp), tmp,
+        all(z -> iszero(real(z)), diag)
     )
 end
 
@@ -30,24 +32,34 @@ function DiagonalFourierOperator(diag::CuArray{T, 1}) where {T <: Complex}
     return DiagonalFourierOperator(diag, CUDA.CUFFT.plan_fft!, CUDA.CUFFT.plan_ifft!)
 end
 
-function LinearAlgebra.exp(D::DiagonalFourierOperator, t)
-    exp_kernel = similar(D.diag)
-    D.tmp .= D.diag
-    D.tmp .*= t
-    exp_kernel .= exp.(D.tmp)
-    return DiagonalFourierOperator(exp_kernel, D.plan_fft!, D.plan_ifft!, D.tmp)
+struct FourierPropagator{T, D <: DiagonalFourierOperator{T}} <: AbstractSciMLOperator{T}
+    increment::D
 end
 
-@inline @fastmath function apply_kernel!(du, u, tmp, kernel, op_fft!, op_ifft!)
-    copyto!(tmp, u)
-    op_fft! * tmp
-    tmp .*= kernel
-    op_ifft! * tmp
-    copyto!(du, tmp)
+function LinearAlgebra.exp(D::DiagonalFourierOperator, t)
+    # For unitary propagation the identity contribution is exact outside the FFT.
+    D.tmp .= D.diag .* t
+    use_increment = D.skew_hermitian && t isa Real
+    kernel = use_increment ? expm1.(D.tmp) : exp.(D.tmp)
+    op = DiagonalFourierOperator(kernel, D.plan_fft!, D.plan_ifft!, D.tmp, false)
+    return use_increment ? FourierPropagator(op) : op
+end
+
+@inline @fastmath function apply_kernel!(D::DiagonalFourierOperator, u)
+    copyto!(D.tmp, u)
+    D.plan_fft! * D.tmp
+    D.tmp .*= D.diag
+    D.plan_ifft! * D.tmp
+    return D.tmp
 end
 
 function (D::DiagonalFourierOperator)(du, u, _, _, _)
-    return apply_kernel!(du, u, D.tmp, D.diag, D.plan_fft!, D.plan_ifft!)
+    return copyto!(du, apply_kernel!(D, u))
+end
+
+function (P::FourierPropagator)(du, u, _, _, _)
+    increment = apply_kernel!(P.increment, u)
+    return du .= u .+ increment
 end
 
 gpu_init(u0::CuArray, ::Vector{T}) where {T <: Real} = u0
@@ -63,7 +75,7 @@ function create_semilinear_problem(
         nonlinear_part!::Function
     ) where {T <: Real}
     domain_size = dτ * nb_pts
-    τ = Vector{T}(range(-domain_size / 2.0, domain_size / 2.0, nb_pts))
+    τ = collect(range(-domain_size / 2; step = dτ, length = nb_pts))
 
     u0_good_type = gpu_init(u0, τ)
 
@@ -132,7 +144,7 @@ function lle_scan_test(
         nb_pts,
         T(dτ),
         T(t_max),
-        1.0e-1 * exp.(2im * π * rand(T, nb_pts)),
+        T(0.1) .* cispi.(2 .* rand(T, nb_pts)),
         T(Δ_min),
         T(Δ_max),
         T(S)
@@ -142,26 +154,20 @@ end
 
 CUDA.allowscalar(false) # ensure no scalar indexing is used (for performance)
 
-@testset "Lugiato-Lefever equation test on GPU with CUDA - Float64" begin
-    @test !isnothing(lle_scan_test(Float64))
+@testset "Lugiato-Lefever equation test on GPU with CUDA - $T" for T in (Float64, Float32)
+    t_max = T(10)
+    sol = lle_scan_test(T; t_max)
+    @test eltype(first(sol.u)) === Complex{T}
+    @test successful_retcode(sol)
+    @test last(sol.t) == t_max
 end
 
-@testset "Lugiato-Lefever equation test on GPU with CUDA - Float32" begin
-    @test !isnothing(lle_scan_test(Float32))
-end
-
-@testset "NLSE test on GPU with CUDA - Float64" begin
-    sol = nlse_test(Float64)
-
-    # NLSE Soliton solution, only the phase change
-    p1 = abs2.(sol.u[1])
-    p2 = abs2.(sol.u[end])
-
-    @test LinearAlgebra.norm(p1 .- p2) / LinearAlgebra.norm(p1) < 1.5e-2
-end
-
-@testset "NLSE test on GPU with CUDA - Float32" begin
-    sol = nlse_test(Float32)
+@testset "NLSE test on GPU with CUDA - $T" for T in (Float64, Float32)
+    propag_dist = T(10)
+    sol = nlse_test(T; propag_dist)
+    @test eltype(first(sol.u)) === Complex{T}
+    @test successful_retcode(sol)
+    @test last(sol.t) == propag_dist
 
     # NLSE Soliton solution, only the phase change
     p1 = abs2.(sol.u[1])

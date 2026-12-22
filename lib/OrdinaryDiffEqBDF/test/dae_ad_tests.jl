@@ -58,11 +58,12 @@ function f(du, u, p, t)
     ]
 end
 function f_ode(du, u, p, t)
-    return du .= [
+    du .= [
         -p[1] * u[1] + p[3] * u[2] * u[3],
         +p[1] * u[1] - p[2] * u[2]^2 - p[3] * u[2] * u[3],
         u[1] + u[2] + u[3] - 1.0,
     ]
+    return
 end
 function f_ode(u, p, t)
     return [

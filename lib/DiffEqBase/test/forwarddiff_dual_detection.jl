@@ -410,6 +410,17 @@ u = ForwardDiff.Dual.(val, par)
     DiffEqBase.totallength(val[1]) + DiffEqBase.totallength(par[1])
 @test DiffEqBase.totallength(u) == sum(DiffEqBase.totallength, u)
 
+# promote_tspan_tstops
+@test (@inferred DiffEqBase.promote_tspan_tstops((0.0f0, 1.0f0), [0.5], (;))) === (0.0f0, 1.0f0)
+@test DiffEqBase.promote_tspan_tstops((0.0, 1.0), [ForwardDiff.Dual(0.5, 1.0)], (;)) isa
+    NTuple{2, ForwardDiff.Dual{Nothing, Float64, 1}}
+@test DiffEqBase.promote_tspan_tstops(
+    (1 // 10, 1 // 1), [ForwardDiff.Dual(0.1, 0.0)], (; dt = 0.01)
+) === (1 // 10, 1 // 1)
+@test DiffEqBase.promote_tspan_tstops(
+    (1 // 10, 1 // 1), [ForwardDiff.Dual(0.5, 1.0)], (; dt = 0.01)
+) === (ForwardDiff.Dual(0.1, 0.0), ForwardDiff.Dual(1.0, 0.0))
+
 # An out-of-place `FunctionWrapperSpecialize` problem whose argument types have no
 # precompiled wrapper signature raises the dedicated error, not an `UndefVarError`.
 @test_throws DiffEqBase.NoRecompileArgumentError ODEProblem{
