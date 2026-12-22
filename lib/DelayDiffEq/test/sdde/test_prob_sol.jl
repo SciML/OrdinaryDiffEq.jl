@@ -1,4 +1,5 @@
 using DelayDiffEq
+using DiffEqNoiseProcess: NoiseFunction
 using StochasticDiffEqLowOrder
 using StochasticDiffEqHighOrder
 using Test
@@ -74,3 +75,22 @@ sol = solve(prob_add, MethodOfSteps(SOSRA()), dt = 0.01, adaptive = false)
 @test sol.u[end] != zeros(1)
 sol = solve(prob_add, MethodOfSteps(SOSRA2()), dt = 0.01, adaptive = false)
 @test sol.u[end] != zeros(1)
+
+@testset "constrained SDDE step matches the saved interval" begin
+    t0, lag = 2.0^30, 1.0e-4
+    tf = t0 + 1.1 * lag
+    noise_path(u, p, t) = (t - t0) / lag
+    @testset "diffusion = $diffusion" for diffusion in (0.0, 0.5)
+        prob = SDDEProblem(
+            (u, h, p, t) -> inv(lag), (u, h, p, t) -> diffusion,
+            1.0, (p, t) -> 1.0, (t0, tf);
+            constant_lags = [lag], order_discontinuity_t0 = 6,
+            noise = NoiseFunction(t0, noise_path)
+        )
+        sol = solve(prob, MethodOfSteps(EM(); constrained = true); adaptive = false, dt = 2 * lag)
+
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == tf
+        @test sol.u ≈ [1 + (1 + diffusion) * noise_path(nothing, nothing, t) for t in sol.t] atol = 1.0e-12 rtol = 0
+    end
+end
