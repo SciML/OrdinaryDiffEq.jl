@@ -14,7 +14,8 @@ end
 
 function f_nondiag_iip(du, u, p, t)
     mul!(du, A, u)
-    return du .+= 1.01u
+    du .+= 1.01u
+    return
 end
 
 function f_analytic_nondiag(u0, p, t, W)
@@ -45,7 +46,8 @@ function ggprime(u, p, t)
 end
 
 function ggprime(du, u, p, t)
-    return du .= coeff * u
+    du .= coeff * u
+    return
 end
 
 prob = SDEProblem(
@@ -127,7 +129,8 @@ sol = solve(prob, dt = 1 / 2^(3), ISSEulerHeun())
 
 f(du, u, p, t) = du .= u
 function g(du, u, p, t)
-    return du .= [-0.8 -0.3; -0.8 0.3]
+    du .= [-0.8 -0.3; -0.8 0.3]
+    return
 end
 
 u0 = ones(2)

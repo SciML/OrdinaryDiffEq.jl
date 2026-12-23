@@ -850,7 +850,8 @@ function initialize!(integrator, cache::LinearExponentialConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -880,7 +881,8 @@ function perform_step!(
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::LinearExponentialCache)
@@ -894,7 +896,8 @@ function initialize!(integrator, cache::LinearExponentialCache)
     integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::LinearExponentialCache, repeat_step = false)
@@ -943,7 +946,8 @@ function initialize!(integrator, cache::CayleyEulerConstantCache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step = false)
@@ -966,7 +970,8 @@ function perform_step!(integrator, cache::CayleyEulerConstantCache, repeat_step 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::CayleyEulerCache)
