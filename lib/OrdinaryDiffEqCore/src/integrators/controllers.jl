@@ -596,6 +596,9 @@ end
     post_newton_controller!(integrator, alg)
 @inline accept_step_controller(integrator, cache::DummyControllerCache, alg) =
     get_EEst(cache) <= 1
+# The scratch state belongs to the algorithm cache, which `sync_controllers!` leaves alone.
+snapshot_controller(::DummyControllerCache) = nothing
+restore_controller!(::DummyControllerCache, ::Nothing) = nothing
 # DummyControllerCache is used by some SDE algorithms (e.g.
 # StochasticDiffEqLeaping) that haven't been migrated to a proper
 # CommonControllerOptions-based controller yet. They keep the step-size knobs as
@@ -1574,6 +1577,14 @@ end
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::CompositeControllerCache)
     foreach(c -> reinit_controller!(integrator, c), cache.caches)
     cache.EEst = oneunit(cache.EEst)
+    return nothing
+end
+
+# Recurse into the branches: `deepcopy` of a composite cache reaches the algorithm
+# caches and anything they reference, such as the integrator itself.
+snapshot_controller(cache::CompositeControllerCache) = map(snapshot_controller, cache.caches)
+function restore_controller!(cache::CompositeControllerCache, snapshot::Tuple)
+    foreach(restore_controller!, cache.caches, snapshot)
     return nothing
 end
 

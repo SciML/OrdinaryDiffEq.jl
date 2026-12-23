@@ -872,6 +872,15 @@ end
     the derivative `du = zn[1]/h`, so the corrector solves
     `f((zn[1] + l[1]*acor)/h, ypred + acor, p, t) = 0` with leading coefficient
     `cj = l[1]/h` — the same role IDA's `cj` plays.
+
+    When the solver builds the Newton matrix for an in-place problem with a
+    dense or fixed-pattern CSC Jacobian, `linsolve = LinearSolve.LHLFactorization()` can reuse the reduction of
+    `∂f/∂u` across changes in `cj` when `∂f/∂du` is a scalar multiple of the
+    identity. With diagonal mass support in LinearSolve it also reuses the
+    reduction for nonuniform diagonal derivatives and uncoupled diagonal
+    index-1 algebraic rows. Coupled sparse algebraic blocks and other
+    derivative matrices use the assembled Newton matrix.
+    Large sparse blocks may still need a numeric LU factorization per shift.
     """,
     "DNordsieckBDF",
     "Fully Implicit Multistep Method",
@@ -949,5 +958,65 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         static = true,
         autodiff = true,
         mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:NordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :nordsieckbdf,
+        name = "NordsieckBDF",
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DFBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dfbdf,
+        name = "DFBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DABDF2}) = SciMLBase.ODEAlgSpec(
+        id = :dabdf2,
+        name = "DABDF2",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :recommended,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DImplicitEuler}) = SciMLBase.ODEAlgSpec(
+        id = :dimpliciteuler,
+        name = "DImplicitEuler",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DNordsieckBDF}) = SciMLBase.ODEAlgSpec(
+        id = :dnordsieckbdf,
+        name = "DNordsieckBDF",
+        families = (:bdf,),
+        domains = (:dae,),
+        coverage = :comprehensive,
+        tags = (:dae_residual,),
+        dense = true,
+        autodiff = true,
+        mass_matrix = false,
     )
 end
