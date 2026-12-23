@@ -810,3 +810,85 @@ end
     @test plan_pmut_after.profile.expected_value == [0.3]
     @test plan_pmut_after.fingerprint != plan_pmut.fingerprint
 end
+
+
+@testset "SDE outputs, save_everystep, and strong :l2 lanes" begin
+    # Output validation and :timeseries -> :l2 normalization
+    @test_throws ArgumentError NonstiffSDE(error_mode = :strong, outputs = (:bogus,))
+    @test_throws ArgumentError StiffSDE(error_mode = :strong, outputs = (:bogus,))
+    @test_throws ArgumentError NonstiffSDE(error_mode = :weak, outputs = (:l2,))
+    @test_throws ArgumentError NonstiffSDE(error_mode = :weak, outputs = (:timeseries,))
+    @test_throws ArgumentError StiffSDE(error_mode = :weak, outputs = (:l2,))
+    @test NonstiffSDE(error_mode = :strong, outputs = (:timeseries,)).outputs == (:l2,)
+    @test NonstiffSDE(error_mode = :strong, outputs = (:l2, :timeseries)).outputs == (:l2,)
+    @test NonstiffSDE(error_mode = :strong, outputs = (:endpoint, :timeseries)).outputs == (:endpoint, :l2)
+
+    prob_sde_short = remake(prob_sde_linear, tspan = (0.0, 0.1))
+
+    # save_everystep = false on strong :final and weak :weak_final lanes
+    plan_strong_ep = benchmark_plan(
+        prob_sde_short,
+        NonstiffSDE(coverage = :core, error_mode = :strong, outputs = (:endpoint,), dts = [0.05, 0.025]);
+        env = @__MODULE__,
+    )
+    @test [l.name for l in plan_strong_ep.lanes] == [:strong]
+    @test plan_strong_ep.lanes[1].default_error_estimate === :final
+    @test plan_strong_ep.lanes[1].solve_kwargs.save_everystep === false
+
+    plan_weak_ep = benchmark_plan(
+        prob_sde_short,
+        NonstiffSDE(coverage = :core, error_mode = :weak, dts = [0.05, 0.025]);
+        env = @__MODULE__,
+    )
+    @test [l.name for l in plan_weak_ep.lanes] == [:weak]
+    @test plan_weak_ep.lanes[1].default_error_estimate === :weak_final
+    @test plan_weak_ep.lanes[1].solve_kwargs.save_everystep === false
+
+    # Strong :l2 lane via outputs = (:l2,) and :timeseries alias
+    plan_l2 = benchmark_plan(
+        prob_sde_short,
+        NonstiffSDE(coverage = :core, error_mode = :strong, outputs = (:l2,), dts = [0.05, 0.025]);
+        env = @__MODULE__,
+    )
+    @test [l.name for l in plan_l2.lanes] == [:l2]
+    @test plan_l2.lanes[1].default_error_estimate === :l2
+    @test plan_l2.lanes[1].error_estimates == [:l2]
+    @test plan_l2.lanes[1].solve_kwargs.save_everystep === true
+
+    plan_ts = benchmark_plan(
+        prob_sde_short,
+        NonstiffSDE(coverage = :core, error_mode = :strong, outputs = (:timeseries,), dts = [0.05, 0.025]);
+        env = @__MODULE__,
+    )
+    @test [l.name for l in plan_ts.lanes] == [:l2]
+    @test plan_ts.lanes[1].default_error_estimate === :l2
+    @test plan_ts.lanes[1].solve_kwargs.save_everystep === true
+
+    # Combined :endpoint + :l2 creates both lanes with distinct save_everystep kwargs
+    plan_both = benchmark_plan(
+        prob_sde_short,
+        NonstiffSDE(coverage = :core, error_mode = :strong, outputs = (:endpoint, :l2), dts = [0.05, 0.025]);
+        env = @__MODULE__,
+    )
+    @test [l.name for l in plan_both.lanes] == [:strong, :l2]
+    @test plan_both.lanes[1].default_error_estimate === :final
+    @test plan_both.lanes[1].solve_kwargs.save_everystep === false
+    @test plan_both.lanes[2].default_error_estimate === :l2
+    @test plan_both.lanes[2].solve_kwargs.save_everystep === true
+
+    # Execute strong :l2 lane on analytic SDE
+    l2_profile = NonstiffSDE(
+        coverage = :core,
+        error_mode = :strong,
+        outputs = (:l2,),
+        dts = [0.05, 0.025],
+        abstols = [1.0e-2, 1.0e-3],
+        reltols = [1.0e-2, 1.0e-3],
+        numruns = 1,
+        numruns_error = 2,
+        exclude = [:rkmil, :sriw1, :sosri, :sra1, :sosra],
+    )
+    l2_report = autobenchmark(prob_sde_short, l2_profile; env = @__MODULE__, problem_name = "StrongL2SDE")
+    @test haskey(l2_report.lanes, :l2)
+    @test all(wp -> all(isfinite, getproperty(wp.errors, :l2)), l2_report.l2.wps)
+end
