@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDifferentiation, OrdinaryDiffEqCore, OrdinaryDiffEqRosenbrock
 using ADTypes: AutoFiniteDiff
 using SparseArrays, Test
+import DifferentiationInterface as DI
 
 # The sparse finite-difference Jacobian takes its colour count for `stats.nf` from
 # the cached preparation, so `calc_J!` no longer recomputes a colouring. Julia < 1.12
@@ -33,4 +34,28 @@ prob = ODEProblem(
     @test integ.stats.nf - nf0 == ncalls
     fdtype == Val(:forward) && @test NCALLS[] - calls0 == ncalls
     @test (@allocated OrdinaryDiffEqDifferentiation.calc_J!(cache.J, integ, cache)) <= 128
+end
+
+# `jacobian!` is a developer hook: a caller may wrap the DI preparation in its own
+# type, which has no `ncolors` method.
+struct WrappedPrep{P}
+    prep::P
+end
+function DI.jacobian!(f!::F, y, J, config::WrappedPrep, backend, x) where {F}
+    return DI.jacobian!(f!, y, J, config.prep, backend, x)
+end
+
+@testset "wrapped preparation" begin
+    integ = init(prob, Rodas5P(autodiff = AutoFiniteDiff(fdtype = Val(:forward))); save_everystep = false)
+    step!(integ)
+    cache = integ.cache
+    wrapped = map(WrappedPrep, cache.jac_config)
+    wrapped_jacobian!() = OrdinaryDiffEqDifferentiation.jacobian!(
+        cache.J, cache.uf, integ.uprev, cache.du1, integ, wrapped
+    )
+    wrapped_jacobian!()
+    nf0, calls0 = integ.stats.nf, NCALLS[]
+    wrapped_jacobian!()
+    @test integ.stats.nf - nf0 == 4
+    @test NCALLS[] - calls0 == 4
 end

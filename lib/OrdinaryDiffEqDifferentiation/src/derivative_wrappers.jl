@@ -227,7 +227,7 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         end
 
     elseif dense isa AutoFiniteDiff
-        maxcolor = if alg_autodiff(alg) isa AutoSparse
+        maxcolor = if alg_autodiff(alg) isa AutoSparse && applicable(ncolors, jac_config[1])
             maximum(ncolors(jac_config[1]))
         else
             maximum(sparsity_colorvec(integrator.f, x)[2])
