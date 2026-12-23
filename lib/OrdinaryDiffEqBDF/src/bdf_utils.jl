@@ -215,6 +215,7 @@ function reinitFBDF!(integrator, cache)
             stald_reset!(cache.stald)
         end
         hasproperty(cache, :rk_seeded) && (cache.rk_seeded = false)
+        hasproperty(cache, :fsalfirst_dirty) && (cache.fsalfirst_dirty = false)
 
         fill!(ts, zero(eltype(ts)))
         for h in u_history

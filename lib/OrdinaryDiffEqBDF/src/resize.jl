@@ -35,6 +35,7 @@ function resize_non_user_cache!(
     cache.consfailcnt = 0
     cache.qwait = 3
     cache.iters_from_event = 0
+    cache.fsalfirst_dirty = true
     stald_reset!(cache.stald)
     # A resize invalidates multistep history, including when called outside a callback.
     integrator.derivative_discontinuity = true

@@ -1736,6 +1736,11 @@ function perform_step!(
     #for terkp1, we could use corrector and predictor to make an estimation.
     startup = integrator.opts.adaptive && cache.iters_from_event == 0 && mass_matrix === I
     if startup
+        if cache.fsalfirst_dirty
+            f(integrator.fsalfirst, uprev, p, t)
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+            cache.fsalfirst_dirty = false
+        end
         @.. broadcast = false terkp1_tmp = u - uprev - dt * integrator.fsalfirst
     else
         @.. broadcast = false terkp1_tmp = u - u₀

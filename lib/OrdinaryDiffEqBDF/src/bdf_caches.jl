@@ -784,6 +784,7 @@ end
     dd_D::fdWeightsType
     rkcache::RKC # SDIRK2 step for restarts without history, or `nothing`
     rk_seeded::Bool # u_history[1:2] hold the SDIRK2 start's (t+γdt, t) values
+    fsalfirst_dirty::Bool
 end
 
 @truncate_stacktrace FBDFCache 1
@@ -877,7 +878,7 @@ function alg_cache(
         u_corrector, u₀, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, tmp, atmp,
         terkm2, terkm1, terk, terkp1, terk_tmp, terkp1_tmp, r, weights, equi_ts,
         iters_from_event, dense, alg.step_limiter!, fd_weights, stald,
-        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D, rkcache, false
+        alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D, rkcache, false, false
     )
 end
 
