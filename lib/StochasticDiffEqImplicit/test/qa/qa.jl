@@ -20,6 +20,9 @@ run_qa(
             ignore = (
                 # OrdinaryDiffEqNonlinearSolve — owner-internal, no public alternative
                 :build_nlsolver, :markfirststage!, :nlsolve!, :nlsolvefail,
+                # OrdinaryDiffEqDifferentiation — out-of-place Jacobian and the matrix-free
+                # Jacobian operator, owner-internal
+                :jacobian, :JVPCache,
                 # `@..` (FastBroadcast macro re-exported via DiffEqBase) is not `public` there.
                 Symbol("@.."),
                 # StochasticDiffEqCore internal codegen macro (owner-internal).

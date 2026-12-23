@@ -96,7 +96,7 @@
     end
 
     if integrator.opts.adaptive
-        Ed = dt * dt * drift_jacobian_action(integrator, nlsolver, ftmp) / 2
+        Ed = dt * dt * drift_jacobian_action(integrator, ftmp) / 2
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -129,7 +129,7 @@ end
     (; fsalfirst, gtmp, gtmp2, nlsolver) = cache
     (; z, tmp) = nlsolver
     (; k, dz) = nlsolver.cache # alias to reduce memory
-    J = current_jacobian(nlsolver)
+    J = stored_drift_jacobian(integrator.f, nlsolver)
     alg = unwrap_alg(integrator, true)
     alg.symplectic ? a = dt / 2 : a = alg.theta * dt
     dW = integrator.W.dW
@@ -235,7 +235,7 @@ end
 
     if integrator.opts.adaptive
         if J === nothing
-            drift_jacobian_action!(z, integrator, nlsolver, fsalfirst, k)
+            drift_jacobian_action!(z, integrator, fsalfirst, k)
         else
             if has_Wfact(f)
                 # This means the Jacobian was never computed!

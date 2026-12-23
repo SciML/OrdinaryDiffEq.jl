@@ -65,7 +65,7 @@
     u += gtmp
 
     if integrator.opts.adaptive
-        Ed = dt * dt * drift_jacobian_action(integrator, nlsolver, ftmp) / 2
+        Ed = dt * dt * drift_jacobian_action(integrator, ftmp) / 2
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -116,7 +116,7 @@ end
     (; gtmp, gtmp2, dW_cache, nlsolver, k, dz) = cache
     (; z, tmp) = nlsolver
 
-    J = current_jacobian(nlsolver)
+    J = stored_drift_jacobian(integrator.f, nlsolver)
     alg = unwrap_alg(integrator, true)
     alg.symplectic ? a = dt / 2 : a = alg.theta * dt
     dW = integrator.W.dW
@@ -156,7 +156,7 @@ end
     # adaptivity part
     if integrator.opts.adaptive
         if J === nothing
-            drift_jacobian_action!(z, integrator, nlsolver, tmp, k)
+            drift_jacobian_action!(z, integrator, tmp, k)
         else
             if has_Wfact(f)
                 # This means the Jacobian was never computed!
