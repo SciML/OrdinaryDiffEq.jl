@@ -33,7 +33,7 @@ using OrdinaryDiffEqCore: current_extrapolant!, alg_autodiff, increment_nf!,
 using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
     markfirststage!, NLNewton, can_smooth_est, current_jacobian
 import OrdinaryDiffEqDifferentiation
-using OrdinaryDiffEqDifferentiation: calc_J!, dolinsolve
+using OrdinaryDiffEqDifferentiation: build_jac_config, build_uf, calc_J, calc_J!, dolinsolve
 
 using JumpProcesses: JumpProblem
 using LinearAlgebra: LinearAlgebra, mul!, norm

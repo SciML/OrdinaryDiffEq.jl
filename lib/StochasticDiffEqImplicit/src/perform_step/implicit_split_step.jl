@@ -138,12 +138,6 @@ end
     integrator.f(tmp, uprev, p, t)
     integrator.f.g(gtmp, uprev, p, t)
 
-    if alg.symplectic
-        @.. z = zero(eltype(u)) # Justified by ODE solvers, constraint extrapolation when IM
-    else
-        @.. z = dt * tmp # linear extrapolation
-    end
-
     # Handle noise computations
 
     if is_diagonal_noise(integrator.sol.prob)
@@ -165,7 +159,6 @@ end
                 calc_J!(J, integrator, nlsolver.cache)
             end
             mul!(vec(z), J, vec(tmp))
-            omits_f2(f, J) && (z .+= f2_action(integrator, tmp))
         end
         @.. k = dt * dt * z / 2
         # k is Ed
@@ -212,6 +205,12 @@ end
         end
     end
     ###
+
+    if alg.symplectic
+        @.. z = zero(eltype(u)) # Justified by ODE solvers, constraint extrapolation when IM
+    else
+        @.. z = dt * tmp # linear extrapolation
+    end
 
     if alg.symplectic
         #@.. u = uprev + z/2

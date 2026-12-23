@@ -242,7 +242,6 @@ end
                 f.jac(J, uprev, p, t)
             end
             mul!(vec(z), J, vec(fsalfirst))
-            omits_f2(f, J) && (z .+= f2_action(integrator, fsalfirst))
         end
         @.. k = dt * dt * z / 2
 

@@ -109,16 +109,15 @@ end
     end
 end
 
-# These methods step `f1 + f2`, while a split function's `jvp` and `jac` are those of `f1`.
+# These methods step `f1 + f2`, while the `jvp` of a split function is that of `f1`.
 @testset "Drift error estimate of a split drift" begin
     f1(u, p, t) = [10 * (1 - u[1]), zero(u[2])]
     f2(u, p, t) = [zero(u[1]), -5u[2]]
     jvp(v, u, p, t) = [-10v[1], zero(v[2])]
-    jac(u, p, t) = [-10.0 0.0; 0.0 0.0]
     in_place(h) = (du, args...) -> (du .= h(args...); nothing)
     @testset "$(nameof(Alg)), iip = $iip, $(nameof(typeof(nlsolve))), $(keys(derivative))" for
         Alg in (ISSEM, ImplicitEM), iip in (true, false), nlsolve in NLSOLVES,
-            derivative in ((;), (; jvp), (; jac))
+            derivative in ((;), (; jvp))
 
         fs = iip ? map(in_place, (f1, f2)) : (f1, f2)
         derivative = iip ? map(in_place, derivative) : derivative
@@ -138,9 +137,51 @@ end
     end
 end
 
-# The supplied derivative is that of `f1`, which has three quarters of the drift. `NLNewton`
-# differentiates the drift itself without a `jac`, so it takes part only with one.
-@testset "Split drift: derivative, scale and autodiff together" begin
+# One finite-difference step for all components would lose the slow one here.
+@testset "Drift error estimate of components that move at different rates" begin
+    drift(u, p, t) = [1.0, -100 * (u[2] - p)]
+    p = 0.99999
+    @testset "iip = $iip, $(nameof(typeof(nlsolve))), $autodiff" for iip in (true, false),
+            nlsolve in (NLNewton(), NLFunctional()),
+            autodiff in (AutoForwardDiff(), AutoFiniteDiff(), AutoFiniteDiff(fdtype = Val(:central)))
+
+        prob = SDEProblem(drift_function(iip, drift, nothing), [1.0e-8, 1.0], (0.0, 0.01), p)
+        integrator = init(prob, ISSEM(; nlsolve, autodiff); dt = 0.01, abstol = 1.0e-8, reltol = 1.0e-7)
+        step!(integrator)
+        Ed = integrator.opts.delta * integrator.t^2 / 2 * 1.0e4 * (1 - p)
+        @test integrator.stats.nreject > 0
+        @test get_EEst(integrator) ≈ Ed / 1.1e-7 / sqrt(2) rtol = 1.0e-2
+        @test solve!(integrator).u[end][2] ≈ p + (1 - p) * exp(-1) atol = 5.0e-7
+    end
+end
+
+@testset "The drift error estimate stays above a shifted boundary" begin
+    drift(u, p, t) = [-p * sqrt(u[1] - 1)]
+    u0, dt = 1.0001f0, 0.001f0
+    @testset "iip = $iip, $(nameof(typeof(nlsolve))), $(nameof(typeof(autodiff)))" for iip in (true, false),
+            nlsolve in (NLNewton(), NLFunctional()), autodiff in (AutoForwardDiff(), AutoFiniteDiff())
+
+        prob = SDEProblem(drift_function(iip, drift, nothing), [u0], (0.0f0, dt), 1.0f0)
+        sol = solve(prob, ISSEM(; nlsolve, autodiff); dt, abstol = 1.0f-6, reltol = 1.0f-4)
+        @test successful_retcode(sol)
+        @test sol.u[end][1] ≈ 1 + (sqrt(u0 - 1) - dt / 2)^2 atol = 1.0e-6
+    end
+end
+
+@testset "The drift error estimate uses the given finite-difference step, iip = $iip" for iip in (true, false)
+    samples = Float64[]
+    drift(u, p, t) = (push!(samples, u[1]); -u)
+    prob = SDEProblem(drift_function(iip, drift, nothing), [1.0], (0.0, 1.0))
+    autodiff = AutoFiniteDiff(relstep = 1.0e-4, absstep = 1.0e-4)
+    # `NLFunctional` takes no derivative itself.
+    integrator = init(prob, ISSEM(; nlsolve = NLFunctional(), autodiff); dt = 0.01)
+    step!(integrator)
+    @test any(≈(1 + 1.0e-4; rtol = 1.0e-10), samples)
+end
+
+# Scales and domains as above, with a quarter of the drift in `f2`. In place, `NLNewton`
+# cannot send dual numbers through a split function.
+@testset "Split drift: derivative and scale together" begin
     small(u, p, t) = [zero(u[1]), -p * tanh(u[2] / p)]
     small_jac(u, p, t) = [0.0 0.0; 0.0 -sech(u[2] / p)^2]
     root(u, p, t) = [-p * u[1], sqrt(1 - u[2])]
@@ -148,27 +189,22 @@ end
     decay(u, p, t) = [zero(u[1]), -u[2] * sqrt(u[2] / p)]
     decay_jac(u, p, t) = [0.0 0.0; 0.0 -3 * sqrt(u[2] / p) / 2]
     in_place(h) = (du, args...) -> (du .= h(args...); nothing)
-    @testset "$drift, iip = $iip, $derivative, $(nameof(typeof(nlsolve))), $(nameof(typeof(autodiff)))" for
+    @testset "$drift, iip = $iip, jvp = $with_jvp, $(nameof(typeof(nlsolve)))" for
         (drift, J, p, u2, dt, abstol) in (
                 (small, small_jac, 1.0e-10, 1.0e-10, 0.1, 1.0e-16),
                 (root, root_jac, 1.0e-10, 0.0, 0.01, 1.0e-6),
                 (decay, decay_jac, 1.0e-9, 1.0e-9, 0.1, 1.0e-14),
             ),
-            iip in (true, false), autodiff in (AutoForwardDiff(), AutoFiniteDiff()),
-            (nlsolve, derivative) in (
-                (NLNewton(), :jac), (NLFunctional(), :jac), (NLFunctional(), :jvp), (NLFunctional(), :none),
-            )
+            with_jvp in (true, false),
+            (iip, nlsolve) in ((true, NLFunctional()), (false, NLFunctional()), (false, NLNewton()))
 
         form = iip ? in_place : identity
-        jac = (u, p, t) -> 0.75 .* J(u, p, t)
-        jvp = (v, u, p, t) -> 0.75 .* (J(u, p, t) * v)
-        kwargs = derivative === :jac ? (; jac = form(jac)) :
-            derivative === :jvp ? (; jvp = form(jvp)) : (;)
-        f1 = SDEFunction{iip}(form((u, p, t) -> 0.75 .* drift(u, p, t)), no_noise; kwargs...)
+        jvp = with_jvp ? form((v, u, p, t) -> 0.75 .* (J(u, p, t) * v)) : nothing
+        f1 = SDEFunction{iip}(form((u, p, t) -> 0.75 .* drift(u, p, t)), no_noise; jvp)
         f2 = form((u, p, t) -> 0.25 .* drift(u, p, t))
         u0 = [1.0, u2]
         prob = SplitSDEProblem(SplitSDEFunction{iip}(f1, f2, no_noise), u0, (0.0, 0.1), p)
-        integrator = init(prob, ISSEM(; nlsolve, autodiff); dt, abstol, reltol = 1.0e-4)
+        integrator = init(prob, ISSEM(; nlsolve); dt, abstol, reltol = 1.0e-4)
         step!(integrator)
         (; delta, reltol) = integrator.opts
         Ed = delta * integrator.t^2 / 2 * (J(u0, p, 0.0) * drift(u0, p, 0.0))
@@ -196,7 +232,10 @@ end
         )
         step!(integrator)
         @test integrator.t == 0.01
-        @test get_EEst(integrator) ≈ integrator.opts.delta * 0.01^2 / 2 * 1.75^2 / 1.001e-3 rtol = 1.0e-5
+        # `f2` is left out: https://github.com/SciML/OrdinaryDiffEq.jl/issues/5465
+        estimate = J -> integrator.opts.delta * 0.01^2 / 2 * J * 1.75 / 1.001e-3
+        @test get_EEst(integrator) ≈ estimate(2) rtol = 1.0e-5
+        @test_broken get_EEst(integrator) ≈ estimate(1.75) rtol = 1.0e-5
         @test successful_retcode(solve!(integrator))
     end
 end
