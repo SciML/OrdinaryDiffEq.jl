@@ -230,8 +230,8 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         # DI's `ncolors` covers every `SparseJacobianPrep` subtype but reads this field.
         maxcolor = if alg_autodiff(alg) isa AutoSparse &&
                 hasfield(typeof(jac_config[1]), :coloring_result) &&
-                applicable(ncolors, jac_config[1])
-            maximum(ncolors(jac_config[1]))
+                applicable(ncolors, jac_config[1].coloring_result)
+            maximum(ncolors(jac_config[1].coloring_result))
         else
             maximum(sparsity_colorvec(integrator.f, x)[2])
         end

@@ -38,7 +38,7 @@ end
 
 # `jacobian!` is a developer hook: a caller may wrap the DI preparation in its own
 # type. A plain wrapper has no `ncolors` method; a `SparseJacobianPrep` subtype has
-# DI's, which reads a `coloring_result` field that the wrapper does not have.
+# DI's, which reads a `coloring_result` field that a wrapper may lack or leave `nothing`.
 struct WrappedPrep{P}
     prep::P
 end
@@ -46,11 +46,19 @@ struct SubtypedPrep{SIG, P} <: DI.SparseJacobianPrep{SIG}
     prep::P
 end
 SubtypedPrep(prep::DI.SparseJacobianPrep{SIG}) where {SIG} = SubtypedPrep{SIG, typeof(prep)}(prep)
-function DI.jacobian!(f!::F, y, J, config::Union{WrappedPrep, SubtypedPrep}, backend, x) where {F}
+struct UncoloredPrep{SIG, P} <: DI.SparseJacobianPrep{SIG}
+    prep::P
+    coloring_result::Nothing
+end
+UncoloredPrep(prep::DI.SparseJacobianPrep{SIG}) where {SIG} =
+    UncoloredPrep{SIG, typeof(prep)}(prep, nothing)
+const Wrappers = Union{WrappedPrep, SubtypedPrep, UncoloredPrep}
+function DI.jacobian!(f!::F, y, J, config::Wrappers, backend, x) where {F}
     return DI.jacobian!(f!, y, J, config.prep, backend, x)
 end
 
-@testset "wrapped preparation: $Wrapper" for Wrapper in (WrappedPrep, SubtypedPrep)
+@testset "wrapped preparation: $Wrapper" for Wrapper in
+    (WrappedPrep, SubtypedPrep, UncoloredPrep)
     integ = init(prob, Rodas5P(autodiff = AutoFiniteDiff(fdtype = Val(:forward))); save_everystep = false)
     step!(integ)
     cache = integ.cache
