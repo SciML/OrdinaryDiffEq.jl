@@ -107,6 +107,24 @@ function markfirststage!(nlsolver::AbstractNLSolver)
     return nothing
 end
 
+"""
+    refactorize_next_solve!(nlsolver::AbstractNLSolver) -> Nothing
+
+Request a new `W` factorization on the next nonlinear solve. Call this when a
+stage coefficient changes or a failed step invalidates a cached factorization.
+Built-in solvers that cache `W` keep this request separate from the outcome of
+the previous solve and clear it after refreshing `W`.
+
+The fallback is a no-op. Custom solvers that reuse a factorization can
+specialize this hook to invalidate their own cache.
+"""
+refactorize_next_solve!(::AbstractNLSolver) = nothing
+
+function refactorize_next_solve!(nlsolver::NLSolver)
+    tracks_J_age(nlsolver) && (nlsolver.refactorize_W = true)
+    return nothing
+end
+
 getnfails(_) = 0
 getnfails(nlsolver::AbstractNLSolver) = nlsolver.nfails
 
@@ -350,12 +368,24 @@ function with_jac_sparsity(alg, J, uf_u, uf_du, du1, u)
     return remake(alg; autodiff)
 end
 
+# Only Newton has an outer correction loop. LinearSolve checks the numeric
+# factorization on every shift and preserves any explicit refinement count.
+_newton_lhl(linsolve) = linsolve
+@static if isdefined(LinearSolve, :lhl_for_newton)
+    _newton_lhl(linsolve::LinearSolve.LHLFactorization) = LinearSolve.lhl_for_newton(linsolve)
+end
+
 function _nlalg_with_linsolve(inner_alg, linsolve)
-    linsolve === nothing && return inner_alg
     !hasfield(typeof(inner_alg), :descent) && return inner_alg
     descent = inner_alg.descent
     !hasfield(typeof(descent), :linsolve) && return inner_alg
-    descent.linsolve !== nothing && return inner_alg
+    if descent.linsolve !== nothing
+        linsolve = descent.linsolve
+    end
+    if descent isa NonlinearSolveBase.NewtonDescent
+        linsolve = _newton_lhl(linsolve)
+    end
+    linsolve === descent.linsolve && return inner_alg
     return remake(inner_alg; descent = remake(descent; linsolve))
 end
 
@@ -967,7 +997,7 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition, false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -985,7 +1015,7 @@ function build_nlsolver(
                 nothing
             end
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
-            linsolver = default_krylov_warm_start(alg.linsolve)
+            linsolver = _newton_lhl(default_krylov_warm_start(alg.linsolve))
             precs = if isnothing(linsolver)
                 Pl = LinearSolve.InvPreconditioner(_WeightPreconditioner(_vec(weight)))
                 Pr = _WeightPreconditioner(_vec(weight))
@@ -997,7 +1027,7 @@ function build_nlsolver(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,
                 alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-                assumptions = LinearSolve.OperatorAssumptions(true),
+                assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = nlalg.nonstructural_zeros),
                 verbose = verbose.linear_verbosity
             )
 
@@ -1203,7 +1233,7 @@ function build_nlsolver(
                 W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf,
                 nothing, nothing, nothing, nothing, nothing,
-                zero(tstep), true, t, false, precondition, postcondition
+                zero(tstep), true, t, false, precondition, postcondition, false
             )
         else
             # Build separated DAE Jacobian cache if applicable
@@ -1412,9 +1442,13 @@ end
 ## resize
 
 function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, i::Int)
-    isdefined(integrator.cache, :nlsolver) || return
+    return resize_nlsolver!(integrator, integrator.cache, i)
+end
 
-    (; nlsolver) = integrator.cache
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache, i::Int)
+    isdefined(cache, :nlsolver) || return
+
+    (; nlsolver) = cache
 
     for nls in (nlsolver isa AbstractArray ? nlsolver : (nlsolver,))
         resize!(nls, integrator, i)
