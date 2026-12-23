@@ -1,9 +1,12 @@
 const _VALID_SDE_NOISE_TYPES = (:diagonal, :additive, :commutative, :non_diagonal, :scalar)
 const _VALID_SDE_ERROR_MODES = (:strong, :weak)
 const _VALID_SDE_INTERPRETATIONS = (:ito, :stratonovich)
+const _VALID_SDE_STRONG_OUTPUTS = (:endpoint, :l2, :timeseries)
+const _VALID_SDE_WEAK_OUTPUTS = (:endpoint,)
 
 function _validate_sde_profile_args(
         coverage::Symbol,
+        outputs::Tuple{Vararg{Symbol}},
         noise_type::Symbol,
         error_mode::Symbol,
         interpretation::Symbol,
@@ -22,6 +25,14 @@ function _validate_sde_profile_args(
     error_mode in _VALID_SDE_ERROR_MODES || throw(
         ArgumentError(lazy"Unknown error_mode :$error_mode; expected :strong or :weak")
     )
+    valid_outputs = error_mode === :strong ? _VALID_SDE_STRONG_OUTPUTS : _VALID_SDE_WEAK_OUTPUTS
+    for output in outputs
+        output in valid_outputs || throw(
+            ArgumentError(
+                lazy"Unknown output :$output for error_mode = :$error_mode; expected one of $valid_outputs"
+            )
+        )
+    end
     interpretation in _VALID_SDE_INTERPRETATIONS || throw(
         ArgumentError(lazy"Unknown interpretation :$interpretation; expected :ito or :stratonovich")
     )
@@ -86,14 +97,18 @@ function _normalize_sde_profile_args(
     abstols_vec = abstols === nothing ? nothing : Float64.(collect(abstols))
     reltols_vec = reltols === nothing ? nothing : Float64.(collect(reltols))
     tdt = test_dt === nothing ? nothing : Float64(test_dt)
+    outputs_tup = Tuple{Vararg{Symbol}}(outputs)
     _validate_sde_profile_args(
-        coverage, noise_type, error_mode, interpretation, parallel_type,
+        coverage, outputs_tup, noise_type, error_mode, interpretation, parallel_type,
         numruns_error, trajectories, tdt, abstols_vec, reltols_vec, dts_vec,
     )
+    outputs_norm = error_mode === :strong ?
+        Tuple{Vararg{Symbol}}(unique(o === :timeseries ? :l2 : o for o in outputs_tup)) :
+        outputs_tup
     return (
         coverage,
         Tuple{Vararg{Symbol}}(accuracies),
-        Tuple{Vararg{Symbol}}(outputs),
+        outputs_norm,
         external,
         noise_type,
         error_mode,
@@ -138,8 +153,12 @@ Fixed-step solvers (tagged `:fixed_step`) require explicit `dts` and are skipped
 `!include_fixed_step || dts === nothing`.
 
 For `parallel_type`, `:none` maps to `SciMLBase.EnsembleSerial()` and `:threads` maps to
-`SciMLBase.EnsembleThreads()` on all ensemble solves. Direct `SDEProblem` benchmarks with
-`error_mode = :strong` require an analytic solution or `appxsol_setup` (with `test_dt` when
+`SciMLBase.EnsembleThreads()` on all ensemble solves. Strong benchmarks (`error_mode = :strong`) accept `outputs` containing `:endpoint` and
+`:l2` (`:timeseries` aliases `:l2`), creating a `:strong` lane with `default_err = :final`
+and `save_everystep = false` and/or an `:l2` lane with `default_err = :l2` and
+`save_everystep = true`. Weak benchmarks accept `outputs = (:endpoint,)` and set
+`save_everystep = false`. Direct `SDEProblem` benchmarks with `error_mode = :strong`
+require an analytic solution or `appxsol_setup` (with `test_dt` when
 non-analytic). Direct weak benchmarks with `expected_value` evaluate the norm of the mean endpoint minus
 the target via an endpoint-reducing ensemble using `numruns_error` trajectories (preserving
 full vector endpoints via `sol.u[end]`, propagating `NaN` for failed solves so they are
@@ -344,11 +363,12 @@ function _resolve_sde_noise_type(prob, profile::Union{NonstiffSDE, StiffSDE})
     return _sde_is_diagonal(base_prob) ? :diagonal : :non_diagonal
 end
 
-function _sde_lane_solve_kwargs(profile::Union{NonstiffSDE, StiffSDE})
+function _sde_lane_solve_kwargs(profile::Union{NonstiffSDE, StiffSDE}; save_everystep::Bool = false)
     base = (
         numruns_error = profile.numruns_error,
         trajectories = profile.trajectories,
         parallel_type = profile.parallel_type,
+        save_everystep = save_everystep,
     )
     with_dt = profile.test_dt === nothing ? base : merge((test_dt = profile.test_dt,), base)
     with_appx = profile.appxsol_setup === nothing ? with_dt :
@@ -561,24 +581,59 @@ function benchmark_plan(
         push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
     end
 
-    lane_name = profile.error_mode === :weak ? :weak : :strong
-    default_err = profile.error_mode === :weak ? :weak_final : :final
     lanes = LaneSpec[]
     if !isempty(lane_setups)
-        push!(
-            lanes,
-            LaneSpec(
-                lane_name,
-                lane_setups,
-                lane_ids,
-                abstols,
-                reltols,
-                [default_err],
-                default_err,
-                _sde_lane_solve_kwargs(profile),
-                reference,
-            ),
-        )
+        if profile.error_mode === :weak
+            push!(
+                lanes,
+                LaneSpec(
+                    :weak,
+                    lane_setups,
+                    lane_ids,
+                    abstols,
+                    reltols,
+                    [:weak_final],
+                    :weak_final,
+                    _sde_lane_solve_kwargs(profile; save_everystep = false),
+                    reference,
+                ),
+            )
+        else
+            want_endpoint = :endpoint in profile.outputs || isempty(profile.outputs)
+            want_l2 = :l2 in profile.outputs || :timeseries in profile.outputs
+            if want_endpoint
+                push!(
+                    lanes,
+                    LaneSpec(
+                        :strong,
+                        lane_setups,
+                        lane_ids,
+                        abstols,
+                        reltols,
+                        [:final],
+                        :final,
+                        _sde_lane_solve_kwargs(profile; save_everystep = false),
+                        reference,
+                    ),
+                )
+            end
+            if want_l2
+                push!(
+                    lanes,
+                    LaneSpec(
+                        :l2,
+                        want_endpoint ? [copy(s) for s in lane_setups] : lane_setups,
+                        want_endpoint ? copy(lane_ids) : lane_ids,
+                        want_endpoint ? copy(abstols) : abstols,
+                        want_endpoint ? copy(reltols) : reltols,
+                        [:l2],
+                        :l2,
+                        _sde_lane_solve_kwargs(profile; save_everystep = true),
+                        reference,
+                    ),
+                )
+            end
+        end
     end
 
     plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking)

@@ -392,4 +392,24 @@ function _assemble_sparse_W!(W, mass_matrix, shift, J, combine)
     return nothing
 end
 
+# Sparse index-1 LHL elimination currently densifies coupled algebraic blocks.
+function OrdinaryDiffEqDifferentiation._has_coupled_algebraic_block(
+        J_u::SparseMatrixCSC, J_du
+    )
+    diag_zero = BitVector(iszero(J_du[i, i]) for i in axes(J_du, 2))
+    any(diag_zero) || return false
+    rows = rowvals(J_u)
+    vals = nonzeros(J_u)
+    for j in axes(J_u, 2)
+        diag_zero[j] || continue
+        for k in nzrange(J_u, j)
+            i = rows[k]
+            if i != j && !iszero(vals[k]) && diag_zero[i]
+                return true
+            end
+        end
+    end
+    return false
+end
+
 end

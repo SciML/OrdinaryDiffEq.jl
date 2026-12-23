@@ -460,6 +460,51 @@ OrdinaryDiffEq.SciMLBase.alg_spec(::Type{<:_DummyUnspecifiedMMStiffAlg}) =
     )
     md_synth = report_summary_markdown(rep_synth)
     @test occursin("| SynthAlg | 2/2 | 1e-08 | 0.012 |", md_synth)
+
+    # 6. report_summary_markdown uses length(wp.times), not wp.N (which counts setups for SDEs)
+    wp_stoch = WorkPrecision(
+        prob_iip,
+        [1.0e-2, 1.0e-3, 1.0e-4],
+        [1.0e-2, 1.0e-3, 1.0e-4],
+        DiffEqDevTools.StructArrays.StructArray((final = [1.0e-2, NaN, 1.0e-4],)),
+        [0.1, 0.2, 0.3],
+        nothing,
+        [nothing, nothing, nothing],
+        "StochAlg",
+        :final,
+        5,
+        [:sde],
+    )
+    wp_stoch_empty = WorkPrecision(
+        prob_iip,
+        [1.0e-2, 1.0e-3, 1.0e-4],
+        [1.0e-2, 1.0e-3, 1.0e-4],
+        DiffEqDevTools.StructArrays.StructArray((final = [NaN, NaN, NaN],)),
+        [0.1, 0.2, 0.3],
+        nothing,
+        [nothing, nothing, nothing],
+        "EmptyStochAlg",
+        :final,
+        5,
+        [:sde],
+    )
+    wpset_stoch = WorkPrecisionSet(
+        [wp_stoch, wp_stoch_empty], 2,
+        [1.0e-2, 1.0e-3, 1.0e-4], [1.0e-2, 1.0e-3, 1.0e-4],
+        prob_iip, Dict[], ["StochAlg", "EmptyStochAlg"], :final, 2, [:final],
+    )
+    rep_stoch = BenchmarkReport(
+        plan_synth,
+        Dict(:endpoint => wpset_stoch),
+        [:endpoint],
+        BenchmarkFailure[],
+        CandidateDisposition[],
+        Dict{Symbol, Any}(),
+        plan_synth.fingerprint,
+    )
+    md_stoch = report_summary_markdown(rep_stoch)
+    @test occursin("| StochAlg | 2/3 | 0.0001 | 0.1 |", md_stoch)
+    @test occursin("| EmptyStochAlg | 0/3 | — | — |", md_stoch)
 end
 
 
