@@ -29,12 +29,16 @@ function resize_non_user_cache!(
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)
     resize_bdf_buffers!(cache.dense, i)
+    if cache.rkcache !== nothing
+        resize_bdf_buffers!(cache.rkcache.zs, i)
+    end
     cache.order = 1
     cache.prev_order = 1
     cache.nconsteps = 0
     cache.consfailcnt = 0
     cache.qwait = 3
     cache.iters_from_event = 0
+    cache.fsalfirst_dirty = true
     stald_reset!(cache.stald)
     # A resize invalidates multistep history, including when called outside a callback.
     integrator.derivative_discontinuity = true

@@ -51,6 +51,35 @@ end
     end
 end
 
+@testset "FBDF SDIRK restart after resizing" begin
+    prob = ODEProblem(f!, copy(U0), (0.0, TF))
+    sol = solve(
+        prob, FBDF(rk_start = true); callback = resize_callback!(true, Int[]),
+        tstops = [TG, TS], reltol = 1.0e-10, abstol = 1.0e-12
+    )
+    @test sol.retcode == ReturnCode.Success
+    @test sol(0.75) ≈ exact(0.75) rtol = 1.0e-7 atol = 1.0e-10
+    @test sol.u[end] ≈ exact(TF) rtol = 1.0e-7 atol = 1.0e-10
+end
+
+@testset "FBDF startup after resizing with stale derivative" begin
+    prob = ODEProblem(f!, [U0; UNEW], (0.0, TF))
+    integrator = init(prob, FBDF(); reltol = 1.0e-10, abstol = 1.0e-12)
+    for _ in 1:5
+        step!(integrator)
+    end
+    integrator.fsalfirst[3] = NaN
+    integrator.fsallast[3] = NaN
+    u3 = integrator.u[3]
+    resize!(integrator, 2)
+    resize!(integrator, 3)
+    integrator.u[3] = u3
+    derivative_discontinuity!(integrator, false)
+    solve!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test integrator.u ≈ exp(A * TF) * [U0; UNEW] rtol = 1.0e-7
+end
+
 # Shrinking a vector with `resize!` keeps its trailing memory, so growing it back exposes the old
 # values. QNDF keeps its difference history across a resize when the derivative discontinuity is
 # cleared, so the rows a resize adds to that history must not carry such values.

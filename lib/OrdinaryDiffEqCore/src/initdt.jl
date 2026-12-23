@@ -305,7 +305,43 @@ end
     )
 end
 
-# ODE iip entry point
+"""
+    initial_timestep_order(alg, cache) -> Int
+
+Return the order `p` used in the Hairer–Wanner automatic ODE initial
+timestep estimate, which raises the reciprocal of the scaled derivative norm
+to the power `1 / p`. Defaults to [`get_current_alg_order`](@ref). Solver sublibraries can
+extend this hook when the startup estimate uses a different order from the
+step-size controller. A composite algorithm uses the order of the member
+selected by `cache.current`.
+"""
+initial_timestep_order(alg, cache) = get_current_alg_order(alg, cache)
+
+function initial_timestep_order(alg::CompositeAlgorithm, cache::CompositeCache)
+    i = cache.current
+    return initial_timestep_order(alg.algs[i], cache.caches[i])
+end
+
+function initial_timestep_order(alg::CompositeAlgorithm, cache::DefaultCache)
+    i = cache.current
+    inner = if i == 1
+        cache.cache1
+    elseif i == 2
+        cache.cache2
+    elseif i == 3
+        cache.cache3
+    elseif i == 4
+        cache.cache4
+    elseif i == 5
+        cache.cache5
+    elseif i == 6
+        cache.cache6
+    else
+        error("Cache $i is not available. There are only 6 caches.")
+    end
+    return initial_timestep_order(alg.algs[i], inner)
+end
+
 """
     ode_determine_initdt(u0, t, tdir, dtmax, abstol, reltol, internalnorm, prob, integrator) -> dt
 
@@ -321,7 +357,7 @@ function ode_determine_initdt(
     return _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, nothing, nothing,
-        get_current_alg_order(integrator.alg, integrator.cache), integrator
+        initial_timestep_order(integrator.alg, integrator.cache), integrator
     )
 end
 
@@ -501,7 +537,7 @@ function ode_determine_initdt(
     return _ode_initdt_oop(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, nothing,
-        get_current_alg_order(integrator.alg, integrator.cache), integrator
+        initial_timestep_order(integrator.alg, integrator.cache), integrator
     )
 end
 
