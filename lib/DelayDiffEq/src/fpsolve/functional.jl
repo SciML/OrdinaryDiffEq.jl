@@ -77,12 +77,15 @@ end
 # A history update must allow Newton and DAE solvers to refresh a stale Jacobian on failure.
 # Non-Newton solvers (e.g. Rosenbrock, explicit RK) reuse their factorization and start-of-step
 # derivative across fixed-point iterations instead of recomputing J/W on every iteration.
+_fp_repeat_step_at(algs::Tuple{A}, _) where {A} = _fp_repeat_step(algs[1])::Bool
+function _fp_repeat_step_at(algs::Tuple{A, Vararg}, i) where {A}
+    return i == 1 ? _fp_repeat_step(algs[1])::Bool : _fp_repeat_step_at(Base.tail(algs), i - 1)
+end
+
 function _fp_repeat_step(integrator::DDEIntegrator)
     alg = integrator.alg
     if alg isa OrdinaryDiffEqCore.CompositeAlgorithm
-        return OrdinaryDiffEqCore._eval_index(
-            _fp_repeat_step, alg.algs, integrator.cache.current
-        )::Bool
+        return _fp_repeat_step_at(alg.algs, integrator.cache.current)
     end
     return _fp_repeat_step(alg)
 end
