@@ -660,3 +660,38 @@ end
         @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN
     end
 end
+
+@testset "AdaptiveRadau stage recomputation applies the mass matrix per stage" begin
+    # The out-of-place rebuild collapsed the per-stage product into a single
+    # `mass_matrix * w` over the stage vector, indexing the mass matrix by stage
+    # instead of applying it within each stage. With nstates == num_stages that is
+    # conformable but wrong, and the Newton iteration fails to converge; with
+    # nstates != num_stages it is not conformable at all.
+    f_oop(u, p, t) = [-u[1], u[1] - u[2], u[2] - u[3]]
+    g_oop(u, p, t) = [-u[1], u[1] - u[2]]
+
+    function rebuild_stages(prob)
+        integrator = init(
+            prob, AdaptiveRadau(; min_order = 5, max_order = 5);
+            adaptive = false, dt = 0.1, initializealg = SciMLBase.NoInit()
+        )
+        step!(integrator)
+        u_step = copy(integrator.u)
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        return integrator, u_step
+    end
+
+    tspan = (0.0, 1.0)
+
+    for (f, u0, mm) in (
+            (f_oop, [1.0, 0.5, 0.25], Diagonal([2.0, 3.0, 4.0])),  # nstates == num_stages
+            (g_oop, [1.0, 0.5], Diagonal([2.0, 3.0])),             # nstates != num_stages
+        )
+        integrator, u_step = rebuild_stages(
+            ODEProblem(ODEFunction{false}(f; mass_matrix = mm), u0, tspan)
+        )
+        @test !integrator.force_stepfail
+        @test !integrator.singular_stepfail
+        @test integrator.u ≈ u_step
+    end
+end
