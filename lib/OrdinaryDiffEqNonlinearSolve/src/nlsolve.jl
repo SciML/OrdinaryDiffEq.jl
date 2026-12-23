@@ -234,6 +234,8 @@ function nlsolve!(
                 break
             end
         else
+            # A rejected step, or an algorithm that opted in, starts from a rate of one so the
+            # first iterate is not accepted on the rate remembered from an earlier step.
             if !integrator.accept_step || (
                     isnewton(nlsolver) &&
                         reset_rate_on_first_iterate(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
