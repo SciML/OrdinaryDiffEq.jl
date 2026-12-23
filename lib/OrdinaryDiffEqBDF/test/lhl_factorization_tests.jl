@@ -184,7 +184,8 @@ end
         J[diagind(J)] .= 1 + cj
         return nothing
     end
-    f = DAEFunction(f!; jac = jac!, jac_prototype = zeros(BigFloat, 2, 2))
+    proto = Matrix{BigFloat}(undef, 2, 2)
+    f = DAEFunction(f!; jac = jac!, jac_prototype = proto)
     prob = DAEProblem(
         f, -ones(BigFloat, 2), ones(BigFloat, 2), (0.0, 0.05);
         differential_vars = trues(2)
@@ -195,6 +196,7 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-0.05), 2) atol = 2.0e-6
+    @test !isassigned(proto, 1)
 end
 
 @testset "diagonal and index-1 mass matrices with LHL" begin

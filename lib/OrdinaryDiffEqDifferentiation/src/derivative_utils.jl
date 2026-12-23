@@ -1485,7 +1485,11 @@ function build_J_W(
         J = f.jac_prototype === nothing ? ArrayInterface.zeromatrix(u) :
             deepcopy(f.jac_prototype)
         W = if alg isa DAEAlgorithm
-            _dae_lhl_operator(J, u)
+            if isnothing(f.jac_prototype) && is_sparse_csc(J)
+                _similar_W(J)
+            else
+                _dae_lhl_operator(J, u)
+            end
         else
             WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u))
         end
