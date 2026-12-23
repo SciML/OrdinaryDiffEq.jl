@@ -12,6 +12,7 @@ if TEST_GROUP == "Core" || RUN_ALL
     @time @safetestset "Tableau consistency" include("tableau_consistency_tests.jl")
     @time @safetestset "Stage predictors" include("predictor_tests.jl")
     @time @safetestset "Convergence" include("sdirk_convergence_tests.jl")
+    @time @safetestset "First iterate rate" include("first_iterate_rate_tests.jl")
     @time @safetestset "DAE tests" include("dae_esdirk_test.jl")
 end
 
