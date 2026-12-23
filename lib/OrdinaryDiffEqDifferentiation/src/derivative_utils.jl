@@ -843,14 +843,18 @@ function _restore_lhl_pattern!(J, prototype)
     return nothing
 end
 
+# Sparse index-1 LHL elimination currently densifies coupled algebraic blocks.
+_has_coupled_algebraic_block(J_u, J_du) = false
+
 # Recheck the derivative partial only on a Jacobian refresh. A general
 # pencil needs separate assembly storage so a new cj can still read J_u.
 function _update_dae_lhl!(W, J_u, J_du, cj, new_jac, prototype)
     λ = isempty(J_du) ? zero(eltype(J_du)) : J_du[1, 1]
     if new_jac
         _restore_lhl_pattern!(J_u, prototype)
+        is_scalar = all(i -> J_du[i, i] == λ, axes(J_du, 2))
         if LinearAlgebra.isdiag(J_du) &&
-                (W.mass_matrix isa Diagonal || all(i -> J_du[i, i] == λ, axes(J_du, 2)))
+                (is_scalar || (W.mass_matrix isa Diagonal && !_has_coupled_algebraic_block(J_u, J_du)))
             if W.mass_matrix isa Diagonal
                 for i in eachindex(W.mass_matrix.diag)
                     W.mass_matrix.diag[i] = -J_du[i, i]

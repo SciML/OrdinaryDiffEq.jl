@@ -877,8 +877,9 @@ end
     dense or fixed-pattern CSC Jacobian, `linsolve = LinearSolve.LHLFactorization()` can reuse the reduction of
     `∂f/∂u` across changes in `cj` when `∂f/∂du` is a scalar multiple of the
     identity. With diagonal mass support in LinearSolve it also reuses the
-    reduction for nonuniform diagonal derivatives and index-1 algebraic
-    rows. Other derivative matrices use the assembled Newton matrix.
+    reduction for nonuniform diagonal derivatives and uncoupled diagonal
+    index-1 algebraic rows. Coupled sparse algebraic blocks and other
+    derivative matrices use the assembled Newton matrix.
     Large sparse blocks may still need a numeric LU factorization per shift.
     """,
     "DNordsieckBDF",

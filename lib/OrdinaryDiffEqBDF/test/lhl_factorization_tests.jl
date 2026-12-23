@@ -236,3 +236,41 @@ end
         end
     end
 end
+
+
+@testset "coupled sparse algebraic blocks stay assembled for LHL" begin
+    for coupled in (true, false)
+        n = 32
+        E = spdiagm(ones(n))
+        B = coupled ? spdiagm(0 => [1.0; fill(1.5, n - 1)], -1 => fill(-0.5, n - 1)) : E
+        A = [-E spzeros(n, n); E -B]
+        M = spdiagm([ones(n); zeros(n)])
+        function f!(r, du, u, p, t)
+            mul!(r, A, u)
+            @views r[1:n] .-= du[1:n]
+            return nothing
+        end
+        jac!(J, du, u, p, cj, t) = copyto!(J, A - cj * M)
+        f = DAEFunction(f!; jac = jac!, jac_prototype = copy(A))
+        pr = DAEProblem(
+            f, -ones(2n), ones(2n), (0.0, 0.2);
+            differential_vars = [trues(n); falses(n)]
+        )
+        it = init(
+            pr, DNordsieckBDF(max_order = Val(1), linsolve = LHLFactorization());
+            dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
+            save_everystep = false
+        )
+        sol = solve!(it)
+        c = it.cache.nlsolver.cache
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs, sol.u[end] .- (1 / 1.1)^2) < 1.0e-10
+        @test c.J == A
+        if coupled
+            @test c.W.J !== c.J
+            @test issparse(c.W.J)
+        else
+            @test (c.W.J === c.J) == ODEDiff._lhl_diagonal_mass()
+        end
+    end
+end
