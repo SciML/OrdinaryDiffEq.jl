@@ -939,7 +939,13 @@ limiter(x) = one(x) + atan(x - one(x))
 
 as proposed by Söderlind and Wang (2006). A step will be accepted whenever the
 predicted step size change is bigger than `accept_safety`. Otherwise, the step
-is rejected and re-tried with the predicted step size.
+is rejected and re-tried with the predicted step size. The controller always
+rejects a step with a NaN or infinite error estimate, and its predicted step size
+change is `limiter(0)` independent of `beta1, beta2, beta3`; for a nondecreasing
+limiter, this is the strongest reduction it allows. A custom `limiter` should
+satisfy `0 < limiter(0) < 1` so that such a step is retried with a smaller,
+nonzero step size. The integrator may still accept the trial at `dtmin` when
+`force_dtmin = true`.
 
 For standalone `QNDF`, `FBDF`, `DFBDF`, `NordsieckBDF`, and `DNordsieckBDF`
 solves, the algorithm selects step size and order, so the PID gains and
@@ -1113,6 +1119,19 @@ end
 
     EEst = SciMLBase.value(get_EEst(integrator))
 
+    # A NaN or infinite error estimate carries no information for the filter,
+    # and the step is rejected (`accept_step_controller`). Retry with
+    # `limiter(0)`, independent of the gains: for a non-finite error estimate,
+    # the output of the filter formula below depends on the gains and can be NaN.
+    if !isfinite(EEst)
+        # `err` holds inverse error estimates; zero stands for an infinite error.
+        cache.err[1] = zero(eltype(cache.err))
+        # The filter formula below passes a floating-point factor to the limiter,
+        # also for rational controller options.
+        cache.dt_factor = controller.limiter(float(zero(eltype(cache.err))))
+        return cache.dt_factor
+    end
+
     # If the error estimate is zero, we can increase the step size as much as
     # desired. This additional check fixes problems of the code below when the
     # error estimates become zero
@@ -1174,7 +1193,8 @@ function _pid_retry_dt(dt, factor, cap)
 end
 
 @inline function accept_step_controller(integrator, cache::PIDControllerCache, alg)
-    return pid_uses_error_estimate(alg) ? get_EEst(integrator) <= 1 :
+    pid_uses_error_estimate(alg) && return get_EEst(integrator) <= 1
+    return isfinite(SciMLBase.value(get_EEst(integrator))) &&
         cache.dt_factor >= cache.controller.accept_safety
 end
 
