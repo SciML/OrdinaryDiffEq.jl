@@ -1881,3 +1881,334 @@ _mock_extract_probe(::Type{Union{Int, Float64}}) = :union
     @test _MockSpecSuper in extracted
     @test count(x -> x === nothing, extracted) == 3
 end
+
+module _MockLinsolvePrecondEnv
+    struct MockLU end
+    struct MockRFLU end
+    struct MockKLU end
+    struct MockUMFPACK end
+    struct MockSupernodalLU end
+    struct MockGMRES{P}
+        precs::P
+    end
+    MockGMRES(; precs = nothing) = MockGMRES(precs)
+
+
+    module LinearSolve
+        import ..MockLU, ..MockRFLU, ..MockKLU, ..MockUMFPACK, ..MockSupernodalLU, ..MockGMRES
+        LUFactorization() = MockLU()
+        RFLUFactorization() = MockRFLU()
+        KLUFactorization() = MockKLU()
+        UMFPACKFactorization() = MockUMFPACK()
+        SupernodalLUFactorization() = MockSupernodalLU()
+        KrylovJL_GMRES(; precs = nothing) = MockGMRES(; precs)
+    end
+
+    module IncompleteLU
+        ilu(W; τ = 0.01) = (:mock_ilu, τ, W)
+    end
+
+    module AlgebraicMultigrid
+        ruge_stuben(W) = (:mock_rs, W)
+        aspreconditioner(ml) = (:mock_amg, ml)
+    end
+
+    module Sundials
+        struct CVODE_BDF
+            kwargs::Any
+        end
+        CVODE_BDF(; kwargs...) = CVODE_BDF(NamedTuple(kwargs))
+        struct IDA
+            kwargs::Any
+        end
+        IDA(; kwargs...) = IDA(NamedTuple(kwargs))
+    end
+end
+function SciMLBase.remake(ls::_MockLinsolvePrecondEnv.MockGMRES; precs = ls.precs)
+    return _MockLinsolvePrecondEnv.MockGMRES(precs)
+end
+
+struct _MockNoLinsolveAlg <: SciMLBase.AbstractODEAlgorithm end
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:_MockNoLinsolveAlg}) = SciMLBase.ODEAlgSpec(
+        id = :mock_no_linsolve,
+        name = "MockNoLinsolve",
+        provider = :ordinarydiffeq,
+        families = (:bdf,),
+        domains = (:stiff,),
+        coverage = :core,
+    )
+end
+
+module _MockSparseTypes
+    struct SparseMatrixCSC <: AbstractMatrix{Float64}
+        n::Int
+    end
+    Base.size(M::SparseMatrixCSC) = (M.n, M.n)
+    Base.getindex(M::SparseMatrixCSC, i::Int, j::Int) = i == j ? 1.0 : 0.0
+end
+
+@testset "Automatic linsolve & preconditioner sweeps (StiffODE & DAE)" begin
+    # Validation checks
+    @test_throws ArgumentError StiffODE(large_threshold = 0)
+    @test_throws ArgumentError DAE(large_threshold = -5)
+    @test_throws ArgumentError StiffODE(linsolves = :bogus)
+    @test_throws ArgumentError DAE(linsolves = 42)
+    @test_throws ArgumentError StiffODE(linsolves = ["" => _MockLinsolvePrecondEnv.MockKLU()])
+    @test_throws ArgumentError StiffODE(preconditioners = :bogus)
+    @test_throws ArgumentError StiffODE(preconditioners = [_MockLinsolvePrecondEnv.MockKLU()])
+    @test_throws ArgumentError StiffODE(preconditioners = ["bad" => (; concrete_jac = true)])
+    @test_throws ArgumentError StiffODE(preconditioners = ["bad" => (; precs = identity, concrete_jac = "yes")])
+    @test_throws ArgumentError StiffODE(preconditioners = ["bad" => (; precs = identity, sundials_prec_side = 1.5)])
+
+    # Default anchors use exact catalog spec IDs
+    stiff_default = StiffODE()
+    @test stiff_default.linsolves === :auto
+    @test stiff_default.preconditioners === :auto
+    @test stiff_default.linsolve_anchor_ids === nothing
+    @test stiff_default.large_threshold == 100
+    dae_default = DAE()
+    @test dae_default.linsolves === :auto
+    @test dae_default.preconditioners === :auto
+    @test dae_default.large_threshold == 100
+
+    # 1. Small dense problem keeps :auto inactive for both StiffODE and DAE
+    f_small(du, u, p, t) = (du .= -u)
+    prob_small = ODEProblem(f_small, [1.0, 2.0], (0.0, 0.5))
+    ref_small = solve(prob_small, Rodas5P(), abstol = 1.0e-10, reltol = 1.0e-10)
+    plan_small = benchmark_plan(
+        prob_small,
+        StiffODE(coverage = :comprehensive, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SmallDense",
+    )
+    @test all(s -> :linsolve_variant ∉ get(s, :tags, Symbol[]), plan_small.lanes[1].setups)
+    @test !any(sp -> sp.id == "endpoint_linsolves_final", plan_small.plot_plan.specs)
+
+    plan_small_dae = benchmark_plan(
+        prob_small,
+        DAE(coverage = :comprehensive, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SmallDenseDAE",
+    )
+    @test all(s -> :linsolve_variant ∉ get(s, :tags, Symbol[]), plan_small_dae.lanes[1].setups)
+    @test !any(sp -> sp.id == "endpoint_linsolves_final", plan_small_dae.plot_plan.specs)
+
+    # 2. Sparse problem without analytical jac activates :auto and skips Sundials :KLU
+    sp_proto = _MockSparseTypes.SparseMatrixCSC(4)
+    f_sparse_nojac = ODEFunction(f_small; jac_prototype = sp_proto)
+    prob_sparse_nojac = ODEProblem(f_sparse_nojac, ones(4), (0.0, 0.5))
+    plan_sparse_nojac = benchmark_plan(
+        prob_sparse_nojac,
+        StiffODE(coverage = :comprehensive, external = :available, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SparseNoJac",
+    )
+    ep_setups = plan_sparse_nojac.lanes[1].setups
+    ep_ids = plan_sparse_nojac.lanes[1].spec_ids
+    lv_setups = filter(s -> :linsolve_variant in get(s, :tags, Symbol[]), ep_setups)
+    @test !isempty(lv_setups)
+    @test :fbdf_klu in ep_ids
+    @test :fbdf_umfpack in ep_ids
+    @test :fbdf_supernodallu in ep_ids
+    @test :fbdf_gmres in ep_ids
+    @test :fbdf_gmres_ilu in ep_ids
+    @test :fbdf_gmres_amg in ep_ids
+    @test :kencarp47_klu in ep_ids
+    @test :rodas5p_klu in ep_ids
+    @test :nordsieckbdf_klu in ep_ids
+    # Anchor-only scoping: non-anchor :trbdf2 must NOT be expanded
+    @test :trbdf2 in ep_ids
+    @test !any(id -> startswith(string(id), "trbdf2_"), ep_ids)
+    # Sundials :KLU skipped when prob.f.jac === nothing, :GMRES included
+    @test :cvode_bdf_gmres in ep_ids
+    @test !(:cvode_bdf_klu in ep_ids)
+    @test any(d -> d.spec_id === :cvode_bdf_klu && occursin("jac", lowercase(d.reason)), plan_sparse_nojac.skipped)
+    # Preconditioned setups carry :preconditioned and concrete_jac = true
+    fbdf_ilu = only(filter(s -> s[:spec_id] === :fbdf_gmres_ilu, ep_setups))
+    @test :preconditioned in fbdf_ilu[:tags]
+    @test :reference ∉ fbdf_ilu[:tags]
+    @test :bdf in fbdf_ilu[:tags]
+    @test fbdf_ilu[:alg].concrete_jac === true
+    @test fbdf_ilu[:alg].linsolve isa _MockLinsolvePrecondEnv.MockGMRES
+    @test fbdf_ilu[:alg].linsolve.precs !== nothing
+    @test fbdf_ilu[:name] == "FBDF (GMRES + iLU)"
+    # Dedicated PlotSpec view emitted
+    ls_spec = only(filter(sp -> sp.id == "endpoint_linsolves_final", plan_sparse_nojac.plot_plan.specs))
+    @test ls_spec.title == "Endpoint: Linear Solvers & Preconditioners (final)"
+    @test ls_spec.kind === :tags
+    @test ls_spec.tags == [:linsolve_variant]
+    @test ls_spec.reference_tags !== nothing
+
+    # 3. Sparse problem WITH analytical jac includes Sundials :KLU and preconditioned :GMRES
+    dummy_jac(J, u, p, t) = nothing
+    dummy_prec(z, r, p, t, y, fy, gamma, delta, lr) = nothing
+    dummy_psetup(p, t, u, du, jok, jcurPtr, gamma) = nothing
+    f_sparse_jac = ODEFunction(f_small; jac_prototype = sp_proto, jac = dummy_jac)
+    prob_sparse_jac = ODEProblem(f_sparse_jac, ones(4), (0.0, 0.5))
+    custom_precs = [
+        "iLU" => (;
+            precs = (A, p) -> (I, I),
+            concrete_jac = true,
+            sundials_prec = dummy_prec,
+            sundials_psetup = dummy_psetup,
+            sundials_prec_side = 1,
+        ),
+    ]
+    plan_sparse_jac = benchmark_plan(
+        prob_sparse_jac,
+        StiffODE(
+            coverage = :comprehensive,
+            external = :available,
+            preconditioners = custom_precs,
+            abstols = [1.0e-4],
+            reltols = [1.0e-4],
+            numruns = 1,
+        );
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SparseWithJac",
+    )
+    j_ids = plan_sparse_jac.lanes[1].spec_ids
+    j_setups = plan_sparse_jac.lanes[1].setups
+    @test !(:cvode_bdf in j_ids)
+    @test :cvode_bdf_klu in j_ids
+    @test :cvode_bdf_gmres in j_ids
+    @test :cvode_bdf_gmres_ilu in j_ids
+    cv_ilu = only(filter(s -> s[:spec_id] === :cvode_bdf_gmres_ilu, j_setups))
+    @test cv_ilu[:alg].kwargs.linear_solver === :GMRES
+    @test cv_ilu[:alg].kwargs.prec === dummy_prec
+    @test cv_ilu[:alg].kwargs.psetup === dummy_psetup
+    @test cv_ilu[:alg].kwargs.prec_side == 1
+    @test :preconditioned in cv_ilu[:tags]
+    @test :fbdf_gmres_ilu in j_ids
+    @test !(:fbdf_gmres_amg in j_ids)
+
+    # 4. Large dense problem activates :auto without auto-preconditioners
+    prob_large = ODEProblem(f_small, ones(100), (0.0, 0.5))
+    plan_large = benchmark_plan(
+        prob_large,
+        StiffODE(coverage = :core, external = :none, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "LargeDense",
+    )
+    l_ids = plan_large.lanes[1].spec_ids
+    @test :fbdf_lu in l_ids
+    @test :fbdf_gmres in l_ids
+    @test !(:fbdf_klu in l_ids)
+    @test !(:fbdf_gmres_ilu in l_ids)
+    @test !(:fbdf_gmres_amg in l_ids)
+
+    # Custom large_threshold lowers activation threshold
+    plan_small_threshold = benchmark_plan(
+        prob_small,
+        StiffODE(coverage = :core, external = :none, large_threshold = 2, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SmallThreshold",
+    )
+    @test :fbdf_lu in plan_small_threshold.lanes[1].spec_ids
+
+    # 5. :none / nothing disable sweep even on sparse problems
+    for disabled in (:none, nothing)
+        plan_off = benchmark_plan(
+            prob_sparse_jac,
+            StiffODE(coverage = :core, external = :none, linsolves = disabled, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+            reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "Disabled",
+        )
+        @test all(s -> :linsolve_variant ∉ get(s, :tags, Symbol[]), plan_off.lanes[1].setups)
+        @test !any(sp -> sp.id == "endpoint_linsolves_final", plan_off.plot_plan.specs)
+    end
+
+    # 6. Explicit linsolves override + custom anchor scoping + callable preconditioner
+    plan_explicit = benchmark_plan(
+        prob_small,
+        StiffODE(
+            coverage = :core,
+            external = :none,
+            linsolves = ["MyGMRES" => _MockLinsolvePrecondEnv.MockGMRES()],
+            preconditioners = ["CustomP" => (A, p) -> (I, I)],
+            linsolve_anchor_ids = (:fbdf,),
+            abstols = [1.0e-4],
+            reltols = [1.0e-4],
+            numruns = 1,
+        );
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "ExplicitOverride",
+    )
+    ex_ids = plan_explicit.lanes[1].spec_ids
+    @test :fbdf_mygmres in ex_ids
+    @test :fbdf_mygmres_customp in ex_ids
+    @test !any(id -> startswith(string(id), "rodas5p_"), ex_ids)
+
+    # 7. Solver without linsolve field is safely skipped
+    plan_nolins = benchmark_plan(
+        prob_sparse_jac,
+        StiffODE(
+            coverage = :core,
+            external = :none,
+            linsolve_anchor_ids = (:mock_no_linsolve,),
+            abstols = [1.0e-4],
+            reltols = [1.0e-4],
+            numruns = 1,
+        );
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "NoLinsolveField",
+    )
+    @test any(d -> d.spec_id === :mock_no_linsolve && occursin("linsolve", lowercase(d.reason)), plan_nolins.skipped)
+
+    # 8. DAE sparse residual activates :auto for :dfbdf and :ida
+    res_dae(out, du, u, p, t) = (out .= du .+ u)
+    dummy_dae_jac(J, du, u, p, gamma, t) = nothing
+    f_dae = DAEFunction(res_dae; jac_prototype = sp_proto, jac = dummy_dae_jac)
+    prob_dae_sp = DAEProblem(f_dae, ones(4), ones(4), (0.0, 0.5), differential_vars = trues(4))
+    plan_dae_sp = benchmark_plan(
+        prob_dae_sp,
+        DAE(coverage = :core, external = :available, preconditioners = custom_precs, abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1);
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SparseDAE",
+    )
+    dae_ids = plan_dae_sp.lanes[1].spec_ids
+    @test :dfbdf_klu in dae_ids
+    @test :dfbdf_gmres_ilu in dae_ids
+    @test :ida_klu in dae_ids
+    @test :ida_gmres in dae_ids
+    @test :ida_gmres_ilu in dae_ids
+
+    # 9. Fingerprint changes with linsolve / preconditioner settings
+    @test plan_sparse_nojac.fingerprint != plan_sparse_jac.fingerprint
+    plan_no_prec = benchmark_plan(
+        prob_sparse_jac,
+        StiffODE(
+            coverage = :comprehensive, external = :available, preconditioners = :none,
+            abstols = [1.0e-4], reltols = [1.0e-4], numruns = 1,
+        );
+        reference = ref_small, env = _MockLinsolvePrecondEnv, problem_name = "SparseWithJac",
+    )
+    @test plan_no_prec.fingerprint != plan_sparse_jac.fingerprint
+
+    # 10. Plot filtering: per-family and external_baselines exclude :linsolve_variant,
+    #     linsolves view selects only :linsolve_variant (+ refs), best_of_families includes winners
+    tols = [1.0e-4, 1.0e-6]
+    wp_anchor = WorkPrecision(
+        prob_small, tols, tols, (final = [1.0e-4, 1.0e-6],), [1.0, 2.0], nothing, nothing,
+        "FBDF", :final, 2, [:bdf, :ordinarydiffeq, :reference],
+    )
+    wp_variant = WorkPrecision(
+        prob_small, tols, tols, (final = [1.0e-4, 1.0e-6],), [0.1, 0.2], nothing, nothing,
+        "FBDF (GMRES + iLU)", :final, 2, [:bdf, :ordinarydiffeq, :linsolve_variant, :preconditioned],
+    )
+    wp_ext = WorkPrecision(
+        prob_small, tols, tols, (final = [1.0e-4, 1.0e-6],), [0.8, 1.6], nothing, nothing,
+        "CVODE_BDF", :final, 2, [:bdf, :sundials, :external],
+    )
+    wp_ext_var = WorkPrecision(
+        prob_small, tols, tols, (final = [1.0e-4, 1.0e-6],), [0.5, 1.0], nothing, nothing,
+        "CVODE_BDF (KLU)", :final, 2, [:bdf, :sundials, :external, :linsolve_variant],
+    )
+    synth_set = WorkPrecisionSet(
+        [wp_anchor, wp_variant, wp_ext, wp_ext_var], 4, tols, tols, prob_small,
+        [Dict{Symbol, Any}() for _ in 1:4],
+        ["FBDF", "FBDF (GMRES + iLU)", "CVODE_BDF", "CVODE_BDF (KLU)"],
+        :final, 1, [:final],
+    )
+    spec_fam = PlotSpec("endpoint_family_bdf", "BDF", :endpoint, :family, :final, :bdf, [:bdf], [:reference], 1)
+    spec_ext = PlotSpec("endpoint_external", "Ext", :endpoint, :tags, :final, nothing, [:external], [:reference], 1)
+    spec_lv = PlotSpec("endpoint_linsolves_final", "LS", :endpoint, :tags, :final, nothing, [:linsolve_variant], [:reference], 1)
+    spec_bof = PlotSpec("endpoint_bof", "BOF", :endpoint, :best_of_families_pareto, :final, nothing, nothing, nothing, 1)
+    @test DiffEqDevTools._execute_plot_spec(synth_set, spec_fam).names == ["FBDF", "CVODE_BDF"]
+    @test "FBDF (GMRES + iLU)" ∉ DiffEqDevTools._execute_plot_spec(synth_set, spec_fam).names
+    @test "CVODE_BDF (KLU)" ∉ DiffEqDevTools._execute_plot_spec(synth_set, spec_ext).names
+    @test Set(DiffEqDevTools._execute_plot_spec(synth_set, spec_lv).names) ==
+        Set(["FBDF", "FBDF (GMRES + iLU)", "CVODE_BDF (KLU)"])
+    @test DiffEqDevTools._execute_plot_spec(synth_set, spec_bof).names == ["FBDF (GMRES + iLU)"]
+end

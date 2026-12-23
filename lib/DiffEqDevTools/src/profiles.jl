@@ -105,15 +105,120 @@ end
 
 _profile_domain(::NonstiffODE) = :nonstiff
 
+const _DEFAULT_STIFF_LINSOLVE_ANCHORS = (:fbdf, :kencarp47, :rodas5p, :nordsieckbdf, :cvode_bdf)
+const _DEFAULT_DAE_LINSOLVE_ANCHORS = (:fbdf, :rodas5p, :dfbdf, :ida)
+const _SPARSEARRAYS_PKGID = Base.PkgId(Base.UUID("2f01184e-e22b-5df5-ae63-d93ebab69eaf"), "SparseArrays")
+
+function _validate_large_threshold(large_threshold::Int)
+    large_threshold > 0 || throw(
+        ArgumentError(lazy"large_threshold must be positive, got $large_threshold")
+    )
+    return large_threshold
+end
+
+function _validate_linsolves(linsolves)
+    (linsolves === :auto || linsolves === :none || linsolves === nothing) && return linsolves
+    if linsolves isa Symbol
+        throw(
+            ArgumentError(
+                lazy"Unknown linsolves setting :$linsolves; expected :auto, :none, nothing, or a vector/tuple of linear solvers"
+            )
+        )
+    end
+    linsolves isa Union{AbstractVector, Tuple} || throw(
+        ArgumentError(
+            lazy"linsolves must be :auto, :none, nothing, or a vector/tuple of linear solvers, got $(typeof(linsolves))"
+        )
+    )
+    for item in linsolves
+        if item isa Pair
+            k = first(item)
+            (k isa AbstractString || k isa Symbol) && !isempty(strip(String(k))) || throw(
+                ArgumentError(
+                    lazy"linsolves Pair keys must be non-empty strings or symbols, got $(repr(k))"
+                )
+            )
+        end
+    end
+    return linsolves
+end
+
+function _validate_preconditioners(preconditioners)
+    (preconditioners === :auto || preconditioners === :none || preconditioners === nothing) && return preconditioners
+    if preconditioners isa Symbol
+        throw(
+            ArgumentError(
+                lazy"Unknown preconditioners setting :$preconditioners; expected :auto, :none, nothing, or a vector/tuple of Pair entries"
+            )
+        )
+    end
+    preconditioners isa Union{AbstractVector, Tuple} || throw(
+        ArgumentError(
+            lazy"preconditioners must be :auto, :none, nothing, or a vector/tuple of Pair entries, got $(typeof(preconditioners))"
+        )
+    )
+    for item in preconditioners
+        item isa Pair || throw(
+            ArgumentError(
+                lazy"preconditioners entries must be Pair(label => spec), got $(typeof(item))"
+            )
+        )
+        k = first(item)
+        (k isa AbstractString || k isa Symbol) && !isempty(strip(String(k))) || throw(
+            ArgumentError(
+                lazy"preconditioners Pair keys must be non-empty strings or symbols, got $(repr(k))"
+            )
+        )
+        v = last(item)
+        if v isa NamedTuple
+            (haskey(v, :precs) || haskey(v, :sundials_prec) || haskey(v, :sundials_psetup)) || throw(
+                ArgumentError(
+                    lazy"preconditioner NamedTuple for $(repr(k)) must specify at least one of :precs, :sundials_prec, or :sundials_psetup"
+                )
+            )
+            if haskey(v, :concrete_jac) && !(v.concrete_jac isa Bool)
+                throw(
+                    ArgumentError(
+                        lazy"preconditioner :concrete_jac for $(repr(k)) must be a Bool, got $(typeof(v.concrete_jac))"
+                    )
+                )
+            end
+            if haskey(v, :sundials_prec_side) && !(v.sundials_prec_side isa Integer)
+                throw(
+                    ArgumentError(
+                        lazy"preconditioner :sundials_prec_side for $(repr(k)) must be an Integer, got $(typeof(v.sundials_prec_side))"
+                    )
+                )
+            end
+        end
+    end
+    return preconditioners
+end
+
+function _validate_linsolve_anchor_ids(anchor_ids)
+    anchor_ids === nothing && return nothing
+    return Tuple{Vararg{Symbol}}(anchor_ids)
+end
+
 """
     StiffODE(; coverage = :recommended, accuracies = (:standard,),
         outputs = (:endpoint,), external = :available, include_static = false,
         ad_backends = nothing, abstols = nothing, reltols = nothing, numruns = 20,
         maxiters = 10000, timeout = nothing,
         reference_ids = (:rosenbrock23, :rodas5p, :trbdf2, :fbdf),
-        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[],
+        linsolves = :auto, preconditioners = :auto,
+        linsolve_anchor_ids = nothing, large_threshold = 100)
 
 Declarative benchmark profile for stiff initial-value ODE problems.
+
+When `linsolves = :auto`, linear-solver and preconditioner variants are automatically
+expanded for sparse/structured Jacobians or problems with `state_dim >= large_threshold`
+across `linsolve_anchor_ids` (defaulting to
+`(:fbdf, :kencarp47, :rodas5p, :nordsieckbdf, :cvode_bdf)`). Pass `linsolves = :none`
+or `nothing` to disable the sweep, or supply an explicit collection of linear solvers
+(or `label => solver` pairs) and `preconditioners` (`label => (A, p) -> (Pl, Pr)` or
+`label => (; precs, concrete_jac, sundials_prec, sundials_psetup, sundials_prec_side)`).
 """
 struct StiffODE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -130,6 +235,10 @@ struct StiffODE <: AbstractBenchmarkProfile
     reference_ids::Tuple{Vararg{Symbol}}
     exclude::Vector{Symbol}
     extra_setups::Vector{Dict{Symbol, Any}}
+    linsolves::Any
+    preconditioners::Any
+    linsolve_anchor_ids::Union{Nothing, Tuple{Vararg{Symbol}}}
+    large_threshold::Int
 end
 
 function StiffODE(;
@@ -147,8 +256,16 @@ function StiffODE(;
         reference_ids = (:rosenbrock23, :rodas5p, :trbdf2, :fbdf),
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
+        linsolves = :auto,
+        preconditioners = :auto,
+        linsolve_anchor_ids = nothing,
+        large_threshold::Int = 100,
     )
     haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    _validate_linsolves(linsolves)
+    _validate_preconditioners(preconditioners)
+    _validate_large_threshold(large_threshold)
+    anchors = _validate_linsolve_anchor_ids(linsolve_anchor_ids)
     return StiffODE(
         coverage,
         Tuple{Vararg{Symbol}}(accuracies),
@@ -164,6 +281,10 @@ function StiffODE(;
         Tuple{Vararg{Symbol}}(reference_ids),
         Symbol.(collect(exclude)),
         [Dict{Symbol, Any}(s) for s in extra_setups],
+        linsolves,
+        preconditioners,
+        anchors,
+        large_threshold,
     )
 end
 
@@ -310,7 +431,9 @@ _profile_domain(::StiffDDE) = :stiff
         abstols = nothing, reltols = nothing, numruns = 20,
         maxiters = 10000, timeout = nothing,
         reference_ids = (:rodas5p, :fbdf, :dfbdf, :ida),
-        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[])
+        exclude = Symbol[], extra_setups = Dict{Symbol, Any}[],
+        linsolves = :auto, preconditioners = :auto,
+        linsolve_anchor_ids = nothing, large_threshold = 100)
 
 Declarative benchmark profile for differential-algebraic equation problems, supporting
 mass-matrix `ODEProblem`s, fully implicit `DAEProblem`s, and paired `[mm_prob, dae_prob]`
@@ -318,6 +441,10 @@ comparisons via `dae_prob`.
 
 Optional `DASKR` and `DASSL` residual solvers are automatically skipped when the residual
 `DAEProblem` carries callbacks, while `Sundials.IDA` remains eligible.
+
+When `linsolves = :auto`, linear-solver and preconditioner variants are automatically
+expanded for sparse/structured Jacobians or problems with `state_dim >= large_threshold`
+across `linsolve_anchor_ids` (defaulting to `(:fbdf, :rodas5p, :dfbdf, :ida)`).
 """
 struct DAE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -334,6 +461,10 @@ struct DAE <: AbstractBenchmarkProfile
     reference_ids::Tuple{Vararg{Symbol}}
     exclude::Vector{Symbol}
     extra_setups::Vector{Dict{Symbol, Any}}
+    linsolves::Any
+    preconditioners::Any
+    linsolve_anchor_ids::Union{Nothing, Tuple{Vararg{Symbol}}}
+    large_threshold::Int
 end
 
 function DAE(;
@@ -351,8 +482,16 @@ function DAE(;
         reference_ids = (:rodas5p, :fbdf, :dfbdf, :ida),
         exclude = Symbol[],
         extra_setups = Dict{Symbol, Any}[],
+        linsolves = :auto,
+        preconditioners = :auto,
+        linsolve_anchor_ids = nothing,
+        large_threshold::Int = 100,
     )
     haskey(_COVERAGE_ORDER, coverage) || throw(ArgumentError("Unknown coverage :$coverage"))
+    _validate_linsolves(linsolves)
+    _validate_preconditioners(preconditioners)
+    _validate_large_threshold(large_threshold)
+    anchors = _validate_linsolve_anchor_ids(linsolve_anchor_ids)
     return DAE(
         coverage,
         Tuple{Vararg{Symbol}}(accuracies),
@@ -368,6 +507,10 @@ function DAE(;
         Tuple{Vararg{Symbol}}(reference_ids),
         Symbol.(collect(exclude)),
         [Dict{Symbol, Any}(s) for s in extra_setups],
+        linsolves,
+        preconditioners,
+        anchors,
+        large_threshold,
     )
 end
 
@@ -737,6 +880,424 @@ const _FAMILY_LABELS = Dict{Symbol, String}(
 _lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
 _family_label(fam::Symbol) = get(_FAMILY_LABELS, fam, titlecase(replace(string(fam), "_" => " ")))
 
+_default_linsolve_anchor_ids(::StiffODE) = _DEFAULT_STIFF_LINSOLVE_ANCHORS
+_default_linsolve_anchor_ids(::DAE) = _DEFAULT_DAE_LINSOLVE_ANCHORS
+
+function _linsolve_sweep_active(profile::Union{StiffODE, DAE}, ctx::BenchmarkContext)
+    ls = profile.linsolves
+    (ls === :none || ls === nothing) && return false
+    if ls === :auto
+        return ctx.jacobian_structure === :sparse ||
+            ctx.jacobian_structure === :structured ||
+            ctx.state_dim >= profile.large_threshold
+    end
+    return !isempty(ls)
+end
+
+function _resolve_module(env::Module, pkg_sym::Symbol)
+    if isdefined(env, pkg_sym)
+        m = getfield(env, pkg_sym)
+        m isa Module && return m
+    end
+    return nothing
+end
+
+function _resolve_env_binding(env::Module, pkg_sym::Symbol, sym::Symbol)
+    if isdefined(env, sym)
+        return getfield(env, sym)
+    end
+    m = _resolve_module(env, pkg_sym)
+    if m !== nothing && isdefined(m, sym)
+        return getfield(m, sym)
+    end
+    return nothing
+end
+
+_ext_loaded(mod, ext_name::Symbol) = mod isa Module && Base.get_extension(mod, ext_name) !== nothing
+
+function _to_sparse(A, env::Module)
+    W = convert(AbstractMatrix, A)
+    nameof(typeof(W)) === :SparseMatrixCSC && return W
+    sparse_fn = _resolve_env_binding(env, :SparseArrays, :sparse)
+    if sparse_fn === nothing
+        sa = get(Base.loaded_modules, _SPARSEARRAYS_PKGID, nothing)
+        sa !== nothing && isdefined(sa, :sparse) && (sparse_fn = getfield(sa, :sparse))
+    end
+    sparse_fn === nothing && error("SparseArrays.sparse is required to build sparse preconditioners")
+    return sparse_fn(W)
+end
+
+function _sanitize_variant_tag(label::AbstractString)
+    s = lowercase(replace(strip(label), r"[^a-zA-Z0-9]+" => "_"))
+    s = strip(s, '_')
+    return isempty(s) ? :variant : Symbol(s)
+end
+
+function _default_linsolve_label(ls)
+    ls isa Symbol && return string(ls)
+    tname = string(nameof(typeof(ls)))
+    if startswith(tname, "KrylovJL_")
+        return tname[10:end]
+    elseif endswith(tname, "Factorization")
+        return tname[1:(end - 13)]
+    elseif endswith(tname, "Factorize")
+        return tname[1:(end - 9)]
+    end
+    return tname
+end
+
+function _try_construct_linsolve(ctor)
+    ctor === nothing && return nothing
+    return try
+        ctor()
+    catch
+        nothing
+    end
+end
+
+function _discover_linsolves(ctx::BenchmarkContext, env::Module)
+    specs = NamedTuple[]
+    ls_mod = _resolve_module(env, :LinearSolve)
+    is_sparse = ctx.jacobian_structure === :sparse || ctx.jacobian_structure === :structured
+    if is_sparse
+        for (sym, label, ext_sym) in (
+                (:KLUFactorization, "KLU", nothing),
+                (:UMFPACKFactorization, "UMFPACK", nothing),
+                (:SupernodalLUFactorization, "SupernodalLU", nothing),
+                (:SparspakFactorization, "Sparspak", :LinearSolveSparspakExt),
+                (:MKLPardisoFactorize, "MKLPardiso", :LinearSolvePardisoExt),
+            )
+            ext_sym !== nothing && !_ext_loaded(ls_mod, ext_sym) && continue
+            ctor = _resolve_env_binding(env, :LinearSolve, sym)
+            ls = _try_construct_linsolve(ctor)
+            ls === nothing && continue
+            push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov = false, precs_builder = nothing))
+        end
+    else
+        for (sym, label, ext_sym) in (
+                (:LUFactorization, "LU", nothing),
+                (:RFLUFactorization, "RFLU", :LinearSolveRecursiveFactorizationExt),
+            )
+            ext_sym !== nothing && !_ext_loaded(ls_mod, ext_sym) && continue
+            ctor = _resolve_env_binding(env, :LinearSolve, sym)
+            ls = _try_construct_linsolve(ctor)
+            ls === nothing && continue
+            push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov = false, precs_builder = nothing))
+        end
+    end
+    gmres_ctor = _resolve_env_binding(env, :LinearSolve, :KrylovJL_GMRES)
+    gmres = _try_construct_linsolve(gmres_ctor)
+    if gmres !== nothing
+        push!(
+            specs,
+            (;
+                label = "GMRES",
+                tag = :gmres,
+                linsolve = gmres,
+                is_krylov = true,
+                precs_builder = pfn -> gmres_ctor(; precs = pfn),
+            ),
+        )
+    end
+    return specs
+end
+
+function _normalize_linsolves(linsolves, ctx::BenchmarkContext, env::Module)
+    linsolves === :auto && return _discover_linsolves(ctx, env)
+    (linsolves === :none || linsolves === nothing) && return NamedTuple[]
+    specs = NamedTuple[]
+    for item in linsolves
+        label, ls = item isa Pair ? (strip(String(first(item))), last(item)) : (_default_linsolve_label(item), item)
+        tname = ls isa Symbol ? string(ls) : string(nameof(typeof(ls)))
+        is_krylov = !(ls isa Symbol) && (startswith(tname, "KrylovJL") || hasfield(typeof(ls), :precs))
+        precs_builder = if is_krylov && hasfield(typeof(ls), :precs)
+            pfn -> remake(ls; precs = pfn)
+        elseif is_krylov && startswith(tname, "KrylovJL_GMRES")
+            gmres_ctor = _resolve_env_binding(env, :LinearSolve, :KrylovJL_GMRES)
+            gmres_ctor === nothing ? nothing : (pfn -> gmres_ctor(; precs = pfn))
+        else
+            nothing
+        end
+        push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov, precs_builder))
+    end
+    return specs
+end
+
+function _discover_preconditioners(ctx::BenchmarkContext, env::Module)
+    specs = NamedTuple[]
+    ctx.jacobian_structure === :sparse || return specs
+    ilu_fn = _resolve_env_binding(env, :IncompleteLU, :ilu)
+    if ilu_fn !== nothing
+        ilu_precs = (A, p) -> begin
+            W = _to_sparse(A, env)
+            return ilu_fn(W; τ = 0.01), I
+        end
+        push!(
+            specs,
+            (;
+                label = "iLU",
+                tag = :ilu,
+                precs = ilu_precs,
+                concrete_jac = true,
+                sundials_prec = nothing,
+                sundials_psetup = nothing,
+                sundials_prec_side = 1,
+            ),
+        )
+    end
+    asprecond = _resolve_env_binding(env, :AlgebraicMultigrid, :aspreconditioner)
+    rs_fn = _resolve_env_binding(env, :AlgebraicMultigrid, :ruge_stuben)
+    if asprecond !== nothing && rs_fn !== nothing
+        amg_precs = (A, p) -> begin
+            W = _to_sparse(A, env)
+            return asprecond(rs_fn(W)), I
+        end
+        push!(
+            specs,
+            (;
+                label = "AMG",
+                tag = :amg,
+                precs = amg_precs,
+                concrete_jac = true,
+                sundials_prec = nothing,
+                sundials_psetup = nothing,
+                sundials_prec_side = 1,
+            ),
+        )
+    end
+    return specs
+end
+
+function _normalize_preconditioners(preconditioners, ctx::BenchmarkContext, env::Module)
+    preconditioners === :auto && return _discover_preconditioners(ctx, env)
+    (preconditioners === :none || preconditioners === nothing) && return NamedTuple[]
+    specs = NamedTuple[]
+    for item in preconditioners
+        label = strip(String(first(item)))
+        v = last(item)
+        if v isa NamedTuple
+            push!(
+                specs,
+                (;
+                    label,
+                    tag = _sanitize_variant_tag(label),
+                    precs = get(v, :precs, nothing),
+                    concrete_jac = Bool(get(v, :concrete_jac, true)),
+                    sundials_prec = get(v, :sundials_prec, nothing),
+                    sundials_psetup = get(v, :sundials_psetup, nothing),
+                    sundials_prec_side = Int(get(v, :sundials_prec_side, 1)),
+                ),
+            )
+        else
+            push!(
+                specs,
+                (;
+                    label,
+                    tag = _sanitize_variant_tag(label),
+                    precs = v,
+                    concrete_jac = true,
+                    sundials_prec = nothing,
+                    sundials_psetup = nothing,
+                    sundials_prec_side = 1,
+                ),
+            )
+        end
+    end
+    return specs
+end
+
+function _base_variant_tags(spec::AlgorithmSpec, extra_tags::Vector{Symbol})
+    tags = Symbol[]
+    append!(tags, spec.families)
+    push!(tags, spec.provider)
+    append!(tags, spec.domains)
+    append!(tags, spec.roles)
+    append!(tags, spec.tags)
+    append!(tags, extra_tags)
+    filter!(t -> t !== :reference, tags)
+    push!(tags, :linsolve_variant)
+    unique!(tags)
+    return tags
+end
+
+function _make_variant_setup(
+        alg,
+        name::String,
+        spec_id::Symbol,
+        tags::Vector{Symbol},
+        prob_choice::Union{Nothing, Int},
+        solve_kwargs::NamedTuple,
+    )
+    entry = Dict{Symbol, Any}(
+        :alg => alg,
+        :tags => copy(tags),
+        :spec_id => spec_id,
+        :name => name,
+    )
+    prob_choice !== nothing && (entry[:prob_choice] = prob_choice)
+    for (k, v) in pairs(solve_kwargs)
+        entry[k] = v
+    end
+    return entry
+end
+
+function _sundials_wants_solver(profile::Union{StiffODE, DAE}, active_linsolves, target::Symbol)
+    profile.linsolves === :auto && return true
+    needle = uppercase(string(target))
+    for ls in active_linsolves
+        uppercase(ls.label) == needle && return true
+        ls.linsolve === target && return true
+        tname = ls.linsolve isa Symbol ? uppercase(string(ls.linsolve)) : uppercase(string(nameof(typeof(ls.linsolve))))
+        occursin(needle, tname) && return true
+    end
+    return false
+end
+
+function _expand_linsolve_variants(
+        spec::AlgorithmSpec,
+        eval_ctx::BenchmarkContext,
+        env::Module,
+        profile::Union{StiffODE, DAE},
+        prob_choice::Union{Nothing, Int},
+        extra_tags::Vector{Symbol},
+    )
+    setups = Tuple{Symbol, Dict{Symbol, Any}}[]
+    skipped = CandidateDisposition[]
+    _linsolve_sweep_active(profile, eval_ctx) || return setups, skipped
+    anchor_ids = profile.linsolve_anchor_ids === nothing ? _default_linsolve_anchor_ids(profile) : profile.linsolve_anchor_ids
+    spec.id in anchor_ids || return setups, skipped
+
+    active_linsolves = _normalize_linsolves(profile.linsolves, eval_ctx, env)
+    active_precs = _normalize_preconditioners(profile.preconditioners, eval_ctx, env)
+    base_tags = _base_variant_tags(spec, extra_tags)
+
+    if spec.provider === :sundials
+        alg_sym = spec.id === :ida ? :IDA : (spec.id === :cvode_bdf ? :CVODE_BDF : nothing)
+        alg_sym === nothing && return setups, skipped
+        ctor = _resolve_solver(env, :Sundials, alg_sym)
+        ctor === nothing && return setups, skipped
+
+        if _sundials_wants_solver(profile, active_linsolves, :KLU)
+            if eval_ctx.has_jac
+                alg_klu = try
+                    ctor(; linear_solver = :KLU)
+                catch
+                    nothing
+                end
+                if alg_klu !== nothing
+                    sid = Symbol(spec.id, :_klu)
+                    push!(setups, (sid, _make_variant_setup(alg_klu, "$(spec.name) (KLU)", sid, base_tags, prob_choice, spec.solve_kwargs)))
+                end
+            else
+                push!(
+                    skipped,
+                    CandidateDisposition(
+                        Symbol(spec.id, :_klu),
+                        "$(spec.name) (KLU)",
+                        spec.provider,
+                        false,
+                        "Sundials :KLU requires an analytical Jacobian (prob.f.jac !== nothing)",
+                    ),
+                )
+            end
+        end
+
+        if _sundials_wants_solver(profile, active_linsolves, :GMRES)
+            alg_gmres = try
+                ctor(; linear_solver = :GMRES)
+            catch
+                nothing
+            end
+            if alg_gmres !== nothing
+                sid = Symbol(spec.id, :_gmres)
+                push!(setups, (sid, _make_variant_setup(alg_gmres, "$(spec.name) (GMRES)", sid, base_tags, prob_choice, spec.solve_kwargs)))
+                for pc in active_precs
+                    (pc.sundials_prec !== nothing && pc.sundials_psetup !== nothing) || continue
+                    alg_p = try
+                        ctor(; linear_solver = :GMRES, prec = pc.sundials_prec, psetup = pc.sundials_psetup, prec_side = pc.sundials_prec_side)
+                    catch
+                        nothing
+                    end
+                    alg_p === nothing && continue
+                    psid = Symbol(spec.id, :_gmres_, pc.tag)
+                    ptags = vcat(base_tags, [:preconditioned])
+                    unique!(ptags)
+                    push!(setups, (psid, _make_variant_setup(alg_p, "$(spec.name) (GMRES + $(pc.label))", psid, ptags, prob_choice, spec.solve_kwargs)))
+                end
+            end
+        end
+        return setups, skipped
+    end
+
+    spec.provider === :ordinarydiffeq || return setups, skipped
+    base_alg = spec.factory(eval_ctx, env)
+    if !hasfield(typeof(base_alg), :linsolve)
+        push!(
+            skipped,
+            CandidateDisposition(
+                spec.id,
+                spec.name,
+                spec.provider,
+                false,
+                "linsolve sweep skipped: $(spec.name) does not accept a linsolve keyword",
+            ),
+        )
+        return setups, skipped
+    end
+    has_cjac = hasfield(typeof(base_alg), :concrete_jac)
+
+    for ls in active_linsolves
+        ls.linsolve isa Symbol && continue
+        alg_ls = try
+            remake(base_alg; linsolve = ls.linsolve)
+        catch
+            nothing
+        end
+        if alg_ls === nothing
+            push!(
+                skipped,
+                CandidateDisposition(
+                    Symbol(spec.id, :_, ls.tag),
+                    "$(spec.name) ($(ls.label))",
+                    spec.provider,
+                    false,
+                    "linsolve variant skipped: $(spec.name) rejected linsolve $(ls.label)",
+                ),
+            )
+            continue
+        end
+        sid = Symbol(spec.id, :_, ls.tag)
+        push!(setups, (sid, _make_variant_setup(alg_ls, "$(spec.name) ($(ls.label))", sid, base_tags, prob_choice, spec.solve_kwargs)))
+
+        if ls.is_krylov && ls.precs_builder !== nothing
+            for pc in active_precs
+                pc.precs === nothing && continue
+                alg_p = try
+                    ls_p = ls.precs_builder(pc.precs)
+                    has_cjac ? remake(base_alg; linsolve = ls_p, concrete_jac = pc.concrete_jac) : remake(base_alg; linsolve = ls_p)
+                catch
+                    nothing
+                end
+                alg_p === nothing && continue
+                psid = Symbol(spec.id, :_, ls.tag, :_, pc.tag)
+                ptags = vcat(base_tags, [:preconditioned])
+                unique!(ptags)
+                push!(setups, (psid, _make_variant_setup(alg_p, "$(spec.name) ($(ls.label) + $(pc.label))", psid, ptags, prob_choice, spec.solve_kwargs)))
+            end
+        end
+    end
+    return setups, skipped
+end
+
+function _linsolve_fingerprint_meta(profile::Union{StiffODE, DAE}, ctx::BenchmarkContext)
+    ls = profile.linsolves
+    pc = profile.preconditioners
+    ls_desc = ls isa Symbol ? string(ls) : (ls === nothing ? "nothing" : join([x isa Pair ? string(first(x)) : _default_linsolve_label(x) for x in ls], ","))
+    pc_desc = pc isa Symbol ? string(pc) : (pc === nothing ? "nothing" : join([string(first(x)) for x in pc], ","))
+    anchors = profile.linsolve_anchor_ids === nothing ? "default" : join(string.(profile.linsolve_anchor_ids), ",")
+    return "active=$(_linsolve_sweep_active(profile, ctx))|ls=$(ls_desc)|pc=$(pc_desc)|threshold=$(profile.large_threshold)|anchors=$(anchors)"
+end
+
 function _build_plot_plan(
         lanes::Vector{LaneSpec};
         best_n::Int = 1,
@@ -753,8 +1314,9 @@ function _build_plot_plan(
         has_ref = any(s -> :reference in get(s, :tags, Symbol[]) && :static ∉ get(s, :tags, Symbol[]), lane.setups)
         overlay_ref_tags = has_ref ? [:reference, :pareto_reference] : [:pareto_reference]
         all_ref_tags = has_ref ? [:reference] : nothing
-        has_ext = any(s -> :external in get(s, :tags, Symbol[]) && :tuning ∉ get(s, :tags, Symbol[]), lane.setups)
+        has_ext = any(s -> :external in get(s, :tags, Symbol[]) && :tuning ∉ get(s, :tags, Symbol[]) && :linsolve_variant ∉ get(s, :tags, Symbol[]), lane.setups)
         has_static = any(s -> :static in get(s, :tags, Symbol[]), lane.setups)
+        has_linsolve_variants = any(s -> :linsolve_variant in get(s, :tags, Symbol[]) && :tuning ∉ get(s, :tags, Symbol[]), lane.setups)
 
         fams = Symbol[]
         tuning_fams = Symbol[]
@@ -767,6 +1329,7 @@ function _build_plot_plan(
                 end
                 continue
             end
+            :linsolve_variant in stags && continue
             for t in all_tags
                 tag_kind(t) === :family && t ∉ fams && push!(fams, t)
             end
@@ -840,6 +1403,22 @@ function _build_plot_plan(
                         err,
                         nothing,
                         [:external],
+                        overlay_ref_tags,
+                        best_n,
+                    ),
+                )
+            end
+            if has_linsolve_variants
+                push!(
+                    specs,
+                    PlotSpec(
+                        "$(lane.name)_linsolves_$(err)",
+                        "$(lane_lbl): Linear Solvers & Preconditioners ($(err))",
+                        lane.name,
+                        :tags,
+                        err,
+                        nothing,
+                        [:linsolve_variant],
                         overlay_ref_tags,
                         best_n,
                     ),
@@ -942,11 +1521,14 @@ function _plan_fingerprint(
             io, "dde=fpsolve=", profile.fpsolve === nothing ? "default" : string(profile.fpsolve),
             "|include_explicit=", profile.include_explicit,
         )
+    elseif profile isa StiffODE
+        println(io, "stiff=", _linsolve_fingerprint_meta(profile, ctx))
     elseif profile isa DAE
         println(
             io, "dae=mm=", profile.include_mass_matrix,
             "|res=", profile.include_dae_residual,
             "|paired=", has_dae_prob,
+            "|", _linsolve_fingerprint_meta(profile, ctx),
         )
     elseif profile isa NonstiffSDE || profile isa StiffSDE
         println(
@@ -1298,12 +1880,43 @@ function benchmark_plan(
         disp = CandidateDisposition(spec.id, spec.name, spec.provider, true, reason)
         push!(dispositions, disp)
 
+        ls_variants = Tuple{Symbol, Dict{Symbol, Any}}[]
+        if (profile isa StiffODE || profile isa DAE) && !is_tuning && run_primary
+            ls_variants, ls_skipped = _expand_linsolve_variants(spec, eval_ctx, env, profile, prob_choice, extra_tags)
+            for sdisp in ls_skipped
+                push!(dispositions, sdisp)
+                push!(skipped, sdisp)
+            end
+        end
+
+        skip_sundials_dense = spec.provider === :sundials &&
+            (spec.id === :cvode_bdf || spec.id === :ida) &&
+            eval_ctx.jacobian_structure === :sparse && eval_ctx.has_jac &&
+            !isempty(ls_variants)
+
         if want_endpoint
             if run_primary
-                s = _spec_to_setup(spec, eval_ctx, env, profile; prob_choice, extra_tags)
-                is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
-                push!(endpoint_setups, s)
-                push!(endpoint_ids, spec.id)
+                if skip_sundials_dense
+                    push!(
+                        skipped,
+                        CandidateDisposition(
+                            spec.id,
+                            spec.name,
+                            spec.provider,
+                            false,
+                            "Sundials default :Dense linear solver does not support sparse analytical Jacobians; swept via :KLU/:GMRES variants",
+                        ),
+                    )
+                else
+                    s = _spec_to_setup(spec, eval_ctx, env, profile; prob_choice, extra_tags)
+                    is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
+                    push!(endpoint_setups, s)
+                    push!(endpoint_ids, spec.id)
+                end
+                for (vsid, vs) in ls_variants
+                    push!(endpoint_setups, Dict{Symbol, Any}(k => (k === :tags ? copy(v) : v) for (k, v) in vs))
+                    push!(endpoint_ids, vsid)
+                end
             end
             if run_static
                 s = _spec_to_setup(
@@ -1322,6 +1935,10 @@ function benchmark_plan(
                 is_dde && _wrap_dde_setup!(s, mos, profile.fpsolve)
                 push!(dense_setups, s)
                 push!(dense_ids, spec.id)
+                for (vsid, vs) in ls_variants
+                    push!(dense_setups, Dict{Symbol, Any}(k => (k === :tags ? copy(v) : v) for (k, v) in vs))
+                    push!(dense_ids, vsid)
+                end
             end
             if run_static_dense
                 s = _spec_to_setup(
