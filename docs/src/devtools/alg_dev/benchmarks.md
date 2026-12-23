@@ -192,6 +192,11 @@ DiffEqDevTools.unregister_catalog_provider!
 DiffEqDevTools.AbstractBenchmarkProfile
 DiffEqDevTools.NonstiffODE
 DiffEqDevTools.StiffODE
+DiffEqDevTools.NonstiffDDE
+DiffEqDevTools.StiffDDE
+DiffEqDevTools.DAE
+DiffEqDevTools.NonstiffSDE
+DiffEqDevTools.StiffSDE
 DiffEqDevTools.BenchmarkContext
 DiffEqDevTools.benchmark_context
 DiffEqDevTools.LaneSpec

@@ -8,7 +8,7 @@
     """
     - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
-    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and Polyester to the active project, run `import FastBroadcast` and `using Polyester`, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
+    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and OhMyThreads (Polyester for FastBroadcast 1) to the active project, load both, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
     """,
     """
     stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
@@ -568,5 +568,55 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         domains = (:nonstiff,),
         coverage = :core,
         dense = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:BS3}) = SciMLBase.ODEAlgSpec(
+        id = :bs3,
+        name = "BS3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:RK4}) = SciMLBase.ODEAlgSpec(
+        id = :rk4,
+        name = "RK4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen3}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen3,
+        name = "OwrenZen3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen4}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen4,
+        name = "OwrenZen4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen5}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen5,
+        name = "OwrenZen5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
     )
 end
