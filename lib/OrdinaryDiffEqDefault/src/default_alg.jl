@@ -14,6 +14,8 @@ const MED_TOL = 1.0e-2
 const EXTREME_TOL = 1.0e-9
 const SMALLSIZE = 50
 const MEDIUMSIZE = 500
+const LARGESIZE = 5_000
+const ILU0_PROFILE_AREA = 100_000
 const STABILITY_SIZES = (alg_stability_size(Tsit5()), alg_stability_size(Vern7()))
 const DEFAULTBETA2S = (
     beta2_default(Tsit5()), beta2_default(Vern7()), beta2_default(Rosenbrock23()),
@@ -42,16 +44,24 @@ an explicit algorithm for an ODE problem.
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with an identity or scalar mass
-matrix selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
-available for the scalar type. Otherwise, including for a linear-operator RHS, the
-default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
-`autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. A generated Jacobian
-whose prototype stores a row in every column also selects GMRES, since coloring
-then needs one RHS evaluation per state. With a `jvp` callback and no `jac`
-callback, the default uses matrix-free GMRES with the supplied Jacobian–vector
-product. Set `concrete_jac = false` to select the matrix-free route with the
-default linear solver. For in-place problems, an explicit `linsolve` takes
+matrix selects a two-tier sparse route on `FBDF`: `SupernodalLUFactorization(;
+matching = true)` up to 5,000 states for lower-fill-in patterns when available for
+the scalar type, and `KrylovJL_GMRES` with an in-place MIT ILU(0) left preconditioner
+and `concrete_jac = true` above 5,000 states or when the pattern has average degree
+at least 4.5 nonzeros per column and column-profile area at least 100,000 (for
+`Float32`, `Float64`, `ComplexF32`, or `ComplexF64` without `ForwardDiff.Dual`
+wrapping). If ILU(0) encounters a missing diagonal, zero pivot, or non-finite entry,
+the preconditioner falls back to the identity. Complex scalar types use these sparse
+CSC routes only when an explicit `jac` callback is supplied, because sparse
+automatic differentiation is disabled for complex states. Otherwise, including for a
+linear-operator RHS, the default is matrix-free GMRES. For generated Jacobians, a
+supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because
+the mass-matrix shift can add entries that invalidate the supplied pattern or
+coloring. A generated Jacobian whose prototype stores a row in every column also
+selects GMRES, since coloring then needs one RHS evaluation per state. With a `jvp`
+callback and no `jac` callback, the default uses matrix-free GMRES with the supplied
+Jacobian–vector product. Set `concrete_jac = false` to select the matrix-free route
+with the default linear solver. For in-place problems, an explicit `linsolve` takes
 precedence. Passing `linsolve = nothing` lets each stiff method select its own
 linear solver. See [Default algorithm](@ref) for linear solver selection.
 
@@ -121,7 +131,10 @@ function DiffEqBase.prepare_alg(
                 has_sparse_jacobian_storage(prob.f, explicit_sparse_ad)
             linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
             if linsolve !== nothing
-                algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
+                remade_fbdf = linsolve isa LinearSolve.KrylovJL ?
+                    remake(fbdf; linsolve, concrete_jac = true) :
+                    remake(fbdf; linsolve)
+                algs = (algs[1:(slot - 1)]..., remade_fbdf, algs[(slot + 1):end]...)
             end
         end
     end
@@ -229,8 +242,23 @@ function has_fully_coupled_row(jac_prototype::SparseMatrixCSC)
     return false
 end
 
+function use_ilu0_gmres(jac_prototype::SparseMatrixCSC)
+    n = size(jac_prototype, 2)
+    n > LARGESIZE && return true
+    2 * nnz(jac_prototype) < 9 * n && return false
+    rv = rowvals(jac_prototype)
+    profile_area = Int64(0)
+    @inbounds for j in 1:n
+        r = nzrange(jac_prototype, j)
+        isempty(r) && continue
+        bw = max(abs(Int64(rv[first(r)]) - j), abs(Int64(rv[last(r)]) - j))
+        profile_area += bw
+        profile_area >= ILU0_PROFILE_AREA && return true
+    end
+    return false
+end
+
 function default_sparse_linsolve(u0, prob, concrete_jac)
-    isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
     f = prob.f
     # For linear ODEFunctions, build_J_W takes the Jacobian from the RHS operator
     # rather than from the prototype.
@@ -241,14 +269,22 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
     FloatTypes = Union{Float16, Float32, Float64, BigFloat}
     # SupernodalLU writes into a workspace with the same scalar type as its factors.
     T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return nothing
-    if concrete_jac === true
-        M = SciMLBase.value(eltype(f.mass_matrix))
-        Time = SciMLBase.value(eltype(prob.tspan))
-        promote_type(J, M, Time) === T || return nothing
-    end
-    # An explicit Jacobian callback is not colored, so only generated ones care.
-    if f.jac === nothing && has_fully_coupled_row(f.jac_prototype)
+    # Generated Jacobians cannot use AutoSparse on Complex states (dense FD fallback),
+    # and a row stored in every column forces one color per state.
+    if f.jac === nothing && (T <: Complex || has_fully_coupled_row(f.jac_prototype))
         return nothing
+    end
+    M = SciMLBase.value(eltype(f.mass_matrix))
+    Time = SciMLBase.value(eltype(prob.tspan))
+    ILU0Types = Union{Float32, Float64, ComplexF32, ComplexF64}
+    if use_ilu0_gmres(f.jac_prototype) && eltype(u0) === T && T <: ILU0Types &&
+            promote_type(J, M, Time) === T
+        Ti = eltype(f.jac_prototype.colptr)
+        return LinearSolve.KrylovJL_GMRES(; precs = ILU0Precs{T, Ti}())
+    end
+    isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
+    if concrete_jac === true
+        promote_type(J, M, Time) === T || return nothing
     end
     # Before this release a reused analysis keeps the matching and scaling of the
     # matrix it was built on, which can lose most of the working precision.
@@ -333,7 +369,16 @@ This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 Above 500 states, a CPU CSC Jacobian prototype with an identity or scalar mass
-matrix selects sparse LU for `FBDF`; a linear RHS operator uses GMRES by default.
+matrix selects a two-tier sparse route for `FBDF`: `SupernodalLUFactorization(;
+matching = true)` up to 5,000 states for lower-fill-in patterns, and
+`KrylovJL_GMRES` with an in-place MIT ILU(0) left preconditioner and
+`concrete_jac = true` above 5,000 states or when the pattern has average degree at
+least 4.5 nonzeros per column and column-profile area at least 100,000 (for
+`Float32`, `Float64`, `ComplexF32`, or `ComplexF64` without `ForwardDiff.Dual`
+wrapping). If ILU(0) encounters a missing diagonal, zero pivot, or non-finite entry,
+the preconditioner falls back to the identity. Complex scalar types use these sparse
+CSC routes only when an explicit `jac` callback is supplied. A linear RHS operator
+uses matrix-free GMRES by default.
 For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
 `autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
 entries that invalidate the supplied pattern or coloring; a prototype with a row

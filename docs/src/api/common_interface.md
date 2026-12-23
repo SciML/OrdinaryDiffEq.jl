@@ -159,23 +159,40 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 ## Default algorithm
 
 For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
-`DefaultImplicitODEAlgorithm`, and `solve(prob)` use `FBDF` with LinearSolve's
-`SupernodalLUFactorization(; matching = true)` when the Jacobian prototype is a CPU
-`SparseMatrixCSC`, the mass matrix is `I` or a scalar multiple of it, and the
-factorization supports the scalar types. The default sparse route requires
-matching state and factorization scalar types among `Float16`, `Float32`,
-`Float64`, and `BigFloat`, including their complex counterparts. If the
-factorization is unavailable or the scalar types are incompatible, the default
-uses GMRES.
+`DefaultImplicitODEAlgorithm`, and `solve(prob)` use a two-tier sparse route on
+`FBDF` when the Jacobian prototype is a CPU `SparseMatrixCSC`, the mass matrix is
+`I` or a scalar multiple of it, and the scalar types are compatible:
+
+- **Sparse LU tier:** `SupernodalLUFactorization(; matching = true)` for systems
+  with 501 to 5,000 states and lower fill-in, supporting matching state and
+  prototype scalar types among `Float16`, `Float32`, `Float64`, and `BigFloat`,
+  including their complex counterparts (when an explicit `jac` callback is supplied
+  for complex types).
+- **ILU(0)-GMRES tier:** `KrylovJL_GMRES` with an in-place MIT ILU(0) left
+  preconditioner and `concrete_jac = true` when `length(u0) > 5_000`, or when the
+  prototype has average degree at least 4.5 nonzeros per column and column-profile
+  area `∑_j max_{i ∈ col j} |i - j| >= 100_000`. This tier targets `Float32`,
+  `Float64`, `ComplexF32`, and `ComplexF64` without `ForwardDiff.Dual` wrapping
+  (other eligible types fall through to the sparse LU tier). The preconditioner
+  reuses its CSC buffer and factorization workspace in place when the sparsity
+  pattern is unchanged, constructs a fresh cache inside `prepare_alg` so `sol.alg`
+  reuse does not leak state across problems, and falls back to the identity when a
+  column lacks a diagonal entry or ILU(0) encounters a zero pivot or non-finite
+  value.
+
+If the factorization is unavailable or the scalar types are incompatible, the default
+uses matrix-free GMRES.
 
 Dense or missing Jacobian prototypes, other mass matrices, and ODEs backed by a
 linear operator use matrix-free GMRES at this size. For a generated CSC
-Jacobian, a supplied `ODEFunction.colorvec` or explicit
-`autodiff = AutoSparse(...)` also selects GMRES. The mass-matrix shift,
-including the shift by `I`, can add entries that invalidate the supplied
-sparsity pattern or coloring. A generated Jacobian whose prototype stores a row
-in every column also selects GMRES: every pair of columns shares that row, so a
-coloring needs one color per state and the concrete Jacobian costs one RHS
+Jacobian, a complex scalar type selects matrix-free GMRES because sparse automatic
+differentiation is disabled for complex states; an explicit `jac` callback keeps
+the sparse CSC routes above. For a generated CSC Jacobian, a supplied
+`ODEFunction.colorvec` or explicit `autodiff = AutoSparse(...)` also selects GMRES.
+The mass-matrix shift, including the shift by `I`, can add entries that invalidate
+the supplied sparsity pattern or coloring. A generated Jacobian whose prototype
+stores a row in every column also selects GMRES: every pair of columns shares that
+row, so a coloring needs one color per state and the concrete Jacobian costs one RHS
 evaluation per state. With a `jvp` callback and no `jac` callback, the default
 uses matrix-free GMRES with the supplied Jacobian–vector product.
 
