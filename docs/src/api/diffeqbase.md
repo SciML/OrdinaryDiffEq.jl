@@ -37,6 +37,70 @@ Private = false
 Filter = x -> x === SciMLBase.AutoRespecialize
 ```
 
+### What each level reuses
+
+The table varies one input type at a time for an in-place `ODEProblem` solved with the
+same OrdinaryDiffEq algorithm. It assumes the promoted state and time types stay the
+same. Changing the parameter type can promote the state or time to a different type,
+which can require a different integrator type even when the parameter container type
+is reused. "Reused" means the integrator type stays the same. "Recompiles" means the
+second problem requires a distinct solver specialization, which Julia may already
+have compiled.
+
+| Level | New RHS callable type | New parameter type | New callback type | New `sys` type |
+|---|---|---|---|---|
+| `FullSpecialize` | recompiles | recompiles | recompiles | recompiles |
+| `AutoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
+| `AutoDespecialize` | reused | reused | reused on Julia 1.12+ | recompiles |
+| `AutoRespecialize` | reused | reused within each packed parameter category | recompiles | recompiles |
+| `FunctionWrapperSpecialize` | reused | recompiles | recompiles | recompiles |
+| `NoSpecialize` | reused | recompiles | reused on Julia 1.12+ | recompiles |
+
+The automatic levels only wrap `f` when `u0` is an array of unitless numbers, not a
+`SubArray`, `t` is unitless and `f` is not a SciMLOperator. With ForwardDiff, the state
+array must also support dual-number promotion, and its element type must promote with
+the time type. With solvers that do not use ForwardDiff, such as `Tsit5`, `f` must also
+have no analytic `jac`. Other problems specialize on `f` as `FullSpecialize` does, and
+under `AutoRespecialize` on the parameter type as well.
+
+On supported paths, `AutoRespecialize` packs eligible `isbits` parameters into one container
+type and eligible non-`isbits` parameters into another. Switching between the two categories
+changes the integrator type. Omitting `p` leaves it as `SciMLBase.NullParameters`, with an
+integrator type distinct from either packed category. When `f` has a `sys`, parameters keep
+their concrete type and each new parameter type recompiles.
+
+For this in-place `Tsit5` example, omitting `p` gives a different integrator type from passing
+a `Float64`. The explicit `Float64` and named tuple share an integrator type.
+
+```@example
+using OrdinaryDiffEq
+
+function decay!(du, u, p, t)
+    du[1] = -u[1]
+    return nothing
+end
+
+function integrator_type(p...)
+    prob = ODEProblem{true, AutoRespecialize}(decay!, [1.0], (0.0, 1.0), p...)
+    return typeof(init(prob, Tsit5()))
+end
+
+(
+    omitted_matches_scalar = integrator_type() === integrator_type(1.0),
+    scalar_matches_named_tuple = integrator_type(1.0) === integrator_type((rate = 1.0,)),
+)
+```
+
+Callback types are erased only on Julia 1.12 and later. On older versions every level
+uses a distinct solver specialization for each new callback type. Erasure lets different
+callback types share the integrator loop. Callback-specific methods may still compile. `AutoSpecialize`
+and `AutoDespecialize` wrap supported callbacks with default `initialize` and `finalize`
+hooks. Callbacks with custom hooks and callback entries under `NoSpecialize` keep their
+concrete types.
+
+A new `sys` type, the symbolic container used for symbolic indexing, requires a distinct
+solver specialization at every level.
+
 ## Default callback behavior
 
 ```@docs
