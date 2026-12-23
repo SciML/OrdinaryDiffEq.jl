@@ -4,6 +4,7 @@ using OrdinaryDiffEqCore: get_EEst
 using SciMLBase: SDEFunction, SDEProblem, SplitSDEFunction, SplitSDEProblem, init, solve,
     solve!, step!, successful_retcode
 using ADTypes: AutoFiniteDiff, AutoForwardDiff
+using LinearAlgebra: Diagonal
 using Test
 
 f(u, p, t) = [-5u[1] + u[2], u[1] - u[2]^2]
@@ -137,6 +138,95 @@ end
     end
 end
 
+# The supplied derivative is that of `f1`, which has three quarters of the drift. `NLNewton`
+# differentiates the drift itself without a `jac`, so it takes part only with one.
+@testset "Split drift: derivative, scale and autodiff together" begin
+    small(u, p, t) = [zero(u[1]), -p * tanh(u[2] / p)]
+    small_jac(u, p, t) = [0.0 0.0; 0.0 -sech(u[2] / p)^2]
+    root(u, p, t) = [-p * u[1], sqrt(1 - u[2])]
+    root_jac(u, p, t) = [-p 0.0; 0.0 -1 / (2 * sqrt(1 - u[2]))]
+    decay(u, p, t) = [zero(u[1]), -u[2] * sqrt(u[2] / p)]
+    decay_jac(u, p, t) = [0.0 0.0; 0.0 -3 * sqrt(u[2] / p) / 2]
+    in_place(h) = (du, args...) -> (du .= h(args...); nothing)
+    @testset "$drift, iip = $iip, $derivative, $(nameof(typeof(nlsolve))), $(nameof(typeof(autodiff)))" for
+        (drift, J, p, u2, dt, abstol) in (
+                (small, small_jac, 1.0e-10, 1.0e-10, 0.1, 1.0e-16),
+                (root, root_jac, 1.0e-10, 0.0, 0.01, 1.0e-6),
+                (decay, decay_jac, 1.0e-9, 1.0e-9, 0.1, 1.0e-14),
+            ),
+            iip in (true, false), autodiff in (AutoForwardDiff(), AutoFiniteDiff()),
+            (nlsolve, derivative) in (
+                (NLNewton(), :jac), (NLFunctional(), :jac), (NLFunctional(), :jvp), (NLFunctional(), :none),
+            )
+
+        form = iip ? in_place : identity
+        jac = (u, p, t) -> 0.75 .* J(u, p, t)
+        jvp = (v, u, p, t) -> 0.75 .* (J(u, p, t) * v)
+        kwargs = derivative === :jac ? (; jac = form(jac)) :
+            derivative === :jvp ? (; jvp = form(jvp)) : (;)
+        f1 = SDEFunction{iip}(form((u, p, t) -> 0.75 .* drift(u, p, t)), no_noise; kwargs...)
+        f2 = form((u, p, t) -> 0.25 .* drift(u, p, t))
+        u0 = [1.0, u2]
+        prob = SplitSDEProblem(SplitSDEFunction{iip}(f1, f2, no_noise), u0, (0.0, 0.1), p)
+        integrator = init(prob, ISSEM(; nlsolve, autodiff); dt, abstol, reltol = 1.0e-4)
+        step!(integrator)
+        (; delta, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 * (J(u0, p, 0.0) * drift(u0, p, 0.0))
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test integrator.stats.nreject > 0
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+        @test successful_retcode(solve!(integrator))
+    end
+end
+
+@testset "A split drift with a supplied `jac` need not accept dual numbers" begin
+    f1(u::Vector{Float64}, p, t) = -2u
+    f1(du::Vector{Float64}, u::Vector{Float64}, p, t) = (du .= -2 .* u; nothing)
+    f2(u::Vector{Float64}, p, t) = u ./ 4
+    f2(du::Vector{Float64}, u::Vector{Float64}, p, t) = (du .= u ./ 4; nothing)
+    jac(u, p, t) = [-2.0 0.0; 0.0 -2.0]
+    jac(J, u, p, t) = (J .= jac(u, p, t); nothing)
+    @testset "$(nameof(Alg)), iip = $iip, $(nameof(typeof(nlsolve)))" for
+        Alg in (ISSEM, ImplicitEM), iip in (true, false), nlsolve in NLSOLVES
+
+        f = SplitSDEFunction{iip}(SDEFunction{iip}(f1, no_noise; jac), f2, no_noise)
+        integrator = init(
+            SplitSDEProblem(f, ones(2), (0.0, 0.1)), Alg(; nlsolve);
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        @test integrator.t == 0.01
+        @test get_EEst(integrator) ≈ integrator.opts.delta * 0.01^2 / 2 * 1.75^2 / 1.001e-3 rtol = 1.0e-5
+        @test successful_retcode(solve!(integrator))
+    end
+end
+
+# A full Jacobian would grow with the square of the length.
+@testset "The drift estimate forms no matrix, split = $split, jac = $with_jac" for
+    split in (true, false), with_jac in (true, false)
+
+    f1(u, p, t) = -2 .* u
+    f2(u, p, t) = u ./ 4
+    jac(u, p, t) = Diagonal(fill(-2.0, length(u)))
+    function step_cost(n)
+        f = SDEFunction{false}(f1, no_noise; jac = with_jac ? jac : nothing)
+        prob = split ? SplitSDEProblem(SplitSDEFunction{false}(f, f2, no_noise), ones(n), (0.0, 1.0)) :
+            SDEProblem(f, ones(n), (0.0, 1.0))
+        integrator = init(
+            prob, ISSEM(nlsolve = NLFunctional()); dt = 0.01, dtmax = 0.01,
+            abstol = 1.0e-3, reltol = 0.1, save_everystep = false
+        )
+        step!(integrator)
+        step!(integrator)
+        nf = integrator.stats.nf
+        return @allocated(step!(integrator)), integrator.stats.nf - nf
+    end
+    step_cost(8)
+    (bytes, nf), (bytes2, nf2) = step_cost(512), step_cost(1024)
+    @test bytes2 < 2.5 * bytes
+    @test nf2 == nf <= 4
+end
+
 @testset "The split drift is differentiated with dual numbers in place" begin
     f1(du, u, p, t) = (du .= 0; du[1] = 10 * (1 - u[1]); nothing)
     f2(du, u, p, t) = (du[2] = -5u[2]; nothing)
@@ -145,23 +235,23 @@ end
         ISSEM(nlsolve = NLFunctional()); dt = 0.05
     )
     Jf = zeros(2)
-    StochasticDiffEqImplicit.drift_jacobian_action!(Jf, integrator, [2.0, 3.0], zeros(2))
+    StochasticDiffEqImplicit.drift_jacobian_action!(Jf, integrator, [2.0, 3.0])
     @test Jf == [-20.0, -15.0]
 end
 
-@testset "Repeated drift actions reuse their buffers" begin
+@testset "Repeated drift actions keep their inputs" begin
     square(du, u, p, t) = (du .= .-u .^ 2; nothing)
     integrator = init(
         SDEProblem{true}(square, no_noise, [1.0], (0.0, 1.0)), ISSEM(nlsolve = NLFunctional());
         dt = 0.1
     )
-    Jf, fprev, scratch = zeros(1), zeros(1), zeros(1)
+    Jf, fprev = zeros(1), zeros(1)
     for (u, action) in ((1.0, 2.0), (2.0, 16.0), (0.0, 0.0))
         integrator.uprev .= u
         square(fprev, integrator.uprev, nothing, 0.0)
         nf = integrator.stats.nf
         StochasticDiffEqImplicit.drift_jacobian_action!(
-            Jf, integrator, fprev, scratch
+            Jf, integrator, fprev
         )
         @test Jf[1] ≈ action rtol = 1.0e-6
         @test integrator.uprev == [u] && fprev == [-u^2]

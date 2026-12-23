@@ -26,16 +26,14 @@ import DiffEqBase: u_cache, du_cache
 
 import MuladdMacro: @muladd
 import SciMLBase
-import SciMLBase: SDEFunction, UDerivativeWrapper, is_diagonal_noise, has_Wfact, _vec, _reshape,
-    _unwrap_val
+import SciMLBase: is_diagonal_noise, has_Wfact, _vec, _reshape, _unwrap_val
 
-using OrdinaryDiffEqCore: current_extrapolant!, alg_autodiff,
+using OrdinaryDiffEqCore: current_extrapolant!, alg_autodiff, increment_nf!,
     isnewton, set_new_W!, get_W
 using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
     markfirststage!, NLNewton, can_smooth_est, current_jacobian
 import OrdinaryDiffEqDifferentiation
-using OrdinaryDiffEqDifferentiation: calc_J!, dolinsolve, drain_jvp_count!, jacobian,
-    JVPCache
+using OrdinaryDiffEqDifferentiation: calc_J!, dolinsolve
 
 using JumpProcesses: JumpProblem
 using LinearAlgebra: LinearAlgebra, mul!, norm

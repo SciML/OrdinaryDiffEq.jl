@@ -16,13 +16,12 @@ run_qa(
         # `@..` is owned by FastBroadcast and re-exported through DiffEqBase; FastBroadcast
         # is not a direct dependency, so it is imported from DiffEqBase by design.
         all_explicit_imports_via_owners = (; ignore = (Symbol("@.."),)),
+        # ForwardDiff documents `derivative` but does not declare it `public`.
+        all_qualified_accesses_are_public = (; ignore = (:derivative,)),
         all_explicit_imports_are_public = (;
             ignore = (
                 # OrdinaryDiffEqNonlinearSolve — owner-internal, no public alternative
                 :build_nlsolver, :markfirststage!, :nlsolve!, :nlsolvefail,
-                # OrdinaryDiffEqDifferentiation — out-of-place Jacobian and the matrix-free
-                # Jacobian operator, owner-internal
-                :jacobian, :JVPCache,
                 # `@..` (FastBroadcast macro re-exported via DiffEqBase) is not `public` there.
                 Symbol("@.."),
                 # StochasticDiffEqCore internal codegen macro (owner-internal).

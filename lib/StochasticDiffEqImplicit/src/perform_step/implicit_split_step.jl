@@ -116,7 +116,7 @@ end
     (; gtmp, gtmp2, dW_cache, nlsolver, k, dz) = cache
     (; z, tmp) = nlsolver
 
-    J = stored_drift_jacobian(integrator.f, nlsolver)
+    J = current_jacobian(nlsolver)
     alg = unwrap_alg(integrator, true)
     alg.symplectic ? a = dt / 2 : a = alg.theta * dt
     dW = integrator.W.dW
@@ -156,7 +156,7 @@ end
     # adaptivity part
     if integrator.opts.adaptive
         if J === nothing
-            drift_jacobian_action!(z, integrator, tmp, k)
+            drift_jacobian_action!(z, integrator, tmp)
         else
             if has_Wfact(f)
                 # This means the Jacobian was never computed!
@@ -165,6 +165,7 @@ end
                 calc_J!(J, integrator, nlsolver.cache)
             end
             mul!(vec(z), J, vec(tmp))
+            omits_f2(f, J) && (z .+= f2_action(integrator, tmp))
         end
         @.. k = dt * dt * z / 2
         # k is Ed
