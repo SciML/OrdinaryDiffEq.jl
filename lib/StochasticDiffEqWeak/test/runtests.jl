@@ -92,6 +92,80 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SciMLBase.successful_retcode(sol_iip_adapt)
         @test all(isfinite, sol_iip_adapt.u[end])
     end
+
+    @time @safetestset "CorrelatedWienerProcess guard for discrete-increment weak methods" begin
+        using StochasticDiffEqWeak, DiffEqNoiseProcess, SciMLBase, Random, Statistics, Test
+
+        Γ = [4.0 1.5; 1.5 1.0]
+        f!(du, u, p, t) = fill!(du, 0.0)
+        g!(du, u, p, t) = fill!(du, 1.0)
+        f_oop(u, p, t) = zeros(2)
+        g_oop(u, p, t) = ones(2)
+
+        W_corr_iip = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+        W_corr_oop = CorrelatedWienerProcess(Γ, 0.0, zeros(2), zeros(2))
+        W_cov_meta = WienerProcess!(0.0, zeros(2), zeros(2); covariance = Γ)
+        W_grid = NoiseGrid([0.0, 1.0], [zeros(2), zeros(2)], [zeros(2), zeros(2)])
+        W_wiener = WienerProcess!(0.0, zeros(2), zeros(2))
+        W_simple = SimpleWienerProcess!(0.0, zeros(2), zeros(2))
+
+        prob_corr_iip = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_corr_iip)
+        prob_corr_oop = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_corr_oop)
+        prob_wrap_corr = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = NoiseWrapper(W_corr_iip))
+        prob_cov_meta = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_cov_meta)
+        prob_grid = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_grid)
+        prob_default = SDEProblem(f!, g!, zeros(2), (0.0, 1.0))
+        prob_wiener = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_wiener)
+        prob_simple = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_simple)
+        prob_wrap_wiener = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = NoiseWrapper(W_wiener))
+
+        guarded_algs = (
+            DRI1(), DRI1NM(), RI1(), RI3(), RI5(), RI6(),
+            RDI1WM(), RDI2WM(), RDI3WM(), RDI4WM(), W2Ito1(),
+            RS1(), RS2(), PL1WM(), PL1WMA(), NON(), NON2(), IRI1(),
+        )
+        for alg in guarded_algs
+            @test alg_uses_discrete_increments(alg)
+            for prob in (prob_corr_iip, prob_corr_oop, prob_wrap_corr, prob_cov_meta, prob_grid)
+                @test !alg_compatible(prob, alg)
+                err = try
+                    solve(prob, alg; dt = 0.05, adaptive = false)
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa ErrorException
+                @test occursin("discrete two- or three-point", err.msg)
+            end
+            for prob in (prob_default, prob_wiener, prob_simple, prob_wrap_wiener)
+                @test alg_compatible(prob, alg)
+            end
+        end
+
+        comp = StochasticCompositeAlgorithm((SIEA(), DRI1()), _ -> 1)
+        @test alg_uses_discrete_increments(comp)
+        @test_throws ErrorException solve(prob_corr_iip, comp; dt = 0.05, adaptive = false)
+
+        # Representative guarded method still solves standard Wiener noise.
+        sol_wiener = solve(prob_wiener, DRI1(); dt = 0.05, adaptive = false, seed = UInt64(1))
+        @test SciMLBase.successful_retcode(sol_wiener)
+
+        # Methods that do not replace W.dW preserve the covariance Γ.
+        preserving_algs = (SIEA(), SMEA(), SIEB(), SMEB(), COM())
+        for alg in preserving_algs
+            @test !alg_uses_discrete_increments(alg)
+            @test alg_compatible(prob_corr_iip, alg)
+            rng = MersenneTwister(42)
+            us = map(1:10_000) do _
+                W = CorrelatedWienerProcess!(
+                    Γ, 0.0, zeros(2), zeros(2); rng = Xoshiro(rand(rng, UInt64))
+                )
+                prob = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W)
+                solve(prob, alg; dt = 0.1, adaptive = false).u[end]
+            end
+            @test isapprox(cov(stack(us); dims = 2), Γ; atol = 0.35)
+        end
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakConvergence1"
