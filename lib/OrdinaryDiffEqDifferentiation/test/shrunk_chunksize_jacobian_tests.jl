@@ -9,13 +9,19 @@ import OrdinaryDiffEqDifferentiation as ODD
 # preparation must be concretely typed, so that `_jacobian!` stays statically
 # dispatched (needed for `juliac --trim`).
 
+function callee_value(callee)
+    callee isa GlobalRef && return getglobal(callee.mod, callee.name)
+    # From Julia 1.14 the optimizer resolves global reads to binding partitions.
+    if isdefined(Core, :BindingPartition) && callee isa Core.BindingPartition
+        return Base.partition_restriction(callee)
+    end
+    return callee
+end
+
 function dynamic_calls(ci)
     return filter(ci.code) do st
         Meta.isexpr(st, :call) || return false
-        callee = st.args[1]
-        callee isa GlobalRef && (callee = getglobal(callee.mod, callee.name))
-        callee isa Core.SSAValue && return true
-        return !(callee isa Core.Builtin || callee isa Core.IntrinsicFunction)
+        return !(callee_value(st.args[1]) isa Core.Builtin)
     end
 end
 
