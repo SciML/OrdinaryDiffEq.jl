@@ -156,7 +156,14 @@ possible) to solve `g(z) = 0`.
   - `new_W_dt_cutoff`: relative change in `γΔt` above which `W` is refactorized.
   - `always_new`: force recomputation of `W` on every solve.
   - `check_div`: enable early divergence detection.
-  - `relax`: optional relaxation parameter in `[0, 1)` damping the Newton update.
+  - `relax`: optional damping parameter in `[0, 1)` or, for in-place problems, a
+    callable line search `search(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)` returning
+    `(step_size, merit)`. Here `ϕ` gives the scaled residual norm and `α0` is the full
+    step factor. When `merit` is a real number without a resolvable decrease below
+    `ϕ0`, or is nonfinite, the full step `α0` is used to avoid false convergence.
+    Otherwise the step selected by the search is used. Return `nothing` as the merit
+    to use the step selected by the search; convergence then uses the undamped
+    correction, and a step at roundoff scale fails if that correction exceeds `κ`.
   - `nonstructural_zeros`: policy for stored zeros in sparse Newton solves. Use
     `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
   - `predictor`: optional callable seeding each stage solve, `predictor(uprev, p, t, dt)`
