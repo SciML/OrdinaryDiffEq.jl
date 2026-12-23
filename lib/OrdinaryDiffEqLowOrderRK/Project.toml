@@ -30,7 +30,7 @@ DiffEqDevTools = {path = "../DiffEqDevTools"}
 
 [compat]
 OhMyThreads = "0.8.10"
-Polyester = "0.7"
+Polyester = "0.7.19"
 SciMLTesting = "2.8"
 Pkg = "1"
 Test = "<0.0.1, 1"
