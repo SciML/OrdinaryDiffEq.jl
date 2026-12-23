@@ -78,6 +78,27 @@ can_smooth_est(nlsolver::AbstractNLSolver) = can_smooth_est(nlsolver.cache)
 can_smooth_est(cache::AbstractNLSolverCache) = isnewton(cache)
 can_smooth_est(cache::NonlinearSolveCache) = cache.linsolve !== nothing
 
+"""
+    reset_rate_on_first_iterate(alg) -> Bool
+
+Return whether [`nlsolve!`](@ref) must not accept a Newton solve (`NLNewton`) on its first
+iterate by extrapolating the convergence rate remembered from an earlier step. Other inner
+solvers keep their behavior whatever this returns.
+
+With the default `false`, an adaptive step may stop after one iteration when the
+remembered rate `prev_θ` predicts that the iterate is within `κ`. A kept `J` can
+age while the solution turns underneath it, so on oscillatory problems the
+remembered rate can be optimistic and the accepted stage loses accuracy that
+the error estimate does not see. A method that returns `true` starts every solve
+from a rate of one: the first iterate is then accepted only through the absolute
+`ndz` test, and later iterates measure the rate themselves.
+
+`alg` is the algorithm that is stepping, with a composite algorithm resolved to
+its current member. Methods that opt in extend this function for their algorithm
+types.
+"""
+reset_rate_on_first_iterate(alg) = false
+
 is_always_new(nlsolver::AbstractNLSolver) = is_always_new(nlsolver.alg)
 check_div(nlsolver::AbstractNLSolver) = check_div(nlsolver.alg)
 check_div(alg) = isdefined(alg, :check_div) ? alg.check_div : true

@@ -234,7 +234,10 @@ function nlsolve!(
                 break
             end
         else
-            if !integrator.accept_step
+            if !integrator.accept_step || (
+                    isnewton(nlsolver) &&
+                        reset_rate_on_first_iterate(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
+                )
                 prev_θ = one(prev_θ)
             end
             θ = prev_θ

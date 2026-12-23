@@ -8,7 +8,7 @@ module ExternalNonlinearSolverClient
     using OrdinaryDiffEqNonlinearSolve:
         NLAnderson, NLFunctional, NLNewton, anderson, anderson!, build_nlsolver,
         can_smooth_est, compute_step!, du_alias_or_new, initial_η, markfirststage!,
-        nlsolve!, nlsolvefail
+        nlsolve!, nlsolvefail, reset_rate_on_first_iterate
     using OrdinaryDiffEqSDIRK: ImplicitEuler
     using SciMLBase: ODEProblem
 
@@ -66,6 +66,11 @@ const ExternalClient = ExternalNonlinearSolverClient
     @test ExternalClient.can_smooth_est(newton)
     @test ExternalClient.markfirststage!(newton) === nothing
     @test ExternalClient.isfirststage(newton)
+
+    # An algorithm opts in to rejecting the remembered rate on a first iterate; the default
+    # keeps it.
+    @test !ExternalClient.reset_rate_on_first_iterate(:unknown_algorithm)
+    @test ExternalClient.reset_rate_on_first_iterate(ExternalClient.ImplicitEuler())
 
     @test !ExternalClient.nlsolvefail(ExternalClient.FastConvergence)
     @test !ExternalClient.nlsolvefail(ExternalClient.Convergence)
