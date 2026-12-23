@@ -74,6 +74,23 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
 
+# A history update must allow Newton and DAE solvers to refresh a stale Jacobian on failure.
+# Non-Newton solvers (e.g. Rosenbrock, explicit RK) reuse their factorization and start-of-step
+# derivative across fixed-point iterations instead of recomputing J/W on every iteration.
+function _fp_repeat_step(integrator::DDEIntegrator)
+    alg = integrator.alg
+    if alg isa OrdinaryDiffEqCore.CompositeAlgorithm
+        return OrdinaryDiffEqCore._eval_index(
+            _fp_repeat_step, alg.algs, integrator.cache.current
+        )::Bool
+    end
+    return _fp_repeat_step(alg)
+end
+
+_fp_repeat_step(::OrdinaryDiffEqCore.NewtonAlgorithm) = false
+_fp_repeat_step(::OrdinaryDiffEqCore.DAEAlgorithm) = false
+_fp_repeat_step(::Any) = true
+
 function compute_step_fixedpoint!(
         fpsolver::FPSolver{
             <:Union{NLFunctional, NLAnderson},
@@ -85,8 +102,8 @@ function compute_step_fixedpoint!(
     (; cache) = fpsolver
     ode_integrator = integrator.integrator
 
-    # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    # Allow Newton/DAE solvers to refresh a stale Jacobian on failure; reuse J/W otherwise.
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, _fp_repeat_step(integrator))
 
     # compute residuals
     dz = integrator.u .- ode_integrator.u
@@ -116,8 +133,8 @@ function compute_step_fixedpoint!(
     (; dz, atmp) = cache
     ode_integrator = integrator.integrator
 
-    # A history update must allow Newton to refresh a stale Jacobian on failure.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+    # Allow Newton/DAE solvers to refresh a stale Jacobian on failure; reuse J/W otherwise.
+    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, _fp_repeat_step(integrator))
 
     # compute residuals
     @.. dz = integrator.u - ode_integrator.u

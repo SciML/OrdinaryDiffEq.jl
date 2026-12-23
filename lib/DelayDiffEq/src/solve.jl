@@ -207,6 +207,11 @@ function SciMLBase.__init(
         nothing
     end
 
+    # MethodOfSteps always maintains a dense history interpolant and copies `integrator.k`
+    # into it on every accepted step; solvers such as Rosenbrock and DP5 skip updating `k`
+    # when `opts.calck == false`. `opts.dense` still controls whether `sol.k` is stored.
+    calck = true
+
     # get states (possibly different from the ODE integrator!)
     u, uprev,
         uprev2 = u_uprev_uprev2(
@@ -232,7 +237,7 @@ function SciMLBase.__init(
     history = build_history_function(
         prob, alg, rate_prototype, reltol_internal,
         differential_vars;
-        dt, dtmin, calck = false,
+        dt, dtmin, calck = true,
         adaptive, internalnorm
     )
     f_with_history = if is_stochastic
