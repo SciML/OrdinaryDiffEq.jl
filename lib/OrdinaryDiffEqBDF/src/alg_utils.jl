@@ -12,6 +12,11 @@ alg_order(alg::FBDF) = 1 #dummy value
 
 issplit(alg::SBDF) = true
 
+# A kept `J` can age under an oscillating solution while the remembered Newton rate stays
+# small, so the first iterate of a solve is not accepted on that rate (SciML/OrdinaryDiffEq.jl#5450).
+# `FBDF` and `NordsieckBDF` keep their current behavior.
+reset_rate_on_first_iterate(::Union{ABDF2, QNDF1, QNDF2, QNDF}) = true
+
 qsteady_min_default(alg::FBDF) = 9 // 10
 
 qsteady_max_default(alg::QNDF) = 2 // 1
