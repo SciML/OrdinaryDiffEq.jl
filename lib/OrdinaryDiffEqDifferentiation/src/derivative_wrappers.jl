@@ -246,7 +246,10 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+        # A literal chunk size keeps `smaller` concretely typed, so this rare path stays
+        # statically dispatched (e.g. for `juliac --trim`). Chunk 1 is valid for any
+        # nonempty `x`; it only costs `length(x)` sweeps instead of one.
+        smaller = AutoForwardDiff(; chunksize = 1, tag = backend.tag)
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
         resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
