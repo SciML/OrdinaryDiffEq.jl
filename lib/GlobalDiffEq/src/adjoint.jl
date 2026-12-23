@@ -47,10 +47,12 @@ reproducible fixed-step schedule rather than an adaptive solve.
 """ StepGridRefinement
 
 """
-    GlobalAdjoint(alg; gtol=nothing, adjoint_alg=alg, sensealg=nothing, samples=2,
-                  rng=Random.default_rng(), scope=EndpointError,
-                  control=ToleranceRefinement, maxiters=6, safety=0.8,
-                  adjoint_abstol, adjoint_reltol)
+    GlobalAdjoint(
+        alg; gtol = nothing, adjoint_alg = alg, sensealg = nothing, samples = 2,
+        rng = Random.default_rng(), scope = EndpointError,
+        control = ToleranceRefinement, maxiters = 6, safety = 0.8,
+        adjoint_abstol, adjoint_reltol
+    )
 
 Wrap an ODE algorithm with adjoint-based global error estimation and control.
 Set the requested absolute endpoint error with the `gtol` constructor keyword:
@@ -176,6 +178,11 @@ end
 SciMLBase.allows_arbitrary_number_types(::GlobalAdjoint) = false
 SciMLBase.allowscomplex(::GlobalAdjoint) = false
 SciMLBase.isautodifferentiable(::GlobalAdjoint) = false
+# As for GlobalErrorEstimation: without these traits, an implicit inner solver (needed for
+# a DAE) finds no dual signature in the wrapper of `f`.
+SciMLBase.forwarddiffs_model(alg::GlobalAdjoint) = SciMLBase.forwarddiffs_model(alg.alg)
+SciMLBase.forwarddiffs_model_time(alg::GlobalAdjoint) = SciMLBase.forwarddiffs_model_time(alg.alg)
+SciMLBase.forwarddiff_chunksize(alg::GlobalAdjoint) = SciMLBase.forwarddiff_chunksize(alg.alg)
 SciMLBase.has_global_error(::GlobalAdjoint) = true
 
 function _validate_adjoint_problem(prob)
@@ -301,7 +308,7 @@ const _DENSE_SOLVE_KWARGS = (;
 )
 
 """
-    adjoint_error_estimate(prob, alg::GlobalAdjoint; abstol=1e-6, reltol=1e-3, kwargs...)
+    adjoint_error_estimate(prob, alg::GlobalAdjoint; abstol = 1.0e-6, reltol = 1.0e-3, kwargs...)
 
 Solve an ODE problem and estimate the 2-norm of its global error at the final
 time. The estimate evaluates the dense interpolation defect and projects it
