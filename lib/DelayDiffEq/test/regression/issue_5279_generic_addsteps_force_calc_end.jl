@@ -1,4 +1,6 @@
 using Test, DelayDiffEq, OrdinaryDiffEqLowStorageRK, OrdinaryDiffEqSSPRK, OrdinaryDiffEqVerner
+using OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqNonlinearSolve: NLNewton
 using SciMLBase: ReturnCode
 
 @testset "Generic _ode_addsteps! refreshes end slope during DDE fixed-point steps" begin
@@ -40,4 +42,22 @@ using SciMLBase: ReturnCode
         @test sol_l_iip.retcode == ReturnCode.Success
         @test maximum(abs(sol_l_iip(t)[1] - (1.0 + t)) for t in 0:0.05:2.0) < 1.0e-10
     end
+end
+
+@testset "SDIRK2 MethodOfSteps keeps in-place and scalar interpolants aligned" begin
+    f_ip!(du, u, h, p, t) = (du[1] = -h(p, t - 1; idxs = 1); nothing)
+    f_scalar(u, h, p, t) = -h(p, t - 1)
+    h_ip(p, t; idxs = 1) = 0.0
+    h_scalar(p, t) = 0.0
+    prob_ip = DDEProblem(f_ip!, [1.0], h_ip, (0.0, 10.0); constant_lags = [1.0])
+    prob_scalar = DDEProblem(f_scalar, 1.0, h_scalar, (0.0, 10.0); constant_lags = [1.0])
+    alg = MethodOfSteps(SDIRK2(nlsolve = NLNewton(fast_convergence_cutoff = 0)))
+    sol_ip = solve(prob_ip, alg; dt = 0.1)
+    sol_scalar = solve(prob_scalar, alg; dt = 0.1)
+    ts = 0:0.1:10
+    @test sol_ip.retcode == ReturnCode.Success
+    @test sol_scalar.retcode == ReturnCode.Success
+    @test sol_ip(ts, idxs = 1) ≈ sol_scalar(ts)
+    @test sol_ip.t ≈ sol_scalar.t
+    @test sol_ip[1, :] ≈ sol_scalar.u
 end
