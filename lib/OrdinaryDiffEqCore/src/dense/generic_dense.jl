@@ -758,8 +758,8 @@ end
 function _evaluate_interpolant(
         f::F, Θ, dt, timeseries, i₋, i₊,
         cache, idxs,
-        ::Type{deriv}, ks, ts, p, differential_vars
-    ) where {F, deriv}
+        deriv, ks, ts, p, differential_vars
+    ) where {F}
     # Linear fallback when the per-step k storage is empty (e.g. SDE/SDDE
     # solutions that reuse OrdinaryDiffEqCore.InterpolationData but never
     # populate ks). Without this, ks[i₊] throws a BoundsError before we
@@ -781,8 +781,8 @@ end
 function evaluate_composite_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
         caches::Tuple{C1, C2, Vararg}, idxs,
-        ::Type{deriv}, ks, ts, p, cacheid, differential_vars
-    ) where {F, C1, C2, deriv}
+        deriv, ks, ts, p, cacheid, differential_vars
+    ) where {F, C1, C2}
     if (cacheid -= 1) != 0
         return evaluate_composite_cache(
             f, Θ, dt, timeseries, i₋, i₊, Base.tail(caches),
@@ -799,8 +799,8 @@ end
 function evaluate_composite_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
         caches::Tuple{C}, idxs,
-        ::Type{deriv}, ks, ts, p, _, differential_vars
-    ) where {F, C, deriv}
+        deriv, ks, ts, p, _, differential_vars
+    ) where {F, C}
     return _evaluate_interpolant(
         f, Θ, dt, timeseries, i₋, i₊,
         only(caches), idxs,
@@ -810,8 +810,8 @@ end
 
 function evaluate_default_cache(
         f::F, Θ, dt, timeseries, i₋, i₊,
-        cache::DefaultCache, idxs, ::Type{deriv}, ks, ts, p, cacheid, differential_vars
-    ) where {F, deriv}
+        cache::DefaultCache, idxs, deriv, ks, ts, p, cacheid, differential_vars
+    ) where {F}
     if cacheid == 1
         return _evaluate_interpolant(
             f, Θ, dt, timeseries, i₋, i₊,
@@ -845,6 +845,8 @@ function evaluate_default_cache(
     end
 end
 
+# Single-algorithm caches specialize on `deriv`, so interpolating at many times has no
+# dynamic dispatch per time point.
 function evaluate_interpolant(
         f::F, Θ, dt, timeseries, i₋, i₊, cache, idxs,
         ::Type{deriv}, ks, ts, id, p, differential_vars
@@ -861,20 +863,42 @@ function evaluate_interpolant(
         # never populate ks; fall back to linear interpolation in that case
         # to avoid a BoundsError when accessing ks[i₊] below.
         return linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
+    else
+        _ode_addsteps!(
+            ks[i₊], ts[i₋], timeseries[i₋], timeseries[i₊], dt, f, p,
+            cache
+        ) # update the kcurrent
+        return ode_interpolant(
+            Θ, dt, timeseries[i₋], timeseries[i₊], ks[i₊],
+            cache, idxs, deriv, differential_vars
+        )
+    end
+end
+
+# Composite and default caches deliberately do not specialize on `deriv`: that would compile
+# the interpolant of every sub-cache on the first call, including algorithms never used.
+function evaluate_interpolant(
+        f::F, Θ, dt, timeseries, i₋, i₊, cache::Union{CompositeCache, DefaultCache}, idxs,
+        deriv::Type, ks, ts, id, p, differential_vars
+    ) where {F}
+    if i₋ == i₊ && deriv === Val{0}
+        return linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
+    elseif isdiscretecache(cache)
+        return ode_interpolant(
+            Θ, dt, timeseries[i₋], timeseries[i₊], 0, cache, idxs,
+            deriv, differential_vars
+        )
+    elseif !id.dense || isempty(ks)
+        return linear_interpolant(Θ, dt, timeseries[i₋], timeseries[i₊], idxs, deriv)
     elseif cache isa CompositeCache
         return evaluate_composite_cache(
             f, Θ, dt, timeseries, i₋, i₊, cache.caches, idxs,
             deriv, ks, ts, p, id.alg_choice[i₊], differential_vars
         )
-    elseif cache isa DefaultCache
+    else
         return evaluate_default_cache(
             f, Θ, dt, timeseries, i₋, i₊, cache, idxs,
             deriv, ks, ts, p, id.alg_choice[i₊], differential_vars
-        )
-    else
-        return _evaluate_interpolant(
-            f, Θ, dt, timeseries, i₋, i₊,
-            cache, idxs, deriv, ks, ts, p, differential_vars
         )
     end
 end
