@@ -81,7 +81,7 @@ function save_idxsinitialize(
     error("This algorithm does not have an initialization function")
 end
 
-function loopheader!(integrator)
+function loopheader!(integrator, step_completed = true)
     # Apply right after iterators / callbacks
 
     # Manual derivative_discontinuity! (any iter, including after the first step)
@@ -89,13 +89,20 @@ function loopheader!(integrator)
     # committed into uprev (#3932). Callbacks already call initialize_dae! via
     # reeval_internals_due_to_modification! and leave reeval_fsal=true; skip
     # those so we do not double-init.
-    if integrator.derivative_discontinuity && !integrator.reeval_fsal
+    if step_completed && integrator.derivative_discontinuity && !integrator.reeval_fsal
         on_derivative_discontinuity_at_init!(integrator)
     end
 
     # Accept or reject the step
     accepted = false
-    if integrator.iter > 0
+    if !step_completed
+        if integrator.accept_step
+            apply_step!(integrator, false)
+            accepted = true
+        else
+            handle_step_rejection!(integrator)
+        end
+    elseif integrator.iter > 0
         if (!integrator.force_stepfail) &&
                 (
                 !integrator.opts.adaptive || integrator.accept_step ||
@@ -176,8 +183,14 @@ size (if allowed), refresh the FSAL derivative, shorten `dt` to the next `tstop`
 and accept any noise process. Called by the integrator loop after a step is
 accepted.
 """
-function apply_step!(integrator)
-    update_uprev!(integrator)
+function apply_step!(integrator, step_completed = true)
+    # Downstream packages specialize the one-argument `update_uprev!` and `update_fsal!`.
+    # A clock-only advance computes no new state, so it keeps the extrapolation history.
+    if step_completed || !alg_extrapolates(integrator.alg)
+        update_uprev!(integrator)
+    else
+        copy_to_uprev!(integrator)
+    end
 
     #Update dt if adaptive or if fixed and the dt is allowed to change
     if integrator.opts.adaptive || integrator.dtchangeable
@@ -187,7 +200,11 @@ function apply_step!(integrator)
     end
     _set_dt_before_tstop!(integrator, integrator.dt)
 
-    update_fsal!(integrator)
+    if step_completed
+        update_fsal!(integrator)
+    else
+        update_fsal!(integrator, false)
+    end
 
     # Shorten dt to hit the next tstop after update_fsal!, which for DDEs calls
     # handle_discontinuities! using integrator.dt to track propagated discontinuities
@@ -220,7 +237,7 @@ end
     return nothing
 end
 
-function update_fsal!(integrator)
+function update_fsal!(integrator, step_completed = true)
     if has_discontinuity(integrator) &&
             first_discontinuity(integrator) == integrator.tdir * integrator.t
         handle_discontinuities!(integrator)
@@ -235,7 +252,7 @@ function update_fsal!(integrator)
                     !integrator.opts.adaptive
             )
             reset_fsal!(integrator)
-        else # Do not reeval_fsal, instead copyto! over
+        elseif step_completed
             if isinplace(integrator.sol.prob)
                 recursivecopy!(integrator.fsalfirst, integrator.fsallast)
             else
@@ -255,6 +272,99 @@ whether to stop.
 """
 function last_step_failed(integrator::ODEIntegrator)
     return integrator.last_stepfail && !integrator.opts.adaptive
+end
+
+"""
+    mark_singular_stepfail!(integrator)
+
+Record that the current step attempt failed due to a singular matrix, Jacobian,
+or matrix pencil so `SciMLBase.check_error` can surface `ReturnCode.Singular` if
+step shrinkage or retry cannot recover.
+"""
+mark_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = true; nothing)
+mark_singular_stepfail!(integrator) = nothing
+
+"""
+    clear_singular_stepfail!(integrator)
+
+Reset the per-attempt `singular_stepfail` flag on `integrator` before starting a
+new step or fresh-Jacobian retry.
+"""
+clear_singular_stepfail!(integrator::ODEIntegrator) = (integrator.singular_stepfail = false; nothing)
+clear_singular_stepfail!(integrator) = nothing
+
+"""
+    _step_reciprocal_overflows(dt) -> Bool
+
+Check whether a finite floating-point step scale has a nonfinite reciprocal in
+its underlying numeric type.
+"""
+@inline function _step_reciprocal_overflows(dt)
+    dt_val = constvalue(dt)
+    T = typeof(real(one(dt_val)))
+    return T <: AbstractFloat && isfinite(dt_val) && !isfinite(inv(dt_val))
+end
+
+"""
+    _singular_retry_overflows(dt, cache) -> Bool
+
+Check whether the proposed retry would overflow the time coefficients in an
+implicit solve. Solver caches can specialize this for the scales used to form
+the iteration matrix and evaluate the stages.
+"""
+function _singular_retry_overflows(dt, cache)
+    if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
+        return _singular_retry_overflows(dt, cache.nlsolver)
+    end
+    if hasfield(typeof(cache), :nlsolvers) && cache.nlsolvers isa AbstractVector{<:AbstractNLSolver}
+        return any(solver -> _singular_retry_overflows(dt, solver), cache.nlsolvers)
+    end
+    return _step_reciprocal_overflows(dt)
+end
+
+function _singular_retry_cannot_advance(integrator)
+    (; dt, cache) = integrator
+    dt_val = constvalue(dt)
+    isfinite(dt_val) || return false
+    # A proposal that rounds to the current time can still let the controller grow the step.
+    iszero(dt_val) && return true
+    active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
+    return _singular_retry_overflows(dt_val, active_cache)
+end
+
+function SciMLBase.check_error(integrator::ODEIntegrator)
+    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
+        return integrator.sol.retcode
+    end
+    step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
+    if integrator.singular_stepfail && !step_accepted &&
+            integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
+        SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
+        return ReturnCode.Singular
+    end
+    code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
+    if integrator.singular_stepfail && !step_accepted &&
+            code in (ReturnCode.DtLessThanMin, ReturnCode.Unstable, ReturnCode.ConvergenceFailure)
+        return ReturnCode.Singular
+    end
+    return code
+end
+
+@inline function SciMLBase.report_integrator_failure(
+        integrator::ODEIntegrator, reason::Val{failure}
+    ) where {failure}
+    if integrator.singular_stepfail && !integrator.accept_step &&
+            failure in (:dt_min_unstable, :dt_epsilon, :newton_convergence)
+        @SciMLMessage(
+            () -> "A singular matrix prevented a solver step at t=$(integrator.t).",
+            integrator.opts.verbose, failure
+        )
+        return nothing
+    end
+    return invoke(
+        SciMLBase.report_integrator_failure, Tuple{SciMLBase.DEIntegrator, typeof(reason)},
+        integrator, reason
+    )
 end
 
 # Accessor functions for tstop flag fields with fallbacks for non-ODE integrators
@@ -446,13 +556,43 @@ function fix_representable_dt!(integrator)
 end
 
 function handle_tstop_step!(integrator)
-    return if integrator.t isa AbstractFloat && abs(integrator.dt) < eps(abs(integrator.t)) &&
+    if integrator.t isa AbstractFloat && abs(integrator.dt) < eps(abs(integrator.t)) &&
             !uses_representable_step(integrator, integrator.alg)
-        # Skip perform_step! entirely for tiny dt
-        integrator.accept_step = true
-    else
-        perform_step!(integrator, integrator.cache)
+        return false
     end
+    perform_step!(integrator, integrator.cache)
+    return true
+end
+
+"""
+    OrdinaryDiffEqCore.save_discrete_state!(sys, integrator, i, finalizing)
+
+Record metadata for a system's discrete parameter history. Extend this method
+for the symbolic index provider `sys`. The default does nothing.
+
+The solver calls this hook after each state appended by `savevalues!` or endpoint
+saving, when discrete saving is enabled and a collection exists. This includes
+repeated saves at a single time. The index `i` identifies that saved state.
+When `reinit!` keeps the trajectory, the solver also calls this hook with
+`i = nothing` before restarting callbacks. This marks a continuation even
+if the preceding solve had no finalizer or was still in progress.
+For an ODEIntegrator, `finalizing` is true
+during finalization, including the automatic endpoint save. A continuation
+at the same time starts with `finalizing` false. The initial solution buffer is
+constructed separately. For an interpolated save, the saved time `integrator.sol.t[i]` can
+differ from `integrator.t`. The integrator contains the live parameters, which
+may change again before the next discrete sample. Copy any values you retain.
+Do not modify the integrator or issue more saves from this hook.
+"""
+save_discrete_state!(sys, integrator, i, finalizing) = nothing
+
+@inline function record_discrete_state!(integrator, i = integrator.saveiter)
+    sol = integrator.sol
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
+    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return nothing
+    finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
+    save_discrete_state!(SciMLBase.get_root_indp(sol.prob), integrator, i, finalizing)
+    return nothing
 end
 
 # Want to extend savevalues! for DDEIntegrator
@@ -504,6 +644,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
                 )
             end
         end
+        record_discrete_state!(integrator)
     end
     if force_save || (
             integrator.opts.save_everystep &&
@@ -531,6 +672,7 @@ function _savevalues!(integrator, force_save, reduce_size)::Tuple{Bool, Bool}
                 integrator.cache.current
             )
         end
+        record_discrete_state!(integrator)
     end
     post_savevalues!(integrator, reduce_size)
     return saved, savedexactly
@@ -665,11 +807,11 @@ function final_progress(integrator)
     )
 end
 
-@inline _get_active_saveat(integrator::ODEIntegrator) = integrator.saveat_active
-@inline _get_active_saveat(integrator) = integrator.opts.saveat_cache
-function _saveat_admits_endpoint(saveat, t)::Bool
-    return saveat isa Number || t ∈ saveat || isempty(saveat)
-end
+# Whether the final time is saved wherever the solve stops. A schedule of times does not ask for
+# that: a scheduled time which the solve reaches is saved by `savevalues!`.
+_saveat_allows_endpoint(saveat) = saveat isa Number || isempty(saveat)
+_endpoint_allowed(integrator::ODEIntegrator) = integrator.saveat_allows_endpoint
+_endpoint_allowed(integrator) = _saveat_allows_endpoint(integrator.opts.saveat_cache)
 
 function solution_endpoint_match_cur_integrator!(integrator)
     return if integrator.opts.save_end &&
@@ -678,7 +820,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.sol.t[integrator.saveiter] != integrator.t &&
                 (
                 (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    _saveat_admits_endpoint(_get_active_saveat(integrator), integrator.t) ||
+                    _endpoint_allowed(integrator) ||
                     integrator.t == _get_tspan_end(integrator)
             )
         )
@@ -715,6 +857,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.cache.current
             )
         end
+        record_discrete_state!(integrator)
         finalize_endpoint!(integrator)
     end
 end
@@ -723,6 +866,44 @@ end
 function finalize_endpoint!(integrator)
     return if !isdefined(integrator.opts, :save_discretes) || integrator.opts.save_discretes
         SciMLBase.save_final_discretes!(integrator, integrator.opts.callback)
+    end
+end
+
+"""
+    commit_step!(integrator, cache) -> Nothing
+
+Record an accepted numerical step in the cache history. The integrator calls
+this once after each completed numerical attempt that it accepts, while
+`integrator.dt` still holds the accepted length. This includes successful fixed
+steps and adaptive steps accepted by the `force_dtmin` override. Multistep
+methods can specialize this hook to keep trial state separate from accepted
+history. The default leaves the cache untouched.
+"""
+commit_step!(integrator, cache) = nothing
+
+function commit_step!(integrator, cache::CompositeCache)
+    return if cache.current == 1
+        commit_step!(integrator, @inbounds(cache.caches[1]))
+    elseif cache.current == 2
+        commit_step!(integrator, @inbounds(cache.caches[2]))
+    else
+        commit_step!(integrator, @inbounds(cache.caches[cache.current]))
+    end
+end
+
+function commit_step!(integrator, cache::DefaultCache)
+    return if cache.current == 1
+        commit_step!(integrator, @inbounds(cache.cache1))
+    elseif cache.current == 2
+        commit_step!(integrator, @inbounds(cache.cache2))
+    elseif cache.current == 3
+        commit_step!(integrator, @inbounds(cache.cache3))
+    elseif cache.current == 4
+        commit_step!(integrator, @inbounds(cache.cache4))
+    elseif cache.current == 5
+        commit_step!(integrator, @inbounds(cache.cache5))
+    elseif cache.current == 6
+        commit_step!(integrator, @inbounds(cache.cache6))
     end
 end
 
@@ -743,11 +924,34 @@ before returning from `perform_step!`.
 """
 @inline finalize_step!(integrator, cache, accepted) = nothing
 
-function _loopfooter!(integrator)
+function _loopfooter!(integrator, step_completed = true)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
     ttmp = integrator.t + integrator.dt
-    if integrator.force_stepfail
+    if !step_completed
+        # The loop header reserves an iteration for the numerical attempt.
+        integrator.iter -= 1
+        if integrator.opts.adaptive
+            integrator.isout = integrator.opts.isoutofdomain(
+                integrator.u, integrator.p, _get_tstop_target(integrator)
+            )
+            integrator.accept_step = !integrator.isout ||
+                (
+                integrator.opts.force_dtmin &&
+                    abs(integrator.dt) <= timedepentdtmin(integrator)
+            )
+        else
+            integrator.accept_step = true
+        end
+        if integrator.accept_step
+            integrator.tprev = integrator.t
+            integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
+            integrator.dtpropose = integrator.dt_before_tstop
+            handle_callbacks!(integrator)
+        else
+            increment_reject!(integrator.stats)
+        end
+    elseif integrator.force_stepfail
         if integrator.opts.adaptive
             handle_force_stepfail!(integrator)
         elseif integrator.last_stepfail
@@ -772,6 +976,7 @@ function _loopfooter!(integrator)
         finalize_step!(integrator, integrator.cache, integrator.accept_step)
         if integrator.accept_step # Accept
             increment_accept!(integrator.stats)
+            commit_step!(integrator, integrator.cache)
             apply_solve_step_limiter!(integrator, ttmp)
             integrator.last_stepfail = false
             integrator.tprev = integrator.t
@@ -800,6 +1005,7 @@ function _loopfooter!(integrator)
     elseif !integrator.opts.adaptive #Not adaptive
         finalize_step!(integrator, integrator.cache, true)
         increment_accept!(integrator.stats)
+        commit_step!(integrator, integrator.cache)
         apply_solve_step_limiter!(integrator, ttmp)
         integrator.tprev = integrator.t
         integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
@@ -974,7 +1180,7 @@ function instability_jacobian(integrator)
     jac isa Number && return jac
     jac isa AbstractMatrix || return nothing
     # device-backed J is not worth fetching
-    return ArrayInterface.fast_scalar_indexing(jac) ? jac : nothing
+    return ArrayInterface.fast_scalar_indexing(jac) && !_device_sparse(jac) ? jac : nothing
 end
 
 # Jacobian entries worth reporting, plus the rows and columns they touch
@@ -1179,13 +1385,20 @@ function SciMLBase.log_numerical_instability(integrator::ODEIntegrator; jacobian
     return diagnostic
 end
 
+"""
+    step_end_time(integrator, proposed_time)
+
+Return the exact target when the current step is set to land on a time stop,
+or `proposed_time` otherwise. Endpoint stages can call this without consuming the stop.
+"""
+function step_end_time(integrator, proposed_time)
+    return _get_next_step_tstop(integrator) ? _get_tstop_target(integrator) : proposed_time
+end
+
 function fixed_t_for_tstop_error!(integrator, ttmp)
-    if _get_next_step_tstop(integrator)
-        _set_tstop_flag!(integrator, false)
-        return _get_tstop_target(integrator)
-    else
-        return ttmp
-    end
+    tend = step_end_time(integrator, ttmp)
+    _set_tstop_flag!(integrator, false)
+    return tend
 end
 
 # Type-stable check: did the callback that fired have maybe_discontinuity = true?
@@ -1320,6 +1533,10 @@ function update_uprev!(integrator)
             integrator.uprev2 = integrator.uprev
         end
     end
+    return copy_to_uprev!(integrator)
+end
+
+function copy_to_uprev!(integrator)
     if isinplace(integrator.sol.prob)
         recursivecopy!(integrator.uprev, integrator.u)
         if integrator.alg isa DAEAlgorithm
