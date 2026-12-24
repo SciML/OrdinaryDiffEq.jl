@@ -20,22 +20,23 @@ const _FAMILY_TAGS = Set(
     [
         :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
         :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :euler_maruyama, :implicit_sde, :milstein, :partitioned, :rk, :rkn, :rosenbrock,
+        :sdc, :sdirk, :sra, :sri, :srock, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :weak_srk,
     ]
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :diagonal_only, :explicit, :fixed_step, :implicit, :split, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :stochasticdiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
         :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -845,6 +846,8 @@ function WorkPrecisionSet(
     )
 end
 
+_dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
+
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
         appxsol_setup, timeseries_errors, dense_errors, kwargs
@@ -885,7 +888,7 @@ function _calculate_error!(
     sol = solve(
         _prob, setups[1][:alg];
         kwargs..., filtered_setup..., abstol = _abstols[1],
-        reltol = _reltols[1], dt = _dts[1],
+        reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
     )
@@ -899,7 +902,7 @@ function _calculate_error!(
         sol = solve(
             _prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[j],
-            reltol = _reltols[j], dt = _dts[j],
+            reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
         )
@@ -985,7 +988,7 @@ function WorkPrecisionSet(
         _sol = solve(
             prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[k][1],
-            reltol = _reltols[k][1], dt = _dts[k][1],
+            reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
         )
@@ -998,7 +1001,7 @@ function WorkPrecisionSet(
                     prob, setups[k][:alg];
                     kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
-                    reltol = _reltols[k][j], dt = _dts[k][j],
+                    reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false
                 )
@@ -1030,6 +1033,21 @@ function WorkPrecisionSet(
         numruns_error,
         error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
     )
+end
+
+function _ensemble_weak_final_error(samples, expected_value)
+    if any(
+            s -> s isa SciMLBase.AbstractSciMLSolution &&
+                !SciMLBase.successful_retcode(s),
+            samples,
+        )
+        return NaN
+    end
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
 end
 
 function WorkPrecisionSet(
@@ -1069,7 +1087,7 @@ function WorkPrecisionSet(
                 filtered_setup...,
                 abstol = _abstols[k][j],
                 reltol = _reltols[k][j],
-                dt = _dts[k][j],
+                _dt_kwargs(setups[k], _dts[k], j)...,
                 timeseries_errors = false,
                 dense_errors = false,
                 trajectories = Int(trajectories), kwargs...
@@ -1084,12 +1102,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -1138,7 +1151,7 @@ function WorkPrecisionSet(
             filtered_setup...,
             abstol = _abstols[k][1],
             reltol = _reltols[k][1],
-            dt = _dts[k][1],
+            _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false,
             trajectories = Int(trajectories), kwargs...
@@ -1153,7 +1166,7 @@ function WorkPrecisionSet(
                     filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j],
-                    dt = _dts[k][j],
+                    _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false,
                     trajectories = Int(trajectories),

@@ -390,6 +390,11 @@ function _detect_providers(env::Module)
     (isdefined(env, :DASKR) || isdefined(env, :daskr)) && push!(providers, :daskr)
     (isdefined(env, :DASSL) || isdefined(env, :dassl)) && push!(providers, :dassl)
     (isdefined(env, :DelayDiffEq) || isdefined(env, :MethodOfSteps)) && push!(providers, :delaydiffeq)
+    (
+        isdefined(env, :StochasticDiffEq) || isdefined(env, :StochasticDiffEqCore) ||
+            isdefined(env, :EM) || isdefined(env, :SRIW1) ||
+            isdefined(env, :ImplicitEM) || isdefined(env, :SROCK1) || isdefined(env, :DRI1)
+    ) && push!(providers, :stochasticdiffeq)
     (isdefined(env, :LSODA) || isdefined(env, :lsoda)) && push!(providers, :lsoda)
     (isdefined(env, :IRKGaussLegendre) || isdefined(env, :IRKGL16)) && push!(providers, :irkgl)
     return providers
@@ -442,9 +447,10 @@ function benchmark_context(
         dense_output::Bool = (:dense in profile.outputs || :dense_output in profile.outputs),
         accuracy_regime::Symbol = isempty(profile.accuracies) ? :standard : first(profile.accuracies),
     )
-    f = prob.f
-    state_dim = length(prob.u0)
-    iip = SciMLBase.isinplace(prob)
+    base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
+    f = base_prob.f
+    state_dim = length(base_prob.u0)
+    iip = SciMLBase.isinplace(base_prob)
     analytic = SciMLBase.has_analytic(f)
     has_jac = hasproperty(f, :jac) && f.jac !== nothing
     has_mm = hasproperty(f, :mass_matrix) && !_is_identity_mass_matrix(f.mass_matrix)
@@ -465,7 +471,7 @@ function benchmark_context(
     else
         :operator
     end
-    has_cb = hasproperty(prob, :kwargs) && haskey(prob.kwargs, :callback)
+    has_cb = hasproperty(base_prob, :kwargs) && haskey(base_prob.kwargs, :callback)
     jac_struct = if hasproperty(f, :jac_prototype) && f.jac_prototype !== nothing
         nameof(typeof(f.jac_prototype)) == :SparseMatrixCSC ? :sparse : :structured
     else
@@ -608,10 +614,11 @@ Fully expanded, inspectable benchmark execution plan produced by [`benchmark_pla
 Inspect `plan` (or `show(plan)`) before running [`execute_plan`](@ref) to review all
 lanes, included/skipped configurations, budgets, and plot views.
 
-The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata,
-problem context (`state_dim`, `isinplace`, `has_static_variant`), execution `budget`
-(`numruns`, `maxiters`, `timeout`), lane names, tolerances and error estimates, and each
-setup's ID, name, and tags. Algorithm objects and solver keyword values are omitted.
+The `fingerprint` field is a SHA-256 digest covering the problem name, profile metadata
+(including the shape and values of `expected_value` on SDE profiles), problem context
+(`state_dim`, `isinplace`, `has_static_variant`), execution `budget` (`numruns`, `maxiters`,
+`timeout`), lane names, tolerances and error estimates, and each setup's ID, name, and tags.
+Algorithm objects and solver keyword values are omitted.
 """
 struct BenchmarkPlan
     problem_name::String
@@ -699,23 +706,32 @@ const _LANE_LABELS = Dict{Symbol, String}(
     :endpoint => "Endpoint",
     :dense_output => "Dense Output",
     :autodiff_variants => "AutoDiff Variants",
+    :strong => "Strong Error",
+    :weak => "Weak Error",
 )
 
 const _FAMILY_LABELS = Dict{Symbol, String}(
     :adams => "Adams",
     :bdf => "BDF",
+    :euler_maruyama => "Euler-Maruyama",
     :explicit_rk => "Explicit RK",
     :exponential => "Exponential",
     :extrapolation => "Extrapolation",
     :firk => "FIRK",
     :implicit_rk => "Implicit RK",
+    :implicit_sde => "Implicit SDE",
+    :milstein => "Milstein",
     :multistep => "Multistep",
     :rosenbrock => "Rosenbrock",
     :sdc => "SDC",
     :sdirk => "SDIRK",
+    :sra => "SRA",
+    :sri => "SRI",
+    :srock => "SROCK",
     :ssprk => "SSPRK",
     :stabilized_rk => "Stabilized RK",
     :symplectic => "Symplectic",
+    :weak_srk => "Weak SRK",
 )
 
 _lane_label(lane::Symbol) = get(_LANE_LABELS, lane, titlecase(replace(string(lane), "_" => " ")))
@@ -883,6 +899,31 @@ function _build_plot_plan(
     return PlotPlan(specs)
 end
 
+function _fingerprint_expected_value(io::IO, val)
+    if val === nothing
+        print(io, "nothing")
+    elseif val isa Number
+        print(io, typeof(val), ":", repr(val))
+    elseif val isa AbstractArray
+        print(io, typeof(val), ":", size(val), ":[")
+        for (idx, x) in enumerate(val)
+            idx > 1 && print(io, ",")
+            _fingerprint_expected_value(io, x)
+        end
+        print(io, "]")
+    elseif val isa Tuple
+        print(io, "Tuple:(")
+        for (idx, x) in enumerate(val)
+            idx > 1 && print(io, ",")
+            _fingerprint_expected_value(io, x)
+        end
+        print(io, ")")
+    else
+        print(io, typeof(val), ":", repr(val))
+    end
+    return nothing
+end
+
 function _plan_fingerprint(
         problem_name::String,
         profile::AbstractBenchmarkProfile,
@@ -906,6 +947,21 @@ function _plan_fingerprint(
             io, "dae=mm=", profile.include_mass_matrix,
             "|res=", profile.include_dae_residual,
             "|paired=", has_dae_prob,
+        )
+    elseif profile isa NonstiffSDE || profile isa StiffSDE
+        println(
+            io, "sde=noise_type=", profile.noise_type,
+            "|error_mode=", profile.error_mode,
+            "|interpretation=", profile.interpretation,
+            "|include_fixed_step=", profile.include_fixed_step,
+            "|dts=", profile.dts,
+            "|test_dt=", profile.test_dt,
+            "|has_appxsol_setup=", profile.appxsol_setup !== nothing,
+            "|expected_value=", sprint(_fingerprint_expected_value, profile.expected_value),
+            "|numruns_error=", profile.numruns_error,
+            "|trajectories=", profile.trajectories,
+            "|parallel_type=", profile.parallel_type,
+            profile isa StiffSDE ? "|include_explicit=$(profile.include_explicit)" : "",
         )
     end
     println(io, "dim=", ctx.state_dim, "|iip=", ctx.isinplace, "|static=", ctx.has_static_variant, "|dae_prob=", has_dae_prob)
@@ -1114,6 +1170,7 @@ function benchmark_plan(
             push!(candidate_entries, (spec, ctx, prob, nothing, Symbol[]))
         end
     end
+    filter!(entry -> !_is_sde_spec(first(entry)), candidate_entries)
 
     exclude_set = Set{Symbol}(profile.exclude)
     exclude !== nothing && union!(exclude_set, exclude)

@@ -71,9 +71,11 @@ end
 end
 
 @testset "unsupported mass matrix is rejected" begin
-    fm = ODEFunction((du, u, p, t) -> (du .= -u); mass_matrix = Diagonal([1.0, 2.0, 3.0]))
+    fm = ODEFunction((du, u, p, t) -> (du .= -u); mass_matrix = [1.0 0.1 0.0; 0.0 2.0 0.0; 0.0 0.0 3.0])
     mprob = ODEProblem(fm, ones(3), (0.0, 1.0))
-    @test_throws ArgumentError solve(mprob, NordsieckBDF(linsolve = LHLFactorization()))
+    alg = NordsieckBDF(linsolve = LHLFactorization())
+    @test_throws ArgumentError solve(mprob, alg)
+    @test_throws "Matrix{Float64}" solve(mprob, alg)
 end
 
 @testset "DAE Wfact_t gets a writable Newton matrix" begin
@@ -135,7 +137,7 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
     c = integ.cache.nlsolver.cache
-    @test c.W.J !== c.J
+    @test (c.W.J === c.J) == ODEDiff._lhl_diagonal_mass()
     @test c.J == [-1.0 0.0; 1.0 -1.0]
     @test c.W * ones(2) ≈ [-1 - c.W_γdt, 0.0]
 end
@@ -182,7 +184,8 @@ end
         J[diagind(J)] .= 1 + cj
         return nothing
     end
-    f = DAEFunction(f!; jac = jac!, jac_prototype = zeros(BigFloat, 2, 2))
+    proto = Matrix{BigFloat}(undef, 2, 2)
+    f = DAEFunction(f!; jac = jac!, jac_prototype = proto)
     prob = DAEProblem(
         f, -ones(BigFloat, 2), ones(BigFloat, 2), (0.0, 0.05);
         differential_vars = trues(2)
@@ -193,4 +196,81 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ fill(exp(-0.05), 2) atol = 2.0e-6
+    @test !isassigned(proto, 1)
+end
+
+@testset "diagonal and index-1 mass matrices with LHL" begin
+    supports_diagonal = isdefined(LinearSolve, :supports_diagonal_mass_matrix) &&
+        LinearSolve.supports_diagonal_mass_matrix(LHLFactorization())
+    for m in (2.0, 0.0)
+        M = Diagonal([3.0, m])
+        A = [-3.0 0.0; 1.0 -1.0 - m]
+        f! = (du, u, p, t) -> mul!(du, A, u)
+        prob = ODEProblem(ODEFunction(f!; mass_matrix = M), ones(2), (0.0, 1.0))
+        alg = FBDF(linsolve = LHLFactorization())
+        if supports_diagonal
+            sol = solve(prob, alg; dt = 1.0e-5, abstol = 1.0e-9, reltol = 1.0e-9)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
+        else
+            @test_throws ArgumentError init(prob, alg)
+        end
+        for J in (A, sparse(A))
+            residual! = (r, du, u, p, t) -> (r .= A * u - M * du)
+            jac! = (out, du, u, p, cj, t) -> copyto!(out, J - cj * M)
+            f = DAEFunction(residual!; jac = jac!, jac_prototype = copy(J))
+            pr = DAEProblem(
+                f, -ones(2), ones(2), (0.0, 1.0); differential_vars = [true, !iszero(m)]
+            )
+            it = init(
+                pr, DNordsieckBDF(linsolve = LHLFactorization());
+                dt = 1.0e-5, abstol = 1.0e-9, reltol = 1.0e-9
+            )
+            sol = solve!(it)
+            c = it.cache.nlsolver.cache
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-1.0), 2) atol = 1.0e-6
+            @test (c.W.J === c.J) == supports_diagonal
+            @test c.W * ones(2) ≈ (J - c.W_γdt * M) * ones(2)
+            @test it.stats.nw > it.stats.njacs
+        end
+    end
+end
+
+
+@testset "coupled sparse algebraic blocks stay assembled for LHL" begin
+    for coupled in (true, false)
+        n = 32
+        E = spdiagm(ones(n))
+        B = coupled ? spdiagm(0 => [1.0; fill(1.5, n - 1)], -1 => fill(-0.5, n - 1)) : E
+        A = [-E spzeros(n, n); E -B]
+        M = spdiagm([ones(n); zeros(n)])
+        function f!(r, du, u, p, t)
+            mul!(r, A, u)
+            @views r[1:n] .-= du[1:n]
+            return nothing
+        end
+        jac!(J, du, u, p, cj, t) = copyto!(J, A - cj * M)
+        f = DAEFunction(f!; jac = jac!, jac_prototype = copy(A))
+        pr = DAEProblem(
+            f, -ones(2n), ones(2n), (0.0, 0.2);
+            differential_vars = [trues(n); falses(n)]
+        )
+        it = init(
+            pr, DNordsieckBDF(max_order = Val(1), linsolve = LHLFactorization());
+            dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
+            save_everystep = false
+        )
+        sol = solve!(it)
+        c = it.cache.nlsolver.cache
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs, sol.u[end] .- (1 / 1.1)^2) < 1.0e-10
+        @test c.J == A
+        if coupled
+            @test c.W.J !== c.J
+            @test issparse(c.W.J)
+        else
+            @test (c.W.J === c.J) == ODEDiff._lhl_diagonal_mass()
+        end
+    end
 end
