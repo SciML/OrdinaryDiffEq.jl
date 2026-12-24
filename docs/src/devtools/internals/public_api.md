@@ -376,7 +376,7 @@ OrdinaryDiffEqCore.increment_reject!
 OrdinaryDiffEqCore.increment_nf!
 OrdinaryDiffEqCore.ode_determine_initdt
 OrdinaryDiffEqCore._determine_initdt
-OrdinaryDiffEqCore.initdt_mass_solver
+OrdinaryDiffEqCore.initdt_mass_solve
 OrdinaryDiffEqCore._ode_init
 OrdinaryDiffEqCore._initialize_dae!
 OrdinaryDiffEqCore.find_algebraic_vars_eqs

@@ -135,6 +135,18 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ exp(-0.5f0) .* Float32[1, 2] rtol = 1.0f-5
 
+    # The same for out-of-place `f`, whose argument must keep its type as well
+    f32 = (u::Vector{Float32}, p, t) -> -u
+    for alg in (Rodas5P(), DefaultODEAlgorithm())
+        ref = init(ODEProblem((u, p, t) -> -u / 2, Float32[1, 2], (0.0f0, 1.0f0)), alg).dt
+        for M in (2.0I, Diagonal([2.0, 2.0]), [2.0 0.0; 0.0 2.0])
+            prob32 = ODEProblem(ODEFunction(f32; mass_matrix = M), Float32[1, 2], (0.0f0, 1.0f0))
+            dt = init(prob32, alg).dt
+            @test dt isa Float32
+            @test dt ≈ ref
+        end
+    end
+
     # Matrix-shaped state: M acts on vec(u)
     U0 = [1.0 2.0; 3.0 4.0]
     ref = init(ODEProblem((u, p, t) -> -u / 2, U0, (0.0, 1.0)), Rodas5P()).dt
