@@ -113,16 +113,20 @@ end
     @test length(integ.u) == 3
 end
 
+# The added components decay fast, so the problem becomes stiff when they are added.
 @testset "default solver switches to a stiff method after $name" for (name, grow!) in (
-        "addat!" => integ -> addat!(integ, 7:8),
-        "resize!" => integ -> (resize!(integ, 8); integ.u[7:8] .= 0.0),
+        "addat!" => integ -> addat!(integ, 7:8, 1.0),
+        "resize!" => integ -> (resize!(integ, 8); integ.u[7:8] .= 1.0),
     )
-    prob = ODEProblem(decay_prefix!, collect(1.0:6.0), (0.0, 1.0), collect(1.0:8.0))
+    λ = [1.0:6.0; 5000.0; 5000.0]
+    prob = ODEProblem(decay_prefix!, collect(1.0:6.0), (0.0, 1.0), λ)
+    @test all(==(2), solve(prob; abstol = 1.0e-8, reltol = 1.0e-8).alg_choice)
     cb = DiscreteCallback((u, t, integ) -> t >= 0.3 && length(u) == 6, grow!)
     sol = solve(prob; callback = cb, abstol = 1.0e-8, reltol = 1.0e-8)
     @test sol.retcode == ReturnCode.Success
     @test 4 in sol.alg_choice
-    @test iszero(sol.u[end][7:8])
+    @test sol.u[end][1:6] ≈ (1:6) .* exp.(-λ[1:6]) rtol = 1.0e-6
+    @test all(x -> abs(x) < 1.0e-7, sol.u[end][7:8])
 end
 
 @testset "addat! writes values before sparse Jacobian preparation with $nalgs methods" for nalgs in (0, 2, 6)
