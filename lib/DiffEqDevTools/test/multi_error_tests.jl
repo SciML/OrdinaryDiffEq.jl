@@ -51,3 +51,25 @@ end
     @test isfinite(wp.errors.final[1])
     @test isnan(wp.errors.final[2])
 end
+
+@testset "direct WorkPrecision with error_estimates" begin
+    wp_set = WorkPrecisionSet(
+        prob, abstols, reltols, setups; numruns = 2,
+        error_estimates = [:final, :l2, :L2]
+    )
+    wp_dir = WorkPrecision(
+        prob, DP5(), abstols, reltols; name = "DP5", numruns = 2,
+        error_estimates = [:final, :l2, :L2]
+    )
+    for e in (:final, :l2, :L2)
+        @test all(isfinite, getproperty(wp_dir.errors, e))
+        @test getproperty(wp_dir.errors, e) ≈ getproperty(wp_set[1].errors, e)
+    end
+    wp_nodense = WorkPrecision(
+        prob, DP5(), abstols, reltols; name = "DP5", numruns = 2,
+        dense = false, error_estimates = [:final, :l2, :L2]
+    )
+    @test all(isfinite, wp_nodense.errors.final)
+    @test all(isfinite, wp_nodense.errors.l2)
+    @test all(isnan, wp_nodense.errors.L2)
+end
