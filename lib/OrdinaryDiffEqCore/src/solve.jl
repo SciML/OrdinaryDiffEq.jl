@@ -16,7 +16,7 @@ determine_controller_datatype(u, internalnorm, ts::Tuple{<:Number, <:Number}) = 
 determine_controller_datatype(u::AbstractVector{<:Number}, internalnorm, ts::Tuple{<:Integer, <:Integer}) = promote_type(typeof(SciMLBase.value(internalnorm(u, ts[1]))), typeof(SciMLBase.value(internalnorm(u, ts[2]))), eltype(float.(SciMLBase.value(ts))))
 determine_controller_datatype(u, internalnorm, ts::Tuple{<:Integer, <:Integer}) = promote_type(typeof(float(SciMLBase.value(ts[1]))), typeof(float(SciMLBase.value(ts[2])))) # This seems to be an assumption implicitly taken somewhere
 
-mutable struct zero_func_struct{u1Type, uType, tType, kType, CacheType, idxsType, varsType, callbackType, outType, outCacheType, FunctionType, tType2, ParameterType}
+mutable struct zero_func_struct{u1Type, uType, tType, kType, CacheType, varsType, callbackType, outType, outCacheType, FunctionType, tType2, ParameterType}
     u₁::u1Type
     callback::callbackType
     dt::tType
@@ -24,7 +24,6 @@ mutable struct zero_func_struct{u1Type, uType, tType, kType, CacheType, idxsType
     u::uType
     k::kType
     cache::CacheType
-    idxs::idxsType
     differential_vars::varsType
     ind::Int
     out::outType
@@ -33,20 +32,20 @@ mutable struct zero_func_struct{u1Type, uType, tType, kType, CacheType, idxsType
     f::FunctionType
     tprev::tType2
     p::ParameterType
+    integrator::Any # for the `FunctionWrapper` path, whose problem has no parameters
 end
-
-parameter_values(z::zero_func_struct) = z.p
 
 # The zero function may be reached through a `FunctionWrapper`, whose payload is untyped;
 # loading the step state through one typed call keeps the field writes off the
 # dynamic `setproperty!` path.
-function _load_disco_state!(z::zero_func_struct, dt, uprev, u, k, tprev, p)
+function _load_disco_state!(z::zero_func_struct, dt, uprev, u, k, tprev, p, integrator)
     z.dt = dt
     z.uprev = uprev
     z.u = u
     z.k = k
     z.tprev = tprev
     z.p = p
+    z.integrator = integrator
     return nothing
 end
 _set_disco_index!(z::zero_func_struct, ind) = (z.ind = ind; nothing)
@@ -55,7 +54,13 @@ _disco_zero(prob::IntervalNonlinearProblem) = _disco_zero(prob.f.f)
 _disco_zero(z::zero_func_struct) = z
 _disco_zero(w::FunctionWrapper) = w.obj.x
 
-function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p) where {F, T}
+# A zero function held directly gets the integrator as `p`, so conditions see its concrete type.
+# A `FunctionWrapper`'s signature is fixed before the integrator exists.
+_with_integrator(::zero_func_struct, prob, integrator) =
+    IntervalNonlinearProblem{false}(prob.f, prob.tspan, integrator)
+_with_integrator(::FunctionWrapper, prob, integrator) = prob
+
+function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, differential_vars, f, tprev, p) where {F, T}
     u₁ = (u isa AbstractArray) ? similar(u) : zero(u)
     out, out_low, out_high = if i isa VectorContinuousCallback
         arr = (u isa AbstractArray) ? similar(u, i.len) : zeros(typeof(u), i.len)
@@ -63,7 +68,7 @@ function _disco_problem(::Type{F}, ::Type{T}, i, u, _dt, uprev, k, cache, save_i
     else
         nothing, zeros(Float64, 1), zeros(Float64, 1)
     end
-    zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, save_idxs, differential_vars, 1, out, out_low, out_high, f, tprev, p)
+    zero_func = zero_func_struct(u₁, i, _dt, uprev, u, k, cache, differential_vars, 1, out, out_low, out_high, f, tprev, p, nothing)
     return IntervalNonlinearProblem{false}(F(zero_func), [zero(one(T)), one(T)], SciMLBase.NullParameters())
 end
 
@@ -79,26 +84,39 @@ _disco_problem_type(::Type{F}, ::Type{T}, ::AbstractVector{C}, args) where {F, T
 _disco_problem_type(F, T, cbs, args) = IntervalNonlinearProblem
 
 # Float64 in and out, as through the `FunctionWrapper`, also when a problem holds the zero function directly.
-(z::zero_func_struct)(θ, p) = convert(Float64, _disco_zero_value(z, convert(Float64, θ)))
+(z::zero_func_struct)(θ, p) = convert(
+    Float64, _disco_zero_value(z, convert(Float64, θ), _disco_integrator(z, p))
+)
 
-function _disco_zero_value(z::zero_func_struct, θ)
+_disco_integrator(z::zero_func_struct, ::SciMLBase.NullParameters) = z.integrator
+_disco_integrator(z::zero_func_struct, integrator) = integrator
+
+function _disco_zero_value(z::zero_func_struct, θ, integrator)
     iszero(θ) && return z.out_low[z.ind]
     isone(θ) && return z.out_high[z.ind]
     u = _disco_interpolant(z, θ)
-    return zero_condition(z.callback, z.out, u, z.tprev + θ * z.dt, z, z.ind)
+    return zero_condition(z.callback, z.out, u, z.tprev + θ * z.dt, integrator, z.ind)
 end
+
+# The part of a state that a callback condition receives, as in `DiffEqBase.get_condition`.
+_condition_state(u, ::Nothing) = u
+_condition_state(u, idxs::Number) = u[idxs]
+_condition_state(u, idxs) = view(u, idxs)
 
 function _disco_interpolant(z::zero_func_struct, θ)
-    ArrayInterface.ismutable(z.u₁) || return ode_interpolant(
-        θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars
+    idxs = z.callback.idxs
+    (idxs isa Number || !ArrayInterface.ismutable(z.u₁)) && return ode_interpolant(
+        θ, z.dt, z.uprev, z.u, z.k, z.cache, idxs, Val{0}, z.differential_vars
     )
-    ode_interpolant!(z.u₁, θ, z.dt, z.uprev, z.u, z.k, z.cache, z.idxs, Val{0}, z.differential_vars)
-    return z.u₁
+    out = _condition_state(z.u₁, idxs)
+    ode_interpolant!(out, θ, z.dt, z.uprev, z.u, z.k, z.cache, idxs, Val{0}, z.differential_vars)
+    return out
 end
 
-@inline zero_condition(cb::ContinuousCallback, out::Nothing, u, t, z, ind) = cb.condition(u, t, z)
-@inline function zero_condition(cb::VectorContinuousCallback, out, u, t, z, ind)
-    cb.condition(out, u, t, z)
+@inline zero_condition(cb::ContinuousCallback, out::Nothing, u, t, integrator, ind) =
+    cb.condition(u, t, integrator)
+@inline function zero_condition(cb::VectorContinuousCallback, out, u, t, integrator, ind)
+    cb.condition(out, u, t, integrator)
     return out[ind]
 end
 
@@ -1014,7 +1032,7 @@ Base.@constprop :aggressive function _ode_init(
     # the wrapper, so the storage stays concrete.
     cbs = callbacks_internal.continuous_callbacks
     direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
-    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
+    args = (u, _dt, uprev, k, cache, differential_vars, f, tprev, p)
     direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
         SciMLBase.specialization(f) === SciMLBase.FullSpecialize
     if direct
