@@ -47,21 +47,37 @@ function hasinterp(
     }
     return hi
 end
-function aligned_test_samples(reference, times)
+function test_reference_storage(reference)
     stored = reference
     while stored isa TestSolution && (stored.t === nothing || stored.u === nothing)
         stored = stored.interp
     end
-    reverse = stored.t[end] < stored.t[1]
+    return stored
+end
+
+# Resolve the wrapper chain once, then sample behind a function barrier so the
+# stored arrays are concrete and no reassigned variable is captured by a closure.
+function aligned_test_samples(reference, times)
+    stored = test_reference_storage(reference)
+    return _aligned_test_samples(reference, stored.t, stored.u, times)
+end
+
+function _aligned_test_samples(reference, stored_t, stored_u, times)
+    reverse = stored_t[end] < stored_t[1]
     lt = (a, b) -> a != b && isless(a, b)
-    occurrence = 0
+    occurrence = ones(Int, length(times))
+    for k in 2:length(times)
+        i = firstindex(times) + k - 1
+        if times[i] == times[i - 1]
+            occurrence[k] = occurrence[k - 1] + 1
+        end
+    end
     return map(eachindex(times)) do i
         t = times[i]
-        occurrence = i > firstindex(times) && t == times[i - 1] ? occurrence + 1 : 1
-        first = searchsortedfirst(stored.t, t; lt, rev = reverse)
-        if first <= lastindex(stored.t) && stored.t[first] == t
-            last = searchsortedlast(stored.t, t; lt, rev = reverse)
-            stored.u[min(first + occurrence - 1, last)]
+        first = searchsortedfirst(stored_t, t; lt, rev = reverse)
+        if first <= lastindex(stored_t) && stored_t[first] == t
+            last = searchsortedlast(stored_t, t; lt, rev = reverse)
+            stored_u[min(first + occurrence[i - firstindex(times) + 1] - 1, last)]
         else
             reference(t)
         end
