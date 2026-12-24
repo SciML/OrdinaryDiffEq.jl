@@ -9,7 +9,7 @@ import OrdinaryDiffEqCore: default_controller, IController,
     alg_can_repeat_jac,
     get_fsalfirstlast, increment_nf!, set_EEst!,
     generic_solver_docstring, _fixup_ad,
-    get_W, isnewton
+    get_W, isnewton, _is_identity_massmatrix
 
 import SciMLBase: alg_order, _unwrap_val, _reshape, _vec
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
