@@ -2,8 +2,9 @@ using OrdinaryDiffEqDefault, OrdinaryDiffEqCore, ADTypes, CUDA, Test
 import SciMLBase
 CUDA.allowscalar(false)
 
-# u = 0 before the step and 1 - exp(-1000 (t - 0.5)) after it, in every component
-step_rhs!(du, u, p, t) = (du .= 1000 .* ((t >= 0.5 ? 1.0 : 0.0) .- u); nothing)
+# u = 0 before the step and 1 - exp(-1000 (t - 0.5)) after it, in every component. The input is
+# 0 at t = 0.5, so steps and stages that end at the tstop t = 0.5 see u = 0, as the exact solution does.
+step_rhs!(du, u, p, t) = (du .= 1000 .* ((t > 0.5 ? 1.0 : 0.0) .- u); nothing)
 step_exact(t) = t <= 0.5 ? 0.0 : -expm1(-1000 * (t - 0.5))
 ts = [0.25, 0.5, 0.501, 1.5]
 

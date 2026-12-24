@@ -42,6 +42,10 @@ end
 Strip any ForwardDiff/unit wrapper from `x` (or a type `T`) down to its underlying
 numeric value, taking the real part for `Complex` so that a scalar constant can be
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
+
+`SciMLBase.value` and `real` are applied until the result no longer changes, so nested
+wrappers are stripped as well. Repeated application of `SciMLBase.value` therefore has to
+reach a fixed point for `x`.
 """
 function constvalue(::Type{T}) where {T}
     V = SciMLBase.value(T)
