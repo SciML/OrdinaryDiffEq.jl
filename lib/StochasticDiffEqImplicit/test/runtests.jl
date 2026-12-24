@@ -85,6 +85,55 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test sol.u[end] ≈ expected rtol = 1.0e-14
     end
 
+    @time @safetestset "SKenCarp on split SDEs (OrdinaryDiffEq.jl#5455)" begin
+        using ADTypes: AutoFiniteDiff
+        using SciMLBase: SplitSDEProblem, SplitSDEFunction, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        # Zero noise, so the split drift u' = -u - 2u is the ODE u' = -3u and the exact
+        # solution at t = 1 is exp(-3). SKenCarp takes f1 implicitly and adds f2 through
+        # its explicit stages; before `issplit(::SKenCarp)` the nonlinear solver was
+        # handed the whole SplitSDEFunction, so f2 was counted twice and the step was
+        # inconsistent -- the answer was wrong by a factor of five and refining dt did
+        # not move it toward the exact value.
+        f1_oop(u, p, t) = -u
+        f2_oop(u, p, t) = -2 .* u
+        g_oop(u, p, t) = zero(u)
+        f1_iip(du, u, p, t) = (du .= -u; nothing)
+        f2_iip(du, u, p, t) = (du .= -2 .* u; nothing)
+        g_iip(du, u, p, t) = (du .= zero(eltype(u)); nothing)
+
+        u0 = [1.0]
+        tspan = (0.0, 1.0)
+        exact = exp(-3)
+
+        prob_oop = SplitSDEProblem(
+            SplitSDEFunction{false}(f1_oop, f2_oop, g_oop), u0, tspan
+        )
+        prob_iip = SplitSDEProblem(
+            SplitSDEFunction{true}(f1_iip, f2_iip, g_iip), u0, tspan
+        )
+
+        errs = map((0.01, 0.001)) do dt
+            sol = solve(prob_oop, SKenCarp(); dt, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exact rtol = 1.0e-4
+            return abs(sol.u[end][1] - exact)
+        end
+        # The deterministic part is third order, so refining dt has to pay off.
+        @test errs[2] < errs[1] / 100
+
+        # In place, with the default autodiff and with finite differences. The default
+        # used to fail outright: ForwardDiff duals cannot be written into the
+        # SplitSDEFunction cache, so the Jacobian of f1 + f2 could not be built.
+        for alg in (SKenCarp(), SKenCarp(autodiff = AutoFiniteDiff()))
+            sol = solve(prob_iip, alg; dt = 0.001, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exact rtol = 1.0e-6
+        end
+    end
+
     @time @safetestset "Vector diffusion with a single Wiener driver" begin
         using DiffEqNoiseProcess: NoiseGrid
         using SciMLBase: SDEProblem, solve, successful_retcode
