@@ -1,4 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, LinearAlgebra, StaticArrays, Test
+import SciMLBase
 
 # `_ode_addsteps!` recomputes the stages of the last step from scratch, so its dense-output
 # coefficients have to match the ones stored by `perform_step!`.
@@ -45,4 +46,34 @@ end
     end
     tab = tabtype(Rodas5())(Float64, Float64)
     @test_throws DimensionMismatch check_num_stages(tab, Val(7))
+end
+
+# Independent reference: the recomputed dense output of `u' = A u` converges to `exp(A t) u0`
+# with the order of the interpolant. The error within one step has one order more.
+@testset "Out-of-place addsteps, exact solution: $(nameof(typeof(alg))), $(nameof(typeof(u0)))" for
+    (alg, order) in ((Rosenbrock23(), 2), (Rosenbrock32(), 2), (Rodas4(), 3), (Rodas5P(), 4)),
+        u0 in ([1.0, 2.0], SVector(1.0, 2.0))
+
+    A = SMatrix{2, 2}(-1.0, 0.5, 1.0, -2.0)
+    prob = ODEProblem{false}((u, p, t) -> A * u, u0, (0.0, 1.0))
+    errors = map((0.04, 0.02)) do dt
+        integrator = init(prob, alg; dt, adaptive = false)
+        step!(integrator)
+        (; k, tprev, uprev, u, f, p, cache) = integrator
+        foreach(i -> k[i] = zero(k[i]), eachindex(k))
+        OrdinaryDiffEqCore._ode_addsteps!(k, tprev, uprev, u, dt, f, p, cache, true)
+        return maximum(θ -> norm(integrator(θ * dt) - exp(A * θ * dt) * u0), (0.25, 0.5, 0.75))
+    end
+    @test log2(errors[1] / errors[2]) ≈ order + 1 atol = 0.2
+end
+
+# If the parameters are changed after a step, `W` can be singular when the stages are recomputed
+@testset "Out-of-place addsteps with a singular W: $(nameof(typeof(alg)))" for
+    (alg, gamma) in ((Rosenbrock23(), 1 / (2 + sqrt(2))), (Rosenbrock32(), 1 / (2 + sqrt(2))), (Rodas4(), 0.25))
+
+    prob = ODEProblem{false}((u, p, t) -> p[1] .* u, [1.0, 1.0], (0.0, 1.0), [-1.0])
+    integrator = init(prob, alg; dt = 0.5, adaptive = false)
+    step!(integrator)
+    integrator.p[1] = inv(0.4 * gamma)
+    @test_throws SingularException SciMLBase.change_t_via_interpolation!(integrator, 0.4, Val{true})
 end

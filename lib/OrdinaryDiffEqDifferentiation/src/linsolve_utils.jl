@@ -18,6 +18,9 @@ solved with `\\` without factorizing `W` again.
 `W_prototype` is the `W` stored in the algorithm cache and determines the representation:
 if it is a `StaticWOperator`, `W` is wrapped in a `StaticWOperator`; otherwise `W` is
 factorized with `DiffEqBase.default_factorize`. A scalar `W` is returned unchanged.
+
+A failed factorization does not throw an error, so callers have to check the result with
+[`issuccess_W`](@ref) before they solve with it.
 """
 function factorize_W(W_prototype, W)
     return if W_prototype isa StaticWOperator
