@@ -1,0 +1,14 @@
+using OrdinaryDiffEq, OrdinaryDiffEqLowOrderRK, Test
+import OrdinaryDiffEqCore
+using JLArrays, RecursiveArrayTools
+
+@testset "Stiffness estimate on GPU-backed ArrayPartition without scalar indexing" begin
+    JLArrays.allowscalar(false)
+    u0 = ArrayPartition(JLArray([1.0, 2.0]), JLArray([3.0, 4.0]))
+    prob = ODEProblem((u, p, t) -> -p .* u, u0, (0.0, 1.0), 0.25)
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())
+    sol = solve(prob, alg; dt = 0.25, adaptive = false, dense = false, save_everystep = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.maxeig ≈ 0.25
+    @test Array(sol.u[end]) ≈ [1.0, 2.0, 3.0, 4.0] .* exp(-0.25) rtol = 1.0e-6
+end
