@@ -10,7 +10,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     alg_cache, @cache,
     isfsal,
     constvalue, error_constant,
-    has_special_newton_error,
+    has_special_newton_error, resumes_dt_after_tstop,
     trivial_limiter!,
     issplit, qmax_default, gamma_default,
     qsteady_min_default, qsteady_max_default,
@@ -28,7 +28,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     _ode_addsteps!, DerivativeOrderNotPossibleError, set_discontinuity,
     DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
-import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache
+import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
@@ -53,7 +53,7 @@ else
     end
 end
 
-using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
 import ADTypes: AutoForwardDiff
 
@@ -70,6 +70,7 @@ include("stald.jl")
 include("nordsieck_utils.jl")
 include("bdf_caches.jl")
 include("dae_caches.jl")
+include("resize.jl")
 include("controllers.jl")
 include("dae_perform_step.jl")
 include("bdf_perform_step.jl")
@@ -98,7 +99,7 @@ end
 PrecompileTools.@compile_workload begin
     lorenz = OrdinaryDiffEqCore.lorenz
     lorenz_oop = OrdinaryDiffEqCore.lorenz_oop
-    solver_list = [FBDF(), NordsieckBDF()]
+    solver_list = [FBDF(), NordsieckBDF(), FBDF(nlsolve = NonlinearSolveAlg())]
     prob_list = []
 
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)

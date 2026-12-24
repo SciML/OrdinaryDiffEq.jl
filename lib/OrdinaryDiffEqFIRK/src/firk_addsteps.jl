@@ -36,16 +36,23 @@ function _ode_addsteps!(integrator, cache::RadauIIA3ConstantCache)
     if u isa Number
         LU1 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # Newton iteration
     local ff1, ff2
     # Initialize variables for JET
     ndw = one(eltype(u))
     ndwprev = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, false)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -90,6 +97,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA3ConstantCache)
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         w1 = @. w1 - dw1
@@ -100,9 +110,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA3ConstantCache)
         z2 = @. T21 * w1 + T22 * w2
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -139,9 +149,7 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
     αdt, βdt = α / dt, β / dt
     new_jac = false
     if (new_W = do_newW(integrator, alg, new_jac, cache.W_γdt))
-        @inbounds for II in CartesianIndices(J)
-            W1[II] = -(αdt + βdt * im) * mass_matrix[Tuple(II)...] + J[II]
-        end
+        firk_W!(W1, J, mass_matrix, -(αdt + βdt * im))
         integrator.stats.nw += 1
     end
 
@@ -168,7 +176,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
     # Initialize variables for JET
     ndw = one(eltype(u))
     ndwprev = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, new_jac || new_W)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -217,6 +226,10 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
         end
 
         integrator.stats.nsolve += 1
+        if _linsolve_failed(integrator, linres)
+            cache.status = Divergence
+            break
+        end
         dw1 = real(dw12)
         dw2 = imag(dw12)
 
@@ -236,6 +249,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         @. w1 = w1 - dw1
@@ -246,9 +262,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
         @. z2 = T21 * w1 + T22 * w2
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -261,6 +277,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA3Cache, repeat_step = false)
     end
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     @. u = uprev + z2
 
@@ -305,10 +323,16 @@ function _ode_addsteps!(
         LU1 = -γdt * mass_matrix + J
         LU2 = -(αdt + βdt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(αdt + βdt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -338,7 +362,8 @@ function _ode_addsteps!(
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, false)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -390,6 +415,9 @@ function _ode_addsteps!(
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         w1 = @.. w1 - dw1
@@ -402,9 +430,9 @@ function _ode_addsteps!(
         z3 = @.. T31 * w1 + w2           # T32 = 1, T33 = 0
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -417,6 +445,8 @@ function _ode_addsteps!(
     end
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     u = @.. uprev + z3
 
@@ -454,10 +484,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
     γdt, αdt, βdt = γ / dt, α / dt, β / dt
     new_jac = false
     if (new_W = do_newW(integrator, alg, new_jac, cache.W_γdt))
-        @inbounds for II in CartesianIndices(J)
-            W1[II] = -γdt * mass_matrix[Tuple(II)...] + J[II]
-            W2[II] = -(αdt + βdt * im) * mass_matrix[Tuple(II)...] + J[II]
-        end
+        firk_W!(W1, J, mass_matrix, -γdt)
+        firk_W!(W2, J, mass_matrix, -(αdt + βdt * im))
         integrator.stats.nw += 1
     end
 
@@ -498,7 +526,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, new_jac || new_W)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -575,6 +604,10 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
         end
 
         integrator.stats.nsolve += 2
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2)
+            cache.status = Divergence
+            break
+        end
         dw2 = z2
         dw3 = z3
         @.. dw2 = real(dw23)
@@ -600,6 +633,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         @.. w1 = w1 - dw1
@@ -612,9 +648,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
         @.. z3 = T31 * w1 + w2           # T32 = 1, T33 = 0
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -627,6 +663,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA5Cache, repeat_step = false)
     end
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     @.. u = uprev + z3
 
@@ -687,11 +725,17 @@ function _ode_addsteps!(
         LU2 = -(α1dt + β1dt * im) * mass_matrix + J
         LU3 = -(α2dt + β2dt * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J)
-        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        LU2 = lu(-(α1dt + β1dt * im) * mass_matrix + J; check = false)
+        LU3 = lu(-(α2dt + β2dt * im) * mass_matrix + J; check = false)
     end
     integrator.stats.nw += 1
+    if !issuccess_W(LU1) || !issuccess_W(LU2) || !issuccess_W(LU3)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
+    end
 
     # TODO better initial guess
     if integrator.iter == 1 || integrator.derivative_discontinuity || alg.extrapolant == :constant
@@ -774,7 +818,8 @@ function _ode_addsteps!(
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, false)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -844,6 +889,9 @@ function _ode_addsteps!(
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         w1 = @.. w1 - dw1
@@ -860,9 +908,9 @@ function _ode_addsteps!(
         z5 = @.. T51 * w1 + w2 + w4 #= T52=1, T53=0, T54=1, T55=0 =#
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -909,7 +957,7 @@ function _ode_addsteps!(
 end
 
 function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
-    (; t, dt, uprev, u, f, p, fsallast, fslafirst, k) = integrator
+    (; t, dt, uprev, u, f, p, fsallast, k) = integrator
     (;
         T11, T12, T13, T14, T15, T21, T22, T23, T24, T25, T31, T32,
         T33, T34, T35, T41, T42, T43, T44, T45, T51,
@@ -946,11 +994,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
     γdt, α1dt, β1dt, α2dt, β2dt = γ / dt, α1 / dt, β1 / dt, α2 / dt, β2 / dt
     new_jac = false
     if (new_W = do_newW(integrator, alg, new_jac, cache.W_γdt))
-        @inbounds for II in CartesianIndices(J)
-            W1[II] = -γdt * mass_matrix[Tuple(II)...] + J[II]
-            W2[II] = -(α1dt + β1dt * im) * mass_matrix[Tuple(II)...] + J[II]
-            W3[II] = -(α2dt + β2dt * im) * mass_matrix[Tuple(II)...] + J[II]
-        end
+        firk_W!(W1, J, mass_matrix, -γdt)
+        firk_W!(W2, J, mass_matrix, -(α1dt + β1dt * im))
+        firk_W!(W3, J, mass_matrix, -(α2dt + β2dt * im))
         integrator.stats.nw += 1
     end
 
@@ -1039,7 +1085,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, new_jac || new_W)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -1147,6 +1194,11 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
             )
         end
         integrator.stats.nsolve += 3
+        if _linsolve_failed(integrator, linres1) | _linsolve_failed(integrator, linres2) |
+                _linsolve_failed(integrator, linres3)
+            cache.status = Divergence
+            break
+        end
         dw2 = z2
         dw3 = z3
         @.. dw2 = real(dw23)
@@ -1181,6 +1233,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         @.. w1 = w1 - dw1
@@ -1197,9 +1252,9 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
         @.. z5 = T51 * w1 + w2 + w4 #= T52=1, T53=0, T54=1, T55=0 =#
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -1213,6 +1268,8 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
 
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     @.. u = uprev + z5
 
@@ -1240,7 +1297,7 @@ function _ode_addsteps!(integrator, cache::RadauIIA9Cache, repeat_step = false)
     return
 end
 
-function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_step = false)
+function _ode_addsteps!(integrator, cache::AdaptiveRadauConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p, k) = integrator
     (; tabs, num_stages, index) = cache
     tab = tabs[index]
@@ -1262,8 +1319,15 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
         LU1 = -γdt * mass_matrix + J
         tmp = -(αdt[1] + βdt[1] * im) * mass_matrix + J
     else
-        LU1 = lu(-γdt * mass_matrix + J)
-        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J)
+        LU1 = lu(-γdt * mass_matrix + J; check = false)
+        tmp = lu(-(αdt[1] + βdt[1] * im) * mass_matrix + J; check = false)
+    end
+    if !issuccess_W(LU1) || !issuccess_W(tmp)
+        integrator.stats.nw += 1
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        cache.status = Divergence
+        integrator.force_stepfail = true
+        return
     end
     LU2 = Vector{typeof(tmp)}(undef, (num_stages - 1) ÷ 2)
     LU2[1] = tmp
@@ -1273,7 +1337,14 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
         end
     else
         for i in 2:((num_stages - 1) ÷ 2)
-            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J)
+            LU2[i] = lu(-(αdt[i] + βdt[i] * im) * mass_matrix + J; check = false)
+            if !issuccess_W(LU2[i])
+                integrator.stats.nw += 1
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                cache.status = Divergence
+                integrator.force_stepfail = true
+                return
+            end
         end
     end
 
@@ -1314,7 +1385,8 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, false)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -1386,6 +1458,9 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         for i in 1:num_stages
@@ -1408,9 +1483,9 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
         end
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -1424,6 +1499,8 @@ function _ode_addstep!(integrator, cache::AdaptiveRadauConstantCache, repeat_ste
     end
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     u = @.. uprev + z[num_stages]
 
@@ -1496,24 +1573,16 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
     #no new J
     new_jac = false
     if (new_W = do_newW(integrator, alg, new_jac, cache.W_γdt))
-        @inbounds for II in CartesianIndices(J)
-            W1[II] = -γdt * mass_matrix[Tuple(II)...] + J[II]
-        end
+        firk_W!(W1, J, mass_matrix, -γdt)
         if !isthreaded(alg.threading)
-            @inbounds for II in CartesianIndices(J)
-                for i in 1:((num_stages - 1) ÷ 2)
-                    W2[i][II] = -(αdt[i] + βdt[i] * im) * mass_matrix[Tuple(II)...] + J[II]
-                end
+            for i in 1:((num_stages - 1) ÷ 2)
+                firk_W!(W2[i], J, mass_matrix, -(αdt[i] + βdt[i] * im))
             end
         else
-            let W1 = W1, W2 = W2, γdt = γdt, αdt = αdt, βdt = βdt,
-                    mass_matrix = mass_matrix, num_stages = num_stages, J = J
+            let W2 = W2, αdt = αdt, βdt = βdt, mass_matrix = mass_matrix, J = J
 
-                @inbounds @threaded alg.threading for i in 1:((num_stages - 1) ÷ 2)
-                    for II in CartesianIndices(J)
-                        W2[i][II] = -(αdt[i] + βdt[i] * im) * mass_matrix[Tuple(II)...] +
-                            J[II]
-                    end
+                @threaded alg.threading for i in 1:((num_stages - 1) ÷ 2)
+                    firk_W!(W2[i], J, mass_matrix, -(αdt[i] + βdt[i] * im))
                 end
             end
         end
@@ -1555,7 +1624,8 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
     # Newton iteration
     # Initialize variables for JET
     ndw = one(eltype(u))
-    η = max(cache.ηold, eps(eltype(integrator.opts.reltol)))^(0.8)
+    η = firk_initial_η(cache, dt, κ, new_jac || new_W)
+    must_measure = cache.nomeas >= FIRK_MEASURE_EVERY
     fail_convergence = true
     iter = 0
     while iter < maxiters
@@ -1596,14 +1666,15 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
         needfactor = iter == 1 && new_W
 
         if needfactor
-            dolinsolve(
+            linres1 = dolinsolve(
                 integrator, linsolve1; A = W1, b = _vec(ubuff), linu = _vec(dw1)
             )
         else
-            dolinsolve(
+            linres1 = dolinsolve(
                 integrator, linsolve1; A = nothing, b = _vec(ubuff), linu = _vec(dw1)
             )
         end
+        linsolve_failed = _linsolve_failed(integrator, linres1)
 
         if !isthreaded(alg.threading)
             for i in 1:((num_stages - 1) ÷ 2)
@@ -1612,21 +1683,25 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
                     fw[2 * i + 1] - βdt[i] * Mw[2 * i] - αdt[i] * Mw[2 * i + 1]
                 )
                 if needfactor
-                    dolinsolve(
+                    linres2 = dolinsolve(
                         integrator, linsolve2[i]; A = W2[i],
                         b = _vec(cubuff[i]), linu = _vec(dw2[i])
                     )
                 else
-                    dolinsolve(
+                    linres2 = dolinsolve(
                         integrator, linsolve2[i]; A = nothing,
                         b = _vec(cubuff[i]), linu = _vec(dw2[i])
                     )
                 end
+                linsolve_failed |= _linsolve_failed(integrator, linres2)
             end
         else
+            any_failed = Threads.Atomic{Bool}(false)
+            any_singular = Threads.Atomic{Bool}(false)
             let integrator = integrator, linsolve2 = linsolve2, fw = fw, αdt = αdt,
                     βdt = βdt, Mw = Mw, W1 = W1, W2 = W2, cubuff = cubuff, dw2 = dw2,
-                    needfactor = needfactor
+                    needfactor = needfactor, any_failed = any_failed,
+                    any_singular = any_singular
 
                 @threaded alg.threading for i in 1:((num_stages - 1) ÷ 2)
                     @.. cubuff[i] = complex(
@@ -1634,21 +1709,32 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
                         fw[2 * i + 1] - βdt[i] * Mw[2 * i] - αdt[i] * Mw[2 * i + 1]
                     )
                     if needfactor
-                        dolinsolve(
+                        linres2 = dolinsolve(
                             integrator, linsolve2[i]; A = W2[i],
                             b = _vec(cubuff[i]), linu = _vec(dw2[i])
                         )
                     else
-                        dolinsolve(
+                        linres2 = dolinsolve(
                             integrator, linsolve2[i]; A = nothing,
                             b = _vec(cubuff[i]), linu = _vec(dw2[i])
                         )
                     end
+                    if _linsolve_failed(linres2)
+                        any_failed[] = true
+                        linres2.retcode === SciMLBase.ReturnCode.Singular &&
+                            (any_singular[] = true)
+                    end
                 end
             end
+            any_singular[] && OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            linsolve_failed |= any_failed[]
         end
 
         integrator.stats.nsolve += (num_stages + 1) / 2
+        if linsolve_failed
+            cache.status = Divergence
+            break
+        end
 
         for i in 1:((num_stages - 1) ÷ 2)
             @.. dw[2 * i - 1] = real(dw2[i])
@@ -1675,6 +1761,9 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
                 break
             end
             η = θ / (1 - θ)
+            cache.θ_meas = θ
+            cache.dt_meas = dt
+            cache.nomeas = 0
         end
 
         @.. w[1] = w[1] - dw1
@@ -1698,9 +1787,9 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
         end
 
         # check stopping criterion
-        if η * ndw < κ && (iter > 1 || iszero(ndw) || !iszero(integrator.success_iter))
+        if η * ndw < κ && (iter > 1 || iszero(ndw) || !must_measure)
             # Newton method converges
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence :
+            cache.status = η < firk_reuse_cutoff(cache, alg, κ) ? FastConvergence :
                 Convergence
             fail_convergence = false
             break
@@ -1714,6 +1803,8 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
 
     cache.ηold = η
     cache.iter = iter
+    cache.iter == 1 && (cache.nomeas += 1)
+    cache.jage += 1
 
     @.. u = uprev + z[num_stages]
 

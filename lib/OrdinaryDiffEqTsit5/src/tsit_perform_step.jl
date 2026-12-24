@@ -134,7 +134,8 @@ function initialize!(integrator, cache::Tsit5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::Tsit5ConstantCache, repeat_step = false)

@@ -12,7 +12,8 @@ function initialize!(integrator, cache::IRKCConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false)
@@ -127,7 +128,8 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
     integrator.fsallast = cache.du₁ + cache.du₂
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::IRKCCache)
@@ -141,7 +143,8 @@ function initialize!(integrator, cache::IRKCCache)
     f2(cache.du₂, uprev, p, t)
     increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    return
 end
 
 function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
@@ -264,5 +267,6 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
     @.. broadcast = false integrator.fsallast = du₁ + du₂
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end

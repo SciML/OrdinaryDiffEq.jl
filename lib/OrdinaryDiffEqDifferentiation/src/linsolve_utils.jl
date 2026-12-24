@@ -21,14 +21,15 @@ the integrator is. `LinearSolve.update_tolerances!` is the entry point that does
 effect.
 
 Concrete factorization algorithms are left alone because they have no tolerance to set.
-When `default_algorithm` is true, the cache may select an iterative algorithm whose
-tolerance must be updated; factorization paths safely ignore it. A non-scalar `reltol`
+When `default_algorithm` is true and the cache uses `DefaultLinearSolver`, update the
+tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
 """
 function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
+    use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
-            (default_algorithm || !LinearSolve.needs_concrete_A(linsolve.alg)) &&
+            (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg)) &&
             linsolve.reltol != reltol
         LinearSolve.update_tolerances!(linsolve; reltol)
     end
@@ -36,22 +37,28 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
 end
 
 """
-    dolinsolve(integrator, linsolve; A = nothing, linu = nothing, b = nothing, reltol = …) -> linres
+    dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …) -> linres
 
 Solve the linear system with the LinearSolve.jl cache `linsolve`, optionally
 resetting its matrix `A`, unknown `linu`, right-hand side `b`, and tolerance
-`reltol` (see `set_linear_reltol!`). Charges `stats.nf` for the Jacobian-vector
-products the solve applied (see `drain_jvp_count!`) and returns the LinearSolve
-result.
+`reltol` (see `set_linear_reltol!`). `alg` is the integrator's concrete member
+algorithm; callers holding a cache that stores it (e.g. `cache.alg`) should
+pass it so the call stays a static dispatch. Charges `stats.nf` for the
+Jacobian-vector products the solve applied (see `drain_jvp_count!`) and
+returns the LinearSolve result.
 """
 function dolinsolve(
-        integrator, linsolve; A = nothing, linu = nothing, b = nothing,
+        integrator, linsolve;
+        alg = integrator === nothing ? nothing : unwrap_alg(integrator, true),
+        A = nothing, linu = nothing, b = nothing,
         reltol = integrator === nothing ? nothing : integrator.opts.reltol
     )
     b !== nothing && (linsolve.b = b)
     linu !== nothing && (linsolve.u = linu)
+    return _dolinsolve(alg, integrator, linsolve, A, reltol)
+end
 
-    _alg = unwrap_alg(integrator, true)
+function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     if !isnothing(A)
         if integrator isa DEIntegrator
             (; u, p, t) = integrator
@@ -61,10 +68,7 @@ function dolinsolve(
         LinearSolve.reinit!(linsolve; A)
     end
 
-    set_linear_reltol!(
-        linsolve, reltol;
-        default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
-    )
+    set_linear_reltol!(linsolve, reltol; default_algorithm = true)
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
