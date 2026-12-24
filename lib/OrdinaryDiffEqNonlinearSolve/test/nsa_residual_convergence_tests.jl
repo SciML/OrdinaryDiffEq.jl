@@ -3,7 +3,8 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using LineSearch: BackTracking
-using ADTypes, LinearAlgebra, SciMLBase
+using LinearSolve: KrylovJL_GMRES
+using ADTypes, JLArrays, LinearAlgebra, SciMLBase, StaticArrays
 using Test
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
@@ -84,6 +85,66 @@ end
     @test sol.stats.nnonlinconvfail == 0
 end
 
+# The one allowed iteration finds the stage solved, whatever the mass matrix.
+@testset "a solved stage needs one iteration, $(iip ? "in" : "out-of")-place, $(nameof(typeof(M)))" for iip in (true, false),
+        M in (I, Diagonal([2.0, 3.0]))
+
+    f(u, p, t) = 1 .- u
+    f(du, u, p, t) = (du .= 1 .- u; nothing)
+    sol = solve(
+        ODEProblem(ODEFunction{iip}(f; mass_matrix = M), ones(2), (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1));
+        dt = 0.25, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1 && sol.u[end] == ones(2)
+    @test sol.stats.nnonliniter == 4
+end
+
+# The residual check has to work without indexing single components, as on a GPU. `JLArray`s use
+# GMRES because not every version of them has a dense LU.
+@testset "a solved stage of a $name" for (name, iip, array) in (
+        ("static array", false, SVector{2}), ("JLArray", false, JLArray),
+        ("JLArray in place", true, JLArray),
+    )
+
+    JLArrays.allowscalar(false)
+    linsolve = array === JLArray ? KrylovJL_GMRES() : nothing
+    f(u, p, t) = 1 .- u
+    f(du, u, p, t) = (du .= 1 .- u; nothing)
+    u0 = array(ones(2))
+    sol = solve(
+        ODEProblem{iip}(f, u0, (0.0, 1.0)),
+        ImplicitEuler(; linsolve, nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1));
+        dt = 0.25, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1 && sol.u[end] == u0
+    @test sol.stats.nnonliniter == 4
+end
+
+# The predictor is far from the start of the step, where the second equation is so steep that the
+# Newton increment is lost to rounding. The large first component must not hide that.
+@testset "an unsolved stage of a $name" for (name, iip, array) in (
+        ("static array", false, SVector{2}), ("JLArray in place", true, JLArray),
+    )
+
+    JLArrays.allowscalar(false)
+    linsolve = array === JLArray ? KrylovJL_GMRES() : nothing
+    c = 2.0f0^-10
+    rate, slope = array(Float32[2048, 1 + c]), array(Float32[0, -192c / 125])
+    f(u, p, t) = rate .+ slope .* (u ./ c) .^ 3
+    f(du, u, p, t) = (du .= rate .+ slope .* (u ./ c) .^ 3; nothing)
+    predictor = iip ? (out, u, p, t, dt) -> (out .= 0; nothing) : (u, p, t, dt) -> zero(u)
+    sol = solve(
+        ODEProblem{iip}(f, array(Float32[0, -1]), (0.0f0, 1.0f0)),
+        ImplicitEuler(; linsolve, nlsolve = NonlinearSolveAlg(NewtonRaphson(); predictor));
+        dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-5
+    )
+    @test !SciMLBase.successful_retcode(sol) ||
+        isapprox(Array(sol.u[end])[2] / c, 5 / 8; rtol = 1.0e-3)
+end
+
 # With a mass matrix or postcondition, the deferred residual must be refreshed before
 # checking whether the inner solver has already terminated.
 @testset "an unmoved equilibrium stage finishes in one iteration" begin
@@ -147,6 +208,23 @@ end
         @test sol.u[end][2] / b ≈ 5 / 8 rtol = 1.0e-3
     end
 
+    # A trust region that gives up on a rejected trial has not solved the small equation.
+    f(u, p, t) = (du = similar(u); f!(du, u, p, t); du)
+    for iip in (true, false), max_shrink_times in (1, 2)
+        sol = solve(
+            ODEProblem{iip}(iip ? f! : f, zeros(Float32, 2), (0.0f0, 1.0f0), (1.0f0, b)),
+            ImplicitEuler(
+                nlsolve = NonlinearSolveAlg(
+                    TrustRegion(; max_shrink_times, autodiff = AutoForwardDiff())
+                )
+            );
+            dt = 1.0f0, adaptive = false, abstol = 1.0f-10, reltol = 1.0f-4
+        )
+        solved = isapprox(sol.u[end][2] / b, 5 / 8; rtol = 1.0e-3)
+        @test solved == SciMLBase.successful_retcode(sol)
+        @test solved || max_shrink_times == 1
+    end
+
     # Scaling the second equation, here by its mass, does not move the root.
     c = 2.0f0^-10
     h(u, s, t) = [1.0f0, s * (1 + c * (u[1]^2 - (192.0f0 / 125) * (u[2] / c)^3))]
@@ -185,6 +263,23 @@ end
             dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-5
         )
         @test !SciMLBase.successful_retcode(sol)
+    end
+
+    # The same with a first component whose size puts the second one below roundoff.
+    a = 2048.0f0
+    k(u, p, t) = [a, 1 + c * ((u[1] / a)^2 - (192.0f0 / 125) * (u[2] / c)^3)]
+    k!(du, u, p, t) = (du .= k(u, p, t); nothing)
+    for iip in (true, false), M in (I, Diagonal(ones(Float32, 2)))
+        predictor = iip ? (out, u, p, t, dt) -> (out .= 0; nothing) :
+            (u, p, t, dt) -> zeros(Float32, 2)
+        sol = solve(
+            ODEProblem(
+                ODEFunction{iip}(iip ? k! : k; mass_matrix = M), Float32[0, -1], (0.0f0, 1.0f0)
+            ),
+            ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(); predictor));
+            dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-5
+        )
+        @test !SciMLBase.successful_retcode(sol) || isapprox(sol.u[end][2] / c, 5 / 8; rtol = 1.0e-3)
     end
 
     # `sinh(10 * u[2] / p)` decays at rate 100.
