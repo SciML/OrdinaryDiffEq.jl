@@ -507,7 +507,7 @@ end
 end
 
 @testset "Partitioned structured state with scalar tolerances" begin
-    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(4); nothing))
+    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(length(u)); nothing))
     u0 = ArrayPartition([3.0], Diagonal([1.0, 2.0]))
     prob = ODEProblem(f, u0, (0.0, 1.0))
     for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
