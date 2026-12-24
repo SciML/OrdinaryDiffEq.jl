@@ -155,6 +155,26 @@ end
     @test_broken integrator.u[2] ≈ bolus_solution(20, 2) rtol = 1.0e-6
 end
 
+# A step limiter that changes nothing does not introduce discontinuities, whose propagation
+# would add stops after each step. A change of the state by a callback still does.
+@testset "Step limiter and discontinuities" begin
+    prob = DDEProblem(
+        (du, u, h, p, t) -> (du[1] = -h(p, t - 1)[1]; nothing), [1.0], Returns([1.0]), (0.0, 10.0);
+        constant_lags = (1.0,)
+    )
+    step_limiter = (u, integrator, p, t) -> nothing
+    sol = solve(prob, MethodOfSteps(Tsit5()))
+    sol_limiter = solve(prob, MethodOfSteps(Tsit5()); step_limiter)
+    @test sol_limiter.stats.naccept == sol.stats.naccept
+    @test sol_limiter.t ≈ sol.t
+
+    tjump = 2.5
+    callback = DiscreteCallback((u, t, integrator) -> t == tjump, integrator -> (integrator.u[1] += 1))
+    sol_jump = solve(prob, MethodOfSteps(Tsit5()); step_limiter, callback, tstops = [tjump])
+    @test SciMLBase.successful_retcode(sol_jump)
+    @test tjump + 1 ∈ sol_jump.t
+end
+
 # A change flagged with `derivative_discontinuity!` before the first step is not discarded if
 # a callback initializer changed the state as well
 function f_exp!(du, u, h, p, t)

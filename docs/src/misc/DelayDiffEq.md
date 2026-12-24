@@ -6,6 +6,7 @@ intervals to ordinary differential equation solves.
 ```@docs
 DelayDiffEq.MethodOfSteps
 DelayDiffEq.Discontinuity
+SciMLBase.addat!(::DelayDiffEq.DDEIntegrator, ::Any)
 ```
 
 ## Changes to the state between steps
