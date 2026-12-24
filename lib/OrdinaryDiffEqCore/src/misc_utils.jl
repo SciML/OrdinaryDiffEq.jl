@@ -70,9 +70,6 @@ With ForwardDiff dual numbers, the stages are those of the forward sensitivity s
 the estimate is that of the sensitivity system written out by hand: the value and each
 partial of a component are separate components. For nested dual numbers, this applies
 recursively to each layer.
-
-The result is a real number without partials. The algorithms apply the `internalnorm` of the
-integrator to it, so that a custom norm can scale the estimate.
 """
 function eigen_est_from_stages(k, kprev, g, gprev)
     bc = Broadcast.instantiate(Broadcast.broadcasted(_component_quotient, k, kprev, g, gprev))

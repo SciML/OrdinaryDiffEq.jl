@@ -688,9 +688,7 @@ end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
         g7 = u
-        integrator.eigen_est = integrator.opts.internalnorm(
-            eigen_est_from_stages(k7, k6, g7, g6), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k7, k6, g7, g6)
     end
     if integrator.opts.adaptive
         utilde = dt *
@@ -761,9 +759,7 @@ end
     if integrator.alg isa CompositeAlgorithm
         g6 = tmp
         g7 = u
-        integrator.eigen_est = integrator.opts.internalnorm(
-            eigen_est_from_stages(k7, k6, g7, g6), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k7, k6, g7, g6)
     end
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
