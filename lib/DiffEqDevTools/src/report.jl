@@ -510,13 +510,13 @@ function report_summary_markdown(report::BenchmarkReport; error_floor::Real = 0.
             errs = getproperty(wp.errors, wp_set.error_estimate)
             usable = findall(i -> isfinite(errs[i]) && errs[i] >= error_floor && isfinite(wp.times[i]) && wp.times[i] > 0, eachindex(wp.times))
             if isempty(usable)
-                println(io, "| ", wp.name, " | 0/", wp.N, " | — | — | ", join(wp.tags, ", "), " |")
+                println(io, "| ", wp.name, " | 0/", length(wp.times), " | — | — | ", join(wp.tags, ", "), " |")
             else
                 best_i = usable[argmin(errs[usable])]
                 min_time = minimum(wp.times[usable])
                 println(
                     io,
-                    "| ", wp.name, " | ", length(usable), "/", wp.N, " | ",
+                    "| ", wp.name, " | ", length(usable), "/", length(wp.times), " | ",
                     @sprintf("%.3g", errs[best_i]), " | ", @sprintf("%.3g", min_time),
                     " | ", join(wp.tags, ", "), " |",
                 )

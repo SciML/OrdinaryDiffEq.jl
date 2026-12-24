@@ -763,10 +763,11 @@ function _uses_split_W(alg, f)
         return f.jac_prototype isa Matrix || is_sparse_csc(f.jac_prototype) ||
             (isnothing(f.jac_prototype) && !(alg_autodiff(alg) isa AutoSparse))
     end
-    if !_is_scalar_massmatrix(f.mass_matrix)
+    if !_is_scalar_massmatrix(f.mass_matrix) &&
+            !(f.mass_matrix isa Diagonal && _lhl_diagonal_mass())
         throw(
             ArgumentError(
-                "LHLFactorization needs a mass matrix that is a multiple of I; got $(typeof(f.mass_matrix)). Reducing a general pencil to Hessenberg–triangular form is not implemented."
+                lazy"LHLFactorization requires a scalar mass matrix or a Diagonal supported by LinearSolve. Got $(typeof(f.mass_matrix))."
             )
         )
     end
@@ -813,6 +814,10 @@ end
 @inline dae_invγdt(nlsolver, integrator) = inv(nlsolver.γ * integrator.dt)
 @inline dae_cj(nlsolver, integrator) = nlsolver.α * dae_invγdt(nlsolver, integrator)
 
+# Older compatible LinearSolve releases accept only scalar shifts.
+_lhl_diagonal_mass() = isdefined(LinearSolve, :supports_diagonal_mass_matrix) &&
+    LinearSolve.supports_diagonal_mass_matrix(LinearSolve.LHLFactorization())
+
 function _dae_lhl_operator(J, u)
     # WOperator and sparse LHL read the prototype before the first Jacobian.
     if is_sparse_csc(J)
@@ -820,7 +825,8 @@ function _dae_lhl_operator(J, u)
     else
         fill_stored!(J, zero(eltype(J)))
     end
-    return WOperator{true}(zero(eltype(J)) * I, one(eltype(J)), J, _vec(u))
+    M = _lhl_diagonal_mass() ? Diagonal(zeros(eltype(J), size(J, 1))) : zero(eltype(J)) * I
+    return WOperator{true}(M, one(eltype(J)), J, _vec(u))
 end
 
 # LHL analyzes the stored CSC positions once. Keep a compact user partial
@@ -837,13 +843,23 @@ function _restore_lhl_pattern!(J, prototype)
     return nothing
 end
 
+# Sparse index-1 LHL elimination currently densifies coupled algebraic blocks.
+_has_coupled_algebraic_block(J_u, J_du) = false
+
 # Recheck the derivative partial only on a Jacobian refresh. A general
 # pencil needs separate assembly storage so a new cj can still read J_u.
 function _update_dae_lhl!(W, J_u, J_du, cj, new_jac, prototype)
     λ = isempty(J_du) ? zero(eltype(J_du)) : J_du[1, 1]
     if new_jac
         _restore_lhl_pattern!(J_u, prototype)
-        if LinearAlgebra.isdiag(J_du) && all(i -> J_du[i, i] == λ, axes(J_du, 2))
+        is_scalar = all(i -> J_du[i, i] == λ, axes(J_du, 2))
+        if LinearAlgebra.isdiag(J_du) &&
+                (is_scalar || (W.mass_matrix isa Diagonal && !_has_coupled_algebraic_block(J_u, J_du)))
+            if W.mass_matrix isa Diagonal
+                for i in eachindex(W.mass_matrix.diag)
+                    W.mass_matrix.diag[i] = -J_du[i, i]
+                end
+            end
             W.J = J_u
             mark_jacobian_updated!(W)
         elseif W.J === J_u
@@ -853,9 +869,24 @@ function _update_dae_lhl!(W, J_u, J_du, cj, new_jac, prototype)
     if W.J === J_u
         # Encode the shift directly with gamma = 1. This keeps cj exact
         # even when inv(inv(cj)) would round to a different value.
-        W.mass_matrix = -(λ * cj) * I
+        if W.mass_matrix isa Diagonal
+            m = W.mass_matrix.diag
+            if isempty(m) || all(==(first(m)), m)
+                fill!(m, -(λ * cj))
+                W.gamma = one(W.gamma)
+            else
+                W.gamma = inv(cj)
+            end
+        else
+            W.mass_matrix = -(λ * cj) * I
+        end
     else
-        W.mass_matrix = zero(eltype(J_u)) * I
+        if W.mass_matrix isa Diagonal
+            fill!(W.mass_matrix.diag, zero(eltype(J_u)))
+            W.gamma = one(W.gamma)
+        else
+            W.mass_matrix = zero(eltype(J_u)) * I
+        end
         dae_jacobian2W!(W.J, J_u, J_du, cj)
         _restore_lhl_pattern!(W.J, prototype)
         mark_jacobian_updated!(W)
@@ -1458,7 +1489,11 @@ function build_J_W(
         J = f.jac_prototype === nothing ? ArrayInterface.zeromatrix(u) :
             deepcopy(f.jac_prototype)
         W = if alg isa DAEAlgorithm
-            _dae_lhl_operator(J, u)
+            if isnothing(f.jac_prototype) && is_sparse_csc(J)
+                _similar_W(J)
+            else
+                _dae_lhl_operator(J, u)
+            end
         else
             WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u))
         end

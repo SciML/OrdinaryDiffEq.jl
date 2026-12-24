@@ -1151,7 +1151,8 @@ function SciMLBase.reinit!(
         initialize!(integrator, integrator.cache)
     end
 
-    if reset_dt && iszero(integrator.dt) && !defer_initdt(integrator)
+    # `has_tstop` matters only for integrators that do not support deferral
+    if reset_dt && iszero(integrator.dt) && has_tstop(integrator) && !defer_initdt(integrator)
         auto_dt_reset!(integrator)
     end
 
@@ -1195,14 +1196,9 @@ end
     may_step(integrator) -> Bool
 
 Whether the return code of `integrator` lets `solve!` and `step!` take a step:
-`check_error!` stops them for any return code other than `Default` and `Success`.
+`check_error` stops them for any return code other than `Default` and `Success`.
 """
-# Keep in sync with the return code check of `check_error` in DiffEqBase
-# (lib/DiffEqBase/src/check_error.jl).
-function may_step(integrator)
-    retcode = integrator.sol.retcode
-    return retcode == ReturnCode.Default || retcode == ReturnCode.Success
-end
+may_step(integrator) = integrator.sol.retcode in (ReturnCode.Success, ReturnCode.Default)
 
 """
     defer_initdt(integrator) -> Bool
@@ -1235,14 +1231,25 @@ initdt_pending(integrator) = anyadaptive(integrator.alg) && iszero(integrator.it
 
 Choose the first step size, and prepare the noise for it, if `__init` or `reinit!`
 deferred it and a step can be taken now. `solve!` and `step!` call it before a step.
+
+If the step size was set in the meantime, e.g. by `auto_dt_reset!` or
+`set_proposed_dt!`, only the noise is prepared.
 """
 function handle_pending_initdt!(integrator)
-    if initdt_pending(integrator) && supports_deferred_initdt(integrator) &&
-            may_step(integrator)
-        handle_dt!(integrator)
+    if (initdt_pending(integrator) || first_noise_pending(integrator)) &&
+            supports_deferred_initdt(integrator) && may_step(integrator)
+        iszero(integrator.dt) && handle_dt!(integrator)
         prepare_noise_for_first_step!(integrator)
     end
     return nothing
+end
+
+# Whether the noise has not been prepared for the first step: `__init` and `reinit!` set the
+# step size of the noise process to zero if they defer the choice of the first step size.
+function first_noise_pending(integrator)
+    W = _get_W(integrator)
+    return !isnothing(W) && anyadaptive(integrator.alg) && iszero(integrator.iter) &&
+        integrator.opts.adaptive && iszero(W.dt)
 end
 
 """

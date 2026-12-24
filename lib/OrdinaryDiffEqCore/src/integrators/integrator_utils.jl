@@ -350,9 +350,7 @@ function _singular_retry_cannot_advance(integrator)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)
-    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
-        return integrator.sol.retcode
-    end
+    may_step(integrator) || return integrator.sol.retcode
     step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
     if integrator.singular_stepfail && !step_accepted &&
             integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)

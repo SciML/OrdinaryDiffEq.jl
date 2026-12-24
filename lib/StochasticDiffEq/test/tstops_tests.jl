@@ -94,16 +94,41 @@ end
 
 # Popping the last stop in `initialize` defers the choice of the first step size to the
 # first step, and a stop added afterwards is reached.
-probscalar = SDEProblem(f3175, g3175, 1.0, (0.0, 1.0))
+drift_ts = Float64[]
+probscalar = SDEProblem(
+    (u, p, t) -> (push!(drift_ts, t); f3175(u, p, t)), g3175, 1.0, (0.0, 1.0)
+)
 pop_last_stop = DiscreteCallback(
     (u, t, integrator) -> false, integrator -> nothing;
     initialize = (c, u, t, integrator) -> SciMLBase.pop_tstop!(integrator),
 )
 i_pop = init(probscalar, SRIW1(); callback = pop_last_stop, seed = 123)
+@test all(iszero, drift_ts)
+@test iszero(i_pop.dt)
+@test iszero(i_pop.W.dt)
 SciMLBase.add_tstop!(i_pop, 0.1)
 solve!(i_pop)
 @test i_pop.sol.retcode == ReturnCode.Success
 @test i_pop.sol.t[end] == 0.1
+
+# The noise is prepared for the deferred first step also if its size is set explicitly.
+@testset "deferred first step, dt: $name" for (name, set_dt!) in (
+        "default" => identity,
+        "auto_dt_reset!" => SciMLBase.auto_dt_reset!,
+        "set_proposed_dt!" => i -> SciMLBase.set_proposed_dt!(i, 1.0e-3),
+    )
+    prob = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.1, 1.0, (0.0, 1.0))
+    deferred = init(prob, SRIW1(); callback = pop_last_stop, rng = Xoshiro(42))
+    SciMLBase.add_tstop!(deferred, 1.0)
+    set_dt!(deferred)
+    dt = iszero(deferred.dt) ? (;) : (; deferred.dt)
+    fresh = init(prob, SRIW1(); rng = Xoshiro(42), dt...)
+    step!(deferred)
+    step!(fresh)
+    @test isfinite(deferred.u)
+    @test deferred.t ≈ fresh.t
+    @test deferred.u ≈ fresh.u
+end
 
 # When `reinit!` chooses a first step size, or defers it since the stop queue is empty, the
 # noise is prepared for that step as in a fresh `init`: the first step matches a fresh
