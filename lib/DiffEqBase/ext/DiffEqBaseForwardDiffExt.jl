@@ -10,7 +10,8 @@ using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
 import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
     prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM, calculate_residuals,
     componentwise
-import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
+import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength,
+    unitfulvalue
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
 
@@ -328,10 +329,6 @@ end
     return _from_components(T, value, partials)
 end
 
-# Primal value of (possibly nested) duals
-@inline _primal(x::ForwardDiff.Dual) = _primal(ForwardDiff.value(x))
-@inline _primal(x) = x
-
 # The residuals of a dual solve are identical to the residuals of the corresponding
 # sensitivity system: the value and each partial are scaled by their own magnitude.
 # Tolerances and `δ` are constants of the integration, not states: AD values, e.g. of
@@ -340,7 +337,7 @@ end
         ũ::DualOrComplexDual{T, N}, u₀::DualOrComplexDual{T, N},
         u₁::DualOrComplexDual{T, N}, α, ρ, internalnorm, t
     ) where {T, N}
-    α, ρ = _primal(α), _primal(ρ)
+    α, ρ = unitfulvalue(α), unitfulvalue(ρ)
     return componentwise(ũ, u₀, u₁) do x, y, z
         calculate_residuals(x, y, z, α, ρ, internalnorm, t)
     end
@@ -350,7 +347,7 @@ end
         u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
         α, ρ, internalnorm, t
     ) where {T, N}
-    α, ρ = _primal(α), _primal(ρ)
+    α, ρ = unitfulvalue(α), unitfulvalue(ρ)
     return componentwise(u₀, u₁) do x, y
         calculate_residuals(x, y, α, ρ, internalnorm, t)
     end
@@ -361,7 +358,7 @@ end
         u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
         α::Real, ρ::Real, δ::Real, scalarnorm, t
     ) where {T, N}
-    α, ρ, δ = _primal(α), _primal(ρ), _primal(δ)
+    α, ρ, δ = unitfulvalue(α), unitfulvalue(ρ), unitfulvalue(δ)
     return componentwise(E₁, E₂, u₀, u₁) do a, b, x, y
         calculate_residuals(a, b, x, y, α, ρ, δ, scalarnorm, t)
     end
@@ -423,9 +420,9 @@ end
 # see `DiffEqBase.StepControlNorm`. The dispatch is on every call, not on the state.
 const DualLike = Union{DualOrComplexDual, AbstractArray{<:DualOrComplexDual}}
 @inline (n::DiffEqBase.StepControlNorm)(x::DualLike, t) = n.norm(_components(x), t)
-@inline (n::DiffEqBase.StepControlNorm)(x, t::ForwardDiff.Dual) = n.norm(x, _primal(t))
+@inline (n::DiffEqBase.StepControlNorm)(x, t::ForwardDiff.Dual) = n.norm(x, unitfulvalue(t))
 @inline function (n::DiffEqBase.StepControlNorm)(x::DualLike, t::ForwardDiff.Dual)
-    return n.norm(_components(x), _primal(t))
+    return n.norm(_components(x), unitfulvalue(t))
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})

@@ -50,9 +50,15 @@ carry derivatives that are separate states of the sensitivity system:
   - A `ForwardDiff.Dual` time `t` is replaced by its value.
 
 Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
-control of the corresponding sensitivity system, for any `internalnorm`. The dispatch is
-on the arguments of every call, so that it covers all uses of the norm, e.g. with
-derivative-carrying residuals of plain states or with plain arguments.
+control of the corresponding sensitivity system, for any `internalnorm`, wherever the norm is
+applied to arrays or, with [`componentwise`](@ref), to the components of their elements. The
+dispatch is on the arguments of every call, so that it covers e.g. derivative-carrying
+residuals of plain states or plain arguments.
+
+A norm that is broadcast over an array of duals, `internalnorm.(x, t)`, returns one norm for
+all components of each element instead of one for each component. The error estimates of the
+first-order out-of-place BDF and implicit Euler methods use it in this way, so their steps can
+differ from the ones of the sensitivity system.
 
 Integrators wrap the `internalnorm` they are given in `init`, before its first use.
 `StepControlNorm(n::StepControlNorm)` returns `n`.

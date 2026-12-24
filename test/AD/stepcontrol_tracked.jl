@@ -60,19 +60,22 @@ end
 
 # Step sizes are computed from values also for tracked time
 @testset "Step control with tracked time" begin
-    loss(x) = sum(
-        last(
-            solve(
-                ODEProblem(lv, x[1:2], (0.0, x[3]), p), Tsit5();
-                reltol = 1.0e-10, abstol = 1.0e-10,
-                sensealg = DiffEqBase.SensitivityADPassThrough()
-            ).u
-        )
-    )
     x0 = [1.0, 1.0, 1.0]
-    g = ReverseDiff.gradient(loss, x0)
-    @test all(isfinite, g)
-    @test g ≈ ForwardDiff.gradient(loss, x0) rtol = 1.0e-6
+    # Also in place, with arrays of tracked numbers and a tracked time
+    @testset "iip = $(f === lv!)" for f in (lv, lv!)
+        function loss(x)
+            u = f === lv! ? [x[1], x[2]] : x[1:2]
+            prob = ODEProblem(f, u, (0.0, x[3]), p)
+            sol = solve(
+                prob, Tsit5(); reltol = 1.0e-10, abstol = 1.0e-10,
+                sensealg = DiffEqBase.SensitivityADPassThrough()
+            )
+            return sum(last(sol.u))
+        end
+        g = ReverseDiff.gradient(loss, x0)
+        @test all(isfinite, g)
+        @test g ≈ ForwardDiff.gradient(loss, x0) rtol = 1.0e-6
+    end
 
     t = Tracker.param(0.5)
     r = DiffEqBase.calculate_residuals(

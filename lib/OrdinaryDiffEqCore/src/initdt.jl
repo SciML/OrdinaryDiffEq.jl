@@ -65,6 +65,8 @@ end
     f = prob.f
     p = integrator.p
     oneunit_tType = oneunit(t)
+    # unit of the values in the estimates, also for tracked time
+    oneunit_sc = oneunit(DiffEqBase.stepcontrol_value(t, t))
     dtmax_tdir = tdir * dtmax
 
     dtmin = nextfloat(max(integrator.opts.dtmin, convert(_tType, oneunit_tType * eps(SciMLBase.value(t)))))
@@ -221,10 +223,10 @@ end
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = _initdt_scaled(f₀[i], sk[i], t) * oneunit_tType
+                tmp[i] = _initdt_scaled(f₀[i], sk[i], t) * oneunit_sc
             end
         else
-            @.. broadcast = false tmp = _initdt_scaled(f₀, sk, t) * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₀, sk, t) * oneunit_sc
         end
         d₁ = internalnorm(tmp, t)
     end
@@ -309,10 +311,10 @@ end
     else
         if u0 isa Array
             @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = _initdt_scaled(f₁[i] - f₀[i], sk[i], t) * oneunit_tType
+                tmp[i] = _initdt_scaled(f₁[i] - f₀[i], sk[i], t) * oneunit_sc
             end
         else
-            @.. broadcast = false tmp = _initdt_scaled(f₁ - f₀, sk, t) * oneunit_tType
+            @.. broadcast = false tmp = _initdt_scaled(f₁ - f₀, sk, t) * oneunit_sc
         end
         d₂ = internalnorm(tmp, t) / dt₀ * oneunit_tType
     end
@@ -415,6 +417,8 @@ _lift_primal_rate(::Type, f₀) = f₀
     f = prob.f
     p = prob.p
     oneunit_tType = oneunit(t)
+    # unit of the values in the estimates, also for tracked time
+    oneunit_sc = oneunit(DiffEqBase.stepcontrol_value(t, t))
     dtmax_tdir = tdir * dtmax
 
     dtmin = nextfloat(max(integrator.opts.dtmin, convert(_tType, oneunit_tType * eps(SciMLBase.value(t)))))
@@ -475,7 +479,7 @@ _lift_primal_rate(::Type, f₀) = f₀
             t
         )
     else
-        d₁ = internalnorm(_initdt_scaled.(f₀_sc, sk, t) .* oneunit_tType, t)
+        d₁ = internalnorm(_initdt_scaled.(f₀_sc, sk, t) .* oneunit_sc, t)
     end
 
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
@@ -520,7 +524,7 @@ _lift_primal_rate(::Type, f₀) = f₀
             t
         ) / dt₀
     else
-        d₂ = internalnorm(_initdt_scaled.(f₁_sc .- f₀_sc, sk, t) .* oneunit_tType, t) /
+        d₂ = internalnorm(_initdt_scaled.(f₁_sc .- f₀_sc, sk, t) .* oneunit_sc, t) /
             dt₀ * oneunit_tType
     end
 

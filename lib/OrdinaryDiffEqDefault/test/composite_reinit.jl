@@ -1,7 +1,9 @@
 using OrdinaryDiffEqDefault, OrdinaryDiffEqCore, OrdinaryDiffEqVerner, OrdinaryDiffEqBDF, ADTypes, LinearSolve, Test
 
 # A step input makes the problem stiff after t = 0.5, so the composite switches algorithms.
-step_rhs!(du, u, p, t) = (du[1] = 1000 * ((t >= 0.5 ? 1.0 : 0.0) - u[1]); nothing)
+# The input is 0 at t = 0.5, so steps and stages that end at the tstop t = 0.5 see the
+# solution u = 0 before the step, as the exact solution does.
+step_rhs!(du, u, p, t) = (du[1] = 1000 * ((t > 0.5 ? 1.0 : 0.0) - u[1]); nothing)
 prob = ODEProblem(step_rhs!, [0.0], (0.0, 1.5))
 
 algs = (
@@ -110,7 +112,7 @@ function nlsolver_states(cache)
 end
 
 # With more than 50 states, the default algorithm's stiff member is FBDF.
-step_rhs_60!(du, u, p, t) = (du .= 1000 .* ((t >= 0.5 ? 1.0 : 0.0) .- u); nothing)
+step_rhs_60!(du, u, p, t) = (du .= 1000 .* ((t > 0.5 ? 1.0 : 0.0) .- u); nothing)
 prob_60 = ODEProblem(step_rhs_60!, zeros(60), (0.0, 1.5))
 state_cases = (
     "AutoVern7(FBDF())" => (prob, algs[1]),
