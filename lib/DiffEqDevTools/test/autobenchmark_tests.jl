@@ -2429,7 +2429,8 @@ end
 
     # 2. Float32 sparse exact-solution regressions + Float64 control
     n = 6
-    M64 = SparseArrays.spdiagm(-1 => fill(1.0, n - 1), 0 => vcat(-2.0, fill(-20.0, n - 2), -2.0), 1 => fill(1.0, n - 1))
+    # Mildly nonsymmetric: Julia 1.10 LTS lacks bunchkaufman! for symmetric SparseMatrixCSC{Float32}.
+    M64 = SparseArrays.spdiagm(-1 => fill(1.0, n - 1), 0 => vcat(-2.0, fill(-20.0, n - 2), -2.0), 1 => fill(0.5, n - 1))
     M32 = SparseArrays.SparseMatrixCSC{Float32, Int}(M64)
     u0_32 = Float32.(1:n)
     u0_64 = Float64.(1:n)
