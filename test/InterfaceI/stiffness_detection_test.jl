@@ -295,14 +295,23 @@ end
     end
 
     # Two modes with eigenvalues `-1` and `-1000`, each excited by the seeds of one of two
-    # nested tags
-    A = [-500.5 499.5; 499.5 -500.5]
+    # nested tags. The system `u' = [-500.5 499.5; 499.5 -500.5] u` is written in terms of its
+    # modes: rounding errors of the matrix product can change the derivative of the slow mode
+    # between stages with identical values, which gives an infinite estimate.
+    function f_modes!(du, u, p, t)
+        slow = -(u[1] + u[2]) / 2
+        fast = -500 * (u[1] - u[2])
+        du[1] = slow + fast
+        du[2] = slow - fast
+        return nothing
+    end
+    f_modes(u, p, t) = (du = similar(u); f_modes!(du, u, p, t); du)
     TI = typeof(Tag(identity, Float64))
     TO = typeof(Tag(abs, Dual{TI, Float64, 1}))
     for (inner, outer) in (([1.0, 1.0], [1.0, -1.0]), ([1.0, -1.0], [1.0, 1.0]))
-        u0_A = [Dual{TO}(Dual{TI}(0.0, inner[i]), Dual{TI}(outer[i], 0.0)) for i in 1:2]
-        prob_iip = ODEProblem((du, u, A, t) -> mul!(du, A, u), u0_A, (0.0, 10.0), A)
-        prob_oop = ODEProblem((u, A, t) -> A * u, u0_A, (0.0, 10.0), A)
+        u0_modes = [Dual{TO}(Dual{TI}(0.0, inner[i]), Dual{TI}(outer[i], 0.0)) for i in 1:2]
+        prob_iip = ODEProblem(f_modes!, u0_modes, (0.0, 10.0))
+        prob_oop = ODEProblem(f_modes, u0_modes, (0.0, 10.0))
         for prob in (prob_iip, prob_oop), alg in algs
             sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8, maxiters = 1000)
             @test SciMLBase.successful_retcode(sol)
