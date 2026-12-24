@@ -24,8 +24,11 @@ testTol = 0.5
             expected[II] = muladd(scale, mass_matrix[Tuple(II)...], J[II])
         end
 
-        @test W == expected
-        if !(scale isa Complex)
+        if scale isa Complex
+            # Complex muladd can round differently in the two loops.
+            @test W ≈ expected rtol = 2eps(Float64)
+        else
+            @test W == expected
             # entrywise setindex! densifies the pattern with signed zeros on
             # complex scales; on real scales the merged pattern is identical
             @test all(c -> nzrange(W, c) == nzrange(expected, c), axes(W, 2))
@@ -358,6 +361,18 @@ for iip in (true, false)
     @test SciMLBase.successful_retcode(sol)
 end
 
+@testset "RadauIIA3 in place and out of place transform the tolerance alike" begin
+    vdp!(du, u, p, t) = (du[1] = u[2]; du[2] = 10 * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    vdp(u, p, t) = [u[2], 10 * ((1 - u[1]^2) * u[2] - u[1])]
+    kw = (; reltol = 1.0e-4, abstol = 1.0e-4)
+    iip = solve(ODEProblem(vdp!, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    oop = solve(ODEProblem(vdp, [2.0, 0.0], (0.0, 10.0)), RadauIIA3(); kw...)
+    @test SciMLBase.successful_retcode(iip)
+    @test SciMLBase.successful_retcode(oop)
+    @test iip.t[end] == oop.t[end] == 10.0
+    @test abs(iip.stats.naccept - oop.stats.naccept) < 0.05 * oop.stats.naccept
+end
+
 @testset "AdaptiveRadau initializes every stage-value slot" begin
     # `integrator.k[3:end]` holds one stage value per possible stage; the extrapolated
     # initial guess reads all `num_stages` of them, so the slots above the starting stage
@@ -450,6 +465,54 @@ end
     @test @inferred(OrdinaryDiffEqCore.get_current_adaptive_order(integ.alg.algs[2], integ.cache)) isa Int
 end
 
+@testset "Dense output with extrapolant = :constant" begin
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t)) .* [1.0, 2.0]
+    for prob in (ODEProblem(f!, [1.0, 2.0], (0.0, 4.0)), ODEProblem(f, [1.0, 2.0], (0.0, 4.0))),
+            alg in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau, GaussLegendre)
+
+        sol = solve(prob, alg(extrapolant = :constant); reltol = 1.0e-8, abstol = 1.0e-10, saveat = 0.01)
+        @test maximum(maximum(abs.(u .- exact(t))) for (t, u) in zip(sol.t, sol.u)) < 1.0e-5
+    end
+end
+
+@testset "Dense output of a step the error test rejects" begin
+    # discontinuity searches interpolate the rejected step
+    f!(du, u, p, t) = (du .= cos(t) .* u; nothing)
+    f(u, p, t) = cos(t) .* u
+    exact(t) = exp(sin(t))
+    for fun in (f!, f), alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau())
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-10, abstol = 1.0e-10)
+        @test all(i -> isassigned(integ.k, i), eachindex(integ.k))
+        for _ in 1:3
+            step!(integ)
+        end
+        set_proposed_dt!(integ, 0.4)
+        OrdinaryDiffEqCore.loopheader!(integ)
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+        @test !integ.force_stepfail
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        (; t, dt, uprev, u, k, cache) = integ
+        interp(θ) = OrdinaryDiffEqCore.ode_interpolant(θ, dt, uprev, u, k, cache, nothing, Val{0}, nothing)
+        @test interp(1.0) == u
+        @test maximum(abs(interp(θ)[1] - exact(t + θ * dt)) for θ in 0.1:0.1:0.9) < 1.0e-2
+        if cache isa OrdinaryDiffEqFIRK.RadauIIA5Cache
+            @test interp(cache.tab.c1) ≈ uprev + cache.z1
+            @test interp(cache.tab.c2) ≈ uprev + cache.z2
+        end
+
+        # PIDController accepts this step with EEst > 1
+        ctrl = OrdinaryDiffEqCore.PIDController(1.0, 0.0; limiter = _ -> 1.25)
+        integ = init(ODEProblem(fun, [1.0], (0.0, 4.0)), alg; dt = 0.01, reltol = 1.0e-8, abstol = 1.0e-8, controller = ctrl)
+        while OrdinaryDiffEqCore.get_EEst(integ) <= 1 && integ.t < 4
+            step!(integ)
+        end
+        @test OrdinaryDiffEqCore.get_EEst(integ) > 1
+        @test integ(integ.t) ≈ integ.u
+    end
+end
+
 @testset "Out-of-place AdaptiveRadau with a mass matrix" begin
     M = Diagonal([2.0, 0.5])
     fiip = ODEFunction((du, u, p, t) -> (du .= [-u[1] + cos(t), -u[2] + u[1]]; nothing); mass_matrix = M)
@@ -464,15 +527,22 @@ end
 struct FailNthLdiv <: LinearSolve.SciMLLinearSolveAlgorithm
     calls::Threads.Atomic{Int}
     fail_at::Int
+    singular_at::Int
 end
-FailNthLdiv(fail_at) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at)
+FailNthLdiv(fail_at; singular_at = 0) = FailNthLdiv(Threads.Atomic{Int}(0), fail_at, singular_at)
 LinearSolve.needs_concrete_A(::FailNthLdiv) = true
 function LinearSolve.SciMLBase.solve!(
         cache::LinearSolve.LinearCache, alg::FailNthLdiv, args...; kwargs...
     )
     n = Threads.atomic_add!(alg.calls, 1) + 1
     cache.u .= cache.A \ cache.b
-    retcode = n == alg.fail_at ? ReturnCode.Failure : ReturnCode.Success
+    retcode = if n == alg.fail_at
+        ReturnCode.Failure
+    elseif n == alg.singular_at
+        ReturnCode.Singular
+    else
+        ReturnCode.Success
+    end
     return LinearSolve.SciMLBase.build_linear_solution(alg, cache.u, nothing, cache; retcode)
 end
 
@@ -508,5 +578,85 @@ end
         sol = solve(linprob, mkalg(linalg))
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.nsolve == linalg.calls[]
+    end
+end
+
+@testset "FIRK reports a singular solve after an earlier stage fails" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage) in ((RadauIIA5, 2), (RadauIIA9, 2), (RadauIIA9, 3))
+        linsolve = FailNthLdiv(1; singular_at = stage)
+        sol = solve(prob, solver(; linsolve); adaptive = false, dt = 0.1)
+        @test sol.retcode === ReturnCode.Singular
+        @test sol.stats.nsolve == linsolve.calls[]
+    end
+end
+
+@testset "FIRK stage recomputation reports a singular solve" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for (solver, stage, options) in (
+            (RadauIIA3, 1, (;)),
+            (RadauIIA5, 2, (;)),
+            (RadauIIA9, 3, (;)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5)),
+            (AdaptiveRadau, 2, (; min_order = 5, max_order = 5, threading = OrdinaryDiffEqCore.BaseThreads())),
+        )
+        linsolve = FailNthLdiv(0; singular_at = 100)
+        integrator = init(prob, solver(; linsolve, options...); adaptive = false, dt = 0.1)
+        step!(integrator)
+        @test !integrator.force_stepfail
+        @test !integrator.singular_stepfail
+
+        linsolve.calls[] = linsolve.singular_at - stage
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
+    end
+end
+
+@testset "Singular mass-matrix DAE surfaces ReturnCode.Singular in FIRK" begin
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                RadauIIA3(; linsolve = LUFactorization()),
+                RadauIIA5(; linsolve = LUFactorization()),
+                RadauIIA9(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization()),
+                AdaptiveRadau(; linsolve = LUFactorization(), threading = true),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === ReturnCode.Singular
+    end
+
+    for solver in (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau)
+        integrator = init(prob_oop, solver(); dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit())
+        OrdinaryDiffEqCore._ode_addsteps!(integrator, integrator.cache)
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail
+    end
+
+    @testset "AdaptiveRadau retries respect the stored scale precision" begin
+        prob = SciMLBase.remake(prob_iip; tspan = (Float16(0), Float16(1)))
+        integrator = init(
+            prob, AdaptiveRadau(); dt = Float16(0.125), dtmin = Float16(0),
+            initializealg = SciMLBase.NoInit()
+        )
+        integrator.accept_step = false
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.dt = floatmin(Float16)
+        @test SciMLBase.check_error(integrator) === ReturnCode.Success
+        integrator.dt /= 2
+        @test isfinite(inv(integrator.dt))
+        @test SciMLBase.check_error(integrator) === ReturnCode.Singular
+        integrator.dt = Float16(NaN)
+        @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN
     end
 end

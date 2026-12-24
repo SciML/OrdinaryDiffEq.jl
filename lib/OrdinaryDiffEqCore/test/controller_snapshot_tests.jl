@@ -1,4 +1,4 @@
-using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, Test
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, Test
 using OrdinaryDiffEqCore: AbstractControllerCache, IController, PIController,
     PIDController, PredictiveController, restore_controller!, snapshot_controller,
     sync_controllers!
@@ -31,10 +31,13 @@ prob = ODEProblem(f!, [1.0, 2.0], (0.0, 1.0))
     before = scratch(perturb!(cache))
     snap = snapshot_controller(cache)
     @test snap isa NamedTuple
+    @test !hasproperty(snap, :EEst)
+    cache.EEst = 0.75
     perturb!(cache)
     @test scratch(cache) != before
     @test restore_controller!(cache, snap) === nothing
     @test scratch(cache) == before
+    @test cache.EEst == 0.75
 
     # The snapshot must cover everything `sync_controllers!` transfers.
     other = perturb!(deepcopy(cache))
@@ -43,6 +46,24 @@ prob = ODEProblem(f!, [1.0, 2.0], (0.0, 1.0))
 
     roundtrip_allocs(cache)
     @test roundtrip_allocs(cache) == 0
+end
+
+@testset "composite cache recurses into its branches" begin
+    alg = OrdinaryDiffEqCore.CompositeAlgorithm((Tsit5(), FBDF()), integrator -> 1)
+    cache = init(prob, alg).controller_cache
+    tsit, bdf = cache.caches
+    before = scratch(perturb!(tsit))
+    snap = snapshot_controller(cache)
+    # The BDF branch keeps its state in the algorithm cache, which is not copied.
+    @test last(snap) === nothing
+    cache.EEst = 0.75
+    perturb!(tsit)
+    @test scratch(tsit) != before
+    bdf_cache = bdf.cache
+    @test restore_controller!(cache, snap) === nothing
+    @test scratch(tsit) == before
+    @test bdf.cache === bdf_cache
+    @test cache.EEst == 0.75
 end
 
 mutable struct HistoryControllerCache{E} <: AbstractControllerCache
@@ -65,4 +86,23 @@ end
     cache.history .= 0
     @test restore_controller!(cache, snap) === nothing
     @test cache.history == [1.0, 2.0, 3.0, 4.0]
+end
+
+mutable struct EstimateControllerCache <: AbstractControllerCache
+    EEst::Float64
+end
+
+function OrdinaryDiffEqCore.sync_controllers!(
+        dst::EstimateControllerCache, src::EstimateControllerCache
+    )
+    dst.EEst = src.EEst
+    return nothing
+end
+
+@testset "custom cache restores estimate through sync" begin
+    cache = EstimateControllerCache(0.25)
+    snap = snapshot_controller(cache)
+    cache.EEst = 0.75
+    @test restore_controller!(cache, snap) === nothing
+    @test cache.EEst == 0.25
 end

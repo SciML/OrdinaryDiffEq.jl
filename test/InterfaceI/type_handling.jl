@@ -17,7 +17,8 @@ v02 = ones(2)
 
 function f_ap(du, u, p, t)
     du.x[1] .= -2u.x[2]
-    return du.x[2] .= u.x[1]
+    du.x[2] .= u.x[1]
+    return
 end
 
 u = ArrayPartition((u02, v02))
