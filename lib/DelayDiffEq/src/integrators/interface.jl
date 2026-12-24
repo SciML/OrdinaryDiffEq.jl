@@ -3,7 +3,9 @@ function OrdinaryDiffEqCore.loopfooter!(integrator::DDEIntegrator)
     # apply same logic as in OrdinaryDiffEqCore
     OrdinaryDiffEqCore._loopfooter!(integrator)
 
-    if !integrator.accept_step
+    if integrator.accept_step
+        merge_upcoming_discontinuity!(integrator)
+    else
         # reset ODE integrator to the cached values if the last step failed
         move_back_ode_integrator!(integrator)
 
