@@ -551,7 +551,8 @@ function _fbdf_first_step_terkp1(integrator, u)
     sample = _fbdf_interior_sample(t, dt)
     sample === nothing && return r_endpoint
     ts, θ = sample
-    fmid = integrator.f(_fbdf_chord.(uprev, u, θ), p, ts)
+    u_sample = @. oftype(uprev, _fbdf_chord(uprev, u, θ))
+    fmid = integrator.f(u_sample, p, ts)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     r_midpoint = @.. (u - uprev - dt * fmid) / (1 - θ)
     (; abstol, reltol, internalnorm) = integrator.opts

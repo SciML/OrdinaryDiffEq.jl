@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test, ODEProblemLibrary
+using ADTypes: AutoFiniteDiff
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
 import OrdinaryDiffEqCore, LinearSolve, SciMLBase
 import OrdinaryDiffEqNonlinearSolve
@@ -523,6 +524,23 @@ end
     bump(u, p, t) = c * ((t - t0) / h) * (1 - (t - t0) / h)
     integ = init(ODEProblem(bump, 0.0, (t0, t0 + 1.0)), FBDF(); dt = h)
     @test OrdinaryDiffEqBDF._fbdf_first_step_terkp1(integ, integ.uprev) ≈ -2h * c / 3
+    # Out of place with Float32 state and Float64 clock: the sample time can sit off the
+    # midpoint (θ ≠ 1/2), and the chord passed to the RHS must stay Float32.
+    f32_scalar(u::Float32, p, t) = 1.0f0
+    f32_vector(u::Vector{Float32}, p, t) = Float32[1.0f0]
+    for (t_start, h) in ((0.0, 41943 * eps(t0)), (t0, 41943 * eps(t0)), (t0, 3eps(t0)))
+        for (rhs, u0) in ((f32_scalar, 0.0f0), (f32_vector, Float32[0.0f0]))
+            sol = solve(
+                ODEProblem(rhs, u0, (t_start, t_start + h)),
+                FBDF(; autodiff = AutoFiniteDiff());
+                dt = h, abstol = 1.0e-8, reltol = 1.0e-8
+            )
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == t_start + h
+            @test sol.u[end] isa typeof(u0)
+            @test all(abs.(sol.u[end] .- oftype.(u0, h)) .<= 1.0e-8 .+ 1.0e-8 .* abs.(oftype.(u0, h)))
+        end
+    end
     # The chord between nearly overflowing states stays finite off θ = 1/2.
     big = floatmax(Float64)
     for (a, b) in ((big, big), (big, prevfloat(big)), (-big, big))
