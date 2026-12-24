@@ -107,7 +107,18 @@ _profile_domain(::NonstiffODE) = :nonstiff
 
 const _DEFAULT_STIFF_LINSOLVE_ANCHORS = (:fbdf, :kencarp47, :rodas5p, :nordsieckbdf, :cvode_bdf)
 const _DEFAULT_DAE_LINSOLVE_ANCHORS = (:fbdf, :rodas5p, :dfbdf, :ida)
-const _SPARSEARRAYS_PKGID = Base.PkgId(Base.UUID("2f01184e-e22b-5df5-ae63-d93ebab69eaf"), "SparseArrays")
+const _SPARSE_ONLY_LINSOLVES = (
+    :KLUFactorization,
+    :UMFPACKFactorization,
+    :SupernodalLUFactorization,
+    :SparspakFactorization,
+    :MKLPardisoFactorize,
+)
+const _FLOAT64_ONLY_LINSOLVES = (
+    :KLUFactorization,
+    :UMFPACKFactorization,
+    :MKLPardisoFactorize,
+)
 
 function _validate_large_threshold(large_threshold::Int)
     large_threshold > 0 || throw(
@@ -213,11 +224,17 @@ end
 Declarative benchmark profile for stiff initial-value ODE problems.
 
 When `linsolves = :auto`, linear-solver and preconditioner variants are automatically
-expanded for sparse/structured Jacobians or problems with `state_dim >= large_threshold`
-across `linsolve_anchor_ids` (defaulting to
-`(:fbdf, :kencarp47, :rodas5p, :nordsieckbdf, :cvode_bdf)`). Pass `linsolves = :none`
-or `nothing` to disable the sweep, or supply an explicit collection of linear solvers
-(or `label => solver` pairs) and `preconditioners` (`label => (A, p) -> (Pl, Pr)` or
+expanded for sparse (`SparseMatrixCSC`) or structured/dense Jacobian prototypes or
+problems with `state_dim >= large_threshold` across `linsolve_anchor_ids` (defaulting to
+`(:fbdf, :kencarp47, :rodas5p, :nordsieckbdf, :cvode_bdf)`). Sparse direct factorizations
+and sparse auto-preconditioners are restricted to actual `SparseMatrixCSC` prototypes;
+dense `Matrix` prototypes discover dense-compatible `LU`/`RFLU`/Krylov solvers, structured
+non-dense matrix prototypes discover Krylov solvers, and non-`Float64` problems (such as
+`Float32`) filter out unsupported 64-bit-only direct solvers and unvalidated auto
+preconditioners with skipped dispositions. Auto preconditioners also require
+`SparseArrays.sparse` to be bound in `env`. Pass `linsolves = :none` or `nothing` to
+disable the sweep, or supply an explicit collection of linear solvers (or
+`label => solver` pairs) and `preconditioners` (`label => (A, p) -> (Pl, Pr)` or
 `label => (; precs, concrete_jac, sundials_prec, sundials_psetup, sundials_prec_side)`).
 """
 struct StiffODE <: AbstractBenchmarkProfile
@@ -443,8 +460,15 @@ Optional `DASKR` and `DASSL` residual solvers are automatically skipped when the
 `DAEProblem` carries callbacks, while `Sundials.IDA` remains eligible.
 
 When `linsolves = :auto`, linear-solver and preconditioner variants are automatically
-expanded for sparse/structured Jacobians or problems with `state_dim >= large_threshold`
-across `linsolve_anchor_ids` (defaulting to `(:fbdf, :rodas5p, :dfbdf, :ida)`).
+expanded for sparse (`SparseMatrixCSC`) or structured/dense Jacobian prototypes or
+problems with `state_dim >= large_threshold` across `linsolve_anchor_ids` (defaulting to
+`(:fbdf, :rodas5p, :dfbdf, :ida)`). Sparse direct factorizations and sparse
+auto-preconditioners are restricted to actual `SparseMatrixCSC` prototypes; dense `Matrix`
+prototypes discover dense-compatible `LU`/`RFLU`/Krylov solvers, structured non-dense
+matrix prototypes discover Krylov solvers, and non-`Float64` problems (such as `Float32`)
+filter out unsupported 64-bit-only direct solvers and unvalidated auto preconditioners
+with skipped dispositions. Auto preconditioners also require `SparseArrays.sparse` to be
+bound in `env`.
 """
 struct DAE <: AbstractBenchmarkProfile
     coverage::Symbol
@@ -915,16 +939,76 @@ end
 
 _ext_loaded(mod, ext_name::Symbol) = mod isa Module && Base.get_extension(mod, ext_name) !== nothing
 
-function _to_sparse(A, env::Module)
+function _jac_prototype(prob)
+    base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
+    hasproperty(base_prob, :f) || return nothing
+    f = base_prob.f
+    return hasproperty(f, :jac_prototype) ? f.jac_prototype : nothing
+end
+
+function _jac_prototype_kind(prob)
+    proto = _jac_prototype(prob)
+    proto === nothing && return :dense
+    nameof(typeof(proto)) === :SparseMatrixCSC && return :sparse
+    proto isa Matrix && return :dense_matrix
+    proto isa AbstractMatrix && return :structured_matrix
+    return :operator
+end
+
+function _scalar_real_float_type(::Type{T}) where {T}
+    T <: Number || return nothing
+    (T <: Bool || T <: Integer) && return nothing
+    rt = try
+        float(real(T))
+    catch
+        return nothing
+    end
+    return rt isa Type && rt <: AbstractFloat ? rt : nothing
+end
+
+function _problem_real_eltype(prob)
+    base_prob = prob isa AbstractEnsembleProblem ? prob.prob : prob
+    u0_rt = if hasproperty(base_prob, :u0) && base_prob.u0 !== nothing
+        uT = base_prob.u0 isa AbstractArray ? eltype(base_prob.u0) : typeof(base_prob.u0)
+        _scalar_real_float_type(uT)
+    else
+        nothing
+    end
+    proto = _jac_prototype(base_prob)
+    proto_rt = proto isa AbstractMatrix ? _scalar_real_float_type(eltype(proto)) : nothing
+    if u0_rt !== nothing && proto_rt !== nothing
+        return eps(proto_rt) > eps(u0_rt) ? proto_rt : u0_rt
+    end
+    return u0_rt !== nothing ? u0_rt : proto_rt
+end
+
+_is_float64_eltype(T) = T === nothing || T === Float64
+_is_blas_float_eltype(T) = T === nothing || T === Float64 || T === Float32
+
+function _to_sparse(A, sparse_fn)
     W = convert(AbstractMatrix, A)
     nameof(typeof(W)) === :SparseMatrixCSC && return W
-    sparse_fn = _resolve_env_binding(env, :SparseArrays, :sparse)
-    if sparse_fn === nothing
-        sa = get(Base.loaded_modules, _SPARSEARRAYS_PKGID, nothing)
-        sa !== nothing && isdefined(sa, :sparse) && (sparse_fn = getfield(sa, :sparse))
-    end
     sparse_fn === nothing && error("SparseArrays.sparse is required to build sparse preconditioners")
     return sparse_fn(W)
+end
+
+function _linsolve_incompatibility_reason(ls_spec, proto_kind::Symbol, prob_real_eltype)
+    ls = ls_spec.linsolve
+    ls isa Symbol && return nothing
+    tname = nameof(typeof(ls))
+    if tname in _SPARSE_ONLY_LINSOLVES && proto_kind !== :sparse
+        return "linsolve variant skipped: $(ls_spec.label) requires a sparse Jacobian prototype"
+    end
+    if tname in _FLOAT64_ONLY_LINSOLVES && !_is_float64_eltype(prob_real_eltype)
+        return "linsolve variant skipped: $(ls_spec.label) is not supported for element type $(prob_real_eltype)"
+    end
+    if tname === :SupernodalLUFactorization && !_is_blas_float_eltype(prob_real_eltype)
+        return "linsolve variant skipped: $(ls_spec.label) is not supported for element type $(prob_real_eltype)"
+    end
+    if tname === :RFLUFactorization && !(proto_kind in (:dense, :dense_matrix))
+        return "linsolve variant skipped: $(ls_spec.label) requires a dense Jacobian prototype"
+    end
+    return nothing
 end
 
 function _sanitize_variant_tag(label::AbstractString)
@@ -955,11 +1039,16 @@ function _try_construct_linsolve(ctor)
     end
 end
 
-function _discover_linsolves(ctx::BenchmarkContext, env::Module)
+function _discover_linsolves(
+        ctx::BenchmarkContext,
+        env::Module;
+        proto_kind::Symbol = ctx.jacobian_structure,
+        prob_real_eltype = Float64,
+    )
     specs = NamedTuple[]
+    skipped_items = NamedTuple{(:tag, :label, :reason), Tuple{Symbol, String, String}}[]
     ls_mod = _resolve_module(env, :LinearSolve)
-    is_sparse = ctx.jacobian_structure === :sparse || ctx.jacobian_structure === :structured
-    if is_sparse
+    if proto_kind === :sparse
         for (sym, label, ext_sym) in (
                 (:KLUFactorization, "KLU", nothing),
                 (:UMFPACKFactorization, "UMFPACK", nothing),
@@ -969,20 +1058,50 @@ function _discover_linsolves(ctx::BenchmarkContext, env::Module)
             )
             ext_sym !== nothing && !_ext_loaded(ls_mod, ext_sym) && continue
             ctor = _resolve_env_binding(env, :LinearSolve, sym)
+            ctor === nothing && continue
+            tag = _sanitize_variant_tag(label)
+            if sym in _FLOAT64_ONLY_LINSOLVES && !_is_float64_eltype(prob_real_eltype)
+                push!(
+                    skipped_items,
+                    (; tag, label, reason = "linsolve variant skipped: $(label) is not supported for element type $(prob_real_eltype)"),
+                )
+                continue
+            elseif sym === :SupernodalLUFactorization && !_is_blas_float_eltype(prob_real_eltype)
+                push!(
+                    skipped_items,
+                    (; tag, label, reason = "linsolve variant skipped: $(label) is not supported for element type $(prob_real_eltype)"),
+                )
+                continue
+            elseif sym === :SparspakFactorization && !(prob_real_eltype === nothing || prob_real_eltype <: AbstractFloat)
+                push!(
+                    skipped_items,
+                    (; tag, label, reason = "linsolve variant skipped: $(label) is not supported for element type $(prob_real_eltype)"),
+                )
+                continue
+            end
             ls = _try_construct_linsolve(ctor)
             ls === nothing && continue
-            push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov = false, precs_builder = nothing))
+            push!(specs, (; label, tag, linsolve = ls, is_krylov = false, precs_builder = nothing))
         end
-    else
+    elseif proto_kind === :dense || proto_kind === :dense_matrix
         for (sym, label, ext_sym) in (
                 (:LUFactorization, "LU", nothing),
                 (:RFLUFactorization, "RFLU", :LinearSolveRecursiveFactorizationExt),
             )
             ext_sym !== nothing && !_ext_loaded(ls_mod, ext_sym) && continue
             ctor = _resolve_env_binding(env, :LinearSolve, sym)
+            ctor === nothing && continue
+            tag = _sanitize_variant_tag(label)
+            if sym === :RFLUFactorization && !_is_blas_float_eltype(prob_real_eltype)
+                push!(
+                    skipped_items,
+                    (; tag, label, reason = "linsolve variant skipped: $(label) is not supported for element type $(prob_real_eltype)"),
+                )
+                continue
+            end
             ls = _try_construct_linsolve(ctor)
             ls === nothing && continue
-            push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov = false, precs_builder = nothing))
+            push!(specs, (; label, tag, linsolve = ls, is_krylov = false, precs_builder = nothing))
         end
     end
     gmres_ctor = _resolve_env_binding(env, :LinearSolve, :KrylovJL_GMRES)
@@ -999,12 +1118,19 @@ function _discover_linsolves(ctx::BenchmarkContext, env::Module)
             ),
         )
     end
-    return specs
+    return specs, skipped_items
 end
 
-function _normalize_linsolves(linsolves, ctx::BenchmarkContext, env::Module)
-    linsolves === :auto && return _discover_linsolves(ctx, env)
-    (linsolves === :none || linsolves === nothing) && return NamedTuple[]
+function _normalize_linsolves(
+        linsolves,
+        ctx::BenchmarkContext,
+        env::Module;
+        proto_kind::Symbol = ctx.jacobian_structure,
+        prob_real_eltype = Float64,
+    )
+    linsolves === :auto && return _discover_linsolves(ctx, env; proto_kind, prob_real_eltype)
+    skipped_items = NamedTuple{(:tag, :label, :reason), Tuple{Symbol, String, String}}[]
+    (linsolves === :none || linsolves === nothing) && return NamedTuple[], skipped_items
     specs = NamedTuple[]
     for item in linsolves
         label, ls = item isa Pair ? (strip(String(first(item))), last(item)) : (_default_linsolve_label(item), item)
@@ -1020,16 +1146,54 @@ function _normalize_linsolves(linsolves, ctx::BenchmarkContext, env::Module)
         end
         push!(specs, (; label, tag = _sanitize_variant_tag(label), linsolve = ls, is_krylov, precs_builder))
     end
-    return specs
+    return specs, skipped_items
 end
 
-function _discover_preconditioners(ctx::BenchmarkContext, env::Module)
+function _discover_preconditioners(
+        ctx::BenchmarkContext,
+        env::Module;
+        prob_real_eltype = Float64,
+        abstols::AbstractVector = Float64[],
+        reltols::AbstractVector = Float64[],
+    )
     specs = NamedTuple[]
-    ctx.jacobian_structure === :sparse || return specs
+    skipped_items = NamedTuple{(:tag, :label, :reason), Tuple{Symbol, String, String}}[]
+    ctx.jacobian_structure === :sparse || return specs, skipped_items
     ilu_fn = _resolve_env_binding(env, :IncompleteLU, :ilu)
-    if ilu_fn !== nothing
+    asprecond = _resolve_env_binding(env, :AlgebraicMultigrid, :aspreconditioner)
+    rs_fn = _resolve_env_binding(env, :AlgebraicMultigrid, :ruge_stuben)
+    has_ilu = ilu_fn !== nothing
+    has_amg = asprecond !== nothing && rs_fn !== nothing
+    (has_ilu || has_amg) || return specs, skipped_items
+
+    if !_is_float64_eltype(prob_real_eltype)
+        has_ilu && push!(
+            skipped_items,
+            (; tag = :ilu, label = "iLU", reason = "auto preconditioner skipped: iLU is not validated for element type $(prob_real_eltype)"),
+        )
+        has_amg && push!(
+            skipped_items,
+            (; tag = :amg, label = "AMG", reason = "auto preconditioner skipped: AMG is not validated for element type $(prob_real_eltype)"),
+        )
+        return specs, skipped_items
+    end
+
+    sparse_fn = _resolve_env_binding(env, :SparseArrays, :sparse)
+    if sparse_fn === nothing
+        has_ilu && push!(
+            skipped_items,
+            (; tag = :ilu, label = "iLU", reason = "auto preconditioner skipped: SparseArrays.sparse is not available in $(nameof(env))"),
+        )
+        has_amg && push!(
+            skipped_items,
+            (; tag = :amg, label = "AMG", reason = "auto preconditioner skipped: SparseArrays.sparse is not available in $(nameof(env))"),
+        )
+        return specs, skipped_items
+    end
+
+    if has_ilu
         ilu_precs = (A, p) -> begin
-            W = _to_sparse(A, env)
+            W = _to_sparse(A, sparse_fn)
             return ilu_fn(W; τ = 0.01), I
         end
         push!(
@@ -1045,11 +1209,9 @@ function _discover_preconditioners(ctx::BenchmarkContext, env::Module)
             ),
         )
     end
-    asprecond = _resolve_env_binding(env, :AlgebraicMultigrid, :aspreconditioner)
-    rs_fn = _resolve_env_binding(env, :AlgebraicMultigrid, :ruge_stuben)
-    if asprecond !== nothing && rs_fn !== nothing
+    if has_amg
         amg_precs = (A, p) -> begin
-            W = _to_sparse(A, env)
+            W = _to_sparse(A, sparse_fn)
             return asprecond(rs_fn(W)), I
         end
         push!(
@@ -1065,12 +1227,20 @@ function _discover_preconditioners(ctx::BenchmarkContext, env::Module)
             ),
         )
     end
-    return specs
+    return specs, skipped_items
 end
 
-function _normalize_preconditioners(preconditioners, ctx::BenchmarkContext, env::Module)
-    preconditioners === :auto && return _discover_preconditioners(ctx, env)
-    (preconditioners === :none || preconditioners === nothing) && return NamedTuple[]
+function _normalize_preconditioners(
+        preconditioners,
+        ctx::BenchmarkContext,
+        env::Module;
+        prob_real_eltype = Float64,
+        abstols::AbstractVector = Float64[],
+        reltols::AbstractVector = Float64[],
+    )
+    preconditioners === :auto && return _discover_preconditioners(ctx, env; prob_real_eltype, abstols, reltols)
+    skipped_items = NamedTuple{(:tag, :label, :reason), Tuple{Symbol, String, String}}[]
+    (preconditioners === :none || preconditioners === nothing) && return NamedTuple[], skipped_items
     specs = NamedTuple[]
     for item in preconditioners
         label = strip(String(first(item)))
@@ -1103,7 +1273,7 @@ function _normalize_preconditioners(preconditioners, ctx::BenchmarkContext, env:
             )
         end
     end
-    return specs
+    return specs, skipped_items
 end
 
 function _base_variant_tags(spec::AlgorithmSpec, extra_tags::Vector{Symbol})
@@ -1158,8 +1328,11 @@ function _expand_linsolve_variants(
         eval_ctx::BenchmarkContext,
         env::Module,
         profile::Union{StiffODE, DAE},
+        eval_prob,
         prob_choice::Union{Nothing, Int},
-        extra_tags::Vector{Symbol},
+        extra_tags::Vector{Symbol};
+        abstols::AbstractVector = Float64[],
+        reltols::AbstractVector = Float64[],
     )
     setups = Tuple{Symbol, Dict{Symbol, Any}}[]
     skipped = CandidateDisposition[]
@@ -1167,18 +1340,50 @@ function _expand_linsolve_variants(
     anchor_ids = profile.linsolve_anchor_ids === nothing ? _default_linsolve_anchor_ids(profile) : profile.linsolve_anchor_ids
     spec.id in anchor_ids || return setups, skipped
 
-    active_linsolves = _normalize_linsolves(profile.linsolves, eval_ctx, env)
-    active_precs = _normalize_preconditioners(profile.preconditioners, eval_ctx, env)
+    proto_kind = _jac_prototype_kind(eval_prob)
+    prob_real_eltype = _problem_real_eltype(eval_prob)
+    active_linsolves, ls_discovery_skipped = _normalize_linsolves(
+        profile.linsolves, eval_ctx, env; proto_kind, prob_real_eltype
+    )
+    active_precs, pc_discovery_skipped = _normalize_preconditioners(
+        profile.preconditioners, eval_ctx, env; prob_real_eltype, abstols, reltols
+    )
     base_tags = _base_variant_tags(spec, extra_tags)
 
     if spec.provider === :sundials
+        if !_is_float64_eltype(prob_real_eltype)
+            push!(
+                skipped,
+                CandidateDisposition(
+                    spec.id,
+                    spec.name,
+                    spec.provider,
+                    false,
+                    "Sundials linsolve sweep skipped: unsupported element type $(prob_real_eltype)",
+                ),
+            )
+            return setups, skipped
+        end
         alg_sym = spec.id === :ida ? :IDA : (spec.id === :cvode_bdf ? :CVODE_BDF : nothing)
         alg_sym === nothing && return setups, skipped
         ctor = _resolve_solver(env, :Sundials, alg_sym)
         ctor === nothing && return setups, skipped
 
         if _sundials_wants_solver(profile, active_linsolves, :KLU)
-            if eval_ctx.has_jac
+            if proto_kind !== :sparse
+                if profile.linsolves !== :auto
+                    push!(
+                        skipped,
+                        CandidateDisposition(
+                            Symbol(spec.id, :_klu),
+                            "$(spec.name) (KLU)",
+                            spec.provider,
+                            false,
+                            "Sundials :KLU requires a sparse Jacobian prototype",
+                        ),
+                    )
+                end
+            elseif eval_ctx.has_jac
                 alg_klu = try
                     ctor(; linear_solver = :KLU)
                 catch
@@ -1246,8 +1451,35 @@ function _expand_linsolve_variants(
     end
     has_cjac = hasfield(typeof(base_alg), :concrete_jac)
 
+    for item in ls_discovery_skipped
+        push!(
+            skipped,
+            CandidateDisposition(
+                Symbol(spec.id, :_, item.tag),
+                "$(spec.name) ($(item.label))",
+                spec.provider,
+                false,
+                item.reason,
+            ),
+        )
+    end
+
     for ls in active_linsolves
         ls.linsolve isa Symbol && continue
+        incompat_reason = _linsolve_incompatibility_reason(ls, proto_kind, prob_real_eltype)
+        if incompat_reason !== nothing
+            push!(
+                skipped,
+                CandidateDisposition(
+                    Symbol(spec.id, :_, ls.tag),
+                    "$(spec.name) ($(ls.label))",
+                    spec.provider,
+                    false,
+                    incompat_reason,
+                ),
+            )
+            continue
+        end
         alg_ls = try
             remake(base_alg; linsolve = ls.linsolve)
         catch
@@ -1270,6 +1502,18 @@ function _expand_linsolve_variants(
         push!(setups, (sid, _make_variant_setup(alg_ls, "$(spec.name) ($(ls.label))", sid, base_tags, prob_choice, spec.solve_kwargs)))
 
         if ls.is_krylov && ls.precs_builder !== nothing
+            for item in pc_discovery_skipped
+                push!(
+                    skipped,
+                    CandidateDisposition(
+                        Symbol(spec.id, :_, ls.tag, :_, item.tag),
+                        "$(spec.name) ($(ls.label) + $(item.label))",
+                        spec.provider,
+                        false,
+                        item.reason,
+                    ),
+                )
+            end
             for pc in active_precs
                 pc.precs === nothing && continue
                 alg_p = try
@@ -1882,7 +2126,10 @@ function benchmark_plan(
 
         ls_variants = Tuple{Symbol, Dict{Symbol, Any}}[]
         if (profile isa StiffODE || profile isa DAE) && !is_tuning && run_primary
-            ls_variants, ls_skipped = _expand_linsolve_variants(spec, eval_ctx, env, profile, prob_choice, extra_tags)
+            ls_variants, ls_skipped = _expand_linsolve_variants(
+                spec, eval_ctx, env, profile, eval_prob, prob_choice, extra_tags;
+                abstols, reltols,
+            )
             for sdisp in ls_skipped
                 push!(dispositions, sdisp)
                 push!(skipped, sdisp)
