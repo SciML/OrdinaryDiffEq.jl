@@ -79,6 +79,24 @@ sol2 = solve(probbig, Vern7(); dt = 1 / 2^6)
 @test SciMLBase.successful_retcode(sol1)
 @test SciMLBase.successful_retcode(sol2)
 
+# The lazy interpolant is documented as order 7, so the local error of
+# sol(h/2) is O(h^8) and the slope of that error versus h is 8.
+# The original interpolant (c12 = 29/100) only reached order 6.
+@testset "Vern7 interpolant order" begin
+    setprecision(BigFloat, 512) do
+        prob_interp(h) = ODEProblem((u, p, t) -> u^2, big(1) / 2, (big(0), h))
+        hs = big(2.0) .^ -(8:11)
+        e = [
+            abs(
+                    solve(prob_interp(h), Vern7(); dt = h, adaptive = false)(h / 2) -
+                        1 / (2 - h / 2)
+                ) for h in hs
+        ]
+        slopes = Float64.(log2.(e[1:(end - 1)] ./ e[2:end]))
+        @test all(>(7.5), slopes)
+    end
+end
+
 # -------------------------------------------------------------
 ### Vern8
 println("Vern8")
