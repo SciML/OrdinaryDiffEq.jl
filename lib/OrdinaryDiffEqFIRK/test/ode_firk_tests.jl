@@ -516,9 +516,8 @@ end
         sol = solve(prob, alg; dt = 0.01, adaptive, reltol = 1.0e-8, abstol = 1.0e-10)
         @test sol.retcode == ReturnCode.Success
         @test sol.t[end] == 1.0
-        @test sol.u[end][1] ≈ exp(-1) * 3.0 atol = 1.0e-6
-        @test sol.u[end][2] ≈ exp(-1) * 1.0 atol = 1.0e-6
-        @test sol.u[end][3] ≈ exp(-1) * 2.0 atol = 1.0e-6
+        @test sol.u[end].x[1] ≈ exp(-1) * [3.0] atol = 1.0e-6
+        @test sol.u[end].x[2] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
     end
 end
 
