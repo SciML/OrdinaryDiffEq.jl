@@ -4,9 +4,6 @@ function OrdinaryDiffEqCore.loopfooter!(integrator::DDEIntegrator)
     OrdinaryDiffEqCore._loopfooter!(integrator)
 
     if !integrator.accept_step
-        # reset ODE integrator to the cached values if the last step failed
-        move_back_ode_integrator!(integrator)
-
         # track propagated discontinuities for dependent delays
         if integrator.opts.adaptive && integrator.iter > 0 && has_dependent_lags(integrator)
             track_propagated_discontinuities!(integrator)
@@ -15,6 +12,11 @@ function OrdinaryDiffEqCore.loopfooter!(integrator::DDEIntegrator)
 
     return nothing
 end
+
+# Reset the ODE integrator after a failed step only once the step size controller is done:
+# its discontinuity search reads the history over the failed step.
+OrdinaryDiffEqCore.post_step_reject!(integrator::DDEIntegrator) =
+    move_back_ode_integrator!(integrator)
 
 # save current state of the integrator
 function DiffEqBase.savevalues!(
