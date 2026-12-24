@@ -19,7 +19,6 @@ Preferences = "21216c6a-2e73-6563-6e65-726566657250"
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
-SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
@@ -32,6 +31,7 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
 
 [compat]
@@ -65,7 +65,7 @@ DiffEqBase = "7.15"
 SafeTestsets = "0.1.0"
 
 [targets]
-test = ["Aqua", "DiffEqDevTools", "ForwardDiff", "JET", "Random", "SafeTestsets", "StaticArrays", "Test", "Pkg", "SciMLTesting", "SparseMatrixColorings"]
+test = ["Aqua", "DiffEqDevTools", "ForwardDiff", "JET", "Random", "SafeTestsets", "StaticArrays", "Test", "Pkg", "SciMLTesting", "SciMLOperators", "SparseMatrixColorings"]
 
 [sources]
 DiffEqBase = {path = "../DiffEqBase"}

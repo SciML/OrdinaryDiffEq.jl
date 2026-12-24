@@ -13,10 +13,8 @@ import ADTypes: AutoFiniteDiff, AutoSparse
 import DiffEqBase
 import LinearSolve
 using EnumX: EnumX
-using LinearAlgebra: Adjoint, I, Transpose, UniformScaling
-import LinearAlgebra: ldiv!
-using SparseArrays: SparseMatrixCSC, nnz, nonzeros, nzrange, rowvals
-using SciMLOperators: WOperator, isconvertible
+using LinearAlgebra: UniformScaling
+using SparseArrays: SparseMatrixCSC, nzrange, rowvals
 
 import SciMLBase
 
@@ -36,7 +34,6 @@ using Reexport: Reexport, @reexport
     EnsembleSplitThreads, EnsembleSummary, EnsembleThreads
 using SciMLBase: SciMLBase
 
-include("ilu0.jl")
 include("default_alg.jl")
 
 function _lorenz!(du, u, p, t)
