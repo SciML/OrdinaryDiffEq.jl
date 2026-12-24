@@ -147,6 +147,16 @@ end
     return (i₋, i₋)
 end
 
+# A derivative needs an interval of nonzero width. There is none right of the last time and left of
+# a duplicated first time, so take the nearest one there.
+@inline function _nonzero_width_interval(i₋::Integer, i₊::Integer, ts)
+    ts[i₋] == ts[i₊] || return (i₋, i₊)
+    before = findprev(!=(ts[i₋]), ts, i₋)
+    before === nothing || return (before, before + 1)
+    after = findnext(!=(ts[i₋]), ts, i₋)
+    return after === nothing ? (i₋, i₊) : (after - 1, after)
+end
+
 """
     ode_addsteps!(k, integrator, ...)
     ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
@@ -908,6 +918,7 @@ function ode_interpolation(
             i₋ = max(1, _searchsortedlast(ts, t, i₋, tdir > 0))
             i₊ = i₋ < lastindex(ts) ? i₋ + 1 : i₋
         end
+        deriv === Val{0} || ((i₋, i₊) = _nonzero_width_interval(i₋, i₊, ts))
         id.sensitivitymode && error(SENSITIVITY_INTERP_MESSAGE)
         i₋₊ref[] = (i₋, i₊)
         dt = ts[i₊] - ts[i₋]
@@ -974,6 +985,7 @@ function ode_interpolation!(
             i₋ = max(1, _searchsortedlast(ts, t, i₋, tdir > 0))
             i₊ = i₋ < lastindex(ts) ? i₋ + 1 : i₋
         end
+        deriv === Val{0} || ((i₋, i₊) = _nonzero_width_interval(i₋, i₊, ts))
         id.sensitivitymode && error(SENSITIVITY_INTERP_MESSAGE)
         # Mutate-in-place path (`vals` elements are arrays): read each slot and
         # validate length. Replace-slot path (`_set_val!`): do not read the slot
@@ -1222,6 +1234,7 @@ function ode_interpolation(
         i₋ = max(1, _searchsortedlast(_ts_hint(id), ts, tval, 1, tdir > 0))
         i₊ = i₋ < lastindex(ts) ? i₋ + 1 : i₋
     end
+    deriv === Val{0} || ((i₋, i₊) = _nonzero_width_interval(i₋, i₊, ts))
     id.sensitivitymode && error(SENSITIVITY_INTERP_MESSAGE)
 
     @inbounds begin
@@ -1345,6 +1358,7 @@ function ode_interpolation!(
         i₋ = max(1, _searchsortedlast(_ts_hint(id), ts, tval, 1, tdir > 0))
         i₊ = i₋ < lastindex(ts) ? i₋ + 1 : i₋
     end
+    deriv === Val{0} || ((i₋, i₊) = _nonzero_width_interval(i₋, i₊, ts))
     id.sensitivitymode && error(SENSITIVITY_INTERP_MESSAGE)
     _check_interpolant_idxs_out(timeseries[i₋], out, idxs)
     _check_interpolant_idxs_out(timeseries[i₊], out, idxs)
