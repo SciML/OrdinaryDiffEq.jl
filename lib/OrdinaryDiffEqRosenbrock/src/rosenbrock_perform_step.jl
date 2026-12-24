@@ -518,9 +518,9 @@ _scale_term(c, k) = @.. c * k
 @noinline _scale_term(c, k::Array) = @.. c * k
 
 """
-    _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt) -> ks, du, nf
+    _rosenbrock_stages(f, tab, Val(S), W, dT, mass_matrix, uprev, p, t, dt) -> ks, du, nf
 
-Compute the stages `ks` of the Rosenbrock method `tab` for the factorized
+Compute the `S` stages `ks` of the Rosenbrock method `tab` for the factorized
 `W = J - mass_matrix / (dt * tab.gamma)` and the time derivative `dT`. Also return
 `du = f(uprev, p, t)` and the number `nf` of evaluations of `f`.
 
@@ -528,7 +528,7 @@ The loop over the stages is unrolled with one variable per stage, which is faste
 and to run than updating and dynamically indexing a tuple of stages.
 """
 @generated function _rosenbrock_stages(
-        f::F, tab::RodasTableau{S}, W, dT, mass_matrix, uprev, p, t, dt
+        f::F, tab, ::Val{S}, W, dT, mass_matrix, uprev, p, t, dt
     ) where {F, S}
     ks = [Symbol(:k_, s) for s in 1:S]
     dus = [Symbol(:du_, s) for s in 1:S]
@@ -605,7 +605,8 @@ end
         return nothing
     end
 
-    ks, fsalfirst_cache, nf = _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt)
+    ks, fsalfirst_cache, nf =
+        _rosenbrock_stages(f, tab, cache.stages, W, dT, mass_matrix, uprev, p, t, dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, nf)
     integrator.stats.nsolve += length(ks)
 

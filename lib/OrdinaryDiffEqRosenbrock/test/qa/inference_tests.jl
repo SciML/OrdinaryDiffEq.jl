@@ -2,6 +2,7 @@ using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqCore
 using SciMLBase: FullSpecialize
 using LinearAlgebra
+using StaticArrays
 using JET
 using Test
 
@@ -75,4 +76,17 @@ using Test
             end
         end
     end
+end
+
+# The out-of-place methods unroll the loops over the stages, whose number has to be known
+# from the type of the cache.
+@testset "Out-of-place perform_step! inference: $(nameof(typeof(solver)))" for solver in
+    (Rodas3(), ROS34PW3(), Rodas23W(), Rodas4(), Rodas5P(), Rodas6P())
+
+    prob = ODEProblem{false, FullSpecialize}((u, p, t) -> t .* u, SA[1.0, 2.0], (0.0, 1.0))
+    integrator = init(prob, solver, dt = 0.05, save_everystep = false)
+    step!(integrator)
+    JET.@test_opt target_modules = (OrdinaryDiffEqRosenbrock,) OrdinaryDiffEqCore.perform_step!(
+        integrator, integrator.cache
+    )
 end

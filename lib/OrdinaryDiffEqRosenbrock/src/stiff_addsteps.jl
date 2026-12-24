@@ -84,7 +84,9 @@ function _ode_addsteps!(
             W = J - inv(dtgamma)
         end
 
-        ks, f₀, _ = _rosenbrock_stages(f, tab, W, dT, mass_matrix, uprev, p, t, dt)
+        ks, f₀, _ = _rosenbrock_stages(
+            f, tab, cache.stages, W, dT, mass_matrix, uprev, p, t, dt
+        )
 
         if size(H, 1) > 0
             for j in 1:size(H, 1)

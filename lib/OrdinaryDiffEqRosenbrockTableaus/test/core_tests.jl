@@ -41,19 +41,6 @@ const RT = OrdinaryDiffEqRosenbrockTableaus
         @test tab isa RodasTableau
     end
 
-    @testset "Static stage count: $name" for name in names(RT)
-        constructor = getproperty(RT, name)
-        constructor isa Function || continue
-        tab = @inferred constructor(Float64, Float64)
-        @test tab isa RodasTableau{size(tab.A, 1)}
-        @test length(tab.b) == length(tab.c) == length(tab.d) == size(tab.A, 1)
-    end
-
-    @testset "Mismatched stage count" begin
-        (; A, C, gamma, c, d, H, b, btilde) = RT.Rodas5Tableau(Float64, Float64)
-        @test_throws DimensionMismatch RodasTableau{7}(A, C, gamma, c, d, H, b, btilde)
-    end
-
     @testset "BigFloat construction" begin
         tab = RT.Rodas4Tableau(BigFloat, BigFloat)
         @test tab.gamma isa BigFloat

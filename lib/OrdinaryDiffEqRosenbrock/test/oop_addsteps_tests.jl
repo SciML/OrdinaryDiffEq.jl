@@ -36,3 +36,13 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
         @test k_addsteps ≈ k rtol = 1.0e-10
     end
 end
+
+@testset "Static number of stages" begin
+    (; RodasTableauAlgorithms, num_stages, check_num_stages, tabtype) = OrdinaryDiffEqRosenbrock
+    @testset "$(nameof(Alg))" for Alg in Base.uniontypes(RodasTableauAlgorithms)
+        tab = tabtype(Alg())(Float64, Float64)
+        @test num_stages(Alg()) === Val(size(tab.A, 1))
+    end
+    tab = tabtype(Rodas5())(Float64, Float64)
+    @test_throws DimensionMismatch check_num_stages(tab, Val(7))
+end
