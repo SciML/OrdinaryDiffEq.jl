@@ -89,7 +89,7 @@ function _traced_finalize_solution(integrator, retcode)
     return ConstructionBase.setproperties(
         integrator.sol,
         (;
-            u = [integrator.u], t = [integrator.t], k = nothing, prob = nothing,
+            u = [integrator.u], t = [integrator.t], k = nothing,
             interp = nothing, dense = false, stats = nothing, retcode,
         )
     )

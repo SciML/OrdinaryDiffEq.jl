@@ -55,7 +55,7 @@ OrdinaryDiffEqDifferentiation = {path = "../OrdinaryDiffEqDifferentiation"}
 OrdinaryDiffEqSDIRK = {path = "../OrdinaryDiffEqSDIRK"}
 
 [compat]
-ReactantCore = "0.1.25"
+ReactantCore = "0.1.28"
 SciMLTesting = "2.4"
 CommonSolve = "0.2.6"
 Pkg = "1"

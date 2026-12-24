@@ -30,7 +30,7 @@ OrdinaryDiffEqCore = {path = "../OrdinaryDiffEqCore"}
 OrdinaryDiffEqLowOrderRK = {path = "../OrdinaryDiffEqLowOrderRK"}
 
 [compat]
-ReactantCore = "0.1.25"
+ReactantCore = "0.1.28"
 SciMLTesting = "2.8"
 Pkg = "1"
 Test = "<0.0.1, 1"
