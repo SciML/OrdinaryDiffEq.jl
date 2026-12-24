@@ -520,8 +520,8 @@ A full Newton step alone is not enough. Its `W` may come from a point where `f` 
 steeper that the increment is lost to rounding.
 """
 function unmoved_iterate_unsolved(nlcache, γΔt, trust_residual)
-    !trust_residual && NonlinearSolveBase.not_terminated(nlcache) && return true
     sync_inner_residual!(nlcache)
+    !trust_residual && NonlinearSolveBase.not_terminated(nlcache) && return true
     return stage_unsolved(nlcache, γΔt)
 end
 

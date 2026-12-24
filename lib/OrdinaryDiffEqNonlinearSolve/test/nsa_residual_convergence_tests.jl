@@ -84,6 +84,32 @@ end
     @test sol.stats.nnonlinconvfail == 0
 end
 
+# With a mass matrix or postcondition, the deferred residual must be refreshed before
+# checking whether the inner solver has already terminated.
+@testset "an unmoved equilibrium stage finishes in one iteration" begin
+    f_oop(u, p, t) = 1 .- u
+    f_iip!(du, u, p, t) = (du .= 1 .- u; nothing)
+    identity_post = (u, prev, p, cache) -> u
+    for (f, mass_matrix, postcondition) in (
+            (f_oop, Diagonal([2.0]), nothing),
+            (f_iip!, Diagonal([2.0]), nothing),
+            (f_oop, I, identity_post),
+            (f_iip!, I, identity_post),
+        )
+        prob = ODEProblem(ODEFunction(f; mass_matrix), [1.0], (0.0, 1.0))
+        nl = if postcondition === nothing
+            NonlinearSolveAlg(NewtonRaphson(); max_iter = 1)
+        else
+            NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, postcondition)
+        end
+        sol = solve(prob, ImplicitEuler(nlsolve = nl); dt = 1.0, adaptive = false)
+        @test sol.retcode === ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] == [1.0]
+        @test sol.stats.nnonliniter == 1
+    end
+end
+
 # A rejected trust-region step leaves the iterate unmoved away from the root (#3817).
 @testset "a rejected trust-region step is not converged" begin
     function orego!(du, u, p, t)
