@@ -34,6 +34,8 @@ function _ode_addsteps!(
                 W = @.. neginvdtγ * mass_matrix .+ J
             end
             W = factorize_W(cache.W, W)
+            # `factorize_W` does not throw, and there is no step to reject here
+            issuccess_W(W) || throw(SingularException(0))
         end
         f₀ = f(uprev, p, t)
         k₁ = _restructure_state(uprev, W \ _vec((f₀ + dtγ * dT))) * neginvdtγ
@@ -80,6 +82,8 @@ function _ode_addsteps!(
         if uprev isa AbstractArray
             J = DI.jacobian(uf, autodiff_alg, uprev)
             W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
+            # `factorize_W` does not throw, and there is no step to reject here
+            issuccess_W(W) || throw(SingularException(0))
         else
             J = DI.derivative(uf, autodiff_alg, uprev)
             W = J - inv(dtgamma)
