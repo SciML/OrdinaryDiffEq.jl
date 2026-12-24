@@ -183,6 +183,98 @@ function _sanitize_profile(profile::StiffODE)
     )
 end
 
+function _sanitize_profile(profile::NonstiffDDE)
+    return NonstiffDDE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        fpsolve = profile.fpsolve === nothing ? nothing : string(profile.fpsolve),
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::StiffDDE)
+    return StiffDDE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_static = profile.include_static,
+        include_explicit = profile.include_explicit,
+        fpsolve = profile.fpsolve === nothing ? nothing : string(profile.fpsolve),
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitize_profile(profile::DAE)
+    return DAE(;
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        include_mass_matrix = profile.include_mass_matrix,
+        include_dae_residual = profile.include_dae_residual,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+function _sanitized_sde_kwargs(profile::Union{NonstiffSDE, StiffSDE})
+    return (
+        coverage = profile.coverage,
+        accuracies = profile.accuracies,
+        outputs = profile.outputs,
+        external = profile.external,
+        noise_type = profile.noise_type,
+        error_mode = profile.error_mode,
+        interpretation = profile.interpretation,
+        include_fixed_step = profile.include_fixed_step,
+        dts = profile.dts === nothing ? nothing : Float64.(profile.dts),
+        test_dt = profile.test_dt,
+        appxsol_setup = profile.appxsol_setup === nothing ? nothing : _sanitize_setup(profile.appxsol_setup),
+        expected_value = _sanitize_meta_value(profile.expected_value),
+        numruns_error = profile.numruns_error,
+        trajectories = profile.trajectories,
+        parallel_type = profile.parallel_type,
+        abstols = profile.abstols === nothing ? nothing : Float64.(profile.abstols),
+        reltols = profile.reltols === nothing ? nothing : Float64.(profile.reltols),
+        numruns = profile.numruns,
+        maxiters = profile.maxiters,
+        timeout = profile.timeout,
+        reference_ids = profile.reference_ids,
+        exclude = copy(profile.exclude),
+        extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+    )
+end
+
+_sanitize_profile(profile::NonstiffSDE) = NonstiffSDE(; _sanitized_sde_kwargs(profile)...)
+
+function _sanitize_profile(profile::StiffSDE)
+    return StiffSDE(; include_explicit = profile.include_explicit, _sanitized_sde_kwargs(profile)...)
+end
+
 _sanitize_profile(profile::AbstractBenchmarkProfile) = profile
 
 function _sanitize_lane(lane::LaneSpec)

@@ -69,7 +69,7 @@ solver_cases = (
         @test sol.t == Float32[1]
         @test sol.retcode == ReturnCode.Success
         @test SciMLBase.successful_retcode(sol)
-        @test sol.prob === nothing
+        @test sol.prob isa ODEProblem
         @test sol.stats === nothing
         @test sol.interp === nothing
     end

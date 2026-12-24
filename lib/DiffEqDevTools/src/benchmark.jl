@@ -20,22 +20,23 @@ const _FAMILY_TAGS = Set(
     [
         :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
         :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :euler_maruyama, :implicit_sde, :milstein, :partitioned, :rk, :rkn, :rosenbrock,
+        :sdc, :sdirk, :sra, :sri, :srock, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :weak_srk,
     ]
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :diagonal_only, :explicit, :fixed_step, :implicit, :split, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :stochasticdiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
         :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
-        :static, :timeseries, :tuning,
+        :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -338,6 +339,7 @@ Base.lastindex(shoot::ShootoutSet) = lastindex(shoot.shootouts)
     WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, tags = Symbol[], auto_tags = true,
         timeout = nothing, kwargs...
     )
@@ -350,7 +352,9 @@ inputs for plotting a work-precision diagram.
 Use `appxsol` as a numerical reference when the problem has no analytic solution.
 `tags` attaches metadata symbols used by [`filter_by_tags`](@ref) and the plot recipe.
 They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
-`timeout` gives a per-tolerance wall-clock budget in seconds; see
+`error_estimates` requests multiple error metrics from one solve (for example
+`[:final, :l2, :L2]`), deriving default `timeseries_errors` and `dense_errors` flags when
+not explicitly provided. `timeout` gives a per-tolerance wall-clock budget in seconds; see
 [`WorkPrecisionSet`](@ref). Additional keyword arguments are forwarded to `solve`.
 """
 mutable struct WorkPrecision
@@ -437,6 +441,7 @@ _needs_dense(error_estimates) = any(e -> e ∈ DENSE_ERRORS, error_estimates)
 function WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -459,8 +464,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -566,6 +572,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -577,6 +587,7 @@ end
 function WorkPrecision(
         prob::AbstractBVProblem, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -599,8 +610,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -706,6 +718,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -716,7 +732,7 @@ end
 # Work precision information for a nonlinear problem.
 function WorkPrecision(
         prob::NonlinearProblem, alg, abstols, reltols, dts = nothing; name = nothing,
-        appxsol = nothing, error_estimate = :l2, numruns = 20, seconds = 2,
+        appxsol = nothing, error_estimate = :l2, error_estimates = nothing, numruns = 20, seconds = 2,
         timeout = nothing, tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true,
         kwargs...
     )
@@ -815,6 +831,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,
@@ -828,6 +845,8 @@ function WorkPrecisionSet(
         nothing, active
     )
 end
+
+_dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
 
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
@@ -869,7 +888,7 @@ function _calculate_error!(
     sol = solve(
         _prob, setups[1][:alg];
         kwargs..., filtered_setup..., abstol = _abstols[1],
-        reltol = _reltols[1], dt = _dts[1],
+        reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
     )
@@ -883,7 +902,7 @@ function _calculate_error!(
         sol = solve(
             _prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[j],
-            reltol = _reltols[j], dt = _dts[j],
+            reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
         )
@@ -969,7 +988,7 @@ function WorkPrecisionSet(
         _sol = solve(
             prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[k][1],
-            reltol = _reltols[k][1], dt = _dts[k][1],
+            reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
         )
@@ -982,7 +1001,7 @@ function WorkPrecisionSet(
                     prob, setups[k][:alg];
                     kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
-                    reltol = _reltols[k][j], dt = _dts[k][j],
+                    reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false
                 )
@@ -1014,6 +1033,21 @@ function WorkPrecisionSet(
         numruns_error,
         error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
     )
+end
+
+function _ensemble_weak_final_error(samples, expected_value)
+    if any(
+            s -> s isa SciMLBase.AbstractSciMLSolution &&
+                !SciMLBase.successful_retcode(s),
+            samples,
+        )
+        return NaN
+    end
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
 end
 
 function WorkPrecisionSet(
@@ -1053,7 +1087,7 @@ function WorkPrecisionSet(
                 filtered_setup...,
                 abstol = _abstols[k][j],
                 reltol = _reltols[k][j],
-                dt = _dts[k][j],
+                _dt_kwargs(setups[k], _dts[k], j)...,
                 timeseries_errors = false,
                 dense_errors = false,
                 trajectories = Int(trajectories), kwargs...
@@ -1068,12 +1102,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -1122,7 +1151,7 @@ function WorkPrecisionSet(
             filtered_setup...,
             abstol = _abstols[k][1],
             reltol = _reltols[k][1],
-            dt = _dts[k][1],
+            _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false,
             trajectories = Int(trajectories), kwargs...
@@ -1137,7 +1166,7 @@ function WorkPrecisionSet(
                     filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j],
-                    dt = _dts[k][j],
+                    _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false,
                     trajectories = Int(trajectories),
@@ -1202,6 +1231,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,

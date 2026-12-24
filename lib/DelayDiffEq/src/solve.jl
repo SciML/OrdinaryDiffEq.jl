@@ -26,8 +26,9 @@ function SciMLBase.__init(
         save_discretes = true,
         callback = nothing,
         dense = save_everystep && isempty(saveat),
-        calck = (callback !== nothing && !isempty(callback)) || # Empty callback
-            dense, # and no dense output
+        # The history function interpolates the current and past steps, so the
+        # interpolation data must be computed even when no dense output is saved.
+        calck = true,
         seed = UInt64(0),
         dt = zero(eltype(prob.tspan)),
         dtmin = DiffEqBase.prob2dtmin(prob; use_end_time = false),
@@ -206,6 +207,11 @@ function SciMLBase.__init(
         nothing
     end
 
+    # MethodOfSteps always maintains a dense history interpolant and copies `integrator.k`
+    # into it on every accepted step; solvers such as Rosenbrock and DP5 skip updating `k`
+    # when `opts.calck == false`. `opts.dense` still controls whether `sol.k` is stored.
+    calck = true
+
     # get states (possibly different from the ODE integrator!)
     u, uprev,
         uprev2 = u_uprev_uprev2(
@@ -231,7 +237,7 @@ function SciMLBase.__init(
     history = build_history_function(
         prob, alg, rate_prototype, reltol_internal,
         differential_vars;
-        dt, dtmin, calck = false,
+        dt, dtmin, calck = true,
         adaptive, internalnorm
     )
     f_with_history = if is_stochastic
@@ -465,7 +471,13 @@ function SciMLBase.__init(
         typeof(internalnorm(u, t0))
     end
 
-    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(alg.alg, cache, controller, EEstT)
+    disco_probs = OrdinaryDiffEqCore._disco_problems(
+        callback_set, tType, u, tType(dt), uprev, k, cache, nothing, differential_vars,
+        f_with_history, t0, p
+    )
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, disco_probs
+    )
 
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and
