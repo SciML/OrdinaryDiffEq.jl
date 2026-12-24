@@ -442,7 +442,6 @@ _lift_primal_rate(::Type, f₀) = f₀
 
     inferredtype = Base.promote_op(/, typeof(u0), typeof(oneunit(t)))
     f₀ = _lift_primal_rate(inferredtype, f(u0, p, t))
-    f₀_sc = DiffEqBase.stepcontrol_value(f₀, t)
 
     # Use the overloadable DiffEqBase.NAN_CHECK hook (same intent as the IIP
     # isnan(d₁) path) rather than nested any(isnan, ·), which custom array /
@@ -462,6 +461,7 @@ _lift_primal_rate(::Type, f₀) = f₀
     # d₁: fold in diffusion terms when g !== nothing
     # Pre-initialize g₀ so JET doesn't flag it as potentially undefined in the d₂ block
     g₀ = nothing
+    f₀_sc = DiffEqBase.stepcontrol_value(f₀, t)
     if g !== nothing
         g₀ = 3g(u0, p, t)
         if DiffEqBase.NAN_CHECK(g₀)
