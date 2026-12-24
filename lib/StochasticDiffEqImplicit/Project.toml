@@ -4,6 +4,7 @@ authors = ["Chris Rackauckas <accounts@chrisrackauckas.com>"]
 version = "2.4.0"
 
 [deps]
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
 DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
 DiffEqNoiseProcess = "77a26b50-5914-5dd7-bc55-306e6241c503"
@@ -32,6 +33,7 @@ SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 DiffEqBase = {path = "../DiffEqBase"}
 
 [compat]
+SciMLOperators = "1.27"
 LinearSolve = "5.24.0"
 SciMLTesting = "2.8"
 ADTypes = "1.22.0"

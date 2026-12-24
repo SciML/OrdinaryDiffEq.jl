@@ -35,6 +35,7 @@ using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
     markfirststage!, NLNewton
 import OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqDifferentiation: calc_J, calc_J!, dolinsolve
+using SciMLOperators: AbstractSciMLOperator
 
 using JumpProcesses: JumpProblem
 using LinearAlgebra: LinearAlgebra, mul!, norm
