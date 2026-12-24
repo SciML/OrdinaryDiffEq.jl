@@ -1,12 +1,9 @@
-using OrdinaryDiffEqLowOrderRK: Euler
 using OrdinaryDiffEqCore: IController, PIController, PIDController
 using OrdinaryDiffEq
 using OrdinaryDiffEqCore
 using DiffEqBase
-using FastPower
 using Logging
 using Reactant
-using Random
 using SciMLBase
 using Test
 
@@ -248,112 +245,12 @@ end
     @test nchecked == 256
 end
 
-@testset "Compiled timestep bounds" for T in (Float32, Float64), direction in (1, -1)
-    floor = 4 * eps(zero(T))
-    function bound(u, dt)
-        prob = ODEProblem(f, u, (zero(T), T(direction)), u)
-        integ = init(prob, Tsit5(); dt = T(0.1) * direction, dtmin = floor)
-        integ.dt = dt
-        at_min = DiffEqBase.check_error_dt_at_min(integ)
-        OrdinaryDiffEqCore.fix_dt_at_bounds!(integ)
-        return integ.dt, at_min
-    end
-    u = T[1]
-    device_u = Reactant.to_rarray(u)
-    compiled = Reactant.compile(bound, (device_u, Reactant.ConcreteRNumber(one(T))))
-    for dt in (zero(T), -floor, prevfloat(floor), floor, nextfloat(floor), one(T), typemax(T), T(NaN))
-        step = direction * dt
-        host, at_min = bound(u, step)
-        traced, traced_at_min = compiled(device_u, Reactant.ConcreteRNumber(step))
-        @test isequal(T(traced), host)
-        @test Bool(traced_at_min) == at_min
-    end
-end
-
-@testset "Compiled eps(t) is exact" begin
-    Random.seed!(0)
-    below(dt, t) = OrdinaryDiffEqCore.dt_below_time_eps.(dt, t)
-    @testset "$T" for T in (Float32, Float64)
-        U = Base.uinttype(T)
-        ts = T[]
-        for biased in 0:(Base.exponent_mask(T) >> Base.significand_bits(T))
-            x = reinterpret(T, U(biased) << Base.significand_bits(T))
-            append!(ts, (x, nextfloat(x), prevfloat(max(x, nextfloat(zero(T))))))
-        end
-        append!(ts, (zero(T), floatmin(T), prevfloat(floatmin(T)), floatmax(T), T(NaN)))
-        append!(ts, reinterpret.(T, rand(U, 2000)))
-        append!(ts, -ts)
-        epss = eps.(ts)
-        for dts in (epss, nextfloat.(epss), prevfloat.(epss), -epss, zero(ts), reinterpret.(T, rand(U, length(ts))))
-            traced = Array(Reactant.@jit below(Reactant.to_rarray(dts), Reactant.to_rarray(ts)))
-            @test traced == (abs.(dts) .<= abs.(eps.(ts)))
-        end
-        # Compiled code flushes subnormals, so a subnormal spacing is raised to `floatmin`.
-        spacing(t) = OrdinaryDiffEqCore.value_eps.(t)
-        traced = Array(Reactant.@jit spacing(Reactant.to_rarray(ts)))
-        @test isequal(traced, map(t -> isfinite(t) ? max(eps(t), floatmin(T)) : T(NaN), ts))
-    end
-end
-
-@testset "Compiled controller power follows FastPower" begin
+@testset "Float16 controller_fastpower rejected" begin
     fp(x, y) = OrdinaryDiffEqCore.controller_fastpower(x, y)
-    @testset "$T" for T in (Float32, Float64)
-        compiled = Reactant.compile(
-            fp, (Reactant.ConcreteRNumber(one(T)), Reactant.ConcreteRNumber(one(T)))
-        )
-        Random.seed!(1)
-        # The `Float32` subnormal range: subnormal `Float32` inputs, and normal `Float64`
-        # inputs whose `Float32` conversion is subnormal or rounds up to `floatmin(Float32)`.
-        sub32 = T[
-            nextfloat(0.0f0), 3.0f-45, 1.0f-40, prevfloat(floatmin(Float32)),
-            prevfloat(T(floatmin(Float32))), -prevfloat(floatmin(Float32)),
-        ]
-        xs = T[0, -0.0, NaN, Inf, 1.0e30, floatmax(T), floatmin(T), floatmin(Float32), 1.0e-30, 0.5, 1, 1.5, 2, 100]
-        ys = T[0.14, -0.08, 0.7, -0.4, 1 // 6, 0.2, Inf, 0]
-        pairs = vcat(
-            vec(collect(Iterators.product(vcat(xs, sub32), ys))),
-            [(T(exp(20randn())), T(rand() - 0.5)) for _ in 1:200],
-            [(T(rand() * floatmin(Float32)), T(rand() - 0.5)) for _ in 1:200],
-        )
-        for (x, y) in pairs
-            host = FastPower.fastpower(x, y)
-            traced = Float64(compiled(Reactant.ConcreteRNumber(x), Reactant.ConcreteRNumber(y)))
-            # Both round an `exp2` evaluated in `Float32`, by different implementations.
-            @test isfinite(traced) == isfinite(host)
-            @test isapprox(traced, host; rtol = 2 * eps(Float32), nans = true)
-        end
-    end
     @test_throws ArgumentError Reactant.@jit fp(
         Reactant.ConcreteRNumber(Float16(0.5)), Reactant.ConcreteRNumber(Float16(0.2))
     )
 end
-
-
-@testset "Floatmin-scale spacing" for T in (Float32, Float64), alg in (Euler(), Tsit5())
-    a = floatmin(T)
-    function bounded(u, p; bounds = (; dtmax = T(3.5) * a))
-        prob = ODEProblem((u, p, t) -> p .* u, u, (32a, 40a), p)
-        return init(prob, alg; adaptive = false, dt = T(3.5) * a, save_everystep = false, bounds...)
-    end
-    u, p = T[1 / 64], T[-T(0.5) / a]
-    integ = bounded(u, p)
-    sol = solve!(integ)
-    @test integ.iter == 3
-    @test sol.t[end] == 40a
-    @test sol.retcode == ReturnCode.Success
-    if alg isa Euler
-        @test only(sol.u[end]) == T(1 / 64) * (1 - T(1.75))^2 * T(0.5)
-    else
-        @test only(sol.u[end]) > 0
-    end
-    init_time = (u, p) -> bounded(u, p).t
-    @test_throws ArgumentError Reactant.@jit init_time(Reactant.to_rarray(u), Reactant.to_rarray(p))
-    for bounds in ((;), (; dtmax = 8a), (; dtmax = 16a))
-        grid = (u, p) -> bounded(u, p; bounds).t
-        @test_throws ArgumentError Reactant.@jit grid(Reactant.to_rarray(u), Reactant.to_rarray(p))
-    end
-end
-
 
 @testset "Initial-state aliasing rejection and host parity" begin
     function alias_endpoint(u, p; alias = ODEAliasSpecifier())
@@ -397,7 +294,5 @@ end
     )
     @test_throws ArgumentError Reactant.@jit nonempty_cb(u0, p0)
 end
-
-include("adams_history.jl")
 
 include("implicit_tests.jl")

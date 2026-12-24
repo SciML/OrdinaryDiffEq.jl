@@ -91,10 +91,6 @@ Reactant requires statically shaped outputs. A compiled solve therefore returns 
 
 The currently tested compiled form uses array-valued state and parameters. For a scalar ODE, use one-element arrays.
 
-Compiled initialization rejects `ABM32`, `ABM43`, and `AB5` because the loop cannot carry their startup counters and derivative history.
-
-The compiled CPU backend flushes subnormal values to zero. If the spacing at the largest-magnitude endpoint of `tspan` is subnormal and `abs(dtmax)` is smaller than the span, initialization raises an `ArgumentError`. At that spacing, fixed-step solves that need multiple steps also require an RHS whose state and time arguments can be shown to be unused, and the default stage limiter. Rescale time and the initial state to keep stage calculations in the normal floating-point range.
-
 ## Available Solvers
 
 For the list of available solvers, please refer to the [DifferentialEquations.jl ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/ode_solve/), [Dynamical ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/dynamical_solve/), and the [Split ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/) pages.

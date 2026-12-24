@@ -1675,12 +1675,7 @@ fix_dt_at_bounds!(integrator)
 function fix_dt_at_bounds!(integrator)
     dtmin = timedepentdtmin(integrator)
     dt, dtmax, tdir = integrator.dt, integrator.opts.dtmax, integrator.tdir
-    integrator.dt = if ReactantCore.within_compile()
-        ext = Base.get_extension(@__MODULE__, :OrdinaryDiffEqCoreReactantExt)
-        ext.clamp_timestep(clamp_timestep, dt, dtmin, dtmax, tdir)
-    else
-        clamp_timestep(dt, dtmin, dtmax, tdir)
-    end
+    integrator.dt = clamp_timestep(dt, dtmin, dtmax, tdir)
     return nothing
 end
 

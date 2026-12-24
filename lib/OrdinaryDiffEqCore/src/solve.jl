@@ -616,7 +616,6 @@ Base.@constprop :aggressive function _ode_init(
     if ReactantCore.within_compile()
         step_limiter! === trivial_limiter! ||
             throw(ArgumentError("step_limiter is not supported inside Reactant compilation"))
-        _check_traced_time_grid(prob, dt, dtmax, adaptive, stage_limiter!)
     end
 
     if alg isa OrdinaryDiffEqRosenbrockAdaptiveAlgorithm &&

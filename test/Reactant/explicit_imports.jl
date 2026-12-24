@@ -7,10 +7,10 @@ const ReactantExt = Base.get_extension(OrdinaryDiffEqCore, :OrdinaryDiffEqCoreRe
 
 @test ReactantExt isa Module
 
-# Reactant has no public equivalent of these two names (see the extension); any other
+# Reactant has no public equivalent of `TracedRNumber` (see the extension); any other
 # non-public Reactant name fails here.
 @test check_all_explicit_imports_are_public(
-    ReactantExt; ignore = (:TracedRNumber, :bitcast_convert)
+    ReactantExt; ignore = (:TracedRNumber,)
 ) === nothing
 
 @test check_all_qualified_accesses_are_public(
