@@ -1,6 +1,7 @@
 using OrdinaryDiffEqAdamsBashforthMoulton, ODEProblemLibrary, DiffEqDevTools
 using FastBroadcast: Threaded
-using Polyester
+using OhMyThreads: OhMyThreads # threads FastBroadcast 2
+using Polyester: Polyester # threads FastBroadcast 1
 using Test, Random
 Random.seed!(100)
 

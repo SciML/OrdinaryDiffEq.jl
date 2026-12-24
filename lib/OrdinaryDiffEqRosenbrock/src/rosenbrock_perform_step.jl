@@ -1,3 +1,55 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23Cache, Rosenbrock32Cache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23ConstantCache, Rosenbrock32ConstantCache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
+        )
+        dt_val = constvalue(dt)
+        invdt = inv(dt_val)
+        if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt_val * cache.tab.gamma)
+            return true
+        end
+        if cache isa RosenbrockCache
+            scale_type = typeof(constvalue(zero(eltype(cache.dtC))))
+            return any(c -> !isfinite(convert(scale_type, constvalue(c) * invdt)), cache.tab.C)
+        end
+        return any(c -> !isfinite(constvalue(c) * invdt), cache.tab.C)
+    end
+end
+
+@inline function _rosenbrock_linsolve_failed!(integrator, linres)
+    integrator.stats.nsolve += 1
+    if !SciMLBase.successful_retcode(linres.retcode) &&
+            linres.retcode != SciMLBase.ReturnCode.Default
+        linres.retcode === SciMLBase.ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        recursivecopy!(integrator.u, integrator.uprev)
+        integrator.force_stepfail = true
+        return true
+    end
+    return false
+end
+
+@inline function _publish_rosenbrock_interpolation!(integrator, cache)
+    # Keep completed interpolation data until every stage solve has succeeded.
+    cache.k₁, cache.dense₁ = cache.dense₁, cache.k₁
+    cache.k₂, cache.dense₂ = cache.dense₂, cache.k₂
+    integrator.k[1] = cache.dense₁
+    integrator.k[2] = cache.dense₂
+    return nothing
+end
+
 function initialize!(
         integrator, cache::Union{
             Rosenbrock23Cache,
@@ -5,10 +57,9 @@ function initialize!(
         }
     )
     integrator.kshortsize = 2
-    (; k₁, k₂, fsalfirst, fsallast) = cache
     resize!(integrator.k, integrator.kshortsize)
-    integrator.k[1] = k₁
-    integrator.k[2] = k₂
+    integrator.k[1] = cache.dense₁
+    integrator.k[2] = cache.dense₂
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
@@ -66,13 +117,12 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 
     vecu = _vec(linres.u)
     veck₁ = _vec(k₁)
 
     @.. veck₁ = vecu * neginvdtγ
-    integrator.stats.nsolve += 1
-
     @.. u = uprev + dto2 * k₁
     stage_limiter!(u, integrator, p, t + dto2)
     f(f₁, u, p, t + dto2)
@@ -87,35 +137,34 @@ end
     @.. linsolve_tmp = f₁ - tmp
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
     vecu = _vec(linres.u)
     veck₂ = _vec(k₂)
 
     @.. veck₂ = vecu * neginvdtγ + veck₁
-    integrator.stats.nsolve += 1
-
     @.. u = uprev + dt * k₂
     stage_limiter!(u, integrator, p, t + dt)
 
     if integrator.opts.adaptive
-        f(fsallast, u, p, t + dt)
+        f(k₃, u, p, t + dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
         if mass_matrix === I
-            @.. broadcast = false linsolve_tmp = fsallast - c₃₂ * (k₂ - f₁) -
+            @.. broadcast = false linsolve_tmp = k₃ - c₃₂ * (k₂ - f₁) -
                 2(k₁ - fsalfirst) + dtγ * dT
         else
             @.. broadcast = false du2 = c₃₂ * k₂ + 2k₁
             mul!(_vec(du1), mass_matrix, _vec(du2))
-            @.. broadcast = false linsolve_tmp = fsallast - du1 + c₃₂ * f₁ + 2fsalfirst +
+            @.. broadcast = false linsolve_tmp = k₃ - du1 + c₃₂ * f₁ + 2fsalfirst +
                 dtγ * dT
         end
 
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+        _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
+        recursivecopy!(fsallast, k₃)
         vecu = _vec(linres.u)
         veck3 = _vec(k₃)
         @.. veck3 = vecu * neginvdtγ
-
-        integrator.stats.nsolve += 1
 
         has_algebraic_vars = cache.algebraic_vars !== nothing && any(cache.algebraic_vars)
         if !has_algebraic_vars
@@ -145,6 +194,7 @@ end
             OrdinaryDiffEqCore.set_EEst!(integrator, OrdinaryDiffEqCore.get_EEst(integrator) + (integrator.opts.internalnorm(atmp, t)))
         end
     end
+    return _publish_rosenbrock_interpolation!(integrator, cache)
 end
 
 @muladd function perform_step!(integrator, cache::Rosenbrock32Cache, repeat_step = false)
@@ -181,13 +231,12 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 
     vecu = _vec(linres.u)
     veck₁ = _vec(k₁)
 
     @.. veck₁ = vecu * neginvdtγ
-    integrator.stats.nsolve += 1
-
     @.. broadcast = false u = uprev + dto2 * k₁
     stage_limiter!(u, integrator, p, t + dto2)
     f(f₁, u, p, t + dto2)
@@ -202,33 +251,32 @@ end
     @.. broadcast = false linsolve_tmp = f₁ - tmp
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
     vecu = _vec(linres.u)
     veck₂ = _vec(k₂)
 
     @.. veck₂ = vecu * neginvdtγ + veck₁
-    integrator.stats.nsolve += 1
-
     @.. tmp = uprev + dt * k₂
     stage_limiter!(u, integrator, p, t + dt)
-    f(fsallast, tmp, p, t + dt)
+    f(k₃, tmp, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
     if mass_matrix === I
-        @.. broadcast = false linsolve_tmp = fsallast - c₃₂ * (k₂ - f₁) - 2(k₁ - fsalfirst) +
+        @.. broadcast = false linsolve_tmp = k₃ - c₃₂ * (k₂ - f₁) - 2(k₁ - fsalfirst) +
             dtγ * dT
     else
         @.. broadcast = false du2 = c₃₂ * k₂ + 2k₁
         mul!(_vec(du1), mass_matrix, _vec(du2))
-        @.. broadcast = false linsolve_tmp = fsallast - du1 + c₃₂ * f₁ + 2fsalfirst + dtγ * dT
+        @.. broadcast = false linsolve_tmp = k₃ - du1 + c₃₂ * f₁ + 2fsalfirst + dtγ * dT
     end
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
+    recursivecopy!(fsallast, k₃)
     vecu = _vec(linres.u)
     veck3 = _vec(k₃)
 
     @.. veck3 = vecu * neginvdtγ
-    integrator.stats.nsolve += 1
-
     @.. broadcast = false u = uprev + dto6 * (k₁ + 4k₂ + k₃)
 
 
@@ -246,6 +294,7 @@ end
             OrdinaryDiffEqCore.set_EEst!(integrator, OrdinaryDiffEqCore.get_EEst(integrator) + (integrator.opts.internalnorm(atmp, t)))
         end
     end
+    return _publish_rosenbrock_interpolation!(integrator, cache)
 end
 
 @muladd function perform_step!(
@@ -272,6 +321,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -376,6 +427,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -466,6 +519,8 @@ end
     # Time derivative and W matrix (with Jacobian reuse for W-methods)
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step)
     if !issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        integrator.force_stepfail = true
         OrdinaryDiffEqCore.set_EEst!(integrator, 2)
         return nothing
     end
@@ -477,6 +532,7 @@ end
     fsalfirst_cache = du  # save for interpolation (du gets overwritten in stage loop)
     linsolve_tmp = @.. du + (dt * d[1]) * dT
     k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
+    integrator.stats.nsolve += 1
     # constant number for type stability make sure this is greater than num_stages
     ks = ntuple(Returns(k1), Val(20))
 
@@ -787,9 +843,9 @@ end
     else
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, A = W, b = _vec(linsolve_tmp))
     end
+    _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
 
     @.. $(_vec(ks[1])) = -linres.u
-    integrator.stats.nsolve += 1
 
     for stage in 2:length(ks)
         _stage_accum!(u, uprev, A, ks, stage)
@@ -815,8 +871,8 @@ end
         end
 
         linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
+        _rosenbrock_linsolve_failed!(integrator, linres) && return nothing
         @.. $(_vec(ks[stage])) = -linres.u
-        integrator.stats.nsolve += 1
     end
 
     # Solution update using explicit b weights
@@ -924,7 +980,12 @@ end
         n_f = length(diff_vars)
         g_z = J[alg_vars, alg_vars]
         g_y = J[alg_vars, diff_vars]
-        W_z_factored = lu(-gamma * g_z)
+        W_z_factored = lu(-gamma * g_z; check = false)
+        if !issuccess_W(W_z_factored)
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            integrator.force_stepfail = true
+            return nothing
+        end
     end
 
     # Stage loop
