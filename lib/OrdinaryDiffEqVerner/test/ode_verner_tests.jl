@@ -252,3 +252,28 @@ Base.promote_rule(::Type{NonFloatReal}, ::Type{<:Real}) = NonFloatReal
     @test tab.c5.value ≈ 387 / 1000 - 129 / 2000 * sqrt(6)
     @test tab.a0806.value ≈ 43 / 150 + 43 / 2400 * sqrt(6)
 end
+
+# Stage limiters may use `integrator.u` as a reference state. Until the final update, the
+# lazy and non-lazy methods must not overwrite it with intermediate stages when limiting
+# other stages (#5160). Vern6, Vern8 and Vern9 compute their last intermediate stage in
+# `integrator.u` itself, so limiter calls on `integrator.u` are not checked.
+@testset "Stage limiters see the unmodified state" begin
+    for Alg in (Vern6, Vern7, Vern8, Vern9), lazy in (true, false)
+        unmodified = Ref(true)
+        function limiter!(v, integrator, p, t)
+            if v !== integrator.u
+                unmodified[] &= integrator.u == integrator.uprev
+            end
+            # Bound each stage to within 0.02 of the reference state.
+            @. v = clamp(v, integrator.u - 0.02, integrator.u + 0.02)
+            return nothing
+        end
+        prob_limiter = ODEProblem(f!, [1.0], (0.0, 0.3))
+        sol = solve(
+            prob_limiter, Alg(; lazy); dt = 0.1, adaptive = false,
+            stage_limiter = limiter!
+        )
+        @test unmodified[]
+        @test OrdinaryDiffEqCore.SciMLBase.successful_retcode(sol)
+    end
+end
