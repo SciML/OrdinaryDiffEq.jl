@@ -61,3 +61,39 @@ end
     orders = [log2(eiip[i] / eiip[i + 1]) for i in 1:(length(dts) - 1)]
     @test minimum(orders) > 1.5
 end
+
+@testset "IRKC error estimate is independent of the time unit" begin
+    # Same decay with time rescaled by s: adaptive work and the endpoint must
+    # not depend on the unit of time. Exact endpoint is exp(-49).
+    exact = exp(-49)
+    eigen_est = s -> (integrator) -> integrator.eigen_est = s
+    function solve_scaled(s, tol, iip)
+        if iip
+            f1! = (du, u, p, t) -> (du .= -50s .* u; nothing)
+            f2! = (du, u, p, t) -> (du .= s .* [u[2], u[1]]; nothing)
+            prob = SplitODEProblem(f1!, f2!, [1.0, 1.0], (0.0, 1 / s))
+        else
+            f1 = (u, p, t) -> -50s .* u
+            f2 = (u, p, t) -> s .* [u[2], u[1]]
+            prob = SplitODEProblem(f1, f2, [1.0, 1.0], (0.0, 1 / s))
+        end
+        return solve(
+            prob, IRKC(eigen_est = eigen_est(s));
+            reltol = tol, abstol = tol
+        )
+    end
+
+    scales = (1.0e-3, 1.0, 1.0e3)
+    for iip in (true, false), tol in (1.0e-3, 1.0e-6)
+        sols = [solve_scaled(s, tol, iip) for s in scales]
+        naccepts = [sol.stats.naccept for sol in sols]
+        endpoints = [sol.u[end][1] for sol in sols]
+        for sol in sols
+            @test SciMLBase.successful_retcode(sol)
+            # Broken smoothing produced O(0.1) to O(1) endpoint error at these tols.
+            @test abs(sol.u[end][1] - exact) < 100 * tol
+        end
+        @test all(==(naccepts[1]), naccepts)
+        @test maximum(endpoints) - minimum(endpoints) < 100 * tol
+    end
+end
