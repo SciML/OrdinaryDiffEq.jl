@@ -54,3 +54,35 @@ end
     a, b = sol.t[k - 1], sol.t[k]
     @test maximum(abs(sol(τ) - exp(-τ)) for τ in range(a, b, length = 21)) < 1.0e-8
 end
+
+# A step landing on a forced stop closer than dtmin is not shortened by the callback at
+# that stop, though the step size the callback sees is the raised dtmin. The saved
+# polynomial of that step is the one the step computed.
+@testset "QNDF dense output at a forced stop below dtmin" begin
+    for u0 in (1.0, [1.0]), alg in (QNDF(), QBDF())
+        stop = Ref(Inf)
+        cb = ContinuousCallback(
+            (u, t, integrator) -> t - stop[], integrator -> nothing;
+            interp_points = 0, save_positions = (false, true)
+        )
+        prob = ODEProblem(u0 isa Number ? (u, p, t) -> 6t^5 : (du, u, p, t) -> (du[1] = 6t^5), u0, (0.0, 2.0))
+        integrator = init(
+            prob, alg; callback = cb, save_everystep = false, dense = true,
+            dt = 1.0e-4, dtmin = 1.0e-5, abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        while integrator.t < 0.7
+            step!(integrator)
+        end
+        a = integrator.t
+        stop[] = a + 1.0e-8
+        savevalues!(integrator, true)
+        add_tstop!(integrator, stop[])
+        step!(integrator)
+        @test integrator.t == stop[]
+        x = (a + stop[]) / 2
+        value = integrator.sol(x)
+        slope = integrator.sol(x, Val{1})
+        @test abs(only(value) - (1 + x^6)) < 1.0e-7
+        @test abs(only(slope) - 6x^5) < 1.0e-5
+    end
+end

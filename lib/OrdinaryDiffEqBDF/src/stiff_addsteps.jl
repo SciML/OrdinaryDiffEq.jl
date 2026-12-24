@@ -19,7 +19,9 @@
 # with y_h = uprev + D[1] the end of the completed step and
 # φ_m(σ) = σ (σ+1) ⋯ (σ+m-1) / m!.
 #
-# A callback truncates the step to dt = θ h (θ = dt / h). The interpolant
+# A callback truncates the step to dt = θ h (θ = dt / h ≤ 1; a larger dt is the
+# step-size proposal the callback sees at a step it did not shorten, whose accepted
+# width is still h, so θ = 1 and the differences are kept). The interpolant
 # over the truncated step is the same polynomial in Θ' = (t - tprev) / dt,
 # p(θ Θ'), whose backward differences on the grid of spacing dt ending at
 # the new endpoint are
@@ -41,6 +43,9 @@ function _qndf_phi(σ, m)
     return φ
 end
 
+# Truncated width over completed width: callbacks only shorten a step
+_qndf_truncation_ratio(dt, dtprev) = min(dt / dtprev, one(dt / dtprev))
+
 # The coefficient of D[m] in the j-th backward difference of the step truncated to
 # θ of the completed one, T(θ, m, j)
 function _qndf_rebase_coefficient(θ, m, j)
@@ -60,7 +65,7 @@ function _ode_addsteps!(
     )
     always_calc_begin || return nothing
     (; D, order, dtprev) = cache
-    θ = dt / dtprev
+    θ = _qndf_truncation_ratio(dt, dtprev)
     for j in eachindex(k)
         if j == 1
             # First difference must match new endpoints: k[1] = u - uprev
@@ -89,7 +94,7 @@ function _ode_addsteps!(
     )
     always_calc_begin || return nothing
     (; D, order, dtprev) = cache
-    θ = dt / dtprev
+    θ = _qndf_truncation_ratio(dt, dtprev)
     @.. broadcast = false k[1] = u - uprev
     for j in 2:length(k)
         fill!(k[j], zero(eltype(u)))
