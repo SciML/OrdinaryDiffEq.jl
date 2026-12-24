@@ -1,4 +1,5 @@
 using OrdinaryDiffEqFIRK, DiffEqDevTools, Test, LinearAlgebra
+using RecursiveArrayTools: ArrayPartition
 using SparseArrays
 import LinearSolve
 using LinearSolve: LUFactorization
@@ -502,6 +503,32 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.t[end] == 1.0
         @test sol.u[end] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
+    end
+end
+
+@testset "Partitioned structured state with scalar tolerances" begin
+    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(4); nothing))
+    u0 = ArrayPartition([3.0], Diagonal([1.0, 2.0]))
+    prob = ODEProblem(f, u0, (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            adaptive in (false, true)
+
+        sol = solve(prob, alg; dt = 0.01, adaptive, reltol = 1.0e-8, abstol = 1.0e-10)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end][1] ≈ exp(-1) * [3.0] atol = 1.0e-6
+        @test sol.u[end][2] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
+    end
+end
+
+@testset "AdaptiveRadau stage recomputation with cached tolerances" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0, 2.0], (0.0, 1.0))
+    for reltol in (1.0e-6, [1.0e-6, 1.0e-6]), abstol in (1.0e-7, [1.0e-7, 1.0e-7])
+        integ = init(prob, AdaptiveRadau(); dt = 0.1, adaptive = true, reltol, abstol)
+        step!(integ)
+        OrdinaryDiffEqCore._ode_addsteps!(integ, integ.cache)
+        @test integ.t > 0
+        @test all(isfinite, integ.u)
     end
 end
 
