@@ -7,6 +7,7 @@ import ForwardDiff
 using ForwardDiff: Dual, Tag
 using LinearAlgebra: mul!
 import OrdinaryDiffEqCore
+using JLArrays, RecursiveArrayTools
 
 # Create Van der Pol problem with same structure as the new ODEProblemLibrary implementation
 # New implementation uses: u[1] = x, u[2] = y, p[1] = μ
@@ -432,4 +433,15 @@ end
         @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
         @test all(==(1), sol.alg_choice)
     end
+end
+
+@testset "Stiffness estimate on GPU-backed ArrayPartition without scalar indexing" begin
+    JLArrays.allowscalar(false)
+    u0 = ArrayPartition(JLArray([1.0, 2.0]), JLArray([3.0, 4.0]))
+    prob = ODEProblem((u, p, t) -> -p .* u, u0, (0.0, 1.0), 0.25)
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())
+    sol = solve(prob, alg; dt = 0.25, adaptive = false, dense = false, save_everystep = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.maxeig ≈ 0.25
+    @test Array(sol.u[end]) ≈ [1.0, 2.0, 3.0, 4.0] .* exp(-0.25) rtol = 1.0e-6
 end
