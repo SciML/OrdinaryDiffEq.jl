@@ -846,6 +846,8 @@ function WorkPrecisionSet(
     )
 end
 
+_dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
+
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
         appxsol_setup, timeseries_errors, dense_errors, kwargs
@@ -886,7 +888,7 @@ function _calculate_error!(
     sol = solve(
         _prob, setups[1][:alg];
         kwargs..., filtered_setup..., abstol = _abstols[1],
-        reltol = _reltols[1], dt = _dts[1],
+        reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
     )
@@ -900,7 +902,7 @@ function _calculate_error!(
         sol = solve(
             _prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[j],
-            reltol = _reltols[j], dt = _dts[j],
+            reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
         )
@@ -986,7 +988,7 @@ function WorkPrecisionSet(
         _sol = solve(
             prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[k][1],
-            reltol = _reltols[k][1], dt = _dts[k][1],
+            reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
         )
@@ -999,7 +1001,7 @@ function WorkPrecisionSet(
                     prob, setups[k][:alg];
                     kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
-                    reltol = _reltols[k][j], dt = _dts[k][j],
+                    reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false
                 )
@@ -1034,6 +1036,13 @@ function WorkPrecisionSet(
 end
 
 function _ensemble_weak_final_error(samples, expected_value)
+    if any(
+            s -> s isa SciMLBase.AbstractSciMLSolution &&
+                !SciMLBase.successful_retcode(s),
+            samples,
+        )
+        return NaN
+    end
     target = (
             !isempty(samples) && first(samples) isa Number &&
             expected_value isa AbstractArray && length(expected_value) == 1
@@ -1078,7 +1087,7 @@ function WorkPrecisionSet(
                 filtered_setup...,
                 abstol = _abstols[k][j],
                 reltol = _reltols[k][j],
-                dt = _dts[k][j],
+                _dt_kwargs(setups[k], _dts[k], j)...,
                 timeseries_errors = false,
                 dense_errors = false,
                 trajectories = Int(trajectories), kwargs...
@@ -1142,7 +1151,7 @@ function WorkPrecisionSet(
             filtered_setup...,
             abstol = _abstols[k][1],
             reltol = _reltols[k][1],
-            dt = _dts[k][1],
+            _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false,
             trajectories = Int(trajectories), kwargs...
@@ -1157,7 +1166,7 @@ function WorkPrecisionSet(
                     filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j],
-                    dt = _dts[k][j],
+                    _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false,
                     trajectories = Int(trajectories),
