@@ -88,9 +88,9 @@ sol2 = solve(probbig, Vern7(); dt = 1 / 2^6)
         hs = big(2.0) .^ -(8:11)
         e = [
             abs(
-                    solve(prob_interp(h), Vern7(); dt = h, adaptive = false)(h / 2) -
-                        1 / (2 - h / 2)
-                ) for h in hs
+                solve(prob_interp(h), Vern7(); dt = h, adaptive = false)(h / 2) -
+                    1 / (2 - h / 2)
+            ) for h in hs
         ]
         slopes = Float64.(log2.(e[1:(end - 1)] ./ e[2:end]))
         @test all(>(7.5), slopes)
