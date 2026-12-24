@@ -255,6 +255,7 @@ function _initialize_dae!(
 
     check_dae_tolerance(integrator, tmp, integrator.opts.abstol, t, isinplace) && return
 
+    singular = false
     if isdefined(integrator.cache, :nlsolver) && !isnothing(alg.nlsolve)
         # backward Euler
         nlsolver = integrator.cache.nlsolver
@@ -265,11 +266,14 @@ function _initialize_dae!(
         nlsolver.γ, nlsolver.c = 1, 1
         nlsolver.method = DIRK
         integrator.dt = dt
+        OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
         z = nlsolve!(nlsolver, integrator, integrator.cache)
         nlsolver.γ, nlsolver.c, nlsolver.method,
             integrator.dt = oldγ, oldc, oldmethod,
             olddt
         failed = nlsolvefail(nlsolver)
+        singular = failed && integrator.singular_stepfail
+        OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
         @.. broadcast = false integrator.u = integrator.uprev + z
     else
 
@@ -338,6 +342,7 @@ function _initialize_dae!(
         )
         integrator.u .= nlsol.u
         failed = nlsol.retcode != ReturnCode.Success
+        singular = nlsol.retcode === ReturnCode.Singular
     end
 
     if failed
@@ -347,7 +352,7 @@ function _initialize_dae!(
         )
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            singular ? ReturnCode.Singular : ReturnCode.InitialFailure
         )
     end
     return
@@ -380,6 +385,7 @@ function _initialize_dae!(
 
     check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
 
+    singular = false
     if isdefined(integrator.cache, :nlsolver) && !isnothing(alg.nlsolve)
         # backward Euler
         nlsolver = integrator.cache.nlsolver
@@ -390,11 +396,14 @@ function _initialize_dae!(
         nlsolver.γ, nlsolver.c = 1, 1
         nlsolver.method = DIRK
         integrator.dt = dt
+        OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
         z = nlsolve!(nlsolver, integrator, integrator.cache)
         nlsolver.γ, nlsolver.c, nlsolver.method,
             integrator.dt = oldγ, oldc, oldmethod,
             olddt
         failed = nlsolvefail(nlsolver)
+        singular = failed && integrator.singular_stepfail
+        OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
         @.. broadcast = false integrator.u = integrator.uprev + z
     else
         nlequation_oop = @closure (u, _) -> begin
@@ -428,6 +437,7 @@ function _initialize_dae!(
         )
         integrator.u = nlsol.u
         failed = nlsol.retcode != ReturnCode.Success
+        singular = nlsol.retcode === ReturnCode.Singular
     end
 
 
@@ -438,7 +448,7 @@ function _initialize_dae!(
         )
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            singular ? ReturnCode.Singular : ReturnCode.InitialFailure
         )
     end
     return
@@ -525,7 +535,8 @@ function _initialize_dae!(
         )
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return
@@ -586,7 +597,8 @@ function _initialize_dae!(
         )
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return
@@ -709,7 +721,8 @@ function _initialize_dae!(
     if nlsol.retcode != ReturnCode.Success
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return
@@ -784,7 +797,8 @@ function _initialize_dae!(
     if nlsol.retcode != ReturnCode.Success
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return
@@ -824,7 +838,7 @@ function _initialize_dae!(
         error("differential_vars must be set for DAE initialization to occur. Either set consistent initial conditions, differential_vars, or use a different initialization algorithm.")
     end
 
-    isAD = _isforwarddiff_alg(integrator.alg) || typeof(u) !== typeof(_u)
+    isAD = _isforwarddiff_alg(integrator.alg) || typeof(u) !== typeof(_u) || alg.nlsolve !== nothing
     if isAD
         chunk = ForwardDiff.pickchunksize(length(tmp))
         _tmp = DiffCache(tmp, chunk)
@@ -872,7 +886,8 @@ function _initialize_dae!(
     if nlsol.retcode != ReturnCode.Success
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return
@@ -941,7 +956,8 @@ function _initialize_dae!(
     if nlsol.retcode != ReturnCode.Success
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
-            ReturnCode.InitialFailure
+            nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
+                ReturnCode.InitialFailure
         )
     end
     return

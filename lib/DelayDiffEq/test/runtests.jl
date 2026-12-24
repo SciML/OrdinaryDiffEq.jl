@@ -72,6 +72,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core" || TEST_GROUP == "Interface"
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "Integrators"
+    @time @safetestset "Integrator return values" begin
+        include("integrators/return_values.jl")
+    end
     @time @safetestset "Cache Tests" begin
         include("integrators/cache.jl")
     end
@@ -134,6 +137,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Regression"
     end
     @time @safetestset "Issue #3636: DDE tstop overshoot" begin
         include("regression/issue_3636_dde_tstop_overshoot.jl")
+    end
+    @time @safetestset "Issue #3143: history without dense output" begin
+        include("regression/issue_3143_history_without_dense_output.jl")
     end
     @time @safetestset "DDE/SDIRK stage-1 tmp aliasing" begin
         include("regression/dde_sdirk_stage1_tmp_aliasing.jl")
