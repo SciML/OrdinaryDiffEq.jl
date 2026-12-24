@@ -39,8 +39,16 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
 end
 
 @testset "Static number of stages" begin
-    (; RodasTableauAlgorithms, num_stages, check_num_stages, tabtype) = OrdinaryDiffEqRosenbrock
-    @testset "$(nameof(Alg))" for Alg in Base.uniontypes(RodasTableauAlgorithms)
+    (; num_stages, check_num_stages, tabtype) = OrdinaryDiffEqRosenbrock
+    # All `RodasTableauAlgorithms`
+    algs = (
+        Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas4PW, Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr, Rodas6P,
+        ROS3P, Rodas3, Rodas3d, Rodas3P, Rodas23W, ROS2, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7,
+        ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3, ROS34PRw, ROS3PRL, ROS3PRL2, ROK4a,
+        RosShamp4, Veldd4, Velds4, GRK4T, GRK4A, Ros4LStab, RosenbrockW6S4OS,
+    )
+    @test Union{algs...} === OrdinaryDiffEqRosenbrock.RodasTableauAlgorithms
+    @testset "$(nameof(Alg))" for Alg in algs
         tab = tabtype(Alg())(Float64, Float64)
         @test num_stages(Alg()) === Val(size(tab.A, 1))
     end
