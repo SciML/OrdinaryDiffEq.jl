@@ -57,7 +57,7 @@ end
         lambda = 1 / (gamma * dt)
         singular = ODEProblem((u, p, t) -> lambda .* u, [1.0], (0.0, direction * 0.05))
         sol = solve(singular, alg; dt, dtmin = 0.01, force_dtmin = true, maxiters = 25)
-        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.retcode == ReturnCode.Singular
         @test sol.t[end] == 0.0
         @test sol.u[end] == singular.u0
         @test sol.stats.naccept == 0
@@ -71,14 +71,14 @@ end
     @test sol.u[end][1] ≈ exp(λ * 0.05) rtol = 1.0e-2
 
     sol = solve(singular_prob, Rodas5P(; linsolve = LUFactorization()); dt = 0.01, adaptive = false)
-    @test sol.retcode == ReturnCode.ConvergenceFailure
+    @test sol.retcode == ReturnCode.Singular
 
     sol = solve(singular_prob_oop, Rodas5P(); dt = 0.01)
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end][1] ≈ exp(λ * 0.05) rtol = 1.0e-2
 
     sol = solve(singular_prob_oop, Rodas5P(); dt = 0.01, adaptive = false)
-    @test sol.retcode == ReturnCode.ConvergenceFailure
+    @test sol.retcode == ReturnCode.Singular
 end
 
 # Inject a failure after successful stages, without depending on a particular
@@ -170,15 +170,18 @@ end
     end
 end
 
-@testset "Failed manual step at dtmin saves the endpoint" begin
-    linsolve = StageFailureLinearSolve(Ref(0), 2, ReturnCode.Failure)
+@testset "Failed manual step at dtmin saves the endpoint" for (failure, expected) in (
+        (ReturnCode.Failure, ReturnCode.ConvergenceFailure),
+        (ReturnCode.Singular, ReturnCode.Singular),
+    )
+    linsolve = StageFailureLinearSolve(Ref(0), 2, failure)
     integrator = init(
         decay_prob, Rodas5P(; linsolve); dt = 0.01, dtmin = 0.01,
         force_dtmin = true, advance_to_tstop = true, maxiters = 12,
         save_start = false, save_end = true, save_everystep = false
     )
     step!(integrator)
-    @test integrator.sol.retcode == ReturnCode.ConvergenceFailure
+    @test integrator.sol.retcode == expected
     @test linsolve.calls[] == 2
     @test integrator.stats.naccept == 0
     @test integrator.sol.t == [0.0]
@@ -225,4 +228,24 @@ end
     @test !integrator.last_stepfail
     @test integrator.sol.retcode == ReturnCode.Terminated
     @test solve!(integrator).retcode == ReturnCode.Terminated
+end
+
+@testset "Rejected out-of-place trial is not saved on singular failure" begin
+    for (alg, gamma) in (
+            (Rodas5P(), γ),
+            (Rosenbrock23(), OrdinaryDiffEqRosenbrock.Rosenbrock23Tableau(Float64).d),
+            (Rosenbrock32(), OrdinaryDiffEqRosenbrock.Rosenbrock32Tableau(Float64).d),
+        )
+        lambda = inv(gamma * 0.01)
+        singular = ODEProblem((u, p, t) -> lambda .* u, [1.0], (0.0, 0.05))
+        sol = solve(
+            singular, alg; dt = 0.02, dtmin = 0.01, force_dtmin = true,
+            abstol = 1.0e-14, reltol = 1.0e-14, maxiters = 25,
+            save_start = false, save_everystep = false, save_end = true
+        )
+        @test sol.retcode == ReturnCode.Singular
+        @test sol.t == [0.0]
+        @test sol.u == [singular.u0]
+        @test sol.stats.naccept == 0
+    end
 end

@@ -1,4 +1,4 @@
-using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, SciMLBase, Test
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, SciMLBase, Test
 using Random: Xoshiro
 using SymbolicIndexingInterface
 using SymbolicIndexingInterface:
@@ -142,6 +142,15 @@ end
     sol = solve!(integ)
     @test sol[:h] == [2.0, 4.0]
     @test !is_timeseries_parameter(sol, :k)
+end
+
+@testset "reinit! clears a previously failed singular step" begin
+    integrator = init(save_discretes_test_prob(), Tsit5())
+    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+    @test integrator.singular_stepfail
+    reinit!(integrator)
+    @test !integrator.singular_stepfail
+    @test SciMLBase.successful_retcode(solve!(integrator))
 end
 
 @testset "Clock partition aliases survive a restart" for (collection, partition) in (
@@ -466,6 +475,34 @@ end
     # SII 0.3.43 supports mixed clocks through time interpolation and individual saved indices.
     @test first(sol[:x]) + first(sol[:h]) + context[2] == 16.0
     @test sol(first(sol.t); idxs = :(x + h + q)) == 16.0
+end
+
+# A live resource that the right-hand side refers to and that cannot be copied.
+mutable struct UncopyableResource end
+Base.deepcopy_internal(::UncopyableResource, ::IdDict) = error("a live resource was copied")
+
+@testset "A composite algorithm restarts without copying its algorithm caches" begin
+    resource = UncopyableResource()
+    f! = (du, u, p, t) -> (du[1] = resource isa UncopyableResource ? -u[1] : 0.0; nothing)
+    clock = (p, span) -> first(span) == 0 ? Float64[] : nothing
+    iprob = NonlinearProblem((u, p) -> 0.0, nothing)
+    initialization_data = SciMLBase.OverrideInitData(iprob, nothing, nothing, (vp, sol) -> vp.p)
+    sys = SaveDiscretesSys(SymbolCache([:x], [:h], :t), clock)
+    f = ODEFunction(f!; sys, initialization_data)
+    prob = ODEProblem(f, [1.0], (0.0, 0.5), [0.0])
+    cb = DiscreteCallback((u, t, i) -> false, i -> nothing; saved_clock_partitions = (1,))
+    alg = OrdinaryDiffEqCore.CompositeAlgorithm((Tsit5(), FBDF()), integrator -> 1)
+    integ = init(prob, alg; callback = cb)
+    solve!(integ)
+    tsit = first(integ.controller_cache.caches)
+    state = (tsit.q11, tsit.errold)
+    @test_throws ArgumentError reinit!(integ; t0 = 1.0, tf = 1.5)
+    @test (tsit.q11, tsit.errold) == state
+
+    reinit!(integ)
+    @test (tsit.q11, tsit.errold) != state
+    @test integ.t == 0.0
+    @test SciMLBase.successful_retcode(solve!(integ))
 end
 
 @testset "Rejected storage after initialization preserves the trajectory" begin
