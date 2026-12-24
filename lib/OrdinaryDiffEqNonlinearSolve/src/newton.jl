@@ -405,6 +405,9 @@ of `get_fu`.
 """
 function sync_inner_residual! end
 
+initial_fnorm(nlcache) = zero(maxabs(get_fu(nlcache)))
+initial_fnorm(::NonlinearSolveNoInitCache) = nothing
+
 # Shims: the `NonlinearSolveBase` API these forward to postdates this package's compat floor,
 # and without it the inner solver evaluates on every step as it always has.
 if isdefined(NonlinearSolveBase, :supports_deferred_residual)
@@ -566,6 +569,7 @@ end
         end
         sync_inner_residual!(nlcache)
         fnorm_prev = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_prev
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         set_inner_linear_reltol!(nlcache, integrator)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
@@ -652,6 +656,7 @@ end
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
         fnorm_prev = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_prev
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         set_inner_linear_reltol!(nlcache, integrator)

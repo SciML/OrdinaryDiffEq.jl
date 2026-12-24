@@ -22,6 +22,16 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
         nlsolver.cache.stalled
 end
 
+# Two steps of the same length need not mean that the iteration is stuck: a `NonlinearSolveAlg`
+# solver can overshoot the solution and come back to it. The residual tells the two apart.
+_residual_dropped(nlsolver) = false
+function _residual_dropped(nlsolver::NLSolver{<:NonlinearSolveAlg})
+    nlcache = nlsolver.cache.cache
+    nlcache isa NonlinearSolveNoInitCache && return false
+    sync_inner_residual!(nlcache)
+    return maxabs(get_fu(nlcache)) < nlsolver.cache.fnorm_prev
+end
+
 """
     compute_step!(nlsolver, integrator[, γW]) -> residual_norm
 
@@ -216,7 +226,7 @@ function nlsolve!(
                     nlsolver.status = Convergence
                     nlsolver.nfails = 0
                     break
-                elseif check_div′
+                elseif check_div′ && !_residual_dropped(nlsolver)
                     nlsolver.status = Divergence
                     nlsolver.nfails += 1
                     break
