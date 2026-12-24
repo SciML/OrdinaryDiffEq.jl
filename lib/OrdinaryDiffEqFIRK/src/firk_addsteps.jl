@@ -1563,7 +1563,11 @@ function _ode_addsteps!(integrator, cache::AdaptiveRadauCache, repeat_step = fal
         (; abstol, reltol) = integrator.opts
         if reltol isa Number
             cache.rtol = reltol^((num_stages + 1) / (2 * num_stages)) / 10
-            @.. cache.atol = cache.rtol * (abstol / reltol)
+            if abstol isa Number
+                firk_fill_tol!(cache.atol, cache.rtol * (abstol / reltol))
+            else
+                @.. cache.atol = cache.rtol * (abstol / reltol)
+            end
         else
             @.. cache.rtol = reltol^((num_stages + 1) / (2 * num_stages)) / 10
             @.. cache.atol = cache.rtol * (abstol / reltol)

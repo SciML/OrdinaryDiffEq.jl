@@ -28,6 +28,33 @@ function firk_atol_buffer(u, ::Type{T}, val) where {T}
     end
 end
 
+function firk_fill_tol!(buf, val)
+    if buf isa ArrayPartition
+        for x in buf.x
+            firk_fill_tol!(x, val)
+        end
+    elseif buf isa Diagonal
+        fill!(buf.diag, val)
+    elseif buf isa Bidiagonal
+        fill!(buf.dv, val)
+        fill!(buf.ev, val)
+    elseif buf isa Tridiagonal
+        fill!(buf.dl, val)
+        fill!(buf.d, val)
+        fill!(buf.du, val)
+    elseif buf isa SymTridiagonal
+        fill!(buf.d, val)
+        fill!(buf.e, val)
+    elseif buf isa Symmetric
+        fill!(buf.data, val)
+    elseif buf isa Hermitian
+        fill!(buf.data, val)
+    else
+        fill!(buf, val)
+    end
+    return buf
+end
+
 mutable struct RadauIIA3ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     OrdinaryDiffEqConstantCache
     uf::F
