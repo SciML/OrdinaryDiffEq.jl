@@ -158,3 +158,24 @@ err1 = [wp1.wps[i].errors.weak_final for i in 1:length(setups)]
 err2 = [wp2.wps[i].errors.weak_final for i in 1:length(setups)]
 
 @test isapprox(err1, err2, atol = 1.0e-3)
+
+@testset "Ensemble weak_final precision promotion and singleton target" begin
+    prob_const = SDEProblem(
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        [100.0],
+        (0.0, 0.1),
+    )
+    ens_const(T) = EnsembleProblem(prob_const; output_func = (sol, ctx) -> (T(sol.u[end][1]), false))
+    function weak_err(T, target, n)
+        wps = WorkPrecisionSet(
+            ens_const(T), [0.01], [0.01], [Dict(:alg => EM(), :dts => [0.05])];
+            expected_value = target, trajectories = n, numruns = 1,
+            ensemblealg = EnsembleSerial(),
+        )
+        return only(only(wps.wps).errors.weak_final)
+    end
+    @test weak_err(Float16, 100.0, 1000) == 0.0
+    @test weak_err(Float64, [101.0], 3) == 1.0
+    @test weak_err(Float64, 101.0, 3) == 1.0
+end

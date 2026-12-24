@@ -1,8 +1,8 @@
 module DiffEqBaseUnitfulExt
 
-using DiffEqBase
+import DiffEqBase
 import SciMLBase: unitfulvalue, value
-using Unitful
+import Unitful: Unitful, unit
 
 # Support adaptive errors should be errorless for exponentiation
 value(x::Type{Unitful.AbstractQuantity{T, D, U}}) where {T, D, U} = T

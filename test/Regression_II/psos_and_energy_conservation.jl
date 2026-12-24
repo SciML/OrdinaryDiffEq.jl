@@ -14,7 +14,8 @@ H = η * (A + A') - 1.0im * κ * A' * A
 u0 = zeros(ComplexF64, Nc + 1)
 u0[1] = 1.0
 function f_psos(du, u, t, p)
-    return du .= -1.0im * H * u
+    du .= -1.0im * H * u
+    return
 end
 
 # Callback
@@ -26,7 +27,8 @@ function dojump(integrator)
     t = integrator.t
 
     x .= normalize(A * x)
-    return jumpnorm[] = rand(rng)
+    jumpnorm[] = rand(rng)
+    return
 end
 
 cb = ContinuousCallback(djumpnorm, dojump)
@@ -88,7 +90,8 @@ end
 const E = Hhh(u0)
 
 function ghh(resid, u, p)
-    return resid[1] = -Hhh(u[1], u[2], u[3], u[4]) + E
+    resid[1] = -Hhh(u[1], u[2], u[3], u[4]) + E
+    return
 end
 
 # energy conserving callback:
