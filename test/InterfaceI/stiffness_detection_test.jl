@@ -343,6 +343,34 @@ end
     end
 end
 
+# A custom `internalnorm` scales the estimate, also with dual numbers, whose partials do not
+# enter through the norm
+@testset "Custom internalnorm scales the stiffness estimate" begin
+    stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
+    algs = (
+        AutoTsit5(stiffalg), AutoDP5(stiffalg), AutoVern6(stiffalg),
+        AutoVern7(stiffalg), AutoVern8(stiffalg), AutoVern9(stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(), stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7()), stiffalg),
+    )
+    scaled_norm(c) = (u, t) -> c * OrdinaryDiffEqCore.ODE_DEFAULT_NORM(u, t)
+    x = Dual{typeof(Tag(identity, Float64))}(1.0, 1.0e3)
+    for u0 in ([1.0], [x]), alg in algs
+        prob_iip = ODEProblem((du, u, p, t) -> (du .= -u ./ 4), u0, (0.0, 20.0))
+        prob_oop = ODEProblem((u, p, t) -> -u ./ 4, u0, (0.0, 20.0))
+        for prob in (prob_iip, prob_oop)
+            # The eigenvalue is `-1/4`
+            integrator = init(prob, alg; dt = 0.5, adaptive = false, internalnorm = scaled_norm(3))
+            step!(integrator)
+            @test integrator.eigen_est ≈ 0.75
+            sol = solve!(integrator)
+            @test all(==(1), sol.alg_choice)
+            sol = solve(prob, alg; dt = 0.5, adaptive = false, internalnorm = scaled_norm(1.0e4))
+            @test 2 in sol.alg_choice
+        end
+    end
+end
+
 # Components with identical stage values must not give `0/0 = NaN`, which is treated as stiff (#4878)
 @testset "Stiffness detection skips components with identical stage values" begin
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0, 0.0], zeros(2), [4.0, 0.0], zeros(2)) == 0.25
