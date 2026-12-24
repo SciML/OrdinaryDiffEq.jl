@@ -164,6 +164,8 @@ end
         if has_Wfact(f)
             # This means the Jacobian was never computed!
             f.jac(J, uprev, p, t)
+        elseif J isa SciMLBase.AbstractSciMLOperator
+            SciMLBase.update_coefficients!(J, uprev, p, t)
         else
             calc_J!(J, integrator, nlsolver.cache)
         end
