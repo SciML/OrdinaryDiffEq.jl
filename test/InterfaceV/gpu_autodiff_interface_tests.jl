@@ -1,6 +1,8 @@
 using OrdinaryDiffEq, JLArrays, LinearAlgebra, Test, ADTypes
 using OrdinaryDiffEqSDIRK
 
+include("jlarray_factorizations.jl")
+
 @testset "GPU AutoDiff with JLArrays" begin
     function f(u, p, t)
         A = jl(-ones(3, 3))
