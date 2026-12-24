@@ -18,7 +18,8 @@ function initialize!(
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(
@@ -414,7 +415,7 @@ end
         f(t3, tmp, p, ttmp)
         @.. broadcast = false thread = thread tmp = uprev + dt * t3
         f(t4, tmp, p, t + dt)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
         @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (t2 + t3) + (k1 + t4))   #RK4
         if cnt == 1
             cache.k5 .= k1
@@ -562,7 +563,8 @@ function initialize!(integrator, cache::VCAB3ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCAB3ConstantCache, repeat_step = false)
@@ -695,7 +697,8 @@ function initialize!(integrator, cache::VCAB4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCAB4ConstantCache, repeat_step = false)
@@ -845,7 +848,8 @@ function initialize!(integrator, cache::VCAB5ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCAB5ConstantCache, repeat_step = false)
@@ -1009,7 +1013,8 @@ function initialize!(integrator, cache::VCABM3ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCABM3ConstantCache, repeat_step = false)
@@ -1155,7 +1160,8 @@ function initialize!(integrator, cache::VCABM4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCABM4ConstantCache, repeat_step = false)
@@ -1313,7 +1319,8 @@ function initialize!(integrator, cache::VCABM5ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCABM5ConstantCache, repeat_step = false)
@@ -1493,7 +1500,8 @@ function initialize!(integrator, cache::VCABMConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::VCABMConstantCache, repeat_step = false)

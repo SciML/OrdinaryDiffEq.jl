@@ -70,6 +70,18 @@ discrete condition returns a Boolean. Callback effects mutate only through the
 integrator interface, and termination should use the generic `terminate!`
 operation rather than a solver-specific field update.
 
+For ODE and SDE problems, `solve` and `solve!` finalize callbacks when stepping
+throws. `solve` also finalizes eligible callbacks on initialization errors except
+during preparation of the first SDE noise step. If that preparation throws, the caller
+is responsible for releasing resources acquired by callbacks. A callback becomes
+eligible for cleanup as soon as its `initialize` hook is entered, including when that
+hook throws. Its `finalize` hook must therefore tolerate partially initialized state
+and release only resources that initialization acquired. Callbacks whose initializers
+are not entered are not finalized on an initialization abort. Cleanup attempts each
+eligible finalizer; a finalizer error is logged and the original solve exception is
+rethrown. Exceptions in manual `step!` loops, integrator iteration, user-driven
+`reinit!`, and DelayDiffEq solves require cleanup by their caller.
+
 ```@autodocs
 Modules = [SciMLBase]
 Public = true

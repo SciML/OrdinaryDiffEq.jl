@@ -1,13 +1,55 @@
+import OrdinaryDiffEq
 using SciMLBase, Test
+
+function documented_names(lines)
+    documented = Symbol[]
+    in_catalog = false
+    fence = ""
+    in_catalog_block = false
+    for line in lines
+        if isempty(fence) && occursin(r"^ {0,3}## ", line)
+            in_catalog && break
+            in_catalog = strip(line) == "## The re-exported names"
+        end
+
+        marker = match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker !== nothing
+            delimiter, info = marker.captures
+            if isempty(fence)
+                fence = delimiter
+                in_catalog_block = in_catalog && delimiter == "```" && strip(info) == "julia"
+            elseif startswith(delimiter, fence) && isempty(strip(info))
+                fence = ""
+                in_catalog_block = false
+            end
+            continue
+        end
+
+        in_catalog_block || continue
+        row = strip(line)
+        occursin(r"^[A-Za-z_][A-Za-z0-9_!]*(?:, [A-Za-z_][A-Za-z0-9_!]*)*,?$", row) || continue
+        append!(documented, Symbol.(filter(!isempty, strip.(split(row, ",")))))
+    end
+    return documented
+end
+
+@testset "Re-export catalog parsing" begin
+    catalog = ["## The re-exported names", "", "```julia", "    init,", "    step!", "```"]
+    example = ["## Example", "", "    solve", ""]
+
+    @test documented_names(catalog) == [:init, :step!]
+    incomplete = documented_names([example; catalog])
+    @test incomplete == [:init, :step!]
+    @test sort(incomplete) != sort([:solve, :init, :step!])
+
+    other_blocks = ["remake", "```text", "solve", "```", "## Another section", "```julia", "solve", "```"]
+    @test documented_names([catalog; other_blocks]) == [:init, :step!]
+end
 
 @testset "Re-exported SciMLBase API follows real OrdinaryDiffEq usage" begin
     repo_dir = joinpath(@__DIR__, "..", "..")
 
-    documented = Symbol[]
-    for line in eachline(joinpath(repo_dir, "docs", "src", "api", "reexports.md"))
-        occursin(r"^[A-Za-z_][A-Za-z0-9_!]*(?:, [A-Za-z_][A-Za-z0-9_!]*)*,?$", line) || continue
-        append!(documented, Symbol.(filter(!isempty, strip.(split(line, ",")))))
-    end
+    documented = documented_names(eachline(joinpath(repo_dir, "docs", "src", "api", "reexports.md")))
     @test allunique(documented)
     @test length(documented) > 50
 
@@ -56,5 +98,12 @@ using SciMLBase, Test
     @test length(selective) == 9
     for (package, found) in selective
         @test (package, sort(found)) == (package, sort(documented))
+    end
+end
+
+@testset "OrdinaryDiffEq specialization exports" begin
+    for name in (:AutoDespecialize, :AutoRespecialize, :AutoDePSpecialize)
+        @test name in names(OrdinaryDiffEq)
+        @test getfield(OrdinaryDiffEq, name) === getfield(SciMLBase, name)
     end
 end

@@ -42,7 +42,8 @@ function linear_decay!(du, u, p, t)
 end
 
 function zero_noise_linear!(du, u, p, t)
-    return du .= 0
+    du .= 0
+    return
 end
 
 # Parameters - use λ=1 for mild stiffness (faster tests)
