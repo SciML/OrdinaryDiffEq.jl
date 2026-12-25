@@ -166,7 +166,9 @@ function nlsolve!(
     if iip
         copyto!(z, sol.u)
     else
-        nlsolver.z = sol.u
+        # `sol.u` aliases the continuation cache iterate, which the next stage
+        # reuses. Keep a distinct value so earlier IMEX stage results stay intact.
+        nlsolver.z = copy(sol.u)
     end
 
     if SciMLBase.successful_retcode(sol.retcode)
