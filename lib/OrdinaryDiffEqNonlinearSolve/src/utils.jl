@@ -1131,10 +1131,12 @@ end
 function oopdaenlf(z, p)
     tmp, α, tstep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
-        # Nothing says what a DAE residual returns. One that inference cannot type is evaluated.
+        # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it, or
+        # if the state does not convert to that type, as with a view.
         du = (tmp + α * z) * invγdt
         R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
-        isconcretetype(R) && return convert(R, z + zero(z))
+        isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)}) &&
+            return convert(R, z + zero(z))
     end
     return _compute_rhs(tmp, α, tstep, invγdt, _p, uprev, f, z)[1]
 end

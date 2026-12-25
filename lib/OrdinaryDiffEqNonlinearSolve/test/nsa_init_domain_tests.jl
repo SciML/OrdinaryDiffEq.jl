@@ -55,6 +55,12 @@ end
     same_solution(prob, alg, NonlinearSolveAlg())
 end
 
+@testset "DAE that returns a view, $(nameof(alg))" for alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+    r(du, u, p, t) = view([-0.5u[1] - du[1], u[1] - u[2]], 1:2)
+    prob = DAEProblem{false}(r, [-0.5, -0.5], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
+    same_solution(prob, alg, NonlinearSolveAlg())
+end
+
 # The residual restricts the derivative, which starts at 3 and is never zero.
 @testset "DAE that needs du > t - 1, $(iip ? "in" : "out of") place" for iip in (true, false)
     r(du, u, p, t) = [sqrt(du[1] + 1 - t) - sqrt(2.0)]
