@@ -74,6 +74,35 @@ function OrdinaryDiffEqNonlinearSolve.compute_step!(
     return compute_step_fixedpoint!(fpsolver, integrator)
 end
 
+# A history update must allow Newton and DAE solvers to refresh a stale Jacobian on failure.
+# Non-Newton solvers (e.g. Rosenbrock, explicit RK) reuse their factorization and start-of-step
+# derivative across fixed-point iterations instead of recomputing J/W on every iteration.
+_fp_repeat_step_at(algs::Tuple{A}, _) where {A} = _fp_repeat_step(algs[1])::Bool
+function _fp_repeat_step_at(algs::Tuple{A, Vararg}, i) where {A}
+    return i == 1 ? _fp_repeat_step(algs[1])::Bool : _fp_repeat_step_at(Base.tail(algs), i - 1)
+end
+
+function _fp_repeat_step(integrator::DDEIntegrator)
+    alg = integrator.alg
+    if alg isa OrdinaryDiffEqCore.CompositeAlgorithm
+        return _fp_repeat_step_at(alg.algs, integrator.cache.current)
+    end
+    return _fp_repeat_step(alg)
+end
+
+_fp_repeat_step(::OrdinaryDiffEqCore.NewtonAlgorithm) = false
+_fp_repeat_step(::OrdinaryDiffEqCore.DAEAlgorithm) = false
+_fp_repeat_step(::Any) = true
+
+function _fp_perform_step!(integrator::DDEIntegrator)
+    cache = integrator.cache
+    # Some caches only support the two-argument step.
+    if applicable(OrdinaryDiffEqCore.perform_step!, integrator, cache, false)
+        return OrdinaryDiffEqCore.perform_step!(integrator, cache, _fp_repeat_step(integrator))
+    end
+    return OrdinaryDiffEqCore.perform_step!(integrator, cache)
+end
+
 function compute_step_fixedpoint!(
         fpsolver::FPSolver{
             <:Union{NLFunctional, NLAnderson},
@@ -85,8 +114,7 @@ function compute_step_fixedpoint!(
     (; cache) = fpsolver
     ode_integrator = integrator.integrator
 
-    # The default repeat_step = false lets Newton rebuild its Jacobian after a history update.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
+    _fp_perform_step!(integrator)
 
     # compute residuals
     dz = integrator.u .- ode_integrator.u
@@ -116,8 +144,7 @@ function compute_step_fixedpoint!(
     (; dz, atmp) = cache
     ode_integrator = integrator.integrator
 
-    # The default repeat_step = false lets Newton rebuild its Jacobian after a history update.
-    OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
+    _fp_perform_step!(integrator)
 
     # compute residuals
     @.. dz = integrator.u - ode_integrator.u

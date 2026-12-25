@@ -147,6 +147,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Regression"
     @time @safetestset "Tracked discontinuity coalescing" begin
         include("regression/tracked_discontinuity_coalescing.jl")
     end
+    @time @safetestset "DDE calck and Rosenbrock repeat_step" begin
+        include("regression/calck_and_rosenbrock_repeat_step.jl")
+    end
     @time @safetestset "Fixed-point recompute without repeat_step" begin
         include("regression/fixed_point_two_arg_perform_step.jl")
     end
