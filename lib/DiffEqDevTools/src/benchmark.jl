@@ -138,8 +138,17 @@ end
 # iteration order is unspecified, so `NamedTuple.(dicts)` can yield differently-typed
 # NamedTuples whose element type widens to bare `NamedTuple` — which StructArrays 0.7
 # rejects. Use the union of keys in a fixed order and fill the gaps with NaN.
-function _dicts_to_structarray(dicts)
-    ks = Tuple(sort!(unique!(mapreduce(d -> collect(keys(d)), vcat, dicts))))
+# When all dicts are empty (or `dicts` itself is empty), fall back to `default_keys`
+# (or `_nan_errors()` keys) because StructArrays 0.7 rejects `NamedTuple{(), Tuple{}}`.
+function _dicts_to_structarray(dicts, default_keys = keys(_nan_errors()))
+    raw_ks = isempty(dicts) ? Symbol[] : mapreduce(d -> collect(keys(d)), vcat, dicts)
+    if isempty(raw_ks)
+        ks = Tuple(sort!(unique!(Symbol[k for k in default_keys])))
+        isempty(ks) && (ks = Tuple(sort!(collect(keys(_nan_errors())))))
+        n = length(dicts)
+        return StructArray(NamedTuple{ks}(ntuple(_ -> fill(NaN, n), length(ks))))
+    end
+    ks = Tuple(sort!(unique!(raw_ks)))
     V = mapreduce(valtype, promote_type, dicts)
     T = all(d -> length(d) == length(ks), dicts) ? V : promote_type(V, Float64)
     NT = NamedTuple{ks, NTuple{length(ks), T}}
@@ -577,7 +586,7 @@ function WorkPrecision(
         get!(d, err, NaN)
     end
     return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
+        prob, abstols, reltols, _dicts_to_structarray(errors, requested_errors),
         times, dts, stats, name, error_estimate, N,
         _combined_tags(alg, tags, auto_tags)
     )
@@ -723,7 +732,7 @@ function WorkPrecision(
         get!(d, err, NaN)
     end
     return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
+        prob, abstols, reltols, _dicts_to_structarray(errors, requested_errors),
         times, dts, stats, name, error_estimate, N,
         _combined_tags(alg, tags, auto_tags)
     )
@@ -796,7 +805,7 @@ function WorkPrecision(
     end
 
     return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
+        prob, abstols, reltols, _dicts_to_structarray(errors, (error_estimate,)),
         times, dts, stats, name, error_estimate, N,
         _combined_tags(alg, tags, auto_tags)
     )
@@ -1016,10 +1025,11 @@ function WorkPrecisionSet(
     end
 
     stats = nothing
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
     wps = [
         WorkPrecision(
             prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray(errors[i]),
+            _dicts_to_structarray(errors[i], requested_errors),
             times[:, i], _dts[i], stats, names[i], error_estimate, N,
             _combined_tags(
                 setups[i][:alg], _setup_tags(setups[i]),
@@ -1185,7 +1195,9 @@ function WorkPrecisionSet(
     wps = [
         WorkPrecision(
             prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray([Dict(error_estimate => err) for err in errors[i]]),
+            _dicts_to_structarray(
+                [Dict(error_estimate => err) for err in errors[i]], (error_estimate,)
+            ),
             times[:, i],
             _dts[i], stats, names[i], error_estimate, N,
             _combined_tags(

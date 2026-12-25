@@ -20,6 +20,7 @@ using DiffEqBase: stepcontrol_value
 using MuladdMacro: MuladdMacro, @muladd
 using FastBroadcast: FastBroadcast, @..
 using RecursiveArrayTools: RecursiveArrayTools, recursivecopy!, recursivefill!
+using DiffEqBase: timedepentdtmin
 using ArrayInterface: ArrayInterface
 
 # Map flat linear-solve results onto the state container (ArrayPartition-safe).
