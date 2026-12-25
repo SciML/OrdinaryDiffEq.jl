@@ -72,6 +72,9 @@
             J = calc_J(integrator, nlsolver.cache)
         end
         Ed = dt * (dt * J * ftmp) / 2
+        if f isa SplitSDEFunction && SciMLBase.has_jac(f)
+            Ed += dt * (f.f2(uprev + dt * ftmp, p, t) - f.f2(uprev, p, t)) / 2
+        end
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -170,6 +173,13 @@ end
 
         mul!(vec(z), J, vec(tmp))
         @.. k = dt * dt * z / 2
+        if f isa SplitSDEFunction && SciMLBase.has_jac(f)
+            @.. dz = uprev + dt * tmp
+            f.f2(cache.fsalfirst, dz, p, t)
+            @.. k += dt * cache.fsalfirst / 2
+            f.f2(cache.fsalfirst, uprev, p, t)
+            @.. k -= dt * cache.fsalfirst / 2
+        end
         # k is Ed
         # dz is En
 

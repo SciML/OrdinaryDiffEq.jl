@@ -104,6 +104,30 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Split SDE error estimates include f2 when jac is supplied (#5465)" begin
+        using SciMLBase: SplitSDEFunction, SplitSDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        f1_oop(u, p, t) = [100 * (1 - u[1]), 0.0]
+        f2_oop(u, p, t) = [0.0, -5 * u[2]]
+        g_oop(u, p, t) = zero(u)
+        jac_oop(u, p, t) = [-100.0 0.0; 0.0 0.0]
+
+        prob_oop = SplitSDEProblem(
+            SplitSDEFunction{false}(f1_oop, f2_oop, g_oop; jac = jac_oop),
+            ones(2), (0.0, 0.1)
+        )
+        exact2 = exp(-0.5)
+
+        for Alg in (ISSEM, ImplicitEM, ImplicitRKMil, ISSEulerHeun)
+            sol = solve(prob_oop, Alg(); dt = 0.1, abstol = 1.0e-6, reltol = 1.0e-3)
+            @test successful_retcode(sol)
+            @test sol.stats.naccept > 2
+            @test isapprox(sol.u[end][2], exact2; rtol = 0.02)
+        end
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
