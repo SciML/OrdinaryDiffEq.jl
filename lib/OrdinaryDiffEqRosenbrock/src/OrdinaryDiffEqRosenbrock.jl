@@ -18,7 +18,7 @@ import OrdinaryDiffEqCore: alg_adaptive_order, isWmethod, isfsal, _unwrap_val,
 import DiffEqBase: calculate_residuals, calculate_residuals!
 using MuladdMacro: MuladdMacro, @muladd
 using FastBroadcast: FastBroadcast, @..
-using RecursiveArrayTools: RecursiveArrayTools, recursivefill!
+using RecursiveArrayTools: RecursiveArrayTools, recursivecopy!, recursivefill!
 using ArrayInterface: ArrayInterface
 
 # Map flat linear-solve results onto the state container (ArrayPartition-safe).
@@ -72,6 +72,7 @@ function rosenbrock_wolfbrandt_docstring(
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
         linsolve = nothing,
+        nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         """ * extra_keyword_default
 
     keyword_default_description = """
@@ -90,6 +91,8 @@ function rosenbrock_wolfbrandt_docstring(
           For example, to use [KLU.jl](https://github.com/JuliaSparse/KLU.jl), specify
           `$name(linsolve = KLUFactorization()`).
            When `nothing` is passed, uses `DefaultLinearSolver`.
+        - `nonstructural_zeros`: policy for stored zeros in sparse linear solves.
+          Use `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
         """ * extra_keyword_description
 
     if with_step_limiter
@@ -115,12 +118,15 @@ function rosenbrock_docstring(
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
         linsolve = nothing,
+        nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto,
         """ * extra_keyword_default
 
     keyword_default_description = """
         - `autodiff`: boolean to control if the Jacobian should be computed via AD or not
         - `concrete_jac`: function of the form `jac!(J, u, p, t)`
         - `linsolve`: custom solver for the inner linear systems
+        - `nonstructural_zeros`: policy for stored zeros in sparse linear solves.
+          Use `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
         """ * extra_keyword_description
 
     if with_step_limiter
