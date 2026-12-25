@@ -93,6 +93,9 @@ sol = solve(prob_mm, FBDF(), reltol = 1.0e-8, abstol = 1.0e-8)
 ### Initial conditions
 
   - **Must be consistent** with algebraic constraints
+  - With CUDA CSR mass matrices, the tested FBDF configuration uses
+    `initializealg = SciMLBase.NoInit()`. Supply consistent initial values
+    because this skips the consistency check.
   - **Use initialization procedures** if constraints are not satisfied initially
   - **Index-1 assumption** requires that constraints uniquely determine algebraic variables
 

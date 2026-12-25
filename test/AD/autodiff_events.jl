@@ -78,25 +78,13 @@ expected = [
     end
 end
 
-# On Julia < 1.12 callbacks stay concretely typed and the discontinuity zero-function
-# state is written through a typed setter (not a dynamic `setproperty!` on the
-# FunctionWrapper payload), which lets Enzyme forward mode differentiate through the
-# ContinuousCallback. On 1.12+ callbacks are type-erased and Enzyme forward cannot yet
-# handle the resulting dynamic dispatch, as it could not before this change.
-@static if VERSION < v"1.12"
-    @testset "Enzyme callback jacobian" begin
-        @test (
-            ad = DI.jacobian(test_f, AutoEnzyme(mode = Enzyme.set_runtime_activity(Enzyme.Forward)), p);
-            ad ≈ expected
-        )
-    end
-else
-    @testset "Enzyme callback jacobian" begin
-        @test_broken (
-            ad = DI.jacobian(test_f, AutoEnzyme(mode = Enzyme.set_runtime_activity(Enzyme.Forward)), p);
-            ad ≈ expected
-        )
-    end
+# Enzyme 0.13.226 handles the type-erased callbacks used on Julia 1.12 and later.
+@testset "Enzyme callback jacobian" begin
+    callback_jacobian_broken = VERSION >= v"1.12" && pkgversion(Enzyme) < v"0.13.226"
+    @test (
+        ad = DI.jacobian(test_f, AutoEnzyme(mode = Enzyme.set_runtime_activity(Enzyme.Forward)), p);
+        ad ≈ expected
+    ) broken = callback_jacobian_broken
 end
 
 function test_f2(
