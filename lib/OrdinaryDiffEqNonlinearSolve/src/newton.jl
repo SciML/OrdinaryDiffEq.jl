@@ -498,7 +498,7 @@ function update_W!(
             nlcache.J_t = t
             # `f` may support only the backend chosen for the inner solver.
             autodiff = something(
-                inner_autodiff(nlsolver.alg.alg), alg_autodiff(unwrap_alg(integrator, true))
+                nlcache.autodiff, alg_autodiff(unwrap_alg(integrator, true))
             )
             nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), autodiff)
         else

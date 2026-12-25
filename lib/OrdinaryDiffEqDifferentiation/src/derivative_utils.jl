@@ -574,9 +574,9 @@ end
 function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     integrator.iter <= 1 && return true, true # at least one JW eval at the start
     repeat_step && return false, false
-    islin, _ = islinearfunction(integrator)
+    islin, isode = islinearfunction(integrator)
     if islin
-        # J never changes for a linear function, so W = J - M/(γdt) has to track γdt and
+        # J changes only with `t` for a linear function, so W = J - M/(γdt) has to track γdt and
         # the rebuild is cheap: LHL, which `defaultalg` picks for this split W, absorbs a
         # new γdt by re-shifting the Hessenberg form in O(n²) and leaves the reduction
         # alone. Nothing is left for `new_W_dt_cutoff` to amortize (a pinned factorization
@@ -584,7 +584,9 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         isnewton(nlsolver) || return false, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
         iγdt = inv(nlsolver.γ * integrator.dt)
-        return false, iγdt != W_iγdt
+        # A `J` that moves with `t` is taken once per step, also when γdt stays the same.
+        J = isode ? integrator.f.f : integrator.f.f1.f
+        return false, iγdt != W_iγdt || (isfirststage(nlsolver) && !isconstant(J))
     end
     !integrator.opts.adaptive && return true, true # Not adaptive will always refactorize
     errorfail = OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
@@ -990,13 +992,16 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     # handle Wfact
     if SciMLBase.has_Wfact_t(f)
         f.Wfact_t(W, u, p, dtgamma, t)
-        isnewton(nlsolver) && set_W_γdt!(nlsolver, dtgamma)
+        if isnewton(nlsolver)
+            set_W_γdt!(nlsolver, dtgamma)
+            # The solver has to take the matrix that `Wfact_t` has just written.
+            set_new_W!(nlsolver, true)
+        end
         is_compos && (
             integrator.eigen_est = constvalue(opnorm(LowerTriangular(W), Inf)) +
                 inv(dtgamma)
         ) # TODO: better estimate
-        # It's equivalent with evaluating a new Jacobian, but not a new W,
-        # because we won't call `lu!`, and the iteration matrix is fresh.
+        # The user's function did the work that `new_W` would add to the statistics.
         return (true, false)
     end
 

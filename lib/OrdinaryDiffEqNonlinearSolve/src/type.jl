@@ -668,7 +668,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType, adType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -706,4 +706,6 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     precondition::preType
     postcondition::postType
     needs_rebuild::Bool
+    # The backend for the `J` of an out-of-place `W`, `nothing` for the one of the integrator.
+    autodiff::adType
 end

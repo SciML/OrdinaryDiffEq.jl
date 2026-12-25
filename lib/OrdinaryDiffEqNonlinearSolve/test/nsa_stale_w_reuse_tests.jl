@@ -1,6 +1,6 @@
 using OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, tracks_J_age
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, isnewton
 using NonlinearSolve: NewtonRaphson, TrustRegion
 using ODEProblemLibrary
 using ADTypes, SciMLBase
@@ -53,7 +53,7 @@ end
         prob = ODEProblem(f, [1.0, 1.0], (0.0, 1.0))
         integ = init(prob, TRBDF2(; nlsolve); reltol = 1.0e-8, abstol = 1.0e-10)
         @testset "$label" begin
-            @test tracks_J_age(integ.cache.nlsolver) == tracks
+            @test isnewton(integ.cache.nlsolver) == tracks
             solve!(integ)
             @test SciMLBase.successful_retcode(integ.sol)
         end

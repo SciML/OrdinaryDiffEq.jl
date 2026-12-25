@@ -56,11 +56,6 @@ isnewton(::Union{NLNewtonCache, NLNewtonConstantCache}) = true
 # the inner solver owns the Jacobian.
 isnewton(cache::NonlinearSolveCache) = cache.W !== nothing
 
-# Whether the cache records the `t` at which `J` was taken, so `isJcurrent` is meaningful and
-# a diverged solve can be retried with a fresh Jacobian.
-tracks_J_age(nlsolver::AbstractNLSolver) = tracks_J_age(nlsolver.cache)
-tracks_J_age(cache::AbstractNLSolverCache) = isnewton(cache)
-
 """
     can_smooth_est(nlsolver::AbstractNLSolver) -> Bool
 
@@ -118,7 +113,7 @@ specialize this hook to invalidate their own cache.
 refactorize_next_solve!(::AbstractNLSolver) = nothing
 
 function refactorize_next_solve!(nlsolver::NLSolver)
-    tracks_J_age(nlsolver) && (nlsolver.refactorize_W = true)
+    isnewton(nlsolver) && (nlsolver.refactorize_W = true)
     return nothing
 end
 
@@ -404,23 +399,29 @@ end
 # differentiates, as `DFSane`, has no use for it. Newton only converges more slowly with it, but
 # a line search, a trust region or a damped descent judges its step by the Jacobian and can
 # stall on an old one. One that does not say what it does keeps its own Jacobian.
+#
+# Written out, because the compiler has to see the answer: it decides the type of the cache.
 function takes_stale_jacobian(inner_alg)
-    all(
-        name -> hasproperty(inner_alg, name), (:autodiff, :descent, :linesearch, :trustregion)
-    ) || return false
-    return inner_alg.descent isa NonlinearSolveBase.NewtonDescent &&
+    return hasproperty(inner_alg, :autodiff) && hasproperty(inner_alg, :descent) &&
+        hasproperty(inner_alg, :linesearch) && hasproperty(inner_alg, :trustregion) &&
+        inner_alg.descent isa NonlinearSolveBase.NewtonDescent &&
         inner_alg.linesearch === missing && inner_alg.trustregion === missing
 end
 
-# The out-of-place stage problem, with the matrix in `W_ref` as its Jacobian if there is one.
-function oop_stage_problem(nlf, z, p, ::Nothing)
-    return NonlinearProblem(NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf), z, p)
+# The out-of-place Jacobian of a stage: the `W` the integrator holds.
+struct StageW{W} <: Function
+    W::Base.RefValue{W}
 end
+(j::StageW)(z, p) = j.W[]
+# Without this, every `init` looks the answer up in the method table.
+SciMLBase.isinplace(::StageW, nargs, fname, iip) = false
+
+# The out-of-place stage problem, with the matrix in `W_ref` as its Jacobian if there is one.
 function oop_stage_problem(nlf, z, p, W_ref)
-    nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
-        nlf; jac = (z, p) -> W_ref[], jac_prototype = W_ref[]
+    jac = W_ref === nothing ? (;) : (; jac = StageW(W_ref), jac_prototype = W_ref[])
+    return NonlinearProblem(
+        NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf; jac...), z, p
     )
-    return NonlinearProblem(nlfunc, z, p)
 end
 
 # The linear solver of the inner descent, `nothing` when unset or when it has none.
@@ -428,10 +429,6 @@ function descent_linsolve(inner_alg)
     descent = hasproperty(inner_alg, :descent) ? inner_alg.descent : nothing
     return hasproperty(descent, :linsolve) ? descent.linsolve : nothing
 end
-
-# The backend an inner solver differentiates with, `nothing` when unset or when it does not
-# differentiate, as `DFSane`.
-inner_autodiff(inner_alg) = hasproperty(inner_alg, :autodiff) ? inner_alg.autodiff : nothing
 
 # Analytic jacobian that copies the reused ODE `W` into the inner solver's own buffer each
 # evaluation, so its factorization refreshes when the ODE rewrites `W`. A bare operator
@@ -1076,7 +1073,7 @@ function build_nlsolver(
                 true, true, true, zero(tstep),
                 # a split `W` absorbs a new `γΔt` in O(n²), so it takes every one
                 is_split_W(W) ? zero(tType) : tType(nlalg.new_W_dt_cutoff), t,
-                false, precondition, postcondition, false
+                false, precondition, postcondition, false, nothing
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1284,12 +1281,8 @@ function build_nlsolver(
             # NonlinearSolve allocates its Jacobian with `similar(jac_prototype)`, an `MMatrix`
             # for a static `W`, whose LinearSolve default is GMRES. Its absolute tolerance
             # returns a zero increment near the root, so static systems solve with `\`.
-            inner_linsolve = if alg.linsolve === nothing && use_w_reuse &&
-                    W_ref[] isa StaticArray
-                \
-            else
-                alg.linsolve
-            end
+            static_W = use_w_reuse && W_prototype isa StaticArray
+            inner_linsolve = alg.linsolve === nothing && static_W ? (\) : alg.linsolve
             inner_alg = _nlalg_with_linsolve(nlalg.alg, inner_linsolve)
             # Zero tolerances: the integrator owns convergence (see the in-place branch above).
             cache = init(
@@ -1318,13 +1311,16 @@ function build_nlsolver(
                 # An iterative inner solver has no factorization to share.
                 est_linsolve = nothing
             end
+            # NonlinearSolve replaces a backend that cannot differentiate this problem.
+            autodiff = use_w_reuse && nlalg.alg.autodiff !== nothing ?
+                NonlinearSolveBase.select_jacobian_autodiff(prob, nlalg.alg.autodiff) : nothing
             nlcache = NonlinearSolveCache(
                 nothing, tstep, nothing, nothing, invγdt, prob, cache,
                 use_w_reuse ? J : nothing, W_ref,
                 use_w_reuse ? uf : nothing,
                 nothing, nothing, nothing, nothing, est_linsolve,
                 true, true, true, zero(tstep), tType(nlalg.new_W_dt_cutoff), t,
-                false, precondition, postcondition, false
+                false, precondition, postcondition, false, autodiff
             )
         else
             # Build separated DAE Jacobian cache if applicable

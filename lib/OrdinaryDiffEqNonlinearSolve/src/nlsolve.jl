@@ -261,7 +261,7 @@ function nlsolve!(
 
     # Once: the retry takes no new Jacobian for a linear `f` or a repeated step, so the stored
     # one can still be from an earlier `t` when it fails too.
-    if tracks_J_age(nlsolver) && nlsolver.status == Divergence &&
+    if isnewton(nlsolver) && nlsolver.status == Divergence &&
             !isJcurrent(nlsolver, integrator) && !retried
         @SciMLMessage(
             lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",

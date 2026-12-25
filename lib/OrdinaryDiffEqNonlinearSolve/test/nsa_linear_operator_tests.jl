@@ -46,6 +46,22 @@ end
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-6
 end
 
+# `W` has to follow an operator that moves with `t` although `γΔt` stays the same.
+@testset "a time-dependent operator at fixed steps, $(nameof(alg)), $(nameof(typeof(nlsolve)))" for
+    alg in (ImplicitEuler, TRBDF2, ABDF2), nlsolve in (NLNewton(), NonlinearSolveAlg())
+
+    a(t) = [-1.0 - 1000t^2 0.5; 0.0 -1.0 - 50t]
+    op = MatrixOperator(a(0.0); update_func! = (M, u, p, t) -> copyto!(M, a(t)))
+    f!(du, u, p, t) = mul!(du, a(t), u)
+    linsolve = LUFactorization()
+    ref, sol = map((f!, op)) do f
+        prob = ODEProblem(ODEFunction(f), [1.0, 1.0], (0.0, 2.0))
+        solve(prob, alg(; nlsolve, linsolve); dt = 0.02, adaptive = false)
+    end
+    @test successful_retcode(sol)
+    @test sol.u ≈ ref.u rtol = 1.0e-3
+end
+
 # A linear solver may keep its reduction of the Jacobian for as long as the operator is constant.
 @testset "a $name operator" for (name, scale) in (
         ("constant", nothing), ("time-dependent", t -> 1 + 1000t^2),
