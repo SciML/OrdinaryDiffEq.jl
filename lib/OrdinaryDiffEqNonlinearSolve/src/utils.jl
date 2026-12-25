@@ -1313,12 +1313,16 @@ function build_nlsolver(
                     conditioning_kwargs(precondition, postcondition)...
                 )
             end
+            est_linsolve = use_w_reuse ? get_linear_cache(cache) : nothing
+            if est_linsolve !== nothing && est_linsolve.A isa AbstractSciMLOperator
+                # An iterative inner solver has no factorization to share.
+                est_linsolve = nothing
+            end
             nlcache = NonlinearSolveCache(
                 nothing, tstep, nothing, nothing, invγdt, prob, cache,
                 use_w_reuse ? J : nothing, W_ref,
                 use_w_reuse ? uf : nothing,
-                nothing, nothing, nothing, nothing,
-                use_w_reuse ? get_linear_cache(cache) : nothing,
+                nothing, nothing, nothing, nothing, est_linsolve,
                 true, true, true, zero(tstep), tType(nlalg.new_W_dt_cutoff), t,
                 false, precondition, postcondition, false
             )

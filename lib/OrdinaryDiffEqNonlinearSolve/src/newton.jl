@@ -505,6 +505,10 @@ function update_W!(
             nlcache.J
         end
         nlcache.W[] = J - mass_matrix * inv(dtgamma)
+        # `get_W(nlsolver) \ b` may come before the inner solver takes the new `W`. It gets a
+        # copy, because it factorizes in place.
+        (; linsolve) = nlcache
+        linsolve === nothing || (linsolve.A = copyto!(linsolve.A, nlcache.W[]))
         set_W_γdt!(nlsolver, dtgamma)
         integrator.stats.nw += 1
     end

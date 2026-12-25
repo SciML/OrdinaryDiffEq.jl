@@ -238,6 +238,14 @@ solver constructor.
     in place, returning a guess for the stage value at stage time `t`. A
     `postcondition` corrector is applied on top of the seeded guess.
 
+# Stages that the inner solver does not move
+
+When an inner step leaves the iterate unchanged, the stage residual decides whether the stage
+is solved, one component at a time. That needs an identity mass matrix and no `precondition`,
+because both scale the equations, and a small residual then says little about its component.
+The same holds for a DAE. In those cases, and with an inner solver that can reject a step, such
+as a trust region, the stage only counts as solved once the inner solver has terminated.
+
 # Nonlinear preconditioning of the stage solve
 
 `precondition` (a left preconditioner `G` on the residual) and `postcondition` (an
