@@ -281,6 +281,28 @@ end
     @test sol.u[i[1]][2] ≈ 1.0 - sol.u[i[1]][1] atol = 1.0e-8
 end
 
+@testset "BrownFullBasicInit StaticArray unsatisfiable initialization" begin
+    # Algebraic residual `sqrt(u[1])` is independent of the algebraic variable, so the
+    # initialization Jacobian is singular. The Vector path returns `InitialFailure`.
+    dae_v(u, p, t) = [-u[1], sqrt(u[1])]
+    dae_s(u, p, t) = SA[-u[1], sqrt(u[1])]
+    M_v = Diagonal([1.0, 0.0])
+    M_s = Diagonal(SA[1.0, 0.0])
+    prob_v = ODEProblem(
+        ODEFunction{false, SciMLBase.AutoSpecialize}(dae_v; mass_matrix = M_v),
+        [0.25, 0.0], (0.0, 1.0); initializealg = BrownFullBasicInit()
+    )
+    prob_s = ODEProblem(
+        ODEFunction{false, SciMLBase.AutoSpecialize}(dae_s; mass_matrix = M_s),
+        SA[0.25, 0.0], (0.0, 1.0); initializealg = BrownFullBasicInit()
+    )
+    sol_v = solve(prob_v, Rodas5P())
+    sol_s = solve(prob_s, Rodas5P())
+    @test sol_v.retcode == SciMLBase.ReturnCode.InitialFailure
+    @test sol_s.retcode == SciMLBase.ReturnCode.InitialFailure
+    @test sol_s.u[1] isa SVector{2, Float64}
+end
+
 @testset "BrownFullBasicInit out-of-place mutable u0 aliasing" begin
     f_vec(u, p, t) = [-u[1] + u[2], u[1] + u[2] - 1.0]
     fn = ODEFunction(f_vec, mass_matrix = [1.0 0.0; 0.0 0.0])

@@ -756,7 +756,10 @@ function _initialize_dae!(
         nlequation; jac_prototype = J
     )
     nlprob = NonlinearProblem(nlfunc, u0[algebraic_vars])
-    nlsolve = default_nlsolve(alg.nlsolve, isinplace, u0, nlprob, isAD, nlchunk)
+    # Algebraic extraction yields a Vector even when `u0` is a StaticArray. Pick the
+    # nonlinear solver from that iterate so a singular Jacobian returns a retcode
+    # instead of throwing from `SimpleTrustRegion` on a Vector problem.
+    nlsolve = default_nlsolve(alg.nlsolve, isinplace, nlprob.u0, nlprob, isAD, nlchunk)
 
     nlsol = solve(
         nlprob, nlsolve; abstol, reltol,
