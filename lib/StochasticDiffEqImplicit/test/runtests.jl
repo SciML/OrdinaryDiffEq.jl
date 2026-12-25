@@ -104,6 +104,8 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Split jac error estimate includes f2" include("split_jac_error_estimate_tests.jl")
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
