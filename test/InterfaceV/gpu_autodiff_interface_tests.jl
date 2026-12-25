@@ -20,6 +20,6 @@ include("jlarray_factorizations.jl")
     solve(prob, Rodas5P())
 
     prob2 = ODEProblem(f!, u0, tspan)
-    solve(prob, TRBDF2())
-    solve(prob, Rodas5P())
+    solve(prob2, TRBDF2())
+    solve(prob2, Rodas5P())
 end
