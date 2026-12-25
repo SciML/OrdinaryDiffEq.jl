@@ -448,6 +448,7 @@ OrdinaryDiffEqCore.accept_noise!
 OrdinaryDiffEqCore.reject_noise!
 OrdinaryDiffEqCore.save_noise!
 OrdinaryDiffEqCore.reinit_noise!
+OrdinaryDiffEqCore.setup_noise_next_step!
 OrdinaryDiffEqCore.noise_curt
 OrdinaryDiffEqCore.is_noise_saveable
 ```
