@@ -115,7 +115,7 @@ solve!(i_pop)
 @testset "deferred first step, dt: $name" for (name, set_dt!) in (
         "default" => identity,
         "auto_dt_reset!" => SciMLBase.auto_dt_reset!,
-        "set_proposed_dt!" => i -> SciMLBase.set_proposed_dt!(i, 1.0e-3),
+        "integrator.dt" => i -> (i.dt = 1.0e-3),
     )
     prob = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.1, 1.0, (0.0, 1.0))
     deferred = init(prob, SRIW1(); callback = pop_last_stop, rng = Xoshiro(42))

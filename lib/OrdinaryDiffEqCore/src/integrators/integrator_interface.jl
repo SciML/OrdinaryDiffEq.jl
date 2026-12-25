@@ -1240,8 +1240,8 @@ initdt_pending(integrator) = anyadaptive(integrator.alg) && iszero(integrator.it
 Choose the first step size, and prepare the noise for it, if `__init` or `reinit!`
 deferred it and a step can be taken now. `solve!` and `step!` call it before a step.
 
-If the step size was set in the meantime, e.g. by `auto_dt_reset!` or
-`set_proposed_dt!`, only the noise is prepared.
+If `integrator.dt` was set in the meantime, e.g. by `auto_dt_reset!`, only the noise is
+prepared. `set_proposed_dt!` does not set it.
 """
 function handle_pending_initdt!(integrator)
     if (initdt_pending(integrator) || first_noise_pending(integrator)) &&
