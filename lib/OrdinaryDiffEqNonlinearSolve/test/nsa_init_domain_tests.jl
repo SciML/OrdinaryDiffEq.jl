@@ -1,0 +1,168 @@
+using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqNonlinearSolve
+using OrdinaryDiffEqNonlinearSolve: HomotopyNonlinearSolveAlg, NLNewton, NonlinearSolveAlg
+using NonlinearSolve: DFSane, NewtonRaphson, TrustRegion
+using LinearAlgebra, SciMLBase, SciMLOperators, StaticArrays
+using OrdinaryDiffEqCore: CompositeAlgorithm, Predictor
+import ForwardDiff
+using Test
+
+# These are defined only near their solutions, not at a zero state, at twice the initial state
+# or at `t = 0`.
+f(u, p, t) = map(u -> -sqrt(u - 1) * sqrt(3 - u) * sqrt(t - 1), u)
+f!(du, u, p, t) = (du .= f(u, p, t); nothing)
+g(du, u, p, t) = du - f(u, p, t)
+g!(r, du, u, p, t) = (r .= g(du, u, p, t); nothing)
+
+const TSPAN = (2.0, 2.1)
+
+function same_solution(prob, alg, nlsolve)
+    ref = solve(prob, alg(nlsolve = NLNewton()); reltol = 1.0e-8, abstol = 1.0e-8)
+    sol = solve(prob, alg(; nlsolve); reltol = 1.0e-8, abstol = 1.0e-8)
+    @test SciMLBase.successful_retcode(ref)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-5
+    return nothing
+end
+
+@testset "$name, $(nameof(alg)), $solver" for (name, prob) in (
+            ("in place", ODEProblem(f!, [2.0], TSPAN)),
+            ("out of place", ODEProblem(f, [2.0], TSPAN)),
+            ("SVector", ODEProblem(f, SVector(2.0), TSPAN)),
+            ("scalar", ODEProblem(f, 2.0, TSPAN)),
+        ),
+        alg in (ImplicitEuler, TRBDF2, KenCarp4, FBDF),
+        (solver, nlsolve) in (
+            ("default", NonlinearSolveAlg()),
+            ("TrustRegion", NonlinearSolveAlg(TrustRegion())),
+        )
+
+    same_solution(prob, alg, nlsolve)
+end
+
+@testset "homotopy, $name" for (name, prob) in (
+        ("in place", ODEProblem(f!, [2.0], TSPAN)),
+        ("out of place", ODEProblem(f, [2.0], TSPAN)),
+    )
+    same_solution(prob, ImplicitEuler, HomotopyNonlinearSolveAlg())
+end
+
+@testset "DAE, $name, $(nameof(alg))" for (name, prob) in (
+            ("in place", DAEProblem(g!, [-1.0], [2.0], TSPAN; differential_vars = [true])),
+            ("out of place", DAEProblem(g, [-1.0], [2.0], TSPAN; differential_vars = [true])),
+        ), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+
+    same_solution(prob, alg, NonlinearSolveAlg())
+end
+
+# The residual restricts the derivative, which starts at 3 and is never zero.
+@testset "DAE that needs du > t - 1, $(iip ? "in" : "out of") place" for iip in (true, false)
+    r(du, u, p, t) = [sqrt(du[1] + 1 - t) - sqrt(2.0)]
+    r(out, du, u, p, t) = (out .= r(du, u, p, t); nothing)
+    prob = DAEProblem{iip}(r, [3.0], [1.0], (2.0, 2.1); differential_vars = [true])
+    sol = solve(
+        prob, DNordsieckBDF(nlsolve = NonlinearSolveAlg());
+        dt = 0.01, reltol = 1.0e-8, abstol = 1.0e-8
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 2.1
+    @test sol.u[end][1] ≈ 1.305 atol = 1.0e-6
+end
+
+# The state starts on the edge of the domain, which a finite difference at `t = 0` leaves.
+@testset "ODE at the edge of its domain, $predictor" for predictor in
+    (Predictor.Linear, Predictor.Trivial)
+
+    h(u, p, t) = [-1 - sqrt(t - 1 - u[1])^3]
+    dt = 0.01
+    sol = solve(
+        ODEProblem(h, [-1.0], (0.0, 0.1)),
+        ImplicitEuler(; nlsolve = NonlinearSolveAlg(), predictor); dt, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] ≈ 0.1
+    for n in 2:length(sol.t)
+        @test abs((sol.u[n] - sol.u[n - 1] - dt * h(sol.u[n], nothing, sol.t[n]))[1]) < 1.0e-7
+    end
+end
+
+# Everything a user's function is called with, without the derivative part of dual numbers.
+const SEEN = Set{Any}()
+plain(x) = ForwardDiff.value.(x)
+see(name, args...) = (push!(SEEN, (name, map(plain, args)...)); nothing)
+function seen(f)
+    empty!(SEEN)
+    f()
+    return copy(SEEN)
+end
+
+rf(u, p, t) = (see(:f, u, p, t); -p .* u)
+rf!(du, u, p, t) = (see(:f, u, p, t); du .= .-p .* u; nothing)
+rjac(u, p, t) = (see(:jac, u, p, t); [-p 0; 0 -p])
+rjac!(J, u, p, t) = (see(:jac, u, p, t); J .= [-p 0; 0 -p]; nothing)
+rd(du, u, p, t) = (see(:f, du, u, p, t); du .+ p .* u)
+rd!(r, du, u, p, t) = (see(:f, du, u, p, t); r .= du .+ p .* u; nothing)
+operator_jac() = MatrixOperator(
+    [-2.0 0; 0 -2.0]; update_func! = (J, u, p, t) -> rjac!(J, u, p, t)
+)
+rode(f, u0 = [1.0, 2.0]) = ODEProblem(f, u0, (1.0, 1.5), 2.0)
+rdae(f) = DAEProblem(f, [-2.0, -4.0], [1.0, 2.0], (1.0, 1.5), 2.0; differential_vars = [true, true])
+
+@testset "construction calls nothing NLNewton does not, $name, $(nameof(alg))" for (name, prob, algs) in (
+            ("in place", rode(rf!), (TRBDF2, FBDF)),
+            ("out of place", rode(rf), (TRBDF2, FBDF)),
+            ("static", rode(rf, SVector(1.0, 2.0)), (TRBDF2, FBDF)),
+            ("jac in place", rode(ODEFunction(rf!; jac = rjac!)), (TRBDF2, FBDF)),
+            ("jac out of place", rode(ODEFunction(rf; jac = rjac)), (TRBDF2, FBDF)),
+            ("operator jac", rode(ODEFunction(rf!; jac_prototype = operator_jac())), (TRBDF2, FBDF)),
+            ("mass matrix", rode(ODEFunction(rf!; mass_matrix = Diagonal([1.0, 2.0]))), (TRBDF2, FBDF)),
+            ("DAE in place", rdae(rd!), (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)),
+            ("DAE out of place", rdae(rd), (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)),
+        ), alg in algs, inner in (NewtonRaphson(), TrustRegion())
+
+    build(nlsolve) = seen(() -> init(prob, alg(; nlsolve); dt = 0.01))
+    @test issubset(build(NonlinearSolveAlg(inner)), build(NLNewton()))
+end
+
+# The same for a solver that a composite algorithm starts later, a resize before the first
+# stage and a second solve on the same integrator.
+@testset "user functions see only real points, $scenario" for scenario in
+    (:composite, :resize, :reinit)
+
+    f!(du, u, p, t) = (see(:f, u, p, t); du .= -u; nothing)
+    prob = ODEProblem(f!, [1.0, 2.0], (1.0, 2.0), nothing)
+    stiff = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()))
+    alg = scenario === :composite ?
+        CompositeAlgorithm(
+            (ImplicitEuler(), stiff), integ -> integ.t > 1.45 ? 2 : 1
+        ) : stiff
+    points = seen() do
+        integ = init(prob, alg; dt = 0.1, adaptive = false)
+        if scenario === :resize
+            resize!(integ, 3)
+            integ.u .= [1.0, 2.0, 3.0]
+            integ.uprev .= integ.u
+        end
+        solve!(integ)
+        if scenario === :reinit
+            reinit!(integ)
+            solve!(integ)
+        end
+        @test SciMLBase.successful_retcode(integ.sol)
+        @test integ.u ≈ (scenario === :resize ? [1, 2, 3] : [1, 2]) ./ 1.1^10
+    end
+    # The exact stages decay from the initial state. No call is at zero, or before the start.
+    @test all(((_, u, _, t),) -> 1 <= t <= 2.0 + 1.0e-8 && all(>(0.3), u), points)
+end
+
+# The nonmonotone line search remembers the first residual. A zero one refuses every later step.
+@testset "a placeholder leaves no history, $(iip ? "in" : "out of") place" for iip in (true, false)
+    f(u, p, t) = @. -2 * u + 0.1 * u^2
+    f(du, u, p, t) = (du .= f(u, p, t); nothing)
+    prob = ODEProblem{iip}(f, [1.0, 2.0], (0.0, 1.0))
+    ref, sol = map((NLNewton(), NonlinearSolveAlg(DFSane()))) do nlsolve
+        solve(prob, ImplicitEuler(; nlsolve); dt = 0.1, adaptive = false)
+    end
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
+end

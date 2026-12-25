@@ -29,6 +29,7 @@ end
 
 function homotopy_odenlf(ztmp, z, p, λ)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, nf = p
+    iszero(invγdt) && return copyto!(ztmp, z)
     nf[] += 1
     return _compute_homotopy_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, λ, f, z
@@ -37,6 +38,7 @@ end
 
 function homotopy_oopodenlf(z, p, λ)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, nf = p
+    iszero(invγdt) && return ode_placeholder(tmp, tstep, λ * dt, f, z)
     nf[] += 1
     return _compute_homotopy_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, λ, f, z)[1]
 end
