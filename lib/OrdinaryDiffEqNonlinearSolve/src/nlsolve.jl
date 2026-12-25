@@ -9,14 +9,7 @@
 # An iterate that moved by less than roundoff may also sit at the root already, and so may one
 # that a full Newton step leaves unmoved, so `compute_step!` decides — see `stalled_inner_step`.
 _uninformative_step(nlsolver) = false
-function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg})
-    nlcache = nlsolver.cache.cache
-    # A no-init cache is `solve!`-driven, so it has no trial-step state to reject (and no
-    # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
-    # complete inner solve returned the iterate unchanged, which is genuine convergence.
-    nlcache isa NonlinearSolveNoInitCache && return false
-    return nlsolver.cache.stalled
-end
+_uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}) = nlsolver.cache.stalled
 
 """
     compute_step!(nlsolver, integrator[, γW]) -> residual_norm

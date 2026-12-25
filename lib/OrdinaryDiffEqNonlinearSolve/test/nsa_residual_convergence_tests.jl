@@ -85,27 +85,12 @@ end
     @test sol.stats.nnonlinconvfail == 0
 end
 
-# The one allowed iteration finds the stage solved, whatever the mass matrix.
-@testset "a solved stage needs one iteration, $(iip ? "in" : "out-of")-place, $(nameof(typeof(M)))" for iip in (true, false),
-        M in (I, Diagonal([2.0, 3.0]))
-
-    f(u, p, t) = 1 .- u
-    f(du, u, p, t) = (du .= 1 .- u; nothing)
-    sol = solve(
-        ODEProblem(ODEFunction{iip}(f; mass_matrix = M), ones(2), (0.0, 1.0)),
-        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1));
-        dt = 0.25, adaptive = false
-    )
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.t[end] == 1 && sol.u[end] == ones(2)
-    @test sol.stats.nnonliniter == 4
-end
-
 # The residual check has to work without indexing single components, as on a GPU. `JLArray`s use
 # GMRES because not every version of them has a dense LU.
-@testset "a solved stage of a $name" for (name, iip, array) in (
-        ("static array", false, SVector{2}), ("JLArray", false, JLArray),
-        ("JLArray in place", true, JLArray),
+@testset "a solved stage of a $name" for (name, iip, array, conditioner) in (
+        ("static array", false, SVector{2}, (;)), ("JLArray", false, JLArray, (;)),
+        ("JLArray in place", true, JLArray, (;)),
+        ("JLArray with a preconditioner", false, JLArray, (; precondition = (fu, u, p) -> fu)),
     )
 
     JLArrays.allowscalar(false)
@@ -115,7 +100,9 @@ end
     u0 = array(ones(2))
     sol = solve(
         ODEProblem{iip}(f, u0, (0.0, 1.0)),
-        ImplicitEuler(; linsolve, nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1));
+        ImplicitEuler(;
+            linsolve, nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, conditioner...)
+        );
         dt = 0.25, adaptive = false
     )
     @test SciMLBase.successful_retcode(sol)
@@ -145,30 +132,48 @@ end
         isapprox(Array(sol.u[end])[2] / c, 5 / 8; rtol = 1.0e-3)
 end
 
-# With a mass matrix or postcondition, the deferred residual must be refreshed before
-# checking whether the inner solver has already terminated.
+# With a mass matrix, postcondition or precondition, the deferred residual must be refreshed
+# before checking whether the inner solver has already terminated.
 @testset "an unmoved equilibrium stage finishes in one iteration" begin
     f_oop(u, p, t) = 1 .- u
     f_iip!(du, u, p, t) = (du .= 1 .- u; nothing)
-    identity_post = (u, prev, p, cache) -> u
-    for (f, mass_matrix, postcondition) in (
-            (f_oop, Diagonal([2.0]), nothing),
-            (f_iip!, Diagonal([2.0]), nothing),
-            (f_oop, I, identity_post),
-            (f_iip!, I, identity_post),
-        )
+    newton = NewtonRaphson(autodiff = AutoFiniteDiff())
+    for f in (f_oop, f_iip!), (mass_matrix, conditioner) in (
+                (Diagonal([2.0]), (;)),
+                (I, (; postcondition = (u, prev, p, cache) -> u)),
+                (I, (; precondition = (fu, u, p) -> fu)),
+            )
         prob = ODEProblem(ODEFunction(f; mass_matrix), [1.0], (0.0, 1.0))
-        nl = if postcondition === nothing
-            NonlinearSolveAlg(NewtonRaphson(); max_iter = 1)
-        else
-            NonlinearSolveAlg(NewtonRaphson(); max_iter = 1, postcondition)
-        end
+        nl = NonlinearSolveAlg(newton; max_iter = 1, conditioner...)
         sol = solve(prob, ImplicitEuler(nlsolve = nl); dt = 1.0, adaptive = false)
         @test sol.retcode === ReturnCode.Success
         @test sol.t[end] == 1.0
         @test sol.u[end] == [1.0]
         @test sol.stats.nnonliniter == 1
     end
+end
+
+# At the equilibrium every stage starts out solved.
+@testset "$name near an equilibrium" for (name, u0) in (
+        ("Vector", [0.0]), ("SVector", SVector(0.0)), ("MVector", MVector(0.0)),
+        ("SizedVector", SizedVector{1}([0.0])),
+    )
+    prob = ODEProblem((u, p, t) -> 1 .- u, u0, (0.0, 100.0))
+    sol = solve(prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson())))
+    @test sol.retcode === ReturnCode.Success
+    @test sol.u[end][1] ≈ 1 rtol = 1.0e-3
+    @test sol.stats.nnonlinconvfail == 0
+end
+
+@testset "a stiff component at rest next to a slow one" begin
+    f!(du, u, p, t) = (du[1] = -1.0e4 * (u[1] - 0.3); du[2] = -(u[2] - 0.7); nothing)
+    prob = ODEProblem(f!, [0.3, 1.0], (0.0, 10.0))
+    sol = solve(
+        prob, FBDF(nlsolve = NonlinearSolveAlg(NewtonRaphson())); reltol = 1.0e-9, abstol = 1.0e-9
+    )
+    @test sol.retcode === ReturnCode.Success
+    @test sol.stats.nnonlinconvfail <= 20
+    @test sol.u[end] ≈ [0.3, 0.7 + 0.3exp(-10)] rtol = 1.0e-7
 end
 
 # A rejected trust-region step leaves the iterate unmoved away from the root (#3817).
@@ -298,9 +303,9 @@ end
     @test abs(sol.u[end][2] - p * asinh(sinh(10.0) * exp(-50)) / 10) < 1.0e-9
 
     # Out-of-place: the root is not found, so the step must fail.
-    f(u, a, t) = [one(eltype(u)), a * t - 3 * u[2]^2 / a]
+    q(u, a, t) = [one(eltype(u)), a * t - 3 * u[2]^2 / a]
     sol = solve(
-        ODEProblem(f, zeros(Float32, 2), (0.0f0, 1.0f0), 5.0f-7),
+        ODEProblem(q, zeros(Float32, 2), (0.0f0, 1.0f0), 5.0f-7),
         ImplicitEuler(
             predictor = OrdinaryDiffEqSDIRK.Predictor.Linear,
             nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AutoForwardDiff()))

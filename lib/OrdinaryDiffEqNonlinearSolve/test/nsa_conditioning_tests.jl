@@ -152,41 +152,6 @@ end
     @test all(t -> exp(-1.0) - 0.05 <= t[1] <= 1.05, firsts)
 end
 
-@testset "an exact predictor needs one iteration with a corrector" begin
-    f(u, p, t) = ones(2)
-    f!(du, u, p, t) = (du .= 1; nothing)
-    oop = NSA(
-        NewtonRaphson(); max_iter = 1, predictor = (u, p, t, dt) -> u .+ dt,
-        postcondition = (u, uprev, p, cache) -> u
-    )
-    iip = NSA(
-        NewtonRaphson(); max_iter = 1, predictor = (out, u, p, t, dt) -> (out .= u .+ dt; nothing),
-        postcondition = (u, uprev, p, cache) -> nothing
-    )
-    for (prob, nlsolve) in
-        ((ODEProblem(f, ones(2), (0.0, 1.0)), oop), (ODEProblem(f!, ones(2), (0.0, 1.0)), iip))
-        sol = solve(prob, ImplicitEuler(; nlsolve); dt = 0.25, adaptive = false)
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.t[end] == 1 && sol.u[end] == [2, 2]
-    end
-end
-
-@testset "a solved stage needs one iteration with a preconditioner" begin
-    f(u, p, t) = 1 .- u
-    f!(du, u, p, t) = (du .= 1 .- u; nothing)
-    oop = NSA(NewtonRaphson(); max_iter = 1, precondition = (fu, u, p) -> fu)
-    iip = NSA(
-        NewtonRaphson(autodiff = AutoFiniteDiff()); max_iter = 1, precondition = (fu, u, p) -> nothing
-    )
-    for (prob, nlsolve) in
-        ((ODEProblem(f, ones(2), (0.0, 1.0)), oop), (ODEProblem(f!, ones(2), (0.0, 1.0)), iip))
-        sol = solve(prob, ImplicitEuler(; nlsolve); dt = 0.25, adaptive = false)
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.t[end] == 1 && sol.u[end] == ones(2)
-        @test sol.stats.nnonliniter == 4
-    end
-end
-
 @testset "previous iterate of a stage's first correction is its predictor" begin
     # `reinit!` does not refresh the inner cache's previous-iterate buffer, so the raw
     # `u_prev` on the first commit of a stage is the last `z` of the *previous* stage read

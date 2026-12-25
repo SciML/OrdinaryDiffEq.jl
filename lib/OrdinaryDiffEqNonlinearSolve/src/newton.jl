@@ -462,7 +462,7 @@ function stage_unsolved(nlcache, γΔt)
     fu = get_fu(nlcache)
     u = get_u(nlcache)
     resid = abs(γΔt) * maxabs(fu)
-    scale = max(maxabs_axpy(γΔt, u, fu), maxabs(u))
+    scale = max(maxabs(u .+ γΔt .* fu), maxabs(u))
     return resid > roundoff_level(typeof(resid)) * scale
 end
 
@@ -473,40 +473,6 @@ end
 
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
-
-function maxabs_axpy(a, x, y)
-    m = abs(a * zero(eltype(y)) + zero(eltype(x)))
-    for (xi, yi) in zip(x, y)
-        m = max(m, abs(xi + a * yi))
-    end
-    return m
-end
-maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
-
-"""
-    takes_full_newton_step(cache) -> Bool
-
-Whether every `step!` of the inner solver applies the undamped Newton increment `-W \\ fu` and
-nothing else: no line search, trust region or corrector that can withhold it. `false` for an
-algorithm that does not say.
-"""
-function takes_full_newton_step(cache)
-    nlcache = cache.cache
-    return cache.postcondition === nothing && defers_residual(nlcache) &&
-        hasproperty(nlcache.alg, :descent) &&
-        nlcache.alg.descent isa NonlinearSolveBase.NewtonDescent
-end
-
-"""
-    residual_in_state_units(cache, f) -> Bool
-
-Whether [`residual_within_tolerance`](@ref) can judge the stage residual. A mass matrix, a
-`precondition` or the residual form of a DAE scales each equation as the user likes, and then a
-small residual does not mean that its component is solved.
-"""
-function residual_in_state_units(cache, f)
-    return cache.precondition === nothing && !(f isa DAEFunction) && f.mass_matrix === I
-end
 
 """
     residual_within_tolerance(nlsolver, integrator, ustep, γΔt) -> Bool
@@ -532,7 +498,7 @@ end
     dz = γΔt * fu
     isfinite(dz) || return false
     resid = abs(dz)
-    resid <= roundoff_level(typeof(resid)) * max(abs(z), abs(z + dz)) && return true
+    resid <= roundoff_level(typeof(resid)) * abs(z) && return true
     return abs(calculate_residuals(dz, uprev, ustep, abstol, reltol, internalnorm, t)) <= κ
 end
 
@@ -540,11 +506,11 @@ end
     unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt) -> Bool
 
 Whether an iterate that the last `step!` did not move at all still has to be solved for. The
-residual decides after a full Newton step, if it has the units of the state, and once the inner
-solver has terminated. One that is still running has decided nothing yet: its trial may have been
-rejected, and no residual bound can rule that out.
+residual decides if the inner solver applies every step it computes and the residual has the units
+of the state, and otherwise once the inner solver has terminated. One that is still running has
+decided nothing yet: its trial may have been rejected, and no residual bound can rule that out.
 
-A full Newton step alone is not enough. Its `W` may come from a point where `f` is so much
+An applied Newton step alone is not enough. Its `W` may come from a point where `f` is so much
 steeper that the increment is lost to rounding.
 """
 function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
@@ -552,9 +518,11 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     nlcache = cache.cache
     # A deferred residual also holds back the termination check.
     sync_inner_residual!(nlcache)
-    state_units = residual_in_state_units(cache, integrator.f)
-    if !(state_units && takes_full_newton_step(cache)) &&
-            NonlinearSolveBase.not_terminated(nlcache)
+    # A mass matrix, a `precondition` or the residual form of a DAE scales each equation as the
+    # user likes, and then a small residual does not mean that its component is solved.
+    f = integrator.f
+    state_units = cache.precondition === nothing && !(f isa DAEFunction) && f.mass_matrix === I
+    if !(state_units && defers_residual(nlcache)) && NonlinearSolveBase.not_terminated(nlcache)
         return true
     end
     return state_units ? !residual_within_tolerance(nlsolver, integrator, ustep, γΔt) :
