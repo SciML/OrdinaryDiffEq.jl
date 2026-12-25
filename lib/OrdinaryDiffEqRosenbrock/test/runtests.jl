@@ -27,6 +27,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "Rosenbrock AD Tests" include("rosenbrock_ad_tests.jl")
     @time @safetestset "Sparse Zero Options" include("sparse_zero_options_tests.jl")
     @time @safetestset "Rosenbrock Convergence Tests" include("ode_rosenbrock_tests.jl")
+    @time @safetestset "Linear Solve Failure Tests" include("linsolve_failure_tests.jl")
 end
 
 # Run QA tests (AllocCheck, JET, Aqua)
