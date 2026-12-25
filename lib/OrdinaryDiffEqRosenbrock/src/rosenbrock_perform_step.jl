@@ -1110,27 +1110,37 @@ end
     n_g = length(alg_vars)
     n_f = length(diff_vars)
 
-    # Compute Jacobian for DAE case
-    if has_alg && !repeat_step
-        # Use existing Rosenbrock differentiation infrastructure
-        dtgamma = dt * gamma
-        _ = calc_rosenbrock_differentiation!(integrator, cache, dt * d[1], dtgamma, repeat_step)
+    # Compute Jacobian and factorize algebraic block for DAE case
+    W_z_factored = nothing
+    if has_alg
+        if !repeat_step
+            # Use existing Rosenbrock differentiation infrastructure
+            dtgamma = dt * gamma
+            _ = calc_rosenbrock_differentiation!(integrator, cache, dt * d[1], dtgamma, repeat_step)
 
-        # Extract algebraic Jacobian blocks from full J
-        for (gi, ai) in enumerate(alg_vars)
-            for (gj, aj) in enumerate(alg_vars)
-                g_z[gi, gj] = J[ai, aj]
+            # Extract algebraic Jacobian blocks from full J
+            for (gi, ai) in enumerate(alg_vars)
+                for (gj, aj) in enumerate(alg_vars)
+                    g_z[gi, gj] = J[ai, aj]
+                end
+                for (fj, dj) in enumerate(diff_vars)
+                    g_y[gi, fj] = J[ai, dj]
+                end
             end
-            for (fj, dj) in enumerate(diff_vars)
-                g_y[gi, fj] = J[ai, dj]
+
+            # Form W_z = -gamma * g_z
+            for gi in 1:n_g
+                for gj in 1:n_g
+                    W_z[gi, gj] = -gamma * g_z[gi, gj]
+                end
             end
         end
-
-        # Form W_z = -gamma * g_z
-        for gi in 1:n_g
-            for gj in 1:n_g
-                W_z[gi, gj] = -gamma * g_z[gi, gj]
-            end
+        W_z_factored = lu(W_z; check = false)
+        if !issuccess_W(W_z_factored)
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            recursivecopy!(integrator.u, integrator.uprev)
+            integrator.force_stepfail = true
+            return nothing
         end
     end
 
@@ -1158,7 +1168,7 @@ end
                 linsolve_tmp_z[gi] = val
             end
             # Solve W_z * k_alg = rhs  (W_z = -γ*g_z)
-            sol_z = W_z \ linsolve_tmp_z
+            sol_z = W_z_factored \ linsolve_tmp_z
             for (gi, ai) in enumerate(alg_vars)
                 ks[1][ai] = sol_z[gi]
             end
@@ -1214,7 +1224,7 @@ end
                 end
 
                 # Solve W_z * k_alg = rhs  (W_z = -γ*g_z)
-                sol_z = W_z \ linsolve_tmp_z
+                sol_z = W_z_factored \ linsolve_tmp_z
                 for (gi, ai) in enumerate(alg_vars)
                     ks[stage][ai] = sol_z[gi]
                 end
