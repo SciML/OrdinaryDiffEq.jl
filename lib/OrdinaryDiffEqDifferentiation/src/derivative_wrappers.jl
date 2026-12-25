@@ -207,6 +207,7 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     config = jacobian_preparation(cached_config, backend, J, f, x, fx)
     dense = ADTypes.dense_ad(alg_autodiff(alg))
 
+    num_of_chunks = 0
     if dense isa AutoForwardDiff
         if alg_autodiff(alg) isa AutoSparse
             integrator.stats.nf += maximum(ncolors(config))
