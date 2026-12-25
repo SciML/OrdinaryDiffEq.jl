@@ -158,3 +158,80 @@ err1 = [wp1.wps[i].errors.weak_final for i in 1:length(setups)]
 err2 = [wp2.wps[i].errors.weak_final for i in 1:length(setups)]
 
 @test isapprox(err1, err2, atol = 1.0e-3)
+
+@testset "Ensemble weak_final precision promotion and singleton target" begin
+    prob_const = SDEProblem(
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        [100.0],
+        (0.0, 0.1),
+    )
+    ens_const(T) = EnsembleProblem(prob_const; output_func = (sol, ctx) -> (T(sol.u[end][1]), false))
+    function weak_err(T, target, n)
+        wps = WorkPrecisionSet(
+            ens_const(T), [0.01], [0.01], [Dict(:alg => EM(), :dts => [0.05])];
+            expected_value = target, trajectories = n, numruns = 1,
+            ensemblealg = EnsembleSerial(),
+        )
+        return only(only(wps.wps).errors.weak_final)
+    end
+    @test weak_err(Float16, 100.0, 1000) == 0.0
+    @test weak_err(Float64, [101.0], 3) == 1.0
+    @test weak_err(Float64, 101.0, 3) == 1.0
+end
+
+@testset "RODE/Ensemble WorkPrecisionSet omits sentinel dt = 0.0" begin
+    @test DiffEqDevTools._dt_kwargs(Dict(:alg => EM()), [0.0], 1) === (;)
+    @test DiffEqDevTools._dt_kwargs(Dict(:alg => EM(), :dt => 0.25), [0.0], 1) === (;)
+    @test DiffEqDevTools._dt_kwargs(
+        Dict(:alg => EM(), :dts => [0.5, 0.25]), [0.5, 0.25], 2
+    ) === (; dt = 0.25)
+
+    prob_det = SDEProblem(
+        SDEFunction((u, p, t) -> -u, (u, p, t) -> 0.0; analytic = (u0, p, t, W) -> u0 * exp(-t)),
+        1.0, (0.0, 1.0),
+    )
+    euler_final = (1.0 - 0.25)^4
+    expected_final = exp(-1.0)
+    expected_err = abs(euler_final - expected_final)
+
+    setup_dt = [Dict(:alg => EM(), :dt => 0.25, :adaptive => false)]
+
+    wp_rode = WorkPrecisionSet(
+        prob_det, [0.01], [0.01], setup_dt;
+        numruns = 1, numruns_error = 1, error_estimate = :final,
+    )
+    @test isapprox(only(wp_rode.wps[1].errors.final), expected_err; atol = 1.0e-12)
+
+    ens_det = EnsembleProblem(prob_det; output_func = (sol, ctx) -> (sol.u[end], false))
+    wp_ens = WorkPrecisionSet(
+        ens_det, [0.01], [0.01], setup_dt;
+        expected_value = expected_final, trajectories = 2, numruns = 1,
+        ensemblealg = EnsembleSerial(), error_estimate = :weak_final,
+    )
+    @test isapprox(only(wp_ens.wps[1].errors.weak_final), expected_err; atol = 1.0e-12)
+end
+
+@testset "Ensemble weak_final returns NaN on failed solution trajectories" begin
+    prob_det = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.0, 1.0, (0.0, 1.0))
+    sol_ok = solve(prob_det, EM(); dt = 0.25, adaptive = false, verbose = None())
+    sol_fail = solve(prob_det, EM(); dt = 0.25, adaptive = false, maxiters = 1, verbose = None())
+    @test DiffEqDevTools.SciMLBase.successful_retcode(sol_ok)
+    @test !DiffEqDevTools.SciMLBase.successful_retcode(sol_fail)
+    @test isnan(DiffEqDevTools._ensemble_weak_final_error([sol_ok, sol_fail], exp(-1.0)))
+    @test isapprox(
+        DiffEqDevTools._ensemble_weak_final_error([sol_ok.u[end], sol_ok.u[end]], exp(-1.0)),
+        abs((1.0 - 0.25)^4 - exp(-1.0));
+        atol = 1.0e-12,
+    )
+
+    ens_raw_sol = EnsembleProblem(prob_det)
+    wp_fail = WorkPrecisionSet(
+        ens_raw_sol, [0.01], [0.01],
+        [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)];
+        expected_value = exp(-1.0), trajectories = 2, numruns = 1,
+        ensemblealg = EnsembleSerial(), maxiters = 1, verbose = None(),
+        error_estimate = :weak_final,
+    )
+    @test isnan(only(wp_fail.wps[1].errors.weak_final))
+end

@@ -306,4 +306,26 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         autodiff = true,
         mass_matrix = true,
     )
+
+    SciMLBase.alg_spec(::Type{<:RadauIIA3}) = SciMLBase.ODEAlgSpec(
+        id = :radauiia3,
+        name = "RadauIIA3",
+        families = (:firk,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:RadauIIA9}) = SciMLBase.ODEAlgSpec(
+        id = :radauiia9,
+        name = "RadauIIA9",
+        families = (:firk,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
 end

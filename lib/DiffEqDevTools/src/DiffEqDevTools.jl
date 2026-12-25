@@ -60,6 +60,7 @@ include("plotrecipes.jl")
 include("autoplot.jl")
 include("catalog.jl")
 include("profiles.jl")
+include("sde_profiles.jl")
 include("report.jl")
 include("persistence.jl")
 include("analysis.jl")
@@ -96,7 +97,8 @@ export autoplot
 export AlgorithmSpec, AlgorithmCatalog, CandidateDisposition,
     default_catalog, catalog_specs, register_catalog_provider!,
     unregister_catalog_provider!
-export AbstractBenchmarkProfile, NonstiffODE, StiffODE,
+export AbstractBenchmarkProfile, NonstiffODE, StiffODE, NonstiffDDE, StiffDDE, DAE,
+    NonstiffSDE, StiffSDE,
     BenchmarkContext, benchmark_context, LaneSpec, PlotSpec, PlotPlan,
     BenchmarkPlan, benchmark_plan
 export BenchmarkFailure, BenchmarkReport, execute_plan, autobenchmark,
