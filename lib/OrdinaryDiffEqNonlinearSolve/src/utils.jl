@@ -448,7 +448,7 @@ function (j::WReuseJac)(J_out, z, p)
         # `concretize` would allocate the whole matrix.
         jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
     else
-        copyto!(J_out, concretize(W))
+        copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
     end
     return J_out
 end
@@ -512,7 +512,7 @@ end
 
 function reuse_jac_kwargs(W, assemble)
     assemble || return (; jac_prototype = W)
-    Z = similar(concretize(W))
+    Z = similar(W isa AbstractSciMLOperator ? concretize(W) : W)
     fill!(Z, 0)
     return (; jac = WReuseJac(Ref(W)), jac_prototype = Z)
 end
@@ -1003,7 +1003,7 @@ function build_nlsolver(
                 precondition === nothing &&
                 (
                 (W isa AbstractMatrix && !(W isa AbstractSciMLOperator)) ||
-                    matrixfree_W || is_split_W(W)
+                    matrixfree_W || is_split_W(W) || SciMLBase.has_Wfact_t(f)
             )
             prob = if nlstep_data !== nothing
                 nlstep_data.nlprob
