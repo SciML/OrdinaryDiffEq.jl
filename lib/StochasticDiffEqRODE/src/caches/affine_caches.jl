@@ -1,13 +1,17 @@
-struct RandomAffineHeunConstantCache{randType, I1Type, I01Type, I2Type} <:
-    StochasticDiffEqConstantCache
+struct RandomAffineHeunConstantCache{
+        randType, limitType, probeType, I1Type, I01Type, I2Type,
+    } <: StochasticDiffEqConstantCache
     wzero::randType
     wtmp::randType
+    limit::limitType
+    probe::probeType
     I1::I1Type
     I01::I01Type
     I2::I2Type
 end
-@cache struct RandomAffineHeunCache{uType, rateType, randType, I1Type, I01Type, I2Type} <:
-    StochasticDiffEqMutableCache
+@cache struct RandomAffineHeunCache{
+        uType, rateType, randType, limitType, probeType, I1Type, I01Type, I2Type,
+    } <: StochasticDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
@@ -16,16 +20,21 @@ end
     rtmp3::rateType
     wzero::randType
     wtmp::randType
+    limit::limitType
+    probe::probeType
     I1::I1Type
     I01::I01Type
     I2::I2Type
 end
 
-function affine_buffers(ΔW, dt)
+affine_eps(::Type{T}) where {T} = eps(float(OrdinaryDiffEqCore.constvalue(T)))
+
+function affine_buffers(ΔW, dt, ::Type{uType}) where {uType}
     m = length(ΔW)
     w = zero(eltype(ΔW))
-    return zeros(typeof(w * dt), m), zeros(typeof(w * dt^2), m),
-        zeros(typeof(w^2 * dt^2), m, m)
+    limit = inv(sqrt(8 * max(affine_eps(uType), affine_eps(typeof(w)))))
+    return limit, zeros(typeof(abs(w * dt)), m), zeros(typeof(w * dt), m),
+        zeros(typeof(w * dt^2), m), zeros(typeof(w^2 * dt^2), m, m)
 end
 
 function alg_cache(
@@ -34,8 +43,8 @@ function alg_cache(
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, f, t, dt,
         ::Type{Val{false}}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    I1, I01, I2 = affine_buffers(ΔW, dt)
-    return RandomAffineHeunConstantCache(zero(ΔW), zero(ΔW), I1, I01, I2)
+    limit, probe, I1, I01, I2 = affine_buffers(ΔW, dt, uBottomEltypeNoUnits)
+    return RandomAffineHeunConstantCache(zero(ΔW), zero(ΔW), limit, probe, I1, I01, I2)
 end
 
 function alg_cache(
@@ -48,8 +57,8 @@ function alg_cache(
     rtmp1 = zero(rate_prototype)
     rtmp2 = zero(rate_prototype)
     rtmp3 = zero(rate_prototype)
-    I1, I01, I2 = affine_buffers(ΔW, dt)
+    limit, probe, I1, I01, I2 = affine_buffers(ΔW, dt, uBottomEltypeNoUnits)
     return RandomAffineHeunCache(
-        u, uprev, tmp, rtmp1, rtmp2, rtmp3, zero(ΔW), zero(ΔW), I1, I01, I2
+        u, uprev, tmp, rtmp1, rtmp2, rtmp3, zero(ΔW), zero(ΔW), limit, probe, I1, I01, I2
     )
 end

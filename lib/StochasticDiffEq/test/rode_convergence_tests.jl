@@ -361,6 +361,37 @@ end
     end
 end
 
+@testset "RandomAffineHeun keeps order 2 for large noise values" begin
+    alg = RandomAffineHeun()
+    wiener = affine_wiener_pair(MersenneTwister(20261004))
+    rotating = [[sin(128pi * t), cos(128pi * t)] for t in AFFINE_GRID]
+    for path in (wiener, rotating), units in ([1.0e8, 1.0], [1.0e6, 1.0e18])
+        scaled(u, p, t, W) = affine_pair(u, p, t, W ./ units)
+        scaled!(du, u, p, t, W) = affine_pair!(du, u, p, t, W ./ units)
+        noise = [units .* w for w in path]
+        errors = affine_errors(
+            scaled, AFFINE_U0, AFFINE_GRID, noise, alg, AFFINE_STEP_COUNTS
+        )
+        @test abs(fitted_slope(AFFINE_STEP_COUNTS, errors) - 2) < 0.3
+        outofplace = affine_solution(scaled, AFFINE_U0, AFFINE_GRID, noise, alg, 100).u
+        inplace = affine_solution(scaled!, copy(AFFINE_U0), AFFINE_GRID, noise, alg, 100).u
+        @test all(isapprox(a, b, rtol = 1.0e-7) for (a, b) in zip(outofplace, inplace))
+        for (U, N, T) in (
+                (Float32, Float64, Float64), (Float64, Float32, Float64),
+                (Float64, Float64, Float32),
+            )
+            mixed = affine_solution(
+                scaled!, U.(AFFINE_U0), T.(AFFINE_GRID), [N.(w) for w in noise], alg, 100
+            ).u
+            @test isapprox(mixed[end], inplace[end], atol = 1.0e-4)
+        end
+    end
+    pressures = [[101325 + 250cos(7t), 101325 - 250sin(3t)] for t in AFFINE_GRID]
+    flow(u, p, t, W) = (W[1] - W[2]) / 500 - u - u^3
+    errors = affine_errors(flow, 0.2, AFFINE_GRID, pressures, alg, AFFINE_STEP_COUNTS)
+    @test errors[end] < 1.0e-5
+end
+
 @testset "RandomAffineHeun integrates backwards in time" begin
     rng = MersenneTwister(20261004)
     paths = [reverse(affine_wiener_pair(rng)) for _ in 1:AFFINE_PATHS]
@@ -415,11 +446,12 @@ end
             A1, A01, A2 = piece(t, kink - t)
             B1, B01, B2 = piece(kink, t + dt - kink)
             W = (t = grid, W = value.(grid), curW = value(t))
-            I1, I01, I2 = zeros(2), zeros(2), zeros(2, 2)
-            integrals!(I1, I01, I2, W, t, dt, value(t + dt))
+            I1, I01, I2, probe = zeros(2), zeros(2), zeros(2, 2), zeros(2)
+            integrals!(I1, I01, I2, probe, W, t, dt, value(t + dt))
             @test I1 ≈ A1 + B1 atol = 1.0e-14
             @test I01 ≈ A01 + B01 + (kink - t) * B1 atol = 1.0e-14
             @test I2 ≈ A2 + B2 + A1 * B1' atol = 1.0e-14
+            @test probe ≈ max.(1, I1 ./ dt) atol = 1.0e-14
         end
     end
 end
