@@ -22,7 +22,6 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     setup_controller_cache, get_qmax, get_qmin, get_gamma, get_qsteady_min, get_qsteady_max,
     get_failfactor, CommonControllerOptions, resolve_basic, _resolved_QT,
     AbstractControllerCache,
-    resize_nlsolver!,
     DAEAlgorithm,
     get_fsalfirstlast, generic_solver_docstring, _fixup_ad,
     _ode_interpolant, _ode_interpolant!, has_stiff_interpolation,
@@ -54,7 +53,7 @@ else
     end
 end
 
-using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
 import ADTypes: AutoForwardDiff
 
@@ -100,7 +99,7 @@ end
 PrecompileTools.@compile_workload begin
     lorenz = OrdinaryDiffEqCore.lorenz
     lorenz_oop = OrdinaryDiffEqCore.lorenz_oop
-    solver_list = [FBDF(), NordsieckBDF()]
+    solver_list = [FBDF(), NordsieckBDF(), FBDF(nlsolve = NonlinearSolveAlg())]
     prob_list = []
 
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)

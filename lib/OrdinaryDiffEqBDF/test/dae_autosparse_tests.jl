@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqDifferentiation, LinearSolve, SparseArrays, Test
+using LinearAlgebra: I
 import ADTypes, SciMLBase
 using ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse
 using SciMLBase: DAEFunction, DAEProblem, NoInit, isinplace, successful_retcode
@@ -491,5 +492,75 @@ end
         @test_throws InterruptException OrdinaryDiffEqDifferentiation.calc_W!(
             nlsolver.cache.W, integrator, nlsolver, integrator.cache, 0.01, false, (true, true)
         )
+    end
+end
+
+@testset "W keeps the stored pattern of the partial Jacobians across refreshes" begin
+    # Robertson chains: ∂F/∂u and ∂F/∂du share a pattern with many stored zeros, which a
+    # sparse broadcast into W would drop, shrinking W in place under a factor analyzed on it.
+    function robchain!(res, du, u, p, t)
+        m = length(u) ÷ 3
+        for k in 1:m
+            a = 3k - 2; b = a + 1; c = a + 2
+            left = k > 1 ? u[a - 3] : u[a]; right = k < m ? u[a + 3] : u[a]
+            res[a] = -0.04u[a] + 1.0e4 * u[b] * u[c] + 0.5 * (left - 2u[a] + right) - du[a]
+            res[b] = 0.04u[a] - 1.0e4 * u[b] * u[c] - 3.0e7 * u[b]^2 - du[b]
+            res[c] = u[a] + u[b] + u[c] - 1.0
+        end
+        return nothing
+    end
+    # A combined Jacobian, from which ∂F/∂du is extracted by subtraction
+    function robjac!(J, du, u, p, cj, t)
+        m = length(u) ÷ 3
+        for k in 1:m
+            a = 3k - 2; b = a + 1; c = a + 2
+            J[a, a] = -1.04 + 0.5 * ((k == 1) + (k == m)) - cj
+            J[a, b] = 1.0e4 * u[c]; J[a, c] = 1.0e4 * u[b]
+            k > 1 && (J[a, a - 3] = 0.5)
+            k < m && (J[a, a + 3] = 0.5)
+            J[b, a] = 0.04; J[b, b] = -1.0e4 * u[c] - 6.0e7 * u[b] - cj; J[b, c] = -1.0e4 * u[b]
+            J[c, a] = 1.0; J[c, b] = 1.0; J[c, c] = 1.0
+        end
+        return nothing
+    end
+    m = 20
+    u0 = zeros(3m); u0[1:3:end] .= 1.0
+    blocks = kron(sparse(1.0I, m, m), sparse(ones(3, 3)))
+    coupling = kron(spdiagm(-1 => ones(m - 1), 1 => ones(m - 1)), sparse([1], [1], [1.0], 3, 3))
+    @testset "$name" for (name, f, alg) in (
+            ("AutoSparse", robchain!, DFBDF(autodiff = sparse_fd)),
+            (
+                "combined jac",
+                DAEFunction(robchain!; jac = robjac!, jac_prototype = blocks + coupling),
+                DFBDF(),
+            ),
+        )
+        prob = DAEProblem(
+            f, zeros(3m), u0, (0.0, 1.0e2);
+            differential_vars = repeat([true, true, false], m)
+        )
+        integ = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8, initializealg = NoInit())
+        nlcache = integ.cache.nlsolver.cache
+        W = nlcache.W
+        J_du = nlcache.dae_jacobians.J_du
+        stored_rows = copy(rowvals(W))
+        stored_columns = [nzrange(W, j) for j in axes(W, 2)]
+        expected_J_du = spdiagm(0 => repeat([-1.0, -1.0, 0.0], m))
+
+        OrdinaryDiffEqDifferentiation.calc_J_dae!(nlcache.J, J_du, integ, nlcache)
+        @test rowvals(J_du) == stored_rows
+        @test [nzrange(J_du, j) for j in axes(J_du, 2)] == stored_columns
+        @test J_du ≈ expected_J_du
+
+        for _ in 1:20
+            step!(integ)
+            @test nlcache.W === W
+            @test rowvals(W) == rowvals(J_du) == stored_rows
+            @test [nzrange(W, j) for j in axes(W, 2)] == stored_columns
+            @test [nzrange(J_du, j) for j in axes(J_du, 2)] == stored_columns
+        end
+        @test integ.t > 0
+        @test integ.stats.nw > 1
+        @test J_du ≈ expected_J_du
     end
 end
