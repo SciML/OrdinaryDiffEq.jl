@@ -1,6 +1,6 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using LineSearch: BackTracking
 using LinearSolve: KrylovJL_GMRES
@@ -342,4 +342,39 @@ end
     )
     @test !SciMLBase.successful_retcode(sol)
     @test sol.t[end] <= 0.5
+end
+
+# The norms that detect a withheld step read the residual at an iterate that needs no other
+# evaluation. After full Newton steps that would be a call to `f` that `NLNewton` does not make.
+@testset "full Newton steps cost no extra residual" begin
+    function hires!(du, u, p, t)
+        du[1] = -1.71u[1] + 0.43u[2] + 8.32u[3] + 0.0007
+        du[2] = 1.71u[1] - 8.75u[2]
+        du[3] = -10.03u[3] + 0.43u[4] + 0.035u[5]
+        du[4] = 8.32u[2] + 1.71u[3] - 1.12u[4]
+        du[5] = -1.745u[5] + 0.43u[6] + 0.43u[7]
+        du[6] = -280u[6] * u[8] + 0.69u[4] + 1.71u[5] - 0.43u[6] + 0.69u[7]
+        du[7] = 280u[6] * u[8] - 1.81u[7]
+        du[8] = -du[7]
+        return nothing
+    end
+    prob = ODEProblem(hires!, [1.0; zeros(6); 0.0057], (0.0, 321.8122))
+    ref, sol = map((NLNewton(), NonlinearSolveAlg(NewtonRaphson()))) do nlsolve
+        solve(prob, FBDF(; nlsolve); reltol = 1.0e-11, abstol = 1.0e-14)
+    end
+    @test sol.stats.nf <= 1.02 * ref.stats.nf
+end
+
+@testset "a step that can be withheld is still judged, $name" for (name, nlsolve) in (
+        ("trust region", NonlinearSolveAlg(TrustRegion())),
+        ("line search", NonlinearSolveAlg(NewtonRaphson(linesearch = BackTracking()))),
+        (
+            "postcondition",
+            NonlinearSolveAlg(NewtonRaphson(); postcondition = (u, uprev, p, c) -> nothing),
+        ),
+    )
+
+    prob = ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 1.0))
+    nlsolver = init(prob, TRBDF2(; nlsolve)).cache.nlsolver
+    @test OrdinaryDiffEqNonlinearSolve.residual_norm_for_stall(nlsolver) isa Float64
 end

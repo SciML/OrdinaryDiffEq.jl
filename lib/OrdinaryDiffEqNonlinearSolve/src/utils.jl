@@ -463,8 +463,8 @@ end
 # (`AbsNormSafeBestTerminationMode`) would nonetheless run its full per-iteration bookkeeping:
 # best-objective tracking with a state copy, a circular objective trace, and — because it
 # defaults to `max_stalled_steps = 32` — a state-difference buffer and a second norm. All of it
-# is dead weight here, so ask for the plain absolute-norm mode instead.
-_inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maximum, abs))
+# is dead weight here, so ask for the elementwise mode, which stops at the first nonzero entry.
+_inner_termination() = NonlinearSolveBase.AbsTerminationMode()
 
 # Tolerances for the inner NonlinearSolve. `nlsolve!` drives that cache one `step!` at a time
 # and decides convergence itself with the integrator's weighted `κ`/`η` test, exactly as it does
@@ -512,9 +512,8 @@ end
 
 function reuse_jac_kwargs(W, assemble)
     assemble || return (; jac_prototype = W)
-    Z = similar(concretize(W))
-    fill!(Z, 0)
-    return (; jac = WReuseJac(Ref(W)), jac_prototype = Z)
+    # NonlinearSolve only takes a `similar` of the prototype.
+    return (; jac = WReuseJac(Ref(W)), jac_prototype = concretize(W))
 end
 
 """
