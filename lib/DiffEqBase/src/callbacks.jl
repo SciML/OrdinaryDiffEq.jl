@@ -589,10 +589,7 @@ and the end of the window to check for an event first
 - `condition_tprev`: Condition of last occurring callback evaluated at `integrator.tprev`
 - `conditions_tprev`: For a `VectorContinuousCallback`, all its conditions at `integrator.tprev`
 """
-function nudge_tprev(
-        integrator, callback::AbstractContinuousCallback, condition_tprev,
-        conditions_tprev = condition_tprev
-    )
+function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = condition_tprev)
     # Assume the previous event might affect the condition/root
     if abs(condition_tprev - integrator.last_event_error) > callback.abstol
         # We are far away from the root, keep the current sign
@@ -629,18 +626,23 @@ function nudge_tprev(
     return right_t, integrator.t
 end
 
-nudge_sign(integrator, callback::ContinuousCallback, t) = sign(get_condition(integrator, callback, t))
+# Window samples only pick discrete times. `invokelatest` keeps Enzyme from
+# applying FunctionWrappersWrappers' untyped primal-only rule to those calls.
+nudge_condition(integrator, callback, t) =
+    Base.invokelatest(get_condition, integrator, callback, t)
+
+nudge_sign(integrator, callback::ContinuousCallback, t) = sign(nudge_condition(integrator, callback, t))
 
 function nudge_sign(integrator, callback::VectorContinuousCallback, t)
     right_sign = @view(integrator.callback_cache.next_sign[1:(callback.len)])
-    right_sign .= sign.(get_condition(integrator, callback, t))
+    right_sign .= sign.(nudge_condition(integrator, callback, t))
     return right_sign
 end
 
 # `nothing` when back near the root, otherwise the index of the first component whose sign
 # differs from `right_sign` (`0` if none does). A nonzero `only` restricts the check to that component.
 function nudge_crossed(integrator, callback::ContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0)
-    condition = get_condition(integrator, callback, t)
+    condition = nudge_condition(integrator, callback, t)
     abs(condition) <= tol && return nothing
     return Int(sign(condition) != right_sign)
 end
@@ -649,7 +651,7 @@ end
 function nudge_crossed(
         integrator, callback::VectorContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0
     )
-    condition = get_condition(integrator, callback, t)
+    condition = nudge_condition(integrator, callback, t)
     near_root = true
     for idx in 1:callback.len
         (only == 0 || idx == only) || continue
