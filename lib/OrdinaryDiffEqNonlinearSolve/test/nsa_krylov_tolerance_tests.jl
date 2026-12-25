@@ -48,19 +48,28 @@ end
     @test inner_lincache(integ).reltol == 1.0e-5
     @test iszero(inner_lincache(integ).abstol)
 
-    # A fixed-step run has no `reltol` to inherit; `NLNewton`'s `compute_step!` uses `eps`.
+    # A fixed-step run has no `reltol` to inherit, and GMRES cannot reach `eps`.
     @test reltol_after(
         FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
         adaptive = false, dt = 0.01
-    ) == eps(Float64)
+    ) == _inner_lintol(Float64)
+
+    # `resize!` builds a new inner solver.
+    decay = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), ones(2), (0.0, 1.0))
+    integ = init(
+        decay, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()); adaptive = false, dt = 0.01
+    )
+    step!(integ)
+    resize!(integ, 3)
+    integ.u[3] = 1.0
+    step!(integ)
+    @test inner_lincache(integ).reltol == _inner_lintol(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
     # A factorization has no tolerance to set, and `update_tolerances!` throws for one.
-    for ls in (LUFactorization(), nothing)
-        alg = ls === nothing ? FBDF(nlsolve = nsa()) : FBDF(linsolve = ls, nlsolve = nsa())
-        @test reltol_after(alg, 1.0e-3) == _inner_lintol(Float64)
-    end
+    alg = FBDF(linsolve = LUFactorization(), nlsolve = nsa())
+    @test reltol_after(alg, 1.0e-3) == _inner_lintol(Float64)
 end
 
 @testset "loosening the Krylov tolerance costs no accuracy" begin

@@ -403,17 +403,19 @@ end
 struct WReuseJac{W} <: Function
     W::Base.RefValue{W}
 end
-(j::WReuseJac)(J_out, z, p) = (assemble_reused_W!(J_out, j.W[]); J_out)
-
-assemble_reused_W!(J_out, W) = copyto!(J_out, concretize(W))
-# `concretize` of an operator `W` allocates the whole matrix.
-function assemble_reused_W!(J_out::Matrix, W::WOperator)
-    J = W.J
-    return if J isa MatrixOperator && J.A isa Matrix
-        jacobian2W!(J_out, W.mass_matrix, W.gamma, J.A)
+function (j::WReuseJac)(J_out, z, p)
+    W = j.W[]
+    J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
+    if is_split_W(W)
+        # `concretize` returns a matrix that nothing updates.
+        jacobian2W!(J_out, W.mass_matrix, W.gamma, W.J)
+    elseif J isa Matrix
+        # `concretize` would allocate the whole matrix.
+        jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
     else
         copyto!(J_out, concretize(W))
     end
+    return J_out
 end
 
 # The reused ODE `W` as the jacobian for the inner NonlinearSolve: a matrix-free `WOperator`
@@ -446,7 +448,7 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
 """
-    set_inner_linear_reltol!(nlcache, integrator; default_algorithm = false)
+    set_inner_linear_reltol!(nlcache, integrator)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
 the way `dolinsolve` does for `NLNewton`.
@@ -455,16 +457,14 @@ The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov desce
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. Direct solvers
 keep the fixed tolerance: `set_linear_reltol!` skips anything that needs a concrete `A`,
-for which there is no tolerance to set. `default_algorithm` says that LinearSolve's default
-picks an iterative solver, as it does for an operator `W`.
+for which there is no tolerance to set. So does a fixed-step run, which has no `reltol` to
+inherit.
 """
-function set_inner_linear_reltol!(nlcache, integrator; default_algorithm = false)
+function set_inner_linear_reltol!(nlcache, integrator)
+    integrator.opts.adaptive || return nothing
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
-    opts = integrator.opts
-    # A fixed-step run has no `reltol` to inherit; `NLNewton` uses `eps` there.
-    reltol = opts.adaptive ? opts.reltol : eps(real(eltype(get_u(nlcache))))
-    set_linear_reltol!(lincache, reltol; default_algorithm)
+    set_linear_reltol!(lincache, integrator.opts.reltol; default_algorithm = true)
     return nothing
 end
 
@@ -944,10 +944,14 @@ function build_nlsolver(
                 wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
             )
             # A linear operator `f` keeps an operator `W` whatever the linear solver is, so a
-            # factorization needs the matrix assembled.
+            # factorization needs the matrix assembled. Only LHL takes a matrix and its shift.
+            inner_linsolve = descent_linsolve(inner_alg)
             assemble_W = !(W isa AbstractSciMLOperator) || (
-                matrixfree_W &&
-                    NonlinearSolveBase.needs_concrete_A(descent_linsolve(inner_alg))
+                NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
+                    !(
+                    inner_linsolve isa LinearSolve.LHLFactorization &&
+                        (!matrixfree_W || W.J isa MatrixOperator)
+                )
             )
             # `W` is the Jacobian of the *raw* stage residual, so handing it to the inner
             # solver as the Jacobian of a preconditioned one would be a lie; let the inner
@@ -994,9 +998,7 @@ function build_nlsolver(
                 prob, inner_alg; verbose = verbose.nonlinear_verbosity,
                 abstol = zero(uTolType), reltol = zero(uTolType),
                 termination_condition = _inner_termination(),
-                linsolve_kwargs = (;
-                    abstol = zero(uTolType), reltol = _inner_lintol(uTolType),
-                ),
+                linsolve_kwargs = (; reltol = _inner_lintol(uTolType)),
                 conditioning_kwargs(precondition, postcondition)...
             )
             if cache isa NonlinearSolveNoInitCache
@@ -1230,9 +1232,7 @@ function build_nlsolver(
                 prob, inner_alg; verbose = verbose.nonlinear_verbosity,
                 abstol = zero(uTolType), reltol = zero(uTolType),
                 termination_condition = _inner_termination(),
-                linsolve_kwargs = (;
-                    abstol = zero(uTolType), reltol = _inner_lintol(uTolType),
-                ),
+                linsolve_kwargs = (; reltol = _inner_lintol(uTolType)),
                 conditioning_kwargs(precondition, postcondition)...
             )
             W_ref = nothing

@@ -241,9 +241,9 @@ function initialize!(
                 # used at build time. Only array sizes change, so the jac's concrete type —
                 # and hence `cache.prob`'s concrete type — is preserved and `init` stays
                 # type-stable.
-                assemble_W = cache.prob.f.jac isa WReuseJac
+                f_z = cache.prob.f
                 new_f = SciMLBase.remake(
-                    cache.prob.f; reuse_jac_kwargs(cache.W, assemble_W)...
+                    f_z; reuse_jac_kwargs(cache.W, f_z.jac isa WReuseJac)...
                 )
                 SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
             else
@@ -271,6 +271,7 @@ function initialize!(
                     verbose = integrator.opts.verbose.nonlinear_verbosity,
                     abstol = zero(uT), reltol = zero(uT),
                     termination_condition = _inner_termination(),
+                    linsolve_kwargs = (; reltol = _inner_lintol(uT)),
                     conditioning_kwargs(cache)...
                 )
             end
@@ -300,6 +301,7 @@ function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = tr
         # supplies the Jacobian action to the inner (Krylov) solve, so there is no
         # concrete J to reassemble.
         update_coefficients!(W, uprev, p, tstep; gamma = dtgamma)
+        isconstant(W.J) || mark_jacobian_updated!(W)
     else
         # A split `W` reaches here too: `J` is its own `W.J`, and `jacobian2W!` on a
         # `WOperator` only writes `gamma`.
@@ -708,9 +710,7 @@ end
         fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
-        set_inner_linear_reltol!(
-            nlcache, integrator; default_algorithm = cache.W isa AbstractSciMLOperator
-        )
+        set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(

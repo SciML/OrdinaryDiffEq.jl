@@ -112,12 +112,14 @@ end
     @test loose.stats.nw == exact.stats.nw
 end
 
-@testset "resize! keeps the operator Jacobian" begin
+@testset "resize! keeps the operator Jacobian, $(nameof(typeof(linsolve)))" for linsolve in
+    (LHLFactorization(), KrylovJL_GMRES())
+
     decay!(du, u, p, t) = (du .= .-u; nothing)
     grow!(integ) = (resize!(integ, 3); integ.u[3] = integ.u[1]; nothing)
     integ = init(
         ODEProblem(decay!, ones(2), (0.0, 1.0)),
-        TRBDF2(linsolve = LHLFactorization(), nlsolve = nsa());
+        TRBDF2(; linsolve, nlsolve = nsa());
         callback = DiscreteCallback((u, t, integ) -> t == 0.5, grow!), tstops = [0.5],
         reltol = 1.0e-6, abstol = 1.0e-8
     )
@@ -126,4 +128,17 @@ end
     @test sol.u[end] ≈ fill(exp(-1), 3) rtol = 1.0e-3
     nlcache = integ.cache.nlsolver.cache
     @test nlcache.prob.f.jac_prototype === nlcache.W
+end
+
+@testset "an inner $(nameof(typeof(linsolve))) gets the split W assembled" for linsolve in
+    (LUFactorization(), QRFactorization())
+
+    prob = ODEProblem((du, u, p, t) -> (du .= -u .^ 3; nothing), [1.0, 2.0], (0.0, 1.0))
+    ref, sol = map((LHLFactorization(), linsolve)) do inner
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = inner))
+        solve(prob, FBDF(linsolve = LHLFactorization(); nlsolve); reltol = 1.0e-6, abstol = 1.0e-8)
+    end
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.naccept == ref.stats.naccept
+    @test sol.u[end] ≈ [1 / sqrt(3), 2 / 3] rtol = 1.0e-4
 end

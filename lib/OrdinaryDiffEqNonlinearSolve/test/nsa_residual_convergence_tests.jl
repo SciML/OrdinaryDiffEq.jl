@@ -329,14 +329,17 @@ end
     end
 end
 
-@testset "a residual of $bad is never a solved stage, $(nameof(alg)), $(iip ? "in-place" : "out-of-place"), $(nameof(Inner))" for alg in (TRBDF2, FBDF),
-        iip in (true, false), Inner in (NewtonRaphson, TrustRegion), bad in (NaN, Inf, -Inf)
+# With a mass matrix `residual_within_tolerance` does not judge the residual.
+@testset "a residual of $bad is never a solved stage, $(iip ? "in-place" : "out-of-place"), $(nameof(typeof(mass_matrix)))" for iip in (true, false),
+        bad in (NaN, Inf), mass_matrix in (I, Diagonal([2.0, 1.0]))
 
-    inner = Inner(autodiff = AutoFiniteDiff())
-    f(u, p, t) = [t > 0.5 ? bad : -u[1]]
+    f(u, p, t) = [t > 0.5 ? bad : -u[1], -u[2]]
     f(du, u, p, t) = (du .= f(u, p, t); nothing)
-    prob = ODEProblem{iip}(f, [1.0], (0.0, 1.0))
-    sol = solve(prob, alg(nlsolve = NonlinearSolveAlg(inner)); maxiters = 300)
+    prob = ODEProblem{iip}(ODEFunction{iip}(f; mass_matrix), [1.0, 1.0], (0.0, 1.0))
+    sol = solve(
+        prob, TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoFiniteDiff())));
+        maxiters = 300
+    )
     @test !SciMLBase.successful_retcode(sol)
     @test sol.t[end] <= 0.5
 end

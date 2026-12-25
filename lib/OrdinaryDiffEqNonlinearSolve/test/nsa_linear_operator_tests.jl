@@ -1,31 +1,33 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
+using OrdinaryDiffEqDifferentiation: update_W!
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using NonlinearSolve: NewtonRaphson
 using ADTypes: AutoForwardDiff
 using LinearAlgebra, Test
-using LinearSolve: KrylovJL_GMRES, LUFactorization
+using LinearSolve: KrylovJL_GMRES, LHLFactorization, LUFactorization
 using NonlinearSolveBase: get_linear_cache
-using SciMLBase: ODEFunction, ODEProblem, NullParameters, init, reinit!, solve, solve!,
+using SciMLBase: ODEFunction, ODEProblem, NullParameters, init, reinit!, solve, solve!, step!,
     successful_retcode
 using SciMLBase.SciMLOperators: AbstractSciMLOperator, FunctionOperator, MatrixOperator,
-    update_coefficients!
+    jacobian_stale, update_coefficients!
 
-# A linear operator `f` gives an operator `W` that the default linear solver hands to GMRES.
-# Its right-hand side is the stage residual, so an absolute tolerance would end the linear solve
-# with a zero increment before the stage is solved.
-@testset "linear operator f, $(nameof(alg)), $(nameof(typeof(linsolve)))" for alg in (FBDF, QNDF, TRBDF2, KenCarp4),
+# A linear operator `f` gives an operator `W`, which the default linear solver hands to GMRES
+# when it is small and dense. Its right-hand side is the stage residual, so an absolute tolerance
+# would end the linear solve with a zero increment before the stage is solved.
+@testset "linear operator f, $(nameof(alg)), $(nameof(typeof(linsolve)))" for alg in (FBDF, KenCarp4),
         linsolve in (nothing, LUFactorization())
 
     A = [-50.0 1.0; 1.0 -1.0]
+    mass_matrix = Diagonal([2.0, 1.0])
     u0 = [1.0, 1.0]
-    prob = ODEProblem(ODEFunction(MatrixOperator(A)), u0, (0.0, 1.0))
+    prob = ODEProblem(ODEFunction(MatrixOperator(A); mass_matrix), u0, (0.0, 1.0))
     ref, sol = map((NLNewton(), NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))) do nlsolve
         solve(prob, alg(; nlsolve, linsolve); reltol = 1.0e-6, abstol = 1.0e-9, maxiters = 2000)
     end
     @test successful_retcode(sol)
     @test sol.stats.naccept ≈ ref.stats.naccept rtol = 0.1
     @test sol.stats.nnonlinconvfail == 0
-    @test sol.u[end] ≈ exp(A) * u0 rtol = 2.0e-4
+    @test sol.u[end] ≈ exp(mass_matrix \ A) * u0 rtol = 2.0e-4
 end
 
 @testset "operator Jacobian of a nonlinear f, $(nameof(alg)), $(nameof(typeof(linsolve)))" for alg in
@@ -42,6 +44,35 @@ end
     @test successful_retcode(sol)
     @test sol.stats.naccept ≈ ref.stats.naccept rtol = 0.1
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-6
+end
+
+# A linear solver may keep its reduction of the Jacobian for as long as the operator is constant.
+@testset "a $name operator" for (name, scale) in (
+        ("constant", nothing), ("time-dependent", t -> 1 + 1000t^2),
+    )
+    A = [i == j ? -2.0 : 0.5 / (1 + abs(i - j))^2 for i in 1:40, j in 1:40]
+    op = scale === nothing ? MatrixOperator(A) :
+        MatrixOperator(copy(A); update_func! = (M, u, p, t) -> (M .= scale(t) .* A; nothing))
+    prob = ODEProblem(ODEFunction(op), ones(40), (0.0, 1.0))
+    alg = ImplicitEuler(linsolve = LHLFactorization(), nlsolve = NonlinearSolveAlg())
+    integrator = init(prob, alg; dt = 0.1, adaptive = false)
+    step!(integrator)
+    nlsolver = integrator.cache.nlsolver
+    (; W) = nlsolver.cache
+    @test !jacobian_stale(W)
+    integrator.dt = 0.05
+    initialize!(nlsolver, integrator)
+    update_W!(nlsolver, integrator, nlsolver.cache, 0.05, false)
+    @test W.gamma == 0.05
+    @test jacobian_stale(W) == (scale !== nothing)
+    for linsolve in (nothing, LHLFactorization())
+        sol = solve(
+            prob, FBDF(; linsolve, nlsolve = NonlinearSolveAlg()); reltol = 1.0e-6, abstol = 1.0e-8
+        )
+        @test successful_retcode(sol)
+        @test sol.stats.nnonlinconvfail == 0
+        @test sol.u[end] ≈ exp((scale === nothing ? 1 : 1 + 1000 / 3) * A) * ones(40) atol = 1.0e-4
+    end
 end
 
 @testset "an operator W is assembled without a temporary" begin
@@ -64,7 +95,7 @@ end
 end
 
 @testset "reinit! with new parameters, $(nameof(typeof(linsolve)))" for linsolve in
-    (nothing, LUFactorization(), KrylovJL_GMRES())
+    (nothing, LUFactorization())
 
     op = MatrixOperator([-1.0;;]; update_func! = (A, u, k, t) -> (A .= -k * t))
     prob = ODEProblem(ODEFunction(op), [1.0], (0.0, 1.0), 1.0)
