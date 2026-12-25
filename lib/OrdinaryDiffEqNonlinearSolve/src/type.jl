@@ -688,7 +688,7 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     J_t::tType
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
-    # `‖fu‖_∞` before the last `step!`, or `nothing` for a cache that has no `fu` to read.
+    # `‖fu‖_∞` before the last `step!`.
     fnorm_prev::fnormType
     # Stage-coordinate adapters around the algorithm's `precondition`/`postcondition`
     # (see `StageConditioner`). `precondition` is composed into the inner problem's
