@@ -323,3 +323,81 @@ end
     ).u[2]
     @test ForwardDiff.derivative(y0t, 2.5) ≈ 0.2 rtol = 1.0e-8
 end
+
+struct CubicParams{T}
+    c::T
+end
+
+@testset "In-place BrownFullBasicInit with Dual parameters in a struct or Dict" begin
+    coef(p) = hasproperty(p, :c) ? p.c : p[:c]
+    function f!(du, u, p, t)
+        du[1] = -u[1] * u[2]
+        du[2] = u[2]^3 + u[2] - coef(p) * u[1]
+        return nothing
+    end
+    function r!(res, du, u, p, t)
+        f!(res, u, p, t)
+        res[1] -= du[1]
+        return nothing
+    end
+    ode(S) = (u0, p) -> ODEProblem(
+        ODEFunction{true, S}(f!; mass_matrix = [1.0 0.0; 0.0 0.0]), u0, (0.0, 0.5), p
+    )
+    dae(u0, p) = DAEProblem(
+        r!, zero(u0), u0, (0.0, 0.5), p; differential_vars = reshape([true, false], size(u0))
+    )
+    matrix_dae(u0, p) = dae(permutedims(u0), p)
+    for (prob, alg, pc) in (
+            (ode(SciMLBase.AutoSpecialize), Rodas5P(), CubicParams),
+            (ode(SciMLBase.AutoDespecialize), Rodas5P(), c -> Dict(:c => c)),
+            (dae, DFBDF(), c -> Dict(:c => c)),
+            (matrix_dae, DFBDF(), CubicParams),
+        )
+        y0(s, c, guess) = init(
+            prob([s, guess], pc(c)), alg;
+            initializealg = BrownFullBasicInit(), abstol = 1.0e-12, reltol = 1.0e-12
+        ).u[2]
+        dydc = ForwardDiff.derivative(c -> [y0(0.8, c, 0.3), y0(0.8, c, 1.0)], 2.5)
+        @test dydc ≈ [0.2, 0.2] rtol = 1.0e-8
+        @test ForwardDiff.gradient(v -> y0(v..., 0.3), [0.8, 2.5]) ≈ [0.625, 0.2] rtol = 1.0e-8
+    end
+end
+
+@testset "In-place BrownFullBasicInit partials with extreme units and a Dual buffer in f" begin
+    function y0(v, guess, cunit, yunit)
+        buf = similar(v, 1)
+        function f!(du, u, p, t)
+            y = u[2] / yunit
+            buf[1] = y^3 + y
+            du[1] = -u[1] * y
+            du[2] = buf[1] - p.c / cunit * u[1]
+            return nothing
+        end
+        fn = ODEFunction(f!; mass_matrix = [1.0 0.0; 0.0 0.0])
+        return init(
+            ODEProblem(fn, [v[2], guess * yunit], (0.0, 0.5), (; c = v[1])),
+            Rodas5P(autodiff = AutoFiniteDiff());
+            initializealg = BrownFullBasicInit(), abstol = 1.0e-12, reltol = 1.0e-12
+        ).u[2]
+    end
+    for (cunit, yunit) in ((1.0e-18, 1.0), (1.0, 1.0e24)), guess in (0.3, 1.0)
+        dy = ForwardDiff.gradient(v -> y0(v, guess, cunit, yunit), [2.5 * cunit, 0.8])
+        @test dy ./ [0.2 * yunit / cunit, 0.625 * yunit] ≈ [1.0, 1.0] rtol = 1.0e-8
+    end
+end
+
+@testset "In-place BrownFullBasicInit partials with a redundant constraint" begin
+    function f!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[2] + u[3] - p[1] * u[1]
+        du[3] = du[2]
+        return nothing
+    end
+    fn = ODEFunction(f!; mass_matrix = Diagonal([1.0, 0.0, 0.0]))
+    function constrained_sum(v)
+        prob = ODEProblem(fn, [v[1], 0.5, 0.5], (0.0, 0.1), [v[2]])
+        u = init(prob, Rodas5P(); initializealg = BrownFullBasicInit()).u
+        return u[2] + u[3]
+    end
+    @test ForwardDiff.gradient(constrained_sum, [1.0, 2.0]) ≈ [2.0, 1.0]
+end
