@@ -1107,6 +1107,17 @@ function oopodenlf(z, p)
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
 end
 
+# `cache` is not always inferred, and a run-time dispatch on all the fields is slow.
+function oop_stage_cache(
+        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition
+    )
+    return NonlinearSolveCache(
+        nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
+        nothing, nothing, nothing, nothing, nothing,
+        zero(tstep), true, t, false, initial_fnorm(cache), precondition, postcondition, false
+    )
+end
+
 function build_nlsolver(
         alg,
         nlalg::Union{
@@ -1228,12 +1239,9 @@ function build_nlsolver(
                     conditioning_kwargs(precondition, postcondition)...
                 )
             end
-            nlcache = NonlinearSolveCache(
-                nothing, tstep, nothing, nothing, invγdt, prob, cache,
-                W_ref === nothing ? nothing : J, W_ref,
-                W_ref === nothing ? nothing : uf,
-                nothing, nothing, nothing, nothing, nothing,
-                zero(tstep), true, t, false, initial_fnorm(cache), precondition, postcondition, false
+            nlcache = oop_stage_cache(
+                cache, prob, W_ref === nothing ? nothing : J, W_ref,
+                W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition
             )
         else
             # Build separated DAE Jacobian cache if applicable
