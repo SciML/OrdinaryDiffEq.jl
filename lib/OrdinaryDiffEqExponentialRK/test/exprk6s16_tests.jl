@@ -1,6 +1,6 @@
 using OrdinaryDiffEqExponentialRK, Test, LinearAlgebra
 using SciMLOperators: MatrixOperator, ScalarOperator
-using SciMLBase: successful_retcode
+using SciMLBase: successful_retcode, DiscreteCallback
 
 @testset "ExpRK6s16 numeric types" begin
     for iip in (false, true), krylov in (false, true)
@@ -27,6 +27,23 @@ using SciMLBase: successful_retcode
     end
 end
 
+@testset "ExpRK6s16 mixed state and time precision" begin
+    @testset "iip = $iip, krylov = $krylov" for iip in (false, true), krylov in (false, true)
+        A = MatrixOperator(reshape(Float32[-1], 1, 1))
+        g = if iip
+            (du::Vector{Float32}, u::Vector{Float32}, p, t::Float64) -> (du .= t)
+        else
+            (u::Vector{Float32}, p, t::Float64) -> Float32[t]
+        end
+        prob = SplitODEProblem{iip}(A, g, Float32[1], (0.0, 1.0))
+        sol = solve(prob, ExpRK6s16(; krylov, m = 1); dt = 0.25)
+        @test successful_retcode(sol)
+        @test sol.t[end] === 1.0
+        @test all(u -> eltype(u) === Float32, sol.u)
+        @test sol.u[end][1] ≈ 2exp(-1.0) rtol = sqrt(eps(Float32))
+    end
+end
+
 @testset "ExpRK6s16 RHS statistics" begin
     for iip in (false, true), split in (false, true)
         calls = Ref(0)
@@ -45,6 +62,30 @@ end
         @test calls[] == (split ? integrator.stats.nf2 : integrator.stats.nf)
         step!(integrator)
         @test calls[] == (split ? integrator.stats.nf2 : integrator.stats.nf)
+    end
+end
+
+@testset "ExpRK6s16 rejects variable split operators" begin
+    for iip in (false, true), krylov in (false, true)
+        A = MatrixOperator(zeros(1, 1); update_func = (A, u, p, t) -> fill(t, 1, 1))
+        g = iip ? ((du, u, p, t) -> (du .= 0)) : ((u, p, t) -> zero(u))
+        prob = SplitODEProblem{iip}(A, g, [1.0], (0.0, 1.0))
+        @test_throws ArgumentError init(prob, ExpRK6s16(; krylov, m = 1); dt = 0.25)
+    end
+end
+
+@testset "ExpRK6s16 callback RHS statistics" begin
+    for iip in (false, true), krylov in (false, true)
+        calls = Ref(0)
+        g = if iip
+            (du, u, p, t) -> (calls[] += 1; du .= -u)
+        else
+            (u, p, t) -> (calls[] += 1; -u)
+        end
+        prob = SplitODEProblem{iip}(MatrixOperator(zeros(1, 1)), g, [1.0], (0.0, 1.0))
+        cb = DiscreteCallback((u, t, integrator) -> t == 0.5, integrator -> (integrator.u .*= 2))
+        sol = solve(prob, ExpRK6s16(; krylov, m = 1); dt = 0.25, callback = cb)
+        @test calls[] == sol.stats.nf2
     end
 end
 

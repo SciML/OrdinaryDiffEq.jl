@@ -30,13 +30,16 @@ using SciMLOperators: SciMLOperators, AbstractSciMLOperator, MatrixOperator,
             ETDRK4,
             HochOst4,
             Friedli,
+            ExpRK6s16,
             ERK32ZB,
             ERK43ZB,
             ETD2,
             KenCarp3,
             CFNLIRK3,
         ]
-        sim = test_convergence(dts, prob, Alg())
+        # Sixth-order errors reach roundoff on the smaller steps used above.
+        alg_dts = Alg === ExpRK6s16 ? 1 ./ 2 .^ (5:-1:2) : dts
+        sim = test_convergence(alg_dts, prob, Alg())
         @test sim.𝒪est[:l2] ≈ alg_order(Alg()) atol = 0.2
     end
 
@@ -71,11 +74,13 @@ end
             ETDRK4(),
             HochOst4(),
             Friedli(),
+            ExpRK6s16(),
             ERK32ZB(),
             ERK43ZB(),
             ETD2(),
         ]
-        sim = test_convergence(dts, prob, Alg)
+        alg_dts = Alg isa ExpRK6s16 ? 1 ./ 2 .^ (5:-1:2) : dts
+        sim = test_convergence(alg_dts, prob, Alg)
         @test sim.𝒪est[:l2] ≈ alg_order(Alg) atol = 0.15
     end
 
@@ -169,7 +174,7 @@ end
     @test !has_concretization(L)
 
     prob = SplitODEProblem(L, (u, p, t) -> zero(u), u0, (0.0, 0.1))
-    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, ExpRK6s16)
         sol = solve(prob, Alg(krylov = :auto); dt = 0.01, save_everystep = false)
         @test successful_retcode(sol)
         @test sol.alg.krylov === true
@@ -266,7 +271,7 @@ end
     f = ODEFunction{true, SciMLBase.AutoSpecialize}(rhs!)
     prob = ODEProblem(f, u0, (0.0, 0.2), A)
     expected = exp(0.2 * A) * u0
-    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, ExpRK6s16)
         for krylov in (true, :auto)
             alg = Alg(; krylov)
             integrator = init(prob, alg; dt = 0.01)
