@@ -100,7 +100,7 @@ end
 
 # Apply `f` to a real number, or to the real and imaginary parts of a complex number
 _layer(f, x) = f(x)
-_layer(f, x::Complex) = complex(f(real(x)), f(imag(x)))
+_layer(f, x::Complex) = complex(map(f, reim(x))...)
 
 # `SciMLBase.value` does not strip `Complex{<:Dual}`
 _value(x) = _layer(SciMLBase.value, x)
