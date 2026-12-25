@@ -32,6 +32,16 @@ callback = ContinuousCallback((u, t, integrator) -> u[1] - 0.3, terminate!)
             @test sol(tmiddle)[1] ≈ exp(tmiddle) rtol = 1.0e-2
         end
     end
+
+    # These methods have no `H` matrix and use Hermite interpolation.
+    @testset "Hermite interpolation: $(nameof(typeof(alg)))" for alg in (Rodas3(), ROS34PW3())
+        callback = ContinuousCallback((u, t, integrator) -> t - 0.7, terminate!)
+        sol_oop, sol_iip = map(((u, p, t) -> -u .^ 2, (du, u, p, t) -> du .= .-u .^ 2)) do f
+            solve(ODEProblem(f, [1.0], (0.0, 1.0)), alg; adaptive = false, dt = 1.0, callback)
+        end
+        @test sol_oop.t[end] ≈ 0.7
+        @test sol_oop(0.35) ≈ sol_iip(0.35) rtol = 1.0e-10
+    end
 end
 
 
