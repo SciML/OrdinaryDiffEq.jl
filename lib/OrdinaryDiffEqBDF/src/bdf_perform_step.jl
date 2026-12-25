@@ -623,7 +623,9 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
     # `D` stays at the step size its differences were formed with, so a change of
     # `dt` scales them through `R * U` instead of rebuilding them from the
     # solution history, and a rejected attempt leaves `D` untouched.
-    if !startup && dt != dtₙ₋₁
+    # Rescale once a step has been accepted (`dtₙ₋₁ != 0`), including the second
+    # BDF1 startup step; `startup` still selects the BDF1 coefficients.
+    if !iszero(dtₙ₋₁) && dt != dtₙ₋₁
         R!(k, dt / dtₙ₋₁, cache)
         R .= R * U
         d₁ = D[1] * R[1, 1] + D[2] * R[2, 1]
@@ -753,7 +755,9 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
     # `D` stays at the step size its differences were formed with, so a change of
     # `dt` scales them through `R * U` instead of rebuilding them from the
     # solution history, and a rejected attempt leaves `D` untouched.
-    if !startup && dt != dtₙ₋₁
+    # Rescale once a step has been accepted (`dtₙ₋₁ != 0`), including the second
+    # BDF1 startup step; `startup` still selects the BDF1 coefficients.
+    if !iszero(dtₙ₋₁) && dt != dtₙ₋₁
         R!(k, dt / dtₙ₋₁, cache)
         R .= R * U
         @.. broadcast = false Dtmp[1] = D[1] * R[1, 1] + D[2] * R[2, 1]

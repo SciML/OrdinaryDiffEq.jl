@@ -93,3 +93,51 @@ end
     @test integ.stats.naccept == 2 * first_naccept
     @test integ.stats.nreject == 2 * first_nreject
 end
+
+# QNDF2/QBDF2 start with two BDF1 steps. After the first accepted step, `D[1]`
+# is the first difference at `dtₙ₋₁`. A change of `dt` on the second step must
+# rescale that difference; otherwise `commit_step!` stores a wrong `D[2]` and
+# the first QNDF2 step leaves the linear solution `u' = 1`.
+@testset "QNDF2 rescales D on a second-step dt change" begin
+    for (name, alg) in ("QNDF2" => QNDF2(), "QBDF2" => QBDF2()),
+            inplace in (false, true), direction in (1.0, -1.0)
+        @testset "$name inplace=$inplace direction=$direction" begin
+            f = inplace ? ((du, u, p, t) -> (du .= 1; nothing)) :
+                ((u, p, t) -> [1.0])
+            prob = ODEProblem(f, [0.0], (0.0, direction))
+            integ = init(
+                prob, alg; dt = direction * 0.1, adaptive = false,
+                save_everystep = false
+            )
+            step!(integ)
+            @test integ.u[1] ≈ integ.t
+            set_proposed_dt!(integ, direction * 0.2)
+            step!(integ)
+            @test integ.u[1] ≈ integ.t
+            step!(integ)
+            @test integ.t ≈ direction * 0.5
+            @test integ.u[1] ≈ integ.t
+
+            # Implicit Euler is the BDF1 startup map for `u' = -u`. The second
+            # difference after a `dt` change is formed from the rescaled first
+            # difference, independently of the solver cache.
+            dt1 = direction * 0.1
+            dt2 = direction * 0.2
+            u1 = 1 / (1 + dt1)
+            u2 = u1 / (1 + dt2)
+            d2 = (u2 - u1) - (u1 - 1) * (dt2 / dt1)
+            f2 = inplace ? ((du, u, p, t) -> (du .= -u; nothing)) :
+                ((u, p, t) -> -u)
+            u0 = inplace ? [1.0] : 1.0
+            integ2 = init(
+                ODEProblem(f2, u0, (0.0, direction)), alg;
+                dt = dt1, adaptive = false, save_everystep = false
+            )
+            step!(integ2)
+            set_proposed_dt!(integ2, dt2)
+            step!(integ2)
+            @test first(integ2.u) ≈ u2
+            @test first(integ2.cache.D[2]) ≈ d2
+        end
+    end
+end
