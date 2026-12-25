@@ -589,7 +589,10 @@ and the end of the window to check for an event first
 - `condition_tprev`: Condition of last occurring callback evaluated at `integrator.tprev`
 - `conditions_tprev`: For a `VectorContinuousCallback`, all its conditions at `integrator.tprev`
 """
-function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = condition_tprev)
+function nudge_tprev(
+        integrator, callback::AbstractContinuousCallback, condition_tprev,
+        conditions_tprev = condition_tprev
+    )
     # Assume the previous event might affect the condition/root
     if abs(condition_tprev - integrator.last_event_error) > callback.abstol
         # We are far away from the root, keep the current sign
