@@ -50,6 +50,8 @@ end
 # Core's `solve` throws a pointed error for anything else. The implicit-first-stage
 # SDIRKs solve for `z₁` and keep general mass-matrix support, and so does Trapezoid,
 # whose own step folds `M * uprev` into the stage equation instead of recovering `z₁`.
+# Split IMEX methods also invert `M` elementwise on the explicit increments
+# `M kⱼ = dt f2(uⱼ)`, including the implicit-first-stage IMEX-SSP tableaux.
 function only_diagonal_mass_matrix(
         ::Union{
             KenCarp3, KenCarp4, KenCarp47, KenCarp5, KenCarp58,
@@ -58,6 +60,7 @@ function only_diagonal_mass_matrix(
             ESDIRK54I8L2SA, ESDIRK659L2SA,
             TRBDF2, CFNLIRK3,
             ARS222, ARS232, ARS343, ARS443, BHR553,
+            IMEXSSP222, IMEXSSP2322, IMEXSSP3332, IMEXSSP3433,
         }
     )
     return true

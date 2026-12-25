@@ -1,5 +1,5 @@
 using OrdinaryDiffEqSDIRK, LinearAlgebra, Test
-using SciMLBase: alg_order
+using SciMLBase: alg_order, SplitFunction, SplitODEProblem
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 import DifferentiationInterface as DI
@@ -121,6 +121,8 @@ end
 @testset "only_diagonal_mass_matrix matches explicit_first_stage" begin
     # The trait is hand-listed so it stays constant-foldable in the hot path; this
     # keeps it from drifting away from the tableau flag that motivates it.
+    # Split IMEX methods also invert `M` on the explicit increments, so they stay
+    # diagonal even when the first stage is implicit.
     all_algs = [
         ImplicitEuler(), ImplicitMidpoint(), Trapezoid(), TRBDF2(), SDIRK2(),
         Kvaerno3(), KenCarp3(), Cash4(), Hairer4(), Hairer42(), SSPSDIRK2(),
@@ -134,7 +136,8 @@ end
         tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
         @testset "$(nameof(typeof(alg)))" begin
             generic_step = !(tab isa SDIRK.ESDIRKIMEXTableau{<:Any, <:Any, :trap_dd3})
-            @test SDIRK.only_diagonal_mass_matrix(alg) == (tab.explicit_first_stage && generic_step)
+            needs_diag = (tab.explicit_first_stage || SDIRK.issplit(alg)) && generic_step
+            @test SDIRK.only_diagonal_mass_matrix(alg) == needs_diag
         end
     end
 end
@@ -176,5 +179,65 @@ end
         sol = solve(prob, alg; reltol = 1.0e-5, abstol = 1.0e-7)
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ [2.0, 4.0] atol = 1.0e-5
+    end
+end
+
+# Split IMEX with a diagonal mass matrix. `M u' = M (-4u) + M (-u)` is
+# `u' = -5u` for any invertible `M`, so the endpoint is `exp(-5) u0`.
+# The same matrix on `f1` covers the form whose residual already saw `M`.
+@testset "KenCarp split solve keeps a diagonal mass matrix" begin
+    M = Diagonal([2.0, 3.0])
+    u0 = [1.0, 2.0]
+    exact = exp(-5) .* u0
+    f1!(du, u, p, t) = (du .= M * (-4 .* u); nothing)
+    f2!(du, u, p, t) = (du .= M * (-1 .* u); nothing)
+    f1(u, p, t) = M * (-4 .* u)
+    f2(u, p, t) = M * (-1 .* u)
+
+    @testset "inplace=$inplace, matrix on f1=$on_f1" for inplace in (true, false),
+            on_f1 in (false, true)
+        f1f = inplace ? f1! : f1
+        f2f = inplace ? f2! : f2
+        f1wrap = on_f1 ? ODEFunction{inplace}(f1f; mass_matrix = M) : f1f
+        prob = SplitODEProblem(SplitFunction{inplace}(f1wrap, f2f; mass_matrix = M), u0, (0.0, 1.0))
+        sol = solve(prob, KenCarp4(); reltol = 1.0e-8, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exact atol = 1.0e-6
+    end
+
+    # Zero explicit part isolates the residual: `0.25 u' = -u`.
+    f1z!(du, u, p, t) = (du .= -u; nothing)
+    f2z!(du, u, p, t) = (du .= zero(u); nothing)
+    f1z(u, p, t) = -u
+    f2z(u, p, t) = zero(u)
+    Mz = Diagonal([0.25])
+    @testset "zero explicit part, inplace=$inplace" for inplace in (true, false)
+        f1f = inplace ? f1z! : f1z
+        f2f = inplace ? f2z! : f2z
+        prob = SplitODEProblem(
+            SplitFunction{inplace}(f1f, f2f; mass_matrix = Mz), [1.0], (0.0, 1.0)
+        )
+        sol = solve(prob, KenCarp4(); reltol = 1.0e-8, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][1] ≈ exp(-4) atol = 1.0e-6
+    end
+
+    # `M u' = -5u` with `f` not multiplied by `M`.
+    M2 = Diagonal([2.0, 1.25])
+    exact2 = exp.(-5 ./ diag(M2))
+    f1a!(du, u, p, t) = (du .= -4 .* u; nothing)
+    f2a!(du, u, p, t) = (du .= -1 .* u; nothing)
+    f1a(u, p, t) = -4 .* u
+    f2a(u, p, t) = -1 .* u
+    @testset "unscaled RHS, inplace=$inplace" for inplace in (true, false)
+        f1f = inplace ? ODEFunction{true}(f1a!; mass_matrix = M2) :
+            ODEFunction{false}(f1a; mass_matrix = M2)
+        f2f = inplace ? f2a! : f2a
+        prob = SplitODEProblem(
+            SplitFunction{inplace}(f1f, f2f; mass_matrix = M2), ones(2), (0.0, 1.0)
+        )
+        sol = solve(prob, KenCarp4(); adaptive = false, dt = 0.005, reltol = 1.0e-9, abstol = 1.0e-11)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exact2 atol = 1.0e-6
     end
 end
