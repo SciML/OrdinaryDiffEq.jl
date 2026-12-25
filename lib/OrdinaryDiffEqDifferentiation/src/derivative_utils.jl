@@ -584,9 +584,11 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         isnewton(nlsolver) || return false, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
         iγdt = inv(nlsolver.γ * integrator.dt)
-        # A `J` that moves with `t` is taken once per step, also when γdt stays the same.
+        # A `J` that moves with `t`, or that a callback may have changed, is taken once per
+        # step, also when γdt stays the same.
         J = isode ? integrator.f.f : integrator.f.f1.f
-        return false, iγdt != W_iγdt || (isfirststage(nlsolver) && !isconstant(J))
+        J_moved = !isconstant(J) || integrator.derivative_discontinuity
+        return false, iγdt != W_iγdt || (isfirststage(nlsolver) && J_moved)
     end
     !integrator.opts.adaptive && return true, true # Not adaptive will always refactorize
     errorfail = OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
@@ -1050,8 +1052,9 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             update_coefficients!(W, uprev, p, t; gamma = dtgamma)
         end
         if W.J isa AbstractSciMLOperator
-            # update_coefficients! moves J in place, so a solver caching its factorization cannot see the change.
-            mark_jacobian_updated!(W)
+            # `update_coefficients!` moves `J` in place, so a solver that caches its factorization
+            # cannot see the change. A constant `J` can only be changed by a callback.
+            (!isconstant(W.J) || integrator.derivative_discontinuity) && mark_jacobian_updated!(W)
         elseif W.J !== nothing
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :

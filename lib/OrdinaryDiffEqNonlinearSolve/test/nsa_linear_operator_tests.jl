@@ -6,8 +6,8 @@ using ADTypes: AutoForwardDiff
 using LinearAlgebra, Test
 using LinearSolve: KrylovJL_GMRES, LHLFactorization, LUFactorization
 using NonlinearSolveBase: get_linear_cache
-using SciMLBase: ODEFunction, ODEProblem, NullParameters, init, reinit!, solve, solve!, step!,
-    successful_retcode
+using SciMLBase: DiscreteCallback, ODEFunction, ODEProblem, NullParameters, init, reinit!,
+    solve, solve!, step!, successful_retcode
 using SciMLBase.SciMLOperators: AbstractSciMLOperator, FunctionOperator, MatrixOperator,
     jacobian_stale, update_coefficients!
 
@@ -63,14 +63,16 @@ end
 end
 
 # A linear solver may keep its reduction of the Jacobian for as long as the operator is constant.
-@testset "a $name operator" for (name, scale) in (
-        ("constant", nothing), ("time-dependent", t -> 1 + 1000t^2),
-    )
+@testset "a $name operator, $(nameof(typeof(nlsolve)))" for nlsolve in (
+            NLNewton(), NonlinearSolveAlg(),
+        ), (name, scale) in (
+            ("constant", nothing), ("time-dependent", t -> 1 + 1000t^2),
+        )
     A = [i == j ? -2.0 : 0.5 / (1 + abs(i - j))^2 for i in 1:40, j in 1:40]
     op = scale === nothing ? MatrixOperator(A) :
         MatrixOperator(copy(A); update_func! = (M, u, p, t) -> (M .= scale(t) .* A; nothing))
     prob = ODEProblem(ODEFunction(op), ones(40), (0.0, 1.0))
-    alg = ImplicitEuler(linsolve = LHLFactorization(), nlsolve = NonlinearSolveAlg())
+    alg = ImplicitEuler(; linsolve = LHLFactorization(), nlsolve)
     integrator = init(prob, alg; dt = 0.1, adaptive = false)
     step!(integrator)
     nlsolver = integrator.cache.nlsolver
@@ -82,13 +84,28 @@ end
     @test W.gamma == 0.05
     @test jacobian_stale(W) == (scale !== nothing)
     for linsolve in (nothing, LHLFactorization())
-        sol = solve(
-            prob, FBDF(; linsolve, nlsolve = NonlinearSolveAlg()); reltol = 1.0e-6, abstol = 1.0e-8
-        )
+        sol = solve(prob, FBDF(; linsolve, nlsolve); reltol = 1.0e-6, abstol = 1.0e-8)
         @test successful_retcode(sol)
         @test sol.stats.nnonlinconvfail == 0
         @test sol.u[end] ≈ exp((scale === nothing ? 1 : 1 + 1000 / 3) * A) * ones(40) atol = 1.0e-4
     end
+end
+
+# A constant operator belongs to the user, who may still change it in a callback.
+@testset "a callback changes the operator, $(nameof(typeof(nlsolve))), adaptive = $adaptive" for nlsolve in (
+            NLNewton(), NonlinearSolveAlg(),
+        ), adaptive in (true, false)
+
+    A = [i == j ? -2.0 : 0.5 / (1 + abs(i - j))^2 for i in 1:40, j in 1:40]
+    op = MatrixOperator(copy(A))
+    speed_up = DiscreteCallback((u, t, integrator) -> t == 0.5, integrator -> (op.A .*= 1000; nothing))
+    sol = solve(
+        ODEProblem(ODEFunction(op), ones(40), (0.0, 1.0)), TRBDF2(; linsolve = LHLFactorization(), nlsolve);
+        callback = speed_up, tstops = [0.5], reltol = 1.0e-6, abstol = 1.0e-8, dt = 0.01, adaptive
+    )
+    @test successful_retcode(sol)
+    @test sol.stats.nnonlinconvfail == 0
+    @test norm(sol.u[end]) < 1.0e-4
 end
 
 @testset "an operator W is assembled without a temporary" begin
