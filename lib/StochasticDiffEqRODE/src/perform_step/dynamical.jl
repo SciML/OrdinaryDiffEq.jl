@@ -30,7 +30,7 @@ function initialize!(integrator, cache::BAOABCache)
     return integrator.f.f1(cache.k, du1, u1, p, t)
 end
 
-@muladd function perform_step!(integrator, cache::BAOABConstantCache)
+@muladd function perform_step!(integrator, cache::BAOABConstantCache, repeat_step = false)
     (; t, dt, sqdt, uprev, u, p, W, f) = integrator
     (; half, c1, c2) = cache
     du1 = uprev.x[1]
@@ -56,7 +56,7 @@ end
     integrator.u = ArrayPartition((du, u))
 end
 
-@muladd function perform_step!(integrator, cache::BAOABCache)
+@muladd function perform_step!(integrator, cache::BAOABCache, repeat_step = false)
     (; t, dt, sqdt, uprev, u, p, W, f) = integrator
     (; utmp, dutmp, k, gtmp, noise, half, c1, c2) = cache
     du1 = uprev.x[1]

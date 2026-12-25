@@ -255,7 +255,7 @@ function _get_noise_grid_source(W)
     end
 end
 
-@muladd function perform_step!(integrator, cache::RKMilGeneralConstantCache)
+@muladd function perform_step!(integrator, cache::RKMilGeneralConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     Jalg = cache.Jalg
     dW = W.dW
@@ -325,7 +325,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RKMilGeneralCache)
+@muladd function perform_step!(integrator, cache::RKMilGeneralCache, repeat_step = false)
     (; du1, du2, K, tmp, ggprime, L, mil_correction) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     dW = W.dW

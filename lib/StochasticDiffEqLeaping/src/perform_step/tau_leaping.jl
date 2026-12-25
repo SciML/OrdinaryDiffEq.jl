@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::TauLeapingConstantCache)
+@muladd function perform_step!(integrator, cache::TauLeapingConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     tmp = c(uprev, p, t, P.dW, nothing)
     integrator.u = uprev .+ tmp
@@ -19,7 +19,7 @@
     end
 end
 
-@muladd function perform_step!(integrator, cache::TauLeapingCache)
+@muladd function perform_step!(integrator, cache::TauLeapingCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     (; tmp, newrate, EEstcache) = cache
     c(tmp, uprev, p, t, P.dW, nothing)
@@ -56,7 +56,7 @@ end
 #
 # Uses standard nlsolver infrastructure from OrdinaryDiffEqNonlinearSolve
 
-@muladd function perform_step!(integrator, cache::ImplicitTauLeapingConstantCache)
+@muladd function perform_step!(integrator, cache::ImplicitTauLeapingConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     (; poisson_counts, rate_at_uprev, nlsolver) = cache
     rng = P.rng
@@ -96,7 +96,7 @@ end
     return nothing
 end
 
-@muladd function perform_step!(integrator, cache::ImplicitTauLeapingCache)
+@muladd function perform_step!(integrator, cache::ImplicitTauLeapingCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     (; poisson_counts, rate_at_uprev, nlsolver) = cache
     rng = P.rng
@@ -153,7 +153,7 @@ end
 #
 # Uses standard nlsolver infrastructure from OrdinaryDiffEqNonlinearSolve
 
-@muladd function perform_step!(integrator, cache::ThetaTrapezoidalTauLeapingConstantCache)
+@muladd function perform_step!(integrator, cache::ThetaTrapezoidalTauLeapingConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     (; poisson_counts, rate_at_uprev, theta, nlsolver) = cache
     rng = P.rng
@@ -193,7 +193,7 @@ end
     return nothing
 end
 
-@muladd function perform_step!(integrator, cache::ThetaTrapezoidalTauLeapingCache)
+@muladd function perform_step!(integrator, cache::ThetaTrapezoidalTauLeapingCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, P, c) = integrator
     (; poisson_counts, rate_at_uprev, theta, nlsolver) = cache
     rng = P.rng

@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::LambaEMConstantCache)
+@muladd function perform_step!(integrator, cache::LambaEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     du1 = integrator.f(uprev, p, t)
     K = @.. uprev + dt * du1
@@ -40,7 +40,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::LambaEMCache)
+@muladd function perform_step!(integrator, cache::LambaEMCache, repeat_step = false)
     (; du1, du2, K, tmp, L, gtmp, dW_cache) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -97,7 +97,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::LambaEulerHeunConstantCache)
+@muladd function perform_step!(integrator, cache::LambaEulerHeunConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     du1 = integrator.f(uprev, p, t)
     K = uprev + dt * du1
@@ -137,7 +137,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::LambaEulerHeunCache)
+@muladd function perform_step!(integrator, cache::LambaEulerHeunCache, repeat_step = false)
     (; du1, du2, K, tmp, L, gtmp, dW_cache) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(du1, uprev, p, t)
