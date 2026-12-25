@@ -166,3 +166,58 @@ end
         dae, DABDF2(nlsolve = HomotopyNonlinearSolveAlg())
     )
 end
+
+@testset "split ODE problems" begin
+    # u' = f1 + f2 = -5u, so u(1) = u0 * exp(-5). The IMEX residual must use f1
+    # only; f2 is applied by the stepper. KenCarp4 is 4th order, so dt = 1/100
+    # has truncation well below 1e-8. SBDF2 is 2nd order and needs a fixed dt.
+    u0 = [1.0, 2.0]
+    analytic = u0 .* exp(-5)
+    hnls = HomotopyNonlinearSolveAlg()
+
+    f1(u, p, t) = -4 .* u
+    f2(u, p, t) = -u
+    prob_oop = SplitODEProblem{false}(f1, f2, u0, (0.0, 1.0))
+
+    f1!(du, u, p, t) = (du .= -4 .* u)
+    f2!(du, u, p, t) = (du .= -u)
+    prob_iip = SplitODEProblem{true}(f1!, f2!, copy(u0), (0.0, 1.0))
+
+    for prob in (prob_oop, prob_iip)
+        sol = solve(
+            prob, KenCarp4(nlsolve = hnls); adaptive = false, dt = 1.0e-2
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test maximum(abs.(sol.u[end] .- analytic)) < 1.0e-8
+
+        sol = solve(
+            prob, SBDF2(nlsolve = hnls); adaptive = false, dt = 1.0e-3
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test maximum(abs.(sol.u[end] .- analytic)) < 1.0e-6
+    end
+
+    # The mass matrix lives on the SplitFunction, not on f1. A zero explicit part
+    # isolates that from the IMEX stepper's explicit-stage mass scaling.
+    # 0.25 u' = -u ⇒ u(1) = exp(-4).
+    mm = Diagonal([0.25])
+    mm_oop = SplitODEProblem{false}(
+        SplitFunction((u, p, t) -> -u, (u, p, t) -> zero(u); mass_matrix = mm),
+        [1.0], (0.0, 1.0)
+    )
+    mm_iip = SplitODEProblem{true}(
+        SplitFunction(
+            (du, u, p, t) -> (du .= -u), (du, u, p, t) -> (du .= 0);
+            mass_matrix = mm
+        ),
+        [1.0], (0.0, 1.0)
+    )
+    analytic_mm = exp(-4)
+    for prob in (mm_oop, mm_iip)
+        sol = solve(
+            prob, KenCarp4(nlsolve = hnls); adaptive = false, dt = 1.0e-2
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test abs(sol.u[end][1] - analytic_mm) < 1.0e-8
+    end
+end
