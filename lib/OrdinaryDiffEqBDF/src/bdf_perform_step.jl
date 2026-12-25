@@ -1,11 +1,18 @@
 # ABDF2 amplifies the parasitic mode by (dt / dtprev)^2 / 3. Use a
 # one-step method when growth would amplify that mode, which can otherwise
 # compound over successive steps after a short tstop.
-@inline function abdf2_step_rebound(dt, dtprev)
-    return !iszero(dtprev) && abs(dt / dtprev)^2 > 3
+@inline function abdf2_step_rebound(integrator, cache, dtprev)
+    return integrator.success_iter > 0 && cache.recovering_from_tstop &&
+        !iszero(dtprev) && abs(integrator.dt / dtprev)^2 > 3
+end
+
+@inline function abdf2_tstop_shortened(integrator)
+    dt_requested = integrator.opts.adaptive ? integrator.dt_before_tstop : integrator.dtcache
+    return integrator.next_step_tstop && abs(integrator.dt) < abs(dt_requested)
 end
 
 function initialize!(integrator, cache::ABDF2ConstantCache)
+    cache.recovering_from_tstop = false
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
@@ -25,7 +32,7 @@ end
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
     if (integrator.iter == 1 && !integrator.derivative_discontinuity) ||
-            abdf2_step_rebound(dtₙ, dtₙ₋₁)
+            abdf2_step_rebound(integrator, cache, dtₙ₋₁)
         cache.eulercache.nlsolver.method = DIRK
         cache.eulercache.nlsolver.γ = 1
         cache.eulercache.nlsolver.α = 1
@@ -90,12 +97,18 @@ end
 end
 
 function OrdinaryDiffEqCore.commit_step!(integrator, cache::ABDF2ConstantCache)
+    # Consecutive large increases can follow a tiny stop. Keep the restart
+    # active during that recovery, but clear it as soon as a regular step
+    # is accepted. Rejected attempts leave the accepted history unchanged.
+    cache.recovering_from_tstop = abdf2_tstop_shortened(integrator) ||
+        abdf2_step_rebound(integrator, cache, cache.dtₙ₋₁)
     cache.fsalfirstprev = integrator.fsalfirst
     cache.dtₙ₋₁ = integrator.dt
     return nothing
 end
 
 function initialize!(integrator, cache::ABDF2Cache)
+    cache.recovering_from_tstop = false
     integrator.kshortsize = 2
 
     resize!(integrator.k, integrator.kshortsize)
@@ -114,7 +127,7 @@ end
     uₙ, uₙ₋₁, uₙ₋₂, dtₙ = integrator.u, integrator.uprev, integrator.uprev2, integrator.dt
 
     if (integrator.iter == 1 && !integrator.derivative_discontinuity) ||
-            abdf2_step_rebound(dtₙ, dtₙ₋₁)
+            abdf2_step_rebound(integrator, cache, dtₙ₋₁)
         cache.eulercache.nlsolver.method = DIRK
         cache.eulercache.nlsolver.γ = 1
         cache.eulercache.nlsolver.α = 1
@@ -181,6 +194,8 @@ end
 end
 
 function OrdinaryDiffEqCore.commit_step!(integrator, cache::ABDF2Cache)
+    cache.recovering_from_tstop = abdf2_tstop_shortened(integrator) ||
+        abdf2_step_rebound(integrator, cache, cache.dtₙ₋₁)
     @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
     cache.dtₙ₋₁ = integrator.dt
     return nothing

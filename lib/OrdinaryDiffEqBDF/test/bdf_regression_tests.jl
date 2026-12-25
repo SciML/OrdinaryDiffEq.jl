@@ -5,6 +5,21 @@ using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
 using SciMLBase: derivative_discontinuity!, get_proposed_dt
 
+@testset "ABDF2 adaptive growth without time stops" begin
+    growth(u, p, t) = u
+    growth!(du, u, p, t) = (du .= u; nothing)
+    for prob in (
+            ODEProblem(growth, 1.0, (0.0, 1.0)),
+            ODEProblem(growth!, [1.0], (0.0, 1.0)),
+        )
+        sol = solve(prob, ABDF2(); abstol = 1.0e-8, reltol = 1.0e-8, maxiters = 1000)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == 1.0
+        @test isapprox(only(sol.u[end]), exp(1); rtol = 1.0e-5)
+        @test sol.stats.nreject < 50
+    end
+end
+
 @testset "BDF2 steps after close time stops" begin
     decay! = (du, u, p, t) -> (du .= -u)
     decay = (u, p, t) -> -u
