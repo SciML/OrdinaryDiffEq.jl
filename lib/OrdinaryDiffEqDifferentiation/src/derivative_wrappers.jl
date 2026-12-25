@@ -249,6 +249,7 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         # Runs on every Jacobian while the configured chunk exceeds `length(x)` (from `init`
         # on, or after `deleteat!`). A literal chunk 1 keeps `smaller` concrete (statically
         # dispatched, e.g. for `juliac --trim`) but costs `length(x)` f calls, not one.
+        integrator.stats.nf += length(x) - num_of_chunks
         smaller = AutoForwardDiff(; chunksize = 1, tag = backend.tag)
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
