@@ -129,6 +129,7 @@ end
         activate_modelingtoolkit_env()
         @time @safetestset "Null DE Handling" include("modelingtoolkit/null_de.jl")
         @time @safetestset "ModelingToolkit events" include("modelingtoolkit/events.jl")
+        @time @safetestset "ModelingToolkit dual tstops" include("modelingtoolkit/dual_tstops.jl")
     end
 
     # Enzyme tests — separate environment that also resolves on LTS
