@@ -21,9 +21,19 @@ jobs:
     secrets: "inherit"
     with:
       julia-version: "1.11"
-      # The failing ubuntu-latest run used Ubuntu 26.04; pin the downgrade test matrix to Ubuntu 24.04 for libxml2.so.2.
+      exclude: "DiffEqDevTools"
+      skip: "Pkg,TOML,Statistics,LinearAlgebra,SparseArrays,InteractiveUtils,OrdinaryDiffEqCore,OrdinaryDiffEqNonlinearSolve,OrdinaryDiffEqDifferentiation"
+      group-env-name: "GROUP"
+      group-env-value: "Core"
+
+  downgrade-diffeqdevtools:
+    uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
+    secrets: "inherit"
+    with:
+      julia-version: "1.11"
+      projects: "lib/DiffEqDevTools"
+      # Only DiffEqDevTools test-depends on Plots/GR_jll; pin Ubuntu 24.04 for libxml2.so.2.
       apt-packages: "libxml2"
       skip: "Pkg,TOML,Statistics,LinearAlgebra,SparseArrays,InteractiveUtils,OrdinaryDiffEqCore,OrdinaryDiffEqNonlinearSolve,OrdinaryDiffEqDifferentiation"
       group-env-name: "GROUP"
       group-env-value: "Core"
-      # Every lib/* sublibrary is downgrade-tested (projects auto-discovered, no exclusions).

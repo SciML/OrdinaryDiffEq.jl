@@ -4,10 +4,14 @@ on:
     branches:
       - master
       - v7
+    paths-ignore:
+      - 'docs/**'
   push:
     branches:
       - master
       - v7
+    paths-ignore:
+      - 'docs/**'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}

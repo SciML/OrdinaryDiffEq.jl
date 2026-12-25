@@ -2,8 +2,11 @@ name: IntegrationTest
 on:
   push:
     branches: [master]
-    tags: [v*]
+    paths-ignore:
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
 concurrency:
   # Skip intermediate builds: always.
   # Cancel intermediate builds: only if it is a pull request build.
@@ -35,4 +38,5 @@ jobs:
       upstream-subdirs: ".,lib/*"
       group: "${{ matrix.package.group }}"
       julia-version: "1"
+      coverage: false
     secrets: "inherit"

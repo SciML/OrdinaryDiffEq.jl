@@ -3,7 +3,8 @@ on:
   push:
     branches:
       - master
-    tags: '*'
+    tags:
+      - 'v*'
   pull_request:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
