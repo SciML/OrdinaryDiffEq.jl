@@ -299,11 +299,13 @@ const DualOrComplexDual{T, N} = Union{
 # system. For a complex number of duals, they are the complex numbers formed by the values
 # and by the partials of its real and imaginary parts, which are the states of the
 # sensitivity system of a complex state.
-_dual_value(x::ForwardDiff.Dual) = ForwardDiff.value(x)
-_dual_value(z::Complex{<:ForwardDiff.Dual}) = complex(real(z).value, imag(z).value)
-_dual_partials(x::ForwardDiff.Dual) = x.partials.values
-function _dual_partials(z::Complex{<:ForwardDiff.Dual})
-    return map(complex, real(z).partials.values, imag(z).partials.values)
+@inline _dual_value(::Type{T}, x::ForwardDiff.Dual) where {T} = ForwardDiff.value(T, x)
+@inline function _dual_value(::Type{T}, z::Complex) where {T}
+    return complex(map(x -> _dual_value(T, x), reim(z))...)
+end
+@inline _dual_partials(::Type{T}, x::ForwardDiff.Dual) where {T} = ForwardDiff.partials(T, x).values
+@inline function _dual_partials(::Type{T}, z::Complex) where {T}
+    return map(complex, map(x -> _dual_partials(T, x), reim(z))...)
 end
 
 # Inverse of `_dual_value` and `_dual_partials` (also for duals without partials)
@@ -324,8 +326,8 @@ end
     ) where {F, T, N}
     ys = (x, xs...)
     g(zs...) = componentwise(f, zs...)
-    value = g(map(_dual_value, ys)...)
-    partials = map(g, map(_dual_partials, ys)...)
+    value = g(map(y -> _dual_value(T, y), ys)...)
+    partials = map(g, map(y -> _dual_partials(T, y), ys)...)
     return _from_components(T, value, partials)
 end
 
@@ -379,11 +381,11 @@ _componenttype(::Type{Complex{D}}) where {D <: ForwardDiff.Dual} = complex(_comp
 @inline _component(x::Number, i::Int) = x
 @inline function _component(x::ForwardDiff.Dual{T, V}, i::Int) where {T, V}
     j, k = divrem(i - 1, _ncomponents(V))
-    y = j == 0 ? ForwardDiff.value(x) : @inbounds(ForwardDiff.partials(x)[j])
+    y = j == 0 ? ForwardDiff.value(T, x) : @inbounds(ForwardDiff.partials(T, x, j))
     return _component(y, k + 1)
 end
 @inline function _component(z::Complex{<:ForwardDiff.Dual}, i::Int)
-    return complex(_component(real(z), i), _component(imag(z), i))
+    return complex(map(x -> _component(x, i), reim(z))...)
 end
 
 # Lazy array of the components of a dual, or of an array of duals, of size

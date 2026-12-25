@@ -384,8 +384,8 @@ const CLogisticTag = typeof(ForwardDiff.Tag(clogistic, Float64))
 cdual(v, s) = complex(
     ForwardDiff.Dual{CLogisticTag}(real(v), real(s)), ForwardDiff.Dual{CLogisticTag}(imag(v), imag(s))
 )
-cvalue(z) = complex(ForwardDiff.value(real(z)), ForwardDiff.value(imag(z)))
-cpartial(z) = complex(ForwardDiff.partials(real(z), 1), ForwardDiff.partials(imag(z), 1))
+cvalue(z) = complex(ForwardDiff.value.(CLogisticTag, reim(z))...)
+cpartial(z) = complex(ForwardDiff.partials.(CLogisticTag, reim(z), 1)...)
 function clogistic_sensitivity(U, p, t)
     d = only(clogistic([cdual(U[1], U[2])], p, t))
     return [cvalue(d), cpartial(d)]
@@ -459,7 +459,9 @@ const LVTag = typeof(ForwardDiff.Tag(lotka_volterra, Float64))
 function lotka_volterra_sensitivity(U, p, t)
     u = [ForwardDiff.Dual{LVTag}(U[i], U[i + 2], U[i + 4]) for i in 1:2]
     du = lotka_volterra(u, p, t)
-    return vcat(ForwardDiff.value.(du), ForwardDiff.partials.(du, 1), ForwardDiff.partials.(du, 2))
+    return vcat(
+        ForwardDiff.value.(LVTag, du), ForwardDiff.partials.(LVTag, du, 1), ForwardDiff.partials.(LVTag, du, 2)
+    )
 end
 maxnorm(u, t) = maximum(abs, u)
 
@@ -471,9 +473,9 @@ maxnorm(u, t) = maximum(abs, u)
     U0 = [1.0, 1.0, 1.0, 0.0, 0.0, 1.0e3]
     sh = solve(ODEProblem(lotka_volterra_sensitivity, U0, tspan, p), Tsit5(); kwargs...)
     @test sd.t == sh.t
-    @test ForwardDiff.value.(sd.u[end]) == sh.u[end][1:2]
-    @test ForwardDiff.partials.(sd.u[end], 1) == sh.u[end][3:4]
-    @test ForwardDiff.partials.(sd.u[end], 2) == sh.u[end][5:6]
+    @test ForwardDiff.value.(LVTag, sd.u[end]) == sh.u[end][1:2]
+    @test ForwardDiff.partials.(LVTag, sd.u[end], 1) == sh.u[end][3:4]
+    @test ForwardDiff.partials.(LVTag, sd.u[end], 2) == sh.u[end][5:6]
     # with the default norm, other steps are taken
     @test solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6).t != sd.t
 end
