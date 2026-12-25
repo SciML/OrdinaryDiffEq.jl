@@ -104,6 +104,57 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Adaptive in-place ISSEM and ISSEulerHeun noise increment (OrdinaryDiffEq.jl#5414)" begin
+        using DiffEqNoiseProcess: NoiseGrid
+        using OrdinaryDiffEqCore: get_EEst
+        using SciMLBase: SDEProblem, init, step!
+        using StochasticDiffEqImplicit
+        using Test
+
+        f_oop(u, p, t) = -u
+        f_iip(du, u, p, t) = (du .= -u; nothing)
+        g_oop(u, p, t) = 0.5 .* u
+        g_iip(du, u, p, t) = (du .= 0.5 .* u; nothing)
+        u0 = [1.0, 2.0]
+        dt = 0.1
+        dW = [0.3, 0.3]
+        noise() = NoiseGrid([0.0, dt, 2dt], [zero(dW), dW, dW])
+
+        # Independent closed-form one-step values for f(u) = -u, g(u) = 0.5u
+        gtmp0 = (0.5 .* u0) .* dW
+        u_be = u0 / (1 + dt)
+        u_im = u0 * (1 - dt / 2) / (1 + dt / 2)
+        expected_issem = u_be + gtmp0
+        expected_isseh = u_be + ((0.5 .* u0 + 0.5 .* (u_be + gtmp0)) / 2) .* dW
+        expected_issem_im = u_im + gtmp0
+        expected_isseh_im = u_im + ((0.5 .* u0 + 0.5 .* (u_im + gtmp0)) / 2) .* dW
+
+        for (alg, expected) in (
+                (ISSEM(), expected_issem),
+                (ISSEulerHeun(), expected_isseh),
+                (ISSEM(symplectic = true), expected_issem_im),
+                (ISSEulerHeun(symplectic = true), expected_isseh_im),
+            )
+            for adaptive in (false, true)
+                oop, iip = map((false, true)) do is_iip
+                    f = is_iip ? f_iip : f_oop
+                    g = is_iip ? g_iip : g_oop
+                    prob = SDEProblem{is_iip}(f, g, u0, (0.0, dt); noise = noise())
+                    integrator = init(prob, alg; dt, adaptive, abstol = 1.0e3, reltol = 1.0e3)
+                    step!(integrator)
+                    (t = integrator.t, u = copy(integrator.u), eest = get_EEst(integrator))
+                end
+                @test oop.t == dt
+                @test iip.t == dt
+                @test oop.u ≈ expected rtol = 1.0e-12
+                @test iip.u ≈ expected rtol = 1.0e-12
+                if adaptive
+                    @test iip.eest ≈ oop.eest rtol = 1.0e-12
+                end
+            end
+        end
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia

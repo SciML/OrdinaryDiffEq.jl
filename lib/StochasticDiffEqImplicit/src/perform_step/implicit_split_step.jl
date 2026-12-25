@@ -150,11 +150,10 @@ end
         @.. z = dt * tmp # linear extrapolation
     end
 
-    # Handle noise computations
+    # Handle noise computations (for diagonal noise, the adaptive block below
+    # reuses gtmp2 as scratch for g(utilde), so compute gtmp * dW afterward)
 
-    if is_diagonal_noise(integrator.sol.prob)
-        @.. gtmp2 = gtmp * dW
-    else
+    if !is_diagonal_noise(integrator.sol.prob)
         mul!(gtmp2, gtmp, dW)
     end
 
@@ -214,6 +213,10 @@ end
         end
     end
     ###
+
+    if is_diagonal_noise(integrator.sol.prob)
+        @.. gtmp2 = gtmp * dW
+    end
 
     if alg.symplectic
         #@.. u = uprev + z/2
