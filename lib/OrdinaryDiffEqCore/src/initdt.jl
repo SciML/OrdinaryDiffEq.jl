@@ -61,17 +61,18 @@ function _initdt_linsolve(integrator)
     return hasproperty(alg, :linsolve) ? alg.linsolve : nothing
 end
 
-# The mass matrix at `(u, p, t)`. The update function is user code, so it is called outside of
-# the `try` in `_initdt_mass_rate`, which would swallow its errors.
+# The mass matrix at `(u, p, t)`
 _initdt_mass_matrix(M, u, p, t) = M
 _initdt_mass_matrix(M::SciMLOperators.AbstractSciMLOperator, u, p, t) =
     SciMLOperators.update_coefficients(M, u, p, t)
 
-# `M⁻¹ x` as an array like the rate `x`, or `nothing` if `M` cannot be factorized or the solve
-# fails. `linsolve` is chosen for `W` and may not support `M` (e.g. a sparse factorization and a
-# dense `M`), so `lu` is tried if it fails. Never mutates `x`, which may alias
-# `integrator.fsallast`: overwriting it would corrupt the FSAL derivative.
-function _initdt_mass_rate(linsolve, M, x, u, p, t)
+# `M(u, p, t)⁻¹ x` as an array like the rate `x`, or `nothing` if `M` cannot be factorized or
+# the solve fails. `linsolve` is chosen for `W` and may not support `M` (e.g. a sparse
+# factorization and a dense `M`), so `lu` is tried if it fails. Never mutates `x`, which may
+# alias `integrator.fsallast`: overwriting it would corrupt the FSAL derivative.
+function _initdt_mass_rate(linsolve, mass_matrix, x, u, p, t)
+    # The update function is user code, so its errors must not be caught below
+    M = _initdt_mass_matrix(mass_matrix, u, p, t)
     if linsolve !== nothing &&
             !(M isa Union{Diagonal, UniformScaling, SciMLOperators.ScalarOperator})
         y = _try_initdt_mass_solve(linsolve, M, x, u, p, t)
@@ -206,9 +207,8 @@ end
     also works for mass matrices that are not plain arrays.
     =#
     has_mass_matrix = _has_nontrivial_massmatrix(f, g)
-    mass_matrix = has_mass_matrix ? _initdt_mass_matrix(f.mass_matrix, u0, p, t) : nothing
     if has_mass_matrix
-        f₀ = _initdt_mass_rate(_initdt_linsolve(integrator), mass_matrix, f₀, u0, p, t)
+        f₀ = _initdt_mass_rate(_initdt_linsolve(integrator), f.mass_matrix, f₀, u0, p, t)
         f₀ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 
@@ -282,7 +282,7 @@ end
     f(f₁, u₁, p, t + dt₀_tdir)
 
     if has_mass_matrix
-        f₁ = _initdt_mass_rate(_initdt_linsolve(integrator), mass_matrix, f₁, u0, p, t)
+        f₁ = _initdt_mass_rate(_initdt_linsolve(integrator), f.mass_matrix, f₁, u₁, p, t + dt₀_tdir)
         f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 
@@ -457,9 +457,8 @@ _lift_primal_rate(::Type, f₀) = f₀
     # Estimate for u' = M⁻¹ f(u); see the comment in `_ode_initdt_iip`.
     # Out-of-place methods solve with `W \ b` and don't use `linsolve`, so neither does this.
     has_mass_matrix = f₀ isa AbstractArray && _has_nontrivial_massmatrix(f, g)
-    mass_matrix = has_mass_matrix ? _initdt_mass_matrix(f.mass_matrix, u0, p, t) : nothing
     if has_mass_matrix
-        f₀ = _initdt_mass_rate(nothing, mass_matrix, f₀, u0, p, t)
+        f₀ = _initdt_mass_rate(nothing, f.mass_matrix, f₀, u0, p, t)
         f₀ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 
@@ -502,7 +501,7 @@ _lift_primal_rate(::Type, f₀) = f₀
     u₁ = @.. broadcast = false u0 + dt₀_tdir * f₀
     f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + dt₀_tdir))
     if has_mass_matrix
-        f₁ = _initdt_mass_rate(nothing, mass_matrix, f₁, u0, p, t)
+        f₁ = _initdt_mass_rate(nothing, f.mass_matrix, f₁, u₁, p, t + dt₀_tdir)
         f₁ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
     end
 

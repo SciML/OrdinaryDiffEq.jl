@@ -161,6 +161,18 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
         @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
     end
 
+    # The mass matrix is updated for both evaluations of `f`
+    ref = init(ODEProblem((u, p, t) -> -u / (2 + 10t), u0, (0.0, 1.0)), Rodas5P()).dt
+    for M in (
+                ScalarOperator(1.0; update_func = (a, u, p, t) -> 2 + 10t),
+                MatrixOperator(Matrix(1.0I, 2, 2); update_func = (A, u, p, t) -> (2 + 10t) * I(2)),
+                MatrixOperator(
+                    Matrix(1.0I, 2, 2); update_func! = (A, u, p, t) -> copyto!(A, (2 + 10t) * I(2))
+                ),
+            ), fun in (f!, f)
+        @test init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), Rodas5P()).dt ≈ ref
+    end
+
     # Errors of user code are not mistaken for a mass matrix that cannot be factorized
     M = MatrixOperator(Matrix(2.0I, 2, 2); update_func = (A, u, p, t) -> error("user error"))
     @test_throws ErrorException("user error") init(
