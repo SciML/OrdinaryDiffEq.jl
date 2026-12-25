@@ -146,7 +146,7 @@ function ODE_DEFAULT_NORM(
         },
         t
     )
-    return Base.FastMath.sqrt_fast(UNITLESS_ABS2(u) / max(recursive_length(u), 1))
+    return sqrt(UNITLESS_ABS2(u) / max(recursive_length(u), 1))
 end
 
 function ODE_DEFAULT_NORM(f::F, u::AbstractArray, t) where {F}

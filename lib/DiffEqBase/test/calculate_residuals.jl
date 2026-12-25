@@ -175,6 +175,22 @@ function stepcontrol_norm_allocations(norm::N, x::X, t::T) where {N, X, T}
     return @allocated norm(x, t)
 end
 
+# The checks must be inside of compiled functions, see `ode_default_norm.jl`
+@testset "StepControlNorm preserves NaN/Inf through isnan/isfinite" begin
+    norm = StepControlNorm(ODE_DEFAULT_NORM)
+    isnan_norm(x) = isnan(norm(x, 0.0))
+    isfinite_norm(x) = isfinite(norm(x, 0.0))
+    for T in (Float32, Float64), v in (T(NaN), T(Inf)),
+            d in (Dual{Tag1}(v, one(T)), Dual{Tag1}(one(T), v))
+
+        z = complex(one(d), d)
+        for x in (d, [d], view([d], :), SVector(d), [z], SVector(z))
+            @test isnan_norm(x) == isnan(v)
+            @test !isfinite_norm(x)
+        end
+    end
+end
+
 @testset "StepControlNorm evaluates norms on the sensitivity system" begin
     ForwardDiffExt = Base.get_extension(DiffEqBase, :DiffEqBaseForwardDiffExt)
     rms(x, t) = sqrt(sum(abs2, x) / max(length(x), 1))
