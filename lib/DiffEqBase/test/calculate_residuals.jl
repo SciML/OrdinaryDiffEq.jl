@@ -47,11 +47,19 @@ end
     @test collect(out) ≈ reference_residuals(ũ, u₀, u₁, α, ρ, 0.0)
 end
 
-@testset "ForwardDiff.Dual residuals equal the sensitivity system's" begin
-    components(x::Real) = [x]
-    components(x::Dual) = vcat(components(x.value), mapreduce(components, vcat, x.partials.values))
-    scalar_residual(x, y, z, α, ρ) = x / (α + max(abs(y), abs(z)) * ρ)
+# Components of the sensitivity system, in the order of the memory layout of duals. The
+# components of a complex number of duals are the complex numbers formed by the values and by
+# the partials of its real and imaginary parts.
+components(x::Number) = [x]
+function components(x::Dual)
+    return vcat(components(x.value), mapreduce(components, vcat, x.partials.values; init = Float64[]))
+end
+components(z::Complex{<:Dual}) = complex.(map(components, reim(z))...)
+components(x::AbstractArray) = isempty(x) ? Float64[] : reduce(vcat, map(components, vec(x)))
 
+scalar_residual(x, y, z, α, ρ) = x / (α + max(abs(y), abs(z)) * ρ)
+
+@testset "ForwardDiff.Dual residuals equal the sensitivity system's" begin
     α, ρ, t = 1.0e-8, 1.0e-3, 0.0
     ũ = Dual{Tag1}(0.3, -2.0, 5.0e-4)
     u₀ = Dual{Tag1}(1.5, 1.0e3, -0.2)
@@ -90,27 +98,11 @@ end
     allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
     @test allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t) == 0
     @test @inferred(calculate_residuals(U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)) == out
-    flat = scalar_residual.(
-        mapreduce(components, vcat, U), mapreduce(components, vcat, U₀),
-        mapreduce(components, vcat, U₁), α, ρ
-    )
+    flat = scalar_residual.(components(U), components(U₀), components(U₁), α, ρ)
     @test ODE_DEFAULT_NORM(out, t) ≈ sqrt(sum(abs2, flat) / length(flat))
 end
 
 @testset "Complex ForwardDiff.Dual residuals equal the sensitivity system's" begin
-    # The components of a complex number of duals are the complex numbers formed by the
-    # values and by the partials of its real and imaginary parts.
-    components(x::Number) = [x]
-    components(x::Dual) = vcat(components(x.value), mapreduce(components, vcat, x.partials.values))
-    function components(z::Complex{<:Dual})
-        return vcat(
-            components(complex(real(z).value, imag(z).value)),
-            mapreduce(vcat, 1:ForwardDiff.npartials(real(z))) do i
-                components(complex(real(z).partials[i], imag(z).partials[i]))
-            end
-        )
-    end
-    scalar_residual(x, y, z, α, ρ) = x / (α + max(abs(y), abs(z)) * ρ)
     cdual(v, ps...) = complex(Dual{Tag1}(real(v), real.(ps)...), Dual{Tag1}(imag(v), imag.(ps)...))
 
     α, ρ, t = 1.0e-8, 1.0e-3, 0.0
@@ -161,11 +153,8 @@ end
     U₁ = [u₁, ũ, u₀]
     out = similar(U)
     calculate_residuals!(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
-    flat = scalar_residual.(
-        mapreduce(components, vcat, U), mapreduce(components, vcat, U₀),
-        mapreduce(components, vcat, U₁), α, ρ
-    )
-    @test mapreduce(components, vcat, out) ≈ flat
+    flat = scalar_residual.(components(U), components(U₀), components(U₁), α, ρ)
+    @test components(out) ≈ flat
     allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t)
     @test allocations(out, U, U₀, U₁, α, ρ, ODE_DEFAULT_NORM, t) == 0
 
@@ -179,18 +168,8 @@ end
     @test norm(out, t) ≈ sqrt(sum(abs2, flat) / length(flat))
     @test norm(view(out, :), t) ≈ norm(out, t)
     @test norm(out, Dual{Tag1}(t, 1.0, 0.0)) == norm(out, t)
-    @test norm([ñ, n₀], t) ≈ sqrt(sum(abs2, mapreduce(components, vcat, [ñ, n₀])) / 8)
+    @test norm([ñ, n₀], t) ≈ sqrt(sum(abs2, components([ñ, n₀])) / 8)
 end
-
-# Components of the sensitivity system, in the order of the memory layout of duals
-flat_components(x::Real) = [x]
-function flat_components(x::Dual)
-    return vcat(flat_components(x.value), mapreduce(flat_components, vcat, x.partials.values; init = Float64[]))
-end
-function flat_components(z::Complex{<:Dual})
-    return complex.(flat_components(real(z)), flat_components(imag(z)))
-end
-flat_components(x::AbstractArray) = isempty(x) ? Float64[] : reduce(vcat, map(flat_components, vec(x)))
 
 function stepcontrol_norm_allocations(norm::N, x::X, t::T) where {N, X, T}
     return @allocated norm(x, t)
@@ -223,7 +202,7 @@ end
         "empty Vector{Dual}" => typeof(d)[],
     )
     @testset "$name" for (name, x) in states
-        flat = eltype(x) <: Float64 ? x : flat_components(x)
+        flat = eltype(x) <: Float64 ? x : components(x)
         for inner in (ODE_DEFAULT_NORM, rms, maxnorm)
             norm = StepControlNorm(inner)
             @test StepControlNorm(norm) === norm
@@ -241,15 +220,15 @@ end
     for x in ([d, 2d], [nested, -nested], [d 2d; 3d 4d])
         c = ForwardDiffExt._components(x)
         @test c isa Base.ReinterpretArray
-        @test size(c) == (length(flat_components(first(x))), size(x)...)
-        @test vec(collect(c)) == flat_components(x)
+        @test size(c) == (length(components(first(x))), size(x)...)
+        @test vec(collect(c)) == components(x)
         @test collect(ForwardDiffExt.DualComponents(x)) == collect(c)
     end
     for x in ([cd, 2cd], [Dual{Tag1}(1.0), Dual{Tag1}(2.0)], view([d, 2d, 3d], 1:2))
         c = ForwardDiffExt._components(x)
         @test c isa ForwardDiffExt.DualComponents
-        @test size(c) == (length(flat_components(first(x))), size(x)...)
-        @test vec(collect(c)) == flat_components(x)
+        @test size(c) == (length(components(first(x))), size(x)...)
+        @test vec(collect(c)) == components(x)
     end
 
     # the norm is called with plain time

@@ -463,7 +463,7 @@ _lift_primal_rate(::Type, f₀) = f₀
     g₀ = nothing
     f₀_sc = DiffEqBase.stepcontrol_value(f₀, t)
     if g !== nothing
-        g₀ = 3g(u0, p, t)
+        g₀ = DiffEqBase.stepcontrol_value(3g(u0, p, t), t)
         if DiffEqBase.NAN_CHECK(g₀)
             @SciMLMessage(
                 "First function call for g produced NaNs. Exiting.",
@@ -471,10 +471,9 @@ _lift_primal_rate(::Type, f₀) = f₀
             )
             return tdir * dtmin
         end
-        g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
         d₁ = internalnorm(
             _initdt_scaled.(
-                _initdt_maxnorm.(f₀_sc .+ g₀_sc, f₀_sc .- g₀_sc, internalnorm, t), sk, t
+                _initdt_maxnorm.(f₀_sc .+ g₀, f₀_sc .- g₀, internalnorm, t), sk, t
             ),
             t
         )
@@ -511,9 +510,8 @@ _lift_primal_rate(::Type, f₀) = f₀
     # d₂: fold in diffusion terms when g !== nothing
     f₁_sc = DiffEqBase.stepcontrol_value(f₁, t)
     if g !== nothing
-        g₀_sc = DiffEqBase.stepcontrol_value(g₀, t)
-        g₁_sc = DiffEqBase.stepcontrol_value(3g(u₁, p, t + dt₀_tdir), t)
-        ΔgMax = _initdt_maxnorm.(g₀_sc .- g₁_sc, g₀_sc .+ g₁_sc, internalnorm, t)
+        g₁ = DiffEqBase.stepcontrol_value(3g(u₁, p, t + dt₀_tdir), t)
+        ΔgMax = _initdt_maxnorm.(g₀ .- g₁, g₀ .+ g₁, internalnorm, t)
         d₂ = internalnorm(
             _initdt_scaled.(
                 _initdt_maxnorm.(
