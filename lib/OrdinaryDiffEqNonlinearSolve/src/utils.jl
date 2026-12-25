@@ -1266,7 +1266,12 @@ function build_nlsolver(
             can_reuse_w = !isdae && get_nlstep_data(f) === nothing &&
                 precondition === nothing && !(J isa AbstractSciMLOperator) &&
                 !(W isa WOperator)
-            use_w_reuse = can_reuse_w && takes_stale_jacobian(nlalg.alg)
+            # An iterative linear solver takes products with the current Jacobian instead of `W`,
+            # so there is nothing to share.
+            inner_linsolve = descent_linsolve(_nlalg_with_linsolve(nlalg.alg, alg.linsolve))
+            use_w_reuse = can_reuse_w && takes_stale_jacobian(nlalg.alg) && (
+                inner_linsolve === nothing || NonlinearSolveBase.needs_concrete_A(inner_linsolve)
+            )
             nlf = isdae ? oopdaenlf : oopodenlf
             nlp_params = if isdae
                 (tmp, α, tstep, invγdt, p, uprev, f)
@@ -1282,8 +1287,9 @@ function build_nlsolver(
             # for a static `W`, whose LinearSolve default is GMRES. Its absolute tolerance
             # returns a zero increment near the root, so static systems solve with `\`.
             static_W = use_w_reuse && W_prototype isa StaticArray
-            inner_linsolve = alg.linsolve === nothing && static_W ? (\) : alg.linsolve
-            inner_alg = _nlalg_with_linsolve(nlalg.alg, inner_linsolve)
+            inner_alg = _nlalg_with_linsolve(
+                nlalg.alg, alg.linsolve === nothing && static_W ? (\) : alg.linsolve
+            )
             # Zero tolerances: the integrator owns convergence (see the in-place branch above).
             cache = init(
                 prob, inner_alg; verbose = verbose.nonlinear_verbosity,

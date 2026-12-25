@@ -5,6 +5,7 @@ using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using LinearSolve: KrylovJL_GMRES, LUFactorization
 using NonlinearSolve: NewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
+using StaticArrays: SVector
 using Test
 
 # Van der Pol μ=1e5: the smoothed (W⁻¹-filtered) SDIRK error estimate and the raw
@@ -95,15 +96,21 @@ end
     end
 end
 
-@testset "an unfinished inner Krylov solve does not reach the estimate" begin
-    A = [-2.0 1.0 0.0; 1.0 -3.0 1.0; 0.0 1.0 -40.0]
-    inner = NewtonRaphson(linsolve = KrylovJL_GMRES(itmax = 1))
-    integ = init(
-        ODEProblem((u, p, t) -> A * u, [1.0, 2.0, 3.0], (0.0, 1.0)),
-        TRBDF2(nlsolve = NonlinearSolveAlg(inner)); dt = 0.1, adaptive = false
+# With the current Jacobian Newton can reach a root with a negative second component, which the
+# smoothed estimate of `TRBDF2` does not see. The plain estimate rejects it.
+@testset "GMRES out of place, $name, $(typeof(u0))" for u0 in ([1.0, 0.0, 0.0], SVector(1.0, 0.0, 0.0)),
+    (name, linsolve, inner) in (
+        ("outer", KrylovJL_GMRES(), NewtonRaphson()),
+        ("inner", nothing, NewtonRaphson(linsolve = KrylovJL_GMRES())),
     )
-    step!(integ)
-    nlsolver = integ.cache.nlsolver
-    b = [1.0, 2.0, 3.0]
-    @test OrdinaryDiffEqNonlinearSolve.get_W(nlsolver) \ b ≈ nlsolver.cache.W[] \ b
+
+    function rober(u, p, t)
+        a, b, c = 0.04u[1], 1.0e4 * u[2] * u[3], 3.0e7 * u[2]^2
+        return typeof(u)(SVector(b - a, a - b - c, c))
+    end
+    sol = solve(
+        ODEProblem(rober, u0, (0.0, 1.0e3)), TRBDF2(; linsolve, nlsolve = NonlinearSolveAlg(inner))
+    )
+    @test sol.retcode === ReturnCode.Success
+    @test sol.u[end][1] ≈ 0.33687 rtol = 2.0e-3
 end
