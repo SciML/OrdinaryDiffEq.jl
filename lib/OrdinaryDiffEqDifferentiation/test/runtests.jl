@@ -40,6 +40,7 @@ if TEST_GROUP ∉ ("QA", "Sparse", "ModelingToolkit")
     @time @safetestset "Krylov nf accounting" include("nf_accounting_tests.jl")
     @time @safetestset "Operator Jacobian staleness" include("operator_jac_staleness_tests.jl")
     @time @safetestset "Krylov linear tolerance" include("krylov_linear_tolerance_tests.jl")
+    @time @safetestset "W after a rejection without an error failure" include("rejected_step_w_tests.jl")
 end
 
 # Run sparse tests (separate environment due to ComponentArrays dep conflicts)
