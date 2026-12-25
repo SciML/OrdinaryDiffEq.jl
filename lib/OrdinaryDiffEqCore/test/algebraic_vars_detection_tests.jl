@@ -2,7 +2,7 @@ using Test
 using SparseArrays
 using OrdinaryDiffEqCore: find_algebraic_vars_eqs, get_differential_vars
 using LinearAlgebra
-using SciMLBase: ODEFunction, ODEProblem, init
+using SciMLBase: SciMLBase, ODEFunction, ODEProblem, init, solve
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
 using SciMLOperators: IdentityOperator, ScalarOperator
@@ -157,4 +157,33 @@ Base.Broadcast.broadcastable(v::NoScalarIndexVector) = v.data
     mm = Diagonal(NoScalarIndexVector([1.0, 1.0, 0.0, 0.0]))
     ff = ODEFunction(f!, mass_matrix = mm)
     @test get_differential_vars(ff, u) == Bool[1, 1, 0, 0]
+end
+
+
+# Downstream ODE functions can forward mass_matrix without listing it in
+# propertynames, as in PositiveIntegrators and SciMLSensitivity.
+struct ForwardedODEFunction{F} <: SciMLBase.AbstractODEFunction{false}
+    inner::F
+end
+(f::ForwardedODEFunction)(u, p, t) = f.inner(u, p, t)
+Base.getproperty(f::ForwardedODEFunction, name::Symbol) =
+    name === :inner ? getfield(f, :inner) : getproperty(f.inner, name)
+
+@testset "ODE functions with an unlisted mass matrix" begin
+    rhs(u, p, t) = -u
+    wrapped(M) = ForwardedODEFunction(ODEFunction{false}(rhs; mass_matrix = M))
+    f = wrapped(I)
+    @test !hasproperty(f, :mass_matrix)
+    prob = ODEProblem(f, [1.0, 1.0], (0.0, 0.25))
+    @test prob.f === f
+    for alg in (Tsit5(), Rosenbrock23())
+        sol = solve(prob, alg; reltol = 1.0e-7, abstol = 1.0e-9)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ fill(exp(-0.25), 2) rtol = 1.0e-5
+    end
+    mixed = wrapped(Diagonal([1.0, 0.0]))
+    @test get_differential_vars(mixed, ones(2)) == [true, false]
+    @test_throws "not able to use mass matrices" solve(
+        ODEProblem(mixed, [1.0, 0.0], (0.0, 0.25)), Tsit5()
+    )
 end
