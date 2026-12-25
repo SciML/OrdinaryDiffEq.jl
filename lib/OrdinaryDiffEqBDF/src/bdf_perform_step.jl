@@ -867,6 +867,9 @@ function perform_step!(
     if integrator.derivative_discontinuity
         dtprev = one(dt)
         order = 1
+        cache.dtprev = dtprev
+        cache.order = order
+        cache.prevorder = 1
         cache.nconsteps = 0
         cache.consfailcnt = 0
         for i in eachindex(D)
@@ -1011,6 +1014,9 @@ function perform_step!(
     if integrator.derivative_discontinuity
         dtprev = one(dt)
         order = 1
+        cache.dtprev = dtprev
+        cache.order = order
+        cache.prevorder = 1
         cache.nconsteps = 0
         cache.consfailcnt = 0
         for d in D

@@ -1,4 +1,4 @@
-using OrdinaryDiffEqBDF, SciMLBase, Test
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, SciMLBase, Test
 
 @testset "BDF history after a discontinuity" begin
     for (name, alg) in ("QNDF" => QNDF(), "QNDF2" => QNDF2(), "QBDF" => QBDF(), "QBDF2" => QBDF2()),
@@ -138,6 +138,63 @@ end
             step!(integ2)
             @test first(integ2.u) ≈ u2
             @test first(integ2.cache.D[2]) ≈ d2
+        end
+    end
+end
+
+function qndf_one_attempt!(integ)
+    OrdinaryDiffEqCore.loopheader!(integ)
+    OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
+    OrdinaryDiffEqCore._loopfooter!(integ)
+    return integ
+end
+
+# After a discontinuity the restart must write `cache.order`, `cache.prevorder`
+# and `cache.dtprev`. Otherwise a rejected first post-event attempt restores the
+# pre-event order on the retry, and an accepted restart leaves the old order in
+# the accept controller.
+@testset "QNDF persists order and dtprev across restart attempts" begin
+    for (name, alg) in ("QNDF" => QNDF(), "QBDF" => QBDF()),
+            inplace in (false, true)
+        @testset "$name inplace=$inplace accepted restart" begin
+            f = inplace ? ((du, u, p, t) -> (du .= p[1] .* u .+ p[2]; nothing)) :
+                ((u, p, t) -> p[1] .* u .+ p[2])
+            prob = ODEProblem(f, [1.0], (0.0, 3.0), [1.0, 0.0])
+            integ = init(
+                prob, alg; dt = 1 / 8, dtmax = 1 / 8, adaptive = true,
+                save_everystep = false, abstol = 1.0e-10, reltol = 1.0e-10
+            )
+            while integ.t < 1
+                step!(integ)
+            end
+            @test integ.cache.order > 2
+            integ.u .= 4
+            integ.p .= (0.0, 0.0)
+            derivative_discontinuity!(integ, true)
+            step!(integ)
+            @test integ.u[1] ≈ 4
+            @test integ.cache.order <= 2
+        end
+
+        @testset "$name inplace=$inplace rejected restart" begin
+            f = inplace ? ((du, u, p, t) -> (du .= p .* u; nothing)) :
+                ((u, p, t) -> p .* u)
+            prob = ODEProblem(f, [1.0], (0.0, 10.0), -0.1)
+            integ = init(
+                prob, alg; dt = 0.05, adaptive = true, save_everystep = false,
+                abstol = 1.0e-10, reltol = 1.0e-10
+            )
+            while integ.t < 1
+                step!(integ)
+            end
+            @test integ.cache.order > 1
+            integ.p = -1000.0
+            derivative_discontinuity!(integ, true)
+            qndf_one_attempt!(integ)
+            @test !integ.accept_step
+            @test integ.cache.order == 1
+            @test integ.cache.prevorder == 1
+            @test integ.cache.dtprev == one(integ.dt)
         end
     end
 end
