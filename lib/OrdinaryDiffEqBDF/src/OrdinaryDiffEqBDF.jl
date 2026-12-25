@@ -12,7 +12,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     constvalue, error_constant,
     has_special_newton_error, resumes_dt_after_tstop,
     trivial_limiter!,
-    issplit, qmax_default, gamma_default,
+    issplit, only_diagonal_mass_matrix, qmax_default, gamma_default,
     qsteady_min_default, qsteady_max_default,
     get_current_alg_order, get_current_adaptive_order,
     stepsize_controller!,
@@ -37,7 +37,7 @@ using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
-using LinearAlgebra: mul!, I, Diagonal
+using LinearAlgebra: mul!, I, Diagonal, diag, UniformScaling
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller

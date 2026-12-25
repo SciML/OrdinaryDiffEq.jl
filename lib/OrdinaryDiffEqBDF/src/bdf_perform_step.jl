@@ -183,6 +183,26 @@ function OrdinaryDiffEqCore.commit_step!(integrator, cache::ABDF2Cache)
 end
 
 # SBDF
+#
+# The implicit residual is `dt f1(u) - M z`, so the stage variable lives in
+# `u` units: `z = dt M⁻¹ f1`. History terms built from `f2` therefore need the
+# same inverse. `k₁` stores the unscaled `f2`, and the inverse is applied when
+# those values enter `tmp`. `nothing` means `M === I`.
+
+@inline _sbdf_mmdiv(x, ::Nothing) = x
+@inline _sbdf_mmdiv(x, d) = iszero(d) ? zero(x) : x / d
+
+_sbdf_mmdiag_values(mass_matrix::UniformScaling, u, p, t) = mass_matrix.λ
+_sbdf_mmdiag_values(mass_matrix::AbstractMatrix, u, p, t) = diag(mass_matrix)
+function _sbdf_mmdiag_values(mass_matrix, u, p, t)
+    M = SciMLBase.update_coefficients(mass_matrix, u, p, t)
+    return axes(M) == () ? convert(Number, M) : diag(M)
+end
+
+function _sbdf_mmdiag(mass_matrix, u, p, t)
+    mass_matrix === I && return nothing
+    return _sbdf_mmdiag_values(mass_matrix, u, p, t)
+end
 
 function initialize!(integrator, cache::SBDFConstantCache)
     cache.cnt = 0
@@ -219,22 +239,28 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
     # Only consecutive steps at this spacing, since the last restart, seed the history.
     cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
+    mmd = _sbdf_mmdiag(f.mass_matrix, uprev, p, t)
     if cache.ark
         # Additive Runge-Kutta Method
-        du₂ = f2(uprev + dt * du₁, p, t)
+        du₂ = f2(uprev + dt .* _sbdf_mmdiv.(du₁, mmd), p, t)
         integrator.stats.nf2 += 1
     end
     if cnt == 1
-        tmp = uprev + dt * du₂
+        tmp = uprev + dt .* _sbdf_mmdiv.(du₂, mmd)
     elseif cnt == 2
-        tmp = γ * (2 * uprev - Int64(1) // 2 * uprev2 + dt * (2 * du₂ - k₁))
+        tmp = γ * (
+            2 * uprev - Int64(1) // 2 * uprev2 +
+                dt .* _sbdf_mmdiv.(2 * du₂ - k₁, mmd)
+        )
     elseif cnt == 3
-        tmp = γ *
-            (3 * uprev - Int64(3) // 2 * uprev2 + Int64(1) // 3 * uprev3 + dt * (3 * (du₂ - k₁) + k₂))
+        tmp = γ * (
+            3 * uprev - Int64(3) // 2 * uprev2 + Int64(1) // 3 * uprev3 +
+                dt .* _sbdf_mmdiv.(3 * (du₂ - k₁) + k₂, mmd)
+        )
     else
         tmp = γ * (
             4 * uprev - 3 * uprev2 + Int64(4) // 3 * uprev3 - Int64(1) // 4 * uprev4 +
-                dt * (4 * du₂ - 6 * k₁ + 4 * k₂ - k₃)
+                dt .* _sbdf_mmdiv.(4 * du₂ - 6 * k₁ + 4 * k₂ - k₃, mmd)
         )
     end
     nlsolver.tmp = tmp
@@ -246,7 +272,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
 
     # initial guess
     if alg.extrapolant == :linear
-        z = dt * du₁
+        z = dt .* _sbdf_mmdiv.(du₁, mmd)
     else # :constant
         z = zero(u)
     end
@@ -322,25 +348,29 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     end
     cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
+    mmd = _sbdf_mmdiag(f.mass_matrix, uprev, p, t)
     # Explicit part
     if cache.ark
         # Additive Runge-Kutta Method
-        f2(du₂, uprev + dt * du₁, p, t)
+        @.. broadcast = false u = uprev + dt * _sbdf_mmdiv(du₁, mmd)
+        f2(du₂, u, p, t)
         integrator.stats.nf2 += 1
     end
     if cnt == 1
-        @.. broadcast = false tmp = uprev + dt * du₂
+        @.. broadcast = false tmp = uprev + dt * _sbdf_mmdiv(du₂, mmd)
     elseif cnt == 2
-        @.. broadcast = false tmp = γ * (2 * uprev - 1 // 2 * uprev2 + dt * (2 * du₂ - k₁))
+        @.. broadcast = false tmp = γ * (
+            2 * uprev - 1 // 2 * uprev2 + dt * _sbdf_mmdiv(2 * du₂ - k₁, mmd)
+        )
     elseif cnt == 3
         @.. broadcast = false tmp = γ * (
             3 * uprev - 3 // 2 * uprev2 + 1 // 3 * uprev3 +
-                dt * (3 * (du₂ - k₁) + k₂)
+                dt * _sbdf_mmdiv(3 * (du₂ - k₁) + k₂, mmd)
         )
     else
         @.. broadcast = false tmp = γ * (
             4 * uprev - 3 * uprev2 + 4 // 3 * uprev3 -
-                1 // 4 * uprev4 + dt * (4 * du₂ - 6 * k₁ + 4 * k₂ - k₃)
+                1 // 4 * uprev4 + dt * _sbdf_mmdiv(4 * du₂ - 6 * k₁ + 4 * k₂ - k₃, mmd)
         )
     end
     # Implicit part
@@ -350,7 +380,7 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
 
     # initial guess
     if alg.extrapolant == :linear
-        @.. broadcast = false z = dt * du₁
+        @.. broadcast = false z = dt * _sbdf_mmdiv(du₁, mmd)
     else # :constant
         @.. broadcast = false z = zero(eltype(u))
     end
