@@ -349,6 +349,7 @@ OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!
 OrdinaryDiffEqCore.step_end_time
+OrdinaryDiffEqCore.committed_step
 OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 OrdinaryDiffEqCore.mark_singular_stepfail!

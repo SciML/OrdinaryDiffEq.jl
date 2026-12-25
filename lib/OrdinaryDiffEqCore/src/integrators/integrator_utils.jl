@@ -342,6 +342,21 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
         SciMLBase.report_integrator_failure(integrator, Val(:dt_epsilon))
         return ReturnCode.Singular
     end
+    # Before any step has been attempted or rejected, `accept_step` is still
+    # `false` by initialization. A representable step at or below `eps(t)`
+    # that still advances the clock (e.g. after aligning `dt = dtmax = 1.5 * eps(t)`
+    # down to `1.0 * eps(t)`) has not been forced below epsilon (#4656).
+    if !step_accepted && !integrator.singular_stepfail &&
+            integrator.opts.adaptive && !integrator.opts.force_dtmin &&
+            integrator.iter <= integrator.opts.maxiters &&
+            integrator.stats.naccept == 0 && integrator.stats.nreject == 0 &&
+            integrator.t isa AbstractFloat && integrator.dt isa AbstractFloat &&
+            !isnan(integrator.dt) &&
+            abs(integrator.dt) <= abs(eps(integrator.t)) &&
+            abs(integrator.dt) > abs(integrator.opts.dtmin) &&
+            integrator.t + integrator.dt != integrator.t
+        return ReturnCode.Success
+    end
     code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
     if integrator.singular_stepfail && !step_accepted &&
             code in (ReturnCode.DtLessThanMin, ReturnCode.Unstable, ReturnCode.ConvergenceFailure)
@@ -411,38 +426,103 @@ function _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
     return abs(resumed) > abs(dtnew) ? oftype(dtnew, resumed) : dtnew
 end
 
+# Floating-point tolerance relative to the rounding of `t + dt` and the size of
+# `dt`, so accumulated fixed-step drift still hits the final tstop without
+# snapping a small step across a gap many times larger than `dt` (#4656).
+function _tstop_snap_tol(t, tdir, nominal_dt, tdir_tstop)
+    if t isa AbstractFloat && isfinite(tdir_tstop) && isfinite(t) && isfinite(nominal_dt)
+        tdt = t + tdir * nominal_dt
+        if isfinite(tdt)
+            u = oneunit(t)
+            scale_t = float(max(abs(t), abs(tdt)) / u)
+            scale_dt = float(nominal_dt / u)
+            return 16 * min(eps(scale_t), eps(scale_dt)) * u
+        end
+    end
+    return zero(tdir_tstop - tdir * t)
+end
+
+# Align `dt` to the increment `tend - t` of a representable floating-point
+# endpoint `tend` in direction `tdir`. `tend` never exceeds `dtmax_abs` or
+# crosses `tdir_tstop` when provided; those upper bounds take priority over
+# `dtmin_abs` when no representable endpoint fits in `[dtmin_abs, upper]`.
+# With `allow_round_up = false`, rounding also does not enlarge `|dt|` past its
+# input magnitude (so rejected steps make progress and `dt` is never inflated).
+function _clock_aligned_dt(
+        t, tdir, dt, dtmin_abs, dtmax_abs, tdir_tstop = nothing;
+        allow_round_up::Bool = true
+    )
+    (t isa AbstractFloat && dt isa AbstractFloat && isfinite(t) && isfinite(dt)) || return dt
+    iszero(dt) && return dt
+    tdir_pos = tdir > 0
+    hard_upper = dtmax_abs
+    if tdir_tstop !== nothing && isfinite(tdir_tstop)
+        dist = tdir_tstop - tdir * t
+        if dist >= zero(dist)
+            hard_upper = min(hard_upper, dist)
+        end
+    end
+    round_upper = allow_round_up ? hard_upper : min(hard_upper, abs(dt))
+    mag = min(abs(dt), hard_upper)
+    mag = max(mag, min(dtmin_abs, hard_upper))
+    dt_clamped = tdir * mag
+    tend = t + dt_clamped
+    isfinite(tend) || return dt_clamped
+    if tend != t && (
+            abs(tend - t) > round_upper ||
+                (tdir_tstop !== nothing && isfinite(tdir_tstop) && tdir * tend > tdir_tstop)
+        )
+        tend = tdir_pos ? prevfloat(tend) : nextfloat(tend)
+    end
+    if abs(tend - t) < dtmin_abs
+        cand = tdir_pos ? nextfloat(tend) : prevfloat(tend)
+        if isfinite(cand) && abs(cand - t) <= hard_upper &&
+                (tdir_tstop === nothing || !isfinite(tdir_tstop) || tdir * cand <= tdir_tstop)
+            tend = cand
+        end
+    end
+    return oftype(dt, tend - t)
+end
+
+function _align_non_snapping_dt(integrator, dt, tdir_tstop)
+    t = integrator.t
+    if t isa AbstractFloat && dt isa AbstractFloat && isfinite(t) && isfinite(dt)
+        tend = t + dt
+        if isfinite(tend) && (
+                abs(tend - t) > abs(integrator.opts.dtmax) ||
+                    (isfinite(tdir_tstop) && integrator.tdir * tend > tdir_tstop)
+            )
+            return _clock_aligned_dt(
+                t, integrator.tdir, dt, timedepentdtmin(integrator),
+                abs(integrator.opts.dtmax), tdir_tstop; allow_round_up = false
+            )
+        end
+    end
+    return dt
+end
+
 function modify_dt_for_tstops!(integrator)
     if has_tstop(integrator)
         tdir_t = integrator.tdir * integrator.t
         tdir_tstop = first_tstop(integrator)
         distance_to_tstop = abs(tdir_tstop - tdir_t)
-        # Floating-point tolerance so that a dt whose nominal value matches
-        # distance_to_tstop to within rounding still triggers the tstop
-        # branch.  Without this, accumulated `t + dt + dt + …` can drift
-        # just past the last tstop and produce a spurious micro-step.
-        tstop_tol = if integrator.t isa AbstractFloat && isfinite(tdir_tstop) &&
-                isfinite(integrator.t)
-            100 * eps(
-                float(
-                    max(abs(integrator.t), abs(tdir_tstop)) /
-                        oneunit(integrator.t)
-                )
-            ) * oneunit(integrator.t)
-        else
-            zero(distance_to_tstop)
-        end
+        dtmax_abs = abs(integrator.opts.dtmax)
 
         if integrator.opts.adaptive
             original_dt = abs(integrator.dt)
             integrator.dtpropose = integrator.tdir * original_dt
-            if original_dt + tstop_tol < distance_to_tstop
-                _set_tstop_flag!(integrator, false)
-            else
+            tstop_tol = _tstop_snap_tol(integrator.t, integrator.tdir, original_dt, tdir_tstop)
+            snapping = original_dt + tstop_tol >= distance_to_tstop &&
+                distance_to_tstop <= dtmax_abs
+            if snapping
                 _set_tstop_flag!(
                     integrator, true, integrator.tdir * tdir_tstop
                 )
+            else
+                _set_tstop_flag!(integrator, false)
             end
-            integrator.dt = integrator.tdir * min(original_dt, distance_to_tstop)
+            dt_new = integrator.tdir * min(original_dt, distance_to_tstop)
+            integrator.dt = snapping ? dt_new : _align_non_snapping_dt(integrator, dt_new, tdir_tstop)
         elseif iszero(integrator.dtcache) && integrator.dtchangeable
             integrator.dt = integrator.tdir * distance_to_tstop
             _set_tstop_flag!(
@@ -451,15 +531,19 @@ function modify_dt_for_tstops!(integrator)
         elseif integrator.dtchangeable && !integrator.force_stepfail
             # always try to step! with dtcache, but lower if a tstop
             # however, if force_stepfail then don't set to dtcache, and no tstop worry
-            if abs(integrator.dtcache) + tstop_tol < distance_to_tstop
-                _set_tstop_flag!(integrator, false)
-            else
+            nominal_dt = abs(integrator.dtcache)
+            tstop_tol = _tstop_snap_tol(integrator.t, integrator.tdir, nominal_dt, tdir_tstop)
+            snapping = nominal_dt + tstop_tol >= distance_to_tstop &&
+                distance_to_tstop <= dtmax_abs
+            if snapping
                 _set_tstop_flag!(
                     integrator, true, integrator.tdir * tdir_tstop
                 )
+            else
+                _set_tstop_flag!(integrator, false)
             end
-            integrator.dt = integrator.tdir *
-                min(abs(integrator.dtcache), distance_to_tstop)
+            dt_new = integrator.tdir * min(nominal_dt, distance_to_tstop)
+            integrator.dt = snapping ? dt_new : _align_non_snapping_dt(integrator, dt_new, tdir_tstop)
         else
             _set_tstop_flag!(integrator, false)
         end
@@ -1308,6 +1392,35 @@ function step_end_time(integrator, proposed_time)
     return _get_next_step_tstop(integrator) ? _get_tstop_target(integrator) : proposed_time
 end
 
+"""
+    committed_step(integrator)
+
+Return the time increment that `integrator` will commit if the current step is
+accepted.
+
+When the current step is flagged to snap to a time stop, this is
+`tstop - integrator.t`. Otherwise, for finite floating-point `t` and `dt`, it is
+`fl(t + dt) - t` for a representable endpoint within `[dtmin, dtmax]` that does
+not pass the next time stop (preferring `dtmax` and the time stop when no
+representable endpoint lies inside the interval). For non-floating-point or
+non-finite values, it returns `integrator.dt`.
+"""
+function committed_step(integrator)
+    if _get_next_step_tstop(integrator)
+        return _get_tstop_target(integrator) - integrator.t
+    end
+    t = integrator.t
+    dt = integrator.dt
+    if t isa AbstractFloat && dt isa AbstractFloat && isfinite(t) && isfinite(dt)
+        tdir_tstop = has_tstop(integrator) ? first_tstop(integrator) : nothing
+        return _clock_aligned_dt(
+            t, integrator.tdir, dt, timedepentdtmin(integrator),
+            abs(integrator.opts.dtmax), tdir_tstop
+        )
+    end
+    return dt
+end
+
 function fixed_t_for_tstop_error!(integrator, ttmp)
     tend = step_end_time(integrator, ttmp)
     _set_tstop_flag!(integrator, false)
@@ -1501,15 +1614,19 @@ function calc_dt_propose!(integrator, dtnew)
     else
         dtnew
     end
-    if integrator.opts.adaptive && integrator.t isa AbstractFloat && dtnew isa AbstractFloat
+    if integrator.opts.adaptive && integrator.t isa AbstractFloat && dtnew isa AbstractFloat &&
+            isfinite(integrator.t) && isfinite(dtnew)
         # Use the same interval for the state update and the floating-point clock.
         # Otherwise, rounding t + dt can accumulate a drift in the integrated time.
-        dtnew = integrator.tdir * abs(dtnew)
-        dtnew = (integrator.t + dtnew) - integrator.t
+        integrator.dtpropose = _clock_aligned_dt(
+            integrator.t, integrator.tdir, integrator.tdir * abs(dtnew),
+            timedepentdtmin(integrator), abs(integrator.opts.dtmax)
+        )
+    else
+        dtpropose = integrator.tdir * min(abs(integrator.opts.dtmax), abs(dtnew))
+        dtpropose = integrator.tdir * max(abs(dtpropose), timedepentdtmin(integrator))
+        integrator.dtpropose = dtpropose
     end
-    dtpropose = integrator.tdir * min(abs(integrator.opts.dtmax), abs(dtnew))
-    dtpropose = integrator.tdir * max(abs(dtpropose), timedepentdtmin(integrator))
-    integrator.dtpropose = dtpropose
     return nothing
 end
 
@@ -1555,6 +1672,13 @@ function fix_dt_at_bounds!(integrator)
         integrator.dt = max(integrator.dt, dtmin)
     else
         integrator.dt = min(integrator.dt, -dtmin)
+    end
+    if integrator.opts.adaptive && integrator.t isa AbstractFloat &&
+            integrator.dt isa AbstractFloat && isfinite(integrator.t) && isfinite(integrator.dt)
+        integrator.dt = _clock_aligned_dt(
+            integrator.t, integrator.tdir, integrator.dt,
+            dtmin, abs(integrator.opts.dtmax); allow_round_up = false
+        )
     end
     return nothing
 end
