@@ -51,6 +51,7 @@ run_qa(
                 :not_terminated, :get_u, :get_fu,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
                 :default_krylov_warm_start, :do_newJW, :_dtgamma_prototype,
+                :update_dae_jacobians!, :dae_jacobian2W, :dae_cj,
                 # `@SciMLMessage` reached through OrdinaryDiffEqCore (owner SciMLLogging).
                 Symbol("@SciMLMessage"),
                 # SciMLBase internals (owner of these names but not public).

@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using LinearAlgebra: Diagonal
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
 using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
@@ -22,6 +23,13 @@ scalar(u, p, t) = -50u + u^2 + sin(t)
 inplace(f) = (du, u, p, t) -> (du .= f(u, p, t); nothing)
 vector(f) = (u, p, t) -> Vector(f(u, p, t))
 
+dae_residual(du, u) = [rober(u, nothing, 0)[1:2] .- du[1:2]; sum(u) - 1]
+dae_jacobian(u, cj) = [
+    -0.04 1.0e4u[3] 1.0e4u[2]
+    0.04 (-1.0e4u[3] - 6.0e7u[2]) -1.0e4u[2]
+    1.0 1.0 1.0
+] - cj * Diagonal([1.0, 1.0, 0.0])
+
 const ROBER = (SVector(1.0, 0.0, 0.0), (0.0, 1.0e5))
 const VDP = (SVector(2.0, 0.0), (0.0, 6.3))
 
@@ -31,7 +39,8 @@ function same_work(prob, alg; rtol = 0.1)
     @test SciMLBase.successful_retcode(ref)
     @test SciMLBase.successful_retcode(sol)
     for stat in (:naccept, :njacs, :nw, :nnonliniter)
-        @test getfield(sol.stats, stat) ≈ getfield(ref.stats, stat) rtol = rtol
+        # `atol`: a DAE takes so few Jacobians that one more is over 10%
+        @test getfield(sol.stats, stat) ≈ getfield(ref.stats, stat) rtol = rtol atol = 1
     end
     return nothing
 end
@@ -115,4 +124,42 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-2
     @test sol.stats.naccept < 300
+end
+
+# A DAE builds `W` from a stored `dF/du` and `dF/d(du)`, so a new `dt` needs no new Jacobian.
+@testset "same work as NLNewton: DAE, $name, $(nameof(alg))" for (name, f) in (
+            ("in-place", (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing)),
+            ("out-of-place", (du, u, p, t) -> dae_residual(du, u)),
+            ("SVector", (du, u, p, t) -> SVector{3}(dae_residual(du, u))),
+            (
+                "in-place, user Jacobian", DAEFunction(
+                    (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing);
+                    jac = (J, du, u, p, cj, t) -> (J .= dae_jacobian(u, cj); nothing)
+                ),
+            ),
+        ), alg in (DFBDF, DImplicitEuler)
+
+    u0 = ROBER[1]
+    du0 = SVector(-0.04, 0.04, 0.0)
+    init = name == "SVector" ? (du0, u0) : (Vector(du0), Vector(u0))
+    prob = DAEProblem(f, init..., (0.0, 100.0); differential_vars = [true, true, false])
+    same_work(prob, nlsolve -> alg(; nlsolve))
+end
+
+@testset "DAE with $(inner.name), $name" for (name, f, wrap) in (
+            ("in-place", (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing), Vector),
+            ("out-of-place", (du, u, p, t) -> dae_residual(du, u), Vector),
+            ("SVector", (du, u, p, t) -> SVector{3}(dae_residual(du, u)), identity),
+        ), inner in (TrustRegion(), LevenbergMarquardt())
+
+    prob = DAEProblem(
+        f, wrap(SVector(-0.04, 0.04, 0.0)), wrap(ROBER[1]), (0.0, 100.0);
+        differential_vars = [true, true, false]
+    )
+    ref = solve(prob, DFBDF(); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(
+        prob, DFBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
 end

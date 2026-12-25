@@ -2,7 +2,7 @@ using OrdinaryDiffEqBDF
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using NonlinearSolve: NewtonRaphson
+using NonlinearSolve: DFSane, NewtonRaphson, SimpleNewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
 
@@ -75,4 +75,33 @@ nsa(ad) = NonlinearSolveAlg(NewtonRaphson(; autodiff = ad))
         # converges still integrates the problem, just with `dt` driven to nothing.
         @test 0.25 < sol.stats.naccept / ref.stats.naccept < 4
     end
+end
+
+# An inner solver without an iterator interface solves each stage of the out-of-place residual.
+@testset "SimpleNonlinearSolve inner solver on a DAE, $pname" for (pname, prob) in (
+        ("in-place", prob_iip), ("out-of-place", prob_oop),
+    )
+
+    inner = SimpleNewtonRaphson(autodiff = AutoFiniteDiff())
+    sol = solve(prob, DFBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ uref rtol = 1.0e-3
+end
+
+# The stored Jacobians use the inner solver's backend: this residual cannot take dual numbers.
+@testset "DAE residual for finite differences only, $(iip ? "in-place" : "out-of-place"), $(nameof(ALG))" for iip in (true, false),
+        ALG in (DFBDF, DImplicitEuler)
+
+    f(du::Vector{Float64}, u::Vector{Float64}, p, t) = [du[1] + u[1], u[2] - 2u[1]]
+    f(r, du::Vector{Float64}, u::Vector{Float64}, p, t) = (r .= f(du, u, p, t); nothing)
+    prob = DAEProblem{iip}(f, [-1.0, -2.0], [1.0, 2.0], (0.0, 1.0); differential_vars = [true, false])
+    ref = solve(prob, ALG(autodiff = AutoFiniteDiff()); reltol = 1.0e-6, abstol = 1.0e-8)
+    sol = solve(prob, ALG(nlsolve = NonlinearSolveAlg()); reltol = 1.0e-6, abstol = 1.0e-8)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ exp(-1) * [1.0, 2.0] rtol = 1.0e-2
+    @test sol.stats.naccept ≈ ref.stats.naccept rtol = 0.1
+    @test sol.stats.njacs ≈ ref.stats.njacs atol = 1
+
+    integ = init(prob, ALG(nlsolve = NonlinearSolveAlg(DFSane())))
+    @test integ.cache.nlsolver.cache.W === nothing
 end

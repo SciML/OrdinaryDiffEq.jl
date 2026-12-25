@@ -668,7 +668,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType, adType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, DC, preType, postType, adType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -697,6 +697,8 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     W_γdt::tType
     new_W_γdt_cutoff::tType
     J_t::tType
+    # Separate `dF/du` and `dF/d(du)` of a DAE, `nothing` for an ODE or without `W` reuse.
+    dae_jacobians::DC
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
     # Stage-coordinate adapters around the algorithm's `precondition`/`postcondition`

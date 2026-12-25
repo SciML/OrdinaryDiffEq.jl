@@ -130,13 +130,18 @@ end
     @test nlcache.prob.f.jac_prototype === nlcache.W
 end
 
-@testset "an inner $(nameof(typeof(linsolve))) gets the split W assembled" for linsolve in
-    (LUFactorization(), QRFactorization())
+@testset "an inner $(nameof(typeof(linsolve))) gets the split W assembled, $(dae ? "DAE" : "ODE")" for
+    linsolve in (LUFactorization(), QRFactorization()), dae in (false, true)
 
-    prob = ODEProblem((du, u, p, t) -> (du .= -u .^ 3; nothing), [1.0, 2.0], (0.0, 1.0))
+    u0 = [1.0, 2.0]
+    prob, alg = if dae
+        DAEProblem((r, du, u, p, t) -> (r .= -u .^ 3 .- du; nothing), -u0 .^ 3, u0, (0.0, 1.0)), DFBDF
+    else
+        ODEProblem((du, u, p, t) -> (du .= -u .^ 3; nothing), u0, (0.0, 1.0)), FBDF
+    end
     ref, sol = map((LHLFactorization(), linsolve)) do inner
         nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = inner))
-        solve(prob, FBDF(linsolve = LHLFactorization(); nlsolve); reltol = 1.0e-6, abstol = 1.0e-8)
+        solve(prob, alg(linsolve = LHLFactorization(); nlsolve); reltol = 1.0e-6, abstol = 1.0e-8)
     end
     @test SciMLBase.successful_retcode(sol)
     @test sol.stats.naccept == ref.stats.naccept

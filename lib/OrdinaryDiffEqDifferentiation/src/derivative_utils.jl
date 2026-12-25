@@ -500,6 +500,7 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
+        hasproperty(dae_jac, :jac_alg) && (alg_member = dae_jac.jac_alg)
         du1 = cache.du1
 
         # The colorings are fixed to `J`'s stored pattern, so an automatically detected
@@ -527,7 +528,7 @@ end
 
 OOP variant: compute and return separated DAE Jacobians.
 """
-function calc_J_dae(integrator, cache)
+function calc_J_dae(integrator, cache, autodiff = nothing)
     (; t, uprev, f, p) = integrator
 
     if SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f)
@@ -545,8 +546,8 @@ function calc_J_dae(integrator, cache)
         J_du = J_combined - J_u
     else
         dae_jac = cache.dae_jacobians
-        J_u = jacobian(dae_jac.uf_u, uprev, integrator)
-        J_du = jacobian(dae_jac.uf_du, dae_jac.uf_u.du_fixed, integrator)
+        J_u = jacobian(dae_jac.uf_u, uprev, integrator, autodiff)
+        J_du = jacobian(dae_jac.uf_du, dae_jac.uf_u.du_fixed, integrator, autodiff)
     end
 
     integrator.stats.njacs += 1
@@ -1015,7 +1016,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         lcache.J_t = t
         if isdae
             invγdt = dae_invγdt(nlsolver, integrator)
-            # Update the combined DAE wrapper (still used by NonlinearSolveAlg path)
+            # The combined wrapper only serves `resize!`, which colors a sparse `J` with it.
             if lcache.uf !== nothing
                 lcache.uf.α = nlsolver.α
                 lcache.uf.invγdt = invγdt
@@ -1298,6 +1299,24 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
     return dT, W
 end
 
+# Take fresh out-of-place `J_u` and `J_du` at the start of the step.
+function update_dae_jacobians!(nlsolver, integrator, autodiff = nothing)
+    lcache = nlsolver.cache
+    invγdt = dae_invγdt(nlsolver, integrator)
+    (; uf_u, uf_du) = lcache.dae_jacobians
+    if uf_u !== nothing
+        uf_u.du_fixed = @. nlsolver.tmp * invγdt
+        uf_u.p = integrator.p
+        uf_u.t = integrator.t
+        uf_du.u_fixed = @. integrator.uprev
+        uf_du.p = integrator.p
+        uf_du.t = integrator.t
+    end
+    lcache.J, J_du = calc_J_dae(integrator, lcache, autodiff)
+    lcache.dae_jacobians = typeof(lcache.dae_jacobians)(J_du, uf_u, uf_du)
+    return nothing
+end
+
 # update W matrix (only used in Newton method)
 """
     update_W!(integrator, cache, dtgamma, repeat_step, newJW = nothing)
@@ -1343,36 +1362,7 @@ function update_W!(
         new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
         lcache = nlsolver.cache
         if isdae
-            if new_jac
-                invγdt = dae_invγdt(nlsolver, integrator)
-                # Update combined DAE wrapper
-                if lcache.uf !== nothing
-                    lcache.uf.α = nlsolver.α
-                    lcache.uf.invγdt = invγdt
-                    lcache.uf.tmp = @. nlsolver.tmp
-                    lcache.uf.uprev = @. integrator.uprev
-                end
-                # Update separated wrappers and compute J_u, J_du
-                dae_jac = lcache.dae_jacobians
-                if dae_jac !== nothing
-                    du_pred = @. nlsolver.tmp * invγdt
-                    if dae_jac.uf_u !== nothing
-                        dae_jac.uf_u.du_fixed = du_pred
-                        dae_jac.uf_u.p = integrator.p
-                        dae_jac.uf_u.t = integrator.t
-                    end
-                    if dae_jac.uf_du !== nothing
-                        dae_jac.uf_du.u_fixed = @. integrator.uprev
-                        dae_jac.uf_du.p = integrator.p
-                        dae_jac.uf_du.t = integrator.t
-                    end
-                    J_u, J_du = calc_J_dae(integrator, lcache)
-                    lcache.J = J_u
-                    lcache.dae_jacobians = typeof(dae_jac)(
-                        J_du, dae_jac.uf_u, dae_jac.uf_du
-                    )
-                end
-            end
+            new_jac && update_dae_jacobians!(nlsolver, integrator)
             if new_W
                 dae_jac = lcache.dae_jacobians
                 if dae_jac !== nothing
@@ -1748,11 +1738,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
     if isdefined(cache, :dae_jacobians) && cache.dae_jacobians !== nothing
         dae_jac = cache.dae_jacobians
         if dae_jac.J_du !== nothing
-            cache.dae_jacobians = typeof(dae_jac)(
-                similar(dae_jac.J_du, i, i),
-                dae_jac.uf_u, dae_jac.uf_du,
-                dae_jac.jac_config_u, dae_jac.jac_config_du
-            )
+            cache.dae_jacobians = SciMLBase.@set dae_jac.J_du = similar(dae_jac.J_du, i, i)
         end
     end
 
