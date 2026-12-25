@@ -20,21 +20,23 @@ const _FAMILY_TAGS = Set(
     [
         :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
         :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
+        :euler_maruyama, :implicit_sde, :milstein, :partitioned, :rk, :rkn, :rosenbrock,
+        :sdc, :sdirk, :sra, :sri, :srock, :ssprk, :stabilized,
+        :stabilized_rk, :symplectic, :taylor, :weak_srk,
     ]
 )
 const _TRAIT_TAGS = Set(
     [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
+        :adaptive, :composite, :diagonal_only, :explicit, :fixed_step, :implicit, :split, :variable_order,
     ]
 )
 const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
+const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :odeinterface, :ordinarydiffeq, :stochasticdiffeq, :sundials])
 const _VARIANT_TAGS = Set(
     [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint, :mass_matrix,
-        :matrix_free, :simd, :sparse, :static, :timeseries,
+        :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
+        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
+        :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )
 const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
@@ -63,6 +65,14 @@ function tag_kind(::Val{tag}) where {tag}
 end
 
 function _known_alg_order(alg)
+    if nameof(typeof(alg)) === :ARKODE && hasfield(typeof(alg), :order)
+        has_etable = hasfield(typeof(alg), :etable) && getfield(alg, :etable) !== nothing
+        has_itable = hasfield(typeof(alg), :itable) && getfield(alg, :itable) !== nothing
+        if !has_etable && !has_itable
+            ord = getfield(alg, :order)
+            ord isa Integer && ord > 0 && return ord
+        end
+    end
     applicable(SciMLBase.alg_order, alg) || return nothing
     try
         return SciMLBase.alg_order(alg)
@@ -102,6 +112,16 @@ end
 
 function _combined_tags(alg, tags, include_auto_tags)
     combined = include_auto_tags ? auto_tags(alg) : Symbol[]
+    if include_auto_tags && !isempty(tags)
+        if :explicit in tags
+            filter!(t -> t !== :implicit, combined)
+        elseif :implicit in tags
+            filter!(t -> t !== :explicit, combined)
+        end
+        if any(t -> startswith(string(t), "order_"), tags)
+            filter!(t -> !startswith(string(t), "order_"), combined)
+        end
+    end
     append!(combined, tags)
     return unique!(combined)
 end
@@ -319,6 +339,7 @@ Base.lastindex(shoot::ShootoutSet) = lastindex(shoot.shootouts)
     WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, tags = Symbol[], auto_tags = true,
         timeout = nothing, kwargs...
     )
@@ -331,7 +352,9 @@ inputs for plotting a work-precision diagram.
 Use `appxsol` as a numerical reference when the problem has no analytic solution.
 `tags` attaches metadata symbols used by [`filter_by_tags`](@ref) and the plot recipe.
 They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
-`timeout` gives a per-tolerance wall-clock budget in seconds; see
+`error_estimates` requests multiple error metrics from one solve (for example
+`[:final, :l2, :L2]`), deriving default `timeseries_errors` and `dense_errors` flags when
+not explicitly provided. `timeout` gives a per-tolerance wall-clock budget in seconds; see
 [`WorkPrecisionSet`](@ref). Additional keyword arguments are forwarded to `solve`.
 """
 mutable struct WorkPrecision
@@ -418,6 +441,7 @@ _needs_dense(error_estimates) = any(e -> e ∈ DENSE_ERRORS, error_estimates)
 function WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -440,8 +464,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -547,6 +572,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -558,6 +587,7 @@ end
 function WorkPrecision(
         prob::AbstractBVProblem, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -580,8 +610,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -687,6 +718,10 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
         prob, abstols, reltols, _dicts_to_structarray(errors),
         times, dts, stats, name, error_estimate, N,
@@ -697,7 +732,7 @@ end
 # Work precision information for a nonlinear problem.
 function WorkPrecision(
         prob::NonlinearProblem, alg, abstols, reltols, dts = nothing; name = nothing,
-        appxsol = nothing, error_estimate = :l2, numruns = 20, seconds = 2,
+        appxsol = nothing, error_estimate = :l2, error_estimates = nothing, numruns = 20, seconds = 2,
         timeout = nothing, tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true,
         kwargs...
     )
@@ -796,6 +831,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,
@@ -809,6 +845,8 @@ function WorkPrecisionSet(
         nothing, active
     )
 end
+
+_dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
 
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
@@ -850,7 +888,7 @@ function _calculate_error!(
     sol = solve(
         _prob, setups[1][:alg];
         kwargs..., filtered_setup..., abstol = _abstols[1],
-        reltol = _reltols[1], dt = _dts[1],
+        reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
     )
@@ -864,7 +902,7 @@ function _calculate_error!(
         sol = solve(
             _prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[j],
-            reltol = _reltols[j], dt = _dts[j],
+            reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
         )
@@ -950,7 +988,7 @@ function WorkPrecisionSet(
         _sol = solve(
             prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[k][1],
-            reltol = _reltols[k][1], dt = _dts[k][1],
+            reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
         )
@@ -963,7 +1001,7 @@ function WorkPrecisionSet(
                     prob, setups[k][:alg];
                     kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
-                    reltol = _reltols[k][j], dt = _dts[k][j],
+                    reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false
                 )
@@ -995,6 +1033,21 @@ function WorkPrecisionSet(
         numruns_error,
         error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
     )
+end
+
+function _ensemble_weak_final_error(samples, expected_value)
+    if any(
+            s -> s isa SciMLBase.AbstractSciMLSolution &&
+                !SciMLBase.successful_retcode(s),
+            samples,
+        )
+        return NaN
+    end
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
 end
 
 function WorkPrecisionSet(
@@ -1034,7 +1087,7 @@ function WorkPrecisionSet(
                 filtered_setup...,
                 abstol = _abstols[k][j],
                 reltol = _reltols[k][j],
-                dt = _dts[k][j],
+                _dt_kwargs(setups[k], _dts[k], j)...,
                 timeseries_errors = false,
                 dense_errors = false,
                 trajectories = Int(trajectories), kwargs...
@@ -1049,12 +1102,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -1103,7 +1151,7 @@ function WorkPrecisionSet(
             filtered_setup...,
             abstol = _abstols[k][1],
             reltol = _reltols[k][1],
-            dt = _dts[k][1],
+            _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false,
             trajectories = Int(trajectories), kwargs...
@@ -1118,7 +1166,7 @@ function WorkPrecisionSet(
                     filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j],
-                    dt = _dts[k][j],
+                    _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false,
                     trajectories = Int(trajectories),
@@ -1183,6 +1231,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,
@@ -1399,7 +1448,7 @@ function _wp_points(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = 
     errs = getproperty(wp.errors, metric)
     pts = [
         (log10(e), log10(t)) for (e, t) in zip(errs, wp.times)
-            if !isnan(e) && !isnan(t) && e > 0 && t > 0
+            if isfinite(e) && isfinite(t) && e > 0 && t > 0
     ]
     return sort!(pts; by = first)
 end
@@ -1415,7 +1464,7 @@ end
     wp_area(wp::WorkPrecision) -> Float64
 
 Trapezoidal area under the log₁₀(time)-vs-log₁₀(error) curve of `wp`, using the
-tolerances that produced a usable (positive, non-`NaN`) error and time. Lower is
+tolerances that produced a usable (positive, finite) error and time. Lower is
 better. Returns `Inf` when fewer than two such points exist.
 
 The area grows with the width of the error range covered, so it only compares methods
@@ -1427,15 +1476,31 @@ function wp_area(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = not
     return _trapezoid(pts)
 end
 
-# Rank key: most usable tolerance points first, then lowest mean log10 time across the
-# error range covered. Ranking on the mean rather than the raw area keeps methods that
-# reach a wider range of accuracies from being penalized for it.
+# Public `:area` rank key: most usable tolerance points first, then lowest mean log10 time
+# across the error range covered. Ranking on the mean rather than the raw area keeps methods
+# that reach a wider range of accuracies from being penalized for it.
 function _wp_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
     pts = _wp_points(wp; error_estimate)
     length(pts) < 2 && return (-length(pts), Inf)
     span = pts[end][1] - pts[1][1]
     span == 0 && return (-length(pts), mean(p[2] for p in pts))
     return (-length(pts), _trapezoid(pts) / span)
+end
+
+# Report comparison rank key: separates degenerate (0 valid points), single-point (1 valid
+# point), and multi-point curves. Among multi-point curves, penalizes missing tolerances
+# smoothly using `length(wp.times)` (not `wp.N`, which counts setups for stochastic/ensemble
+# benchmarks) so one failed loose tolerance does not let a much slower solver win.
+function _wp_report_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    pts = _wp_points(wp; error_estimate)
+    npts = length(pts)
+    npts == 0 && return (2, Inf)
+    npts == 1 && return (1, pts[1][2])
+    span = pts[end][1] - pts[1][1]
+    mean_log_time = span == 0 ? mean(p[2] for p in pts) : _trapezoid(pts) / span
+    attempted = max(length(wp.times), npts, 1)
+    missing_frac = (attempted - npts) / attempted
+    return (0, mean_log_time + 0.5 * missing_frac)
 end
 
 function _best_indices(
@@ -1498,6 +1563,89 @@ function _best_family_indices(
     indices = Int[]
     for tag in family_tags
         append!(indices, _best_indices(wp_set, tag, n, metric; error_estimate))
+    end
+    return sort!(unique!(indices))
+end
+
+function _valid_nonnegative_count(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    metric = something(error_estimate, Symbol(wp.error_estimate))
+    metric in propertynames(wp.errors) || throw(
+        ArgumentError(
+            "Error estimate :$metric is not available in WorkPrecision $(wp.name); " *
+                "available estimates: $(propertynames(wp.errors))"
+        )
+    )
+    errs = getproperty(wp.errors, metric)
+    n = min(length(errs), length(wp.times), length(wp.abstols), length(wp.reltols))
+    count = 0
+    for j in 1:n
+        e = Float64(errs[j])
+        t = Float64(wp.times[j])
+        if isfinite(e) && e >= 0 && isfinite(t) && t > 0
+            count += 1
+        end
+    end
+    return count
+end
+
+function _pareto_eligibility_tier(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
+    n = _valid_nonnegative_count(wp; error_estimate)
+    return n >= 2 ? 0 : (n == 1 ? 1 : 2)
+end
+
+function _best_report_indices(
+        wp_set::WorkPrecisionSet, tag::Symbol, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    candidates = findall(wp -> tag in wp.tags, wp_set.wps)
+    isempty(candidates) && return candidates
+    perm = sortperm([_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates])
+    return candidates[perm[1:min(n, length(perm))]]
+end
+
+function _best_report_family_indices(
+        wp_set::WorkPrecisionSet, family_tags, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    indices = Int[]
+    for tag in family_tags
+        append!(indices, _best_report_indices(wp_set, tag, n; error_estimate))
+    end
+    return sort!(unique!(indices))
+end
+
+function _best_report_pareto_indices(
+        wp_set::WorkPrecisionSet, tag::Symbol, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    candidates = findall(wp -> tag in wp.tags, wp_set.wps)
+    isempty(candidates) && return candidates
+    tiers = [_pareto_eligibility_tier(wp_set.wps[i]; error_estimate) for i in candidates]
+    multi_local = findall(==(0), tiers)
+    seen = Dict{Int, Set{Tuple{Float64, Float64}}}()
+    if !isempty(multi_local)
+        multi_sub = _subset_wps(wp_set, candidates[multi_local]; error_estimate)
+        for pt in pareto_frontier(multi_sub; error_estimate, rtol = 0.0)
+            key = multi_local[pt.index]
+            push!(get!(seen, key, Set{Tuple{Float64, Float64}}()), (pt.error, pt.time))
+        end
+    end
+    ranks = [_wp_report_rank(wp_set.wps[i]; error_estimate) for i in candidates]
+    keys_for_sort = [
+        (tiers[idx], -(haskey(seen, idx) ? length(seen[idx]) : 0), ranks[idx][2], idx)
+            for idx in eachindex(candidates)
+    ]
+    perm = sortperm(keys_for_sort)
+    return candidates[perm[1:min(n, length(perm))]]
+end
+
+function _best_report_pareto_family_indices(
+        wp_set::WorkPrecisionSet, family_tags, n::Int;
+        error_estimate::Union{Nothing, Symbol} = nothing
+    )
+    indices = Int[]
+    for tag in family_tags
+        append!(indices, _best_report_pareto_indices(wp_set, tag, n; error_estimate))
     end
     return sort!(unique!(indices))
 end
