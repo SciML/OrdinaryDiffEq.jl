@@ -216,15 +216,9 @@ function promote_tspan(
 end
 _precludes_dual(::Type{T}) where {T} = T === Union{} || (isconcretetype(T) && !(T <: ForwardDiff.Dual))
 
-function promote_tspan_tstops(tspan::Tuple, tstops::Number, kwargs)
-    return promote_tspan_tstops(tspan, (tstops,), kwargs)
-end
-function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple}, kwargs)
+function _promote_tspan_from_tstops(tspan::Tuple, tspan_promoted::Tuple, tstops)
     _precludes_dual(eltype(tstops)) && return tspan
-    any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
-    # Only stops that `initialize_tstops` keeps (strictly inside the `dt`-promoted
-    # span the integrator sees) set the time type.
-    t0, tf = _promote_tspan(tspan, kwargs)
+    t0, tf = tspan_promoted
     tdir = sign(tf - t0)
     Tdual = Union{}
     for t in tstops
@@ -235,6 +229,28 @@ function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple},
     Tdual === Union{} && return tspan
     T = promote_type(Tdual, typeof(t0), typeof(tf))
     return (convert(T, t0), convert(T, tf))
+end
+
+function promote_tspan_tstops(tspan::Tuple, tstops::Number, kwargs)
+    return promote_tspan_tstops(tspan, (tstops,), kwargs)
+end
+function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple}, kwargs)
+    _precludes_dual(eltype(tstops)) && return tspan
+    any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
+    # Only stops that `initialize_tstops` keeps (strictly inside the `dt`-promoted
+    # span the integrator sees) set the time type.
+    return _promote_tspan_from_tstops(tspan, _promote_tspan(tspan, kwargs), tstops)
+end
+function promote_tspan_tstops(
+        tspan::Tuple, tstops::Union{AbstractArray, Tuple, Number}, kwargs, p
+    )
+    return promote_tspan_tstops(tspan, tstops, kwargs)
+end
+promote_tspan_tstops(tspan::Tuple, ::Nothing, kwargs, p) = tspan
+function promote_tspan_tstops(tspan::Tuple, tstops, kwargs, p)
+    any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
+    tspan_promoted = _promote_tspan(tspan, kwargs)
+    return _promote_tspan_from_tstops(tspan, tspan_promoted, tstops(p, tspan_promoted))
 end
 # Copy of the other prob2dtmin dispatch, just for optionality
 function prob2dtmin(tspan, ::ForwardDiff.Dual, use_end_time)

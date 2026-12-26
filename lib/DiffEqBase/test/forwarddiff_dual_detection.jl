@@ -421,6 +421,39 @@ u = ForwardDiff.Dual.(val, par)
     (1 // 10, 1 // 1), [ForwardDiff.Dual(0.5, 1.0)], (; dt = 0.01)
 ) === (ForwardDiff.Dual(0.1, 0.0), ForwardDiff.Dual(1.0, 0.0))
 
+# callable promote_tspan_tstops
+@test (@inferred DiffEqBase.promote_tspan_tstops((0.0f0, 1.0f0), nothing, (;), nothing)) ===
+    (0.0f0, 1.0f0)
+@test (@inferred DiffEqBase.promote_tspan_tstops((0.0f0, 1.0f0), [0.5], (;), nothing)) ===
+    (0.0f0, 1.0f0)
+@test (@inferred DiffEqBase.promote_tspan_tstops((0.0f0, 1.0f0), (p, ts) -> [p], (;), 0.5)) ===
+    (0.0f0, 1.0f0)
+@test DiffEqBase.promote_tspan_tstops(
+    (0.0, 1.0), (p, ts) -> [p], (;), ForwardDiff.Dual(0.5, 1.0)
+) === (ForwardDiff.Dual(0.0, 0.0), ForwardDiff.Dual(1.0, 0.0))
+@test DiffEqBase.promote_tspan_tstops(
+    (0.0, 1.0), (p, ts) -> (x for x in (p,)), (;), ForwardDiff.Dual(0.5, 1.0)
+) === (ForwardDiff.Dual(0.0, 0.0), ForwardDiff.Dual(1.0, 0.0))
+@test DiffEqBase.promote_tspan_tstops(
+    (0.0, 1.0), (p, ts) -> p, (;), ForwardDiff.Dual(0.5, 1.0)
+) === (ForwardDiff.Dual(0.0, 0.0), ForwardDiff.Dual(1.0, 0.0))
+@test DiffEqBase.promote_tspan_tstops(
+    (1 // 10, 1 // 1), (p, ts) -> [p], (; dt = 0.01), ForwardDiff.Dual(0.1, 0.0)
+) === (1 // 10, 1 // 1)
+let seen = Ref{Any}(nothing)
+    f = (p, ts) -> (seen[] = ts; [p])
+    @test DiffEqBase.promote_tspan_tstops(
+        (1 // 10, 1 // 1), f, (; dt = 0.01), ForwardDiff.Dual(0.5, 1.0)
+    ) === (ForwardDiff.Dual(0.1, 0.0), ForwardDiff.Dual(1.0, 0.0))
+    @test seen[] === (0.1, 1.0)
+end
+let called = Ref(false)
+    f = (p, ts) -> (called[] = true; [0.5])
+    dtspan = (ForwardDiff.Dual(0.0, 0.0), ForwardDiff.Dual(1.0, 0.0))
+    @test DiffEqBase.promote_tspan_tstops(dtspan, f, (;), nothing) === dtspan
+    @test !called[]
+end
+
 # An out-of-place `FunctionWrapperSpecialize` problem whose argument types have no
 # precompiled wrapper signature raises the dedicated error, not an `UndefVarError`.
 @test_throws DiffEqBase.NoRecompileArgumentError ODEProblem{
