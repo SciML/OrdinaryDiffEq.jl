@@ -204,6 +204,43 @@ function initialize!(
     return
 end
 
+function OrdinaryDiffEqCore.reset_fsal!(
+        integrator,
+        cache::Union{
+            SymplecticGenericCache, VelocityVerletCache,
+            VerletLeapfrogCache, LeapfrogDriftKickDriftCache,
+        }
+    )
+    du, u = integrator.u.x
+    integrator.f.f1(integrator.fsallast.x[1], du, u, integrator.p, integrator.t)
+    verify_f2(
+        integrator.f.f2, integrator.fsallast.x[2], du, u, integrator.p,
+        integrator.t, integrator, cache
+    )
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.stats.nf2 += 1
+    return nothing
+end
+
+function OrdinaryDiffEqCore.reset_fsal!(
+        integrator,
+        cache::Union{
+            SymplecticTableau, VelocityVerletConstantCache,
+            VerletLeapfrogConstantCache, LeapfrogDriftKickDriftConstantCache,
+        }
+    )
+    du, u = integrator.u.x
+    kdu = integrator.f.f1(du, u, integrator.p, integrator.t)
+    ku = verify_f2(
+        integrator.f.f2, du, u, integrator.p, integrator.t, integrator, cache
+    )
+    integrator.fsallast = ArrayPartition((kdu, ku))
+    integrator.fsalfirst = integrator.fsallast
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.stats.nf2 += 1
+    return nothing
+end
+
 @muladd function perform_step!(
         integrator, cache::VelocityVerletConstantCache,
         repeat_step = false
