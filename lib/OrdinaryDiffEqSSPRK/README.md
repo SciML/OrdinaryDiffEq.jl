@@ -12,6 +12,7 @@ While completely independent and usable on its own, users wanting the full ODE s
 ## Solvers
 
 - `SSPRK22`
+- `SSPRK32`
 - `SSPRK33`
 - `SSPRK43`
 - `SSPRK53`
