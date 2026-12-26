@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
+using OrdinaryDiffEq, Test, Unitful, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqFunctionMap: FunctionMap
 using OrdinaryDiffEqLowStorageRK: CarpenterKennedy2N54
@@ -578,4 +578,25 @@ end
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u == [healthy, recovered, recovered]
     end
+end
+
+@testset "resize! with mixed-unit states" begin
+    f!(du, u, p, t) = (
+        for j in eachindex(u)
+            du[j] = -u[j] / 1.0u"s"
+        end; nothing
+    )
+    integ = init(
+        ODEProblem(f!, Quantity{Float64}[1.0u"m", 2.0u"kg"], (0.0u"s", 1.0u"s")),
+        Tsit5(); dt = 0.125u"s", adaptive = false
+    )
+    step!(integ)
+    resize!(integ, 3)
+    integ.u[3] = 1.0u"m"
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u[1] ≈ 1.0u"m" * exp(-1.0) rtol = 1.0e-3
+    @test integ.u[2] ≈ 2.0u"kg" * exp(-1.0) rtol = 1.0e-3
+    @test integ.u[3] ≈ 1.0u"m" * exp(-0.875) rtol = 1.0e-3
 end

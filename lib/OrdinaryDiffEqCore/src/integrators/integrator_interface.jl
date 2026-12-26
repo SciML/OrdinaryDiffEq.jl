@@ -360,31 +360,20 @@ function SciMLBase.add_saveat!(integrator::ODEIntegrator, t)
 end
 
 function resize!(integrator::ODEIntegrator, i::Int)
-    (; cache) = integrator
-    grown = i - length(integrator.u)
+    (; u, cache) = integrator
+    grown = i - length(u)
 
-    foreach_unique_state_buffer(c -> resize!(c, i), integrator)
+    foreach_unique_state_buffer(integrator) do c
+        resize!(c, i)
+        # Error estimates read the previous states, so their new entries cannot stay undefined.
+        if grown > 0 && c !== u && c isa AbstractVector{<:Number} && isconcretetype(eltype(c))
+            c[(end - grown + 1):end] .= zero(eltype(c))
+        end
+    end
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
-    resize_non_user_cache!(integrator, cache, i)
-    grown > 0 && clear_grown_history!(integrator, grown)
-    return nothing
-end
-
-# Error estimates read the previous states, and `resize!` leaves the new entries of those
-# undefined.
-function clear_grown_history!(integrator, grown)
-    (; u, uprev, uprev2, cache) = integrator
-    u isa AbstractVector{<:Number} || return nothing
-    r = (lastindex(u) - grown + 1):lastindex(u)
-    for v in (uprev, uprev2)
-        # A solver that does not read the previous state can share its array with `u`.
-        v === u || (v[r] .= zero(eltype(v)))
-    end
-    # An out-of-place cache holds earlier states themselves, which `resize!` does not touch.
-    is_constant_cache(cache) || set_added_step_history!(cache, r, zero(eltype(u)))
-    return nothing
+    return resize_non_user_cache!(integrator, cache, i)
 end
 
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
