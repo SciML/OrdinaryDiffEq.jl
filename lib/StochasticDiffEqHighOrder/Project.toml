@@ -26,13 +26,13 @@ DiffEqBase = {path = "../DiffEqBase"}
 
 [compat]
 SciMLTesting = "2.8"
-DiffEqBase = "7"
-DiffEqNoiseProcess = "5.30.0"
+DiffEqBase = "7.5"
+DiffEqNoiseProcess = "5.32"
 LinearAlgebra = "1.10"
 MuladdMacro = "0.2.4"
-OrdinaryDiffEqCore = "4"
+OrdinaryDiffEqCore = "4.22"
 Pkg = "1"
-RecursiveArrayTools = "4.2.0"
+RecursiveArrayTools = "4.3"
 Reexport = "1.2.2"
 SciMLBase = "3.39"
 StaticArrays = "1.9.18"
