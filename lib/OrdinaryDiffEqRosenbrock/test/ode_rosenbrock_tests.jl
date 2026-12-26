@@ -980,9 +980,40 @@ end
                 Rosenbrock23(; linsolve = LinearSolve.LUFactorization()),
                 Rodas4(; linsolve = LinearSolve.LUFactorization()),
                 Rodas5P(; linsolve = LinearSolve.LUFactorization()),
+                Tsit5DA(),
             ),
             kw in ((;), (; adaptive = false, dt = 0.1))
         sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
         @test sol.retcode === ReturnCode.Singular
     end
+
+    # Verify in-place Tsit5DA restores u, sets singular/stepfail flags, and handles repeat_step
+    integ_sing = init(prob_iip, Tsit5DA(); initializealg = SciMLBase.NoInit(), dt = 0.1)
+    integ_sing.u .= [99.0, -99.0]
+    OrdinaryDiffEqCore.perform_step!(integ_sing, integ_sing.cache, false)
+    @test integ_sing.singular_stepfail
+    @test integ_sing.force_stepfail
+    @test integ_sing.u == integ_sing.uprev
+
+    OrdinaryDiffEqCore.clear_singular_stepfail!(integ_sing)
+    integ_sing.force_stepfail = false
+    integ_sing.u .= [42.0, -42.0]
+    OrdinaryDiffEqCore.perform_step!(integ_sing, integ_sing.cache, true)
+    @test integ_sing.singular_stepfail
+    @test integ_sing.force_stepfail
+    @test integ_sing.u == integ_sing.uprev
+
+    # Nonsingular index-1 DAE: y' = -y, 0 = z - 2y => y(t) = exp(-t), z(t) = 2exp(-t)
+    dae_iip!(du, u, p, t) = (du[1] = -u[1]; du[2] = u[2] - 2u[1]; nothing)
+    prob_dae = ODEProblem(ODEFunction{true}(dae_iip!; mass_matrix = M_sing), [1.0, 2.0], (0.0, 1.0))
+    sol_dae = solve(prob_dae, Tsit5DA(); abstol = 1.0e-8, reltol = 1.0e-8)
+    @test SciMLBase.successful_retcode(sol_dae)
+    @test sol_dae.u[end] ≈ [exp(-1.0), 2 * exp(-1.0)] rtol = 1.0e-6
+
+    integ_dae = init(prob_dae, Tsit5DA(); dt = 0.1, adaptive = false)
+    OrdinaryDiffEqCore.perform_step!(integ_dae, integ_dae.cache, false)
+    u_first = copy(integ_dae.u)
+    OrdinaryDiffEqCore.perform_step!(integ_dae, integ_dae.cache, true)
+    @test !integ_dae.force_stepfail
+    @test integ_dae.u ≈ u_first
 end
