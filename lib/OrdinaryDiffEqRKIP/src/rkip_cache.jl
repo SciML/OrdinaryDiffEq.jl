@@ -101,5 +101,6 @@ end
         cache.cached[step_index] |= (action == :cache) # set the flag that we have already cached exp(Â*c_i*dt) for this dt
     end
 
-    return cache.last_step = dt
+    cache.last_step = dt
+    return
 end

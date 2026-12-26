@@ -15,7 +15,8 @@ end
 
 affect! = nothing
 function affect_neg!(integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 # Continuous callback

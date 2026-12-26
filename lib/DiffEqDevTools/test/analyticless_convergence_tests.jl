@@ -22,10 +22,12 @@ end
 @test abs(sim2.𝒪est[:final] - 9) < 0.2
 
 function f2(du, u, p, t)
-    return du .= 1.01u
+    du .= 1.01u
+    return
 end
 function g2(du, u, p, t)
-    return du .= 1.01u
+    du .= 1.01u
+    return
 end
 prob = SDEProblem(f2, g2, [1.0; 1.0], (0.0, 1.0))
 
@@ -98,11 +100,13 @@ sim = test_convergence(
 
 function hayes_modelf(du, u, h, p, t)
     τ, a, b, c, α, β, γ = p
-    return du .= a .* u .+ b .* h(p, t - τ) .+ c
+    du .= a .* u .+ b .* h(p, t - τ) .+ c
+    return
 end
 function hayes_modelg(du, u, h, p, t)
     τ, a, b, c, α, β, γ = p
-    return du .= α .* u .+ β .* h(p, t - τ) .+ γ
+    du .= α .* u .+ β .* h(p, t - τ) .+ γ
+    return
 end
 h(p, t) = (ones(1) .+ t);
 tspan = (0.0, 10.0)
