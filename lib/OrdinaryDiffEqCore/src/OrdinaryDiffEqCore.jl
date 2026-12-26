@@ -449,7 +449,7 @@ include("precompilation_setup.jl")
             :OrdinaryDiffEqPartitionedAlgorithm, :OrdinaryDiffEqRosenbrockAdaptiveAlgorithm, :OrdinaryDiffEqRosenbrockAlgorithm, :PartitionedAlgorithm, :perform_step!, :step_end_time, :PIController,
             :PIDController, :PolyesterThreads, :post_newton_controller!, :PredictiveController,
             :qmax_default, :qmin_default, :reinit_controller!, :resize_J_W!, :resize_nlsolver!, :restore_controller!,
-            :RosenbrockAlgorithm, :save_discrete_state!, :Sequential, :set_EEst!, :set_new_W!, :setup_controller_cache, :set_W_γdt!,
+            :RosenbrockAlgorithm, :save_discrete_start!, :save_discrete_state!, :Sequential, :set_EEst!, :set_new_W!, :setup_controller_cache, :set_W_γdt!,
             :SlowConvergence, :snapshot_controller, :step_accept_controller!, :step_reject_controller!, :stepsize_controller!, :StochasticDiffEqAdaptiveAlgorithm, :StochasticDiffEqAlgorithm,
             :StochasticDiffEqCompositeAlgorithm, :StochasticDiffEqJumpAdaptiveAlgorithm, :StochasticDiffEqJumpAlgorithm, :StochasticDiffEqJumpDiffusionAdaptiveAlgorithm,
             :StochasticDiffEqJumpDiffusionAlgorithm, :StochasticDiffEqJumpNewtonAdaptiveAlgorithm, :StochasticDiffEqJumpNewtonDiffusionAdaptiveAlgorithm, :StochasticDiffEqNewtonAdaptiveAlgorithm, :StochasticDiffEqNewtonAlgorithm,

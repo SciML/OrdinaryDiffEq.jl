@@ -833,7 +833,34 @@ function restore_parameters!(saved)
     return nothing
 end
 
-function reset_solution_start!(integrator, u0, saveat, erase_sol)
+function copy_solution_start!(integrator; refresh = false)
+    u = integrator.u
+    states = integrator.sol.u
+    idxs = integrator.opts.save_idxs
+    if idxs === nothing
+        copyat_or_push!(states, 1, u)
+        return nothing
+    end
+    if refresh && u isa Array && isassigned(states, 1) && states[1] isa Vector
+        dst = states[1]
+        if eltype(dst) === eltype(u) && pointer(dst) != pointer(u)
+            if idxs isa AbstractVector{<:Integer} && !(idxs isa AbstractVector{Bool}) &&
+                    length(dst) == length(idxs)
+                # The staged selection already has its own storage. Refill it after
+                # initialization without allocating another array of saved components.
+                copyto!(dst, view(u, idxs))
+                return nothing
+            elseif idxs isa Colon && length(dst) == length(u)
+                copyto!(dst, vec(u))
+                return nothing
+            end
+        end
+    end
+    copyat_or_push!(states, 1, u[idxs], Val{false})
+    return nothing
+end
+
+function reset_solution_start!(integrator, saveat, erase_sol)
     if erase_sol
         if integrator.opts.save_start
             resize_start = 1
@@ -849,12 +876,8 @@ function reset_solution_start!(integrator, u0, saveat, erase_sol)
 
         if integrator.opts.save_start || (!isempty(saveat) && saveat[1] == integrator.t)
             copyat_or_push!(integrator.sol.t, 1, integrator.t)
-            if integrator.opts.save_idxs === nothing
-                copyat_or_push!(integrator.sol.u, 1, u0)
-            else
-                u_initial = u0[integrator.opts.save_idxs]
-                copyat_or_push!(integrator.sol.u, 1, u_initial, Val{false})
-            end
+            # The input may be a view invalidated by the copy into the live state.
+            copy_solution_start!(integrator)
         end
         if integrator.sol.u_analytic !== nothing
             resize!(integrator.sol.u_analytic, 0)
@@ -972,7 +995,7 @@ function reinit_dae_discrete_storage!(
             opts.d_discontinuities = BinaryHeap{typeof(t)}(FasterForward())
             reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
             integrator.sol = stage_restart_solution(integrator.sol, initial)
-            reset_solution_start!(integrator, u0, saveat, true)
+            reset_solution_start!(integrator, saveat, true)
             reset_controller && reset_restart_controller!(integrator)
             rng === nothing || SciMLBase.set_rng!(integrator, rng)
             reset_dt && (integrator.dt = zero(dt))
@@ -1110,12 +1133,11 @@ function SciMLBase.reinit!(
     end
     if reinit_dae && implicit_discrete
         update_uprev!(integrator)
-        u0 = integrator.u
     end
 
     if !validate_after_init || implicit_discrete
         reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
-        reset_solution_start!(integrator, u0, saveat, erase_sol)
+        reset_solution_start!(integrator, saveat, erase_sol)
         reinit_controller && reset_restart_controller!(integrator)
         rng === nothing || SciMLBase.set_rng!(integrator, rng)
         # As in __init, choose the initial step after callback and cache initialization.
@@ -1126,6 +1148,11 @@ function SciMLBase.reinit!(
     if initialize_dae && !implicit_discrete
         validate_after_init || SciMLBase.initialize_dae!(integrator)
         update_uprev!(integrator)
+        # A restart stages the input before initialization. The first state
+        # must agree with the mapped parameters, just as it does on init.
+        if erase_sol && !isempty(integrator.sol.t) && !(integrator.initializealg isa NoInit)
+            copy_solution_start!(integrator; refresh = true)
+        end
     end
     if erase_sol && !check_storage && (initialize_dae || !integrator.opts.save_discretes)
         discretes = reinit_discrete_storage!(integrator, tspan)
@@ -1142,7 +1169,11 @@ function SciMLBase.reinit!(
     end
 
     integrator.callback_finalization_started = false
-    erase_sol || record_discrete_state!(integrator, nothing)
+    if !erase_sol
+        record_discrete_state!(integrator, nothing)
+    elseif integrator.opts.save_start
+        record_discrete_start!(integrator)
+    end
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     elseif discretes !== nothing
