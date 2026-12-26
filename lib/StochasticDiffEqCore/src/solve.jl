@@ -86,7 +86,7 @@ function _resolve_rng(rng, seed, prob)
     end
     _seed = if iszero(seed)
         if (!(prob isa SciMLBase.AbstractRODEProblem) || iszero(prob.seed))
-            seed_multiplier() * rand(UInt64)
+            rand(UInt64)
         else
             prob.seed
         end
