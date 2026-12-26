@@ -1,7 +1,8 @@
 using Test, RecursiveArrayTools
 using DiffEqBase: DiffEqBase, calculate_residuals, calculate_residuals!, componentwise,
     ODE_DEFAULT_NORM, StepControlNorm
-using StaticArrays: SVector
+using OffsetArrays: OffsetArray
+using StaticArrays: SizedMatrix, SizedVector, SVector
 using ComponentArrays: ComponentArray, ComponentVector, Axis, FlatAxis, getaxes, getdata
 using ForwardDiff: ForwardDiff, Dual
 
@@ -298,6 +299,34 @@ end
         flat = StepControlNorm((x, t) -> x)(ComponentArray(data, axes...), 0.5)
         @test flat == components(data)
         @test flat isa AbstractVector
+    end
+
+    # arrays on the CPU whose axes are not `Base.OneTo`
+    @testset "$(typeof(x).name.name) with $(ndims(x)) dimension(s)" for (x, elements) in (
+            (OffsetArray([d, 2d], -1:0), [d, 2d]),
+            (OffsetArray([d 2d; 3d 4d], 0:1, 2:3), [d, 3d, 2d, 4d]),
+            (SizedVector{2}([d, 2d]), [d, 2d]),
+            (SizedMatrix{2, 2}([d 2d; 3d 4d]), [d, 3d, 2d, 4d]),
+        )
+        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        @test flat isa AbstractVector
+        @test axes(flat) == (Base.OneTo(3 * length(elements)),)
+        @test flat == components(elements)
+        for inner in (ODE_DEFAULT_NORM, rms, maxnorm)
+            @test StepControlNorm(inner)(x, 0.5) ≈ inner(components(elements), 0.5)
+        end
+    end
+
+    # names of empty fields refer to no components
+    @testset "ComponentVector with an empty $name" for (name, a) in (
+            ("vector", typeof(d)[]), ("matrix", Matrix{typeof(d)}(undef, 0, 2)),
+        )
+        x = ComponentArray(; a, b = [d, 2d])
+        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        @test isempty(flat.a)
+        @test flat.b == components([d, 2d])
+        @test getdata(flat) == components([d, 2d])
+        @test StepControlNorm(rms)(x, 0.5) ≈ rms(components([d, 2d]), 0.5)
     end
 
     # the norm is called with plain time

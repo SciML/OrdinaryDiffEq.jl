@@ -102,6 +102,7 @@ Measurements = "2"
 MonteCarloMeasurements = "1"
 Mooncake = "0.4, 0.5"
 MuladdMacro = "0.2.1"
+OffsetArrays = "1.17"
 Pkg = "1.9"
 PrecompileTools = "1.2.1"
 Printf = "1.9"
@@ -146,6 +147,7 @@ LabelledArrays = "2ee39098-c373-598a-b85f-a56591580800"
 Measurements = "eff96d63-e80a-5855-80a2-b1b0885c5ab7"
 MonteCarloMeasurements = "0987c9cc-fe09-11e8-30f0-b96dd679fdca"
 Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
+OffsetArrays = "6fe1bfb0-de20-5000-8ca7-80f57d26f881"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 RecursiveArrayToolsRaggedArrays = "c384ba91-639a-44ca-823a-e1d3691ab84a"
@@ -160,4 +162,4 @@ Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [targets]
-test = ["ComponentArrays", "DiffEqCallbacks", "Distributed", "Measurements", "MonteCarloMeasurements", "Unitful", "FlexUnits", "LabelledArrays", "ForwardDiff", "SparseArrays", "InteractiveUtils", "Pkg", "Random", "RecursiveArrayToolsRaggedArrays","ReverseDiff", "StaticArrays", "SafeTestsets", "Test", "Distributions", "DynamicQuantities", "SciMLTesting", "Tracker"]
+test = ["ComponentArrays", "DiffEqCallbacks", "Distributed", "Measurements", "MonteCarloMeasurements", "Unitful", "FlexUnits", "LabelledArrays", "ForwardDiff", "SparseArrays", "InteractiveUtils", "OffsetArrays", "Pkg", "Random", "RecursiveArrayToolsRaggedArrays","ReverseDiff", "StaticArrays", "SafeTestsets", "Test", "Distributions", "DynamicQuantities", "SciMLTesting", "Tracker"]
