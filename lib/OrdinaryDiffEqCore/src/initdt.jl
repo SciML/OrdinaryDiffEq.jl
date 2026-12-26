@@ -42,7 +42,8 @@ end
 
 Return the solution of `M y = x` for the mass matrix `M` and the vector `x` in a new array,
 and throw if the solve fails. The automatic choice of the first step size uses it to estimate
-the step of `u' = M⁻¹ f(u)`.
+the step of `u' = M⁻¹ f(u)`. It converts `y` to the element type of `x`; if that is not possible,
+the conversion error is thrown.
 
 `linsolve` is the linear solver chosen by the user, or `nothing`. This fallback ignores it and
 uses `lu`. OrdinaryDiffEqDifferentiation adds a method for LinearSolve.jl algorithms.
