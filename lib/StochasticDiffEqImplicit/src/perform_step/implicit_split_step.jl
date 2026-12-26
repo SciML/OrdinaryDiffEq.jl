@@ -170,7 +170,7 @@ end
         end
 
         mul!(vec(z), J, vec(tmp))
-        add_split_f2_action!(z, integrator, tmp, J, k)
+        add_split_f2_action!(z, integrator, tmp, J, k, dz, nlsolver.ztmp)
         @.. k = dt * dt * z / 2
         # k is Ed
         # dz is En

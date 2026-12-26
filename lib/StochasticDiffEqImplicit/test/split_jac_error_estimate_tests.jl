@@ -5,6 +5,7 @@ using SciMLBase: SDEFunction, SplitSDEFunction, SplitSDEProblem, init, solve, st
 using ADTypes: AutoFiniteDiff
 using LinearAlgebra: Diagonal
 using LinearSolve: KrylovJL_GMRES
+using StaticArrays: SMatrix, SVector
 using Test
 
 no_noise(u, p, t) = zero(u)
@@ -173,4 +174,273 @@ end
     (bytes, nf), (bytes2, nf2) = step_cost(512), step_cost(1024)
     @test bytes2 < 2.5 * bytes
     @test nf2 == nf
+end
+
+@testset "Split jac with matrix-free KrylovJL_GMRES does not double-count f2" begin
+    f1!(du, u, p, t) = (du[1] = 100 * (1 - u[1]); du[2] = 0; nothing)
+    f2!(du, u, p, t) = (du[1] = 0; du[2] = -5 * u[2]; nothing)
+    jac!(J, u, p, t) = (J .= [-100.0 0.0; 0.0 0.0]; nothing)
+    u0 = ones(2)
+    Jf = [0.0, 25.0]
+    f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+
+    @testset "$(nameof(Alg)) matrix-free" for Alg in (ImplicitEM, ImplicitEulerHeun, ImplicitRKMil)
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 0.1)),
+            Alg(; linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff());
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* Jf
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+    end
+
+    @testset "ImplicitEM concrete_jac = true" begin
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 0.1)),
+            ImplicitEM(; linsolve = KrylovJL_GMRES(), concrete_jac = true, autodiff = AutoFiniteDiff());
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* Jf
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+    end
+
+    @testset "Scalar Float64 split jac ($(nameof(Alg)))" for Alg in (ISSEM, ImplicitEM)
+        f1s(u, p, t) = 100 * (1 - u)
+        f2s(u, p, t) = -5u
+        jacs(u, p, t) = -100.0
+        fs = SplitSDEFunction{false}(SDEFunction{false}(f1s, no_noise; jac = jacs), f2s, no_noise)
+        integrator = init(
+            SplitSDEProblem(fs, 1.0, (0.0, 0.1)), Alg();
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 * 525.0
+        scale = abstol + max(abs(1.0), abs(integrator.u)) * reltol
+        @test get_EEst(integrator) ≈ abs(Ed / scale) rtol = 1.0e-2
+    end
+end
+
+struct DirtyVector <: AbstractVector{Float64}
+    data::Vector{Float64}
+end
+Base.size(v::DirtyVector) = size(v.data)
+Base.getindex(v::DirtyVector, i::Int) = v.data[i]
+Base.setindex!(v::DirtyVector, x, i::Int) = (v.data[i] = x; v)
+Base.IndexStyle(::Type{DirtyVector}) = IndexLinear()
+Base.similar(v::DirtyVector) = similar(v, eltype(v), size(v))
+function Base.similar(::DirtyVector, ::Type{T}, dims::Dims{1}) where {T <: AbstractFloat}
+    return DirtyVector(fill(T(NaN), dims))
+end
+function Base.similar(::DirtyVector, ::Type{T}, dims::Dims) where {T <: AbstractFloat}
+    return fill(T(NaN), dims)
+end
+Base.similar(::DirtyVector, ::Type{T}, dims::Dims) where {T} = Array{T}(undef, dims)
+
+@testset "In-place partial-write f2 receives zero-initialized output" begin
+    f1!(du, u, p, t) = (du[1] = 100 * (1 - u[1]); du[2] = 0; nothing)
+    f2!(du, u, p, t) = (du[2] = -5 * u[2]; nothing)
+    jac!(J, u, p, t) = (J .= [-100.0 0.0; 0.0 0.0]; nothing)
+    f2_fn = SDEFunction{true}(f2!, no_noise!)
+    out = StochasticDiffEqImplicit.eval_f2(f2_fn, DirtyVector([1.0, 1.0]), nothing, 0.0)
+    @test out[1] == 0.0
+    @test out[2] == -5.0
+
+    u0 = DirtyVector([1.0, 1.0])
+    Jf = [0.0, 25.0]
+    f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+
+    @testset "$(nameof(Alg))" for Alg in (ISSEM, ImplicitEM)
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 0.1)), Alg(; autodiff = AutoFiniteDiff());
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* Jf
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test !isnan(get_EEst(integrator))
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+        @test successful_retcode(solve!(integrator))
+    end
+end
+
+@testset "Immutable SVector states work in split FD fallback" begin
+    @testset "Mixed-scale f2 ($(nameof(Alg)))" for Alg in (ISSEM, ImplicitEM)
+        a = 1.0e-12
+        f1(u, p, t) = SVector(one(u[1]), 1 + a)
+        f2(u, p, t) = SVector(zero(u[1]), -(u[2] - 1) / a - 1)
+        jac(u, p, t) = SMatrix{2, 2}(0.0, 0.0, 0.0, 0.0)
+        u0 = SVector(1.0, 1.0)
+        Jf = SVector(0.0, -1.0)
+        integrator = init(
+            SplitSDEProblem(SplitSDEFunction{false}(f1, f2, no_noise; jac), u0, (0.0, 0.01)),
+            Alg(); dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* Jf
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+    end
+
+    @testset "Small dt = 1e-20 ($(nameof(Alg)))" for Alg in (ISSEM, ImplicitEM)
+        f1(u, p, t) = SVector(100 * (1 - u[1]), zero(u[2]))
+        f2(u, p, t) = SVector(zero(u[1]), -5u[2])
+        jac(u, p, t) = SMatrix{2, 2}(-100.0, 0.0, 0.0, 0.0)
+        u0 = SVector(1.0, 1.0)
+        Jf = SVector(0.0, 25.0)
+        integrator = init(
+            SplitSDEProblem(SplitSDEFunction{false}(f1, f2, no_noise; jac), u0, (0.0, 1.0e-18)),
+            Alg(); dt = 1.0e-20, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* Jf
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test integrator.t == 1.0e-20
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+    end
+end
+
+@testset "Domain boundary in f2 does not throw DomainError in fallback" begin
+    @testset "Left boundary step! ($(nameof(Alg)), iip = $iip)" for Alg in (ISSEM, ImplicitEM),
+            iip in (false, true)
+
+        dt = 1.0e-20
+        f1(u, p, t) = [-1.0, 0.0]
+        f2(u, p, t) = [sqrt(u[1]), -5u[2]]
+        jac(u, p, t) = zeros(2, 2)
+        f1!(du, u, p, t) = (du[1] = -1.0; du[2] = 0.0; nothing)
+        f2!(du, u, p, t) = (du[1] = sqrt(u[1]); du[2] = -5u[2]; nothing)
+        jac!(J, u, p, t) = (fill!(J, 0.0); nothing)
+        f = if iip
+            SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+        else
+            SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
+        end
+        alg = iip ? Alg(; autodiff = AutoFiniteDiff()) : Alg()
+        integrator = init(
+            SplitSDEProblem(f, [1.0e-12, 1.0], (0.0, 10 * dt)), alg;
+            dt, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        @test isfinite(get_EEst(integrator))
+        @test get_EEst(integrator) > 0
+    end
+
+    @testset "Left boundary direct fd_directional at dt = 1e-10" begin
+        f1(u, p, t) = [-1.0, 0.0]
+        f2(u, p, t) = [sqrt(u[1]), -5u[2]]
+        jac(u, p, t) = zeros(2, 2)
+        u0 = [1.0e-12, 1.0]
+        f = SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 1.0e-18)), ISSEM();
+            dt = 1.0e-20, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        v = f(u0, nothing, 0.0)
+        Jv = StochasticDiffEqImplicit.fd_directional(integrator, f.f2, u0, v, nothing, 0.0, 1.0e-10)
+        @test all(isfinite, Jv)
+        @test Jv[2] ≈ 25.0 rtol = 1.0e-2
+    end
+
+    @testset "Opposing two-variable boundary direct fd_directional" begin
+        f1(u, p, t) = [-1.0, 1.0]
+        f2(u, p, t) = [sqrt(u[1]), sqrt(u[2])]
+        jac(u, p, t) = zeros(2, 2)
+        u0 = [1.0e-12, 1.0e-12]
+        f = SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 1.0e-18)), ISSEM();
+            dt = 1.0e-20, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        v = f(u0, nothing, 0.0)
+        Jv = StochasticDiffEqImplicit.fd_directional(integrator, f.f2, u0, v, nothing, 0.0, 1.0e-10)
+        @test all(isfinite, Jv)
+    end
+
+    @testset "Right boundary" begin
+        f1(u, p, t) = [1.0, 0.0]
+        f2(u, p, t) = [sqrt(1 - u[1]), -5u[2]]
+        jac(u, p, t) = zeros(2, 2)
+        integrator = init(
+            SplitSDEProblem(
+                SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise),
+                [1.0 - 1.0e-12, 1.0], (0.0, 1.0e-18)
+            ),
+            ISSEM(); dt = 1.0e-20, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        @test isfinite(get_EEst(integrator))
+    end
+end
+
+@testset "In-place split drift estimate does not allocate per step" begin
+    f1!(du, u, p, t) = (@. du = -2 * u; nothing)
+    f2!(du, u, p, t) = (@. du = u / 4; nothing)
+    function jac!(J, u, p, t)
+        fill!(J, 0.0)
+        @inbounds for i in axes(J, 1)
+            J[i, i] = -2.0
+        end
+        return nothing
+    end
+    n = 64
+    u0 = ones(n)
+    Jf = fill(3.0625, n)
+    f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+
+    @testset "$(nameof(Alg))" for Alg in (ImplicitEM, ISSEM)
+        bytes, eest, expected = fetch(
+            @async begin
+                integrator = init(
+                    SplitSDEProblem(f, copy(u0), (0.0, 1.0)),
+                    Alg(; autodiff = AutoFiniteDiff());
+                    dt = 0.01, dtmax = 0.01, adaptive = true,
+                    abstol = 1.0e-3, reltol = 0.1, save_everystep = false
+                )
+                step!(integrator)
+                step!(integrator)
+                uprev = copy(integrator.uprev)
+                allocs = @allocated step!(integrator)
+                (; delta, abstol, reltol) = integrator.opts
+                Ed = delta * integrator.dt^2 / 2 .* ((-1.75)^2 .* uprev)
+                scale = abstol .+ max.(abs.(uprev), abs.(integrator.u)) .* reltol
+                allocs, get_EEst(integrator), sqrt(sum(abs2, Ed ./ scale) / n)
+            end
+        )
+        @test bytes == 0
+        @test eest ≈ expected rtol = 1.0e-2
+    end
+end
+
+@testset "Split jac estimate updates after parameter mutation" begin
+    f1!(du, u, p, t) = (du[1] = 100 * (1 - u[1]); du[2] = 0; nothing)
+    f2!(du, u, p, t) = (du[1] = 0; du[2] = -p[1] * u[2]; nothing)
+    jac!(J, u, p, t) = (J .= [-100.0 0.0; 0.0 0.0]; nothing)
+    u0 = ones(2)
+    p = [5.0]
+    f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+    prob = SplitSDEProblem(f, u0, (0.0, 0.1), p)
+
+    integrator = init(prob, ImplicitEM(; autodiff = AutoFiniteDiff()); dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3)
+    step!(integrator)
+    (; delta, abstol, reltol) = integrator.opts
+    Ed1 = delta * integrator.t^2 / 2 .* [0.0, 25.0]
+    scale1 = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+    @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed1 ./ scale1) / 2) rtol = 1.0e-2
+
+    p[1] = 10.0
+    integrator2 = init(prob, ImplicitEM(; autodiff = AutoFiniteDiff()); dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3)
+    step!(integrator2)
+    Ed2 = delta * integrator2.t^2 / 2 .* [0.0, 100.0]
+    scale2 = abstol .+ max.(abs.(u0), abs.(integrator2.u)) .* reltol
+    @test get_EEst(integrator2) ≈ sqrt(sum(abs2, Ed2 ./ scale2) / 2) rtol = 1.0e-2
 end
