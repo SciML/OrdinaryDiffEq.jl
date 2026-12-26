@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDifferentiation: update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
-using NonlinearSolve: NewtonRaphson
+using LineSearch: BackTracking
+using NonlinearSolve: NewtonRaphson, SimpleNewtonRaphson, TrustRegion
 using ADTypes: AutoForwardDiff
 using LinearAlgebra, Test
 using LinearSolve: KrylovJL_GMRES, LHLFactorization, LUFactorization
@@ -167,4 +168,29 @@ end
     @test_throws ArgumentError solve(
         ODEProblem(f!, ones(2), (0.0, 1.0)), FBDF(; linsolve = gmres, nlsolve)
     )
+end
+
+# A line search and a trust region multiply by the transpose of `W`, and `SimpleNewtonRaphson`
+# works on a matrix. The operator `W` offers neither.
+@testset "operator W, $(nameof(typeof(inner))), $(nameof(alg))" for alg in (TRBDF2, FBDF),
+        inner in (
+            TrustRegion(autodiff = AutoForwardDiff()),
+            NewtonRaphson(autodiff = AutoForwardDiff(), linesearch = BackTracking()),
+            SimpleNewtonRaphson(autodiff = AutoForwardDiff()),
+        )
+
+    A = [-50.0 1.0; 1.0 -1.0]
+    f!(du, u, p, t) = mul!(du, A, u)
+    @testset "$fname" for (fname, f) in (
+            "operator f" => ODEFunction(MatrixOperator(A)),
+            "sum of operators" => ODEFunction(MatrixOperator(A / 2) + MatrixOperator(A / 2)),
+            "operator jac_prototype" => ODEFunction(f!; jac_prototype = MatrixOperator(A)),
+        )
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 1.0))
+        sol = solve(
+            prob, alg(; nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ exp(A) * [1.0, 1.0] rtol = 2.0e-4
+    end
 end
