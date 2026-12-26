@@ -216,6 +216,26 @@ end
     @test sol_tight.u[end] ≈ ref.u[end] rtol = 1.0e-8
 end
 
+@testset "a large component does not hide a clamped small one" begin
+    # The limiter blocks the second component until `dt` is small enough.
+    H(u, uprev, p, cache) = abs(u[2] - uprev[2]) > 0.125f0 ? Float32[u[1], uprev[2]] : u
+    sol = solve(
+        ODEProblem((u, p, t) -> Float32[0, 1], Float32[2^20, 0], (0.0f0, 1.0f0)),
+        TRBDF2(nlsolve = NSA(NewtonRaphson(); postcondition = H)); dt = 1.0f0
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end][2] ≈ 1 rtol = 1.0e-3
+
+    # A second component held at zero never solves its stage.
+    Z(u, uprev, p, cache) = Float32[u[1], 0]
+    sol = solve(
+        ODEProblem((u, p, t) -> Float32[1, -5.0f-7 * t], zeros(Float32, 2), (0.0f0, 1.0f0)),
+        ImplicitEuler(nlsolve = NSA(NewtonRaphson(); postcondition = Z));
+        dt = 1.0f0, adaptive = false, abstol = 5.0f-10, reltol = 1.0f-5
+    )
+    @test !SciMLBase.successful_retcode(sol)
+end
+
 @testset "precondition composes into the stage residual" begin
     # Row scaling is root-preserving and leaves the Newton iterates invariant, so it is the
     # transform whose effect on the solution is knowable in advance.
@@ -228,6 +248,25 @@ end
     ref = solve(prob, ImplicitEuler(nlsolve = NSA()); abstol = 1.0e-10, reltol = 1.0e-10)
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
+
+    # Nor does a scaled equation hide that a trust region rejected its trial: `u[2] / c = 5 / 8`.
+    c = 2.0f0^-10
+    f(u, p, t) = [1.0f0, 1 + c * (u[1]^2 - (192.0f0 / 125) * (u[2] / c)^3)]
+    for s in (1.0f0, 2.0f0^-12)
+        sol = solve(
+            ODEProblem(f, Float32[0, -1], (0.0f0, 1.0f0)),
+            ImplicitEuler(
+                nlsolve = NSA(
+                    TrustRegion(autodiff = AutoForwardDiff());
+                    precondition = (fu, u, p) -> [fu[1], s * fu[2]],
+                    predictor = (u, p, t, dt) -> zeros(Float32, 2)
+                )
+            );
+            dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-5
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][2] / c ≈ 5 / 8 rtol = 1.0e-3
+    end
 
     # Same coordinate contract as the corrector: stage state and the ODE's parameters.
     seen_u = Vector{Float64}[]

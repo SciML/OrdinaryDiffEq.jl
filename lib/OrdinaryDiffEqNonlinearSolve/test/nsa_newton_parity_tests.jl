@@ -1,0 +1,118 @@
+using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqNonlinearSolve
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
+using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
+using LinearSolve: LUFactorization
+using ADTypes, SciMLBase, StaticArrays
+using Test
+
+# `NonlinearSolveAlg(NewtonRaphson())` takes the same Newton iteration as `NLNewton`, so under
+# one Jacobian/`W` reuse policy the two do the same work on the same problem.
+newton(; kwargs...) = NonlinearSolveAlg(
+    NewtonRaphson(; autodiff = AutoForwardDiff()); kwargs...
+)
+
+rober(u, p, t) = SVector(
+    -0.04u[1] + 1.0e4 * u[2] * u[3],
+    0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2,
+    3.0e7 * u[2]^2
+)
+vdp(u, p, t) = SVector(u[2], 1.0e6 * ((1 - u[1]^2) * u[2] - u[1]))
+scalar(u, p, t) = -50u + u^2 + sin(t)
+inplace(f) = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+vector(f) = (u, p, t) -> Vector(f(u, p, t))
+
+const ROBER = (SVector(1.0, 0.0, 0.0), (0.0, 1.0e5))
+const VDP = (SVector(2.0, 0.0), (0.0, 6.3))
+
+function same_work(prob, alg; rtol = 0.1)
+    ref = solve(prob, alg(NLNewton()); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(prob, alg(newton()); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test SciMLBase.successful_retcode(ref)
+    @test SciMLBase.successful_retcode(sol)
+    for stat in (:naccept, :njacs, :nw, :nnonliniter)
+        @test getfield(sol.stats, stat) ≈ getfield(ref.stats, stat) rtol = rtol
+    end
+    return nothing
+end
+
+@testset "same work as NLNewton: $name, $(nameof(alg))" for (name, prob) in (
+            ("SVector Robertson", ODEProblem(rober, ROBER...)),
+            ("SVector Van der Pol", ODEProblem(vdp, VDP...)),
+            ("Vector Robertson", ODEProblem(vector(rober), Vector(ROBER[1]), ROBER[2])),
+            ("scalar", ODEProblem(scalar, 1.0, (0.0, 10.0))),
+            ("in-place Van der Pol", ODEProblem(inplace(vdp), Vector(VDP[1]), VDP[2])),
+        ), alg in (FBDF, TRBDF2, KenCarp4)
+
+    same_work(prob, nlsolve -> alg(; nlsolve))
+end
+
+# Whether `W` is shared decides the type of the cache, so it has to be known from the types.
+@testset "init is inferred, $name" for (name, nlsolve) in (
+        ("default", NonlinearSolveAlg()), ("Newton", newton()),
+        ("trust region", NonlinearSolveAlg(TrustRegion())),
+    )
+
+    prob = ODEProblem{false}(rober, ROBER...)
+    integ = @inferred init(prob, TRBDF2(; nlsolve))
+    @test (integ.cache.nlsolver.cache.W === nothing) == (name == "trust region")
+end
+
+# The shared Jacobian uses the inner solver's backend: this `f` cannot take dual numbers.
+@testset "out-of-place f for finite differences only, $name" for (name, nlsolve) in (
+        ("default", NonlinearSolveAlg()),
+        ("explicit", NonlinearSolveAlg(NewtonRaphson(autodiff = AutoFiniteDiff()))),
+    )
+    f(u::Vector{Float64}, p, t) = -u
+    prob = ODEProblem(f, [1.0, 2.0], (0.0, 1.0))
+    ref = solve(prob, TRBDF2(autodiff = AutoFiniteDiff()); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(prob, TRBDF2(; nlsolve); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ exp(-1) * [1.0, 2.0] rtol = 1.0e-3
+    for stat in (:naccept, :njacs, :nw, :nnonliniter)
+        @test getfield(sol.stats, stat) == getfield(ref.stats, stat)
+    end
+end
+
+# ForwardDiff cannot differentiate a complex state, so NonlinearSolve picks another backend.
+@testset "a complex state, $(nameof(typeof(u0)))" for u0 in ([1.0 + 1im, 2.0], 1.0 + 1im)
+    prob = ODEProblem((u, p, t) -> -50 .* u, u0, (0.0, 0.1))
+    ref, sol = map((NLNewton(), newton())) do nlsolve
+        solve(prob, TRBDF2(; autodiff = AutoFiniteDiff(), nlsolve))
+    end
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end]
+end
+
+# `Wfact_t` rewrites `W` in place, so the solver has to factorize it again.
+@testset "jac and Wfact_t, $(nameof(typeof(nlsolve)))" for nlsolve in (NLNewton(), newton())
+    jac!(J, u, p, t) = (J .= [0.0 1.0; -1.0e6 * (2u[1] * u[2] + 1) 1.0e6 * (1 - u[1]^2)]; nothing)
+    Wfact_t!(W, u, p, γ, t) = (jac!(W, u, p, t); W[1, 1] -= inv(γ); W[2, 2] -= inv(γ); nothing)
+    ref, sol = map(((; jac = jac!), (; jac = jac!, Wfact_t = Wfact_t!))) do kwargs
+        prob = ODEProblem(ODEFunction(inplace(vdp); kwargs...), [2.0, 0.0], VDP[2])
+        solve(
+            prob, TRBDF2(; nlsolve, linsolve = LUFactorization()); reltol = 1.0e-6,
+            abstol = 1.0e-9, maxiters = 20000
+        )
+    end
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.naccept <= ref.stats.naccept
+    @test sol.stats.nnonliniter <= ref.stats.nnonliniter
+end
+
+# These judge their step by the Jacobian, so they keep taking their own.
+@testset "$(nameof(typeof(u0))) states with $name" for u0 in (ROBER[1], Vector(ROBER[1])),
+        (name, inner) in (
+            ("TrustRegion", TrustRegion()), ("LevenbergMarquardt", LevenbergMarquardt()),
+            ("a line search", NewtonRaphson(linesearch = BackTracking())),
+        )
+
+    prob = ODEProblem(u0 isa SVector ? rober : vector(rober), u0, (0.0, 1.0e3))
+    ref = solve(prob, FBDF(); reltol = 1.0e-9, abstol = 1.0e-12)
+    sol = solve(
+        prob, FBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-10
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-2
+    @test sol.stats.naccept < 300
+end

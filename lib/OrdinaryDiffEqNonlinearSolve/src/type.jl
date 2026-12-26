@@ -238,6 +238,14 @@ solver constructor.
     in place, returning a guess for the stage value at stage time `t`. A
     `postcondition` corrector is applied on top of the seeded guess.
 
+# Stages that the inner solver does not move
+
+When an inner step leaves the iterate unchanged, the stage residual decides whether the stage
+is solved, one component at a time. That needs an identity mass matrix and no `precondition`,
+because both scale the equations, and a small residual then says little about its component.
+The same holds for a DAE. In those cases, and with an inner solver that can reject a step, such
+as a trust region, the stage only counts as solved once the inner solver has terminated.
+
 # Nonlinear preconditioning of the stage solve
 
 `precondition` (a left preconditioner `G` on the residual) and `postcondition` (an
@@ -660,7 +668,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType, adType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -682,9 +690,12 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # when none is reusable (→ raw estimate).
     dz::dzType
     linsolve::lsType
-    W_γdt::tType
+    # `W`-reuse state read by `do_newJW`, with the meaning it has in `NLNewtonCache`.
     new_W::Bool
-    # `t` at which `J` was last evaluated; drives `isJcurrent` and hence the stale-Jacobian retry.
+    firststage::Bool
+    firstcall::Bool
+    W_γdt::tType
+    new_W_γdt_cutoff::tType
     J_t::tType
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
@@ -697,4 +708,6 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     precondition::preType
     postcondition::postType
     needs_rebuild::Bool
+    # The backend for the `J` of an out-of-place `W`, `nothing` for the one of the integrator.
+    autodiff::adType
 end
