@@ -164,6 +164,28 @@ function _sanitize_ad_backends(ad_backends)
     return Symbol(string(ad_backends))
 end
 
+function _sanitize_linsolves(linsolves)
+    (linsolves === :auto || linsolves === :none || linsolves === nothing) && return linsolves
+    return Tuple(
+        x isa Pair ? (String(first(x)) => string(typeof(last(x)))) : string(typeof(x))
+            for x in linsolves
+    )
+end
+
+function _sanitize_preconditioners(preconditioners)
+    (preconditioners === :auto || preconditioners === :none || preconditioners === nothing) && return preconditioners
+    return Tuple(
+        String(first(x)) => (;
+            precs = nothing,
+            concrete_jac = last(x) isa NamedTuple ? Bool(get(last(x), :concrete_jac, true)) : true,
+            sundials_prec = nothing,
+            sundials_psetup = nothing,
+            sundials_prec_side = last(x) isa NamedTuple ? Int(get(last(x), :sundials_prec_side, 1)) : 1,
+        )
+            for x in preconditioners
+    )
+end
+
 function _sanitize_profile(profile::StiffODE)
     return StiffODE(;
         coverage = profile.coverage,
@@ -180,6 +202,10 @@ function _sanitize_profile(profile::StiffODE)
         reference_ids = profile.reference_ids,
         exclude = copy(profile.exclude),
         extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+        linsolves = _sanitize_linsolves(profile.linsolves),
+        preconditioners = _sanitize_preconditioners(profile.preconditioners),
+        linsolve_anchor_ids = profile.linsolve_anchor_ids,
+        large_threshold = profile.large_threshold,
     )
 end
 
@@ -238,6 +264,10 @@ function _sanitize_profile(profile::DAE)
         reference_ids = profile.reference_ids,
         exclude = copy(profile.exclude),
         extra_setups = Dict{Symbol, Any}[_sanitize_setup(s) for s in profile.extra_setups],
+        linsolves = _sanitize_linsolves(profile.linsolves),
+        preconditioners = _sanitize_preconditioners(profile.preconditioners),
+        linsolve_anchor_ids = profile.linsolve_anchor_ids,
+        large_threshold = profile.large_threshold,
     )
 end
 
