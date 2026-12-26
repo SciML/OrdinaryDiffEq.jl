@@ -6,7 +6,7 @@ using Aqua
             :NLNewton, :NLFunctional, :NLAnderson, :NonlinearSolveAlg,
             :HomotopyNonlinearSolveAlg, :build_nlsolver, :nlsolve!, :nlsolvefail,
             :markfirststage!, :du_alias_or_new, :can_smooth_est, :compute_step!,
-            :initial_η, :anderson, :anderson!,
+            :initial_η, :anderson, :anderson!, :update_linsolve_W!,
         )
         @test Base.ispublic(OrdinaryDiffEqNonlinearSolve, name)
     end
@@ -79,6 +79,8 @@ run_qa(
                 # SciMLBase internals.
                 :value, :anyeltypedual, :forwarddiff_chunksize,
                 :has_Wfact, :has_Wfact_t, :has_jac_u, :has_jac_du, :postamble!,
+                # LinearSolve internals.
+                :DefaultLinearSolver,
                 # ForwardDiff internals.
                 :Tag, :pickchunksize,
             ),
