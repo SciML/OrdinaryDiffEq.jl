@@ -275,20 +275,19 @@ end
 """
     prepare_sparse_jac!(J, jac_prototype; nzval = false)
 
-Give `J` the sparsity structure of `jac_prototype` and fill its stored entries with
-`nzval`. By default, the entries are zeroed for a user-supplied `f.jac` to write into.
+Fill the stored entries of `J` with `nzval`, using the sparsity structure of
+`jac_prototype` when its dimensions match. By default, entries are zeroed for a
+user-supplied `f.jac` to write into.
 
-`f.jac` only assigns into already-stored entries, so `J`'s structure is invariant
-across the solve and the (O(nnz), allocating) structural rebuild is only needed when
-`J` does not already match the prototype — in practice just the first call. Skipping it
-otherwise saves a sparse broadcast on *every* Jacobian evaluation, which matters most for
-strict Rosenbrock methods (e.g. `Rodas5P`) that re-evaluate `J` every step.
+When the dimensions match, restore the prototype's structure before calling `f.jac`.
+After a state resize, the working Jacobian has different dimensions; retain its
+structure and clear its values so `f.jac` can populate the resized matrix.
 
 See https://github.com/SciML/OrdinaryDiffEq.jl/issues/2653 for why the structure must
 track `jac_prototype` rather than whatever `f.jac` happens to fill in.
 """
 function prepare_sparse_jac!(J, jac_prototype; nzval = false)
-    if ArrayInterface.same_sparsity_structure(J, jac_prototype)
+    if size(J) != size(jac_prototype) || ArrayInterface.same_sparsity_structure(J, jac_prototype)
         set_all_nzval!(J, nzval)
     else
         # `jac_prototype`'s stored values must be made nonzero first: the broadcast
