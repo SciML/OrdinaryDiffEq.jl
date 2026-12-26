@@ -26,6 +26,69 @@ using SparseMatrixColorings: ConstantColoringAlgorithm
     end
 end
 
+@testset "Sparse solver selection for split and generated Jacobians" begin
+    n = 501
+    tf = 0.05
+    pattern = spdiagm(0 => ones(n))
+    decay!(du, u, p, t) = (@. du = -40 * u; nothing)
+    reaction!(du, u, p, t) = (@. du = -10 * u^2; nothing)
+    rhs!(du, u, p, t) = (@. du = -40 * u - 10 * u^2; nothing)
+    jac!(J, u, p, t) = (nonzeros(J) .= -40 .- 20 .* u; nothing)
+    function reference(mass)
+        decay = exp(-40 * tf / mass)
+        return decay / (1 + (1 - decay) / 4)
+    end
+    tol = (; reltol = 1.0e-7, abstol = 1.0e-9)
+
+    @testset "Linear split: $label" for (label, op, mass_matrix, options, args, slot) in (
+            ("default sparsity", MatrixOperator(-40 * pattern), 2I, (;), (), 6),
+            (
+                "explicit sparsity", MatrixOperator(-40 * pattern), I, (; sparsity = copy(pattern)),
+                (DefaultODEAlgorithm(; stiffalgfirst = true),), 6,
+            ),
+            (
+                "scaled operator", 2 * MatrixOperator(-20 * pattern), 2I, (; sparsity = copy(pattern)),
+                (DefaultImplicitODEAlgorithm(),), 6,
+            ),
+            ("analytic Jacobian", MatrixOperator(-40 * pattern), 2I, (; jac = jac!), (), 5),
+        )
+        f = SplitFunction(op, reaction!; jac_prototype = copy(pattern), mass_matrix, options...)
+        prob = SplitODEProblem(f, ones(n), (0.0, tf))
+        sol = solve(prob, args...; tol...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test unique(sol.alg_choice) == [slot]
+        @test slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0
+        @test maximum(abs, sol.u[end] .- reference(mass_matrix.λ)) < 1.0e-6
+    end
+
+    split(; options...) = SplitODEProblem(
+        SplitFunction(decay!, reaction!; jac_prototype = copy(pattern), mass_matrix = 2I, options...),
+        ones(n), (0.0, tf)
+    )
+    ode(; options...) = ODEProblem(
+        ODEFunction(rhs!; jac_prototype = copy(pattern), mass_matrix = 2I, options...),
+        ones(n), (0.0, tf)
+    )
+    @testset "Generated Jacobian: $label" for (label, prob, slot) in (
+            ("split default sparsity", split(), 6),
+            ("split CSC sparsity", split(; sparsity = copy(pattern)), 5),
+            ("ODE default sparsity", ode(), 5),
+            ("ODE missing sparsity", ode(; sparsity = nothing), 6),
+            ("ODE non-CSC sparsity", ode(; sparsity = Diagonal(ones(n))), 6),
+        )
+        sol = solve(prob; tol...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == tf
+        @test unique(sol.alg_choice) == [slot]
+        @test slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0
+        @test maximum(abs, sol.u[end] .- reference(2)) < 1.0e-6
+        if slot == 5
+            @test sol.stats.nf < n
+        end
+    end
+end
+
 @testset "Reusing a solution's default algorithm on another problem" begin
     tf = 0.04
     tol = (; reltol = 1.0e-7, abstol = 1.0e-9)

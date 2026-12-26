@@ -170,10 +170,14 @@ requires matching state and factorization scalar types among `Float16`, `Float32
 factorization is unavailable or the scalar types are incompatible, the default
 uses GMRES.
 
-Dense or missing Jacobian prototypes, unsupported mass matrices, and ODEs backed
-by a linear operator use matrix-free GMRES at this size. For a generated CSC
-Jacobian, a supplied `ODEFunction.colorvec` or explicit
-`autodiff = AutoSparse(...)` also selects GMRES. The mass-matrix shift,
+Dense or missing Jacobian prototypes, unsupported mass matrices, and ODE functions
+backed by a linear operator use matrix-free GMRES at this size. A `SplitFunction`
+with a linear first operator also uses GMRES when it has no analytic Jacobian.
+Generated Jacobians require a CPU `SparseMatrixCSC` `sparsity` pattern for sparse
+LU. `ODEFunction` defaults `sparsity` to the Jacobian prototype. For a
+`SplitFunction` whose first component supplies no pattern, pass `sparsity`
+explicitly. A supplied `colorvec` or explicit `autodiff = AutoSparse(...)` also
+selects GMRES for generated Jacobians. The mass-matrix shift,
 including the shift by `I`, can add entries that invalidate the supplied
 sparsity pattern or coloring. A supplied `jvp` callback selects matrix-free GMRES
 with the supplied Jacobian–vector product, even when a `jac` callback is also

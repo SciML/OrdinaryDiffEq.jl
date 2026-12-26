@@ -43,11 +43,12 @@ methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
 states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
 storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
-available for the scalar type. Otherwise, including for a linear-operator RHS, the
-default is GMRES. For generated Jacobians, a supplied `colorvec` or explicit
-`autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. A supplied `jvp`
-callback selects matrix-free GMRES with the supplied Jacobian–vector product,
+available for the scalar type. GMRES handles linear-operator ODE functions and
+split functions with a linear first operator and no analytic Jacobian. Generated
+Jacobians require a CPU `SparseMatrixCSC` sparsity pattern for sparse LU. A supplied
+`colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because the
+mass-matrix shift can add entries that invalidate the supplied pattern or coloring.
+A supplied `jvp` callback selects matrix-free GMRES with the supplied Jacobian–vector product,
 even when a `jac` callback is also present. Set `concrete_jac = false` to select
 the matrix-free route with the default linear solver. For in-place problems, an
 explicit `linsolve` takes precedence. Passing `linsolve = nothing` lets each stiff
@@ -207,7 +208,10 @@ end
 
 function has_sparse_jacobian_storage(f, explicit_sparse_ad)
     return f.jac_prototype isa SparseMatrixCSC &&
-        (f.jac !== nothing || (f.colorvec === nothing && !explicit_sparse_ad)) &&
+        (
+        f.jac !== nothing ||
+            (f.sparsity isa SparseMatrixCSC && f.colorvec === nothing && !explicit_sparse_ad)
+    ) &&
         f.mass_matrix isa Union{
         UniformScaling, SparseMatrixCSC, Diagonal{<:Any, <:StridedVector},
         Bidiagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
@@ -221,6 +225,8 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
     # For linear ODEFunctions, build_J_W takes the Jacobian from the RHS operator
     # rather than from the prototype.
     f isa ODEFunction && SciMLBase.islinear(f.f) && return nothing
+    # FBDF skips Jacobian differentiation setup when the first split component is linear.
+    f isa SplitFunction && f.jac === nothing && SciMLBase.islinear(f) && return nothing
 
     T = SciMLBase.value(eltype(u0))
     J = SciMLBase.value(eltype(f.jac_prototype))
@@ -312,11 +318,13 @@ This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
 Above 500 states, a CPU CSC Jacobian prototype with compatible mass-matrix
-storage selects sparse LU for `FBDF`; a linear RHS operator uses GMRES by default.
-For large CSC systems with generated Jacobians, a supplied `colorvec` or explicit
-`autodiff = AutoSparse(...)` selects GMRES because the mass-matrix shift can add
-entries that invalidate the supplied pattern or coloring. A supplied `jvp`
-callback selects matrix-free GMRES with the supplied Jacobian–vector product,
+storage selects sparse LU for `FBDF`. GMRES handles linear-operator ODE functions
+and split functions with a linear first operator and no analytic Jacobian.
+Generated Jacobians require a CPU `SparseMatrixCSC` sparsity pattern for sparse LU.
+A supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because
+the mass-matrix shift can add entries that invalidate the supplied pattern or
+coloring. A supplied `jvp` callback selects matrix-free GMRES with the supplied
+Jacobian–vector product,
 even when a `jac` callback is also present. An explicit `linsolve` takes precedence
 for in-place problems. Passing `linsolve = nothing` lets each stiff method select
 its own linear solver.
