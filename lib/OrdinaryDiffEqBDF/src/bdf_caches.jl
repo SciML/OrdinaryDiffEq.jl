@@ -89,6 +89,13 @@ end
 
 # SBDF
 
+function check_sbdf_mass_matrix(mass_matrix)
+    if mass_matrix isa AbstractMatrix && !isdiag(mass_matrix)
+        throw(ArgumentError("SBDF only works with diagonal mass matrices"))
+    end
+    return nothing
+end
+
 @cache mutable struct SBDFConstantCache{rateType, N, uType, dtType} <: OrdinaryDiffEqConstantCache
     cnt::Int
     ark::Bool
@@ -129,6 +136,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    check_sbdf_mass_matrix(f.mass_matrix)
     γ, c = Int64(1) // 1, 1
     nlsolver = build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
@@ -159,6 +167,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    check_sbdf_mass_matrix(f.mass_matrix)
     γ, c = Int64(1) // 1, 1
     nlsolver = build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,

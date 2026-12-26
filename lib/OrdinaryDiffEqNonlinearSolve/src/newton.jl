@@ -781,7 +781,10 @@ Equations II, Springer Series in Computational Mathematics. ISBN
         _uprev = get_dae_uprev(integrator, uprev)
         ztmp, ustep = _compute_rhs(tmp, α, tstep, invγdt, p, _uprev, f, z)
     else
-        ztmp, ustep = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, z)
+        ztmp, ustep = _compute_rhs(
+            tmp, γ, α, tstep, invγdt, method, p, dt, f, z,
+            get_mass_matrix(integrator.f)
+        )
     end
 
     if SciMLBase.has_stats(integrator)
@@ -841,7 +844,8 @@ end
         b, ustep = _compute_rhs!(tmp, ztmp, ustep, α, tstep, k, invγdt, p, _uprev, f, z)
     else
         b, ustep = _compute_rhs!(
-            tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z
+            tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z,
+            get_mass_matrix(integrator.f)
         )
     end
 
@@ -942,8 +946,13 @@ function compute_ustep!(ustep, tmp, γ, z, method)
     return ustep
 end
 
-function _compute_rhs(tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z) where {F}
-    mass_matrix = f.mass_matrix
+function _compute_rhs(
+        tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z,
+        mass_matrix = f.mass_matrix
+    ) where {F}
+    # `nlsolve_f` returns `f1` on a split problem, and `f1` keeps the default
+    # identity unless the user set a matrix on it. The matrix of the equation
+    # lives on the wrapper, so `NLNewton` passes that matrix in.
     ustep = compute_ustep(tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         # tmp = outertmp ./ hγ
@@ -976,9 +985,10 @@ end
 
 function _compute_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z,
+        mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
+    # See the matching comment on `_compute_rhs`.
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
@@ -1019,9 +1029,9 @@ end
 
 function _compute_rhs!(
         tmp::Array, ztmp::Array, ustep::Array, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z,
+        mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
@@ -1100,7 +1110,8 @@ function relax!(
                 )
             else
                 b, ustep2 = _compute_rhs!(
-                    tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z
+                    tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z,
+                    get_mass_matrix(integrator.f)
                 )
             end
             calculate_residuals!(
@@ -1180,7 +1191,10 @@ function relax(
                 _uprev = get_dae_uprev(integrator, uprev)
                 ztmp, ustep2 = _compute_rhs(tmp, α, tstep, invγdt, p, dt, _uprev, f, z)
             else
-                ztmp, ustep2 = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, f, z)
+                ztmp, ustep2 = _compute_rhs(
+                    tmp, γ, α, tstep, invγdt, method, p, f, z,
+                    get_mass_matrix(integrator.f)
+                )
             end
             atmp = calculate_residuals(
                 b, uprev, ustep2, opts.abstol, opts.reltol,

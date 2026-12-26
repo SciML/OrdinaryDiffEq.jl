@@ -46,7 +46,11 @@ end
 # `d === nothing` means "no conversion needed" — either `M === I`, or an
 # implicit-first-stage method, which solves for `z₁` and never consumes the FSAL
 # as a stage value. Those keep `fsallast = z_s/dt`, which is `du/dt` and so is
-# also what the Hermite interpolant wants; they retain general `M` support.
+# also what the Hermite interpolant wants.
+#
+# Explicit IMEX increments are `M kⱼ = dt f2(uⱼ)`, including on implicit-first-stage
+# tableaux. That inverse is elementwise too, so every split method that uses this
+# stepper is restricted to diagonal `M`.
 #
 # An algebraic row (`d == 0`) has `f(u) = 0`, which says nothing about `z₁`. The FSAL
 # vector holds `du/dt = z_s/dt` there, so the next step starts from the derivative of
@@ -83,6 +87,21 @@ function _mmdiag_values(mass_matrix, u, p, t)
     M = update_coefficients(mass_matrix, u, p, t)
     return axes(M) == () ? convert(Number, M) : diag(M)
 end
+
+# `_mmdiag` skips implicit-first-stage tableaux, but those methods still add
+# explicit IMEX increments. `nothing` means `M === I`.
+function _imex_kdiag(mass_matrix, u, p, t)
+    mass_matrix === I && return nothing
+    return _mmdiag_values(mass_matrix, u, p, t)
+end
+
+@inline function _imex_scale_k!(k, dt, mmd)
+    @.. broadcast = false k = dt * _mmdiv(k, mmd)
+    return nothing
+end
+
+@inline _imex_scale_k(f2val, dt, ::Nothing) = dt .* f2val
+@inline _imex_scale_k(f2val, dt, mmd) = dt .* _mmdiv.(f2val, mmd)
 
 @muladd function _alpha_guess!(z, a, zs, i)
     if i == 2
@@ -228,6 +247,10 @@ end
 
     # ---------------- Stage 1 ----------------
     mmd = _mmdiag(tab, integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    mmd_k = nothing
+    if is_imex
+        mmd_k = _imex_kdiag(integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    end
     if tab.explicit_first_stage
         if is_imex && tab.fsal &&
                 !repeat_step && !integrator.last_stepfail
@@ -282,7 +305,7 @@ end
         if is_imex && !isempty(ks)
             @.. broadcast = false u = uprev + γ * zs[1]
             f2(ks[1], u, p, t)
-            ks[1] .*= dt
+            _imex_scale_k!(ks[1], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -310,7 +333,7 @@ end
         if s > 2 && is_imex
             @.. broadcast = false u = tmp + γ * zs[2]
             f2(ks[2], u, p, t + ce[2] * dt)
-            ks[2] .*= dt
+            _imex_scale_k!(ks[2], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -334,7 +357,7 @@ end
         if s > 3 && is_imex
             @.. broadcast = false u = tmp + γ * zs[3]
             f2(ks[3], u, p, t + ce[3] * dt)
-            ks[3] .*= dt
+            _imex_scale_k!(ks[3], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -359,7 +382,7 @@ end
         if s > 4 && is_imex
             @.. broadcast = false u = tmp + γ * zs[4]
             f2(ks[4], u, p, t + ce[4] * dt)
-            ks[4] .*= dt
+            _imex_scale_k!(ks[4], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -385,7 +408,7 @@ end
         if s > 5 && is_imex
             @.. broadcast = false u = tmp + γ * zs[5]
             f2(ks[5], u, p, t + ce[5] * dt)
-            ks[5] .*= dt
+            _imex_scale_k!(ks[5], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -412,7 +435,7 @@ end
         if s > 6 && is_imex
             @.. broadcast = false u = tmp + γ * zs[6]
             f2(ks[6], u, p, t + ce[6] * dt)
-            ks[6] .*= dt
+            _imex_scale_k!(ks[6], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -440,7 +463,7 @@ end
         if s > 7 && is_imex
             @.. broadcast = false u = tmp + γ * zs[7]
             f2(ks[7], u, p, t + ce[7] * dt)
-            ks[7] .*= dt
+            _imex_scale_k!(ks[7], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -469,7 +492,7 @@ end
         if s > 8 && is_imex
             @.. broadcast = false u = tmp + γ * zs[8]
             f2(ks[8], u, p, t + ce[8] * dt)
-            ks[8] .*= dt
+            _imex_scale_k!(ks[8], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -499,7 +522,7 @@ end
         if s > 9 && is_imex
             @.. broadcast = false u = tmp + γ * zs[9]
             f2(ks[9], u, p, t + ce[9] * dt)
-            ks[9] .*= dt
+            _imex_scale_k!(ks[9], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -530,7 +553,7 @@ end
         if s > 10 && is_imex
             @.. broadcast = false u = tmp + γ * zs[10]
             f2(ks[10], u, p, t + ce[10] * dt)
-            ks[10] .*= dt
+            _imex_scale_k!(ks[10], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -562,7 +585,7 @@ end
         if s > 11 && is_imex
             @.. broadcast = false u = tmp + γ * zs[11]
             f2(ks[11], u, p, t + ce[11] * dt)
-            ks[11] .*= dt
+            _imex_scale_k!(ks[11], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -595,7 +618,7 @@ end
         if s > 12 && is_imex
             @.. broadcast = false u = tmp + γ * zs[12]
             f2(ks[12], u, p, t + ce[12] * dt)
-            ks[12] .*= dt
+            _imex_scale_k!(ks[12], dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -605,7 +628,7 @@ end
     if is_imex
         @.. broadcast = false u = tmp + γ * zs[s]
         f2(ks[s], u, p, t + ce[s] * dt)
-        ks[s] .*= dt
+        _imex_scale_k!(ks[s], dt, mmd_k)
         integrator.stats.nf2 += 1
         if s == 1
             @.. broadcast = false u = uprev + bi[1] * zs[1] + be[1] * ks[1]
@@ -823,6 +846,10 @@ end
 
     # ---------------- Stage 1 ----------------
     mmd = _mmdiag(tab, integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    mmd_k = nothing
+    if is_imex
+        mmd_k = _imex_kdiag(integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    end
     if tab.explicit_first_stage
         if is_imex
             z1 = dt .* _mmdiv.(f_impl(uprev, p, t), mmd)
@@ -854,7 +881,7 @@ end
         # value uprev + γ·z1. Stage 1's explicit abscissa is t (Ae[1,:] = 0).
         if is_imex
             u_stage1 = uprev + γ * z1
-            k1 = dt * f2(u_stage1, p, t)
+            k1 = _imex_scale_k(f2(u_stage1, p, t), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -924,7 +951,7 @@ end
         end
         if s > 2 && is_imex
             u_stage = tmp + γ * z2
-            k2 = dt * f2(u_stage, p, t + ce[2] * dt)
+            k2 = _imex_scale_k(f2(u_stage, p, t + ce[2] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -989,7 +1016,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 3 && is_imex
             u_stage = tmp + γ * z3
-            k3 = dt * f2(u_stage, p, t + ce[3] * dt)
+            k3 = _imex_scale_k(f2(u_stage, p, t + ce[3] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1054,7 +1081,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 4 && is_imex
             u_stage = tmp + γ * z4
-            k4 = dt * f2(u_stage, p, t + ce[4] * dt)
+            k4 = _imex_scale_k(f2(u_stage, p, t + ce[4] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1119,7 +1146,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 5 && is_imex
             u_stage = tmp + γ * z5
-            k5 = dt * f2(u_stage, p, t + ce[5] * dt)
+            k5 = _imex_scale_k(f2(u_stage, p, t + ce[5] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1184,7 +1211,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 6 && is_imex
             u_stage = tmp + γ * z6
-            k6 = dt * f2(u_stage, p, t + ce[6] * dt)
+            k6 = _imex_scale_k(f2(u_stage, p, t + ce[6] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1249,7 +1276,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 7 && is_imex
             u_stage = tmp + γ * z7
-            k7 = dt * f2(u_stage, p, t + ce[7] * dt)
+            k7 = _imex_scale_k(f2(u_stage, p, t + ce[7] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1314,7 +1341,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 8 && is_imex
             u_stage = tmp + γ * z8
-            k8 = dt * f2(u_stage, p, t + ce[8] * dt)
+            k8 = _imex_scale_k(f2(u_stage, p, t + ce[8] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1379,7 +1406,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 9 && is_imex
             u_stage = tmp + γ * z9
-            k9 = dt * f2(u_stage, p, t + ce[9] * dt)
+            k9 = _imex_scale_k(f2(u_stage, p, t + ce[9] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1444,7 +1471,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 10 && is_imex
             u_stage = tmp + γ * z10
-            k10 = dt * f2(u_stage, p, t + ce[10] * dt)
+            k10 = _imex_scale_k(f2(u_stage, p, t + ce[10] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1509,7 +1536,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 11 && is_imex
             u_stage = tmp + γ * z11
-            k11 = dt * f2(u_stage, p, t + ce[11] * dt)
+            k11 = _imex_scale_k(f2(u_stage, p, t + ce[11] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1574,7 +1601,7 @@ end
         nlsolvefail(nlsolver) && return
         if s > 12 && is_imex
             u_stage = tmp + γ * z12
-            k12 = dt * f2(u_stage, p, t + ce[12] * dt)
+            k12 = _imex_scale_k(f2(u_stage, p, t + ce[12] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
         end
     end
@@ -1584,62 +1611,62 @@ end
     if is_imex
         if s == 1
             u_last = tmp + γ * z1
-            k1 = dt * f2(u_last, p, t + ce[1] * dt)
+            k1 = _imex_scale_k(f2(u_last, p, t + ce[1] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + be[1] * k1
         elseif s == 2
             u_last = tmp + γ * z2
-            k2 = dt * f2(u_last, p, t + ce[2] * dt)
+            k2 = _imex_scale_k(f2(u_last, p, t + ce[2] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + be[1] * k1 + be[2] * k2
         elseif s == 3
             u_last = tmp + γ * z3
-            k3 = dt * f2(u_last, p, t + ce[3] * dt)
+            k3 = _imex_scale_k(f2(u_last, p, t + ce[3] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + be[1] * k1 + be[2] * k2 + be[3] * k3
         elseif s == 4
             u_last = tmp + γ * z4
-            k4 = dt * f2(u_last, p, t + ce[4] * dt)
+            k4 = _imex_scale_k(f2(u_last, p, t + ce[4] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4
         elseif s == 5
             u_last = tmp + γ * z5
-            k5 = dt * f2(u_last, p, t + ce[5] * dt)
+            k5 = _imex_scale_k(f2(u_last, p, t + ce[5] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5
         elseif s == 6
             u_last = tmp + γ * z6
-            k6 = dt * f2(u_last, p, t + ce[6] * dt)
+            k6 = _imex_scale_k(f2(u_last, p, t + ce[6] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6
         elseif s == 7
             u_last = tmp + γ * z7
-            k7 = dt * f2(u_last, p, t + ce[7] * dt)
+            k7 = _imex_scale_k(f2(u_last, p, t + ce[7] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7
         elseif s == 8
             u_last = tmp + γ * z8
-            k8 = dt * f2(u_last, p, t + ce[8] * dt)
+            k8 = _imex_scale_k(f2(u_last, p, t + ce[8] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + bi[8] * z8 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7 + be[8] * k8
         elseif s == 9
             u_last = tmp + γ * z9
-            k9 = dt * f2(u_last, p, t + ce[9] * dt)
+            k9 = _imex_scale_k(f2(u_last, p, t + ce[9] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + bi[8] * z8 + bi[9] * z9 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7 + be[8] * k8 + be[9] * k9
         elseif s == 10
             u_last = tmp + γ * z10
-            k10 = dt * f2(u_last, p, t + ce[10] * dt)
+            k10 = _imex_scale_k(f2(u_last, p, t + ce[10] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + bi[8] * z8 + bi[9] * z9 + bi[10] * z10 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7 + be[8] * k8 + be[9] * k9 + be[10] * k10
         elseif s == 11
             u_last = tmp + γ * z11
-            k11 = dt * f2(u_last, p, t + ce[11] * dt)
+            k11 = _imex_scale_k(f2(u_last, p, t + ce[11] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + bi[8] * z8 + bi[9] * z9 + bi[10] * z10 + bi[11] * z11 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7 + be[8] * k8 + be[9] * k9 + be[10] * k10 + be[11] * k11
         elseif s == 12
             u_last = tmp + γ * z12
-            k12 = dt * f2(u_last, p, t + ce[12] * dt)
+            k12 = _imex_scale_k(f2(u_last, p, t + ce[12] * dt), dt, mmd_k)
             integrator.stats.nf2 += 1
             u = uprev + bi[1] * z1 + bi[2] * z2 + bi[3] * z3 + bi[4] * z4 + bi[5] * z5 + bi[6] * z6 + bi[7] * z7 + bi[8] * z8 + bi[9] * z9 + bi[10] * z10 + bi[11] * z11 + bi[12] * z12 + be[1] * k1 + be[2] * k2 + be[3] * k3 + be[4] * k4 + be[5] * k5 + be[6] * k6 + be[7] * k7 + be[8] * k8 + be[9] * k9 + be[10] * k10 + be[11] * k11 + be[12] * k12
         end
