@@ -53,7 +53,7 @@ else
     end
 end
 
-using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
 import OrdinaryDiffEqNonlinearSolve: reset_rate_on_first_iterate
 import ADTypes: AutoForwardDiff
@@ -100,7 +100,7 @@ end
 PrecompileTools.@compile_workload begin
     lorenz = OrdinaryDiffEqCore.lorenz
     lorenz_oop = OrdinaryDiffEqCore.lorenz_oop
-    solver_list = [FBDF(), NordsieckBDF()]
+    solver_list = [FBDF(), NordsieckBDF(), FBDF(nlsolve = NonlinearSolveAlg())]
     prob_list = []
 
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)
