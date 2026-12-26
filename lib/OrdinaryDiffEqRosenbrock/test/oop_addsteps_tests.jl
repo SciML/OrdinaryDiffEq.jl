@@ -83,5 +83,5 @@ end
     integrator = init(prob, alg; dt = 0.5, adaptive = false)
     step!(integrator)
     integrator.p[1] = inv(0.4 * gamma)
-    @test_throws SingularException SciMLBase.change_t_via_interpolation!(integrator, 0.4, Val{true})
+    @test_throws SingularException(1) SciMLBase.change_t_via_interpolation!(integrator, 0.4, Val{true})
 end
