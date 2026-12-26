@@ -3,17 +3,17 @@ function _step!(integrator)
     if integrator.opts.advance_to_tstop
         while !isempty(integrator.opts.tstops) &&
                 integrator.tdir * integrator.t < first(integrator.opts.tstops)
+            handle_pending_initdt!(integrator)
             loopheader!(integrator)
             (integrator.do_error_check && check_error!(integrator) != ReturnCode.Success) &&
                 return integrator.sol.retcode
             clear_singular_stepfail!(integrator)
             perform_step!(integrator, integrator.cache)
             _loopfooter!(integrator)
-            if integrator.sol.retcode ∉ (ReturnCode.Default, ReturnCode.Success)
-                return check_error!(integrator)
-            end
+            may_step(integrator) || return check_error!(integrator)
         end
     else
+        handle_pending_initdt!(integrator)
         loopheader!(integrator)
         (integrator.do_error_check && check_error!(integrator) != ReturnCode.Success) &&
             return integrator.sol.retcode

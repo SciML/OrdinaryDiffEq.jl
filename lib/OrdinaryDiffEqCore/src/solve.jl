@@ -1177,12 +1177,15 @@ function finish_init!(
 
     handle_dt!(integrator, dt)
 
-    # Noise process initialization for SDE/RODE integrators
-    if !isnothing(integrator.W)
-        modify_dt_for_tstops!(integrator)
-        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
-        integrator.W.dt = integrator.dt
-        !isnothing(integrator.P) && (integrator.P.dt = integrator.dt)
+    # Noise process initialization for SDE/RODE integrators. The SDE/RODE `__init` then
+    # prepares the pending noise increments. If the first step size is deferred, all of
+    # that happens before the first step, and the zero step size of the noise process marks
+    # that it is still to be done (see `first_noise_pending`).
+    if initdt_pending(integrator)
+        W = _get_W(integrator)
+        isnothing(W) || (W.dt = integrator.dt)
+    else
+        prepare_noise_for_first_step!(integrator; setup_next = false)
     end
 
     # Starting-time discontinuity: if `d_discontinuities` names `t0`, advance
@@ -1293,6 +1296,7 @@ function _solve_loop!(integrator::ODEIntegrator)
     while !isempty(integrator.opts.tstops)
         first_tstop = first(integrator.opts.tstops)
         while integrator.tdir * integrator.t < first_tstop
+            handle_pending_initdt!(integrator)
             # Downstream packages specialize the one-argument `loopheader!`, `loopfooter!`
             # and `_loopfooter!`, so only a clock-only advance passes `step_completed`.
             if step_completed
@@ -1348,8 +1352,11 @@ function handle_dt!(integrator)
         integrator.dt *= integrator.tdir # Allow positive dt, but auto-convert
     end
 end
+# An explicit `dt = 0` on an adaptive solve leaves the first step size to be chosen
+# automatically before the first step (see `initdt_pending`).
 function handle_dt!(integrator, dt)
-    return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive
+    return if isnothing(dt) && iszero(integrator.dt) && integrator.opts.adaptive &&
+            !defer_initdt(integrator)
         auto_dt_reset!(integrator)
         if sign(integrator.dt) != integrator.tdir && !iszero(integrator.dt) &&
                 !isnan(integrator.dt)
