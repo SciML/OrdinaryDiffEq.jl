@@ -2,6 +2,7 @@ using OrdinaryDiffEq, DiffEqDevTools, Test
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqBDF
+import ForwardDiff
 import OrdinaryDiffEqExplicitTableaus
 
 prob = prob_ode_linear
@@ -145,6 +146,13 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
             @test dt isa Float32
             @test dt ≈ ref
         end
+    end
+
+    # Nor is a `M` whose element type does not fit the states mistaken for a singular one
+    for (x, err) in ((ForwardDiff.Dual(2.0, 1.0), MethodError), (2.0 + 1.0im, InexactError)),
+            M in (Diagonal([x, x]), [x 0; 0 x]), fun in (f!, f)
+        prob_M = ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0))
+        @test_throws err init(prob_M, Rodas5P(autodiff = AutoFiniteDiff()))
     end
 
     # Matrix-shaped state: M acts on vec(u)

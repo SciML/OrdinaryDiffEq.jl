@@ -81,15 +81,16 @@ function _initdt_mass_rate(linsolve, mass_matrix, x, u, p, t)
     return _try_initdt_mass_solve(nothing, M, x, u, p, t)
 end
 function _try_initdt_mass_solve(linsolve, M, x, u, p, t)
-    return try
-        y = initdt_mass_solve(linsolve, M, vec(x), u, p, t)
-        # The solve may promote (e.g. a Float64 `M` and Float32 states), but the states and
-        # rates passed to `f` must keep their element type.
-        ArrayInterface.restructure(x, convert.(eltype(x), y))
+    y = try
+        initdt_mass_solve(linsolve, M, vec(x), u, p, t)
     catch e
         e isa InterruptException && rethrow()
-        nothing
+        return nothing
     end
+    # The solve may promote (e.g. a Float64 `M` and Float32 states), but the states and rates
+    # passed to `f` must keep their element type. This throws if they cannot represent the
+    # result (e.g. a dual `M` and Float64 states), which `solve` does not support either.
+    return ArrayInterface.restructure(x, convert.(eltype(x), y))
 end
 
 function _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)
