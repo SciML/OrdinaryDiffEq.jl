@@ -36,22 +36,26 @@ macro cache(expr)
     end
 end
 
-# Nest one layer of value in order to get rid of possible Dual{Complex} or Complex{Dual} issues
-# value should recurse for anything else.
 """
     constvalue(x)
 
 Strip any ForwardDiff/unit wrapper from `x` (or a type `T`) down to its underlying
 numeric value, taking the real part for `Complex` so that a scalar constant can be
 compared/used unambiguously. Used e.g. for eigenvalue estimates.
+
+`SciMLBase.value` and `real` are applied until the result no longer changes, so nested
+wrappers are stripped as well. Repeated application of `SciMLBase.value` therefore has to
+reach a fixed point for `x`.
 """
 function constvalue(::Type{T}) where {T}
-    _T = SciMLBase.value(T)
-    return _T <: Complex ? SciMLBase.value(real(_T)) : SciMLBase.value(_T)
+    V = SciMLBase.value(T)
+    R = V <: Complex ? real(V) : V
+    return R === T ? T : constvalue(R)
 end
 function constvalue(x)
-    _x = SciMLBase.value(x)
-    return _x isa Complex ? SciMLBase.value(real(_x)) : SciMLBase.value(_x)
+    v = SciMLBase.value(x)
+    r = v isa Complex ? real(v) : v
+    return r === x ? r : constvalue(r)
 end
 
 """
