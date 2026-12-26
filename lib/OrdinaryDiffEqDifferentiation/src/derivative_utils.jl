@@ -617,9 +617,13 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
             smallstepchange = abs(iγdt / W_iγdt - 1) <=
                 get_new_W_γdt_cutoff(nlsolver)
         end
-        jbad = nlsolver.status === TryAgain && smallstepchange
+        jbad = nlsolver.status === TryAgain
     end
     wbad = (!smallstepchange) || (isfs && errorfail) || nlsolver.status === Divergence
+    if wbad && !isfreshJ && hasfield(typeof(nlsolver.cache), :J_iter) &&
+            integrator.iter - nlsolver.cache.J_iter >= 50
+        jbad = true
+    end
     if isdae
         # With separated dF/du and dF/d(du), W = J_u + cj * J_du can be
         # reconstructed cheaply when cj changes (new_W without new_jac).
@@ -1005,6 +1009,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     if new_jac && isnewton(lcache)
         lcache.J_t = t
+        hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
         if isdae
             invγdt = dae_invγdt(nlsolver, integrator)
             # Update the combined DAE wrapper (still used by NonlinearSolveAlg path)
@@ -1390,11 +1395,17 @@ function update_W!(
             end
         end
         if isdae
-            new_jac && (lcache.J_t = integrator.t)
+            if new_jac
+                lcache.J_t = integrator.t
+                hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
+            end
         else
             # OOP calc_W always recomputes J via calc_J (no mutable J to reuse),
             # so J_t should be updated whenever calc_W is called (i.e., new_W).
-            (new_jac || new_W) && (lcache.J_t = integrator.t)
+            if new_jac || new_W
+                lcache.J_t = integrator.t
+                hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
+            end
         end
         set_new_W!(nlsolver, new_W)
         if isdae && new_W

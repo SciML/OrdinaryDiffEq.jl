@@ -578,6 +578,7 @@ mutable struct NLNewtonCache{
     invγdt::tType2
     new_W_γdt_cutoff::tType
     J_t::tType
+    J_iter::Int
     dae_jacobians::DC
 end
 
@@ -593,6 +594,7 @@ mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: Abstrac
     invγdt::tType2
     new_W_γdt_cutoff::tType
     J_t::tType
+    J_iter::Int
     dae_jacobians::DC
 end
 
