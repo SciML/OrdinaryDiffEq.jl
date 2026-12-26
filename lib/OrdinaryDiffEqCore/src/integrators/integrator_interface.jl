@@ -363,11 +363,11 @@ function resize!(integrator::ODEIntegrator, i::Int)
     (; u, cache) = integrator
     foreach_unique_state_buffer(integrator) do c
         # Error estimates read the previous states, so their new entries cannot stay undefined.
-        if c !== u && c isa AbstractVector{<:Number} && isconcretetype(eltype(c))
-            n = length(c)
+        if c !== u && c isa AbstractVector{<:Number} &&
+                !(c isa RecursiveArrayTools.AbstractVectorOfArray) && isconcretetype(eltype(c))
             old_last = lastindex(c)
             resize!(c, i)
-            i > n && (c[(old_last + 1):lastindex(c)] .= zero(eltype(c)))
+            lastindex(c) > old_last && (c[(old_last + 1):lastindex(c)] .= zero(eltype(c)))
         else
             resize!(c, i)
         end

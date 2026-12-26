@@ -615,3 +615,25 @@ end
     resize!(integ, 4)
     @test length(integ.u.u) == 4
 end
+
+
+@testset "resize! with a 1D VectorOfArray of 0-D arrays" begin
+    decay_voa!(du, u, p, t) = (foreach(j -> du.u[j][] = -u.u[j][], eachindex(u.u)); nothing)
+    for alg in (Euler(), Tsit5(), CarpenterKennedy2N54())
+        u0 = VectorOfArray([fill(1.0), fill(2.0)])
+        integ = init(
+            ODEProblem(decay_voa!, u0, (0.0, 1.0)), alg;
+            dt = 0.125, adaptive = false, save_everystep = false, calck = false
+        )
+        step!(integ)
+        resize!(integ, 3)
+        for c in SciMLBase.full_cache(integ)
+            c isa VectorOfArray && !isassigned(c.u, 3) && (c.u[3] = fill(0.0))
+        end
+        integ.u.u[3] = fill(2.0)
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u.u[3][] ≈ 2exp(-0.875) rtol = (alg isa Euler ? 0.1 : 1.0e-3)
+    end
+end
