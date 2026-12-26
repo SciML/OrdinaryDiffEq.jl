@@ -361,13 +361,14 @@ end
 
 function resize!(integrator::ODEIntegrator, i::Int)
     (; u, cache) = integrator
-    grown = i - length(u)
-
     foreach_unique_state_buffer(integrator) do c
-        resize!(c, i)
         # Error estimates read the previous states, so their new entries cannot stay undefined.
-        if grown > 0 && c !== u && c isa AbstractVector{<:Number} && isconcretetype(eltype(c))
-            c[(end - grown + 1):end] .= zero(eltype(c))
+        if c !== u && c isa AbstractVector{<:Number} && isconcretetype(eltype(c))
+            n = length(c)
+            resize!(c, i)
+            i > n && (c[(n + 1):end] .= zero(eltype(c)))
+        else
+            resize!(c, i)
         end
     end
     resize_f!(integrator.f, i)

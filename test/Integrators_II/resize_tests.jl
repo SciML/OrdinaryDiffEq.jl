@@ -600,3 +600,18 @@ end
     @test integ.u[2] ≈ 2.0u"kg" * exp(-1.0) rtol = 1.0e-3
     @test integ.u[3] ≈ 1.0u"m" * exp(-0.875) rtol = 1.0e-3
 end
+
+@testset "resize! twice on a VectorOfArray state" begin
+    decay!(du, u, p, t) = (foreach(j -> du.u[j] .= .-u.u[j], eachindex(u.u)); nothing)
+    integ = init(
+        ODEProblem(decay!, VectorOfArray([[1.0], [2.0]]), (0.0, 1.0)),
+        Tsit5(); dt = 0.125, adaptive = false
+    )
+    step!(integ)
+    resize!(integ, 3)
+    resize!(integ, 2)
+    @test length(integ.u.u) == 2
+    resize!(integ, 3)
+    resize!(integ, 4)
+    @test length(integ.u.u) == 4
+end
