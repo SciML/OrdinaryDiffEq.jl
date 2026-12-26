@@ -660,3 +660,26 @@ end
         @test SciMLBase.check_error(integrator) === ReturnCode.DtNaN
     end
 end
+
+@testset "FIRK rejects the step when error smoothing fails (#5380)" begin
+    zero!(du, u, p, t) = (du .= 0; nothing)
+    prob = ODEProblem(zero!, [1.0, 2.0], (0.0, 1.0))
+    # `smoothing` is the first solve after the Newton iteration
+    for (solver, smoothing, options) in (
+                (RadauIIA5, 3, (;)),
+                (RadauIIA9, 4, (;)),
+                (AdaptiveRadau, 3, (; min_order = 5, max_order = 5)),
+            ),
+            singular in (false, true), second in (false, true)
+
+        n = smoothing + second
+        linsolve = singular ? FailNthLdiv(0; singular_at = n) : FailNthLdiv(n)
+        integrator = init(prob, solver(; linsolve, options...); dt = 0.1)
+        # a discontinuity forces the second smoothing solve
+        second && (integrator.derivative_discontinuity = true)
+        OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache)
+        @test linsolve.calls[] == n
+        @test integrator.force_stepfail
+        @test integrator.singular_stepfail == singular
+    end
+end
