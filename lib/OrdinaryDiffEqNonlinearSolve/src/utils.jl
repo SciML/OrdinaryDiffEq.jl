@@ -89,9 +89,9 @@ With the default `false`, an adaptive step may stop after one iteration when the
 remembered rate `prev_θ` predicts that the iterate is within `κ`. A kept `J` can
 age while the solution turns underneath it, so on oscillatory problems the
 remembered rate can be optimistic and the accepted stage loses accuracy that
-the error estimate does not see. A method that returns `true` starts every solve
-from a rate of one: the first iterate is then accepted only through the absolute
-`ndz` test, and later iterates measure the rate themselves.
+the error estimate does not see. A method that returns `true` accepts the first
+iterate only through the absolute `ndz` test. The remembered rate is left
+unchanged, so later iterates estimate the rate as usual.
 
 `alg` is the algorithm that is stepping, with a composite algorithm resolved to
 its current member. Methods that opt in extend this function for their algorithm

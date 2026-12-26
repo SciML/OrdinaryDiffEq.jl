@@ -281,3 +281,27 @@ end
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 1.00000001 atol = 1.0e-13 rtol = 0
 end
+
+@testset "capped Newton keeps first-iterate rate for later iterates" begin
+    # Backward Euler on u' = -u with a predictor that is off by a fixed multiple of the
+    # tolerance: two Newton iterations reach κ only if the second iterate's own rate is
+    # trusted rather than a rate floor from the first iterate.
+    prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    guess(u, p, t, dt) = u / (1 + dt) + (t < 0.5 ? 0.08 : 0.6) * (1.0e-9 + 1.0e-6 * abs(u)) / 0.9
+    dt = 0.001
+    exact = (1 + dt)^(-1000)
+    for always_new in (false, true)
+        alg = ImplicitEuler(
+            nlsolve = NLNewton(
+                max_iter = 2, relax = 0.1, predictor = guess, always_new = always_new
+            )
+        )
+        sol = solve(
+            prob, alg; adaptive = false, dt, dtmax = dt, abstol = 1.0e-9,
+            reltol = 1.0e-6, maxiters = 4000, save_everystep = false
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ exact atol = 7.0e-6
+    end
+end
