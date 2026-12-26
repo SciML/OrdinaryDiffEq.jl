@@ -315,18 +315,23 @@ for AlgType in (StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm)
 end
 
 function full_cache(integrator::ODEIntegrator)
-    # for DefaultCache, we need to make sure to initialize all the caches in case they get switched to later
-    if integrator.cache isa DefaultCache
-        (; alg, cache) = integrator
-        algs = alg.algs
-        init_ith_default_cache(cache, algs, 1)
-        init_ith_default_cache(cache, algs, 2)
-        init_ith_default_cache(cache, algs, 3)
-        init_ith_default_cache(cache, algs, 4)
-        init_ith_default_cache(cache, algs, 5)
-        init_ith_default_cache(cache, algs, 6)
-    end
-    return full_cache(integrator.cache)
+    return full_cache_for_alg(integrator.cache, integrator.alg)
+end
+full_cache_for_alg(cache, alg) = full_cache(cache)
+full_cache_for_alg(cache::Union{CompositeCache, DefaultCache}, alg) = full_cache(cache, alg)
+function full_cache(cache::CompositeCache, alg::CompositeAlgorithm)
+    return Iterators.flatten(map(full_cache_for_alg, cache.caches, alg.algs))
+end
+function full_cache(cache::DefaultCache, alg::CompositeAlgorithm)
+    algs = alg.algs
+    init_ith_default_cache(cache, algs, 1)
+    init_ith_default_cache(cache, algs, 2)
+    init_ith_default_cache(cache, algs, 3)
+    init_ith_default_cache(cache, algs, 4)
+    init_ith_default_cache(cache, algs, 5)
+    init_ith_default_cache(cache, algs, 6)
+    caches = (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+    return Iterators.flatten(map(full_cache_for_alg, caches, algs))
 end
 function full_cache(cache::CompositeCache)
     return Iterators.flatten(full_cache(c) for c in cache.caches)
@@ -357,13 +362,7 @@ end
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator
 
-    for c in full_cache(integrator)
-        # Skip nothings which may exist in the cache since extra variables
-        # may be required for things like units
-        c !== nothing && resize!(c, i)
-    end
-    !isnothing(integrator.fsalfirst) && resize!(integrator.fsalfirst, i)
-    !isnothing(integrator.fsallast) && resize!(integrator.fsallast, i)
+    foreach_unique_state_buffer(c -> resize!(c, i), integrator)
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
@@ -428,6 +427,51 @@ function addat_non_user_cache!(integrator::ODEIntegrator, cache::CompositeCache,
     return
 end
 
+function default_subcaches(cache::DefaultCache)
+    return ntuple(Val(6)) do i
+        field = Symbol(:cache, i)
+        isdefined(cache, field) ? getfield(cache, field) : nothing
+    end
+end
+
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache::CompositeCache, i::Int)
+    for subcache in cache.caches
+        resize_nlsolver!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+function resize_nlsolver!(integrator::SciMLBase.DEIntegrator, cache::DefaultCache, i::Int)
+    for subcache in default_subcaches(cache)
+        subcache === nothing || resize_nlsolver!(integrator, subcache, i)
+    end
+    return nothing
+end
+
+# Restricting the integrator type keeps these methods from overlapping the SDE integrator methods.
+const DefaultSolverIntegrator = ODEIntegrator{<:OrdinaryDiffEqCompositeAlgorithm}
+
+function resize_non_user_cache!(integrator::DefaultSolverIntegrator, cache::DefaultCache, i)
+    for _cache in default_subcaches(cache)
+        _cache === nothing || resize_non_user_cache!(integrator, _cache, i)
+    end
+    return
+end
+
+function deleteat_non_user_cache!(integrator::DefaultSolverIntegrator, cache::DefaultCache, i)
+    for _cache in default_subcaches(cache)
+        _cache === nothing || deleteat_non_user_cache!(integrator, _cache, i)
+    end
+    return
+end
+
+function addat_non_user_cache!(integrator::DefaultSolverIntegrator, cache::DefaultCache, i)
+    for _cache in default_subcaches(cache)
+        _cache === nothing || addat_non_user_cache!(integrator, _cache, i)
+    end
+    return
+end
+
 function deleteat_non_user_cache!(integrator::ODEIntegrator, cache, idxs)
     # ordering doesn't matter in deterministic cache, so just resize
     # to match the size of u
@@ -447,7 +491,10 @@ end
 function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
     seen = Any[]
     for c in Iterators.flatten(
-            (full_cache(integrator), (integrator.fsalfirst, integrator.fsallast))
+            (
+                full_cache(integrator),
+                (integrator.u, integrator.uprev, integrator.uprev2, integrator.fsalfirst, integrator.fsallast),
+            )
         )
         (c === nothing || any(s -> s === c, seen)) && continue
         push!(seen, c)
@@ -470,10 +517,75 @@ function deleteat!(integrator::ODEIntegrator, idxs)
     return deleteat_non_user_cache!(integrator, integrator.cache, idxs)
 end
 
+# `addat!` on the state buffers appends, so `idxs` must name the indices after the end.
+function appended_range(integrator, idxs)
+    n = length(integrator.u)
+    r = (n + 1):(n + length(idxs))
+    valid = all(zip(idxs, r)) do (idx, expected)
+        return idx isa Integer && !(idx isa Bool) && idx == expected
+    end
+    valid || throw(ArgumentError("`addat!` appends components, so `idxs` must be $r, got $idxs"))
+    return r
+end
+
+# The next step starts from the step history, so it gets `val` as well.
+function set_added_components!(integrator, r, val)
+    for v in (integrator.u, integrator.uprev, integrator.uprev2)
+        v isa AbstractArray && (v[r] .= val)
+    end
+    set_added_step_history!(integrator.cache, r, val)
+    return nothing
+end
+
+function set_added_step_history!(cache, r, val)
+    for name in (:uprev2, :uprev3, :uprev4)
+        isdefined(cache, name) || continue
+        v = getfield(cache, name)
+        v isa AbstractArray && (v[r] .= val)
+    end
+    return nothing
+end
+
+function set_added_step_history!(cache::CompositeCache, r, val)
+    for subcache in cache.caches
+        set_added_step_history!(subcache, r, val)
+    end
+    return nothing
+end
+
+function set_added_step_history!(cache::DefaultCache, r, val)
+    for subcache in default_subcaches(cache)
+        subcache === nothing || set_added_step_history!(subcache, r, val)
+    end
+    return nothing
+end
+
+"""
+    addat!(integrator::ODEIntegrator, idxs)
+    addat!(integrator::ODEIntegrator, idxs, val)
+
+Append `length(idxs)` components to a resizable integrator.
+With two arguments, only the number of indices is used and the new components start at zero.
+With three arguments, `idxs` must name the consecutive integer indices immediately after the current state.
+`val` may be a scalar or an array broadcastable to the new entries.
+The state and step history are updated before solver caches are rebuilt.
+"""
 function addat!(integrator::ODEIntegrator, idxs)
-    foreach_unique_state_buffer(c -> addat!(c, idxs), integrator)
+    n = length(integrator.u)
+    return addat!(integrator, (n + 1):(n + length(idxs)), zero(eltype(integrator.u)))
+end
+
+function addat!(integrator::ODEIntegrator, idxs, val)
+    r = appended_range(integrator, idxs)
+    isempty(r) && return nothing
+    # Converting first means a bad `val` throws before any buffer is grown.
+    added = similar(integrator.u, length(r)) .= val
+    foreach_unique_state_buffer(c -> addat!(c, r), integrator)
+    set_added_components!(integrator, r, added)
     resize_solver_internals!(integrator)
-    return addat_non_user_cache!(integrator, integrator.cache, idxs)
+    addat_non_user_cache!(integrator, integrator.cache, r)
+    derivative_discontinuity!(integrator, true)
+    return nothing
 end
 
 function terminate!(integrator::ODEIntegrator, retcode = ReturnCode.Terminated)
@@ -531,6 +643,372 @@ function reinit_nlsolver!(cache::DefaultCache)
     return nothing
 end
 
+has_discrete_storage(sol) = hasfield(typeof(sol), :discretes) && SciMLBase.has_sys(sol.prob.f)
+
+function discrete_storage_provider(sol)
+    sys = SciMLBase.get_root_indp(sol.prob)
+    ss = SciMLBase.get_saved_subsystem(sol)
+    return ss === nothing ? sys : SciMLBase.SavedSubsystemWithFallback(ss, sys)
+end
+
+function may_have_discrete_storage(sol, p, tspan)
+    has_discrete_storage(sol) || return false
+    sol.discretes === nothing || return true
+    # A parameter map can activate the first clock even on the original span.
+    # Skip rollback buffers only when the factory always returns nothing.
+    sys = discrete_storage_provider(sol)
+    return Base.promote_op(
+        SciMLBase.create_parameter_timeseries_collection, typeof(sys),
+        typeof(p), typeof(tspan)
+    ) !== Nothing
+end
+
+function needs_initialized_parameters(integrator, reinit_prob)
+    integrator.initializealg isa NoInit && return false
+    reinit_prob && !integrator.isdae && integrator.sol.prob isa ODEProblem || return true
+    integrator.initializealg isa Union{DefaultInit, OverrideInit} || return true
+    data = integrator.sol.prob.f.initialization_data
+    # Late binding has already supplied the final parameters if initialization
+    # involves neither a solve nor a mapping hook.
+    return !(
+        data isa SciMLBase.OverrideInitData && data.update_initializeprob! === nothing &&
+            data.initializeprobmap === nothing && data.initializeprobpmap === nothing &&
+            state_values(data.initializeprob) === nothing
+    )
+end
+
+function reinit_discrete_storage!(integrator, tspan)
+    sol = integrator.sol
+    has_discrete_storage(sol) || return nothing
+    if !integrator.opts.save_discretes
+        sol.discretes === nothing && return nothing
+        for partition in sol.discretes
+            empty!(state_values(partition))
+            times = current_time(partition)
+            # A fixed range is a schedule, independent of the number of saved samples.
+            times isa AbstractRange || empty!(times)
+        end
+        return nothing
+    end
+    sys = discrete_storage_provider(sol)
+    discretes = SciMLBase.create_parameter_timeseries_collection(
+        sys, parameter_values(integrator), tspan
+    )
+    if typeof(discretes) !== typeof(sol.discretes)
+        throw(
+            ArgumentError(
+                "reinit! cannot change the type of discrete parameter storage. " *
+                    "Call init with the new time span and parameters."
+            )
+        )
+    end
+    return discretes
+end
+
+function reinit_state!(integrator, u, uprev = nothing, uprev2 = nothing)
+    if isinplace(integrator.sol.prob)
+        recursivecopy!(integrator.u, u)
+        recursivecopy!(integrator.uprev, isnothing(uprev) ? integrator.u : uprev)
+        if alg_extrapolates(integrator.alg)
+            recursivecopy!(integrator.uprev2, isnothing(uprev2) ? integrator.uprev : uprev2)
+        end
+    else
+        integrator.u = u
+        integrator.uprev = isnothing(uprev) ? integrator.u : uprev
+        if alg_extrapolates(integrator.alg)
+            integrator.uprev2 = isnothing(uprev2) ? integrator.uprev : uprev2
+        end
+    end
+    return nothing
+end
+
+function reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
+    opts = integrator.opts
+    T = typeof(integrator.t)
+    integrator.tspan_end = last(tspan)
+    integrator.saveat_allows_endpoint = _saveat_allows_endpoint(saveat)
+    if opts.save_end_user === nothing
+        opts.save_end = opts.save_everystep || isempty(saveat) || saveat isa Number ||
+            last(tspan) in saveat
+    end
+    reinit_tstops!(
+        T, opts.tstops, tstops, d_discontinuities, tspan;
+        p = parameter_values(integrator)
+    )
+    reinit_saveat!(T, opts.saveat, saveat, tspan)
+    reinit_d_discontinuities!(T, opts.d_discontinuities, d_discontinuities, tspan)
+    return nothing
+end
+
+# Keep a shallow snapshot of each mutable parameter object. Registering a
+# buffer before visiting its contents preserves shared and cyclic references.
+function snapshot_parameters(integrator, p)
+    isbitstype(typeof(p)) && return ()
+    cache = integrator.restart_buffers
+    cache.used = 0
+    saved = IdDict{Any, Any}()
+    snapshot_parameters!(saved, p, cache)
+    resize!(cache.parameters, cache.used)
+    return saved
+end
+# Reuse the numerical buffers in traversal order without holding references
+# to live objects or retaining a parameter graph between restarts.
+function snapshot_buffer!(cache, p)
+    buffers = cache.parameters
+    i = cache.used += 1
+    if i > length(buffers)
+        push!(buffers, similar(p))
+    elseif !(buffers[i] isa typeof(p)) || axes(buffers[i]) != axes(p)
+        buffers[i] = similar(p)
+    end
+    return copyto!(buffers[i], p)
+end
+# A buffer can hold handles to live resources (for example FMU instances).
+# Save those entries by reference. Only descend into nested parameter containers.
+function snapshot_entry!(saved, entry, cache)
+    if entry isa Union{AbstractArray, AbstractDict, Tuple, NamedTuple, Ref}
+        snapshot_parameters!(saved, entry, cache)
+    end
+    return nothing
+end
+function snapshot_parameters!(saved, p::T, cache) where {T}
+    (isbitstype(T) || p isa Union{Function, Type, Module, Task, IO, AbstractString, Symbol}) && return
+    haskey(saved, p) && return
+    if p isa Array && isbitstype(eltype(p))
+        saved[p] = snapshot_buffer!(cache, p)
+    elseif p isa AbstractArray
+        saved[p] = copy(p)
+        if !isbitstype(eltype(p))
+            for i in eachindex(p)
+                isassigned(p, i) && snapshot_entry!(saved, p[i], cache)
+            end
+        end
+    elseif p isa AbstractDict
+        # A read-only dictionary may not implement copy or mutation.
+        saved[p] = collect(p)
+        for value in values(p)
+            snapshot_entry!(saved, value, cache)
+        end
+    else
+        if ismutabletype(T)
+            saved[p] = [(i, getfield(p, i)) for i in 1:fieldcount(T) if isdefined(p, i)]
+        end
+        for i in 1:fieldcount(T)
+            isdefined(p, i) && snapshot_parameters!(saved, getfield(p, i), cache)
+        end
+    end
+    return nothing
+end
+function restore_parameters!(saved)
+    for (p, prior) in saved
+        if p isa AbstractArray
+            p isa Vector && length(p) != length(prior) && resize!(p, length(prior))
+            if p isa Array
+                # Dense array copies also restore slots that were unassigned.
+                copyto!(p, prior)
+            elseif isbitstype(eltype(p))
+                isequal(p, prior) || copyto!(p, prior)
+            else
+                for i in eachindex(prior)
+                    isassigned(prior, i) || continue
+                    isassigned(p, i) && p[i] === prior[i] && continue
+                    p[i] = prior[i]
+                end
+            end
+        elseif p isa AbstractDict
+            unchanged = length(p) == length(prior) && all(zip(p, prior)) do (entry, original)
+                entry === original
+            end
+            unchanged && continue
+            empty!(p)
+            for (k, v) in prior
+                p[k] = v
+            end
+        else
+            for (i, field) in prior
+                getfield(p, i) === field || setfield!(p, i, field)
+            end
+        end
+    end
+    return nothing
+end
+
+function reset_solution_start!(integrator, u0, saveat, erase_sol)
+    if erase_sol
+        if integrator.opts.save_start
+            resize_start = 1
+        else
+            resize_start = 0
+        end
+        # A newly staged solution has no first buffer for copyat_or_push! to reuse.
+        resize!(integrator.sol.u, min(resize_start, length(integrator.sol.u)))
+        resize!(integrator.sol.t, resize_start)
+        if _has_ks(integrator)
+            resize!(integrator.sol.k, resize_start)
+        end
+
+        if integrator.opts.save_start || (!isempty(saveat) && saveat[1] == integrator.t)
+            copyat_or_push!(integrator.sol.t, 1, integrator.t)
+            if integrator.opts.save_idxs === nothing
+                copyat_or_push!(integrator.sol.u, 1, u0)
+            else
+                u_initial = u0[integrator.opts.save_idxs]
+                copyat_or_push!(integrator.sol.u, 1, u_initial, Val{false})
+            end
+        end
+        if integrator.sol.u_analytic !== nothing
+            resize!(integrator.sol.u_analytic, 0)
+        end
+        if is_composite_algorithm(integrator.alg)
+            resize!(integrator.sol.alg_choice, resize_start)
+        end
+        integrator.saveiter = resize_start
+        if integrator.opts.dense
+            integrator.saveiter_dense = resize_start
+        end
+    end
+    integrator.iter = 0
+    integrator.success_iter = 0
+    integrator.derivative_discontinuity = false
+
+    return nothing
+end
+
+function stage_restart_solution(sol, initial)
+    # Both indexing and interpolation must use the new trajectory during initialization.
+    # Do not resize arrays shared with the last solution until validation succeeds.
+    interp = sol.interp
+    times, states = empty(sol.t), empty(sol.u)
+    initial === nothing || push!(states, initial)
+    ks = empty(interp.ks)
+    choice = interp.alg_choice === nothing ? nothing : empty(interp.alg_choice)
+    @reset sol.t = times
+    @reset sol.u = states
+    if hasfield(typeof(sol), :k)
+        isassigned(sol.k, 1) && push!(ks, sol.k[1])
+        @reset sol.k = ks
+    end
+    if choice !== nothing
+        isempty(interp.alg_choice) || push!(choice, first(interp.alg_choice))
+        @reset sol.alg_choice = choice
+    end
+    if sol.u_analytic !== nothing
+        @reset sol.u_analytic = empty(sol.u_analytic)
+    end
+    @reset sol.interp = InterpolationData(
+        interp.f, states, times, ks, choice, interp.dense, interp.cache,
+        interp.differential_vars, interp.sensitivitymode
+    )
+    return sol
+end
+
+function snapshot_states!(integrator, u)
+    buffers = integrator.restart_buffers.states
+    extrapolates = alg_extrapolates(integrator.alg)
+    if isempty(buffers) || axes(first(buffers)) != axes(u)
+        empty!(buffers)
+        push!(buffers, recursivecopy(u), recursivecopy(integrator.uprev))
+        extrapolates && push!(buffers, recursivecopy(integrator.uprev2))
+    else
+        recursivecopy!(buffers[1], u)
+        recursivecopy!(buffers[2], integrator.uprev)
+        extrapolates && recursivecopy!(buffers[3], integrator.uprev2)
+    end
+    return buffers
+end
+
+function reset_restart_controller!(integrator)
+    reinit_controller!(integrator, integrator.controller_cache)
+    set_EEst!(integrator, oneunit(get_EEst(integrator)))
+    return nothing
+end
+
+function reinit_dae_discrete_storage!(
+        integrator, u0, tspan, sol, p, saved_p, reset_dt, tstops, saveat, d_discontinuities, rng, reinit_controller
+    )
+    # Initialization needs the new state and can replace parameters. Keep the saved
+    # trajectory and step queues intact until the resulting storage is compatible.
+    t, tprev, tf, dt = integrator.t, integrator.tprev, integrator.tspan_end, integrator.dt
+    opts = integrator.opts
+    queues = (opts.tstops, opts.saveat, opts.d_discontinuities)
+    save_end, allow_endpoint = opts.save_end, integrator.saveat_allows_endpoint
+    old_rng = SciMLBase.get_rng(integrator)
+    active_rng = rng === nothing || sol.prob isa SciMLBase.ImplicitDiscreteProblem ? old_rng : rng
+    rng_state = applicable(copy, active_rng) ? copy(active_rng) : nothing
+    reset_controller = reinit_controller && !(sol.prob isa SciMLBase.ImplicitDiscreteProblem)
+    controller = reset_controller ? snapshot_controller(integrator.controller_cache) : nothing
+    estimate = get_EEst(integrator)
+    failed_step = (integrator.force_stepfail, integrator.last_stepfail)
+    saveiter, dense = integrator.saveiter, integrator.saveiter_dense
+    iter, success, discontinuity = integrator.iter, integrator.success_iter, integrator.derivative_discontinuity
+    u, uprev, uprev2 = integrator.u, integrator.uprev, integrator.uprev2
+    initial = nothing
+    reuse_initial = false
+    if isinplace(sol.prob)
+        buffers = snapshot_states!(integrator, u)
+        u, uprev = buffers[1], buffers[2]
+        extrapolates = alg_extrapolates(integrator.alg)
+        extrapolates && (uprev2 = buffers[3])
+        # Alternate the first saved state with a spare. Its current contents
+        # belong to the previous solution until validation succeeds.
+        reuse_initial = !(sol.prob isa SciMLBase.ImplicitDiscreteProblem) &&
+            opts.save_start && opts.save_idxs === nothing && isassigned(sol.u, 1) &&
+            sol.u[1] isa typeof(u) && axes(sol.u[1]) == axes(u)
+        if reuse_initial && length(buffers) > (extrapolates ? 3 : 2)
+            initial = pop!(buffers)
+        end
+    end
+    try
+        # A previous solve may have stopped on a failed step. Reset its flags
+        # before initialization or callbacks can set failure state for the new solve.
+        integrator.force_stepfail = false
+        integrator.last_stepfail = false
+        reinit_state!(integrator, u0)
+        integrator.t = integrator.tprev = first(tspan)
+        if !(sol.prob isa SciMLBase.ImplicitDiscreteProblem)
+            # The initializer can add stops to the new schedule.
+            opts.tstops = BinaryHeap{typeof(t)}(FasterForward())
+            opts.saveat = BinaryHeap{typeof(t)}(FasterForward())
+            opts.d_discontinuities = BinaryHeap{typeof(t)}(FasterForward())
+            reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
+            integrator.sol = stage_restart_solution(integrator.sol, initial)
+            reset_solution_start!(integrator, u0, saveat, true)
+            reset_controller && reset_restart_controller!(integrator)
+            rng === nothing || SciMLBase.set_rng!(integrator, rng)
+            reset_dt && (integrator.dt = zero(dt))
+        end
+        SciMLBase.initialize_dae!(integrator)
+        discretes = reinit_discrete_storage!(integrator, tspan)
+        reuse_initial && push!(integrator.restart_buffers.states, sol.u[1])
+        return discretes
+    catch
+        if reuse_initial && integrator.sol.u !== sol.u && isassigned(integrator.sol.u, 1)
+            push!(integrator.restart_buffers.states, integrator.sol.u[1])
+        elseif initial !== nothing
+            push!(integrator.restart_buffers.states, initial)
+        end
+        integrator.sol, integrator.p = sol, p
+        if reset_controller
+            restore_controller!(integrator.controller_cache, controller)
+            set_EEst!(integrator, estimate)
+        end
+        if rng_state !== nothing && applicable(copy!, active_rng, rng_state)
+            copy!(active_rng, rng_state)
+        end
+        rng === nothing || SciMLBase.set_rng!(integrator, old_rng)
+        opts.tstops, opts.saveat, opts.d_discontinuities = queues
+        opts.save_end, integrator.saveat_allows_endpoint = save_end, allow_endpoint
+        integrator.t, integrator.tprev, integrator.tspan_end, integrator.dt = t, tprev, tf, dt
+        integrator.saveiter, integrator.saveiter_dense = saveiter, dense
+        integrator.iter, integrator.success_iter = iter, success
+        integrator.derivative_discontinuity = discontinuity
+        integrator.force_stepfail, integrator.last_stepfail = failed_step
+        reinit_state!(integrator, u, uprev, uprev2)
+        restore_parameters!(saved_p)
+        rethrow()
+    end
+end
+
 SciMLBase.has_reinit(integrator::ODEIntegrator) = true
 function SciMLBase.reinit!(integrator::ODEIntegrator; kwargs...)
     prob = integrator.sol.prob
@@ -561,7 +1039,17 @@ function SciMLBase.reinit!(
         reinit_retcode = true,
         rng = nothing
     )
-    if reinit_dae && SciMLBase.has_initializeprob(integrator.sol.prob.f)
+    old_sol, old_p = integrator.sol, integrator.p
+    reinit_prob = reinit_dae && SciMLBase.has_initializeprob(integrator.sol.prob.f)
+    implicit_discrete = old_sol.prob isa SciMLBase.ImplicitDiscreteProblem
+    initialize_dae = reinit_prob || (reinit_dae && (implicit_discrete || integrator.isdae))
+    tType = typeof(integrator.t)
+    tspan = (tType(t0), tType(tf))
+    rebuild = erase_sol && integrator.opts.save_discretes
+    check_storage = initialize_dae && rebuild && integrator.restart_buffers !== nothing
+    validate_after_init = check_storage && needs_initialized_parameters(integrator, reinit_prob)
+    saved_p = check_storage ? snapshot_parameters(integrator, old_p) : nothing
+    if reinit_prob
         # This is `remake` infrastructure. `reinit!` is somewhat like `remake` for
         # integrators, so we reuse some of the same pieces. If we pass `integrator.p`
         # for `p`, it means we don't want to change it. If we pass `missing`, this
@@ -590,109 +1078,62 @@ function SciMLBase.reinit!(
     if u0 === nothing
         u0 = integrator.u
     end
-    if isinplace(integrator.sol.prob)
-        recursivecopy!(integrator.u, u0)
-        recursivecopy!(integrator.uprev, integrator.u)
-    else
-        integrator.u = u0
-        integrator.uprev = integrator.u
-    end
-
-    if alg_extrapolates(integrator.alg)
-        if isinplace(integrator.sol.prob)
-            recursivecopy!(integrator.uprev2, integrator.uprev)
-        else
-            integrator.uprev2 = integrator.uprev
-        end
-    end
-
-    integrator.t = t0
-    integrator.tprev = t0
-
     # Initialization changes the ImplicitDiscrete start state, so run it before
     # save_start and preserve any InitialFailure instead of resetting it below.
-    implicit_discrete = integrator.sol.prob isa SciMLBase.ImplicitDiscreteProblem
-    if reinit_dae && implicit_discrete
-        if reinit_retcode
-            integrator.sol = SciMLBase.solution_new_retcode(
-                integrator.sol, ReturnCode.Default
-            )
+    if reinit_dae && implicit_discrete && reinit_retcode
+        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Default)
+    end
+    if validate_after_init
+        discretes = reinit_dae_discrete_storage!(
+            integrator, u0, tspan, old_sol, old_p, saved_p, reset_dt, tstops, saveat,
+            d_discontinuities, rng, reinit_controller
+        )
+    else
+        discretes = if check_storage
+            try
+                reinit_discrete_storage!(integrator, tspan)
+            catch
+                integrator.sol, integrator.p = old_sol, old_p
+                restore_parameters!(saved_p)
+                rethrow()
+            end
+        elseif rebuild && !initialize_dae
+            reinit_discrete_storage!(integrator, tspan)
         end
-        SciMLBase.initialize_dae!(integrator)
+        integrator.force_stepfail = false
+        integrator.last_stepfail = false
+        reinit_state!(integrator, u0)
+        integrator.t = integrator.tprev = t0
+        if reinit_dae && implicit_discrete
+            SciMLBase.initialize_dae!(integrator)
+        end
+    end
+    if reinit_dae && implicit_discrete
         update_uprev!(integrator)
         u0 = integrator.u
     end
 
-    tType = typeof(integrator.t)
-    tspan = (tType(t0), tType(tf))
-    integrator.tspan_end = tspan[2]
-    integrator.saveat_allows_endpoint = _saveat_allows_endpoint(saveat)
-    if integrator.opts.save_end_user === nothing
-        integrator.opts.save_end = integrator.opts.save_everystep ||
-            isempty(saveat) || saveat isa Number ||
-            tspan[2] in saveat
+    if !validate_after_init || implicit_discrete
+        reinit_schedule!(integrator, tspan, tstops, saveat, d_discontinuities)
+        reset_solution_start!(integrator, u0, saveat, erase_sol)
+        reinit_controller && reset_restart_controller!(integrator)
+        rng === nothing || SciMLBase.set_rng!(integrator, rng)
+        # As in __init, choose the initial step after callback and cache initialization.
+        reset_dt && (integrator.dt = zero(integrator.dt))
     end
-    reinit_tstops!(
-        tType, integrator.opts.tstops, tstops, d_discontinuities, tspan;
-        p = parameter_values(integrator)
-    )
-    reinit_saveat!(tType, integrator.opts.saveat, saveat, tspan)
-    reinit_d_discontinuities!(tType, integrator.opts.d_discontinuities, d_discontinuities, tspan)
-    if erase_sol
-        if integrator.opts.save_start
-            resize_start = 1
-        else
-            resize_start = 0
-        end
-        resize!(integrator.sol.u, resize_start)
-        resize!(integrator.sol.t, resize_start)
-        if _has_ks(integrator)
-            resize!(integrator.sol.k, resize_start)
-        end
+    clear_singular_stepfail!(integrator)
 
-        if integrator.opts.save_start || (!isempty(saveat) && saveat[1] == tType(t0))
-            copyat_or_push!(integrator.sol.t, 1, t0)
-            if integrator.opts.save_idxs === nothing
-                copyat_or_push!(integrator.sol.u, 1, u0)
-            else
-                u_initial = u0[integrator.opts.save_idxs]
-                copyat_or_push!(integrator.sol.u, 1, u_initial, Val{false})
-            end
-        end
-        if integrator.sol.u_analytic !== nothing
-            resize!(integrator.sol.u_analytic, 0)
-        end
-        if is_composite_algorithm(integrator.alg)
-            resize!(integrator.sol.alg_choice, resize_start)
-        end
-        integrator.saveiter = resize_start
-        if integrator.opts.dense
-            integrator.saveiter_dense = resize_start
-        end
-    end
-    integrator.iter = 0
-    integrator.success_iter = 0
-    integrator.derivative_discontinuity = false
-
-    # full re-initialize the controller in timestepping
-    if reinit_controller
-        reinit_controller!(integrator, integrator.controller_cache)
-        set_EEst!(integrator, oneunit(get_EEst(integrator)))
-    end
-
-    if rng !== nothing
-        SciMLBase.set_rng!(integrator, rng)
-    end
-
-    # as in `__init`, the callbacks and the cache are initialized with dt = 0, and the initial dt is
-    # chosen after them (for a composite algorithm, with the algorithm `initialize!` selects) unless
-    # one of them set it or terminated the integration
-    reset_dt && (integrator.dt = zero(integrator.dt))
-
-    if reinit_dae && !implicit_discrete &&
-            (integrator.isdae || SciMLBase.has_initializeprob(integrator.sol.prob.f))
-        SciMLBase.initialize_dae!(integrator)
+    if initialize_dae && !implicit_discrete
+        validate_after_init || SciMLBase.initialize_dae!(integrator)
         update_uprev!(integrator)
+    end
+    if erase_sol && !check_storage && (initialize_dae || !integrator.opts.save_discretes)
+        discretes = reinit_discrete_storage!(integrator, tspan)
+    end
+    if discretes !== nothing
+        sol = integrator.sol
+        @reset sol.discretes = discretes
+        integrator.sol = sol
     end
 
     # before the callbacks are initialized, so that a status one of them sets (`terminate!`) is kept
@@ -701,8 +1142,11 @@ function SciMLBase.reinit!(
     end
 
     integrator.callback_finalization_started = false
+    erase_sol || record_discrete_state!(integrator, nothing)
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
+    elseif discretes !== nothing
+        save_initial_discretes!(integrator, initialize_save)
     end
 
     if reinit_cache
