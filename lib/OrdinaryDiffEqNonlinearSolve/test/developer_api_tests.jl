@@ -114,6 +114,8 @@ end
         @testset "$label" begin
             alg = ExternalClient.ImplicitEuler(; nlsolve, concrete_jac)
             integrator = ExternalClient.init(prob, alg; dt = 0.05, adaptive = true)
+            # the first step always takes a new `W`
+            ExternalClient.step!(integrator)
             ExternalClient.step!(integrator)
             solver = integrator.cache.nlsolver
             @test solver.cache.W !== nothing

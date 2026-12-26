@@ -1,9 +1,11 @@
 using OrdinaryDiffEqSDIRK
+import OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using LinearSolve: LUFactorization
+using LinearSolve: KrylovJL_GMRES, LUFactorization
 using NonlinearSolve: NewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
+using StaticArrays: SVector
 using Test
 
 # Van der Pol μ=1e5: the smoothed (W⁻¹-filtered) SDIRK error estimate and the raw
@@ -56,4 +58,59 @@ nsa() = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()))
         )
         @test 0.5 < s_raw.stats.naccept / s_nln_raw.stats.naccept < 2
     end
+end
+
+@testset "the smoothing solve owns its result" begin
+    integ = init(
+        ODEProblem((u, p, t) -> [-u[1], u[1] - 3u[2]], [1.0, 0.0], (0.0, 1.0)),
+        TRBDF2(nlsolve = nsa())
+    )
+    step!(integ)
+    W = OrdinaryDiffEqNonlinearSolve.get_W(integ.cache.nlsolver)
+    b = [1.0, 2.0]
+    x = W \ b
+    x_saved = copy(x)
+    W \ [5.0, -7.0]
+    @test b == [1.0, 2.0]
+    @test x == x_saved
+    @test integ.cache.nlsolver.cache.W[] * x ≈ b
+end
+
+@testset "a new `W` replaces the factorization, $name, $n states" for (name, iip) in (
+            ("in place", true), ("out of place", false),
+        ), n in (2, 30)
+
+    A = [i == j ? -1.0 : 0.3 / (1 + abs(i - j)) for i in 1:n, j in 1:n]
+    f(u, p, t) = A * u
+    f(du, u, p, t) = (mul!(du, A, u); nothing)
+    integ = init(ODEProblem{iip}(f, ones(n), (0.0, 1.0)), TRBDF2(nlsolve = nsa()); dt = 0.1)
+    step!(integ)
+    nlsolver = integ.cache.nlsolver
+    b = collect(1.0:n)
+    for dtgamma in (0.2, 0.5)
+        OrdinaryDiffEqDifferentiation.update_W!(
+            nlsolver, integ, integ.cache, dtgamma, false, (true, true)
+        )
+        x = OrdinaryDiffEqNonlinearSolve.get_W(nlsolver) \ b
+        @test (A - I / dtgamma) * x ≈ b
+    end
+end
+
+# With the current Jacobian Newton can reach a root with a negative second component, which the
+# smoothed estimate of `TRBDF2` does not see. The plain estimate rejects it.
+@testset "GMRES out of place, $name, $(typeof(u0))" for u0 in ([1.0, 0.0, 0.0], SVector(1.0, 0.0, 0.0)),
+    (name, linsolve, inner) in (
+        ("outer", KrylovJL_GMRES(), NewtonRaphson()),
+        ("inner", nothing, NewtonRaphson(linsolve = KrylovJL_GMRES())),
+    )
+
+    function rober(u, p, t)
+        a, b, c = 0.04u[1], 1.0e4 * u[2] * u[3], 3.0e7 * u[2]^2
+        return typeof(u)(SVector(b - a, a - b - c, c))
+    end
+    sol = solve(
+        ODEProblem(rober, u0, (0.0, 1.0e3)), TRBDF2(; linsolve, nlsolve = NonlinearSolveAlg(inner))
+    )
+    @test sol.retcode === ReturnCode.Success
+    @test sol.u[end][1] ≈ 0.33687 rtol = 2.0e-3
 end
