@@ -25,6 +25,12 @@ end
 
 alg_needs_extra_process(alg::SKenCarp) = true
 
+# SKenCarp is the IMEX member of this library: `perform_step!` treats `f.f1` implicitly and
+# adds `f.f2` through the explicit stages `k1`-`k4`. Without this, `nlsolve_f` hands the
+# nonlinear solver the whole `SplitSDEFunction` (`f1 + f2`), so `f2` is counted twice and the
+# step is inconsistent at every `dt`.
+issplit(alg::SKenCarp) = true
+
 function SciMLBase.alg_interpretation(
         alg::ImplicitRKMil{
             AD,
