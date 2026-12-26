@@ -30,6 +30,21 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
         )
         @test !any(Base.isexported.(Ref(OrdinaryDiffEqTaylorSeries), internal))
     end
+    @testset "Out-of-place Taylor solvers preserve promoted coefficients" begin
+        rhs(u, p, t) = [p + t, u[1]]
+        exact(t) = [0.3t + t^2 / 2, 1 + 0.3t^2 / 2 + t^3 / 6]
+        for alg in (ExplicitTaylor(order = Val(5)), ExplicitTaylorAdaptiveOrder())
+            for T in (Float32, Float64)
+                prob = ODEProblem{false, FullSpecialize}(rhs, T[0, 1], (0.0, 0.1), 0.3)
+                sol = solve(prob, alg; adaptive = false, dt = 0.05)
+                @test sol.retcode == ReturnCode.Success
+                @test eltype(sol.u[end]) === T
+                @test sol.u[end] ≈ exact(0.1) atol = 5.0e-7
+                @test sol(0.075) ≈ exact(0.075) atol = 5.0e-7
+            end
+        end
+    end
+
     @testset "ExplicitTaylor2 Convergence Tests" begin
         # Test convergence
         dts = 2.0 .^ (-8:-4)

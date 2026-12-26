@@ -84,6 +84,18 @@ end
 
 get_fsalfirstlast(cache::ExplicitTaylorCache, u) = (nothing, nothing)
 
+# The wrapper's fallback conversion can discard coefficients when the jet
+# promotes away from the state's coefficient type. Convert the series explicitly.
+function wrap_constant_jet(jet, u, t, ::Type{TaylorType}) where {TaylorType}
+    T = eltype(u)
+    return FunctionWrapper{TaylorType, Tuple{typeof(u), typeof(t)}}(
+        (state, time) -> begin
+            result = jet(state, time)
+            return result isa TaylorType ? result : sym_unwrap_taylor(result, T)
+        end
+    )
+end
+
 struct ExplicitTaylorConstantCache{P, taylorType, uType, tType} <:
     OrdinaryDiffEqConstantCache
     order::Val{P}
@@ -101,7 +113,7 @@ function alg_cache(
         jet = build_jet(f, p, alg.order)
     end
     utaylor = TaylorDiff.make_seed(u, zero(u), alg.order)
-    jet_wrapped = FunctionWrapper{typeof(utaylor), Tuple{typeof(u), typeof(t)}}(jet)
+    jet_wrapped = wrap_constant_jet(jet, u, t, typeof(utaylor))
     return ExplicitTaylorConstantCache(alg.order, jet_wrapped)
 end
 
@@ -182,7 +194,7 @@ function alg_cache(
         else
             jet = build_jet(f, p, Val(order), nothing, alg.max_order)
         end
-        push!(jets, jet)
+        push!(jets, wrap_constant_jet(jet, u, t, typeof(utaylor)))
     end
     current_order = Ref(max_order_value - 1)
     return ExplicitTaylorAdaptiveOrderConstantCache(
