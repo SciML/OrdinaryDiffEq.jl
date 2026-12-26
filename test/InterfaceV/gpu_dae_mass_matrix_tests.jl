@@ -22,6 +22,8 @@ if VERSION >= v"1.11.0-DEV.1157"
         (Base.to_index(A, I[1]),)
 end
 
+include("jlarray_factorizations.jl")
+
 @testset "GPU-emulated (JLArray) diagonal-mass-matrix DAE" begin
     function dae!(du, u, p, t)
         return mul!(du, p, u)
