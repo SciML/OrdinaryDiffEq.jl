@@ -96,14 +96,9 @@ import SciMLBase: AbstractNonlinearProblem, alg_order
 # dependent OrdinaryDiffEq.jl sublibraries that import them from this package.
 import DiffEqBase: timedepentdtmin, calculate_residuals, calculate_residuals!
 
-# MacroTools and Adapt imported but not directly used in OrdinaryDiffEqCore
-# using MacroTools, Adapt
 import ADTypes: AutoFiniteDiff, AutoForwardDiff, AutoSparse, dense_ad
 import Accessors: @reset
 import ConstructionBase
-
-# SciMLStructures symbols imported but not directly used in OrdinaryDiffEqCore
-# using SciMLStructures: canonicalize, Tunable, isscimlstructure
 
 # `Minimal` is unused here but re-exported for dependent OrdinaryDiffEq.jl
 # sublibraries that import it from this package.
