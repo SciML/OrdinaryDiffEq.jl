@@ -3,29 +3,6 @@ using OrdinaryDiffEqDefault, OrdinaryDiffEqTsit5, OrdinaryDiffEqVerner,
 using Test, LinearSolve, LinearAlgebra, SparseArrays, StaticArrays
 import SciMLBase
 
-@testset "Null ODE" begin
-    prob = ODEProblem((u, p, t) -> nothing, nothing, (0.0, 1.0))
-    for (name, args) in (
-                ("implicit argument", ()),
-                ("default algorithm", (DefaultODEAlgorithm(),)),
-                ("implicit algorithm", (DefaultImplicitODEAlgorithm(),)),
-            ), entry in (:solve, :init)
-        @testset "$name, $entry" begin
-            sol = if entry === :solve
-                solve(prob, args...)
-            else
-                integrator = init(prob, args...)
-                solve!(integrator)
-                @test integrator.t == 1.0
-                integrator.sol
-            end
-            @test sol.retcode == ReturnCode.Success
-            @test all(isempty, sol.u)
-            @test sol.t[end] == 1.0
-        end
-    end
-end
-
 f_2dlinear = (du, u, p, t) -> (@. du = p * u)
 
 prob_ode_2Dlinear = ODEProblem(f_2dlinear, rand(4, 2), (0.0, 1.0), 1.01)
@@ -162,10 +139,10 @@ end
     jac_prototype = copy(jacobian)
     colorvec = mod1.(1:n, 3)
 
-    for (name, jac, coloring, slot) in (
-            ("Finite differences", nothing, nothing, 5),
-            ("Analytic Jacobian with coloring", heat_jac!, colorvec, 5),
-            ("Finite differences with coloring", nothing, colorvec, 6),
+    for (name, jac, coloring) in (
+            ("Finite differences", nothing, nothing),
+            ("Analytic Jacobian with coloring", heat_jac!, colorvec),
+            ("Finite differences with coloring", nothing, colorvec),
         )
         @testset "$name" begin
             f = ODEFunction(heat!; jac_prototype, jac, colorvec = coloring)
@@ -174,8 +151,8 @@ end
             sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-8)
             @test SciMLBase.successful_retcode(sol)
             @test sol.t[end] == 0.05
-            @test unique(sol.alg_choice) == [2, slot]
-            @test (slot == 5 ? sol.stats.njacs > 0 : sol.stats.njacs == 0)
+            @test unique(sol.alg_choice) == [2, 5]
+            @test sol.stats.njacs > 0
             @test maximum(abs, sol.u[end] .- heat_exact(0.05)) < 1.0e-5
         end
     end

@@ -158,39 +158,6 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 
 ## Default algorithm
 
-For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
-`DefaultImplicitODEAlgorithm`, and `solve(prob)` select concrete-Jacobian `FBDF`
-when the Jacobian prototype is a CPU `SparseMatrixCSC`, the mass matrix is `I` or
-a scalar multiple of it, the state and prototype scalar types match among `Float16`,
-`Float32`, `Float64`, and `BigFloat` (including their complex counterparts when an
-explicit `jac` callback is supplied), and materializing the Jacobian is compatible
-with the problem and cheaper than matrix-free iteration. Its omitted linear solver
-is `nothing`, so `LinearSolve.DefaultLinearSolver` selects the sparse factorization
-or preconditioned Krylov method.
-
-When sparse automatic differentiation is unavailable for a generated Jacobian (for
-example, when `sparsity = nothing` is passed explicitly alongside a sparse
-`jac_prototype`), the default uses matrix-free GMRES.
-
-Dense or missing Jacobian prototypes, other mass matrices, and ODEs backed by a
-linear operator use matrix-free GMRES at this size. For a generated CSC
-Jacobian, a complex scalar type selects matrix-free GMRES because sparse automatic
-differentiation is disabled for complex states; an explicit `jac` callback keeps
-the sparse CSC routes above. For a generated CSC Jacobian, a supplied
-`ODEFunction.colorvec` or explicit `autodiff = AutoSparse(...)` also selects GMRES.
-The mass-matrix shift, including the shift by `I`, can add entries that invalidate
-the supplied sparsity pattern or coloring. A generated Jacobian whose prototype
-stores a row in every column also selects GMRES: every pair of columns shares that
-row, so a coloring needs one color per state and the concrete Jacobian costs one RHS
-evaluation per state. With a `jvp` callback and no `jac` callback, the default
-uses matrix-free GMRES with the supplied Jacobian–vector product.
-
-Set `concrete_jac = false` on either default algorithm constructor to use
-matrix-free GMRES with the default linear solver even when the sparse prototype
-and mass matrix support factorization.
-An explicit `linsolve` takes precedence for in-place problems. Passing
-`linsolve = nothing` lets each stiff method select its own linear solver.
-Out-of-place FBDF factors the shifted matrix directly.
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
 OrdinaryDiffEqDefault.DefaultImplicitODEAlgorithm
