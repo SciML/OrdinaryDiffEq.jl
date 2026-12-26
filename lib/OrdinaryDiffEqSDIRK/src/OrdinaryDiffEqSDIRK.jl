@@ -41,6 +41,7 @@ using OrdinaryDiffEqDifferentiation: dolinsolve
 using OrdinaryDiffEqNonlinearSolve: du_alias_or_new, markfirststage!, build_nlsolver,
     nlsolve!, nlsolvefail, can_smooth_est, stage_predictor,
     NLNewton, NonlinearSolveAlg
+import OrdinaryDiffEqNonlinearSolve: reset_rate_on_first_iterate
 import ADTypes: AutoForwardDiff
 using CommonSolve: solve
 

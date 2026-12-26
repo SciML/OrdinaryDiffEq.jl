@@ -133,3 +133,12 @@ function _resolve_predictor(predictor::Predictor.T, extrapolant)
     extrapolant === :interpolant && return Predictor.MaxOrder
     return predictor
 end
+
+# A kept `J` can age under an oscillating solution while the remembered Newton rate stays
+# small, so the first iterate of a stage is not accepted on that rate (SciML/OrdinaryDiffEq.jl#5450).
+const SDIRKFamilyAlgorithm = Union{
+    OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm, OrdinaryDiffEqNewtonNonAdaptiveSDIRKAlgorithm,
+    OrdinaryDiffEqNewtonAdaptiveESDIRKAlgorithm, OrdinaryDiffEqNewtonNonAdaptiveESDIRKAlgorithm,
+    ImplicitEuler, Trapezoid, SDIRK22, CFNLIRK3,
+}
+reset_rate_on_first_iterate(::SDIRKFamilyAlgorithm) = true

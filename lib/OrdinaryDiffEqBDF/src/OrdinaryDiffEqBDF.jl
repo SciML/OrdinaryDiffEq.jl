@@ -55,6 +55,7 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
+import OrdinaryDiffEqNonlinearSolve: reset_rate_on_first_iterate
 import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport

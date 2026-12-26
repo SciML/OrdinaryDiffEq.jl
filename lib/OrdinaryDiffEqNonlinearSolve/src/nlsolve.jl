@@ -200,6 +200,8 @@ function nlsolve!(
         has_prev_θ = hasfield(NL, :prev_θ)
         prev_θ = has_prev_θ ? nlsolver.prev_θ : one(ndz)
 
+        skip_first_η = false
+
         # check divergence (not in initial step)
         if iter > 1
             θ = prev_θ = has_prev_θ ? max(0.3 * prev_θ, ndz / ndzprev) : ndz / ndzprev
@@ -238,6 +240,10 @@ function nlsolve!(
                 prev_θ = one(prev_θ)
             end
             θ = prev_θ
+            # An algorithm that opted in does not accept the first iterate on the rate
+            # remembered from an earlier step; later iterates still use that rate.
+            skip_first_η = isnewton(nlsolver) &&
+                reset_rate_on_first_iterate(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
         end
 
         if has_prev_θ
@@ -253,7 +259,7 @@ function nlsolve!(
         check_η_convergence = (
             iter > 1 ||
                 (
-                integrator.opts.adaptive &&
+                integrator.opts.adaptive && !skip_first_η &&
                     (
                     isnewton(nlsolver) ||
                         (

@@ -6,7 +6,7 @@ using Aqua
             :NLNewton, :NLFunctional, :NLAnderson, :NonlinearSolveAlg,
             :HomotopyNonlinearSolveAlg, :build_nlsolver, :nlsolve!, :nlsolvefail,
             :markfirststage!, :du_alias_or_new, :can_smooth_est, :compute_step!,
-            :initial_η, :anderson, :anderson!,
+            :initial_η, :anderson, :anderson!, :reset_rate_on_first_iterate,
         )
         @test Base.ispublic(OrdinaryDiffEqNonlinearSolve, name)
     end
