@@ -455,16 +455,23 @@ the way `dolinsolve` does for `NLNewton`.
 
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
-tighter than the step can use, and it is paid in Jacobian-vector products. Direct solvers
-keep the fixed tolerance: `set_linear_reltol!` skips anything that needs a concrete `A`,
-for which there is no tolerance to set. So does a fixed-step run, which has no `reltol` to
-inherit.
+tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
+and a vector `reltol` have no scalar to inherit and keep it.
+
+Near the root the solve may stop once the residual is below `_inner_lintol` itself, but not
+before it is ten times smaller. An absolute tolerance would end it there with a zero step, and
+an unmoved iterate does not count as solved.
 """
 function set_inner_linear_reltol!(nlcache, integrator)
-    integrator.opts.adaptive || return nothing
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
-    set_linear_reltol!(lincache, integrator.opts.reltol; default_algorithm = true)
+    (; adaptive, reltol) = integrator.opts
+    lintol = _inner_lintol(eltype(get_u(nlcache)))
+    tol = adaptive && reltol isa Number ? reltol : lintol
+    if lincache.A isa AbstractSciMLOperator || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+        tol = max(tol, min(lintol / norm(get_fu(nlcache)), one(lintol) / 10))
+    end
+    set_linear_reltol!(lincache, tol; default_algorithm = true)
     return nothing
 end
 
@@ -947,7 +954,7 @@ function build_nlsolver(
             # factorization needs the matrix assembled. Only LHL takes a matrix and its shift.
             inner_linsolve = descent_linsolve(inner_alg)
             assemble_W = !(W isa AbstractSciMLOperator) || (
-                NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
+                isconvertible(W) && NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
                     !(
                     inner_linsolve isa LinearSolve.LHLFactorization &&
                         (!matrixfree_W || W.J isa MatrixOperator)

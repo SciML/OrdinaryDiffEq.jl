@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, _inner_lintol
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, _inner_lintol, set_inner_linear_reltol!
 using NonlinearSolve, NonlinearSolveBase
+using NonlinearSolveBase: get_fu
 using LinearSolve, LinearAlgebra, ADTypes, SciMLBase
 using SciMLBase.SciMLOperators: MatrixOperator
 using Test
@@ -29,6 +30,16 @@ function reltol_after(alg, tol; nsteps = 5, kwargs...)
     for _ in 1:nsteps
         step!(integ)
     end
+    return tightest_reltol(integ)
+end
+
+# The last solve may have run looser, so ask for the tolerance far from the root as well.
+function tightest_reltol(integ)
+    last_reltol = inner_lincache(integ).reltol
+    nlcache = integ.cache.nlsolver.cache.cache
+    fill!(get_fu(nlcache), 1.0)
+    set_inner_linear_reltol!(nlcache, integ)
+    @test inner_lincache(integ).reltol <= last_reltol <= max(0.1, inner_lincache(integ).reltol)
     return inner_lincache(integ).reltol
 end
 
@@ -45,7 +56,7 @@ end
     linear = ODEProblem(ODEFunction(MatrixOperator([-2.0 1.0; 1.0 -2.0])), ones(2), (0.0, 1.0))
     integ = init(linear, FBDF(nlsolve = nsa()); reltol = 1.0e-5)
     step!(integ)
-    @test inner_lincache(integ).reltol == 1.0e-5
+    @test tightest_reltol(integ) == 1.0e-5
     @test iszero(inner_lincache(integ).abstol)
 
     # A fixed-step run has no `reltol` to inherit, and GMRES cannot reach `eps`.
@@ -63,7 +74,7 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test inner_lincache(integ).reltol == _inner_lintol(Float64)
+    @test tightest_reltol(integ) == _inner_lintol(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -95,4 +106,33 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ./ 1.0e-15 ≈ fill(exp(-1), 2) rtol = 1.0e-4
+end
+
+@testset "a Krylov descent does not oversolve near the root" begin
+    calls = Ref(0)
+    A = Tridiagonal(fill(100.0, 31), fill(-200.0, 32), fill(100.0, 31))
+    f(u, p, t) = (calls[] += 1; A * u .- u .^ 3)
+    prob = ODEProblem(f, [1.0 + sin(i) for i in 1:32], (0.0, 1.0))
+    alg = KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg(NewtonRaphson()))
+    solve(prob, alg; adaptive = false, dt = 0.02)
+    # 9277 when every solve goes to the full tolerance.
+    @test calls[] < 6000
+end
+
+# One large state must not hide the residual of the small stiff ones.
+@testset "a Krylov descent resolves small states next to a large one" begin
+    function f!(du, u, p, t)
+        du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
+        du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
+        du[3] = 3.0e7 * u[2]^2
+        du[4] = 0
+        return nothing
+    end
+    prob = ODEProblem(f!, [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3))
+    abstol = [1.0e-12, 1.0e-12, 1.0e-12, 1.0e-2]
+    ref = solve(prob, Rodas5P(); reltol = 1.0e-11, abstol = 1.0e-3 * abstol)
+    alg = KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg())
+    sol = solve(prob, alg; reltol = 1.0e-8, abstol)
+    @test sol.stats.nnonlinconvfail == 0
+    @test sol.u[end][1:3] ≈ ref.u[end][1:3] rtol = 1.0e-7
 end

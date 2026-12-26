@@ -162,4 +162,9 @@ end
         @test successful_retcode(solve!(integ))
         @test integ.u ≈ fill(exp(-1), 2) rtol = 1.0e-3
     end
+    # A matrix-free `W` cannot be assembled; NonlinearSolve says so.
+    nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = lu, autodiff = AutoForwardDiff()))
+    @test_throws ArgumentError solve(
+        ODEProblem(f!, ones(2), (0.0, 1.0)), FBDF(; linsolve = gmres, nlsolve)
+    )
 end
