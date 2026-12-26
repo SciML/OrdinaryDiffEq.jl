@@ -1,6 +1,7 @@
 using OrdinaryDiffEqLinear, Test, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqVerner, OrdinaryDiffEqTsit5
-using LinearAlgebra, Random, SparseArrays, Unitful
+using LinearAlgebra, Random, SparseArrays, Unitful, ReverseDiff
+using SciMLBase: DiscreteCallback, derivative_discontinuity!
 using SciMLOperators: MatrixOperator
 
 # Linear exponential solvers
@@ -19,6 +20,191 @@ sol_analytic = exp(1.0 * Matrix(A)) * u0
 @test isapprox(sol2, sol_analytic, rtol = 1.0e-10)
 @test isapprox(sol3, sol_analytic, rtol = 1.0e-10)
 @test isapprox(sol4, sol_analytic, rtol = 1.0e-8)
+
+let
+    A = MatrixOperator(randn(MersenneTwister(1), 50, 50))
+    u0 = ones(50)
+    prob = ODEProblem(A, u0, (0.0, 1.0))
+    integrator = init(prob, LinearExponential(krylov = :off); dt = 0.01)
+    step!(integrator)
+    step!(integrator)
+    bytes = @allocated step!(integrator)
+    @test bytes < 20_000
+end
+
+let
+    A = MatrixOperator(randn(MersenneTwister(1), 100, 100))
+    prob = ODEProblem(A, ones(100), (0.0, 1.0))
+    alg = LinearExponential(krylov = :off)
+    init(prob, alg; dt = 0.01)
+    bytes = @allocated init(prob, alg; dt = 0.01)
+    @test bytes < 50_000
+end
+
+let
+    A = MatrixOperator(Float32[100;;])
+    prob = ODEProblem(A, [1.0e-30], (0.0f0, 2.0f0))
+    integrator = init(prob, LinearExponential(krylov = :off); dt = 1.0f0)
+    step!(integrator)
+    step!(integrator)
+    @test integrator.u[1] ≈ 1.0e-30 * exp(200.0) rtol = 1.0e-12
+end
+
+let
+    A = MatrixOperator([0.0 1.0; -1.0 0.0])
+    u0 = [1.0, 0.0]
+    prob = ODEProblem(A, u0, (0.0, 1.0))
+    sol = solve(prob, LinearExponential(krylov = :off); dt = 0.1, tstops = [0.35])
+    @test sol.u[end] ≈ exp(1.0 * Matrix(A)) * u0 rtol = 1.0e-14
+end
+
+let
+    A0 = [0.0 1.0; -1.0 0.0]
+    A = MatrixOperator(copy(A0))
+    u0 = [1.0, 0.0]
+    affect! = function (integrator)
+        integrator.f.f.A .*= 2
+        return derivative_discontinuity!(integrator, true)
+    end
+    callback = DiscreteCallback((u, t, integrator) -> t == 0.5, affect!)
+    sol = solve(
+        ODEProblem(A, u0, (0.0, 1.0)), LinearExponential(krylov = :off);
+        dt = 0.25, tstops = [0.5], callback
+    )
+    expected = exp(0.5 * (2A0)) * exp(0.5 * A0) * u0
+    @test sol.u[end] ≈ expected rtol = 1.0e-14
+end
+
+@testset "LinearExponential cache across reinit!" begin
+    A0 = [0.0 1.0; -1.0 0.0]
+    A = MatrixOperator(copy(A0))
+    u0 = [1.0, 0.0]
+    integrator = init(
+        ODEProblem(A, copy(u0), (0.0, 1.0)), LinearExponential(krylov = :off);
+        dt = 0.25
+    )
+    step!(integrator)
+    A.A .*= 2
+    reinit!(integrator, copy(u0); reset_dt = false)
+    step!(integrator)
+    @test integrator.u ≈ exp(0.25 * (2A0)) * u0 rtol = 1.0e-14
+end
+
+@testset "LinearExponential ReverseDiff equal step sizes" begin
+    function endpoint(d)
+        t0 = d[1] * 0
+        prob = ODEProblem(MatrixOperator([1.0;;]), [t0 + 1], (t0, t0 + 1))
+        i = init(prob, LinearExponential(); dt = d[1], save_everystep = false)
+        step!(i)
+        set_proposed_dt!(i, d[2])
+        step!(i)
+        return i.u[1]
+    end
+
+    g = ReverseDiff.gradient(endpoint, [0.25, 0.25])
+    @test isapprox(g[1], exp(0.5), rtol = 1.0e-12)
+    @test isapprox(g[2], exp(0.5), rtol = 1.0e-12)
+end
+
+if isempty(VERSION.prerelease)
+    using Enzyme
+
+    @testset "LinearExponential Enzyme equal step sizes" begin
+        if VERSION < v"1.12" || Base.JLOptions().check_bounds != 1
+            function second_step(i, dt)
+                set_proposed_dt!(i, dt)
+                step!(i)
+                return i.u[1]
+            end
+
+            function run_enzyme_second_step(dt)
+                i = init(
+                    ODEProblem(MatrixOperator([1.0;;]), [1.0], (0.0, 1.0)),
+                    LinearExponential(); dt = 0.25, save_everystep = false,
+                )
+                step!(i)
+                return Enzyme.autodiff(
+                    Enzyme.set_runtime_activity(Enzyme.Forward), second_step,
+                    Enzyme.Duplicated, Enzyme.Duplicated(i, Enzyme.make_zero(i)),
+                    Enzyme.Duplicated(dt, 1.0),
+                )
+            end
+
+            control_err = nothing
+            control_val = nothing
+            try
+                control_val = run_enzyme_second_step(0.2)
+            catch e
+                if e isa Union{
+                        Enzyme.Compiler.EnzymeNoDerivativeError,
+                        Enzyme.Compiler.IllegalTypeAnalysisException,
+                    }
+                    control_err = e
+                else
+                    rethrow()
+                end
+            end
+
+            if control_err !== nothing
+                @test_throws typeof(control_err) run_enzyme_second_step(0.25)
+            else
+                @test isapprox(control_val[1], exp(0.45), rtol = 1.0e-12)
+                @test isapprox(run_enzyme_second_step(0.25)[1], exp(0.5), rtol = 1.0e-12)
+            end
+        end
+
+        A = [1.0;;]
+        exp_cache = OrdinaryDiffEqLinear.LinearExponentialMatrixCache(
+            0.25, [exp(0.25);;], copy(A), true
+        )
+        @test OrdinaryDiffEqLinear._can_reuse_exp_matrix(exp_cache, 0.25, A)
+
+        function cached_exp_probe(c, dt, M)
+            return OrdinaryDiffEqLinear._can_reuse_exp_matrix(c, dt, M) ?
+                c.matrix[1, 1] : exp(dt * M[1, 1])
+        end
+
+        for mode in (Enzyme.Forward, Enzyme.set_runtime_activity(Enzyme.Forward))
+            df_dt = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Duplicated,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Duplicated(0.25, 1.0),
+                Enzyme.Const(A),
+            )[1]
+            @test isapprox(df_dt, exp(0.25), rtol = 1.0e-12)
+
+            df_A = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Duplicated,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Const(0.25),
+                Enzyme.Duplicated(A, [1.0;;]),
+            )[1]
+            @test isapprox(df_A, 0.25 * exp(0.25), rtol = 1.0e-12)
+        end
+
+        for mode in (Enzyme.Reverse, Enzyme.set_runtime_activity(Enzyme.Reverse))
+            dA = [0.0;;]
+            dr = Enzyme.autodiff(
+                mode, cached_exp_probe, Enzyme.Active,
+                Enzyme.Duplicated(exp_cache, Enzyme.make_zero(exp_cache)),
+                Enzyme.Active(0.25),
+                Enzyme.Duplicated(A, dA),
+            )[1]
+            @test isapprox(dr[2], exp(0.25), rtol = 1.0e-12)
+            @test isapprox(dA[1, 1], 0.25 * exp(0.25), rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "LinearExponential scheduled discontinuity matrix update" begin
+    A = MatrixOperator([1.0;;])
+    prob = ODEProblem(A, [1.0], (0.0, 1.0))
+    i = init(prob, LinearExponential(); dt = 0.25, d_discontinuities = (0.25,))
+    step!(i)
+    A[1, 1] = 2.0
+    step!(i)
+    @test i.u[1] ≈ exp(0.75) rtol = 1.0e-12
+end
 
 # Adaptive LinearExponential must not require `opnorm` on the operator: it feeds
 # ExponentialUtilities an explicit abstol and initial tau instead. Wrap the

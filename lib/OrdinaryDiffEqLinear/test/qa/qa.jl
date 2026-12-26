@@ -20,6 +20,10 @@ run_qa(
             ignore = (
                 # ExponentialUtilities internal cache allocator, non-public
                 :alloc_mem,
+                # OrdinaryDiffEqLinear internals accessed by OrdinaryDiffEqLinearEnzymeExt
+                :LinearExponentialMatrixCache, :_can_reuse_exp_matrix,
+                # EnzymeCore.EnzymeRules extension entry points, non-public upstream
+                :forward, :augmented_primal, :reverse,
             ),
         ),
     ),

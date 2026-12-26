@@ -184,6 +184,19 @@ struct CayleyEuler <: OrdinaryDiffEqAlgorithm end
     - `iop`: If not zero, determines the length of the incomplete orthogonalization procedure
             Note that if the linear operator/Jacobian is hermitian,
             then the Lanczos algorithm will always be used and the IOP setting is ignored.
+    - With `krylov = :off`, an in-place problem with a constant operator caches the matrix
+      exponential when `dt` is an `isbitstype` value and `convert(AbstractMatrix, f.f)` is
+      a dense CPU `Matrix` with an `isbitstype` element type; otherwise it recomputes the
+      exponential each step. When caching is active, the solver checks both `dt` and the
+      matrix coefficients against a snapshot (via `===`) and recomputes the exponential
+      whenever `dt` or the matrix changes, when the integrator is initialized or reset by
+      `reinit!` (with the default `reinit_cache = true`), after
+      `derivative_discontinuity!(integrator, true)`, or during Enzyme or Mooncake
+      differentiation. The
+      solver recomputes the exponential each step if the result cannot be stored directly in
+      the cache. For time- or
+      parameter-dependent operators, define `update_func!` so the operator is non-constant
+      and is recomputed each step.
     """,
     """
     krylov = :off,
