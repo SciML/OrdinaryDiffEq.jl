@@ -12,7 +12,7 @@ import SciMLBase: alg_order, full_cache
 import DiffEqBase: initialize!
 using FastBroadcast: @..
 using MuladdMacro: @muladd
-using RecursiveArrayTools: ArrayPartition
+using RecursiveArrayTools: ArrayPartition, recursivecopy!
 import OrdinaryDiffEqCore
 
 using Reexport: Reexport, @reexport
