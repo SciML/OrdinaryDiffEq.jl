@@ -2,6 +2,7 @@ using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: HomotopyNonlinearSolveAlg, NLNewton, NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, TrustRegion
+using LineSearch: RobustNonMonotoneLineSearch
 using LinearAlgebra, SciMLBase, SciMLOperators, StaticArrays
 using OrdinaryDiffEqCore: CompositeAlgorithm, Predictor
 import ForwardDiff
@@ -171,4 +172,32 @@ end
     end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
+end
+
+@testset "out-of-place f returning another array type rebuilds safely" begin
+    for (u0, f) in (
+                ([1.0, 0.0], (u, p, t) -> -SVector{2}(u)),
+                ([1.0, 0.0], (u, p, t) -> MVector(-u[1], -u[2])),
+                (MVector(1.0, 0.0), (u, p, t) -> SVector(u[2], -u[1])),
+            ),
+            (inner, check_mvec) in (
+                (DFSane(), true),
+                (NewtonRaphson(linesearch = RobustNonMonotoneLineSearch()), false),
+            )
+
+        prob = ODEProblem{false}(f, u0, (0.0, 0.1))
+        sol = solve(
+            prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+            dt = 0.01, adaptive = false
+        )
+        if u0 isa Vector
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ [1.0, 0.0] ./ 1.01^10 rtol = 1.0e-3
+        elseif check_mvec
+            @test SciMLBase.successful_retcode(sol)
+        else
+            # On master this case returns ConvergenceFailure rather than throwing MethodError.
+            @test sol isa SciMLBase.ODESolution
+        end
+    end
 end

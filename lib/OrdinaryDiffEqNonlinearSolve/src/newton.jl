@@ -283,13 +283,19 @@ function rebuild_stage_solver!(cache, integrator)
     # `init` corrects its initial guess, and the predictor is corrected already.
     (; postcondition) = cache
     postcondition === nothing || (postcondition.active = false)
-    cache.cache = init_stage_solver(
+    new_cache = init_stage_solver(
         cache.prob, cache.inner_alg, real(eltype(cache.prob.u0)),
         integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
     )
+    # An out-of-place `f` can return a different array type than the state (and placeholder).
+    if new_cache isa typeof(cache.cache)
+        cache.cache = new_cache
+        # The estimator solves with the linear solver of the inner cache.
+        cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
+    else
+        SciMLBase.reinit!(cache.cache, cache.prob.u0; p = cache.prob.p)
+    end
     postcondition === nothing || (postcondition.active = true)
-    # The estimator solves with the linear solver of the inner cache.
-    cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
     cache.needs_rebuild = false
     return nothing
 end
@@ -481,6 +487,9 @@ maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
 function maxabs_axpy(a, x, y)
+    # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
+    ArrayInterface.fast_scalar_indexing(x) ||
+        return mapreduce((xi, yi) -> abs(xi + a * yi), max, x, y)
     m = abs(a * zero(eltype(y)) + zero(eltype(x)))
     for (xi, yi) in zip(x, y)
         m = max(m, abs(xi + a * yi))
@@ -551,7 +560,9 @@ end
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
         if integrator.f isa DAEFunction
-            nlp_params = (tmp, α, tstep, invγdt, p, dt, uprev, integrator.f)
+            nlp_params = (
+                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
+            )
         else
             nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
         end
