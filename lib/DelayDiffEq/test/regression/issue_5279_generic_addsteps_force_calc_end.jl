@@ -61,3 +61,34 @@ end
     @test sol_ip.t ≈ sol_scalar.t
     @test sol_ip[1, :] ≈ sol_scalar.u
 end
+
+struct AddstepsDispatchCache end
+struct AddstepsDispatchParams end
+
+# Specialized on the parameter type only: it shares its cache type with
+# the generic fallback below.
+function OrdinaryDiffEqCore._ode_addsteps!(
+        k, t, uprev, u, dt, f, p::AddstepsDispatchParams,
+        cache::AddstepsDispatchCache, always_calc_begin, allow_calc_end,
+        force_calc_end
+    )
+    return nothing
+end
+
+@testset "addsteps dispatch is classified by the full argument tuple" begin
+    cache = AddstepsDispatchCache()
+    # kshortsize > 1 keeps the generic fallback from forcing k[2], while a
+    # specialized method must still receive force_calc_end. The result must
+    # not depend on which parameter type is classified first.
+    fake_integrator(p) = (
+        k = [[0.0], [0.0]], t = 0.0, uprev = [0.0], u = [0.0], dt = 0.1,
+        f = (du, u, p, t) -> nothing, p = p, kshortsize = 2,
+    )
+    generic = fake_integrator(1.0)
+    specialized = fake_integrator(AddstepsDispatchParams())
+
+    @test DelayDiffEq._force_calc_end(generic, cache) == false
+    @test DelayDiffEq._force_calc_end(specialized, cache) == true
+    @test DelayDiffEq._force_calc_end(specialized, cache) == true
+    @test DelayDiffEq._force_calc_end(generic, cache) == false
+end
