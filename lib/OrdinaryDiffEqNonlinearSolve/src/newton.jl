@@ -1176,18 +1176,18 @@ function relax(
             linesearch = linesearch
 
         (; uprev, t, p, dt, opts) = integrator
-        (; z, tmp, ztmp, γ, iter, cache, method) = nlsolver
-        (; ustep, atmp, tstep, k, invγdt) = cache
+        (; tmp, γ, α, cache, method) = nlsolver
+        (; tstep, invγdt) = cache
         function resid(z)
             # recompute residual (rhs)
-            if f isa DAEFunction
+            b, ustep = if f isa DAEFunction
                 _uprev = get_dae_uprev(integrator, uprev)
-                ztmp, ustep2 = _compute_rhs(tmp, α, tstep, invγdt, p, dt, _uprev, f, z)
+                _compute_rhs(tmp, α, tstep, invγdt, p, _uprev, f, z)
             else
-                ztmp, ustep2 = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, f, z)
+                _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, z)
             end
             atmp = calculate_residuals(
-                b, uprev, ustep2, opts.abstol, opts.reltol,
+                b, uprev, ustep, opts.abstol, opts.reltol,
                 opts.internalnorm, t
             )
             ndz = opts.internalnorm(atmp, t)
@@ -1209,9 +1209,12 @@ function relax(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(dz))
-        ϕ0, dϕ0 = ϕdϕ(zero(α0))
-        α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-        dz = dz * α
+        ϕ0 = ϕ(zero(α0))
+        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
+        # Without a resolvable decrease, take the full step: a vanishing one would look converged.
+        if ϕα < (1 - sqrt(eps(one(ϕ0)))) * ϕ0
+            return dz * α
+        end
         return dz
     end
 end
