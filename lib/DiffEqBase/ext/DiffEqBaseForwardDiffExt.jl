@@ -277,6 +277,62 @@ end
     return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
 
+# The root is located on the primal values, and its partials are then set by the
+# implicit function theorem, dt/dp = -(∂g/∂p) / (∂g/∂t). ∂g/∂t is read off by seeding a
+# partial of `t`, since `f` may interpolate into buffers that only accept the type `D`.
+# `f` is evaluated away from the original bracket endpoints because the integrator
+# returns the stored state there, independent of the partials of `t`.
+function DiffEqBase.find_root(
+        f, tup::Tuple{D, D}, rootfind::SciMLBase.RootfindOpt; kwargs...
+    ) where {T, V <: AbstractFloat, N, D <: ForwardDiff.Dual{T, V, N}}
+    generic() = invoke(DiffEqBase.find_root, Tuple{Any, Any, SciMLBase.RootfindOpt}, f, tup, rootfind; kwargs...)
+    primal(t, p) = ForwardDiff.value(f(D(t), p))
+    t0, t1 = ForwardDiff.value(tup[1]), ForwardDiff.value(tup[2])
+    function bracket_time(side)
+        t = DiffEqBase.find_root(primal, (t0, t1), side; kwargs...)
+        rounded = convert(V, t)
+        # Preserve the bracket side if the residual promotes the abscissa.
+        if (side == SciMLBase.LeftRootFind) == (t0 < t1)
+            return rounded > t ? prevfloat(rounded) : rounded
+        end
+        return rounded < t ? nextfloat(rounded) : rounded
+    end
+    tv = bracket_time(rootfind)
+    N == 0 && return D(tv)
+    te = tv
+    if te == t0 || te == t1
+        other = rootfind == SciMLBase.LeftRootFind ? SciMLBase.RightRootFind :
+            SciMLBase.LeftRootFind
+        te = bracket_time(other)
+        (te == t0 || te == t1) && return generic()
+    end
+
+    p = SciMLBase.NullParameters()
+    y0 = f(D(te), p)
+    y0 isa ForwardDiff.Dual{T, <:Any, N} || return generic()
+    a = Tuple(ForwardDiff.partials(y0))
+    all(iszero, a) && return D(tv)
+    k = argmin(abs.(a))
+    seeded(c) = D(te, ForwardDiff.Partials(ntuple(i -> i == k ? c : zero(V), Val(N))))
+    slope(c) = (ForwardDiff.partials(f(seeded(c), p))[k] - a[k]) / c
+    gt = slope(one(V))
+    if iszero(gt) || !isfinite(gt)
+        seed = clamp(V(abs(a[k])), V(2), floatmax(V))
+        for c in (seed, min(seed / eps(V), floatmax(V)))
+            gt = slope(c)
+            isfinite(gt) || (gt = slope(-c))
+            isfinite(gt) && !iszero(gt) && break
+        end
+        (iszero(gt) || !isfinite(gt)) && return generic()
+    end
+    seed = V(-a[k] / gt)
+    if isfinite(seed) && abs(seed) > one(V)
+        refined = slope(seed)
+        isfinite(refined) && !iszero(refined) && (gt = refined)
+    end
+    return D(tv, ForwardDiff.Partials(map(ai -> V(-ai / gt), a)))
+end
+
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})
     # Type piracy. Should upstream
     function Base.nextfloat(d::ForwardDiff.Dual{T, V, N}) where {T, V, N}

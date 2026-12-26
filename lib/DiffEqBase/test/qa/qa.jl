@@ -156,7 +156,7 @@ const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
         (:_solve_adjoint, :_solve_forward, :solve_up),
     (:DiffEqBaseDynamicQuantitiesExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
     (:DiffEqBaseFlexUnitsExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
-    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (:NoRecompileArgumentError,),
+    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (:NoRecompileArgumentError, :find_root),
     (:DiffEqBaseForwardDiffExt, ForwardDiff) => (:Dual, :Partials, :Tag, :partials, :value),
     # A check `from` a module also covers its submodules.
     (:DiffEqBaseGTPSAExt, Base) => (:FastMath, :sqrt_fast),
