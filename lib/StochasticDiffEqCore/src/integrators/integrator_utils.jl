@@ -120,7 +120,8 @@ OrdinaryDiffEqCore.get_fsalfirstlast(::StochasticDiffEqMutableCache, u) =
 # ============================================================================
 
 function OrdinaryDiffEqCore.reinit_noise!(W::SciMLBase.AbstractNoiseProcess, dt)
-    return SciMLBase.reinit!(W, dt)
+    # The increments are prepared in `setup_noise_next_step!`
+    return SciMLBase.reinit!(W, dt; setup_next = false)
 end
 
 # The pending noise increments are prepared as at the end of `__init`, once the first step

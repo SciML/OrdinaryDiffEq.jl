@@ -1,5 +1,5 @@
 using StochasticDiffEq, Test, Random
-using DiffEqNoiseProcess: WienerProcess, RSWM
+using DiffEqNoiseProcess: WienerProcess, RSWM, VirtualBrownianTree
 using SDEProblemLibrary: prob_sde_linear
 Random.seed!(100)
 prob = prob_sde_linear
@@ -168,6 +168,19 @@ g_sde(u, p, t) = 0.1u^2
     step!(fresh)
     @test fresh.t ≈ integrator.t rtol = 1.0e-14
     @test fresh.u ≈ integrator.u rtol = 1.0e-12
+end
+
+# `reinit!` of a `VirtualBrownianTree`, which prepares the next increments by default
+@testset "reinit! with VirtualBrownianTree" begin
+    W = VirtualBrownianTree(0.0, 0.0; tree_depth = 3, search_depth = 10, rng = Xoshiro(42))
+    prob = SDEProblem(f_sde, g_sde, 1.0, (0.0, 1.0); noise = W)
+    integrator = init(prob, LambaEM())
+    foreach(_ -> step!(integrator), 1:3)
+    t, u = copy(integrator.sol.t), copy(integrator.sol.u)
+    reinit!(integrator)
+    foreach(_ -> step!(integrator), 1:3)
+    @test integrator.sol.t ≈ t
+    @test integrator.sol.u ≈ u
 end
 
 # RSwM1 hands a stack chunk back through W.dt, so the tstop shortening has to
