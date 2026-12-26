@@ -186,7 +186,7 @@ end
         JLArrays.allowscalar(true)
     end
 
-    # Non-identity mass matrix falls back to norm floor without error.
+    # Non-identity mass matrix leaves reltol untouched instead of using an unscaled norm floor.
     mm_prob = ODEProblem(
         ODEFunction((du, u, p, t) -> (du .= .-u; nothing); mass_matrix = Diagonal([2.0, 1.0])),
         [1.0, 1.0e6], (0.0, 1.0)
@@ -196,9 +196,34 @@ end
     mm_nl = mm_integ.cache.nlsolver.cache.cache
     fill!(get_fu(mm_nl), 1.0e-15)
     set_inner_linear_reltol!(mm_nl, mm_integ, 0.1, false)
-    @test inner_lincache(mm_integ).reltol == 0.1
+    @test inner_lincache(mm_integ).reltol == 1.0e-6
 
-    # DAEFunction falls back safely (via inner Krylov since outer DAE+GMRES hits mass_matrix).
+    # Nonfinite residuals with state_units == false do not poison reltol with NaN.
+    fill!(get_fu(mm_nl), NaN)
+    set_inner_linear_reltol!(mm_nl, mm_integ, 0.1, false)
+    @test inner_lincache(mm_integ).reltol == 1.0e-6
+
+    # Mass-matrix Robertson preserves tight-tolerance accuracy with Krylov.
+    function rober4!(du, u, p, t)
+        du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
+        du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
+        du[3] = 3.0e7 * u[2]^2
+        du[4] = p[1] * u[1]
+        return nothing
+    end
+    for mm in (Diagonal(ones(4)), Diagonal([2.0, 1.0, 1.0, 1.0]))
+        rprob = ODEProblem(
+            ODEFunction(rober4!; mass_matrix = mm), [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3), [0.0]
+        )
+        rref = solve(rprob, FBDF(); reltol = 1.0e-12, abstol = [1.0e-16, 1.0e-16, 1.0e-16, 1.0e-6])
+        rsol = solve(
+            rprob, KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+            reltol = 1.0e-8, abstol = [1.0e-12, 1.0e-12, 1.0e-12, 1.0e-2]
+        )
+        @test maximum(abs.(rsol.u[end][1:3] ./ rref.u[end][1:3] .- 1)) < 2.0e-8
+    end
+
+    # DAEFunction leaves reltol untouched safely (via inner Krylov since outer DAE+GMRES hits mass_matrix).
     dae_f!(out, du, u, p, t) = (out[1] = du[1] + u[1]; out[2] = u[1] + u[2] - 1.0; nothing)
     dae_prob = DAEProblem(
         dae_f!, [-1.0, 1.0], [1.0, 0.0], (0.0, 1.0); differential_vars = [true, false]
@@ -208,9 +233,9 @@ end
     dae_nl = dae_integ.cache.nlsolver.cache.cache
     fill!(get_fu(dae_nl), 1.0e-15)
     set_inner_linear_reltol!(dae_nl, dae_integ, 0.1, false)
-    @test inner_lincache(dae_integ).reltol == 0.1
+    @test inner_lincache(dae_integ).reltol == 1.0e-6
 
-    # Mismatched axes (as with nlstep_data) fall back to norm floor instead of throwing.
+    # Mismatched axes (as with nlstep_data) leave reltol untouched instead of throwing.
     ode_integ = init(prob, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()); reltol = 1.0e-6)
     step!(ode_integ)
     ode_nl = ode_integ.cache.nlsolver.cache.cache
@@ -218,5 +243,5 @@ end
     @test axes(get_fu(ode_nl)) != axes(big_uprev)
     fill!(get_fu(ode_nl), 0.0)
     set_inner_linear_reltol!(ode_nl, (; opts = ode_integ.opts, uprev = big_uprev), 0.1, true)
-    @test inner_lincache(ode_integ).reltol == 0.1
+    @test inner_lincache(ode_integ).reltol == 1.0e-6
 end

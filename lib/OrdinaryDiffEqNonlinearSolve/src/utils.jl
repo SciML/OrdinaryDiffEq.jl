@@ -484,8 +484,10 @@ tighter than the step can use, and it is paid in Jacobian-vector products. A fix
 and a vector `reltol` have no scalar to inherit and keep it.
 
 Near the root the solve may stop once every component residual is at its own roundoff level
-`roundoff * |uprev[i]| / |γΔt * fu[i]|` (when `γΔt` is given, the residual is in state units,
-and `axes(fu) == axes(uprev)`), or once `lintol / ‖fu‖` allows it otherwise, capped at `1/10`.
+`roundoff * |uprev[i]| / |γΔt * fu[i]|`, capped at `1/10`, when `γΔt` is given, the
+residual is in state units, and `axes(fu) == axes(uprev)`. Otherwise `reltol` is left
+unchanged, because `fu` is scaled by `M / (γΔt)` and an unscaled `lintol / ‖fu‖` floor
+loosens Krylov prematurely on mass-matrix, DAE, and small-scale problems.
 An absolute tolerance would end the solve there with a zero step, and an unmoved iterate
 does not count as solved.
 """
@@ -497,18 +499,21 @@ function set_inner_linear_reltol!(
     (; adaptive, reltol) = integrator.opts
     lintol = _inner_lintol(eltype(get_u(nlcache)))
     tol = adaptive && reltol isa Number ? reltol : lintol
-    if lincache.A isa AbstractSciMLOperator || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+    if γΔt !== nothing && state_units && (
+            (
+                lincache.A isa AbstractSciMLOperator &&
+                    lincache.alg isa LinearSolve.DefaultLinearSolver
+            ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+        )
         fu = get_fu(nlcache)
         uprev = integrator.uprev
-        floor_tol = if γΔt !== nothing && state_units && axes(fu) == axes(uprev)
-            min(
+        if axes(fu) == axes(uprev)
+            floor_tol = min(
                 _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(typeof(lintol)), typeof(lintol)),
                 one(lintol) / 10
             )
-        else
-            min(lintol / norm(fu), one(lintol) / 10)
+            tol = max(tol, floor_tol)
         end
-        tol = max(tol, floor_tol)
     end
     set_linear_reltol!(lincache, tol; default_algorithm = true)
     return nothing
