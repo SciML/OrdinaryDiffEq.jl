@@ -36,6 +36,12 @@ BDF methods are recommended for:
 `FBDF`, `QNDF`, `QNDF1`, and `QNDF2` use the CVHin estimator when they select
 the initial step of an ODE solve.
 
+For an in-place problem with a fixed sparse Jacobian pattern, pass
+`FBDF(linsolve = KLUFactorization(), nlsolve = NLNewton(nonstructural_zeros =
+NonstructuralZeros.None))` to keep stored zeros during the Newton linear solves.
+Import `KLUFactorization` and `NonstructuralZeros` from `LinearSolve` and
+`NLNewton` from `OrdinaryDiffEqNonlinearSolve`. The default is `NonstructuralZeros.Auto`.
+
 ## Optional FBDF time filtering
 
 `FBDF(time_filter = true)` adds embedded candidates to the fixed-coefficient

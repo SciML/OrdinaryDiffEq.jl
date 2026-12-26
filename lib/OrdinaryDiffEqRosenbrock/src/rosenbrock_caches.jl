@@ -259,7 +259,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -335,7 +335,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -588,7 +588,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -730,7 +730,7 @@ function alg_cache(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         abstol = reltol, reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
