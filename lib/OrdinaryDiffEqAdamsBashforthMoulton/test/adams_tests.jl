@@ -123,3 +123,14 @@ end
         @test sol.u[end] ≈ Float32[1, 0.5] * exp(-1.0f0) rtol = 1.0e-4
     end
 end
+
+@testset "VCABM first-order start: $name" for (name, f, u0) in (
+        ("in-place", (du, u, p, t) -> (du .= 1; nothing), [1.0]),
+        ("out-of-place", (u, p, t) -> one.(u), [1.0]),
+        ("scalar", (u, p, t) -> one(u), 1.0),
+    )
+    prob = ODEProblem(f, u0, (0.0, 0.25))
+    sol = solve(prob, VCABM(); dt = 0.25, abstol = 1.0e-10, reltol = 1.0e-10)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ u0 .+ 0.25
+end
