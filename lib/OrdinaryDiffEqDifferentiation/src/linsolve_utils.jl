@@ -46,6 +46,14 @@ algorithm; callers holding a cache that stores it (e.g. `cache.alg`) should
 pass it so the call stays a static dispatch. Charges `stats.nf` for the
 Jacobian-vector products the solve applied (see `drain_jvp_count!`) and
 returns the LinearSolve result.
+
+When the operator is the matrix-free DAE Newton matrix of an in-place `DAEProblem`, the
+`precs` preconditioners are refreshed against that unscaled operator first. The system is
+then solved divided by the norm of its left preconditioned right-hand side, so that the
+Krylov solver's absolute stopping floors do not depend on the units of the residual. The
+solution is unchanged; the operator scale is restored afterwards, also when the solve throws,
+and `b` is restored up to rounding. The left preconditioner is applied as the backend applies it:
+`ldiv!(Pl, x)` for `IterativeSolversJL` and `ldiv!(y, Pl, x)` otherwise.
 """
 function dolinsolve(
         integrator, linsolve;
@@ -69,13 +77,15 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     end
 
     set_linear_reltol!(linsolve, reltol; default_algorithm = true)
-    linres = solve!(linsolve)
+    linres = solve_linear_system!(linsolve, linsolve.A)
 
     # TODO: this ignores the add of the `f` count for add_steps!
     drain_jvp_count!(integrator, _alg, linsolve.A)
 
     return linres
 end
+
+solve_linear_system!(linsolve, A) = solve!(linsolve)
 
 """
     default_krylov_warm_start(linsolver) -> linsolver
@@ -86,7 +96,9 @@ appropriate for a Newton-based integrator, `LinearSolve.WarmStart.Hegedus`
 sequence of correlated preconditioned solves inside a Newton iteration).
 
 Only the `Auto` default is resolved: an explicit `WarmStart.None`/`Previous`/
-`Hegedus` or a non-Krylov solver is returned unchanged. This is called on the
+`Hegedus` or a non-Krylov solver is returned unchanged. `Auto` with the Krylov.jl
+keyword `ldiv = false` stays a cold start, as LinearSolve's warm start applies the
+left preconditioner with `ldiv!` whatever that keyword says. This is called on the
 Newton nonlinear-solver path only; Rosenbrock/W-method integrators never call
 it, so their `Auto` solver stays a cold start (warm starting is unsafe there —
 no outer Newton iteration absorbs the within-tolerance stage-solve
@@ -102,7 +114,8 @@ guarantees the check is present.
 function default_krylov_warm_start(linsolver)
     (
         linsolver isa LinearSolve.KrylovJL &&
-            linsolver.warm_start === LinearSolve.WarmStart.Auto
+            linsolver.warm_start === LinearSolve.WarmStart.Auto &&
+            get(linsolver.kwargs, :ldiv, true)
     ) || return linsolver
     return SciMLBase.remake(linsolver; warm_start = LinearSolve.WarmStart.Hegedus)
 end
