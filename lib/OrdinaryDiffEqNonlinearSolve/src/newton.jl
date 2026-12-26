@@ -512,6 +512,34 @@ function stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt)
     return stage_unsolved(nlcache, γΔt)
 end
 
+"""
+    newton_step_negligible(nlsolver, integrator) -> Bool
+
+Whether an inner solver that left its iterate in place is at the root. There, rounding decides
+whether a trial step lowers the residual, so a line search or a trust region may reject it. The
+length of the Newton step it did not take is then the distance to the root, which `NLNewton`
+tests too.
+"""
+newton_step_negligible(nlsolver, integrator) = false
+function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
+    (; uprev, t, opts) = integrator
+    nlcache = nlsolver.cache.cache
+    C = typeof(nlcache)
+    hasfield(C, :descent_cache) && hasfield(C, :jac_cache) || return false
+    get_nlstep_data(integrator.f) === nothing || return false
+    δ = SciMLBase.get_du(nlcache)
+    fu = get_fu(nlcache)
+    # A trust region may have shortened the step, and damping changes it.
+    J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
+    # A matrix-free `J` only has `mul!`.
+    Jδ = J isa AbstractSciMLOperator ? mul!(similar(_vec(fu)), J, _vec(δ)) : J * _vec(δ)
+    2 * maxabs(_vec(fu) .+ Jδ) <= maxabs(fu) || return false
+    atmp = calculate_residuals(
+        δ, uprev, uprev, opts.abstol, opts.reltol, opts.internalnorm, t
+    )
+    return opts.internalnorm(atmp, t) < 1.0e-5
+end
+
 # Scale that carries the inner residual into the units of `z`: the stage equation is
 # `F(z) = 0` with `∂F/∂z = -W`, and `W` is assembled at this `γΔt` (see `initialize!`).
 function residual_to_z_scale(nlsolver, isdae)
