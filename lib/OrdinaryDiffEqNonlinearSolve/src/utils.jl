@@ -867,7 +867,9 @@ function build_nlsolver(
         invγdt = inv(oneunit(t) * one(uTolType))
         nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(homotopy_odenlf)
         nf = Ref(0)
-        nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, f, nf)
+        nlf = nlsolve_f(f, alg)
+        mass_matrix = get_mass_matrix(f)
+        nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, nlf, mass_matrix, nf)
         prob = SciMLBase.HomotopyProblem{true}(
             nlfunc, ztmp, nlp_params; λspan = (zero(γ), one(γ))
         )
@@ -1159,7 +1161,9 @@ function build_nlsolver(
         invγdt = inv(oneunit(t) * one(uTolType))
         nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(homotopy_oopodenlf)
         nf = Ref(0)
-        nlp_params = (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f, nf)
+        nlf = nlsolve_f(f, alg)
+        mass_matrix = get_mass_matrix(f)
+        nlp_params = (tmp, γ, α, tstep, invγdt, DIRK, p, dt, nlf, mass_matrix, nf)
         prob = SciMLBase.HomotopyProblem{false}(
             nlfunc, zero(z), nlp_params; λspan = (zero(γ), one(γ))
         )
