@@ -174,6 +174,11 @@ function nlsolve!(
         end
 
         if _uninformative_step(nlsolver)
+            if newton_step_negligible(nlsolver, integrator)
+                nlsolver.status = Convergence
+                nlsolver.nfails = 0
+                break
+            end
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
                 integrator.opts.verbose, :newton_convergence
