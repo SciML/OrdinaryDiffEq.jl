@@ -349,7 +349,7 @@ function init_vector_time(
         alg, dt_batch, isdtchangeable(alg), false, 0,
         dtpropose, direction, eigen_est, controller_cache,
         0, 0, 0, 0, cache, nothing,
-        0, false, false, false, false, tstop_target, dt_batch,
+        0, false, false, false, false, false, tstop_target, dt_batch,
         false, false, 0, 1, last_event_error, false, false, false,
         false, true, false, opts, stats, nothing, nothing,
         fsalfirst, fsallast, nothing, false, t_batch, nothing, nothing, nothing,
