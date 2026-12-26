@@ -56,7 +56,8 @@ end
     # CayleyEuler excluded: requires matrix-valued state + SplitODEProblem
     linear_solvers = [
         MagnusMidpoint(), LieEuler(), RKMK2(), RKMK4(), LieRK4(),
-        CG2(), CG3(), CG4a(), LinearExponential(krylov = :off), MagnusAdapt4(),
+        CFLie3(), CFLie4(), CG2(), CG3(), CG4a(), LinearExponential(krylov = :off),
+        MagnusAdapt4(),
     ]
 
     @testset "Linear perform_step! Static Analysis" begin
@@ -86,5 +87,17 @@ end
                 end
             end
         end
+    end
+end
+
+@testset "Lie matrix-state initialization" begin
+    @testset "$Alg, $(n)×$(n) state" for Alg in (LieRK4, CFLie3, CFLie4), n in (32, 64)
+        u0 = ones(n, n)
+        prob = ODEProblem(MatrixOperator(zeros(n, n)), u0, (0.0, 1.0))
+        integrator = init(prob, Alg(); dt = 0.1, save_everystep = false)
+        bytes = @allocated init(prob, Alg(); dt = 0.1, save_everystep = false)
+        @test bytes <= 256 * sizeof(u0)
+        step!(integrator)
+        @test integrator.u ≈ u0
     end
 end
