@@ -56,6 +56,14 @@ function _linsolve_failed(integrator, linres)
     return false
 end
 
+# A failed smoothing solve leaves `utilde` unusable, so reject the step
+function _reject_failed_smoothing!(integrator, cache, linres)
+    _linsolve_failed(integrator, linres) || return false
+    cache.status = Divergence
+    integrator.force_stepfail = true
+    return true
+end
+
 const FIRK_MEASURE_EVERY = 16 #oldest the θ measurement can be
 const FIRK_JAGE_MAX = 50 #oldest the jac can be (backstop only)
 # tuned on vdp/rober/orego/hires/bruss.
@@ -1208,6 +1216,7 @@ end
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+            _reject_failed_smoothing!(integrator, cache, linres1) && return
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -1228,6 +1237,7 @@ end
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+                _reject_failed_smoothing!(integrator, cache, linres1) && return
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)
@@ -1928,6 +1938,7 @@ end
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+            _reject_failed_smoothing!(integrator, cache, linres1) && return
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -1948,6 +1959,7 @@ end
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+                _reject_failed_smoothing!(integrator, cache, linres1) && return
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)
@@ -2608,11 +2620,12 @@ end
         @.. ubuff = integrator.fsalfirst + tmp
 
         if alg.smooth_est
-            dolinsolve(
+            linres1 = dolinsolve(
                 integrator, linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+            _reject_failed_smoothing!(integrator, cache, linres1) && return
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -2629,11 +2642,12 @@ end
             @.. ubuff = fsallast + tmp
 
             if alg.smooth_est
-                dolinsolve(
+                linres1 = dolinsolve(
                     integrator, linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+                _reject_failed_smoothing!(integrator, cache, linres1) && return
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)
