@@ -102,6 +102,9 @@
         end
 
         Ed = _reshape(dt * dt * (nlsolver.cache.J * _vec(ftmp)) / 2, axes(ftmp))
+        if f isa SplitSDEFunction && SciMLBase.has_jac(f)
+            Ed += dt * (f.f2(uprev + dt * ftmp, p, t) - f.f2(uprev, p, t)) / 2
+        end
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -246,6 +249,13 @@ end
 
         mul!(vec(z), J, vec(fsalfirst))
         @.. k = dt * dt * z / 2
+        if f isa SplitSDEFunction && SciMLBase.has_jac(f)
+            @.. z = uprev + dt * fsalfirst
+            f.f2(gtmp2, z, p, t)
+            @.. k += dt * gtmp2 / 2
+            f.f2(gtmp2, uprev, p, t)
+            @.. k -= dt * gtmp2 / 2
+        end
 
         # k is Ed
         # dz is En
