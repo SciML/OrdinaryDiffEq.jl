@@ -44,6 +44,18 @@ Reset the noise process `W` to its initial state for a fresh integration with st
 `dt` (used by `reinit!`). No-op when `W` is `nothing`.
 """
 reinit_noise!(::Nothing, dt) = nothing
+"""
+    setup_noise_next_step!(integrator)
+
+Draw the pending noise increments for `integrator`'s current step size.
+
+The default method is a no-op for ODE integrators. StochasticDiffEqCore extends
+this for SDE integrators and draws the Wiener increment `W` and jump increment
+`P` when those processes are present. `reinit!` calls this for pure-jump
+integrators (`W === nothing`, `P !== nothing`) after resetting `P` and refreshing
+jump rates.
+"""
+setup_noise_next_step!(integrator) = nothing
 
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.

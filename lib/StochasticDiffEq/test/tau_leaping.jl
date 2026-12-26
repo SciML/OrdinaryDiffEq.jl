@@ -1,5 +1,5 @@
 using StochasticDiffEq, JumpProcesses, DiffEqBase, Statistics, OrdinaryDiffEq
-using Test, LinearAlgebra
+using Test, LinearAlgebra, Random
 
 function regular_rate(out, u, p, t)
     out[1] = (0.1 / 1000.0) * u[1] * u[2]
@@ -207,3 +207,43 @@ sol_implicit_ens = solve(
 )
 mean_implicit_ens = mean([sol_implicit_ens.u[i][end, end] for i in 1:N_implicit])
 @test mean_tauleaping_theta ≈ mean_implicit_ens rtol = 5.0e-2
+
+# Pure-jump leaping integrators have W === nothing. Init must still set P.dt so
+# the first Poisson increment is drawn for a nonzero interval, and reinit! must
+# refresh jump rates for the new state.
+@testset "pure-jump P.dt init and reinit!" begin
+    rate!(out, u, p, t) = (out[1] = 2.0 * u[1]; out[2] = 0.5 * u[2]; nothing)
+    function change!(du, u, p, t, counts, mark)
+        du[1] = -counts[1] + counts[2]
+        du[2] = counts[1] - counts[2]
+        return nothing
+    end
+    jump = RegularJump(rate!, change!, 2)
+    mkprob(u0) = JumpProblem(DiscreteProblem(u0, (0.0, 1.0)), Direct(), jump)
+    rate_at(u) = [2.0 * u[1], 0.5 * u[2]]
+
+    for alg in (TauLeaping(), CaoTauLeaping())
+        fresh = init(mkprob([1.0e7, 1.0e6]), alg; rng = Xoshiro(3))
+        @test fresh.W === nothing
+        @test fresh.P !== nothing
+        @test fresh.P.dt == fresh.dt
+        @test !iszero(fresh.P.dt)
+        @test fresh.P.cache.currate == rate_at(fresh.u)
+
+        u_reinit = [5.0e7, 5.0e6]
+        integ = init(mkprob([1.0e7, 1.0e6]), alg; rng = Xoshiro(1))
+        step!(integ)
+        reinit!(integ, u_reinit; rng = Xoshiro(7))
+        fresh_reinit = init(mkprob(u_reinit), alg; rng = Xoshiro(7))
+        @test integ.P.cache.currate == rate_at(u_reinit)
+        @test integ.P.cache.currate == fresh_reinit.P.cache.currate
+        @test integ.P.dt == fresh_reinit.P.dt
+        @test integ.P.dt == integ.dt
+        @test integ.P.dW == fresh_reinit.P.dW
+        @test integ.P.curt == fresh_reinit.P.curt
+        step!(integ)
+        step!(fresh_reinit)
+        @test integ.t == fresh_reinit.t
+        @test integ.u == fresh_reinit.u
+    end
+end

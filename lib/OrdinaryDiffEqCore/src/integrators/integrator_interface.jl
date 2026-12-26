@@ -1162,6 +1162,17 @@ function SciMLBase.reinit!(
 
     reinit_noise!(_get_W(integrator), integrator.dt)
 
+    # Pure-jump integrators have no Wiener process, so the `W` path above is a
+    # no-op. Reset `P`, refresh rates for the new state, and draw the first
+    # Poisson increment so `reinit!` matches a fresh `init`.
+    if isnothing(_get_W(integrator)) && !isnothing(_get_P(integrator))
+        modify_dt_for_tstops!(integrator)
+        reinit_noise!(_get_P(integrator), integrator.dt)
+        _get_P(integrator).dt = integrator.dt
+        handle_callback_modifiers!(integrator)
+        setup_noise_next_step!(integrator)
+    end
+
     # Starting-time discontinuity handling: mirrors `__init`.
     handle_starting_time_discontinuity!(integrator)
 

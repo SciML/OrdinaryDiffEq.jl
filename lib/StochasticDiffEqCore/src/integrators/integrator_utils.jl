@@ -5,6 +5,10 @@
         DiffEqNoiseProcess.setup_next_step!(integrator.P, integrator.u, integrator.p)
 end
 
+@inline function OrdinaryDiffEqCore.setup_noise_next_step!(integrator::SDEIntegrator)
+    return DiffEqNoiseProcess.setup_next_step!(integrator)
+end
+
 @inline function handle_callback_modifiers!(integrator::SDEIntegrator)
     #integrator.reeval_fsal = true
     if integrator.P !== nothing && integrator.opts.adaptive
