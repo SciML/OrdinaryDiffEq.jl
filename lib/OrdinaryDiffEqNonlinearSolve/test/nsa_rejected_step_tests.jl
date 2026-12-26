@@ -3,7 +3,7 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, newton_step_negligible
 using NonlinearSolve: NewtonRaphson, TrustRegion, LevenbergMarquardt
 using LineSearch: BackTracking
-using ADTypes, CommonSolve, LinearAlgebra, SciMLBase
+using ADTypes, CommonSolve, ForwardDiff, LinearAlgebra, SciMLBase, SparseArrays
 using Test
 
 const AD = AutoForwardDiff()
@@ -148,7 +148,11 @@ end
 
     # Finding 3: SparseMatrixCSC{BigFloat} must not throw ArgumentError in lu.
     f_bf!(du, u, p, t) = (du .= -50 .* u .+ sin(t); nothing)
-    j_bf!(J, u, p, t) = (J .= 0; for i in 1:size(J, 1); J[i, i] = -50; end; nothing)
+    j_bf!(J, u, p, t) = (
+        J .= 0; for i in 1:size(J, 1)
+            J[i, i] = -50
+        end; nothing
+    )
     bf_prob = ODEProblem(
         ODEFunction(f_bf!; jac = j_bf!, jac_prototype = sparse(Diagonal(ones(BigFloat, 2)))),
         ones(BigFloat, 2), (BigFloat(1.0), BigFloat(1.01))
@@ -200,4 +204,75 @@ end
         @test jsol.retcode == ReturnCode.Success
         @test isapprox(jsol.u[end][1], 1.7355371900826448e12; rtol = 1.0e-12)
     end
+end
+
+@testset "Adaptive sparse BigFloat solves succeed" begin
+    f_sparse!(du, u, p, t) = (du .= -50 .* u .+ sin(t); nothing)
+    jp = sparse(BigFloat[1.0 0.0; 0.0 1.0])
+    prob = ODEProblem(
+        ODEFunction(f_sparse!; jac_prototype = jp),
+        BigFloat[1.0, 1.0], (BigFloat(1), BigFloat(2))
+    )
+    kwargs = (; abstol = BigFloat("1e-8"), reltol = BigFloat("1e-6"))
+    ref = solve(prob, ImplicitEuler(); kwargs...)
+    @testset "$iname" for (iname, inner) in (
+            "BackTracking" => NewtonRaphson(autodiff = AD, linesearch = BackTracking()),
+            "TrustRegion" => TrustRegion(autodiff = AD),
+        )
+        sol = solve(prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner)); kwargs...)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-4
+    end
+end
+
+@testset "Stale W rescaling does not compound across rejected TrustRegion steps" begin
+    prob = ODEProblem{true}(linear!, [1.0], (1.0, 2.0))
+    @testset "$label" for (label, W_γdt_fn, niters) in (
+            ("extreme stale W", (nlsolver, int) -> 1.0e6, 5),
+            ("default cutoff stale W", (nlsolver, int) -> 1.19 * nlsolver.γ * int.dt, 10),
+        )
+        integrator = init(
+            prob,
+            ImplicitEuler(
+                nlsolve = NonlinearSolveAlg(
+                    TrustRegion(autodiff = AD, initial_trust_radius = 1.0e-14)
+                )
+            );
+            dt = 0.1, adaptive = false
+        )
+        nlsolver = integrator.cache.nlsolver
+        OrdinaryDiffEqNonlinearSolve.initialize!(nlsolver, integrator)
+        nlcache = nlsolver.cache.cache
+        nlsolver.iter = 1
+        OrdinaryDiffEqNonlinearSolve.compute_step!(nlsolver, integrator)
+        fu0 = copy(OrdinaryDiffEqNonlinearSolve.get_fu(nlcache))
+        nlsolver.cache.W_γdt = W_γdt_fn(nlsolver, integrator)
+        nlsolver.cache.new_W = false
+        for it in 1:niters
+            nlsolver.iter = it
+            OrdinaryDiffEqNonlinearSolve.compute_step!(nlsolver, integrator)
+            @test OrdinaryDiffEqNonlinearSolve.get_fu(nlcache) ≈ fu0
+            @test !newton_step_negligible(nlsolver, integrator)
+        end
+    end
+end
+
+@testset "Coupled stiff and slow ODE is not accepted as solved" begin
+    function rotated_stiff_slow!(du, u, p, t)
+        k = p
+        c = inv(sqrt(2.0))
+        dx = u[1] - 1.0
+        dy = u[2] - 1.0
+        v1 = c * (dx + dy)
+        v2 = c * (-dx + dy)
+        fv1 = -k * v1 + 0.8 * t + 10.0 * k^4 * v1^4
+        fv2 = -v2 + 0.2 * t
+        du[1] = c * (fv1 - fv2)
+        du[2] = c * (fv1 + fv2)
+        return nothing
+    end
+    prob = ODEProblem(rotated_stiff_slow!, [1.0, 1.0], (0.0, 1.0), 1.0e12)
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD)))
+    sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-6)
+    @test !SciMLBase.successful_retcode(sol)
 end

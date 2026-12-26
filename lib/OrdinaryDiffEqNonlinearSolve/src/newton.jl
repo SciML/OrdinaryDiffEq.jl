@@ -340,9 +340,11 @@ beforehand is equivalent for the Newton descent `δu = -W \\ fu`, and unlike rew
 `nlcache.u` afterwards it leaves the inner cache's `u`/`fu` pair mutually consistent.
 
 The scaled residual belongs to the iterate the step starts from, so it must not outlive that
-step. Every reader calls `sync_inner_residual!` first, which re-evaluates at the current
-iterate whenever the step deferred its own evaluation, and the next `initialize!`
-reinitializes the cache in any case.
+step. It returns `(u_before, fu_unscaled)` when it rescales `fu` (or `nothing` otherwise) so
+the caller can restore `fu` if `step_inner!` leaves the iterate unchanged, such as on a
+rejected trust-region step or early exit. Every reader also calls `sync_inner_residual!` first,
+which re-evaluates at the current iterate whenever the step deferred its own evaluation, and
+the next `initialize!` reinitializes the cache in any case.
 """
 function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     cache = nlsolver.cache
@@ -354,8 +356,10 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
     W_γdt ≈ γdt && return nothing
-    rmul!(get_fu(nlcache), stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
-    return nothing
+    fu = get_fu(nlcache)
+    stale_state = (copy(get_u(nlcache)), copy(fu))
+    rmul!(fu, stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
+    return stale_state
 end
 
 """
@@ -486,6 +490,14 @@ function maxabs_axpy(a, x, y)
 end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
+function _same_iterate(x, y)
+    ArrayInterface.fast_scalar_indexing(x) || return x == y
+    for (xi, yi) in zip(x, y)
+        xi == yi || return false
+    end
+    return true
+end
+
 """
     stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt) -> Bool
 
@@ -524,20 +536,21 @@ end
 Whether an inner solver that left its iterate in place is at the root. There, rounding decides
 whether a trial step lowers the residual, so a line search or a trust region may reject it.
 
-For inner caches exposing `:jac_cache` (without `nlstep_data`), a current `J`/`W`, and a
-finite host-indexable concrete (non-operator) Jacobian `J` supported by `lu`, this solves
-for the full Newton step `J \\ fu` directly via `lu(J; check = false)` and checks whether
-its scaled norm against `(uprev, ustep)` is below `1.0e-5`, matching `NLNewton`.
-Stale `J`/`W`, matrix-free operators, GPU arrays, unsupported sparse element types
-(including `ForwardDiff.Dual` and `BigFloat`), non-finite `J`/`fu`/`δ`, and singular
-factorizations return `false`.
+For inner caches exposing `:descent_cache` and `:jac_cache` (without `nlstep_data`), a
+current `J`/`W`, and a finite host-indexable concrete (non-operator) Jacobian `J` supported
+by `lu`, this solves for the full Newton step `J \\ fu` directly via `lu(J; check = false)`
+and checks whether its scaled norm against `(uprev, ustep)` is below `1.0e-5`, matching
+`NLNewton`. Stale `J`/`W`, matrix-free operators, GPU arrays, sparse Jacobians outside
+`SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}}`, non-finite
+`J`/`fu`/`δ`, and singular factorizations return `false`.
 """
 newton_step_negligible(nlsolver, integrator) = false
 function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
     (; uprev, t, dt, opts) = integrator
     (; cache, γ, α, method, tmp, z) = nlsolver
     nlcache = cache.cache
-    hasfield(typeof(nlcache), :jac_cache) || return false
+    C = typeof(nlcache)
+    hasfield(C, :descent_cache) && hasfield(C, :jac_cache) || return false
     get_nlstep_data(integrator.f) === nothing || return false
     # A stale `J` or `W` cannot prove convergence, and `rescale_stale_W_rhs!` shrinks `fu`
     # in place across rejected iterations when `W_γdt != γdt`.
@@ -548,13 +561,15 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
         cache.W_γdt ≈ γdt || return false
     end
     J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    # Matrix-free operators, GPU arrays, and unsupported sparse element types (including
-    # ForwardDiff duals, which hit infinite recursion in UMFPACK `lu`) return `false`.
+    # Matrix-free operators, GPU arrays, and sparse Jacobians outside UMFPACK's exact
+    # Float64/ComplexF64 CSC Int32/Int64 methods return `false`.
     J isa AbstractSciMLOperator && return false
     if J isa AbstractSparseMatrix
-        eltype(J) <: Union{Float32, Float64, ComplexF32, ComplexF64} || return false
+        J isa SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}} ||
+            return false
     end
     !(J isa Number) && !ArrayInterface.fast_scalar_indexing(J) && return false
+    sync_inner_residual!(nlcache)
     fu = get_fu(nlcache)
     finite_J = if J isa Number
         isfinite(J)
@@ -719,13 +734,19 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
+        stale_state = rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
+        if stale_state !== nothing
+            stale_u, stale_fu = stale_state
+            if _same_iterate(stale_u, get_u(nlcache))
+                copyto!(get_fu(nlcache), stale_fu)
+            end
+        end
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
         # leaves behind is unmoved, so the outer displacement test accepts the stage first.
