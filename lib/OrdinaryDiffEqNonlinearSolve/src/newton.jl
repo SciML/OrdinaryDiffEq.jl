@@ -524,30 +524,55 @@ end
 Whether an inner solver that left its iterate in place is at the root. There, rounding decides
 whether a trial step lowers the residual, so a line search or a trust region may reject it.
 
-For inner caches exposing `:descent_cache` and `:jac_cache` (without `nlstep_data`) and a
-concrete (non-operator) Jacobian `J`, this solves for the full Newton step `J \\ fu` directly
-via `lu(J; check = false)` and checks whether its scaled norm is below `1.0e-5`, matching
-`NLNewton`. Matrix-free operators and singular factorizations return `false`.
+For inner caches exposing `:jac_cache` (without `nlstep_data`), a current `J`/`W`, and a
+finite host-indexable concrete (non-operator) Jacobian `J` supported by `lu`, this solves
+for the full Newton step `J \\ fu` directly via `lu(J; check = false)` and checks whether
+its scaled norm against `(uprev, ustep)` is below `1.0e-5`, matching `NLNewton`.
+Stale `J`/`W`, matrix-free operators, GPU arrays, unsupported sparse element types
+(including `ForwardDiff.Dual` and `BigFloat`), non-finite `J`/`fu`/`δ`, and singular
+factorizations return `false`.
 """
 newton_step_negligible(nlsolver, integrator) = false
 function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
-    (; uprev, t, opts) = integrator
-    nlcache = nlsolver.cache.cache
-    C = typeof(nlcache)
-    hasfield(C, :descent_cache) && hasfield(C, :jac_cache) || return false
+    (; uprev, t, dt, opts) = integrator
+    (; cache, γ, α, method, tmp, z) = nlsolver
+    nlcache = cache.cache
+    hasfield(typeof(nlcache), :jac_cache) || return false
     get_nlstep_data(integrator.f) === nothing || return false
+    # A stale `J` or `W` cannot prove convergence, and `rescale_stale_W_rhs!` shrinks `fu`
+    # in place across rejected iterations when `W_γdt != γdt`.
+    tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
+    isdae = nlsolve_f(integrator) isa DAEFunction
+    if cache.W !== nothing
+        γdt = isdae ? α * cache.invγdt : γ * dt
+        cache.W_γdt ≈ γdt || return false
+    end
     J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    # Matrix-free operators cannot be factorized here; a residual-ratio check on a
-    # shortened or damped step is unsound on ill-conditioned stiff systems.
+    # Matrix-free operators, GPU arrays, and unsupported sparse element types (including
+    # ForwardDiff duals, which hit infinite recursion in UMFPACK `lu`) return `false`.
     J isa AbstractSciMLOperator && return false
+    if J isa AbstractSparseMatrix
+        eltype(J) <: Union{Float32, Float64, ComplexF32, ComplexF64} || return false
+    end
+    !(J isa Number) && !ArrayInterface.fast_scalar_indexing(J) && return false
     fu = get_fu(nlcache)
+    finite_J = if J isa Number
+        isfinite(J)
+    elseif J isa AbstractSparseMatrix
+        all(isfinite, nonzeros(J))
+    else
+        all(isfinite, J)
+    end
+    finite_J && all(isfinite, fu) || return false
     # Solve for the full Newton step directly: the inner solver's own step may be
     # shortened or damped by a trust region or line search.
     F = J isa Number ? J : lu(J; check = false)
     J isa Number || issuccess(F) || return false
     δ = _restructure_state(fu, F \ _vec(fu))
+    all(isfinite, δ) || return false
+    ustep = isdae ? get_dae_uprev(integrator, uprev) .+ z : compute_ustep(tmp, γ, z, method)
     atmp = calculate_residuals(
-        δ, uprev, uprev, opts.abstol, opts.reltol, opts.internalnorm, t
+        δ, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t
     )
     return opts.internalnorm(atmp, t) < 1.0e-5
 end
