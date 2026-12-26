@@ -69,4 +69,16 @@ struct_eq(A, B) = getcolptr(A) == getcolptr(B) && rowvals(A) == rowvals(B)
         rebuild_reference!(Jref, copy(proto))
         @test struct_eq(J, Jref) && nonzeros(J) == nonzeros(Jref)
     end
+
+    @testset "resized Jacobian (dimension mismatch with prototype)" begin
+        proto_before = copy(nonzeros(proto))
+        for n in (2, 5)
+            J = spdiagm(fill(9.0, n))
+            p = copy(proto)
+            prepare_sparse_jac!(J, p)
+            @test size(J) == (n, n)
+            @test all(iszero, nonzeros(J))
+            @test nonzeros(p) == proto_before
+        end
+    end
 end
