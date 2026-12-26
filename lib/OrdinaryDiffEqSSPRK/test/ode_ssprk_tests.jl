@@ -1,5 +1,6 @@
 using OrdinaryDiffEqSSPRK, DiffEqDevTools, Test, Random
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
+using StaticArrays: MVector, SVector
 import OrdinaryDiffEqLowStorageRK
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2Dlinear
 
@@ -592,7 +593,7 @@ sol = solve(
 @test all(sol.u .>= 0)
 
 @testset "VectorOfArray/StructArray compatibility" begin
-    using RecursiveArrayTools, StaticArrays, StructArrays
+    using RecursiveArrayTools, StructArrays
 
     function rhs!(du_voa, u_voa, p, t)
         du = parent(du_voa)
@@ -629,5 +630,63 @@ end
         @test !OrdinaryDiffEqCore.isadaptive(alg)
         @test_throws ArgumentError solve(prob, alg)
         @test solve(prob, alg; dt = 0.05).retcode == ReturnCode.Success
+    end
+end
+
+@testset "SSP multistep start-up slopes" begin
+    prob_oop = ODEProblem(
+        ODEFunction((u, p, t) -> cos(t); analytic = (u0, p, t) -> sin(t) - sin(1.0)),
+        0.0, (1.0, 2.0)
+    )
+    prob_iip = ODEProblem(
+        ODEFunction((du, u, p, t) -> du[1] = cos(t); analytic = (u0, p, t) -> [sin(t) - sin(1.0)]),
+        [0.0], (1.0, 2.0)
+    )
+    for prob in (prob_oop, prob_iip)
+        sim = test_convergence(1 .// 2 .^ (8:-1:4), prob, SSPRKMSVS43())
+        @test sim.𝒪est[:final] ≈ 3 atol = testTol
+    end
+    sol_oop = solve(prob_oop, SSPRKMSVS32(); dt = 1 // 16)
+    sol_iip = solve(prob_iip, SSPRKMSVS32(); dt = 1 // 16)
+    @test sol_oop.u[end] ≈ sol_iip.u[end][1]
+end
+
+@testset "SSPRKMSVS43 derivative history with a step limiter" begin
+    h = 1 // 8
+    rhs!(du, u, p, t) = (du[1][1] = u[1][1])
+    limiter!(u, integrator, p, t) = (u[1][1] = max(u[1][1], 0))
+    prob = ODEProblem(rhs!, [MVector(2.0)], (0.0, Float64(7h)))
+    integrator = init(prob, SSPRKMSVS43(; step_limiter! = limiter!); dt = h, dense = false)
+    sol = solve!(integrator)
+
+    expected = [2 * (1 + h + h^2 / 2)^i for i in 0:3]
+    for i in 4:7
+        push!(expected, (16 // 27) * (1 + 3h) * expected[i] + (11 // 27 + (4 // 9) * h) * expected[i - 3])
+    end
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t == (0:7) .* h
+    for (u, y) in zip(sol.u, expected)
+        @test u[1][1] ≈ y rtol = 8eps(Float64)
+    end
+end
+
+@testset "SSPRK932 error estimate" begin
+    for prob in test_problems_only_time
+        sol = solve(prob, SSPRK932(); abstol = 1.0e-6, reltol = 1.0e-6)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.naccept < 100
+    end
+
+    h = 0.25
+    atol = 16 * eps(h^3)
+    prob_oop = ODEProblem((u, p, t) -> t^2, 0.0, (0.0, 1.0))
+    prob_iip = ODEProblem((du, u, p, t) -> du[1] = t^2, [0.0], (0.0, 1.0))
+    for prob in (prob_oop, prob_iip)
+        integrator = init(prob, SSPRK932(); dt = h, abstol = 1.0, reltol = 0.0)
+        step!(integrator)
+        @test integrator.t == h
+        @test first(integrator.u) ≈ h^3 / 3 atol = atol rtol = 0
+        # The embedded rule averages t^2 over the seven nodes 0:h/6:h.
+        @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ h^3 / 36 atol = atol rtol = 0
     end
 end
