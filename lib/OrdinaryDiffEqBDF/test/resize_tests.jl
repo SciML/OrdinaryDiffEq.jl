@@ -117,3 +117,24 @@ end
     @test integrator.sol.retcode == ReturnCode.Success
     @test parent(integrator.u) ≈ [exp(-1.0) .* (1:5); 0.0] rtol = 1.0e-6
 end
+
+
+@testset "FBDF uprev resize with offset axes ($offset)" for offset in (-2, 2)
+    prob = ODEProblem(decay!, OffsetArray(collect(1.0:3.0), offset), (0.0, 1.0))
+    integrator = init(prob, FBDF(nlsolve = NLFunctional()); reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integrator)
+    kept = copy(parent(integrator.uprev))
+    resize!(integrator, 4)
+    @test parent(integrator.uprev)[1:3] == kept
+    @test iszero(parent(integrator.uprev)[4])
+    parent(integrator.uprev)[4] = 46.0
+    resize!(integrator, 3)
+    resize!(integrator, 4)
+    @test parent(integrator.uprev)[1:3] == kept
+    @test iszero(parent(integrator.uprev)[4])
+    parent(integrator.u)[4] = 0.0
+    derivative_discontinuity!(integrator, false)
+    solve!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test parent(integrator.u) ≈ [exp(-1.0) .* (1.0:3.0); 0.0] rtol = 1.0e-6
+end

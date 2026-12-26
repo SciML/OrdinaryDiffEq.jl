@@ -365,8 +365,9 @@ function resize!(integrator::ODEIntegrator, i::Int)
         # Error estimates read the previous states, so their new entries cannot stay undefined.
         if c !== u && c isa AbstractVector{<:Number} && isconcretetype(eltype(c))
             n = length(c)
+            old_last = lastindex(c)
             resize!(c, i)
-            i > n && (c[(n + 1):end] .= zero(eltype(c)))
+            i > n && (c[(old_last + 1):lastindex(c)] .= zero(eltype(c)))
         else
             resize!(c, i)
         end
