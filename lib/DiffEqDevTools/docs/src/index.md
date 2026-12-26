@@ -1,7 +1,29 @@
 # DiffEqDevTools
 
-Public API for convergence testing, work-precision benchmarks, and Runge–Kutta
-tableau utilities.
+Public API for differential equation convergence testing, shootouts,
+work-precision extensions, benchmarking profiles, and Runge–Kutta tableau utilities.
+
+The shared cross-domain benchmarking core (work-precision types, tagging, analysis,
+catalogs, reports, and persistence) is provided by and re-exported from
+[SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/).
+
+## v4.0.0 Breaking Changes
+
+In `DiffEqDevTools` v4.0.0, the shared cross-domain benchmarking core moved to
+[SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/) (`>= 1.2`)
+and is re-exported from `DiffEqDevTools`. Key breaking changes compared to v3.x:
+
+- `AlgorithmSpec`: the `noise_types` field/keyword moved to `extra.noise_types`
+  (e.g., `get(spec.extra, :noise_types, ())` and
+  `AlgorithmSpec(...; extra = (; noise_types = (:diagonal,)))`).
+  Cross-domain defaults are now `provider = :generic`, `domains = ()`,
+  `supports_dense = false`, `supports_mass_matrix = false`, and
+  `supports_differential_vars_dense = false`.
+- `catalog_specs`: external-solver classification uses `:external in spec.tags` or the
+  `internal_providers` keyword (DE/SDE plans pass
+  `internal_providers = (:ordinarydiffeq, :stochasticdiffeq)`).
+- Plot plans: single-family lanes omit `best_of_families` views and multi-family lanes
+  omit per-family plots for single-solver families.
 
 ## Convergence
 
@@ -19,28 +41,7 @@ DiffEqDevTools.TestSolution
 ```@docs
 DiffEqDevTools.Shootout
 DiffEqDevTools.ShootoutSet
-DiffEqDevTools.WorkPrecision
-DiffEqDevTools.WorkPrecisionSet
 DiffEqDevTools.get_sample_errors
-```
-
-## Tagging and comparison helpers
-
-```@docs
-DiffEqDevTools.auto_tags
-DiffEqDevTools.preset_algorithm_tags
-DiffEqDevTools.tag_kind
-DiffEqDevTools.get_tags
-DiffEqDevTools.unique_tags
-DiffEqDevTools.filter_by_tags
-DiffEqDevTools.exclude_by_tags
-DiffEqDevTools.merge_wp_sets
-DiffEqDevTools.available_errors
-DiffEqDevTools.wp_area
-DiffEqDevTools.best_by_tag
-DiffEqDevTools.best_of_families
-DiffEqDevTools.with_autodiff_variants
-DiffEqDevTools.autoplot
 ```
 
 ## Tableaus
@@ -53,17 +54,9 @@ DiffEqDevTools.deduce_Butcher_tableau
 DiffEqDevTools.residual_order_condition
 ```
 
-## Benchmark catalogs, profiles, and reports
+## Differential equation benchmark profiles
 
 ```@docs
-DiffEqDevTools.AlgorithmSpec
-DiffEqDevTools.AlgorithmCatalog
-DiffEqDevTools.CandidateDisposition
-DiffEqDevTools.default_catalog
-DiffEqDevTools.catalog_specs
-DiffEqDevTools.register_catalog_provider!
-DiffEqDevTools.unregister_catalog_provider!
-DiffEqDevTools.AbstractBenchmarkProfile
 DiffEqDevTools.NonstiffODE
 DiffEqDevTools.StiffODE
 DiffEqDevTools.NonstiffDDE
@@ -71,28 +64,4 @@ DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
 DiffEqDevTools.NonstiffSDE
 DiffEqDevTools.StiffSDE
-DiffEqDevTools.BenchmarkContext
-DiffEqDevTools.benchmark_context
-DiffEqDevTools.LaneSpec
-DiffEqDevTools.PlotSpec
-DiffEqDevTools.PlotPlan
-DiffEqDevTools.BenchmarkPlan
-DiffEqDevTools.benchmark_plan
-DiffEqDevTools.BenchmarkFailure
-DiffEqDevTools.BenchmarkReport
-DiffEqDevTools.execute_plan
-DiffEqDevTools.autobenchmark
-DiffEqDevTools.plot_views
-DiffEqDevTools.failure_table
-DiffEqDevTools.exclusion_table
-DiffEqDevTools.report_summary_markdown
-DiffEqDevTools.save_report
-DiffEqDevTools.load_report
-DiffEqDevTools.report_table
-DiffEqDevTools.pareto_frontier
-DiffEqDevTools.pareto_summary
-DiffEqDevTools.rank_methods
-DiffEqDevTools.summarize_reports
-DiffEqDevTools.ReportDiff
-DiffEqDevTools.diff_reports
 ```

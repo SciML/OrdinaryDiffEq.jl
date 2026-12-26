@@ -21,7 +21,7 @@ OrdinaryDiffEqTsit5 = {path = "../OrdinaryDiffEqTsit5"}
 
 [compat]
 DiffEqBase = "7"
-DiffEqDevTools = "3"
+DiffEqDevTools = "3, 4"
 FastBroadcast = "1.3, 2"
 LinearAlgebra = "1.10"
 MuladdMacro = "0.2.4"

@@ -1,5 +1,7 @@
 # Benchmark Suite
 
+The shared cross-domain benchmarking core (work-precision types, tagging, analysis, catalogs, reports, and persistence) lives in [SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/).
+
 DifferentialEquations.jl provides a benchmarking suite to be able to test the
 difference in error, speed, and efficiency between algorithms. DifferentialEquations.jl includes current benchmarking notebooks to help users
 understand the performance of the methods. These benchmarking notebooks use the included benchmarking suite. There are two parts to the benchmarking suite: shootouts and work-precision. The `Shootout` tests methods head-to-head for timing and error on the same problem. A `WorkPrecision` draws a work-precision diagram
@@ -122,8 +124,8 @@ plot(
 ```
 
 Passing any explicit selector (`reference_tags`, `reference_names`, or
-`pareto_reference_names`) overrides role metadata attached by [`plot_views`](@ref).
-When generating report plans with [`benchmark_plan`](@ref), `best_ranking = :time`
+`pareto_reference_names`) overrides role metadata attached by `plot_views`.
+When generating report plans with `benchmark_plan`, `best_ranking = :time`
 (default) keeps coverage-penalized mean log₁₀ time ordering for `best_of_families`
 views, while `best_ranking = :pareto` opts into `:best_of_families_pareto` (ranking
 multi-point curves by unique strict Pareto point count first, then coverage-penalized
@@ -135,7 +137,7 @@ overrides this default).
 For example, `auto_tags(KenCarp4())` includes `:order_4`, `:adaptive`, `:implicit`,
 `:sdirk`, `:esdirk`, and `:split`. Explicit setup tags are appended without duplicates.
 Use `:auto_tags => false` when a setup needs only its manually supplied tags.
-[`tag_kind`](@ref) distinguishes algorithm families from traits, benchmark roles,
+`tag_kind` distinguishes algorithm families from traits, benchmark roles,
 providers, variants, and problem domains. This lets `autoplot(wp_set)` discover family
 views without treating tags such as `:order_4` or `:reference` as families. Pass
 `families` explicitly for one-off custom family tags.
@@ -143,53 +145,46 @@ views without treating tags such as `:order_4` or `:reference` as families. Pass
 `plot(wp_set; tags)` keeps the entries carrying all of `tags`, `include_tags` adds
 entries back regardless of that filter, and `exclude_tags` drops entries. Entries
 matching `reference_tags` are drawn in a separate, de-emphasized style controlled by
-`reference_style`. [`autoplot`](@ref) returns the whole standard collection of subsets
+`reference_style`. `autoplot` returns the whole standard collection of subsets
 at once, keyed by name.
 
 Slow configurations can be capped with `timeout` (seconds per tolerance): a solve is
 never interrupted, but once one exceeds the budget its repeated timing runs are skipped
 and the point is recorded as `NaN`, which the plot recipe drops.
 
+## v4.0.0 Breaking Changes
+
+In `DiffEqDevTools` v4.0.0, the shared cross-domain benchmarking core moved to
+[SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/) (`>= 1.2`)
+and is re-exported from `DiffEqDevTools`. Key breaking changes compared to v3.x:
+
+- `AlgorithmSpec`: the `noise_types` field/keyword moved to `extra.noise_types`
+  (e.g., `get(spec.extra, :noise_types, ())` and
+  `AlgorithmSpec(...; extra = (; noise_types = (:diagonal,)))`).
+  Cross-domain defaults are now `provider = :generic`, `domains = ()`,
+  `supports_dense = false`, `supports_mass_matrix = false`, and
+  `supports_differential_vars_dense = false`.
+- `catalog_specs`: external-solver classification uses `:external in spec.tags` or the
+  `internal_providers` keyword (DE/SDE plans pass
+  `internal_providers = (:ordinarydiffeq, :stochasticdiffeq)`).
+- Plot plans: single-family lanes omit `best_of_families` views and multi-family lanes
+  omit per-family plots for single-solver families.
+
 ## API
+
+Shared work-precision, tagging, comparison, catalog, planning, reporting, and
+persistence APIs are documented in
+[SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/).
 
 ```@docs
 DiffEqDevTools.Shootout
 DiffEqDevTools.ShootoutSet
-DiffEqDevTools.WorkPrecision
-DiffEqDevTools.WorkPrecisionSet
 DiffEqDevTools.get_sample_errors
 ```
 
-### Tagging and comparison helpers
+### Differential equation benchmark profiles
 
 ```@docs
-DiffEqDevTools.auto_tags
-DiffEqDevTools.preset_algorithm_tags
-DiffEqDevTools.tag_kind
-DiffEqDevTools.get_tags
-DiffEqDevTools.unique_tags
-DiffEqDevTools.filter_by_tags
-DiffEqDevTools.exclude_by_tags
-DiffEqDevTools.merge_wp_sets
-DiffEqDevTools.available_errors
-DiffEqDevTools.wp_area
-DiffEqDevTools.best_by_tag
-DiffEqDevTools.best_of_families
-DiffEqDevTools.with_autodiff_variants
-DiffEqDevTools.autoplot
-```
-
-### Autobenchmark catalogs, profiles, plans, and reports
-
-```@docs
-DiffEqDevTools.AlgorithmSpec
-DiffEqDevTools.AlgorithmCatalog
-DiffEqDevTools.CandidateDisposition
-DiffEqDevTools.default_catalog
-DiffEqDevTools.catalog_specs
-DiffEqDevTools.register_catalog_provider!
-DiffEqDevTools.unregister_catalog_provider!
-DiffEqDevTools.AbstractBenchmarkProfile
 DiffEqDevTools.NonstiffODE
 DiffEqDevTools.StiffODE
 DiffEqDevTools.NonstiffDDE
@@ -197,28 +192,4 @@ DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
 DiffEqDevTools.NonstiffSDE
 DiffEqDevTools.StiffSDE
-DiffEqDevTools.BenchmarkContext
-DiffEqDevTools.benchmark_context
-DiffEqDevTools.LaneSpec
-DiffEqDevTools.PlotSpec
-DiffEqDevTools.PlotPlan
-DiffEqDevTools.BenchmarkPlan
-DiffEqDevTools.benchmark_plan
-DiffEqDevTools.BenchmarkFailure
-DiffEqDevTools.BenchmarkReport
-DiffEqDevTools.execute_plan
-DiffEqDevTools.autobenchmark
-DiffEqDevTools.plot_views
-DiffEqDevTools.failure_table
-DiffEqDevTools.exclusion_table
-DiffEqDevTools.report_summary_markdown
-DiffEqDevTools.save_report
-DiffEqDevTools.load_report
-DiffEqDevTools.report_table
-DiffEqDevTools.pareto_frontier
-DiffEqDevTools.pareto_summary
-DiffEqDevTools.rank_methods
-DiffEqDevTools.summarize_reports
-DiffEqDevTools.ReportDiff
-DiffEqDevTools.diff_reports
 ```

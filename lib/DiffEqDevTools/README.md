@@ -8,3 +8,5 @@
 
 DiffEqDevTools.jl is a component of the [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) monorepo. Development and testing tools for differential equation solvers, including convergence analysis, work-precision diagrams, and tableau utilities.
 This package provides tools for benchmarking and testing differential equation solvers.
+
+The shared cross-domain benchmarking core (work-precision types, tagging, analysis, catalogs, reports, and persistence) lives in [SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/).

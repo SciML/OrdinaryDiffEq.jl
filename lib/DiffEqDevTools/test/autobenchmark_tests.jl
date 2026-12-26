@@ -97,7 +97,7 @@ end
 
     views = autoplot(report)
     @test !isempty(views)
-    @test any(k -> occursin("best_of_families", k), keys(views))
+    @test !any(k -> occursin("best_of_families", k), keys(views))
     @test any(k -> occursin("family_explicit_rk", k), keys(views))
     for (_k, subset) in views
         plt = plot(subset)
@@ -1110,6 +1110,7 @@ end
         name = "Static Tsit5",
         provider = :custom,
         families = (:explicit_rk,),
+        domains = (:nonstiff,),
         factory = (_ctx, _env) -> Tsit5(),
         supports_mass_matrix = false,
         supports_inplace = false,
@@ -1146,9 +1147,21 @@ end
     dense_specs = filter(s -> s.lane === :dense_output, plan_default.plot_plan.specs)
     @test !isempty(dense_specs)
     @test all(s -> s.error_estimate === :L2, dense_specs)
-    @test any(s -> s.title == "Dense Output: Best of Families (L2)", dense_specs)
-    @test any(s -> s.title == "Endpoint: Best of Families (final)", plan_default.plot_plan.specs)
-    bof_spec = only(filter(s -> s.lane === :endpoint && s.kind === :best_of_families, plan_default.plot_plan.specs))
+    @test all(s -> s.kind !== :best_of_families, plan_default.plot_plan.specs)
+
+    p_multi = NonstiffODE(
+        coverage = :recommended,
+        outputs = (:endpoint, :dense),
+        external = :none,
+        abstols = [1.0e-4, 1.0e-6],
+        reltols = [1.0e-4, 1.0e-6],
+        numruns = 1,
+    )
+    plan_multi = benchmark_plan(prob, p_multi; env = @__MODULE__, problem_name = "MultiFamilyCheck")
+    multi_dense_specs = filter(s -> s.lane === :dense_output, plan_multi.plot_plan.specs)
+    @test any(s -> s.title == "Dense Output: Best of Families (L2)", multi_dense_specs)
+    @test any(s -> s.title == "Endpoint: Best of Families (final)", plan_multi.plot_plan.specs)
+    bof_spec = only(filter(s -> s.lane === :endpoint && s.kind === :best_of_families, plan_multi.plot_plan.specs))
     @test bof_spec.reference_tags === nothing
 
     # Opt-in include_all and all_error_estimates restore them
@@ -1183,9 +1196,9 @@ end
         prob, abs_t, abs_t, (final = errs,), ts_degen0, nothing,
         nothing, "Degen0of8", :final, 8, [:extrapolation]
     )
-    @test DiffEqDevTools._wp_report_rank(wp_fast) < DiffEqDevTools._wp_report_rank(wp_slow)
-    @test DiffEqDevTools._wp_report_rank(wp_slow) < DiffEqDevTools._wp_report_rank(wp_degen1)
-    @test DiffEqDevTools._wp_report_rank(wp_degen1) < DiffEqDevTools._wp_report_rank(wp_degen0)
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_fast) < DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_slow)
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_slow) < DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_degen1)
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_degen1) < DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_degen0)
 
     # 4. _combined_tags resolves explicit/implicit and order_* conflicts even when overriding implicit BE
     fe_alg = OrdinaryDiffEqSDC.SDC(sweeper = OrdinaryDiffEqSDC.SDCSweeper.FE, num_nodes = 4, num_sweeps = 4)
@@ -1203,9 +1216,9 @@ end
     @test filter(t -> startswith(string(t), "order_"), merged_be) == [override_order]
 
     # Mock ARKODE order override respects explicit/implicit tableaux
-    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(6, nothing, nothing)) == 6
-    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(4, :DORMAND_PRINCE_7_4_5, nothing)) == 5
-    @test DiffEqDevTools._known_alg_order(_MockSundials.ARKODE(4, nothing, :IMPLICIT_TABLE)) == 5
+    @test DiffEqDevTools.SciMLBenchmarkTools._known_alg_order(_MockSundials.ARKODE(6, nothing, nothing)) == 6
+    @test DiffEqDevTools.SciMLBenchmarkTools._known_alg_order(_MockSundials.ARKODE(4, :DORMAND_PRINCE_7_4_5, nothing)) == 5
+    @test DiffEqDevTools.SciMLBenchmarkTools._known_alg_order(_MockSundials.ARKODE(4, nothing, :IMPLICIT_TABLE)) == 5
 
     # 5. PlotSpec variant tags, tuning lane isolation, static :reference stripping, and plot(spec => subset)
     @test tag_kind(:tuning) === :variant
@@ -1301,12 +1314,12 @@ end
         [Dict{Symbol, Any}() for _ in 1:4], ["DomA", "DomB", "OnePt", "FastInacc"],
         :final, 1, [:final],
     )
-    par_refs = DiffEqDevTools._pareto_reference_indices(set_par; error_estimate = :final, max_pareto = 2)
+    par_refs = DiffEqDevTools.SciMLBenchmarkTools._pareto_reference_indices(set_par; error_estimate = :final, max_pareto = 2)
     @test "OnePt" ∉ [set_par.wps[i].name for i in par_refs]
     @test "DomA" in [set_par.wps[i].name for i in par_refs]
     # Explicit Pareto-aware family winner prefers DomB (3 unique strict Pareto pts, faster mean time than DomA)
     # over FastInacc (1 unique stalled Pareto pt) and OnePt (degenerate 1-point curve)
-    win_idx = only(DiffEqDevTools._best_report_pareto_indices(set_par, :rk, 1; error_estimate = :final))
+    win_idx = only(DiffEqDevTools.SciMLBenchmarkTools._best_report_pareto_indices(set_par, :rk, 1; error_estimate = :final))
     @test set_par.wps[win_idx].name == "DomB"
 
     # 5c. Zero-error Pareto overlay regression (exact zero errors remain eligible for Pareto frontier)
@@ -1546,7 +1559,7 @@ Base.show(io::IO, ::_MockFPSolve) = print(io, "MockFPSolve()")
         problem_name = "AnalyticL2Guard",
     )
     failures = DiffEqDevTools.BenchmarkFailure[]
-    DiffEqDevTools._collect_lane_failures!(failures, dummy_plan.lanes[1], wp_set_analytic)
+    DiffEqDevTools.SciMLBenchmarkTools._collect_lane_failures!(failures, dummy_plan.lanes[1], wp_set_analytic)
     @test failures isa Vector{DiffEqDevTools.BenchmarkFailure}
 
     # 2. New co-located alg_specs and optional external DAE specs are discovered
@@ -1697,12 +1710,12 @@ Base.show(io::IO, ::_MockFPSolve) = print(io, "MockFPSolve()")
         @test dae_loaded.fingerprint == dae_rep.fingerprint
 
         # NonstiffDDE & StiffDDE sanitization round-trip (fpsolve converted to String)
-        san_ns = DiffEqDevTools._sanitize_profile(dde_ns_prof)
+        san_ns = DiffEqDevTools.SciMLBenchmarkTools._sanitize_profile(dde_ns_prof)
         @test san_ns isa NonstiffDDE
         @test san_ns.fpsolve isa String
         @test occursin("MockFPSolve", san_ns.fpsolve)
 
-        san_st = DiffEqDevTools._sanitize_profile(
+        san_st = DiffEqDevTools.SciMLBenchmarkTools._sanitize_profile(
             StiffDDE(coverage = :core, include_explicit = true, fpsolve = _MockFPSolve())
         )
         @test san_st isa StiffDDE
@@ -1799,7 +1812,7 @@ end
                 provider = :custom_sde_isolation_test,
                 domains = (:nonstiff, :stiff),
                 coverage = :core,
-                noise_types = (:diagonal,),
+                extra = (; noise_types = (:diagonal,)),
             ),
         ]
     )
@@ -1818,7 +1831,7 @@ end
             ode_plan = benchmark_plan(prob_lin, prof; reference = ref_lin, env = @__MODULE__, problem_name = "ODEIsolationNonstiff")
             for lane in ode_plan.lanes
                 @test !(:mock_thirdparty_sde in lane.spec_ids)
-                @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+                @test all(s -> isempty(get(s.extra, :noise_types, ())) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
             end
         end
 
@@ -1829,7 +1842,7 @@ end
         )
         for lane in stiff_plan.lanes
             @test !(:mock_thirdparty_sde in lane.spec_ids)
-            @test all(s -> isempty(s.noise_types) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
+            @test all(s -> isempty(get(s.extra, :noise_types, ())) && s.provider !== :stochasticdiffeq, filter(x -> x.id in lane.spec_ids, cat_all.specs))
         end
 
         # Empty noise_types SDEAlgSpec must be skipped during discovery without breaking ODE plans
@@ -1859,7 +1872,7 @@ end
             true,
             nothing,
         )
-        @test legacy_spec.noise_types === ()
+        @test get(legacy_spec.extra, :noise_types, ()) === ()
         @test legacy_spec.name isa String
         @test legacy_spec.name == "LegacyPosSpec"
         @test legacy_spec.supports_dense === true
@@ -1878,7 +1891,7 @@ _mock_extract_probe(::Type{Any}) = :any
 _mock_extract_probe(::Type{Union{Int, Float64}}) = :union
 
 @testset "_extract_spec_type" begin
-    extracted = Any[DiffEqDevTools._extract_spec_type(m) for m in methods(_mock_extract_probe)]
+    extracted = Any[DiffEqDevTools.SciMLBenchmarkTools._extract_spec_type(m) for m in methods(_mock_extract_probe)]
     @test _MockSpecSub in extracted
     @test _MockSpecSuper in extracted
     @test count(x -> x === nothing, extracted) == 3
@@ -2254,12 +2267,12 @@ end
     spec_ext = PlotSpec("endpoint_external", "Ext", :endpoint, :tags, :final, nothing, [:external], [:reference], 1)
     spec_lv = PlotSpec("endpoint_linsolves_final", "LS", :endpoint, :tags, :final, nothing, [:linsolve_variant], [:reference], 1)
     spec_bof = PlotSpec("endpoint_bof", "BOF", :endpoint, :best_of_families_pareto, :final, nothing, nothing, nothing, 1)
-    @test DiffEqDevTools._execute_plot_spec(synth_set, spec_fam).names == ["FBDF", "CVODE_BDF"]
-    @test "FBDF (GMRES + iLU)" ∉ DiffEqDevTools._execute_plot_spec(synth_set, spec_fam).names
-    @test "CVODE_BDF (KLU)" ∉ DiffEqDevTools._execute_plot_spec(synth_set, spec_ext).names
-    @test Set(DiffEqDevTools._execute_plot_spec(synth_set, spec_lv).names) ==
+    @test DiffEqDevTools.SciMLBenchmarkTools._execute_plot_spec(synth_set, spec_fam).names == ["FBDF", "CVODE_BDF"]
+    @test "FBDF (GMRES + iLU)" ∉ DiffEqDevTools.SciMLBenchmarkTools._execute_plot_spec(synth_set, spec_fam).names
+    @test "CVODE_BDF (KLU)" ∉ DiffEqDevTools.SciMLBenchmarkTools._execute_plot_spec(synth_set, spec_ext).names
+    @test Set(DiffEqDevTools.SciMLBenchmarkTools._execute_plot_spec(synth_set, spec_lv).names) ==
         Set(["FBDF", "FBDF (GMRES + iLU)", "CVODE_BDF (KLU)"])
-    @test DiffEqDevTools._execute_plot_spec(synth_set, spec_bof).names == ["FBDF (GMRES + iLU)"]
+    @test DiffEqDevTools.SciMLBenchmarkTools._execute_plot_spec(synth_set, spec_bof).names == ["FBDF (GMRES + iLU)"]
 end
 
 @testset "Dense/structured prototypes and Float32 sparse linsolve regressions" begin

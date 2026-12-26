@@ -70,9 +70,9 @@ end
     end
 
     @testset "auto-detected families" begin
-        @test DiffEqDevTools._auto_detect_families(wp_set) == [:explicit_rk, :rk]
+        @test DiffEqDevTools.SciMLBenchmarkTools._auto_detect_families(wp_set) == [:explicit_rk, :rk]
         uniform = filter_by_tags(wp_set, :rk)
-        @test DiffEqDevTools._auto_detect_families(uniform) == [:explicit_rk, :rk]
+        @test DiffEqDevTools.SciMLBenchmarkTools._auto_detect_families(uniform) == [:explicit_rk, :rk]
         @test haskey(autoplot(wp_set), "family_explicit_rk")
         @test haskey(autoplot(wp_set), "family_rk")
         @test !haskey(autoplot(wp_set), "family_fifth_order")
@@ -109,7 +109,7 @@ end
         ad_backends = [AutoForwardDiff(), AutoFiniteDiff()]
     )
 
-    @test DiffEqDevTools.ad_backend_name(AutoForwardDiff()) == "ForwardDiff"
+    @test DiffEqDevTools.SciMLBenchmarkTools.ad_backend_name(AutoForwardDiff()) == "ForwardDiff"
 
     # two implicit setups expand to three entries each, Tsit5 takes no autodiff
     @test length(expanded) == 7
@@ -209,7 +209,7 @@ end
         )
         @test best_by_tag(wps_pair, :rk; n = 1).names == ["Good"]
         @test best_of_families(wps_pair, [:rk]; n = 1).names == ["Good"]
-        @test DiffEqDevTools._wp_report_rank(ok_wp) < DiffEqDevTools._wp_report_rank(bad_wp)
+        @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(ok_wp) < DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(bad_wp)
     end
 
     # Public :area preserves count-first ordering (3/3 beats faster 2/3),
@@ -242,7 +242,7 @@ end
         StructArray((final = errs8,)), fill(3.0e-4, 8),
         nothing, nothing, "Slow8of8", :final, 8, [:extrapolation],
     )
-    @test DiffEqDevTools._wp_report_rank(wp_7of8) < DiffEqDevTools._wp_report_rank(wp_8of8)
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_7of8) < DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_8of8)
 
     # Stochastic / merged curves where wp.N is setup count (1 vs 2) while length(wp.times) == 4
     errs4 = [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5]
@@ -266,7 +266,7 @@ end
         [Dict{Symbol, Any}(), Dict{Symbol, Any}()], ["SlowSetupCount1", "FastSetupCount2"], :final, 1, [:final],
     )
     @test best_by_tag(wps_merged, :sde; n = 1).names == ["FastSetupCount2"]
-    @test DiffEqDevTools._wp_report_rank(wp_s1) == (0, log10(2.0e-3))
-    @test DiffEqDevTools._wp_report_rank(wp_s2) == (0, log10(1.0e-3))
-    @test DiffEqDevTools._wp_report_rank(wp_s2_miss)[2] ≈ log10(1.0e-3) + 0.125
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_s1) == (0, log10(2.0e-3))
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_s2) == (0, log10(1.0e-3))
+    @test DiffEqDevTools.SciMLBenchmarkTools._wp_report_rank(wp_s2_miss)[2] ≈ log10(1.0e-3) + 0.125
 end
