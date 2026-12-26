@@ -12,6 +12,8 @@ import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
     componentwise
 import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength,
     unitfulvalue
+import RecursiveArrayTools: ArrayPartition
+import StaticArraysCore: MArray, SArray, SVector
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
 
@@ -388,62 +390,75 @@ end
     return complex(map(x -> _component(x, i), reim(z))...)
 end
 
-# Lazy array of the components of a dual, or of an array of duals, of size
-# `(number of components, size(parent)...)`
-struct DualComponents{T, N, P} <: AbstractArray{T, N}
-    parent::P
-end
-function DualComponents(x)
-    return DualComponents{_componenttype(eltype(x)), ndims(x) + 1, typeof(x)}(x)
-end
-Base.size(c::DualComponents) = (_ncomponents(eltype(c.parent)), size(c.parent)...)
-Base.@propagate_inbounds function Base.getindex(
-        c::DualComponents{T, N}, i::Int, I::Vararg{Int, M}
-    ) where {T, N, M}
-    @boundscheck checkbounds(c, i, I...)
-    return _component(@inbounds(c.parent[I...]), i)
-end
-
-# The components of `x`, without copies on the CPU. Dense arrays of (possibly nested) isbits real
-# duals are reinterpreted, with the same order of components as `DualComponents`.
-# (`reinterpret(reshape, ...)` does not add a dimension for duals without partials.)
-# `DualComponents` indexes its parent elementwise, which GPU arrays do not support. The
-# components of other GPU arrays, e.g. of complex duals or in a `ComponentArray`, are therefore
-# copied to an array on the device, with the components in the last dimension.
-_components(x) = DualComponents(x)
-function _components(x::AbstractArray)
-    return if _fast_scalar_indexing(typeof(x))
-        DualComponents(x)
-    else
-        _component.(x, reshape(1:_ncomponents(eltype(x)), map(one, size(x))..., :))
-    end
-end
-function _components(x::DenseArray{D}) where {D <: ForwardDiff.Dual}
-    V = _componenttype(D)
+# The states of the sensitivity system as a flat vector, in the order of `_component`: all
+# components of the first element, then the ones of the second element, etc. This is the memory
+# layout of (nested) real duals, which are reinterpreted without copies if possible: on the CPU,
+# and in dense arrays on other devices. Other arrays are copied.
+@inline function _flatten(x::D) where {D <: DualOrComplexDual}
     n = _ncomponents(D)
-    return if isbitstype(D) && n > 1 && sizeof(D) == n * sizeof(V) && !_is_gpu_wrapper(typeof(x))
-        reinterpret(reshape, V, x)
+    return SVector{n, _componenttype(D)}(ntuple(i -> _component(x, i), Val(n)))
+end
+function _flatten(x::AbstractArray{D}) where {D <: DualOrComplexDual}
+    y = _flatten_data(DiffEqBase._without_names(x))
+    return DiffEqBase._with_names(x, y, Val(_ncomponents(D)))
+end
+_flatten_data(x::AbstractArray) = _flatten_copy(x)
+function _flatten_data(x::AbstractArray{D}) where {D <: ForwardDiff.Dual}
+    return if isbitstype(D) && (x isa DenseArray || _on_cpu(x))
+        vec(reinterpret(_componenttype(D), x))
     else
-        invoke(_components, Tuple{AbstractArray}, x)
+        _flatten_copy(x)
     end
 end
-
-# `ArrayInterface.fast_scalar_indexing` is `true` for wrappers of GPU arrays, e.g. a
-# `ComponentArray` or `Transpose`, since it does not check the type of the parent.
-function _fast_scalar_indexing(::Type{T}) where {T}
-    P = ArrayInterface.parent_type(T)
-    return ArrayInterface.fast_scalar_indexing(T) && (P === T || _fast_scalar_indexing(P))
+@inline function _flatten(x::Union{SArray{<:Tuple, D}, MArray{<:Tuple, D}}) where {D <: DualOrComplexDual}
+    n = _ncomponents(D)
+    m = n * length(x)
+    components = ntuple(Val(m)) do i
+        j, k = divrem(i - 1, n)
+        _component(@inbounds(x[j + 1]), k + 1)
+    end
+    return SVector{m, _componenttype(D)}(components)
 end
-_is_gpu_wrapper(::Type{T}) where {T} =
-    ArrayInterface.fast_scalar_indexing(T) && !_fast_scalar_indexing(T)
+
+function _flatten_copy(x::AbstractArray{D}) where {D}
+    return vec(_component.(reshape(x[:], 1, :), 1:_ncomponents(D)))
+end
+
+# The partitions are flattened separately, which does not change the order of the components.
+# Elements of partitions without duals are converted to duals with zero partials.
+function _flatten(x::ArrayPartition{D}) where {D <: DualOrComplexDual}
+    return ArrayPartition(map(y -> _flatten(_convert_eltype(D, y)), x.x))
+end
+_convert_eltype(::Type{D}, x::AbstractArray{D}) where {D} = x
+_convert_eltype(::Type{D}, x::AbstractArray) where {D} = D.(x)
+
+# Whether the elements of (a wrapper of) an array are known to be in the memory of the CPU
+_on_cpu(::Array) = true
+function _on_cpu(x::AbstractArray)
+    y = parent(x)
+    return y !== x && _on_cpu(y)
+end
 
 # The norm for step size control is evaluated on the states of the sensitivity system,
 # see `DiffEqBase.StepControlNorm`. The dispatch is on every call, not on the state.
 const DualLike = Union{DualOrComplexDual, AbstractArray{<:DualOrComplexDual}}
-@inline (n::DiffEqBase.StepControlNorm)(x::DualLike, t) = n.norm(_components(x), t)
+@inline (n::DiffEqBase.StepControlNorm)(x::DualLike, t) = _flat_norm(n.norm, x, t)
 @inline (n::DiffEqBase.StepControlNorm)(x, t::ForwardDiff.Dual) = n.norm(x, unitfulvalue(t))
 @inline function (n::DiffEqBase.StepControlNorm)(x::DualLike, t::ForwardDiff.Dual)
-    return n.norm(_components(x), unitfulvalue(t))
+    return _flat_norm(n.norm, x, unitfulvalue(t))
+end
+
+@inline _flat_norm(norm::F, x, t) where {F} = norm(_flatten(x), t)
+# The default norm does not depend on the order of the components, so it is a reduction of `x`
+@inline function _flat_norm(::typeof(ODE_DEFAULT_NORM), x::DualOrComplexDual, t)
+    return sqrt(_sum_abs2(x) / _ncomponents(typeof(x)))
+end
+@inline function _flat_norm(::typeof(ODE_DEFAULT_NORM), x::AbstractArray{D}, t) where {D}
+    s = sum(_sum_abs2, x; init = zero(real(_componenttype(D))))
+    return sqrt(s / max(length(x) * _ncomponents(D), 1))
+end
+@inline function _sum_abs2(x::Number)
+    return sum(ntuple(i -> abs2(_component(x, i)), Val(_ncomponents(typeof(x)))))
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})

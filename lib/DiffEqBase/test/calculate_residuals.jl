@@ -2,6 +2,7 @@ using Test, RecursiveArrayTools
 using DiffEqBase: DiffEqBase, calculate_residuals, calculate_residuals!, componentwise,
     ODE_DEFAULT_NORM, StepControlNorm
 using StaticArrays: SVector
+using ComponentArrays: ComponentArray, ComponentVector, Axis, FlatAxis, getaxes, getdata
 using ForwardDiff: ForwardDiff, Dual
 
 # `Tag2` is created first, so it is the inner tag of nested duals `Dual{Tag1, Dual{Tag2}}`
@@ -192,9 +193,8 @@ end
 end
 
 @testset "StepControlNorm evaluates norms on the sensitivity system" begin
-    ForwardDiffExt = Base.get_extension(DiffEqBase, :DiffEqBaseForwardDiffExt)
     rms(x, t) = sqrt(sum(abs2, x) / max(length(x), 1))
-    maxnorm(x, t) = maximum(abs, x; init = 0.0)
+    maxnorm(x, t) = isempty(x) ? 0.0 : maximum(abs, x)
     maxnorm(x::Number, t) = abs(x)
     td = Dual{Tag1}(0.5, 1.0, 2.0)
 
@@ -226,25 +226,78 @@ end
             @test norm(x, td) == norm(x, 0.5)
             stepcontrol_norm_allocations(norm, x, 0.5)
             stepcontrol_norm_allocations(norm, x, td)
-            @test stepcontrol_norm_allocations(norm, x, 0.5) == 0
-            @test stepcontrol_norm_allocations(norm, x, td) == 0
+            # custom norms need a copy of the components of arrays of complex duals
+            if inner === ODE_DEFAULT_NORM || !(x isa Vector{<:Complex})
+                @test stepcontrol_norm_allocations(norm, x, 0.5) == 0
+                @test stepcontrol_norm_allocations(norm, x, td) == 0
+            end
         end
     end
 
-    # dense arrays of isbits real duals are reinterpreted, other states are lazy views;
-    # the order of the components is the same
-    for x in ([d, 2d], [nested, -nested], [d 2d; 3d 4d])
-        c = ForwardDiffExt._components(x)
-        @test c isa Base.ReinterpretArray
-        @test size(c) == (length(components(first(x))), size(x)...)
-        @test vec(collect(c)) == components(x)
-        @test collect(ForwardDiffExt.DualComponents(x)) == collect(c)
+    # Every norm is evaluated on a flat vector with the same order of the components. Only
+    # arrays of complex duals and arrays with different types of elements are copied.
+    r = [d, 2d, -d]
+    partition = ArrayPartition(r, [d 3d])
+    mixed = ArrayPartition(r, [7.0])
+    for (x, elements, T) in (
+            (d, [d], SVector), (cd, [cd], SVector),
+            (r, r, Base.ReinterpretArray), ([nested, -nested], [nested, -nested], Base.ReinterpretArray),
+            ([d 2d; 3d 4d], [d, 3d, 2d, 4d], AbstractVector),
+            (view(r, 1:2), r[1:2], Base.ReinterpretArray), (view(r, [3, 1]), r[[3, 1]], Base.ReinterpretArray),
+            (partition, [r; d; 3d], ArrayPartition), (mixed, [r; 7.0], ArrayPartition),
+            (SVector(d, 2d), [d, 2d], SVector), ([cd, 2cd], [cd, 2cd], Vector),
+            (Dual{Tag1}.(big.([1.0, 2.0]), big.([3.0, 4.0])), Dual{Tag1}.(big.([1.0, 2.0]), big.([3.0, 4.0])), Vector),
+        )
+        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        @test flat isa T
+        @test flat isa AbstractVector
+        @test flat == components(elements)
+        @test StepControlNorm(ODE_DEFAULT_NORM)(x, 0.5) ≈ rms(flat, 0.5)
     end
-    for x in ([cd, 2cd], [Dual{Tag1}(1.0), Dual{Tag1}(2.0)], view([d, 2d, 3d], 1:2))
-        c = ForwardDiffExt._components(x)
-        @test c isa ForwardDiffExt.DualComponents
-        @test size(c) == (length(components(first(x))), size(x)...)
-        @test vec(collect(c)) == components(x)
+
+    # partitions are preserved
+    nested_partition = ArrayPartition(r, ArrayPartition([d 3d], [7.0]))
+    flat = StepControlNorm((x, t) -> x)(nested_partition, 0.5)
+    @test flat.x[1] isa Base.ReinterpretArray
+    @test flat.x[1] == components(r)
+    @test flat.x[2] isa ArrayPartition
+    @test flat.x[2].x[1] == components([d, 3d])
+    @test flat.x[2].x[2] == [7.0, 0.0, 0.0]
+
+    # names are preserved and refer to all components, also in partitions
+    named_norm(x, t) = max(sum(abs2, x.a), sum(abs2, x.b), sum(abs2, x.c.d), sum(abs2, x.c.e))
+    @testset "ComponentVector of $(typeof(y))" for y in (d, nested, cd)
+        x = ComponentArray(; a = [y, 2y], b = 3y, c = (d = [4y 5y; 6y 7y], e = 8y), p = [(q = 9y, r = 10y), (q = 11y, r = 12y)])
+        norm = StepControlNorm((x, t) -> x)
+        for flat in (norm(x, 0.5), norm(ArrayPartition(x, [y]), 0.5).x[1])
+            @test flat isa ComponentVector
+            @test getdata(flat) == components(getdata(x))
+            @test keys(flat) == keys(x)
+            @test flat.a == components([y, 2y])
+            @test flat.b == components(3y)
+            @test flat.c.d == components([4y, 6y, 5y, 7y])
+            @test flat.c.e == components(8y)
+            @test length(flat.p) == 2
+            @test flat.p[1].q == components(9y)
+            @test flat.p[2].r == components(12y)
+        end
+        @test @inferred(StepControlNorm(named_norm)(x, 0.5)) ≈ sum(abs2, components([4y, 5y, 6y, 7y]))
+        @test StepControlNorm(ODE_DEFAULT_NORM)(x, 0.5) ≈ rms(components(getdata(x)), 0.5)
+        # The components of real duals are not copied
+        y isa Dual && @test getdata(norm(x, 0.5)) isa Base.ReinterpretArray
+        # The view of a nested component has its own names
+        @test norm(x.c, 0.5).e == components(8y)
+    end
+    x = ArrayPartition(ComponentArray(a = [d, 2d], b = 3d), [d 2d])
+    partition_norm(x, t) = max(sum(abs2, x.x[1].a), sum(abs2, x.x[1].b), sum(abs2, x.x[2]))
+    norm = StepControlNorm(partition_norm)
+    @test @inferred(norm(x, 0.5)) ≈ sum(abs2, components([3d]))
+    # states without names, and matrices, are flat vectors
+    for axes in ((FlatAxis(),), (Axis(a = 1:3), FlatAxis()))
+        data = length(axes) == 1 ? r : [r r]
+        flat = StepControlNorm((x, t) -> x)(ComponentArray(data, axes...), 0.5)
+        @test flat == components(data)
+        @test flat isa AbstractVector
     end
 
     # the norm is called with plain time

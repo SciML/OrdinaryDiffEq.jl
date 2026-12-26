@@ -45,10 +45,13 @@ carry derivatives that are separate states of the sensitivity system:
     `internalnorm` is evaluated on all components of `x`: the values and the partials,
     which are the states of the corresponding sensitivity system (for complex numbers of
     duals, the complex numbers formed by the values and by the partials of their real and
-    imaginary parts). The components are an array of size
-    `(number of components, size(x)...)`, without copies. For GPU arrays of complex numbers of
-    duals and wrapped GPU arrays, they are copied to an array on the device of size
-    `(size(x)..., number of components)`.
+    imaginary parts). They are a flat vector with all components of the first element of `x`,
+    followed by the ones of the second element, etc. Real duals on the CPU or in dense arrays
+    on other devices are reinterpreted without copies, components of static arrays and of
+    numbers are an `SVector`, and other arrays are copied. The components of an
+    `ArrayPartition` are an `ArrayPartition` of the flat vectors of its partitions. The
+    ones of a `ComponentVector` are a `ComponentVector` with the same names, and each name
+    refers to a vector of all components of its elements, also for numbers and matrices.
   - A `ForwardDiff.Dual` time `t` is replaced by its value.
 
 Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
@@ -70,6 +73,11 @@ struct StepControlNorm{F} <: Function
 end
 StepControlNorm(n::StepControlNorm) = n
 @inline (n::StepControlNorm)(x, t) = n.norm(x, t)
+
+# The data of the state `x`, and its flattened components `y` with the names of `x`, with `N`
+# components per element of `x`. Extended for `ComponentArray`s.
+@inline _without_names(x) = x
+@inline _with_names(x, y, ::Val{N}) where {N} = y
 
 """
     calculate_residuals(ũ, u₀, u₁, α, ρ, internalnorm, t)

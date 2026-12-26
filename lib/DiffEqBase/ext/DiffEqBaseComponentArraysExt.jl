@@ -1,0 +1,50 @@
+module DiffEqBaseComponentArraysExt
+
+import DiffEqBase
+using ComponentArrays: ComponentArray, ComponentVector, Axis, PartitionedAxis, ViewAxis,
+    getaxes, getdata
+
+DiffEqBase._without_names(x::ComponentArray) = getdata(x)
+
+# The names of the state `x` for its flattened components `y`, with `N` components per element
+# of `x`: each name refers to all components of its elements.
+function DiffEqBase._with_names(
+        x::ComponentVector{<:Any, <:Any, <:Tuple{Axis}}, y::AbstractVector, ::Val{N}
+    ) where {N}
+    return ComponentArray(y, _scale_axis(only(getaxes(x)), Val(N)))
+end
+
+# The names and indices are part of the type of the axis, so the scaled axis is a constant.
+@generated _scale_axis(::A, ::Val{N}) where {A <: Axis, N} = _scaled_axis(A(), N)
+
+function _scaled_axis(axis::Axis, n::Int)
+    isempty(keys(axis)) && return axis
+    # With the indices as data, each name refers to its own indices.
+    indices = ComponentArray(1:lastindex(axis), axis)
+    names = keys(axis)
+    return Axis(NamedTuple{names}(map(name -> _scale(getproperty(indices, name), n), names)))
+end
+
+# Numbers and arrays, whose shape is not preserved
+_scale(i::Integer, n::Int) = _scale_range(i, i, n)
+function _scale(i::AbstractArray{<:Integer}, n::Int)
+    first(i) + length(i) - 1 == last(i) ||
+        throw(ArgumentError(lazy"components of a `ComponentVector` with the indices $i are not contiguous"))
+    return _scale_range(first(i), last(i), n)
+end
+# Nested components
+function _scale(i::ComponentVector{<:Integer}, n::Int)
+    data = getdata(i)
+    return ViewAxis(_scale_range(first(data), last(data), n), _scaled_axis(only(getaxes(i)), n))
+end
+# Arrays of components with the same names
+function _scale(i::AbstractArray, n::Int)
+    elements = [x for x in i]
+    x = first(elements)
+    range = _scale_range(first(getdata(x)), last(getdata(last(elements))), n)
+    return ViewAxis(range, PartitionedAxis(n * length(x), _scaled_axis(only(getaxes(x)), n)))
+end
+
+_scale_range(first::Int, last::Int, n::Int) = (n * (first - 1) + 1):(n * last)
+
+end
