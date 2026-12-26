@@ -62,7 +62,7 @@ run_qa(
                 # OrdinaryDiffEqDifferentiation:
                 :build_J_W, :build_jac_config, :build_uf, :dolinsolve,
                 :is_always_new, :jacobian!, :jacobian2W!, :resize_jac_config!,
-                :update_W!, :wrapprecs,
+                :reactant_factorize!, :update_W!, :wrapprecs,
                 # ForwardDiff / StaticArraysCore internals.
                 :Dual, :StaticArray,
             ),
@@ -74,6 +74,8 @@ run_qa(
                 :RefValue,
                 # NonlinearSolveBase — owner-internal, no public alternative
                 :not_terminated,
+                # OrdinaryDiffEqCore internal Reactant helper.
+                :_dealias_traced!,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
                 :default_krylov_warm_start,
                 # SciMLBase internals.

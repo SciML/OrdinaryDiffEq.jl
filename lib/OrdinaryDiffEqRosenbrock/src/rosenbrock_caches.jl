@@ -558,8 +558,16 @@ function alg_cache(
     du2 = zero(rate_prototype)
 
     # Promote t-type for AD
-    dtC = zero(tab.C) .* dt
-    dtd = zero(tab.d) .* dt
+    zdt = zero(eltype(tab.C)) * dt
+    dtC = Matrix{typeof(zdt)}(undef, size(tab.C))
+    for i in eachindex(dtC)
+        dtC[i] = zdt
+    end
+    zdtd = zero(eltype(tab.d)) * dt
+    dtd = Vector{typeof(zdtd)}(undef, length(tab.d))
+    for i in eachindex(dtd)
+        dtd[i] = zdtd
+    end
 
     # Initialize other variables
     fsalfirst = zero(rate_prototype)

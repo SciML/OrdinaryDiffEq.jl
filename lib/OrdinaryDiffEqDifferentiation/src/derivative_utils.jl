@@ -50,6 +50,8 @@ function _rosenbrock_jac_reuse_decision(integrator, cache, dtgamma)
 end
 
 function _rosenbrock_jac_reuse_decision_alg(alg, integrator, cache, dtgamma)
+    # Traced control flow cannot choose between reusing and recomputing; always recompute.
+    ReactantCore.within_compile() && return (true, true)
 
     # Non-W-methods always recompute
     if !isWmethod(alg)
@@ -199,33 +201,37 @@ function _calc_tderivative!(alg, integrator, cache, dtd1, repeat_step)
             else
                 tf.uprev = uprev
                 tf.p = p
-                autodiff_alg = gpu_safe_autodiff(ADTypes.dense_ad(alg_autodiff(alg)), u)
-
-                # Convert t to eltype(dT) if using ForwardDiff, to make FunctionWrappers work
-                t = autodiff_alg isa AutoForwardDiff ? convert(eltype(dT), t) : t
-
-                grad_config_tup = cache.grad_config
-
-                if autodiff_alg isa AutoFiniteDiff
-                    grad_config = diffdir(integrator) > 0 ? grad_config_tup[1] :
-                        grad_config_tup[2]
+                if ReactantCore.within_compile()
+                    reactant_tgrad!(linsolve_tmp, dT, tf, t)
                 else
-                    grad_config = grad_config_tup[1]
-                end
+                    autodiff_alg = gpu_safe_autodiff(ADTypes.dense_ad(alg_autodiff(alg)), u)
 
-                if integrator.iter == 1
-                    try
-                        DI.derivative!(
-                            tf, linsolve_tmp, dT, grad_config, autodiff_alg, t
-                        )
-                    catch e
-                        throw(FirstAutodiffTgradError(e))
+                    # Convert t to eltype(dT) if using ForwardDiff, to make FunctionWrappers work
+                    t = autodiff_alg isa AutoForwardDiff ? convert(eltype(dT), t) : t
+
+                    grad_config_tup = cache.grad_config
+
+                    if autodiff_alg isa AutoFiniteDiff
+                        grad_config = diffdir(integrator) > 0 ? grad_config_tup[1] :
+                            grad_config_tup[2]
+                    else
+                        grad_config = grad_config_tup[1]
                     end
-                else
-                    DI.derivative!(tf, linsolve_tmp, dT, grad_config, autodiff_alg, t)
-                end
 
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+                    if integrator.iter == 1
+                        try
+                            DI.derivative!(
+                                tf, linsolve_tmp, dT, grad_config, autodiff_alg, t
+                            )
+                        catch e
+                            throw(FirstAutodiffTgradError(e))
+                        end
+                    else
+                        DI.derivative!(tf, linsolve_tmp, dT, grad_config, autodiff_alg, t)
+                    end
+
+                    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+                end
             end
         end
 
@@ -453,7 +459,7 @@ function _calc_J!(alg_member, integrator, J, cache, next_step)
         integrator.eigen_est = constvalue(opnorm(J, Inf))
     end
 
-    integrator.stats.njacs += 1
+    ReactantCore.within_compile() || (integrator.stats.njacs += 1)
     return nothing
 end
 
@@ -571,6 +577,7 @@ function islinearfunction(f::F, alg)::Tuple{Bool, Bool} where {F}
 end
 
 function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
+    ReactantCore.within_compile() && return true, true
     integrator.iter <= 1 && return true, true # at least one JW eval at the start
     repeat_step && return false, false
     islin, _ = islinearfunction(integrator)
@@ -1104,7 +1111,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         end
     end
 
-    new_W && (integrator.stats.nw += 1)
+    ReactantCore.within_compile() || (new_W && (integrator.stats.nw += 1))
     return new_jac, new_W
 end
 
@@ -1194,7 +1201,7 @@ function _calc_rosenbrock_differentiation!(alg, integrator, cache, dtd1, dtgamma
     new_jac = new_W = false
     if !repeat_step || sparse_jacobian_resize_pending(cache)
         jac_reuse = get_jac_reuse(cache)
-        if isWmethod(alg) && jac_reuse !== nothing
+        if !ReactantCore.within_compile() && isWmethod(alg) && jac_reuse !== nothing
             # W-methods with reuse enabled: use CVODE-inspired reuse logic
             newJW = _rosenbrock_jac_reuse_decision_alg(alg, integrator, cache, dtgamma)
             new_jac, new_W = _calc_W!(
@@ -1231,7 +1238,7 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
     jac_reuse = get_jac_reuse(cache)
 
     # If no reuse support or repeat step, use standard path
-    if repeat_step || jac_reuse === nothing
+    if ReactantCore.within_compile() || repeat_step || jac_reuse === nothing
         dT = calc_tderivative(integrator, cache)
         W = calc_W(integrator, cache, dtgamma, repeat_step)
         return dT, W

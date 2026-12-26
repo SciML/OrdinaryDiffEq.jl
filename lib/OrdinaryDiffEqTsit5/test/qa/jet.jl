@@ -24,6 +24,12 @@ using Test
         end
     end
 
+    @testset "Tstop endpoint selection is type stable" begin
+        prob = ODEProblem{false, SciMLBase.FullSpecialize}((u, p, t) -> -u, 1.0, (0.0, 1.0))
+        integrator = init(prob, Tsit5(); tstops = [0.5])
+        @test_opt target_modules = (OrdinaryDiffEqCore,) OrdinaryDiffEqCore.step_end_time(integrator, 0.5)
+    end
+
     # Test individual solver type stability
     @testset "Solver Type Stability Tests" begin
         # Test problem

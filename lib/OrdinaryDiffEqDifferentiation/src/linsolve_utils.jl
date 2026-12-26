@@ -115,6 +115,7 @@ supports `precs` and none was supplied, returning the reconfigured solver;
 otherwise return `linsolver` unchanged.
 """
 function wrapprecs(linsolver, W, weight)
+    ReactantCore.within_compile() && W isa AbstractMatrix && return ReactantLUFactorization()
     if hasproperty(linsolver, :precs) && isnothing(linsolver.precs)
         Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight)))
         Pr = Diagonal(_vec(weight))
