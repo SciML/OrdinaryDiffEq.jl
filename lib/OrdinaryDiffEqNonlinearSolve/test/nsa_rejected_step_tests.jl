@@ -66,3 +66,21 @@ end
         @test !newton_step_negligible(nlsolver, integrator)
     end
 end
+
+@testset "Badly scaled constraint rows are not accepted as solved" begin
+    @testset "scale = $s, slope = $k" for (s, k) in ((1.0e-13, 2.0), (1.0e-12, 1.0))
+        function g!(du, u, p, t)
+            x = u[2] - k * t
+            du[1] = 100 * (1 - u[1])
+            du[2] = s * (x + x^3)
+            return nothing
+        end
+        prob = ODEProblem(
+            ODEFunction(g!; mass_matrix = Diagonal([1.0, 0.0])),
+            [2.0, 0.0], (0.0, 0.1)
+        )
+        alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AutoForwardDiff())))
+        sol = solve(prob, alg; dt = 0.1, adaptive = false)
+        @test !SciMLBase.successful_retcode(sol)
+    end
+end

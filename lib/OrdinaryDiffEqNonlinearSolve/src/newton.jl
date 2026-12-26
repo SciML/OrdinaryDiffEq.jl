@@ -522,9 +522,12 @@ end
     newton_step_negligible(nlsolver, integrator) -> Bool
 
 Whether an inner solver that left its iterate in place is at the root. There, rounding decides
-whether a trial step lowers the residual, so a line search or a trust region may reject it. The
-length of the Newton step it did not take is then the distance to the root, which `NLNewton`
-tests too.
+whether a trial step lowers the residual, so a line search or a trust region may reject it.
+
+For inner caches exposing `:descent_cache` and `:jac_cache` (without `nlstep_data`) and a
+concrete (non-operator) Jacobian `J`, this solves for the full Newton step `J \\ fu` directly
+via `lu(J; check = false)` and checks whether its scaled norm is below `1.0e-5`, matching
+`NLNewton`. Matrix-free operators and singular factorizations return `false`.
 """
 newton_step_negligible(nlsolver, integrator) = false
 function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
@@ -533,13 +536,16 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     C = typeof(nlcache)
     hasfield(C, :descent_cache) && hasfield(C, :jac_cache) || return false
     get_nlstep_data(integrator.f) === nothing || return false
-    δ = SciMLBase.get_du(nlcache)
-    fu = get_fu(nlcache)
-    # A trust region may have shortened the step, and damping changes it.
     J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    # A matrix-free `J` only has `mul!`.
-    Jδ = J isa AbstractSciMLOperator ? mul!(similar(_vec(fu)), J, _vec(δ)) : J * _vec(δ)
-    2 * maxabs(_vec(fu) .+ Jδ) <= maxabs(fu) || return false
+    # Matrix-free operators cannot be factorized here; a residual-ratio check on a
+    # shortened or damped step is unsound on ill-conditioned stiff systems.
+    J isa AbstractSciMLOperator && return false
+    fu = get_fu(nlcache)
+    # Solve for the full Newton step directly: the inner solver's own step may be
+    # shortened or damped by a trust region or line search.
+    F = J isa Number ? J : lu(J; check = false)
+    J isa Number || issuccess(F) || return false
+    δ = _restructure_state(fu, F \ _vec(fu))
     atmp = calculate_residuals(
         δ, uprev, uprev, opts.abstol, opts.reltol, opts.internalnorm, t
     )
