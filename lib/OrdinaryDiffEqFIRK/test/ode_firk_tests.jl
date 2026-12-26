@@ -1,4 +1,5 @@
 using OrdinaryDiffEqFIRK, DiffEqDevTools, Test, LinearAlgebra
+using RecursiveArrayTools: ArrayPartition
 using SparseArrays
 import LinearSolve
 using LinearSolve: LUFactorization
@@ -463,6 +464,72 @@ end
         prob_rober, AutoTsit5(AdaptiveRadau(autodiff = AutoFiniteDiff()); stiffalgfirst = true)
     )
     @test @inferred(OrdinaryDiffEqCore.get_current_adaptive_order(integ.alg.algs[2], integ.cache)) isa Int
+end
+
+@testset "In-place solve with a vector abstol" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    prob = ODEProblem(f!, [1.0, 2.0], (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            reltol in (1.0e-6, [1.0e-6, 1.0e-6])
+
+        sol = solve(prob, alg; abstol = [1.0e-8, 1.0e-6], reltol)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ exp(-1) .* [1.0, 2.0] rtol = 1.0e-5
+    end
+    vdp!(du, u, p, t) = (du[1] = u[2]; du[2] = 100 * ((1 - u[1]^2) * u[2] - u[1]); nothing)
+    prob = ODEProblem(vdp!, [2.0, 0.0], (0.0, 2.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre())
+        scalar = solve(prob, alg; reltol = 1.0e-6, abstol = 1.0e-7)
+        for reltol in (1.0e-6, [1.0e-6, 1.0e-6])
+            @test solve(prob, alg; reltol, abstol = [1.0e-7, 1.0e-7]).u == scalar.u
+        end
+    end
+    noop!(du, u, p, t) = nothing
+    prob = ODEProblem(noop!, Float64[], (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            adaptive in (false, true)
+
+        @test solve(prob, alg; dt = 0.1, adaptive).retcode == ReturnCode.Success
+    end
+end
+
+@testset "Structured state with scalar tolerances" begin
+    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(4); nothing))
+    prob = ODEProblem(f, Diagonal([1.0, 2.0]), (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            adaptive in (false, true)
+
+        sol = solve(prob, alg; dt = 0.01, adaptive, reltol = 1.0e-8, abstol = 1.0e-10)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
+    end
+end
+
+@testset "Partitioned structured state with scalar tolerances" begin
+    f = ODEFunction((du, u, p, t) -> (du .= -u; nothing); jac = (J, u, p, t) -> (J .= -I(length(u)); nothing))
+    u0 = ArrayPartition([3.0], Diagonal([1.0, 2.0]))
+    prob = ODEProblem(f, u0, (0.0, 1.0))
+    for alg in (RadauIIA3(), RadauIIA5(), RadauIIA9(), AdaptiveRadau(), GaussLegendre()),
+            adaptive in (false, true)
+
+        sol = solve(prob, alg; dt = 0.01, adaptive, reltol = 1.0e-8, abstol = 1.0e-10)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end].x[1] ≈ exp(-1) * [3.0] atol = 1.0e-6
+        @test sol.u[end].x[2] ≈ exp(-1) * Diagonal([1.0, 2.0]) atol = 1.0e-6
+    end
+end
+
+@testset "AdaptiveRadau stage recomputation with cached tolerances" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0, 2.0], (0.0, 1.0))
+    for reltol in (1.0e-6, [1.0e-6, 1.0e-6]), abstol in (1.0e-7, [1.0e-7, 1.0e-7])
+        integ = init(prob, AdaptiveRadau(); dt = 0.1, adaptive = true, reltol, abstol)
+        step!(integ)
+        OrdinaryDiffEqCore._ode_addsteps!(integ, integ.cache)
+        @test integ.t > 0
+        @test all(isfinite, integ.u)
+    end
 end
 
 @testset "Dense output with extrapolant = :constant" begin

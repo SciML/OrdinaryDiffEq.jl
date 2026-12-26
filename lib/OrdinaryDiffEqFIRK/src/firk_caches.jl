@@ -1,6 +1,60 @@
 abstract type FIRKMutableCache <: OrdinaryDiffEqMutableCache end
 get_fsalfirstlast(cache::FIRKMutableCache, u) = (cache.fsalfirst, cache.k)
 
+# A scalar tolerance applies at every state index, so the buffer must have the
+# state's index structure without constrained entries: build structured leaves
+# through their constructors instead of filling a similar state, which would
+# try to write positive tolerances into constrained off-diagonal entries.
+function firk_atol_buffer(u, ::Type{T}, val) where {T}
+    if u isa ArrayPartition
+        return ArrayPartition(map(x -> firk_atol_buffer(x, T, val), u.x)...)
+    elseif u isa Diagonal
+        return Diagonal(fill(val, length(u.diag)))
+    elseif u isa Bidiagonal
+        n = size(u, 1)
+        return Bidiagonal(fill(val, max(n - 1, 0)), fill(val, n), u.uplo)
+    elseif u isa Tridiagonal
+        n = size(u, 1)
+        return Tridiagonal(fill(val, max(n - 1, 0)), fill(val, n), fill(val, max(n - 1, 0)))
+    elseif u isa SymTridiagonal
+        n = size(u, 1)
+        return SymTridiagonal(fill(val, n), fill(val, max(n - 1, 0)))
+    elseif u isa Symmetric
+        return Symmetric(fill(val, size(u)...))
+    elseif u isa Hermitian
+        return Hermitian(fill(val, size(u)...))
+    else
+        return fill!(similar(u, T, axes(u)), val)
+    end
+end
+
+function firk_fill_tol!(buf, val)
+    if buf isa ArrayPartition
+        for x in buf.x
+            firk_fill_tol!(x, val)
+        end
+    elseif buf isa Diagonal
+        fill!(buf.diag, val)
+    elseif buf isa Bidiagonal
+        fill!(buf.dv, val)
+        fill!(buf.ev, val)
+    elseif buf isa Tridiagonal
+        fill!(buf.dl, val)
+        fill!(buf.d, val)
+        fill!(buf.du, val)
+    elseif buf isa SymTridiagonal
+        fill!(buf.d, val)
+        fill!(buf.e, val)
+    elseif buf isa Symmetric
+        fill!(buf.data, val)
+    elseif buf isa Hermitian
+        fill!(buf.data, val)
+    else
+        fill!(buf, val)
+    end
+    return buf
+end
+
 mutable struct RadauIIA3ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     OrdinaryDiffEqConstantCache
     uf::F
@@ -124,16 +178,17 @@ function alg_cache(
     W1 = build_complex_W(alg, f, u, J, W1)
 
     linprob = LinearProblem(W1, _vec(cubuff), (nothing, u, p, t); u0 = _vec(dw12))
+    linsolve_tol = reltol isa Number ? reltol : minimum(reltol)
     linsolve = init(
         linprob, alg.linsolve; alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol,
+        abstol = linsolve_tol, reltol = linsolve_tol,
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? firk_atol_buffer(u, typeof(reltol), reltol) : zero(reltol)
 
     return RadauIIA3Cache(
         u, uprev,
@@ -307,7 +362,7 @@ function alg_cache(
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? firk_atol_buffer(u, typeof(reltol), reltol) : zero(reltol)
 
     return RadauIIA5Cache(
         u, uprev,
@@ -537,7 +592,7 @@ function alg_cache(
     #Pr = Diagonal(_vec(weight)))
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? firk_atol_buffer(u, typeof(reltol), reltol) : zero(reltol)
 
     return RadauIIA9Cache(
         u, uprev,
@@ -765,7 +820,7 @@ function alg_cache(
     ]
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? firk_atol_buffer(u, typeof(reltol), reltol) : zero(reltol)
 
     return AdaptiveRadauCache(
         u, uprev,
@@ -930,7 +985,7 @@ function alg_cache(
     )
 
     rtol = reltol isa Number ? reltol : zero(reltol)
-    atol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? firk_atol_buffer(u, typeof(reltol), reltol) : zero(reltol)
 
     return GaussLegendreCache(
         u, uprev, z, w, c_prime, dw, ubuff, utilde, derivatives,

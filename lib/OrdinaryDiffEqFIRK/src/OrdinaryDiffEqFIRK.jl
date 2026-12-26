@@ -25,10 +25,11 @@ import SciMLBase: alg_order, isadaptive, _vec, _reshape, _unwrap_val, LinearAlia
     LinearProblem, get_tmp_cache, init
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
 using MuladdMacro: @muladd
-using RecursiveArrayTools: recursivefill!
+using RecursiveArrayTools: recursivefill!, ArrayPartition
 import Polyester
 import LinearAlgebra
-using LinearAlgebra: I, Diagonal, UniformScaling, mul!, lu, dot
+using LinearAlgebra: Bidiagonal, Diagonal, Hermitian, I, SymTridiagonal, Symmetric,
+    Tridiagonal, UniformScaling, mul!, lu, dot
 import LinearSolve
 import FastBroadcast: @..
 import OrdinaryDiffEqCore
