@@ -427,3 +427,58 @@ proboop = ODEProblem(f, x0, tspan)
     sol = solve(prob, Rodas5P(autodiff = adalg), initializealg = BrownFullBasicInit())
     @test sol.retcode == SciMLBase.ReturnCode.InitialFailure # previously, errored instead
 end
+
+@testset "Singular mass-matrix DAE and initialization ReturnCode.Singular" begin
+    import LinearSolve, NonlinearSolve
+
+    M_sing = Diagonal([1.0, 0.0])
+    sing_iip!(du, u, p, t) = (du[1] = u[1]; du[2] = u[1] - 1.0; nothing)
+    sing_oop(u, p, t) = [u[1], u[1] - 1.0]
+
+    prob_iip = ODEProblem(ODEFunction{true}(sing_iip!; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+    prob_oop = ODEProblem(ODEFunction{false}(sing_oop; mass_matrix = M_sing), [0.0, 0.0], (0.0, 1.0))
+
+    nl_lu = NonlinearSolve.NewtonRaphson(; linsolve = LinearSolve.LUFactorization())
+    for init_alg in (
+            BrownFullBasicInit(; nlsolve = nl_lu),
+            ShampineCollocationInit(; nlsolve = nl_lu),
+        )
+        for prob in (prob_iip, prob_oop)
+            sol_init = solve(prob, TRBDF2(; linsolve = LinearSolve.LUFactorization()); initializealg = init_alg)
+            @test sol_init.retcode === SciMLBase.ReturnCode.Singular
+        end
+    end
+
+    # ShampineCollocationInit uses cache.nlsolver when alg.nlsolve !== nothing on a solver
+    # with an nlsolver cache (e.g. TRBDF2), and falls back to solve(nlprob, ...) otherwise
+    # (e.g. Rodas5P). Test both branches.
+    for prob in (prob_iip, prob_oop)
+        alg_lu = TRBDF2(; linsolve = LinearSolve.LUFactorization())
+        sol_shamp_cache = solve(prob, alg_lu; initializealg = ShampineCollocationInit(; nlsolve = NLNewton()))
+        @test sol_shamp_cache.retcode === SciMLBase.ReturnCode.Singular
+        sol_shamp_rb = solve(prob, Rodas5P(); initializealg = ShampineCollocationInit(; nlsolve = nl_lu))
+        @test sol_shamp_rb.retcode === SciMLBase.ReturnCode.Singular
+    end
+
+    # Stepping with NoInit() propagates ReturnCode.Singular across IIP/OOP and adaptive/fixed
+    for prob in (prob_iip, prob_oop),
+            alg in (
+                TRBDF2(; linsolve = LinearSolve.LUFactorization()),
+                TRBDF2(; nlsolve = OrdinaryDiffEqNonlinearSolve.NonlinearSolveAlg(nl_lu)),
+                FBDF(; linsolve = LinearSolve.LUFactorization()),
+            ),
+            kw in ((;), (; adaptive = false, dt = 0.1))
+        sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
+        @test sol.retcode === SciMLBase.ReturnCode.Singular
+    end
+
+    # Regression: non-singular failure retains ConvergenceFailure / DtLessThanMin
+    prob_nonsing = ODEProblem(
+        ODEFunction{true}((du, u, p, t) -> (du[1] = -1000.0 * u[1] * u[1] + 1.0e8; nothing)),
+        [1.0], (0.0, 1.0)
+    )
+    sol_dtmin = solve(prob_nonsing, TRBDF2(; linsolve = LinearSolve.LUFactorization()); dt = 0.5, dtmin = 0.1, force_dtmin = false)
+    @test sol_dtmin.retcode === SciMLBase.ReturnCode.DtLessThanMin
+    sol_conv = solve(prob_nonsing, TRBDF2(; nlsolve = NLNewton(; max_iter = 1)); adaptive = false, dt = 1.0)
+    @test sol_conv.retcode === SciMLBase.ReturnCode.ConvergenceFailure
+end

@@ -1,3 +1,19 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
+        )
+        γ = SciMLBase.value(nlsolver.γ)
+        iszero(γ) && return false
+        dtgamma = γ * dt
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
+            (
+            nlsolver.method !== DIRK &&
+                OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
+        )
+    end
+end
+
 ## initialize!
 
 @muladd function initialize!(
@@ -64,7 +80,7 @@ function initialize!(
         # error-test rejection only reassembles `W` from the stored `J`.
         new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
-        new_w = new_jac ||
+        new_w = new_jac || nlsolver.refactorize_W ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
             (errorfail(integrator) && !(W_γdt ≈ dtgamma))
         if new_w
@@ -199,7 +215,7 @@ function initialize!(
             # stages run at the `γΔt` `W` was just assembled at.
             cutoff = is_split_W(cache.W) ? zero(dtgamma) :
                 oftype(dtgamma, alg.new_W_dt_cutoff)
-            new_w = new_jac ||
+            new_w = new_jac || nlsolver.refactorize_W ||
                 abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
                 (errorfail(integrator) && !(W_γdt ≈ dtgamma))
             if new_w
@@ -219,7 +235,7 @@ function initialize!(
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
-        if length(get_u(cache.cache)) != length(z)
+        if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
             new_prob = if cache.W !== nothing
                 # W-reuse: re-point the inner jacobian at the resized W via the same mapping
                 # used at build time. Only array sizes change, so the jac's concrete type —
@@ -257,6 +273,7 @@ function initialize!(
             end
             # re-point the estimator linsolve alias at the rebuilt inner cache
             cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
+            cache.needs_rebuild = false
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -337,8 +354,33 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
     W_γdt ≈ γdt && return nothing
-    rmul!(get_fu(nlcache), 2 / (1 + γdt / W_γdt))
+    rmul!(get_fu(nlcache), stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
     return nothing
+end
+
+"""
+    stale_W_scale(method, isdae, γdt, W_γdt)
+
+Factor applied to a Newton increment computed with a `W` assembled at `W_γdt` when the
+stage needs `γdt` (Kennedy & Carpenter, "Diagonally Implicit Runge-Kutta Methods for
+Ordinary Differential Equations. A Review", 2016, eq. 90).
+
+For a DIRK stage of an ODE, `W = J - I/W_γdt` while the residual is scaled by the
+*current* `1/γdt`, so on an eigenmode `λ` the stale iteration matrix `W(W_γdt)⁻¹ W(γdt)` is
+`(λ - 1/γdt)/(λ - 1/W_γdt)`, running from `1` (stiff) to `1/r` (nonstiff) with
+`r = γdt/W_γdt`. The factor `2/(1 + W_γdt/γdt) = 2r/(1 + r)` balances the two ends: for an
+unchanged `J`, `r > 0` and real `λ ≤ 0`, a linear stage contracts by at most
+`|r - 1|/(r + 1)`.
+
+The DAE (`W_γdt` stores `cj = α/(γdt)`) and coefficient-multistep (effective step
+`γdt/α`) conventions differ and keep `2/(1 + γdt/W_γdt)`.
+"""
+function stale_W_scale(method, isdae, γdt, W_γdt)
+    return if isdae || method === COEFFICIENT_MULTISTEP
+        2 / (1 + γdt / W_γdt)
+    else
+        2 / (1 + W_γdt / γdt)
+    end
 end
 
 """
@@ -509,13 +551,19 @@ end
             conditioning_kwargs(cache)...
         )
         if !SciMLBase.successful_retcode(innersol.retcode)
+            innersol.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             return convert(eltype(z), Inf)
         end
         active_u = innersol.u
         cache.stalled = false
     else
         recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        inner_solve_failed(nlcache) && return convert(eltype(z), Inf)
+        if inner_solve_failed(nlcache)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return convert(eltype(z), Inf)
+        end
         sync_inner_residual!(nlcache)
         fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
@@ -529,7 +577,11 @@ end
         # retcode alone, has the say.
         if inner_solve_failed(nlcache)
             sync_inner_residual!(nlcache)
-            stage_unsolved(nlcache, γΔt) && return convert(eltype(z), Inf)
+            if stage_unsolved(nlcache, γΔt)
+                nlcache.retcode === ReturnCode.Singular &&
+                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                return convert(eltype(z), Inf)
+            end
         end
         active_u = get_u(nlcache)
         cache.stalled = stalled_inner_step(
@@ -583,12 +635,18 @@ end
         # complete solve leaves no half-taken step behind, so nothing for the residual to veto.
         innersol = solve!(nlcache)
         if !SciMLBase.successful_retcode(innersol.retcode)
+            innersol.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             return convert(eltype(atmp), Inf)
         end
         cache.stalled = false
     else
         recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        inner_solve_failed(nlcache) && return convert(eltype(atmp), Inf)
+        if inner_solve_failed(nlcache)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return convert(eltype(atmp), Inf)
+        end
         # Both must precede `rescale_stale_W_rhs!`, which rewrites `fu` in place: a deferred
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
@@ -610,7 +668,11 @@ end
         # retcode alone, has the say.
         if inner_solve_failed(nlcache)
             sync_inner_residual!(nlcache)
-            stage_unsolved(nlcache, γΔt) && return convert(eltype(atmp), Inf)
+            if stage_unsolved(nlcache, γΔt)
+                nlcache.retcode === ReturnCode.Singular &&
+                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                return convert(eltype(atmp), Inf)
+            end
         end
     end
 
@@ -732,6 +794,10 @@ Equations II, Springer Series in Computational Mathematics. ISBN
                 "Use the in-place form (define f!(du, u, p, t)) or supply a concrete jac_prototype."
         )
     end
+    if !OrdinaryDiffEqDifferentiation.issuccess_W(W)
+        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return convert(real(eltype(ztmp)), Inf)
+    end
     dz = _restructure_state(ztmp, W \ _vec(ztmp))
     dz = relax(dz, nlsolver, integrator, f)
     if SciMLBase.has_stats(integrator)
@@ -804,6 +870,8 @@ end
 
     if !SciMLBase.successful_retcode(linres.retcode) &&
             linres.retcode != SciMLBase.ReturnCode.Default
+        linres.retcode === SciMLBase.ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         return convert(eltype(atmp), Inf)
     end
 
@@ -817,7 +885,7 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(W_γdt ≈ γdt) && (rmul!(dz, 2 / (1 + γdt / W_γdt)))
+    !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
@@ -1055,9 +1123,20 @@ function relax!(
             ∂ϕ∂α = (ϕ_2 - ϕ_1) / ϵ
             return ϕ_1, ∂ϕ∂α
         end
+        # A step within the relative precision of `z` leaves nothing to search.
+        mapreduce(
+            (dz, z) -> abs(dz) <= eps(one(abs(z))) * abs(z), &, dz, nlsolver.z; init = true
+        ) && return dz
         α0 = one(eltype(ustep))
-        α = newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
-        @.. dz = dz * α
+        ϕ0 = ϕ(zero(α0))
+        # `W * dz` is the stage residual, so moving along the Newton step shrinks the residual
+        # in proportion and the slope of its norm is `-ϕ0`. A finite difference cannot measure
+        # it near the root, where the probe moves `z` by less than its rounding error.
+        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
+        # Without a resolvable decrease, take the full step: a vanishing one would look converged.
+        if ϕα < (1 - sqrt(eps(one(ϕ0)))) * ϕ0
+            @.. dz = dz * α
+        end
         return dz
     end
 end
@@ -1123,22 +1202,14 @@ function relax(
             return ϕ_1, ∂ϕ∂α
         end
         α0 = one(eltype(dz))
-        step_length = newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
-        return dz * step_length
-    end
-end
-
-function newton_linesearch_step(linesearch, ϕ, dϕ, ϕdϕ, α0)
-    ϕ0, dϕ0 = ϕdϕ(zero(α0))
-    # The full Newton trial can reduce the residual even with an uphill initial slope.
-    if isfinite(ϕ0) && isfinite(dϕ0) && dϕ0 > zero(dϕ0)
-        ϕtrial = ϕ(α0)
-        if isfinite(ϕtrial) && ϕtrial < ϕ0
-            return α0
+        ϕ0 = ϕ(zero(α0))
+        α, ϕα = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, -ϕ0)
+        # Without a resolvable decrease, take the full step: a vanishing one would look converged.
+        if ϕα < (1 - sqrt(eps(one(ϕ0)))) * ϕ0
+            return dz * α
         end
+        return dz
     end
-    α, _ = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
-    return α
 end
 
 ## resize!
@@ -1170,10 +1241,10 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
-    # `nlcache.linsolve` is re-pointed by `initialize!` when it rebuilds the inner cache on the
-    # next length mismatch, before any estimator solve — nothing to rebuild here.
+    # `initialize!` rebuilds the inner cache and estimator linear solver before use.
     nlcache.W_γdt = zero(nlcache.W_γdt)
     nlcache.new_W = true
     nlcache.J_t = zero(nlcache.J_t)
+    nlcache.needs_rebuild = true
     return nothing
 end
