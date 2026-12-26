@@ -138,6 +138,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Regression"
     @time @safetestset "Issue #3636: DDE tstop overshoot" begin
         include("regression/issue_3636_dde_tstop_overshoot.jl")
     end
+    @time @safetestset "Issue #3143: history without dense output" begin
+        include("regression/issue_3143_history_without_dense_output.jl")
+    end
     @time @safetestset "DDE/SDIRK stage-1 tmp aliasing" begin
         include("regression/dde_sdirk_stage1_tmp_aliasing.jl")
     end
@@ -146,6 +149,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Regression"
     end
     @time @safetestset "Issue #5279: generic _ode_addsteps! force_calc_end" begin
         include("regression/issue_5279_generic_addsteps_force_calc_end.jl")
+    end
+    @time @safetestset "DDE calck and Rosenbrock repeat_step" begin
+        include("regression/calck_and_rosenbrock_repeat_step.jl")
     end
 end
 
