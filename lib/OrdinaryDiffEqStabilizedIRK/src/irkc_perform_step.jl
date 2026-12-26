@@ -254,7 +254,10 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
         update_W!(integrator, cache, dt, false)
         @.. broadcast = false gprev = dt * 0.5 * (du₂ - f2ⱼ₋₁) + dt * (0.5 - μs₁) * (du₁ - f1ⱼ₋₁)
 
-        linsolve = nlsolver.cache.linsolve
+        (; W, linsolve) = nlsolver.cache
+        # `NLNewton` solves with `W` itself, `NonlinearSolveAlg` with a copy. Setting `A` makes
+        # the solver factorize it again.
+        linsolve.A = linsolve.A === W ? W : copyto!(linsolve.A, W)
         linres = dolinsolve(integrator, linsolve; b = _vec(gprev), linu = _vec(tmp))
 
         calculate_residuals!(

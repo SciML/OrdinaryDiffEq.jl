@@ -1,7 +1,7 @@
 using OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, tracks_J_age
-using NonlinearSolve: NewtonRaphson
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, isnewton
+using NonlinearSolve: NewtonRaphson, TrustRegion
 using ODEProblemLibrary
 using ADTypes, SciMLBase
 using Test
@@ -40,16 +40,38 @@ end
         du[2] = -u[2]
         return nothing
     end
-    for (label, f, tracks) in (
-            ("in-place, reusable W", lin!, true),
-            ("out-of-place, no W", lin, false),
+    # A preconditioned stage solve leaves the Jacobian to the inner solver.
+    nsa_no_w = NonlinearSolveAlg(
+        NewtonRaphson(; autodiff = AutoForwardDiff());
+        precondition = (fu, u, p) -> fu
+    )
+    for (label, f, nlsolve, tracks) in (
+            ("in-place, reusable W", lin!, nsa, true),
+            ("out-of-place, reusable W", lin, nsa, true),
+            ("out-of-place, no W", lin, nsa_no_w, false),
         )
         prob = ODEProblem(f, [1.0, 1.0], (0.0, 1.0))
-        integ = init(prob, TRBDF2(nlsolve = nsa); reltol = 1.0e-8, abstol = 1.0e-10)
+        integ = init(prob, TRBDF2(; nlsolve); reltol = 1.0e-8, abstol = 1.0e-10)
         @testset "$label" begin
-            @test tracks_J_age(integ.cache.nlsolver) == tracks
+            @test isnewton(integ.cache.nlsolver) == tracks
             solve!(integ)
             @test SciMLBase.successful_retcode(integ.sol)
         end
     end
+end
+
+@testset "reinit! with other parameters matches a new solve, $(nameof(typeof(inner.descent)))" for inner in
+    (NewtonRaphson(), TrustRegion())
+
+    f(u, p, t) = -p .* u
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(inner))
+    kwargs = (; dt = 1 / 8, adaptive = false)
+    integ = init(ODEProblem(f, [1.0, 2.0], (0.0, 1.0), 1.0), alg; kwargs...)
+    solve!(integ)
+    integ.p = 2.0
+    reinit!(integ, [2.0, 1.0])
+    solve!(integ)
+    new = solve(ODEProblem(f, [2.0, 1.0], (0.0, 1.0), 2.0), alg; kwargs...)
+    @test integ.u == new.u[end]
+    @test integ.u ≈ [2.0, 1.0] ./ 1.25^8
 end
