@@ -104,6 +104,34 @@ integ = init(
 )
 @test Base.summarysize(integ) ÷ Base.summarysize(u0_large) <= 3
 
+@testset "SSPRK22 on periodic upwind advection" begin
+    function upwind!(du, u, speed_over_dx, t)
+        du[1] = speed_over_dx * (u[end] - u[1])
+        for i in 2:length(u)
+            du[i] = speed_over_dx * (u[i - 1] - u[i])
+        end
+        return nothing
+    end
+    upwind(u, p, t) = (du = similar(u); upwind!(du, u, p, t); du)
+    total_variation(u) = sum(abs, diff(u)) + abs(u[1] - u[end])
+
+    u0 = [0.0, 0.0, 0.0, 1.0]
+    dx = 0.25
+    speed = 1.0
+    cfl_step = dx / speed
+    for f in (upwind!, upwind)
+        prob = ODEProblem(f, u0, (0.0, 1.0), speed / dx)
+        sol = solve(prob, SSPRK22(); dt = cfl_step, adaptive = false, dense = false)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == 1.0
+        # At CFL = 1, each Euler stage shifts the pulse by one cell. SSPRK22
+        # averages the original pulse with the pulse after two shifts.
+        @test sol.u[2] == [0.0, 0.5, 0.0, 0.5]
+        @test all(u -> sum(u) == sum(u0), sol.u)
+        @test all(<=(0), diff(total_variation.(sol.u)))
+    end
+end
+
 println("KYKSSPRK42")
 alg = KYKSSPRK42()
 for prob in test_problems_only_time
