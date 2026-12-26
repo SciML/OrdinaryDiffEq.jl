@@ -7,7 +7,7 @@ const UNANALYZABLE = (OrdinaryDiffEqCore.Predictor,)
 @static if VERSION >= v"1.11.0-DEV.469"
     for name in (
             :AbstractNLSolverCache, :AutoSwitchCache, :DefaultCache,
-            :handle_callback_modifiers!, :isdiscretecache,
+            :committed_step, :handle_callback_modifiers!, :isdiscretecache,
             :resolve_stage_step_limiters, :trivial_limiter!,
         )
         @test Base.ispublic(OrdinaryDiffEqCore, name)
