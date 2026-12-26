@@ -245,3 +245,77 @@ end
     set_inner_linear_reltol!(ode_nl, (; opts = ode_integ.opts, uprev = big_uprev), 0.1, true)
     @test inner_lincache(ode_integ).reltol == 1.0e-6
 end
+
+mutable struct NLStepKrylovParams
+    γ₁::Float64
+    γ₂::Float64
+    γ₃::Float64
+    c::Float64
+    inner::Vector{Float64}
+    outer::Vector{Float64}
+end
+
+@testset "nlstep_data keeps Krylov reltol unscaled" begin
+    set_γ_c!(p_prob, γc) = ((p_prob.p.γ₁, p_prob.p.γ₂, p_prob.p.γ₃, p_prob.p.c) = γc; nothing)
+    set_outer!(p_prob, tmp) = (copyto!(p_prob.p.outer, tmp); nothing)
+    set_inner!(p_prob, tmp) = (copyto!(p_prob.p.inner, tmp); nothing)
+
+    # Full-size unpermuted nlstep_data: residual is already in state units, so _krylov_comp_tol
+    # must not multiply by γΔt a second time.
+    n = 16
+    A = Tridiagonal(fill(100.0, n - 1), fill(-200.0, n), fill(100.0, n - 1))
+    stiff!(du, u, p, t) = (mul!(du, A, u); @. du -= u^3; nothing)
+    function stiff_stage!(res, z, p)
+        u = p.γ₂ .* z .+ p.inner
+        k = similar(u)
+        stiff!(k, u, nothing, p.c)
+        @. res = p.outer + p.γ₁ * k - p.γ₃ * z
+        return nothing
+    end
+    su0 = [1.0 + 0.1 * sin(i) for i in 1:n]
+    nlstep = SciMLBase.ODENLStepData(
+        NonlinearProblem(
+            NonlinearFunction{true}(stiff_stage!), zeros(n),
+            NLStepKrylovParams(1.0, 1.0, 1.0, 0.0, zeros(n), zeros(n))
+        ),
+        1:n, set_γ_c!, set_outer!, set_inner!, (ztmp, sol) -> (ztmp .= sol.u)
+    )
+    sprob = ODEProblem(ODEFunction(stiff!; nlstep_data = nlstep), su0, (0.0, 1.0))
+    salg = FBDF(
+        linsolve = KrylovJL_GMRES(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()))
+    )
+    integ = init(sprob, salg; reltol = 1.0e-10, abstol = 1.0e-12, dt = 1.0e-6)
+    step!(integ)
+    @test inner_lincache(integ).reltol == 1.0e-10
+
+    # Permuted nlstep_data with disparate scales must stay accurate and return Success.
+    perm = [2, 1]
+    invp = invperm(perm)
+    function f2!(du, u, p, t)
+        du[1] = -0.001 * u[1]
+        du[2] = -1000.0 * (u[2] - 1.0e-3 * exp(-t))
+        return nothing
+    end
+    function stage2!(res, z, p)
+        u_orig = p.γ₂ .* z[invp] .+ p.inner
+        k_orig = similar(u_orig)
+        f2!(k_orig, u_orig, nothing, p.c)
+        res_orig = @. p.outer + p.γ₁ * k_orig - p.γ₃ * z[invp]
+        res .= res_orig[perm]
+        return nothing
+    end
+    u0_2 = [1.0e6, 1.0e-3]
+    nlstep2 = SciMLBase.ODENLStepData(
+        NonlinearProblem(
+            NonlinearFunction{true}(stage2!), zeros(2),
+            NLStepKrylovParams(1.0, 1.0, 1.0, 0.0, zeros(2), zeros(2))
+        ),
+        perm, set_γ_c!, set_outer!, set_inner!, (ztmp, sol) -> (ztmp[perm] .= sol.u)
+    )
+    prob2 = ODEProblem(ODEFunction(f2!; nlstep_data = nlstep2), u0_2, (0.0, 1.0))
+    ref2 = solve(ODEProblem(f2!, u0_2, (0.0, 1.0)), FBDF(); reltol = 1.0e-12, abstol = 1.0e-15)
+    sol2 = solve(prob2, salg; reltol = 1.0e-10, abstol = 1.0e-13)
+    @test sol2.retcode == ReturnCode.Success
+    @test abs(sol2.u[end][2] - ref2.u[end][2]) / abs(ref2.u[end][2]) < 1.0e-8
+end

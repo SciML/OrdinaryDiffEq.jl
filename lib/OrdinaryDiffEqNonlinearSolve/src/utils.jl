@@ -512,7 +512,7 @@ function set_inner_linear_reltol!(
     if γΔt !== nothing && state_units && (
             (
                 lincache.A isa AbstractSciMLOperator &&
-                    lincache.alg isa LinearSolve.DefaultLinearSolver
+                    !(lincache.alg isa LinearSolve.LHLFactorization)
             ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
         )
         fu = get_fu(nlcache)
