@@ -1,3 +1,16 @@
+# Zeros of the types used for the step size history and the method coefficients
+nordsieck_zeros(dt, ::Type, ::Type{tTypeNoUnits}) where {tTypeNoUnits} =
+    (zero(dt), zero(tTypeNoUnits))
+
+# Products of `Rational` step ratios overflow, so floating point states on a rational
+# clock do the Nordsieck arithmetic in floating point.
+function nordsieck_zeros(
+        ::Rational, ::Type{uType}, ::Type
+    ) where {uType <: Union{AbstractFloat, Complex{<:AbstractFloat}}}
+    z = zero(promote_type(real(uType), Float64))
+    return z, z
+end
+
 # TODO: Optimize cache size
 mutable struct AN5ConstantCache{zType, lType, dtType, dType, tsit5Type} <:
     OrdinaryDiffEqConstantCache
@@ -29,12 +42,13 @@ function alg_cache(
     N = 5
     z = [zero(rate_prototype) for i in 1:(N + 1)]
     Δ = u
-    l = fill(zero(tTypeNoUnits), N + 1)
+    dt0, c0 = nordsieck_zeros(dt, uBottomEltypeNoUnits, tTypeNoUnits)
+    l = fill(c0, N + 1)
     m = zero(l)
-    c_LTE = c_conv = zero(tTypeNoUnits)
-    dts = fill(zero(dt), 6)
+    c_LTE = c_conv = c0
+    dts = fill(dt0, 6)
     tsit5tab = Tsit5ConstantCache()
-    return AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, zero(dt), Δ, tsit5tab, 1)
+    return AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, dt0, Δ, tsit5tab, 1)
 end
 
 @cache mutable struct AN5Cache{
@@ -94,10 +108,11 @@ function alg_cache(
     N = 5
     Δ = similar(atmp)
     recursivefill!(Δ, false)
-    l = fill(zero(tTypeNoUnits), N + 1)
+    dt0, c0 = nordsieck_zeros(dt, uBottomEltypeNoUnits, tTypeNoUnits)
+    l = fill(c0, N + 1)
     m = zero(l)
-    c_LTE = c_conv = zero(tTypeNoUnits)
-    dts = fill(zero(dt), 6)
+    c_LTE = c_conv = c0
+    dts = fill(dt0, 6)
     fsalfirst = zero(rate_prototype)
     z = [zero(rate_prototype) for i in 1:(N + 1)]
     for i in 1:(N + 1)
@@ -107,7 +122,7 @@ function alg_cache(
 
     return AN5Cache(
         u, uprev, tmp, Δ, atmp, fsalfirst, ratetmp,
-        z, l, m, c_LTE, c_conv, dts, zero(dt),
+        z, l, m, c_LTE, c_conv, dts, dt0,
         tsit5cache, 1, false
     )
 end
@@ -161,12 +176,13 @@ function alg_cache(
     N = 12
     z = [rate_prototype for i in 1:(N + 1)]
     Δ = u
-    l = fill(zero(tTypeNoUnits), N + 1)
+    dt0, c0 = nordsieck_zeros(dt, uBottomEltypeNoUnits, tTypeNoUnits)
+    l = fill(c0, N + 1)
     m = zero(l)
-    c_LTE₊₁ = c_LTE = c_LTE₋₁ = c_conv = c_𝒟 = prev_𝒟 = zero(tTypeNoUnits)
-    dts = fill(zero(dt), N + 1)
+    c_LTE₊₁ = c_LTE = c_LTE₋₁ = c_conv = c_𝒟 = prev_𝒟 = c0
+    dts = fill(dt0, N + 1)
     tsit5tab = Tsit5ConstantCache()
-    η = zero(dt / dt)
+    η = zero(dt0 / oneunit(dt0))
     return JVODEConstantCache(
         z, l, m,
         c_LTE₊₁, c_LTE, c_LTE₋₁, c_conv, c_𝒟, prev_𝒟,
@@ -260,11 +276,12 @@ function alg_cache(
     z = [zero(rate_prototype) for i in 1:(N + 1)]
     Δ = similar(u, uEltypeNoUnits)
     recursivefill!(Δ, false)
-    l = fill(zero(tTypeNoUnits), N + 1)
+    dt0, c0 = nordsieck_zeros(dt, uBottomEltypeNoUnits, tTypeNoUnits)
+    l = fill(c0, N + 1)
     m = zero(l)
-    c_LTE₊₁ = c_LTE = c_LTE₋₁ = c_conv = c_𝒟 = prev_𝒟 = zero(tTypeNoUnits)
-    dts = fill(zero(dt), N + 1)
-    η = zero(dt / dt)
+    c_LTE₊₁ = c_LTE = c_LTE₋₁ = c_conv = c_𝒟 = prev_𝒟 = c0
+    dts = fill(dt0, N + 1)
+    η = zero(dt0 / oneunit(dt0))
     #################################################
     # Nordsieck Vector
     z[1] = zero(rate_prototype)

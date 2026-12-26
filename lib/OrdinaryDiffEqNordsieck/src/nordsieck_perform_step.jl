@@ -52,7 +52,7 @@ end
             dts[i + 1] = dts[i]
         end
         dts[1] = dt
-        dt != dts[2] && nordsieck_rescale!(cache)
+        dts[1] != dts[2] && nordsieck_rescale!(cache)
         integrator.k[1] = z[2] / dt
         # Perform 5th order Adams method in Nordsieck form
         perform_predict!(cache)
@@ -143,7 +143,7 @@ end
         end
         dts[1] = dt
         # Rescale
-        dt != dts[2] && nordsieck_rescale!(cache)
+        dts[1] != dts[2] && nordsieck_rescale!(cache)
         @.. broadcast = false integrator.k[1] = z[2] / dt
         # Perform 5th order Adams method in Nordsieck form
         perform_predict!(cache)

@@ -497,7 +497,7 @@ is_bdf(alg) = alg isa JVODE && alg.algorithm === :BDF
 
 # An Adams order change is only applied together with a step size change
 function nordsieck_needs_adjust(integrator, cache)
-    integrator.dt != cache.dts[2] && return true
+    cache.dts[1] != cache.dts[2] && return true
     return is_bdf(integrator.alg) && cache.nextorder != cache.order
 end
 
