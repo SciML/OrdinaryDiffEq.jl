@@ -88,7 +88,7 @@ Reexport = "1.2.2"
 SafeTestsets = "0.1.0"
 SparseArrays = "1.10"
 SparseConnectivityTracer = "1"
-SparseMatrixColorings = "0.4.23"
+SparseMatrixColorings = "0.4.27"
 StaticArrays = "1.9.18"
 
 [targets]
