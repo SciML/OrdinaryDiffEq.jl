@@ -115,8 +115,19 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
     integrator.stats.nf2 += 1
     # error estimate
     if isnewton(nlsolver) && integrator.opts.adaptive
-        update_W!(integrator, cache, dt, false)
+        # Stages assemble W at μs₁ * dt. Hairer–Wanner smoothing is
+        # W ERR = M err / W_γdt, using the γdt stored with (possibly reused) W.
+        update_W!(integrator, cache, μs₁ * dt, false)
         tmp = dt * (0.5 * (cache.du₂ - du₂) + (0.5 - μs₁) * (cache.du₁ - du₁))
+        mass_matrix = integrator.f.mass_matrix
+        if _is_identity_massmatrix(mass_matrix)
+            tmp = tmp * inv(nlsolver.cache.W_γdt)
+        else
+            tmp = _reshape(
+                (mass_matrix * _vec(tmp)) * inv(nlsolver.cache.W_γdt),
+                axes(tmp)
+            )
+        end
         tmp = _reshape(get_W(nlsolver) \ _vec(tmp), axes(tmp))
         atmp = calculate_residuals(
             tmp, uprev, u, integrator.opts.abstol,
@@ -251,8 +262,20 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
     integrator.stats.nf2 += 1
     # error estimate
     if isnewton(nlsolver) && integrator.opts.adaptive
-        update_W!(integrator, cache, dt, false)
+        # Stages assemble W at μs₁ * dt. Hairer–Wanner smoothing is
+        # W ERR = M err / W_γdt, using the γdt stored with (possibly reused) W.
+        update_W!(integrator, cache, μs₁ * dt, false)
         @.. broadcast = false gprev = dt * 0.5 * (du₂ - f2ⱼ₋₁) + dt * (0.5 - μs₁) * (du₁ - f1ⱼ₋₁)
+
+        mass_matrix = integrator.f.mass_matrix
+        Wγdt_inv = inv(nlsolver.cache.W_γdt)
+        if _is_identity_massmatrix(mass_matrix)
+            @.. broadcast = false gprev = gprev * Wγdt_inv
+        else
+            # M acts on vec(u); gprev2 is free after the last stage.
+            copyto!(_vec(gprev2), mass_matrix * _vec(gprev))
+            @.. broadcast = false gprev = gprev2 * Wγdt_inv
+        end
 
         linsolve = nlsolver.cache.linsolve
         linres = dolinsolve(integrator, linsolve; b = _vec(gprev), linu = _vec(tmp))
