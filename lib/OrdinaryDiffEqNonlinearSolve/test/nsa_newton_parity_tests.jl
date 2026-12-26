@@ -1,0 +1,127 @@
+using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using LinearAlgebra: Diagonal
+using OrdinaryDiffEqNonlinearSolve
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
+using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
+using ADTypes, SciMLBase, StaticArrays
+using Test
+
+# `NonlinearSolveAlg(NewtonRaphson())` takes the same Newton iteration as `NLNewton`, so under
+# one Jacobian/`W` reuse policy the two do the same work on the same problem.
+newton(; kwargs...) = NonlinearSolveAlg(
+    NewtonRaphson(; autodiff = AutoForwardDiff()); kwargs...
+)
+
+rober(u, p, t) = SVector(
+    -0.04u[1] + 1.0e4 * u[2] * u[3],
+    0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2,
+    3.0e7 * u[2]^2
+)
+vdp(u, p, t) = SVector(u[2], 1.0e6 * ((1 - u[1]^2) * u[2] - u[1]))
+scalar(u, p, t) = -50u + u^2 + sin(t)
+inplace(f) = (du, u, p, t) -> (du .= f(u, p, t); nothing)
+vector(f) = (u, p, t) -> Vector(f(u, p, t))
+
+dae_residual(du, u) = [rober(u, nothing, 0)[1:2] .- du[1:2]; sum(u) - 1]
+dae_jacobian(u, cj) = [
+    -0.04 1.0e4u[3] 1.0e4u[2]
+    0.04 (-1.0e4u[3] - 6.0e7u[2]) -1.0e4u[2]
+    1.0 1.0 1.0
+] - cj * Diagonal([1.0, 1.0, 0.0])
+
+const ROBER = (SVector(1.0, 0.0, 0.0), (0.0, 1.0e5))
+const VDP = (SVector(2.0, 0.0), (0.0, 6.3))
+
+function same_work(prob, alg; rtol = 0.1)
+    ref = solve(prob, alg(NLNewton()); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(prob, alg(newton()); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test SciMLBase.successful_retcode(ref)
+    @test SciMLBase.successful_retcode(sol)
+    for stat in (:naccept, :njacs, :nw, :nnonliniter)
+        # `atol`: a DAE takes so few Jacobians that one more is over 10%
+        @test getfield(sol.stats, stat) ≈ getfield(ref.stats, stat) rtol = rtol atol = 1
+    end
+    return nothing
+end
+
+@testset "same work as NLNewton: $name, $(nameof(alg))" for (name, prob) in (
+            ("SVector Robertson", ODEProblem(rober, ROBER...)),
+            ("SVector Van der Pol", ODEProblem(vdp, VDP...)),
+            ("Vector Robertson", ODEProblem(vector(rober), Vector(ROBER[1]), ROBER[2])),
+            ("scalar", ODEProblem(scalar, 1.0, (0.0, 10.0))),
+            ("in-place Van der Pol", ODEProblem(inplace(vdp), Vector(VDP[1]), VDP[2])),
+        ), alg in (FBDF, TRBDF2, KenCarp4)
+
+    same_work(prob, nlsolve -> alg(; nlsolve))
+end
+
+# The shared Jacobian uses the inner solver's backend: this `f` cannot take dual numbers.
+@testset "out-of-place f for finite differences only, $name" for (name, nlsolve) in (
+        ("default", NonlinearSolveAlg()),
+        ("explicit", NonlinearSolveAlg(NewtonRaphson(autodiff = AutoFiniteDiff()))),
+    )
+    f(u::Vector{Float64}, p, t) = -u
+    prob = ODEProblem(f, [1.0, 2.0], (0.0, 1.0))
+    ref = solve(prob, TRBDF2(autodiff = AutoFiniteDiff()); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(prob, TRBDF2(; nlsolve); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ exp(-1) * [1.0, 2.0] rtol = 1.0e-3
+    for stat in (:naccept, :njacs, :nw, :nnonliniter)
+        @test getfield(sol.stats, stat) == getfield(ref.stats, stat)
+    end
+end
+
+# These judge their step by the Jacobian, so they keep taking their own.
+@testset "$(nameof(typeof(u0))) states with $name" for u0 in (ROBER[1], Vector(ROBER[1])),
+        (name, inner) in (
+            ("TrustRegion", TrustRegion()), ("LevenbergMarquardt", LevenbergMarquardt()),
+            ("a line search", NewtonRaphson(linesearch = BackTracking())),
+        )
+
+    prob = ODEProblem(u0 isa SVector ? rober : vector(rober), u0, (0.0, 1.0e3))
+    ref = solve(prob, FBDF(); reltol = 1.0e-9, abstol = 1.0e-12)
+    sol = solve(
+        prob, FBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-10
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-2
+    @test sol.stats.naccept < 300
+end
+
+# A DAE builds `W` from a stored `dF/du` and `dF/d(du)`, so a new `dt` needs no new Jacobian.
+@testset "same work as NLNewton: DAE, $name, $(nameof(alg))" for (name, f) in (
+            ("in-place", (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing)),
+            ("out-of-place", (du, u, p, t) -> dae_residual(du, u)),
+            ("SVector", (du, u, p, t) -> SVector{3}(dae_residual(du, u))),
+            (
+                "in-place, user Jacobian", DAEFunction(
+                    (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing);
+                    jac = (J, du, u, p, cj, t) -> (J .= dae_jacobian(u, cj); nothing)
+                ),
+            ),
+        ), alg in (DFBDF, DImplicitEuler)
+
+    u0 = ROBER[1]
+    du0 = SVector(-0.04, 0.04, 0.0)
+    init = name == "SVector" ? (du0, u0) : (Vector(du0), Vector(u0))
+    prob = DAEProblem(f, init..., (0.0, 100.0); differential_vars = [true, true, false])
+    same_work(prob, nlsolve -> alg(; nlsolve))
+end
+
+@testset "DAE with $(inner.name), $name" for (name, f, wrap) in (
+            ("in-place", (r, du, u, p, t) -> (r .= dae_residual(du, u); nothing), Vector),
+            ("out-of-place", (du, u, p, t) -> dae_residual(du, u), Vector),
+            ("SVector", (du, u, p, t) -> SVector{3}(dae_residual(du, u)), identity),
+        ), inner in (TrustRegion(), LevenbergMarquardt())
+
+    prob = DAEProblem(
+        f, wrap(SVector(-0.04, 0.04, 0.0)), wrap(ROBER[1]), (0.0, 100.0);
+        differential_vars = [true, true, false]
+    )
+    ref = solve(prob, DFBDF(); reltol = 1.0e-6, abstol = 1.0e-9)
+    sol = solve(
+        prob, DFBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
+end

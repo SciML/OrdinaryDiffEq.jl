@@ -301,15 +301,16 @@ function prepare_sparse_jac!(J, jac_prototype; nzval = false)
 end
 
 """
-    calc_J(integrator, cache, next_step::Bool = false)
+    calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
 
 Return a new Jacobian object.
 
 If `integrator.f` has a custom Jacobian update function, then it will be called. Otherwise,
 either automatic or finite differencing will be used depending on the `uf` object of the
-cache. If `next_step`, then it will evaluate the Jacobian at the next step.
+cache. If `next_step`, then it will evaluate the Jacobian at the next step. `autodiff` is the
+backend to use in place of the one of the integrator's algorithm.
 """
-function calc_J(integrator, cache, next_step::Bool = false)
+function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
     (; dt, t, uprev, f, p, alg) = integrator
     if next_step
         t = t + dt
@@ -339,7 +340,7 @@ function calc_J(integrator, cache, next_step::Bool = false)
         else
             (; uf) = cache
             x = zero(uprev)
-            J = jacobian(uf, x, integrator)
+            J = jacobian(uf, x, integrator, autodiff)
         end
     else
         if SciMLBase.has_jac(f)
@@ -350,7 +351,7 @@ function calc_J(integrator, cache, next_step::Bool = false)
             uf.f = nlsolve_f(f, alg)
             uf.p = p
             uf.t = t
-            J = jacobian(uf, uprev, integrator)
+            J = jacobian(uf, uprev, integrator, autodiff)
         end
 
         if alg isa CompositeAlgorithm
@@ -499,6 +500,9 @@ function _calc_J_dae!(alg_member, integrator, J_u, J_du, cache)
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
+        if hasproperty(dae_jac, :jac_alg) && dae_jac.jac_alg !== nothing
+            alg_member = dae_jac.jac_alg
+        end
         du1 = cache.du1
 
         # The colorings are fixed to `J`'s stored pattern, so an automatically detected
@@ -526,7 +530,7 @@ end
 
 OOP variant: compute and return separated DAE Jacobians.
 """
-function calc_J_dae(integrator, cache)
+function calc_J_dae(integrator, cache, autodiff = nothing)
     (; t, uprev, f, p) = integrator
 
     if SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f)
@@ -544,8 +548,8 @@ function calc_J_dae(integrator, cache)
         J_du = J_combined - J_u
     else
         dae_jac = cache.dae_jacobians
-        J_u = jacobian(dae_jac.uf_u, uprev, integrator)
-        J_du = jacobian(dae_jac.uf_du, dae_jac.uf_u.du_fixed, integrator)
+        J_u = jacobian(dae_jac.uf_u, uprev, integrator, autodiff)
+        J_du = jacobian(dae_jac.uf_du, dae_jac.uf_u.du_fixed, integrator, autodiff)
     end
 
     integrator.stats.njacs += 1
@@ -1289,6 +1293,40 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
     return dT, W
 end
 
+# Take fresh out-of-place `J_u` and `J_du` at the start of the step.
+function update_dae_jacobians!(nlsolver, integrator, autodiff = nothing)
+    lcache = nlsolver.cache
+    invγdt = dae_invγdt(nlsolver, integrator)
+    # Update combined DAE wrapper
+    if lcache.uf !== nothing
+        lcache.uf.α = nlsolver.α
+        lcache.uf.invγdt = invγdt
+        lcache.uf.tmp = @. nlsolver.tmp
+        lcache.uf.uprev = @. integrator.uprev
+    end
+    # Update separated wrappers and compute J_u, J_du
+    dae_jac = lcache.dae_jacobians
+    if dae_jac !== nothing
+        du_pred = @. nlsolver.tmp * invγdt
+        if dae_jac.uf_u !== nothing
+            dae_jac.uf_u.du_fixed = du_pred
+            dae_jac.uf_u.p = integrator.p
+            dae_jac.uf_u.t = integrator.t
+        end
+        if dae_jac.uf_du !== nothing
+            dae_jac.uf_du.u_fixed = @. integrator.uprev
+            dae_jac.uf_du.p = integrator.p
+            dae_jac.uf_du.t = integrator.t
+        end
+        J_u, J_du = calc_J_dae(integrator, lcache, autodiff)
+        lcache.J = J_u
+        lcache.dae_jacobians = typeof(dae_jac)(
+            J_du, dae_jac.uf_u, dae_jac.uf_du
+        )
+    end
+    return nothing
+end
+
 # update W matrix (only used in Newton method)
 """
     update_W!(integrator, cache, dtgamma, repeat_step, newJW = nothing)
@@ -1334,36 +1372,7 @@ function update_W!(
         new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
         lcache = nlsolver.cache
         if isdae
-            if new_jac
-                invγdt = dae_invγdt(nlsolver, integrator)
-                # Update combined DAE wrapper
-                if lcache.uf !== nothing
-                    lcache.uf.α = nlsolver.α
-                    lcache.uf.invγdt = invγdt
-                    lcache.uf.tmp = @. nlsolver.tmp
-                    lcache.uf.uprev = @. integrator.uprev
-                end
-                # Update separated wrappers and compute J_u, J_du
-                dae_jac = lcache.dae_jacobians
-                if dae_jac !== nothing
-                    du_pred = @. nlsolver.tmp * invγdt
-                    if dae_jac.uf_u !== nothing
-                        dae_jac.uf_u.du_fixed = du_pred
-                        dae_jac.uf_u.p = integrator.p
-                        dae_jac.uf_u.t = integrator.t
-                    end
-                    if dae_jac.uf_du !== nothing
-                        dae_jac.uf_du.u_fixed = @. integrator.uprev
-                        dae_jac.uf_du.p = integrator.p
-                        dae_jac.uf_du.t = integrator.t
-                    end
-                    J_u, J_du = calc_J_dae(integrator, lcache)
-                    lcache.J = J_u
-                    lcache.dae_jacobians = typeof(dae_jac)(
-                        J_du, dae_jac.uf_u, dae_jac.uf_du
-                    )
-                end
-            end
+            new_jac && update_dae_jacobians!(nlsolver, integrator)
             if new_W
                 dae_jac = lcache.dae_jacobians
                 if dae_jac !== nothing
@@ -1739,11 +1748,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
     if isdefined(cache, :dae_jacobians) && cache.dae_jacobians !== nothing
         dae_jac = cache.dae_jacobians
         if dae_jac.J_du !== nothing
-            cache.dae_jacobians = typeof(dae_jac)(
-                similar(dae_jac.J_du, i, i),
-                dae_jac.uf_u, dae_jac.uf_du,
-                dae_jac.jac_config_u, dae_jac.jac_config_du
-            )
+            cache.dae_jacobians = SciMLBase.@set dae_jac.J_du = similar(dae_jac.J_du, i, i)
         end
     end
 

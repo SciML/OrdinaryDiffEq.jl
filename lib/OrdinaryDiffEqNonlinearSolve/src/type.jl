@@ -660,7 +660,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, DC, preType, postType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -682,10 +682,15 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # when none is reusable (→ raw estimate).
     dz::dzType
     linsolve::lsType
-    W_γdt::tType
+    # `W`-reuse state read by `do_newJW`, with the meaning it has in `NLNewtonCache`.
     new_W::Bool
-    # `t` at which `J` was last evaluated; drives `isJcurrent` and hence the stale-Jacobian retry.
+    firststage::Bool
+    firstcall::Bool
+    W_γdt::tType
+    new_W_γdt_cutoff::tType
     J_t::tType
+    # Separate `dF/du` and `dF/d(du)` of a DAE, `nothing` for an ODE or without `W` reuse.
+    dae_jacobians::DC
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
     # Stage-coordinate adapters around the algorithm's `precondition`/`postcondition`

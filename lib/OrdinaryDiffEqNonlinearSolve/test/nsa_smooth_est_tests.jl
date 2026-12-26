@@ -57,3 +57,19 @@ nsa() = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()))
         @test 0.5 < s_raw.stats.naccept / s_nln_raw.stats.naccept < 2
     end
 end
+
+@testset "the smoothing solve owns its result" begin
+    integ = init(
+        ODEProblem((u, p, t) -> [-u[1], u[1] - 3u[2]], [1.0, 0.0], (0.0, 1.0)),
+        TRBDF2(nlsolve = nsa())
+    )
+    step!(integ)
+    W = OrdinaryDiffEqNonlinearSolve.get_W(integ.cache.nlsolver)
+    b = [1.0, 2.0]
+    x = W \ b
+    x_saved = copy(x)
+    W \ [5.0, -7.0]
+    @test b == [1.0, 2.0]
+    @test x == x_saved
+    @test integ.cache.nlsolver.cache.W[] * x ≈ b
+end

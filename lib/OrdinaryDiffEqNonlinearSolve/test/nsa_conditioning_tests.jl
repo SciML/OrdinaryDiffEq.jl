@@ -152,6 +152,41 @@ end
     @test all(t -> exp(-1.0) - 0.05 <= t[1] <= 1.05, firsts)
 end
 
+@testset "an exact predictor needs one iteration with a corrector" begin
+    f(u, p, t) = ones(2)
+    f!(du, u, p, t) = (du .= 1; nothing)
+    oop = NSA(
+        NewtonRaphson(); max_iter = 1, predictor = (u, p, t, dt) -> u .+ dt,
+        postcondition = (u, uprev, p, cache) -> u
+    )
+    iip = NSA(
+        NewtonRaphson(); max_iter = 1, predictor = (out, u, p, t, dt) -> (out .= u .+ dt; nothing),
+        postcondition = (u, uprev, p, cache) -> nothing
+    )
+    for (prob, nlsolve) in
+        ((ODEProblem(f, ones(2), (0.0, 1.0)), oop), (ODEProblem(f!, ones(2), (0.0, 1.0)), iip))
+        sol = solve(prob, ImplicitEuler(; nlsolve); dt = 0.25, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1 && sol.u[end] == [2, 2]
+    end
+end
+
+@testset "a solved stage needs one iteration with a preconditioner" begin
+    f(u, p, t) = 1 .- u
+    f!(du, u, p, t) = (du .= 1 .- u; nothing)
+    oop = NSA(NewtonRaphson(); max_iter = 1, precondition = (fu, u, p) -> fu)
+    iip = NSA(
+        NewtonRaphson(autodiff = AutoFiniteDiff()); max_iter = 1, precondition = (fu, u, p) -> nothing
+    )
+    for (prob, nlsolve) in
+        ((ODEProblem(f, ones(2), (0.0, 1.0)), oop), (ODEProblem(f!, ones(2), (0.0, 1.0)), iip))
+        sol = solve(prob, ImplicitEuler(; nlsolve); dt = 0.25, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1 && sol.u[end] == ones(2)
+        @test sol.stats.nnonliniter == 4
+    end
+end
+
 @testset "previous iterate of a stage's first correction is its predictor" begin
     # `reinit!` does not refresh the inner cache's previous-iterate buffer, so the raw
     # `u_prev` on the first commit of a stage is the last `z` of the *previous* stage read
@@ -216,6 +251,26 @@ end
     @test sol_tight.u[end] ≈ ref.u[end] rtol = 1.0e-8
 end
 
+@testset "a large component does not hide a clamped small one" begin
+    # The limiter blocks the second component until `dt` is small enough.
+    H(u, uprev, p, cache) = abs(u[2] - uprev[2]) > 0.125f0 ? Float32[u[1], uprev[2]] : u
+    sol = solve(
+        ODEProblem((u, p, t) -> Float32[0, 1], Float32[2^20, 0], (0.0f0, 1.0f0)),
+        TRBDF2(nlsolve = NSA(NewtonRaphson(); postcondition = H)); dt = 1.0f0
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end][2] ≈ 1 rtol = 1.0e-3
+
+    # A second component held at zero never solves its stage.
+    Z(u, uprev, p, cache) = Float32[u[1], 0]
+    sol = solve(
+        ODEProblem((u, p, t) -> Float32[1, -5.0f-7 * t], zeros(Float32, 2), (0.0f0, 1.0f0)),
+        ImplicitEuler(nlsolve = NSA(NewtonRaphson(); postcondition = Z));
+        dt = 1.0f0, adaptive = false, abstol = 5.0f-10, reltol = 1.0f-5
+    )
+    @test !SciMLBase.successful_retcode(sol)
+end
+
 @testset "precondition composes into the stage residual" begin
     # Row scaling is root-preserving and leaves the Newton iterates invariant, so it is the
     # transform whose effect on the solution is knowable in advance.
@@ -228,6 +283,25 @@ end
     ref = solve(prob, ImplicitEuler(nlsolve = NSA()); abstol = 1.0e-10, reltol = 1.0e-10)
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
+
+    # Nor does a scaled equation hide that a trust region rejected its trial: `u[2] / c = 5 / 8`.
+    c = 2.0f0^-10
+    f(u, p, t) = [1.0f0, 1 + c * (u[1]^2 - (192.0f0 / 125) * (u[2] / c)^3)]
+    for s in (1.0f0, 2.0f0^-12)
+        sol = solve(
+            ODEProblem(f, Float32[0, -1], (0.0f0, 1.0f0)),
+            ImplicitEuler(
+                nlsolve = NSA(
+                    TrustRegion(autodiff = AutoForwardDiff());
+                    precondition = (fu, u, p) -> [fu[1], s * fu[2]],
+                    predictor = (u, p, t, dt) -> zeros(Float32, 2)
+                )
+            );
+            dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-5
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][2] / c ≈ 5 / 8 rtol = 1.0e-3
+    end
 
     # Same coordinate contract as the corrector: stage state and the ODE's parameters.
     seen_u = Vector{Float64}[]
