@@ -579,7 +579,7 @@ end
 
     # 7. One- and two-argument applicable callback convention on SDEAlgSpec
     if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
-        app1_spec = DiffEqDevTools._spec_from_scimlbase_sde(
+        app1_spec = DiffEqDevTools.SciMLBenchmarkTools._spec_from_scimlbase(
             EM,
             SciMLBase.SDEAlgSpec(
                 id = :mock_app1,
@@ -590,7 +590,7 @@ end
                 applicable = ctx -> ctx.domain === :nonstiff,
             ),
         )
-        app2_spec = DiffEqDevTools._spec_from_scimlbase_sde(
+        app2_spec = DiffEqDevTools.SciMLBenchmarkTools._spec_from_scimlbase(
             EM,
             SciMLBase.SDEAlgSpec(
                 id = :mock_app2,

@@ -230,7 +230,7 @@ function NonstiffSDE(;
     return NonstiffSDE(norm...)
 end
 
-_profile_domain(profile::NonstiffSDE) = profile.error_mode === :weak ? :weak : :nonstiff
+SciMLBenchmarkTools._profile_domain(profile::NonstiffSDE) = profile.error_mode === :weak ? :weak : :nonstiff
 
 """
     StiffSDE(; coverage = :recommended, accuracies = (:standard,),
@@ -322,7 +322,7 @@ function StiffSDE(;
     return StiffSDE(norm[1:8]..., include_explicit, norm[9:end]...)
 end
 
-_profile_domain(::StiffSDE) = :stiff
+SciMLBenchmarkTools._profile_domain(::StiffSDE) = :stiff
 
 function _default_tolerances(profile::Union{NonstiffSDE, StiffSDE})
     if profile.abstols !== nothing && profile.reltols !== nothing
@@ -377,7 +377,7 @@ function _sde_lane_solve_kwargs(profile::Union{NonstiffSDE, StiffSDE}; save_ever
         merge((expected_value = deepcopy(profile.expected_value),), with_appx)
 end
 
-function benchmark_plan(prob, profile::Union{NonstiffSDE, StiffSDE}; kwargs...)
+function SciMLBenchmarkTools.benchmark_plan(prob, profile::Union{NonstiffSDE, StiffSDE}; kwargs...)
     throw(
         ArgumentError(
             lazy"$(nameof(typeof(profile))) requires an `AbstractRODEProblem` (e.g. `SDEProblem`) or `AbstractEnsembleProblem`, got `$(typeof(prob))`."
@@ -394,7 +394,7 @@ function _snapshot_sde_profile(profile::P) where {P <: Union{NonstiffSDE, StiffS
     return P(vals...)
 end
 
-function benchmark_plan(
+function SciMLBenchmarkTools.benchmark_plan(
         prob::Union{AbstractRODEProblem, AbstractEnsembleProblem},
         profile::Union{NonstiffSDE, StiffSDE};
         reference = nothing,
@@ -467,14 +467,14 @@ function benchmark_plan(
     noise_type = _resolve_sde_noise_type(prob, profile)
 
     candidates = AlgorithmSpec[]
-    domain = _profile_domain(profile)
-    raw = catalog_specs(cat; domain, coverage = profile.coverage, external = profile.external, noise_type)
+    domain = SciMLBenchmarkTools._profile_domain(profile)
+    raw = catalog_specs(cat; domain, coverage = profile.coverage, external = profile.external, internal_providers = (:ordinarydiffeq, :stochasticdiffeq), noise_type)
     append!(candidates, raw)
     if profile isa StiffSDE && profile.include_explicit
         seen_ids = Set(s.id for s in raw)
         for spec in catalog_specs(
                 cat; domain = :nonstiff, coverage = profile.coverage,
-                external = profile.external, noise_type,
+                external = profile.external, internal_providers = (:ordinarydiffeq, :stochasticdiffeq), noise_type,
             )
             spec.id in seen_ids && continue
             push!(seen_ids, spec.id)
@@ -638,7 +638,8 @@ function benchmark_plan(
 
     plot_plan = _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking)
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
-    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget)
+    extra_meta = _de_fingerprint_extra_meta(profile, false)
+    fingerprint = _plan_fingerprint(String(problem_name), profile, ctx, lanes, budget; extra_meta = extra_meta)
     return BenchmarkPlan(
         String(problem_name),
         prob,
@@ -651,4 +652,12 @@ function benchmark_plan(
         budget,
         fingerprint,
     )
+end
+
+function SciMLBenchmarkTools.benchmark_context(
+        prob::Union{SciMLBase.AbstractDEProblem, SciMLBase.AbstractEnsembleProblem},
+        profile::Union{NonstiffSDE, StiffSDE};
+        kwargs...,
+    )
+    return _de_benchmark_context(prob, profile; kwargs...)
 end
