@@ -287,6 +287,8 @@ OrdinaryDiffEqNonlinearSolve.markfirststage!
 OrdinaryDiffEqNonlinearSolve.refactorize_next_solve!
 OrdinaryDiffEqNonlinearSolve.du_alias_or_new
 OrdinaryDiffEqNonlinearSolve.can_smooth_est
+OrdinaryDiffEqNonlinearSolve.solve_state_error!
+OrdinaryDiffEqNonlinearSolve.get_W_γdt
 OrdinaryDiffEqNonlinearSolve.stage_predictor
 OrdinaryDiffEqNonlinearSolve.compute_step!
 OrdinaryDiffEqNonlinearSolve.initial_η
@@ -401,6 +403,8 @@ OrdinaryDiffEqCore.initialize_tstops
 OrdinaryDiffEqCore.initialize_saveat
 OrdinaryDiffEqCore.initialize_d_discontinuities
 OrdinaryDiffEqCore.fix_dt_at_bounds!
+OrdinaryDiffEqCore.uses_representable_step
+OrdinaryDiffEqCore.fix_representable_dt!
 OrdinaryDiffEqCore.handle_tstop!
 ```
 
