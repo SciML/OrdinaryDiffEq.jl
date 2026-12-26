@@ -306,11 +306,12 @@ its underlying numeric type.
 end
 
 """
-    _singular_retry_overflows(dt, cache) -> Bool
+    _singular_retry_overflows(dt, cache[, f]) -> Bool
 
 Check whether the proposed retry would overflow the time coefficients in an
 implicit solve. Solver caches can specialize this for the scales used to form
-the iteration matrix and evaluate the stages.
+the iteration matrix and evaluate the stages. The optional ODE function gives
+access to the mass matrix.
 """
 function _singular_retry_overflows(dt, cache)
     if hasfield(typeof(cache), :nlsolver) && cache.nlsolver isa AbstractNLSolver
@@ -322,6 +323,8 @@ function _singular_retry_overflows(dt, cache)
     return _step_reciprocal_overflows(dt)
 end
 
+_singular_retry_overflows(dt, cache, f) = _singular_retry_overflows(dt, cache)
+
 function _singular_retry_cannot_advance(integrator)
     (; dt, cache) = integrator
     dt_val = constvalue(dt)
@@ -329,7 +332,7 @@ function _singular_retry_cannot_advance(integrator)
     # A proposal that rounds to the current time can still let the controller grow the step.
     iszero(dt_val) && return true
     active_cache = unwrap_cache(integrator, cache isa CompositeCache && cache.current == 2)
-    return _singular_retry_overflows(dt_val, active_cache)
+    return _singular_retry_overflows(dt_val, active_cache, integrator.f)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)
