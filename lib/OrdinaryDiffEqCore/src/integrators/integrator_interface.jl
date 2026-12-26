@@ -361,13 +361,32 @@ end
 
 function resize!(integrator::ODEIntegrator, i::Int)
     (; cache) = integrator
+    grown = i - length(integrator.u)
 
     foreach_unique_state_buffer(c -> resize!(c, i), integrator)
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
-    return resize_non_user_cache!(integrator, cache, i)
+    resize_non_user_cache!(integrator, cache, i)
+    grown > 0 && clear_grown_history!(integrator, grown)
+    return nothing
 end
+
+# Error estimates read the previous states, and `resize!` leaves the new entries of those
+# undefined.
+function clear_grown_history!(integrator, grown)
+    (; u, uprev, uprev2, cache) = integrator
+    eltype(u) <: Number || return nothing
+    r = (lastindex(u) - grown + 1):lastindex(u)
+    for v in (uprev, uprev2)
+        # A solver that does not read the previous state can share its array with `u`.
+        v === u || (v[r] .= zero(eltype(v)))
+    end
+    # An out-of-place cache holds earlier states themselves, which `resize!` does not touch.
+    is_constant_cache(cache) || set_added_step_history!(cache, r, zero(eltype(u)))
+    return nothing
+end
+
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
 function resize!(integrator::ODEIntegrator, i::NTuple{N, Int}) where {N}
     (; cache) = integrator

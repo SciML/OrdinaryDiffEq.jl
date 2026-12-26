@@ -1,5 +1,9 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqFunctionMap: FunctionMap
+using OrdinaryDiffEqLowStorageRK: CarpenterKennedy2N54
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
+using NonlinearSolve: NewtonRaphson
 using PreallocationTools: get_tmp
 using LinearAlgebra: I
 using SciMLOperators: FunctionOperator
@@ -459,5 +463,99 @@ end
         solve!(integ)
         @test integ.sol.retcode == ReturnCode.Success
         @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))][1:n] rtol = 1.0e-5
+    end
+end
+
+@testset "grown step history does not keep old memory" begin
+    decay!(du, u, p, t) = (du .= -u; nothing)
+    # Only `Trapezoid` has an `uprev3`.
+    history(integ) = filter(!isnothing, (integ.uprev, integ.uprev2, integ.cache.uprev3))
+
+    # A `Vector` that shrinks and grows again gets its old entries back.
+    function grow(alg, leftover)
+        t_grown = Ref(NaN)
+        affect! = function (integ)
+            t_grown[] = integ.t
+            resize!(integ, 3)
+            foreach(v -> v[3] = leftover, history(integ))
+            resize!(integ, 2)
+            resize!(integ, 3)
+            @test all(v -> length(v) == 3 && iszero(v[3]), history(integ))
+            integ.u[3] = 1.0
+        end
+        callback = DiscreteCallback((u, t, integ) -> isnan(t_grown[]) && t >= 0.5, affect!)
+        prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+        sol = solve(prob, alg; callback, reltol = 1.0e-6, abstol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ [exp(-1), 2exp(-1), exp(t_grown[] - 1)] rtol = 1.0e-2
+        return sol.u[end]
+    end
+
+    nlsolves = (NLNewton(), NonlinearSolveAlg(NewtonRaphson()))
+    @testset "$(nameof(A)), $(nameof(typeof(nlsolve)))" for A in (ImplicitEuler, Trapezoid),
+            nlsolve in nlsolves
+
+        @test grow(A(; nlsolve), 1.0e77) == grow(A(; nlsolve), NaN)
+    end
+end
+
+@testset "resize! keeps a state that is its own history" begin
+    # Without dense output this solver uses one array for `u` and `uprev`.
+    integ = init(
+        ODEProblem(f, [3.0, 4.0, 5.0], (0.0, 1.0)), CarpenterKennedy2N54();
+        dt = 0.125, save_everystep = false, calck = false
+    )
+    @test integ.uprev === integ.u
+    resize!(integ, 2)
+    resize!(integ, 3)
+    @test integ.u == [3.0, 4.0, 5.0]
+end
+
+# On Julia 1.10, `zero` of a `Vector{Vector{Float64}}` throws, so the outer type defines its own.
+struct Blocks <: AbstractVector{Vector{Float64}}
+    data::Vector{Vector{Float64}}
+end
+Base.size(u::Blocks) = size(u.data)
+Base.getindex(u::Blocks, i::Int) = u.data[i]
+Base.setindex!(u::Blocks, x, i::Int) = (u.data[i] = x)
+Base.similar(::Blocks, ::Type{Vector{Float64}}, dims::Dims{1}) =
+    Blocks(Vector{Vector{Float64}}(undef, dims))
+Base.zero(u::Blocks) = Blocks(map(zero, u.data))
+Base.resize!(u::Blocks, n::Integer) = (resize!(u.data, n); u)
+
+@testset "resize! with a state of vectors" begin
+    ones!(du, u, p, t) = (foreach(j -> du[j] = ones(length(u[j])), eachindex(u)); nothing)
+    integ = init(
+        ODEProblem(ones!, Blocks([[1.0, 2.0], [3.0, 4.0]]), (0.0, 1.0)), Euler();
+        dt = 0.125, save_everystep = false, internalnorm = (x, t) -> maximum(maximum, x)
+    )
+    step!(integ)
+    resize!(integ, 3)
+    for c in SciMLBase.full_cache(integ)
+        c isa Blocks && !isassigned(c.data, 3) && (c[3] = zeros(3))
+    end
+    integ.u[3] = [5.0, 6.0, 7.0]
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u == [[2.0, 3.0], [4.0, 5.0], [5.875, 6.875, 7.875]]
+end
+
+@enum Health healthy infected recovered
+
+@testset "resize! with an enum state" begin
+    heal!(unew, u, p, t) = (unew .= ifelse.(u .== infected, recovered, u); nothing)
+    alg = FunctionMap()
+    @testset "$(nameof(typeof(a)))" for a in
+        (alg, CompositeAlgorithm((alg, alg), _ -> 1), CompositeAlgorithm(ntuple(_ -> alg, 6), _ -> 1))
+
+        integ = init(DiscreteProblem(heal!, [healthy, infected], (0, 3)), a; dt = 1)
+        step!(integ)
+        resize!(integ, 3)
+        integ.u[3] = infected
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u == [healthy, recovered, recovered]
     end
 end
