@@ -2657,43 +2657,50 @@ end
 
     # H_i^(k), stages
     # H11 = uprev
-    for k in 1:m
-        if is_diagonal_noise(integrator.sol.prob)
-            fill!(tmpg, zero(eltype(integrator.u)))
-            tmpg[k] = g1[k]
-            @.. H12[k] = uprev + a121 * k1 * dt + b121 * tmpg * xi
-            @.. H13[k] = uprev + a131 * k1 * dt + b131 * tmpg * xi
-            for l in 1:m
-                if l != k
-                    fill!(tmpg, zero(eltype(integrator.u)))
-                    tmpg[l] = g1[l]
-                    WikJ = W2Ito_I2(_dW, xi, _dZ[2], k, l)
-                    @.. H12[k] = H12[k] + b221 * tmpg * WikJ
+    if W.dW isa Number
+        @.. H12[1] = uprev + a121 * k1 * dt + b121 * g1 * xi
+        @.. H13[1] = uprev + a131 * k1 * dt + b131 * g1 * xi
+        integrator.f.g(g2, H12[1], p, t)
+        integrator.f.g(g3, H13[1], p, t)
+    else
+        for k in 1:m
+            if is_diagonal_noise(integrator.sol.prob)
+                fill!(tmpg, zero(eltype(integrator.u)))
+                tmpg[k] = g1[k]
+                @.. H12[k] = uprev + a121 * k1 * dt + b121 * tmpg * xi
+                @.. H13[k] = uprev + a131 * k1 * dt + b131 * tmpg * xi
+                for l in 1:m
+                    if l != k
+                        fill!(tmpg, zero(eltype(integrator.u)))
+                        tmpg[l] = g1[l]
+                        WikJ = W2Ito_I2(_dW, xi, _dZ[2], k, l)
+                        @.. H12[k] = H12[k] + b221 * tmpg * WikJ
+                    end
                 end
-            end
-            integrator.f.g(tmpg, H12[k], p, t)
-            g2[k] = tmpg[k]
-            integrator.f.g(tmpg, H13[k], p, t)
-            g3[k] = tmpg[k]
-        else
-            g1k = @view g1[:, k]
-            @.. H12[k] = uprev + a121 * k1 * dt + b121 * g1k * xi
-            @.. H13[k] = uprev + a131 * k1 * dt + b131 * g1k * xi
-            for l in 1:m
-                if l != k
-                    WikJ = W2Ito_I2(_dW, xi, _dZ[2], k, l)
-                    g1l = @view g1[:, l]
-                    @.. H12[k] = H12[k] + b221 * g1l * WikJ
+                integrator.f.g(tmpg, H12[k], p, t)
+                g2[k] = tmpg[k]
+                integrator.f.g(tmpg, H13[k], p, t)
+                g3[k] = tmpg[k]
+            else
+                g1k = @view g1[:, k]
+                @.. H12[k] = uprev + a121 * k1 * dt + b121 * g1k * xi
+                @.. H13[k] = uprev + a131 * k1 * dt + b131 * g1k * xi
+                for l in 1:m
+                    if l != k
+                        WikJ = W2Ito_I2(_dW, xi, _dZ[2], k, l)
+                        g1l = @view g1[:, l]
+                        @.. H12[k] = H12[k] + b221 * g1l * WikJ
+                    end
                 end
+                integrator.f.g(tmpg, H12[k], p, t)
+                tmpgk = @view tmpg[:, k]
+                g2k = @view g2[:, k]
+                copyto!(g2k, tmpgk)
+                integrator.f.g(tmpg, H13[k], p, t)
+                tmpgk = @view tmpg[:, k]
+                g3k = @view g3[:, k]
+                copyto!(g3k, tmpgk)
             end
-            integrator.f.g(tmpg, H12[k], p, t)
-            tmpgk = @view tmpg[:, k]
-            g2k = @view g2[:, k]
-            copyto!(g2k, tmpgk)
-            integrator.f.g(tmpg, H13[k], p, t)
-            tmpgk = @view tmpg[:, k]
-            g3k = @view g3[:, k]
-            copyto!(g3k, tmpgk)
         end
     end
 

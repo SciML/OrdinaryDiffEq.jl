@@ -276,11 +276,11 @@ end
 ####################################################################
 
 const _CHEB_NODES = ntuple(
-    n -> ntuple(j -> (1 + cospi((2j - 1) / (2n))) / 2, n), 6
+    n -> ntuple(j -> j <= n ? (1 + cospi((2j - 1) / (2n))) / 2 : 0.0, 6), 6
 )
 
 const _BARY_WEIGHTS = ntuple(
-    n -> ntuple(j -> (-1)^(j - 1) * sinpi((2j - 1) / (2n)), n), 6
+    n -> ntuple(j -> j <= n ? (-1)^(j - 1) * sinpi((2j - 1) / (2n)) : 0.0, 6), 6
 )
 
 # Evaluate Lagrange basis L_j(xi) for *actual* (variable) theta nodes.

@@ -26,8 +26,9 @@ function SciMLBase.__init(
         save_discretes = true,
         callback = nothing,
         dense = save_everystep && isempty(saveat),
-        calck = (callback !== nothing && !isempty(callback)) || # Empty callback
-            dense, # and no dense output
+        # The history function interpolates the current and past steps, so the
+        # interpolation data must be computed even when no dense output is saved.
+        calck = true,
         seed = UInt64(0),
         dt = zero(eltype(prob.tspan)),
         dtmin = DiffEqBase.prob2dtmin(prob; use_end_time = false),
@@ -112,7 +113,9 @@ function SciMLBase.__init(
                     auto.stiffalgfirst,
                     auto.switch_max
                 )
-            )
+            );
+            constrained = isconstrained(alg),
+            fpsolve = alg.fpsolve
         )
     end
 
@@ -153,8 +156,8 @@ function SciMLBase.__init(
     # Allow positive dtmax, but auto-convert
     dtmax > zero(dtmax) && tdir < zero(tdir) && (dtmax *= tdir)
 
-    # no fixed-point iterations for constrained algorithms,
-    # and thus `dtmax` should match minimal lag
+    # constrained algorithms take steps no longer than the minimal lag
+    fixed_step_lag = zero(tType)
     if isconstrained(alg) && has_constant_lags(prob)
         min_lag = minimum(abs, Iterators.filter(!iszero, constant_lags); init = abs(dtmax))
         old_dtmax = abs(dtmax)
@@ -164,6 +167,22 @@ function SciMLBase.__init(
                 lazy"Constrained algorithm: limiting dtmax from $old_dtmax to $min_lag (minimum lag)",
                 verbose_spec, :constrained_step
             )
+        end
+
+        # fixed steps are taken from `dt` and are not limited by `dtmax`,
+        # and without `dt` they run from one tstop to the next
+        nonzero_lags = Iterators.filter(!iszero, constant_lags)
+        if !adaptive && !isempty(nonzero_lags)
+            old_dt = abs(dt)
+            dt_lag = minimum(abs, nonzero_lags)
+            fixed_step_lag = tType(dt_lag)
+            if iszero(old_dt) || dt_lag < old_dt
+                dt = tdir * dt_lag
+                @SciMLMessage(
+                    lazy"Constrained algorithm: setting dt from $old_dt to $dt_lag (minimum lag)",
+                    verbose_spec, :constrained_step
+                )
+            end
         end
     end
 
@@ -187,6 +206,11 @@ function SciMLBase.__init(
     else
         nothing
     end
+
+    # MethodOfSteps always maintains a dense history interpolant and copies `integrator.k`
+    # into it on every accepted step; solvers such as Rosenbrock and DP5 skip updating `k`
+    # when `opts.calck == false`. `opts.dense` still controls whether `sol.k` is stored.
+    calck = true
 
     # get states (possibly different from the ODE integrator!)
     u, uprev,
@@ -213,7 +237,7 @@ function SciMLBase.__init(
     history = build_history_function(
         prob, alg, rate_prototype, reltol_internal,
         differential_vars;
-        dt, dtmin, calck = false,
+        dt, dtmin, calck = true,
         adaptive, internalnorm
     )
     f_with_history = if is_stochastic
@@ -447,7 +471,13 @@ function SciMLBase.__init(
         typeof(internalnorm(u, t0))
     end
 
-    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(alg.alg, cache, controller, EEstT)
+    disco_probs = OrdinaryDiffEqCore._disco_problems(
+        callback_set, tType, u, tType(dt), uprev, k, cache, nothing, differential_vars,
+        f_with_history, t0, p
+    )
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, disco_probs
+    )
 
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and
@@ -535,6 +565,7 @@ function SciMLBase.__init(
         just_hit_tstop,
         next_step_tstop,
         tstop_target,
+        fixed_step_lag,
         do_error_check,
         event_last_time,
         vector_event_last_time,
@@ -575,6 +606,9 @@ function SciMLBase.__init(
         OrdinaryDiffEqCore.modify_dt_for_tstops!(integrator)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
         integrator.W.dt = integrator.dt
+        if initialize_integrator && !iszero(integrator.fixed_step_lag)
+            _setup_sdde_noise!(integrator.W, integrator.u, integrator.p)
+        end
     end
 
     # Starting-time discontinuity handling: mirrors OrdinaryDiffEqCore's __init.
