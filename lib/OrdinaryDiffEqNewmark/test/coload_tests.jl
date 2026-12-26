@@ -22,7 +22,7 @@ f2_oop(v, u, p, t) = v
         NewmarkBeta(),
         GeneralizedAlpha(rho_inf = 0.9),
         GeneralizedAlpha(alpha_hht = -0.1),
-        GeneralizedAlpha(0.1, 0.2, 0.25, 0.6),
+        GeneralizedAlpha(0.1, 0.2, 0.3, 0.6),
     )
     for prob in (prob_iip, prob_oop), alg in algs
         sol = solve(prob, alg, dt = 0.1)
