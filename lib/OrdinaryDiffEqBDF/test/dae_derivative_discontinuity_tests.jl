@@ -108,3 +108,27 @@ step!(int4)
     step!(int7)  # fires again on next accept → +1 more, not +2 from loopheader
     @test counter3.count[] == count_before_fire + 2
 end
+
+# The first step after an event has to restart at first order. It used to take the order from
+# before the event; once the solution was below the tolerance that step was accepted with a NaN
+# error estimate and the solve stopped with `DtNaN`.
+@testset "DFBDF event below the tolerance, inplace = $inplace" for inplace in (true, false)
+    decay!(res, du, u, p, t) = (res[1] = du[1] + u[1]; res[2] = u[2] - u[1]; nothing)
+    decay(du, u, p, t) = [du[1] + u[1], u[2] - u[1]]
+    decay_prob = DAEProblem{inplace}(
+        inplace ? decay! : decay, [-1.0, -1.0], [1.0, 1.0], (0.0, 100.0);
+        differential_vars = [true, false]
+    )
+    for event_time in 10.0:10.0:90.0
+        event = DiscreteCallback(
+            (u, t, integrator) -> t == event_time,
+            integrator -> derivative_discontinuity!(integrator, true)
+        )
+        sol = solve(
+            decay_prob, DFBDF(); abstol = 1.0e-3, reltol = 1.0e-3, callback = event,
+            tstops = [event_time], initializealg = BrownFullBasicInit()
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ [0.0, 0.0] atol = 1.0e-3
+    end
+end
