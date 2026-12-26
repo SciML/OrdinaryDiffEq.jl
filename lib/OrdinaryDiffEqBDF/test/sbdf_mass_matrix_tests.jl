@@ -40,4 +40,11 @@ using SciMLBase: SplitFunction, SplitODEProblem, successful_retcode
         @test successful_retcode(sol)
         @test sol.u[end] ≈ exact2 atol = 1.0e-6
     end
+
+    @testset "non-diagonal mass matrix, inplace=$inplace" for inplace in (true, false)
+        f1f, f2f = inplace ? (f1a!, f2a!) : (f1a, f2a)
+        f = SplitFunction{inplace}(f1f, f2f; mass_matrix = [2.0 1.0; 1.0 3.0])
+        prob = SplitODEProblem(f, u0, (0.0, 1.0))
+        @test_throws ArgumentError init(prob, SBDF2(); dt = 1.0e-4, adaptive = false)
+    end
 end

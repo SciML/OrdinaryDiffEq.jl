@@ -11,9 +11,6 @@ alg_order(alg::MEBDF2) = 2
 alg_order(alg::FBDF) = 1 #dummy value
 
 issplit(alg::SBDF) = true
-# Explicit SBDF history is added as `dt M⁻¹ f2`. That inverse is elementwise, so
-# a dense mass matrix is rejected rather than inverted incorrectly.
-only_diagonal_mass_matrix(alg::SBDF) = true
 
 qsteady_min_default(alg::FBDF) = 9 // 10
 
