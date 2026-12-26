@@ -469,8 +469,11 @@ function _fbdf_max_growth(integrator, cache)
 end
 
 # Whether the first step after a (re)start gets the h² y″ estimate `_fbdf_first_step_terkp1(!)`.
+# The estimate projects only the algebraic unknowns, so it needs constraint rows and unknowns
+# that coincide; otherwise the start stays inconsistent and the estimate rejects every step.
 _fbdf_has_first_step_estimate(integrator, cache::FBDFCache) =
-    integrator.f.mass_matrix === I || isnewton(cache.nlsolver)
+    integrator.f.mass_matrix === I ||
+    (isnewton(cache.nlsolver) && all(cache.alg_masks[1] .== cache.alg_masks[2]))
 _fbdf_has_first_step_estimate(integrator, cache::FBDFConstantCache) =
     integrator.f.mass_matrix === I
 _fbdf_use_first_step_estimate(integrator, cache) =

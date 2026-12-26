@@ -585,3 +585,25 @@ end
         end
     end
 end
+
+@testset "FBDF with a nonseparated mass matrix starts from an inconsistent state" begin
+    # The second row is a constraint 0 = u2 - 2u1, and no column of M is zero, so the
+    # start is not projected. The differential part u1 + u2/4 is 1 at the start, and
+    # the consistent state is (2/3, 4/3) with u1 + u2/4 = 1, so the exact endpoint is below.
+    M = [1.0 0.25; 0.0 0.0]
+    f!(du, u, p, t) = (du[1] = u[2]; du[2] = u[2] - 2u[1]; nothing)
+    f(u, p, t) = [u[2], u[2] - 2u[1]]
+    exact = (2 / 3) * exp(4 / 3) .* [1.0, 2.0]
+    for prob in (
+            ODEProblem(ODEFunction(f!; mass_matrix = M), [1.0, 0.0], (1000.0, 1001.0)),
+            ODEProblem(ODEFunction(f; mass_matrix = M), [1.0, 0.0], (1000.0, 1001.0)),
+        )
+        sol = solve(
+            prob, FBDF(); initializealg = SciMLBase.NoInit(),
+            abstol = 1.0e-10, reltol = 1.0e-10
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1001.0
+        @test sol.u[end] ≈ exact rtol = 1.0e-6
+    end
+end
