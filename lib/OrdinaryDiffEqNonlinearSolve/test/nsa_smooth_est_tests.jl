@@ -99,10 +99,10 @@ end
 # With the current Jacobian Newton can reach a root with a negative second component, which the
 # smoothed estimate of `TRBDF2` does not see. The plain estimate rejects it.
 @testset "GMRES out of place, $name, $(typeof(u0))" for u0 in ([1.0, 0.0, 0.0], SVector(1.0, 0.0, 0.0)),
-    (name, linsolve, inner) in (
-        ("outer", KrylovJL_GMRES(), NewtonRaphson()),
-        ("inner", nothing, NewtonRaphson(linsolve = KrylovJL_GMRES())),
-    )
+        (name, linsolve, inner) in (
+            ("outer", KrylovJL_GMRES(), NewtonRaphson()),
+            ("inner", nothing, NewtonRaphson(linsolve = KrylovJL_GMRES())),
+        )
 
     function rober(u, p, t)
         a, b, c = 0.04u[1], 1.0e4 * u[2] * u[3], 3.0e7 * u[2]^2
