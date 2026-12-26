@@ -152,9 +152,10 @@ Slow configurations can be capped with `timeout` (seconds per tolerance): a solv
 never interrupted, but once one exceeds the budget its repeated timing runs are skipped
 and the point is recorded as `NaN`, which the plot recipe drops.
 
-## v4.0.0 Breaking Changes
+## v5.0.0 Breaking Changes
 
-In `DiffEqDevTools` v4.0.0, the shared cross-domain benchmarking core moved to
+In `DiffEqDevTools` v5.0.0 (`v4.0.0` was previously yanked in General, so this breaking
+release jumps to `v5.0.0`), the shared cross-domain benchmarking core moved to
 [SciMLBenchmarkTools.jl](https://docs.sciml.ai/SciMLBenchmarkTools/stable/) (`>= 1.2`)
 and is re-exported from `DiffEqDevTools`. Key breaking changes compared to v3.x:
 
