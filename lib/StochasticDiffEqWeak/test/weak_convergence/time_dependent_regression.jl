@@ -41,3 +41,91 @@ end
         end
     end
 end
+
+f_additive_time(u, p, t) = [0.1 * u[1] + sin(t), -0.05 * u[2] + cos(t)]
+
+function g_additive_time(u, p, t)
+    return [
+        0.2 + 0.1 * t 0.05 + 0.02 * t
+        0.03 - 0.02 * t 0.1 - 0.05 * t
+    ]
+end
+
+f_additive_augmented(u, p, t) = [0.1 * u[1] + sin(u[3]), -0.05 * u[2] + cos(u[3]), 1.0]
+
+function g_additive_augmented(u, p, t)
+    return [
+        0.2 + 0.1 * u[3] 0.05 + 0.02 * u[3]
+        0.03 - 0.02 * u[3] 0.1 - 0.05 * u[3]
+        0.0 0.0
+    ]
+end
+
+function f_additive_time!(du, u, p, t)
+    du[1] = 0.1 * u[1] + sin(t)
+    du[2] = -0.05 * u[2] + cos(t)
+    return nothing
+end
+
+function g_additive_time!(du, u, p, t)
+    du[1, 1] = 0.2 + 0.1 * t
+    du[1, 2] = 0.05 + 0.02 * t
+    du[2, 1] = 0.03 - 0.02 * t
+    du[2, 2] = 0.1 - 0.05 * t
+    return nothing
+end
+
+function f_additive_augmented!(du, u, p, t)
+    du[1] = 0.1 * u[1] + sin(u[3])
+    du[2] = -0.05 * u[2] + cos(u[3])
+    du[3] = 1.0
+    return nothing
+end
+
+function g_additive_augmented!(du, u, p, t)
+    du[1, 1] = 0.2 + 0.1 * u[3]
+    du[1, 2] = 0.05 + 0.02 * u[3]
+    du[2, 1] = 0.03 - 0.02 * u[3]
+    du[2, 2] = 0.1 - 0.05 * u[3]
+    du[3, 1] = 0.0
+    du[3, 2] = 0.0
+    return nothing
+end
+
+function autonomous_augmentation_error(f, g, fa, ga, alg)
+    prob = remake(
+        SDEProblem(f, g, [1.0, 0.5], (0.0, 0.2); noise_rate_prototype = zeros(2, 2)),
+        seed = 123,
+    )
+    proba = remake(
+        SDEProblem(fa, ga, [1.0, 0.5, 0.0], (0.0, 0.2); noise_rate_prototype = zeros(3, 2)),
+        seed = 123,
+    )
+    sol = solve(prob, alg; dt = 0.01, adaptive = false)
+    sola = solve(proba, alg; dt = 0.01, adaptive = false)
+    state_error = maximum(abs, sol.u[end][1:2] - sola.u[end][1:2])
+    time_error = abs(sola.u[end][3] - 0.2)
+    return state_error, time_error
+end
+
+@testset "time-dependent coefficients match the autonomous augmentation" begin
+    for alg in (NON(), NON2(), COM(), PL1WM(), PL1WMA(), W2Ito1())
+        algname = nameof(typeof(alg))
+        @testset "$algname out-of-place" begin
+            state_error, time_error = autonomous_augmentation_error(
+                f_additive_time, g_additive_time,
+                f_additive_augmented, g_additive_augmented, alg,
+            )
+            @test state_error < 1.0e-12
+            @test time_error < 1.0e-12
+        end
+        @testset "$algname in-place" begin
+            state_error, time_error = autonomous_augmentation_error(
+                f_additive_time!, g_additive_time!,
+                f_additive_augmented!, g_additive_augmented!, alg,
+            )
+            @test state_error < 1.0e-12
+            @test time_error < 1.0e-12
+        end
+    end
+end
