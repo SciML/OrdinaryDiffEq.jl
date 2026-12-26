@@ -371,7 +371,7 @@ function stage_unsolved(nlcache, γΔt)
     fu = get_fu(nlcache)
     u = get_u(nlcache)
     resid = abs(γΔt) * maxabs(fu)
-    scale = max(maxabs(u .+ γΔt .* fu), maxabs(u))
+    scale = max(maxabs_axpy(γΔt, u, fu), maxabs(u))
     return !(isfinite(resid) && resid <= roundoff_level(typeof(resid)) * scale)
 end
 
@@ -383,6 +383,18 @@ end
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
+function maxabs_axpy(a, x, y)
+    # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
+    ArrayInterface.fast_scalar_indexing(x) ||
+        return mapreduce((xi, yi) -> abs(xi + a * yi), max, x, y)
+    m = abs(a * zero(eltype(y)) + zero(eltype(x)))
+    for (xi, yi) in zip(x, y)
+        m = max(m, abs(xi + a * yi))
+    end
+    return m
+end
+maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
+
 """
     residual_within_tolerance(nlsolver, integrator, ustep, γΔt) -> Bool
 
@@ -393,9 +405,12 @@ all of them would let a large component hide an unsolved small one.
 function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
     (; uprev, t, opts) = integrator
     nlcache = nlsolver.cache.cache
+    u = get_u(nlcache)
+    fu = get_fu(nlcache)
+    ArrayInterface.fast_scalar_indexing(u) || return !stage_unsolved(nlcache, γΔt)
     return all(
         component_within_tolerance.(
-            get_u(nlcache), get_fu(nlcache), γΔt, uprev, ustep,
+            u, fu, γΔt, uprev, ustep,
             nlsolver.κ, opts.abstol, opts.reltol, opts.internalnorm, t
         )
     )
@@ -466,9 +481,12 @@ function stalled_inner_step(nlsolver, integrator, ustep, ndisp, nz, fnorm_prev, 
     ndisp > roundoff_level(typeof(ndisp)) * nz && return false
     iszero(ndisp) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     nlcache = nlsolver.cache.cache
+    return !residual_dropped(nlcache, fnorm_prev) && stage_unsolved(nlcache, γΔt)
+end
+
+function residual_dropped(nlcache, fnorm_prev)
     sync_inner_residual!(nlcache)
-    maxabs(get_fu(nlcache)) < fnorm_prev && return false
-    return stage_unsolved(nlcache, γΔt)
+    return maxabs(get_fu(nlcache)) < fnorm_prev
 end
 
 # Scale that carries the inner residual into the units of `z`: the stage equation is
@@ -535,7 +553,9 @@ end
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
         if integrator.f isa DAEFunction
-            nlp_params = (tmp, α, tstep, invγdt, p, dt, uprev, integrator.f)
+            nlp_params = (
+                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
+            )
         else
             nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
         end
@@ -558,7 +578,7 @@ end
             return convert(eltype(z), Inf)
         end
         sync_inner_residual!(nlcache)
-        fnorm_prev = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         set_inner_linear_reltol!(nlcache, integrator)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
@@ -578,7 +598,7 @@ end
         end
         active_u = get_u(nlcache)
         cache.stalled = stalled_inner_step(
-            nlsolver, integrator, ustep, maxabs(z .- active_u), maxabs(z), fnorm_prev, γΔt
+            nlsolver, integrator, ustep, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
         )
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
@@ -611,7 +631,6 @@ end
     nlstep_data = get_nlstep_data(integrator.f)
     nlcache = nlsolver.cache.cache
     innersol = nothing
-    fnorm_prev = nothing
     γΔt = nothing
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
@@ -641,7 +660,7 @@ end
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
-        fnorm_prev = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         if cache.W isa WOperator
             update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
@@ -724,7 +743,7 @@ end
         if !(nlcache isa NonlinearSolveNoInitCache)
             cache.stalled = stalled_inner_step(
                 nlsolver, integrator, ustep, maxabs(atmp), maxabs(z),
-                something(fnorm_prev), something(γΔt)
+                cache.fnorm_prev, something(γΔt)
             )
         end
         calculate_residuals!(

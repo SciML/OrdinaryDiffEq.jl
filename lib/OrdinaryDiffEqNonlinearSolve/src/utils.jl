@@ -512,10 +512,12 @@ end
 
 function reuse_jac_kwargs(W, assemble)
     assemble || return (; jac_prototype = W)
-    Z = similar(concretize(W))
-    fill!(Z, 0)
-    return (; jac = WReuseJac(Ref(W)), jac_prototype = Z)
+    return (; jac = WReuseJac(Ref(W)), jac_prototype = zero_stored!(similar(concretize(W))))
 end
+
+# cuSPARSE matrices have no `fill!`, so a sparse matrix is zeroed through its stored values
+zero_stored!(A) = fill!(A, false)
+zero_stored!(A::AbstractSparseMatrix) = (nonzeros(A) .= false; A)
 
 """
     is_split_W(W) -> Bool
@@ -1073,7 +1075,8 @@ function build_nlsolver(
                 true, true, true, zero(tstep),
                 # a split `W` absorbs a new `γΔt` in O(n²), so it takes every one
                 is_split_W(W) ? zero(tType) : tType(nlalg.new_W_dt_cutoff), t,
-                false, precondition, postcondition, false, nothing
+                false, real(zero(eltype(u))) * invγdt, precondition, postcondition, false,
+                nothing
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1109,13 +1112,7 @@ function build_nlsolver(
 
             # Build separated DAE Jacobian cache if applicable
             if isdae
-                # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
-                J_du = similar(J)
-                if J_du isa AbstractSparseMatrix
-                    nonzeros(J_du) .= false
-                else
-                    fill!(J_du, false)
-                end
+                J_du = zero_stored!(similar(J))
                 if separated === nothing
                     # User provides Jacobian(s) — no wrappers, but still need J_du storage
                     dae_jacobians = DAEJacobiansCache(
@@ -1181,6 +1178,20 @@ end
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
+end
+
+# `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
+@noinline function oop_stage_cache(
+        cache, prob, J, W, uf, linsolve, tstep, t, invγdt, new_W_dt_cutoff,
+        precondition, postcondition, autodiff
+    )
+    return NonlinearSolveCache(
+        nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
+        nothing, nothing, nothing, nothing, linsolve,
+        true, true, true, zero(tstep), new_W_dt_cutoff, t,
+        false, real(zero(eltype(prob.u0))) * invγdt, precondition,
+        postcondition, false, autodiff
+    )
 end
 
 function build_nlsolver(
@@ -1320,13 +1331,10 @@ function build_nlsolver(
             # NonlinearSolve replaces a backend that cannot differentiate this problem.
             autodiff = use_w_reuse && nlalg.alg.autodiff !== nothing ?
                 NonlinearSolveBase.select_jacobian_autodiff(prob, nlalg.alg.autodiff) : nothing
-            nlcache = NonlinearSolveCache(
-                nothing, tstep, nothing, nothing, invγdt, prob, cache,
-                use_w_reuse ? J : nothing, W_ref,
-                use_w_reuse ? uf : nothing,
-                nothing, nothing, nothing, nothing, est_linsolve,
-                true, true, true, zero(tstep), tType(nlalg.new_W_dt_cutoff), t,
-                false, precondition, postcondition, false, autodiff
+            nlcache = oop_stage_cache(
+                cache, prob, use_w_reuse ? J : nothing, W_ref,
+                use_w_reuse ? uf : nothing, est_linsolve, tstep, t, invγdt,
+                tType(nlalg.new_W_dt_cutoff), precondition, postcondition, autodiff
             )
         else
             # Build separated DAE Jacobian cache if applicable
