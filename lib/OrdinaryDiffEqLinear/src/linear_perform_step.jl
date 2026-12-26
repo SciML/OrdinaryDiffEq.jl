@@ -64,15 +64,15 @@ function perform_step!(integrator, cache::LieRK4Cache, repeat_step = false)
     k1 = dt * convert(AbstractMatrix, L)
 
     Y2 = exponential!(k1 / 2, exp_method, exp_cache) * uprev
-    update_coefficients!(L, Y2, p, t)
+    update_coefficients!(L, Y2, p, t + dt / 2)
     k2 = dt * convert(AbstractMatrix, L)
 
     Y3 = exponential!(k2 / 2, exp_method, exp_cache) * uprev
-    update_coefficients!(L, Y3, p, t)
+    update_coefficients!(L, Y3, p, t + dt / 2)
     k3 = dt * convert(AbstractMatrix, L)
 
     Y4 = exponential!(k3 - k1 / 2, exp_method, exp_cache) * Y2
-    update_coefficients!(L, Y4, p, t)
+    update_coefficients!(L, Y4, p, t + dt)
     k4 = dt * convert(AbstractMatrix, L)
 
     y1_2 = exponential!((3 * k1 + 2 * k2 + 2 * k3 - k4) / 12, exp_method, exp_cache) * uprev
@@ -116,16 +116,16 @@ function perform_step!(integrator, cache::RKMK4Cache, repeat_step = false)
     L = integrator.f.f
     update_coefficients!(L, uprev, p, t)
     k1 = dt * convert(AbstractMatrix, L)
-    update_coefficients!(L, exponential!(k1 / 2, exp_method, exp_cache) * uprev, p, t)
+    update_coefficients!(L, exponential!(k1 / 2, exp_method, exp_cache) * uprev, p, t + dt / 2)
     k2 = dt * convert(AbstractMatrix, L)
     update_coefficients!(
         L,
-        exponential!(k1 / 2 - (k1 * k2 - k2 * k1) / 8, exp_method, exp_cache) * uprev,
+        exponential!(k2 / 2 - (k1 * k2 - k2 * k1) / 8, exp_method, exp_cache) * uprev,
         p,
-        t
+        t + dt / 2
     )
     k3 = dt * convert(AbstractMatrix, L)
-    update_coefficients!(L, exponential!(k3, exp_method, exp_cache) * uprev, p, t)
+    update_coefficients!(L, exponential!(k3, exp_method, exp_cache) * uprev, p, t + dt)
     k4 = dt * convert(AbstractMatrix, L)
     if alg.krylov
         u .= expv(
@@ -165,7 +165,7 @@ function perform_step!(integrator, cache::RKMK2Cache, repeat_step = false)
     L = integrator.f.f
     update_coefficients!(L, uprev, p, t)
     k1 = dt * convert(AbstractMatrix, L)
-    update_coefficients!(L, exponential!(k1, exp_method, exp_cache) * uprev, p, t)
+    update_coefficients!(L, exponential!(k1, exp_method, exp_cache) * uprev, p, t + dt)
     k2 = dt * convert(AbstractMatrix, L)
     if alg.krylov
         u .= expv(
@@ -202,8 +202,8 @@ function perform_step!(integrator, cache::CG3Cache, repeat_step = false)
     v2 = exponential!((3 / 4) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v2, p, t + (3 * dt / 4))
     B = deepcopy(convert(AbstractMatrix, L))
-    v3 = exponential!((119 / 216) * dt * B, exp_method, exp_cache) *
-        exponential!((17 / 108) * dt * A, exp_method, exp_cache) * uprev
+    v3 = exponential!((17 / 108) * dt * B, exp_method, exp_cache) *
+        exponential!((119 / 216) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v3, p, t + (17 * dt / 24))
     C = convert(AbstractMatrix, L)
     u .= (
@@ -236,7 +236,7 @@ function perform_step!(integrator, cache::CG2Cache, repeat_step = false)
     L = integrator.f.f
     update_coefficients!(L, uprev, p, t)
     k1 = dt * convert(AbstractMatrix, L)
-    update_coefficients!(L, exponential!(k1, exp_method, exp_cache) * uprev, p, t)
+    update_coefficients!(L, exponential!(k1, exp_method, exp_cache) * uprev, p, t + dt)
     k2 = dt * convert(AbstractMatrix, L)
     u .= (
         exponential!((1 / 2) * (k1), exp_method, exp_cache) *
@@ -269,19 +269,19 @@ function perform_step!(integrator, cache::CG4aCache, repeat_step = false)
     v2 = exponential!((0.8177227988124852) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v2, p, t + (0.8177227988124852 * dt))
     B = deepcopy(convert(AbstractMatrix, L))
-    v3 = exponential!((0.3199876375476427) * dt * B, exp_method, exp_cache) *
-        exponential!((0.0659864263556022) * dt * A, exp_method, exp_cache) * uprev
+    v3 = exponential!((0.0659864263556022) * dt * B, exp_method, exp_cache) *
+        exponential!((0.3199876375476427) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v3, p, t + (0.3859740639032449 * dt))
     C = deepcopy(convert(AbstractMatrix, L))
-    v4 = exponential!((0.9214417194464946) * dt * C, exp_method, exp_cache) *
+    v4 = exponential!((-1.0969984448371582) * dt * C, exp_method, exp_cache) *
         exponential!((0.4997857776773573) * dt * B, exp_method, exp_cache) *
-        exponential!((-1.0969984448371582) * dt * A, exp_method, exp_cache) * uprev
+        exponential!((0.9214417194464946) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v4, p, t + (0.3242290522866937 * dt))
     D = deepcopy(convert(AbstractMatrix, L))
-    v5 = exponential!((0.3552358559023322) * dt * D, exp_method, exp_cache) *
-        exponential!((0.2390958372307326) * dt * C, exp_method, exp_cache) *
-        exponential!((1.3918565724203246) * dt * B, exp_method, exp_cache) *
-        exponential!((-1.1092979392113465) * dt * A, exp_method, exp_cache) * uprev
+    v5 = exponential!((-1.1092979392113465) * dt * D, exp_method, exp_cache) *
+        exponential!((1.3918565724203246) * dt * C, exp_method, exp_cache) *
+        exponential!((0.2390958372307326) * dt * B, exp_method, exp_cache) *
+        exponential!((0.3552358559023322) * dt * A, exp_method, exp_cache) * uprev
     update_coefficients!(L, v5, p, t + (0.8768903263420429 * dt))
     E = convert(AbstractMatrix, L)
     u .= (
