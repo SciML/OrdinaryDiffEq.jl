@@ -1,3 +1,19 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, nlsolver::NLSolver{<:Union{NLNewton, NonlinearSolveAlg}}
+        )
+        γ = SciMLBase.value(nlsolver.γ)
+        iszero(γ) && return false
+        dtgamma = γ * dt
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma) ||
+            (
+            nlsolver.method !== DIRK &&
+                OrdinaryDiffEqCore._step_reciprocal_overflows(dtgamma / SciMLBase.value(nlsolver.α))
+        )
+    end
+end
+
 ## initialize!
 
 @muladd function initialize!(
@@ -219,7 +235,7 @@ function initialize!(
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
-        if length(get_u(cache.cache)) != length(z)
+        if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
             new_prob = if cache.W !== nothing
                 # W-reuse: re-point the inner jacobian at the resized W via the same mapping
                 # used at build time. Only array sizes change, so the jac's concrete type —
@@ -257,6 +273,7 @@ function initialize!(
             end
             # re-point the estimator linsolve alias at the rebuilt inner cache
             cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
+            cache.needs_rebuild = false
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -1194,21 +1211,19 @@ end
 
 ## resize!
 
-function Base.resize!(
-        nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i::Int, alg = integrator.alg
-    )
+function Base.resize!(nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i::Int)
     resize!(nlcache.ustep, i)
     resize!(nlcache.k, i)
     resize!(nlcache.atmp, i)
     resize!(nlcache.dz, i)
     resize!(nlcache.du1, i)
 
-    resize_jac_config!(nlcache, integrator, alg)
+    resize_jac_config!(nlcache, integrator)
     resize!(nlcache.weight, i)
-    resize_dae_jacobians!(nlcache, integrator, i, alg)
+    resize_dae_jacobians!(nlcache, integrator, i)
 
     # resize J and W (or rather create new ones of appropriate size and type)
-    resize_J_W!(nlcache, integrator, i, alg)
+    resize_J_W!(nlcache, integrator, i)
 
     return nothing
 end
@@ -1220,14 +1235,14 @@ mutable struct JacConfigResizeTarget{U, C, D}
     du1::D
 end
 
-function resized_jac_config(uf, jac_config, du1, integrator, alg = integrator.alg)
+function resized_jac_config(uf, jac_config, du1, integrator)
     target = JacConfigResizeTarget(uf, jac_config, du1)
-    resize_jac_config!(target, integrator, alg)
+    resize_jac_config!(target, integrator)
     return target.jac_config
 end
 
 # `resize_J_W!` resizes `J_du`; the wrappers' fixed arguments and their configs are resized here.
-function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int, alg = integrator.alg)
+function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int)
     dae_jac = nlcache.dae_jacobians
     (dae_jac isa DAEJacobiansCache && dae_jac.uf_u !== nothing) || return nothing
     (; J_du, uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
@@ -1235,29 +1250,27 @@ function resize_dae_jacobians!(nlcache::NLNewtonCache, integrator, i::Int, alg =
     resize!(uf_du.u_fixed, i)
     nlcache.dae_jacobians = DAEJacobiansCache(
         J_du, uf_u, uf_du,
-        resized_jac_config(uf_u, jac_config_u, nlcache.du1, integrator, alg),
-        resized_jac_config(uf_du, jac_config_du, nlcache.du1, integrator, alg)
+        resized_jac_config(uf_u, jac_config_u, nlcache.du1, integrator),
+        resized_jac_config(uf_du, jac_config_du, nlcache.du1, integrator)
     )
     return nothing
 end
 
-function Base.resize!(
-        nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrator, i::Int, alg = integrator.alg
-    )
+function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrator, i::Int)
     nlcache.ustep === nothing || resize!(nlcache.ustep, i)
     nlcache.k === nothing || resize!(nlcache.k, i)
     nlcache.atmp === nothing || resize!(nlcache.atmp, i)
     nlcache.du1 === nothing || resize!(nlcache.du1, i)
     nlcache.weight === nothing || resize!(nlcache.weight, i)
     nlcache.dz === nothing || resize!(nlcache.dz, i)
-    nlcache.jac_config === nothing || resize_jac_config!(nlcache, integrator, alg)
-    nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i, alg)
+    nlcache.jac_config === nothing || resize_jac_config!(nlcache, integrator)
+    nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
-    # `nlcache.linsolve` is re-pointed by `initialize!` when it rebuilds the inner cache on the
-    # next length mismatch, before any estimator solve — nothing to rebuild here.
+    # `initialize!` rebuilds the inner cache and estimator linear solver before use.
     nlcache.W_γdt = zero(nlcache.W_γdt)
     nlcache.new_W = true
     nlcache.J_t = zero(nlcache.J_t)
+    nlcache.needs_rebuild = true
     return nothing
 end

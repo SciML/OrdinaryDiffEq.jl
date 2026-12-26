@@ -3,6 +3,7 @@ using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using PreallocationTools: get_tmp
 using LinearAlgebra: I
 using SciMLOperators: FunctionOperator
+using SparseConnectivityTracer: TracerLocalSparsityDetector
 using OrdinaryDiffEqCore: CompositeAlgorithm
 import OrdinaryDiffEqDifferentiation.DI
 
@@ -327,6 +328,33 @@ end
             @test_throws DimensionMismatch step!(integ)
         end
     end
+
+    @testset "Default solver with an unused fixed-size Jacobian" for op in (:resize, :delete, :append, :append_value)
+        integ = init(operator_problem(4); reltol = 1.0e-9, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        if op === :delete
+            deleteat!(integ, 4)
+        elseif op === :append_value
+            addat!(integ, 5:5, 0.375)
+        else
+            op === :resize ? resize!(integ, 5) : addat!(integ, 5:5)
+            integ.u[5] = integ.uprev[5] = 0.375
+            u_modified!(integ, true)
+        end
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test all(k -> integ.sol.alg.algs[k] isa Vern7, integ.sol.alg_choice)
+        expected = op === :delete ? fill(exp(-0.5), 3) :
+            [fill(exp(-0.5), 4); 0.375 * exp(-(0.5 - t1))]
+        @test integ.u ≈ expected rtol = 1.0e-8
+    end
+
+    integ = init(operator_problem(4), DefaultODEAlgorithm(stiffalgfirst = true))
+    step!(integ)
+    addat!(integ, 5:5, 0.375)
+    @test_throws DimensionMismatch step!(integ)
+
 end
 
 @testset "resize! with a resizable operator Jacobian" begin
@@ -348,6 +376,48 @@ end
     solve!(integ)
     @test integ.sol.retcode == ReturnCode.Success
     @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-5
+end
+
+@testset "Default solver defers sparse Jacobian preparation ($op)" for op in (:resize, :delete, :roundtrip)
+    calls = Ref(0)
+    function sparse_decay!(du, u, p, t)
+        calls[] += 1
+        du .= -p .* u
+        p[2] > 1 && (du[1] += u[2])
+        return nothing
+    end
+    ad = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = TracerLocalSparsityDetector(),
+        coloring_algorithm = GreedyColoringAlgorithm()
+    )
+    n = op === :roundtrip ? 2 : 3
+    rates = ones(n)
+    tf = 0.5
+    integ = init(
+        ODEProblem(sparse_decay!, ones(n), (0.0, tf), rates),
+        DefaultODEAlgorithm(autodiff = ad); reltol = 1.0e-8, abstol = 1.0e-10
+    )
+    DiffEqBase.full_cache(integ)
+    before = calls[]
+    if op === :roundtrip
+        resize!(integ, 1)
+        resize!(integ, 2)
+        integ.u[2] = integ.uprev[2] = 1.0
+    elseif op === :delete
+        deleteat!(integ, 3)
+    else
+        resize!(integ, 2)
+    end
+    @test calls[] == before
+    resize!(rates, 2)
+    rates[2] = 2000.0
+    u_modified!(integ, true)
+    solve!(integ)
+    slow, fast = exp(-tf), exp(-rates[2] * tf)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test 4 in integ.sol.alg_choice
+    @test integ.cache.cache4.J[1, 2] ≈ 1.0
+    @test integ.u ≈ [slow + (slow - fast) / (rates[2] - 1), fast] rtol = 1.0e-7 atol = 1.0e-9
 end
 
 @testset "batched operator Jacobian on a matrix state" begin

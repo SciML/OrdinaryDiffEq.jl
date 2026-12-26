@@ -84,6 +84,88 @@ function _mmdiag_values(mass_matrix, u, p, t)
     return axes(M) == () ? convert(Number, M) : diag(M)
 end
 
+@muladd function _alpha_guess!(z, a, zs, i)
+    if i == 2
+        @.. broadcast = false z = a[1] * zs[1]
+    elseif i == 3
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2]
+    elseif i == 4
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3]
+    elseif i == 5
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4]
+    elseif i == 6
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5]
+    elseif i == 7
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6]
+    elseif i == 8
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6] + a[7] * zs[7]
+    elseif i == 9
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6] + a[7] * zs[7] + a[8] * zs[8]
+    elseif i == 10
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6] + a[7] * zs[7] + a[8] * zs[8] + a[9] * zs[9]
+    elseif i == 11
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6] + a[7] * zs[7] + a[8] * zs[8] + a[9] * zs[9] + a[10] * zs[10]
+    elseif i == 12
+        @.. broadcast = false z = a[1] * zs[1] + a[2] * zs[2] + a[3] * zs[3] + a[4] * zs[4] + a[5] * zs[5] + a[6] * zs[6] + a[7] * zs[7] + a[8] * zs[8] + a[9] * zs[9] + a[10] * zs[10] + a[11] * zs[11]
+    end
+    return nothing
+end
+
+# Initial guess for the implicit stage `i ≥ 2`, written into `zs[i]`. Out of line so it is
+# compiled once per cache type rather than once per stage of the ladder below.
+@noinline @muladd function _stage_guess!(integrator, zs, i, tab, alg, predictor, tmp)
+    (; t, dt, tprev, uprev, uprev2) = integrator
+    (; c, α, const_stage_guess) = tab
+    γ = tab.Ai[tab.s, tab.s]
+    z = zs[i]
+    if predictor == Predictor.Trivial
+        fill!(z, zero(eltype(z)))
+    elseif predictor == Predictor.CopyPrev || (predictor == Predictor.StageExtrap && i == 2)
+        copyto!(z, zs[i - 1])
+    elseif predictor == Predictor.StageExtrap
+        z₁, z₂ = zs[i - 1], zs[i - 2]
+        @.. broadcast = false z = z₁ + (z₁ - z₂) * ((c[i] - c[i - 1]) / (c[i - 1] - c[i - 2]))
+    elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder)
+        if integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail
+            # A rejected attempt overwrites `integrator.k`, so after `last_stepfail`
+            # it no longer holds the interpolation data for [tprev, t] and the
+            # previous-step interpolant cannot seed the retry.
+            fill!(z, zero(eltype(z)))
+            return nothing
+        end
+        SciMLBase.addsteps!(integrator)
+        if _uses_hermite_interp(alg)
+            k = integrator.k
+            dtp = t - tprev
+            Θ = (t + c[i] * dt - tprev) / dtp
+            q = if predictor == Predictor.MaxOrder
+                3
+            elseif predictor == Predictor.CutoffOrder
+                c[i] <= 1 // 2 ? 3 : 1
+            else
+                Θ <= 3 // 2 ? 3 : (Θ <= 5 // 2 ? 2 : 1)
+            end
+            @.. broadcast = false z = uprev2 + Θ * dtp * k[1]
+            if q >= 2
+                @.. broadcast = false z = z + Θ^2 * (3 * (uprev - uprev2) - 2 * dtp * k[1] - dtp * k[2])
+            end
+            if q >= 3
+                @.. broadcast = false z = z + Θ^3 * (-2 * (uprev - uprev2) + dtp * k[1] + dtp * k[2])
+            end
+        else
+            current_extrapolant!(z, t + c[i] * dt, integrator)
+        end
+        @.. broadcast = false z = (z - tmp) * inv(γ)
+    elseif !isempty(const_stage_guess) && !iszero(const_stage_guess[i])
+        fill!(z, const_stage_guess[i])
+    elseif !isempty(α) && !iszero(α[i])
+        _alpha_guess!(z, α[i], zs, i)
+    else
+        fill!(z, zero(eltype(z)))
+    end
+    return nothing
+end
+
 # ===========================================================================
 # Generic ESDIRK/IMEX perform_step bodies
 # ===========================================================================
@@ -118,7 +200,6 @@ end
     ce = tab.ce
     btilde = tab.btilde
     ebtilde = tab.ebtilde
-    α = tab.α
     reuse_W_at_stage2 = tab.reuse_W_at_stage2
     split_guess = tab.split_guess
     alg = unwrap_alg(integrator, true)
@@ -216,75 +297,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[2] > 0
             copyto!(zs[2], zs[split_guess[2]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[2], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[2], zs[1])
-            elseif predictor == Predictor.StageExtrap
-                copyto!(zs[2], zs[1])
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                # A rejected attempt overwrites `integrator.k`, so after `last_stepfail`
-                # it no longer holds the interpolation data for [tprev, t] and the
-                # previous-step interpolant cannot seed the retry.
-                fill!(zs[2], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[2] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[2] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[2], t + c[2] * dt, integrator)
-                end
-                @.. broadcast = false zs[2] = (zs[2] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[2] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[2] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[2] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[2], t + c[2] * dt, integrator)
-                end
-                @.. broadcast = false zs[2] = (zs[2] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[2] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[2] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[2] = zs[2] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[2], t + c[2] * dt, integrator)
-                end
-                @.. broadcast = false zs[2] = (zs[2] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[2])
-                fill!(zs[2], tab.const_stage_guess[2])
-            elseif !isempty(α) && !iszero(α[2])
-                @.. broadcast = false zs[2] = α[2][1] * zs[1]
-            else
-                fill!(zs[2], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 2, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[2]
         nlsolver.tmp = tmp
@@ -311,72 +324,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[3] > 0
             copyto!(zs[3], zs[split_guess[3]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[3], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[3], zs[2])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[3] = zs[2] + (zs[2] - zs[1]) * ((c[3] - c[2]) / (c[2] - c[1]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[3], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[3] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[3] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[3], t + c[3] * dt, integrator)
-                end
-                @.. broadcast = false zs[3] = (zs[3] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[3] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[3] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[3] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[3], t + c[3] * dt, integrator)
-                end
-                @.. broadcast = false zs[3] = (zs[3] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[3] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[3] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[3] = zs[3] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[3], t + c[3] * dt, integrator)
-                end
-                @.. broadcast = false zs[3] = (zs[3] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[3])
-                fill!(zs[3], tab.const_stage_guess[3])
-            elseif !isempty(α) && !iszero(α[3])
-                @.. broadcast = false zs[3] = α[3][1] * zs[1] + α[3][2] * zs[2]
-            else
-                fill!(zs[3], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 3, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[3]
         nlsolver.tmp = tmp
@@ -401,72 +349,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[4] > 0
             copyto!(zs[4], zs[split_guess[4]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[4], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[4], zs[3])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[4] = zs[3] + (zs[3] - zs[2]) * ((c[4] - c[3]) / (c[3] - c[2]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[4], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[4] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[4] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[4], t + c[4] * dt, integrator)
-                end
-                @.. broadcast = false zs[4] = (zs[4] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[4] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[4] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[4] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[4], t + c[4] * dt, integrator)
-                end
-                @.. broadcast = false zs[4] = (zs[4] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[4] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[4] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[4] = zs[4] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[4], t + c[4] * dt, integrator)
-                end
-                @.. broadcast = false zs[4] = (zs[4] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[4])
-                fill!(zs[4], tab.const_stage_guess[4])
-            elseif !isempty(α) && !iszero(α[4])
-                @.. broadcast = false zs[4] = α[4][1] * zs[1] + α[4][2] * zs[2] + α[4][3] * zs[3]
-            else
-                fill!(zs[4], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 4, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[4]
         nlsolver.tmp = tmp
@@ -492,72 +375,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[5] > 0
             copyto!(zs[5], zs[split_guess[5]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[5], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[5], zs[4])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[5] = zs[4] + (zs[4] - zs[3]) * ((c[5] - c[4]) / (c[4] - c[3]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[5], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[5] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[5] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[5], t + c[5] * dt, integrator)
-                end
-                @.. broadcast = false zs[5] = (zs[5] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[5] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[5] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[5] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[5], t + c[5] * dt, integrator)
-                end
-                @.. broadcast = false zs[5] = (zs[5] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[5] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[5] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[5] = zs[5] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[5], t + c[5] * dt, integrator)
-                end
-                @.. broadcast = false zs[5] = (zs[5] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[5])
-                fill!(zs[5], tab.const_stage_guess[5])
-            elseif !isempty(α) && !iszero(α[5])
-                @.. broadcast = false zs[5] = α[5][1] * zs[1] + α[5][2] * zs[2] + α[5][3] * zs[3] + α[5][4] * zs[4]
-            else
-                fill!(zs[5], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 5, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[5]
         nlsolver.tmp = tmp
@@ -584,72 +402,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[6] > 0
             copyto!(zs[6], zs[split_guess[6]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[6], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[6], zs[5])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[6] = zs[5] + (zs[5] - zs[4]) * ((c[6] - c[5]) / (c[5] - c[4]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[6], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[6] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[6] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[6], t + c[6] * dt, integrator)
-                end
-                @.. broadcast = false zs[6] = (zs[6] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[6] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[6] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[6] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[6], t + c[6] * dt, integrator)
-                end
-                @.. broadcast = false zs[6] = (zs[6] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[6] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[6] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[6] = zs[6] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[6], t + c[6] * dt, integrator)
-                end
-                @.. broadcast = false zs[6] = (zs[6] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[6])
-                fill!(zs[6], tab.const_stage_guess[6])
-            elseif !isempty(α) && !iszero(α[6])
-                @.. broadcast = false zs[6] = α[6][1] * zs[1] + α[6][2] * zs[2] + α[6][3] * zs[3] + α[6][4] * zs[4] + α[6][5] * zs[5]
-            else
-                fill!(zs[6], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 6, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[6]
         nlsolver.tmp = tmp
@@ -677,72 +430,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[7] > 0
             copyto!(zs[7], zs[split_guess[7]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[7], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[7], zs[6])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[7] = zs[6] + (zs[6] - zs[5]) * ((c[7] - c[6]) / (c[6] - c[5]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[7], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[7] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[7] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[7], t + c[7] * dt, integrator)
-                end
-                @.. broadcast = false zs[7] = (zs[7] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[7] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[7] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[7] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[7], t + c[7] * dt, integrator)
-                end
-                @.. broadcast = false zs[7] = (zs[7] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[7] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[7] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[7] = zs[7] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[7], t + c[7] * dt, integrator)
-                end
-                @.. broadcast = false zs[7] = (zs[7] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[7])
-                fill!(zs[7], tab.const_stage_guess[7])
-            elseif !isempty(α) && !iszero(α[7])
-                @.. broadcast = false zs[7] = α[7][1] * zs[1] + α[7][2] * zs[2] + α[7][3] * zs[3] + α[7][4] * zs[4] + α[7][5] * zs[5] + α[7][6] * zs[6]
-            else
-                fill!(zs[7], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 7, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[7]
         nlsolver.tmp = tmp
@@ -771,72 +459,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[8] > 0
             copyto!(zs[8], zs[split_guess[8]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[8], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[8], zs[7])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[8] = zs[7] + (zs[7] - zs[6]) * ((c[8] - c[7]) / (c[7] - c[6]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[8], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[8] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[8] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[8], t + c[8] * dt, integrator)
-                end
-                @.. broadcast = false zs[8] = (zs[8] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[8] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[8] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[8] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[8], t + c[8] * dt, integrator)
-                end
-                @.. broadcast = false zs[8] = (zs[8] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[8] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[8] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[8] = zs[8] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[8], t + c[8] * dt, integrator)
-                end
-                @.. broadcast = false zs[8] = (zs[8] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[8])
-                fill!(zs[8], tab.const_stage_guess[8])
-            elseif !isempty(α) && !iszero(α[8])
-                @.. broadcast = false zs[8] = α[8][1] * zs[1] + α[8][2] * zs[2] + α[8][3] * zs[3] + α[8][4] * zs[4] + α[8][5] * zs[5] + α[8][6] * zs[6] + α[8][7] * zs[7]
-            else
-                fill!(zs[8], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 8, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[8]
         nlsolver.tmp = tmp
@@ -866,72 +489,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[9] > 0
             copyto!(zs[9], zs[split_guess[9]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[9], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[9], zs[8])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[9] = zs[8] + (zs[8] - zs[7]) * ((c[9] - c[8]) / (c[8] - c[7]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[9], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[9] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[9] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[9], t + c[9] * dt, integrator)
-                end
-                @.. broadcast = false zs[9] = (zs[9] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[9] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[9] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[9] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[9], t + c[9] * dt, integrator)
-                end
-                @.. broadcast = false zs[9] = (zs[9] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[9] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[9] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[9] = zs[9] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[9], t + c[9] * dt, integrator)
-                end
-                @.. broadcast = false zs[9] = (zs[9] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[9])
-                fill!(zs[9], tab.const_stage_guess[9])
-            elseif !isempty(α) && !iszero(α[9])
-                @.. broadcast = false zs[9] = α[9][1] * zs[1] + α[9][2] * zs[2] + α[9][3] * zs[3] + α[9][4] * zs[4] + α[9][5] * zs[5] + α[9][6] * zs[6] + α[9][7] * zs[7] + α[9][8] * zs[8]
-            else
-                fill!(zs[9], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 9, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[9]
         nlsolver.tmp = tmp
@@ -962,72 +520,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[10] > 0
             copyto!(zs[10], zs[split_guess[10]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[10], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[10], zs[9])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[10] = zs[9] + (zs[9] - zs[8]) * ((c[10] - c[9]) / (c[9] - c[8]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[10], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[10] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[10] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[10], t + c[10] * dt, integrator)
-                end
-                @.. broadcast = false zs[10] = (zs[10] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[10] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[10] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[10] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[10], t + c[10] * dt, integrator)
-                end
-                @.. broadcast = false zs[10] = (zs[10] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[10] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[10] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[10] = zs[10] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[10], t + c[10] * dt, integrator)
-                end
-                @.. broadcast = false zs[10] = (zs[10] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[10])
-                fill!(zs[10], tab.const_stage_guess[10])
-            elseif !isempty(α) && !iszero(α[10])
-                @.. broadcast = false zs[10] = α[10][1] * zs[1] + α[10][2] * zs[2] + α[10][3] * zs[3] + α[10][4] * zs[4] + α[10][5] * zs[5] + α[10][6] * zs[6] + α[10][7] * zs[7] + α[10][8] * zs[8] + α[10][9] * zs[9]
-            else
-                fill!(zs[10], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 10, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[10]
         nlsolver.tmp = tmp
@@ -1059,72 +552,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[11] > 0
             copyto!(zs[11], zs[split_guess[11]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[11], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[11], zs[10])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[11] = zs[10] + (zs[10] - zs[9]) * ((c[11] - c[10]) / (c[10] - c[9]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[11], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[11] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[11] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[11], t + c[11] * dt, integrator)
-                end
-                @.. broadcast = false zs[11] = (zs[11] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[11] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[11] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[11] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[11], t + c[11] * dt, integrator)
-                end
-                @.. broadcast = false zs[11] = (zs[11] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[11] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[11] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[11] = zs[11] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[11], t + c[11] * dt, integrator)
-                end
-                @.. broadcast = false zs[11] = (zs[11] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[11])
-                fill!(zs[11], tab.const_stage_guess[11])
-            elseif !isempty(α) && !iszero(α[11])
-                @.. broadcast = false zs[11] = α[11][1] * zs[1] + α[11][2] * zs[2] + α[11][3] * zs[3] + α[11][4] * zs[4] + α[11][5] * zs[5] + α[11][6] * zs[6] + α[11][7] * zs[7] + α[11][8] * zs[8] + α[11][9] * zs[9] + α[11][10] * zs[10]
-            else
-                fill!(zs[11], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 11, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[11]
         nlsolver.tmp = tmp
@@ -1157,72 +585,7 @@ end
         if tab.explicit_first_stage && is_imex && split_guess[12] > 0
             copyto!(zs[12], zs[split_guess[12]])
         else
-            if predictor == Predictor.Trivial
-                fill!(zs[12], zero(eltype(u)))
-            elseif predictor == Predictor.CopyPrev
-                copyto!(zs[12], zs[11])
-            elseif predictor == Predictor.StageExtrap
-                @.. broadcast = false zs[12] = zs[11] + (zs[11] - zs[10]) * ((c[12] - c[11]) / (c[11] - c[10]))
-            elseif predictor in (Predictor.MaxOrder, Predictor.VariableOrder, Predictor.CutoffOrder) && (integrator.success_iter == 0 || integrator.reeval_fsal || integrator.last_stepfail)
-                fill!(zs[12], zero(eltype(u)))
-            elseif predictor == Predictor.MaxOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[12] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = 3
-                    @.. broadcast = false zs[12] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[12], t + c[12] * dt, integrator)
-                end
-                @.. broadcast = false zs[12] = (zs[12] - tmp) * inv(γ)
-            elseif predictor == Predictor.CutoffOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[12] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = c[12] <= 1 // 2 ? 3 : 1
-                    @.. broadcast = false zs[12] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[12], t + c[12] * dt, integrator)
-                end
-                @.. broadcast = false zs[12] = (zs[12] - tmp) * inv(γ)
-            elseif predictor == Predictor.VariableOrder
-                SciMLBase.addsteps!(integrator)
-                if _uses_hermite_interp(alg)
-                    Θ_pred = (t + c[12] * dt - integrator.tprev) / (integrator.t - integrator.tprev)
-                    dtp_pred = integrator.t - integrator.tprev
-                    q_pred = Θ_pred <= 3 // 2 ? 3 : (Θ_pred <= 5 // 2 ? 2 : 1)
-                    @.. broadcast = false zs[12] = integrator.uprev2 + Θ_pred * dtp_pred * integrator.k[1]
-                    if q_pred >= 2
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^2 * (3 * (integrator.uprev - integrator.uprev2) - 2 * dtp_pred * integrator.k[1] - dtp_pred * integrator.k[2])
-                    end
-                    if q_pred >= 3
-                        @.. broadcast = false zs[12] = zs[12] + Θ_pred^3 * (-2 * (integrator.uprev - integrator.uprev2) + dtp_pred * integrator.k[1] + dtp_pred * integrator.k[2])
-                    end
-                else
-                    current_extrapolant!(zs[12], t + c[12] * dt, integrator)
-                end
-                @.. broadcast = false zs[12] = (zs[12] - tmp) * inv(γ)
-            elseif !isempty(tab.const_stage_guess) && !iszero(tab.const_stage_guess[12])
-                fill!(zs[12], tab.const_stage_guess[12])
-            elseif !isempty(α) && !iszero(α[12])
-                @.. broadcast = false zs[12] = α[12][1] * zs[1] + α[12][2] * zs[2] + α[12][3] * zs[3] + α[12][4] * zs[4] + α[12][5] * zs[5] + α[12][6] * zs[6] + α[12][7] * zs[7] + α[12][8] * zs[8] + α[12][9] * zs[9] + α[12][10] * zs[10] + α[12][11] * zs[11]
-            else
-                fill!(zs[12], zero(eltype(u)))
-            end
+            _stage_guess!(integrator, zs, 12, tab, alg, predictor, tmp)
         end
         nlsolver.z = zs[12]
         nlsolver.tmp = tmp

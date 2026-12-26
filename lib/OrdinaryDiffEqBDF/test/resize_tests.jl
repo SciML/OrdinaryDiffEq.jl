@@ -4,6 +4,7 @@ using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqNonlinearSolve: NLFunctional
 using OrdinaryDiffEqSDIRK: ImplicitEuler
 using SciMLOperators: MatrixOperator
+using SciMLBase: full_cache, resize_non_user_cache!
 
 const A = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
 const U0 = [1.0, -0.5]
@@ -154,6 +155,30 @@ end
     integ.uprev .= 1.0
     u_modified!(integ, true)
     @test_throws DimensionMismatch step!(integ)
+end
+
+@testset "FBDF direct resize_non_user_cache!" begin
+    integ = init(
+        ODEProblem(decay!, ones(3), (0.0, 0.1)), FBDF();
+        reltol = 1.0e-8, abstol = 1.0e-10
+    )
+    seen = Base.IdSet{Any}()
+    state_buffers = (integ.u, integ.uprev, integ.uprev2, integ.fsalfirst, integ.fsallast)
+    for buffer in Iterators.flatten((full_cache(integ), state_buffers))
+        buffer isa Vector && !(buffer in seen) || continue
+        push!(seen, buffer)
+        resize!(buffer, 4)
+        buffer[4] = 0.0
+    end
+    integ.u[4] = integ.uprev[4] = 2.0
+    resize_non_user_cache!(integ, 4)
+    nlsolver = integ.cache.nlsolver
+    @test length(nlsolver.z) == 4
+    @test size(nlsolver.cache.W) == (4, 4)
+    derivative_discontinuity!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ exp(-0.1) .* [1.0, 1.0, 1.0, 2.0] rtol = 1.0e-7
 end
 
 @testset "QNDF history resize with offset axes ($offset)" for offset in (-2, 2)

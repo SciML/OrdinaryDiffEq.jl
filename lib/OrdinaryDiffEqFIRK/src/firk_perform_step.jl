@@ -1,3 +1,47 @@
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    _firk_retry_scale_overflows(dt, c) = !isfinite(constvalue(c) / constvalue(dt))
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RadauIIA3Cache, RadauIIA3ConstantCache}
+        )
+        (; α, β) = cache.tab
+        return any(c -> _firk_retry_scale_overflows(dt, c), (α, β))
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RadauIIA5Cache, RadauIIA5ConstantCache}
+        )
+        (; γ, α, β) = cache.tab
+        return any(c -> _firk_retry_scale_overflows(dt, c), (γ, α, β))
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RadauIIA9Cache, RadauIIA9ConstantCache}
+        )
+        (; γ, α1, β1, α2, β2) = cache.tab
+        return any(c -> _firk_retry_scale_overflows(dt, c), (γ, α1, β1, α2, β2))
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::AdaptiveRadauConstantCache
+        )
+        (; γ, α, β) = cache.tabs[cache.index]
+        return _firk_retry_scale_overflows(dt, γ) ||
+            any(c -> _firk_retry_scale_overflows(dt, c), α) ||
+            any(c -> _firk_retry_scale_overflows(dt, c), β)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(dt, cache::AdaptiveRadauCache)
+        (; γ, α, β) = cache.tabs[cache.index]
+        # The in-place method stores the real and imaginary scales in time precision.
+        dt_val = constvalue(dt)
+        scale_type = typeof(constvalue(zero(eltype(cache.αdt))))
+        overflows(c) = !isfinite(convert(scale_type, constvalue(c) / dt_val))
+        return _firk_retry_scale_overflows(dt_val, γ) || any(overflows, α) || any(overflows, β)
+    end
+end
+
 # Matches the Newton solve, which does not treat a `Default` retcode as a failure.
 _linsolve_failed(linres) = !SciMLBase.successful_retcode(linres.retcode) &&
     linres.retcode != SciMLBase.ReturnCode.Default

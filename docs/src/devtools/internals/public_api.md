@@ -354,6 +354,8 @@ OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 OrdinaryDiffEqCore.mark_singular_stepfail!
 OrdinaryDiffEqCore.clear_singular_stepfail!
+OrdinaryDiffEqCore._singular_retry_overflows
+OrdinaryDiffEqCore._step_reciprocal_overflows
 ```
 
 ```@autodocs
