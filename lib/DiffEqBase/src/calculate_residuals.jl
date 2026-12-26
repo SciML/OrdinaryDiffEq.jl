@@ -57,8 +57,8 @@ residuals of plain states or plain arguments.
 
 A norm that is broadcast over an array of duals, `internalnorm.(x, t)`, returns one norm for
 all components of each element instead of one for each component. The error estimates of the
-first-order out-of-place BDF and implicit Euler methods use it in this way, so their steps can
-differ from the ones of the sensitivity system.
+first-order out-of-place BDF and implicit Euler methods and of the implicit SDE methods use it
+in this way, so their steps can differ from the ones of the sensitivity system.
 
 Integrators wrap the `internalnorm` they are given in `init`, before its first use.
 `StepControlNorm(n::StepControlNorm)` returns `n`.
