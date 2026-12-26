@@ -3,8 +3,9 @@ import OrdinaryDiffEqCore
 using JLArrays, RecursiveArrayTools
 
 @testset "Stiffness estimate on GPU-backed ArrayPartition without scalar indexing: iip = $iip" for iip in (true, false)
-    JLArrays.allowscalar(false)
     u0 = ArrayPartition(JLArray([1.0, 2.0]), JLArray([3.0, 4.0]))
+    # Scalar indexing is disallowed by default if Julia is not run interactively
+    @test_throws ErrorException u0.x[1][1]
     decay = iip ? ((du, u, p, t) -> (du .= -p .* u; nothing)) : ((u, p, t) -> -p .* u)
     prob = ODEProblem{iip}(decay, u0, (0.0, 1.0), 0.25)
     alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())

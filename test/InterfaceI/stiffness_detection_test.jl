@@ -245,6 +245,8 @@ end
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1.0f0 + 64ϵ], [1.0f0], [ϵ], [0.0f0]) === 64.0f0
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1], [0], [4], [0]) == 0.25
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1 // 1], [0 // 1], [4 // 1], [0 // 1]) == 1 // 4
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(Any[1.0], Any[0.0], Any[4.0], Any[0.0]) == 0.25
+    @test iszero(OrdinaryDiffEqCore.eigen_est_from_stages(Any[], Any[], Any[], Any[]))
 
     # Implicit methods do not support rational numbers
     alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())
@@ -348,6 +350,32 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.maxeig ≈ 0.25 rtol = 1.0e-2
         @test all(==(1), sol.alg_choice)
+    end
+end
+
+# `internalnorm` measures errors, so it does not affect the estimate of the eigenvalue
+@testset "Custom internalnorm does not scale the stiffness estimate" begin
+    stiffalg = Rosenbrock23(autodiff = AutoFiniteDiff())
+    algs = (
+        AutoTsit5(stiffalg), AutoDP5(stiffalg), AutoVern6(stiffalg),
+        AutoVern7(stiffalg), AutoVern8(stiffalg), AutoVern9(stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(), stiffalg),
+        OrdinaryDiffEqCore.AutoAlgSwitch(ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7()), stiffalg),
+    )
+    internalnorm(u, t) = 1.0e4 * OrdinaryDiffEqCore.ODE_DEFAULT_NORM(u, t)
+    x = Dual{typeof(Tag(identity, Float64))}(1.0, 1.0e3)
+    for u0 in ([1.0], [x]), alg in algs
+        prob_iip = ODEProblem((du, u, p, t) -> (du .= -u ./ 4), u0, (0.0, 20.0))
+        prob_oop = ODEProblem((u, p, t) -> -u ./ 4, u0, (0.0, 20.0))
+        for prob in (prob_iip, prob_oop)
+            # The eigenvalue is `-1/4`
+            integrator = init(prob, alg; dt = 0.5, adaptive = false, internalnorm)
+            step!(integrator)
+            @test integrator.eigen_est ≈ 0.25
+            sol = solve!(integrator)
+            @test sol.stats.maxeig ≈ 0.25
+            @test all(==(1), sol.alg_choice)
+        end
     end
 end
 

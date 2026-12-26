@@ -74,7 +74,8 @@ recursively to each layer.
 function eigen_est_from_stages(k, kprev, g, gprev)
     bc = Broadcast.instantiate(Broadcast.broadcasted(_component_quotient, k, kprev, g, gprev))
     T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
-    init = zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
+    # `Any` has no unit; `false` is a neutral element for nonnegative quotients of any type
+    init = T === Any ? false : zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
     return maximum(bc; init)
 end
 

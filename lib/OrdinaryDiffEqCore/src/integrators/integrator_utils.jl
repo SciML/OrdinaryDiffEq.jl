@@ -937,10 +937,7 @@ function _loopfooter!(integrator, step_completed = true)
 
     # Take value because if t is dual then maxeig can be dual
     if is_composite_cache(integrator.cache)
-        cur_eigen_est = integrator.opts.internalnorm(
-            SciMLBase.value(integrator.eigen_est),
-            integrator.t
-        )
+        cur_eigen_est = abs(SciMLBase.value(integrator.eigen_est))
         cur_eigen_est > integrator.stats.maxeig &&
             (integrator.stats.maxeig = cur_eigen_est)
     end
