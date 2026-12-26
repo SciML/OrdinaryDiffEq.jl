@@ -70,6 +70,16 @@ discrete condition returns a Boolean. Callback effects mutate only through the
 integrator interface, and termination should use the generic `terminate!`
 operation rather than a solver-specific field update.
 
+For out-of-place solves, the condition residual buffer of a
+`VectorContinuousCallback` is a dense host vector by default, so conditions may
+fill `out` by scalar indexing. A condition that broadcasts over a device-backed
+state can instead pass `callback_residual_prototype` to `solve` or `init` (for
+example, the initial state): residual buffers are then allocated flat on that
+backend — an `ArrayPartition` prototype contributes one backing partition — and
+the condition must be able to write to a device buffer, for example with
+`out .= u .- c` or `copyto!(out, host_values)`, rather than scalar-indexing
+`out`.
+
 For ODE and SDE problems, `solve` and `solve!` finalize callbacks when stepping
 throws. `solve` also finalizes eligible callbacks on initialization errors except
 during preparation of the first SDE noise step. If that preparation throws, the caller
