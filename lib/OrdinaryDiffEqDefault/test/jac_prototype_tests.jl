@@ -43,7 +43,7 @@ end
     @testset "Linear split: $label" for (label, op, mass_matrix, options, args, slot) in (
             ("default sparsity", MatrixOperator(-40 * pattern), 2I, (;), (), 6),
             (
-                "explicit sparsity", MatrixOperator(-40 * pattern), I, (; sparsity = copy(pattern)),
+                "explicit sparsity", MatrixOperator(-40 * pattern), 2I, (; sparsity = copy(pattern)),
                 (DefaultODEAlgorithm(; stiffalgfirst = true),), 6,
             ),
             (
