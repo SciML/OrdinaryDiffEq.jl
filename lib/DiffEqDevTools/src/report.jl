@@ -332,9 +332,9 @@ function _execute_overlay_spec(
     std_ref_indices = if isempty(std_ref_tags)
         Int[]
     elseif std_match_all
-        findall(wp -> _has_all_tags(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
+        findall(wp -> _has_all_tags(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags && :linsolve_variant ∉ wp.tags, wp_set.wps)
     else
-        findall(wp -> _has_any_tag(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags, wp_set.wps)
+        findall(wp -> _has_any_tag(wp, std_ref_tags) && :static ∉ wp.tags && :tuning ∉ wp.tags && :linsolve_variant ∉ wp.tags, wp_set.wps)
     end
     pareto_ref_indices = (want_pareto && !isempty(main_indices)) ?
         _pareto_reference_indices(wp_set; error_estimate = spec.error_estimate, max_pareto = 2) :
@@ -381,13 +381,18 @@ function _execute_plot_spec(wp_set::WorkPrecisionSet, spec::PlotSpec)
             wp_set, sort!(union(best, ref_indices)); error_estimate = spec.error_estimate
         )
     elseif spec.kind === :family && spec.family !== nothing
-        main_indices = findall(wp -> spec.family in wp.tags && :tuning ∉ wp.tags && :static ∉ wp.tags, wp_set.wps)
+        main_indices = findall(wp -> spec.family in wp.tags && :tuning ∉ wp.tags && :static ∉ wp.tags && :linsolve_variant ∉ wp.tags, wp_set.wps)
         return _execute_overlay_spec(
             wp_set, spec, main_indices; std_match_all = false, empty_returns_empty = true
         )
     elseif spec.kind === :tags && spec.tags !== nothing
         main_tags = _as_tags(spec.tags)
-        main_indices = findall(wp -> _has_all_tags(wp, main_tags) && :tuning ∉ wp.tags, wp_set.wps)
+        exclude_lv = :linsolve_variant ∉ main_tags
+        main_indices = findall(
+            wp -> _has_all_tags(wp, main_tags) && :tuning ∉ wp.tags &&
+                (!exclude_lv || :linsolve_variant ∉ wp.tags),
+            wp_set.wps,
+        )
         return _execute_overlay_spec(
             wp_set, spec, main_indices; std_match_all = true, empty_returns_empty = false
         )
