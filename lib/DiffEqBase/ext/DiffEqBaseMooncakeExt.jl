@@ -1,37 +1,66 @@
 module DiffEqBaseMooncakeExt
 
+import ChainRulesCore
 import DiffEqBase
 import Mooncake
 import SciMLBase
-import Mooncake: rrule!!, frule!!, CoDual, Dual, @is_primitive, @from_rrule,
-    MinimalCtx, NoRData, primal, tangent, fdata, zero_tangent, instantiate,
-    lazy_zero_rdata
+import Mooncake: rrule!!, frule!!, CoDual, Dual, @is_primitive, MinimalCtx, NoRData,
+    ReverseMode, primal, tangent, fdata, rdata, zero_tangent, instantiate, lazy_zero_rdata
 
-@from_rrule(
-    MinimalCtx,
-    Tuple{
-        typeof(DiffEqBase.solve_up),
-        SciMLBase.AbstractDEProblem,
-        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
-        Any,
-        Any,
-        Any,
-    },
-    true,
-)
+const SolveUp = typeof(DiffEqBase.solve_up)
+const Problem = SciMLBase.AbstractDEProblem
+const Sensealg = Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}
+
+@is_primitive MinimalCtx ReverseMode Tuple{SolveUp, Problem, Sensealg, Any, Any, Any}
+@is_primitive MinimalCtx ReverseMode Tuple{
+    typeof(Core.kwcall), NamedTuple, SolveUp, Problem, Sensealg, Any, Any, Any,
+}
 
 # Dispatch for auto-alg
-@from_rrule(
-    MinimalCtx,
-    Tuple{
-        typeof(DiffEqBase.solve_up),
-        SciMLBase.AbstractDEProblem,
-        Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm},
-        Any,
-        Any,
-    },
-    true,
-)
+@is_primitive MinimalCtx ReverseMode Tuple{SolveUp, Problem, Sensealg, Any, Any}
+@is_primitive MinimalCtx ReverseMode Tuple{
+    typeof(Core.kwcall), NamedTuple, SolveUp, Problem, Sensealg, Any, Any,
+}
+
+# The rule of `solve_up` comes from ChainRules. `@from_rrule` would convert the cotangent of the
+# whole solution for its pullback, also that of the solver cache in the interpolation, which fails
+# for the pointers of a sparse factorization. The pullback never reads the interpolation: `sol(t)`
+# is an error for the solution of an adjoint (`sensitivitymode`).
+function solve_up_rrule(args::Tuple, kwargs::NamedTuple)
+    primals = map(primal, args)
+    lazy_rdata = map(lazy_zero_rdata, primals)
+    sol, solve_up_pullback = ChainRulesCore.rrule(primals...; kwargs...)
+    sol_fdata = fdata(zero_tangent(sol))
+    function solve_up_pb!!(sol_rdata)
+        dsol = tangent(sol_fdata, sol_rdata)
+        if sol isa SciMLBase.AbstractODESolution
+            dsol = Mooncake.Tangent(merge(dsol.fields, (; interp = Mooncake.NoTangent())))
+        end
+        dargs = solve_up_pullback(Mooncake.to_cr_tangent(dsol))
+        return map(args, lazy_rdata, dargs) do arg, zero_rdata, darg
+            Mooncake.increment_and_get_rdata!(tangent(arg), instantiate(zero_rdata), darg)
+        end
+    end
+    return CoDual(sol, sol_fdata), solve_up_pb!!
+end
+
+function rrule!!(
+        f::CoDual{SolveUp}, prob::CoDual{<:Problem}, sensealg::CoDual{<:Sensealg},
+        u0::CoDual, p::CoDual, alg::CoDual...,
+    )
+    return solve_up_rrule((f, prob, sensealg, u0, p, alg...), (;))
+end
+
+function rrule!!(
+        ::CoDual{typeof(Core.kwcall)}, kwargs::CoDual{<:NamedTuple},
+        f::CoDual{SolveUp}, prob::CoDual{<:Problem}, sensealg::CoDual{<:Sensealg},
+        u0::CoDual, p::CoDual, alg::CoDual...,
+    )
+    sol, solve_up_pb!! = solve_up_rrule((f, prob, sensealg, u0, p, alg...), primal(kwargs))
+    kwargs_rdata = rdata(zero_tangent(primal(kwargs)))
+    kwcall_pb!!(sol_rdata) = (NoRData(), kwargs_rdata, solve_up_pb!!(sol_rdata)...)
+    return sol, kwcall_pb!!
+end
 
 # promote_f can wrap f in a FunctionWrappersWrapper for performance. Constructing that
 # wrapper hits raw :cfunction IR that Mooncake's forward-mode interpreter can't handle
