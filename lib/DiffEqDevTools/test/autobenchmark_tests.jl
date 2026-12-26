@@ -2614,3 +2614,34 @@ end
         @test isfinite(wp.errors.final[1]) && wp.errors.final[1] <= bound64
     end
 end
+
+@testset "Sparse stiff plot plan excludes :linsolve_variant from external_baselines and family counts" begin
+    # Lane with 2 Rosenbrock base setups (incl. :reference), 1 FBDF base setup,
+    # 1 FBDF (KLU) :linsolve_variant, and 1 CVODE_BDF (KLU) :external :linsolve_variant.
+    setups = Dict{Symbol, Any}[
+        Dict(:alg => Rosenbrock23(), :name => "Rosenbrock23", :tags => [:rosenbrock, :reference]),
+        Dict(:alg => Rodas5P(), :name => "Rodas5P", :tags => [:rosenbrock]),
+        Dict(:alg => FBDF(), :name => "FBDF", :tags => [:bdf]),
+        Dict(:alg => FBDF(), :name => "FBDF (KLU)", :tags => [:bdf, :linsolve_variant]),
+        Dict(:alg => FBDF(), :name => "CVODE_BDF (KLU)", :tags => [:bdf, :external, :linsolve_variant]),
+    ]
+    spec_ids = [:rosenbrock23, :rodas5p, :fbdf, :fbdf_klu, :cvode_bdf_klu]
+    lane = LaneSpec(
+        :endpoint, setups, spec_ids, [1.0e-4], [1.0e-4], [:final], :final, NamedTuple(), nothing
+    )
+    lanes = [lane]
+    filtered = DiffEqDevTools._filter_linsolve_variants(lanes)
+    @test length(lane.setups) == 5 # original lane not mutated
+    @test length(filtered[1].setups) == 3
+    @test filtered[1].spec_ids == [:rosenbrock23, :rodas5p, :fbdf]
+
+    pp = DiffEqDevTools._append_linsolve_plot_specs(
+        DiffEqDevTools._build_plot_plan(filtered), lanes
+    )
+    ids = Set(sp.id for sp in pp.specs)
+    @test "external_baselines" ∉ ids
+    @test "family_bdf" ∉ ids
+    @test "family_rosenbrock" in ids
+    @test "best_of_families" in ids
+    @test "endpoint_linsolves_final" in ids
+end

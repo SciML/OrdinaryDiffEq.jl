@@ -192,4 +192,5 @@ DiffEqDevTools.StiffDDE
 DiffEqDevTools.DAE
 DiffEqDevTools.NonstiffSDE
 DiffEqDevTools.StiffSDE
+DiffEqDevTools.benchmark_plan
 ```

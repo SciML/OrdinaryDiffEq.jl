@@ -1332,6 +1332,24 @@ function _de_lane_label(lane::Symbol)
     return titlecase(replace(string(lane), "_" => " "))
 end
 
+function _filter_linsolve_variants(lanes::Vector{LaneSpec})
+    return LaneSpec[
+        let keep = findall(s -> :linsolve_variant ∉ get(s, :tags, Symbol[]), lane.setups)
+            LaneSpec(
+                lane.name,
+                lane.setups[keep],
+                lane.spec_ids[keep],
+                lane.abstols,
+                lane.reltols,
+                lane.error_estimates,
+                lane.default_error_estimate,
+                lane.solve_kwargs,
+                lane.reference,
+            )
+        end for lane in lanes
+    ]
+end
+
 function _append_linsolve_plot_specs(
         plot_plan::PlotPlan,
         lanes::Vector{LaneSpec};
@@ -1894,7 +1912,9 @@ function SciMLBenchmarkTools.benchmark_plan(
     end
 
     plot_plan = _append_linsolve_plot_specs(
-        _build_plot_plan(lanes; best_n, include_all, all_error_estimates, best_ranking),
+        _build_plot_plan(
+            _filter_linsolve_variants(lanes); best_n, include_all, all_error_estimates, best_ranking
+        ),
         lanes; all_error_estimates, best_n,
     )
     budget = (numruns = profile.numruns, maxiters = profile.maxiters, timeout = profile.timeout)
