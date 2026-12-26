@@ -210,6 +210,57 @@ function SciMLBase.alg_interpretation(alg::StochasticDiffEqAlgorithm)
     return SciMLBase.AlgorithmInterpretation.Ito
 end
 
+const STANDARD_WIENER_DIST = WienerProcess(0.0, 0.0).dist
+const STANDARD_WIENER_DIST_IIP = WienerProcess!(0.0, [0.0]).dist
+const STANDARD_REAL_WIENER_DIST = RealWienerProcess(0.0, 0.0).dist
+const STANDARD_REAL_WIENER_DIST_IIP = RealWienerProcess!(0.0, [0.0]).dist
+
+"""
+    is_independent_wiener_noise(W) -> Bool
+
+Whether the noise process `W` produces independent standard Wiener increments
+without a covariance matrix.
+
+Returns `true` for `nothing` (default independent Wiener noise), standard,
+simple, or real Wiener processes with `covariance === nothing`, and
+`NoiseWrapper`s wrapping such a process. Returns `false` for correlated,
+custom, gridded, or other non-Wiener processes.
+"""
+function is_independent_wiener_noise(W)
+    W === nothing && return true
+    if W isa NoiseWrapper
+        return is_independent_wiener_noise(W.source)
+    end
+    if W isa Union{NoiseProcess, SimpleNoiseProcess}
+        W.covariance === nothing || return false
+        return W.dist === STANDARD_WIENER_DIST ||
+            W.dist === STANDARD_WIENER_DIST_IIP ||
+            W.dist === STANDARD_REAL_WIENER_DIST ||
+            W.dist === STANDARD_REAL_WIENER_DIST_IIP
+    end
+    return false
+end
+
+"""
+    alg_uses_discrete_increments(alg) -> Bool
+
+Whether `alg` replaces Brownian increments with discrete two- or three-point
+moment-matching approximations ([`calc_twopoint_random`](@ref),
+[`calc_threepoint_random`](@ref)) that require independent standard Wiener
+noise without covariance.
+
+For a `StochasticCompositeAlgorithm`, this returns `true` if any member
+algorithm does.
+"""
+alg_uses_discrete_increments(alg) = false
+function alg_uses_discrete_increments(
+        alg::Union{
+            StochasticDiffEqCompositeAlgorithm, StochasticDiffEqRODECompositeAlgorithm,
+        }
+    )
+    return any(alg_uses_discrete_increments, alg.algs)
+end
+
 """
     alg_compatible(prob, alg) -> Bool
 

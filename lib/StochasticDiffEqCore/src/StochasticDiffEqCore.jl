@@ -30,7 +30,8 @@ using RecursiveArrayTools: RecursiveArrayTools, ArrayPartition,
     recursive_bottom_eltype, recursive_unitless_bottom_eltype,
     recursive_unitless_eltype, recursivecopy
 using DiffEqNoiseProcess: DiffEqNoiseProcess, CompoundPoissonProcess,
-    CompoundPoissonProcess!, NoiseProcess, NoiseTransport, RSWM,
+    CompoundPoissonProcess!, NoiseProcess, NoiseTransport, NoiseWrapper,
+    RealWienerProcess, RealWienerProcess!, RSWM, SimpleNoiseProcess,
     WienerProcess, WienerProcess!
 using ArrayInterface: ArrayInterface
 using SimpleNonlinearSolve: SimpleNonlinearSolve, SimpleTrustRegion
@@ -134,7 +135,8 @@ export StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMut
 
 # Export core utility functions used by solver subpackages
 export alg_cache, alg_order, get_current_alg_order, isadaptive,
-    alg_compatible, alg_needs_extra_process, supports_regular_jumps,
+    alg_compatible, alg_needs_extra_process, alg_uses_discrete_increments,
+    is_independent_wiener_noise, supports_regular_jumps,
     alg_mass_matrix_compatible, alg_can_repeat_jac,
     is_split_step, alg_control_rate, delta_default,
     alg_stability_size, unwrap_alg, issplit,

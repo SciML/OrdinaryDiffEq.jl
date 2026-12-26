@@ -503,6 +503,7 @@ StochasticDiffEqCore.alg_mass_matrix_compatible
 StochasticDiffEqCore.alg_stability_size
 StochasticDiffEqCore.alg_can_repeat_jac
 StochasticDiffEqCore.alg_needs_extra_process
+StochasticDiffEqCore.alg_uses_discrete_increments
 StochasticDiffEqCore.calc_threepoint_random
 StochasticDiffEqCore.calc_threepoint_random!
 StochasticDiffEqCore.calc_twopoint_random
@@ -517,6 +518,7 @@ StochasticDiffEqCore.get_current_alg_order
 StochasticDiffEqCore.get_Jalg
 StochasticDiffEqCore.get_iterated_I
 StochasticDiffEqCore.get_iterated_I!
+StochasticDiffEqCore.is_independent_wiener_noise
 StochasticDiffEqCore.is_split_step
 StochasticDiffEqCore.resize_noise!
 StochasticDiffEqCore.supports_regular_jumps
