@@ -40,37 +40,35 @@ function get_current_cache(cache, current)
     end
 end
 
-function _unwrap_unionall(sig)
-    while sig isa UnionAll
-        sig = sig.body
-    end
-    return sig
-end
+# The generic fallback in OrdinaryDiffEqCore is the only `_ode_addsteps!`
+# method applicable to a fully untyped argument tuple, so its identity
+# distinguishes it from specialized methods without inspecting signatures.
+const _GENERIC_ODE_ADDSTEPS_METHOD = which(
+    OrdinaryDiffEqCore._ode_addsteps!,
+    Tuple{Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any}
+)
 
-const _GENERIC_ODE_ADDSTEPS = Dict{DataType, Bool}()
-
-function _uses_generic_ode_addsteps!(integrator, cache)
-    C = typeof(cache)
-    cached = get(_GENERIC_ODE_ADDSTEPS, C, nothing)
-    cached === nothing || return cached
-    meth = which(
+function _uses_generic_ode_addsteps(integrator, cache)
+    # Classify by the method selected for the complete argument tuple:
+    # a specialized method may dispatch on the parameter or function type
+    # while sharing a cache type with a generic solve.
+    selected = which(
         OrdinaryDiffEqCore._ode_addsteps!,
         typeof(
             (
                 integrator.k, integrator.t, integrator.uprev, integrator.u,
                 integrator.dt, integrator.f, integrator.p, cache, false, true, true,
             )
-        ),
+        )
     )
-    generic = _unwrap_unionall(meth.sig).parameters[9] === Any
-    _GENERIC_ODE_ADDSTEPS[C] = generic
-    return generic
+    return selected === _GENERIC_ODE_ADDSTEPS_METHOD
 end
 
-# Generic Hermite addsteps owns k[2] only when the solver stores kshortsize == 1.
+# Generic Hermite addsteps owns k[2] only when the solver stores
+# kshortsize <= 1.
 # Specialized addsteps still receive force_calc_end so lazy interpolants can refresh.
 function _force_calc_end(integrator, cache)
-    _uses_generic_ode_addsteps!(integrator, cache) || return true
+    _uses_generic_ode_addsteps(integrator, cache) || return true
     return integrator.kshortsize <= 1
 end
 
