@@ -449,8 +449,12 @@ end
 
 function reuse_jac_kwargs(W)
     return W isa AbstractSciMLOperator ? (; jac_prototype = W) :
-        (; jac = WReuseJac(Ref(W)), jac_prototype = (Z = similar(W); fill!(Z, 0); Z))
+        (; jac = WReuseJac(Ref(W)), jac_prototype = zero_stored!(similar(W)))
 end
+
+# cuSPARSE matrices have no `fill!`, so a sparse matrix is zeroed through its stored values
+zero_stored!(A) = fill!(A, false)
+zero_stored!(A::AbstractSparseMatrix) = (nonzeros(A) .= false; A)
 
 """
     is_split_W(W) -> Bool
@@ -997,7 +1001,7 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, precondition, postcondition, false
+                zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition, postcondition, false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1033,13 +1037,7 @@ function build_nlsolver(
 
             # Build separated DAE Jacobian cache if applicable
             if isdae
-                # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
-                J_du = similar(J)
-                if J_du isa AbstractSparseMatrix
-                    nonzeros(J_du) .= false
-                else
-                    fill!(J_du, false)
-                end
+                J_du = zero_stored!(similar(J))
                 if separated === nothing
                     # User provides Jacobian(s) — no wrappers, but still need J_du storage
                     dae_jacobians = DAEJacobiansCache(
@@ -1105,6 +1103,18 @@ end
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
+end
+
+# `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
+@noinline function oop_stage_cache(
+        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition
+    )
+    return NonlinearSolveCache(
+        nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
+        nothing, nothing, nothing, nothing, nothing,
+        zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
+        postcondition, false
+    )
 end
 
 function build_nlsolver(
@@ -1228,12 +1238,9 @@ function build_nlsolver(
                     conditioning_kwargs(precondition, postcondition)...
                 )
             end
-            nlcache = NonlinearSolveCache(
-                nothing, tstep, nothing, nothing, invγdt, prob, cache,
-                W_ref === nothing ? nothing : J, W_ref,
-                W_ref === nothing ? nothing : uf,
-                nothing, nothing, nothing, nothing, nothing,
-                zero(tstep), true, t, false, precondition, postcondition, false
+            nlcache = oop_stage_cache(
+                cache, prob, W_ref === nothing ? nothing : J, W_ref,
+                W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition
             )
         else
             # Build separated DAE Jacobian cache if applicable
