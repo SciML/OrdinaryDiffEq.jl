@@ -129,3 +129,28 @@ end
     fixed_orders = log2.(fixed_errors[1:(end - 1)] ./ fixed_errors[2:end])
     @test minimum(fixed_orders) > 1.9
 end
+
+@testset "the Jacobians of an nlstep problem are counted" begin
+    calls = Ref(0)
+    function jac!(J, z, p)
+        calls[] += 1
+        u = p.γ₂ * z[1] + p.inner[1]
+        J[1] = -p.γ₁ * p.γ₂ * (3u^2 + 1) - p.γ₃
+        return nothing
+    end
+    nlstep = SciMLBase.ODENLStepData(
+        NonlinearProblem(
+            NonlinearFunction{true}(ode_stage!; jac = jac!), zeros(1),
+            StageParams(1.0, 1.0, 1.0, 0.0, zeros(1), zeros(1))
+        ),
+        1:1, set_γ_c!, set_outer!, set_inner!, (ztmp, sol) -> (ztmp .= sol.u)
+    )
+    integ = init(
+        ODEProblem(ODEFunction(odef!; nlstep_data = nlstep), [1.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson())); dt = 0.1, adaptive = false
+    )
+    for _ in 1:3
+        step!(integ)
+        @test integ.stats.njacs == calls[] > 0
+    end
+end

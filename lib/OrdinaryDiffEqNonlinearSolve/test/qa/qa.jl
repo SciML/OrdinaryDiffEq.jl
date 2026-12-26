@@ -71,7 +71,7 @@ run_qa(
         all_qualified_accesses_are_public = (;
             ignore = (
                 # Base — owner-internal, no public alternative
-                :RefValue,
+                :RefValue, :promote_op,
                 # NonlinearSolveBase — owner-internal, no public alternative
                 :not_terminated,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative

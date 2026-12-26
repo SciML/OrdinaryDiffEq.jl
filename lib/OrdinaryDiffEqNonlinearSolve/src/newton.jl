@@ -53,6 +53,7 @@ function initialize!(
     )
     (; uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    first_stage = iszero(cache.invγdt)
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = integrator.t + nlsolver.c * dt
 
@@ -64,11 +65,15 @@ function initialize!(
         # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
         # inner cache's counters, so that evaluation is never visible in
         # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += cache.cache.stats.nf + 1
-        if cache.W === nothing
-            integrator.stats.njacs += cache.cache.stats.njacs
+        integrator.stats.nf += 1
+        # Before the first stage the counters hold the work on the placeholder residual.
+        if !first_stage
+            integrator.stats.nf += cache.cache.stats.nf
+            if cache.W === nothing
+                integrator.stats.njacs += cache.cache.stats.njacs
+            end
+            integrator.stats.nsolve += cache.cache.stats.nsolve
         end
-        integrator.stats.nsolve += cache.cache.stats.nsolve
     end
 
     if cache.W !== nothing
@@ -103,7 +108,12 @@ function initialize!(
 
     refresh_stage_conditioners!(cache, tmp, γ, method, p)
     z = apply_stage_predictor!!(nlsolver)
-    SciMLBase.reinit!(cache.cache, z, p = nlp_params)
+    if cache.needs_rebuild
+        cache.prob = SciMLBase.remake(cache.prob; u0 = z, p = nlp_params)
+        rebuild_stage_solver!(cache, integrator)
+    else
+        SciMLBase.reinit!(cache.cache, z, p = nlp_params)
+    end
     return nothing
 end
 
@@ -113,6 +123,8 @@ function initialize!(
     )
     (; u, uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    # The stage problem of `nlstep_data` is the user's own, so `init` did not work on a placeholder.
+    first_stage = iszero(cache.invγdt) && get_nlstep_data(f) === nothing
 
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = integrator.t + nlsolver.c * dt
@@ -136,15 +148,19 @@ function initialize!(
         # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
         # inner cache's counters, so that evaluation is never visible in
         # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += cache.cache.stats.nf + 1
-        # Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, which copies the
-        # `W` assembled here rather than evaluating anything, so its `njacs` counts copies
-        # (it tracks `nw`, not Jacobian evaluations). `_update_nlsolvealg_W!` counts the
-        # real ones. Without reuse the inner solver owns the Jacobian and its count stands.
-        if cache.W === nothing
-            integrator.stats.njacs += cache.cache.stats.njacs
+        integrator.stats.nf += 1
+        # Before the first stage the counters hold the work on the placeholder residual.
+        if !first_stage
+            integrator.stats.nf += cache.cache.stats.nf
+            # Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, which copies the
+            # `W` assembled here rather than evaluating anything, so its `njacs` counts copies
+            # (it tracks `nw`, not Jacobian evaluations). `_update_nlsolvealg_W!` counts the
+            # real ones. Without reuse the inner solver owns the Jacobian and its count stands.
+            if cache.W === nothing
+                integrator.stats.njacs += cache.cache.stats.njacs
+            end
+            integrator.stats.nsolve += cache.cache.stats.nsolve
         end
-        integrator.stats.nsolve += cache.cache.stats.nsolve
     end
 
     nlstep_data = get_nlstep_data(f)
@@ -247,33 +263,7 @@ function initialize!(
                 SciMLBase.remake(cache.prob; u0 = copy(z), p = nlp_params)
             end
             cache.prob = new_prob
-            if cache.cache isa NonlinearSolveNoInitCache
-                # A no-init cache is `solve!`-driven, so it must keep terminating on its own
-                # (nonzero, default) tolerances here exactly as on the build path: rebuilding
-                # it with the zeroed tolerances below would leave every complete inner solve
-                # returning `MaxIters`.
-                cache.cache = init(
-                    new_prob, cache.cache.alg;
-                    verbose = integrator.opts.verbose.nonlinear_verbosity,
-                    conditioning_kwargs(cache)...
-                )
-            else
-                # Same tolerances and termination mode as `build_nlsolver`: the integrator owns
-                # convergence, so the inner criterion must stay inert here too (otherwise a resized
-                # cache could terminate on its own again), and the mode is part of the cache's type,
-                # so rebuilding with a different one would not even be assignable.
-                uT = real(eltype(z))
-                cache.cache = init(
-                    new_prob, cache.cache.alg;
-                    verbose = integrator.opts.verbose.nonlinear_verbosity,
-                    abstol = zero(uT), reltol = zero(uT),
-                    termination_condition = _inner_termination(),
-                    conditioning_kwargs(cache)...
-                )
-            end
-            # re-point the estimator linsolve alias at the rebuilt inner cache
-            cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
-            cache.needs_rebuild = false
+            rebuild_stage_solver!(cache, integrator)
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -285,6 +275,28 @@ function initialize!(
             SciMLBase.reinit!(cache.cache, znew, p = nlp_params)
         end
     end
+    return nothing
+end
+
+# Build the inner solver of `cache.prob` again, with the settings of `build_nlsolver`.
+function rebuild_stage_solver!(cache, integrator)
+    # `init` corrects its initial guess, and the predictor is corrected already.
+    (; postcondition) = cache
+    postcondition === nothing || (postcondition.active = false)
+    new_cache = init_stage_solver(
+        cache.prob, cache.inner_alg, real(eltype(cache.prob.u0)),
+        integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
+    )
+    # An out-of-place `f` can return a different array type than the state (and placeholder).
+    if new_cache isa typeof(cache.cache)
+        cache.cache = new_cache
+        # The estimator solves with the linear solver of the inner cache.
+        cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
+    else
+        SciMLBase.reinit!(cache.cache, cache.prob.u0; p = cache.prob.p)
+    end
+    postcondition === nothing || (postcondition.active = true)
+    cache.needs_rebuild = false
     return nothing
 end
 

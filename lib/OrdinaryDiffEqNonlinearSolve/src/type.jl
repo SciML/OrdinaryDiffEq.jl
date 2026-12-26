@@ -660,7 +660,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType, algType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -696,5 +696,10 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # `postcondition` is additionally applied to the stage predictor in `initialize!`.
     precondition::preType
     postcondition::postType
+    # The inner algorithm as given. `cache.alg` has the choices of `init` filled in, and `init`
+    # chooses otherwise when it is handed those.
+    inner_alg::algType
+    # Whether the next stage has to build `cache` again: the size changed, or it is the first stage
+    # and `keeps_residual_history(cache)`.
     needs_rebuild::Bool
 end

@@ -561,20 +561,67 @@ end
     return similar(ustep, R), similar(dustep, R)
 end
 
+# `init` evaluates the residual of an inner solver before any stage exists, where the user's
+# functions may not be defined. A solver is built with `invγdt = 0`, which no stage has, and the
+# residuals then return a placeholder of the same type. The first stage starts with `reinit!`.
+
 # The DAE kernel writes `du` at the stage into its second argument and the residual into its
 # sixth, the reverse of the ODE kernel's single output: `dustep` is scratch, and the residual
 # goes to the buffer the inner solver owns.
 function daenlf(resid, z, p)
     tmp, ustep, α, tstep, dustep, invγdt, _p, uprev, f = p
+    iszero(invγdt) && return copyto!(resid, z)
     us, dus = dae_stage_buffers(ustep, dustep, resid)
     return _compute_rhs!(tmp, dus, us, α, tstep, resid, invγdt, _p, uprev, f, z)[1]
 end
 
 function odenlf(ztmp, z, p)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f = p
+    iszero(invγdt) && return copyto!(ztmp, z)
     return _compute_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z
     )[1]
+end
+
+"""
+    keeps_residual_history(cache) -> Bool
+
+Whether the inner solver compares its steps with the residuals of earlier ones, as the nonmonotone
+line search of `DFSane` does. `reinit!` keeps that history, so one from the placeholder residual
+would decide which steps the first stages accept.
+"""
+function keeps_residual_history(cache)
+    hasproperty(cache, :caches) && return any(keeps_residual_history, cache.caches)
+    return hasproperty(cache, :linesearch_cache) &&
+        hasproperty(cache.linesearch_cache, :history)
+end
+
+"""
+    init_stage_solver(prob, inner_alg, ::Type{T}, verbose, conditioning)
+
+The inner cache for the stage problem `prob`.
+
+The integrator owns the convergence decision, exactly as it does for `NLNewton`: `nlsolve!`
+drives this cache one `step!` at a time and stops on its own weighted `κ`/`η` test. Zero
+tolerances keep the inner solver's own criterion from ever firing first. Otherwise it terminates
+on an absolute residual bound unrelated to the integrator's tolerances (and scaled by `1/(γ·dt)`,
+so it is trivially met once `dt` grows), after which `step!` becomes a no-op, every later outer
+iteration sees `ndz == 0`, and the outer test accepts the step with an unconverged stage.
+
+An inner algorithm with no `__init` (every SimpleNonlinearSolve algorithm) lands in a
+`NonlinearSolveNoInitCache`, which only records the keywords for a complete `solve` per outer
+iteration. The zero tolerances would make every one of them run to `MaxIters`, so it is built
+without them and terminates on its own defaults.
+"""
+function init_stage_solver(prob, inner_alg, ::Type{T}, verbose, conditioning) where {T}
+    cache = init(
+        prob, inner_alg; verbose,
+        abstol = zero(T), reltol = zero(T), termination_condition = _inner_termination(),
+        linsolve_kwargs = (; abstol = _inner_lintol(T), reltol = _inner_lintol(T)),
+        conditioning...
+    )
+    cache isa NonlinearSolveNoInitCache || return cache
+    return init(prob, inner_alg; verbose, conditioning...)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -864,7 +911,7 @@ function build_nlsolver(
         )
         γ = tTypeNoUnits(γ)
         α = tTypeNoUnits(α)
-        invγdt = inv(oneunit(t) * one(uTolType))
+        invγdt = zero(inv(oneunit(t) * one(uTolType)))
         nlfunc = NonlinearFunction{true, SciMLBase.FullSpecialize}(homotopy_odenlf)
         nf = Ref(0)
         nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, f, nf)
@@ -910,6 +957,7 @@ function build_nlsolver(
             γ = tTypeNoUnits(γ)
             α = tTypeNoUnits(α)
             dt = tTypeNoUnits(dt)
+            invγdt = zero(invγdt)
             precondition = build_stage_conditioner(
                 Val(true), Val(:pre), nlalg.precondition, u, tmp, float(γ), p
             )
@@ -957,36 +1005,10 @@ function build_nlsolver(
                 nlalg.alg,
                 wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
             )
-            # The integrator owns the convergence decision, exactly as it does for `NLNewton`:
-            # `nlsolve!` drives this cache one `step!` at a time and stops on its own weighted
-            # `κ`/`η` test. Zero tolerances keep the inner solver's own criterion from ever
-            # firing first — otherwise it terminates on an absolute residual bound unrelated to
-            # the integrator's tolerances (and scaled by `1/(γ·dt)`, so it is trivially met once
-            # `dt` grows), after which `step!` becomes a no-op, every later outer iteration sees
-            # `ndz == 0`, and the outer test reads that as perfect convergence and accepts the
-            # step with an unconverged stage.
-            cache = init(
-                prob, inner_alg; verbose = verbose.nonlinear_verbosity,
-                abstol = zero(uTolType), reltol = zero(uTolType),
-                termination_condition = _inner_termination(),
-                linsolve_kwargs = (;
-                    abstol = _inner_lintol(uTolType), reltol = _inner_lintol(uTolType),
-                ),
-                conditioning_kwargs(precondition, postcondition)...
+            cache = init_stage_solver(
+                prob, inner_alg, uTolType, verbose.nonlinear_verbosity,
+                conditioning_kwargs(precondition, postcondition)
             )
-            if cache isa NonlinearSolveNoInitCache
-                # An inner algorithm with no `__init` (every SimpleNonlinearSolve algorithm)
-                # lands in this fallback cache, which only records the kwargs and splats them
-                # into a complete `solve` per outer iteration — it cannot be driven one
-                # `step!` at a time, so the integrator cannot own its convergence. The zeroed
-                # tolerances above would then make every inner solve run to `MaxIters`
-                # (except when the residual lands on exactly 0.0), so rebuild without them:
-                # the inner solver terminates on its own default (nonzero) tolerances.
-                cache = init(
-                    prob, inner_alg; verbose = verbose.nonlinear_verbosity,
-                    conditioning_kwargs(precondition, postcondition)...
-                )
-            end
             # Smoothed estimate `W \ tmp` reuses the inner solver's own W factorization (see
             # NonlinearSolveCache); `nothing` when it exposes none (native scalar/StaticArray
             # solve) falls back to the raw estimate.
@@ -1001,7 +1023,8 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition, postcondition, false
+                zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition,
+                postcondition, inner_alg, keeps_residual_history(cache)
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1095,25 +1118,42 @@ function build_nlsolver(
     )
 end
 
+# An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
+# that type and the operations of `_compute_rhs` give the type of the residual.
+function ode_placeholder(tmp, tstep, dt, f, z)
+    mass_matrix = f.mass_matrix
+    Mz = mass_matrix === I ? z : zero(mass_matrix * z) + z
+    return dt * zero(tmp / oneunit(tstep)) - Mz
+end
+
 function oopdaenlf(z, p)
     tmp, α, tstep, invγdt, _p, uprev, f = p
+    if iszero(invγdt)
+        # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it, or
+        # if the state does not convert to that type, as with a view.
+        du = (tmp + α * z) * invγdt
+        R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
+        isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)}) &&
+            return convert(R, z + zero(z))
+    end
     return _compute_rhs(tmp, α, tstep, invγdt, _p, uprev, f, z)[1]
 end
 
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
+    iszero(invγdt) && return ode_placeholder(tmp, tstep, dt, f, z) * oneunit(invγdt)
     return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
 end
 
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
-        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition
+        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg
     )
     return NonlinearSolveCache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
-        postcondition, false
+        postcondition, inner_alg, keeps_residual_history(cache)
     )
 end
 
@@ -1156,7 +1196,7 @@ function build_nlsolver(
         )
         γ = tTypeNoUnits(γ)
         α = tTypeNoUnits(α)
-        invγdt = inv(oneunit(t) * one(uTolType))
+        invγdt = zero(inv(oneunit(t) * one(uTolType)))
         nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(homotopy_oopodenlf)
         nf = Ref(0)
         nlp_params = (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f, nf)
@@ -1189,6 +1229,7 @@ function build_nlsolver(
             γ = tTypeNoUnits(γ)
             α = tTypeNoUnits(α)
             dt = tTypeNoUnits(dt)
+            invγdt = zero(invγdt)
             precondition = build_stage_conditioner(
                 Val(false), Val(:pre), nlalg.precondition, u, tmp, float(γ), p
             )
@@ -1206,41 +1247,31 @@ function build_nlsolver(
                 NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf),
                 copy(ztmp), nlp_params
             )
-            # Zero tolerances: the integrator owns convergence (see the in-place branch above).
-            cache = init(
-                prob, inner_alg; verbose = verbose.nonlinear_verbosity,
-                abstol = zero(uTolType), reltol = zero(uTolType),
-                termination_condition = _inner_termination(),
-                linsolve_kwargs = (;
-                    abstol = _inner_lintol(uTolType), reltol = _inner_lintol(uTolType),
-                ),
-                conditioning_kwargs(precondition, postcondition)...
+            conditioning = conditioning_kwargs(precondition, postcondition)
+            cache = init_stage_solver(
+                prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
             )
             W_ref = nothing
-            if cache isa NonlinearSolveNoInitCache
-                if !isdae && f.nlstep_data === nothing && precondition === nothing &&
-                        W isa StaticWOperator
-                    W_ref = Ref(W.W)
-                    nlf_jac = let W_ref = W_ref
-                        (z, p) -> W_ref[]
-                    end
-                    prob = NonlinearProblem(
-                        NonlinearFunction{false, SciMLBase.FullSpecialize}(
-                            nlf; jac = nlf_jac, jac_prototype = W.W
-                        ),
-                        copy(ztmp), nlp_params
-                    )
+            if cache isa NonlinearSolveNoInitCache && !isdae && f.nlstep_data === nothing &&
+                    precondition === nothing && W isa StaticWOperator
+                W_ref = Ref(W.W)
+                nlf_jac = let W_ref = W_ref
+                    (z, p) -> W_ref[]
                 end
-                # `solve!`-driven fallback cache: it must keep terminating on its own
-                # default (nonzero) tolerances (see the in-place branch above).
-                cache = init(
-                    prob, inner_alg; verbose = verbose.nonlinear_verbosity,
-                    conditioning_kwargs(precondition, postcondition)...
+                prob = NonlinearProblem(
+                    NonlinearFunction{false, SciMLBase.FullSpecialize}(
+                        nlf; jac = nlf_jac, jac_prototype = W.W
+                    ),
+                    copy(ztmp), nlp_params
+                )
+                cache = init_stage_solver(
+                    prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
                 )
             end
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
-                W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition
+                W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition,
+                inner_alg
             )
         else
             # Build separated DAE Jacobian cache if applicable
