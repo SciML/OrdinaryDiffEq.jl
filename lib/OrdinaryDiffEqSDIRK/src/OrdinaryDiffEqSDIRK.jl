@@ -33,7 +33,7 @@ using SciMLBase: SciMLBase, SplitFunction, ODEProblem, _vec, _reshape, _unwrap_v
 # `initialize!` is owned by DiffEqBase and extended here, so it needs `import`;
 # `calculate_residuals`/`calculate_residuals!` are only called.
 import DiffEqBase: initialize!
-using DiffEqBase: calculate_residuals, calculate_residuals!
+using DiffEqBase: calculate_residuals, calculate_residuals!, stepcontrol_value
 using LinearAlgebra: mul!, diag, I, UniformScaling
 import OrdinaryDiffEqCore
 

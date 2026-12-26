@@ -8,8 +8,12 @@ import FunctionWrappers: FunctionWrapper
 using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
     has_continuous_callback
 import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
-    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM
-import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
+    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM, calculate_residuals,
+    componentwise
+import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength,
+    unitfulvalue
+import RecursiveArrayTools: ArrayPartition
+import StaticArraysCore: MArray, SArray, SVector
 import RespecializeParams
 import RespecializeParams: OpaqueVoid
 
@@ -192,20 +196,27 @@ function wrapfun_iip_opaque(
 end
 
 
-function promote_tspan(u0::AbstractArray{<:ForwardDiff.Dual}, p, tspan, prob, kwargs)
+# The time span is promoted to duals only if continuous callbacks need dual event times.
+# Otherwise time stays primal, and the solve is identical to the solve of the sensitivity
+# system, also for complex states.
+function _promote_dual_tspan(::Type{D}, tspan, prob, kwargs) where {D}
     if (haskey(kwargs, :callback) && has_continuous_callback(kwargs[:callback])) ||
             (haskey(prob.kwargs, :callback) && has_continuous_callback(prob.kwargs[:callback]))
-        return _promote_tspan(eltype(u0).(tspan), kwargs)
+        return _promote_tspan(D.(tspan), kwargs)
     else
         return _promote_tspan(tspan, kwargs)
     end
+end
+
+function promote_tspan(u0::AbstractArray{<:ForwardDiff.Dual}, p, tspan, prob, kwargs)
+    return _promote_dual_tspan(eltype(u0), tspan, prob, kwargs)
 end
 
 function promote_tspan(
         u0::AbstractArray{<:Complex{<:ForwardDiff.Dual}}, p, tspan, prob,
         kwargs
     )
-    return _promote_tspan(real(eltype(u0)).(tspan), kwargs)
+    return _promote_dual_tspan(real(eltype(u0)), tspan, prob, kwargs)
 end
 
 function promote_tspan(
@@ -262,19 +273,194 @@ function hasdualpromote(u0, t::Number)
     )
 end
 
-@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::Any) = sqrt(sse(u))
+# The norm of a dual (or of an array of duals) is the RMS norm over all its components,
+# i.e., the norm of the corresponding state of the sensitivity system.
+@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::Any) = sqrt(sse(u) / totallength(u))
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         t::Any
     ) where {Tag, T}
     return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
-@inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual) = sqrt(sse(u))
+@inline function ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual)
+    return sqrt(sse(u) / totallength(u))
+end
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         ::ForwardDiff.Dual
     ) where {Tag, T}
     return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
+end
+
+# Duals and complex numbers of duals with tag `T` and `N` partials.
+const DualOrComplexDual{T, N} = Union{
+    ForwardDiff.Dual{T, <:Any, N}, Complex{<:ForwardDiff.Dual{T, <:Any, N}},
+}
+
+# The value and the partials of a dual are the states of the corresponding sensitivity
+# system. For a complex number of duals, they are the complex numbers formed by the values
+# and by the partials of its real and imaginary parts, which are the states of the
+# sensitivity system of a complex state.
+@inline _dual_value(::Type{T}, x::ForwardDiff.Dual) where {T} = ForwardDiff.value(T, x)
+@inline function _dual_value(::Type{T}, z::Complex) where {T}
+    return complex(map(x -> _dual_value(T, x), reim(z))...)
+end
+@inline _dual_partials(::Type{T}, x::ForwardDiff.Dual) where {T} = ForwardDiff.partials(T, x).values
+@inline function _dual_partials(::Type{T}, z::Complex) where {T}
+    return map(complex, map(x -> _dual_partials(T, x), reim(z))...)
+end
+
+# Inverse of `_dual_value` and `_dual_partials` (also for duals without partials)
+function _from_components(::Type{T}, value::Real, partials::Tuple) where {T}
+    return ForwardDiff.Dual{T}(value, partials)
+end
+function _from_components(::Type{T}, value::Complex, partials::Tuple) where {T}
+    return complex(
+        ForwardDiff.Dual{T}(real(value), map(real, partials)),
+        ForwardDiff.Dual{T}(imag(value), map(imag, partials))
+    )
+end
+
+# The components of a dual (or a complex number of duals) are processed separately.
+# Nested duals recurse.
+@inline function componentwise(
+        f::F, x::DualOrComplexDual{T, N}, xs::DualOrComplexDual{T, N}...
+    ) where {F, T, N}
+    ys = (x, xs...)
+    g(zs...) = componentwise(f, zs...)
+    value = g(map(y -> _dual_value(T, y), ys)...)
+    partials = map(g, map(y -> _dual_partials(T, y), ys)...)
+    return _from_components(T, value, partials)
+end
+
+# The residuals of a dual solve are identical to the residuals of the corresponding
+# sensitivity system: the value and each partial are scaled by their own magnitude.
+# Tolerances and `δ` are constants of the integration, not states: AD values, e.g. of
+# default tolerances that released integrators derive from dual states, are dropped.
+@inline function calculate_residuals(
+        ũ::DualOrComplexDual{T, N}, u₀::DualOrComplexDual{T, N},
+        u₁::DualOrComplexDual{T, N}, α, ρ, internalnorm, t
+    ) where {T, N}
+    α, ρ = unitfulvalue(α), unitfulvalue(ρ)
+    return componentwise(ũ, u₀, u₁) do x, y, z
+        calculate_residuals(x, y, z, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
+        α, ρ, internalnorm, t
+    ) where {T, N}
+    α, ρ = unitfulvalue(α), unitfulvalue(ρ)
+    return componentwise(u₀, u₁) do x, y
+        calculate_residuals(x, y, α, ρ, internalnorm, t)
+    end
+end
+
+@inline function calculate_residuals(
+        E₁::DualOrComplexDual{T, N}, E₂::DualOrComplexDual{T, N},
+        u₀::DualOrComplexDual{T, N}, u₁::DualOrComplexDual{T, N},
+        α::Real, ρ::Real, δ::Real, scalarnorm, t
+    ) where {T, N}
+    α, ρ, δ = unitfulvalue(α), unitfulvalue(ρ), unitfulvalue(δ)
+    return componentwise(E₁, E₂, u₀, u₁) do a, b, x, y
+        calculate_residuals(a, b, x, y, α, ρ, δ, scalarnorm, t)
+    end
+end
+
+# Number and type of the components of a (possibly nested or complex) dual, i.e., of the
+# states of the sensitivity system it represents.
+_ncomponents(::Type{<:Number}) = 1
+_ncomponents(::Type{ForwardDiff.Dual{T, V, N}}) where {T, V, N} = (N + 1) * _ncomponents(V)
+_ncomponents(::Type{Complex{D}}) where {D <: ForwardDiff.Dual} = _ncomponents(D)
+
+_componenttype(::Type{T}) where {T <: Number} = T
+_componenttype(::Type{ForwardDiff.Dual{T, V, N}}) where {T, V, N} = _componenttype(V)
+_componenttype(::Type{Complex{D}}) where {D <: ForwardDiff.Dual} = complex(_componenttype(D))
+
+# The `i`th component of `x`. The order is the memory layout of (nested) duals: the
+# components of the value first, then the ones of each partial.
+@inline _component(x::Number, i::Int) = x
+@inline function _component(x::ForwardDiff.Dual{T, V}, i::Int) where {T, V}
+    j, k = divrem(i - 1, _ncomponents(V))
+    y = j == 0 ? ForwardDiff.value(T, x) : @inbounds(ForwardDiff.partials(T, x, j))
+    return _component(y, k + 1)
+end
+@inline function _component(z::Complex{<:ForwardDiff.Dual}, i::Int)
+    return complex(map(x -> _component(x, i), reim(z))...)
+end
+
+# The states of the sensitivity system as a flat vector, in the order of `_component`: all
+# components of the first element, then the ones of the second element, etc. This is the memory
+# layout of (nested) real duals, which are reinterpreted without copies if possible: on the CPU,
+# and in dense arrays on other devices. Other arrays are copied.
+@inline function _flatten(x::D) where {D <: DualOrComplexDual}
+    n = _ncomponents(D)
+    return SVector{n, _componenttype(D)}(ntuple(i -> _component(x, i), Val(n)))
+end
+function _flatten(x::AbstractArray{D}) where {D <: DualOrComplexDual}
+    y = _flatten_data(DiffEqBase._without_names(x))
+    return DiffEqBase._with_names(x, y, Val(_ncomponents(D)))
+end
+_flatten_data(x::AbstractArray) = _flatten_copy(x)
+function _flatten_data(x::AbstractArray{D}) where {D <: ForwardDiff.Dual}
+    # `reinterpret` supports only axes that can be resized, not e.g. the ones of `OffsetArray`s
+    return if isbitstype(D) && (x isa DenseArray || _on_cpu(x)) &&
+            axes(x) isa Tuple{Vararg{Base.OneTo}}
+        vec(reinterpret(_componenttype(D), x))
+    else
+        _flatten_copy(x)
+    end
+end
+@inline function _flatten(x::Union{SArray{<:Tuple, D}, MArray{<:Tuple, D}}) where {D <: DualOrComplexDual}
+    n = _ncomponents(D)
+    m = n * length(x)
+    components = ntuple(Val(m)) do i
+        j, k = divrem(i - 1, n)
+        _component(@inbounds(x[j + 1]), k + 1)
+    end
+    return SVector{m, _componenttype(D)}(components)
+end
+
+function _flatten_copy(x::AbstractArray{D}) where {D}
+    return vec(_component.(reshape(x[:], 1, :), 1:_ncomponents(D)))
+end
+
+# The partitions are flattened separately, which does not change the order of the components.
+# Elements of partitions without duals are converted to duals with zero partials.
+function _flatten(x::ArrayPartition{D}) where {D <: DualOrComplexDual}
+    return ArrayPartition(map(y -> _flatten(_convert_eltype(D, y)), x.x))
+end
+_convert_eltype(::Type{D}, x::AbstractArray{D}) where {D} = x
+_convert_eltype(::Type{D}, x::AbstractArray) where {D} = D.(x)
+
+# Whether the elements of (a wrapper of) an array are known to be in the memory of the CPU
+_on_cpu(::Array) = true
+function _on_cpu(x::AbstractArray)
+    y = parent(x)
+    return y !== x && _on_cpu(y)
+end
+
+# The norm for step size control is evaluated on the states of the sensitivity system,
+# see `DiffEqBase.StepControlNorm`. The dispatch is on every call, not on the state.
+const DualLike = Union{DualOrComplexDual, AbstractArray{<:DualOrComplexDual}}
+@inline (n::DiffEqBase.StepControlNorm)(x::DualLike, t) = _flat_norm(n.norm, x, t)
+@inline (n::DiffEqBase.StepControlNorm)(x, t::ForwardDiff.Dual) = n.norm(x, unitfulvalue(t))
+@inline function (n::DiffEqBase.StepControlNorm)(x::DualLike, t::ForwardDiff.Dual)
+    return _flat_norm(n.norm, x, unitfulvalue(t))
+end
+
+@inline _flat_norm(norm::F, x, t) where {F} = norm(_flatten(x), t)
+# The default norm does not depend on the order of the components, so it is a reduction of `x`
+@inline function _flat_norm(::typeof(ODE_DEFAULT_NORM), x::DualOrComplexDual, t)
+    return sqrt(_sum_abs2(x) / _ncomponents(typeof(x)))
+end
+@inline function _flat_norm(::typeof(ODE_DEFAULT_NORM), x::AbstractArray{D}, t) where {D}
+    s = sum(_sum_abs2, x; init = zero(real(_componenttype(D))))
+    return sqrt(s / max(length(x) * _ncomponents(D), 1))
+end
+@inline function _sum_abs2(x::Number)
+    return sum(ntuple(i -> abs2(_component(x, i)), Val(_ncomponents(typeof(x)))))
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})

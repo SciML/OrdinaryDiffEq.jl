@@ -72,6 +72,9 @@ function SciMLBase.__init(
         kwargs...
     )
     is_stochastic = prob isa AbstractSDDEProblem
+    # Evaluate the norm on the states of the sensitivity system for every argument with
+    # derivative information, before its first use (`DiffEqBase.StepControlNorm`)
+    internalnorm = DiffEqBase.StepControlNorm(internalnorm)
     order_discontinuity_t0 = is_stochastic ? Int(prob.order_discontinuity_t0) :
         prob.order_discontinuity_t0
 
@@ -382,8 +385,13 @@ function SciMLBase.__init(
 
     # Compute delta for SDE algorithms (used by Milstein-type methods).
     # For pure DDE, delta is nothing (unused).
-    if delta === nothing && is_stochastic
-        delta = convert(recursive_unitless_bottom_eltype(u), 1 // 1)
+    # Like the tolerances, `delta` is a real constant, not a state: it carries no AD
+    # partials.
+    if is_stochastic
+        if delta === nothing
+            delta = real(convert(recursive_unitless_bottom_eltype(u), 1 // 1))
+        end
+        delta = SciMLBase.value.(delta)
     end
 
     # Resolve solve-level limiters, honoring (with a deprecation warning) a

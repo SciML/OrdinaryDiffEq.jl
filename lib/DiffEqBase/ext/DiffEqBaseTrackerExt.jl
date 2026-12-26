@@ -6,6 +6,14 @@ import RecursiveArrayTools
 import SciMLBase: AbstractDEProblem, value
 import SciMLBase
 
+# Error estimates and step sizes are computed from values, also for tracked time: step
+# sizes are not differentiated
+@inline DiffEqBase.stepcontrol_value(x::Tracker.TrackedReal, t) = value(x)
+@inline DiffEqBase.stepcontrol_value(x::Tracker.TrackedArray, t) = value(x)
+@inline function DiffEqBase.stepcontrol_value(x::AbstractArray{<:Tracker.TrackedReal}, t)
+    return map(value, x)
+end
+
 # Support adaptive with non-tracked time
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::Tracker.TrackedArray, t)
     return sqrt(sum(abs2, value(u)) / length(u))

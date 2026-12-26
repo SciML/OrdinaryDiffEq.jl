@@ -351,6 +351,150 @@ SOLVERS_FOR_AD = (
     @test DI.gradient(g, AutoForwardDiff(), [10.0])[1] ≈ exp(-0.5) rtol = rtol
 end
 
+# A dual solve is identical to the solve of the sensitivity system `[u, S]`. With one state
+# and one partial, the error norms of both sum the squares in the same order, so the
+# solutions agree bitwise.
+logistic(u, p, t) = [p * u[1] * (1 - u[1])]
+logistic!(du, u, p, t) = (du .= logistic(u, p, t); nothing)
+const LogisticTag = typeof(ForwardDiff.Tag(logistic, Float64))
+function logistic_sensitivity(U, p, t)
+    d = only(logistic([ForwardDiff.Dual{LogisticTag}(U[1], U[2])], p, t))
+    return [ForwardDiff.value(LogisticTag, d), ForwardDiff.partials(LogisticTag, d, 1)]
+end
+logistic_sensitivity!(dU, U, p, t) = (dU .= logistic_sensitivity(U, p, t); nothing)
+
+@testset "Dual solve is identical to the sensitivity system: iip=$iip, reltol=$reltol, u0=$u0, seed=$c" for iip in (true, false),
+        reltol in (0.0, 1.0e-6, 1.0e-3), u0 in (0.01, 0.5), c in (1.0, 1.0e3)
+
+    f = iip ? logistic! : logistic
+    sens = iip ? logistic_sensitivity! : logistic_sensitivity
+    p, tspan = 2.0, (0.0, 10.0)
+    sd = solve(ODEProblem(f, [ForwardDiff.Dual{LogisticTag}(u0, c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    sh = solve(ODEProblem(sens, [u0, c], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    @test sd.t == sh.t
+    @test ForwardDiff.value.(LogisticTag, only.(sd.u)) == first.(sh.u)
+    @test ForwardDiff.partials.(LogisticTag, only.(sd.u), 1) == last.(sh.u)
+end
+
+# The same holds for a complex state: the sensitivity system is complex as well, and the
+# value and the partial of the complex state are separate complex states.
+clogistic(u, p, t) = [p * u[1] * (1 - u[1])]
+clogistic!(du, u, p, t) = (du .= clogistic(u, p, t); nothing)
+const CLogisticTag = typeof(ForwardDiff.Tag(clogistic, Float64))
+cdual(v, s) = complex(
+    ForwardDiff.Dual{CLogisticTag}(real(v), real(s)), ForwardDiff.Dual{CLogisticTag}(imag(v), imag(s))
+)
+cvalue(z) = complex(ForwardDiff.value.(CLogisticTag, reim(z))...)
+cpartial(z) = complex(ForwardDiff.partials.(CLogisticTag, reim(z), 1)...)
+function clogistic_sensitivity(U, p, t)
+    d = only(clogistic([cdual(U[1], U[2])], p, t))
+    return [cvalue(d), cpartial(d)]
+end
+clogistic_sensitivity!(dU, U, p, t) = (dU .= clogistic_sensitivity(U, p, t); nothing)
+
+@testset "Complex dual solve is identical to the sensitivity system: iip=$iip, reltol=$reltol, u0=$u0, seed=$c" for iip in (true, false),
+        reltol in (0.0, 1.0e-6, 1.0e-3), u0 in (0.01 + 0.01im, 0.5 - 0.2im), c in (1.0, 1.0e3im)
+
+    f = iip ? clogistic! : clogistic
+    sens = iip ? clogistic_sensitivity! : clogistic_sensitivity
+    p, tspan = 2.0, (0.0, 2.0)
+    sd = solve(ODEProblem(f, [cdual(u0, c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    sh = solve(ODEProblem(sens, [u0, complex(c)], tspan, p), Tsit5(); abstol = 1.0e-8, reltol)
+    @test sd.t == sh.t
+    @test cvalue.(only.(sd.u)) == first.(sh.u)
+    @test cpartial.(only.(sd.u)) == last.(sh.u)
+end
+
+# With continuous callbacks, time is still dual for complex dual states, so event times
+# carry their derivatives: here the event `real(u) = 1/2` of `u' = -u/2` is at
+# `t* = 2 log(2 real(u₀))`, with `dt*/dθ = 2/θ` for `u₀ = (1 + 0.1im) θ`.
+@testset "Complex dual event time" begin
+    function event_time(θ)
+        t_event = Ref{Any}(nothing)
+        cb = ContinuousCallback(
+            (u, t, i) -> real(u[1]) - 0.5, i -> (t_event[] = i.t; terminate!(i))
+        )
+        prob = ODEProblem((u, p, t) -> -u ./ 2, [complex(θ, θ / 10)], (0.0, 10.0))
+        sol = solve(prob, Tsit5(); callback = cb, abstol = 1.0e-12, reltol = 1.0e-12)
+        return t_event[], eltype(sol.t)
+    end
+    @test event_time(ForwardDiff.Dual(2.0, 1.0))[2] <: ForwardDiff.Dual
+    @test ForwardDiff.derivative(θ -> first(event_time(θ)), 2.0) ≈ 1.0 rtol = 1.0e-6
+end
+
+# Scalar dual states (real and complex) are scaled and measured as the states of the
+# sensitivity system as well: the norm of a dual is the RMS norm over its components. The
+# solutions agree only up to rounding, since scalar and array states take different code
+# paths (`@muladd` fuses scalar expressions); this is the case for `Float64` states, too.
+@testset "Scalar dual solve agrees with the sensitivity system: complex=$iscomplex, reltol=$reltol, seed=$c" for iscomplex in (false, true),
+        reltol in (0.0, 1.0e-6, 1.0e-3), c in (1.0, 1.0e3)
+
+    p, tspan, saveat = 2.0, (0.0, 2.0), 0.25
+    if iscomplex
+        u0 = 0.5 - 0.2im
+        sd = solve(ODEProblem((u, p, t) -> only(clogistic([u], p, t)), cdual(u0, c * im), tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        sh = solve(ODEProblem(clogistic_sensitivity, [u0, c * im], tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        @test sd.stats.naccept == sh.stats.naccept
+        @test sd.t == sh.t
+        @test cvalue.(sd.u) ≈ first.(sh.u) rtol = 1.0e-6
+        @test cpartial.(sd.u) ≈ last.(sh.u) rtol = 1.0e-6
+    else
+        u0 = 0.01
+        sd = solve(ODEProblem((u, p, t) -> only(logistic([u], p, t)), ForwardDiff.Dual{LogisticTag}(u0, c), tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        sh = solve(ODEProblem(logistic_sensitivity, [u0, c], tspan, p), Tsit5(); abstol = 1.0e-8, reltol, saveat)
+        @test sd.stats.naccept == sh.stats.naccept
+        @test sd.t == sh.t
+        @test ForwardDiff.value.(LogisticTag, sd.u) ≈ first.(sh.u) rtol = 1.0e-6
+        @test ForwardDiff.partials.(LogisticTag, sd.u, 1) ≈ last.(sh.u) rtol = 1.0e-6
+    end
+end
+
+# Any `internalnorm` is evaluated on the states of the sensitivity system, so a dual solve
+# with a user-supplied norm takes the steps of the solve of the sensitivity system with the
+# same norm. The maximum norm does not depend on the order of the components. (Out-of-place
+# solves of both evaluate the same operations; in-place broadcasts of duals round
+# differently, which matters for error estimates at the level of rounding errors.)
+lotka_volterra(u, p, t) = [p[1] * u[1] - p[2] * u[1] * u[2], -p[3] * u[2] + p[4] * u[1] * u[2]]
+const LVTag = typeof(ForwardDiff.Tag(lotka_volterra, Float64))
+function lotka_volterra_sensitivity(U, p, t)
+    u = [ForwardDiff.Dual{LVTag}(U[i], U[i + 2], U[i + 4]) for i in 1:2]
+    du = lotka_volterra(u, p, t)
+    return vcat(
+        ForwardDiff.value.(LVTag, du), ForwardDiff.partials.(LVTag, du, 1), ForwardDiff.partials.(LVTag, du, 2)
+    )
+end
+maxnorm(u, t) = maximum(abs, u)
+
+@testset "Dual solve with a user norm takes the steps of the sensitivity system" begin
+    p, tspan = [1.5, 1.0, 3.0, 1.0], (0.0, 5.0)
+    u0 = [ForwardDiff.Dual{LVTag}(1.0, 1.0, 0.0), ForwardDiff.Dual{LVTag}(1.0, 0.0, 1.0e3)]
+    kwargs = (; internalnorm = maxnorm, abstol = 1.0e-8, reltol = 1.0e-6)
+    sd = solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); kwargs...)
+    U0 = [1.0, 1.0, 1.0, 0.0, 0.0, 1.0e3]
+    sh = solve(ODEProblem(lotka_volterra_sensitivity, U0, tspan, p), Tsit5(); kwargs...)
+    @test sd.t == sh.t
+    @test ForwardDiff.value.(LVTag, sd.u[end]) == sh.u[end][1:2]
+    @test ForwardDiff.partials.(LVTag, sd.u[end], 1) == sh.u[end][3:4]
+    @test ForwardDiff.partials.(LVTag, sd.u[end], 2) == sh.u[end][5:6]
+    # with the default norm, other steps are taken
+    @test solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6).t != sd.t
+end
+
+# Complex dual static arrays with dual time (from a continuous callback)
+@testset "Complex dual SVector solve with a continuous callback" begin
+    function event_time_svector(θ)
+        t_event = Ref{Any}(nothing)
+        cb = ContinuousCallback(
+            (u, t, i) -> real(u[1]) - 0.5, i -> (t_event[] = i.t; terminate!(i))
+        )
+        prob = ODEProblem((u, p, t) -> -u ./ 2, SVector(complex(θ, θ / 10), complex(θ, -θ)), (0.0, 10.0))
+        sol = solve(prob, Tsit5(); callback = cb, abstol = 1.0e-12, reltol = 1.0e-12)
+        @test SciMLBase.successful_retcode(sol)
+        return t_event[]
+    end
+    @test ForwardDiff.derivative(event_time_svector, 2.0) ≈ 1.0 rtol = 1.0e-6
+end
+
 @testset "$alg can handle ForwardDiff.Dual in t0 with rtol=$rtol when iip=$iip" for (alg, rtol) in SOLVERS_FOR_AD,
         iip in (
             true,

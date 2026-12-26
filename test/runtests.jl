@@ -199,6 +199,7 @@ function ad_ii()
     activate_ad_env()
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
     @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    @time @safetestset "Step Control of Tracked States Tests" include("AD/stepcontrol_tracked.jl")
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 
