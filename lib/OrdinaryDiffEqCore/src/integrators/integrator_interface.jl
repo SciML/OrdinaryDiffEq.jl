@@ -486,6 +486,14 @@ function addat_non_user_cache!(integrator::ODEIntegrator, cache, idxs)
     return resize_non_user_cache!(integrator, cache, i)
 end
 
+function extra_state_buffers(integrator, cache::CompositeCache)
+    return Iterators.flatten(extra_state_buffers(integrator, child) for child in cache.caches)
+end
+
+function extra_state_buffers(integrator, cache::DefaultCache)
+    return Iterators.flatten(extra_state_buffers(integrator, child) for child in default_subcaches(cache))
+end
+
 # Cache fields and `fsalfirst`/`fsallast` often alias, and `deleteat!`/`addat!` are not
 # idempotent like `resize!`, so each distinct array is visited exactly once.
 function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
@@ -494,6 +502,7 @@ function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
             (
                 full_cache(integrator),
                 (integrator.u, integrator.uprev, integrator.uprev2, integrator.fsalfirst, integrator.fsallast),
+                extra_state_buffers(integrator, integrator.cache),
             )
         )
         (c === nothing || any(s -> s === c, seen)) && continue
