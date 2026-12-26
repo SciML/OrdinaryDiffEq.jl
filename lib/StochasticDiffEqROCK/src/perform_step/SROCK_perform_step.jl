@@ -9,7 +9,7 @@ end
 
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
-    cache.mdeg = Int(floor(sqrt(2 * abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t)) + 1)) # this is the spectral radius estimate to choose optimal stage
+    cache.mdeg = Int(floor(sqrt(2 * abs(dt) * abs(integrator.eigen_est)) + 1)) # this is the spectral radius estimate to choose optimal stage
     choose_deg!(integrator, cache)
 
     mdeg = cache.mdeg
@@ -100,7 +100,7 @@ end
     ccache = cache.constantcache
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
-    ccache.mdeg = Int(floor(sqrt(2 * abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t)) + 1))   # this is the spectral radius estimate to choose optimal stage
+    ccache.mdeg = Int(floor(sqrt(2 * abs(dt) * abs(integrator.eigen_est)) + 1))   # this is the spectral radius estimate to choose optimal stage
     choose_deg!(integrator, cache)
 
     mdeg = ccache.mdeg
@@ -194,7 +194,7 @@ end
 
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
-    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) + 1.5) / 0.811) + 1))
+    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * abs(integrator.eigen_est) + 1.5) / 0.811) + 1))
     cache.mdeg = max(3, min(cache.mdeg, 200)) - 2
     choose_deg!(integrator, cache)
 
@@ -338,9 +338,7 @@ end
         floor(
             sqrt(
                 (
-                    2 * abs(dt) * integrator.opts.internalnorm(
-                        integrator.eigen_est, t
-                    ) + 1.5
+                    2 * abs(dt) * abs(integrator.eigen_est) + 1.5
                 ) / 0.811
             ) + 1
         )
@@ -494,9 +492,9 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     if integrator.alg.strong_order_1
-        cache.mdeg = Int(floor(sqrt(abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) / 0.19) + 1))
+        cache.mdeg = Int(floor(sqrt(abs(dt) * abs(integrator.eigen_est) / 0.19) + 1))
     else
-        cache.mdeg = Int(floor(sqrt(abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) / 0.33) + 1))
+        cache.mdeg = Int(floor(sqrt(abs(dt) * abs(integrator.eigen_est) / 0.33) + 1))
     end
     cache.mdeg = max(3, min(cache.mdeg, 200))
     choose_deg!(integrator, cache)
@@ -586,9 +584,9 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     if integrator.alg.strong_order_1
-        ccache.mdeg = Int(floor(sqrt(abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) / 0.19) + 1))
+        ccache.mdeg = Int(floor(sqrt(abs(dt) * abs(integrator.eigen_est) / 0.19) + 1))
     else
-        ccache.mdeg = Int(floor(sqrt(abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) / 0.33) + 1))
+        ccache.mdeg = Int(floor(sqrt(abs(dt) * abs(integrator.eigen_est) / 0.33) + 1))
     end
     ccache.mdeg = max(3, min(ccache.mdeg, 200))
     choose_deg!(integrator, cache)
@@ -684,7 +682,7 @@ end
         floor(
             sqrt(
                 (
-                    abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) +
+                    abs(dt) * abs(integrator.eigen_est) +
                         1.5
                 ) / (2 - η * 4 / 3)
             ) + 1
@@ -779,7 +777,7 @@ end
         floor(
             sqrt(
                 (
-                    abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) +
+                    abs(dt) * abs(integrator.eigen_est) +
                         1.5
                 ) / (2 - η * 4 / 3)
             ) + 1
@@ -880,9 +878,7 @@ end
             floor(
                 sqrt(
                     (
-                        abs(dt) * integrator.opts.internalnorm(
-                            integrator.eigen_est, t
-                        ) + 1.5
+                        abs(dt) * abs(integrator.eigen_est) + 1.5
                     ) / 0.811
                 ) + 1
             )
@@ -894,9 +890,7 @@ end
             floor(
                 sqrt(
                     (
-                        abs(dt) * integrator.opts.internalnorm(
-                            integrator.eigen_est, t
-                        ) + 1.5
+                        abs(dt) * abs(integrator.eigen_est) + 1.5
                     ) / 0.611
                 ) + 1
             )
@@ -1065,9 +1059,7 @@ end
             floor(
                 sqrt(
                     (
-                        abs(dt) * integrator.opts.internalnorm(
-                            integrator.eigen_est, t
-                        ) + 1.5
+                        abs(dt) * abs(integrator.eigen_est) + 1.5
                     ) / 0.811
                 ) + 1
             )
@@ -1079,9 +1071,7 @@ end
             floor(
                 sqrt(
                     (
-                        abs(dt) * integrator.opts.internalnorm(
-                            integrator.eigen_est, t
-                        ) + 1.5
+                        abs(dt) * abs(integrator.eigen_est) + 1.5
                     ) / 0.611
                 ) + 1
             )
@@ -1230,7 +1220,7 @@ end
 
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
-    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) + 1.5) / 0.811) + 1))
+    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * abs(integrator.eigen_est) + 1.5) / 0.811) + 1))
     cache.mdeg = max(6, min(cache.mdeg, 200)) - 2
     choose_deg!(integrator, cache)
 
@@ -1437,9 +1427,7 @@ end
         floor(
             sqrt(
                 (
-                    2 * abs(dt) * integrator.opts.internalnorm(
-                        integrator.eigen_est, t
-                    ) + 1.5
+                    2 * abs(dt) * abs(integrator.eigen_est) + 1.5
                 ) / 0.811
             ) + 1
         )
@@ -1663,7 +1651,7 @@ end
 
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
-    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * integrator.opts.internalnorm(integrator.eigen_est, t) + 1.5) / 0.811) + 1))
+    cache.mdeg = Int(floor(sqrt((2 * abs(dt) * abs(integrator.eigen_est) + 1.5) / 0.811) + 1))
     cache.mdeg = max(3, min(cache.mdeg, 200)) - 2
     choose_deg!(integrator, cache)
 
@@ -1753,9 +1741,7 @@ end
         floor(
             sqrt(
                 (
-                    2 * abs(dt) * integrator.opts.internalnorm(
-                        integrator.eigen_est, t
-                    ) + 1.5
+                    2 * abs(dt) * abs(integrator.eigen_est) + 1.5
                 ) / 0.811
             ) + 1
         )

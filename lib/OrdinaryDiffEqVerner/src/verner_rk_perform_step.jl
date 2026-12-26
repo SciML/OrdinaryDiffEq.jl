@@ -52,9 +52,7 @@ end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     if integrator.alg isa CompositeAlgorithm
         g9 = u
-        integrator.eigen_est = integrator.opts.internalnorm(
-            maximum(abs.((k9 .- k8) ./ (g9 .- g8))), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k9, k8, g9, g8)
     end
     if integrator.opts.adaptive
         utilde = dt *
@@ -194,8 +192,7 @@ end
     if integrator.alg isa CompositeAlgorithm
         g9 = u
         g8 = tmp
-        @.. broadcast = false thread = thread rtmp = abs((k9 - k8) / (g9 - g8))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+        integrator.eigen_est = eigen_est_from_stages(k9, k8, g9, g8)
     end
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
@@ -296,9 +293,7 @@ end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 10)
     u = uprev + dt * (b1 * k1 + b4 * k4 + b5 * k5 + b6 * k6 + b7 * k7 + b8 * k8 + b9 * k9)
     if integrator.alg isa CompositeAlgorithm
-        integrator.eigen_est = integrator.opts.internalnorm(
-            maximum(abs.((k10 .- k9) ./ (g10 .- g9))), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k10, k9, g10, g9)
     end
     if integrator.opts.adaptive
         utilde = dt *
@@ -488,9 +483,7 @@ end
     if integrator.alg isa CompositeAlgorithm
         g10 = tmp
         g9 = utilde
-        # `rtmp` may alias `utilde`; the update is elementwise, so `g9` is read first.
-        @.. broadcast = false thread = thread rtmp = abs((k10 - k9) / (g10 - g9))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+        integrator.eigen_est = eigen_est_from_stages(k10, k9, g10, g9)
     end
     @.. broadcast = false thread = thread u = uprev +
         dt *
@@ -660,9 +653,7 @@ end
             b12 * k12
     )
     if integrator.alg isa CompositeAlgorithm
-        integrator.eigen_est = integrator.opts.internalnorm(
-            maximum(abs.((k13 .- k12) ./ (g13 .- g12))), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k13, k12, g13, g12)
     end
     if integrator.opts.adaptive
         utilde = dt *
@@ -896,8 +887,7 @@ end
     if integrator.alg isa CompositeAlgorithm
         g13 = u
         g12 = tmp
-        @.. broadcast = false thread = thread rtmp = abs((k13 - k12) / (g13 - g12))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+        integrator.eigen_est = eigen_est_from_stages(k13, k12, g13, g12)
     end
     @.. broadcast = false thread = thread u = uprev +
         dt *
@@ -1115,9 +1105,7 @@ end
             b14 * k14 + b15 * k15
     )
     if integrator.alg isa CompositeAlgorithm
-        integrator.eigen_est = integrator.opts.internalnorm(
-            maximum(abs.((k16 .- k15) ./ (g16 .- g15))), t
-        )
+        integrator.eigen_est = eigen_est_from_stages(k16, k15, g16, g15)
     end
     if integrator.opts.adaptive
         utilde = dt * (
@@ -1399,8 +1387,7 @@ end
     if integrator.alg isa CompositeAlgorithm
         g16 = u
         g15 = tmp
-        @.. broadcast = false thread = thread rtmp = abs((k16 - k15) / (g16 - g15))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+        integrator.eigen_est = eigen_est_from_stages(k16, k15, g16, g15)
     end
     @.. broadcast = false thread = thread u = uprev +
         dt *

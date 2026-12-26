@@ -55,6 +55,58 @@ function constvalue(x)
 end
 
 """
+    eigen_est_from_stages(k, kprev, g, gprev)
+
+Estimate the magnitude of the dominant eigenvalue as `maxᵢ |(kᵢ - kprevᵢ) / (gᵢ - gprevᵢ)|`,
+where `k`, `kprev` are the derivatives at the stage values `g`, `gprev`. This is a
+componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hairer & Wanner,
+Solving Ordinary Differential Equations II, Section IV.2.
+
+A component contributes zero if both differences are zero, and infinity (i.e., the problem
+is considered stiff) if only `gᵢ - gprevᵢ` is zero. All components are compared on a common
+scale, so they must be given in the same units.
+
+With ForwardDiff dual numbers, the stages are those of the forward sensitivity system, and
+the estimate is that of the sensitivity system written out by hand: the value and each
+partial of a component are separate components. For nested dual numbers, this applies
+recursively to each layer.
+"""
+function eigen_est_from_stages(k, kprev, g, gprev)
+    bc = Broadcast.instantiate(Broadcast.broadcasted(_component_quotient, k, kprev, g, gprev))
+    T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
+    # `Any` has no unit; `false` is a neutral element for nonnegative quotients of any type
+    init = T === Any ? false : zero(_eigen_est_quotient(oneunit(T), oneunit(T), oneunit(T), oneunit(T)))
+    return maximum(bc; init)
+end
+
+# Quotient of a component. The number type is determined per component, so that containers
+# with an abstract element type are handled like containers with a concrete one.
+function _component_quotient(k, kprev, g, gprev)
+    T = promote_type(map(recursive_unitless_bottom_eltype, (k, kprev, g, gprev))...)
+    return _component_quotient(T, k, kprev, g, gprev)
+end
+
+# Quotient of a component with numbers of type `T`. The ForwardDiff extension adds methods for
+# dual numbers.
+_component_quotient(::Type, k, kprev, g, gprev) = _eigen_est_quotient(k, kprev, g, gprev)
+
+function _eigen_est_quotient(k, kprev, g, gprev)
+    Δk = abs(_value(k) - _value(kprev))
+    Δg = abs(_value(g) - _value(gprev))
+    return _eigen_est_quotient(Δk, Δg)
+end
+function _eigen_est_quotient(Δk, Δg)
+    return iszero(Δk) && iszero(Δg) ? zero(Δk / oneunit(Δg)) : Δk / Δg
+end
+
+# Apply `f` to a real number, or to the real and imaginary parts of a complex number
+_layer(f, x) = f(x)
+_layer(f, x::Complex) = complex(map(f, reim(x))...)
+
+# `SciMLBase.value` does not strip `Complex{<:Dual}`
+_value(x) = _layer(SciMLBase.value, x)
+
+"""
     diffdir(integrator) -> Int
 
 Return the finite-difference direction (`+1` or `-1`) to use for time

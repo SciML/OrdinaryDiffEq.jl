@@ -28,6 +28,10 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
     @time @safetestset "SROCK non-diagonal noise regressions" begin
         include("srock_nondiag_tests.jl")
     end
+
+    @time @safetestset "Stages with a custom internalnorm" begin
+        include("eigen_est_norm_tests.jl")
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "SROCKC2WeakConvergence"
