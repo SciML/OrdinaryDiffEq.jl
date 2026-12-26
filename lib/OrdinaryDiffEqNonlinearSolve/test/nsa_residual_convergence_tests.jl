@@ -343,3 +343,17 @@ end
     @test !SciMLBase.successful_retcode(sol)
     @test sol.t[end] <= 0.5
 end
+
+struct StructInternalNorm end
+(::StructInternalNorm)(x, t) = abs(x)
+(::StructInternalNorm)(x::AbstractArray, t) = maximum(abs, x)
+
+@testset "unmoved residual check handles callable struct internalnorm" begin
+    prob = ODEProblem((u, p, t) -> [1.0 - u[1]], [1.0], (0.0, 1.0))
+    sol = solve(
+        prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+        dt = 0.5, adaptive = false, internalnorm = StructInternalNorm()
+    )
+    @test sol.retcode === ReturnCode.Success
+    @test sol.u[end] == [1.0]
+end

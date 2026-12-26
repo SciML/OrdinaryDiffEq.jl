@@ -450,3 +450,28 @@ end
         prob, DImplicitEuler(nlsolve = NSA(; postcondition = H)); dt = 0.1
     )
 end
+
+@testset "clamping postcondition at an unmoved non-root fails the stage" begin
+    for (f, pred, lim, atol, rtol) in (
+            (
+                (u, p, t) -> u + (1.0e-6 + 5.0e-7 * sin(1.0e12 * (u - 1.0e6)) - 2.0e-7 * (u - 1.0e6)),
+                (u, p, t, dt) -> 1.0e6, 1.0e6, 1.0e-3, 1.0e-8,
+            ),
+            (
+                (u, p, t) -> 1.0 - u,
+                (u, p, t, dt) -> 0.4999, 0.4999, 1.0, 1.0e-2,
+            ),
+        )
+        sol = solve(
+            ODEProblem(f, 0.0, (0.0, 1.0)),
+            ImplicitEuler(
+                nlsolve = NSA(
+                    NewtonRaphson(); predictor = pred, max_iter = 10,
+                    postcondition = (u, uprev, p, c) -> lim
+                )
+            );
+            dt = 1.0, adaptive = false, abstol = atol, reltol = rtol
+        )
+        @test !SciMLBase.successful_retcode(sol)
+    end
+end
