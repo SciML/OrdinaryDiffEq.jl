@@ -134,11 +134,12 @@ function full_cache(c::RosenbrockCache)
     ]
 end
 
-struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
+struct RosenbrockCombinedConstantCache{TF, UF, Tab, S, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
     tf::TF
     uf::UF
     tab::Tab
+    stages::Val{S} # number of stages of `tab`
     J::JType
     W::WType
     linsolve::F
@@ -483,6 +484,28 @@ tabtype(::GRK4A) = GRK4ARodasTableau
 tabtype(::Ros4LStab) = Ros4LStabRodasTableau
 tabtype(::RosenbrockW6S4OS) = RosenbrockW6S4OSRodasTableau
 
+# Number of stages of the tableaus above. `RodasTableau` does not have it as a type
+# parameter, but the out-of-place methods unroll the loops over the stages.
+num_stages(::ROS2) = Val(2)
+num_stages(::Union{ROS3P, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7}) = Val(3)
+num_stages(
+    ::Union{
+        Rodas3, Rodas3d, ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3, ROS34PRw, ROS3PRL,
+        ROS3PRL2, ROK4a, RosShamp4, Veldd4, Velds4, GRK4T, GRK4A, Ros4LStab,
+    }
+) = Val(4)
+num_stages(::Union{Rodas3P, Rodas23W}) = Val(5)
+num_stages(::Union{Rodas4, Rodas42, Rodas4P, Rodas4P2, RosenbrockW6S4OS}) = Val(6)
+num_stages(::Union{Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr}) = Val(8)
+num_stages(::Rodas4PW) = Val(9)
+num_stages(::Rodas6P) = Val(19)
+
+function check_num_stages(tab, ::Val{S}) where {S}
+    size(tab.A, 1) == S ||
+        throw(DimensionMismatch(lazy"expected $S stages, but the tableau has $(size(tab.A, 1))"))
+    return nothing
+end
+
 # Union of all algorithms using RodasTableau-based RosenbrockCache
 const RodasTableauAlgorithms = Union{
     Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas4PW,
@@ -508,6 +531,8 @@ function alg_cache(
     linprob = nothing #LinearProblem(W,copy(u); u0=copy(u))
     linsolve = nothing #init(linprob,alg.linsolve,alias_A=true,alias_b=true)
     tab = tabtype(alg)(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+    stages = num_stages(alg)
+    check_num_stages(tab, stages)
     H_rows = size(tab.H, 1)
     if H_rows == 0
         interp_order = -1
@@ -521,7 +546,7 @@ function alg_cache(
     dtgamma_seed = zero(dt * tab.gamma)
     return RosenbrockCombinedConstantCache(
         tf, uf,
-        tab, J, W, linsolve,
+        tab, stages, J, W, linsolve,
         alg_autodiff(alg), interp_order,
         _make_jac_reuse_state(
             dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W

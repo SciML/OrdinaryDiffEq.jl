@@ -63,10 +63,9 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     if length(k) < size(cache.tab.H, 1) || always_calc_begin
-        (; tf, uf) = cache
-        (; A, C, gamma, c, d, H) = cache.tab
+        (; tf, uf, tab) = cache
+        (; gamma, H) = tab
 
-        invdt = inv(dt)
         dtgamma = dt * gamma
         mass_matrix = f.mass_matrix
 
@@ -93,51 +92,19 @@ function _ode_addsteps!(
             W = J - inv(dtgamma)
         end
 
-        num_stages = size(A, 1)
-        du = f(uprev, p, t)
-        linsolve_tmp = @.. du + (dt * d[1]) * dT
-        k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
-        # constant number for type stability make sure this is greater than num_stages
-        ks = ntuple(Returns(k1), Val(20))
-        # Last stage affect's ks for Rodas5,5P,6P
-        for stage in 2:num_stages
-            u_stage = uprev
-            for i in 1:(stage - 1)
-                u_stage = @.. u_stage + A[stage, i] * ks[i]
-            end
-
-            du = f(u_stage, p, t + c[stage] * dt)
-
-            # Compute linsolve_tmp for current stage
-            linsolve_tmp = zero(du)
-            if mass_matrix === I
-                for i in 1:(stage - 1)
-                    linsolve_tmp = @.. linsolve_tmp + (C[stage, i] * invdt) * ks[i]
-                end
-            else
-                for i in 1:(stage - 1)
-                    linsolve_tmp = @.. linsolve_tmp + (C[stage, i] * invdt) * ks[i]
-                end
-                linsolve_tmp = mass_matrix * linsolve_tmp
-            end
-            linsolve_tmp = @.. du + (dt * d[stage]) * dT + linsolve_tmp
-            ks = Base.setindex(ks, _restructure_state(uprev, W \ -_vec(linsolve_tmp)), stage)
-        end
+        ks, f₀, _ = _rosenbrock_stages(
+            f, tab, cache.stages, W, dT, mass_matrix, uprev, p, t, dt
+        )
 
         if size(H, 1) > 0
             for j in 1:size(H, 1)
-                kj = zero(ks[1])
-                # Last stage affect's ks for Rodas5,5P,6P
-                for i in 1:num_stages
-                    kj = @.. kj + H[j, i] * ks[i]
-                end
-                copyat_or_push!(k, j, kj)
+                copyat_or_push!(k, j, _add_weighted_stages(zero(uprev), view(H, j, :), ks))
             end
         else
             # Methods with empty H (Rodas3, ROS34PW3, etc.) have no stiff-aware
             # dense output coefficients. Store f₀ and f₁ for standard Hermite
             # interpolation (same as the generic _ode_addsteps! fallback).
-            copyat_or_push!(k, 1, f(uprev, p, t))
+            copyat_or_push!(k, 1, f₀)
             copyat_or_push!(k, 2, f(u, p, t + dt))
         end
     end

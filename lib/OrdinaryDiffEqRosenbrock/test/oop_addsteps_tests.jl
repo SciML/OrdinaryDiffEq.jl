@@ -6,6 +6,9 @@ import SciMLBase
 rhs(u, p, t) = cos(t) .- p .* u .^ 2 .+ reverse(u)
 rhs(u::Number, p, t) = cos(t) - p * u^2
 
+# Rodas6P has the most stages, and ROS34PW3 has no `H` matrix and uses Hermite interpolation.
+algs = (Rosenbrock23(), Rosenbrock32(), Rodas4(), Rodas5P(), Rodas6P(), ROS34PW3())
+
 # `StaticWOperator` stores an inverse for up to 7 states and an LU factorization above that.
 states = (
     1.5,
@@ -19,7 +22,7 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
 
 @testset "Out-of-place addsteps" begin
     @testset "$(nameof(typeof(alg))), $(typeof(u0)), $(nameof(typeof(mass_matrix)))" for
-        alg in (Rosenbrock23(), Rosenbrock32(), Rodas4(), Rodas5P()),
+        alg in algs,
             u0 in states, mass_matrix in mass_matrices(u0)
 
         prob = ODEProblem(ODEFunction{false}(rhs; mass_matrix), u0, (0.0, 1.0), 2.0)
@@ -33,6 +36,46 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
         # Compare the norms over all coefficients: the higher-order ones nearly cancel.
         @test k_addsteps ≈ k rtol = 1.0e-10
     end
+end
+
+# Recomputing the stages must not modify results of an earlier call or the previous state
+@testset "Repeated out-of-place addsteps: $(nameof(typeof(alg)))" for alg in algs
+    u0 = [1.0, 1.1, 1.2]
+    prob = ODEProblem{false}((u, p, t) -> rhs(u, p[1], t), u0, (0.0, 1.0), [2.0])
+    integrator = init(prob, alg; dt = 0.1, adaptive = false)
+    step!(integrator)
+    (; k, tprev, uprev, t, f, p, cache) = integrator
+    addsteps(u) = (ks = empty(k); OrdinaryDiffEqCore._ode_addsteps!(ks, tprev, uprev, u, t - tprev, f, p, cache, true); ks)
+
+    k1 = addsteps(integrator.u)
+    k1_copy, uprev_copy = deepcopy(k1), copy(uprev)
+
+    p[1] = 3.0
+    fresh = init(SciMLBase.remake(prob; p = [3.0]), alg; dt = 0.1, adaptive = false)
+    step!(fresh)
+    k2 = addsteps(fresh.u)
+    @test k2 ≈ fresh.k rtol = 1.0e-10
+    @test !(k2 ≈ k1)
+    @test k1 == k1_copy
+    @test uprev == uprev_copy
+end
+
+@testset "Static number of stages" begin
+    (; num_stages, check_num_stages, tabtype) = OrdinaryDiffEqRosenbrock
+    # All `RodasTableauAlgorithms`
+    algs = (
+        Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas4PW, Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr, Rodas6P,
+        ROS3P, Rodas3, Rodas3d, Rodas3P, Rodas23W, ROS2, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7,
+        ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3, ROS34PRw, ROS3PRL, ROS3PRL2, ROK4a,
+        RosShamp4, Veldd4, Velds4, GRK4T, GRK4A, Ros4LStab, RosenbrockW6S4OS,
+    )
+    @test Union{algs...} === OrdinaryDiffEqRosenbrock.RodasTableauAlgorithms
+    @testset "$(nameof(Alg))" for Alg in algs
+        tab = tabtype(Alg())(Float64, Float64)
+        @test num_stages(Alg()) === Val(size(tab.A, 1))
+    end
+    tab = tabtype(Rodas5())(Float64, Float64)
+    @test_throws DimensionMismatch check_num_stages(tab, Val(7))
 end
 
 # Independent reference: the recomputed dense output of `u' = A u` converges to `exp(A t) u0`
