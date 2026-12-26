@@ -727,13 +727,24 @@ function copy_solution_start!(integrator; refresh = false)
     idxs = integrator.opts.save_idxs
     if idxs === nothing
         copyat_or_push!(states, 1, u)
-    elseif refresh && u isa Array && idxs isa AbstractVector{<:Integer} && states[1] isa Vector
-        # The staged selection already has its own storage. Refill it after
-        # initialization without allocating another array of saved components.
-        copyto!(states[1], view(u, idxs))
-    else
-        copyat_or_push!(states, 1, u[idxs], Val{false})
+        return nothing
     end
+    if refresh && u isa Array && isassigned(states, 1) && states[1] isa Vector
+        dst = states[1]
+        if eltype(dst) === eltype(u) && pointer(dst) != pointer(u)
+            if idxs isa AbstractVector{<:Integer} && !(idxs isa AbstractVector{Bool}) &&
+                    length(dst) == length(idxs)
+                # The staged selection already has its own storage. Refill it after
+                # initialization without allocating another array of saved components.
+                copyto!(dst, view(u, idxs))
+                return nothing
+            elseif idxs isa Colon && length(dst) == length(u)
+                copyto!(dst, vec(u))
+                return nothing
+            end
+        end
+    end
+    copyat_or_push!(states, 1, u[idxs], Val{false})
     return nothing
 end
 

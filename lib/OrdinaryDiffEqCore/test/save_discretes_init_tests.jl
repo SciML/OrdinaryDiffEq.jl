@@ -638,6 +638,43 @@ end
     end
 end
 
+@testset "Restarting with a flattened matrix allocates it once" for initializealg in (
+        SciMLBase.NoInit(), SciMLBase.OverrideInit(),
+    )
+    u0 = reshape(collect(1.0:100_000.0), 250, 400)
+    mapped = reshape(collect(100_000.0:-1.0:1.0), 250, 400)
+    iprob = SciMLBase.NonlinearProblem{false}((u, p) -> nothing, nothing)
+    mapping = initializealg isa SciMLBase.NoInit ? nothing : (sol -> mapped)
+    initialization_data = SciMLBase.OverrideInitData(iprob, nothing, mapping, nothing)
+    f = ODEFunction(
+        (du, u, p, t) -> fill!(du, 0.0); initialization_data
+    )
+    prob = ODEProblem(f, u0, (0.0, 1.0))
+    integ = init(
+        prob, Tsit5(); dt = 0.25, adaptive = false, save_everystep = false,
+        dense = false, save_idxs = :, initializealg
+    )
+    reinit!(integ, u0)
+    @test (@allocated reinit!(integ, u0)) < sizeof(integ.u) + 32_768
+    expected = initializealg isa SciMLBase.NoInit ? u0 : mapped
+    @test integ.u == expected
+    @test only(integ.sol.u) == vec(expected)
+    @test only(integ.sol.u) isa Vector{Float64}
+    @test !Base.mightalias(only(integ.sol.u), integ.u)
+
+    if initializealg isa SciMLBase.OverrideInit
+        integ.sol.u[1] = vec(integ.u)
+        OrdinaryDiffEqCore.copy_solution_start!(integ; refresh = true)
+        @test only(integ.sol.u) == vec(expected)
+        @test !Base.mightalias(only(integ.sol.u), integ.u)
+
+        integ.sol.u[1] = Float64[]
+        OrdinaryDiffEqCore.copy_solution_start!(integ; refresh = true)
+        @test only(integ.sol.u) == vec(expected)
+        @test !Base.mightalias(only(integ.sol.u), integ.u)
+    end
+end
+
 @testset "Reuse restart buffers for wrapped parameters and rejected spans" for active in (false, true)
     clock = (p, span) -> p.buf[1] > 0 && iszero(first(span)) ? Float64[] : nothing
     sys = SaveDiscretesSys(SymbolCache(), clock)
@@ -1225,6 +1262,35 @@ end
     @test integ.p == [7.0]
     @test integ.sol.u[1] == saved
     @test clock.starts == [(0.0, 7.0), (0.0, 7.0)]
+
+    cb_clock = RecordedClock(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[])
+    cb_f = ODEFunction((du, u, p, t) -> (fill!(du, 0.0); nothing); sys = SaveDiscretesSys(sc, cb_clock), initialization_data)
+    cb_prob = ODEProblem(cb_f, [1.0, 1.0], (0.0, 0.2), [0.0])
+    cb = DiscreteCallback(
+        (u, t, i) -> false, i -> nothing;
+        initialize = (c, u, t, i) -> (i.u .= (4.0, 5.0); i.p[1] = 11.0; SciMLBase.u_modified!(i, true)),
+        save_positions = (false, true)
+    )
+    cb_integ = init(
+        cb_prob, Tsit5(); callback = cb, initializealg = SciMLBase.OverrideInit(),
+        save_start = true, save_idxs, save_end = false, save_everystep = false,
+        initialize_save = true
+    )
+    cb_saved = save_idxs === nothing ? [4.0, 5.0] : [5.0]
+    @test cb_integ.sol.t == [0.0, 0.0]
+    @test cb_integ.sol.u == [saved, cb_saved]
+    @test cb_clock.starts == [(0.0, 7.0)]
+    @test cb_clock.slots == [(2, 0.0, 11.0, false)]
+
+    empty!(cb_clock.starts)
+    empty!(cb_clock.slots)
+    reinit!(cb_integ, [1.0, 1.0]; reinit_callbacks = true, initialize_save = true)
+    @test cb_integ.u == [4.0, 5.0]
+    @test cb_integ.p == [11.0]
+    @test cb_integ.sol.t == [0.0, 0.0]
+    @test cb_integ.sol.u == [saved, cb_saved]
+    @test cb_clock.starts == [(0.0, 7.0)]
+    @test cb_clock.slots == [(2, 0.0, 11.0, false)]
 end
 
 @testset "Initial state metadata without callbacks" for save_start in (false, true),
