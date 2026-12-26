@@ -27,7 +27,7 @@ import DiffEqBase: full_cache, rand_cache, ratenoise_cache
 import MuladdMacro: @muladd
 import SciMLBase
 
-using OrdinaryDiffEqNonlinearSolve: NLFunctional
+using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson
 
 import JumpProcesses
 

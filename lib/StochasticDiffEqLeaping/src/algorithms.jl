@@ -81,6 +81,17 @@ Automatically adjusts tau based on:
     gamma::QT = 9 // 10
 end
 
+function _check_tau_leaping_nlsolve(::Type{A}, nlsolve) where {A}
+    if !(nlsolve isa Union{NLFunctional, NLAnderson})
+        throw(
+            ArgumentError(
+                lazy"$A only supports Jacobian-free nonlinear solvers (NLFunctional, NLAnderson), got $(typeof(nlsolve))."
+            )
+        )
+    end
+    return nothing
+end
+
 """
     ImplicitTauLeaping(; nlsolve = NLFunctional())
 
@@ -121,7 +132,7 @@ This corresponds to `ThetaTrapezoidalTauLeaping` with θ = 1 (fully implicit).
 ## Keyword Arguments
 
 - `nlsolve`: Nonlinear solver algorithm (default: `NLFunctional()`).
-  Options include `NLFunctional()`, `NLAnderson()`, and `NLNewton()`.
+  Only Jacobian-free solvers (`NLFunctional()` and `NLAnderson()`) are supported.
 
 ## Example
 
@@ -147,6 +158,10 @@ sol = solve(jprob, ImplicitTauLeaping(); dt = 0.1)
 """
 struct ImplicitTauLeaping{N} <: StochasticDiffEqJumpAdaptiveAlgorithm
     nlsolve::N
+    function ImplicitTauLeaping(nlsolve::N) where {N}
+        _check_tau_leaping_nlsolve(ImplicitTauLeaping, nlsolve)
+        return new{N}(nlsolve)
+    end
 end
 function ImplicitTauLeaping(; nlsolve = NLFunctional())
     return ImplicitTauLeaping(nlsolve)
@@ -178,6 +193,8 @@ Based on the work of Hu, Li, and Min (2011) and Anderson and Mattingly (2011).
   - `max_iters::Int`: Maximum iterations for nonlinear solver (default: 10)
   - `abstol::Float64`: Absolute tolerance for convergence (default: 1e-8)
   - `reltol::Float64`: Relative tolerance for convergence (default: 1e-6)
+  - `nlsolve`: Nonlinear solver algorithm (default: `NLFunctional()`).
+    Only Jacobian-free solvers (`NLFunctional()` and `NLAnderson()`) are supported.
 
 ## When to Use
 
@@ -218,6 +235,10 @@ and system size V → ∞, which is higher order than both Euler and midpoint me
 struct ThetaTrapezoidalTauLeaping{T, N} <: StochasticDiffEqJumpAdaptiveAlgorithm
     theta::T
     nlsolve::N
+    function ThetaTrapezoidalTauLeaping(theta::T, nlsolve::N) where {T, N}
+        _check_tau_leaping_nlsolve(ThetaTrapezoidalTauLeaping, nlsolve)
+        return new{T, N}(theta, nlsolve)
+    end
 end
 function ThetaTrapezoidalTauLeaping(; theta = 0.5, nlsolve = NLFunctional())
     return ThetaTrapezoidalTauLeaping(theta, nlsolve)
