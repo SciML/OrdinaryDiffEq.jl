@@ -55,7 +55,7 @@
 end
 =#
 
-@muladd function perform_step!(integrator, cache::SRICache)
+@muladd function perform_step!(integrator, cache::SRICache, repeat_step = false)
     (; c₀, c₁, A₀, A₁, B₀, B₁, α, β₁, β₂, β₃, β₄, stages, error_terms) = cache.tab
     (;
         H0, H1, A0temp, A1temp, B0temp, B1temp, A0temp2, A1temp2, B0temp2, B1temp2,
@@ -168,7 +168,7 @@ end
 end
 =#
 
-@muladd function perform_step!(integrator, cache::SRIW1Cache)
+@muladd function perform_step!(integrator, cache::SRIW1Cache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         chi1, chi2, chi3, fH01o4, g₁o2, H0, H11, H12, H13, g₂o3, Fg₂o3, g₃o3,
@@ -228,7 +228,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::SRIW1ConstantCache)
+@muladd function perform_step!(integrator, cache::SRIW1ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     sqrt3 = sqrt(3one(eltype(W.dW)))
     chi1 = @.. (W.dW .^ 2 - abs(dt)) / 2integrator.sqdt #I_(1,1)/sqrt(h)
@@ -271,7 +271,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SRIConstantCache)
+@muladd function perform_step!(integrator, cache::SRIConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; c₀, c₁, A₀, A₁, B₀, B₁, α, β₁, β₂, β₃, β₄, stages, H0, H1, error_terms) = cache
     sqrt3 = sqrt(3one(eltype(W.dW)))
@@ -330,7 +330,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::FourStageSRIConstantCache)
+@muladd function perform_step!(integrator, cache::FourStageSRIConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         a021,
@@ -391,7 +391,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::FourStageSRICache)
+@muladd function perform_step!(integrator, cache::FourStageSRICache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         chi1, chi2, chi3, tab, g1, g2, g3, g4, k1, k2, k3, k4, E₁, E₂, tmp, H02,

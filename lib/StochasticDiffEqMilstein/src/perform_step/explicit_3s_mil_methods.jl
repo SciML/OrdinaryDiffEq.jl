@@ -1,5 +1,5 @@
 #methods from https://doi.org/10.1016/j.cam.2009.11.010
-@muladd function perform_step!(integrator, cache::WangLi3SMil_AConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_AConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f(uprev, p, t)
@@ -21,7 +21,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_ACache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_ACache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -45,7 +45,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_BConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_BConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f.g(uprev, p, t)
@@ -67,7 +67,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_BCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_BCache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -92,7 +92,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_CConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_CConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f(uprev, p, t)
@@ -114,7 +114,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_CCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_CCache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -138,7 +138,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_DConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_DConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f.g(uprev, p, t)
@@ -160,7 +160,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_DCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_DCache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -184,7 +184,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_EConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_EConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f.g(uprev, p, t)
@@ -206,7 +206,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_ECache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_ECache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -230,7 +230,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_FConstantCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_FConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     #stage 1
     k = integrator.f.g(uprev, p, t)
@@ -252,7 +252,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::WangLi3SMil_FCache)
+@muladd function perform_step!(integrator, cache::WangLi3SMil_FCache, repeat_step = false)
     (; tmp, k, k1) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 

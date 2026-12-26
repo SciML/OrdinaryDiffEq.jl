@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::PCEulerConstantCache)
+@muladd function perform_step!(integrator, cache::PCEulerConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     g = integrator.f.g
     (; theta, eta, ggprime) = integrator.alg
@@ -27,7 +27,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::PCEulerCache)
+@muladd function perform_step!(integrator, cache::PCEulerCache, repeat_step = false)
     (; utmp, ftmp, gtmp, gdWtmp, bbprimetmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     g = integrator.f.g

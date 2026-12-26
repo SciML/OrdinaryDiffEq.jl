@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::EMConstantCache)
+@muladd function perform_step!(integrator, cache::EMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, P, c, p, f) = integrator
 
     K = uprev .+ dt .* integrator.f(uprev, p, t)
@@ -26,7 +26,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::EMCache)
+@muladd function perform_step!(integrator, cache::EMCache, repeat_step = false)
     (; tmp, rtmp1, rtmp2) = cache
     (; t, dt, uprev, u, W, P, c, p) = integrator
     integrator.f(rtmp1, uprev, p, t)
@@ -64,7 +64,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::EulerHeunConstantCache)
+@muladd function perform_step!(integrator, cache::EulerHeunConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     ftmp = integrator.f(uprev, p, t)
     gtmp = integrator.f.g(uprev, p, t)
@@ -88,7 +88,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::EulerHeunCache)
+@muladd function perform_step!(integrator, cache::EulerHeunCache, repeat_step = false)
     (; ftmp1, ftmp2, gtmp1, gtmp2, tmp, nrtmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(ftmp1, uprev, p, t)
@@ -124,7 +124,7 @@ end
 end
 
 # weak approximation EM
-@muladd function perform_step!(integrator, cache::SimplifiedEMConstantCache)
+@muladd function perform_step!(integrator, cache::SimplifiedEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
 
     K = uprev .+ dt .* integrator.f(uprev, p, t)
@@ -141,7 +141,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SimplifiedEMCache)
+@muladd function perform_step!(integrator, cache::SimplifiedEMCache, repeat_step = false)
     (; rtmp1, rtmp2, _dW) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -166,7 +166,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::RKMilConstantCache)
+@muladd function perform_step!(integrator, cache::RKMilConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     du1 = integrator.f(uprev, p, t)
     K = @.. uprev + dt * du1
@@ -201,7 +201,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RKMilCache)
+@muladd function perform_step!(integrator, cache::RKMilCache, repeat_step = false)
     (; du1, du2, K, tmp, L) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(du1, uprev, p, t)
@@ -236,7 +236,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::RKMilCommuteConstantCache)
+@muladd function perform_step!(integrator, cache::RKMilCommuteConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     dW = W.dW
     sqdt = integrator.sqdt
@@ -305,7 +305,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RKMilCommuteCache)
+@muladd function perform_step!(integrator, cache::RKMilCommuteCache, repeat_step = false)
     (; du1, du2, K, gtmp, L) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     (; mil_correction, Kj, Dgj, tmp) = cache

@@ -4,7 +4,7 @@ function _srock1_stratonovich_coefficients(mdeg, ω₀, cosh_inv)
     return α, γ, -γ
 end
 
-@muladd function perform_step!(integrator, cache::SROCK1ConstantCache)
+@muladd function perform_step!(integrator, cache::SROCK1ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
 
     alg = unwrap_alg(integrator, true)
@@ -94,7 +94,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCK1Cache)
+@muladd function perform_step!(integrator, cache::SROCK1Cache, repeat_step = false)
     (; uᵢ₋₁, uᵢ₋₂, k, gₘ₋₁, gₘ₋₂) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     ccache = cache.constantcache
@@ -183,7 +183,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCK2ConstantCache)
+@muladd function perform_step!(integrator, cache::SROCK2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; recf, recf2, mα, mσ, mτ) = cache
 
@@ -321,7 +321,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCK2Cache)
+@muladd function perform_step!(integrator, cache::SROCK2Cache, repeat_step = false)
     (; uᵢ, uₓ, uᵢ₋₁, uᵢ₋₂, k, Gₛ, Gₛ₁, vec_χ, WikRange) = cache
 
     (; t, dt, uprev, u, W, p, f) = integrator
@@ -488,7 +488,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCKEMConstantCache)
+@muladd function perform_step!(integrator, cache::SROCKEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
 
     alg = unwrap_alg(integrator, true)
@@ -579,7 +579,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCKEMCache)
+@muladd function perform_step!(integrator, cache::SROCKEMCache, repeat_step = false)
     (; uᵢ₋₁, uᵢ₋₂, tmp, k, Gₛ, Gₛ₁, WikRange) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     ccache = cache.constantcache
@@ -674,7 +674,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SKSROCKConstantCache)
+@muladd function perform_step!(integrator, cache::SKSROCKConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
 
     alg = unwrap_alg(integrator, true)
@@ -767,7 +767,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SKSROCKCache)
+@muladd function perform_step!(integrator, cache::SKSROCKCache, repeat_step = false)
     (; uᵢ₋₁, uᵢ₋₂, k, Gₛ, WikRange) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -866,7 +866,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::TangXiaoSROCK2ConstantCache)
+@muladd function perform_step!(integrator, cache::TangXiaoSROCK2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; recf, recf2, mα, mσ, mτ, mn̂, c1, c2) = cache
 
@@ -1049,7 +1049,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::TangXiaoSROCK2Cache)
+@muladd function perform_step!(integrator, cache::TangXiaoSROCK2Cache, repeat_step = false)
     (; uᵢ, uₓ, uᵢ₋₁, uᵢ₋₂, Û₁, Û₂, k, Gₛ, Gₛ₁) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     (; recf, recf2, mα, mσ, mτ, mn̂, c1, c2) = cache.constantcache
@@ -1220,7 +1220,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::KomBurSROCK2ConstantCache)
+@muladd function perform_step!(integrator, cache::KomBurSROCK2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; recf, mσ, mτ, mδ) = cache
 
@@ -1418,7 +1418,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::KomBurSROCK2Cache)
+@muladd function perform_step!(integrator, cache::KomBurSROCK2Cache, repeat_step = false)
     (;
         utmp, uᵢ₋₁, uᵢ₋₂, k, yₛ₋₁, yₛ₋₂, yₛ₋₃, SXₛ₋₁, SXₛ₋₂,
         SXₛ₋₃, Gₛ, Xₛ₋₁, Xₛ₋₂, Xₛ₋₃, vec_χ, WikRange,
@@ -1657,7 +1657,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCKC2ConstantCache)
+@muladd function perform_step!(integrator, cache::SROCKC2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; recf, mσ, mτ) = cache
 
@@ -1740,7 +1740,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SROCKC2Cache)
+@muladd function perform_step!(integrator, cache::SROCKC2Cache, repeat_step = false)
     (; uᵢ, tmp, uᵢ₋₁, uᵢ₋₂, k, Gₛ, Gₛ₁, WikRange) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 

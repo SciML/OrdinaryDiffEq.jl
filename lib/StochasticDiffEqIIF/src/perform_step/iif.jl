@@ -35,7 +35,8 @@ end
 @muladd function perform_step!(
         integrator, cache::Union{
             IIF1MConstantCache, IIF2MConstantCache, IIF1MilConstantCache,
-        }
+        },
+        repeat_step = false
     )
     (; t, dt, uprev, u, W, p, f) = integrator
     (; uhold, rhs, nl_rhs) = cache
@@ -94,7 +95,7 @@ function (f::RHS_IIF2)(resid, u)
     return @.. resid = u - f.tmp - 0.5f.dt * du
 end
 
-@muladd function perform_step!(integrator, cache::Union{IIF1MCache, IIF2MCache})
+@muladd function perform_step!(integrator, cache::Union{IIF1MCache, IIF2MCache}, repeat_step = false)
     (; rtmp1, rtmp2, rtmp3, tmp, noise_tmp) = cache
     (; uhold, rhs, nl_rhs) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
@@ -134,7 +135,7 @@ end
     copyto!(uhold, nlres)
 end
 
-@muladd function perform_step!(integrator, cache::IIF1MilCache)
+@muladd function perform_step!(integrator, cache::IIF1MilCache, repeat_step = false)
     (; rtmp1, rtmp2, rtmp3, tmp, noise_tmp) = cache
     (; uhold, rhs, nl_rhs) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
