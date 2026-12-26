@@ -449,8 +449,12 @@ end
 
 function reuse_jac_kwargs(W)
     return W isa AbstractSciMLOperator ? (; jac_prototype = W) :
-        (; jac = WReuseJac(Ref(W)), jac_prototype = (Z = similar(W); fill!(Z, 0); Z))
+        (; jac = WReuseJac(Ref(W)), jac_prototype = zero_stored!(similar(W)))
 end
+
+# cuSPARSE matrices have no `fill!`, so a sparse matrix is zeroed through its stored values
+zero_stored!(A) = fill!(A, false)
+zero_stored!(A::AbstractSparseMatrix) = (nonzeros(A) .= false; A)
 
 """
     is_split_W(W) -> Bool
@@ -1033,13 +1037,7 @@ function build_nlsolver(
 
             # Build separated DAE Jacobian cache if applicable
             if isdae
-                # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
-                J_du = similar(J)
-                if J_du isa AbstractSparseMatrix
-                    nonzeros(J_du) .= false
-                else
-                    fill!(J_du, false)
-                end
+                J_du = zero_stored!(similar(J))
                 if separated === nothing
                     # User provides Jacobian(s) — no wrappers, but still need J_du storage
                     dae_jacobians = DAEJacobiansCache(
