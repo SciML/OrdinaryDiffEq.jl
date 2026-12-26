@@ -1601,8 +1601,12 @@ function _solve_adjoint(
     )
     alg = extract_alg(args, kwargs, prob.kwargs)
     if isnothing(alg) || !(alg isa AbstractDEAlgorithm) # Default algorithm handling
+        # Mooncake and Enzyme need a solution of the type that `solve_up` returns, so the function
+        # is wrapped for the default algorithm it picks.
+        default_alg = isnothing(alg) && (isempty(args) || first(args) === nothing) ?
+            prepare_alg(alg, u0, p, prob) : alg
         _prob = get_concrete_problem(
-            prob, !(prob isa DiscreteProblem); alg, u0,
+            prob, !(prob isa DiscreteProblem); alg = default_alg, u0,
             p, kwargs...
         )
     else
