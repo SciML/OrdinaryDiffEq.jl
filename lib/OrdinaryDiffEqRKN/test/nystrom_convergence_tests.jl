@@ -674,3 +674,68 @@ end
     orders = log2.(global_errors[1:(end - 1)] ./ global_errors[2:end])
     @test all(o -> o > 3.5, orders)
 end
+
+# IRKN3/IRKN4 build their stage history in the one-step start-up branch, taken on the
+# first step and after a derivative discontinuity. u'' = -u + cos(2t) has the exact
+# solution u = cos(t) - cos(2t)/3; the second form carries t as a state.
+@testset "IRKN start-up stage history" begin
+    exact_u(t) = cos(t) - cos(2t) / 3
+    exact_v(t) = -sin(t) + 2sin(2t) / 3
+    t0, tf = 0.5, 2.5
+
+    function forced_problem(oop)
+        analytic(y0, p, t) = ArrayPartition([exact_v(t)], [exact_u(t)])
+        f1! = (dv, v, u, p, t) -> (dv .= .-u .+ cos(2t); nothing)
+        f2! = (du, v, u, p, t) -> (du .= v; nothing)
+        f1 = (v, u, p, t) -> -u .+ cos(2t)
+        f2 = (v, u, p, t) -> v
+        ff = oop ? DynamicalODEFunction{false}(f1, f2; analytic) :
+            DynamicalODEFunction{true}(f1!, f2!; analytic)
+        return DynamicalODEProblem(ff, [exact_v(t0)], [exact_u(t0)], (t0, tf))
+    end
+    function autonomous_problem(oop)
+        v0, u0 = [exact_v(t0), 1.0], [exact_u(t0), t0]
+        oop && return SecondOrderODEProblem(
+            (v, u, p, t) -> [-u[1] + cos(2u[2]), 0.0], v0, u0, (t0, tf)
+        )
+        return SecondOrderODEProblem(
+            (dv, v, u, p, t) -> (dv[1] = -u[1] + cos(2u[2]); dv[2] = 0; nothing),
+            v0, u0, (t0, tf)
+        )
+    end
+
+    # IRKN3 has no working out-of-place form (#4727).
+    cases = ((IRKN3(), false, 3), (IRKN4(), false, 4), (IRKN4(), true, 4))
+    noop_callback() = DiscreteCallback(
+        (u, t, integrator) -> integrator.iter == 10, integrator -> nothing;
+        save_positions = (false, false)
+    )
+
+    @testset "$(nameof(typeof(alg))), out-of-place = $oop" for (alg, oop, order) in cases
+        # One start-up step followed by one two-step step: the error is one order
+        # higher than the global order only if the stage history is accurate.
+        @testset "local error, $name" for (name, prob) in (
+                ("time-dependent", forced_problem(oop)),
+                ("autonomous", autonomous_problem(oop)),
+            )
+            errors = map((0.04, 0.02, 0.01)) do dt
+                integrator = init(prob, alg; dt, adaptive = false)
+                step!(integrator)
+                step!(integrator)
+                t = t0 + 2dt
+                max(
+                    abs(integrator.u.x[1][1] - exact_v(t)),
+                    abs(integrator.u.x[2][1] - exact_u(t))
+                )
+            end
+            @test log2(errors[1] / errors[2]) ≈ order + 1 atol = 0.3
+            @test log2(errors[2] / errors[3]) ≈ order + 1 atol = 0.3
+        end
+
+        dts = 1 .// 2 .^ (8:-1:5)
+        sim = test_convergence(dts, forced_problem(oop), alg)
+        @test sim.𝒪est[:final] ≈ order rtol = 1.0e-1
+        sim = test_convergence(dts, forced_problem(oop), alg; callback = noop_callback())
+        @test sim.𝒪est[:final] ≈ order rtol = 1.0e-1
+    end
+end
