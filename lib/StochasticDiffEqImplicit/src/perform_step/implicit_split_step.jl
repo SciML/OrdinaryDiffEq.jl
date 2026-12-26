@@ -71,7 +71,8 @@
         else
             J = calc_J(integrator, nlsolver.cache)
         end
-        Ed = dt * (dt * J * ftmp) / 2
+        Jf = add_split_f2_action(J * ftmp, integrator, ftmp, J)
+        Ed = dt * (dt * Jf) / 2
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -169,6 +170,7 @@ end
         end
 
         mul!(vec(z), J, vec(tmp))
+        add_split_f2_action!(z, integrator, tmp, J, k)
         @.. k = dt * dt * z / 2
         # k is Ed
         # dz is En

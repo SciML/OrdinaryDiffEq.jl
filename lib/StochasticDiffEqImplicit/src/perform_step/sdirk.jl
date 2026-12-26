@@ -101,7 +101,9 @@
             J = calc_J(integrator, nlsolver.cache)
         end
 
-        Ed = _reshape(dt * dt * (nlsolver.cache.J * _vec(ftmp)) / 2, axes(ftmp))
+        J = nlsolver.cache.J
+        Jf = add_split_f2_action(_reshape(J * _vec(ftmp), axes(ftmp)), integrator, ftmp, J)
+        Ed = dt * dt * Jf / 2
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -245,6 +247,7 @@ end
         end
 
         mul!(vec(z), J, vec(fsalfirst))
+        add_split_f2_action!(z, integrator, fsalfirst, J, k)
         @.. k = dt * dt * z / 2
 
         # k is Ed
