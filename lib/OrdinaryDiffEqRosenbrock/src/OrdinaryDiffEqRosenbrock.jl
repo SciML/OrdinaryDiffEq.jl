@@ -19,6 +19,7 @@ import DiffEqBase: calculate_residuals, calculate_residuals!
 using MuladdMacro: MuladdMacro, @muladd
 using FastBroadcast: FastBroadcast, @..
 using RecursiveArrayTools: RecursiveArrayTools, recursivecopy!, recursivefill!
+using DiffEqBase: timedepentdtmin
 using ArrayInterface: ArrayInterface
 
 # Map flat linear-solve results onto the state container (ArrayPartition-safe).
@@ -213,7 +214,7 @@ PrecompileTools.@compile_workload begin
         )
     end
 
-    if Preferences.@load_preference("PrecompileAutoDePSpecialize", true)
+    if Preferences.@load_preference("PrecompileAutoDePSpecialize", false)
         push!(
             prob_list,
             ODEProblem{true, SciMLBase.AutoDePSpecialize}(
