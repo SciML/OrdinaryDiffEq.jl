@@ -482,8 +482,33 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 # below its absolute tolerance returns a zero increment on a stage that is not solved yet.
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
+@inline function _krylov_comp_ratio(fui, ui, γΔt, roundoff, ::Type{T}) where {T}
+    d = abs(γΔt * fui)
+    iszero(d) && return typemax(T)
+    (isfinite(d) && isfinite(ui)) || return zero(T)
+    return convert(T, real(SciMLBase.value(roundoff * abs(ui) / d)))
+end
+
+function _krylov_comp_tol(fu::Number, uprev::Number, γΔt, roundoff, ::Type{T}) where {T}
+    return _krylov_comp_ratio(fu, uprev, γΔt, roundoff, T)
+end
+
+function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
+    if !(ArrayInterface.fast_scalar_indexing(fu) && ArrayInterface.fast_scalar_indexing(uprev))
+        return mapreduce(
+            (fui, ui) -> _krylov_comp_ratio(fui, ui, γΔt, roundoff, T),
+            min, fu, uprev; init = typemax(T)
+        )
+    end
+    m = typemax(T)
+    for (fui, ui) in zip(fu, uprev)
+        m = min(m, _krylov_comp_ratio(fui, ui, γΔt, roundoff, T))
+    end
+    return m
+end
+
 """
-    set_inner_linear_reltol!(nlcache, integrator)
+    set_inner_linear_reltol!(nlcache, integrator, γΔt = nothing, state_units = false)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
 the way `dolinsolve` does for `NLNewton`.
@@ -493,18 +518,32 @@ runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is te
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
 and a vector `reltol` have no scalar to inherit and keep it.
 
-Near the root the solve may stop once the residual is below `_inner_lintol` itself, but not
-before it is ten times smaller. An absolute tolerance would end it there with a zero step, and
-an unmoved iterate does not count as solved.
+Near the root the solve may stop once every component residual is at its own roundoff level
+`roundoff * |uprev[i]| / |γΔt * fu[i]|` (when `γΔt` is given, the residual is in state units,
+and `axes(fu) == axes(uprev)`), or once `lintol / ‖fu‖` allows it otherwise, capped at `1/10`.
+An absolute tolerance would end the solve there with a zero step, and an unmoved iterate
+does not count as solved.
 """
-function set_inner_linear_reltol!(nlcache, integrator)
+function set_inner_linear_reltol!(
+        nlcache, integrator, γΔt = nothing, state_units::Bool = false
+    )
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
     (; adaptive, reltol) = integrator.opts
     lintol = _inner_lintol(eltype(get_u(nlcache)))
     tol = adaptive && reltol isa Number ? reltol : lintol
     if lincache.A isa AbstractSciMLOperator || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
-        tol = max(tol, min(lintol / norm(get_fu(nlcache)), one(lintol) / 10))
+        fu = get_fu(nlcache)
+        uprev = integrator.uprev
+        floor_tol = if γΔt !== nothing && state_units && axes(fu) == axes(uprev)
+            min(
+                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(typeof(lintol)), typeof(lintol)),
+                one(lintol) / 10
+            )
+        else
+            min(lintol / norm(fu), one(lintol) / 10)
+        end
+        tol = max(tol, floor_tol)
     end
     set_linear_reltol!(lincache, tol; default_algorithm = true)
     return nothing
