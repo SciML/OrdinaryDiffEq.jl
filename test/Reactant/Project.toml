@@ -1,0 +1,23 @@
+[deps]
+DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
+OrdinaryDiffEq = "1dea7af3-3e70-54e6-95c3-0bf5283fa5ed"
+OrdinaryDiffEqCore = "bbf590c4-e513-4bbe-9b18-05decba2e5d8"
+Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
+ReactantCore = "a3311ec8-5e00-46d5-b541-4f83e724a433"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+DiffEqBase = {path = "../../lib/DiffEqBase"}
+OrdinaryDiffEq = {path = "../.."}
+OrdinaryDiffEqCore = {path = "../../lib/OrdinaryDiffEqCore"}
+
+[compat]
+ExplicitImports = "1.15"
+Logging = "1"
+Reactant = "0.2.323"
+ReactantCore = "0.1.28"
+SciMLBase = "3.59"
+Test = "1"
