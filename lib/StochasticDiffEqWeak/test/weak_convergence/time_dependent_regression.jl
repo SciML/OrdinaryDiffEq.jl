@@ -42,51 +42,59 @@ end
     end
 end
 
-f_additive_time(u, p, t) = [0.1 * u[1] + sin(t), -0.05 * u[2] + cos(t)]
+f_commuting_time(u, p, t) = [0.1 * u[1] + sin(t), -0.05 * u[2] + cos(t)]
 
-function g_additive_time(u, p, t)
+function g_commuting_time(u, p, t)
+    a = 0.2 + 0.1 * t
+    c = 0.1 - 0.05 * t
     return [
-        0.2 + 0.1 * t 0.05 + 0.02 * t
-        0.03 - 0.02 * t 0.1 - 0.05 * t
+        a * u[1] + 0.05 * u[2] c * u[1] + 0.02 * u[2]
+        a * u[2] c * u[2]
     ]
 end
 
-f_additive_augmented(u, p, t) = [0.1 * u[1] + sin(u[3]), -0.05 * u[2] + cos(u[3]), 1.0]
+f_commuting_augmented(u, p, t) = [0.1 * u[1] + sin(u[3]), -0.05 * u[2] + cos(u[3]), 1.0]
 
-function g_additive_augmented(u, p, t)
+function g_commuting_augmented(u, p, t)
+    a = 0.2 + 0.1 * u[3]
+    c = 0.1 - 0.05 * u[3]
     return [
-        0.2 + 0.1 * u[3] 0.05 + 0.02 * u[3]
-        0.03 - 0.02 * u[3] 0.1 - 0.05 * u[3]
+        a * u[1] + 0.05 * u[2] c * u[1] + 0.02 * u[2]
+        a * u[2] c * u[2]
         0.0 0.0
     ]
 end
 
-function f_additive_time!(du, u, p, t)
+function f_commuting_time!(du, u, p, t)
     du[1] = 0.1 * u[1] + sin(t)
     du[2] = -0.05 * u[2] + cos(t)
     return nothing
 end
 
-function g_additive_time!(du, u, p, t)
-    du[1, 1] = 0.2 + 0.1 * t
-    du[1, 2] = 0.05 + 0.02 * t
-    du[2, 1] = 0.03 - 0.02 * t
-    du[2, 2] = 0.1 - 0.05 * t
+function g_commuting_time!(du, u, p, t)
+    a = 0.2 + 0.1 * t
+    c = 0.1 - 0.05 * t
+    du[1, 1] = a * u[1] + 0.05 * u[2]
+    du[1, 2] = c * u[1] + 0.02 * u[2]
+    du[2, 1] = a * u[2]
+    du[2, 2] = c * u[2]
     return nothing
 end
 
-function f_additive_augmented!(du, u, p, t)
+function f_commuting_augmented!(du, u, p, t)
     du[1] = 0.1 * u[1] + sin(u[3])
     du[2] = -0.05 * u[2] + cos(u[3])
     du[3] = 1.0
     return nothing
 end
 
-function g_additive_augmented!(du, u, p, t)
-    du[1, 1] = 0.2 + 0.1 * u[3]
-    du[1, 2] = 0.05 + 0.02 * u[3]
-    du[2, 1] = 0.03 - 0.02 * u[3]
-    du[2, 2] = 0.1 - 0.05 * u[3]
+function g_commuting_augmented!(du, u, p, t)
+    a = 0.2 + 0.1 * u[3]
+    c = 0.1 - 0.05 * u[3]
+    du[1, 1] = a * u[1] + 0.05 * u[2]
+    du[1, 2] = c * u[1] + 0.02 * u[2]
+    du[2, 1] = a * u[2]
+    du[2, 2] = c * u[2]
     du[3, 1] = 0.0
     du[3, 2] = 0.0
     return nothing
@@ -109,20 +117,20 @@ function autonomous_augmentation_error(f, g, fa, ga, alg)
 end
 
 @testset "time-dependent coefficients match the autonomous augmentation" begin
-    for alg in (NON(), NON2(), COM(), PL1WM(), PL1WMA(), W2Ito1())
+    for alg in (NON(), NON2(), COM(), PL1WM(), W2Ito1())
         algname = nameof(typeof(alg))
         @testset "$algname out-of-place" begin
             state_error, time_error = autonomous_augmentation_error(
-                f_additive_time, g_additive_time,
-                f_additive_augmented, g_additive_augmented, alg,
+                f_commuting_time, g_commuting_time,
+                f_commuting_augmented, g_commuting_augmented, alg,
             )
             @test state_error < 1.0e-12
             @test time_error < 1.0e-12
         end
         @testset "$algname in-place" begin
             state_error, time_error = autonomous_augmentation_error(
-                f_additive_time!, g_additive_time!,
-                f_additive_augmented!, g_additive_augmented!, alg,
+                f_commuting_time!, g_commuting_time!,
+                f_commuting_augmented!, g_commuting_augmented!, alg,
             )
             @test state_error < 1.0e-12
             @test time_error < 1.0e-12
