@@ -475,6 +475,9 @@ maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
 function maxabs_axpy(a, x, y)
+    # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
+    ArrayInterface.fast_scalar_indexing(x) ||
+        return mapreduce((xi, yi) -> abs(xi + a * yi), max, x, y)
     m = abs(a * zero(eltype(y)) + zero(eltype(x)))
     for (xi, yi) in zip(x, y)
         m = max(m, abs(xi + a * yi))

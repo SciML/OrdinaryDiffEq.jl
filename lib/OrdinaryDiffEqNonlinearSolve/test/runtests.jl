@@ -68,6 +68,7 @@ if TEST_GROUP ∉ ("QA", "ModelingToolkit")
     @time @safetestset "NonlinearSolveAlg Residual Convergence Tests" include("nsa_residual_convergence_tests.jl")
     @time @safetestset "NonlinearSolveAlg DAEProblem Tests" include("nsa_dae_tests.jl")
     @time @safetestset "NonlinearSolveAlg nlstep_data Field Tests" include("nsa_nlstep_data_field_tests.jl")
+    @time @safetestset "NonlinearSolveAlg GPU Array Tests" include("nsa_gpu_array_tests.jl")
 end
 
 # Run ModelingToolkit tests (separate environment due to heavy MTK dependency)
