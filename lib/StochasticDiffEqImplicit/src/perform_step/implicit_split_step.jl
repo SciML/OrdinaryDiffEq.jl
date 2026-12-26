@@ -72,6 +72,9 @@
             J = calc_J(integrator, nlsolver.cache)
         end
         Ed = dt * (dt * J * ftmp) / 2
+        if lacks_f2_derivative(f, J)
+            Ed += f2_drift_error(f, ftmp, uprev, p, t, dt)
+        end
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -170,6 +173,9 @@ end
 
         mul!(vec(z), J, vec(tmp))
         @.. k = dt * dt * z / 2
+        if lacks_f2_derivative(f, J)
+            add_f2_drift_error!(k, f, tmp, uprev, p, t, dt, z, dz)
+        end
         # k is Ed
         # dz is En
 
