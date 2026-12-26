@@ -4,6 +4,8 @@ using SciMLBase: DAEProblem, ODEProblem, ODEFunction, successful_retcode, remake
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using LinearAlgebra, Test
 using OrdinaryDiffEqCore: get_qmax, get_qmax_first_step
+using StaticArrays: SVector, @SMatrix
+import SciMLBase
 
 @testset "NordsieckBDF / DNordsieckBDF: default max_iter matches CVODE MAXCOR" begin
     @test NordsieckBDF().nlsolve.max_iter == 3
@@ -359,5 +361,66 @@ end
         @test integ.cache.tau[1] == integ.t - integ.tprev
         growth_bound = integ.tprev == 0 ? get_qmax_first_step(integ) : get_qmax(integ)
         @test get_proposed_dt(integ) <= growth_bound * (integ.t - integ.tprev)
+    end
+end
+
+@testset "NordsieckBDF: StaticArrays SVector out-of-place" begin
+    function rober_static(u, p, t)
+        y1, y2, y3 = u
+        k1, k2, k3 = p
+        return SVector(
+            -k1 * y1 + k3 * y2 * y3,
+            k1 * y1 - k2 * y2^2 - k3 * y2 * y3,
+            k2 * y2^2,
+        )
+    end
+    function orego_static(u, p, t)
+        return SVector(
+            77.27 * (u[2] + u[1] * (1.0 - 8.375e-6 * u[1] - u[2])),
+            (u[3] - (1.0 + u[1]) * u[2]) / 77.27,
+            0.161 * (u[1] - u[3]),
+        )
+    end
+    function lv_static(u, p, t)
+        x, y = u
+        a, b, c, d = p
+        return SVector(a * x - b * x * y, -c * y + d * x * y)
+    end
+
+    tol = 1.0e-8
+    for (nm, prob) in (
+            ("ROBER", ODEProblem(rober_static, SVector(1.0, 0.0, 0.0), (0.0, 1.0e5), (0.04, 3.0e7, 1.0e4))),
+            ("Orego", ODEProblem(orego_static, SVector(1.0, 2.0, 3.0), (0.0, 360.0))),
+            ("Lotka-Volterra", ODEProblem(lv_static, SVector(1.0, 1.0), (0.0, 10.0), (1.5, 1.0, 3.0, 1.0))),
+        )
+        @testset "$nm" begin
+            sol_nb = solve(prob, NordsieckBDF(); abstol = tol, reltol = tol)
+            sol_fb = solve(prob, FBDF(); abstol = tol, reltol = tol)
+            @test successful_retcode(sol_nb)
+            @test sol_nb.u[end] isa SVector
+            @test norm(sol_nb.u[end] - sol_fb.u[end]) / max(1.0, norm(sol_fb.u[end])) < 1.0e-5
+            tmid = (prob.tspan[1] + prob.tspan[2]) / 2
+            umid = sol_nb(tmid)
+            @test umid isa SVector
+            @test norm(umid - sol_fb(tmid)) / max(1.0, norm(sol_fb(tmid))) < 1.0e-5
+        end
+    end
+
+    M = @SMatrix [1.0 0.0; 0.0 0.0]
+    f_mm = ODEFunction((u, p, t) -> SVector(-u[1], u[1] - u[2]); mass_matrix = M)
+    prob_mm = ODEProblem(f_mm, SVector(1.0, 1.0), (0.0, 1.0))
+    sol_mm = solve(prob_mm, NordsieckBDF(); abstol = tol, reltol = tol)
+    @test successful_retcode(sol_mm)
+    @test sol_mm.u[end] isa SVector
+    @test norm(sol_mm.u[end] - SVector(exp(-1.0), exp(-1.0))) < 1.0e-6
+
+    if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+        nb_spec = SciMLBase.alg_spec(NordsieckBDF)
+        @test nb_spec.coverage === :core
+        @test nb_spec.roles == (:recommended, :reference)
+        @test nb_spec.static === true
+        dnb_spec = SciMLBase.alg_spec(DNordsieckBDF)
+        @test dnb_spec.coverage === :core
+        @test dnb_spec.roles == (:recommended, :reference)
     end
 end
