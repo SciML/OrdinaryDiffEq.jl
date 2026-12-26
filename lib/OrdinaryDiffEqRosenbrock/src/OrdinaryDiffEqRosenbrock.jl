@@ -29,7 +29,7 @@ import DifferentiationInterface as DI
 import LinearSolve
 import ForwardDiff
 using FiniteDiff: FiniteDiff
-using LinearAlgebra: mul!, I, norm, lu, UniformScaling, SingularException
+using LinearAlgebra: mul!, I, norm, lu, LU, UniformScaling, SingularException
 using ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff
 using SciMLBase: @def, LinearAliasSpecifier
 import OrdinaryDiffEqCore, OrdinaryDiffEqDifferentiation

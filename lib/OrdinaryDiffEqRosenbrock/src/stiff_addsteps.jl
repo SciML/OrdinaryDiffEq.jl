@@ -1,3 +1,7 @@
+# Index of the zero pivot of a singular `W`, or 0 if it is unknown
+_singular_index(W::LU) = Int(W.info)
+_singular_index(W) = 0
+
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{
@@ -35,7 +39,7 @@ function _ode_addsteps!(
             end
             W = factorize_W(cache.W, W)
             # `factorize_W` does not throw, and there is no step to reject here
-            issuccess_W(W) || throw(SingularException(0))
+            issuccess_W(W) || throw(SingularException(_singular_index(W)))
         end
         f₀ = f(uprev, p, t)
         k₁ = _restructure_state(uprev, W \ _vec((f₀ + dtγ * dT))) * neginvdtγ
@@ -83,7 +87,7 @@ function _ode_addsteps!(
             J = DI.jacobian(uf, autodiff_alg, uprev)
             W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
             # `factorize_W` does not throw, and there is no step to reject here
-            issuccess_W(W) || throw(SingularException(0))
+            issuccess_W(W) || throw(SingularException(_singular_index(W)))
         else
             J = DI.derivative(uf, autodiff_alg, uprev)
             W = J - inv(dtgamma)
