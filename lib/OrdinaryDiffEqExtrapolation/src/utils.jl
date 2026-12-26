@@ -10,6 +10,19 @@
 
 @inline _has_Wfact(f) = hasproperty(f, :Wfact) && getproperty(f, :Wfact) !== nothing
 
+function _jacobian_and_linsolve(f, linsolve, rate_prototype)
+    if SciMLBase.has_jac(f) && !_has_Wfact(f) && f.jac_prototype !== nothing
+        J = fill!(similar(f.jac_prototype), false)
+        # Threaded algorithms default to `GenericLUFactorization`, which needs a dense matrix
+        if linsolve isa GenericLUFactorization && !(J isa DenseMatrix)
+            return J, nothing
+        end
+    else
+        J = false .* _vec(rate_prototype) .* _vec(rate_prototype)' # uEltype?
+    end
+    return J, linsolve
+end
+
 @inline _float_controller_type(::Type{T}) where {T <: Integer} = float(T)
 @inline _float_controller_type(::Type{T}) where {T} = T
 @inline _controller_scalar_type(
