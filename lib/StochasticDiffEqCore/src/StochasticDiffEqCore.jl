@@ -53,6 +53,7 @@ using SciMLLogging: AbstractVerbosityPreset, Standard
 
 using LinearAlgebra: LinearAlgebra, mul!
 using Random: Random
+import PreallocationTools
 
 import ForwardDiff.Dual
 
@@ -105,6 +106,7 @@ include("integrators/stepsize_controllers.jl")
 include("integrators/integrator_utils.jl")
 include("integrators/integrator_interface.jl")
 include("initialize_dae.jl")
+include("dual_safe_func_cache.jl")
 include("solve.jl")
 include("perform_step/composite.jl")
 include("iterated_integrals.jl")

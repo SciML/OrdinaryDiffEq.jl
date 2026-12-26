@@ -311,6 +311,9 @@ function _sde_init(
     else
         f = deepcopy(prob.f)
     end
+    f = dual_safe_func_cache(f)
+    # The integrator reads its drift from the problem it is given, which must agree with `f`.
+    ode_prob = f === prob.f ? prob : SciMLBase.remake(prob; f)
 
     if alias_p
         p = prob.p
@@ -589,7 +592,7 @@ function _sde_init(
     tType = eltype(prob.tspan)
 
     integrator = OrdinaryDiffEqCore._ode_init(
-        prob, alg;
+        ode_prob, alg;
         # Pre-built objects
         _cache = cache,
         _u = u,

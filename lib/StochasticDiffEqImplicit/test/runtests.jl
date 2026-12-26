@@ -104,6 +104,30 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "In-place split drift with the default autodiff (OrdinaryDiffEq.jl#5456)" begin
+        using StochasticDiffEqImplicit
+        using SciMLBase: SplitSDEProblem, solve, successful_retcode
+        using Test
+
+        f1!(du, u, p, t) = (du .= -u; nothing)
+        f2!(du, u, p, t) = (du .= -2 .* u; nothing)
+        g!(du, u, p, t) = (du .= 0; nothing)
+        prob = SplitSDEProblem(f1!, f2!, g!, [1.0], (0.0, 1.0))
+        problem_cache = prob.f._func_cache
+
+        # With no noise the step is the theta method for `u' = -3u`, so after `n = 100`
+        # steps `u = ((1 - 3h (1 - theta)) / (1 + 3h theta))^n`.
+        h = 0.01
+        for theta in (1, 1 / 2), alg_type in (ISSEM, ImplicitEM, ISSEulerHeun, ImplicitEulerHeun)
+            expected = ((1 - 3h * (1 - theta)) / (1 + 3h * theta))^100
+            sol = solve(prob, alg_type(; theta); dt = h, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ expected rtol = 1.0e-10
+        end
+        # The problem's own function is left as the user built it.
+        @test prob.f._func_cache === problem_cache
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
