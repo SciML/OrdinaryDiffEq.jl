@@ -342,3 +342,27 @@ struct StructInternalNorm end
     @test sol.retcode === ReturnCode.Success
     @test sol.u[end] == [1.0]
 end
+
+
+@testset "mixed Float32 state with Float64 time in residual_within_tolerance" begin
+    f_eq!(du, u, p, t) = (du .= one(eltype(u)) .- u; nothing)
+    prob_eq = ODEProblem(f_eq!, Float32[1.0, 1.0], (0.0, 1.0))
+    sol_eq = solve(
+        prob_eq, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 1));
+        dt = 0.5, adaptive = false, internalnorm = StructInternalNorm()
+    )
+    @test sol_eq.retcode == ReturnCode.Success
+
+    function f_mix!(du, u, p, t)
+        du[1] = 1.0f0 - 4.0f0 * (u[1] - 1.0f0) + eps(1.0f0)
+        return nothing
+    end
+    pred = (out, u, p, t, dt) -> (out[1] = 1.0f0; nothing)
+    sol_mix = solve(
+        ODEProblem(f_mix!, Float32[0.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(); predictor = pred));
+        dt = 1.0, adaptive = false, abstol = 1.0f-9, reltol = 1.0f-9
+    )
+    @test sol_mix.retcode == ReturnCode.Success
+    @test sol_mix.stats.nnonliniter == 1
+end

@@ -497,8 +497,10 @@ function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
     (; uprev, t, opts) = integrator
     u = get_u(nlsolver.cache.cache)
     dz = γΔt .* get_fu(nlsolver.cache.cache)
-    w = calculate_residuals(dz, uprev, ustep, opts.abstol, opts.reltol, opts.internalnorm, t)
-    ϵ = roundoff_level(eltype(dz))
+    w = calculate_residuals.(
+        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
+    )
+    ϵ = roundoff_level(eltype(u))
     return all(@. isfinite(dz) & ((abs(dz) <= ϵ * abs(u)) | (abs(w) <= nlsolver.κ)))
 end
 
