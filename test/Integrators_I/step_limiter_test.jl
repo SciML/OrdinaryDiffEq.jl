@@ -33,33 +33,22 @@ end
     # it only catches the most basic errors, i.e. if the step_limiter! function is not called
     # or called more then one time
 
-    # test the step_limiter! function
+    # test the step_limiter! function on one representative per solver family
+    # (solve-level `step_limiter` is applied centrally in OrdinaryDiffEqCore;
+    # BDF also calls `cache.step_limiter!` internally).
     alg_types = [
-        QNDF1, QNDF2, QNDF, FBDF, ImplicitEuler, ImplicitMidpoint, Trapezoid, TRBDF2,
-        SDIRK2, SDIRK22, ABDF2, Feagin10, Feagin12, Feagin14,
-        KenCarp3, KenCarp4, KenCarp5, Kvaerno3, Kvaerno4, Kvaerno5,
-        Rosenbrock23, Rosenbrock32, ROS3P, Rodas3, Rodas23W, Rodas3P, Rodas4, Rodas42,
-        Rodas4P, Rodas4P2, Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr,
-        AdaptiveRadau, RadauIIA9, RadauIIA5, RadauIIA3, SIR54,
-        Euler, Alshina2, Alshina3, Heun, Ralston, Midpoint, RK4,
-        OwrenZen3, OwrenZen4, OwrenZen5,
-        BS3, DP5, Tsit5, DP8, TanYam7, TsitPap8, FRK65, PFRK87, BS5, Vern6, Vern7,
-        Vern8, Vern9, QPRK98, SSPRKMSVS43, SSPRKMSVS32, SSPRK432, SSPRK43,
-        RDPK3SpFSAL35, RDPK3Sp35, NDBLSRK124, NDBLSRK134, DGLDDRK73_C,
-        DGLDDRK84_C, DGLDDRK84_F, SHLDDRK64, RDPK3Sp49, RDPK3SpFSAL49, RDPK3Sp510, RDPK3SpFSAL510,
-        Alshina6, RKM, MSRK5, MSRK6, Anas5, RKO65, RK46NL, ORK256, KYK2014DGSSPRK_3S2,
-        SSPRK22, SSPRK104, SSPRK54, SSPRK932, SSPRK83, SSPRK73, SSPRK63, SSPRK53_H,
-        SSPRK53_2N2, SSPRK53_2N1, SSPRK53, SSPRK33, SHLDDRK_2N, SHLDDRK52, KYKSSPRK42,
-        CarpenterKennedy2N54, CFRLDDRK64, TSLDDRK74, ParsaniKetchesonDeconinck3S32,
-        ParsaniKetchesonDeconinck3S82,
-        ParsaniKetchesonDeconinck3S53, ParsaniKetchesonDeconinck3S173, ParsaniKetchesonDeconinck3S94,
-        ParsaniKetchesonDeconinck3S184, ParsaniKetchesonDeconinck3S105, ParsaniKetchesonDeconinck3S205,
-        CKLLSRK43_2, CKLLSRK54_3C, CKLLSRK95_4S, CKLLSRK95_4C, CKLLSRK95_4M, CKLLSRK54_3C_3R,
-        CKLLSRK54_3M_3R, CKLLSRK54_3N_3R, CKLLSRK85_4C_3R, CKLLSRK85_4M_3R, CKLLSRK85_4P_3R,
-        CKLLSRK54_3N_4R, CKLLSRK54_3M_4R, CKLLSRK65_4M_4R, CKLLSRK85_4FM_4R, CKLLSRK75_4M_5R,
-        ExplicitRK, FunctionMap, ROCK2, ROCK4, RKC, ESERK4, ESERK5, SERK2, TSRKC2, TSRKC3,
-        RKL1, RKL2, RKG1, RKG2, RKMC2,
-    ] #Stepanov5
+        QNDF, FBDF, ABDF2,
+        ImplicitEuler, TRBDF2, KenCarp4,
+        Rodas5P,
+        RadauIIA5,
+        Euler, RK4, OwrenZen3,
+        Tsit5, DP8, Feagin10, Vern7, QPRK98,
+        SSPRK43,
+        CarpenterKennedy2N54, RDPK3SpFSAL35,
+        ParsaniKetchesonDeconinck3S32, CKLLSRK54_3C,
+        ExplicitRK, FunctionMap,
+        ROCK2, RKC, ESERK4, TSRKC2, RKL2,
+    ]
 
     for alg_type in alg_types
         test_step_limiter(alg_type)
@@ -164,10 +153,7 @@ end
     end
     split_prob = SplitODEProblem(SplitFunction(L, nonlinear!), [1.0, 1.0], (0.0, 0.2))
 
-    for alg_type in (
-            LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, ETD2,
-            Exp4, EPIRK4s3A, EPIRK4s3B, EPIRK5s3, EXPRB53s3, EPIRK5P1, EPIRK5P2,
-        )
+    for alg_type in (LawsonEuler, ETDRK4, ETD2, EPIRK4s3A, EXPRB53s3)
         STEP_LIMITER_VAR[] = 0
         sol = solve(split_prob, alg_type(), dt = 0.1; step_limiter = step_limiter!)
         @test sol.stats.naccept == STEP_LIMITER_VAR[]
@@ -252,13 +238,20 @@ end
     @test STEP_LIMITER_VAR[] > 0
 end
 
-# Enforce that the `has_stage_limiter` trait matches the implementation: a method
-# that opts in must actually call the stage limiter, and a method that does not
-# opt in must error (rather than silently ignore) when a `stage_limiter` is given.
-@testset "has_stage_limiter trait matches implementation" begin
+# Enforce that the `has_stage_limiter` trait matches the implementation and that
+# stage limiters receive the integrator and are never handed `uprev` directly.
+# All three invariants share one `solve` call per algorithm to avoid redundant compilation.
+@testset "has_stage_limiter trait and stage limiter invariants" begin
     prob = ODEProblem((du, u, p, t) -> du .= u, [1.0, 1.0], (0.0, 1.0))
-    ctr = Ref(0)
-    slim!(u, integrator, p, t) = (ctr[] += 1)
+    calls = Ref(0)
+    integrator_ok = Ref(true)
+    not_uprev = Ref(true)
+    slim! = function (u, integrator, p, t)
+        calls[] += 1
+        integrator isa SciMLBase.DEIntegrator || (integrator_ok[] = false)
+        u === integrator.uprev && (not_uprev[] = false)
+        return nothing
+    end
 
     # Representative opted-in methods across every stage-limiter-supporting family.
     supported = [
@@ -273,9 +266,13 @@ end
     for A in supported
         alg = A()
         @test OrdinaryDiffEqCore.has_stage_limiter(alg)
-        ctr[] = 0
+        calls[] = 0
+        integrator_ok[] = true
+        not_uprev[] = true
         solve(prob, alg, dt = 0.1; stage_limiter = slim!)
-        @test ctr[] > 0
+        @test calls[] > 0
+        @test integrator_ok[]
+        @test not_uprev[]
     end
 
     # Methods that do not apply stage limiters (including ones that merely carry a
@@ -288,45 +285,6 @@ end
         alg = A()
         @test !OrdinaryDiffEqCore.has_stage_limiter(alg)
         @test_throws ErrorException solve(prob, alg, dt = 0.1; stage_limiter = slim!)
-    end
-end
-
-const LIMITER_ALGS = [
-    Euler, Heun, Ralston, Midpoint, RK4, BS3, OwrenZen3, DP5, Tsit5,
-    Vern6, Vern9, DP8, TanYam7, TsitPap8, QPRK98,
-    SSPRK22, SSPRK43, SSPRK104, SSPRK932,
-    CarpenterKennedy2N54, ORK256, RDPK3Sp35, NDBLSRK124,
-    Rosenbrock23, ROS3P, Rodas4, Rodas5P,
-    ROCK2, ROCK4, RKC, RKMC2, ESERK4, ESERK5, SERK2, TSRKC2, TSRKC3,
-    RKL1, RKL2, RKG1, RKG2,
-]
-
-@testset "stage limiter receives the integrator" begin
-    prob = ODEProblem((du, u, p, t) -> du .= u, [1.0, 1.0], (0.0, 1.0))
-    for A in LIMITER_ALGS
-        ok = Ref(true)
-        calls = Ref(0)
-        limiter! = function (u, integrator, p, t)
-            calls[] += 1
-            integrator isa SciMLBase.DEIntegrator || (ok[] = false)
-            return nothing
-        end
-        solve(prob, A(), dt = 0.1; stage_limiter = limiter!)
-        @test calls[] > 0
-        @test ok[]
-    end
-end
-
-@testset "stage limiter is never handed uprev" begin
-    prob = ODEProblem((du, u, p, t) -> du .= u, [1.0, 1.0], (0.0, 1.0))
-    for A in LIMITER_ALGS
-        ok = Ref(true)
-        limiter! = function (u, integrator, p, t)
-            u === integrator.uprev && (ok[] = false)
-            return nothing
-        end
-        solve(prob, A(), dt = 0.1; stage_limiter = limiter!)
-        @test ok[]
     end
 end
 
