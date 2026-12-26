@@ -5,7 +5,8 @@ function prepare_alg(alg::MREEF, u0::AbstractArray, p, prob)
     return alg
 end
 
-alg_order(alg::MRAB) = alg.k
+alg_order(::MRAB) = 1
+alg_adaptive_order(alg::MRAB) = alg.k - 1
 isfsal(::MRAB) = false
 
 function prepare_alg(alg::MRAB, u0::AbstractArray, p, prob)

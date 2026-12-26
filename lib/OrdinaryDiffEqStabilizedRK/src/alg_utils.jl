@@ -19,11 +19,12 @@ default_controller(QT, alg::Union{RKL1, RKL2}) = PredictiveController(QT, alg)
 default_controller(QT, alg::Union{RKG1, RKG2}) = PredictiveController(QT, alg)
 
 alg_adaptive_order(alg::RKL1) = 1
-alg_adaptive_order(alg::RKL2) = 2
+alg_adaptive_order(alg::RKL2) = 1
 alg_adaptive_order(alg::TSRKC2) = 1
-alg_adaptive_order(alg::Union{RKC, TSRKC3, RKMC2}) = 2
+alg_adaptive_order(alg::Union{RKC, TSRKC3}) = 2
+alg_adaptive_order(alg::RKMC2) = 1
 alg_adaptive_order(alg::RKG1) = 1
-alg_adaptive_order(alg::RKG2) = 2
+alg_adaptive_order(alg::RKG2) = 1
 
 gamma_default(alg::Union{RKC, TSRKC2, TSRKC3, RKMC2}) = 8 // 10
 gamma_default(alg::Union{RKL1, RKL2}) = 8 // 10
