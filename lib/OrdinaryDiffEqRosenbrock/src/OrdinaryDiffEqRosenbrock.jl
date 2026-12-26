@@ -29,13 +29,13 @@ import DifferentiationInterface as DI
 import LinearSolve
 import ForwardDiff
 using FiniteDiff: FiniteDiff
-using LinearAlgebra: mul!, I, norm, lu, UniformScaling
+using LinearAlgebra: mul!, I, norm, lu, LU, UniformScaling, SingularException
 using ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff
 using SciMLBase: @def, LinearAliasSpecifier
 import OrdinaryDiffEqCore, OrdinaryDiffEqDifferentiation
 
 using OrdinaryDiffEqDifferentiation: wrapprecs, calc_tderivative, build_grad_config,
-    build_jac_config, issuccess_W, jacobian2W!,
+    build_jac_config, factorize_W, issuccess_W, jacobian2W!,
     resize_jac_config!, resize_grad_config!,
     calc_rosenbrock_differentiation!, build_J_W,
     dolinsolve
