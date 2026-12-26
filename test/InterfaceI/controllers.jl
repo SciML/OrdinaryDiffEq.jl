@@ -143,3 +143,17 @@ end
     @test seen[].dt == seen[].accepted_dt == 0.125
     @test seen[].interp ≈ exp(seen[].midpoint) rtol = 1.0e-7
 end
+
+@testset "Floating-point controller arithmetic" begin
+    # The tiny error estimates are not representable as `Rational{Int}`
+    prob_tiny = ODEProblem((u, p, t) -> 1.0e-20 * t^4, 0.0, (0.0, 1.0))
+    sol = solve(prob_tiny, Tsit5(), dt = 0.1)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ 2.0e-21 rtol = 1.0e-10
+
+    prob_decay = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    integrator = init(prob_decay, Tsit5(), controller = PIController(Tsit5(), qmin = 1))
+    sol = solve!(integrator)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ exp(-1) rtol = 1.0e-3
+end
