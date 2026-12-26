@@ -726,8 +726,8 @@ end
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         set_inner_linear_reltol!(
             nlcache, integrator, γΔt,
-            cache.precondition === nothing && !(integrator.f isa DAEFunction) &&
-                integrator.f.mass_matrix === I
+            nlstep_data === nothing && cache.precondition === nothing &&
+                !(integrator.f isa DAEFunction) && integrator.f.mass_matrix === I
         )
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
