@@ -5,6 +5,7 @@ using OrdinaryDiffEqLowStorageRK: CarpenterKennedy2N54
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using NonlinearSolve: NewtonRaphson
 using PreallocationTools: get_tmp
+using RecursiveArrayTools: VectorOfArray
 using LinearAlgebra: I
 using SciMLOperators: FunctionOperator
 using SparseConnectivityTracer: TracerLocalSparsityDetector
@@ -539,6 +540,25 @@ Base.resize!(u::Blocks, n::Integer) = (resize!(u.data, n); u)
     solve!(integ)
     @test integ.sol.retcode == ReturnCode.Success
     @test integ.u == [[2.0, 3.0], [4.0, 5.0], [5.875, 6.875, 7.875]]
+end
+
+@testset "resize! with a VectorOfArray state" begin
+    # `length` counts the numbers, and `resize!` sets the number of inner vectors.
+    decay!(du, u, p, t) = (foreach(j -> du.u[j] .= .-u.u[j], eachindex(u.u)); nothing)
+    prob = ODEProblem(decay!, VectorOfArray([[1.0], [2.0]]), (0.0, 1.0))
+    @testset "$(nameof(typeof(alg)))" for alg in (Euler(), Tsit5(), CarpenterKennedy2N54())
+        integ = init(prob, alg; dt = 0.125, adaptive = false, save_everystep = false)
+        step!(integ)
+        resize!(integ, 3)
+        for c in SciMLBase.full_cache(integ)
+            c isa VectorOfArray && !isassigned(c.u, 3) && (c.u[3] = [0.0])
+        end
+        integ.u.u[3] = [2.0]
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test only(integ.u.u[3]) ≈ 2exp(-0.875) rtol = (alg isa Euler ? 0.1 : 1.0e-3)
+    end
 end
 
 @enum Health healthy infected recovered

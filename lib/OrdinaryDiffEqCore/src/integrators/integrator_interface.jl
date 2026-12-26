@@ -376,7 +376,7 @@ end
 # undefined.
 function clear_grown_history!(integrator, grown)
     (; u, uprev, uprev2, cache) = integrator
-    eltype(u) <: Number || return nothing
+    u isa AbstractVector{<:Number} || return nothing
     r = (lastindex(u) - grown + 1):lastindex(u)
     for v in (uprev, uprev2)
         # A solver that does not read the previous state can share its array with `u`.
