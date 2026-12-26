@@ -227,11 +227,16 @@ end
                 integrator.callback_cache.winning_simultaneous_events,
                 integrator.callback_cache.simultaneous_events
             )
+            copyto!(
+                integrator.callback_cache.winning_event_errors,
+                integrator.callback_cache.event_errors
+            )
         end : :()
 
     setup = any_vcc ? quote
             cache = integrator.callback_cache
             @. cache.prev_simultaneous_events = !iszero(cache.simultaneous_events)
+            copyto!(cache.prev_event_errors, cache.event_errors)
             fill!(cache.winning_simultaneous_events, Int8(0))
         end : :()
 
@@ -272,6 +277,10 @@ end
                 copyto!(
                     integrator.callback_cache.simultaneous_events,
                     integrator.callback_cache.winning_simultaneous_events
+                )
+                copyto!(
+                    integrator.callback_cache.event_errors,
+                    integrator.callback_cache.winning_event_errors
                 )
         end
         end : :()
@@ -321,6 +330,7 @@ function find_first_continuous_callback(
     if has_vector_callback
         cache = integrator.callback_cache
         @. cache.prev_simultaneous_events = !iszero(cache.simultaneous_events)
+        copyto!(cache.prev_event_errors, cache.event_errors)
         fill!(cache.winning_simultaneous_events, Int8(0))
     end
 
@@ -331,6 +341,10 @@ function find_first_continuous_callback(
         copyto!(
             integrator.callback_cache.winning_simultaneous_events,
             integrator.callback_cache.simultaneous_events
+        )
+        copyto!(
+            integrator.callback_cache.winning_event_errors,
+            integrator.callback_cache.event_errors
         )
     end
 
@@ -351,6 +365,10 @@ function find_first_continuous_callback(
                     integrator.callback_cache.winning_simultaneous_events,
                     integrator.callback_cache.simultaneous_events
                 )
+                copyto!(
+                    integrator.callback_cache.winning_event_errors,
+                    integrator.callback_cache.event_errors
+                )
             end
         end
     end
@@ -359,6 +377,10 @@ function find_first_continuous_callback(
         copyto!(
             integrator.callback_cache.simultaneous_events,
             integrator.callback_cache.winning_simultaneous_events
+        )
+        copyto!(
+            integrator.callback_cache.event_errors,
+            integrator.callback_cache.winning_event_errors
         )
     end
     if event_occurred
@@ -412,27 +434,40 @@ per-component event mask. The event time is found by rootfinding on the callback
             addsteps!(integrator)
         end
 
-        # Find the condition value closest to zero across all triggered events
-        min_condition_val = zero(eltype(bottom_condition))
-        min_abs_condition = typemax(eltype(bottom_condition))
+        prev_event_errors = integrator.callback_cache.prev_event_errors
+        need_nudge = false
         for idx in 1:callback.len
             if prev_simultaneous_events[idx]
                 cond_val = ArrayInterface.allowed_getindex(bottom_condition, idx)
-                if abs(cond_val) < min_abs_condition
-                    min_abs_condition = abs(cond_val)
-                    min_condition_val = cond_val
+                prev_err = ArrayInterface.allowed_getindex(prev_event_errors, idx)
+                if abs(cond_val - prev_err) <= callback.abstol
+                    need_nudge = true
+                    break
                 end
             end
         end
 
-        # Evaluate condition slightly in future
-        nudged_t = nudge_tprev(integrator, callback, min_condition_val)
-        tmp_condition = get_condition(integrator, callback, nudged_t)
+        if need_nudge
+            saved_bottom = @view(integrator.callback_cache.next_condition[1:(callback.len)])
+            copyto!(saved_bottom, bottom_condition)
+            nudged_t = integrator.tprev + integrator.dt * callback.repeat_nudge
+            tmp_condition = get_condition(integrator, callback, nudged_t)
 
-        for idx in 1:callback.len
-            if prev_simultaneous_events[idx]
-                ArrayInterface.allowed_setindex!(bottom_sign, sign(ArrayInterface.allowed_getindex(tmp_condition, idx)), idx)
+            for idx in 1:callback.len
+                if prev_simultaneous_events[idx]
+                    cond_val = ArrayInterface.allowed_getindex(saved_bottom, idx)
+                    prev_err = ArrayInterface.allowed_getindex(prev_event_errors, idx)
+                    if abs(cond_val - prev_err) <= callback.abstol
+                        ArrayInterface.allowed_setindex!(
+                            bottom_sign,
+                            sign(ArrayInterface.allowed_getindex(tmp_condition, idx)),
+                            idx
+                        )
+                    end
+                end
             end
+        else
+            nudged_t = bottom_t
         end
     else
         nudged_t = bottom_t
@@ -459,9 +494,12 @@ per-component event mask. The event time is found by rootfinding on the callback
             end
         end
         residual = zero(eltype(bottom_condition))
+        fill!(@view(integrator.callback_cache.event_errors[1:(callback.len)]), residual)
     else
         callback_t = rightfloat(top_t, integrator.tdir)
         min_event_idx = -1
+        n_crossings = count(!iszero, event_idx)
+        event_times = n_crossings > 1 ? fill(callback_t, callback.len) : nothing
         for idx in 1:length(event_idx)
             if ArrayInterface.allowed_getindex(event_idx, idx) != 0
                 function zero_func(abst, p = nothing)
@@ -482,13 +520,15 @@ per-component event mask. The event time is found by rootfinding on the callback
                         cbi_t = find_root(zero_func, (bottom_t, top_t), callback.rootfind; root_verbosity(integrator)...)
                     end
                 end
+                if event_times !== nothing
+                    event_times[idx] = cbi_t
+                end
                 if integrator.tdir * cbi_t < integrator.tdir * callback_t
                     simultaneous_events .= Int8(0)
                 end
                 if integrator.tdir * cbi_t <= integrator.tdir * callback_t
                     min_event_idx = idx
                     callback_t = cbi_t
-                    residual = zero_func(cbi_t)
                     simultaneous_events[idx] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, idx)))
                 end
             end
@@ -497,6 +537,20 @@ per-component event mask. The event time is found by rootfinding on the callback
         if min_event_idx < 0
             error("Callback handling failed. Please file an issue with code to reproduce.")
         end
+
+        if event_times !== nothing
+            root_tol = 100 * eps(abs(value(callback_t)))
+            for idx in 1:length(event_idx)
+                if ArrayInterface.allowed_getindex(event_idx, idx) != 0 &&
+                        abs(event_times[idx] - callback_t) <= root_tol
+                    simultaneous_events[idx] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, idx)))
+                end
+            end
+        end
+
+        event_errors = @view(integrator.callback_cache.event_errors[1:(callback.len)])
+        copyto!(event_errors, get_condition(integrator, callback, callback_t))
+        residual = ArrayInterface.allowed_getindex(event_errors, min_event_idx)
     end
 
     # We still pass around the min_event_idx for now because some stuff in OrdinaryDiffEqCore expects it to be an Int
@@ -975,6 +1029,9 @@ mutable struct CallbackCache{conditionType, signType}
     # this buffer when a new tmin winner is identified, then restores it back into
     # `simultaneous_events` after the loop so `apply_callback!` sees the winner's mask.
     winning_simultaneous_events::Vector{Int8}
+    event_errors::conditionType
+    prev_event_errors::conditionType
+    winning_event_errors::conditionType
 end
 
 function CallbackCache(
@@ -988,10 +1045,17 @@ function CallbackCache(
     simultaneous_events = zeros(Int8, max_len)
     prev_simultaneous_events = zeros(Bool, max_len)
     winning_simultaneous_events = zeros(Int8, max_len)
+    event_errors = similar(u, conditionType, max_len)
+    fill!(event_errors, zero(conditionType))
+    prev_event_errors = similar(u, conditionType, max_len)
+    fill!(prev_event_errors, zero(conditionType))
+    winning_event_errors = similar(u, conditionType, max_len)
+    fill!(winning_event_errors, zero(conditionType))
     return CallbackCache(
         tmp_condition, next_condition, next_sign, prev_sign,
         simultaneous_events, prev_simultaneous_events,
-        winning_simultaneous_events
+        winning_simultaneous_events,
+        event_errors, prev_event_errors, winning_event_errors
     )
 end
 
@@ -1006,9 +1070,13 @@ function CallbackCache(
     simultaneous_events = zeros(Int8, max_len)
     prev_simultaneous_events = zeros(Bool, max_len)
     winning_simultaneous_events = zeros(Int8, max_len)
+    event_errors = zeros(conditionType, max_len)
+    prev_event_errors = zeros(conditionType, max_len)
+    winning_event_errors = zeros(conditionType, max_len)
     return CallbackCache(
         tmp_condition, next_condition, next_sign, prev_sign,
         simultaneous_events, prev_simultaneous_events,
-        winning_simultaneous_events
+        winning_simultaneous_events,
+        event_errors, prev_event_errors, winning_event_errors
     )
 end
