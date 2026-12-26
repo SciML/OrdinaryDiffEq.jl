@@ -4,17 +4,17 @@ Random.seed!(100)
 prob = prob_sde_linear
 f(u, p, t) = 2u
 prob = SDEProblem{false}(f, prob.f, prob.u0, prob.tspan)
-sol = solve(prob, EM(), dt = 1 // 2^(4), saveat = 0.33)
+sol = solve(prob, EM(), dt = 1 // 2^4, saveat = 0.33)
 
 sol.t == [0.0, 0.33, 0.33 + 0.33, 1]
 
-sol = solve(prob, EM(), dt = 1 // 2^(4), saveat = 0.33, save_start = false)
+sol = solve(prob, EM(), dt = 1 // 2^4, saveat = 0.33, save_start = false)
 
 sol.t == [0.33, 0.33 + 0.33, 1]
 sol(0.4)
 
 sol = solve(
-    prob, EM(), dt = 1 // 2^(4), saveat = 0.33, save_start = false, save_everystep = true
+    prob, EM(), dt = 1 // 2^4, saveat = 0.33, save_start = false, save_everystep = true
 )
 
 @test 0.33 ∈ sol.t
@@ -26,11 +26,11 @@ f(du, u, p, t) = prob.f(du, u, p, t)
 prob2 = SDEProblem(f, prob.g, vec(prob.u0), prob.tspan)
 Random.seed!(200)
 sol = solve(
-    prob2, EM(), dt = 1 // 2^(4), saveat = 0.33, save_start = false, save_everystep = true
+    prob2, EM(), dt = 1 // 2^4, saveat = 0.33, save_start = false, save_everystep = true
 )
 Random.seed!(200)
 sol2 = solve(
-    prob2, EM(), dt = 1 // 2^(4), saveat = 0.33,
+    prob2, EM(), dt = 1 // 2^4, saveat = 0.33,
     save_start = false, save_everystep = true, save_idxs = 1:2:5
 )
 
@@ -38,11 +38,11 @@ sol2 = solve(
 
 # Test save_on switch
 sol = solve(
-    prob2, EM(), dt = 1 // 2^(4), save_on = false, save_start = false, save_end = false
+    prob2, EM(), dt = 1 // 2^4, save_on = false, save_start = false, save_end = false
 )
 @test isempty(sol.t) && isempty(sol.u)
 sol = solve(
-    prob2, EM(), dt = 1 // 2^(4), saveat = 0.33,
+    prob2, EM(), dt = 1 // 2^4, saveat = 0.33,
     save_on = false, save_start = false, save_end = false
 )
 @test isempty(sol.t) && isempty(sol.u)
