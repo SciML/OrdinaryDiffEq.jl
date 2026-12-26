@@ -126,7 +126,7 @@ struct DPRKN5 <: OrdinaryDiffEqAdaptivePartitionedAlgorithm end
 
 @doc generic_solver_docstring(
     "6th order explicit method.
-The second order ODE should not depend on the first derivative. Free 6th order interpolant",
+The second order ODE should not depend on the first derivative. Free interpolant: 6th order for position and 5th order for velocity.",
     "DPRKN6",
     "Improved Runge-Kutta-Nyström method",
     "@article{Dormand1987FamiliesOR,

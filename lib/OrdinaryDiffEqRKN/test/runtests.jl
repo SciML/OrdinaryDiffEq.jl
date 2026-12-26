@@ -9,6 +9,7 @@ end
 
 # Run functional tests
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
+    @time @safetestset "DPRKN6 interpolation description" include("dprkn6_interpolation_description.jl")
     @time @safetestset "Nystrom Convergence Tests" include("nystrom_convergence_tests.jl")
     @time @safetestset "ArrayPartition Error Norm Allocation" include("arraypartition_norm_alloc.jl")
 end
