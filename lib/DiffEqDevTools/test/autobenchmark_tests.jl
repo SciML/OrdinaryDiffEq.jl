@@ -1866,3 +1866,18 @@ end
         unregister_catalog_provider!(:custom_sde_isolation_test)
     end
 end
+
+abstract type _MockSpecSuper end
+struct _MockSpecSub <: _MockSpecSuper end
+_mock_extract_probe(::Type{_MockSpecSub}) = :exact
+_mock_extract_probe(::Type{<:_MockSpecSuper}) = :sub
+_mock_extract_probe(::_MockSpecSub) = :instance
+_mock_extract_probe(::Type{Any}) = :any
+_mock_extract_probe(::Type{Union{Int, Float64}}) = :union
+
+@testset "_extract_spec_type" begin
+    extracted = Any[DiffEqDevTools._extract_spec_type(m) for m in methods(_mock_extract_probe)]
+    @test _MockSpecSub in extracted
+    @test _MockSpecSuper in extracted
+    @test count(x -> x === nothing, extracted) == 3
+end
