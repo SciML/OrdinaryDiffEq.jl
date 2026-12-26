@@ -4,10 +4,12 @@ using LinearAlgebra
 using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: find_algebraic_vars_eqs, algebraic_jacobian,
-    BrownFullBasicInit, alg_autodiff, _isforwarddiff_alg
+    BrownFullBasicInit, alg_autodiff, _isforwarddiff_alg, _structural_jac_prototype
 using NonlinearSolve: NewtonRaphson, FastShortcutNonlinearPolyalg
-using ADTypes: AutoSparse, AutoFiniteDiff
+using ADTypes: AutoSparse, AutoForwardDiff, AutoFiniteDiff
 using SciMLBase: ReturnCode
+using DiffEqBase: DiffEqBase, NoInit
+using BandedMatrices: BandedMatrix
 
 @testset "Sparse jac_prototype in BrownFullBasicInit" begin
     # Verify algebraic_jacobian preserves sparsity
@@ -367,5 +369,69 @@ end
         @test integ.sol.retcode != ReturnCode.InitialFailure
         @test integ.u ≈ [0.0, 1.0] atol = 1.0e-8
         @test integ.du[1] ≈ 1.0 atol = 1.0e-8
+    end
+end
+
+@testset "BrownFullBasicInit pattern is independent of jac_prototype values" begin
+    # x₁' = x₂ - x₁, 0 = x₂ - x₃/2 - x₁, 0 = x₃ - x₂/2 - x₄, x₄' = x₃ - x₄
+    function rhs(u, p, t)
+        x1, x2, x3, x4 = u
+        return [x2 - x1, x2 - x3 / 2 - x1, x3 - x2 / 2 - x4, x3 - x4]
+    end
+    rhs!(du, u, p, t) = (du .= rhs(u, p, t); nothing)
+    residual(du, u, p, t) = rhs(u, p, t) .- [du[1], 0, 0, du[4]]
+    residual!(res, du, u, p, t) = (res .= residual(du, u, p, t); nothing)
+
+    # `promote_f` leaves these values uninitialized, so zero is one of the possibilities.
+    zero_values!(J) = fill!(J, 0)
+    zero_values!(J::SparseMatrixCSC) = fill!(nonzeros(J), 0)
+
+    tridiagonal = Tridiagonal(ones(3), ones(4), ones(3))
+    prototypes = (
+        ones(4, 4), sparse(tridiagonal), tridiagonal,
+        SymTridiagonal(ones(4), ones(3)), Symmetric(ones(4, 4)),
+    )
+    cases = Any[(P, iip) for P in prototypes for iip in (true, false)]
+    # An in-place integrator cannot be constructed from a `BandedMatrix` prototype.
+    push!(cases, (BandedMatrix(tridiagonal, (1, 1)), false))
+    # A single Newton method, so that no Jacobian-free fallback hides a wrong Jacobian.
+    brown = BrownFullBasicInit(; nlsolve = NewtonRaphson(; autodiff = AutoForwardDiff()))
+
+    @testset "$(nameof(typeof(P))), in-place = $iip" for (P, iip) in cases
+        dae = DAEProblem(
+            DAEFunction(iip ? residual! : residual; jac_prototype = copy(P)),
+            zeros(4), [1.0, 0.0, 0.0, 2.0], (0.0, 1.0);
+            differential_vars = [true, false, false, true]
+        )
+        mass_matrix_ode = ODEProblem(
+            ODEFunction(
+                iip ? rhs! : rhs; jac_prototype = copy(P),
+                mass_matrix = Diagonal([1.0, 0.0, 0.0, 1.0])
+            ),
+            [1.0, 0.0, 0.0, 2.0], (0.0, 1.0)
+        )
+        for (prob, alg) in ((dae, DFBDF()), (mass_matrix_ode, FBDF()))
+            integ = init(prob, alg; initializealg = NoInit())
+            zero_values!(integ.f.jac_prototype)
+            DiffEqBase.initialize_dae!(integ, brown)
+            @test integ.sol.retcode != ReturnCode.InitialFailure
+            @test integ.u ≈ [1, 8 / 3, 10 / 3, 2]
+            prob isa DAEProblem && @test integ.du ≈ [5 / 3, 0, 0, 4 / 3]
+        end
+    end
+
+    @testset "structure is kept" begin
+        @test _structural_jac_prototype(zeros(3, 3)) == ones(3, 3)
+        for (P, expected) in (
+                Diagonal(zeros(3)) => Diagonal(ones(3)),
+                Tridiagonal(zeros(2), zeros(3), zeros(2)) => Tridiagonal(ones(2), ones(3), ones(2)),
+                BandedMatrix(zeros(4, 4), (1, 0)) => Bidiagonal(ones(4), ones(3), :L),
+            )
+            pattern = _structural_jac_prototype(P)
+            @test pattern isa typeof(P)
+            @test pattern == expected
+        end
+        S = sparse([1, 2, 3], [1, 2, 1], zeros(3))
+        @test _structural_jac_prototype(S) === S
     end
 end
