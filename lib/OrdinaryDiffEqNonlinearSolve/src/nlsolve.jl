@@ -283,7 +283,10 @@ function nlsolve!(
         )
         nlsolver.status = TryAgain
         nlsolver.nfails += 1
-        always_new || @goto REDO
+        if !always_new
+            OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
+            @goto REDO
+        end
     end
 
     nlsolver.ηold = η
