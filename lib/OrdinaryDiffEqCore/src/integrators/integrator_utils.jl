@@ -1675,10 +1675,13 @@ function fix_dt_at_bounds!(integrator)
     end
     if integrator.opts.adaptive && integrator.t isa AbstractFloat &&
             integrator.dt isa AbstractFloat && isfinite(integrator.t) && isfinite(integrator.dt)
-        integrator.dt = _clock_aligned_dt(
-            integrator.t, integrator.tdir, integrator.dt,
-            dtmin, abs(integrator.opts.dtmax); allow_round_up = false
-        )
+        # Only a shrinking step is rounded, so that it makes progress; other steps keep `dt`.
+        if abs(integrator.dt) < abs(integrator.dtcache)
+            integrator.dt = _clock_aligned_dt(
+                integrator.t, integrator.tdir, integrator.dt,
+                dtmin, abs(integrator.opts.dtmax); allow_round_up = false
+            )
+        end
     end
     return nothing
 end

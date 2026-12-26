@@ -165,6 +165,14 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
         end
     end
 
+    @testset "fix_dt_at_bounds! keeps dt when the step does not shrink" begin
+        prob = ODEProblem((u, p, t) -> u, [1.0], (0.0, 1.0))
+        i = init(prob, Tsit5(); dt = 0.05, dtmax = 0.4, abstol = 1.0e-8, reltol = 1.0e-8)
+        i.t = 0.1
+        fix_dt_at_bounds!(i)
+        @test i.dt == 0.05
+    end
+
     @testset "accumulated fixed-dt drift still snaps at final tstop" begin
         prob_fwd = ODEProblem((u, p, t) -> u, 1.0, (0.0, 1.0))
         sol_fwd = solve(prob_fwd, Tsit5(); dt = 0.1, adaptive = false)
