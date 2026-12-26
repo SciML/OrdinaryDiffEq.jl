@@ -207,3 +207,48 @@ sol_implicit_ens = solve(
 )
 mean_implicit_ens = mean([sol_implicit_ens.u[i][end, end] for i in 1:N_implicit])
 @test mean_tauleaping_theta ≈ mean_implicit_ens rtol = 5.0e-2
+
+@testset "Jump rates of jump-diffusions after reinit!" begin
+    zero_oop(u, p, t) = zero(u)
+    zero_iip(du, u, p, t) = (du .= 0)
+    # `rate(u, p, t)` is the scalar jump intensity, every jump increases `u` by one
+    function jump_diffusion(rate, iip, p)
+        jump = if iip
+            RegularJump((out, u, p, t) -> (out[1] = rate(u, p, t)), (du, u, p, t, counts, mark) -> (du .= counts), 1)
+        else
+            RegularJump((u, p, t) -> [rate(u, p, t)], (u, p, t, counts, mark) -> counts, 1)
+        end
+        f = iip ? zero_iip : zero_oop
+        return JumpProblem(SDEProblem{iip}(f, f, [3.0], (0.0, 1.0), p), Direct(), jump)
+    end
+
+    @testset "$(nameof(typeof(alg))), iip = $iip" for alg in (EM(), ImplicitEM()), iip in (true, false)
+        kwargs = (; dt = 0.1, adaptive = false)
+        # The rates have to be evaluated at the new start time: they vanish for `t >= 1` ...
+        for rate in ((u, p, t) -> 1000.0 * (t < 0.95), (u, p, t) -> 100.0 * u[1] * (t < 0.95))
+            integrator = init(jump_diffusion(rate, iip, nothing), alg; kwargs...)
+            solve!(integrator)
+            @test integrator.u[1] > 3
+            reinit!(integrator, [2.0]; t0 = 1.0, tf = 1.3)
+            @test integrator.P.curt == 1
+            step!(integrator)
+            @test integrator.u == [2.0]
+            solve!(integrator)
+            @test integrator.t ≈ 1.3
+            @test integrator.u == [2.0]
+        end
+        # ... or for `t < 1`
+        integrator = init(jump_diffusion((u, p, t) -> 1000.0 * (t > 0.95), iip, nothing), alg; kwargs...)
+        reinit!(integrator, [2.0]; t0 = 1.0, tf = 1.3)
+        step!(integrator)
+        @test integrator.u[1] > 2
+
+        # A restart at the same time uses the new parameters in the first step
+        integrator = init(jump_diffusion((u, p, t) -> p[1], iip, [1000.0]), alg; kwargs...)
+        solve!(integrator)
+        integrator.p[1] = 0
+        reinit!(integrator, [2.0])
+        solve!(integrator)
+        @test integrator.u == [2.0]
+    end
+end

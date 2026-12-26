@@ -1166,7 +1166,10 @@ function SciMLBase.reinit!(
 
     # as in `__init`, the noise is prepared for the first step once its size is known
     reinit_noise!(_get_W(integrator), integrator.dt)
-    reinit_noise!(_get_P(integrator), integrator.dt)
+    # The rates of the jump process may depend on time, so it has to restart at the new `t0`
+    P = _get_P(integrator)
+    isnothing(P) || (P.t[1] = integrator.t)
+    reinit_noise!(P, integrator.dt)
     initdt_pending(integrator) || prepare_noise_for_first_step!(integrator)
 
     # Starting-time discontinuity handling: mirrors `__init`.
