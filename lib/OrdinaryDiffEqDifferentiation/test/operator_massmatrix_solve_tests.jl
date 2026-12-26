@@ -101,7 +101,7 @@ end
     for (jac_prototype, alg) in cases
         f = ODEFunction(f!; jac = jac!, jac_prototype, mass_matrix = ScalarOperator(2.0))
         prob = ODEProblem(f, [1.0, 1.0], (0.0, 0.1))
-        sol = solve(prob, alg...; reltol = 1.0e-8, abstol = 1.0e-8)
+        sol = solve(prob, alg...; reltol = 1.0e-10, abstol = 1.0e-10)
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ [exp(-0.05), exp(-0.05)] rtol = 1.0e-6
     end
