@@ -151,3 +151,6 @@ inferrable = "inferrable"  # Julia uses "inferrable" not "inferable"
 
 # (hom already declared above under "Technical variable names"; it covers the
 # scc_hom NonlinearSolve test variables too.)
+
+[files]
+extend-exclude = ["AGENTS.repo.md"]
