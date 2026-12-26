@@ -374,6 +374,19 @@ function find_algebraic_vars_eqs(M::AbstractMatrix)
     return algebraic_vars, algebraic_eqs
 end
 
+# Only the stored bands are read: M[i+1, i] = dl[i] and M[i, i+1] = du[i].
+function find_algebraic_vars_eqs(M::Tridiagonal)
+    (; dl, d, du) = M
+    n = length(d)
+    algebraic_vars = Vector{Bool}(undef, n)
+    algebraic_eqs = Vector{Bool}(undef, n)
+    for i in 1:n
+        algebraic_vars[i] = iszero(d[i]) && (i == n || iszero(dl[i])) && (i == 1 || iszero(du[i - 1]))
+        algebraic_eqs[i] = iszero(d[i]) && (i == 1 || iszero(dl[i - 1])) && (i == n || iszero(du[i]))
+    end
+    return algebraic_vars, algebraic_eqs
+end
+
 function find_algebraic_vars_eqs(M::SciMLOperators.AbstractSciMLOperator)
     return find_algebraic_vars_eqs(convert(AbstractMatrix, M))
 end

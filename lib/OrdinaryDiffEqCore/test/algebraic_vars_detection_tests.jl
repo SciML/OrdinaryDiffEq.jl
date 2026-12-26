@@ -178,3 +178,37 @@ Base.getproperty(f::ForwardedODEFunction, name::Symbol) =
         ODEProblem(mixed, [1.0, 0.0], (0.0, 0.25)), Tsit5()
     )
 end
+
+# Counts the `iszero` calls made on its elements, so a scan of the whole matrix shows up
+# as O(n²) calls while a walk over the stored bands makes O(n).
+struct CountedZero <: Real
+    x::Float64
+end
+const ZERO_CHECKS = Ref(0)
+Base.iszero(c::CountedZero) = (ZERO_CHECKS[] += 1; iszero(c.x))
+Base.zero(::Type{CountedZero}) = CountedZero(0.0)
+Base.zero(::CountedZero) = CountedZero(0.0)
+
+@testset "Tridiagonal algebraic detection walks the bands" begin
+    dl = [1.0, 0.0, 2.0, 0.0]
+    d = [0.0, 3.0, 0.0, 0.0, 1.0]
+    du = [0.0, 0.0, 4.0, 0.0]
+    M = Tridiagonal(dl, d, du)
+    vars, eqs = find_algebraic_vars_eqs(M)
+    @test vars == find_algebraic_vars_eqs(Matrix(M))[1]
+    @test eqs == find_algebraic_vars_eqs(Matrix(M))[2]
+
+    # Zero rows and columns placed away from the diagonal: column 4 and row 2 vanish
+    # while the diagonal holds the rest.
+    M2 = Tridiagonal([0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0])
+    @test find_algebraic_vars_eqs(M2) == find_algebraic_vars_eqs(Matrix(M2))
+
+    n = 60
+    Mc = Tridiagonal(
+        fill(CountedZero(1.0), n - 1), [CountedZero(i % 7 == 0 ? 0.0 : 1.0) for i in 1:n],
+        fill(CountedZero(1.0), n - 1)
+    )
+    ZERO_CHECKS[] = 0
+    find_algebraic_vars_eqs(Mc)
+    @test ZERO_CHECKS[] <= 8n
+end
