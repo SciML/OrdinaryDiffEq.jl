@@ -207,6 +207,7 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     config = jacobian_preparation(cached_config, backend, J, f, x, fx)
     dense = ADTypes.dense_ad(alg_autodiff(alg))
 
+    num_of_chunks = 0
     if dense isa AutoForwardDiff
         if alg_autodiff(alg) isa AutoSparse
             integrator.stats.nf += maximum(ncolors(config))
@@ -246,7 +247,11 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+        # Runs on every Jacobian while the configured chunk exceeds `length(x)` (from `init`
+        # on, or after `deleteat!`). A literal chunk 1 keeps `smaller` concrete (statically
+        # dispatched, e.g. for `juliac --trim`) but costs `length(x)` f calls, not one.
+        integrator.stats.nf += length(x) - num_of_chunks
+        smaller = AutoForwardDiff(; chunksize = 1, tag = backend.tag)
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
         resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
