@@ -191,7 +191,6 @@ and mass matrix support factorization.
 An explicit `linsolve` takes precedence for in-place problems. Passing
 `linsolve = nothing` lets each stiff method select its own linear solver.
 Out-of-place FBDF factors the shifted matrix directly.
-
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
 OrdinaryDiffEqDefault.DefaultImplicitODEAlgorithm
