@@ -124,7 +124,7 @@ isthreaded(::BaseThreads) = true
 isthreaded(::PolyesterThreads) = true
 
 @inline function _threaded_execute(f, ::Union{BaseThreads, Bool}, range)
-    return Threads.@threads :static for i in range
+    return Threads.@threads :dynamic for i in range
         f(i)
     end
 end
