@@ -27,7 +27,8 @@
         dW = only(dW)
     end
 
-    if diagonal_noise || dW isa Number || L isa AbstractVector
+    elementwise_noise = diagonal_noise || dW isa Number || L isa AbstractVector
+    if elementwise_noise
         gtmp = L .* dW
     else
         gtmp = L * dW
@@ -35,7 +36,12 @@
 
     if cache isa ImplicitEulerHeunConstantCache
         utilde = uprev + gtmp
-        gtmp = ((integrator.f.g(utilde, p, t) + L) / 2) * dW
+        gavg = (integrator.f.g(utilde, p, t) + L) / 2
+        if elementwise_noise
+            gtmp = gavg .* dW
+        else
+            gtmp = gavg * dW
+        end
     end
 
     ggprime = nothing
@@ -44,17 +50,36 @@
         if SciMLBase.alg_interpretation(alg) == SciMLBase.AlgorithmInterpretation.Ito ||
                 cache isa ImplicitEMConstantCache
             K = @.. uprev + dt * ftmp
-            utilde = K + L * integrator.sqdt
-            ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
-            mil_correction = ggprime .* (integrator.W.dW .^ 2 .- abs(dt)) ./ 2
-            gtmp += mil_correction
+            if elementwise_noise
+                utilde = K + L * integrator.sqdt
+                ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
+                mil_correction = ggprime .* (integrator.W.dW .^ 2 .- abs(dt)) ./ 2
+                gtmp += mil_correction
+            else
+                # Matrix diffusion: match the in-place path and probe with `norm(g, 2)`.
+                g_sized = norm(L, 2)
+                utilde = @.. K + integrator.sqdt * g_sized
+                g_sized2 = norm(integrator.f.g(utilde, p, t), 2)
+                ggprime = (g_sized2 - g_sized) / (integrator.sqdt)
+                dW_tmp = integrator.W.dW .^ 2 .- abs(dt)
+                mil_correction = ggprime * integrator.opts.internalnorm(dW_tmp, t) / 2
+            end
         elseif SciMLBase.alg_interpretation(alg) ==
                 SciMLBase.AlgorithmInterpretation.Stratonovich ||
                 cache isa ImplicitEulerHeunConstantCache
-            utilde = uprev + L * integrator.sqdt
-            ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
-            mil_correction = ggprime .* (integrator.W.dW .^ 2) ./ 2
-            gtmp += mil_correction
+            if elementwise_noise
+                utilde = uprev + L * integrator.sqdt
+                ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
+                mil_correction = ggprime .* (integrator.W.dW .^ 2) ./ 2
+                gtmp += mil_correction
+            else
+                g_sized = norm(L, 2)
+                utilde = @.. uprev + g_sized * integrator.sqdt
+                g_sized2 = norm(integrator.f.g(utilde, p, t), 2)
+                ggprime = (g_sized2 - g_sized) / (integrator.sqdt)
+                dW_tmp = integrator.W.dW .^ 2
+                mil_correction = ggprime * integrator.opts.internalnorm(dW_tmp, t) / 2
+            end
         else
             error("Algorithm interpretation invalid. Use either SciMLBase.AlgorithmInterpretation.Ito or SciMLBase.AlgorithmInterpretation.Stratonovich")
         end

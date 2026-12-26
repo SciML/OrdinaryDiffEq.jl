@@ -36,7 +36,10 @@
     nlsolver.c = 2γ
 
     g1 = g(uprev, p, t)
-    tmp = uprev + γ * z₁ + nb021 * chi2 .* g1
+    elementwise_noise = is_diagonal_noise(integrator.sol.prob) ||
+        chi2 isa Number || g1 isa AbstractVector
+    gχ = elementwise_noise ? chi2 .* g1 : g1 * chi2
+    tmp = uprev + γ * z₁ + nb021 * gχ
     if integrator.f isa SplitSDEFunction
         # This assumes the implicit part is cheaper than the explicit part
         k1 = dt * f2(uprev, p, t)
@@ -84,9 +87,9 @@
         u = tmp + γ * z₃
         k3 = dt * f2(u, p, t + c3 * dt)
         tmp = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + ea41 * k1 + ea42 * k2 + ea43 * k3 +
-            nb043 * chi2 .* g1
+            nb043 * gχ
     else
-        tmp = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + nb043 * chi2 .* g1
+        tmp = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + nb043 * gχ
     end
     nlsolver.tmp = tmp
 
@@ -102,14 +105,20 @@
     u = tmp + γ * z₄
     g4 = g(uprev, p, t + dt)
 
-    E₂ = chi2 .* (g1 - g4)
+    if elementwise_noise
+        E₂ = chi2 .* (g1 - g4)
+        gdW = integrator.W.dW .* g4
+    else
+        E₂ = (g1 - g4) * chi2
+        gdW = g4 * integrator.W.dW
+    end
 
     if integrator.f isa SplitSDEFunction
         k4 = dt * f2(u, p, t + dt)
         u = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + γ * z₄ + eb1 * k1 + eb2 * k2 + eb3 * k3 + eb4 * k4 +
-            integrator.W.dW .* g4 + E₂
+            gdW + E₂
     else
-        u = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + γ * z₄ + integrator.W.dW .* g4 + E₂
+        u = uprev + a41 * z₁ + a42 * z₂ + a43 * z₃ + γ * z₄ + gdW + E₂
     end
 
     ################################### Finalize
@@ -118,9 +127,9 @@
         if alg.ode_error_est
             if integrator.f isa SplitSDEFunction
                 tmp = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + ebtilde1 * k1 +
-                    ebtilde2 * k2 + ebtilde3 * k3 + ebtilde4 * k4 + chi2 * (g1 - g4)
+                    ebtilde2 * k2 + ebtilde3 * k3 + ebtilde4 * k4 + E₂
             else
-                tmp = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + chi2 * (g1 - g4)
+                tmp = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + E₂
             end
             if alg.smooth_est # From Shampine
                 E₁ = _reshape(
@@ -149,7 +158,7 @@ end
     (; t, dt, uprev, u, p, f) = integrator
     g = integrator.f.g
     (; z₁, z₂, z₃, z₄, k1, k2, k3, k4, atmp) = cache
-    (; g1, g4, chi2, nlsolver) = cache
+    (; g1, g4, chi2, nlsolver, E₁) = cache
     (; z, tmp) = nlsolver
     (; k, dz) = nlsolver.cache # alias to reduce memory
     (;
@@ -164,9 +173,8 @@ end
 
     repeat_step = false
 
-    # Some aliases
-
-    E₁ = g4
+    # E₂ is u-shaped; g4 has the noise-rate shape and cannot hold E₁
+    # for non-diagonal noise.
     E₂ = dz
 
     f2 = nothing
@@ -308,15 +316,15 @@ end
     if integrator.opts.adaptive
         if alg.ode_error_est
             if integrator.f isa SplitSDEFunction
-                @.. g1 = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + ebtilde1 * k1 +
+                @.. k = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄ + ebtilde1 * k1 +
                     ebtilde2 * k2 + ebtilde3 * k3 + ebtilde4 * k4
             else
-                @.. g1 = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄
+                @.. k = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄
             end
             if alg.smooth_est # From Shampine
                 linres = dolinsolve(
                     integrator, nlsolver.cache.linsolve;
-                    b = _vec(g1),
+                    b = _vec(k),
                     linu = _vec(E₁)
                 )
             else

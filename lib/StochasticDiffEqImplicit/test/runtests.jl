@@ -104,6 +104,83 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Diagonal and matrix noise shapes" begin
+        using LinearAlgebra: norm
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        f_oop(u, p, t) = -u
+        f_iip(du, u, p, t) = (du .= -u; nothing)
+        diag_oop(u, p, t) = 0.1 .* u
+        diag_iip(du, u, p, t) = (du .= 0.1 .* u; nothing)
+        add_diag_oop(u, p, t) = fill(0.1, length(u))
+        add_diag_iip(du, u, p, t) = (du .= 0.1; nothing)
+        mat_oop(u, p, t) = [0.1 0.0 0.1 0.0; 0.0 0.1 0.0 0.1]
+        mat_iip(du, u, p, t) = (du .= [0.1 0.0 0.1 0.0; 0.0 0.1 0.0 0.1]; nothing)
+        u0 = [1.0, 1.0]
+        tspan = (0.0, 0.2)
+        mat_kw = (; noise_rate_prototype = zeros(2, 4))
+
+        # Documented noise shapes must solve, including the default adaptive path.
+        for (g_oop, g_iip, kw) in (
+                    (diag_oop, diag_iip, (;)),
+                    (mat_oop, mat_iip, mat_kw),
+                ),
+                Alg in (ImplicitEM, ImplicitEulerHeun)
+
+            sol_oop = solve(SDEProblem(f_oop, g_oop, u0, tspan; seed = 1, kw...), Alg())
+            sol_iip = solve(SDEProblem(f_iip, g_iip, u0, tspan; seed = 1, kw...), Alg())
+            @test successful_retcode(sol_oop)
+            @test successful_retcode(sol_iip)
+        end
+
+        for (g_oop, g_iip, kw) in (
+                (add_diag_oop, add_diag_iip, (;)),
+                (mat_oop, mat_iip, mat_kw),
+            )
+            sol_oop = solve(SDEProblem(f_oop, g_oop, u0, tspan; seed = 1, kw...), SKenCarp())
+            sol_iip = solve(SDEProblem(f_iip, g_iip, u0, tspan; seed = 1, kw...), SKenCarp())
+            @test successful_retcode(sol_oop)
+            @test successful_retcode(sol_iip)
+        end
+
+        # Same seed and fixed step: out-of-place and in-place must agree.
+        for (g_oop, g_iip, kw) in (
+                    (diag_oop, diag_iip, (;)),
+                    (mat_oop, mat_iip, mat_kw),
+                ),
+                Alg in (ImplicitEM, ImplicitEulerHeun)
+
+            prob_oop = SDEProblem(f_oop, g_oop, u0, tspan; seed = 7, kw...)
+            prob_iip = SDEProblem(f_iip, g_iip, u0, tspan; seed = 7, kw...)
+            sol_oop = solve(prob_oop, Alg(); dt = 0.05, adaptive = false)
+            sol_iip = solve(prob_iip, Alg(); dt = 0.05, adaptive = false)
+            @test successful_retcode(sol_oop)
+            @test sol_oop.u[end] ≈ sol_iip.u[end] rtol = 1.0e-10
+        end
+
+        for (g_oop, g_iip, kw) in (
+                (add_diag_oop, add_diag_iip, (;)),
+                (mat_oop, mat_iip, mat_kw),
+            )
+            prob_oop = SDEProblem(f_oop, g_oop, u0, tspan; seed = 7, kw...)
+            prob_iip = SDEProblem(f_iip, g_iip, u0, tspan; seed = 7, kw...)
+            sol_oop = solve(prob_oop, SKenCarp(); dt = 0.05, adaptive = false)
+            sol_iip = solve(prob_iip, SKenCarp(); dt = 0.05, adaptive = false)
+            @test successful_retcode(sol_oop)
+            @test sol_oop.u[end] ≈ sol_iip.u[end] rtol = 1.0e-10
+        end
+
+        # Zero diffusion: ImplicitEM is backward Euler on u' = -u.
+        g_zero(u, p, t) = zero(u)
+        sol_zero = solve(
+            SDEProblem(f_oop, g_zero, u0, tspan; seed = 1), ImplicitEM();
+            dt = 0.001, adaptive = false
+        )
+        @test norm(sol_zero.u[end] - u0 .* exp(-tspan[2])) < 1.0e-3
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
