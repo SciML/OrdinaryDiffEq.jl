@@ -354,8 +354,10 @@ end
             # `"Integrators"` / `"Regression"` branches.
             umbrellas = Dict(
                 "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
+                "InterfaceExtra" => ["InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
+                "AlgConvergence" => ["AlgConvergence_I", "AlgConvergence_III"],
                 "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.
