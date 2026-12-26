@@ -136,6 +136,20 @@ end
     @test sol.retcode == ReturnCode.Terminated
     @test sol.t[end] ≈ 2 * log(4 / 3) rtol = 1.0e-4
     @test recorded == Int8[-1, 0]
+
+    cache = OrdinaryDiffEqCore._build_callback_cache(u0, 2, Val(false), Float64, u0)
+    @test cache.tmp_condition isa Vector{Float64}
+    @test cache.next_condition isa Vector{Float64}
+    @test cache.next_sign isa Vector{Float64}
+    @test cache.prev_sign isa Vector{Float64}
+    empty!(recorded)
+    sol = solve(
+        ODEProblem(f, u0, (0.0, 5.0)), Tsit5();
+        callback = cb, callback_residual_prototype = u0
+    )
+    @test sol.retcode == ReturnCode.Terminated
+    @test sol.t[end] ≈ 2 * log(4 / 3) rtol = 1.0e-4
+    @test recorded == Int8[-1, 0]
 end
 
 @testset "Out-of-place VectorContinuousCallback with SVector u is unaffected" begin

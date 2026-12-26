@@ -1,7 +1,18 @@
 module OrdinaryDiffEqCoreSparseArraysExt
 
-using SparseArrays: SparseMatrixCSC
-import OrdinaryDiffEqCore: _isdiag, find_algebraic_vars_eqs, _find_large_jac_entries!
+using SparseArrays: SparseMatrixCSC, SparseVector
+import OrdinaryDiffEqCore: _isdiag, find_algebraic_vars_eqs, _find_large_jac_entries!,
+    _build_callback_cache
+import OrdinaryDiffEqCore.DiffEqBase
+
+# Residuals of a callback condition are dense even when the state is sparse, so a
+# sparse prototype must not produce sparse condition and sign buffers.
+function _build_callback_cache(
+        u, max_len, ::Val{false}, ::Type{uBottomEltype}, ::SparseVector
+    ) where {uBottomEltype}
+    T = real(uBottomEltype)
+    return DiffEqBase.CallbackCache(max_len, T, T)
+end
 
 # Efficient O(nnz) isdiag check for sparse matrices.
 # Standard isdiag is O(n²) which is prohibitively slow for large sparse matrices.
