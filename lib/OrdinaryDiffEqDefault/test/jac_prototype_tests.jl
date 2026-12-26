@@ -3,11 +3,10 @@ using ADTypes: AutoFiniteDiff, AutoSparse, KnownJacobianSparsityDetector
 using DiffEqBase: prepare_alg
 using ForwardDiff: derivative
 using ForwardDiff: ForwardDiff
-using LinearSolve: KrylovJL_GMRES, LUFactorization, SupernodalLUFactorization
+using LinearSolve: KrylovJL_GMRES, LUFactorization
 import LinearSolve
-using Random: MersenneTwister
 import SciMLBase
-using SciMLOperators: MatrixOperator, WOperator
+using SciMLOperators: MatrixOperator
 using SparseMatrixColorings: ConstantColoringAlgorithm
 
 @testset "Large linear operators with a CSC Jacobian prototype" begin
@@ -52,8 +51,8 @@ end
             @testset "$name, $source then $target" begin
                 prob, slot = problems[target]
                 integrator = init(prob, source_alg; tol...)
-                @test (integrator.alg.algs[5].linsolve isa SupernodalLUFactorization) ==
-                    (target == :large_sparse)
+                @test integrator.alg.algs[5].linsolve === nothing
+                @test integrator.alg.algs[6].linsolve isa typeof(KrylovJL_GMRES())
                 sol = solve!(integrator)
                 @test sol.retcode == ReturnCode.Success
                 @test sol.t[end] == tf
@@ -148,7 +147,8 @@ end
         ones(n), (0.0, 0.01), rates
     )
     integrator = init(prob; abstol = 1.0e-9, reltol = 1.0e-7)
-    @test integrator.alg.algs[5].linsolve isa SupernodalLUFactorization
+    @test integrator.alg.algs[5].linsolve === nothing
+    @test integrator.cache.cache5.nlsolver.cache.linsolve.A isa SparseMatrixCSC
     sol = solve!(integrator)
     @test successful_retcode(sol)
     @test sol.t[end] == 0.01
@@ -170,9 +170,8 @@ end
     end
     f = ODEFunction(rhs!; jac = jac!, jac_prototype = spdiagm(0 => ones(n)))
     prob = ODEProblem(f, zeros(n), (0.0, 1.0), 1.0e10)
-    linsolve = init(prob, DefaultImplicitODEAlgorithm()).alg.algs[5].linsolve
-    @test linsolve isa SupernodalLUFactorization
-    @test linsolve.reuse_symbolic == (pkgversion(LinearSolve) >= v"5.17.6")
+    integ = init(prob, DefaultImplicitODEAlgorithm())
+    @test integ.alg.algs[5].linsolve === nothing
     for options in ((adaptive = false, dt = 0.25), (adaptive = true, maxiters = 30))
         @testset "adaptive = $(options.adaptive)" begin
             sol = solve(
@@ -226,6 +225,7 @@ end
     sol = solve(prob; abstol = 1.0e-9, reltol = 1.0e-7)
     @test sol.retcode == ReturnCode.Success
     @test sol.t[end] == tf
+    @test all(==(6), sol.alg_choice)
     @test sol.stats.njacs == 0
     @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
 end
@@ -447,7 +447,7 @@ end
         prob_jac, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
         reltol = 1.0e-7, abstol = 1.0e-9
     )
-    @test integ_jac.alg.algs[5].linsolve isa SupernodalLUFactorization
+    @test integ_jac.alg.algs[5].linsolve === nothing
     sol_jac = solve!(integ_jac)
     @test sol_jac.retcode == ReturnCode.Success
     @test sol_jac.t[end] == tf
@@ -477,10 +477,9 @@ end
         prob3, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
         reltol = 1.0e-7, abstol = 1.0e-9
     )
-    @test integ3.alg.algs[5].linsolve isa LinearSolve.KrylovJL
-    @test integ3.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{ComplexF64, Int}
-    @test integ3.alg.algs[5].concrete_jac === true
+    @test integ3.alg.algs[5].linsolve === nothing
     sol3 = solve!(integ3)
+    @test integ3.cache.cache5.nlsolver.cache.linsolve.A isa SparseMatrixCSC
     @test sol3.retcode == ReturnCode.Success
     @test sol3.t[end] == tf3
     @test all(==(5), sol3.alg_choice)
@@ -488,7 +487,7 @@ end
     @test maximum(abs, sol3.u[end] .- exact3) < 1.0e-5
 end
 
-@testset "Higher-tier ILU(0)-GMRES selection, opt-outs, and reuse" begin
+@testset "Delegated sparse CSC selection, opt-outs, and reuse" begin
     function make_heat3d_prob(N; tf = 0.05)
         dx = 1.0 / (N + 1)
         invdx2 = 1.0 / dx^2
@@ -513,7 +512,7 @@ end
         return ODEProblem(ODEFunction(heat3d!; jac_prototype = jp), u0, (0.0, tf)), exact
     end
 
-    # Size cutoff: n = 5001 diagonal CSC ODE selects ILU(0)-GMRES
+    # Size cutoff: n = 5001 diagonal CSC ODE delegates concrete sparse solve to LinearSolve
     @testset "Size cutoff n=5001" begin
         n = 5001
         tf = 0.04
@@ -526,10 +525,9 @@ end
             prob, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
             reltol = 1.0e-7, abstol = 1.0e-9
         )
-        @test integ.alg.algs[5].linsolve isa LinearSolve.KrylovJL
-        @test integ.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}
-        @test integ.alg.algs[5].concrete_jac === true
+        @test integ.alg.algs[5].linsolve === nothing
         sol = solve!(integ)
+        @test integ.cache.cache5.nlsolver.cache.linsolve.A isa SparseMatrixCSC
         @test sol.retcode == ReturnCode.Success
         @test sol.t[end] == tf
         @test all(==(5), sol.alg_choice)
@@ -537,17 +535,21 @@ end
         @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
     end
 
-    # Fill-in cutoff: 3D 10^3 heat (n=1000, avg_nnz=6.4, profile_area=100_000) selects ILU(0)-GMRES
-    @testset "Fill-in cutoff 3D 10^3 heat" begin
-        prob, exact = make_heat3d_prob(10)
+    # 3D heat (N=12 => n=1728): delegates to LinearSolve.DefaultLinearSolver (KrylovJL_GMRES_ILU0 when available)
+    @testset "3D 12^3 heat delegates to LinearSolve" begin
+        prob, exact = make_heat3d_prob(12)
         integ = init(
             prob, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
             reltol = 1.0e-7, abstol = 1.0e-9
         )
-        @test integ.alg.algs[5].linsolve isa LinearSolve.KrylovJL
-        @test integ.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}
-        @test integ.alg.algs[5].concrete_jac === true
+        @test integ.alg.algs[5].linsolve === nothing
         sol = solve!(integ)
+        ls = integ.cache.cache5.nlsolver.cache.linsolve
+        @test ls.A isa SparseMatrixCSC
+        @test ls.alg isa LinearSolve.DefaultLinearSolver
+        if isdefined(LinearSolve.DefaultAlgorithmChoice, :KrylovJL_GMRES_ILU0)
+            @test ls.alg.alg == LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES_ILU0
+        end
         @test sol.retcode == ReturnCode.Success
         @test sol.t[end] == 0.05
         @test all(==(5), sol.alg_choice)
@@ -555,8 +557,43 @@ end
         @test maximum(abs, sol.u[end] .- exact) < 1.0e-5
     end
 
-    # Lower fill-in mid-large: 2D 25x25 (n=625, profile_area=15_625) stays on SupernodalLU
-    @testset "Mid-large 2D 25x25 stays on SupernodalLU" begin
+    # Tight tolerance check on 3D 10^3 heat under delegated LinearSolve
+    @testset "Tight tolerance 3D 10^3 heat" begin
+        prob, exact = make_heat3d_prob(10)
+        integ = init(
+            prob, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
+            reltol = 1.0e-8, abstol = 1.0e-10
+        )
+        @test integ.alg.algs[5].linsolve === nothing
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.05
+        @test all(==(5), sol.alg_choice)
+        @test sol.stats.njacs > 0
+        @test maximum(abs, sol.u[end] .- exact) < 1.0e-7
+    end
+
+    # Explicit sparsity = nothing alongside sparse jac_prototype stays matrix-free (avoids dense FD)
+    @testset "Explicit sparsity=nothing stays matrix-free" begin
+        n = 1000
+        tf = 0.04
+        decay!(du, u, p, t) = (@. du = -50.0 * u; nothing)
+        prob_nosp = ODEProblem(
+            ODEFunction(decay!; jac_prototype = spdiagm(0 => ones(n)), sparsity = nothing, mass_matrix = 2I),
+            ones(n), (0.0, tf)
+        )
+        integ = init(prob_nosp; reltol = 1.0e-7, abstol = 1.0e-9)
+        @test integ.alg.algs[5].linsolve === nothing
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test all(==(6), sol.alg_choice)
+        @test sol.stats.njacs == 0
+        @test sol.stats.nf < n
+        @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
+    end
+
+    # Lower fill-in mid-large: 2D 25x25 (n=625) uses concrete sparse slot 5 with omitted linsolve
+    @testset "Mid-large 2D 25x25 uses delegated slot 5" begin
         N = 25
         I1 = spdiagm(-1 => ones(N - 1), 0 => fill(-2.0, N), 1 => ones(N - 1))
         In = sparse(I, N, N)
@@ -567,7 +604,11 @@ end
             prob, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
             reltol = 1.0e-7, abstol = 1.0e-9
         )
-        @test integ.alg.algs[5].linsolve isa SupernodalLUFactorization
+        @test integ.alg.algs[5].linsolve === nothing
+        sol = solve!(integ)
+        @test all(==(5), sol.alg_choice)
+        @test sol.stats.njacs > 0
+        @test maximum(abs, sol.u[end] .- exp(-0.5)) < 1.0e-6
     end
 
     # All opt-outs on a Tier-2-qualifying 3D 10^3 problem
@@ -654,8 +695,8 @@ end
         @test all(==(6), solve!(integ_coupled).alg_choice)
     end
 
-    # ForwardDiff.Dual state falls through Tier 2 to SupernodalLU (Tier 1)
-    @testset "ForwardDiff.Dual falls through to Tier 1" begin
+    # ForwardDiff.Dual state delegates cleanly to LinearSolve
+    @testset "ForwardDiff.Dual delegates to LinearSolve" begin
         prob, _ = make_heat3d_prob(10; tf = 0.01)
         jp = copy(prob.f.jac_prototype)
         decay!(du, u, p, t) = (@. du = -10.0 * u; nothing)
@@ -669,7 +710,7 @@ end
         u_dual = fill(ForwardDiff.Dual(1.0, 1.0), length(prob.u0))
         prob_dual = ODEProblem(f_dual, u_dual, (0.0, 0.05))
         prep = prepare_alg(alg, u_dual, prob_dual.p, prob_dual)
-        @test prep.algs[5].linsolve isa SupernodalLUFactorization
+        @test prep.algs[5].linsolve === nothing
         d = derivative(
             a -> solve(ODEProblem(f_dual, fill(a, length(prob.u0)), (0.0, 0.05)), alg; reltol = 1.0e-7, abstol = 1.0e-9).u[end][1],
             1.0
@@ -687,9 +728,8 @@ end
 
         integ_a = init(prob_t2, reused_alg; tol...)
         integ_b = init(prob_t2, reused_alg; tol...)
-        @test integ_a.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}
-        @test integ_b.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}
-        @test integ_a.alg.algs[5].linsolve.precs !== integ_b.alg.algs[5].linsolve.precs
+        @test integ_a.alg.algs[5].linsolve === nothing
+        @test integ_b.alg.algs[5].linsolve === nothing
 
         # reinit! matches fresh solve
         solve!(integ_a)
@@ -713,7 +753,7 @@ end
         prob_small = ODEProblem(ODEFunction(decay!; mass_matrix = 2I), ones(100), (0.0, 0.04))
 
         integ_t1 = init(prob_t1, reused_alg; tol...)
-        @test integ_t1.alg.algs[5].linsolve isa SupernodalLUFactorization
+        @test integ_t1.alg.algs[5].linsolve === nothing
         @test all(==(5), solve!(integ_t1).alg_choice)
 
         integ_dense = init(prob_dense, reused_alg; tol...)
@@ -726,144 +766,9 @@ end
     end
 end
 
-@testset "ILU0Preconditioner and ILU0Precs safety" begin
-    function check_ilu0_pattern(A, P)
-        n = size(A, 1)
-        L = Matrix{eltype(P)}(I, n, n)
-        U = zeros(eltype(P), n, n)
-        for j in 1:n, p in P.colptr[j]:(P.colptr[j + 1] - 1)
-            r = Int(P.rowval[p])
-            if r > j
-                L[r, j] = P.nzval[p]
-            else
-                U[r, j] = P.nzval[p]
-            end
-        end
-        LUmat = L * U
-        maxerr = 0.0
-        for j in 1:n, p in nzrange(A, j)
-            r = Int(rowvals(A)[p])
-            maxerr = max(maxerr, abs(LUmat[r, j] - nonzeros(A)[p]))
-        end
-        return maxerr, LUmat
-    end
-
-    # Pattern exactness and ldiv! accuracy (Float64, ComplexF64, Int32 indices, aliased ldiv!)
-    rng = MersenneTwister(42)
-    A = sprand(rng, 25, 25, 0.25) + 6.0 * I
-    precs = OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}()
-    P, Pr = precs(A, nothing)
-    @test P.valid
-    @test Pr === I
-    maxerr, LUmat = check_ilu0_pattern(A, P)
-    @test maxerr < 1.0e-12
-    b = randn(rng, 25)
-    y = similar(b)
-    ldiv!(y, P, b)
-    @test maximum(abs, LUmat * y - b) < 1.0e-12
-    x = copy(b)
-    ldiv!(x, P, x)
-    @test x == y
-
-    # ComplexF64 and Int32 indices
-    Ac = sprand(rng, ComplexF64, 20, 20, 0.25) + (6.0 + 1.0im) * I
-    precs_c = OrdinaryDiffEqDefault.ILU0Precs{ComplexF64, Int}()
-    Pc, _ = precs_c(Ac, nothing)
-    @test Pc.valid
-    maxerr_c, LUmat_c = check_ilu0_pattern(Ac, Pc)
-    @test maxerr_c < 1.0e-12
-    bc = randn(rng, ComplexF64, 20)
-    yc = similar(bc)
-    ldiv!(yc, Pc, bc)
-    @test maximum(abs, LUmat_c * yc - bc) < 1.0e-12
-
-    A32 = SparseMatrixCSC{Float64, Int32}(A)
-    precs32 = OrdinaryDiffEqDefault.ILU0Precs{Float64, Int32}()
-    P32, _ = precs32(A32, nothing)
-    @test P32.valid
-    maxerr32, _ = check_ilu0_pattern(A32, P32)
-    @test maxerr32 < 1.0e-12
-
-    # Zero-allocation reuse on unchanged pattern: direct CSC, WOperator full diag, WOperator missing diag + shift
-    precs(A, nothing)
-    alloc_csc = @allocated precs(A, nothing)
-    @test alloc_csc == 0
-
-    W_full = WOperator{true}(2I, 0.5, copy(A), zeros(25))
-    precs_wf = OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}()
-    Pwf, _ = precs_wf(W_full, nothing)
-    @test Pwf.valid
-    precs_wf(W_full, nothing)
-    @test (@allocated precs_wf(W_full, nothing)) == 0
-    W_full_mat = copy(A) - (2.0 / 0.5) * I
-    @test first(check_ilu0_pattern(W_full_mat, Pwf)) < 1.0e-12
-
-    J_nodiag = spdiagm(-1 => ones(24), 1 => ones(24))
-    W_nodiag = WOperator{true}(2I, 0.25, J_nodiag, zeros(25))
-    precs_wn = OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}()
-    Pwn, _ = precs_wn(W_nodiag, nothing)
-    @test Pwn.valid
-    precs_wn(W_nodiag, nothing)
-    @test (@allocated precs_wn(W_nodiag, nothing)) == 0
-    W_nodiag_mat = J_nodiag - (2.0 / 0.25) * I
-    @test first(check_ilu0_pattern(W_nodiag_mat, Pwn)) < 1.0e-12
-
-    # Missing diagonal entry -> identity fallback (same concrete Pl type)
-    P_miss, _ = precs_wn(J_nodiag, nothing)
-    @test typeof(P_miss) === typeof(Pwn)
-    @test !P_miss.valid
-    v = collect(1.0:25.0)
-    out = zeros(25)
-    ldiv!(out, P_miss, v)
-    @test out == v
-
-    # Explicit zero diagonal entry -> identity fallback
-    A_zero = sparse([1, 2, 1, 2], [1, 1, 2, 2], [0.0, 1.0, 1.0, 1.0], 2, 2)
-    precs_fb = OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}()
-    P_zero, _ = precs_fb(A_zero, nothing)
-    @test !P_zero.valid
-    out2 = zeros(2)
-    ldiv!(out2, P_zero, [3.0, 4.0])
-    @test out2 == [3.0, 4.0]
-
-    # Cancellation-induced zero pivot: U[2, 2] == 0
-    A_cancel = sparse([1, 2, 1, 2, 3, 2, 3], [1, 1, 2, 2, 2, 3, 3], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 3, 3)
-    P_cancel, _ = precs_fb(A_cancel, nothing)
-    @test typeof(P_cancel) === typeof(P_zero)
-    @test !P_cancel.valid
-    out3 = zeros(3)
-    ldiv!(out3, P_cancel, [1.0, 2.0, 3.0])
-    @test out3 == [1.0, 2.0, 3.0]
-
-    # Subsequent valid matrix on same ILU0Precs succeeds (verifies row_to_pos cleanup)
-    A_ok = sparse(Diagonal([2.0, 3.0, 4.0]))
-    P_ok, _ = precs_fb(A_ok, nothing)
-    @test P_ok.valid
-    ldiv!(out3, P_ok, [2.0, 6.0, 12.0])
-    @test out3 ≈ [1.0, 2.0, 3.0]
-
-    # Non-finite entry / overflow pivot -> identity fallback
-    A_inf = sparse([1, 2, 3], [1, 2, 3], [1.0, Inf, 1.0], 3, 3)
-    P_inf, _ = precs_fb(A_inf, nothing)
-    @test !P_inf.valid
-    ldiv!(out3, P_inf, [5.0, 6.0, 7.0])
-    @test out3 == [5.0, 6.0, 7.0]
-
-    A_nan = sparse([1, 2, 3], [1, 2, 3], [1.0, NaN, 1.0], 3, 3)
-    P_nan, _ = precs_fb(A_nan, nothing)
-    @test !P_nan.valid
-    ldiv!(out3, P_nan, [5.0, 6.0, 7.0])
-    @test out3 == [5.0, 6.0, 7.0]
-
-    # Non-finite gamma = 0.0 in WOperator -> identity fallback
-    W_bad = WOperator{true}(I, 0.0, copy(A_ok), zeros(3))
-    P_bad, _ = precs_fb(W_bad, nothing)
-    @test !P_bad.valid
-    ldiv!(out3, P_bad, [5.0, 6.0, 7.0])
-    @test out3 == [5.0, 6.0, 7.0]
-
-    # End-to-end Tier 2 ODE solve where W has zero diagonal entries but is nonsingular
-    # via 2x2 off-diagonal coupling: J_block = [10 10; 10 10], dt = 0.1, Backward Euler (max_order=Val(1))
+@testset "Large CSC ODE with zero-diagonal nonsingular W delegates cleanly" begin
+    # End-to-end ODE solve where W has zero diagonal entries but is nonsingular
+    # via 2x2 off-diagonal coupling: J_block = [10 10; 10 10], dt = 0.1, Backward Euler
     # => W_block = J_block - 10I = [0 10; 10 0], exact step u1 = [-u0[2]; -u0[1]]
     n_bd = 5002
     rows_bd = Int[]
@@ -887,8 +792,7 @@ end
         prob_bd, DefaultImplicitODEAlgorithm(; autodiff = AutoFiniteDiff());
         adaptive = false, dt = 0.1, reltol = 1.0e-8, abstol = 1.0e-10
     )
-    @test integ_bd.alg.algs[5].linsolve isa LinearSolve.KrylovJL
-    @test integ_bd.alg.algs[5].linsolve.precs isa OrdinaryDiffEqDefault.ILU0Precs{Float64, Int}
+    @test integ_bd.alg.algs[5].linsolve === nothing
     sol_bd = solve!(integ_bd)
     @test sol_bd.retcode == ReturnCode.Success
     @test all(isfinite, sol_bd.u[end])

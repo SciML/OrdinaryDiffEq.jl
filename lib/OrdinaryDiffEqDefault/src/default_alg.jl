@@ -216,19 +216,29 @@ function has_fully_coupled_row(jac_prototype::SparseMatrixCSC)
     return false
 end
 
-function use_concrete_sparse_jacobian(f, fbdf, explicit_sparse_ad, T)
+function use_concrete_sparse_jacobian(f, fbdf, explicit_sparse_ad, T, t)
     f.jac_prototype isa SparseMatrixCSC || return false
     f.mass_matrix isa UniformScaling || return false
     f isa ODEFunction && SciMLBase.islinear(f.f) && return false
     concrete_jac(fbdf) === false && return false
     !SciMLBase.has_jvp(f) || SciMLBase.has_jac(f) || return false
+    J = SciMLBase.value(eltype(f.jac_prototype))
+    FloatTypes = Union{Float16, Float32, Float64, BigFloat}
+    T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return false
+    if concrete_jac(fbdf) === true
+        M = SciMLBase.value(eltype(f.mass_matrix))
+        Time = SciMLBase.value(typeof(t))
+        promote_type(J, M, Time) === T || return false
+    end
     f.jac !== nothing && return true
     return f.colorvec === nothing && !explicit_sparse_ad && !(T <: Complex) &&
+        alg_autodiff(fbdf) isa AutoSparse &&
         !has_fully_coupled_row(f.jac_prototype)
 end
 
-function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad, T)
-    x = if len > MEDIUMSIZE && !use_concrete_sparse_jacobian(f, fbdf, explicit_sparse_ad, T)
+function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad, T, t)
+    x = if len > MEDIUMSIZE &&
+            !use_concrete_sparse_jacobian(f, fbdf, explicit_sparse_ad, T, t)
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
@@ -262,7 +272,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad, T)
+            stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad, T, integrator.t)
         else
             nonstiffchoice(reltol)
         end
@@ -283,7 +293,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad, T)
+        AS.current = stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad, T, integrator.t)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
