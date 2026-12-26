@@ -536,8 +536,8 @@ Compute the `S` stages `ks` of the Rosenbrock method `tab` for the factorized
 `W = J - mass_matrix / (dt * tab.gamma)` and the time derivative `dT`. Also return
 `du = f(uprev, p, t)` and the number `nf` of evaluations of `f`.
 
-The loop over the stages is unrolled with one variable per stage, which is faster to compile
-and to run than updating and dynamically indexing a tuple of stages.
+The loop over the stages is unrolled with one variable per stage, which is faster to run than
+updating and dynamically indexing a tuple of stages.
 """
 @generated function _rosenbrock_stages(
         f::F, tab, ::Val{S}, W, dT, mass_matrix, uprev, p, t, dt
@@ -889,8 +889,7 @@ end
         stage_limiter!(u, integrator, p, t + c[stage] * dt)
         # Skip redundant f evaluation when a[stage,:]=a[stage-1,:] and c[stage]=c[stage-1]
         # (Rosenbrock4 methods: stage 4 reuses du from stage 3)
-        if stage > 2 && c[stage] == c[stage - 1] &&
-                all(j -> A[stage, j] == A[stage - 1, j], 1:(stage - 1))
+        if stage > 2 && _repeats_previous_stage(A, c, stage)
             # du is already correct from previous stage
         else
             f(du, u, p, t + c[stage] * dt)

@@ -38,6 +38,28 @@ mass_matrices(u::SVector) = (I, SMatrix{length(u), length(u)}(Diagonal(1.0 .+ ea
     end
 end
 
+# Recomputing the stages must not modify results of an earlier call or the previous state
+@testset "Repeated out-of-place addsteps: $(nameof(typeof(alg)))" for alg in algs
+    u0 = [1.0, 1.1, 1.2]
+    prob = ODEProblem{false}((u, p, t) -> rhs(u, p[1], t), u0, (0.0, 1.0), [2.0])
+    integrator = init(prob, alg; dt = 0.1, adaptive = false)
+    step!(integrator)
+    (; k, tprev, uprev, t, f, p, cache) = integrator
+    addsteps(u) = (ks = empty(k); OrdinaryDiffEqCore._ode_addsteps!(ks, tprev, uprev, u, t - tprev, f, p, cache, true); ks)
+
+    k1 = addsteps(integrator.u)
+    k1_copy, uprev_copy = deepcopy(k1), copy(uprev)
+
+    p[1] = 3.0
+    fresh = init(SciMLBase.remake(prob; p = [3.0]), alg; dt = 0.1, adaptive = false)
+    step!(fresh)
+    k2 = addsteps(fresh.u)
+    @test k2 ≈ fresh.k rtol = 1.0e-10
+    @test !(k2 ≈ k1)
+    @test k1 == k1_copy
+    @test uprev == uprev_copy
+end
+
 @testset "Static number of stages" begin
     (; num_stages, check_num_stages, tabtype) = OrdinaryDiffEqRosenbrock
     # All `RodasTableauAlgorithms`
