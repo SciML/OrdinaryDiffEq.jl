@@ -601,7 +601,9 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     is_varying_mm = !isdae && !isconstant(integrator.f.mass_matrix)
     if isfreshJ
         jbad = false
-        smallstepchange = true
+        smallstepchange = isdae ||
+            abs(inv(nlsolver.γ * integrator.dt) / inv(nlsolver.cache.W_γdt) - 1) <=
+            get_new_W_γdt_cutoff(nlsolver)
     else
         if isdae
             # IDA-style cj ratio test for DAE solvers.
