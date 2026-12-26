@@ -404,19 +404,38 @@ Base.@propagate_inbounds function Base.getindex(
     return _component(@inbounds(c.parent[I...]), i)
 end
 
-# The components of `x`, without copies. Dense arrays of (possibly nested) isbits real
+# The components of `x`, without copies on the CPU. Dense arrays of (possibly nested) isbits real
 # duals are reinterpreted, with the same order of components as `DualComponents`.
 # (`reinterpret(reshape, ...)` does not add a dimension for duals without partials.)
+# `DualComponents` indexes its parent elementwise, which GPU arrays do not support. The
+# components of other GPU arrays, e.g. of complex duals or in a `ComponentArray`, are therefore
+# copied to an array on the device, with the components in the last dimension.
 _components(x) = DualComponents(x)
+function _components(x::AbstractArray)
+    return if _fast_scalar_indexing(typeof(x))
+        DualComponents(x)
+    else
+        _component.(x, reshape(1:_ncomponents(eltype(x)), map(one, size(x))..., :))
+    end
+end
 function _components(x::DenseArray{D}) where {D <: ForwardDiff.Dual}
     V = _componenttype(D)
     n = _ncomponents(D)
-    return if isbitstype(D) && n > 1 && sizeof(D) == n * sizeof(V)
+    return if isbitstype(D) && n > 1 && sizeof(D) == n * sizeof(V) && !_is_gpu_wrapper(typeof(x))
         reinterpret(reshape, V, x)
     else
-        DualComponents(x)
+        invoke(_components, Tuple{AbstractArray}, x)
     end
 end
+
+# `ArrayInterface.fast_scalar_indexing` is `true` for wrappers of GPU arrays, e.g. a
+# `ComponentArray` or `Transpose`, since it does not check the type of the parent.
+function _fast_scalar_indexing(::Type{T}) where {T}
+    P = ArrayInterface.parent_type(T)
+    return ArrayInterface.fast_scalar_indexing(T) && (P === T || _fast_scalar_indexing(P))
+end
+_is_gpu_wrapper(::Type{T}) where {T} =
+    ArrayInterface.fast_scalar_indexing(T) && !_fast_scalar_indexing(T)
 
 # The norm for step size control is evaluated on the states of the sensitivity system,
 # see `DiffEqBase.StepControlNorm`. The dispatch is on every call, not on the state.

@@ -1,5 +1,6 @@
 using OrdinaryDiffEq, JLArrays, LinearAlgebra, Test, ADTypes
-using OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqSDIRK, OrdinaryDiffEqTsit5
+using ComponentArrays, ForwardDiff
 
 # Skip if another test file in this session already defined these methods.
 which(lu!, (JLMatrix{Float64}, RowMaximum)).module === LinearAlgebra &&
@@ -25,5 +26,38 @@ which(lu!, (JLMatrix{Float64}, RowMaximum)).module === LinearAlgebra &&
         sol_cpu = solve(remake(prob_d; u0 = u0_cpu), alg)
         @test sol_d.retcode == SciMLBase.ReturnCode.Success
         @test Array(sol_d.u[end]) ≈ sol_cpu.u[end]
+    end
+end
+
+# Step size control evaluates the norm on the values and partials of the duals, which must not
+# index GPU arrays elementwise.
+@testset "Dual states on JLArrays" begin
+    dual(x, dx) = ForwardDiff.Dual{Nothing}(x, dx)
+    # u' = -a * u, with the derivative with respect to `a` at `a = 1`
+    a = dual(1.0, 1.0)
+    f(u, p, t) = -p .* u
+    f!(du, u, p, t) = (du .= .-p .* u; nothing)
+    components(x::ForwardDiff.Dual) = (ForwardDiff.value(x), ForwardDiff.partials(x, 1))
+    function components(x::Complex)
+        (re, dre), (im, dim) = map(components, reim(x))
+        return complex(re, im), complex(dre, dim)
+    end
+
+    real_u0 = [dual(1.0, 0.0), dual(2.0, 0.0)]
+    complex_u0 = [complex(dual(1.0, 0.0), dual(2.0, 0.0)), complex(dual(-1.0, 0.0), dual(0.5, 0.0))]
+    @testset "$name, iip = $iip" for (name, u0) in (
+                "real" => jl(real_u0),
+                "complex" => jl(complex_u0),
+                "real ComponentArray" => ComponentArray(jl(real_u0), Axis(x = 1, y = 2)),
+                "complex ComponentArray" => ComponentArray(jl(complex_u0), Axis(x = 1, y = 2)),
+            ), iip in (true, false)
+
+        prob = ODEProblem{iip}(iip ? f! : f, u0, (0.0, 1.0), a)
+        sol = solve(prob, Tsit5(); abstol = 1.0e-10, reltol = 1.0e-10)
+        @test SciMLBase.successful_retcode(sol)
+        u = components.(Array(ComponentArrays.getdata(sol.u[end])))
+        values0 = first.(components.(Array(ComponentArrays.getdata(u0))))
+        @test first.(u) ≈ exp(-1) .* values0 rtol = 1.0e-8
+        @test last.(u) ≈ -exp(-1) .* values0 rtol = 1.0e-8
     end
 end

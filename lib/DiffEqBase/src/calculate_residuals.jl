@@ -46,7 +46,9 @@ carry derivatives that are separate states of the sensitivity system:
     which are the states of the corresponding sensitivity system (for complex numbers of
     duals, the complex numbers formed by the values and by the partials of their real and
     imaginary parts). The components are an array of size
-    `(number of components, size(x)...)`, without copies.
+    `(number of components, size(x)...)`, without copies. For GPU arrays of complex numbers of
+    duals and wrapped GPU arrays, they are copied to an array on the device of size
+    `(size(x)..., number of components)`.
   - A `ForwardDiff.Dual` time `t` is replaced by its value.
 
 Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
