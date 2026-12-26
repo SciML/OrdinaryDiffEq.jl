@@ -360,14 +360,24 @@ function SciMLBase.add_saveat!(integrator::ODEIntegrator, t)
 end
 
 function resize!(integrator::ODEIntegrator, i::Int)
-    (; cache) = integrator
-
-    foreach_unique_state_buffer(c -> resize!(c, i), integrator)
+    (; u, cache) = integrator
+    foreach_unique_state_buffer(integrator) do c
+        # Error estimates read the previous states, so their new entries cannot stay undefined.
+        if c !== u && c isa AbstractVector{<:Number} &&
+                !(c isa RecursiveArrayTools.AbstractVectorOfArray) && isconcretetype(eltype(c))
+            old_last = lastindex(c)
+            resize!(c, i)
+            lastindex(c) > old_last && (c[(old_last + 1):lastindex(c)] .= zero(eltype(c)))
+        else
+            resize!(c, i)
+        end
+    end
     resize_f!(integrator.f, i)
     resize_nlsolver!(integrator, i)
     resize_J_W!(cache, integrator, i)
     return resize_non_user_cache!(integrator, cache, i)
 end
+
 # we can't use resize!(..., i::Union{Int, NTuple{N,Int}}) where {N} because of method ambiguities with DiffEqBase
 function resize!(integrator::ODEIntegrator, i::NTuple{N, Int}) where {N}
     (; cache) = integrator
