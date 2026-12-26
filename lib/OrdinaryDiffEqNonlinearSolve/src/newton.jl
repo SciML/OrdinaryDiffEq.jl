@@ -468,9 +468,12 @@ function stalled_inner_step(nlsolver, integrator, ustep, dz, fnorm_prev, γΔt)
     ndisp = maxabs(dz)
     ndisp > roundoff_level(typeof(ndisp)) * maxabs(nlsolver.z) && return false
     nlcache = nlsolver.cache.cache
+    return !residual_dropped(nlcache, fnorm_prev) && stage_unsolved(nlcache, γΔt)
+end
+
+function residual_dropped(nlcache, fnorm_prev)
     sync_inner_residual!(nlcache)
-    maxabs(get_fu(nlcache)) < fnorm_prev && return false
-    return stage_unsolved(nlcache, γΔt)
+    return maxabs(get_fu(nlcache)) < fnorm_prev
 end
 
 # The `fnorm_prev` of `stalled_inner_step`. Only an undamped Newton step without a corrector is
@@ -545,7 +548,9 @@ end
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache can only run a complete inner solve.
         if integrator.f isa DAEFunction
-            nlp_params = (tmp, α, tstep, invγdt, p, dt, uprev, integrator.f)
+            nlp_params = (
+                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
+            )
         else
             nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
         end
@@ -569,6 +574,7 @@ end
             return convert(eltype(z), Inf)
         end
         sync_inner_residual!(nlcache)
+        cache.fnorm_prev = maxabs(get_fu(nlcache))
         fnorm_prev = residual_norm_for_stall(nlsolver)
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         set_inner_linear_reltol!(nlcache, integrator)
@@ -651,6 +657,7 @@ end
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
+        cache.fnorm_prev = maxabs(get_fu(nlcache))
         fnorm_prev = residual_norm_for_stall(nlsolver)
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         if cache.W isa WOperator
