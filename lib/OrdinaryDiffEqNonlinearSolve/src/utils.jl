@@ -395,6 +395,16 @@ function descent_linsolve(inner_alg)
     return hasproperty(descent, :linsolve) ? descent.linsolve : nothing
 end
 
+# Whether an operator is enough as the Jacobian of the inner solver. A line search and a trust
+# region multiply by its transpose, and the solvers without a descent work on a matrix.
+function only_multiplies_by_jacobian(inner_alg)
+    hasproperty(inner_alg, :descent) || return false
+    return all((:linesearch, :trustregion)) do name
+        globalization = hasproperty(inner_alg, name) ? getproperty(inner_alg, name) : nothing
+        globalization === nothing || globalization === missing
+    end
+end
+
 # Analytic jacobian that copies the reused ODE `W` into the inner solver's own buffer each
 # evaluation, so its factorization refreshes when the ODE rewrites `W`. A bare operator
 # `jac_prototype` aliasing `W` would instead leave that factorization stale (its
@@ -946,8 +956,10 @@ function build_nlsolver(
             # A linear operator `f` keeps an operator `W` whatever the linear solver is, so a
             # factorization needs the matrix assembled.
             assemble_W = !(W isa AbstractSciMLOperator) || (
-                matrixfree_W &&
-                    NonlinearSolveBase.needs_concrete_A(descent_linsolve(inner_alg))
+                matrixfree_W && (
+                    NonlinearSolveBase.needs_concrete_A(descent_linsolve(inner_alg)) ||
+                        (isconvertible(W.J) && !only_multiplies_by_jacobian(inner_alg))
+                )
             )
             # `W` is the Jacobian of the *raw* stage residual, so handing it to the inner
             # solver as the Jacobian of a preconditioned one would be a lie; let the inner
