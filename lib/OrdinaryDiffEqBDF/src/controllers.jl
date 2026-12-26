@@ -548,7 +548,7 @@ function choose_order!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            terkm2 = integrator.opts.internalnorm(atmp, t)
+            terkm2 = _dfbdf_error_norm(integrator, atmp)
             k -= 1
         end
     end
@@ -596,7 +596,7 @@ function choose_order!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            terkm2 = integrator.opts.internalnorm(atmp, t)
+            terkm2 = _dfbdf_error_norm(integrator, atmp)
             k -= 1
         end
     end
