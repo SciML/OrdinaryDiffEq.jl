@@ -75,7 +75,14 @@ gr()
     @test all(plt[1][i][:x] ≈ getproperty(wp[i].errors, wp[i].error_estimate) for i in 1:4)
     @test all(plt[1][i][:label] == wp_names[i] for i in 1:4)
 
-    @test_nowarn plot(wp, x = :dts, y = :final)
+    plt_dts = @test_nowarn plot(wp, x = :dts, y = :final)
+    @test length(plt_dts.series_list) == 4
+    @test all(plt_dts[1][i][:x] == dts for i in 1:3)
+    @test all(plt_dts[1][i][:label] == wp_names[i] for i in 1:4)
+    plt_dts_id = @test_nowarn plot(wp, x = :dts, y = :final, xscale = :identity)
+    @test length(plt_dts_id.series_list) == 4
+    @test plt_dts_id[1][:xaxis][:scale] == :identity
+    @test all(plt_dts_id[1][i][:x] == dts for i in 1:3)
 
     plt = @test_nowarn plot(wp, view = :dt_convergence, legend = :bottomright)
     @test all(plt[1][i][:x] == plt[1][i + 3][:x] == dts == wp.setups[i][:dts] for i in 1:3)
@@ -128,6 +135,50 @@ end
         @test plt[1][1][:seriesalpha] == 0.25
         @test plt[1][2][:linewidth] == 3
         @test plt[1][1][:x] ≈ getproperty(wp[4].errors, wp[4].error_estimate)
+    end
+
+    @testset "two-tier standard and Pareto reference styling" begin
+        plt = @test_nowarn plot(
+            wp; reference_tags = [:reference], pareto_reference_names = ["Tsit5"]
+        )
+        @test labels(plt) == ["Rosenbrock23", "Tsit5 (Pareto)", "DP5", "BS3"]
+        @test plt[1][1][:linestyle] == :dash
+        @test plt[1][1][:seriesalpha] == 0.65
+        @test plt[1][2][:linestyle] == :dash
+        @test plt[1][2][:linewidth] == 2
+        @test plt[1][2][:seriesalpha] == 0.85
+        @test plt[1][3][:linewidth] == 3
+        c_std = plt[1][1][:seriescolor]
+        c_par = plt[1][2][:seriescolor]
+        @test c_std == :black || (hasproperty(c_std, :r) && c_std.r == 0 && c_std.g == 0 && c_std.b == 0)
+        @test c_par == :red || (hasproperty(c_par, :r) && c_par.r == 1 && c_par.g == 0 && c_par.b == 0)
+
+        # Pareto reference takes precedence over standard reference tag/name
+        plt_ov = @test_nowarn plot(
+            wp; reference_tags = [:reference], pareto_reference_names = ["Rosenbrock23"]
+        )
+        @test labels(plt_ov) == ["Rosenbrock23 (Pareto)", "DP5", "Tsit5", "BS3"]
+
+        # Scalar AbstractString selectors match one-element vectors
+        plt_std_str = @test_nowarn plot(wp; reference_names = "DP5")
+        plt_std_vec = @test_nowarn plot(wp; reference_names = ["DP5"])
+        @test labels(plt_std_str) == labels(plt_std_vec)
+        @test plt_std_str[1][1][:linestyle] == :dash
+        @test plt_std_str[1][1][:seriescolor] == plt_std_vec[1][1][:seriescolor]
+
+        plt_par_str = @test_nowarn plot(wp; pareto_reference_names = "Tsit5")
+        plt_par_vec = @test_nowarn plot(wp; pareto_reference_names = ["Tsit5"])
+        @test labels(plt_par_str) == labels(plt_par_vec)
+        @test plt_par_str[1][1][:linestyle] == :dash
+        @test plt_par_str[1][1][:seriescolor] == plt_par_vec[1][1][:seriescolor]
+
+        # Custom reference_style without :color works cleanly
+        plt_nocol = @test_nowarn plot(
+            wp; reference_tags = [:reference],
+            reference_style = (linestyle = :dot, linewidth = 1, alpha = 0.4),
+        )
+        @test plt_nocol[1][1][:linestyle] == :dot
+        @test plt_nocol[1][1][:seriesalpha] == 0.4
     end
 
     # With nothing to contrast against, references are still drawn
