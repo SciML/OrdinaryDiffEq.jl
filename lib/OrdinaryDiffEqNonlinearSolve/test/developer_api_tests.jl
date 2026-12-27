@@ -239,3 +239,29 @@ end
     D.update_W!(ns, integ, integ.cache, 0.1, false, (true, true))
     @test ns.cache.W == -12.0
 end
+
+@testset "always_new=true preserves positional calc_J for extension caches" begin
+    import OrdinaryDiffEqCore as _DevC
+    import OrdinaryDiffEqDifferentiation as _DevD
+
+    mutable struct _MyAlwaysNewJacCache
+        W::Float64
+        J_t::Float64
+    end
+    struct _MyAlwaysNewNewton <: _DevC.AbstractNLSolver{Nothing, false}
+        alg::NamedTuple{(:always_new,), Tuple{Bool}}
+        cache::_MyAlwaysNewJacCache
+    end
+    _DevC.isnewton(::_MyAlwaysNewNewton) = true
+    _DevC.set_new_W!(::_MyAlwaysNewNewton, ::Bool) = nothing
+    _DevC.set_W_γdt!(::_MyAlwaysNewNewton, dtgamma) = nothing
+    _DevD.calc_J(i, c::_MyAlwaysNewJacCache, next_step::Bool) = -2.0
+
+    integ = ExternalClient.init(
+        ExternalClient.ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1
+    )
+    ns = _MyAlwaysNewNewton((always_new = true,), _MyAlwaysNewJacCache(0.0, 0.0))
+    _DevD.update_W!(ns, integ, integ.cache, 0.1, false, (true, true))
+    @test ns.cache.W == -12.0
+end

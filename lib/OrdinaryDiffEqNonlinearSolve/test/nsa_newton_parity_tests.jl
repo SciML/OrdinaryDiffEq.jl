@@ -346,3 +346,17 @@ end
     _, new_W = D.do_newJW(integ_q, integ_q.alg, nl, false)
     @test new_W
 end
+
+@testset "static-to-dense analytical OOP Jacobian preserves StaticWOperator type" begin
+    rhs_sd(u, p, t) = SVector(-u[1] + t * u[2], -2u[2])
+    jac_sd(u, p, t) = iszero(t) ? SMatrix{2, 2}(-1.0, 0.0, 0.0, -2.0) :
+        [-1.0 t; 0.0 -2.0]
+    prob_sd = ODEProblem(ODEFunction(rhs_sd; jac = jac_sd), SVector(1.0, 1.0), (0.0, 0.25))
+    sol_sd = solve(
+        prob_sd,
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+        dt = 0.125, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_sd)
+    @test sol_sd.u[end] ≈ [0.8177777777777778, 0.64]
+end

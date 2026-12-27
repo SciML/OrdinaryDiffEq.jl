@@ -663,6 +663,13 @@ end
 # The out-of-place inner problem reads `W` through a `Ref` captured by its `jac`, so `W` stays
 # an unfactorized matrix here. As in `calc_W`, every new `W` takes a fresh `J`, except under a
 # no-init inner solver: it always runs to its root, so a kept `J` costs it only iterations.
+function _set_oop_W!(W_ref, W_mat)
+    W_old = W_ref[]
+    W_ref[] = W_old isa StaticWOperator ?
+        StaticWOperator(convert(typeof(W_old.W), W_mat)) : W_mat
+    return nothing
+end
+
 function update_W!(
         nlsolver::NLSolver{<:NonlinearSolveAlg, false},
         integrator::SciMLBase.DEIntegrator{<:Any, false}, cache, dtgamma,
@@ -681,7 +688,7 @@ function update_W!(
         W_γdt = dae_cj(nlsolver, integrator)
         if new_W
             W_mat = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt)
-            nlcache.W[] = nlcache.W[] isa StaticWOperator ? StaticWOperator(W_mat) : W_mat
+            _set_oop_W!(nlcache.W, W_mat)
         end
     elseif new_W
         mass_matrix = integrator.f.mass_matrix
@@ -690,19 +697,17 @@ function update_W!(
             nlcache.J_t = t
             # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
             # evaluates at stage time); `f` may support only the inner solver's backend.
-            always_new = is_always_new(nlsolver)
-            J_new = if always_new
-                calc_J(integrator, nlcache, true, nlcache.autodiff; t = nlcache.tstep)
-            else
-                calc_J(integrator, nlcache, false, nlcache.autodiff)
-            end
+            J_new = calc_J(
+                integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff;
+                t = nlcache.tstep
+            )
             nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
             J_new
         else
             nlcache.J
         end
         W_mat = J - mass_matrix * inv(dtgamma)
-        nlcache.W[] = nlcache.W[] isa StaticWOperator ? StaticWOperator(W_mat) : W_mat
+        _set_oop_W!(nlcache.W, W_mat)
     end
     if new_W
         # `get_W(nlsolver) \ b` may come before the inner solver takes the new `W`. It gets a
