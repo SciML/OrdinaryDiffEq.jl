@@ -8,7 +8,7 @@ end
 const _PureSDIRKAlg = Union{
     OrdinaryDiffEqNewtonNonAdaptiveSDIRKAlgorithm,
     OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm,
-    ImplicitEuler, Trapezoid, CFNLIRK3,
+    ImplicitEuler, Trapezoid, SDIRK22, CFNLIRK3,
 }
 
 # step_limiter! accessor — only some pure SDIRK algorithms have the field

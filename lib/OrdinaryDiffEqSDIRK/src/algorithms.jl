@@ -287,20 +287,18 @@ function SDIRK2(;
 end
 
 @doc SDIRK_docstring(
-    "An SDIRK method.",
+    "A two-stage, second-order, L-stable SDIRK method with a first-order embedded error estimate.",
     "SDIRK22";
     references = "@techreport{kennedy2016diagonally,
     title={Diagonally implicit Runge-Kutta methods for ordinary differential equations. A review},
     author={Kennedy, Christopher A and Carpenter, Mark H},
     year={2016}}",
     extra_keyword_description = """
-    - `smooth_est`: whether to use a smoothed estimate for error control.
     - `predictor`: per-stage Newton initial-guess strategy, a `Predictor` enum value
         (`extrapolant` is deprecated).
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     """,
     extra_keyword_default = """
-    smooth_est = true,
     predictor = Predictor.Linear,
     step_limiter! = trivial_limiter!,
     """
@@ -324,7 +322,7 @@ function SDIRK22(;
     )
     autodiff = _fixup_ad(autodiff)
 
-    return Trapezoid(
+    return SDIRK22(
         linsolve,
         nlsolve,
         _resolve_predictor(predictor, extrapolant),

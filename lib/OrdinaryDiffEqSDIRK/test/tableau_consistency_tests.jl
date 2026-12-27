@@ -3,8 +3,36 @@ using Test
 
 const SDIRK = OrdinaryDiffEqSDIRK
 
+@testset "SDIRK22 solves with the two-stage L-stable tableau" begin
+    alg = SDIRK22()
+    @test alg isa SDIRK22
+
+    f(u, λ, t) = λ * u
+    f!(du, u, λ, t) = (du .= λ .* u)
+    # Apply the tableau in Kennedy and Carpenter (2016), Eq. (221), to u' = λu.
+    γ = (2 - sqrt(2.0)) / 2
+    amplification(q) = (1 + (1 - 2γ) * q) / (1 - γ * q)^2
+    λ = -1.0e4
+    for prob in (ODEProblem(f, 1.0, (0.0, 1.0), λ), ODEProblem(f!, [1.0], (0.0, 1.0), λ))
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test first(sol.u[end]) ≈ amplification(λ) atol = 1.0e-12
+
+        sol = solve(remake(prob; p = -1.0), alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.nreject > 0
+        @test first(sol.u[end]) ≈ exp(-1.0) atol = 1.0e-6
+    end
+
+    setprecision(BigFloat, 256) do
+        prob = ODEProblem((u, p, t) -> t, BigFloat(0), (BigFloat(0), BigFloat(1)))
+        sol = solve(prob, alg; dt = BigFloat(1), adaptive = false)
+        @test sol.u[end] ≈ big"0.5" atol = big"1e-55" rtol = 0
+    end
+end
+
 all_algs = [
-    ImplicitEuler(), ImplicitMidpoint(), Trapezoid(), TRBDF2(), SDIRK2(),
+    ImplicitEuler(), ImplicitMidpoint(), Trapezoid(), TRBDF2(), SDIRK2(), SDIRK22(),
     Kvaerno3(), KenCarp3(), Cash4(), Hairer4(), Hairer42(), SSPSDIRK2(),
     Kvaerno4(), Kvaerno5(), KenCarp4(), KenCarp47(), KenCarp5(), KenCarp58(),
     ESDIRK54I8L2SA(), SFSDIRK4(), SFSDIRK5(), SFSDIRK6(), SFSDIRK7(), SFSDIRK8(),

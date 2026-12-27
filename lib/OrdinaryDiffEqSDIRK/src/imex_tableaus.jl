@@ -2282,6 +2282,7 @@ ESDIRKIMEXTableau(::SFSDIRK7, T, T2) = SFSDIRK7ESDIRKIMEXTableau(T, T2)
 ESDIRKIMEXTableau(::SFSDIRK8, T, T2) = SFSDIRK8ESDIRKIMEXTableau(T, T2)
 ESDIRKIMEXTableau(alg::Union{Hairer4, Hairer42}, T, T2) = Hairer4ESDIRKIMEXTableau(alg, T, T2)
 ESDIRKIMEXTableau(::SDIRK2, T, T2) = SDIRK2ESDIRKIMEXTableau(T, T2)
+ESDIRKIMEXTableau(::SDIRK22, T, T2) = SDIRK22ESDIRKIMEXTableau(T, T2)
 ESDIRKIMEXTableau(alg::Cash4, T, T2) = Cash4ESDIRKIMEXTableau(alg, T, T2)
 ESDIRKIMEXTableau(::TRBDF2, T, T2) = TRBDF2ESDIRKIMEXTableau(T, T2)
 ESDIRKIMEXTableau(::ImplicitMidpoint, T, T2) = ImplicitMidpointESDIRKIMEXTableau(T, T2)
@@ -2522,6 +2523,22 @@ function SDIRK2ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, btilde, T[], Vector{T2}[],
         2, s, true, Int[], one(T2); explicit_first_stage = false, fsal = false, stiffly_accurate = false,
         explicit_fsallast = true, fsallast_c = zero(T2)
+    )
+end
+
+function SDIRK22ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
+    # Kennedy and Carpenter (2016), Eq. (221), with the smaller root for γ.
+    γ = (2 - sqrt(convert(T2, 2))) / 2
+    γT = (2 - sqrt(convert(T, 2))) / 2
+    a21 = one(T) - γT
+    Ai = T[γT 0; a21 γT]
+    bi = T[a21, γT]
+    c = T2[γ, one(T2)]
+    # Shift γ² to the second stage for a first-order estimate with a bounded stiff limit.
+    btilde = T[-γT^2, γT^2]
+    return ESDIRKIMEXTableau(
+        Ai, bi, Matrix{T}(undef, 0, 0), T[], c, btilde, T[], Vector{T2}[],
+        2, 2, true, Int[], γ; explicit_first_stage = false, fsal = false
     )
 end
 
