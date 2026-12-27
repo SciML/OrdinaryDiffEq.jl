@@ -228,7 +228,7 @@ end
 end
 
 @testset "OOP placeholder does not apply mass matrix before update_coefficients!" begin
-    struct GuardedMass <: AbstractMatrix{Float64}
+    struct GuardedMass{T} <: AbstractMatrix{T}
         ready::Base.RefValue{Bool}
     end
     Base.size(::GuardedMass) = (1, 1)
@@ -238,38 +238,19 @@ end
         (m.ready[] = true; nothing)
     Base.:*(m::GuardedMass, u::Vector) =
         m.ready[] ? 0.25u : error("mass applied before update_coefficients!")
+    Base.:*(::GuardedMass{Real}, s::Number) = reshape([0.25s], 1, 1)
 
-    f_gm = ODEFunction{false}((u, p, t) -> -u; mass_matrix = GuardedMass(Ref(false)))
-    sol_gm = solve(
-        ODEProblem(f_gm, [1.0], (0.0, 0.2)),
-        ImplicitEuler(nlsolve = NonlinearSolveAlg());
-        dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
-    )
-    @test sol_gm.retcode == SciMLBase.ReturnCode.Success
-    @test sol_gm.t[end] == 0.2
-    @test sol_gm.u[end] ≈ [0.510204081632653]
-
-    struct GuardedMassReal <: AbstractMatrix{Real}
-        ready::Base.RefValue{Bool}
+    for T in (Float64, Real)
+        f_gm = ODEFunction{false}((u, p, t) -> -u; mass_matrix = GuardedMass{T}(Ref(false)))
+        sol_gm = solve(
+            ODEProblem(f_gm, [1.0], (0.0, 0.2)),
+            ImplicitEuler(nlsolve = NonlinearSolveAlg());
+            dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
+        )
+        @test sol_gm.retcode == SciMLBase.ReturnCode.Success
+        @test sol_gm.t[end] == 0.2
+        @test sol_gm.u[end] ≈ [0.510204081632653]
     end
-    Base.size(::GuardedMassReal) = (1, 1)
-    Base.getindex(::GuardedMassReal, i::Int, j::Int) = 0.25
-    OrdinaryDiffEqNonlinearSolve.ArrayInterface.issingular(::GuardedMassReal) = false
-    SciMLOperators.update_coefficients!(m::GuardedMassReal, u, p, t) =
-        (m.ready[] = true; nothing)
-    Base.:*(m::GuardedMassReal, u::Vector) =
-        m.ready[] ? 0.25u : error("mass applied before update_coefficients!")
-    Base.:*(::GuardedMassReal, s::Number) = reshape([0.25s], 1, 1)
-
-    f_gmr = ODEFunction{false}((u, p, t) -> -u; mass_matrix = GuardedMassReal(Ref(false)))
-    sol_gmr = solve(
-        ODEProblem(f_gmr, [1.0], (0.0, 0.2)),
-        ImplicitEuler(nlsolve = NonlinearSolveAlg());
-        dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
-    )
-    @test sol_gmr.retcode == SciMLBase.ReturnCode.Success
-    @test sol_gmr.t[end] == 0.2
-    @test sol_gmr.u[end] ≈ [0.510204081632653]
 end
 
 using SparseConnectivityTracer: TracerSparsityDetector
@@ -310,16 +291,27 @@ end
     @test sol_sp.retcode == SciMLBase.ReturnCode.Success
     @test sol_sp.u[end] ≈ [0.2205882353, -0.3676470588] atol = 1.0e-8
 
-    g_rect(du, u, p, t) = SVector(du[1] + u[1], 2 * (du[1] + u[1]))
-    prob_rect = DAEProblem{false}(
-        g_rect, [-1.0], [1.0], (0.0, 0.125); differential_vars = [true]
+    prob_mp_any = ODEProblem(
+        (u, p, t) -> p[] .* u, Float32[1], (0.0f0, h), Ref{Any}(-ldexp(3.0, 126))
     )
-    for ALG in (DImplicitEuler, DNordsieckBDF)
-        sol_r = solve(
-            prob_rect, ALG(nlsolve = NonlinearSolveAlg());
-            dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit(),
+    sol_mp_any = solve(prob_mp_any, alg_mp; dt = h, adaptive = false)
+    @test sol_mp_any.retcode == SciMLBase.ReturnCode.Success
+    @test sol_mp_any.u[end] ≈ Float32[0.25]
+
+    for (label, g_rect) in (
+            ("SVector", (du, u, p, t) -> SVector(du[1] + u[1], 2 * (du[1] + u[1]))),
+            ("Vector", (du, u, p, t) -> [du[1] + u[1], 2 * (du[1] + u[1])]),
         )
-        @test sol_r.retcode == SciMLBase.ReturnCode.Success
-        @test sol_r.u[end] ≈ [0.8888888888888888] atol = 1.0e-8
+        prob_rect = DAEProblem{false}(
+            g_rect, [-1.0], [1.0], (0.0, 0.125); differential_vars = [true]
+        )
+        for ALG in (DImplicitEuler, DNordsieckBDF)
+            sol_r = solve(
+                prob_rect, ALG(nlsolve = NonlinearSolveAlg());
+                dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit(),
+            )
+            @test sol_r.retcode == SciMLBase.ReturnCode.Success
+            @test sol_r.u[end] ≈ [0.8888888888888888] atol = 1.0e-8
+        end
     end
 end

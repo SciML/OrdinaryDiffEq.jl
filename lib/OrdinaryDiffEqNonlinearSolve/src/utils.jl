@@ -1118,11 +1118,25 @@ function build_nlsolver(
     )
 end
 
+@inline function _ustep_type(tmp::T1, γ::G, z::T2) where {T1, G, T2}
+    E = Base.promote_op(+, eltype(T1), Base.promote_op(*, G, eltype(T2)))
+    if T1 <: Number && T2 <: Number && isconcretetype(E)
+        return E
+    elseif T2 <: AbstractArray && eltype(T2) === E
+        return T2
+    elseif T1 <: AbstractArray && eltype(T1) === E
+        return T1
+    end
+    return typeof(tmp + γ * z)
+end
+
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
-# that type and the operations of `_compute_rhs` give the type of the residual.
+# that type and the operations of `_compute_rhs` give the type of the residual. Return `nothing`
+# when the rate type cannot be inferred concretely, so the caller evaluates the real residual.
 function ode_placeholder(
-        tmp, tstep, dt, mass_matrix, z, f = nothing, _p = nothing, ustep_T = typeof(z)
-    )
+        tmp, tstep, dt, mass_matrix, z, f::F = nothing, _p::P = nothing,
+        ::Type{UT} = typeof(z)
+    ) where {F, P, UT}
     Mz = if mass_matrix === I
         z
     else
@@ -1134,13 +1148,15 @@ function ode_placeholder(
     rate_zero = if f === nothing
         zero(tmp / oneunit(tstep))
     else
-        R = Base.promote_op(f, ustep_T, typeof(_p), typeof(tstep))
-        if isconcretetype(R) && hasmethod(zero, Tuple{Type{R}})
+        R = Base.promote_op(f, UT, P, typeof(tstep))
+        if !isconcretetype(R)
+            return nothing
+        elseif R <: AbstractArray && !(R <: StaticArray)
+            isconcretetype(eltype(R)) ? map(_ -> zero(eltype(R)), tmp) : return nothing
+        elseif hasmethod(zero, Tuple{Type{R}})
             zero(R)
-        elseif isconcretetype(R) && R <: AbstractArray && isconcretetype(eltype(R))
-            map(_ -> zero(eltype(R)), tmp)
         else
-            zero(tmp / oneunit(tstep))
+            return nothing
         end
     end
     return dt * rate_zero - Mz
@@ -1172,9 +1188,10 @@ function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix = p
     if iszero(invγdt)
         if _use_init_placeholder(z, invγdt)
-            return ode_placeholder(
-                tmp, tstep, dt, mass_matrix, z, f, _p, typeof(tmp + γ * z)
-            ) * oneunit(invγdt)
+            ph = ode_placeholder(
+                tmp, tstep, dt, mass_matrix, z, f, _p, _ustep_type(tmp, γ, z)
+            )
+            ph === nothing || return ph * oneunit(invγdt)
         end
         invγdt = oneunit(invγdt)
     end
@@ -1185,13 +1202,14 @@ end
 
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
-        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg
+        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg,
+        needs_rebuild::Bool = false
     )
     return NonlinearSolveCache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
-        postcondition, inner_alg, false
+        postcondition, inner_alg, needs_rebuild
     )
 end
 
@@ -1306,10 +1324,21 @@ function build_nlsolver(
                     prob, inner_alg; verbose = verbose.nonlinear_verbosity, conditioning...
                 )
             end
+            # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; rebuild on the
+            # first real stage so the Jacobian matches the actual residual length without calling
+            # `f` during `init`.
+            dae_needs_rebuild = if isdae && _use_init_placeholder(z, invγdt)
+                du_T = Base.promote_op(*, _ustep_type(tmp, α, z), typeof(invγdt))
+                u_T = Base.promote_op(+, typeof(uprev), typeof(z))
+                R_dae = Base.promote_op(f, du_T, u_T, typeof(p), typeof(tstep))
+                !(R_dae <: Union{Number, StaticArray})
+            else
+                false
+            end
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition,
-                inner_alg
+                inner_alg, dae_needs_rebuild
             )
         else
             # Build separated DAE Jacobian cache if applicable
