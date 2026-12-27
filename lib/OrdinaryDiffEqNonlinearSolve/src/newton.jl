@@ -679,7 +679,11 @@ function update_W!(
             nlcache.J_t = t
             # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
             # evaluates at stage time); `f` may support only the inner solver's backend.
-            J_new = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
+            always_new = is_always_new(nlsolver)
+            J_new = calc_J(
+                integrator, nlcache, always_new, nlcache.autodiff;
+                t = always_new ? nlcache.tstep : nothing
+            )
             nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
             J_new
         else
@@ -742,11 +746,7 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        set_inner_linear_reltol!(
-            nlcache, integrator, γΔt,
-            cache.precondition === nothing && !(integrator.f isa DAEFunction) &&
-                integrator.f.mass_matrix === I
-        )
+        set_inner_linear_reltol!(nlcache, integrator)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
@@ -832,11 +832,7 @@ end
             update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
         end
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
-        set_inner_linear_reltol!(
-            nlcache, integrator, γΔt,
-            nlstep_data === nothing && cache.precondition === nothing &&
-                !(integrator.f isa DAEFunction) && integrator.f.mass_matrix === I
-        )
+        set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(

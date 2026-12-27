@@ -234,3 +234,35 @@ end
     @test !nl_g.cache.new_W
     @test nl_g.cache.W.gamma == nl_g.cache.W_γdt
 end
+
+
+@testset "analytic OOP jac widening, calc_J next_step contract, and always_new singular start" begin
+    nl_ad = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()))
+
+    rhs_w(u, p, t) = [-u[1] + t * u[2], -2u[2]]
+    jac_w(u, p, t) = iszero(t) ? Diagonal([-1.0, -2.0]) : [-1.0 t; 0.0 -2.0]
+    sol_w = solve(
+        ODEProblem(ODEFunction(rhs_w; jac = jac_w), [1.0, 1.0], (0.0, 0.2)),
+        ImplicitEuler(nlsolve = nl_ad); dt = 0.1, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_w)
+    @test sol_w.u[end] ≈ [0.8459595959595959, 0.6944444444444444] atol = 1.0e-12
+
+    f_mid = ODEFunction((u, p, t) -> -t * u; jac = (u, p, t) -> -t)
+    integ_mid = init(
+        ODEProblem(f_mid, 1.0, (0.0, 1.0)), ImplicitMidpoint(); dt = 0.25, adaptive = false
+    )
+    @test OrdinaryDiffEqDifferentiation.calc_J(integ_mid, integ_mid.cache.nlsolver.cache, true) == -0.25
+
+    f_sing(u, p, t) = (1 - t) * u + 2t
+    f_sing!(du, u, p, t) = (du[1] = f_sing(u[1], p, t); nothing)
+    alg_an = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()); always_new = true)
+    )
+    for (rhs, u0, expected) in ((f_sing, 0.0, 2.0), (f_sing!, [0.0], [2.0]))
+        sol_s = solve(ODEProblem(rhs, u0, (0.0, 1.0)), alg_an; dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_s)
+        @test sol_s.t[end] == 1.0
+        @test sol_s.u[end] ≈ expected atol = 1.0e-12
+    end
+end

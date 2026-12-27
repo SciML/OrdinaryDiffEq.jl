@@ -1,16 +1,16 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
-using NonlinearSolve: NewtonRaphson
+using NonlinearSolve: NewtonRaphson, TrustRegion
+using ADTypes: AutoFiniteDiff
+using OrdinaryDiffEqNonlinearSolve: reuse_jac_kwargs
 using LinearAlgebra, LinearSolve, SciMLBase, Test
 
 # The layout DiffEqGPU uses for an ensemble with a user Jacobian: each column of `u` is one
 # trajectory, `Wfact_t` leaves a factored block per trajectory in a 3-D `W`, and the linear
 # solver only applies those blocks. Here the block is the inverse.
-const MU = [1.0 5.0]
-
 function vdp!(du, u, p, t)
     @. du[1, :] = u[2, :]
-    @. du[2, :] = p[:] * (1 - u[1, :]^2) * u[2, :] - u[1, :]
+    @. du[2, :] = p * (1 - u[1, :]^2) * u[2, :] - u[1, :]
     return nothing
 end
 
@@ -41,7 +41,7 @@ end
     )
 
     f = ODEFunction(vdp!; Wfact_t = wfact!, jac_prototype = zeros(2, 2, 2), sparsity = nothing)
-    prob = ODEProblem(f, [2.0 2.0; 0.0 0.0], (0.0, 6.0), MU)
+    prob = ODEProblem(f, [2.0 2.0; 0.0 0.0], (0.0, 6.0), [1.0, 5.0])
     ref, sol = map((NLNewton(), NonlinearSolveAlg(NewtonRaphson()))) do nlsolve
         solve(prob, alg(; nlsolve, linsolve = ApplyBlocks()); reltol = 1.0e-6, abstol = 1.0e-8)
     end
@@ -65,7 +65,7 @@ end
     f = ODEFunction(
         vdp!; Wfact_t = limited_wfact!, jac_prototype = zeros(2, 2, 1), sparsity = nothing
     )
-    prob = ODEProblem(f, [2.0; 0.0;;], (0.0, 2.0e3), [1.0e3;;])
+    prob = ODEProblem(f, [2.0; 0.0;;], (0.0, 2.0e3), [1.0e3])
     sol = solve(prob, KenCarp4(; nlsolve, linsolve = ApplyBlocks()); reltol = 1.0e-6, abstol = 1.0e-8)
     @test SciMLBase.successful_retcode(sol)
     @test sol.stats.nnonlinconvfail > 0
@@ -92,4 +92,31 @@ matrix_wfact!(W, u, p, gamma, t) = (W .= A - I / gamma; nothing)
     @test sol.u[end] ≈ exp(A) * [1.0, 1.0] rtol = 1.0e-3
     @test sol.stats.naccept ≈ ref.stats.naccept rtol = 0.1
     @test sol.stats.nnonlinconvfail <= ref.stats.nnonlinconvfail
+end
+
+
+@testset "batched Wfact_t without a custom linear solver falls back cleanly" begin
+    rhs_b!(du, u, p, t) = (du .= -u; nothing)
+    function wfact_b!(W, u, p, γ, t)
+        fill!(W, 0)
+        for i in axes(W, 3), j in axes(W, 1)
+            W[j, j, i] = -1 - inv(γ)
+        end
+        return nothing
+    end
+    f_b = ODEFunction(
+        rhs_b!; Wfact_t = wfact_b!, jac_prototype = zeros(2, 2, 2), sparsity = nothing
+    )
+    prob_b = ODEProblem(f_b, ones(2, 2), (0.0, 1.0))
+    for inner in (
+            NonlinearSolveAlg(),
+            NonlinearSolveAlg(TrustRegion(autodiff = AutoFiniteDiff())),
+        )
+        sol_b = solve(prob_b, TRBDF2(nlsolve = inner); reltol = 1.0e-6, abstol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol_b)
+        @test maximum(abs.(sol_b.u[end] .- exp(-1))) < 1.0e-4
+    end
+
+    assembled(W) = reuse_jac_kwargs(W, true)
+    @test (@inferred assembled(ones(2, 2, 2))) isa NamedTuple{(:jac, :jac_prototype)}
 end
