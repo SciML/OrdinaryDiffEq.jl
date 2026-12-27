@@ -660,7 +660,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -688,6 +688,8 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     J_t::tType
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
+    # `‖fu‖_∞` before the last `step!`.
+    fnorm_prev::fnormType
     # Stage-coordinate adapters around the algorithm's `precondition`/`postcondition`
     # (see `StageConditioner`). `precondition` is composed into the inner problem's
     # residual by `init` and only kept here so the resize path can re-compose it;
