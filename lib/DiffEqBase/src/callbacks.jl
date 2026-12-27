@@ -542,13 +542,14 @@ function find_vector_window_event(
     ts = callback.interp_points > 1 ?
         range(integrator.tprev, stop = integrator.t, length = Int64(callback.interp_points)) : ()
     for top_t in Iterators.flatten((ts, (window_t,)))
-        integrator.tdir * (top_t - nudged_t) > 0 || continue
+        integrator.tdir * (top_t - bottom_t) > 0 || continue
         integrator.tdir * (top_t - window_t) <= 0 || continue
         occurred, event_idx, top_sign =
             check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
         occurred || continue
         for idx in 1:callback.len
             iszero(ArrayInterface.allowed_getindex(event_idx, idx)) && continue
+            prev_events[idx] && integrator.tdir * (top_t - nudged_t) <= 0 && continue
             function zero_func(abst, p = nothing)
                 return ArrayInterface.allowed_getindex(get_condition(integrator, callback, abst), idx)
             end

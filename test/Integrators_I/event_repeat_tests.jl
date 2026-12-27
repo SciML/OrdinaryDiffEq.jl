@@ -330,3 +330,27 @@ end
     )
     @test times ≈ [0.5, 0.502]
 end
+
+@testset "Vector events before the nudged lower bound, order $order" for order in ([1, 2], [2, 1])
+    times = Tuple{Int, Float64}[]
+    function condition!(out, u, t, integrator)
+        values = ((t - 0.5) * (t - 0.56) * (t - 1.1), (t - 0.51) * (t - 0.53))
+        for i in 1:2
+            out[i] = values[order[i]]
+        end
+        return
+    end
+    function affect!(integrator, events)
+        for i in 1:2
+            iszero(events[i]) || push!(times, (order[i], integrator.t))
+        end
+        return
+    end
+    cb = VectorContinuousCallback(condition!, affect!, 2; repeat_nudge = 4 // 5, interp_points = 100)
+    solve(
+        ODEProblem((u, p, t) -> zero(u), 0.0, (0.0, 1.0)), Tsit5();
+        dt = 0.5, adaptive = false, callback = cb
+    )
+    @test first.(times) == [1, 2, 2, 1]
+    @test last.(times) ≈ [0.5, 0.51, 0.53, 0.56] atol = 1.0e-12 rtol = 0
+end
