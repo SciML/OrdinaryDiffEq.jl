@@ -1526,15 +1526,12 @@ function check_prob_alg_pairing(prob, alg)
         throw(DirectAutodiffError())
     end
 
-    if prob isa SDEProblem && prob.noise_rate_prototype !== nothing &&
-            prob.noise !== nothing &&
-            size(prob.noise_rate_prototype, 2) != length(prob.noise.W[1])
-        throw(
-            NoiseSizeIncompatibilityError(
-                size(prob.noise_rate_prototype, 2),
-                length(prob.noise.W[1])
-            )
-        )
+    if prob isa SDEProblem && prob.noise_rate_prototype !== nothing && prob.noise !== nothing
+        prototype = prob.noise_rate_prototype
+        channel_axis = prototype isa AbstractArray ? max(2, ndims(prototype)) : 2
+        channels = size(prototype, channel_axis)
+        channels == length(prob.noise.W[1]) ||
+            throw(NoiseSizeIncompatibilityError(channels, length(prob.noise.W[1])))
     end
 
     # Complex number support comes before arbitrary number support for a more direct

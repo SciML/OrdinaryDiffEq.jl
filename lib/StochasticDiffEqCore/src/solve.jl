@@ -426,7 +426,14 @@ function _sde_init(
                 rand_prototype = ArrayInterface.untracked_zero(u) ./ sqrt(oneunit(t))
             end
         elseif prob isa SciMLBase.AbstractSDEProblem
-            if issparse(u) || issparse(noise_rate_prototype)
+            if noise_rate_prototype isa AbstractArray && ndims(noise_rate_prototype) > 2
+                channels = size(noise_rate_prototype, ndims(noise_rate_prototype))
+                size(noise_rate_prototype) == (size(u)..., channels) ||
+                    throw(DimensionMismatch(lazy"Diffusion dimensions must match the state shape followed by the number of noise channels"))
+                rand_prototype = fill!(
+                    similar(noise_rate_prototype, channels), zero(eltype(noise_rate_prototype))
+                )
+            elseif issparse(u) || issparse(noise_rate_prototype)
                 # Sparsity in g records which states a channel drives, not which
                 # channels are idle: every column still draws an increment, so dW has
                 # no structural zeros. A sparse dW also breaks caches that keep it and

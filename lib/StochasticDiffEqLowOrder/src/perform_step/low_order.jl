@@ -11,7 +11,7 @@
     end
 
     if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
-        noise = integrator.f.g(u_choice, p, t) * W.dW
+        noise = _diffusion_product(integrator.f.g(u_choice, p, t), W.dW, u)
     else
         noise = integrator.f.g(u_choice, p, t) .* W.dW
     end
@@ -55,7 +55,7 @@ end
             @.. u += rtmp2
         end
     else
-        mul!(rtmp1, rtmp2, W.dW)
+        _diffusion_product!(rtmp1, rtmp2, W.dW)
         if P !== nothing
             @.. u += rtmp1 + tmp
         else

@@ -11,7 +11,7 @@
 
     mil_correction = zero(u)
     if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
-        noise = L * W.dW
+        noise = _diffusion_product(L, W.dW, u)
     else
         noise = L .* W.dW
     end
@@ -25,7 +25,7 @@
         utilde = K + noise * integrator.sqdt #L*integrator.sqdt
         ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
         if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
-            En = ggprime * (W.dW .^ 2 .- dt) ./ 2
+            En = _diffusion_product(ggprime, W.dW .^ 2 .- dt, u) ./ 2
         else
             En = ggprime .* (W.dW .^ 2 .- dt) ./ 2
         end
@@ -56,7 +56,7 @@ end
     if is_diagonal_noise(integrator.sol.prob)
         @.. tmp = L * W.dW
     else
-        mul!(tmp, L, W.dW)
+        _diffusion_product!(tmp, L, W.dW)
     end
 
     @.. u = K + tmp
