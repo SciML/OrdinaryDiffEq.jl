@@ -99,3 +99,22 @@ end
     sol = solve(prob, Tsit5(); callback = cb)
     @test SciMLBase.successful_retcode(sol)
 end
+
+@testset "Repeated callback sampling allocations" begin
+    times = Float64[]
+    cb = ContinuousCallback(
+        (u, t, integrator) -> sinpi(20 * (t - 0.025)),
+        integrator -> push!(times, integrator.t); save_positions = (false, false)
+    )
+    prob = ODEProblem((u, p, t) -> zero(u), 0.0, (0.0, 20.0))
+    run() = solve(
+        prob, Tsit5(); dt = 0.04, adaptive = false, callback = cb,
+        erase_callbacks = false, save_everystep = false
+    )
+    run()
+    empty!(times)
+    bytes = @allocated run()
+    @test length(times) == 400
+    @test times ≈ [0.025 + k / 20 for k in 0:399] atol = 1.0e-12 rtol = 0
+    @test bytes < 200_000
+end
