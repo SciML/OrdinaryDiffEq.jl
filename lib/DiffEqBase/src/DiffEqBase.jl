@@ -130,7 +130,7 @@ const AbstractSteadyStateProblem = SciMLBase.AbstractSteadyStateProblem
 SciMLBase.isfunctionwrapper(x::FunctionWrapper) = true
 
 # Rootfinder for callbacks
-using BracketingNonlinearSolve: ModAB, NewtonBisection, NonlinearVerbosity
+using BracketingNonlinearSolve: ModAB, NewtonBracket, NonlinearVerbosity
 
 import SymbolicIndexingInterface as SII
 

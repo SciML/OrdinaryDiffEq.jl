@@ -197,9 +197,11 @@ end
     ConditionWithDerivative(condition, derivative)
 
 Condition of a `ContinuousCallback` together with its time derivative. Event times are then
-found with `NewtonBisection` from BracketingNonlinearSolve, Newton's method safeguarded by
-bisection, which needs fewer evaluations of the condition than the default `ModAB` when the
-derivative is cheap.
+found with `NewtonBracket(ModAB())` from BracketingNonlinearSolve, Newton's method safeguarded
+by the default `ModAB`. It usually needs fewer evaluations of the condition than `ModAB`
+alone, so it is faster when the derivative is cheap compared with the interpolation of the
+state. The gain shrinks at loose tolerances, where the interpolation error makes the
+derivative less accurate.
 
 `condition(u, t, integrator)` is the usual condition ``g(u, t)``, and
 `derivative(u, t, integrator)` returns its derivative along the solution of
@@ -240,59 +242,51 @@ end
 
 (c::ConditionWithDerivative)(u, t, integrator) = c.condition(u, t, integrator)
 
-# Time derivative of the `ConditionWithDerivative` of `callback` at the absolute time `abst`.
-function get_condition_derivative(integrator::DEIntegrator, callback, abst)
+# Condition and derivative of the `ConditionWithDerivative` of `callback` at the absolute time
+# `abst`, from one evaluation of the state.
+function get_condition_and_derivative(integrator::DEIntegrator, callback, abst)
     u = condition_state(integrator, callback, abst)
-    return callback.condition.derivative(u, abst, integrator)
+    integrator.sol.stats.ncondition += 1
+    (; condition, derivative) = callback.condition
+    return float(condition(u, abst, integrator)), float(derivative(u, abst, integrator))
 end
 
-# Condition of `callback` for the root finder, which also keeps the derivative at the last
-# time. `NewtonBisection` asks for the derivative right after the condition at the same
-# time, so both come from one interpolation of the state. The condition at the start of
-# the step is already known from the event detection, so it is kept with its derivative.
-mutable struct ConditionAndDerivative{I, C, T, G, D}
+# The condition of `callback` as a function of time, keeping the condition and the derivative
+# at the last time. `NewtonBracket` asks for the derivative right after the condition, at the
+# same time, so each time needs one interpolation of the state.
+mutable struct ConditionMemo{I, C, T, G, D}
     const integrator::I
     const callback::C
-    const bottom_t::T
-    const bottom_condition::G
-    const bottom_derivative::D
     t::T
+    condition::G
     derivative::D
 end
 
-function ConditionAndDerivative(integrator, callback, bottom_t, bottom_condition)
-    bottom_derivative = get_condition_derivative(integrator, callback, bottom_t)
-    return ConditionAndDerivative(
-        integrator, callback, bottom_t, bottom_condition, bottom_derivative,
-        bottom_t, bottom_derivative
-    )
+function ConditionMemo(integrator, callback, t)
+    condition, derivative = get_condition_and_derivative(integrator, callback, t)
+    return ConditionMemo(integrator, callback, t, condition, derivative)
 end
 
-function (c::ConditionAndDerivative)(abst, p = nothing)
-    abst == c.bottom_t && return c.bottom_condition
-    (; integrator, callback) = c
-    u = condition_state(integrator, callback, abst)
-    integrator.sol.stats.ncondition += 1
-    c.t = abst
-    c.derivative = callback.condition.derivative(u, abst, integrator)
-    return callback.condition.condition(u, abst, integrator)
+function update!(memo::ConditionMemo, t)
+    if t != memo.t
+        memo.condition, memo.derivative =
+            get_condition_and_derivative(memo.integrator, memo.callback, t)
+        memo.t = t
+    end
+    return memo
 end
 
-function condition_derivative(c::ConditionAndDerivative, abst)
-    abst == c.bottom_t && return c.bottom_derivative
-    abst == c.t && return c.derivative
-    return get_condition_derivative(c.integrator, c.callback, abst)
+(memo::ConditionMemo)(t, p = nothing) = update!(memo, t).condition
+
+# The derivative kept by `memo`, as the `jac` of an `IntervalNonlinearFunction`.
+struct ConditionDerivative{M <: ConditionMemo}
+    memo::M
 end
 
-# The derivative for the root finder, as the `jac` of its `IntervalNonlinearFunction`.
-struct ConditionDerivative{C <: ConditionAndDerivative}
-    condition::C
-end
+(d::ConditionDerivative)(t, p) = update!(d.memo, t).derivative
 
-(d::ConditionDerivative)(abst, p) = condition_derivative(d.condition, abst)
-
-# `IntervalNonlinearFunction` checks the arguments of `jac`, by reflection unless they are
-# known; it is built at every event.
+# `IntervalNonlinearFunction` checks the number of arguments of `jac`. Declaring it avoids
+# reflection at every event.
 SciMLBase.numargs(::ConditionDerivative) = (2,)
 
 # Use a generated function for type stability even when many callbacks are given
@@ -649,10 +643,13 @@ end
         residual = zero(bottom_condition)
     elseif callback.condition isa ConditionWithDerivative
         # Find callback time with Newton steps
-        condition = ConditionAndDerivative(integrator, callback, bottom_t, bottom_condition)
-        derivative = ConditionDerivative(condition)
-        callback_t = find_root(condition, derivative, (bottom_t, top_t), callback.rootfind)
-        residual = condition(callback_t)
+        memo = ConditionMemo(integrator, callback, bottom_t)
+        func = IntervalNonlinearFunction{false}(memo; jac = ConditionDerivative(memo))
+        callback_t = find_root(
+            func, (bottom_t, top_t), callback.rootfind, NewtonBracket(ModAB());
+            root_verbosity(integrator)...
+        )
+        residual = memo(callback_t)
     else
         # Find callback time
         zero_func(abst, p = nothing) = get_condition(integrator, callback, abst)
@@ -732,7 +729,7 @@ function check_event_occurrence_upto(integrator, callback::VectorContinuousCallb
 end
 
 """
-Find either exact or floating point precision root of `f`.
+Find either exact or floating point precision root of `f` with the bracketing method `alg`.
 If the exact root cannot be represented, return closest floating point number depending on `rootfind`
 
 Assumes that:
@@ -740,28 +737,12 @@ Assumes that:
  - `tup[1] > tup[2]` for a backward integration
  - The nonlinear solver return left/right roots in the same order as `tup[1]`/`tup[2]`
 """
-function find_root(f::F, tup, rootfind::SciMLBase.RootfindOpt; kwargs...) where {F}
+function find_root(
+        f::F, tup, rootfind::SciMLBase.RootfindOpt, alg = ModAB(); kwargs...
+    ) where {F}
     sol = solve(
         IntervalNonlinearProblem{false}(f, tup),
-        ModAB(); abstol = 0.0, reltol = 0.0, kwargs...
-    )
-    if rootfind == SciMLBase.LeftRootFind
-        return sol.left
-    else
-        return sol.right
-    end
-end
-
-"""
-    find_root(f, jac, tup, rootfind::SciMLBase.RootfindOpt)
-
-Like `find_root(f, tup, rootfind)`, for a function `f` with derivative `jac`: the root is
-found with `NewtonBisection`, Newton's method safeguarded by bisection.
-"""
-function find_root(f, jac, tup, rootfind::SciMLBase.RootfindOpt)
-    sol = solve(
-        IntervalNonlinearProblem{false}(IntervalNonlinearFunction{false}(f; jac), tup),
-        NewtonBisection(), abstol = 0.0, reltol = 0.0
+        alg; abstol = 0.0, reltol = 0.0, kwargs...
     )
     if rootfind == SciMLBase.LeftRootFind
         return sol.left

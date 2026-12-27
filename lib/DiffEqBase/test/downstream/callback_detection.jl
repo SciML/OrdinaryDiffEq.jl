@@ -137,6 +137,7 @@ end
 end
 
 using DiffEqBase: ConditionWithDerivative
+using ForwardDiff: ForwardDiff
 @testset "Event times from a condition with its derivative" begin
     # u' = -u crosses 1/2 at t = log(2).
     prob = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 2.0))
@@ -188,5 +189,20 @@ end
         # The wrapping of the callbacks under `AutoSpecialize` keeps the derivative.
         integrator = init(prob, Tsit5(); callback)
         @test only(integrator.opts.callback.continuous_callbacks).condition isa ConditionWithDerivative
+    end
+end
+
+@testset "Sensitivity of an event time located with the derivative" begin
+    # u' = -p u from u(0) = 1 reaches 1/2 at t = log(2) / p.
+    condition(u, t, integrator) = u[1] - 0.5
+    derivative(u, t, integrator) = -integrator.p * u[1]
+    callback = ContinuousCallback(ConditionWithDerivative(condition, derivative), terminate!)
+    function event_time(p)
+        prob = ODEProblem((du, u, p, t) -> (du[1] = -p * u[1]; nothing), [one(p)], (0.0, 3.0), p)
+        return solve(prob, Tsit5(); callback, abstol = 1.0e-12, reltol = 1.0e-12).t[end]
+    end
+    for p in (0.7, 1.3)
+        @test event_time(p) ≈ log(2) / p rtol = 1.0e-10
+        @test ForwardDiff.derivative(event_time, p) ≈ -log(2) / p^2 rtol = 1.0e-8
     end
 end
