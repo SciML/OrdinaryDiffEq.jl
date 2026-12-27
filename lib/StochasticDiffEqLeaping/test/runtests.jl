@@ -36,6 +36,14 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test_throws ArgumentError ImplicitTauLeaping(NLNewton())
         @test_throws ArgumentError ThetaTrapezoidalTauLeaping(0.5, NLNewton())
 
+        functional_type = typeof(NLFunctional())
+        newton_type = typeof(NLNewton())
+        @test ImplicitTauLeaping{functional_type}(NLFunctional()) isa ImplicitTauLeaping
+        @test ThetaTrapezoidalTauLeaping{Float64, functional_type}(0.5, NLFunctional()) isa
+            ThetaTrapezoidalTauLeaping
+        @test_throws ArgumentError ImplicitTauLeaping{newton_type}(NLNewton())
+        @test_throws ArgumentError ThetaTrapezoidalTauLeaping{Float64, newton_type}(0.5, NLNewton())
+
         rate_iip(out, u, p, t) = (out[1] = 0.5 * u[1]; nothing)
         rate_oop(u, p, t) = [0.5 * u[1]]
         c_iip(du, u, p, t, counts, mark) = (du[1] = -counts[1]; du[2] = counts[1]; nothing)
