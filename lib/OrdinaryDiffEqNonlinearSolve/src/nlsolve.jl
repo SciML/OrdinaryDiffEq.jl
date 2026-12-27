@@ -121,8 +121,11 @@ function nlsolve!(
                     "$(typeof(cache))"
             )
         )
-        cache === nothing &&
-            throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+        if cache === nothing
+            nlsolver.alg isa NonlinearSolveAlg ||
+                throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+            cache = integrator.cache
+        end
         if nlsolver.method === DIRK
             γW = nlsolver.γ * integrator.dt
         else
@@ -248,13 +251,7 @@ function nlsolve!(
         η = SciMLBase.value(θ / (1 - θ))
         # don't trust θ for non-adaptive on first iter because the solver doesn't provide feedback
         # for us to know whether our previous nlsolve converged sufficiently well
-        check_η_convergence = (
-            iter > 1 ||
-                (
-                integrator.opts.adaptive &&
-                    isnewton(nlsolver)
-            )
-        )
+        check_η_convergence = iter > 1 || (integrator.opts.adaptive && isnewton(nlsolver))
         if (iter == 1 && ndz < 1.0e-5) ||
                 (check_η_convergence && η >= zero(η) && η * ndz < κ)
             @SciMLMessage(

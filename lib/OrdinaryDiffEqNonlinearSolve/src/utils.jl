@@ -408,17 +408,9 @@ function takes_stale_jacobian(inner_alg)
         inner_alg.linesearch === missing && inner_alg.trustregion === missing
 end
 
-# The out-of-place Jacobian of a stage: the `W` the integrator holds.
-struct StageW{W} <: Function
-    W::Base.RefValue{W}
-end
-(j::StageW)(z, p) = j.W[]
-# Without this, every `init` looks the answer up in the method table.
-SciMLBase.isinplace(::StageW, nargs, fname, iip) = false
-
 # The out-of-place stage problem, with the matrix in `W_ref` as its Jacobian if there is one.
 function oop_stage_problem(nlf, z, p, W_ref)
-    jac = W_ref === nothing ? (;) : (; jac = StageW(W_ref), jac_prototype = W_ref[])
+    jac = W_ref === nothing ? (;) : (; jac = WReuseJac(W_ref), jac_prototype = W_ref[])
     return NonlinearProblem(
         NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf; jac...), z, p
     )
@@ -438,6 +430,8 @@ end
 struct WReuseJac{W} <: Function
     W::Base.RefValue{W}
 end
+(j::WReuseJac)(z, p) = j.W[]
+SciMLBase.isinplace(::WReuseJac, nargs, fname, iip) = iip
 function _copy_W!(J_out, W)
     J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
     if is_split_W(W)
@@ -501,29 +495,28 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 # below its absolute tolerance returns a zero increment on a stage that is not solved yet.
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
-@inline function _krylov_comp_ratio(fui, ui, γΔt, roundoff, ::Type{T}) where {T}
-    d = abs(γΔt * fui)
-    iszero(d) && return typemax(T)
-    (isfinite(d) && isfinite(ui)) || return zero(T)
-    return convert(T, real(SciMLBase.value(roundoff * abs(ui) / d)))
-end
-
-function _krylov_comp_tol(fu::Number, uprev::Number, γΔt, roundoff, ::Type{T}) where {T}
-    return _krylov_comp_ratio(fu, uprev, γΔt, roundoff, T)
+@inline function _krylov_min_state(ui, ::Type{T}) where {T}
+    return isfinite(ui) ? convert(T, real(SciMLBase.value(abs(ui)))) : -one(T)
 end
 
 function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
-    if !(ArrayInterface.fast_scalar_indexing(fu) && ArrayInterface.fast_scalar_indexing(uprev))
-        return mapreduce(
-            (fui, ui) -> _krylov_comp_ratio(fui, ui, γΔt, roundoff, T),
-            min, fu, uprev; init = typemax(T)
-        )
+    b = convert(T, real(SciMLBase.value(abs(γΔt) * norm(fu))))
+    isfinite(b) || return zero(T)
+    umin = if uprev isa Number
+        _krylov_min_state(uprev, T)
+    elseif !ArrayInterface.fast_scalar_indexing(uprev)
+        mapreduce(ui -> _krylov_min_state(ui, T), min, uprev; init = typemax(T))
+    else
+        m = typemax(T)
+        for ui in uprev
+            isfinite(ui) || return zero(T)
+            m = min(m, convert(T, real(SciMLBase.value(abs(ui)))))
+        end
+        m
     end
-    m = typemax(T)
-    for (fui, ui) in zip(fu, uprev)
-        m = min(m, _krylov_comp_ratio(fui, ui, γΔt, roundoff, T))
-    end
-    return m
+    umin < zero(T) && return zero(T)
+    iszero(b) && return typemax(T)
+    return convert(T, real(SciMLBase.value(roundoff * umin / b)))
 end
 
 """
@@ -537,9 +530,12 @@ runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is te
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
 and a vector `reltol` have no scalar to inherit and keep it.
 
-Near the root the solve may stop once every component residual is at its own roundoff level
-`roundoff * |uprev[i]| / |γΔt * fu[i]|`, capped at `1/10`, when `γΔt` is given, the
-residual is in state units, and `axes(fu) == axes(uprev)`. Otherwise `reltol` is left
+Near the root the solve may stop once the residual norm reaches the smallest component's
+roundoff level `roundoff * minimum(|uprev|) / (|γΔt| * ‖fu‖)`, capped at `1/10`, when `γΔt`
+is given, the residual is in state units, and `axes(fu) == axes(uprev)`. Because GMRES
+bounds the residual norm rather than each component independently, using `‖fu‖` (rather than
+`|fu[i]|`) prevents loosening the tolerance when a large component couples into one whose
+initial residual is zero or tiny. Otherwise `reltol` is left
 unchanged, because `fu` is scaled by `M / (γΔt)` and an unscaled `lintol / ‖fu‖` floor
 loosens Krylov prematurely on mass-matrix, DAE, and small-scale problems.
 An absolute tolerance would end the solve there with a zero step, and an unmoved iterate
@@ -1395,9 +1391,8 @@ function build_nlsolver(
             end
             # NonlinearSolve replaces a backend that cannot differentiate this problem.
             autodiff = use_w_reuse ?
-                NonlinearSolveBase.select_jacobian_autodiff(
-                    prob, something(nlalg.alg.autodiff, alg_autodiff(alg))
-                ) : nothing
+                NonlinearSolveBase.select_jacobian_autodiff(prob, nlalg.alg.autodiff) :
+                nothing
             nlcache = oop_stage_cache(
                 cache, prob, use_w_reuse ? J : nothing, W_ref,
                 use_w_reuse ? uf : nothing, est_linsolve, tstep, t, invγdt,
