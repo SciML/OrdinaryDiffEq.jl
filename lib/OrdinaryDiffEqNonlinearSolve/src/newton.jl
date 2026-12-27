@@ -237,17 +237,13 @@ function initialize!(
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
         if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
-            new_prob = if cache.W !== nothing
-                # W-reuse: re-point the inner jacobian at the resized W via the same mapping
-                # used at build time. Only array sizes change, so the jac's concrete type —
-                # and hence `cache.prob`'s concrete type — is preserved and `init` stays
-                # type-stable.
-                new_f = SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...)
-                SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
-            else
-                SciMLBase.remake(cache.prob; u0 = copy(z), p = nlp_params)
-            end
-            cache.prob = new_prob
+            # W-reuse: re-point the inner jacobian at the resized W via the same mapping
+            # used at build time. Only array sizes change, so the jac's concrete type —
+            # and hence `cache.prob`'s concrete type — is preserved and `init` stays
+            # type-stable.
+            new_f = cache.W !== nothing ?
+                SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...) : missing
+            cache.prob = SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
             rebuild_stage_solver!(cache, integrator)
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is

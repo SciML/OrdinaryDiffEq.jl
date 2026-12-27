@@ -568,16 +568,32 @@ end
 # The DAE kernel writes `du` at the stage into its second argument and the residual into its
 # sixth, the reverse of the ODE kernel's single output: `dustep` is scratch, and the residual
 # goes to the buffer the inner solver owns.
+@inline _is_numeric_scalar(::Type{T}) where {T} =
+    T <: Union{AbstractFloat, Complex, Integer, Rational}
+@inline _is_numeric_scalar(::Type{<:Dual{<:Any, V}}) where {V} = _is_numeric_scalar(V)
+@inline function _use_init_placeholder(z, invγdt)
+    iszero(invγdt) || return false
+    T = eltype(z)
+    return _is_numeric_scalar(T) ||
+        (hasmethod(one, Tuple{Type{T}}) && _is_numeric_scalar(typeof(one(T))))
+end
+
 function daenlf(resid, z, p)
     tmp, ustep, α, tstep, dustep, invγdt, _p, uprev, f = p
-    iszero(invγdt) && return copyto!(resid, z)
+    if iszero(invγdt)
+        _use_init_placeholder(z, invγdt) && return copyto!(resid, z)
+        invγdt = oneunit(invγdt)
+    end
     us, dus = dae_stage_buffers(ustep, dustep, resid)
     return _compute_rhs!(tmp, dus, us, α, tstep, resid, invγdt, _p, uprev, f, z)[1]
 end
 
 function odenlf(ztmp, z, p)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix = p
-    iszero(invγdt) && return copyto!(ztmp, z)
+    if iszero(invγdt)
+        _use_init_placeholder(z, invγdt) && return copyto!(ztmp, z)
+        invγdt = oneunit(invγdt)
+    end
 
     return _compute_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z, mass_matrix
@@ -1104,7 +1120,9 @@ end
 
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
 # that type and the operations of `_compute_rhs` give the type of the residual.
-function ode_placeholder(tmp, tstep, dt, mass_matrix, z)
+function ode_placeholder(
+        tmp, tstep, dt, mass_matrix, z, f = nothing, _p = nothing, ustep_T = typeof(z)
+    )
     Mz = if mass_matrix === I
         z
     else
@@ -1113,18 +1131,38 @@ function ode_placeholder(tmp, tstep, dt, mass_matrix, z)
             Base.promote_op(*, eltype(mass_matrix), eltype(z))
         isconcretetype(T) ? (zero(T) .* z .+ z) : z
     end
-    return dt * zero(tmp / oneunit(tstep)) - Mz
+    rate_zero = if f === nothing
+        zero(tmp / oneunit(tstep))
+    else
+        R = Base.promote_op(f, ustep_T, typeof(_p), typeof(tstep))
+        if isconcretetype(R) && hasmethod(zero, Tuple{Type{R}})
+            zero(R)
+        elseif isconcretetype(R) && R <: AbstractArray && isconcretetype(eltype(R))
+            map(_ -> zero(eltype(R)), tmp)
+        else
+            zero(tmp / oneunit(tstep))
+        end
+    end
+    return dt * rate_zero - Mz
 end
 
 function oopdaenlf(z, p)
     tmp, α, tstep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
-        # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it, or
-        # if the state does not convert to that type, as with a view.
-        du = (tmp + α * z) * invγdt
-        R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
-        isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)}) &&
-            return convert(R, z + zero(z))
+        if _use_init_placeholder(z, invγdt)
+            # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it,
+            # or if the state does not convert to that type, as with a view or rectangular residual.
+            du = (tmp + α * z) * invγdt
+            R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
+            if isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)})
+                ph = try
+                    convert(R, z + zero(z))
+                catch e
+                    e isa Union{DimensionMismatch, MethodError} ? nothing : rethrow()
+                end
+                ph === nothing || return ph
+            end
+        end
         invγdt = oneunit(invγdt)
     end
     return _compute_rhs(tmp, α, tstep, invγdt, _p, uprev, f, z)[1]
@@ -1132,7 +1170,14 @@ end
 
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix = p
-    iszero(invγdt) && return ode_placeholder(tmp, tstep, dt, mass_matrix, z) * oneunit(invγdt)
+    if iszero(invγdt)
+        if _use_init_placeholder(z, invγdt)
+            return ode_placeholder(
+                tmp, tstep, dt, mass_matrix, z, f, _p, typeof(tmp + γ * z)
+            ) * oneunit(invγdt)
+        end
+        invγdt = oneunit(invγdt)
+    end
     return _compute_rhs(
         tmp, γ, α, tstep, invγdt, method, _p, dt, f, z, mass_matrix
     )[1]

@@ -271,3 +271,55 @@ end
     @test sol_gmr.t[end] == 0.2
     @test sol_gmr.u[end] ≈ [0.510204081632653]
 end
+
+using SparseConnectivityTracer: TracerSparsityDetector
+
+struct DetectedSparseNewton <:
+    OrdinaryDiffEqNonlinearSolve.NonlinearSolveBase.AbstractNonlinearSolveAlgorithm end
+function SciMLBase.__init(prob::NonlinearProblem, ::DetectedSparseNewton; kwargs...)
+    residual = prob.f
+    f_sp = NonlinearFunction{false}(
+        (u, p) -> residual(u, p); sparsity = TracerSparsityDetector()
+    )
+    return init(
+        NonlinearProblem(f_sp, prob.u0, prob.p),
+        NewtonRaphson(autodiff = OrdinaryDiffEqNonlinearSolve.ADTypes.AutoForwardDiff());
+        kwargs...,
+    )
+end
+
+@testset "Mixed-precision Jacobian, sparsity tracer init, and rectangular DAE residual" begin
+    h = ldexp(1.0f0, -126)
+    prob_mp = ODEProblem((u, p, t) -> -ldexp(3.0, 126) .* u, [1.0f0], (0.0f0, h))
+    alg_mp = ImplicitEuler(;
+        predictor = Predictor.Trivial,
+        nlsolve = NonlinearSolveAlg(
+            NewtonRaphson(autodiff = OrdinaryDiffEqNonlinearSolve.ADTypes.AutoForwardDiff())
+        ),
+    )
+    sol_mp = solve(prob_mp, alg_mp; dt = h, adaptive = false)
+    @test sol_mp.retcode == SciMLBase.ReturnCode.Success
+    @test sol_mp.u[end] ≈ Float32[0.25]
+
+    A_sp = [-1.0 10.0; -10.0 -1.0]
+    prob_sp = ODEProblem((u, p, t) -> A_sp * u, [1.0, 0.0], (0.0, 0.2))
+    sol_sp = solve(
+        prob_sp, ImplicitEuler(nlsolve = NonlinearSolveAlg(DetectedSparseNewton()));
+        dt = 0.2, adaptive = false,
+    )
+    @test sol_sp.retcode == SciMLBase.ReturnCode.Success
+    @test sol_sp.u[end] ≈ [0.2205882353, -0.3676470588] atol = 1.0e-8
+
+    g_rect(du, u, p, t) = SVector(du[1] + u[1], 2 * (du[1] + u[1]))
+    prob_rect = DAEProblem{false}(
+        g_rect, [-1.0], [1.0], (0.0, 0.125); differential_vars = [true]
+    )
+    for ALG in (DImplicitEuler, DNordsieckBDF)
+        sol_r = solve(
+            prob_rect, ALG(nlsolve = NonlinearSolveAlg());
+            dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit(),
+        )
+        @test sol_r.retcode == SciMLBase.ReturnCode.Success
+        @test sol_r.u[end] ≈ [0.8888888888888888] atol = 1.0e-8
+    end
+end
