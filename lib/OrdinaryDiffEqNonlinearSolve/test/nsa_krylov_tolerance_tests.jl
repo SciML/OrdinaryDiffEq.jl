@@ -138,16 +138,17 @@ end
     @test sol.u[end][1:3] ≈ ref.u[end][1:3] rtol = 1.0e-7
 end
 
-@testset "per-component Krylov floor keeps Robertson accurate at tight tolerance" begin
-    function rober!(du, u, p, t)
-        du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
-        du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
-        du[3] = 3.0e7 * u[2]^2
-        du[4] = p[1] * u[1]
-        return nothing
-    end
+function rober_driven!(du, u, p, t)
+    du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
+    du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
+    du[3] = 3.0e7 * u[2]^2
+    du[4] = p[1] * u[1]
+    return nothing
+end
+
+@testset "Krylov roundoff floor keeps Robertson accurate at tight tolerance" begin
     for drive in (0.0, -4.0e-5)
-        rprob = ODEProblem(rober!, [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3), [drive])
+        rprob = ODEProblem(rober_driven!, [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3), [drive])
         ref = solve(
             rprob, FBDF();
             reltol = 1.0e-12, abstol = [1.0e-16, 1.0e-16, 1.0e-16, 1.0e-6]
@@ -181,8 +182,10 @@ end
     JLArrays.allowscalar(false)
     try
         fu_j = JLArray([0.0, 1.0e-12, 0.0])
-        u_j = JLArray([0.0, 1.0, 1.0e6])
-        @test _krylov_comp_tol(fu_j, u_j, 1.0, r, Float64) ≈ r / 1.0e-12
+        u_zero = JLArray([0.0, 1.0, 1.0e6])
+        u_pos = JLArray([1.0, 1.0, 1.0e6])
+        @test _krylov_comp_tol(fu_j, u_zero, 1.0, r, Float64) == 0.0
+        @test _krylov_comp_tol(fu_j, u_pos, 1.0, r, Float64) ≈ r / 1.0e-12
     finally
         JLArrays.allowscalar(true)
     end
@@ -205,16 +208,9 @@ end
     @test inner_lincache(mm_integ).reltol == 1.0e-6
 
     # Mass-matrix Robertson preserves tight-tolerance accuracy with Krylov.
-    function rober4!(du, u, p, t)
-        du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
-        du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
-        du[3] = 3.0e7 * u[2]^2
-        du[4] = p[1] * u[1]
-        return nothing
-    end
     for mm in (Diagonal(ones(4)), Diagonal([2.0, 1.0, 1.0, 1.0]))
         rprob = ODEProblem(
-            ODEFunction(rober4!; mass_matrix = mm), [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3), [0.0]
+            ODEFunction(rober_driven!; mass_matrix = mm), [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3), [0.0]
         )
         rref = solve(rprob, FBDF(); reltol = 1.0e-12, abstol = [1.0e-16, 1.0e-16, 1.0e-16, 1.0e-6])
         rsol = solve(
@@ -319,4 +315,28 @@ end
     sol2 = solve(prob2, salg; reltol = 1.0e-10, abstol = 1.0e-13)
     @test sol2.retcode == ReturnCode.Success
     @test abs(sol2.u[end][2] - ref2.u[end][2]) / abs(ref2.u[end][2]) < 1.0e-8
+end
+
+
+@testset "Krylov roundoff floor does not ignore coupled zero or tiny residual components" begin
+    ls = KrylovJL_GMRES()
+    inner = NewtonRaphson(linsolve = ls, autodiff = AutoForwardDiff())
+    alg = ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg(inner))
+    for iip in (false, true), eps2 in (0.0, 1.0e-15)
+        prob_c = if iip
+            ODEProblem{true}(
+                (du, u, p, t) -> (du[1] = 20.0; du[2] = 1.0e-3 * (u[1] - 1.0e16) + eps2; nothing),
+                [1.0e16, 1.0], (0.0, 1.0)
+            )
+        else
+            ODEProblem{false}(
+                (u, p, t) -> [20.0, 1.0e-3 * (u[1] - 1.0e16) + eps2],
+                [1.0e16, 1.0], (0.0, 1.0)
+            )
+        end
+        sol_c = solve!(init(prob_c, alg; adaptive = false, dt = 1.0))
+        @test sol_c.retcode == SciMLBase.ReturnCode.Success
+        @test sol_c.u[end][2] ≈ 1.02 atol = 1.0e-10
+        @test sol_c.stats.nnonliniter >= 2
+    end
 end
