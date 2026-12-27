@@ -151,6 +151,41 @@ end
     end
 end
 
+@testset "Tuple tolerances" begin
+    u0 = [1.0, 2.0]
+    expected = exp(-2) .* u0
+    inplace! = (du, u, p, t) -> (du .= -2 .* u; nothing)
+    outplace = (u, p, t) -> -2 .* u
+    alg = AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()))
+    for f in (outplace, inplace!), abstol in ((1.0e-8, 2.0e-8), [1.0e-8, 2.0e-8])
+        prob = ODEProblem(f, u0, (0.0, 1.0))
+        sol = solve(prob, alg; abstol, reltol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs, sol.u[end] .- expected) < 1.0e-6
+    end
+end
+
+@testset "Stiffness estimate for components at different scales" begin
+    function forced_decay!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = -p * (u[2] - sin(t))
+        return nothing
+    end
+    rate = 1.0e4
+    tfinal = 1.0
+    expected_fast = rate * (rate * sin(tfinal) - cos(tfinal) + exp(-rate * tfinal)) / (1 + rate^2)
+    alg = AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()); maxstiffstep = 2)
+    for magnitude in (1.0, 1.0e8)
+        prob = ODEProblem(forced_decay!, [magnitude, 0.0], (0.0, tfinal), rate)
+        sol = solve(prob, alg; dt = 1.0e-5, maxiters = 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == tfinal
+        @test 2 in sol.alg_choice
+        @test sol.u[end][1] ≈ magnitude * exp(-tfinal) rtol = 0.002
+        @test sol.u[end][2] ≈ expected_fast rtol = 0.002
+    end
+end
+
 @testset "Float16 stiffness estimate" begin
     k = Float16[1, 1]
     g = Float16[0.002, 0.002]
@@ -190,4 +225,26 @@ end
         expected = repeat(Float16[cos(θ) - 0.2sin(θ), sin(θ) + 0.2cos(θ)], n)
         @test maximum(abs, Float32.(sol.u[end]) .- Float32.(expected)) < 0.1
     end
+end
+
+@testset "Float16 stiffness estimate for large states" begin
+    u0 = fill(Float16(100), 128)
+    k = ones(Float16, 128)
+    g = fill(Float16(0.1), 128)
+    z = zeros(Float16, 128)
+    tol = Float16(0.001)
+    est = OrdinaryDiffEqCore.eigen_est_from_stages(
+        k, z, g, z, u0, u0, tol, tol, OrdinaryDiffEqCore.ODE_DEFAULT_NORM, 0.0f0
+    )
+    @test est ≈ 10 rtol = 0.001
+
+    tfinal = 0.5f0
+    prob = ODEProblem((u, p, t) -> -u, u0, (0.0f0, tfinal))
+    sol = solve(
+        prob, AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()));
+        dt = 0.01f0, abstol = tol, reltol = tol
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.stats.njacs == 0
+    @test maximum(abs, Float32.(sol.u[end]) .- 100exp(-tfinal)) < 0.5
 end

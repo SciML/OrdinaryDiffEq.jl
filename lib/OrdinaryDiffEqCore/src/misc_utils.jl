@@ -66,9 +66,10 @@ error-control scale `abstol[i] + reltol[i] * max(|uprev[i]|, |u[i]|)`. The weigh
 components with different magnitudes comparable while avoiding the large quotients caused
 by dividing componentwise by a comparatively small stage difference.
 
-`abstol` and `reltol` may be scalars, arrays indexed like the state, or arrays that
-broadcast against it (for example one absolute tolerance per row of a matrix state),
-matching the tolerance convention of `calculate_residuals`.
+`abstol` and `reltol` may be scalars, arrays indexed like the state, or values that
+broadcast against it, such as a tuple for a vector state or one tolerance per row
+of a matrix state. The weights use the scalar `internalnorm` of each component,
+matching `calculate_residuals`.
 """
 function eigen_est_from_stages(
         k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
@@ -76,9 +77,9 @@ function eigen_est_from_stages(
     if k isa AbstractArray && isempty(k)
         return zero(internalnorm(inv(oneunit(t)), t))
     end
-    num = _eigen_est_sumabs2(k, kprev, uprev, u, abstol, reltol, internalnorm, t)
-    den = _eigen_est_sumabs2(g, gprev, uprev, u, abstol, reltol, internalnorm, t)
-    return internalnorm(_eigen_est_sqrt_ratio(num, den), t)
+    kscale, kssq = _eigen_est_norm_parts(k, kprev, uprev, u, abstol, reltol, internalnorm, t)
+    gscale, gssq = _eigen_est_norm_parts(g, gprev, uprev, u, abstol, reltol, internalnorm, t)
+    return internalnorm((kscale / gscale) * sqrt(kssq / gssq), t)
 end
 
 function eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
@@ -89,67 +90,59 @@ function eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
     )
 end
 
-@inline _eigen_est_sqrt_ratio(num, den) = sqrt(num) / sqrt(den)
-
-# Low-precision floats are widened before the weighted difference is formed, so a
-# representable quotient or square cannot overflow the state's element type.
 @inline _eigen_est_wide(x) = x
 @inline _eigen_est_wide(x::Float16) = Float32(x)
 @inline _eigen_est_wide(x::Complex{Float16}) = Complex{Float32}(x)
 
-@inline function _eigen_est_scale(abstol, reltol, norm_u)
-    return _eigen_est_wide(abstol) + _eigen_est_wide(norm_u) * _eigen_est_wide(reltol)
-end
-
-@inline function _eigen_est_weighted_diff(x, xprev, abstol, reltol, norm_u)
-    return (_eigen_est_wide(x) - _eigen_est_wide(xprev)) /
-        _eigen_est_scale(abstol, reltol, norm_u)
-end
-
-@inline function _eigen_est_weighted_abs2(
+@inline function _eigen_est_weighted_diff(
         x, xprev, u0, u1, abstol, reltol, internalnorm, t
     )
-    norm_u = max(internalnorm(u0, t), internalnorm(u1, t))
-    return abs2(_eigen_est_weighted_diff(x, xprev, abstol, reltol, norm_u))
+    return calculate_residuals(
+        _eigen_est_wide(x) - _eigen_est_wide(xprev),
+        _eigen_est_wide(u0), _eigen_est_wide(u1),
+        _eigen_est_wide(abstol), _eigen_est_wide(reltol), internalnorm, t
+    )
 end
 
 # Scaled sum of squares (LAPACK `lassq`): `(scale, ssq)` represents the running
-# sum as `scale^2 * ssq`, so neither the squares nor their sum overflow or
-# underflow before the final reconstruction.
+# sum as `scale^2 * ssq` without forming the square of the scale.
 @inline function _eigen_est_lassq(scale, ssq, x)
     ax = abs(x)
-    if scale < ax
-        return ax, one(ssq) + ssq * abs2(scale / ax)
-    elseif iszero(scale)
+    if iszero(ax)
         return scale, ssq
+    elseif iszero(scale)
+        return ax, ssq
+    elseif scale < ax
+        return ax, one(ssq) + ssq * abs2(scale / ax)
     end
     return scale, ssq + abs2(ax / scale)
 end
 
-@inline _eigen_est_lassq_value(scale, ssq) = abs2(scale) * ssq
-
 @inline _eigen_tol_at(a::Number, i) = a
 @inline _eigen_tol_at(a::AbstractArray, i) = a[i]
 
-@inline _eigen_tol_indexed(a, x) = true
-@inline _eigen_tol_indexed(a::AbstractArray, x) = eachindex(a) == eachindex(x)
+@inline _eigen_tol_indexed(a, x) = false
+@inline _eigen_tol_indexed(a::Number, x) = true
+@inline function _eigen_tol_indexed(a::AbstractArray, x)
+    return ArrayInterface.fast_scalar_indexing(a) && axes(a) == axes(x)
+end
 
-function _eigen_est_sumabs2(
+function _eigen_est_norm_parts(
         x::Number, xprev::Number, u0::Number, u1::Number,
         abstol::Number, reltol::Number, internalnorm, t
     )
-    return _eigen_est_weighted_abs2(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+    w = abs(_eigen_est_weighted_diff(x, xprev, u0, u1, abstol, reltol, internalnorm, t))
+    return w, one(w)
 end
 
-function _eigen_est_sumabs2(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+function _eigen_est_norm_parts(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
     if _eigen_est_indexed(x, xprev, u0, u1, abstol, reltol)
-        return _eigen_est_sumabs2_loop(
+        return _eigen_est_norm_parts_loop(
             x, xprev, u0, u1, abstol, reltol, internalnorm, t
         )
     end
-    return _eigen_est_sumabs2_broadcast(
-        x, xprev, u0, u1, abstol, reltol, internalnorm, t
-    )
+    w = _eigen_est_weighted_diff.(x, xprev, u0, u1, abstol, reltol, Ref(internalnorm), Ref(t))
+    return _eigen_est_norm_parts_broadcast(w)
 end
 
 @inline function _eigen_est_indexed(x, xprev, u0, u1, abstol, reltol)
@@ -158,43 +151,33 @@ end
         ArrayInterface.fast_scalar_indexing(xprev) &&
         ArrayInterface.fast_scalar_indexing(u0) &&
         ArrayInterface.fast_scalar_indexing(u1) &&
-        (abstol isa Number || ArrayInterface.fast_scalar_indexing(abstol)) &&
-        (reltol isa Number || ArrayInterface.fast_scalar_indexing(reltol)) &&
         _eigen_tol_indexed(abstol, x) &&
         _eigen_tol_indexed(reltol, x)
 end
 
-function _eigen_est_sumabs2_loop(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
+function _eigen_est_norm_parts_loop(x, xprev, u0, u1, abstol, reltol, internalnorm, t)
     idxs = eachindex(x, xprev, u0, u1)
-    norm_u = max(internalnorm(u0, t), internalnorm(u1, t))
     i0 = first(idxs)
     w0 = _eigen_est_weighted_diff(
-        x[i0], xprev[i0], _eigen_tol_at(abstol, i0), _eigen_tol_at(reltol, i0), norm_u
+        x[i0], xprev[i0], u0[i0], u1[i0],
+        _eigen_tol_at(abstol, i0), _eigen_tol_at(reltol, i0), internalnorm, t
     )
     scale = zero(abs(w0))
-    ssq = one(abs2(w0))
+    ssq = one(scale)
     @inbounds for i in idxs
         w = _eigen_est_weighted_diff(
-            x[i], xprev[i], _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), norm_u
+            x[i], xprev[i], u0[i], u1[i],
+            _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), internalnorm, t
         )
         scale, ssq = _eigen_est_lassq(scale, ssq, w)
     end
-    return _eigen_est_lassq_value(scale, ssq)
+    return scale, ssq
 end
 
-function _eigen_est_sumabs2_broadcast(
-        x, xprev, u0, u1, abstol, reltol, internalnorm, t
-    )
-    norm_u = max(internalnorm(u0, t), internalnorm(u1, t))
-    scale = _eigen_est_wide.(abstol) .+ _eigen_est_wide(norm_u) .* _eigen_est_wide.(reltol)
-    w = (_eigen_est_wide.(x) .- _eigen_est_wide.(xprev)) ./ scale
-    return _eigen_est_scaled_sumabs2(w)
-end
-
-function _eigen_est_scaled_sumabs2(w)
+function _eigen_est_norm_parts_broadcast(w)
     scale = mapreduce(abs, max, w)
-    iszero(scale) && return zero(abs2(scale))
-    return abs2(scale) * mapreduce(abs2, +, w ./ scale)
+    iszero(scale) && return scale, one(scale)
+    return scale, mapreduce(abs2, +, w ./ scale)
 end
 
 """
