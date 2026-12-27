@@ -15,7 +15,7 @@ end
     # First-stage coefficient for the 50-stage IRKC tableau.
     ω = 1 + 2 / (13 * 50^2)
     θ = 50 * acosh(ω)
-    γ = (ω^2 - 1) / (ω * (50 * (ω^2 - 1) / tanh(θ) - ω))
+    γ = (ω^2 - 1) / (ω * (50 * sqrt(ω^2 - 1) / tanh(θ) - ω))
     dt = 0.01
     next_dt = 1.05 * dt
     tol = 1.0e-3
