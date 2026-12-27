@@ -599,7 +599,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
             integrator.tdir * (nlsolver.cache.tstep - integrator.tprev) <= zero(integrator.t)
         new_jac = !isconstant(J) ||
             (isfirststage(nlsolver) && (integrator.derivative_discontinuity || switched))
-        return new_jac, iγdt != W_iγdt || new_jac
+        return new_jac, iγdt != W_iγdt || new_jac || !isconstant(integrator.f.mass_matrix)
     end
     !integrator.opts.adaptive && return true, true # Not adaptive will always refactorize
     errorfail = OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))

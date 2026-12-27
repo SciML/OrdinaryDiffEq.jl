@@ -312,3 +312,13 @@ end
         @test sol_s.u[end] ≈ expected atol = 1.0e-12
     end
 end
+
+
+@testset "real-to-complex widening analytic Jacobian" begin
+    a(t) = iszero(t) ? -2.0 : -2.0 + t * im
+    f_c = ODEFunction((u, p, t) -> a(t) * u; jac = (u, p, t) -> a(t))
+    alg_c = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))
+    sol_c = solve(ODEProblem(f_c, 1.0 + 0im, (0.0, 0.2)), alg_c; dt = 0.1, adaptive = false)
+    @test SciMLBase.successful_retcode(sol_c)
+    @test sol_c.u[end] ≈ 0.6941069710727955 + 0.017355084705251173im atol = 1.0e-6
+end
