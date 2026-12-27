@@ -4,7 +4,7 @@ using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using LineSearch: BackTracking
 using LinearSolve: KrylovJL_GMRES
-using ADTypes, JLArrays, LinearAlgebra, SciMLBase, StaticArrays
+using ADTypes, JLArrays, LinearAlgebra, SciMLBase, SparseArrays, StaticArrays
 using Test
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
@@ -410,4 +410,198 @@ end
         displacement = (iip ? only(sol.u[end]) : sol.u[end]) - z
         @test !SciMLBase.successful_retcode(sol) || lower <= displacement <= upper
     end
+end
+
+@testset "roundoff check rejects tolerance violations, coupled non-roots, and handles matrix states" begin
+    # 1. Scalar residual below 8*eps*|z| but above user tolerance must not be accepted.
+    z_sc = 1.0f4
+    f_sc(u, p, t) = u + (2.0f0^-8 + 2.0f0^-9 * (tanh(1.0f6 * (u - z_sc)) - (u - z_sc)))
+    sol_sc = solve(
+        ODEProblem(f_sc, 0.0f0, (0.0f0, 1.0f0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> z_sc,
+            )
+        );
+        dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
+    )
+    @test sol_sc.retcode == ReturnCode.ConvergenceFailure
+
+    # 2. Coupled Float32 system where individual rows cross zero without a common root.
+    function f_cp(u, p, t)
+        x, y = u[1] - z_sc, u[2] - z_sc
+        r1 = 0.125f0 + 1.0f6 * x
+        r2 = 0.25f0 + 1.0f6 * x + 0.03125f0 * (tanh(1.0f6 * y) - y)
+        return u + SVector(r1, r2)
+    end
+    sol_cp = solve(
+        ODEProblem(f_cp, SVector(0.0f0, 0.0f0), (0.0f0, 1.0f0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> SVector(z_sc, z_sc),
+            )
+        );
+        dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
+    )
+    @test sol_cp.retcode == ReturnCode.ConvergenceFailure
+
+    # 3. In-place matrix-valued state preserves axes in the roundoff probe.
+    f_mat!(du, u, p, t) = (du .= 1.0 + 1.0e-10 .- 1.0e8 .* (u .- 1.0); nothing)
+    function jac_mat!(J, u, p, t)
+        J .= 0
+        J[diagind(J)] .= -1.0e8
+        return nothing
+    end
+    sol_mat = solve(
+        ODEProblem(ODEFunction(f_mat!; jac = jac_mat!), zeros(2, 3), (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson();
+                predictor = (z, u, p, t, dt) -> (z .= 1; nothing),
+            )
+        );
+        dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 1.0e-9,
+    )
+    @test sol_mat.retcode == ReturnCode.Success
+    @test sol_mat.u[end] ≈ ones(2, 3) atol = 1.0e-9
+end
+
+@testset "Roundoff probe catches DomainError and rejects inconsistent coupled residual" begin
+    function domain_rhs(u, p, t)
+        val = hasproperty(u, :value) ? u.value : u
+        val > 1 && throw(DomainError(val, "outside stage domain"))
+        return u > 0.75 ? 1 + 2.0^-26 - 2.0^30 * (u - 1) : zero(u)
+    end
+    domain_predictor(u, p, t, dt) = dt == 1 ? 1.0 : 0.0
+    sol_dom = solve(
+        ODEProblem(domain_rhs, 0.0, (0.0, 1.0)),
+        ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff()); predictor = domain_predictor
+            ),
+        );
+        dt = 1.0,
+    )
+    @test sol_dom.retcode == ReturnCode.Success
+    @test sol_dom.t[end] == 1.0
+    @test sol_dom.u[end] == 0.0
+
+    function coupled_inconsistent(u, p, t)
+        x, y = u .- 1
+        r = 0.125 + 1.0e16 * x
+        return u + [r, r + 1.0e-7 + 1.0e-8 * tanh(1.0e18 * y)]
+    end
+    sol_incons = solve(
+        ODEProblem(coupled_inconsistent, zeros(2), (0.0, 1.0)),
+        ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> ones(2),
+            ),
+        );
+        dt = 1.0, adaptive = false, reltol = 1.0e-8, abstol = 1.0e-10,
+    )
+    @test sol_incons.retcode == ReturnCode.ConvergenceFailure
+end
+
+@testset "Coupled roundoff probe handles structured Jacobian prototypes" begin
+    f!(du, u, p, t) = (du .= 1.0 + 1.0e-10 .- 1.0e8 .* (u .- 1.0); nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -1.0e8; J[2, 2] = -1.0e8; nothing)
+    for proto in (
+            Diagonal(ones(2)),
+            SymTridiagonal(ones(2), zeros(1)),
+            sparse(Diagonal(ones(2))),
+        )
+        nl = NonlinearSolveAlg(
+            NewtonRaphson(); predictor = (out, u, p, t, dt) -> (out .= 1; nothing)
+        )
+        sol = solve(
+            ODEProblem(ODEFunction(f!; jac = jac!, jac_prototype = proto), zeros(2), (0.0, 1.0)),
+            ImplicitEuler(nlsolve = nl);
+            dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 1.0e-9,
+        )
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    function no_common_root(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(4 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    no_common_root!(du, u, p, t) = (du .= no_common_root(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(iip ? no_common_root! : no_common_root, [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function subulp_nonroot(u, p, t)
+        x = (u[1] - 1.0) * 2.0^50
+        y = (u[2] - 1.0) * 2.0^50
+        return t .* ((u .- 1.0) .+ [0.5 + x, 0.01 + 0.005 * tanh(400 * y)])
+    end
+    subulp_nonroot!(du, u, p, t) = (du .= subulp_nonroot(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(
+            iip ? subulp_nonroot! : subulp_nonroot, [1.0, 1.0], (0.0, 1.0)
+        )
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function steep_coupled(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled!(du, u, p, t) = (du .= steep_coupled(u, p, t); nothing)
+    function steep_coupled_subulp(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 0.1 + x
+        gap = 0.01 + 0.005 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled_subulp!(du, u, p, t) = (du .= steep_coupled_subulp(u, p, t); nothing)
+    for fn in ((steep_coupled, steep_coupled!), (steep_coupled_subulp, steep_coupled_subulp!)),
+            iip in (false, true)
+        prob = ODEProblem{iip}(iip ? fn[2] : fn[1], [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function argerror_rhs(u, p, t)
+        u < 1 && throw(ArgumentError("u must be >= 1"))
+        q = 2.0^57 * (u - 1)
+        return t > 0.9 ? 1 + q / (1 + q * q) : 1.0
+    end
+    sol_ae = solve(
+        ODEProblem(argerror_rhs, 1.0, (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion()));
+        dt = 1.0, adaptive = true,
+    )
+    @test sol_ae.retcode == ReturnCode.Success
+    @test sol_ae.t[end] == 1.0
+    @test sol_ae.u[end] ≈ 2.0
 end
