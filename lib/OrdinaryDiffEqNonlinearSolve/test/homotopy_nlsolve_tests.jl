@@ -213,3 +213,26 @@ end
     @test det_iip.calls >= 2
     @test sol_iip.u[end] ≈ ref_u
 end
+
+@testset "resize! before first sparse homotopy stage preserves rebuild flag" begin
+    mutable struct _HomotopyResizeCountingDiagonal <: ADTypes.AbstractSparsityDetector
+        calls::Int
+    end
+    function ADTypes.jacobian_sparsity(f!, y, z, d::_HomotopyResizeCountingDiagonal)
+        d.calls += 1
+        return sparse(Diagonal(trues(length(z))))
+    end
+    det = _HomotopyResizeCountingDiagonal(0)
+    inner = _HomotopyDetectedNewton(det)
+    alg = ImplicitEuler(nlsolve = HomotopyNonlinearSolveAlg(HomotopySweep(; inner)))
+    integ = init(
+        ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 0.25)),
+        alg; dt = 0.125, adaptive = false
+    )
+    resize!(integ, 2)
+    integ.u[2] = integ.uprev[2] = 2.0
+    sol = solve!(integ)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test !isnothing(integ.cache.nlsolver.cache.continuation_cache)
+    @test det.calls == 2
+end

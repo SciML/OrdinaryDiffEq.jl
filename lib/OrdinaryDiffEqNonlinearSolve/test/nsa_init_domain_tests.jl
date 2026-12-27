@@ -375,7 +375,7 @@ end
         iip = SciMLBase.isinplace(prob)
         nf = NonlinearFunction{iip}(prob.f.f; sparsity = alg.detector)
         ad = iip ? ADTypes.AutoFiniteDiff() : ADTypes.AutoForwardDiff()
-        return init(
+        return SciMLBase.__init(
             NonlinearProblem(nf, prob.u0, prob.p),
             NewtonRaphson(autodiff = ad); kwargs...
         )
@@ -398,6 +398,16 @@ end
     )
     @test sol_iip.retcode == SciMLBase.ReturnCode.Success
     @test sol_iip.u[end] ≈ ref_u
+
+    poly = NonlinearSolveBase.NonlinearSolvePolyAlgorithm(
+        (_InitDetectedNewton(_InitFiniteProbe()), _InitDetectedNewton(_InitFiniteProbe()))
+    )
+    sol_poly = solve(
+        prob_oop, ImplicitEuler(nlsolve = NonlinearSolveAlg(poly));
+        dt = 0.2, adaptive = false
+    )
+    @test sol_poly.retcode == SciMLBase.ReturnCode.Success
+    @test sol_poly.u[end] ≈ ref_u
 end
 
 @testset "OOP fallback preserves first-stage Jacobian stats" begin

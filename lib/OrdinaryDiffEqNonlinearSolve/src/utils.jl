@@ -1025,7 +1025,7 @@ function build_nlsolver(
                 dz,
                 est_linsolve,
                 zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition,
-                postcondition, inner_alg, false
+                postcondition, inner_alg, false, used_placeholder
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1134,6 +1134,16 @@ end
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
 # that type and the operations of `_compute_rhs` give the type of the residual. Return `nothing`
 # when the rate type cannot be inferred concretely, so the caller evaluates the real residual.
+@inline function _has_ode_placeholder(
+        f::F, _p::P, ::Type{UT}, ::Type{TT}
+    ) where {F, P, UT, TT}
+    R = Base.promote_op(f, UT, P, TT)
+    return isconcretetype(R) && (
+        R <: AbstractArray && !(R <: StaticArray) ? isconcretetype(eltype(R)) :
+            hasmethod(zero, Tuple{Type{R}})
+    )
+end
+
 function ode_placeholder(
         tmp, tstep, dt, mass_matrix, z, f::F, _p::P, ::Type{UT}
     ) where {F, P, UT}
@@ -1184,6 +1194,9 @@ function _needs_stage_rebuild(cache)
     if hasproperty(cache, :inner_cache) && cache.inner_cache !== nothing
         return _needs_stage_rebuild(cache.inner_cache)
     end
+    if hasproperty(cache, :caches) && cache.caches isa Union{Tuple, AbstractVector}
+        return any(_needs_stage_rebuild, cache.caches)
+    end
     return false
 end
 
@@ -1202,9 +1215,10 @@ end
 function _nl_stage_cache(
         ustep, tstep, k, atmp, invγdt, prob, cache, J, W, uf, jac_config, du1,
         weight, dz, est_linsolve, W_γdt, new_W, J_t, stalled, fnorm_prev,
-        precondition, postcondition, inner_alg, needs_rebuild::Bool
+        precondition, postcondition, inner_alg, needs_rebuild::Bool,
+        used_placeholder::Bool = false
     )
-    if _needs_stage_rebuild(cache)
+    if used_placeholder && _needs_stage_rebuild(cache)
         return NonlinearSolveCache{
             typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt), typeof(prob), Any,
             typeof(J), typeof(W), typeof(uf), typeof(jac_config), typeof(du1),
@@ -1264,13 +1278,13 @@ end
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
         cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg,
-        needs_rebuild::Bool = false
+        needs_rebuild::Bool = false, used_placeholder::Bool = false
     )
     return _nl_stage_cache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
-        postcondition, inner_alg, needs_rebuild
+        postcondition, inner_alg, needs_rebuild, used_placeholder
     )
 end
 
@@ -1401,16 +1415,13 @@ function build_nlsolver(
             elseif isdae
                 oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) !== nothing
             else
-                ode_placeholder(
-                    tmp, tstep, dt, get_mass_matrix(f), ztmp, nf, p,
-                    _ustep_type(tmp, γ, ztmp)
-                ) !== nothing
+                _has_ode_placeholder(nf, p, _ustep_type(tmp, γ, ztmp), typeof(tstep))
             end
             used_placeholder && _zero_init_stats!(cache)
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition,
-                inner_alg, dae_needs_rebuild
+                inner_alg, dae_needs_rebuild, used_placeholder
             )
         else
             # Build separated DAE Jacobian cache if applicable

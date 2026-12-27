@@ -1,3 +1,4 @@
+using SparseConnectivityTracer: TracerSparsityDetector
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: NewtonRaphson, TrustRegion
@@ -153,4 +154,32 @@ end
         step!(integ)
         @test integ.stats.njacs == calls[] > 0
     end
+end
+
+@testset "nlstep_data with sparsity detector keeps inner cache" begin
+    mutable struct _NLStepSparseStage
+        dt::Float64
+        gamma::Float64
+        c::Float64
+        tmp::Vector{Float64}
+    end
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    stage!(r, z, p) = (@. r = -p.dt * (p.tmp + p.gamma * z) - z; nothing)
+    setgamma(pr, q) = ((pr.p.dt, pr.p.gamma, _, pr.p.c) = q; nothing)
+    setinner(pr, tmp) = (pr.p.tmp .= tmp; nothing)
+    sp = NonlinearProblem(
+        NonlinearFunction{true}(stage!; sparsity = TracerSparsityDetector()),
+        zeros(1), _NLStepSparseStage(1.0, 1.0, 0.0, zeros(1))
+    )
+    data = SciMLBase.ODENLStepData(
+        sp, 1:1, setgamma, (pr, tmp) -> nothing, setinner, (z, s) -> (z .= s.u)
+    )
+    prob = ODEProblem(ODEFunction(rhs!; nlstep_data = data), [1.0], (0.0, 0.125))
+    sol = solve(
+        prob,
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+        dt = 0.125, adaptive = false
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] ≈ [0.8888888888888888]
 end

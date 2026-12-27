@@ -200,6 +200,6 @@ function Base.resize!(
     )
     nlcache.ustep === nothing || resize!(nlcache.ustep, i)
     nlcache.k === nothing || resize!(nlcache.k, i)
-    nlcache.needs_rebuild = nlcache.continuation_cache !== nothing
+    nlcache.needs_rebuild |= nlcache.continuation_cache !== nothing
     return nothing
 end
