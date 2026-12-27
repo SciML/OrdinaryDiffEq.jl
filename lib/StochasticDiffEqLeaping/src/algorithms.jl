@@ -158,11 +158,12 @@ sol = solve(jprob, ImplicitTauLeaping(); dt = 0.1)
 """
 struct ImplicitTauLeaping{N} <: StochasticDiffEqJumpAdaptiveAlgorithm
     nlsolve::N
-    function ImplicitTauLeaping(nlsolve::N) where {N}
+    function ImplicitTauLeaping{N}(nlsolve::N) where {N}
         _check_tau_leaping_nlsolve(ImplicitTauLeaping, nlsolve)
         return new{N}(nlsolve)
     end
 end
+ImplicitTauLeaping(nlsolve::N) where {N} = ImplicitTauLeaping{N}(nlsolve)
 function ImplicitTauLeaping(; nlsolve = NLFunctional())
     return ImplicitTauLeaping(nlsolve)
 end
@@ -235,10 +236,13 @@ and system size V → ∞, which is higher order than both Euler and midpoint me
 struct ThetaTrapezoidalTauLeaping{T, N} <: StochasticDiffEqJumpAdaptiveAlgorithm
     theta::T
     nlsolve::N
-    function ThetaTrapezoidalTauLeaping(theta::T, nlsolve::N) where {T, N}
+    function ThetaTrapezoidalTauLeaping{T, N}(theta::T, nlsolve::N) where {T, N}
         _check_tau_leaping_nlsolve(ThetaTrapezoidalTauLeaping, nlsolve)
         return new{T, N}(theta, nlsolve)
     end
+end
+function ThetaTrapezoidalTauLeaping(theta::T, nlsolve::N) where {T, N}
+    return ThetaTrapezoidalTauLeaping{T, N}(theta, nlsolve)
 end
 function ThetaTrapezoidalTauLeaping(; theta = 0.5, nlsolve = NLFunctional())
     return ThetaTrapezoidalTauLeaping(theta, nlsolve)
