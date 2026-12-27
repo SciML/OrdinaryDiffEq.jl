@@ -47,7 +47,8 @@ using Test
         return u[2]
     end
     function affect!(integrator)
-        return integrator.u[2] = 0.0
+        integrator.u[2] = 0.0
+        return
     end
     cb = ContinuousCallback(condition, affect!)
 

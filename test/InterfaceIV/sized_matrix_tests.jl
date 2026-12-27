@@ -2,7 +2,8 @@ using OrdinaryDiffEq, StaticArrays, Test
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
 
 function dudt!(du, σ, p, t)
-    return du .= -σ
+    du .= -σ
+    return
 end
 
 η0 = 1

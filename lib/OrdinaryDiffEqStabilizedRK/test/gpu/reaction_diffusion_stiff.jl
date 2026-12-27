@@ -48,7 +48,8 @@ function f(du, u, p, t)
     @. DA = D * (MyA + AMx)
     @. dA = DA + α₁ - β₁ * A - r₁ * A * B + r₂ * C
     @. dB = α₂ - β₂ * B - r₁ * A * B + r₂ * C
-    return @. dC = α₃ - β₃ * C + r₁ * A * B - r₂ * C
+    @. dC = α₃ - β₃ * C + r₁ * A * B - r₂ * C
+    return
 end
 
 # Solve the ODE
@@ -90,13 +91,15 @@ function gf(du, u, p, t)
     @. gDA = D * (gMyA + gAMx)
     @. dA = gDA + gα₁ - β₁ * A - r₁ * A * B + r₂ * C
     @. dB = α₂ - β₂ * B - r₁ * A * B + r₂ * C
-    return @. dC = α₃ - β₃ * C + r₁ * A * B - r₂ * C
+    @. dC = α₃ - β₃ * C + r₁ * A * B - r₂ * C
+    return
 end
 
 prob2 = ODEProblem(gf, gu0, (0.0f0, 100.0f0))
 CUDA.allowscalar(false)
 sol = solve(prob2, BS3(), save_everystep = false, save_start = false)
 sol = solve(prob2, ROCK2(), save_everystep = false, save_start = false)
+@test sol.t[end] == 100.0
 sol = solve(prob2, RKC(), save_everystep = false, save_start = false)
 sol = solve(prob2, TSRKC2(), save_everystep = false, save_start = false)
 @test sol.t[end] == 100.0

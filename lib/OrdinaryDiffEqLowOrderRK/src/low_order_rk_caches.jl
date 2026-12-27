@@ -1,10 +1,10 @@
-@cache struct EulerCache{uType, rateType, Thread} <: OrdinaryDiffEqMutableCache
+@cache struct EulerCache{uType, rateType} <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
     tmp::uType
     k::rateType
     fsalfirst::rateType
-    thread::Thread
+    thread::Union{Serial, Threaded}
 end
 
 @cache struct SplitEulerCache{uType, rateType} <: OrdinaryDiffEqMutableCache
@@ -42,7 +42,8 @@ function alg_cache(
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     return EulerCache(
-        u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype), alg.thread
+        u, uprev, zero(u), zero(rate_prototype), zero(rate_prototype),
+        u isa AbstractArray && ndims(u) == 0 ? Serial() : alg.thread
     )
 end
 

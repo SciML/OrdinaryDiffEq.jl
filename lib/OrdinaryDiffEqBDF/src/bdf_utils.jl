@@ -148,11 +148,9 @@ const γₖ = ntuple(k -> sum(Int64(1) // j for j in 1:k), 6)
     end
 end
 
-function error_constant(integrator, alg::QNDF, k)
-    (; γₖ) = integrator.cache
-    κ = alg.kappa[k]
-    return κ * γₖ[k] + inv(k + 1)
-end
+error_constant(integrator, alg::QNDF, k) = qndf_error_constant(alg, integrator.cache.γₖ, k)
+
+qndf_error_constant(alg::QNDF, γₖ, k) = alg.kappa[k] * γₖ[k] + inv(k + 1)
 
 #This code refers to https://epubs.siam.org/doi/abs/10.1137/S0036144596322507
 #Compute all derivatives through k of the polynomials of k+1 points
@@ -278,11 +276,11 @@ end
 ####################################################################
 
 const _CHEB_NODES = ntuple(
-    n -> ntuple(j -> (1 + cospi((2j - 1) / (2n))) / 2, n), 6
+    n -> ntuple(j -> j <= n ? (1 + cospi((2j - 1) / (2n))) / 2 : 0.0, 6), 6
 )
 
 const _BARY_WEIGHTS = ntuple(
-    n -> ntuple(j -> (-1)^(j - 1) * sinpi((2j - 1) / (2n)), n), 6
+    n -> ntuple(j -> j <= n ? (-1)^(j - 1) * sinpi((2j - 1) / (2n)) : 0.0, 6), 6
 )
 
 # Evaluate Lagrange basis L_j(xi) for *actual* (variable) theta nodes.

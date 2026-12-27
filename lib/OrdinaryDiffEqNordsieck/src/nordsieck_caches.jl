@@ -1,5 +1,5 @@
 # TODO: Optimize cache size
-mutable struct AN5ConstantCache{zType, lType, dtsType, dType, tsit5Type} <:
+mutable struct AN5ConstantCache{zType, lType, dtType, dType, tsit5Type} <:
     OrdinaryDiffEqConstantCache
     # `z` is the Nordsieck vector
     z::zType
@@ -11,7 +11,8 @@ mutable struct AN5ConstantCache{zType, lType, dtsType, dType, tsit5Type} <:
     c_LTE::lType
     c_conv::lType
     # `dts` stores `dt`s
-    dts::dtsType
+    dts::Vector{dtType}
+    oldest_dt::dtType
     # `Δ` is the difference between the predictor `uₙ₀` and `uₙ`
     Δ::dType
     # `Tsit5` for the first step
@@ -33,11 +34,11 @@ function alg_cache(
     c_LTE = c_conv = zero(tTypeNoUnits)
     dts = fill(zero(dt), 6)
     tsit5tab = Tsit5ConstantCache()
-    return AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, Δ, tsit5tab, 1)
+    return AN5ConstantCache(z, l, m, c_LTE, c_conv, dts, zero(dt), Δ, tsit5tab, 1)
 end
 
 @cache mutable struct AN5Cache{
-        uType, uNoUnitsType, rateType, zType, lType, dtsType, tsit5Type,
+        uType, uNoUnitsType, rateType, zType, lType, dtType, tsit5Type,
     } <: OrdinaryDiffEqMutableCache
     u::uType
     uprev::uType
@@ -57,7 +58,8 @@ end
     c_LTE::lType
     c_conv::lType
     # `dts` stores `dt`s
-    dts::dtsType
+    dts::Vector{dtType}
+    oldest_dt::dtType
     # `Tsit5` for the first step
     tsit5cache::tsit5Type
     order::Int
@@ -105,7 +107,7 @@ function alg_cache(
 
     return AN5Cache(
         u, uprev, tmp, Δ, atmp, fsalfirst, ratetmp,
-        z, l, m, c_LTE, c_conv, dts,
+        z, l, m, c_LTE, c_conv, dts, zero(dt),
         tsit5cache, 1, false
     )
 end

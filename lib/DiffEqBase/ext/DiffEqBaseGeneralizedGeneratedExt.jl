@@ -1,7 +1,7 @@
 module DiffEqBaseGeneralizedGeneratedExt
 
-using DiffEqBase
-using GeneralizedGenerated
+import SciMLBase
+import GeneralizedGenerated
 
 function SciMLBase.numargs(::GeneralizedGenerated.RuntimeFn{Args}) where {Args}
     return GeneralizedGenerated.from_type(Args) |> length

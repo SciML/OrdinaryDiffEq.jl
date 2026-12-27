@@ -15,18 +15,17 @@ using Test
 
     # Solvers confirmed allocation-free in `perform_step!`. Any regression
     # here fails the test loud.
-    # AllocCheck reports broadcast-alias sites for ABM32 outside Julia 1.12 bounds=auto.
-    abm32_alloc_free = VERSION >= v"1.12" && Base.JLOptions().check_bounds == 0
-    ab_solvers_alloc_free = abm32_alloc_free ? [AB3(), ABM32()] : [AB3()]
+    bounds_mode = Base.JLOptions().check_bounds
+    abm32_static_asserted = (VERSION >= v"1.12" && bounds_mode == 0) ||
+        (VERSION >= v"1.13" && bounds_mode == 1)
+    ab_solvers_alloc_free = abm32_static_asserted ? [AB3(), ABM32()] : [AB3()]
 
     # Solvers with known allocation sites in `perform_step!`. Marked
     # `broken = true` so the suite stays green while tracking the
     # regression. When a solver is fixed, AllocCheck will report zero
     # sites, the test flips to "Unexpected Pass", and the entry should
     # move up to the `*_alloc_free` list above.
-    ab_solvers_known_broken = abm32_alloc_free ?
-        [AB4(), AB5(), ABM43(), ABM54()] :
-        [AB4(), AB5(), ABM32(), ABM43(), ABM54()]
+    ab_solvers_known_broken = [AB4(), AB5(), ABM43(), ABM54()]
     vcab_solvers_known_broken = [
         VCAB3(), VCAB4(), VCAB5(),
         VCABM3(), VCABM4(), VCABM5(), VCABM(),
@@ -128,34 +127,37 @@ using Test
 
     @testset "step! runtime allocations" begin
         # AllocCheck over-reports broadcast alias copies, so the steady
-        # step is also required to be allocation-free at runtime. step!
-        # itself carries a small fixed allocation on Julia LTS that is
-        # absent on 1.12, so each solver is compared against the AB3
-        # baseline instead of zero.
-        ref_integrator = init(
-            prob, AB3(), dt = 0.1, save_everystep = false, adaptive = false
-        )
-        for _ in 1:10
-            step!(ref_integrator)
+        # step is also required to be allocation-free at runtime. Measure
+        # behind a function barrier to avoid top-level dynamic dispatch
+        # artefacts on Julia LTS.
+        function measure_step_allocs(integ)
+            # Multistep methods need history: advance past startup steps
+            for _ in 1:10
+                step!(integ)
+            end
+            return @allocated step!(integ)
         end
-        ref_bytes = @allocated step!(ref_integrator)
 
-        for solver in [
-                ABM32(), ABM43(), ABM54(),
-                VCAB3(), VCAB4(), VCAB5(),
-                VCABM3(), VCABM4(), VCABM5(), VCABM(),
-            ]
-            @testset "$(typeof(solver)) step! is allocation-free" begin
-                integrator = init(
-                    prob, solver, dt = 0.1, save_everystep = false,
-                    adaptive = OrdinaryDiffEqCore.isadaptive(solver),
-                    abstol = 1.0e-6, reltol = 1.0e-6
-                )
-                # Multistep methods need history: advance past startup steps
-                for _ in 1:10
-                    step!(integrator)
+        oop_prob = ODEProblem{false, FullSpecialize}(
+            (u, p, t) -> -0.5 * u, 1.0, (0.0, 10.0)
+        )
+
+        for (label, p) in (("in-place", prob), ("out-of-place", oop_prob))
+            @testset "$label" begin
+                for solver in [
+                        AB3(), ABM32(), ABM43(), ABM54(),
+                        VCAB3(), VCAB4(), VCAB5(),
+                        VCABM3(), VCABM4(), VCABM5(), VCABM(),
+                    ]
+                    @testset "$(typeof(solver)) step! is allocation-free" begin
+                        integrator = init(
+                            p, solver, dt = 0.1, save_everystep = false,
+                            adaptive = OrdinaryDiffEqCore.isadaptive(solver),
+                            abstol = 1.0e-6, reltol = 1.0e-6
+                        )
+                        @test measure_step_allocs(integrator) == 0
+                    end
                 end
-                @test @allocated(step!(integrator)) == ref_bytes
             end
         end
     end

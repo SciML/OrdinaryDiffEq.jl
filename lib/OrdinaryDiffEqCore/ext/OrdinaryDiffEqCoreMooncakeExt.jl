@@ -68,6 +68,26 @@ Mooncake.@zero_adjoint Mooncake.MinimalCtx Tuple{
     typeof(OrdinaryDiffEqCore.SciMLBase.check_error), Vararg,
 }
 
+# Differentiate the successful body, including initialization and stepping. The
+# exception boundary has no effect on that path; its derivatives must flow through.
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._finish_init_with_callback_cleanup!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+    return OrdinaryDiffEqCore.finish_init!(
+        integrator, prob, initialize_integrator, initialize_save, save_start,
+        save_idxs, ts, timeseries, ks, rate_prototype, ks_prototype,
+        alg_choice, _tstops_cache, dt
+    )
+end
+
+Mooncake.@mooncake_overlay function OrdinaryDiffEqCore._solve_loop_with_callback_cleanup!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator
+    )
+    return OrdinaryDiffEqCore._solve_loop!(integrator)
+end
+
 # initialize_saveat builds its result from TwicePrecision ranges, and there's no
 # forward-mode getfield rule for that type yet (SciML/SciMLSensitivity.jl#1427). Safe to
 # zero here: the returned heap is only ever used for control flow (isempty/length/in,
