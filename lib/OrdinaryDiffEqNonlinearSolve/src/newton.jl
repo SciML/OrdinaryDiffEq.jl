@@ -340,11 +340,12 @@ beforehand is equivalent for the Newton descent `δu = -W \\ fu`, and unlike rew
 `nlcache.u` afterwards it leaves the inner cache's `u`/`fu` pair mutually consistent.
 
 The scaled residual belongs to the iterate the step starts from, so it must not outlive that
-step. It returns `(u_before, fu_unscaled)` when it rescales `fu` (or `nothing` otherwise) so
-the caller can restore `fu` if `step_inner!` leaves the iterate unchanged, such as on a
-rejected trust-region step or early exit. Every reader also calls `sync_inner_residual!` first,
-which re-evaluates at the current iterate whenever the step deferred its own evaluation, and
-the next `initialize!` reinitializes the cache in any case.
+step. When it rescales `fu`, it saves the starting iterate in `cache.dz` and returns the
+scalar `scale` (or `nothing` if skipped or if `scale`/`inv(scale)` is non-finite) so the
+caller can undo the scaling if `step_inner!` leaves the iterate unchanged, such as on a
+rejected trust-region step or early exit, without allocating. Every reader also calls
+`sync_inner_residual!` first, which re-evaluates at the current iterate whenever the step
+deferred its own evaluation, and the next `initialize!` reinitializes the cache in any case.
 """
 function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     cache = nlsolver.cache
@@ -356,10 +357,11 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
     W_γdt ≈ γdt && return nothing
-    fu = get_fu(nlcache)
-    stale_state = (copy(get_u(nlcache)), copy(fu))
-    rmul!(fu, stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
-    return stale_state
+    scale = stale_W_scale(nlsolver.method, isdae, γdt, W_γdt)
+    (isfinite(scale) && isfinite(inv(scale))) || return nothing
+    copyto!(cache.dz, get_u(nlcache))
+    rmul!(get_fu(nlcache), scale)
+    return scale
 end
 
 """
@@ -490,14 +492,6 @@ function maxabs_axpy(a, x, y)
 end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
-function _same_iterate(x, y)
-    ArrayInterface.fast_scalar_indexing(x) || return x == y
-    for (xi, yi) in zip(x, y)
-        xi == yi || return false
-    end
-    return true
-end
-
 """
     stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt) -> Bool
 
@@ -542,7 +536,8 @@ by `lu`, this solves for the full Newton step `J \\ fu` directly via `lu(J; chec
 and checks whether its scaled norm against `(uprev, ustep)` is below `1.0e-5`, matching
 `NLNewton`. Stale `J`/`W`, matrix-free operators, GPU arrays, sparse Jacobians outside
 `SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}}`, non-finite
-`J`/`fu`/`δ`, and singular factorizations return `false`.
+`J`/`fu`/`δ`, wrapped GPU or wrapped sparse Jacobians, and singular factorizations
+return `false`.
 """
 newton_step_negligible(nlsolver, integrator) = false
 function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator)
@@ -557,27 +552,25 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
     isdae = nlsolve_f(integrator) isa DAEFunction
     if cache.W !== nothing
-        γdt = isdae ? α * cache.invγdt : γ * dt
+        γdt = isdae ? α * cache.invγdt : (method === DIRK ? γ * dt : γ * dt / α)
         cache.W_γdt ≈ γdt || return false
     end
     J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    # Matrix-free operators, GPU arrays, and sparse Jacobians outside UMFPACK's exact
-    # Float64/ComplexF64 CSC Int32/Int64 methods return `false`.
+    # Matrix-free operators, GPU arrays (including wrappers like Diagonal(JLVector)),
+    # and sparse Jacobians outside UMFPACK's Float64/ComplexF64 CSC Int32/Int64 methods
+    # (including Transpose/Adjoint wrappers) return `false`.
     J isa AbstractSciMLOperator && return false
-    if J isa AbstractSparseMatrix
+    Jbase = J isa AbstractArray ? parent(J) : J
+    if J isa AbstractSparseMatrix || Jbase isa AbstractSparseMatrix
         J isa SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}} ||
             return false
     end
-    !(J isa Number) && !ArrayInterface.fast_scalar_indexing(J) && return false
     sync_inner_residual!(nlcache)
     fu = get_fu(nlcache)
-    finite_J = if J isa Number
-        isfinite(J)
-    elseif J isa AbstractSparseMatrix
-        all(isfinite, nonzeros(J))
-    else
-        all(isfinite, J)
-    end
+    ArrayInterface.fast_scalar_indexing(fu) &&
+        ArrayInterface.fast_scalar_indexing(J) &&
+        ArrayInterface.fast_scalar_indexing(Jbase) || return false
+    finite_J = J isa AbstractSparseMatrix ? all(isfinite, nonzeros(J)) : all(isfinite, J)
     finite_J && all(isfinite, fu) || return false
     # Solve for the full Newton step directly: the inner solver's own step may be
     # shortened or damped by a trust region or line search.
@@ -734,18 +727,15 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        stale_state = rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
+        stale_scale = rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        if stale_state !== nothing
-            stale_u, stale_fu = stale_state
-            if _same_iterate(stale_u, get_u(nlcache))
-                copyto!(get_fu(nlcache), stale_fu)
-            end
+        if stale_scale !== nothing && cache.dz == get_u(nlcache)
+            rmul!(get_fu(nlcache), inv(stale_scale))
         end
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it

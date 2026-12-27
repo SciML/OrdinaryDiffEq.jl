@@ -3,7 +3,8 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, newton_step_negligible
 using NonlinearSolve: NewtonRaphson, TrustRegion, LevenbergMarquardt
 using LineSearch: BackTracking
-using ADTypes, CommonSolve, ForwardDiff, LinearAlgebra, SciMLBase, SparseArrays
+using ADTypes, CommonSolve, ForwardDiff, JLArrays, LinearAlgebra, NonlinearSolveBase,
+    SciMLBase, SparseArrays
 using Test
 
 const AD = AutoForwardDiff()
@@ -275,4 +276,108 @@ end
     alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD)))
     sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-6)
     @test !SciMLBase.successful_retcode(sol)
+end
+
+struct MockNegligibleJacCache{JT}
+    J::JT
+end
+NonlinearSolveBase.reused_jacobian(c::MockNegligibleJacCache, u) = c.J
+
+struct MockNegligibleNLCache{U, F, JC, DC}
+    u::U
+    fu::F
+    jac_cache::JC
+    descent_cache::DC
+end
+NonlinearSolveBase.get_u(c::MockNegligibleNLCache) = c.u
+NonlinearSolveBase.get_fu(c::MockNegligibleNLCache) = c.fu
+NonlinearSolveBase.refresh_residual!(::MockNegligibleNLCache) = nothing
+
+@testset "Stale-W restoration does not allocate" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= -50 .* u .+ sin(t); nothing), ones(1000), (0.0, 1.0))
+    integ = init(
+        prob,
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AD)));
+        dt = 0.1, adaptive = true
+    )
+    nl = integ.cache.nlsolver
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl, integ)
+    nl.iter = 1
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nl, integ)
+    nl.iter = 2
+    nl.cache.W_γdt = 1.1 * nl.γ * integ.dt
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nl, integ)
+    alloc_stale = @allocated OrdinaryDiffEqNonlinearSolve.compute_step!(nl, integ)
+    @test alloc_stale < 256
+end
+
+@testset "newton_step_negligible handles COEFFICIENT_MULTISTEP W_γdt" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= -50 .* u .+ sin(t); nothing), [1.0], (1.0, 1.1))
+    integ = init(
+        prob,
+        QNDF1(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD)));
+        dt = 1.0e-3, adaptive = false
+    )
+    step!(integ)
+    step!(integ)
+    nl = integ.cache.nlsolver
+    nl.cache.J_t = integ.t
+    NonlinearSolveBase.get_fu(nl.cache.cache) .= 0.0
+    @test nl.α != 1
+    @test newton_step_negligible(nl, integ)
+end
+
+@testset "newton_step_negligible rejects wrapped GPU and sparse Jacobians" begin
+    integ = init(
+        ODEProblem((du, u, p, t) -> (du .= -50 .* u; nothing), [1.0, 2.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion()));
+        dt = 0.1, adaptive = false
+    )
+    nl = integ.cache.nlsolver
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl, integ)
+    JLArrays.allowscalar(false)
+    try
+        for (label, J_val, u_val, fu_val) in (
+                ("Diagonal(JLVector)", Diagonal(jl([-50.0, -50.0])), jl([0.0, 0.0]), jl([0.0, 0.0])),
+                (
+                    "UpperTriangular(JLMatrix)", UpperTriangular(jl([-50.0 0.0; 0.0 -50.0])),
+                    jl([0.0, 0.0]), jl([0.0, 0.0]),
+                ),
+                (
+                    "SymTridiagonal(JLVector)", SymTridiagonal(jl([-50.0, -50.0]), jl([0.0])),
+                    jl([0.0, 0.0]), jl([0.0, 0.0]),
+                ),
+                (
+                    "Transpose(Sparse{BigFloat})",
+                    transpose(sparse(BigFloat[-50.0 0.0; 0.0 -50.0])),
+                    BigFloat[0.0, 0.0], BigFloat[0.0, 0.0],
+                ),
+                (
+                    "Adjoint(Sparse{BigFloat})",
+                    adjoint(sparse(BigFloat[-50.0 0.0; 0.0 -50.0])),
+                    BigFloat[0.0, 0.0], BigFloat[0.0, 0.0],
+                ),
+                (
+                    "Transpose(Sparse{Dual})",
+                    transpose(sparse(ForwardDiff.Dual.([-50.0 0.0; 0.0 -50.0], 1.0))),
+                    ForwardDiff.Dual.([0.0, 0.0], 0.0), ForwardDiff.Dual.([0.0, 0.0], 0.0),
+                ),
+            )
+            mock_inner = MockNegligibleNLCache(u_val, fu_val, MockNegligibleJacCache(J_val), nothing)
+            mock_nsc = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
+                nl.cache.ustep, nl.cache.tstep, nl.cache.k, nl.cache.atmp,
+                nl.cache.invγdt, nl.cache.prob, mock_inner,
+                nothing, nothing, nothing, nothing, nothing, nl.cache.weight, nl.cache.dz,
+                nothing, nl.cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
+            )
+            mock_nl = OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
+                nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α,
+                nl.alg, nl.κ, nl.fast_convergence_cutoff, nl.ηold,
+                1, nl.maxiters, nl.status, mock_nsc
+            )
+            @test !newton_step_negligible(mock_nl, integ)
+        end
+    finally
+        JLArrays.allowscalar(true)
+    end
 end
