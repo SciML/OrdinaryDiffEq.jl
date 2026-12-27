@@ -454,18 +454,8 @@ end
 function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
     b = convert(T, real(SciMLBase.value(abs(γΔt) * norm(fu))))
     isfinite(b) || return zero(T)
-    umin = if uprev isa Number
-        _krylov_min_state(uprev, T)
-    elseif !ArrayInterface.fast_scalar_indexing(uprev)
+    umin = uprev isa Number ? _krylov_min_state(uprev, T) :
         mapreduce(ui -> _krylov_min_state(ui, T), min, uprev; init = typemax(T))
-    else
-        m = typemax(T)
-        for ui in uprev
-            isfinite(ui) || return zero(T)
-            m = min(m, convert(T, real(SciMLBase.value(abs(ui)))))
-        end
-        m
-    end
     umin < zero(T) && return zero(T)
     iszero(b) && return typemax(T)
     return convert(T, real(SciMLBase.value(roundoff * umin / b)))
@@ -480,7 +470,8 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and keep it.
+and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`),
+while the roundoff floor below prevents oversolving near the root.
 
 Near the root the solve may stop once the residual norm reaches the smallest component's
 roundoff level `roundoff * minimum(|uprev|) / (|γΔt| * ‖fu‖)`, capped at `1/10`, when `γΔt`
@@ -498,21 +489,21 @@ function set_inner_linear_reltol!(
     )
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
+    is_iterative = (
+        lincache.A isa AbstractSciMLOperator &&
+            !(lincache.alg isa LinearSolve.LHLFactorization)
+    ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+    is_iterative || return nothing
     (; adaptive, reltol) = integrator.opts
-    lintol = _inner_lintol(eltype(get_u(nlcache)))
-    tol = adaptive && reltol isa Number ? reltol : lintol
-    if γΔt !== nothing && state_units && (
-            (
-                lincache.A isa AbstractSciMLOperator &&
-                    !(lincache.alg isa LinearSolve.LHLFactorization)
-            ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
-        )
+    T = real(eltype(get_u(nlcache)))
+    tol = adaptive && reltol isa Number ? reltol : eps(T)
+    if γΔt !== nothing && state_units
         fu = get_fu(nlcache)
         uprev = integrator.uprev
         if axes(fu) == axes(uprev)
             floor_tol = min(
-                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(typeof(lintol)), typeof(lintol)),
-                one(lintol) / 10
+                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(T), T),
+                one(T) / 10
             )
             tol = max(tol, floor_tol)
         end

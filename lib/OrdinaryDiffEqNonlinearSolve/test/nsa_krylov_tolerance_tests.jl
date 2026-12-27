@@ -59,11 +59,11 @@ end
     @test tightest_reltol(integ) == 1.0e-5
     @test iszero(inner_lincache(integ).abstol)
 
-    # A fixed-step run has no `reltol` to inherit, and GMRES cannot reach `eps`.
+    # A fixed-step run has no `reltol` to inherit; match `NLNewton` with `eps(T)`.
     @test reltol_after(
         FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
         adaptive = false, dt = 0.01
-    ) == _inner_lintol(Float64)
+    ) == eps(Float64)
 
     # `resize!` builds a new inner solver.
     decay = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), ones(2), (0.0, 1.0))
@@ -74,7 +74,7 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test tightest_reltol(integ) == _inner_lintol(Float64)
+    @test tightest_reltol(integ) == eps(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -338,4 +338,41 @@ end
         @test sol_c.u[end][2] ≈ 1.02 atol = 1.0e-10
         @test sol_c.stats.nnonliniter >= 2
     end
+end
+
+
+@testset "Fixed-step GMRES keeps small components and BigFloat LU skips lintol" begin
+    using LinearSolve: WarmStart
+    function f_small!(du, u, p, t)
+        du[1] = 20.0 - 1.0e9 * (u[1] - 1000.0)
+        du[2] = 1.0e-12 - u[2]
+        return nothing
+    end
+    ls = KrylovJL_GMRES(warm_start = WarmStart.None)
+    alg_s = ImplicitEuler(
+        linsolve = ls, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls))
+    )
+    sol_s = solve(
+        ODEProblem(f_small!, [1000.0, 0.0], (0.0, 1.0)), alg_s;
+        dt = 1.0, adaptive = false, abstol = 1.0e-15
+    )
+    @test sol_s.retcode == SciMLBase.ReturnCode.Success
+    @test sol_s.u[end][2] ≈ 5.0e-13 rtol = 1.0e-6
+    @test sol_s.stats.nnonliniter >= 2
+
+    prob_bf = ODEProblem(
+        (du, u, p, t) -> (du .= .-u; nothing), BigFloat[1, 1], (big"0.0", big"1.0")
+    )
+    integ_bf = init(
+        prob_bf, ImplicitEuler(linsolve = LUFactorization(), nlsolve = NonlinearSolveAlg());
+        reltol = big"1e-6"
+    )
+    function tol_allocs(integ)
+        nlc = integ.cache.nlsolver.cache.cache
+        set_inner_linear_reltol!(nlc, integ)
+        return @allocated for _ in 1:100
+            set_inner_linear_reltol!(nlc, integ)
+        end
+    end
+    @test tol_allocs(integ_bf) == 0
 end
