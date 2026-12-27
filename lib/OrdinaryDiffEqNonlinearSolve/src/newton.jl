@@ -801,7 +801,7 @@ Equations II, Springer Series in Computational Mathematics. ISBN
         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         return convert(real(eltype(ztmp)), Inf)
     end
-    dz = _restructure_state(ztmp, W \ _vec(ztmp))
+    dz = _restructure_state(z, W \ _vec(ztmp))
     dz = relax(dz, nlsolver, integrator, f)
     if SciMLBase.has_stats(integrator)
         integrator.stats.nsolve += 1

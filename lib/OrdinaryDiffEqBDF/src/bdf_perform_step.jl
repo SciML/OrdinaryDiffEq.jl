@@ -204,6 +204,10 @@ function _sbdf_mmdiag(mass_matrix, u, p, t)
     return _sbdf_mmdiag_values(mass_matrix, u, p, t)
 end
 
+_sbdf_match_diagonal(u, mmd) = mmd
+_sbdf_match_diagonal(u::ArrayPartition, mmd::AbstractVector) =
+    ArrayInterface.restructure(u, mmd)
+
 function initialize!(integrator, cache::SBDFConstantCache)
     cache.cnt = 0
     (; uprev, p, t) = integrator
@@ -239,7 +243,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
     # Only consecutive steps at this spacing, since the last restart, seed the history.
     cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
-    mmd = _sbdf_mmdiag(f.mass_matrix, uprev, p, t)
+    mmd = _sbdf_match_diagonal(uprev, _sbdf_mmdiag(f.mass_matrix, uprev, p, t))
     if cache.ark
         # Additive Runge-Kutta Method
         du₂ = f2(uprev + dt .* _sbdf_mmdiv.(du₁, mmd), p, t)

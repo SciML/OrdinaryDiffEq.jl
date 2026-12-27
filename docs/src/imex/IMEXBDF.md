@@ -48,6 +48,7 @@ These methods require a `SplitODEProblem` formulation where:
   - **Second function** `f₂` should contain non-stiff, explicit terms
   - **Splitting strategy** significantly affects method performance
   - **Stiffness characteristics** should align with implicit/explicit treatment
+  - For SBDF and IMEX Euler methods with a diagonal mass matrix, the explicit term must vanish on algebraic rows.
 
 ## Solver Selection Guide
 

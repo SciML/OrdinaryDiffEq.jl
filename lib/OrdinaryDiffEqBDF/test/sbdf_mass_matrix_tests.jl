@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
+using RecursiveArrayTools: ArrayPartition
 using SciMLBase: SplitFunction, SplitODEProblem, successful_retcode
 
 # `M u' = M (-4u) + M (-u)` is `u' = -5u`, so the endpoint is `exp(-5) u0`.
@@ -46,5 +47,20 @@ using SciMLBase: SplitFunction, SplitODEProblem, successful_retcode
         f = SplitFunction{inplace}(f1f, f2f; mass_matrix = [2.0 1.0; 1.0 3.0])
         prob = SplitODEProblem(f, u0, (0.0, 1.0))
         @test_throws ArgumentError init(prob, SBDF2(); dt = 1.0e-4, adaptive = false)
+    end
+end
+
+@testset "SBDF preserves the out-of-place partition with diagonal mass" begin
+    M = Diagonal([2.0, 3.0])
+    u0 = ArrayPartition([1.0], [2.0])
+    f2(u, p, t) = -ArrayPartition(2 * u.x[1], 3 * u.x[2])
+    f1(u, p, t) = 4 * f2(u, p, t)
+    prob = SplitODEProblem(SplitFunction{false}(f1, f2; mass_matrix = M), u0, (0.0, 1.0))
+    @testset "order=$(alg.order), ark=$(alg.ark)" for alg in
+        (SBDF2(), SBDF3(), SBDF4(), IMEXEulerARK())
+        sol = solve(prob, alg; dt = 2.5e-5, adaptive = false)
+        @test successful_retcode(sol)
+        @test sol.u[end] isa typeof(u0)
+        @test sol.u[end] ≈ exp(-5) * u0 atol = 1.0e-5
     end
 end
