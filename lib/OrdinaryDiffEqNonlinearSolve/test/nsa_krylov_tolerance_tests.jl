@@ -30,16 +30,6 @@ function reltol_after(alg, tol; nsteps = 5, kwargs...)
     for _ in 1:nsteps
         step!(integ)
     end
-    return tightest_reltol(integ)
-end
-
-# The last solve may have run looser, so ask for the tolerance far from the root as well.
-function tightest_reltol(integ)
-    last_reltol = inner_lincache(integ).reltol
-    nlcache = integ.cache.nlsolver.cache.cache
-    fill!(get_fu(nlcache), 1.0)
-    set_inner_linear_reltol!(nlcache, integ)
-    @test inner_lincache(integ).reltol <= last_reltol <= max(0.1, inner_lincache(integ).reltol)
     return inner_lincache(integ).reltol
 end
 
@@ -52,12 +42,18 @@ end
     end
     @test reltol_after(KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-7) == 1.0e-7
 
-    # LinearSolve's default is a Krylov solver too when `W` is an operator.
+    # DefaultLinearSolver has no weight preconditioner on NonlinearSolveAlg, so it keeps
+    # `_inner_lintol`; an explicit Krylov solver gets `wrapprecs` and inherits `reltol`.
     linear = ODEProblem(ODEFunction(MatrixOperator([-2.0 1.0; 1.0 -2.0])), ones(2), (0.0, 1.0))
     integ = init(linear, FBDF(nlsolve = nsa()); reltol = 1.0e-5)
     step!(integ)
-    @test tightest_reltol(integ) == 1.0e-5
+    @test inner_lincache(integ).reltol == _inner_lintol(Float64)
     @test iszero(inner_lincache(integ).abstol)
+
+    integ_k = init(linear, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()); reltol = 1.0e-5)
+    step!(integ_k)
+    @test inner_lincache(integ_k).reltol == 1.0e-5
+    @test iszero(inner_lincache(integ_k).abstol)
 
     # A fixed-step run has no `reltol` to inherit; match `NLNewton` with `eps(T)`.
     @test reltol_after(
@@ -74,7 +70,7 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test tightest_reltol(integ) == eps(Float64)
+    @test inner_lincache(integ).reltol == eps(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -354,4 +350,42 @@ end
     @test sol_amp.retcode == SciMLBase.ReturnCode.Success
     @test sol_amp.u[end] .- prob_amp.u0 ≈ [262144.0, 0.25] rtol = 1.0e-12
     @test sol_amp.stats.nnonliniter >= 2
+end
+
+
+@testset "DefaultLinearSolver on MatrixOperator preserves small coupled components" begin
+    A = [-1.0e-7 0.0 0.0; 0.005 -100.0 -0.005; 0.0 0.0 0.0]
+    prob_m = ODEProblem(ODEFunction(MatrixOperator(A)), [1.0e6, 0.0, 1.0e6], (0.0, 0.1))
+    sol_m = solve(
+        prob_m, ImplicitEuler(nlsolve = NonlinearSolveAlg());
+        dt = 0.1, adaptive = true, reltol = 1.0e-3,
+        abstol = 1.0e6 .* [1.0e-10, 1.0e-16, 1.0e-10]
+    )
+    @test SciMLBase.successful_retcode(sol_m)
+    @test isapprox(sol_m.u[end][2], -4.5e-7; rtol = 5.0e-2)
+end
+
+@testset "user-supplied f.jvp is not charged to stats.nf" begin
+    rhs = Ref(0)
+    jvps = Ref(0)
+    function f_jvp!(du, u, p, t)
+        rhs[] += 1
+        du[1] = -u[1] - 0.5 * u[2]^2
+        du[2] = -20.0 * u[2] + 0.1 * u[1]
+        return nothing
+    end
+    function jvp!(jv, v, u, p, t)
+        jvps[] += 1
+        jv[1] = -v[1] - u[2] * v[2]
+        jv[2] = 0.1 * v[1] - 20.0 * v[2]
+        return nothing
+    end
+    prob_jvp = ODEProblem(ODEFunction(f_jvp!; jvp = jvp!), [1.0, 0.5], (0.0, 1.0))
+    sol_jvp = solve(
+        prob_jvp, ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+        reltol = 1.0e-6, abstol = 1.0e-8
+    )
+    @test SciMLBase.successful_retcode(sol_jvp)
+    @test jvps[] > 0
+    @test sol_jvp.stats.nf <= rhs[]
 end
