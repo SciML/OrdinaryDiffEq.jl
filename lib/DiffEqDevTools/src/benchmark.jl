@@ -35,7 +35,8 @@ const _PROVIDER_TAGS = Set([:daskr, :dassl, :delaydiffeq, :external, :lsoda, :od
 const _VARIANT_TAGS = Set(
     [
         :dae_residual, :dense, :dense_output, :dynamic, :endpoint,
-        :extrapolation_tuning, :mass_matrix, :matrix_free, :simd, :sparse,
+        :extrapolation_tuning, :linsolve_variant, :mass_matrix, :matrix_free,
+        :preconditioned, :simd, :sparse,
         :static, :stratonovich, :timeseries, :tuning, :weak,
     ]
 )

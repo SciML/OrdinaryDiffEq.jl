@@ -30,6 +30,7 @@ using SciMLOperators: SciMLOperators, AbstractSciMLOperator, MatrixOperator,
             ETDRK4,
             HochOst4,
             Friedli,
+            Krogstad,
             ERK32ZB,
             ERK43ZB,
             ETD2,
@@ -71,6 +72,7 @@ end
             ETDRK4(),
             HochOst4(),
             Friedli(),
+            Krogstad(),
             ERK32ZB(),
             ERK43ZB(),
             ETD2(),
@@ -169,7 +171,7 @@ end
     @test !has_concretization(L)
 
     prob = SplitODEProblem(L, (u, p, t) -> zero(u), u0, (0.0, 0.1))
-    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, Krogstad)
         sol = solve(prob, Alg(krylov = :auto); dt = 0.01, save_everystep = false)
         @test successful_retcode(sol)
         @test sol.alg.krylov === true
@@ -266,7 +268,7 @@ end
     f = ODEFunction{true, SciMLBase.AutoSpecialize}(rhs!)
     prob = ODEProblem(f, u0, (0.0, 0.2), A)
     expected = exp(0.2 * A) * u0
-    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli)
+    for Alg in (LawsonEuler, NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4, Friedli, Krogstad)
         for krylov in (true, :auto)
             alg = Alg(; krylov)
             integrator = init(prob, alg; dt = 0.01)

@@ -163,3 +163,17 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
 end
+
+@testset "out-of-place complex ODEs with default NewtonRaphson()" begin
+    for u0 in ([1.0 + 1.0im, 2.0], 1.0 + 1.0im, SVector(1.0 + 1.0im, 2.0 + 0.0im))
+        prob = ODEProblem((u, p, t) -> -50 .* u, u0, (0.0, 0.1))
+        for ALG in (TRBDF2, FBDF, ImplicitEuler)
+            sol = solve(
+                prob, ALG(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+                reltol = 1.0e-6, abstol = 1.0e-8
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ u0 .* exp(-5.0) rtol = 2.0e-2
+        end
+    end
+end

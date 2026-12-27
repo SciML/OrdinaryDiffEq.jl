@@ -1055,7 +1055,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         if W.J isa AbstractSciMLOperator
             # `update_coefficients!` moves `J` in place, so a solver that caches its factorization
             # cannot see the change. A constant `J` can only be changed by a callback.
-            (!isconstant(W.J) || integrator.derivative_discontinuity) && mark_jacobian_updated!(W)
+            (new_jac || !isconstant(W.J) || integrator.derivative_discontinuity) && mark_jacobian_updated!(W)
         elseif W.J !== nothing
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
