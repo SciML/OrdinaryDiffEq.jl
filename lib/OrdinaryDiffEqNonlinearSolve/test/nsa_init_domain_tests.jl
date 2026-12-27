@@ -201,3 +201,14 @@ end
         end
     end
 end
+
+@testset "out-of-place view-valued DAE residual uses nonzero invγdt at init" begin
+    r(du, u, p, t) = view([sqrt(du[1] - 1.0) - sqrt(2.0)], 1:1)
+    prob = DAEProblem{false}(r, [3.0], [2.0], (0.0, 0.1); differential_vars = [true])
+    sol = solve(
+        prob, DNordsieckBDF(nlsolve = NonlinearSolveAlg());
+        dt = 0.01, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ [2.3] atol = 1.0e-10
+end

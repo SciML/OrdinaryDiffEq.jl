@@ -1138,6 +1138,7 @@ function oopdaenlf(z, p)
         R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
         isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)}) &&
             return convert(R, z + zero(z))
+        invγdt = oneunit(invγdt)
     end
     return _compute_rhs(tmp, α, tstep, invγdt, _p, uprev, f, z)[1]
 end
