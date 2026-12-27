@@ -5,6 +5,8 @@ using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
     FullSpecialize, NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData,
     successful_retcode
 using ForwardDiff
+using LinearSolve: PureKLUFactorization
+using SparseArrays: sparse
 import DifferentiationInterface as DI
 
 afd_cs3 = AutoForwardDiff(chunksize = 3)
@@ -355,13 +357,91 @@ end
                 )
                 sol = solve(prob, DABDF2(); dt = 1.0e-3, abstol = 1.0e-8, reltol = 1.0e-8)
                 @test successful_retcode(sol)
-                if tf == 0.1
-                    err = maximum(range(0.0, tf; length = 101)) do t
-                        abs(ForwardDiff.partials(sol(t)[2], 1) - sin(5t)^3)
-                    end
-                    @test err < 1.0e-3
+                err = maximum(range(0.0, tf; length = 101)) do t
+                    abs(ForwardDiff.partials(sol(t)[2], 1) - sin(5t)^3)
                 end
+                @test err < 1.0e-3
             end
+        end
+    end
+end
+
+@testset "DABDF2 nested ForwardDiff preserves consistent algebraic seeds" begin
+    function residual(du, u, p, t)
+        d = du[1] - p[1]
+        return [d, p[1] * d + u[2] - 1]
+    end
+    jac(du, u, p, cj, t) = [cj 0; p[1] * cj 1]
+    prob = DAEProblem(
+        DAEFunction(residual; jac), zeros(2), ones(2), (0.0, 0.25), [0.0];
+        differential_vars = [true, false], initializealg = NoInit()
+    )
+    function final(p)
+        sol = solve(
+            prob, DABDF2(); p, dt = 0.001, abstol = 1.0e-9, reltol = 1.0e-9
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == 0.25
+        return sol.u[end][2]
+    end
+    @test only(ForwardDiff.hessian(final, [0.0])) ≈ 0.0 atol = 1.0e-9
+end
+
+@testset "DABDF2 structured startup Jacobians" begin
+    function structured_problem(n, sparse_jac, consistent)
+        coupling = sparse_jac ? 1.0 : 0.0
+        function residual!(r, du, u, p, t)
+            r .= du .- p
+            r[end] = u[end] - 1 - p + coupling * r[1]
+            return nothing
+        end
+        function residual(du, u, p, t)
+            r = similar(u)
+            residual!(r, du, u, p, t)
+            return r
+        end
+        function jac!(J, du, u, p, cj, t)
+            for i in 1:(n - 1)
+                J[i, i] = cj
+            end
+            J[n, n] = one(cj)
+            J[n, 1] = cj
+            return nothing
+        end
+        jac(du, u, p, cj, t) = Diagonal([fill(cj, n - 1); one(cj)])
+        p = ForwardDiff.Dual{typeof(ForwardDiff.Tag(residual, Float64))}(0.0, 1.0)
+        u0 = fill(zero(p), n)
+        u0[end] = 1 + (consistent ? p : zero(p))
+        f = if sparse_jac
+            prototype = sparse(Diagonal(ones(n))) + sparse([n], [1], [1.0], n, n)
+            DAEFunction{true, FullSpecialize}(residual!; jac = jac!, jac_prototype = prototype)
+        else
+            DAEFunction(residual; jac, jac_prototype = Diagonal(ones(n)))
+        end
+        return DAEProblem(
+            f, zeros(n), u0, (0.0, 0.01), p;
+            differential_vars = [trues(n - 1); false], initializealg = NoInit(),
+            dt = 1.0e-4, abstol = 1.0e-8, reltol = 1.0e-8
+        )
+    end
+
+    function init_alloc(prob, alg)
+        init(prob, alg)
+        return @allocated init(prob, alg)
+    end
+    for sparse_jac in (false, true), consistent in (true, false)
+        @testset "sparse = $sparse_jac, consistent seeds = $consistent" begin
+            small = structured_problem(512, sparse_jac, consistent)
+            large = structured_problem(1024, sparse_jac, consistent)
+            alg = DABDF2(; linsolve = sparse_jac ? PureKLUFactorization() : nothing)
+            small_alloc, large_alloc = fetch(@async (init_alloc(small, alg), init_alloc(large, alg)))
+            @test large_alloc < 3 * small_alloc
+
+            sol = solve(small, alg)
+            @test successful_retcode(sol)
+            @test sol.t[end] == 0.01
+            @test ForwardDiff.partials(sol.u[end][1], 1) ≈ 0.01 atol = 1.0e-8
+            @test ForwardDiff.partials(sol.u[end][end], 1) ≈ 1.0 atol = 1.0e-8
         end
     end
 end

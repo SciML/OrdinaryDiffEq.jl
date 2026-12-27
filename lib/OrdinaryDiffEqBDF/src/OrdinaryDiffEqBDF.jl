@@ -37,7 +37,9 @@ using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
-using LinearAlgebra: mul!, I, Diagonal, lu!, issuccess
+using LinearAlgebra: mul!, I, Diagonal, diag, lu!, issuccess
+using LinearSolve: PureKLUFactorization
+using SparseArrays: SparseMatrixCSC
 import DifferentiationInterface as DI
 import ArrayInterface
 import OrdinaryDiffEqCore

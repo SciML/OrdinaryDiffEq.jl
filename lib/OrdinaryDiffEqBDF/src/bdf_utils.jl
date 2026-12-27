@@ -651,7 +651,9 @@ end
 
 function _dabdf2_seed_history(u, dt)
     T = eltype(u)
-    SciMLBase.value(T) === T && return nothing
+    V = SciMLBase.value(T)
+    # The startup linearization uses primal coefficients and only handles one AD layer.
+    (V === T || SciMLBase.value(V) !== V) && return nothing
     weight = zero(inv(dt))
     return DABDF2SeedHistory{typeof(u), typeof(weight)}(nothing, weight, weight)
 end
@@ -688,14 +690,30 @@ function _dabdf2_user_jacobian(f, du, u, p, t, separated)
     return J_u, J_du
 end
 
+function _dabdf2_seed_columns(J_u, J_du, mask)
+    return ifelse.(transpose(mask), J_du, J_u)
+end
+
+function _dabdf2_seed_columns(J_u::Diagonal, J_du::Diagonal, mask)
+    return Diagonal(ifelse.(mask, diag(J_du), diag(J_u)))
+end
+
+function _dabdf2_seed_columns(J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, mask)
+    algebraic = findall(!, mask)
+    differential = findall(mask)
+    return hcat(J_u[:, algebraic], J_du[:, differential])[:, invperm([algebraic; differential])]
+end
+
 function _dabdf2_seed_jacobian(integrator, r)
     (; f, du, u, p, t, differential_vars) = integrator
     separated = hasproperty(f, :jac_u) && f.jac_u !== nothing &&
         hasproperty(f, :jac_du) && f.jac_du !== nothing
     if SciMLBase.has_jac(f) || separated
         J_u, J_du = _dabdf2_user_jacobian(f, du, u, p, t, separated)
-        mask = differential_vars isa Bool ? differential_vars : transpose(vec(differential_vars))
-        return ifelse.(mask, J_du, J_u)
+        if differential_vars isa Bool
+            return differential_vars ? J_du : J_u
+        end
+        return _dabdf2_seed_columns(J_u, J_du, vec(differential_vars))
     end
 
     x = ifelse.(differential_vars, du, u)
@@ -714,6 +732,21 @@ function _dabdf2_seed_jacobian(integrator, r)
     backend = dense_ad(alg_autodiff(integrator.alg))
     return x isa Number ? DI.derivative(residual, backend, x) :
         DI.jacobian(residual, backend, x)
+end
+
+function _dabdf2_solve_seed_system(jac, rhs)
+    factor = lu!(convert(Matrix, jac); check = false)
+    return issuccess(factor) ? factor \ rhs : nothing
+end
+
+function _dabdf2_solve_seed_system(jac::Diagonal, rhs)
+    any(iszero, diag(jac)) && return nothing
+    return jac \ rhs
+end
+
+function _dabdf2_solve_seed_system(jac::SparseMatrixCSC, rhs)
+    sol = solve(SciMLBase.LinearProblem(jac, rhs), PureKLUFactorization())
+    return SciMLBase.successful_retcode(sol) ? sol.u : nothing
 end
 
 function _dabdf2_init_seeds!(integrator, cache)
@@ -746,9 +779,8 @@ function _dabdf2_init_seeds!(integrator, cache)
         return nothing
     end
 
-    factor = lu!(convert(Matrix, jac); check = false)
-    issuccess(factor) || return nothing
-    correction = factor \ [-_dabdf2_tangent(ri) for ri in vec(r)]
+    correction = _dabdf2_solve_seed_system(jac, [-_dabdf2_tangent(ri) for ri in vec(r)])
+    correction === nothing && return nothing
     state_correction = map(u, differential_vars, reshape(correction, size(u))) do ui, isdiff, ci
         isdiff ? zero(ui) : _dabdf2_significant_correction(ui, ci, t)
     end
