@@ -840,7 +840,15 @@ end
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
+        if SciMLBase.has_jvp(nlsolve_f(integrator))
+            J = jvp_counter(cache.W)
+            if J !== nothing
+                J.njvps = 0
+                J.nbase_evals = 0
+            end
+        else
+            drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
+        end
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
         # leaves behind is unmoved, so the outer displacement test accepts the stage first.

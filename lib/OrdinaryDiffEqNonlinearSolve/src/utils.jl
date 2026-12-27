@@ -500,20 +500,18 @@ The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov desce
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
 and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
-Direct factorizations return early with no tolerance update. No roundoff floor is applied,
-because GMRES bounds the residual norm without knowing `‖W⁻¹‖`.
+Direct factorizations and `DefaultLinearSolver` return early with no tolerance update: the
+default inner solver has no weight preconditioner, so loosening its relative tolerance drops
+small components next to large ones. No roundoff floor is applied, because GMRES bounds the
+residual norm without knowing `‖W⁻¹‖`.
 """
 function set_inner_linear_reltol!(nlcache, integrator)
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
-    is_iterative = (
-        lincache.A isa AbstractSciMLOperator &&
-            !(lincache.alg isa LinearSolve.LHLFactorization)
-    ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
-    is_iterative || return nothing
+    NonlinearSolveBase.needs_concrete_A(lincache.alg) && return nothing
     (; adaptive, reltol) = integrator.opts
     tol = adaptive && reltol isa Number ? reltol : eps(real(eltype(get_u(nlcache))))
-    set_linear_reltol!(lincache, tol; default_algorithm = true)
+    set_linear_reltol!(lincache, tol)
     return nothing
 end
 
