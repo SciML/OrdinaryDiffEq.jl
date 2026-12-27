@@ -136,6 +136,7 @@ end
     if TEST_GROUP == "Enzyme" && isempty(VERSION.prerelease)
         activate_enzyme_env()
         @time @safetestset "Enzyme through threaded solves" include("enzyme/threaded_accumulation.jl")
+        @time @safetestset "Enzyme FunctionWrapper rule" include("enzyme/function_wrapper_rule.jl")
     end
 
     # Sundials tests — only run when DiffEqBase itself changes

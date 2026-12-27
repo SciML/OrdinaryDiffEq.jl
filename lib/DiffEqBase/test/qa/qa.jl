@@ -144,7 +144,7 @@ end
 
 # The weak dependencies are loaded after the package-wide checks so that those
 # see DiffEqBase without extensions.
-import ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+import ChainRulesCore, DynamicQuantities, EnzymeCore, FlexUnits, ForwardDiff, GTPSA,
     GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
     SparseArrays, Tracker, Unitful
 using ExplicitImports
@@ -155,6 +155,17 @@ const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
     (:DiffEqBaseChainRulesCoreExt, DiffEqBase) =>
         (:_solve_adjoint, :_solve_forward, :solve_up),
     (:DiffEqBaseDynamicQuantitiesExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
+    (:DiffEqBaseEnzymeCoreExt, DiffEqBase) => (:_wrap_function_wrapper,),
+    # A check `from` a module also covers its submodules.
+    (:DiffEqBaseEnzymeCoreExt, EnzymeCore) => (
+        :Annotation, :AugmentedReturn, :BatchDuplicated, :Const, :Duplicated,
+        :EnzymeRules, :FwdConfigWidth, :RevConfigWidth, :augmented_primal,
+        :forward, :make_zero, :needs_primal, :needs_shadow, :reverse,
+    ),
+    (:DiffEqBaseEnzymeCoreExt, EnzymeCore.EnzymeRules) => (
+        :AugmentedReturn, :FwdConfigWidth, :RevConfigWidth,
+        :augmented_primal, :forward, :needs_primal, :needs_shadow, :reverse,
+    ),
     (:DiffEqBaseFlexUnitsExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
     (:DiffEqBaseForwardDiffExt, DiffEqBase) => (:NoRecompileArgumentError,),
     (:DiffEqBaseForwardDiffExt, ForwardDiff) => (:Dual, :Partials, :Tag, :partials, :value),
@@ -171,6 +182,9 @@ const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
     (:DiffEqBaseUnitfulExt, Unitful) => (:AbstractQuantity,),
 )
 const EXTENSION_IMPORTED_NONPUBLIC = Dict(
+    (:DiffEqBaseEnzymeCoreExt, EnzymeCore) => (
+        :Annotation, :BatchDuplicated, :Const, :Duplicated, :EnzymeRules, :make_zero,
+    ),
     (:DiffEqBaseForwardDiffExt, DiffEqBase) => (
         :FunctionWrappersWrappers, :_promote_tspan, :has_continuous_callback,
         :hasdualpromote, :promote_tspan_tstops, :wrapfun_dae_iip, :wrapfun_iip_opaque,
@@ -196,7 +210,7 @@ end
 
 @testset "Extension import ownership" begin
     @testset "$(nameof(pkg))" for pkg in (
-            ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+            ChainRulesCore, DynamicQuantities, EnzymeCore, FlexUnits, ForwardDiff, GTPSA,
             GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
             SparseArrays, Tracker, Unitful,
         )

@@ -40,9 +40,12 @@ run_qa(
                 # DiffEqBase — owner-internal, no public alternative
                 :NAN_CHECK,
                 # Base / Core internals
-                Symbol("@max_methods"), :Experimental, :Typeof, :promote_op,
+                Symbol("@max_methods"), :Experimental, :Typeof, :kwcall, :promote_op,
                 # EnzymeCore / EnzymeCore.EnzymeRules internals
                 :EnzymeRules, :inactive_noinl, :inactive,
+                :augmented_primal, :reverse, :forward,
+                :RevConfigWidth, :FwdConfigWidth, :AugmentedReturn,
+                :needs_primal, :needs_shadow, :make_zero,
                 # SciMLBase internals with no public replacement yet
                 :enable_interpolation_sensitivitymode,
                 :forwarddiff_chunksize, :get_root_indp, :isdualtype,

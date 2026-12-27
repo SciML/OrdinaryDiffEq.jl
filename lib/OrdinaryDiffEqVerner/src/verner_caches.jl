@@ -1,5 +1,5 @@
 @cache struct Vern6Cache{
-        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
         Thread, L,
     } <:
     OrdinaryDiffEqMutableCache
@@ -18,7 +18,6 @@
     tmp::uType
     rtmp::rateType
     atmp::uNoUnitsType
-    tab::TabType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
     thread::Thread
@@ -33,7 +32,6 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = Vern6Tableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = k2
@@ -49,13 +47,12 @@ function alg_cache(
     recursivefill!(atmp, false)
     rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern6Cache(
-        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp, tab,
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp,
         alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
 
-struct Vern6ConstantCache{TabType, L} <: OrdinaryDiffEqConstantCache
-    tab::TabType
+struct Vern6ConstantCache{L} <: OrdinaryDiffEqConstantCache
     lazy::L
 end
 
@@ -65,8 +62,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = Vern6Tableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    return Vern6ConstantCache(tab, alg.lazy)
+    return Vern6ConstantCache(alg.lazy)
 end
 
 @cache struct Vern7Cache{
@@ -140,7 +136,7 @@ function alg_cache(
 end
 
 @cache struct Vern8Cache{
-        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
         Thread, L,
     } <:
     OrdinaryDiffEqMutableCache
@@ -163,7 +159,6 @@ end
     tmp::uType
     rtmp::rateType
     atmp::uNoUnitsType
-    tab::TabType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
     thread::Thread
@@ -179,7 +174,6 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = Vern8Tableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = k2
@@ -200,12 +194,11 @@ function alg_cache(
     rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern8Cache(
         u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, utilde,
-        tmp, rtmp, atmp, tab, alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
+        tmp, rtmp, atmp, alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
 
-struct Vern8ConstantCache{TabType, L} <: OrdinaryDiffEqConstantCache
-    tab::TabType
+struct Vern8ConstantCache{L} <: OrdinaryDiffEqConstantCache
     lazy::L
 end
 
@@ -215,8 +208,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = Vern8Tableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    return Vern8ConstantCache(tab, alg.lazy)
+    return Vern8ConstantCache(alg.lazy)
 end
 
 @cache struct Vern9Cache{
@@ -303,7 +295,7 @@ function alg_cache(
 end
 
 @cache struct RKV76IIaCache{
-        uType, rateType, uNoUnitsType, TabType, StageLimiter, StepLimiter,
+        uType, rateType, uNoUnitsType, StageLimiter, StepLimiter,
         Thread, L,
     } <:
     OrdinaryDiffEqMutableCache
@@ -323,7 +315,6 @@ end
     tmp::uType
     rtmp::rateType
     atmp::uNoUnitsType
-    tab::TabType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
     thread::Thread
@@ -339,7 +330,6 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = RKV76IIaTableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     k1 = zero(rate_prototype)
     k2 = zero(rate_prototype)
     k3 = k2
@@ -356,13 +346,12 @@ function alg_cache(
     recursivefill!(atmp, false)
     rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return RKV76IIaCache(
-        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp, tab,
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp,
         alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
 
-struct RKV76IIaConstantCache{TabType, L} <: OrdinaryDiffEqConstantCache
-    tab::TabType
+struct RKV76IIaConstantCache{L} <: OrdinaryDiffEqConstantCache
     lazy::L
 end
 
@@ -372,6 +361,5 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    tab = RKV76IIaTableau(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    return RKV76IIaConstantCache(tab, alg.lazy)
+    return RKV76IIaConstantCache(alg.lazy)
 end

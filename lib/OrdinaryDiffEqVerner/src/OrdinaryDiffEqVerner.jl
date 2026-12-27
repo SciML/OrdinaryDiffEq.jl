@@ -16,8 +16,8 @@ import DiffEqBase: calculate_residuals!, calculate_residuals, initialize!
 import SciMLBase: alg_order, _unwrap_val, @def, full_cache
 using FastBroadcast: @.., Serial
 using MuladdMacro: @muladd
-using RecursiveArrayTools: recursive_unitless_bottom_eltype, recursivecopy,
-    recursivefill!, copyat_or_push!
+using RecursiveArrayTools: recursive_unitless_bottom_eltype, recursivecopy!,
+    recursivefill!
 using TruncatedStacktraces: @truncate_stacktrace
 using LinearAlgebra: norm
 import OrdinaryDiffEqCore
@@ -29,6 +29,7 @@ include("algorithms.jl")
 include("alg_utils.jl")
 include("verner_tableaus.jl")
 include("verner_caches.jl")
+include("verner_lincomb.jl")
 include("verner_addsteps.jl")
 include("interp_func.jl")
 include("interpolants.jl")

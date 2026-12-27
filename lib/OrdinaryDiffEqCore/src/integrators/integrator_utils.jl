@@ -597,8 +597,7 @@ end
 # SDE: linear interpolation between uprev and u.
 function interp_at_saveat(Θ, integrator, idxs, ::Type{deriv}) where {deriv}
     if isnothing(_get_W(integrator))
-        # ODE/DDE: polynomial interpolation
-        SciMLBase.addsteps!(integrator)
+        # ODE/DDE: polynomial interpolation (`ode_interpolant` calls `addsteps!`)
         return ode_interpolant(Θ, integrator, idxs, deriv)
     else
         # SDE: linear interpolation
@@ -841,6 +840,7 @@ function _loopfooter!(integrator, step_completed = true)
     loopfooter_reset!(integrator)
     integrator.do_error_check = true
     ttmp = integrator.t + integrator.dt
+    run_callbacks = false
     if !step_completed
         # The loop header reserves an iteration for the numerical attempt.
         integrator.iter -= 1
@@ -860,7 +860,7 @@ function _loopfooter!(integrator, step_completed = true)
             integrator.tprev = integrator.t
             integrator.t = fixed_t_for_tstop_error!(integrator, ttmp)
             integrator.dtpropose = integrator.dt_before_tstop
-            handle_callbacks!(integrator)
+            run_callbacks = true
         else
             increment_reject!(integrator.stats)
         end
@@ -911,7 +911,7 @@ function _loopfooter!(integrator, step_completed = true)
             end
             calc_dt_propose!(integrator, dtnew)
             integrator.dt = accepted_dt
-            handle_callbacks!(integrator)
+            run_callbacks = true
         else # Reject
             increment_reject!(integrator.stats)
         end
@@ -925,6 +925,9 @@ function _loopfooter!(integrator, step_completed = true)
         integrator.last_stepfail = false
         integrator.accept_step = true
         integrator.dtpropose = integrator.dt
+        run_callbacks = true
+    end
+    if run_callbacks
         handle_callbacks!(integrator)
     end
     if integrator.opts.progress && integrator.iter % integrator.opts.progress_steps == 0
@@ -1021,6 +1024,10 @@ function increment_reject!(stats)
     return
 end
 
+
+function init_progress(progress_name, progress_id)
+    return @logmsg(LogLevel(-1), progress_name, _id = progress_id, progress = 0)
+end
 
 function log_step!(progress_name, progress_id, progress_message, dt, u, p, t, tspan)
     t1, t2 = tspan

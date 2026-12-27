@@ -7,87 +7,88 @@ end
     return axes(first(buffers)) == axes(uprev) ? buffers : map(b -> similar(b, axes(uprev)), buffers)
 end
 
-@muladd function _ode_addsteps!(
+# Pre-size `k` once for mutable caches so stage evaluations write directly into
+# `k` without interleaved `copyat_or_push!` growth branches.
+@inline function _ensure_verner_k!(k, n::Int, proto)
+    oldlen = length(k)
+    if oldlen < n
+        resize!(k, n)
+        @inbounds for i in (oldlen + 1):n
+            k[i] = similar(proto)
+        end
+    end
+    @inbounds for i in 1:n
+        if axes(k[i]) != axes(proto)
+            k[i] = similar(proto)
+        end
+    end
+    return nothing
+end
+
+@inline function _copy_stage!(dst, src)
+    dst === src || recursivecopy!(dst, src)
+    return nothing
+end
+
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern6Cache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
+    T = constvalue(recursive_unitless_bottom_eltype(u))
+    T2 = constvalue(typeof(one(t)))
     if length(k) < 9 || always_calc_begin
-        (; c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94, a95, a96, a97, a98) = cache.tab
+        @OnDemandTableauExtract Vern6Tableau T T2
         k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp = verner_interp_buffers((cache.k1, cache.k2, cache.k3, cache.k4, cache.k5, cache.k6, cache.k7, cache.k8, cache.k9, cache.tmp), uprev)
         axes(cache.k1) == axes(uprev) || f(k1, uprev, p, t)
-        @.. broadcast = false tmp = uprev + dt * (a21 * k1)
+        _verner_lincomb!(tmp, uprev, dt, (k1,), (a21,))
         f(k2, tmp, p, t + c1 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a31 * k1 + a32 * k2)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k2), (a31, a32))
         f(k3, tmp, p, t + c2 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a41 * k1 + a43 * k3)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3), (a41, a43))
         f(k4, tmp, p, t + c3 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a51 * k1 + a53 * k3 + a54 * k4)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4), (a51, a53, a54))
         f(k5, tmp, p, t + c4 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a61 * k1 + a63 * k3 + a64 * k4 + a65 * k5)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5), (a61, a63, a64, a65))
         f(k6, tmp, p, t + c5 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (a71 * k1 + a73 * k3 + a74 * k4 + a75 * k5 + a76 * k6)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6), (a71, a73, a74, a75, a76))
         f(k7, tmp, p, t + c6 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a81 * k1 + a83 * k3 + a84 * k4 + a85 * k5 + a86 * k6 +
-                a87 * k7
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6, k7), (a81, a83, a84, a85, a86, a87))
         f(k8, tmp, p, t + dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a91 * k1 + a94 * k4 + a95 * k5 + a96 * k6 + a97 * k7 +
-                a98 * k8
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8), (a91, a94, a95, a96, a97, a98))
         f(k9, tmp, p, t + dt)
-        copyat_or_push!(k, 1, k1)
-        copyat_or_push!(k, 2, k2)
-        copyat_or_push!(k, 3, k3)
-        copyat_or_push!(k, 4, k4)
-        copyat_or_push!(k, 5, k5)
-        copyat_or_push!(k, 6, k6)
-        copyat_or_push!(k, 7, k7)
-        copyat_or_push!(k, 8, k8)
-        copyat_or_push!(k, 9, k9)
+        _ensure_verner_k!(k, 9, k1)
+        @inbounds begin
+            _copy_stage!(k[1], k1)
+            _copy_stage!(k[2], k2)
+            _copy_stage!(k[3], k3)
+            _copy_stage!(k[4], k4)
+            _copy_stage!(k[5], k5)
+            _copy_stage!(k[6], k6)
+            _copy_stage!(k[7], k7)
+            _copy_stage!(k[8], k8)
+            _copy_stage!(k[9], k9)
+        end
     end
     if (allow_calc_end && length(k) < 12) || force_calc_end # Have not added the extra stages yet
-        (; c10, a1001, a1004, a1005, a1006, a1007, a1008, a1009, c11, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, c12, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab.extra
+        @OnDemandTableauExtract Vern6ExtraStages T T2
         tmp = verner_interp_buffer(cache.tmp, uprev)
-        rtmp = similar(k[1])
-        uidx = eachindex(uprev)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1001 * k[1] + a1004 * k[4] + a1005 * k[5] + a1006 * k[6] +
-                a1007 * k[7] + a1008 * k[8] + a1009 * k[9]
-        )
-        f(rtmp, tmp, p, t + c10 * dt)
-        copyat_or_push!(k, 10, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1101 * k[1] + a1104 * k[4] + a1105 * k[5] + a1106 * k[6] +
-                a1107 * k[7] + a1108 * k[8] + a1109 * k[9] + a1110 * k[10]
-        )
-        f(rtmp, tmp, p, t + c11 * dt)
-        copyat_or_push!(k, 11, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1201 * k[1] + a1204 * k[4] + a1205 * k[5] + a1206 * k[6] +
-                a1207 * k[7] + a1208 * k[8] + a1209 * k[9] +
-                a1210 * k[10] + a1211 * k[11]
-        )
-        f(rtmp, tmp, p, t + c12 * dt)
-        copyat_or_push!(k, 12, rtmp)
+        _ensure_verner_k!(k, 12, k[1])
+        @inbounds begin
+            k1, k4, k5, k6, k7, k8, k9 = k[1], k[4], k[5], k[6], k[7], k[8], k[9]
+            k10, k11, k12 = k[10], k[11], k[12]
+        end
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1001, a1004, a1005, a1006, a1007, a1008, a1009))
+        f(k10, tmp, p, t + c10 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110))
+        f(k11, tmp, p, t + c11 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211))
+        f(k12, tmp, p, t + c12 * dt)
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern7Cache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
@@ -98,271 +99,143 @@ end
         @OnDemandTableauExtract Vern7Tableau T T2
         k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, tmp = verner_interp_buffers((cache.k1, cache.k2, cache.k3, cache.k4, cache.k5, cache.k6, cache.k7, cache.k8, cache.k9, cache.k10, cache.tmp), uprev)
         f(k1, uprev, p, t)
-        @.. broadcast = false tmp = uprev + dt * (a021 * k1)
+        _verner_lincomb!(tmp, uprev, dt, (k1,), (a021,))
         f(k2, tmp, p, t + c2 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a031 * k1 + a032 * k2)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k2), (a031, a032))
         f(k3, tmp, p, t + c3 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a041 * k1 + a043 * k3)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3), (a041, a043))
         f(k4, tmp, p, t + c4 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a051 * k1 + a053 * k3 + a054 * k4)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4), (a051, a053, a054))
         f(k5, tmp, p, t + c5 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a061 * k1 + a063 * k3 + a064 * k4 + a065 * k5)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5), (a061, a063, a064, a065))
         f(k6, tmp, p, t + c6 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (a071 * k1 + a073 * k3 + a074 * k4 + a075 * k5 + a076 * k6)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6), (a071, a073, a074, a075, a076))
         f(k7, tmp, p, t + c7 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a081 * k1 + a083 * k3 + a084 * k4 + a085 * k5 + a086 * k6 +
-                a087 * k7
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6, k7), (a081, a083, a084, a085, a086, a087))
         f(k8, tmp, p, t + c8 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a091 * k1 + a093 * k3 + a094 * k4 + a095 * k5 + a096 * k6 +
-                a097 * k7 + a098 * k8
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6, k7, k8), (a091, a093, a094, a095, a096, a097, a098))
         f(k9, tmp, p, t + dt)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a101 * k1 + a103 * k3 + a104 * k4 + a105 * k5 + a106 * k6 +
-                a107 * k7
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4, k5, k6, k7), (a101, a103, a104, a105, a106, a107))
         f(k10, tmp, p, t + dt)
-        copyat_or_push!(k, 1, k1)
-        copyat_or_push!(k, 2, k2)
-        copyat_or_push!(k, 3, k3)
-        copyat_or_push!(k, 4, k4)
-        copyat_or_push!(k, 5, k5)
-        copyat_or_push!(k, 6, k6)
-        copyat_or_push!(k, 7, k7)
-        copyat_or_push!(k, 8, k8)
-        copyat_or_push!(k, 9, k9)
-        copyat_or_push!(k, 10, k10)
+        _ensure_verner_k!(k, 10, k1)
+        @inbounds begin
+            _copy_stage!(k[1], k1)
+            _copy_stage!(k[2], k2)
+            _copy_stage!(k[3], k3)
+            _copy_stage!(k[4], k4)
+            _copy_stage!(k[5], k5)
+            _copy_stage!(k[6], k6)
+            _copy_stage!(k[7], k7)
+            _copy_stage!(k[8], k8)
+            _copy_stage!(k[9], k9)
+            _copy_stage!(k[10], k10)
+        end
     end
     if (allow_calc_end && length(k) < 16) || force_calc_end # Have not added the extra stages yet
         tmp = verner_interp_buffer(cache.tmp, uprev)
-        rtmp = similar(k[1])
         @OnDemandTableauExtract Vern7ExtraStages T T2
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1101 * k[1] + a1104 * k[4] + a1105 * k[5] + a1106 * k[6] +
-                a1107 * k[7] + a1108 * k[8] + a1109 * k[9]
-        )
-        f(rtmp, tmp, p, t + c11 * dt)
-        copyat_or_push!(k, 11, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1201 * k[1] + a1204 * k[4] + a1205 * k[5] + a1206 * k[6] +
-                a1207 * k[7] + a1208 * k[8] + a1209 * k[9] + a1211 * k[11]
-        )
-        f(rtmp, tmp, p, t + c12 * dt)
-        copyat_or_push!(k, 12, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1301 * k[1] + a1304 * k[4] + a1305 * k[5] + a1306 * k[6] +
-                a1307 * k[7] + a1308 * k[8] + a1309 * k[9] +
-                a1311 * k[11] + a1312 * k[12]
-        )
-        f(rtmp, tmp, p, t + c13 * dt)
-        copyat_or_push!(k, 13, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1401 * k[1] + a1404 * k[4] + a1405 * k[5] + a1406 * k[6] +
-                a1407 * k[7] + a1408 * k[8] + a1409 * k[9] +
-                a1411 * k[11] + a1412 * k[12] + a1413 * k[13]
-        )
-        f(rtmp, tmp, p, t + c14 * dt)
-        copyat_or_push!(k, 14, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1501 * k[1] + a1504 * k[4] + a1505 * k[5] + a1506 * k[6] +
-                a1507 * k[7] + a1508 * k[8] + a1509 * k[9] +
-                a1511 * k[11] + a1512 * k[12] + a1513 * k[13]
-        )
-        f(rtmp, tmp, p, t + c15 * dt)
-        copyat_or_push!(k, 15, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1601 * k[1] + a1604 * k[4] + a1605 * k[5] + a1606 * k[6] +
-                a1607 * k[7] + a1608 * k[8] + a1609 * k[9] +
-                a1611 * k[11] + a1612 * k[12] + a1613 * k[13]
-        )
-        f(rtmp, tmp, p, t + c16 * dt)
-        copyat_or_push!(k, 16, rtmp)
+        _ensure_verner_k!(k, 16, k[1])
+        @inbounds begin
+            k1, k4, k5, k6, k7, k8, k9 = k[1], k[4], k[5], k[6], k[7], k[8], k[9]
+            k11, k12, k13, k14, k15, k16 = k[11], k[12], k[13], k[14], k[15], k[16]
+        end
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1101, a1104, a1105, a1106, a1107, a1108, a1109))
+        f(k11, tmp, p, t + c11 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1211))
+        f(k12, tmp, p, t + c12 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12), (a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1311, a1312))
+        f(k13, tmp, p, t + c13 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1401, a1404, a1405, a1406, a1407, a1408, a1409, a1411, a1412, a1413))
+        f(k14, tmp, p, t + c14 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1501, a1504, a1505, a1506, a1507, a1508, a1509, a1511, a1512, a1513))
+        f(k15, tmp, p, t + c15 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1601, a1604, a1605, a1606, a1607, a1608, a1609, a1611, a1612, a1613))
+        f(k16, tmp, p, t + c16 * dt)
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern8Cache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
+    T = constvalue(recursive_unitless_bottom_eltype(u))
+    T2 = constvalue(typeof(one(t)))
     if length(k) < 13 || always_calc_begin
-        (; c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310) = cache.tab
+        @OnDemandTableauExtract Vern8Tableau T T2
         k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, tmp = verner_interp_buffers((cache.k1, cache.k2, cache.k3, cache.k4, cache.k5, cache.k6, cache.k7, cache.k8, cache.k9, cache.k10, cache.k11, cache.k12, cache.k13, cache.tmp), uprev)
         f(k1, uprev, p, t)
-        @.. broadcast = false tmp = uprev + dt * (a0201 * k1)
+        _verner_lincomb!(tmp, uprev, dt, (k1,), (a0201,))
         f(k2, tmp, p, t + c2 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0301 * k1 + a0302 * k2)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k2), (a0301, a0302))
         f(k3, tmp, p, t + c3 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0401 * k1 + a0403 * k3)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3), (a0401, a0403))
         f(k4, tmp, p, t + c4 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0501 * k1 + a0503 * k3 + a0504 * k4)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4), (a0501, a0503, a0504))
         f(k5, tmp, p, t + c5 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0601 * k1 + a0604 * k4 + a0605 * k5)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5), (a0601, a0604, a0605))
         f(k6, tmp, p, t + c6 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (a0701 * k1 + a0704 * k4 + a0705 * k5 + a0706 * k6)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6), (a0701, a0704, a0705, a0706))
         f(k7, tmp, p, t + c7 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a0801 * k1 + a0804 * k4 + a0805 * k5 + a0806 * k6 +
-                a0807 * k7
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7), (a0801, a0804, a0805, a0806, a0807))
         f(k8, tmp, p, t + c8 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a0901 * k1 + a0904 * k4 + a0905 * k5 + a0906 * k6 +
-                a0907 * k7 + a0908 * k8
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8), (a0901, a0904, a0905, a0906, a0907, a0908))
         f(k9, tmp, p, t + c9 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1001 * k1 + a1004 * k4 + a1005 * k5 + a1006 * k6 +
-                a1007 * k7 + a1008 * k8 + a1009 * k9
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1001, a1004, a1005, a1006, a1007, a1008, a1009))
         f(k10, tmp, p, t + c10 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1101 * k1 + a1104 * k4 + a1105 * k5 + a1106 * k6 +
-                a1107 * k7 + a1108 * k8 + a1109 * k9 + a1110 * k10
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110))
         f(k11, tmp, p, t + c11 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1201 * k1 + a1204 * k4 + a1205 * k5 + a1206 * k6 +
-                a1207 * k7 + a1208 * k8 + a1209 * k9 + a1210 * k10 +
-                a1211 * k11
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211))
         f(k12, tmp, p, t + dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1301 * k1 + a1304 * k4 + a1305 * k5 + a1306 * k6 +
-                a1307 * k7 + a1308 * k8 + a1309 * k9 + a1310 * k10
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310))
         f(k13, tmp, p, t + dt)
-        copyat_or_push!(k, 1, k1)
-        copyat_or_push!(k, 2, k2)
-        copyat_or_push!(k, 3, k3)
-        copyat_or_push!(k, 4, k4)
-        copyat_or_push!(k, 5, k5)
-        copyat_or_push!(k, 6, k6)
-        copyat_or_push!(k, 7, k7)
-        copyat_or_push!(k, 8, k8)
-        copyat_or_push!(k, 9, k9)
-        copyat_or_push!(k, 10, k10)
-        copyat_or_push!(k, 11, k11)
-        copyat_or_push!(k, 12, k12)
-        copyat_or_push!(k, 13, k13)
+        _ensure_verner_k!(k, 13, k1)
+        @inbounds begin
+            _copy_stage!(k[1], k1)
+            _copy_stage!(k[2], k2)
+            _copy_stage!(k[3], k3)
+            _copy_stage!(k[4], k4)
+            _copy_stage!(k[5], k5)
+            _copy_stage!(k[6], k6)
+            _copy_stage!(k[7], k7)
+            _copy_stage!(k[8], k8)
+            _copy_stage!(k[9], k9)
+            _copy_stage!(k[10], k10)
+            _copy_stage!(k[11], k11)
+            _copy_stage!(k[12], k12)
+            _copy_stage!(k[13], k13)
+        end
     end
     if (allow_calc_end && length(k) < 21) || force_calc_end # Have not added the extra stages yet
-        rtmp = similar(k[1])
-        (; c14, a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, c15, a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514, c16, a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615, c17, a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716, c18, a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817, c19, a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917, c20, a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017, c21, a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117) = cache.tab.extra
+        @OnDemandTableauExtract Vern8ExtraStages T T2
         tmp = verner_interp_buffer(cache.tmp, uprev)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1401 * k[1] + a1406 * k[6] + a1407 * k[7] + a1408 * k[8] +
-                a1409 * k[9] + a1410 * k[10] + a1411 * k[11] +
-                a1412 * k[12]
-        )
-        f(rtmp, tmp, p, t + c14 * dt)
-        copyat_or_push!(k, 14, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1501 * k[1] + a1506 * k[6] + a1507 * k[7] + a1508 * k[8] +
-                a1509 * k[9] + a1510 * k[10] + a1511 * k[11] +
-                a1512 * k[12] + a1514 * k[14]
-        )
-        f(rtmp, tmp, p, t + c15 * dt)
-        copyat_or_push!(k, 15, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1601 * k[1] + a1606 * k[6] + a1607 * k[7] + a1608 * k[8] +
-                a1609 * k[9] + a1610 * k[10] + a1611 * k[11] +
-                a1612 * k[12] + a1614 * k[14] + a1615 * k[15]
-        )
-        f(rtmp, tmp, p, t + c16 * dt)
-        copyat_or_push!(k, 16, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1701 * k[1] + a1706 * k[6] + a1707 * k[7] + a1708 * k[8] +
-                a1709 * k[9] + a1710 * k[10] + a1711 * k[11] +
-                a1712 * k[12] + a1714 * k[14] + a1715 * k[15] +
-                a1716 * k[16]
-        )
-        f(rtmp, tmp, p, t + c17 * dt)
-        copyat_or_push!(k, 17, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1801 * k[1] + a1806 * k[6] + a1807 * k[7] + a1808 * k[8] +
-                a1809 * k[9] + a1810 * k[10] + a1811 * k[11] +
-                a1812 * k[12] + a1814 * k[14] + a1815 * k[15] +
-                a1816 * k[16] + a1817 * k[17]
-        )
-        f(rtmp, tmp, p, t + c18 * dt)
-        copyat_or_push!(k, 18, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1901 * k[1] + a1906 * k[6] + a1907 * k[7] + a1908 * k[8] +
-                a1909 * k[9] + a1910 * k[10] + a1911 * k[11] +
-                a1912 * k[12] + a1914 * k[14] + a1915 * k[15] +
-                a1916 * k[16] + a1917 * k[17]
-        )
-        f(rtmp, tmp, p, t + c19 * dt)
-        copyat_or_push!(k, 19, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2001 * k[1] + a2006 * k[6] + a2007 * k[7] + a2008 * k[8] +
-                a2009 * k[9] + a2010 * k[10] + a2011 * k[11] +
-                a2012 * k[12] + a2014 * k[14] + a2015 * k[15] +
-                a2016 * k[16] + a2017 * k[17]
-        )
-        f(rtmp, tmp, p, t + c20 * dt)
-        copyat_or_push!(k, 20, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2101 * k[1] + a2106 * k[6] + a2107 * k[7] + a2108 * k[8] +
-                a2109 * k[9] + a2110 * k[10] + a2111 * k[11] +
-                a2112 * k[12] + a2114 * k[14] + a2115 * k[15] +
-                a2116 * k[16] + a2117 * k[17]
-        )
-        f(rtmp, tmp, p, t + c21 * dt)
-        copyat_or_push!(k, 21, rtmp)
+        _ensure_verner_k!(k, 21, k[1])
+        @inbounds begin
+            k1, k6, k7, k8, k9, k10, k11, k12 = k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12]
+            k14, k15, k16, k17, k18, k19, k20, k21 = k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]
+        end
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12), (a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412))
+        f(k14, tmp, p, t + c14 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14), (a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514))
+        f(k15, tmp, p, t + c15 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15), (a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615))
+        f(k16, tmp, p, t + c16 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16), (a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716))
+        f(k17, tmp, p, t + c17 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817))
+        f(k18, tmp, p, t + c18 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917))
+        f(k19, tmp, p, t + c19 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017))
+        f(k20, tmp, p, t + c20 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117))
+        f(k21, tmp, p, t + c21 * dt)
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern9Cache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
@@ -372,296 +245,149 @@ end
     if length(k) < 10 || always_calc_begin
         @OnDemandTableauExtract Vern9Tableau T T2
         k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, tmp = verner_interp_buffers((cache.k1, cache.k2, cache.k3, cache.k4, cache.k5, cache.k6, cache.k7, cache.k8, cache.k9, cache.k10, cache.k11, cache.k12, cache.k13, cache.k14, cache.k15, cache.k16, cache.tmp), uprev)
-        uidx = eachindex(uprev)
         f(k1, uprev, p, t)
-        @.. broadcast = false tmp = uprev + dt * (a0201 * k1)
+        _verner_lincomb!(tmp, uprev, dt, (k1,), (a0201,))
         f(k2, tmp, p, t + c1 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0301 * k1 + a0302 * k2)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k2), (a0301, a0302))
         f(k3, tmp, p, t + c2 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0401 * k1 + a0403 * k3)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3), (a0401, a0403))
         f(k4, tmp, p, t + c3 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0501 * k1 + a0503 * k3 + a0504 * k4)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k3, k4), (a0501, a0503, a0504))
         f(k5, tmp, p, t + c4 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0601 * k1 + a0604 * k4 + a0605 * k5)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5), (a0601, a0604, a0605))
         f(k6, tmp, p, t + c5 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (a0701 * k1 + a0704 * k4 + a0705 * k5 + a0706 * k6)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k4, k5, k6), (a0701, a0704, a0705, a0706))
         f(k7, tmp, p, t + c6 * dt)
-        @.. broadcast = false tmp = uprev + dt * (a0801 * k1 + a0806 * k6 + a0807 * k7)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7), (a0801, a0806, a0807))
         f(k8, tmp, p, t + c7 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (a0901 * k1 + a0906 * k6 + a0907 * k7 + a0908 * k8)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8), (a0901, a0906, a0907, a0908))
         f(k9, tmp, p, t + c8 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1001 * k1 + a1006 * k6 + a1007 * k7 + a1008 * k8 +
-                a1009 * k9
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9), (a1001, a1006, a1007, a1008, a1009))
         f(k10, tmp, p, t + c9 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1101 * k1 + a1106 * k6 + a1107 * k7 + a1108 * k8 +
-                a1109 * k9 + a1110 * k10
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10), (a1101, a1106, a1107, a1108, a1109, a1110))
         f(k11, tmp, p, t + c10 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1201 * k1 + a1206 * k6 + a1207 * k7 + a1208 * k8 +
-                a1209 * k9 + a1210 * k10 + a1211 * k11
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11), (a1201, a1206, a1207, a1208, a1209, a1210, a1211))
         f(k12, tmp, p, t + c11 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1301 * k1 + a1306 * k6 + a1307 * k7 + a1308 * k8 +
-                a1309 * k9 + a1310 * k10 + a1311 * k11 + a1312 * k12
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12), (a1301, a1306, a1307, a1308, a1309, a1310, a1311, a1312))
         f(k13, tmp, p, t + c12 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1401 * k1 + a1406 * k6 + a1407 * k7 + a1408 * k8 +
-                a1409 * k9 + a1410 * k10 + a1411 * k11 + a1412 * k12 +
-                a1413 * k13
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13), (a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, a1413))
         f(k14, tmp, p, t + c13 * dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1501 * k1 + a1506 * k6 + a1507 * k7 + a1508 * k8 +
-                a1509 * k9 + a1510 * k10 + a1511 * k11 + a1512 * k12 +
-                a1513 * k13 + a1514 * k14
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13, k14), (a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1513, a1514))
         f(k15, tmp, p, t + dt)
-        @.. broadcast = false tmp = uprev +
-            dt * (
-            a1601 * k1 + a1606 * k6 + a1607 * k7 + a1608 * k8 +
-                a1609 * k9 + a1610 * k10 + a1611 * k11 + a1612 * k12 +
-                a1613 * k13
-        )
+        _verner_lincomb!(tmp, uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13), (a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1613))
         f(k16, tmp, p, t + dt)
-        copyat_or_push!(k, 1, k1)
-        copyat_or_push!(k, 2, k8)
-        copyat_or_push!(k, 3, k9)
-        copyat_or_push!(k, 4, k10)
-        copyat_or_push!(k, 5, k11)
-        copyat_or_push!(k, 6, k12)
-        copyat_or_push!(k, 7, k13)
-        copyat_or_push!(k, 8, k14)
-        copyat_or_push!(k, 9, k15)
-        copyat_or_push!(k, 10, k16)
+        _ensure_verner_k!(k, 10, k1)
+        @inbounds begin
+            _copy_stage!(k[1], k1)
+            _copy_stage!(k[2], k8)
+            _copy_stage!(k[3], k9)
+            _copy_stage!(k[4], k10)
+            _copy_stage!(k[5], k11)
+            _copy_stage!(k[6], k12)
+            _copy_stage!(k[7], k13)
+            _copy_stage!(k[8], k14)
+            _copy_stage!(k[9], k15)
+            _copy_stage!(k[10], k16)
+        end
     end
     if (allow_calc_end && length(k) < 20) || force_calc_end # Have not added the extra stages yet
-        rtmp = similar(k[1])
-        uidx = eachindex(uprev)
         tmp = verner_interp_buffer(cache.tmp, uprev)
         @OnDemandTableauExtract Vern9ExtraStages T T2
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1701 * k[1] + a1708 * k[2] + a1709 * k[3] + a1710 * k[4] +
-                a1711 * k[5] + a1712 * k[6] + a1713 * k[7] + a1714 * k[8] +
-                a1715 * k[9]
-        )
-        f(rtmp, tmp, p, t + c17 * dt)
-        copyat_or_push!(k, 11, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1801 * k[1] + a1808 * k[2] + a1809 * k[3] + a1810 * k[4] +
-                a1811 * k[5] + a1812 * k[6] + a1813 * k[7] + a1814 * k[8] +
-                a1815 * k[9] + a1817 * k[11]
-        )
-        f(rtmp, tmp, p, t + c18 * dt)
-        copyat_or_push!(k, 12, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a1901 * k[1] + a1908 * k[2] + a1909 * k[3] + a1910 * k[4] +
-                a1911 * k[5] + a1912 * k[6] + a1913 * k[7] + a1914 * k[8] +
-                a1915 * k[9] + a1917 * k[11] + a1918 * k[12]
-        )
-        f(rtmp, tmp, p, t + c19 * dt)
-        copyat_or_push!(k, 13, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2001 * k[1] + a2008 * k[2] + a2009 * k[3] + a2010 * k[4] +
-                a2011 * k[5] + a2012 * k[6] + a2013 * k[7] + a2014 * k[8] +
-                a2015 * k[9] + a2017 * k[11] + a2018 * k[12] +
-                a2019 * k[13]
-        )
-        f(rtmp, tmp, p, t + c20 * dt)
-        copyat_or_push!(k, 14, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2101 * k[1] + a2108 * k[2] + a2109 * k[3] + a2110 * k[4] +
-                a2111 * k[5] + a2112 * k[6] + a2113 * k[7] + a2114 * k[8] +
-                a2115 * k[9] + a2117 * k[11] + a2118 * k[12] +
-                a2119 * k[13] + a2120 * k[14]
-        )
-        f(rtmp, tmp, p, t + c21 * dt)
-        copyat_or_push!(k, 15, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2201 * k[1] + a2208 * k[2] + a2209 * k[3] + a2210 * k[4] +
-                a2211 * k[5] + a2212 * k[6] + a2213 * k[7] + a2214 * k[8] +
-                a2215 * k[9] + a2217 * k[11] + a2218 * k[12] +
-                a2219 * k[13] + a2220 * k[14] + a2221 * k[15]
-        )
-        f(rtmp, tmp, p, t + c22 * dt)
-        copyat_or_push!(k, 16, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2301 * k[1] + a2308 * k[2] + a2309 * k[3] + a2310 * k[4] +
-                a2311 * k[5] + a2312 * k[6] + a2313 * k[7] + a2314 * k[8] +
-                a2315 * k[9] + a2317 * k[11] + a2318 * k[12] +
-                a2319 * k[13] + a2320 * k[14] + a2321 * k[15]
-        )
-        f(rtmp, tmp, p, t + c23 * dt)
-        copyat_or_push!(k, 17, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2401 * k[1] + a2408 * k[2] + a2409 * k[3] + a2410 * k[4] +
-                a2411 * k[5] + a2412 * k[6] + a2413 * k[7] + a2414 * k[8] +
-                a2415 * k[9] + a2417 * k[11] + a2418 * k[12] +
-                a2419 * k[13] + a2420 * k[14] + a2421 * k[15]
-        )
-        f(rtmp, tmp, p, t + c24 * dt)
-        copyat_or_push!(k, 18, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2501 * k[1] + a2508 * k[2] + a2509 * k[3] + a2510 * k[4] +
-                a2511 * k[5] + a2512 * k[6] + a2513 * k[7] + a2514 * k[8] +
-                a2515 * k[9] + a2517 * k[11] + a2518 * k[12] +
-                a2519 * k[13] + a2520 * k[14] + a2521 * k[15]
-        )
-        f(rtmp, tmp, p, t + c25 * dt)
-        copyat_or_push!(k, 19, rtmp)
-        @.. broadcast = false tmp = uprev +
-            dt *
-            (
-            a2601 * k[1] + a2608 * k[2] + a2609 * k[3] + a2610 * k[4] +
-                a2611 * k[5] + a2612 * k[6] + a2613 * k[7] + a2614 * k[8] +
-                a2615 * k[9] + a2617 * k[11] + a2618 * k[12] +
-                a2619 * k[13] + a2620 * k[14] + a2621 * k[15]
-        )
-        f(rtmp, tmp, p, t + c26 * dt)
-        copyat_or_push!(k, 20, rtmp)
+        _ensure_verner_k!(k, 20, k[1])
+        @inbounds begin
+            k1, k8, k9, k10, k11, k12, k13, k14, k15 = k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9]
+            k17, k18, k19, k20, k21, k22, k23, k24, k25, k26 = k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]
+        end
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15), (a1701, a1708, a1709, a1710, a1711, a1712, a1713, a1714, a1715))
+        f(k17, tmp, p, t + c17 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17), (a1801, a1808, a1809, a1810, a1811, a1812, a1813, a1814, a1815, a1817))
+        f(k18, tmp, p, t + c18 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18), (a1901, a1908, a1909, a1910, a1911, a1912, a1913, a1914, a1915, a1917, a1918))
+        f(k19, tmp, p, t + c19 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19), (a2001, a2008, a2009, a2010, a2011, a2012, a2013, a2014, a2015, a2017, a2018, a2019))
+        f(k20, tmp, p, t + c20 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20), (a2101, a2108, a2109, a2110, a2111, a2112, a2113, a2114, a2115, a2117, a2118, a2119, a2120))
+        f(k21, tmp, p, t + c21 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2201, a2208, a2209, a2210, a2211, a2212, a2213, a2214, a2215, a2217, a2218, a2219, a2220, a2221))
+        f(k22, tmp, p, t + c22 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2301, a2308, a2309, a2310, a2311, a2312, a2313, a2314, a2315, a2317, a2318, a2319, a2320, a2321))
+        f(k23, tmp, p, t + c23 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2401, a2408, a2409, a2410, a2411, a2412, a2413, a2414, a2415, a2417, a2418, a2419, a2420, a2421))
+        f(k24, tmp, p, t + c24 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2501, a2508, a2509, a2510, a2511, a2512, a2513, a2514, a2515, a2517, a2518, a2519, a2520, a2521))
+        f(k25, tmp, p, t + c25 * dt)
+        _verner_lincomb!(tmp, uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2601, a2608, a2609, a2610, a2611, a2612, a2613, a2614, a2615, a2617, a2618, a2619, a2620, a2621))
+        f(k26, tmp, p, t + c26 * dt)
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern6ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
+    T = constvalue(recursive_unitless_bottom_eltype(u))
+    T2 = constvalue(typeof(one(t)))
     if length(k) < 9 || always_calc_begin
-        (; c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94, a95, a96, a97, a98) = cache.tab
-        copyat_or_push!(k, 1, f(uprev, p, t))
-        copyat_or_push!(k, 2, f(uprev + dt * (a21 * k[1]), p, t + c1 * dt))
-        copyat_or_push!(k, 3, f(uprev + dt * (a31 * k[1] + a32 * k[2]), p, t + c2 * dt))
-        copyat_or_push!(k, 4, f(uprev + dt * (a41 * k[1] + a43 * k[3]), p, t + c3 * dt))
-        copyat_or_push!(
-            k, 5,
-            f(
-                uprev + dt * (a51 * k[1] + a53 * k[3] + a54 * k[4]), p,
-                t + c4 * dt
-            )
+        @OnDemandTableauExtract Vern6Tableau T T2
+        k1 = f(uprev, p, t)
+        k2 = f(_verner_lincomb(uprev, dt, (k1,), (a21,)), p, t + c1 * dt)
+        k3 = f(_verner_lincomb(uprev, dt, (k1, k2), (a31, a32)), p, t + c2 * dt)
+        k4 = f(_verner_lincomb(uprev, dt, (k1, k3), (a41, a43)), p, t + c3 * dt)
+        k5 = f(_verner_lincomb(uprev, dt, (k1, k3, k4), (a51, a53, a54)), p, t + c4 * dt)
+        k6 = f(_verner_lincomb(uprev, dt, (k1, k3, k4, k5), (a61, a63, a64, a65)), p, t + c5 * dt)
+        k7 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6), (a71, a73, a74, a75, a76)),
+            p, t + c6 * dt
         )
-        copyat_or_push!(
-            k, 6,
-            f(
-                uprev + dt * (a61 * k[1] + a63 * k[3] + a64 * k[4] + a65 * k[5]),
-                p, t + c5 * dt
-            )
+        k8 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6, k7), (a81, a83, a84, a85, a86, a87)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 7,
-            f(
-                uprev +
-                    dt *
-                    (a71 * k[1] + a73 * k[3] + a74 * k[4] + a75 * k[5] + a76 * k[6]),
-                p, t + c6 * dt
-            )
+        k9 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8), (a91, a94, a95, a96, a97, a98)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 8,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a81 * k[1] + a83 * k[3] + a84 * k[4] + a85 * k[5] + a86 * k[6] +
-                        a87 * k[7]
-                ),
-                p,
-                t + dt
-            )
-        )
-        copyat_or_push!(
-            k, 9,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a91 * k[1] + a94 * k[4] + a95 * k[5] + a96 * k[6] + a97 * k[7] +
-                        a98 * k[8]
-                ),
-                p,
-                t + dt
-            )
-        )
+        length(k) < 9 && resize!(k, 9)
+        @inbounds begin
+            k[1] = k1
+            k[2] = k2
+            k[3] = k3
+            k[4] = k4
+            k[5] = k5
+            k[6] = k6
+            k[7] = k7
+            k[8] = k8
+            k[9] = k9
+        end
     end
     if (allow_calc_end && length(k) < 12) || force_calc_end # Have not added the extra stages yet
-        (; c10, a1001, a1004, a1005, a1006, a1007, a1008, a1009, c11, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, c12, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab.extra
-        copyat_or_push!(
-            k, 10,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1001 * k[1] + a1004 * k[4] + a1005 * k[5] + a1006 * k[6] +
-                        a1007 * k[7] + a1008 * k[8] + a1009 * k[9]
-                ),
-                p,
-                t + c10 * dt
-            )
+        @OnDemandTableauExtract Vern6ExtraStages T T2
+        @inbounds k1, k4, k5, k6, k7, k8, k9 = k[1], k[4], k[5], k[6], k[7], k[8], k[9]
+        k10 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1001, a1004, a1005, a1006, a1007, a1008, a1009)),
+            p, t + c10 * dt
         )
-        copyat_or_push!(
-            k, 11,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1101 * k[1] + a1104 * k[4] + a1105 * k[5] + a1106 * k[6] +
-                        a1107 * k[7] + a1108 * k[8] + a1109 * k[9] + a1110 * k[10]
-                ),
-                p,
-                t + c11 * dt
-            )
+        k11 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110)),
+            p, t + c11 * dt
         )
-        copyat_or_push!(
-            k, 12,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1201 * k[1] + a1204 * k[4] + a1205 * k[5] + a1206 * k[6] +
-                        a1207 * k[7] + a1208 * k[8] + a1209 * k[9] + a1210 * k[10] +
-                        a1211 * k[11]
-                ),
-                p,
-                t + c12 * dt
-            )
+        k12 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211)),
+            p, t + c12 * dt
         )
+        length(k) < 12 && resize!(k, 12)
+        @inbounds begin
+            k[10] = k10
+            k[11] = k11
+            k[12] = k12
+        end
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern7ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
@@ -670,389 +396,193 @@ end
     T2 = constvalue(typeof(one(t)))
     if length(k) < 10 || always_calc_begin
         @OnDemandTableauExtract Vern7Tableau T T2
-        copyat_or_push!(k, 1, f(uprev, p, t))
-        copyat_or_push!(k, 2, f(uprev + dt * (a021 * k[1]), p, t + c2 * dt))
-        copyat_or_push!(k, 3, f(uprev + dt * (a031 * k[1] + a032 * k[2]), p, t + c3 * dt))
-        copyat_or_push!(k, 4, f(uprev + dt * (a041 * k[1] + a043 * k[3]), p, t + c4 * dt))
-        copyat_or_push!(
-            k, 5,
-            f(
-                uprev + dt * (a051 * k[1] + a053 * k[3] + a054 * k[4]), p,
-                t + c5 * dt
-            )
+        k1 = f(uprev, p, t)
+        k2 = f(_verner_lincomb(uprev, dt, (k1,), (a021,)), p, t + c2 * dt)
+        k3 = f(_verner_lincomb(uprev, dt, (k1, k2), (a031, a032)), p, t + c3 * dt)
+        k4 = f(_verner_lincomb(uprev, dt, (k1, k3), (a041, a043)), p, t + c4 * dt)
+        k5 = f(_verner_lincomb(uprev, dt, (k1, k3, k4), (a051, a053, a054)), p, t + c5 * dt)
+        k6 = f(_verner_lincomb(uprev, dt, (k1, k3, k4, k5), (a061, a063, a064, a065)), p, t + c6 * dt)
+        k7 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6), (a071, a073, a074, a075, a076)),
+            p, t + c7 * dt
         )
-        copyat_or_push!(
-            k, 6,
-            f(
-                uprev +
-                    dt * (a061 * k[1] + a063 * k[3] + a064 * k[4] + a065 * k[5]), p,
-                t + c6 * dt
-            )
+        k8 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6, k7), (a081, a083, a084, a085, a086, a087)),
+            p, t + c8 * dt
         )
-        copyat_or_push!(
-            k, 7,
-            f(
-                uprev +
-                    dt * (
-                    a071 * k[1] + a073 * k[3] + a074 * k[4] + a075 * k[5] +
-                        a076 * k[6]
-                ),
-                p,
-                t + c7 * dt
-            )
+        k9 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6, k7, k8), (a091, a093, a094, a095, a096, a097, a098)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 8,
-            f(
-                uprev +
-                    dt * (
-                    a081 * k[1] + a083 * k[3] + a084 * k[4] + a085 * k[5] +
-                        a086 * k[6] + a087 * k[7]
-                ),
-                p,
-                t + c8 * dt
-            )
+        k10 = f(
+            _verner_lincomb(uprev, dt, (k1, k3, k4, k5, k6, k7), (a101, a103, a104, a105, a106, a107)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 9,
-            f(
-                uprev +
-                    dt * (
-                    a091 * k[1] + a093 * k[3] + a094 * k[4] + a095 * k[5] +
-                        a096 * k[6] + a097 * k[7] + a098 * k[8]
-                ),
-                p,
-                t + dt
-            )
-        )
-        copyat_or_push!(
-            k, 10,
-            f(
-                uprev +
-                    dt * (
-                    a101 * k[1] + a103 * k[3] + a104 * k[4] + a105 * k[5] +
-                        a106 * k[6] + a107 * k[7]
-                ),
-                p,
-                t + dt
-            )
-        )
+        length(k) < 10 && resize!(k, 10)
+        @inbounds begin
+            k[1] = k1
+            k[2] = k2
+            k[3] = k3
+            k[4] = k4
+            k[5] = k5
+            k[6] = k6
+            k[7] = k7
+            k[8] = k8
+            k[9] = k9
+            k[10] = k10
+        end
     end
     if (allow_calc_end && length(k) < 16) || force_calc_end # Have not added the extra stages yet
         @OnDemandTableauExtract Vern7ExtraStages T T2
-        copyat_or_push!(
-            k, 11,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1101 * k[1] + a1104 * k[4] + a1105 * k[5] + a1106 * k[6] +
-                        a1107 * k[7] + a1108 * k[8] + a1109 * k[9]
-                ),
-                p,
-                t + c11 * dt
-            )
+        @inbounds k1, k4, k5, k6, k7, k8, k9 = k[1], k[4], k[5], k[6], k[7], k[8], k[9]
+        k11 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1101, a1104, a1105, a1106, a1107, a1108, a1109)),
+            p, t + c11 * dt
         )
-        copyat_or_push!(
-            k, 12,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1201 * k[1] + a1204 * k[4] + a1205 * k[5] + a1206 * k[6] +
-                        a1207 * k[7] + a1208 * k[8] + a1209 * k[9] + a1211 * k[11]
-                ),
-                p,
-                t + c12 * dt
-            )
+        k12 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1211)),
+            p, t + c12 * dt
         )
-        copyat_or_push!(
-            k, 13,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1301 * k[1] + a1304 * k[4] + a1305 * k[5] + a1306 * k[6] +
-                        a1307 * k[7] + a1308 * k[8] + a1309 * k[9] + a1311 * k[11] +
-                        a1312 * k[12]
-                ),
-                p,
-                t + c13 * dt
-            )
+        k13 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12), (a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1311, a1312)),
+            p, t + c13 * dt
         )
-        copyat_or_push!(
-            k, 14,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1401 * k[1] + a1404 * k[4] + a1405 * k[5] + a1406 * k[6] +
-                        a1407 * k[7] + a1408 * k[8] + a1409 * k[9] + a1411 * k[11] +
-                        a1412 * k[12] + a1413 * k[13]
-                ),
-                p,
-                t + c14 * dt
-            )
+        k14 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1401, a1404, a1405, a1406, a1407, a1408, a1409, a1411, a1412, a1413)),
+            p, t + c14 * dt
         )
-        copyat_or_push!(
-            k, 15,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1501 * k[1] + a1504 * k[4] + a1505 * k[5] + a1506 * k[6] +
-                        a1507 * k[7] + a1508 * k[8] + a1509 * k[9] + a1511 * k[11] +
-                        a1512 * k[12] + a1513 * k[13]
-                ),
-                p,
-                t + c15 * dt
-            )
+        k15 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1501, a1504, a1505, a1506, a1507, a1508, a1509, a1511, a1512, a1513)),
+            p, t + c15 * dt
         )
-        copyat_or_push!(
-            k, 16,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1601 * k[1] + a1604 * k[4] + a1605 * k[5] + a1606 * k[6] +
-                        a1607 * k[7] + a1608 * k[8] + a1609 * k[9] + a1611 * k[11] +
-                        a1612 * k[12] + a1613 * k[13]
-                ),
-                p,
-                t + c16 * dt
-            )
+        k16 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k11, k12, k13), (a1601, a1604, a1605, a1606, a1607, a1608, a1609, a1611, a1612, a1613)),
+            p, t + c16 * dt
         )
+        length(k) < 16 && resize!(k, 16)
+        @inbounds begin
+            k[11] = k11
+            k[12] = k12
+            k[13] = k13
+            k[14] = k14
+            k[15] = k15
+            k[16] = k16
+        end
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern8ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
+    T = constvalue(recursive_unitless_bottom_eltype(u))
+    T2 = constvalue(typeof(one(t)))
     if length(k) < 13 || always_calc_begin
-        (; c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310) = cache.tab
-        copyat_or_push!(k, 1, f(uprev, p, t))
-        copyat_or_push!(k, 2, f(uprev + dt * (a0201 * k[1]), p, t + c2 * dt))
-        copyat_or_push!(k, 3, f(uprev + dt * (a0301 * k[1] + a0302 * k[2]), p, t + c3 * dt))
-        copyat_or_push!(k, 4, f(uprev + dt * (a0401 * k[1] + a0403 * k[3]), p, t + c4 * dt))
-        copyat_or_push!(
-            k, 5,
-            f(
-                uprev + dt * (a0501 * k[1] + a0503 * k[3] + a0504 * k[4]), p,
-                t + c5 * dt
-            )
+        @OnDemandTableauExtract Vern8Tableau T T2
+        k1 = f(uprev, p, t)
+        k2 = f(_verner_lincomb(uprev, dt, (k1,), (a0201,)), p, t + c2 * dt)
+        k3 = f(_verner_lincomb(uprev, dt, (k1, k2), (a0301, a0302)), p, t + c3 * dt)
+        k4 = f(_verner_lincomb(uprev, dt, (k1, k3), (a0401, a0403)), p, t + c4 * dt)
+        k5 = f(_verner_lincomb(uprev, dt, (k1, k3, k4), (a0501, a0503, a0504)), p, t + c5 * dt)
+        k6 = f(_verner_lincomb(uprev, dt, (k1, k4, k5), (a0601, a0604, a0605)), p, t + c6 * dt)
+        k7 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6), (a0701, a0704, a0705, a0706)),
+            p, t + c7 * dt
         )
-        copyat_or_push!(
-            k, 6,
-            f(
-                uprev + dt * (a0601 * k[1] + a0604 * k[4] + a0605 * k[5]), p,
-                t + c6 * dt
-            )
+        k8 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7), (a0801, a0804, a0805, a0806, a0807)),
+            p, t + c8 * dt
         )
-        copyat_or_push!(
-            k, 7,
-            f(
-                uprev +
-                    dt * (a0701 * k[1] + a0704 * k[4] + a0705 * k[5] + a0706 * k[6]),
-                p, t + c7 * dt
-            )
+        k9 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8), (a0901, a0904, a0905, a0906, a0907, a0908)),
+            p, t + c9 * dt
         )
-        copyat_or_push!(
-            k, 8,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a0801 * k[1] + a0804 * k[4] + a0805 * k[5] + a0806 * k[6] +
-                        a0807 * k[7]
-                ),
-                p,
-                t + c8 * dt
-            )
+        k10 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9), (a1001, a1004, a1005, a1006, a1007, a1008, a1009)),
+            p, t + c10 * dt
         )
-        copyat_or_push!(
-            k, 9,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a0901 * k[1] + a0904 * k[4] + a0905 * k[5] + a0906 * k[6] +
-                        a0907 * k[7] + a0908 * k[8]
-                ),
-                p,
-                t + c9 * dt
-            )
+        k11 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110)),
+            p, t + c11 * dt
         )
-        copyat_or_push!(
-            k, 10,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1001 * k[1] + a1004 * k[4] + a1005 * k[5] + a1006 * k[6] +
-                        a1007 * k[7] + a1008 * k[8] + a1009 * k[9]
-                ),
-                p,
-                t + c10 * dt
-            )
+        k12 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10, k11), (a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 11,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1101 * k[1] + a1104 * k[4] + a1105 * k[5] + a1106 * k[6] +
-                        a1107 * k[7] + a1108 * k[8] + a1109 * k[9] + a1110 * k[10]
-                ),
-                p,
-                t + c11 * dt
-            )
+        k13 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6, k7, k8, k9, k10), (a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 12,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1201 * k[1] + a1204 * k[4] + a1205 * k[5] + a1206 * k[6] +
-                        a1207 * k[7] + a1208 * k[8] + a1209 * k[9] + a1210 * k[10] +
-                        a1211 * k[11]
-                ),
-                p,
-                t + dt
-            )
-        )
-        copyat_or_push!(
-            k, 13,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1301 * k[1] + a1304 * k[4] + a1305 * k[5] + a1306 * k[6] +
-                        a1307 * k[7] + a1308 * k[8] + a1309 * k[9] + a1310 * k[10]
-                ),
-                p,
-                t + dt
-            )
-        )
+        length(k) < 13 && resize!(k, 13)
+        @inbounds begin
+            k[1] = k1
+            k[2] = k2
+            k[3] = k3
+            k[4] = k4
+            k[5] = k5
+            k[6] = k6
+            k[7] = k7
+            k[8] = k8
+            k[9] = k9
+            k[10] = k10
+            k[11] = k11
+            k[12] = k12
+            k[13] = k13
+        end
     end
     if (allow_calc_end && length(k) < 21) || force_calc_end # Have not added the extra stages yet
-        (; c14, a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, c15, a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514, c16, a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615, c17, a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716, c18, a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817, c19, a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917, c20, a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017, c21, a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117) = cache.tab.extra
-        copyat_or_push!(
-            k, 14,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1401 * k[1] + a1406 * k[6] + a1407 * k[7] + a1408 * k[8] +
-                        a1409 * k[9] + a1410 * k[10] + a1411 * k[11] + a1412 * k[12]
-                ),
-                p,
-                t + c14 * dt
-            )
+        @OnDemandTableauExtract Vern8ExtraStages T T2
+        @inbounds k1, k6, k7, k8, k9, k10, k11, k12 = k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12]
+        k14 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12), (a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412)),
+            p, t + c14 * dt
         )
-        copyat_or_push!(
-            k, 15,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1501 * k[1] + a1506 * k[6] + a1507 * k[7] + a1508 * k[8] +
-                        a1509 * k[9] + a1510 * k[10] + a1511 * k[11] + a1512 * k[12] +
-                        a1514 * k[14]
-                ),
-                p,
-                t + c15 * dt
-            )
+        k15 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14), (a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514)),
+            p, t + c15 * dt
         )
-        copyat_or_push!(
-            k, 16,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1601 * k[1] + a1606 * k[6] + a1607 * k[7] + a1608 * k[8] +
-                        a1609 * k[9] + a1610 * k[10] + a1611 * k[11] + a1612 * k[12] +
-                        a1614 * k[14] + a1615 * k[15]
-                ),
-                p,
-                t + c16 * dt
-            )
+        k16 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15), (a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615)),
+            p, t + c16 * dt
         )
-        copyat_or_push!(
-            k, 17,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1701 * k[1] + a1706 * k[6] + a1707 * k[7] + a1708 * k[8] +
-                        a1709 * k[9] + a1710 * k[10] + a1711 * k[11] + a1712 * k[12] +
-                        a1714 * k[14] + a1715 * k[15] + a1716 * k[16]
-                ),
-                p,
-                t + c17 * dt
-            )
+        k17 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16), (a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716)),
+            p, t + c17 * dt
         )
-        copyat_or_push!(
-            k, 18,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1801 * k[1] + a1806 * k[6] + a1807 * k[7] + a1808 * k[8] +
-                        a1809 * k[9] + a1810 * k[10] + a1811 * k[11] + a1812 * k[12] +
-                        a1814 * k[14] + a1815 * k[15] + a1816 * k[16] + a1817 * k[17]
-                ),
-                p, t + c18 * dt
-            )
+        k18 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817)),
+            p, t + c18 * dt
         )
-        copyat_or_push!(
-            k, 19,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1901 * k[1] + a1906 * k[6] + a1907 * k[7] + a1908 * k[8] +
-                        a1909 * k[9] + a1910 * k[10] + a1911 * k[11] + a1912 * k[12] +
-                        a1914 * k[14] + a1915 * k[15] + a1916 * k[16] + a1917 * k[17]
-                ),
-                p, t + c19 * dt
-            )
+        k19 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917)),
+            p, t + c19 * dt
         )
-        copyat_or_push!(
-            k, 20,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2001 * k[1] + a2006 * k[6] + a2007 * k[7] + a2008 * k[8] +
-                        a2009 * k[9] + a2010 * k[10] + a2011 * k[11] + a2012 * k[12] +
-                        a2014 * k[14] + a2015 * k[15] + a2016 * k[16] + a2017 * k[17]
-                ),
-                p, t + c20 * dt
-            )
+        k20 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017)),
+            p, t + c20 * dt
         )
-        copyat_or_push!(
-            k, 21,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2101 * k[1] + a2106 * k[6] + a2107 * k[7] + a2108 * k[8] +
-                        a2109 * k[9] + a2110 * k[10] + a2111 * k[11] + a2112 * k[12] +
-                        a2114 * k[14] + a2115 * k[15] + a2116 * k[16] + a2117 * k[17]
-                ),
-                p, t + c21 * dt
-            )
+        k21 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k14, k15, k16, k17), (a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117)),
+            p, t + c21 * dt
         )
+        length(k) < 21 && resize!(k, 21)
+        @inbounds begin
+            k[14] = k14
+            k[15] = k15
+            k[16] = k16
+            k[17] = k17
+            k[18] = k18
+            k[19] = k19
+            k[20] = k20
+            k[21] = k21
+        end
     end
-    nothing
+    return nothing
 end
 
-@muladd function _ode_addsteps!(
+Base.@noinline @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Vern9ConstantCache,
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
@@ -1061,292 +591,119 @@ end
     T2 = constvalue(typeof(one(t)))
     if length(k) < 10 || always_calc_begin
         @OnDemandTableauExtract Vern9Tableau T T2
-        copyat_or_push!(k, 1, f(uprev, p, t))
-        copyat_or_push!(k, 2, f(uprev + dt * (a0201 * k[1]), p, t + c1 * dt))
-        copyat_or_push!(k, 3, f(uprev + dt * (a0301 * k[1] + a0302 * k[2]), p, t + c2 * dt))
-        copyat_or_push!(k, 4, f(uprev + dt * (a0401 * k[1] + a0403 * k[3]), p, t + c3 * dt))
-        copyat_or_push!(
-            k, 5,
-            f(
-                uprev + dt * (a0501 * k[1] + a0503 * k[3] + a0504 * k[4]), p,
-                t + c4 * dt
-            )
+        k1 = f(uprev, p, t)
+        k2 = f(_verner_lincomb(uprev, dt, (k1,), (a0201,)), p, t + c1 * dt)
+        k3 = f(_verner_lincomb(uprev, dt, (k1, k2), (a0301, a0302)), p, t + c2 * dt)
+        k4 = f(_verner_lincomb(uprev, dt, (k1, k3), (a0401, a0403)), p, t + c3 * dt)
+        k5 = f(_verner_lincomb(uprev, dt, (k1, k3, k4), (a0501, a0503, a0504)), p, t + c4 * dt)
+        k6 = f(_verner_lincomb(uprev, dt, (k1, k4, k5), (a0601, a0604, a0605)), p, t + c5 * dt)
+        k7 = f(
+            _verner_lincomb(uprev, dt, (k1, k4, k5, k6), (a0701, a0704, a0705, a0706)),
+            p, t + c6 * dt
         )
-        copyat_or_push!(
-            k, 6,
-            f(
-                uprev + dt * (a0601 * k[1] + a0604 * k[4] + a0605 * k[5]), p,
-                t + c5 * dt
-            )
+        k8 = f(_verner_lincomb(uprev, dt, (k1, k6, k7), (a0801, a0806, a0807)), p, t + c7 * dt)
+        k9 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8), (a0901, a0906, a0907, a0908)),
+            p, t + c8 * dt
         )
-        copyat_or_push!(
-            k, 7,
-            f(
-                uprev +
-                    dt * (a0701 * k[1] + a0704 * k[4] + a0705 * k[5] + a0706 * k[6]),
-                p, t + c6 * dt
-            )
+        k10 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9), (a1001, a1006, a1007, a1008, a1009)),
+            p, t + c9 * dt
         )
-        copyat_or_push!(
-            k, 2,
-            f(
-                uprev + dt * (a0801 * k[1] + a0806 * k[6] + a0807 * k[7]), p,
-                t + c7 * dt
-            )
+        k11 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10), (a1101, a1106, a1107, a1108, a1109, a1110)),
+            p, t + c10 * dt
         )
-        copyat_or_push!(
-            k, 3,
-            f(
-                uprev +
-                    dt * (a0901 * k[1] + a0906 * k[6] + a0907 * k[7] + a0908 * k[2]),
-                p, t + c8 * dt
-            )
+        k12 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11), (a1201, a1206, a1207, a1208, a1209, a1210, a1211)),
+            p, t + c11 * dt
         )
-        copyat_or_push!(
-            k, 4,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1001 * k[1] + a1006 * k[6] + a1007 * k[7] + a1008 * k[2] +
-                        a1009 * k[3]
-                ),
-                p,
-                t + c9 * dt
-            )
+        k13 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12), (a1301, a1306, a1307, a1308, a1309, a1310, a1311, a1312)),
+            p, t + c12 * dt
         )
-        copyat_or_push!(
-            k, 5,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1101 * k[1] + a1106 * k[6] + a1107 * k[7] + a1108 * k[2] +
-                        a1109 * k[3] + a1110 * k[4]
-                ),
-                p,
-                t + c10 * dt
-            )
+        k14 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13), (a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, a1413)),
+            p, t + c13 * dt
         )
-        temp6 = recursivecopy(k[6])
-        temp7 = recursivecopy(k[7])
-        copyat_or_push!(
-            k, 6,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1201 * k[1] + a1206 * temp6 + a1207 * temp7 + a1208 * k[2] +
-                        a1209 * k[3] + a1210 * k[4] + a1211 * k[5]
-                ),
-                p,
-                t + c11 * dt
-            )
+        k15 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13, k14), (a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1513, a1514)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 7,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1301 * k[1] + a1306 * temp6 + a1307 * temp7 + a1308 * k[2] +
-                        a1309 * k[3] + a1310 * k[4] + a1311 * k[5] + a1312 * k[6]
-                ),
-                p,
-                t + c12 * dt
-            )
+        k16 = f(
+            _verner_lincomb(uprev, dt, (k1, k6, k7, k8, k9, k10, k11, k12, k13), (a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1613)),
+            p, t + dt
         )
-        copyat_or_push!(
-            k, 8,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1401 * k[1] + a1406 * temp6 + a1407 * temp7 + a1408 * k[2] +
-                        a1409 * k[3] + a1410 * k[4] + a1411 * k[5] + a1412 * k[6] +
-                        a1413 * k[7]
-                ),
-                p,
-                t + c13 * dt
-            )
-        )
-        copyat_or_push!(
-            k, 9,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1501 * k[1] + a1506 * temp6 + a1507 * temp7 + a1508 * k[2] +
-                        a1509 * k[3] + a1510 * k[4] + a1511 * k[5] + a1512 * k[6] +
-                        a1513 * k[7] + a1514 * k[8]
-                ),
-                p,
-                t + dt
-            )
-        )
-        copyat_or_push!(
-            k, 10,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1601 * k[1] + a1606 * temp6 + a1607 * temp7 + a1608 * k[2] +
-                        a1609 * k[3] + a1610 * k[4] + a1611 * k[5] + a1612 * k[6] +
-                        a1613 * k[7]
-                ),
-                p,
-                t + dt
-            )
-        )
+        length(k) < 10 && resize!(k, 10)
+        @inbounds begin
+            k[1] = k1
+            k[2] = k8
+            k[3] = k9
+            k[4] = k10
+            k[5] = k11
+            k[6] = k12
+            k[7] = k13
+            k[8] = k14
+            k[9] = k15
+            k[10] = k16
+        end
     end
     if (allow_calc_end && length(k) < 20) || force_calc_end # Have not added the extra stages yet
         @OnDemandTableauExtract Vern9ExtraStages T T2
-        copyat_or_push!(
-            k, 11,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1701 * k[1] + a1708 * k[2] + a1709 * k[3] + a1710 * k[4] +
-                        a1711 * k[5] + a1712 * k[6] + a1713 * k[7] + a1714 * k[8] +
-                        a1715 * k[9]
-                ),
-                p,
-                t + c17 * dt
-            )
+        @inbounds k1, k8, k9, k10, k11, k12, k13, k14, k15 = k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9]
+        k17 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15), (a1701, a1708, a1709, a1710, a1711, a1712, a1713, a1714, a1715)),
+            p, t + c17 * dt
         )
-        copyat_or_push!(
-            k, 12,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1801 * k[1] + a1808 * k[2] + a1809 * k[3] + a1810 * k[4] +
-                        a1811 * k[5] + a1812 * k[6] + a1813 * k[7] + a1814 * k[8] +
-                        a1815 * k[9] + a1817 * k[11]
-                ),
-                p,
-                t + c18 * dt
-            )
+        k18 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17), (a1801, a1808, a1809, a1810, a1811, a1812, a1813, a1814, a1815, a1817)),
+            p, t + c18 * dt
         )
-        copyat_or_push!(
-            k, 13,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a1901 * k[1] + a1908 * k[2] + a1909 * k[3] + a1910 * k[4] +
-                        a1911 * k[5] + a1912 * k[6] + a1913 * k[7] + a1914 * k[8] +
-                        a1915 * k[9] + a1917 * k[11] + a1918 * k[12]
-                ),
-                p,
-                t + c19 * dt
-            )
+        k19 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18), (a1901, a1908, a1909, a1910, a1911, a1912, a1913, a1914, a1915, a1917, a1918)),
+            p, t + c19 * dt
         )
-        copyat_or_push!(
-            k, 14,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2001 * k[1] + a2008 * k[2] + a2009 * k[3] + a2010 * k[4] +
-                        a2011 * k[5] + a2012 * k[6] + a2013 * k[7] + a2014 * k[8] +
-                        a2015 * k[9] + a2017 * k[11] + a2018 * k[12] + a2019 * k[13]
-                ),
-                p,
-                t + c20 * dt
-            )
+        k20 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19), (a2001, a2008, a2009, a2010, a2011, a2012, a2013, a2014, a2015, a2017, a2018, a2019)),
+            p, t + c20 * dt
         )
-        copyat_or_push!(
-            k, 15,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2101 * k[1] + a2108 * k[2] + a2109 * k[3] + a2110 * k[4] +
-                        a2111 * k[5] + a2112 * k[6] + a2113 * k[7] + a2114 * k[8] +
-                        a2115 * k[9] + a2117 * k[11] + a2118 * k[12] + a2119 * k[13] +
-                        a2120 * k[14]
-                ),
-                p,
-                t + c21 * dt
-            )
+        k21 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20), (a2101, a2108, a2109, a2110, a2111, a2112, a2113, a2114, a2115, a2117, a2118, a2119, a2120)),
+            p, t + c21 * dt
         )
-        copyat_or_push!(
-            k, 16,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2201 * k[1] + a2208 * k[2] + a2209 * k[3] + a2210 * k[4] +
-                        a2211 * k[5] + a2212 * k[6] + a2213 * k[7] + a2214 * k[8] +
-                        a2215 * k[9] + a2217 * k[11] + a2218 * k[12] + a2219 * k[13] +
-                        a2220 * k[14] + a2221 * k[15]
-                ),
-                p,
-                t + c22 * dt
-            )
+        k22 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2201, a2208, a2209, a2210, a2211, a2212, a2213, a2214, a2215, a2217, a2218, a2219, a2220, a2221)),
+            p, t + c22 * dt
         )
-        copyat_or_push!(
-            k, 17,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2301 * k[1] + a2308 * k[2] + a2309 * k[3] + a2310 * k[4] +
-                        a2311 * k[5] + a2312 * k[6] + a2313 * k[7] + a2314 * k[8] +
-                        a2315 * k[9] + a2317 * k[11] + a2318 * k[12] + a2319 * k[13] +
-                        a2320 * k[14] + a2321 * k[15]
-                ),
-                p,
-                t + c23 * dt
-            )
+        k23 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2301, a2308, a2309, a2310, a2311, a2312, a2313, a2314, a2315, a2317, a2318, a2319, a2320, a2321)),
+            p, t + c23 * dt
         )
-        copyat_or_push!(
-            k, 18,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2401 * k[1] + a2408 * k[2] + a2409 * k[3] + a2410 * k[4] +
-                        a2411 * k[5] + a2412 * k[6] + a2413 * k[7] + a2414 * k[8] +
-                        a2415 * k[9] + a2417 * k[11] + a2418 * k[12] + a2419 * k[13] +
-                        a2420 * k[14] + a2421 * k[15]
-                ),
-                p,
-                t + c24 * dt
-            )
+        k24 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2401, a2408, a2409, a2410, a2411, a2412, a2413, a2414, a2415, a2417, a2418, a2419, a2420, a2421)),
+            p, t + c24 * dt
         )
-        copyat_or_push!(
-            k, 19,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2501 * k[1] + a2508 * k[2] + a2509 * k[3] + a2510 * k[4] +
-                        a2511 * k[5] + a2512 * k[6] + a2513 * k[7] + a2514 * k[8] +
-                        a2515 * k[9] + a2517 * k[11] + a2518 * k[12] + a2519 * k[13] +
-                        a2520 * k[14] + a2521 * k[15]
-                ),
-                p,
-                t + c25 * dt
-            )
+        k25 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2501, a2508, a2509, a2510, a2511, a2512, a2513, a2514, a2515, a2517, a2518, a2519, a2520, a2521)),
+            p, t + c25 * dt
         )
-        copyat_or_push!(
-            k, 20,
-            f(
-                uprev +
-                    dt *
-                    (
-                    a2601 * k[1] + a2608 * k[2] + a2609 * k[3] + a2610 * k[4] +
-                        a2611 * k[5] + a2612 * k[6] + a2613 * k[7] + a2614 * k[8] +
-                        a2615 * k[9] + a2617 * k[11] + a2618 * k[12] + a2619 * k[13] +
-                        a2620 * k[14] + a2621 * k[15]
-                ),
-                p,
-                t + c26 * dt
-            )
+        k26 = f(
+            _verner_lincomb(uprev, dt, (k1, k8, k9, k10, k11, k12, k13, k14, k15, k17, k18, k19, k20, k21), (a2601, a2608, a2609, a2610, a2611, a2612, a2613, a2614, a2615, a2617, a2618, a2619, a2620, a2621)),
+            p, t + c26 * dt
         )
+        length(k) < 20 && resize!(k, 20)
+        @inbounds begin
+            k[11] = k17
+            k[12] = k18
+            k[13] = k19
+            k[14] = k20
+            k[15] = k21
+            k[16] = k22
+            k[17] = k23
+            k[18] = k24
+            k[19] = k25
+            k[20] = k26
+        end
     end
-    nothing
+    return nothing
 end
