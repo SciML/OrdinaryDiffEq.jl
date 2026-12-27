@@ -938,6 +938,7 @@ function reinit_dae_discrete_storage!(
     reset_controller = reinit_controller && !(sol.prob isa SciMLBase.ImplicitDiscreteProblem)
     controller = reset_controller ? snapshot_controller(integrator.controller_cache) : nothing
     estimate = get_EEst(integrator)
+    failed_step = (integrator.force_stepfail, integrator.last_stepfail)
     saveiter, dense = integrator.saveiter, integrator.saveiter_dense
     iter, success, discontinuity = integrator.iter, integrator.success_iter, integrator.derivative_discontinuity
     u, uprev, uprev2 = integrator.u, integrator.uprev, integrator.uprev2
@@ -958,6 +959,10 @@ function reinit_dae_discrete_storage!(
         end
     end
     try
+        # A previous solve may have stopped on a failed step. Reset its flags
+        # before initialization or callbacks can set failure state for the new solve.
+        integrator.force_stepfail = false
+        integrator.last_stepfail = false
         reinit_state!(integrator, u0)
         integrator.t = integrator.tprev = first(tspan)
         if !(sol.prob isa SciMLBase.ImplicitDiscreteProblem)
@@ -997,6 +1002,7 @@ function reinit_dae_discrete_storage!(
         integrator.saveiter, integrator.saveiter_dense = saveiter, dense
         integrator.iter, integrator.success_iter = iter, success
         integrator.derivative_discontinuity = discontinuity
+        integrator.force_stepfail, integrator.last_stepfail = failed_step
         reinit_state!(integrator, u, uprev, uprev2)
         restore_parameters!(saved_p)
         rethrow()
@@ -1094,6 +1100,8 @@ function SciMLBase.reinit!(
         elseif rebuild && !initialize_dae
             reinit_discrete_storage!(integrator, tspan)
         end
+        integrator.force_stepfail = false
+        integrator.last_stepfail = false
         reinit_state!(integrator, u0)
         integrator.t = integrator.tprev = t0
         if reinit_dae && implicit_discrete
