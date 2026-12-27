@@ -572,12 +572,17 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, 
     trial = @. ifelse(iszero(δ), z, z - copysign(radius, δ))
     all(isfinite, trial) || return false
     nlp_params = stage_nlp_params(nlsolver, integrator)
-    ftrial = if SciMLBase.isinplace(cache.prob)
-        out = similar(fu)
-        cache.prob.f(out, trial, nlp_params)
-        out
-    else
-        cache.prob.f(trial, nlp_params)
+    ftrial = try
+        if SciMLBase.isinplace(cache.prob)
+            out = similar(fu)
+            cache.prob.f(out, trial, nlp_params)
+            out
+        else
+            cache.prob.f(trial, nlp_params)
+        end
+    catch e
+        e isa DomainError && return false
+        rethrow()
     end
     SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
     all(
@@ -588,15 +593,27 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, 
     ) || return false
     if length(z) > 1
         # Individual row sign crossings do not certify a common root of a coupled system;
-        # require the actual residual change to match the current Jacobian model.
+        # require the residual error against `J` to be small in state (`u`) space.
+        (J isa AbstractMatrix && ArrayInterface.fast_scalar_indexing(J)) || return false
         s = trial .- z
-        Js = s isa AbstractVector ? J * s : reshape(J * vec(s), size(fu))
-        tol_lin = sqrt(eps(real(eltype(fu))))
+        sv = vec(s)
+        df = vec(ftrial .- fu)
+        diff = df .- J * sv
+        F = if J isa StaticArray
+            try
+                LinearAlgebra.lu(J)
+            catch e
+                e isa LinearAlgebra.SingularException && return false
+                rethrow()
+            end
+        else
+            LinearAlgebra.lu(J; check = false)
+        end
+        LinearAlgebra.issuccess(F) || return false
+        err_s = F \ diff
+        rv = vec(radius)
         all(
-            @. isfinite(Js) & (
-                abs((ftrial - fu) - Js) <=
-                    0.25 * abs(fu) + tol_lin * (abs(ftrial) + abs(fu) + abs(Js))
-            )
+            @. isfinite(err_s) & (abs(err_s) <= 0.25 * ifelse(iszero(sv), rv, abs(sv)))
         ) || return false
     end
     return true
