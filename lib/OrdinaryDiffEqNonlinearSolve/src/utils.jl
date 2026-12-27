@@ -405,12 +405,9 @@ struct WReuseJac{W} <: Function
 end
 function (j::WReuseJac)(J_out, z, p)
     W = j.W[]
-    J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
-    if is_split_W(W)
-        # `concretize` returns a matrix that nothing updates.
-        jacobian2W!(J_out, W.mass_matrix, W.gamma, W.J)
-    elseif J isa Matrix
-        # `concretize` would allocate the whole matrix.
+    J = is_split_W(W) ? W.J : (W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing)
+    if (is_split_W(W) || J isa Matrix) && !(W.mass_matrix isa AbstractSciMLOperator)
+        # `concretize` would either allocate or return an un-updated matrix.
         jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
     else
         copyto!(J_out, concretize(W))

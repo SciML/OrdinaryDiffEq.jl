@@ -389,3 +389,30 @@ end
     @test jvps[] > 0
     @test sol_jvp.stats.nf <= rhs[]
 end
+
+
+@testset "SplitFunction analytic jvp is not charged to stats.nf" begin
+    rhs = Ref(0)
+    products = Ref(0)
+    function f_sp!(du, u, p, t)
+        rhs[] += 1
+        du[1] = -u[1] - 0.5 * u[2]^2
+        du[2] = -20.0 * u[2] + 0.1 * u[1]
+        return nothing
+    end
+    g_sp!(du, u, p, t) = fill!(du, 0)
+    function jvp_sp!(du, v, u, p, t)
+        products[] += 1
+        du[1] = -v[1] - u[2] * v[2]
+        du[2] = 0.1 * v[1] - 20.0 * v[2]
+        return nothing
+    end
+    prob_sp = SplitODEProblem(SplitFunction(f_sp!, g_sp!; jvp = jvp_sp!), [1.0, 0.5], (0.0, 1.0))
+    sol_sp = solve(
+        prob_sp, KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+        dt = 0.01, adaptive = false, reltol = 1.0e-6, abstol = 1.0e-8
+    )
+    @test SciMLBase.successful_retcode(sol_sp)
+    @test products[] > 0
+    @test sol_sp.stats.nf <= rhs[]
+end

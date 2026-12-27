@@ -168,3 +168,30 @@ end
         ODEProblem(f!, ones(2), (0.0, 1.0)), FBDF(; linsolve = gmres, nlsolve)
     )
 end
+
+
+@testset "convertible mass operator without linear indexing assembles cleanly" begin
+    using OrdinaryDiffEqCore: ArrayInterface
+    import SciMLBase.SciMLOperators: isconvertible
+
+    struct _ProductMass <: AbstractSciMLOperator{Float64}
+        A::Matrix{Float64}
+    end
+    Base.size(M::_ProductMass) = size(M.A)
+    Base.axes(M::_ProductMass) = axes(M.A)
+    Base.iterate(M::_ProductMass, args...) = iterate(M.A, args...)
+    Base.getindex(M::_ProductMass, i::Int, j::Int) = M.A[i, j]
+    Base.getindex(::_ProductMass, ::Int) = error("mass operator forbids linear indexing")
+    Base.convert(::Type{AbstractMatrix}, M::_ProductMass) = M.A
+    Base.:-(M::_ProductMass) = -M.A
+    isconvertible(::_ProductMass) = true
+    ArrayInterface.issingular(M::_ProductMass) = ArrayInterface.issingular(M.A)
+    LinearAlgebra.mul!(y::AbstractVector, M::_ProductMass, x::AbstractVector) = mul!(y, M.A, x)
+
+    M = _ProductMass([2.0 0.0; 0.0 3.0])
+    f_pm = ODEFunction(MatrixOperator([-2.0 1.0; 1.0 -2.0]); mass_matrix = M)
+    alg_pm = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = (\))))
+    sol_pm = solve(ODEProblem(f_pm, ones(2), (0.0, 0.1)), alg_pm; dt = 0.1, adaptive = false)
+    @test successful_retcode(sol_pm)
+    @test sol_pm.u[end] ≈ [0.9530583214793741, 0.9672830725462305] atol = 1.0e-12
+end
