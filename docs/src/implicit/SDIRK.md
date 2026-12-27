@@ -111,6 +111,8 @@ BHR553
 
 ## IMEX solvers
 
+IMEX-SSP methods require a diagonal mass matrix for `SplitODEProblem`. On algebraic rows, the explicit term must vanish.
+
 ```@docs
 ARS222
 ARS232

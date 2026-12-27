@@ -97,6 +97,16 @@ function OrdinaryDiffEqCore.strip_cache(cache::ESDIRKIMEXCache)
     )
 end
 
+function check_imex_mass_matrix(alg, tab, f)
+    if f isa SplitFunction && issplit(alg) && !tab.explicit_first_stage
+        M = f.mass_matrix
+        if M isa AbstractMatrix && !isdiag(M)
+            throw(ArgumentError(lazy"$(nameof(typeof(alg))) only works with diagonal mass matrices on split problems."))
+        end
+    end
+    return nothing
+end
+
 function alg_cache(
         alg::OrdinaryDiffEqNewtonESDIRKAlgorithm, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits},
@@ -104,6 +114,7 @@ function alg_cache(
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+    check_imex_mass_matrix(alg, tab, f)
     γ = tab.Ai[tab.s, tab.s]
     c = tab.nlsolver_init_c
     nlsolver = build_nlsolver(
@@ -120,6 +131,7 @@ function alg_cache(
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
+    check_imex_mass_matrix(alg, tab, f)
     γ = tab.Ai[tab.s, tab.s]
     c = tab.nlsolver_init_c
     nlsolver = build_nlsolver(

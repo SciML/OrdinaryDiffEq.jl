@@ -121,8 +121,6 @@ end
 @testset "only_diagonal_mass_matrix matches explicit_first_stage" begin
     # The trait is hand-listed so it stays constant-foldable in the hot path; this
     # keeps it from drifting away from the tableau flag that motivates it.
-    # Split IMEX methods also invert `M` on the explicit increments, so they stay
-    # diagonal even when the first stage is implicit.
     all_algs = [
         ImplicitEuler(), ImplicitMidpoint(), Trapezoid(), TRBDF2(), SDIRK2(),
         Kvaerno3(), KenCarp3(), Cash4(), Hairer4(), Hairer42(), SSPSDIRK2(),
@@ -136,8 +134,7 @@ end
         tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
         @testset "$(nameof(typeof(alg)))" begin
             generic_step = !(tab isa SDIRK.ESDIRKIMEXTableau{<:Any, <:Any, :trap_dd3})
-            needs_diag = (tab.explicit_first_stage || SDIRK.issplit(alg)) && generic_step
-            @test SDIRK.only_diagonal_mass_matrix(alg) == needs_diag
+            @test SDIRK.only_diagonal_mass_matrix(alg) == (tab.explicit_first_stage && generic_step)
         end
     end
 end
@@ -240,4 +237,33 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ exact2 atol = 1.0e-6
     end
+end
+
+@testset "IMEX-SSP diagonal restriction applies to split problems" begin
+    M = [2.0 1.0; 1.0 3.0]
+    for inplace in (true, false)
+        prob = lin_mm_prob(M; inplace)
+        split_f = SplitFunction{inplace}(prob.f, prob.f; mass_matrix = M)
+        split_prob = SplitODEProblem(split_f, prob.u0, prob.tspan)
+        @testset "$(nameof(typeof(alg))), inplace=$inplace" for alg in
+            (IMEXSSP222(), IMEXSSP2322(), IMEXSSP3332(), IMEXSSP3433())
+            @test_throws ArgumentError init(split_prob, alg; dt = 0.01)
+            @test observed_order(prob, alg) ≥ alg_order(alg) - 0.35
+        end
+    end
+end
+
+@testset "Fixed-step IMEX-SSP reuses FSAL" begin
+    f1(u, p, t) = -4 * u
+    rhs_calls = Ref(0)
+    function f2(u, p, t)
+        rhs_calls[] += 1
+        return -u
+    end
+    prob = SplitODEProblem(f1, f2, ones(2), (0.0, 1.0))
+    integrator = init(prob, IMEXSSP222(); dt = 0.01)
+    step!(integrator)
+    rhs_calls[] = 0
+    step!(integrator)
+    @test rhs_calls[] == 3 # Two explicit stages and the endpoint.
 end
