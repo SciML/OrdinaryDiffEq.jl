@@ -700,6 +700,6 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # chooses otherwise when it is handed those.
     inner_alg::algType
     # Whether the next stage has to build `cache` again: the size changed, or it is the first stage
-    # and `keeps_residual_history(cache)`.
+    # or a stale cache after `resize!`.
     needs_rebuild::Bool
 end

@@ -212,3 +212,17 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ≈ [2.3] atol = 1.0e-10
 end
+
+@testset "DFSane continues after an exactly solved first stage" begin
+    f(u, p, t) = 1 .- u .- 64t * (t - 0.125)
+    f(du, u, p, t) = (du .= f(u, p, t); nothing)
+    for iip in (true, false)
+        prob = ODEProblem{iip}(f, [1.0], (0.0, 0.25))
+        sol = solve(
+            prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(DFSane()));
+            dt = 0.125, adaptive = false
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ [7 / 9] atol = 1.0e-6
+    end
+end

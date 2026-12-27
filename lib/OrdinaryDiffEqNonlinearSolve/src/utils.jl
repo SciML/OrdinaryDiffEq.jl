@@ -585,19 +585,6 @@ function odenlf(ztmp, z, p)
 end
 
 """
-    keeps_residual_history(cache) -> Bool
-
-Whether the inner solver compares its steps with the residuals of earlier ones, as the nonmonotone
-line search of `DFSane` does. `reinit!` keeps that history, so one from the placeholder residual
-would decide which steps the first stages accept.
-"""
-function keeps_residual_history(cache)
-    hasproperty(cache, :caches) && return any(keeps_residual_history, cache.caches)
-    return hasproperty(cache, :linesearch_cache) &&
-        hasproperty(cache.linesearch_cache, :history)
-end
-
-"""
     init_stage_solver(prob, inner_alg, ::Type{T}, verbose, conditioning)
 
 The inner cache for the stage problem `prob`.
@@ -1028,7 +1015,7 @@ function build_nlsolver(
                 dz,
                 est_linsolve,
                 zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition,
-                postcondition, inner_alg, keeps_residual_history(cache)
+                postcondition, inner_alg, false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1159,7 +1146,7 @@ end
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
-        postcondition, inner_alg, keeps_residual_history(cache)
+        postcondition, inner_alg, false
     )
 end
 
@@ -1270,8 +1257,8 @@ function build_nlsolver(
                     ),
                     copy(ztmp), nlp_params
                 )
-                cache = init_stage_solver(
-                    prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
+                cache = init(
+                    prob, inner_alg; verbose = verbose.nonlinear_verbosity, conditioning...
                 )
             end
             nlcache = oop_stage_cache(
