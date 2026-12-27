@@ -30,14 +30,13 @@ function build_stage_bundles(
     ) where {iip}
     Q >= 1 || throw(ArgumentError("stage kernels need Q ≥ 1"))
     0 <= jacobian_order < Q || throw(ArgumentError("jacobian_order must satisfy 0 ≤ jacobian_order < Q"))
-    kernels = get!(
-        Dict{Tuple, Vector{PolynomialBundleCacheEntry}},
-        POLYNOMIAL_BUNDLE_CACHE, f
-    )::Dict{Tuple, Vector{PolynomialBundleCacheEntry}}
     key = (:stages, Q, length, iip, jacobian_order)
-    entries = get!(Vector{PolynomialBundleCacheEntry}, kernels, key)
-    index = findfirst(entry -> entry.parameters == p, entries)
-    index === nothing || return entries[index].value
+    return cached_taylor_kernel(POLYNOMIAL_BUNDLE_CACHE, f, key, p) do
+        build_uncached_stage_bundles(f, Val(iip), p, Q, length, jacobian_order)
+    end
+end
+
+function build_uncached_stage_bundles(f, ::Val{iip}, p, Q, length, jacobian_order) where {iip}
     @variables t0::Real dt::Real
     u0 = Symbolics.variables(:u0, 1:length)
     V = Symbolics.variables(:v, 1:length, 1:Q)
@@ -72,7 +71,5 @@ function build_stage_bundles(
         expression = Val(false), cse = true, skipzeros = false
     )
     constant_jacobian = all(x -> isempty(Symbolics.get_variables(x)), Jstack)
-    bundles = (StageBundle(values!, constant_jacobian), StageBundle(jacobians!, constant_jacobian))
-    push!(entries, PolynomialBundleCacheEntry(p, bundles))
-    return bundles
+    return StageBundle(values!, constant_jacobian), StageBundle(jacobians!, constant_jacobian)
 end

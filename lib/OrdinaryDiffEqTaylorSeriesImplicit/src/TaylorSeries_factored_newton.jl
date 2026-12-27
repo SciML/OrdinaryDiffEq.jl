@@ -72,6 +72,16 @@ function factored_newton(alg, J)
 end
 
 function build_factored_newton(P, Q, ::Type{T}, n; auto = false, enabled = true) where {T}
+    if !enabled
+        # Keep the same cache type without finding roots or allocating an
+        # empty factor and pivot array for every root of an unused method.
+        r, c = T[], Complex{T}[]
+        return FactoredNewton{T}(
+            r, c, Matrix{T}[], Vector{Int}[], Matrix{Complex{T}}[], Vector{Int}[],
+            c, r, Ref(T(NaN)), false, false, Ref(false), Ref(T(Inf)), Ref(zero(T)),
+            r, r, c, c, Ref(zero(T)), Ref((1, 0, 0))
+        )
+    end
     roots = denominator_roots(P, Q)
     real_roots = T[real(r) for r in roots if abs(imag(r)) <= 1.0e-10 * abs(r)]
     complex_roots = Complex{T}[r for r in roots if imag(r) > 1.0e-10 * abs(r)]
@@ -229,15 +239,9 @@ function reset_factored!(F::FactoredNewton)
     return nothing
 end
 
-# In-place LU with partial pivoting (LAPACK layout); false if singular.
-function lu_factor!(A, piv)
-    n = size(A, 1)
-    @inbounds for k in 1:n
-        p, m = k, abs(A[k, k])
-        for i in (k + 1):n
-            a = abs(A[i, k])
-            a > m && ((p, m) = (i, a))
-        end
+@inline function lu_pivot!(A, piv, k, n)
+    @inbounds begin
+        p, m = pivot_row(A, k, n)
         piv[k] = p
         (iszero(m) || !isfinite(m)) && return false
         if p != k
@@ -249,23 +253,123 @@ function lu_factor!(A, piv)
         for i in (k + 1):n
             A[i, k] *= inv_pivot
         end
-        for j in (k + 1):n
-            akj = A[k, j]
-            iszero(akj) && continue
-            for i in (k + 1):n
-                A[i, j] -= A[i, k] * akj
+    end
+    return true
+end
+
+# The destination is disjoint from the pivot column.
+@inline function subtract_column!(A, k, b, x, firstrow, n)
+    @inbounds @simd ivdep for i in firstrow:n
+        b[i] -= A[i, k] * x
+    end
+    return nothing
+end
+
+@inline function eliminate_column!(A, k, j, n)
+    @inbounds begin
+        akj = A[k, j]
+        if !iszero(akj)
+            if A isa Matrix{<:Union{Float32, Float64, ComplexF32, ComplexF64}}
+                subtract_column!(A, k, @view(A[:, j]), akj, k + 1, n)
+            else
+                for i in (k + 1):n
+                    A[i, j] -= A[i, k] * akj
+                end
             end
+        end
+    end
+    return nothing
+end
+
+# In-place LU with partial pivoting (LAPACK layout); false if singular.
+function lu_factor!(A, piv)
+    n = size(A, 1)
+    for k in 1:n
+        lu_pivot!(A, piv, k, n) || return false
+        for j in (k + 1):n
+            eliminate_column!(A, k, j, n)
         end
     end
     return true
 end
 
-function lu_solve!(A, piv, b)
+# Apply two consecutive eliminations to one trailing column or RHS. Keep
+# the scalar subtraction order and skip each zero multiplier independently.
+@inline function forward_pair!(A, b, j, n, column = false)
+    @inbounds begin
+        x, y = b[j], b[j + 1]
+        if !iszero(x)
+            y -= A[j + 1, j] * x
+            b[j + 1] = y
+            if !iszero(y)
+                # During factorization b is a trailing column, disjoint
+                # from the two source columns, even after a pivot swap.
+                if column
+                    @simd ivdep for i in (j + 2):n
+                        b[i] = (b[i] - A[i, j] * x) - A[i, j + 1] * y
+                    end
+                else
+                    for i in (j + 2):n
+                        b[i] = (b[i] - A[i, j] * x) - A[i, j + 1] * y
+                    end
+                end
+            else
+                subtract_column!(A, j, b, x, j + 2, n)
+            end
+        elseif !iszero(y)
+            subtract_column!(A, j + 1, b, y, j + 2, n)
+        end
+    end
+    return nothing
+end
+
+# Expose fixed bounds for unrolling the smallest real systems.
+@inline function direct_kernel!(kernel!, A, piv, args...)
     n = size(A, 1)
+    if eltype(A) <: Real && 1 <= n <= 4
+        n == 1 && return kernel!(A, piv, 1, args...)
+        n == 2 && return kernel!(A, piv, 2, args...)
+        n == 3 && return kernel!(A, piv, 3, args...)
+        return kernel!(A, piv, 4, args...)
+    end
+    return kernel!(A, piv, n, args...)
+end
+
+# The second pivot only needs column k+1. Its swap also permutes column k's
+# multipliers, so both updates to the trailing columns can be combined.
+function lu_factor!(A::Matrix{T}, piv) where {T <: Union{Float32, Float64, ComplexF32, ComplexF64}}
+    return direct_kernel!(factor_pairs!, A, piv)
+end
+
+@inline function factor_pairs!(A, piv, n)
+    @inbounds for k in 1:2:(n - 1)
+        lu_pivot!(A, piv, k, n) || return false
+        eliminate_column!(A, k, k + 1, n)
+        if !lu_pivot!(A, piv, k + 1, n)
+            # Leave the same partial factorization as the scalar algorithm.
+            for j in (k + 2):n
+                eliminate_column!(A, k, j, n)
+            end
+            return false
+        end
+        for j in (k + 2):n
+            forward_pair!(A, @view(A[:, j]), k, n, true)
+        end
+    end
+    return iseven(n) || lu_pivot!(A, piv, n, n)
+end
+
+@inline function apply_lu_pivots!(piv, b, n)
     @inbounds for k in 1:n
         p = piv[k]
         p != k && ((b[k], b[p]) = (b[p], b[k]))
     end
+    return b
+end
+
+function lu_solve!(A, piv, b)
+    n = size(A, 1)
+    apply_lu_pivots!(piv, b, n)
     @inbounds for j in 1:n
         bj = b[j]
         iszero(bj) && continue
@@ -279,6 +383,32 @@ function lu_solve!(A, piv, b)
         for i in 1:(j - 1)
             b[i] -= A[i, j] * bj
         end
+    end
+    return b
+end
+
+# Pair the updates without changing the order of the subtractions.
+function lu_solve!(
+        A::Matrix{T}, piv, b::StridedVector{T}
+    ) where {T <: Union{Float32, Float64, ComplexF32, ComplexF64}}
+    return direct_kernel!(substitute_vector!, A, piv, b)
+end
+
+@inline function substitute_vector!(A, piv, n, b)
+    apply_lu_pivots!(piv, b, n)
+    @inbounds for j in 1:2:(n - 1)
+        forward_pair!(A, b, j, n)
+    end
+    @inbounds for j in n:-2:2
+        x = b[j] / A[j, j]
+        y = (b[j - 1] - A[j - 1, j] * x) / A[j - 1, j - 1]
+        b[j], b[j - 1] = x, y
+        for i in 1:(j - 2)
+            b[i] = (b[i] - A[i, j] * x) - A[i, j - 1] * y
+        end
+    end
+    if isodd(n)
+        @inbounds b[1] /= A[1, 1]
     end
     return b
 end

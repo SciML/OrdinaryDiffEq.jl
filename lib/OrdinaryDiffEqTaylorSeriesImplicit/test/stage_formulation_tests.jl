@@ -151,7 +151,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
         rng = Random.Xoshiro(8)
         A = [-1.0 0.3 0.0; 0.0 -4.0 1.0; 0.5 0.0 -20.0]
         linear!(du, u, p, t) = (mul!(du, A, u); nothing)
-        integrator = init(ODEProblem(linear!, ones(3), (0.0, 1.0)), TaylorRadauLA5())
+        integrator = init(ODEProblem(linear!, ones(3), (0.0, 1.0)), TaylorRadauLA5(stages = :derivative))
         @test size(integrator.cache.Jst) == (3, 3, 1)
         for (P, Q) in ((2, 2), (1, 3), (2, 3), (2, 4), (3, 5))
             b = ODTI.pade_increment_coefficients(Val(P), Val(Q))[2]
@@ -211,6 +211,38 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
                 push!(outcomes, expected)
             end
             @test any(outcomes) && !all(outcomes)
+        end
+    end
+
+    @testset "Short row reuse agrees at the floating-point cutoff" begin
+        rng = Random.Xoshiro(711)
+        weights = ODTI.pade_increment_coefficients(Val(2), Val(3))[2]
+        for T in (Float32, Float64), n in (1, 4, 5, 11, ODTI.DIRECT_LU_MAX)
+            J = randn(rng, T, n, n)
+            S = ODTI.build_stage_factors(weights, J, nothing, zeros(T, n), nothing, 0.0)
+            @test S.direct && isempty(S.rowchange) && isempty(S.rowsum)
+            ODTI.form_stage_factors!(S, J, T(0.5))
+            for k in (1, n), h in (T(0.5), 0.5000000001)
+                trial = copy(J)
+                trial[k, :] .+= randn(rng, T, n)
+                # Recreate the column-major scan, including the conversion
+                # on each store when the time and state precisions differ.
+                changes, sums = zeros(T, n), zeros(T, n)
+                for j in 1:n, i in 1:n
+                    x = h * trial[i, j]
+                    changes[i] += abs(x - S.hJ[i, j])
+                    i == j || (sums[i] += abs(x))
+                end
+                relative = [
+                    (abs(λ) * changes[i], max(1, abs(1 + λ * (h * trial[i, i])) + abs(λ) * sums[i]))
+                        for i in 1:n, λ in (S.λr..., S.λc...)
+                ]
+                limit = maximum(a / b for (a, b) in relative)
+                for cutoff in (prevfloat(limit), limit, nextfloat(limit))
+                    expected = any(a > cutoff * b for (a, b) in relative)
+                    @test ODTI.stage_factors_outdated(S, trial, h, cutoff) == expected
+                end
+            end
         end
     end
 

@@ -1,4 +1,5 @@
 function initialize!(integrator, cache::ImplicitTaylorConstantCache)
+    update_implicit_taylor_kernels!(integrator, cache.stage_cache, true)
     reset_newton_state!(cache.stage_cache, integrator.t)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -13,6 +14,7 @@ function initialize!(integrator, cache::ImplicitTaylorConstantCache)
 end
 
 function initialize!(integrator, cache::ImplicitTaylorCache)
+    update_implicit_taylor_kernels!(integrator, cache, true)
     reset_newton_state!(cache, integrator.t)
     integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
@@ -23,8 +25,12 @@ function initialize!(integrator, cache::ImplicitTaylorCache)
 end
 
 # Also called by reinit!: clear all history, factorizations and feedback.
-function reset_newton_state!(cache, t)
+function reset_newton_state!(cache, t; accepted_steps = 0, reset_counts = true)
     cache.t = cache.tprev2 = cache.t_hist = t
+    cache.history_start = accepted_steps
+    reset_band!(cache.bandJ)
+    reset_band!(cache.bandW)
+    reset_stage_bands!(cache.stage_factors)
     cache.jac_valid = cache.lu_valid = cache.filter_valid = false
     cache.embedded_filtered = false
     cache.newton_failed = cache.newton_limit = cache.recovery_since_accept = false
@@ -32,24 +38,38 @@ function reset_newton_state!(cache, t)
     cache.dt_cap = zero(cache.dt_cap)
     cache.cap_probe, cache.cap_streak, cache.cap_raised = 1, 0, false
     cache.ηold = cache.ηleak = one(cache.ηold)
+    cache.ηleak_h = zero(t)
     cache.status = VerySlowConvergence
     cache.iter = 0
-    cache.ncoefjac = cache.ncheckjac = cache.nendpoint_refresh = 0
-    cache.nrestart = cache.nvalidation_fail = cache.nfilter_recovery = cache.nleak = 0
+    if reset_counts
+        cache.ncoefjac = cache.ncheckjac = cache.nendpoint_refresh = 0
+        cache.nrestart = cache.nvalidation_fail = cache.nfilter_recovery = cache.nleak = 0
+    end
     cache.reduced_check_h = zero(cache.reduced_check_h)
     fill!(cache.uprev3, zero(eltype(cache.uprev3)))
     fill!(cache.uhist, zero(eltype(cache.uhist)))
     cache.factored === nothing || reset_factored!(cache.factored)
     cache.stage_jac_valid = cache.lu_stages_valid = cache.stages_valid = false
-    cache.jprev_valid = false
+    cache.jprev_valid = cache.endpoint_jac_valid = cache.fsallast_ready = false
+    cache.endpoint_jac_t = t
     cache.use_stages = cache.stage_system && !cache.stage_auto
     cache.stage_trial = cache.stage_recovery = cache.stage_handover = false
     cache.stage_probe, cache.stage_streak = 1, 0
     return nothing
 end
 
+@inline function reset_after_parameter_change!(integrator, cache)
+    update_implicit_taylor_kernels!(integrator, cache) || return false
+    reset_newton_state!(cache, integrator.t; accepted_steps = integrator.success_iter, reset_counts = false)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return true
+end
+
 function perform_step!(integrator, cache::ImplicitTaylorConstantCache, repeat_step = false)
     work = cache.stage_cache
+    if reset_after_parameter_change!(integrator, work)
+        integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
+    end
     if integrator.uprev isa Number
         work.uprev[1] = integrator.uprev
         work.uprev2[1] = integrator.uprev2
@@ -62,8 +82,12 @@ function perform_step!(integrator, cache::ImplicitTaylorConstantCache, repeat_st
     implicit_taylor_step!(integrator, work, integrator.t, integrator.dt, work.uprev, work.u) || return
     u = taylor_result(integrator.uprev, work.u)
     integrator.u = u
-    integrator.fsallast = integrator.f(u, integrator.p, integrator.t + integrator.dt)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    if work.fsallast_ready
+        integrator.fsallast = taylor_result(integrator.fsalfirst, @view(work.Fst[:, 1]))
+    else
+        integrator.fsallast = integrator.f(u, integrator.p, integrator.t + integrator.dt)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     return nothing
@@ -71,9 +95,16 @@ end
 
 function perform_step!(integrator, cache::ImplicitTaylorCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
+    if reset_after_parameter_change!(integrator, cache)
+        f(integrator.fsalfirst, uprev, p, t)
+    end
     implicit_taylor_step!(integrator, cache, t, dt, uprev, u) || return
-    f(integrator.fsallast, u, p, t + dt)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    if cache.fsallast_ready
+        copyto!(_vec(integrator.fsallast), 1, cache.Fst, 1, length(integrator.fsallast))
+    else
+        f(integrator.fsallast, u, p, t + dt)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
     return nothing
 end
 
@@ -93,7 +124,8 @@ function implicit_taylor_step!(integrator, cache, t, dt, uprev, u)
         copyto!(u, uprev)
         cache.jac_valid = cache.lu_valid = cache.filter_valid = false
         cache.stage_jac_valid = cache.lu_stages_valid = cache.stages_valid = false
-        cache.jprev_valid = cache.embedded_filtered = false
+        cache.jprev_valid = cache.endpoint_jac_valid = cache.fsallast_ready = false
+        cache.embedded_filtered = false
         cache.reduced_check_h = zero(cache.reduced_check_h)
         cache.factored === nothing ||
             (cache.factored.distance[] = convert(eltype(cache.factored.correction), NaN))
@@ -108,19 +140,19 @@ function implicit_taylor_step!(integrator, cache, t, dt, uprev, u)
     return true
 end
 
-# Predict z = u_stage - uprev. History extrapolation is quadratic with three
-# states, and linear near startup or when the step grows by more than 3×.
+# Extrapolate the increment z = u_stage - uprev. Use a secant if only one
+# previous step is available or the extrapolation distance exceeds 3|h₁|.
 function taylor_initial_guess!(integrator, cache, alg, t, dt, uprev, pade)
     (; utilde, rhs, predictor, fsalfirst, uprev2, uprev3) = cache
     P, Q = _unwrap_val(alg.order), _unwrap_val(alg.order_q)
     order = P + Q
     # Distance from uprev to the implicit point.
     distance = pade ? dt : cache.μ * dt
-    if alg.extrapolant === :extrapolate && integrator.success_iter > 0 &&
-            t != integrator.tprev
+    history_steps = integrator.success_iter - cache.history_start
+    if alg.extrapolant === :extrapolate && history_steps > 0 && t != integrator.tprev
         h1 = t - integrator.tprev
         h2 = integrator.tprev - cache.tprev2
-        if integrator.success_iter > 1 && h2 != zero(h2) && abs(distance) <= 3 * abs(h1)
+        if history_steps > 1 && h2 != zero(h2) && abs(distance) <= 3 * abs(h1)
             # Quadratic through (tprev2, uprev3), (tprev, uprev2), (t, uprev)
             # in Newton form, evaluated at t + distance.
             curvature = distance * (distance + h1) / (h1 + h2)
@@ -148,18 +180,50 @@ end
 @inline shaped_like(v, u) = size(v) == size(u) ? v : _reshape(v, size(u))
 
 # M = I + Σ_k w_k d^k ∂c_k/∂u.
-function assemble_newton_matrix!(J, Jk, weights, distance)
-    fill!(J, zero(eltype(J)))
+assemble_newton_matrix!(J, Jk, weights, distance) =
+    assemble_by_degree!(J, Jk, weights, distance)
+
+function assemble_by_degree!(J, Jk, weights, distance)
+    data = matrix_storage(J)
+    fill!(data, zero(eltype(J)))
     n = size(J, 1)
     @inbounds for k in 1:size(Jk, 3)
         w = weights[k + 1] * distance^k
         iszero(w) && continue
-        for j in 1:n, i in 1:n
-            J[i, j] += w * Jk[i, j, k]
+        for j in axes(data, 2), i in axes(data, 1)
+            data[i, j] += w * Jk[i, j, k]
         end
     end
     @inbounds for i in 1:n
         J[i, i] += one(eltype(J))
+    end
+    return J
+end
+
+# The coefficient tuple gives the degree at compile time. Combine its
+# planes into a register before writing each entry, rounding after each
+# term exactly as the generic matrix update does.
+function assemble_newton_matrix!(
+        J::Union{Matrix{T}, TaylorBandMatrix{T}}, Jk::Array{T, 3},
+        weights::NTuple{N, Float64}, distance::Union{Float32, Float64}
+    ) where {T <: Union{Float32, Float64}, N}
+    coeffs = ntuple(k -> weights[k + 1] * distance^k, Val(N - 1))
+    n = size(J, 1)
+    data = matrix_storage(J)
+    # Zero weights, including underflowed powers, must not read that plane.
+    if size(Jk) != (size(data, 1), n, N - 1) || any(iszero, coeffs)
+        return assemble_by_degree!(J, Jk, weights, distance)
+    end
+    len = length(data)
+    @inbounds for i in 1:len
+        x = zero(T)
+        for k in 1:(N - 1)
+            x = T(x + coeffs[k] * Jk[i + (k - 1) * len])
+        end
+        data[i] = x
+    end
+    @inbounds for i in 1:n
+        J[i, i] += one(T)
     end
     return J
 end
@@ -208,13 +272,18 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
     # Constant Jacobians survive accepted steps. Variable Jacobians persist
     # only through error retries. A discontinuity invalidates both.
     if integrator.derivative_discontinuity
+        # The previous solution values may lie on the other side of the jump.
+        if cache.stage_auto && adaptive && P + Q >= 4
+            cache.history_start = integrator.success_iter
+        end
         cache.jac_valid = cache.lu_valid = cache.filter_valid = false
         cache.stage_jac_valid = cache.lu_stages_valid = cache.stages_valid = false
-        cache.jprev_valid = false
+        cache.jprev_valid = cache.endpoint_jac_valid = false
         cache.reduced_check_h = zero(cache.reduced_check_h)
         cache.ηleak = one(cache.ηleak)
         cache.factored === nothing || (cache.factored.distance[] = convert(eltype(cache.factored.correction), NaN))
     end
+    cache.fsallast_ready = false
     if cache.stage_system
         if cache.use_stages
             new_step = cache.t != t
@@ -224,6 +293,8 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
         # stages = :auto on the increment form: restored if this solve hands its step over.
         cache.stage_recovery = cache.recovery_since_accept
     end
+    # Reduced and factored solves overwrite Mtmp before converging.
+    cache.endpoint_jac_valid = false
     fresh = !(adaptive && cache.jac_valid && (cache.t == t || cache.constant_jacobian))
     cache.t = t
     # Fixed steps use the assembled matrix.
@@ -243,11 +314,8 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
     correction = shaped_like(dw, utilde)
     η = ndw = ndwprev = θ = one(κ)
     converged = false
-    jac_fresh = false  # the coefficient Jacobians are valid at this attempt's predictor
     predictor_jacobian_valid = cache.constant_jacobian && cache.jac_valid
-    factorized = false # M was factorized in this attempt
     measured = false   # θ was measured in the last attempt
-    iter = 0
     total_iter = 0
     endpoint_refresh_used = false
     validation_failed = false
@@ -271,10 +339,7 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
             residual_ready = pending_matrix
             if pending_matrix
                 # Endpoint refresh: residual and matrix at the current iterate.
-                copyto!(cache.Mkept, cache.Mtmp)
-                matrix_row_norms!(cache.Mrow_norm, cache.Mkept)
-                copyto!(J, cache.Mtmp)
-                cache.lu_valid = true
+                prepare_newton_factor!(cache)
                 factorize = factorized = jac_fresh = true
                 pending_matrix = false
                 cache.nendpoint_refresh += 1
@@ -298,10 +363,7 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
                 end
                 assemble_newton_matrix!(cache.Mtmp, Jk, weights, distance)
                 if force_factorize || newton_matrix_outdated(cache, matrix_cutoff(alg))
-                    copyto!(cache.Mkept, cache.Mtmp)
-                    matrix_row_norms!(cache.Mrow_norm, cache.Mkept)
-                    copyto!(J, cache.Mtmp)
-                    cache.lu_valid = true
+                    prepare_newton_factor!(cache)
                     factorize = factorized = true
                 end
                 jac_iter = iter
@@ -313,7 +375,7 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
                 @. tmp = utilde + tmp - rhs
             end
             factorize && (stats.nw += 1)
-            if cache.direct_lu
+            if linsolve isa DirectLUWorkspace
                 if factorize && !lu_factor!(J, cache.pivJ)
                     cache.lu_valid = false
                     cache.status = Divergence
@@ -326,12 +388,16 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
                     cache.status = Divergence
                     break
                 end
-            elseif factorize
-                linres = checked_dolinsolve(integrator, linsolve; A = J, b = _vec(tmp), linu = dw)
-                cache.detached_solution && copyto!(dw, linres.u)
+            elseif band_active(cache.bandJ)
+                copyto!(dw, _vec(tmp))
+                solve_band!(J, cache.bandJ, dw)
             else
-                linres = checked_dolinsolve(integrator, linsolve; b = _vec(tmp), linu = dw)
-                cache.detached_solution && copyto!(dw, linres.u)
+                linres = if factorize
+                    checked_dolinsolve(integrator, linsolve; A = J, b = _vec(tmp), linu = dw)
+                else
+                    checked_dolinsolve(integrator, linsolve; b = _vec(tmp), linu = dw)
+                end
+                store_linear_solution!(dw, linres, cache.detached_solution, cache.bandJ)
             end
             stats.nsolve += 1
 
@@ -349,7 +415,7 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
             # this correction. The provisional rate is discarded.
             if adaptive && jac_fresh && !factorized && iter == jac_iter + 1 &&
                     ndw >= κ_second && ndw > θ_slow * ndwprev &&
-                    cache.Mtmp != cache.Mkept
+                    matrix_storage(cache.Mtmp) != matrix_storage(cache.Mkept)
                 cache.status = VerySlowConvergence
                 break
             end
@@ -473,8 +539,11 @@ function implicit_taylor_stage!(integrator, cache, t, dt, uprev, u)
     cache_retry && !fast && (cache.recovery_since_accept = true)
     record_newton_convergence!(cache, measured, η, alg)
     cache.newton_limit && check_rounding_limit!(integrator, cache, alg, adaptive, dw)
-    # The derivative stages' last converged stages no longer precede the next step.
+    # A reduced step invalidates the derivative-stage predictor.
     cache.stages_valid = false
+    if adaptive && cache.stage_initialized && P >= 1 && !cache.constant_stage_jacobian
+        save_endpoint_jacobian!(cache, uintermediate, tc)
+    end
 
     # Map the stage value to the end of the step.
     if pade
@@ -510,7 +579,7 @@ end
         if degree == 1
             assemble_newton_matrix!(cache.Mtmp, Jk, weights, distance)
         else
-            copyto!(cache.Mtmp, @view(Jk[:, :, 1]))
+            copyto!(matrix_storage(cache.Mtmp), @view(Jk[:, :, 1]))
         end
     else
         if degree == 1
@@ -527,7 +596,7 @@ end
     changed = degree == 1 && newton_matrix_outdated(cache, matrix_cutoff(alg))
     @. tmp = utilde + tmp - rhs
     copyto!(cache.stage_error, tmp)
-    paired = degree > 1 && cache.linsolve_filter.b isa AbstractMatrix
+    paired = degree > 1 && cache.linsolve_filter.u isa AbstractMatrix
     if paired
         @. tmp_embedded = utilde + tmp_embedded - rhs_embedded
     end
@@ -600,6 +669,23 @@ end
     return false, trials
 end
 
+@inline function prepare_newton_factor!(cache)
+    (; J, Jk, Mkept, Mtmp) = cache
+    copyto!(Mkept, Mtmp)
+    matrix_row_norms!(cache.Mrow_norm, Mkept)
+    prepare_factor!(cache.bandJ, J, Mkept, false, nothing, first_jacobian(Mtmp, Jk))
+    cache.lu_valid = true
+    return nothing
+end
+
+# Mtmp already holds the Jacobian. Record the point at which it was evaluated.
+@inline function save_endpoint_jacobian!(cache, u, t)
+    copyto!(cache.endpoint_jac_u, u)
+    cache.endpoint_jac_t = t
+    cache.endpoint_jac_valid = true
+    return nothing
+end
+
 # Compare each row against cutoff × max(1, sum(abs, kept_row)).
 # Comparing rows separately keeps the stiff rows from masking changes elsewhere.
 function newton_matrix_outdated(cache, cutoff)
@@ -608,12 +694,12 @@ function newton_matrix_outdated(cache, cutoff)
     return rows_changed(Mtmp, Mkept, cutoff, cache.Mrow_norm, cache.row_change)
 end
 
-# Column-major scans in blocks of 32 rows, with early exit per block.
+# Accumulate row norms in column order, including only stored entries.
 function matrix_row_norms!(norms, A)
     isempty(norms) && return nothing
     fill!(norms, zero(eltype(norms)))
     @inbounds for j in axes(A, 2)
-        @simd for i in axes(A, 1)
+        @simd for i in stored_rows(A, j)
             norms[i] += abs(A[i, j])
         end
     end
@@ -624,10 +710,13 @@ function rows_changed(new, kept, cutoff, norms, changes, scale = nothing, leak =
     isempty(norms) && return rows_changed_scan(new, kept, cutoff, scale, leak)
     n = size(kept, 1)
     fill!(changes, zero(eltype(changes)))
-    @inbounds for firstrow in 1:32:n
-        lastrow = min(firstrow + 31, n)
+    # A packed matrix already has short columns. Visit each column once.
+    block = kept isa TaylorBandMatrix ? n : 32
+    @inbounds for firstrow in 1:block:n
+        lastrow = min(firstrow + block - 1, n)
         for j in 1:n
-            @simd for i in firstrow:lastrow
+            rows = stored_rows(kept, j)
+            @simd for i in max(firstrow, first(rows)):min(lastrow, last(rows))
                 value = scale === nothing ? new[i, j] : scale * new[i, j]
                 changes[i] += abs(value - kept[i, j])
             end
@@ -674,7 +763,8 @@ function implicit_taylor_error!(integrator, cache, t, dt, uprev, u)
     alg = unwrap_alg(integrator, true)
     (; internalnorm, abstol, reltol) = integrator.opts
     P, Q = _unwrap_val(alg.order), _unwrap_val(alg.order_q)
-    if uses_embedded(alg) || (uses_divided3(alg) && integrator.success_iter < 2)
+    history_steps = integrator.success_iter - cache.history_start
+    if uses_embedded(alg) || (uses_divided3(alg) && history_steps < 2)
         # Reuse the embedded residual already filtered by the convergence check.
         if cache.embedded_filtered
             copyto!(tmp, tmp_embedded)
@@ -710,7 +800,7 @@ function implicit_taylor_error!(integrator, cache, t, dt, uprev, u)
         ) / dt5
     else
         # dt²/2 y'' from second divided differences (factor 7/12).
-        if integrator.success_iter > 0
+        if history_steps > 0
             tprev = integrator.tprev
             dt1 = dt * (t + dt - tprev)
             dt2 = (t - tprev) * (t + dt - tprev)
@@ -738,7 +828,7 @@ function filter_error!(
     if degree == 1
         # Degree one: the filter is M, already factorized.
         dw = linsolve.u
-        if cache.direct_lu
+        if linsolve isa DirectLUWorkspace
             copyto!(dw, _vec(r))
             dense_solve!(cache.J, cache.pivJ, dw)
         else
@@ -752,55 +842,80 @@ function filter_error!(
     alg = unwrap_alg(integrator, true)
     γ = (w1 / degree) * distance
     n = size(W, 1)
-    dw = linsolve_filter.u
-    right = prepare_filter_rhs!(linsolve_filter.b, r, companion)
-    nrhs = companion === nothing ? 1 : 2
-    if filter_outdated(cache, γ, filter_cutoff(alg), Jf, filter_leak_limit(alg, cache.κ))
-        @inbounds for j in 1:n, i in 1:n
-            JW[i, j] = γ * (Jf === nothing ? Jk[i, j, 1] : Jf[i, j])
+    refresh = filter_outdated(cache, γ, filter_cutoff(alg), Jf, filter_leak_limit(alg, cache.κ))
+    if refresh
+        source = Jf === nothing ? first_jacobian(JW, Jk) : Jf
+        @inbounds for j in 1:n, i in stored_rows(JW, j)
+            JW[i, j] = γ * source[i, j]
         end
         matrix_row_norms!(cache.JWrow_norm, JW)
-        copyto!(W, JW)
-        @inbounds for i in 1:n
-            W[i, i] += one(eltype(W))
-        end
+        prepare_factor!(cache.bandW, W, JW, true)
         cache.filter_valid = true
         stats.nw += 1
-        if cache.direct_lu
-            dense_lu!(W, cache.pivW)
-            copyto!(dw, right)
-            dense_solve!(W, cache.pivW, dw)
-        else
-            linres = checked_dolinsolve(integrator, linsolve_filter; A = W, b = right, linu = dw)
-            cache.detached_filter && copyto!(dw, linres.u)
-        end
-    elseif cache.direct_lu
-        copyto!(dw, right)
-        dense_solve!(W, cache.pivW, dw)
-    else
-        linres = checked_dolinsolve(integrator, linsolve_filter; b = right, linu = dw)
-        cache.detached_filter && copyto!(dw, linres.u)
     end
-    stats.nsolve += nrhs
+    if linsolve_filter isa DirectLUWorkspace || band_active(cache.bandW)
+        if refresh && linsolve_filter isa DirectLUWorkspace
+            dense_lu!(W, cache.pivW)
+        end
+        return apply_direct_filter_factors!(integrator, cache, r, max(count, 1), companion)
+    end
+
+    dw = linsolve_filter.u
+    right = prepare_filter_rhs!(linsolve_filter.b, r, companion)
+    linres = if refresh
+        checked_dolinsolve(integrator, linsolve_filter; A = W, b = right, linu = dw)
+    else
+        checked_dolinsolve(integrator, linsolve_filter; b = right, linu = dw)
+    end
+    store_linear_solution!(dw, linres, cache.detached_filter, cache.bandW)
+    stats.nsolve += companion === nothing ? 1 : 2
     copy_filter_result!(r, companion, dw)
     apply_filter_factors!(integrator, cache, r, count - 1, companion)
     return nothing
 end
 
+# The matrix workspace normally holds the main and embedded filter defects.
+# Stage validation sometimes needs only the main residual.
+@inline direct_filter_buffer(dw, companion) = dw
+@inline direct_filter_buffer(dw::AbstractMatrix, ::Nothing) = @view(dw[:, 1])
+
+# Apply W⁻¹ in place. Copy the defects back only after all solves succeed.
+@inline function apply_direct_filter_factors!(integrator, cache, r, count, companion)
+    dw = direct_filter_buffer(cache.linsolve_filter.u, companion)
+    if !(cache.linsolve_filter isa DirectLUWorkspace) && companion !== nothing &&
+            dw isa Matrix && size(dw, 2) == 2
+        return filter_band_pair!(
+            integrator.stats, cache.W, cache.bandW, dw, _vec(r), _vec(companion), count
+        )
+    end
+    right = prepare_filter_rhs!(dw, r, companion)
+    right === dw || copyto!(dw, right)
+    nrhs = companion === nothing ? 1 : 2
+    for _ in 1:count
+        if cache.linsolve_filter isa DirectLUWorkspace
+            dense_solve!(cache.W, cache.pivW, dw)
+        else
+            solve_band!(cache.W, cache.bandW, dw)
+        end
+        integrator.stats.nsolve += nrhs
+    end
+    copy_filter_result!(r, companion, dw)
+    return nothing
+end
+
 # Apply the kept filter factor `count` times.
 @inline function apply_filter_factors!(integrator, cache, r, count, companion = nothing)
+    count > 0 || return nothing
+    if cache.linsolve_filter isa DirectLUWorkspace || band_active(cache.bandW)
+        return apply_direct_filter_factors!(integrator, cache, r, count, companion)
+    end
     linsolve_filter = cache.linsolve_filter
     dw = linsolve_filter.u
     nrhs = companion === nothing ? 1 : 2
     for _ in 1:count
         right = prepare_filter_rhs!(linsolve_filter.b, r, companion)
-        if cache.direct_lu
-            copyto!(dw, right)
-            dense_solve!(cache.W, cache.pivW, dw)
-        else
-            linres = checked_dolinsolve(integrator, linsolve_filter; b = right, linu = dw)
-            cache.detached_filter && copyto!(dw, linres.u)
-        end
+        linres = checked_dolinsolve(integrator, linsolve_filter; b = right, linu = dw)
+        store_linear_solution!(dw, linres, cache.detached_filter, cache.bandW)
         integrator.stats.nsolve += nrhs
         copy_filter_result!(r, companion, dw)
     end
@@ -833,7 +948,7 @@ function filter_outdated(cache, γ, cutoff, Jf = nothing, leak = nothing)
     cache.filter_valid || return true
     (; JW, Jk) = cache
     return rows_changed(
-        Jf === nothing ? @view(Jk[:, :, 1]) : Jf, JW, cutoff,
+        Jf === nothing ? first_jacobian(JW, Jk) : Jf, JW, cutoff,
         cache.JWrow_norm, cache.row_change, γ, leak
     )
 end

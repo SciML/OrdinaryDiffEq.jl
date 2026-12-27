@@ -15,6 +15,12 @@
 	year = {2000},
     }", # references
     """
+    Parameters are traced into the Taylor kernels. For parameter containers
+    without a safe value snapshot, the solver skips the shared kernel cache
+    and retraces on initialization and derivative discontinuities. After
+    mutating such parameters, signal `SciMLBase.derivative_discontinuity!(integrator, true)`
+    or use `reinit!`.
+
     - `extrapolant`: Newton predictor. `:extrapolate` (default) extrapolates the
       state history, `:constant` uses the last state, `:linear` adds `dt * f(uprev)`,
       and `:polynomial` uses a second-order Taylor predictor (P, Q > 0 and order > 2).
@@ -28,10 +34,15 @@
       with `r_i` its roots. `:auto` can switch based on conditioning and convergence.
       These alternatives apply to adaptive Taylor-Padé methods with Q ≥ 3
       and real dense matrices.
+      With the default linear solver, assembled real Taylor-Padé systems
+      with Q ≥ 2 can use packed band storage when the symbolic coefficient
+      Jacobians have a narrow common band. The band is recomputed when
+      parameter changes require new Taylor kernels.
     - `stages`: `:reduced` solves for the state increment. `:derivative` also
       solves for the scaled Taylor coefficients, with one Newton factor per
       real Padé root or conjugate pair. `:auto` (default) starts with the reduced
-      form and switches based on Newton convergence. Derivative stages require
+      form and switches based on Newton convergence. With the default linear solver,
+      `:auto` allocates derivative factors on first use. Derivative stages require
       real Taylor-Padé equations with Q ≥ 2 and `newton_matrix = :assembled`.
     - `real_function`: project μ-Taylor steps onto the real axis (default `true`).
       Set to `false` for complex-valued solutions.
@@ -43,7 +54,7 @@
     step_limiter! = trivial_limiter!,
     """ # keyword_default
 )
-struct ImplicitTaylor{P, Q, T, F, Tol, StepLimiter} <:
+struct ImplicitTaylor{P, Q, T, F, Tol, StepLimiter, PreparedMode} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     order::Val{P}
     order_q::Val{Q}
@@ -57,6 +68,21 @@ struct ImplicitTaylor{P, Q, T, F, Tol, StepLimiter} <:
     maxiters::Int
     newton_matrix::Symbol
     stages::Symbol
+end
+
+# Positional construction leaves the stage mode to prepare_alg.
+ImplicitTaylor{P, Q, T, F, Tol, SL}(args...) where {P, Q, T, F, Tol, SL} =
+    ImplicitTaylor{P, Q, T, F, Tol, SL, :general}(args...)
+
+function ImplicitTaylor(
+        order::Val{P}, order_q::Val{Q}, μ::T, real_function::Bool, linsolve::F,
+        extrapolant::Symbol, controller::Symbol, step_limiter!::SL, κ::Tol, maxiters::Int,
+        newton_matrix::Symbol, stages::Symbol
+    ) where {P, Q, T, F, SL, Tol}
+    return ImplicitTaylor{P, Q, T, F, Tol, SL, :general}(
+        order, order_q, μ, real_function, linsolve, extrapolant, controller, step_limiter!,
+        κ, maxiters, newton_matrix, stages
+    )
 end
 
 # order_q = Val(0): μ-Taylor method; otherwise Taylor-Padé with degrees (P, Q).
@@ -80,12 +106,30 @@ function ImplicitTaylor(;
         throw(ArgumentError("stages must be :auto, :derivative or :reduced."))
     return ImplicitTaylor{
         P, Q, typeof(μ), typeof(linsolve),
-        typeof(κ), typeof(step_limiter!),
+        typeof(κ), typeof(step_limiter!), :general,
     }(
         order, order_q, μ, real_function, linsolve,
         extrapolant, controller, step_limiter!, κ, maxiters, newton_matrix, stages
     )
 end
+
+# Recompute the stage specialization when reusing an algorithm at a different size.
+function DiffEqBase.prepare_alg(
+        alg::ImplicitTaylor{P, Q, T, F, Tol, SL, D}, u0, p, prob
+    ) where {P, Q, T, F, Tol, SL, D}
+    direct = Q >= 2 && u0 isa Array{<:Union{Float32, Float64}} &&
+        length(u0) <= DIRECT_LU_MAX && alg.linsolve === nothing &&
+        alg.newton_matrix === :assembled
+    mode = direct ? alg.stages : :general
+    mode === D && return alg
+    return ImplicitTaylor{P, Q, T, F, Tol, SL, mode}(
+        alg.order, alg.order_q, alg.μ, alg.real_function, alg.linsolve, alg.extrapolant,
+        alg.controller, alg.step_limiter!, alg.κ, alg.maxiters, alg.newton_matrix, alg.stages
+    )
+end
+
+prepared_mode(::ImplicitTaylor{P, Q, T, F, Tol, SL, D}) where {P, Q, T, F, Tol, SL, D} = D
+prepared_direct(alg::ImplicitTaylor) = prepared_mode(alg) !== :general
 
 # Polynomial degree 1, L-stable, first-order (same as implicit Euler)
 ImplicitTaylor1L1(; kwargs...) = ImplicitTaylor(; order = Val(1), μ = 1.0, kwargs...)

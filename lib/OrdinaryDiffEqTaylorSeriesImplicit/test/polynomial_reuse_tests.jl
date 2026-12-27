@@ -1,4 +1,5 @@
-import OrdinaryDiffEqTaylorSeries
+import ForwardDiff, OrdinaryDiffEqCore, OrdinaryDiffEqTaylorSeries
+using LinearAlgebra: I
 
 @testset "Implicit Taylor polynomial reuse" begin
     ODTI = OrdinaryDiffEqTaylorSeriesImplicit
@@ -66,14 +67,10 @@ import OrdinaryDiffEqTaylorSeries
         b = ODTS.build_polynomial_bundles(parameterized!, Val(true), pb, specs, 2)
         @test a !== b
         before = calls[]
-        # Preserve value equality, including equal parameters with another
-        # container element type; neither identity nor type is a cache key.
-        for p in (copy(pa), Float32.(pa))
-            @test a === ODTS.build_polynomial_bundles(parameterized!, Val(true), p, specs, 2)
-            @test a[1] === ODTS.build_polynomial_bundle(
-                parameterized!, Val(true), p, (low,), 2
-            )
-        end
+        @test a === ODTS.build_polynomial_bundles(parameterized!, Val(true), copy(pa), specs, 2)
+        @test a[1] === ODTS.build_polynomial_bundle(
+            parameterized!, Val(true), copy(pa), (low,), 2
+        )
         @test b === ODTS.build_polynomial_bundles(parameterized!, Val(true), copy(pb), specs, 2)
         @test b[2] === ODTS.build_polynomial_bundle(
             parameterized!, Val(true), copy(pb), (high,), 2
@@ -100,6 +97,44 @@ import OrdinaryDiffEqTaylorSeries
         before = calls[]
         @test a === ODTS.build_polynomial_bundles(parameterized!, Val(true), pa, specs, 2)
         @test calls[] == before
+    end
+
+    @testset "Changing parameters between solves" begin
+        function decay!(du, u, p, t)
+            @. du = -p[1] * u
+            return nothing
+        end
+        p = [1.0]
+        for stages in (:auto, :reduced, :derivative)
+            for rate in (1.0, 4.0, 1.0)
+                p[1] = rate
+                prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 0.5), p)
+                sol = solve(prob, TaylorRadauLA5(; stages); abstol = 1.0e-9, reltol = 1.0e-7)
+                @test SciMLBase.successful_retcode(sol)
+                @test sol.u[end] ≈ prob.u0 .* exp(-rate / 2) atol = 3.0e-7
+            end
+        end
+    end
+
+    @testset "Parameter types and polynomial dimensions select the kernel" begin
+        function typed_rate!(du, u, p, t)
+            rate = eltype(p) === Float32 ? -2 : ndims(p) == 2 ? -4 : -length(p)
+            @. du = rate * p[1] * u
+            return nothing
+        end
+        u, t, h = [1.0, 2.0], 0.0, 0.1
+        coeffs = (0.0, 1.0)
+        cases = (([1.0], -1), (Float32[1.0], -2), ([1.0 1.0], -4), ([1.0, 1.0, 1.0], -3))
+        for (parameters, rate) in cases
+            (_, polynomial!), _ = ODTS.build_polynomial(typed_rate!, Val(true), parameters, coeffs, 2)
+            out = similar(u)
+            polynomial!(out, u, t, h)
+            @test out ≈ rate * h .* u
+        end
+        (_, polynomial!), _ = ODTS.build_polynomial(typed_rate!, Val(true), [1.0], coeffs, 3)
+        out = zeros(3)
+        polynomial!(out, ones(3), t, h)
+        @test out ≈ fill(-h, 3)
     end
 
     @testset "Joint values and Jacobians" begin

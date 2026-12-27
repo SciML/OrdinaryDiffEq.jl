@@ -223,7 +223,7 @@
                 scale / (1 + 0.1c.μ + (0.1c.μ)^2 / 2)
             end
             @test abs(only(c.uintermediate) - reference) / (0.01scale) < c.κ
-            @test c.embedded_filtered == (c.linsolve_filter.b isa AbstractMatrix)
+            @test c.embedded_filtered == (c.linsolve_filter.u isa AbstractMatrix)
 
             # Rebuilding the estimator inputs at the final stage must give
             # the same estimate as the cached companion / mu-Taylor term.

@@ -140,3 +140,15 @@ OrdinaryDiffEqTaylorSeries.ExplicitTaylor2
 OrdinaryDiffEqTaylorSeries.ExplicitTaylor
 OrdinaryDiffEqTaylorSeries.ExplicitTaylorAdaptiveOrder
 ```
+
+## Shared polynomial kernels
+
+`OrdinaryDiffEqTaylorSeriesImplicit` uses the polynomial kernels below to share a
+symbolic Taylor expansion across several Newton and error estimation formulas.
+The optional band policy concerns derivative storage. The default solver can
+still use dense storage when the common bandwidth is too large or the user
+supplies a linear solver.
+
+```@docs
+OrdinaryDiffEqTaylorSeries.build_polynomial_bundles
+```
