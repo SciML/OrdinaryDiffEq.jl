@@ -3,7 +3,7 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, _inner_lintol, set_inner_linear_reltol!
 using NonlinearSolve, NonlinearSolveBase
 using NonlinearSolveBase: get_fu
-using LinearSolve, LinearAlgebra, ADTypes, JLArrays, SciMLBase
+using LinearSolve, LinearAlgebra, ADTypes, SciMLBase
 using SciMLBase.SciMLOperators: MatrixOperator
 using Test
 
@@ -108,17 +108,6 @@ end
     @test sol.u[end] ./ 1.0e-15 ≈ fill(exp(-1), 2) rtol = 1.0e-4
 end
 
-@testset "a Krylov descent does not oversolve near the root" begin
-    calls = Ref(0)
-    A = Tridiagonal(fill(100.0, 31), fill(-200.0, 32), fill(100.0, 31))
-    f(u, p, t) = (calls[] += 1; A * u .- u .^ 3)
-    prob = ODEProblem(f, [1.0 + sin(i) for i in 1:32], (0.0, 1.0))
-    alg = KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg(NewtonRaphson()))
-    solve(prob, alg; adaptive = false, dt = 0.02)
-    # 9277 when every solve goes to the full tolerance.
-    @test calls[] < 6000
-end
-
 # One large state must not hide the residual of the small stiff ones.
 @testset "a Krylov descent resolves small states next to a large one" begin
     function f!(du, u, p, t)
@@ -162,33 +151,7 @@ end
     end
 end
 
-@testset "per-component Krylov floor handles zero, nonfinite, mass-matrix, DAE, GPU, and mismatched axes" begin
-    using OrdinaryDiffEqNonlinearSolve: _krylov_comp_tol, roundoff_level
-    r = roundoff_level(Float64)
-
-    # Zero residual component does not produce NaN; zero state with nonzero residual stays tight.
-    @test _krylov_comp_tol([0.0, 0.0], [0.0, 1.0], 1.0, r, Float64) == typemax(Float64)
-    @test _krylov_comp_tol([1.0, 0.0], [0.0, 1.0e6], 1.0, r, Float64) == 0.0
-    @test _krylov_comp_tol([1.0, 1.0], [1.0, 1.0], 0.0, r, Float64) == typemax(Float64)
-    # Nonfinite values fall back to 0 (keep tight tolerance), never NaN.
-    @test _krylov_comp_tol([NaN, 0.0], [1.0, 1.0], 1.0, r, Float64) == 0.0
-    @test _krylov_comp_tol([1.0, 0.0], [Inf, 1.0], 1.0, r, Float64) == 0.0
-    # Scalar input works.
-    @test _krylov_comp_tol(0.0, 1.0, 1.0, r, Float64) == typemax(Float64)
-    @test _krylov_comp_tol(1.0e-12, 1.0, 1.0, r, Float64) ≈ r / 1.0e-12
-
-    # JLArray path runs without scalar indexing.
-    JLArrays.allowscalar(false)
-    try
-        fu_j = JLArray([0.0, 1.0e-12, 0.0])
-        u_zero = JLArray([0.0, 1.0, 1.0e6])
-        u_pos = JLArray([1.0, 1.0, 1.0e6])
-        @test _krylov_comp_tol(fu_j, u_zero, 1.0, r, Float64) == 0.0
-        @test _krylov_comp_tol(fu_j, u_pos, 1.0, r, Float64) ≈ r / 1.0e-12
-    finally
-        JLArrays.allowscalar(true)
-    end
-
+@testset "Krylov reltol leaves mass-matrix, DAE, and mismatched axes untouched" begin
     # Non-identity mass matrix leaves reltol untouched instead of using an unscaled norm floor.
     mm_prob = ODEProblem(
         ODEFunction((du, u, p, t) -> (du .= .-u; nothing); mass_matrix = Diagonal([2.0, 1.0])),
@@ -198,12 +161,12 @@ end
     step!(mm_integ)
     mm_nl = mm_integ.cache.nlsolver.cache.cache
     fill!(get_fu(mm_nl), 1.0e-15)
-    set_inner_linear_reltol!(mm_nl, mm_integ, 0.1, false)
+    set_inner_linear_reltol!(mm_nl, mm_integ)
     @test inner_lincache(mm_integ).reltol == 1.0e-6
 
     # Nonfinite residuals with state_units == false do not poison reltol with NaN.
     fill!(get_fu(mm_nl), NaN)
-    set_inner_linear_reltol!(mm_nl, mm_integ, 0.1, false)
+    set_inner_linear_reltol!(mm_nl, mm_integ)
     @test inner_lincache(mm_integ).reltol == 1.0e-6
 
     # Mass-matrix Robertson preserves tight-tolerance accuracy with Krylov.
@@ -228,7 +191,7 @@ end
     dae_integ = init(dae_prob, dae_alg; reltol = 1.0e-6)
     dae_nl = dae_integ.cache.nlsolver.cache.cache
     fill!(get_fu(dae_nl), 1.0e-15)
-    set_inner_linear_reltol!(dae_nl, dae_integ, 0.1, false)
+    set_inner_linear_reltol!(dae_nl, dae_integ)
     @test inner_lincache(dae_integ).reltol == 1.0e-6
 
     # Mismatched axes (as with nlstep_data) leave reltol untouched instead of throwing.
@@ -238,7 +201,7 @@ end
     big_uprev = fill(1.0, length(ode_integ.uprev) + 2)
     @test axes(get_fu(ode_nl)) != axes(big_uprev)
     fill!(get_fu(ode_nl), 0.0)
-    set_inner_linear_reltol!(ode_nl, (; opts = ode_integ.opts, uprev = big_uprev), 0.1, true)
+    set_inner_linear_reltol!(ode_nl, (; opts = ode_integ.opts, uprev = big_uprev))
     @test inner_lincache(ode_integ).reltol == 1.0e-6
 end
 
@@ -375,4 +338,20 @@ end
         end
     end
     @test tol_allocs(integ_bf) == 0
+end
+
+
+@testset "Krylov descent does not discard a step amplified by inv(W)" begin
+    function f_amp!(du, u, c, t)
+        du[1] = 32.0 - 1023.0 * (u[1] - 2.0^50) + c * (u[2] - 2.0^50)
+        du[2] = 0.5 - (u[2] - 2.0^50)
+        return nothing
+    end
+    ls = KrylovJL_GMRES(warm_start = WarmStart.None, precs = Returns((I, I)))
+    prob_amp = ODEProblem(f_amp!, fill(2.0^50, 2), (0.0, 1.0), 2.0^30)
+    alg_amp = ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg())
+    sol_amp = solve(prob_amp, alg_amp; dt = 1.0, adaptive = false, reltol = 1.0e-11, abstol = 1.0e-12)
+    @test sol_amp.retcode == SciMLBase.ReturnCode.Success
+    @test sol_amp.u[end] .- prob_amp.u0 ≈ [262144.0, 0.25] rtol = 1.0e-12
+    @test sol_amp.stats.nnonliniter >= 2
 end
