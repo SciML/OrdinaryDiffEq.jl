@@ -3,7 +3,8 @@ using DiffEqBase: DiffEqBase, calculate_residuals, calculate_residuals!, compone
     ODE_DEFAULT_NORM, StepControlNorm
 using OffsetArrays: OffsetArray
 using StaticArrays: SizedMatrix, SizedVector, SVector
-using ComponentArrays: ComponentArray, ComponentVector, Axis, FlatAxis, getaxes, getdata
+using ComponentArrays: ComponentArray, ComponentVector, Axis, FlatAxis, PartitionedAxis,
+    ViewAxis, getaxes, getdata
 using ForwardDiff: ForwardDiff, Dual
 
 # `Tag2` is created first, so it is the inner tag of nested duals `Dual{Tag1, Dual{Tag2}}`
@@ -303,6 +304,7 @@ end
 
     # arrays on the CPU whose axes are not `Base.OneTo`
     @testset "$(typeof(x).name.name) with $(ndims(x)) dimension(s)" for (x, elements) in (
+            (fill(d), [d]),
             (OffsetArray([d, 2d], -1:0), [d, 2d]),
             (OffsetArray([d 2d; 3d 4d], 0:1, 2:3), [d, 3d, 2d, 4d]),
             (SizedVector{2}([d, 2d]), [d, 2d]),
@@ -327,6 +329,30 @@ end
         @test flat.b == components([d, 2d])
         @test getdata(flat) == components([d, 2d])
         @test StepControlNorm(rms)(x, 0.5) ≈ rms(components([d, 2d]), 0.5)
+    end
+
+    # names can be in a different order than the elements, and the last ones can be empty
+    @testset "ComponentVector with $name" for (name, axis, fields) in (
+            ("reversed names", Axis(a = 3:4, b = 1:2), (x -> x.a => 3:4, x -> x.b => 1:2)),
+            ("empty last name", Axis(a = 1:4, b = 1:0), (x -> x.a => 1:4, x -> x.b => 1:0)),
+            (
+                "reversed nested names", Axis(a = 1:1, b = ViewAxis(2:4, Axis(c = 3:3, d = 1:2))),
+                (x -> x.a => 1:1, x -> x.b.c => 4:4, x -> x.b.d => 2:3),
+            ),
+            (
+                "reversed names in a vector", Axis(a = ViewAxis(1:4, PartitionedAxis(2, Axis(b = 2, c = 1)))),
+                (x -> x.a[1].b => 2:2, x -> x.a[1].c => 1:1, x -> x.a[2].b => 4:4, x -> x.a[2].c => 3:3),
+            ),
+        )
+        elements = [d, 2d, 3d, 4d]
+        x = ComponentArray(elements, axis)
+        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        @test getdata(flat) == components(elements)
+        for field in fields
+            value, indices = field(flat)
+            @test value == components(elements[indices])
+        end
+        @test StepControlNorm(rms)(x, 0.5) ≈ rms(components(elements), 0.5)
     end
 
     # the norm is called with plain time

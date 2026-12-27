@@ -19,8 +19,9 @@ end
 
 function _scaled_axis(axis::Axis, n::Int)
     isempty(keys(axis)) && return axis
-    # With the indices as data, each name refers to its own indices.
-    indices = ComponentArray(1:lastindex(axis), axis)
+    # With the indices as data, each name refers to its own indices. The range has no upper
+    # limit, since `lastindex(axis)` is the last index of the last name, not the largest index.
+    indices = ComponentArray(1:typemax(Int), axis)
     names = keys(axis)
     return Axis(NamedTuple{names}(map(name -> _scale(getproperty(indices, name), n), names)))
 end

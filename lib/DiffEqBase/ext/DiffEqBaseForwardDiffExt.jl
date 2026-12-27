@@ -404,9 +404,10 @@ function _flatten(x::AbstractArray{D}) where {D <: DualOrComplexDual}
 end
 _flatten_data(x::AbstractArray) = _flatten_copy(x)
 function _flatten_data(x::AbstractArray{D}) where {D <: ForwardDiff.Dual}
-    # `reinterpret` supports only axes that can be resized, not e.g. the ones of `OffsetArray`s
+    # `reinterpret` supports only axes that can be resized, not e.g. the ones of `OffsetArray`s,
+    # and no zero-dimensional arrays
     return if isbitstype(D) && (x isa DenseArray || _on_cpu(x)) &&
-            axes(x) isa Tuple{Vararg{Base.OneTo}}
+            axes(x) isa Tuple{Base.OneTo, Vararg{Base.OneTo}}
         vec(reinterpret(_componenttype(D), x))
     else
         _flatten_copy(x)

@@ -53,7 +53,8 @@ carry derivatives that are separate states of the sensitivity system:
     `ArrayPartition` are an `ArrayPartition` of the flat vectors of its partitions. The
     ones of a `ComponentVector` are a `ComponentVector` with the same names, and each name
     refers to a vector of all components of its elements, also for numbers and matrices.
-    Names of elements that are not contiguous are not supported and throw an `ArgumentError`.
+    Names of elements that are not contiguous, and of vectors of components without elements,
+    which ComponentArrays cannot access, are not supported and throw an `ArgumentError`.
   - A `ForwardDiff.Dual` time `t` is replaced by its value.
 
 Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
