@@ -396,3 +396,59 @@ end
         @test !SciMLBase.successful_retcode(sol) || lower <= displacement <= upper
     end
 end
+
+@testset "roundoff check rejects tolerance violations, coupled non-roots, and handles matrix states" begin
+    # 1. Scalar residual below 8*eps*|z| but above user tolerance must not be accepted.
+    z_sc = 1.0f4
+    f_sc(u, p, t) = u + (2.0f0^-8 + 2.0f0^-9 * (tanh(1.0f6 * (u - z_sc)) - (u - z_sc)))
+    sol_sc = solve(
+        ODEProblem(f_sc, 0.0f0, (0.0f0, 1.0f0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> z_sc,
+            )
+        );
+        dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
+    )
+    @test sol_sc.retcode == ReturnCode.ConvergenceFailure
+
+    # 2. Coupled Float32 system where individual rows cross zero without a common root.
+    function f_cp(u, p, t)
+        x, y = u[1] - z_sc, u[2] - z_sc
+        r1 = 0.125f0 + 1.0f6 * x
+        r2 = 0.25f0 + 1.0f6 * x + 0.03125f0 * (tanh(1.0f6 * y) - y)
+        return u + SVector(r1, r2)
+    end
+    sol_cp = solve(
+        ODEProblem(f_cp, SVector(0.0f0, 0.0f0), (0.0f0, 1.0f0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> SVector(z_sc, z_sc),
+            )
+        );
+        dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
+    )
+    @test sol_cp.retcode == ReturnCode.ConvergenceFailure
+
+    # 3. In-place matrix-valued state preserves axes in the roundoff probe.
+    f_mat!(du, u, p, t) = (du .= 1.0 + 1.0e-10 .- 1.0e8 .* (u .- 1.0); nothing)
+    function jac_mat!(J, u, p, t)
+        J .= 0
+        J[diagind(J)] .= -1.0e8
+        return nothing
+    end
+    sol_mat = solve(
+        ODEProblem(ODEFunction(f_mat!; jac = jac_mat!), zeros(2, 3), (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson();
+                predictor = (z, u, p, t, dt) -> (z .= 1; nothing),
+            )
+        );
+        dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 1.0e-9,
+    )
+    @test sol_mat.retcode == ReturnCode.Success
+    @test sol_mat.u[end] ≈ ones(2, 3) atol = 1.0e-9
+end

@@ -498,11 +498,22 @@ Whether each component of the stage residual, scaled as `γΔt · fu`, is finite
 roundoff level of the corresponding iterate component. A single norm would let a large
 component hide an unsolved small one.
 """
-function residual_at_roundoff(nlcache, γΔt)
+function residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
+    (; uprev, t, opts) = integrator
+    dz = γΔt .* fu
+    w = calculate_residuals.(
+        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
+    )
+    return all(@. abs(w) <= nlsolver.κ)
+end
+
+function residual_at_roundoff(nlsolver, integrator, ustep, γΔt)
+    nlcache = nlsolver.cache.cache
     z = get_u(nlcache)
     fu = get_fu(nlcache)
     ϵ = roundoff_level(eltype(z))
-    return all(@. component_at_roundoff(fu, γΔt, ϵ * abs(z)))
+    all(@. component_at_roundoff(fu, γΔt, ϵ * abs(z))) || return false
+    return residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
 end
 
 # A DIRK increment may be small relative to the stage state used in the RHS. When the
@@ -520,7 +531,9 @@ function stage_solved_at_roundoff(
     ϵ = roundoff_level(eltype(z))
     scale = method === DIRK ? inv(abs(γ)) : one(γ)
     radius = @. ϵ * max(abs(z), scale * abs(ustep))
-    if method === DIRK && all(@. isfinite(radius) & component_at_roundoff(fu, γΔt, radius))
+    if method === DIRK &&
+            all(@. isfinite(radius) & component_at_roundoff(fu, γΔt, radius)) &&
+            residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
         return true
     end
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
@@ -532,22 +545,48 @@ function stage_solved_at_roundoff(
     (; tstep, invγdt) = cache
     ftrial = if IIP
         out = similar(fu)
-        first(
-            _compute_rhs!(
-                tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
-                invγdt, method, p, dt, f, trial
-            )
+        _compute_rhs!(
+            tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
+            invγdt, method, p, dt, f, trial
         )
+        out
     else
         first(_compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, trial))
     end
     SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-    return all(
+    (; uprev, t, opts) = integrator
+    w = calculate_residuals.(
+        γΔt .* fu, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
+    )
+    all(
         @. isfinite(fu) & isfinite(ftrial) & (
-            component_at_roundoff(fu, γΔt, radius) |
+            (component_at_roundoff(fu, γΔt, radius) & (abs(w) <= nlsolver.κ)) |
                 iszero(ftrial) | (signbit(fu) != signbit(ftrial))
         )
-    )
+    ) || return false
+    if length(z) > 1
+        # Individual row sign crossings do not certify a common root of a coupled system;
+        # require the actual residual change to match the current Jacobian model.
+        hasfield(typeof(nlcache), :jac_cache) || return false
+        applicable(NonlinearSolveBase.reused_jacobian, nlcache.jac_cache, z) || return false
+        if cache.W !== nothing
+            γdt_cur = method === DIRK ? γ * dt : γ * dt / α
+            cache.W_γdt ≈ γdt_cur || return false
+        end
+        J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, z)
+        (J isa AbstractMatrix || J isa SciMLBase.SciMLOperators.AbstractSciMLOperator) ||
+            return false
+        s = trial .- z
+        Js = s isa AbstractVector ? J * s : reshape(J * vec(s), size(fu))
+        tol_lin = sqrt(eps(real(eltype(fu))))
+        all(
+            @. isfinite(Js) & (
+                abs((ftrial - fu) - Js) <=
+                    0.25 * abs(fu) + tol_lin * (abs(ftrial) + abs(fu) + abs(Js))
+            )
+        ) || return false
+    end
+    return true
 end
 
 """
@@ -579,7 +618,7 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     end
     state_units || return stage_unsolved(nlcache, γΔt)
     return !(
-        residual_at_roundoff(nlcache, γΔt) ||
+        residual_at_roundoff(nlsolver, integrator, ustep, γΔt) ||
             (full_newton && stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt))
     )
 end
