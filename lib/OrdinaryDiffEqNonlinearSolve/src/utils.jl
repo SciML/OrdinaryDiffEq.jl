@@ -410,17 +410,9 @@ function takes_stale_jacobian(inner_alg)
         inner_alg.linesearch === missing && inner_alg.trustregion === missing
 end
 
-# The out-of-place Jacobian of a stage: the `W` the integrator holds.
-struct StageW{W} <: Function
-    W::Base.RefValue{W}
-end
-(j::StageW)(z, p) = j.W[]
-# Without this, every `init` looks the answer up in the method table.
-SciMLBase.isinplace(::StageW, nargs, fname, iip) = false
-
 # The out-of-place stage problem, with the matrix in `W_ref` as its Jacobian if there is one.
 function oop_stage_problem(nlf, z, p, W_ref)
-    jac = W_ref === nothing ? (;) : (; jac = StageW(W_ref), jac_prototype = W_ref[])
+    jac = W_ref === nothing ? (;) : (; jac = WReuseJac(W_ref), jac_prototype = W_ref[])
     return NonlinearProblem(
         NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf; jac...), z, p
     )
@@ -461,6 +453,8 @@ end
 struct WReuseJac{W} <: Function
     W::Base.RefValue{W}
 end
+(j::WReuseJac)(z, p) = j.W[]
+SciMLBase.isinplace(::WReuseJac, nargs, fname, iip) = iip
 function _copy_W!(J_out, W)
     J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
     if is_split_W(W)
@@ -469,10 +463,8 @@ function _copy_W!(J_out, W)
     elseif J isa Matrix
         # `concretize` would allocate the whole matrix.
         jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
-    elseif W isa AbstractSciMLOperator
-        copyto!(J_out, concretize(W))
     else
-        copyto!(J_out, W)
+        copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
     end
     return J_out
 end
@@ -524,33 +516,8 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 # below its absolute tolerance returns a zero increment on a stage that is not solved yet.
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
-@inline function _krylov_comp_ratio(fui, ui, γΔt, roundoff, ::Type{T}) where {T}
-    d = abs(γΔt * fui)
-    iszero(d) && return typemax(T)
-    (isfinite(d) && isfinite(ui)) || return zero(T)
-    return convert(T, real(SciMLBase.value(roundoff * abs(ui) / d)))
-end
-
-function _krylov_comp_tol(fu::Number, uprev::Number, γΔt, roundoff, ::Type{T}) where {T}
-    return _krylov_comp_ratio(fu, uprev, γΔt, roundoff, T)
-end
-
-function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
-    if !(ArrayInterface.fast_scalar_indexing(fu) && ArrayInterface.fast_scalar_indexing(uprev))
-        return mapreduce(
-            (fui, ui) -> _krylov_comp_ratio(fui, ui, γΔt, roundoff, T),
-            min, fu, uprev; init = typemax(T)
-        )
-    end
-    m = typemax(T)
-    for (fui, ui) in zip(fu, uprev)
-        m = min(m, _krylov_comp_ratio(fui, ui, γΔt, roundoff, T))
-    end
-    return m
-end
-
 """
-    set_inner_linear_reltol!(nlcache, integrator, γΔt = nothing, state_units = false)
+    set_inner_linear_reltol!(nlcache, integrator)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
 the way `dolinsolve` does for `NLNewton`.
@@ -558,40 +525,20 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and keep it.
-
-Near the root the solve may stop once every component residual is at its own roundoff level
-`roundoff * |uprev[i]| / |γΔt * fu[i]|`, capped at `1/10`, when `γΔt` is given, the
-residual is in state units, and `axes(fu) == axes(uprev)`. Otherwise `reltol` is left
-unchanged, because `fu` is scaled by `M / (γΔt)` and an unscaled `lintol / ‖fu‖` floor
-loosens Krylov prematurely on mass-matrix, DAE, and small-scale problems.
-An absolute tolerance would end the solve there with a zero step, and an unmoved iterate
-does not count as solved.
+and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
+Direct factorizations return early with no tolerance update. No roundoff floor is applied,
+because GMRES bounds the residual norm without knowing `‖W⁻¹‖`.
 """
-function set_inner_linear_reltol!(
-        nlcache, integrator, γΔt = nothing, state_units::Bool = false
-    )
+function set_inner_linear_reltol!(nlcache, integrator)
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
+    is_iterative = (
+        lincache.A isa AbstractSciMLOperator &&
+            !(lincache.alg isa LinearSolve.LHLFactorization)
+    ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+    is_iterative || return nothing
     (; adaptive, reltol) = integrator.opts
-    lintol = _inner_lintol(eltype(get_u(nlcache)))
-    tol = adaptive && reltol isa Number ? reltol : lintol
-    if γΔt !== nothing && state_units && (
-            (
-                lincache.A isa AbstractSciMLOperator &&
-                    !(lincache.alg isa LinearSolve.LHLFactorization)
-            ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
-        )
-        fu = get_fu(nlcache)
-        uprev = integrator.uprev
-        if axes(fu) == axes(uprev)
-            floor_tol = min(
-                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(typeof(lintol)), typeof(lintol)),
-                one(lintol) / 10
-            )
-            tol = max(tol, floor_tol)
-        end
-    end
+    tol = adaptive && reltol isa Number ? reltol : eps(real(eltype(get_u(nlcache))))
     set_linear_reltol!(lincache, tol; default_algorithm = true)
     return nothing
 end
@@ -1369,7 +1316,8 @@ function build_nlsolver(
             # A `StaticWOperator`, or the factorization of an assembled matrix, is the `W` of a
             # concrete `J`. The inner solver factorizes it itself, so it takes the matrix.
             can_reuse_w = get_nlstep_data(f) === nothing &&
-                precondition === nothing && !(J isa AbstractSciMLOperator) &&
+                precondition === nothing && nlalg.predictor === nothing &&
+                !(J isa AbstractSciMLOperator) &&
                 (isdae || !(f.mass_matrix isa AbstractSciMLOperator)) &&
                 (!(W isa AbstractSciMLOperator) || W isa StaticWOperator)
             # An iterative linear solver takes products with the current Jacobian instead of `W`,
@@ -1390,6 +1338,10 @@ function build_nlsolver(
                 dae_jacobian2W(J, dae_jacobians.J_du, oneunit(inv(t)))
             else
                 J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits)))
+            end
+            if use_w_reuse && !isdae && SciMLBase.has_jac(f) && f.jac_prototype === nothing &&
+                    ArrayInterface.isstructured(W_prototype)
+                W_prototype = collect(W_prototype)
             end
             W_ref = use_w_reuse ? Ref(W_prototype) : nothing
             prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
@@ -1435,9 +1387,8 @@ function build_nlsolver(
             end
             # NonlinearSolve replaces a backend that cannot differentiate this problem.
             autodiff = use_w_reuse ?
-                NonlinearSolveBase.select_jacobian_autodiff(
-                    prob, something(nlalg.alg.autodiff, alg_autodiff(alg))
-                ) : nothing
+                NonlinearSolveBase.select_jacobian_autodiff(prob, nlalg.alg.autodiff) :
+                nothing
             nlcache = oop_stage_cache(
                 cache, prob, use_w_reuse ? J : nothing, W_ref,
                 use_w_reuse ? uf : nothing, est_linsolve, tstep, t, invγdt,

@@ -1,9 +1,10 @@
-using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
 using LinearAlgebra: Diagonal
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
 using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
-using LinearSolve: LUFactorization
+using LinearSolve: KrylovJL_GMRES, LUFactorization
+using OrdinaryDiffEqDifferentiation
 using ADTypes, LinearAlgebra, SciMLBase, StaticArrays
 using SciMLBase.SciMLOperators: ScalarOperator
 using Test
@@ -205,4 +206,109 @@ end
     integ = init(oprob, TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson())); dt = 0.1)
     step!(integ)
     @test OrdinaryDiffEqNonlinearSolve.update_linsolve_W!(integ.cache.nlsolver) === nothing
+end
+
+@testset "always_new Wfact_t, OOP split composite, and unset inner AD" begin
+    times = Float64[]
+    f!(du, u, p, t) = (du .= (-4 + 6t) .* u; nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -4 + 6t; nothing)
+    function Wfact_t(W, u, p, γdt, t)
+        push!(times, t)
+        W[1, 1] = -4 + 6t - inv(γdt)
+        return nothing
+    end
+    sol_w = solve(
+        ODEProblem(ODEFunction(f!; jac = jac!, Wfact_t), [1.0], (0.0, 1.0)),
+        ImplicitMidpoint(;
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); always_new = true),
+            linsolve = LUFactorization(),
+        );
+        dt = 1.0, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_w)
+    @test sol_w.t[end] == 1.0
+    @test sol_w.u[end] ≈ [1 / 3]
+    @test all(==(0.5), times)
+
+    sol_sp = solve(
+        SciMLBase.SplitODEProblem((u, p, t) -> -u, (u, p, t) -> zero(u), [1.0], (0.0, 1.0)),
+        OrdinaryDiffEqCore.CompositeAlgorithm(
+            (KenCarp4(nlsolve = NonlinearSolveAlg()), ImplicitEuler()), _ -> 1
+        );
+        dt = 0.25, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_sp)
+    @test sol_sp.t[end] == 1.0
+    @test sol_sp.u[end] ≈ [exp(-1)] rtol = 1.0e-3
+
+    f_real(u::Vector{<:Real}, p, t) = -u
+    sol_ad = solve(
+        ODEProblem(f_real, [1.0, 2.0], (0.0, 1.0)),
+        ImplicitEuler(;
+            autodiff = AutoFiniteDiff(fdtype = Val(:complex)),
+            nlsolve = NonlinearSolveAlg(NewtonRaphson()),
+        );
+        dt = 0.25, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_ad)
+    @test sol_ad.u[end] ≈ (0.8)^4 .* [1.0, 2.0]
+end
+
+@testset "OOP changing Jacobian return type and matrix-free W.gamma sync" begin
+    rate(t) = t == 0 ? -2 : -2.5
+    of = ODEFunction((u, p, t) -> rate(t) * u; jac = (u, p, t) -> rate(t))
+    sol_rt = solve(
+        ODEProblem(of, 1.0, (0.0, 0.2)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+        dt = 0.1, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_rt)
+    @test sol_rt.u[end] ≈ 0.64 atol = 1.0e-5
+
+    g!(du, u, p, t) = (du .= -2 .* u; nothing)
+    alg_g = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson()), linsolve = KrylovJL_GMRES()
+    )
+    integ_g = init(ODEProblem(g!, [1.0, 2.0], (0.0, 10.0)), alg_g; dt = 0.01, adaptive = true)
+    step!(integ_g)
+    step!(integ_g)
+    nl_g = integ_g.cache.nlsolver
+    integ_g.dt = 0.9 * nl_g.cache.W_γdt
+    OrdinaryDiffEqCore.set_EEst!(integ_g, 0.0)
+    OrdinaryDiffEqDifferentiation.update_W!(nl_g, integ_g, integ_g.cache, integ_g.dt, false)
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl_g, integ_g)
+    @test !nl_g.cache.new_W
+    @test nl_g.cache.W.gamma == nl_g.cache.W_γdt
+end
+
+
+@testset "analytic OOP jac widening, calc_J next_step contract, and always_new singular start" begin
+    nl_ad = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()))
+
+    rhs_w(u, p, t) = [-u[1] + t * u[2], -2u[2]]
+    jac_w(u, p, t) = iszero(t) ? Diagonal([-1.0, -2.0]) : [-1.0 t; 0.0 -2.0]
+    sol_w = solve(
+        ODEProblem(ODEFunction(rhs_w; jac = jac_w), [1.0, 1.0], (0.0, 0.2)),
+        ImplicitEuler(nlsolve = nl_ad); dt = 0.1, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_w)
+    @test sol_w.u[end] ≈ [0.8459595959595959, 0.6944444444444444] atol = 1.0e-12
+
+    f_mid = ODEFunction((u, p, t) -> -t * u; jac = (u, p, t) -> -t)
+    integ_mid = init(
+        ODEProblem(f_mid, 1.0, (0.0, 1.0)), ImplicitMidpoint(); dt = 0.25, adaptive = false
+    )
+    @test OrdinaryDiffEqDifferentiation.calc_J(integ_mid, integ_mid.cache.nlsolver.cache, true) == -0.25
+
+    f_sing(u, p, t) = (1 - t) * u + 2t
+    f_sing!(du, u, p, t) = (du[1] = f_sing(u[1], p, t); nothing)
+    alg_an = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()); always_new = true)
+    )
+    for (rhs, u0, expected) in ((f_sing, 0.0, 2.0), (f_sing!, [0.0], [2.0]))
+        sol_s = solve(ODEProblem(rhs, u0, (0.0, 1.0)), alg_an; dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_s)
+        @test sol_s.t[end] == 1.0
+        @test sol_s.u[end] ≈ expected atol = 1.0e-12
+    end
 end
