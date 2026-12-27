@@ -385,3 +385,16 @@ end
         @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
     end
 end
+
+
+@testset "constant linear operator with varying mass matrix refreshes W" begin
+    M = MatrixOperator([1.0;;]; update_func! = (A, u, p, t) -> (A[1, 1] = exp(-5t)))
+    f_mm = ODEFunction{true}(MatrixOperator([-1.0;;]); mass_matrix = M)
+    alg_mm = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())),
+        linsolve = LUFactorization(),
+    )
+    sol_mm = solve(ODEProblem(f_mm, [1.0], (0.0, 0.1)), alg_mm; dt = 0.01, adaptive = false)
+    @test successful_retcode(sol_mm)
+    @test sol_mm.stats.nw == 10
+end

@@ -128,3 +128,21 @@ end
     ls_bad = init(LinearProblem(W_bad, copy(b)), KrylovJL_GMRES())
     @test_throws ErrorException OrdinaryDiffEqNonlinearSolve.InnerFactorization(ls_bad) \ b
 end
+
+@testset "SVector TRBDF2 avoids recurring Jacobian allocations" begin
+    p_sv = ODEProblem((u, p, t) -> -u, SVector(1.0, 2.0), (0.0, 10.0))
+    alg_sv = TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))
+    run_sv() = solve(p_sv, alg_sv; dt = 0.01, adaptive = false, save_everystep = false)
+    run_sv()
+    @test (@allocated run_sv()) < 20_000
+    sol_lu = solve(
+        p_sv,
+        TRBDF2(
+            linsolve = LUFactorization(),
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff()))
+        );
+        dt = 0.01, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_lu)
+    @test sol_lu.u[end] ≈ SVector(1.0, 2.0) * exp(-10.0) rtol = 1.0e-4
+end
