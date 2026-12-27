@@ -202,11 +202,14 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         return nothing
     end
 
+    backend = gpu_safe_autodiff(alg_autodiff(alg), x)
+    cached_config = jac_config[1]
+    config = jacobian_preparation(cached_config, backend, J, f, x, fx)
     dense = ADTypes.dense_ad(alg_autodiff(alg))
 
     if dense isa AutoForwardDiff
         if alg_autodiff(alg) isa AutoSparse
-            integrator.stats.nf += maximum(ncolors(jac_config[1]))
+            integrator.stats.nf += maximum(ncolors(config))
         else
             sparsity, colorvec = sparsity_colorvec(integrator.f, x)
             maxcolor = maximum(colorvec)
@@ -239,18 +242,72 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         integrator.stats.nf += 1
     end
 
-    config = jac_config[1]
+    # Keep the temporary preparation out of the ordinary Jacobian call.
+    if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
+            config.config isa ForwardDiff.JacobianConfig &&
+            length(x) < _unwrap_val(get_chunksize(config.config))
+        smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+        wrapped = f isa UJacobianWrapper ?
+            (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
+        resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
+        return evaluate_jacobian!(wrapped, fx, J, resized, smaller, x, integrator.iter)
+    end
+    result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
+    if cached_config isa SparseJacobianConfig && cached_config.resize_pending
+        cached_config.resize_pending = false
+    end
+    return result
+end
 
-    if integrator.iter == 1
+mutable struct SparseJacobianConfig{P}
+    prep::P
+    resized_prep::Union{Nothing, DI.Prep}
+    resize_pending::Bool
+end
+
+sparse_jacobian_prep(config::SparseJacobianConfig) = something(config.resized_prep, config.prep)
+sparsity_pattern(config::SparseJacobianConfig) = sparsity_pattern(sparse_jacobian_prep(config))
+
+jacobian_preparation(config, backend, J, f, x, fx) = config
+function jacobian_preparation(config::SparseJacobianConfig, backend, J, f, x, fx)
+    if config.resize_pending
+        resize_sparse_jac_config!(config, backend, f, x, fx)
+        is_sparse(J) && prepare_sparse_jac!(J, sparsity_pattern(config))
+    end
+    return sparse_jacobian_prep(config)
+end
+
+function resize_sparse_jac_config!(config, backend, uf, u, du)
+    unwrapped = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
+    prep = DI.prepare!_jacobian(unwrapped, du, sparse_jacobian_prep(config), backend, u)
+    # A change in the number of colors can change the AD preparation type.
+    if prep isa typeof(config.prep)
+        config.prep = prep
+        config.resized_prep = nothing
+    else
+        config.resized_prep = prep
+    end
+    return nothing
+end
+
+function sparse_jacobian_resize_pending(cache)
+    isdefined(cache, :jac_config) || return false
+    jac_config = cache.jac_config
+    jac_config === nothing && return false
+    config = jac_config[1]
+    return config isa SparseJacobianConfig && config.resize_pending
+end
+
+function evaluate_jacobian!(f, fx, J, config, backend, x, iter)
+    if iter == 1
         try
-            DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+            DI.jacobian!(f, fx, J, config, backend, x)
         catch e
             throw(FirstAutodiffJacError(e))
         end
     else
-        DI.jacobian!(f, fx, J, config, gpu_safe_autodiff(alg_autodiff(alg), x), x)
+        DI.jacobian!(f, fx, J, config, backend, x)
     end
-
     return nothing
 end
 
@@ -258,10 +315,11 @@ end
     build_jac_config(alg, f, uf, du1, uprev, u, tmp, du2)
 
 Construct the differentiation configuration used to compute the state Jacobian of
-`f` via [`jacobian!`](@ref) (a DifferentiationInterface preparation, or `nothing`
-when the problem supplies its own `jac`/`Wfact`). The state Jacobian perturbs
+`f` via [`jacobian!`](@ref). When the problem supplies its own `jac` or `Wfact`,
+the configurations are `nothing`. The state Jacobian perturbs
 `u`, not `t`, so the finite-difference direction does not depend on the
 integration direction; the returned tuple holds the same config twice.
+Sparse preparations also track whether the Jacobian needs to be rebuilt after a resize.
 """
 function build_jac_config(
         alg, f::F1, uf::F2, du1, uprev,
@@ -296,9 +354,8 @@ function build_jac_config(
         end
 
         autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), u)
-        dense = autodiff_alg isa AutoSparse ? ADTypes.dense_ad(autodiff_alg) : autodiff_alg
-
-        jac_config1 = DI.prepare_jacobian(uf, du1, autodiff_alg, u, strict = Val(false))
+        prep = DI.prepare_jacobian(uf, du1, autodiff_alg, u, strict = Val(false))
+        jac_config1 = autodiff_alg isa AutoSparse ? SparseJacobianConfig(prep, nothing, false) : prep
         jac_config = (jac_config1, jac_config1)
 
     else
@@ -321,15 +378,58 @@ function get_chunksize(
     return Val(N)
 end # don't degrade compile time information to runtime information
 
-"""
-    resize_jac_config!(cache, integrator, alg = integrator.alg)
+# Composite differentiation defaults describe one child, so use the cache's owner.
+function cache_algorithm(integrator, cache)
+    isdefined(integrator, :cache) || return integrator.alg
+    return something(find_cache_algorithm(cache, integrator.cache, integrator.alg), integrator.alg)
+end
 
-Resize the Jacobian differentiation configuration on `cache` to match a changed
-state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference
-configs for the new size with the backend of `alg`.
+function find_cache_algorithm(target, cache, alg)
+    cache === target && return alg
+    if cache isa OrdinaryDiffEqCore.CompositeCache
+        for (subcache, subalg) in zip(cache.caches, alg.algs)
+            owner = find_cache_algorithm(target, subcache, subalg)
+            owner === nothing || return owner
+        end
+    elseif cache isa OrdinaryDiffEqCore.DefaultCache
+        for i in 1:6
+            name = Symbol(:cache, i)
+            isdefined(cache, name) || continue
+            owner = find_cache_algorithm(target, getfield(cache, name), alg.algs[i])
+            owner === nothing || return owner
+        end
+    else
+        for name in (:nlsolver, :nlsolvers)
+            isdefined(cache, name) || continue
+            solvers = getfield(cache, name)
+            for solver in (solvers isa Union{AbstractArray, Tuple} ? solvers : (solvers,))
+                solver === target && return alg
+                isdefined(solver, :cache) && solver.cache === target && return alg
+            end
+        end
+    end
+    return nothing
+end
+
 """
-function resize_jac_config!(cache, integrator, alg = integrator.alg)
+    resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
+
+Resize the Jacobian differentiation configuration on `cache` to match a changed state length (e.g. after a `resize!` callback), rebuilding the AD/finite-difference configs for the new size with the backend of `alg`.
+By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
+"""
+function resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
     if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
+        config = cache.jac_config[1]
+        if config isa SparseJacobianConfig
+            if integrator.cache isa OrdinaryDiffEqCore.DefaultCache
+                # Sparsity detection can call the RHS before the caller has resized its parameters.
+                config.resize_pending = true
+            else
+                resize_sparse_jac_config!(config, alg_autodiff(alg), cache.uf, integrator.u, cache.du1)
+            end
+            return cache.jac_config
+        end
+
         uf = cache.uf
         uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
 
@@ -358,12 +458,12 @@ function resize_jac_config!(cache, integrator, alg = integrator.alg)
 end
 
 """
-    resize_grad_config!(cache, integrator, alg = integrator.alg)
+    resize_grad_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
 
-Resize the time-derivative differentiation configuration on `cache` to match a
-changed state length, using the backend of `alg`.
+Resize the time-derivative differentiation configuration on `cache` to match a changed state length, using the backend of `alg`.
+By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
 """
-function resize_grad_config!(cache, integrator, alg = integrator.alg)
+function resize_grad_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
     if !isnothing(cache.grad_config) && !isnothing(cache.grad_config[1])
 
         # for correct FiniteDiff dirs

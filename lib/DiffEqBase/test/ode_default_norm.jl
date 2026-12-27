@@ -46,6 +46,7 @@ u7 = ArrayPartition(u1, ones(0))
 @test ODE_DEFAULT_NORM(u7, 0.0) == 1.0
 
 @test ODE_DEFAULT_NORM(Float64[], 0.0) == 0.0
+@test ODE_DEFAULT_NORM(SVector{0, Float64}(), 0.0) == 0.0
 
 # https://github.com/SciML/DiffEqBase.jl/issues/1023
 u8 = ForwardDiff.Dual{:b}.(ForwardDiff.Dual{:a}.([1.0, 2.0, 3.0], true), true)
@@ -62,3 +63,19 @@ r = RaggedVectorOfArray([ones(3), ones(3)])  # 6 ones
 @test ODE_DEFAULT_NORM(r, 0.0) ≈ 1.0
 # Unnormalised Euclidean norm would be sqrt(6) ≈ 2.449 — make sure we don't get that
 @test ODE_DEFAULT_NORM(r, 0.0) < 2.0
+
+# https://github.com/SciML/OrdinaryDiffEq.jl/issues/4595
+# `@fastmath`/`sqrt_fast` let LLVM fold `isnan`/`isfinite` on the norm result. The check
+# must live inside a compiled function — a top-level assertion does not reproduce the fold.
+@testset "ODE_DEFAULT_NORM preserves NaN/Inf through isnan/isfinite" begin
+    isnan_norm(u) = isnan(ODE_DEFAULT_NORM(u, 0.0))
+    isfinite_norm(u) = isfinite(ODE_DEFAULT_NORM(u, 0.0))
+    for T in (Float32, Float64)
+        nan_state = T[NaN, 0.5]
+        inf_state = T[Inf, 0.5]
+        @test isnan_norm(nan_state)
+        @test !isfinite_norm(inf_state)
+        @test isnan_norm(SVector{2}(nan_state))
+        @test !isfinite_norm(SVector{2}(inf_state))
+    end
+end

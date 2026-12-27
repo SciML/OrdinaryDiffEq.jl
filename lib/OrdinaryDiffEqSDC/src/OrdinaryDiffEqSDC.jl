@@ -20,7 +20,7 @@ import MuladdMacro: @muladd
 import LinearAlgebra
 import RecursiveArrayTools: recursivefill!, recursivecopy!, copyat_or_push!
 using OrdinaryDiffEqNonlinearSolve: build_nlsolver, nlsolve!, nlsolvefail,
-    markfirststage!, NLNewton
+    markfirststage!, refactorize_next_solve!, NLNewton
 import ADTypes: AutoForwardDiff
 using EnumX: @enumx
 

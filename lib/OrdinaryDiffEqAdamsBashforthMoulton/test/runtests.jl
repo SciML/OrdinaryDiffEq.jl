@@ -20,7 +20,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "ABM Resize Cache Tests" include("abm_resize_tests.jl")
 end
 
-# Threaded tests require Polyester.jl (for FastBroadcast.Threaded() support).
+# Threaded tests require OhMyThreads.jl or Polyester.jl (for FastBroadcast.Threaded() support).
 # Runs only on explicit `GROUP=Threaded` — the SublibraryCI
 # matrix (lib/OrdinaryDiffEqAdamsBashforthMoulton/test/test_groups.toml)
 # schedules this as its own Julia 1 / 2-thread job. Matches the GPU-group
