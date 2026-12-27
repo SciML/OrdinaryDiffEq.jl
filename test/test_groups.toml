@@ -7,7 +7,7 @@ versions = ["1"]
 os = ["ubuntu-latest"]
 arch = "x86"
 
-[InterfaceExtra]
+[InterfaceII]
 versions = ["lts", "1", "pre"]
 [Integrators_I]
 versions = ["lts", "1", "pre"]
