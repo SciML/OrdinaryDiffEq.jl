@@ -1,3 +1,9 @@
+# Developer API
+
+`OrdinaryDiffEqCore.get_W_γdt` exposes the scale used to form the cached Newton
+matrix `W`. `IRKC` uses it to smooth the error estimate when it reuses `W`
+across stages or steps.
+
 # Numerical updates
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.

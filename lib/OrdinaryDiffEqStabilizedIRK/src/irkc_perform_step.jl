@@ -120,11 +120,12 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
         update_W!(integrator, cache, μs₁ * dt, false)
         tmp = dt * (0.5 * (cache.du₂ - du₂) + (0.5 - μs₁) * (cache.du₁ - du₁))
         mass_matrix = integrator.f.mass_matrix
+        Wγdt_inv = inv(get_W_γdt(nlsolver))
         if _is_identity_massmatrix(mass_matrix)
-            tmp = tmp * inv(nlsolver.cache.W_γdt)
+            tmp = tmp * Wγdt_inv
         else
             tmp = _reshape(
-                (mass_matrix * _vec(tmp)) * inv(nlsolver.cache.W_γdt),
+                (mass_matrix * _vec(tmp)) * Wγdt_inv,
                 axes(tmp)
             )
         end
@@ -268,7 +269,7 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
         @.. broadcast = false gprev = dt * 0.5 * (du₂ - f2ⱼ₋₁) + dt * (0.5 - μs₁) * (du₁ - f1ⱼ₋₁)
 
         mass_matrix = integrator.f.mass_matrix
-        Wγdt_inv = inv(nlsolver.cache.W_γdt)
+        Wγdt_inv = inv(get_W_γdt(nlsolver))
         if _is_identity_massmatrix(mass_matrix)
             @.. broadcast = false gprev = gprev * Wγdt_inv
         else

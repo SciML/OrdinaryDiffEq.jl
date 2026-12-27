@@ -4,7 +4,7 @@ module ExternalNonlinearSolverClient
     using DiffEqBase: DEVerbosity
     using OrdinaryDiffEqCore:
         AbstractNLSolver, Convergence, Divergence, FastConvergence, SlowConvergence,
-        VerySlowConvergence, isfirststage
+        VerySlowConvergence, get_W_γdt, isfirststage
     using OrdinaryDiffEqNonlinearSolve:
         NLAnderson, NLFunctional, NLNewton, anderson, anderson!, build_nlsolver,
         can_smooth_est, compute_step!, du_alias_or_new, initial_η, markfirststage!,
@@ -162,7 +162,7 @@ end
             @test integrator.iter > 1
             solver = integrator.cache.nlsolver
             @test !ExternalClient.isfirststage(solver)
-            previous = solver.cache.W_γdt
+            previous = @inferred ExternalClient.get_W_γdt(solver)
             solver.γ = 1.05 * previous / integrator.dt
             required = solver.γ * integrator.dt
 
@@ -171,7 +171,7 @@ end
             @test !ExternalClient.nlsolvefail(solver)
             z = ExternalClient.nlsolve!(solver, integrator, integrator.cache, repeat_step)
             @test !ExternalClient.nlsolvefail(solver)
-            @test solver.cache.W_γdt ≈ required
+            @test ExternalClient.get_W_γdt(solver) ≈ required
             @test z ≈ -integrator.dt * solver.tmp / (1 + required)
         end
     end

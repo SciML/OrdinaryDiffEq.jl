@@ -138,6 +138,9 @@ get_new_W!(nlcache::NonlinearSolveCache)::Bool = nlcache.new_W
 get_W(nlsolver::AbstractNLSolver) = get_W(nlsolver.cache)
 get_W(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W
 
+get_W_γdt(nlsolver::NLSolver) = get_W_γdt(nlsolver.cache)
+get_W_γdt(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W_γdt
+
 set_W_γdt!(nlsolver::AbstractNLSolver, W_γdt) = set_W_γdt!(nlsolver.cache, W_γdt)
 function set_W_γdt!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, W_γdt)
     nlcache.W_γdt = W_γdt

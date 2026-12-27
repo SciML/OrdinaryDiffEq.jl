@@ -6,6 +6,40 @@ import OrdinaryDiffEqCore
     @test OrdinaryDiffEqCore.alg_can_repeat_jac(IRKC()) == false
 end
 
+@testset "IRKC smooths with a reused W" begin
+    f1(u, p, t) = -2 * u
+    f2(u, p, t) = zero(u)
+    f1!(du, u, p, t) = (du .= -2 .* u; nothing)
+    f2!(du, u, p, t) = (fill!(du, 0); nothing)
+    alg = IRKC(eigen_est = integrator -> (integrator.eigen_est = 1.0))
+    # First-stage coefficient for the 50-stage IRKC tableau.
+    ω = 1 + 2 / (13 * 50^2)
+    θ = 50 * acosh(ω)
+    γ = (ω^2 - 1) / (ω * (50 * (ω^2 - 1) / tanh(θ) - ω))
+    dt = 0.01
+    next_dt = 1.05 * dt
+    tol = 1.0e-3
+
+    for (implicit, explicit) in ((f1!, f2!), (f1, f2))
+        prob = SplitODEProblem(implicit, explicit, [1.0], (0.0, 1.0))
+        integrator = init(prob, alg; dt, abstol = tol, reltol = tol, adaptive = true)
+        step!(integrator)
+        built_scale = OrdinaryDiffEqCore.get_W_γdt(integrator.cache.nlsolver)
+        @test built_scale ≈ γ * dt
+        old_u = only(integrator.u)
+        old_t = integrator.t
+
+        SciMLBase.set_proposed_dt!(integrator, next_dt)
+        step!(integrator)
+        @test integrator.t - old_t ≈ next_dt
+        @test OrdinaryDiffEqCore.get_W_γdt(integrator.cache.nlsolver) == built_scale
+        new_u = only(integrator.u)
+        defect = next_dt * (0.5 - γ) * (-2) * (new_u - old_u)
+        expected = abs(defect) / ((1 + 2 * γ * dt) * tol * (1 + max(abs(old_u), abs(new_u))))
+        @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ expected
+    end
+end
+
 @testset "Power Iteration of Runge-Kutta-Chebyshev Tests" begin
     Random.seed!(123)
     eigen_est = (integrator) -> integrator.eigen_est = 1.5e2

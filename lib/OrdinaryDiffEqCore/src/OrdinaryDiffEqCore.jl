@@ -206,6 +206,19 @@ solver's cache.
 """
 function get_W end
 """
+    get_W_γdt(nlsolver)
+
+Return the scale stored for the current `W` from [`get_W`](@ref). For ODE
+Newton solves, this is the stage scale `γΔt` used to form `W`. For residual-form
+DAE Newton solves, the stored scale is `cj = α/(γΔt)`.
+
+Implement this hook for nonlinear solvers that expose a cached `W` for error
+smoothing. Update the stored scale when forming `W` and retain it when reusing
+`W`, even if the current stage requests a different scale. Call after `W` has
+been formed.
+"""
+function get_W_γdt end
+"""
     isfirstcall(nlsolver) -> Bool
 
 Return whether this is the first nonlinear solve of the current step (so a fresh
@@ -437,7 +450,7 @@ include("precompilation_setup.jl")
             :explicit_rk_docstring, :ExponentialAlgorithm, :FastConvergence, :finalize_step!, :gamma_default, :generic_solver_docstring,
             :get_current_adaptive_order, :get_current_alg_autodiff, :get_differential_vars, :get_EEst, :get_failfactor, :get_fsalfirstlast,
             :get_fresh_jacobian, :get_gamma, :get_new_W_γdt_cutoff, :get_qmax, :get_qmax_first_step, :get_qmin, :get_qsteady_max,
-            :get_qsteady_min, :get_W, :GLM, :hermite_interpolant, :IController,
+            :get_qsteady_min, :get_W, :get_W_γdt, :GLM, :hermite_interpolant, :IController,
             :ImplicitSecondOrderAlgorithm, :increment_accept!, :increment_nf!, :increment_reject!, :InterpolationData, :isautoswitch,
             :is_composite_algorithm, :isdefaultalg, :isdiscretecache, :isdtchangeable, :isfirstcall,
             :isfirststage, :isfsal, :isimplicit, :isJcurrent, :is_mass_matrix_alg, :ismultistep,

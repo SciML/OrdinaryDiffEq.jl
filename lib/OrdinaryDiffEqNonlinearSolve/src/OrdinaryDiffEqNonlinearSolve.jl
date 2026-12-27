@@ -62,7 +62,7 @@ using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
     find_algebraic_vars_eqs
 
 import OrdinaryDiffEqCore: _initialize_dae!,
-    isnewton, get_W, isfirstcall, isfirststage,
+    isnewton, get_W, get_W_γdt, isfirstcall, isfirststage,
     isJcurrent, get_new_W_γdt_cutoff, resize_nlsolver!, apply_step!,
     @SciMLMessage
 
