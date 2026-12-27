@@ -499,7 +499,10 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
+and a vector `reltol` have no scalar to inherit and use `16 * eps(T)`.
+Adaptive scalar `reltol` values are also floored at `16 * eps(T)` so `Krylov.gmres!`
+with `abstol = 0` does not exit on happy breakdown (`Hbis <= eps(T)^(3//4)`) with `rNorm / β`
+slightly above `eps(T)`, while still resolving small coupled components.
 Direct factorizations and `DefaultLinearSolver` return early with no tolerance update: the
 default inner solver has no weight preconditioner, so loosening its relative tolerance drops
 small components next to large ones. No roundoff floor is applied, because GMRES bounds the
@@ -510,7 +513,8 @@ function set_inner_linear_reltol!(nlcache, integrator)
     lincache === nothing && return nothing
     NonlinearSolveBase.needs_concrete_A(lincache.alg) && return nothing
     (; adaptive, reltol) = integrator.opts
-    tol = adaptive && reltol isa Number ? reltol : eps(real(eltype(get_u(nlcache))))
+    min_tol = 16 * eps(real(one(eltype(get_u(nlcache)))))
+    tol = adaptive && reltol isa Number ? max(reltol, min_tol) : min_tol
     set_linear_reltol!(lincache, tol)
     return nothing
 end
