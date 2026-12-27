@@ -1133,8 +1133,7 @@ end
 # that type and the operations of `_compute_rhs` give the type of the residual. Return `nothing`
 # when the rate type cannot be inferred concretely, so the caller evaluates the real residual.
 function ode_placeholder(
-        tmp, tstep, dt, mass_matrix, z, f::F = nothing, _p::P = nothing,
-        ::Type{UT} = typeof(z)
+        tmp, tstep, dt, mass_matrix, z, f::F, _p::P, ::Type{UT}
     ) where {F, P, UT}
     Mz = if mass_matrix === I
         z
@@ -1144,19 +1143,15 @@ function ode_placeholder(
             Base.promote_op(*, eltype(mass_matrix), eltype(z))
         isconcretetype(T) ? (zero(T) .* z .+ z) : z
     end
-    rate_zero = if f === nothing
-        zero(tmp / oneunit(tstep))
+    R = Base.promote_op(f, UT, P, typeof(tstep))
+    rate_zero = if !isconcretetype(R)
+        return nothing
+    elseif R <: AbstractArray && !(R <: StaticArray)
+        isconcretetype(eltype(R)) ? map(_ -> zero(eltype(R)), tmp) : return nothing
+    elseif hasmethod(zero, Tuple{Type{R}})
+        zero(R)
     else
-        R = Base.promote_op(f, UT, P, typeof(tstep))
-        if !isconcretetype(R)
-            return nothing
-        elseif R <: AbstractArray && !(R <: StaticArray)
-            isconcretetype(eltype(R)) ? map(_ -> zero(eltype(R)), tmp) : return nothing
-        elseif hasmethod(zero, Tuple{Type{R}})
-            zero(R)
-        else
-            return nothing
-        end
+        return nothing
     end
     return dt * rate_zero - Mz
 end

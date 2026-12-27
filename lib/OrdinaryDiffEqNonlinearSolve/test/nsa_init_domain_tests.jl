@@ -291,9 +291,8 @@ end
     @test sol_sp.retcode == SciMLBase.ReturnCode.Success
     @test sol_sp.u[end] ≈ [0.2205882353, -0.3676470588] atol = 1.0e-8
 
-    prob_mp_any = ODEProblem(
-        (u, p, t) -> p[] .* u, Float32[1], (0.0f0, h), Ref{Any}(-ldexp(3.0, 126))
-    )
+    p_any = Ref{Any}(-ldexp(3.0, 126))
+    prob_mp_any = ODEProblem((u, p, t) -> p_any[] .* u, Float32[1], (0.0f0, h))
     sol_mp_any = solve(prob_mp_any, alg_mp; dt = h, adaptive = false)
     @test sol_mp_any.retcode == SciMLBase.ReturnCode.Success
     @test sol_mp_any.u[end] ≈ Float32[0.25]
@@ -329,4 +328,13 @@ end
     )
     @test sol_cplx.retcode == SciMLBase.ReturnCode.Success
     @test sol_cplx.u[end] ≈ ComplexF64[0.7901234567901234 + 2im] atol = 1.0e-12
+end
+
+
+@testset "Mixed-precision OOP homotopy keeps RHS precision" begin
+    prob_hmp = ODEProblem((u, p, t) -> -1.0e40 * u, Float32[1], (0.0f0, 0.125f0))
+    alg_hmp = ImplicitEuler(nlsolve = HomotopyNonlinearSolveAlg(abstol = 1.125f0))
+    sol_hmp = solve!(init(prob_hmp, alg_hmp; dt = 0.125f0, adaptive = false))
+    @test sol_hmp.retcode == SciMLBase.ReturnCode.Success
+    @test sol_hmp.t[end] == 0.125f0
 end
