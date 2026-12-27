@@ -383,6 +383,24 @@ end
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
+"""
+    residual_within_tolerance(nlsolver, integrator, ustep, γΔt) -> Bool
+
+Whether every component of the stage residual, as the correction `γΔt · fu`, is at the roundoff
+level of that component or passes the integrator's convergence test on its own. One norm over
+all of them would let a large component hide an unsolved small one.
+"""
+function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
+    (; uprev, t, opts) = integrator
+    u = get_u(nlsolver.cache.cache)
+    dz = γΔt .* get_fu(nlsolver.cache.cache)
+    w = calculate_residuals.(
+        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
+    )
+    ϵ = roundoff_level(eltype(u))
+    return all(@. isfinite(dz) & ((abs(dz) <= ϵ * abs(u)) | (abs(w) <= nlsolver.κ)))
+end
+
 function maxabs_axpy(a, x, y)
     # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
     ArrayInterface.fast_scalar_indexing(x) ||
@@ -396,39 +414,12 @@ end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
 """
-    residual_within_tolerance(nlsolver, integrator, ustep, γΔt) -> Bool
-
-Whether every component of the stage residual, as the correction `γΔt · fu`, is at the roundoff
-level of that component or passes the integrator's convergence test on its own. One norm over
-all of them would let a large component hide an unsolved small one.
-"""
-function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
-    (; uprev, t, opts) = integrator
-    nlcache = nlsolver.cache.cache
-    return all(
-        component_within_tolerance.(
-            get_u(nlcache), get_fu(nlcache), γΔt, uprev, ustep,
-            nlsolver.κ, opts.abstol, opts.reltol, opts.internalnorm, t
-        )
-    )
-end
-
-@inline function component_within_tolerance(
-        z, fu, γΔt, uprev, ustep, κ, abstol, reltol, internalnorm, t
-    )
-    dz = γΔt * fu
-    isfinite(dz) || return false
-    resid = abs(dz)
-    resid <= roundoff_level(typeof(resid)) * abs(z) && return true
-    return abs(calculate_residuals(dz, uprev, ustep, abstol, reltol, internalnorm, t)) <= κ
-end
-
-"""
     unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt) -> Bool
 
 Whether an iterate that the last `step!` did not move at all still has to be solved for. The
-residual decides if the inner solver applies every step it computes and the residual has the units
-of the state, and otherwise once the inner solver has terminated. One that is still running has
+residual decides after an unclipped full Newton step (`NewtonDescent`, no `postcondition`, and
+`defers_residual`) if it has the units of the state, and otherwise once the inner solver has
+terminated. One that is still running has
 decided nothing yet: its trial may have been rejected, and no residual bound can rule that out.
 
 An applied Newton step alone is not enough. Its `W` may come from a point where `f` is so much
@@ -443,7 +434,10 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     # user likes, and then a small residual does not mean that its component is solved.
     f = integrator.f
     state_units = cache.precondition === nothing && !(f isa DAEFunction) && f.mass_matrix === I
-    if !(state_units && defers_residual(nlcache)) && NonlinearSolveBase.not_terminated(nlcache)
+    full_newton = cache.postcondition === nothing && defers_residual(nlcache) &&
+        hasproperty(nlcache.alg, :descent) &&
+        nlcache.alg.descent isa NonlinearSolveBase.NewtonDescent
+    if !(state_units && full_newton) && NonlinearSolveBase.not_terminated(nlcache)
         return true
     end
     return state_units ? !residual_within_tolerance(nlsolver, integrator, ustep, γΔt) :
@@ -478,8 +472,7 @@ function stalled_inner_step(nlsolver, integrator, ustep, ndisp, nz, fnorm_prev, 
     ndisp > roundoff_level(typeof(ndisp)) * nz && return false
     iszero(ndisp) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     nlcache = nlsolver.cache.cache
-    residual_dropped(nlcache, fnorm_prev) && return false
-    return stage_unsolved(nlcache, γΔt)
+    return !residual_dropped(nlcache, fnorm_prev) && stage_unsolved(nlcache, γΔt)
 end
 
 function residual_dropped(nlcache, fnorm_prev)
@@ -578,7 +571,11 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(
+            nlcache, integrator, γΔt,
+            cache.precondition === nothing && !(integrator.f isa DAEFunction) &&
+                integrator.f.mass_matrix === I
+        )
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
@@ -596,8 +593,7 @@ end
         end
         active_u = get_u(nlcache)
         cache.stalled = stalled_inner_step(
-            nlsolver, integrator, ustep, maxabs(z .- active_u), maxabs(z),
-            cache.fnorm_prev, γΔt
+            nlsolver, integrator, ustep, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
         )
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
@@ -665,7 +661,11 @@ end
             update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
         end
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(
+            nlcache, integrator, γΔt,
+            nlstep_data === nothing && cache.precondition === nothing &&
+                !(integrator.f isa DAEFunction) && integrator.f.mass_matrix === I
+        )
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
