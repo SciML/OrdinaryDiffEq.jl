@@ -62,7 +62,7 @@ run_qa(
                 :WOperator, :StaticWOperator,
                 # OrdinaryDiffEqDifferentiation:
                 :build_J_W, :build_jac_config, :build_uf, :dolinsolve,
-                :is_always_new, :jacobian!, :jacobian2W!, :resize_jac_config!,
+                :is_always_new, :jacobian2W!, :resize_jac_config!,
                 :update_W!, :wrapprecs,
                 # ForwardDiff / StaticArraysCore internals.
                 :Dual, :StaticArray,
