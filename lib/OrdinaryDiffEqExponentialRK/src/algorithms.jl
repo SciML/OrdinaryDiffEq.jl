@@ -229,13 +229,21 @@ REF2 = """
 Hochbruck, M., & Ostermann, A. (2010). Exponential integrators. Acta Numerica, 19, 209-286. (https://doi.org/10.1017/S0962492910000048)
 """
 
+const AUTONOMOUS_PROBLEM_NOTE = """
+
+
+Requires an autonomous problem to attain the stated order of convergence.
+For `u' = f(u, p, t)`, append a state `τ` with `τ' = 1` and `τ(t₀) = t₀`,
+where `t₀` is the initial time, and evaluate the right-hand side as `f(u, p, τ)`.
+"""
+
 for (Alg, Description, Ref) in [
         (:Exprb32, "3rd order adaptive Exponential-Rosenbrock scheme.", REF2),
         (:Exprb43, "4th order adaptive Exponential-Rosenbrock scheme.", REF2),
     ]
     @eval begin
         @doc generic_solver_docstring(
-            $Description,
+            $(Description * AUTONOMOUS_PROBLEM_NOTE),
             $(string(Alg)),
             "Semilinear ODE solver",
             $Ref,
@@ -294,7 +302,7 @@ Tokman, M., Loffeld, J., & Tranquilli, P. (2012). New Adaptive Exponential Propa
 for (Alg, Description, Ref) in [
         (
             :Exp4,
-            "4th order EPIRK scheme. Integrates the linear part of the semilinear problem `u' = Au + f(u,t)` exactly via the matrix exponential.",
+            "4th order EPIRK scheme. Integrates the linear part of the semilinear problem `u' = Au + f(u)` exactly via the matrix exponential.",
             REF3,
         )
         (
@@ -328,11 +336,12 @@ for (Alg, Description, Ref) in [
             REF5,
         )
     ]
+    description = Alg === :EPIRK5s3 ? Description : Description * AUTONOMOUS_PROBLEM_NOTE
     # NOTE: `@doc <expr>` must be immediately followed by the documented expression;
     # a blank line in between silently detaches the docstring.
     @eval begin
         @doc generic_solver_docstring(
-            $Description,
+            $description,
             $(string(Alg)),
             "Semilinear ODE solver",
             $Ref,
