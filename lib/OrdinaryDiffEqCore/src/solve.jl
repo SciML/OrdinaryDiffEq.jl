@@ -538,6 +538,10 @@ Base.@constprop :aggressive function _ode_init(
             throw(ArgumentError("implicit algorithms are not supported inside Reactant compilation"))
         !adaptive && isnothing(dt) &&
             throw(ArgumentError("dt is required for fixed-step solves inside Reactant compilation"))
+        if eltype(prob.tspan) <: AbstractFloat && first(prob.tspan) != last(prob.tspan) &&
+                all(t -> iszero(t) || issubnormal(t), prob.tspan)
+            throw(ArgumentError("Reactant compilation does not support a nonzero time span with both endpoints zero or subnormal"))
+        end
         isempty(saveat) || throw(ArgumentError("saveat is not supported inside Reactant compilation"))
         ((tstops isa Union{AbstractArray, Tuple}) && isempty(tstops)) ||
             throw(ArgumentError("tstops are not supported inside Reactant compilation"))
@@ -1353,12 +1357,24 @@ end
 # of the error check that stopped the loop. The loop does not carry the code, since a traced
 # enum cannot be loop-carried; the check is repeated on the unchanged stopped state instead.
 function _traced_retcode(integrator, errored)
-    _, code = DiffEqBase.staged_check_error(integrator)
+    _, code = _traced_check_error(integrator)
     ReactantCore.@trace track_numbers = false if !integrator.accept_step
         integrator.u = integrator.uprev
     end
     DiffEqBase.check_error_failed_retcode(integrator) && return integrator.sol.retcode
     return ifelse(errored, code, ReturnCode.Success)
+end
+
+function _traced_check_error(integrator)
+    failed, code = integrator.do_error_check ?
+        DiffEqBase.staged_check_error(integrator) : (false, ReturnCode.Success)
+    T = eltype(integrator.sol.prob.tspan)
+    if T <: AbstractFloat
+        # A flushed endpoint step can still set the tstop flag and snap the clock.
+        underflow = integrator.next_step_tstop & (abs(integrator.dt) < floatmin(T))
+        return failed | underflow, ifelse(!failed & underflow, ReturnCode.DtLessThanMin, code)
+    end
+    return failed, code
 end
 
 # Compiled solves perform every step, so `step_completed` stays a host `Bool` there.
@@ -1393,10 +1409,7 @@ function _solve_step!(integrator, step_completed)
 end
 
 function _traced_solve_step!(integrator)
-    failed = _maybe_traced(false)
-    if integrator.do_error_check
-        failed, _ = DiffEqBase.staged_check_error(integrator)
-    end
+    failed, _ = _traced_check_error(integrator)
     ReactantCore.@trace track_numbers = false if !failed & integrator.next_step_tstop
         handle_tstop_step!(integrator)
     elseif !failed

@@ -91,6 +91,8 @@ Reactant requires statically shaped outputs. A compiled solve therefore returns 
 
 The currently tested compiled form uses array-valued state and parameters. For a scalar ODE, use one-element arrays.
 
+Reactant compilation rejects a nonzero time span whose endpoints are both zero or subnormal. If clipping to the endpoint requires a step smaller than `floatmin` for the time type, the compiled solve returns `ReturnCode.DtLessThanMin` at its last accepted state and time.
+
 ## Available Solvers
 
 For the list of available solvers, please refer to the [DifferentialEquations.jl ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/ode_solve/), [Dynamical ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/dynamical_solve/), and the [Split ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/) pages.

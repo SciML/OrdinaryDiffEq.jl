@@ -1,6 +1,7 @@
 using OrdinaryDiffEqCore: IController, PIController, PIDController
 using OrdinaryDiffEq
 using OrdinaryDiffEqCore
+using OrdinaryDiffEqLowOrderRK: Euler
 using DiffEqBase
 using Logging
 using Reactant
@@ -205,6 +206,41 @@ constant_rhs!(du, u, p, t) = (du .= p; nothing)
     @test traced.retcode == host.retcode == ReturnCode.Success
     @test traced.t == [tend]
     @test Array(traced.u[end]) ≈ [one(tend)]
+end
+
+@testset "Fixed step clipped below floatmin" for alg in (Euler(), Tsit5()),
+        rhs in (constant_rhs, constant_rhs!), direction in (1, -1)
+    u = [1.0]
+    for scale in (1.0, floatmin(Float64))
+        tspan = (32 * scale, 32.5 * scale)
+        direction < 0 && (tspan = reverse(tspan))
+        p = [-direction * (0.5 / scale)]
+        solver = (u, p) -> solve(ODEProblem(rhs, u, tspan, p), alg; adaptive = false, dt = direction * scale)
+        host = solver(u, p)
+        @test host.retcode == ReturnCode.Success
+        @test host.t[end] == last(tspan)
+        @test host.u[end] ≈ [0.75]
+        traced = Reactant.@jit solver(Reactant.to_rarray(u), Reactant.to_rarray(p))
+        if scale == 1
+            @test traced.retcode == ReturnCode.Success
+            @test traced.t == [last(tspan)]
+            @test Array(traced.u[end]) ≈ [0.75]
+        else
+            @test traced.retcode == ReturnCode.DtLessThanMin
+            @test traced.t == [first(tspan)]
+            @test Array(traced.u[end]) == u
+        end
+    end
+end
+
+@testset "Fixed step with subnormal clock values" begin
+    scale = floatmin(Float64)
+    solver = (u, p) -> solve(
+        ODEProblem(constant_rhs, u, (0.0, scale / 2), p), Tsit5(); adaptive = false, dt = scale
+    )
+    @test_throws ArgumentError Reactant.@jit solver(
+        Reactant.to_rarray([1.0]), Reactant.to_rarray([-0.5 / scale])
+    )
 end
 
 # End times below `100 floatmin(T)`, where `t` has a subnormal spacing.
