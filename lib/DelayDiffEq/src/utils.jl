@@ -169,6 +169,9 @@ time span `tspan`.
 """
 rate_prototype_of(u0, tspan) = @.. u0 * $(inv(oneunit(eltype(tspan))))
 
+# Scalar mapping keeps dense state storage writable when broadcast changes its representation.
+rate_prototype_of(u0::Array{<:Number}, tspan) = map(Base.Fix2(*, inv(oneunit(eltype(tspan)))), u0)
+
 """
     solution_arrays(u, tspan, rate_prototype; kwargs...)
 

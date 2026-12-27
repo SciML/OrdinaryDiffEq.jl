@@ -1,8 +1,10 @@
 using DelayDiffEq
 using OrdinaryDiffEqTsit5
+using DiffEqBase: SensitivityADPassThrough
 
 import FiniteDiff
 import ForwardDiff
+import ReverseDiff
 
 using Test
 
@@ -122,4 +124,30 @@ end
     @test fordiff2[2:end, 2:end] ≈ fordiff
     @test_broken findiff3[1:(end - 1), 1:(end - 1)] ≈ findiff
     @test_broken fordiff3[1:(end - 1), 1:(end - 1)] ≈ fordiff
+end
+
+@testset "In-place ReverseDiff Jacobian" begin
+    function delay_rate!(du, u, history, p, t)
+        du[1] = p[1] * history(p, t - 1)[1]
+        return nothing
+    end
+
+    function solution(u0, p)
+        prob = DDEProblem(
+            delay_rate!, collect(u0), (p, t) -> [1.0], (0.0, 2.0), p;
+            constant_lags = (1.0,)
+        )
+        sol = solve(
+            prob, MethodOfSteps(Tsit5()); dt = 0.25, adaptive = false, saveat = 1.0,
+            sensealg = SensitivityADPassThrough()
+        )
+        return Array(sol)
+    end
+
+    initial_state = [1.0]
+    p = [2.0]
+    # u(0) = 1, u(1) = 1 + p, and u(2) = 1 + 2p + p^2 / 2.
+    @test vec(solution(initial_state, p)) ≈ [1.0, 3.0, 7.0]
+    _, jacobian = ReverseDiff.jacobian(solution, (initial_state, p))
+    @test vec(jacobian) ≈ [0.0, 1.0, 2 + only(p)]
 end
