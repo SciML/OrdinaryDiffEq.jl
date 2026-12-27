@@ -1,4 +1,4 @@
-using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDifferentiation: do_newJW, update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using NonlinearSolve: NewtonRaphson
@@ -355,5 +355,33 @@ end
         @test successful_retcode(sol)
         @test sol.t[end] == 1.0
         @test sol.u[end] ≈ [1.0]
+    end
+end
+
+@testset "Rosenbrock LHLFactorization refreshes after composite switch" begin
+    for method in (Rodas4,)
+        op_ref = MatrixOperator([-2.0 0.5; 0.5 -3.0])
+        cb_ref = DiscreteCallback((u, t, i) -> t == 0.4, i -> (op_ref.A .*= 20; nothing))
+        alg_ref = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), method(linsolve = LUFactorization())),
+            i -> (i.t < 0.2 || i.t >= 0.6) ? 2 : 1,
+        )
+        ref = solve(
+            ODEProblem(ODEFunction(op_ref), [1.0, 2.0], (0.0, 1.0)), alg_ref;
+            callback = cb_ref, tstops = [0.2, 0.4, 0.6], dt = 0.1, adaptive = false,
+        )
+
+        op = MatrixOperator([-2.0 0.5; 0.5 -3.0])
+        cb = DiscreteCallback((u, t, i) -> t == 0.4, i -> (op.A .*= 20; nothing))
+        alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), method(linsolve = LHLFactorization())),
+            i -> (i.t < 0.2 || i.t >= 0.6) ? 2 : 1,
+        )
+        sol = solve(
+            ODEProblem(ODEFunction(op), [1.0, 2.0], (0.0, 1.0)), alg;
+            callback = cb, tstops = [0.2, 0.4, 0.6], dt = 0.1, adaptive = false,
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
     end
 end

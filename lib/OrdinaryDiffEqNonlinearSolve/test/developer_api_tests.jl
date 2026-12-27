@@ -194,3 +194,21 @@ end
         @test nls.cache.firstcall
     end
 end
+
+@testset "Two-argument nlsolve! supports NonlinearSolveAlg" begin
+    using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+    using NonlinearSolve: NewtonRaphson
+    for iip in (true, false)
+        f(u, p, t) = -u
+        f(du, u, p, t) = (du .= -u; nothing)
+        prob = ExternalClient.ODEProblem{iip}(f, [1.0], (0.0, 1.0))
+        integ = ExternalClient.init(
+            prob, ExternalClient.ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+            dt = 0.1, adaptive = false,
+        )
+        solver = integ.cache.nlsolver
+        solver.tmp = copy(integ.uprev)
+        z = ExternalClient.nlsolve!(solver, integ)
+        @test z ≈ [-1 / 11]
+    end
+end
