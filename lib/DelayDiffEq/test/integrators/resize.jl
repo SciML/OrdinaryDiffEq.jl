@@ -10,6 +10,42 @@ using LinearSolve: KrylovJL_GMRES
 using DiffEqBase: full_cache
 using OrdinaryDiffEqCore: CompositeAlgorithm
 
+@testset "Grow a Tsit5 DDE state in a callback" begin
+    function rhs!(du, u, h, p, t)
+        p1, lag, p3 = p
+        delayed = h(p, t - lag)
+        for i in eachindex(u)
+            du[i] = p1 * delayed[i] - p3 * u[i]
+        end
+        return nothing
+    end
+
+    function rhs(u, h, p, t)
+        du = similar(u)
+        rhs!(du, u, h, p, t)
+        return du
+    end
+
+    function grow!(integrator)
+        resize!(integrator, 2)
+        integrator.u[2] = 1.0
+        return nothing
+    end
+
+    # The lag exceeds the solve interval, so both components read prehistory.
+    history(p, t) = [1.0, 0.0]
+    callback = DiscreteCallback((u, t, integrator) -> t == 5.0, grow!)
+    @testset "$(f)" for f in (rhs, rhs!)
+        problem = DDEProblem(f, [1.0], history, (0.0, 10.0), (0.2, 20.0, 0.1))
+        sol = solve(
+            problem, MethodOfSteps(Tsit5()); callback, tstops = [5.0],
+            abstol = 1.0e-10, reltol = 1.0e-10,
+        )
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ [2 - exp(-1), exp(-0.5)] rtol = 1.0e-8
+    end
+end
+
 ddef!(du, u, h, p, t) = (du .= -50 .* (u .- 0.5 .* h(p, t - 0.1; idxs = 1)); nothing)
 h0(p, t; idxs = nothing) = idxs === nothing ? ones(3) : 1.0
 const prob = DDEProblem(ddef!, ones(3), h0, (0.0, 1.0); constant_lags = [0.1])

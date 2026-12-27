@@ -5,6 +5,9 @@ Out-of-place solver cache for the Tsitouras 5(4) method (`Tsit5`). Carries no
 mutable state (the tableau coefficients are generated on demand).
 """
 struct Tsit5ConstantCache <: OrdinaryDiffEqConstantCache end
+
+full_cache(::Tsit5ConstantCache) = ()
+
 struct Tsit5ConstantCacheActual{T, T2}
     c1::T2
     c2::T2
