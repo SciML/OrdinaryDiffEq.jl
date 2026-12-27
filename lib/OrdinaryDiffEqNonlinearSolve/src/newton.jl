@@ -679,7 +679,11 @@ function update_W!(
             nlcache.J_t = t
             # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
             # evaluates at stage time); `f` may support only the inner solver's backend.
-            J_new = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
+            always_new = is_always_new(nlsolver)
+            J_new = calc_J(
+                integrator, nlcache, always_new, nlcache.autodiff;
+                t = always_new ? nlcache.tstep : nothing
+            )
             nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
             J_new
         else

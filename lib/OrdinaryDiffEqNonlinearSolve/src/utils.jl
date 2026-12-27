@@ -440,10 +440,8 @@ function _copy_W!(J_out, W)
     elseif J isa Matrix
         # `concretize` would allocate the whole matrix.
         jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
-    elseif W isa AbstractSciMLOperator
-        copyto!(J_out, concretize(W))
     else
-        copyto!(J_out, W)
+        copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
     end
     return J_out
 end
@@ -502,18 +500,8 @@ end
 function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
     b = convert(T, real(SciMLBase.value(abs(γΔt) * norm(fu))))
     isfinite(b) || return zero(T)
-    umin = if uprev isa Number
-        _krylov_min_state(uprev, T)
-    elseif !ArrayInterface.fast_scalar_indexing(uprev)
+    umin = uprev isa Number ? _krylov_min_state(uprev, T) :
         mapreduce(ui -> _krylov_min_state(ui, T), min, uprev; init = typemax(T))
-    else
-        m = typemax(T)
-        for ui in uprev
-            isfinite(ui) || return zero(T)
-            m = min(m, convert(T, real(SciMLBase.value(abs(ui)))))
-        end
-        m
-    end
     umin < zero(T) && return zero(T)
     iszero(b) && return typemax(T)
     return convert(T, real(SciMLBase.value(roundoff * umin / b)))
@@ -528,7 +516,8 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and keep it.
+and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`),
+while the roundoff floor below prevents oversolving near the root.
 
 Near the root the solve may stop once the residual norm reaches the smallest component's
 roundoff level `roundoff * minimum(|uprev|) / (|γΔt| * ‖fu‖)`, capped at `1/10`, when `γΔt`
@@ -546,21 +535,21 @@ function set_inner_linear_reltol!(
     )
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
+    is_iterative = (
+        lincache.A isa AbstractSciMLOperator &&
+            !(lincache.alg isa LinearSolve.LHLFactorization)
+    ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
+    is_iterative || return nothing
     (; adaptive, reltol) = integrator.opts
-    lintol = _inner_lintol(eltype(get_u(nlcache)))
-    tol = adaptive && reltol isa Number ? reltol : lintol
-    if γΔt !== nothing && state_units && (
-            (
-                lincache.A isa AbstractSciMLOperator &&
-                    !(lincache.alg isa LinearSolve.LHLFactorization)
-            ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
-        )
+    T = real(eltype(get_u(nlcache)))
+    tol = adaptive && reltol isa Number ? reltol : eps(T)
+    if γΔt !== nothing && state_units
         fu = get_fu(nlcache)
         uprev = integrator.uprev
         if axes(fu) == axes(uprev)
             floor_tol = min(
-                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(typeof(lintol)), typeof(lintol)),
-                one(lintol) / 10
+                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(T), T),
+                one(T) / 10
             )
             tol = max(tol, floor_tol)
         end
@@ -1334,7 +1323,8 @@ function build_nlsolver(
             # A `StaticWOperator`, or the factorization of an assembled matrix, is the `W` of a
             # concrete `J`. The inner solver factorizes it itself, so it takes the matrix.
             can_reuse_w = !isdae && get_nlstep_data(f) === nothing &&
-                precondition === nothing && !(J isa AbstractSciMLOperator) &&
+                precondition === nothing && nlalg.predictor === nothing &&
+                !(J isa AbstractSciMLOperator) &&
                 !(f.mass_matrix isa AbstractSciMLOperator) &&
                 (!(W isa AbstractSciMLOperator) || W isa StaticWOperator)
             # An iterative linear solver takes products with the current Jacobian instead of `W`,
@@ -1352,6 +1342,10 @@ function build_nlsolver(
             W_prototype = use_w_reuse ?
                 J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits))) :
                 nothing
+            if use_w_reuse && SciMLBase.has_jac(f) && f.jac_prototype === nothing &&
+                    ArrayInterface.isstructured(W_prototype)
+                W_prototype = collect(W_prototype)
+            end
             W_ref = use_w_reuse ? Ref(W_prototype) : nothing
             prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
             # NonlinearSolve allocates its Jacobian with `similar(jac_prototype)`, an `MMatrix`

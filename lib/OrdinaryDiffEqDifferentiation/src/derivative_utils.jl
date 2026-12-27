@@ -300,10 +300,9 @@ function prepare_sparse_jac!(J, jac_prototype; nzval = false)
     return J
 end
 
-@inline function _jac_eval_point(integrator, cache, next_step::Bool)
+@inline function _jac_eval_point(integrator, next_step::Bool, t = nothing)
     next_step || return integrator.t, integrator.uprev
-    t = hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt
-    return t, integrator.u
+    return (t !== nothing ? t : integrator.t + integrator.dt), integrator.u
 end
 
 """
@@ -316,9 +315,11 @@ either automatic or finite differencing will be used depending on the `uf` objec
 cache. If `next_step`, then it will evaluate the Jacobian at the next step. `autodiff` is the
 backend to use in place of the one of the integrator's algorithm.
 """
-function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
+function calc_J(
+        integrator, cache, next_step::Bool = false, autodiff = nothing; t = nothing
+    )
     (; f, p, alg) = integrator
-    t, uprev = _jac_eval_point(integrator, cache, next_step)
+    t, uprev = _jac_eval_point(integrator, next_step, t)
 
     method = if SciMLBase.has_jac(f)
         "user-provided"
@@ -407,9 +408,9 @@ function calc_J!(J, integrator, cache, next_step::Bool = false)
     return _calc_J!(_current_alg(cache, integrator), integrator, J, cache, next_step)::Nothing
 end
 
-function _calc_J!(alg_member, integrator, J, cache, next_step)
+function _calc_J!(alg_member, integrator, J, cache, next_step; t = nothing)
     (; f, p, alg) = integrator
-    t, uprev = _jac_eval_point(integrator, cache, next_step)
+    t, uprev = _jac_eval_point(integrator, next_step, t)
 
     if alg isa DAEAlgorithm
         if SciMLBase.has_jac(f)
@@ -987,7 +988,9 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
     lcache = nlsolver === nothing ? cache : nlsolver.cache
     next_step = is_always_new(nlsolver)
-    t, uprev = _jac_eval_point(integrator, lcache, next_step)
+    t_stage = next_step ?
+        (hasproperty(lcache, :tstep) ? lcache.tstep : integrator.t + integrator.dt) : nothing
+    t, uprev = _jac_eval_point(integrator, next_step, t_stage)
 
     (; J) = lcache
     isdae = integrator.alg isa DAEAlgorithm
@@ -1068,7 +1071,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         elseif W.J !== nothing
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
-                (new_jac && (_calc_J!(alg, integrator, W.J, lcache, next_step)))
+                (new_jac && (_calc_J!(alg, integrator, W.J, lcache, next_step; t = t_stage)))
             # A linear solver caching a factorization of J across steps needs to know when
             # J moved; `gamma` it can see for itself.
             new_jac && mark_jacobian_updated!(W)
@@ -1094,7 +1097,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                 # Fallback: no separated Jacobians available
                 islin, isode = islinearfunction(integrator)
                 islin ? (J = isode ? f.f : f.f1.f) :
-                    (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
+                    (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step; t = t_stage)))
                 new_W && copyto!(W, J)
             end
         else
@@ -1105,7 +1108,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                     J, uprev, p, isnewton(nlsolver) ? t + nlsolver.c * integrator.dt : t
                 )
             else
-                new_jac && (_calc_J!(alg, integrator, J, lcache, next_step))
+                new_jac && (_calc_J!(alg, integrator, J, lcache, next_step; t = t_stage))
             end
             if new_W
                 # The `Matrix` method of `jacobian2W!` reads the mass operator as is. Any
@@ -1139,7 +1142,9 @@ end
     # Handle Rosenbrock has no nlsolver so passes cache directly
     cache = nlsolver isa OrdinaryDiffEqCache ? nlsolver : nlsolver.cache
     next_step = is_always_new(nlsolver)
-    t, uprev = _jac_eval_point(integrator, cache, next_step)
+    t_stage = next_step ?
+        (hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt) : nothing
+    t, uprev = _jac_eval_point(integrator, next_step, t_stage)
 
     isdae = integrator.alg isa DAEAlgorithm
     mass_matrix = nothing
@@ -1155,14 +1160,14 @@ end
     J = nothing
     if cache.W isa StaticWOperator
         integrator.stats.nw += 1
-        J = calc_J(integrator, cache, next_step)
+        J = calc_J(integrator, cache, next_step; t = t_stage)
         W = StaticWOperator(J - mass_matrix * inv(dtgamma))
     elseif cache.W isa WOperator
         integrator.stats.nw += 1
         J = if islin
             isode ? f.f : f.f1.f
         else
-            calc_J(integrator, cache, next_step)
+            calc_J(integrator, cache, next_step; t = t_stage)
         end
         W = WOperator{false}(mass_matrix, dtgamma, J, uprev, cache.W.jacvec)
     elseif cache.W isa AbstractSciMLOperator
@@ -1179,10 +1184,10 @@ end
             W = dae_jacobian2W(J_u, J_du, cj)
             J = J_u
         elseif isdae
-            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step)
+            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step; t = t_stage)
             W = J
         else
-            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step)
+            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step; t = t_stage)
             W = J - mass_matrix * inv(dtgamma)
 
             if !isa(W, Number)

@@ -421,7 +421,7 @@ end
         ImplicitEuler(
             nlsolve = NonlinearSolveAlg(
                 NewtonRaphson(autodiff = AutoForwardDiff());
-                predictor = (u, p, t, dt) -> z_sc, always_new = true,
+                predictor = (u, p, t, dt) -> z_sc,
             )
         );
         dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
@@ -440,7 +440,7 @@ end
         ImplicitEuler(
             nlsolve = NonlinearSolveAlg(
                 NewtonRaphson(autodiff = AutoForwardDiff());
-                predictor = (u, p, t, dt) -> SVector(z_sc, z_sc), always_new = true,
+                predictor = (u, p, t, dt) -> SVector(z_sc, z_sc),
             )
         );
         dt = 1.0f0, adaptive = false, abstol = 1.0f-8, reltol = 1.0f-7,
@@ -479,7 +479,7 @@ end
         ODEProblem(domain_rhs, 0.0, (0.0, 1.0)),
         ImplicitEuler(;
             nlsolve = NonlinearSolveAlg(
-                NewtonRaphson(autodiff = AutoForwardDiff()); predictor = domain_predictor, always_new = true
+                NewtonRaphson(autodiff = AutoForwardDiff()); predictor = domain_predictor
             ),
         );
         dt = 1.0,
