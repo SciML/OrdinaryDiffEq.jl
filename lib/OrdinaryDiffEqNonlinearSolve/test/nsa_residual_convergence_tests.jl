@@ -452,3 +452,41 @@ end
     @test sol_mat.retcode == ReturnCode.Success
     @test sol_mat.u[end] ≈ ones(2, 3) atol = 1.0e-9
 end
+
+@testset "Roundoff probe catches DomainError and rejects inconsistent coupled residual" begin
+    function domain_rhs(u, p, t)
+        val = hasproperty(u, :value) ? u.value : u
+        val > 1 && throw(DomainError(val, "outside stage domain"))
+        return u > 0.75 ? 1 + 2.0^-26 - 2.0^30 * (u - 1) : zero(u)
+    end
+    domain_predictor(u, p, t, dt) = dt == 1 ? 1.0 : 0.0
+    sol_dom = solve(
+        ODEProblem(domain_rhs, 0.0, (0.0, 1.0)),
+        ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff()); predictor = domain_predictor
+            ),
+        );
+        dt = 1.0,
+    )
+    @test sol_dom.retcode == ReturnCode.Success
+    @test sol_dom.t[end] == 1.0
+    @test sol_dom.u[end] == 0.0
+
+    function coupled_inconsistent(u, p, t)
+        x, y = u .- 1
+        r = 0.125 + 1.0e16 * x
+        return u + [r, r + 1.0e-7 + 1.0e-8 * tanh(1.0e18 * y)]
+    end
+    sol_incons = solve(
+        ODEProblem(coupled_inconsistent, zeros(2), (0.0, 1.0)),
+        ImplicitEuler(;
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> ones(2),
+            ),
+        );
+        dt = 1.0, adaptive = false, reltol = 1.0e-8, abstol = 1.0e-10,
+    )
+    @test sol_incons.retcode == ReturnCode.ConvergenceFailure
+end

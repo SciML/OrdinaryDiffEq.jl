@@ -491,29 +491,30 @@ maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
     return isfinite(resid) && abs(resid) <= radius
 end
 
+function residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
+    (; uprev, t, opts) = integrator
+    internalnorm = Ref(opts.internalnorm)
+    return @. abs(
+        calculate_residuals(
+            γΔt * fu, uprev, ustep, opts.abstol, opts.reltol, internalnorm, t
+        )
+    ) <= nlsolver.κ
+end
+
 """
-    residual_at_roundoff(nlcache, γΔt) -> Bool
+    residual_at_roundoff(nlsolver, integrator, ustep, γΔt) -> Bool
 
 Whether each component of the stage residual, scaled as `γΔt · fu`, is finite and at the
 roundoff level of the corresponding iterate component. A single norm would let a large
 component hide an unsolved small one.
 """
-function residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
-    (; uprev, t, opts) = integrator
-    dz = γΔt .* fu
-    w = calculate_residuals.(
-        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
-    )
-    return all(@. abs(w) <= nlsolver.κ)
-end
-
 function residual_at_roundoff(nlsolver, integrator, ustep, γΔt)
     nlcache = nlsolver.cache.cache
     z = get_u(nlcache)
     fu = get_fu(nlcache)
     ϵ = roundoff_level(eltype(z))
     all(@. component_at_roundoff(fu, γΔt, ϵ * abs(z))) || return false
-    return residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
+    return all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
 end
 
 # A DIRK increment may be small relative to the stage state used in the RHS. When the
@@ -533,7 +534,7 @@ function stage_solved_at_roundoff(
     radius = @. ϵ * max(abs(z), scale * abs(ustep))
     if method === DIRK &&
             all(@. isfinite(radius) & component_at_roundoff(fu, γΔt, radius)) &&
-            residual_within_integrator_tol(nlsolver, integrator, ustep, fu, γΔt)
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
         return true
     end
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
@@ -543,24 +544,26 @@ function stage_solved_at_roundoff(
     all(@. isfinite(radius) & isfinite(δ) & (abs(δ) <= radius)) || return false
     trial = @. ifelse(iszero(δ), z, oftype(z, z + copysign(radius, δ)))
     (; tstep, invγdt) = cache
-    ftrial = if IIP
-        out = similar(fu)
-        _compute_rhs!(
-            tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
-            invγdt, method, p, dt, f, trial
-        )
-        out
-    else
-        first(_compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, trial))
+    ftrial = try
+        if IIP
+            out = similar(fu)
+            _compute_rhs!(
+                tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
+                invγdt, method, p, dt, f, trial
+            )
+            out
+        else
+            first(_compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, trial))
+        end
+    catch e
+        e isa DomainError && return false
+        rethrow()
     end
     SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-    (; uprev, t, opts) = integrator
-    w = calculate_residuals.(
-        γΔt .* fu, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
-    )
+    within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
     all(
         @. isfinite(fu) & isfinite(ftrial) & (
-            (component_at_roundoff(fu, γΔt, radius) & (abs(w) <= nlsolver.κ)) |
+            (component_at_roundoff(fu, γΔt, radius) & within_tol) |
                 iszero(ftrial) | (signbit(fu) != signbit(ftrial))
         )
     ) || return false
@@ -574,16 +577,26 @@ function stage_solved_at_roundoff(
             cache.W_γdt ≈ γdt_cur || return false
         end
         J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, z)
-        (J isa AbstractMatrix || J isa SciMLBase.SciMLOperators.AbstractSciMLOperator) ||
-            return false
+        (J isa AbstractMatrix && ArrayInterface.fast_scalar_indexing(J)) || return false
         s = trial .- z
-        Js = s isa AbstractVector ? J * s : reshape(J * vec(s), size(fu))
-        tol_lin = sqrt(eps(real(eltype(fu))))
+        sv = vec(s)
+        df = vec(ftrial .- fu)
+        diff = df .- J * sv
+        F = if J isa StaticArray
+            try
+                LinearAlgebra.lu(J)
+            catch e
+                e isa LinearAlgebra.SingularException && return false
+                rethrow()
+            end
+        else
+            LinearAlgebra.lu(J; check = false)
+        end
+        LinearAlgebra.issuccess(F) || return false
+        err_s = F \ diff
+        rv = vec(radius)
         all(
-            @. isfinite(Js) & (
-                abs((ftrial - fu) - Js) <=
-                    0.25 * abs(fu) + tol_lin * (abs(ftrial) + abs(fu) + abs(Js))
-            )
+            @. isfinite(err_s) & (abs(err_s) <= 0.25 * ifelse(iszero(sv), rv, abs(sv)))
         ) || return false
     end
     return true
