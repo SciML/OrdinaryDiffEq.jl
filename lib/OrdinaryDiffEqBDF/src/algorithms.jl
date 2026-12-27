@@ -356,15 +356,14 @@ end
     publisher={SIAM}
     }""",
     extra_keyword_description = """
-    - `κ`: coefficient for the order and stability control of the BDF method. When `nothing`, the default value is used.
     - `tol`: tolerance for the nonlinear solver. When `nothing`, uses the default tolerance.
     - `nlsolve`: nonlinear solver algorithm used for solving the implicit system.
     - `extrapolant`: extrapolation method used for the initial guess in the nonlinear solve.
-    - `kappa`: coefficient for the BDF error estimator.
+    - `kappa`: tuple of NDF coefficients, one per order. The legacy `κ` keyword
+      is stored separately for compatibility and has no effect on integration.
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     """,
     extra_keyword_default = """
-    κ = nothing,
     tol = nothing,
     nlsolve = NLNewton(),
     extrapolant = :linear,
@@ -461,9 +460,7 @@ function MEBDF2(;
 end
 
 @doc BDF_docstring(
-    "An adaptive order quasi-constant timestep NDF method.
-Fixed leading coefficient BDF.
-Utilizes Shampine's accuracy-optimal kappa values as defaults (has a keyword argument for a tuple of kappa coefficients).",
+    "An adaptive-order, fixed-leading-coefficient BDF method.",
     "FBDF",
     references = """@article{shampine2002solving,
     title={Solving 0= F (t, y (t), y′(t)) in Matlab},
@@ -471,7 +468,8 @@ Utilizes Shampine's accuracy-optimal kappa values as defaults (has a keyword arg
     year={2002},
     publisher={Walter de Gruyter GmbH \\& Co. KG}}""",
     extra_keyword_description = """
-    - `κ`: coefficient for the order and stability control of the BDF method. When `nothing`, the default value is used.
+    - `kappa`: coefficient stored for compatibility. It has no effect on integration.
+      The spelling `κ` is also accepted. If both are provided, `kappa` takes precedence.
     - `tol`: tolerance for the nonlinear solver. When `nothing`, uses the default tolerance.
     - `nlsolve`: nonlinear solver algorithm used for solving the implicit system.
     - `extrapolant`: extrapolation method used for the initial guess in the nonlinear solve.
@@ -499,7 +497,7 @@ Utilizes Shampine's accuracy-optimal kappa values as defaults (has a keyword arg
         Default: `false`.
     """,
     extra_keyword_default = """
-    κ = nothing,
+    kappa = nothing,
     tol = nothing,
     nlsolve = NLNewton(),
     extrapolant = :linear,
@@ -542,7 +540,7 @@ end
 function FBDF(;
         max_order::Val{MO} = Val{5}(),
         autodiff = AutoForwardDiff(), concrete_jac = nothing,
-        linsolve = nothing, nlsolve = NLNewton(), κ = nothing,
+        linsolve = nothing, nlsolve = NLNewton(), κ = nothing, kappa = κ,
         tol = nothing,
         extrapolant = :linear, step_limiter! = trivial_limiter!,
         stald = true,
@@ -558,7 +556,7 @@ function FBDF(;
     autodiff = _fixup_ad(autodiff)
 
     return FBDF(
-        max_order, linsolve, nlsolve, κ, tol, extrapolant,
+        max_order, linsolve, nlsolve, kappa, tol, extrapolant,
         step_limiter!, autodiff,
         stald, Float64(stald_rrcut), Float64(stald_vrrtol), Float64(stald_vrrt2),
         Float64(stald_sqtol), Float64(stald_rrtol), Float64(stald_tiny),

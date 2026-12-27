@@ -32,6 +32,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     @time @safetestset "DAE Sparse Jacobian Tests" include("dae_sparse_jacobian_tests.jl")
 
     @time @safetestset "BDF Inference Tests" include("inference_tests.jl")
+    @time @safetestset "BDF Keyword Tests" include("bdf_keyword_tests.jl")
     @time @safetestset "BDF Convergence Tests" include("bdf_convergence_tests.jl")
     @time @safetestset "BDF Restart Tests" include("bdf_restart_tests.jl")
     @time @safetestset "BDF Reinit Tests" include("bdf_reinit_tests.jl")
