@@ -651,16 +651,23 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
     # no window to search
     (isdiscrete(integrator.alg) || callback.rootfind == SciMLBase.NoRootFind) &&
         return right_t, integrator.t
-    condition = nudge_unwrap(callback.condition)
-    sample = Base.invokelatest(
-        nudge_window_sample, integrator, callback, condition, conditions_tprev, right_t
-    )::Union{Nothing, typeof(right_t)}
+    sample = nudge_sample(integrator, callback, callback.condition, conditions_tprev, right_t)
     return sample === nothing ? (right_t, integrator.t) : (sample, right_t)
 end
 
-nudge_unwrap(condition) = condition
-nudge_unwrap(condition::FunctionWrappersWrappers.FunctionWrappersWrapper) =
-    FunctionWrappersWrappers.unwrap(condition)
+function nudge_sample(integrator, callback, condition::F, conditions_tprev, right_t) where {F}
+    return nudge_window_sample(integrator, callback, condition, conditions_tprev, right_t)
+end
+
+function nudge_sample(
+        integrator, callback, condition::FunctionWrappersWrappers.FunctionWrappersWrapper,
+        conditions_tprev, right_t
+    )
+    return Base.invokelatest(
+        nudge_window_sample, integrator, callback, FunctionWrappersWrappers.unwrap(condition),
+        conditions_tprev, right_t
+    )::Union{Nothing, typeof(right_t)}
+end
 
 function nudge_window_sample(integrator, callback, condition::F, conditions_tprev, right_t) where {F}
     right_sign = nudge_sign(integrator, callback, condition, right_t)
