@@ -138,7 +138,7 @@ Evaluate a continuous `callback`'s condition function for `integrator` at the ab
 `idxs`/cache so the evaluation is allocation-free where possible. Used by the rootfinding
 that locates continuous-callback event times.
 """
-function get_condition(integrator::DEIntegrator, callback, abst, condition = callback.condition)
+function get_condition(integrator::DEIntegrator, callback, abst, condition::F = callback.condition) where {F}
     tmp = get_tmp(integrator, callback)
     ismutable = !(tmp === nothing)
     if abst == integrator.t
@@ -661,7 +661,7 @@ nudge_unwrap(condition) = condition
 nudge_unwrap(condition::FunctionWrappersWrappers.FunctionWrappersWrapper) =
     FunctionWrappersWrappers.unwrap(condition)
 
-function nudge_window_sample(integrator, callback, condition, conditions_tprev, right_t)
+function nudge_window_sample(integrator, callback, condition::F, conditions_tprev, right_t) where {F}
     right_sign = nudge_sign(integrator, callback, condition, right_t)
     tol = abs(integrator.last_event_error) + callback.abstol
     offset = integrator.dt * callback.repeat_nudge
@@ -683,24 +683,24 @@ function nudge_window_sample(integrator, callback, condition, conditions_tprev, 
     return nothing
 end
 
-nudge_sign(integrator, callback::ContinuousCallback, condition, t) =
+nudge_sign(integrator, callback::ContinuousCallback, condition::F, t) where {F} =
     sign(get_condition(integrator, callback, t, condition))
 
-function nudge_sign(integrator, callback::VectorContinuousCallback, condition, t)
+function nudge_sign(integrator, callback::VectorContinuousCallback, condition::F, t) where {F}
     right_sign = @view(integrator.callback_cache.next_sign[1:(callback.len)])
     right_sign .= sign.(get_condition(integrator, callback, t, condition))
     return right_sign
 end
 
-function nudge_crossed(integrator, callback::ContinuousCallback, condition, t, right_sign, tol, conditions_tprev, only = 0)
+function nudge_crossed(integrator, callback::ContinuousCallback, condition::F, t, right_sign, tol, conditions_tprev, only = 0) where {F}
     value = get_condition(integrator, callback, t, condition)
     abs(value) <= tol && return nothing
     return Int(sign(value) != right_sign)
 end
 
 function nudge_crossed(
-        integrator, callback::VectorContinuousCallback, condition, t, right_sign, tol, conditions_tprev, only = 0
-    )
+        integrator, callback::VectorContinuousCallback, condition::F, t, right_sign, tol, conditions_tprev, only = 0
+    ) where {F}
     values = get_condition(integrator, callback, t, condition)
     near_root = true
     for idx in 1:callback.len
