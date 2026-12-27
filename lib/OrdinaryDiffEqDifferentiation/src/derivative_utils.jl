@@ -313,7 +313,7 @@ backend to use in place of the one of the integrator's algorithm.
 function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
     (; dt, t, uprev, f, p, alg) = integrator
     if next_step
-        t = t + dt
+        t = hasproperty(cache, :tstep) ? cache.tstep : t + dt
         uprev = integrator.u
     end
 
@@ -407,7 +407,7 @@ end
 function _calc_J!(alg_member, integrator, J, cache, next_step)
     (; dt, t, uprev, f, p, alg) = integrator
     if next_step
-        t = t + dt
+        t = hasproperty(cache, :tstep) ? cache.tstep : t + dt
         uprev = integrator.u
     end
 
@@ -590,13 +590,14 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         ) && return true, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
         iγdt = inv(nlsolver.γ * integrator.dt)
-        # A `J` that moves with `t`, that a callback may have changed, or that may have changed
-        # while another `CompositeAlgorithm` member ran and cleared `derivative_discontinuity`,
-        # is taken once per step, also when γdt stays the same.
+        # A `J` that moves with `t` refreshes at every stage; a constant one only when a
+        # callback flagged it or another `CompositeAlgorithm` member ran since this sub-cache
+        # last stepped and cleared `derivative_discontinuity`.
         J = isode ? integrator.f.f : integrator.f.f1.f
-        J_moved = !isconstant(J) || integrator.derivative_discontinuity ||
-            (integrator.alg isa CompositeAlgorithm)
-        new_jac = isfirststage(nlsolver) && J_moved
+        switched = integrator.alg isa CompositeAlgorithm &&
+            integrator.tdir * (nlsolver.cache.tstep - integrator.tprev) <= zero(integrator.t)
+        new_jac = !isconstant(J) ||
+            (isfirststage(nlsolver) && (integrator.derivative_discontinuity || switched))
         return new_jac, iγdt != W_iγdt || new_jac
     end
     !integrator.opts.adaptive && return true, true # Not adaptive will always refactorize
@@ -1098,8 +1099,14 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             end
         else
             islin, isode = islinearfunction(integrator)
-            islin ? (J = isode ? f.f : f.f1.f) :
-                (new_jac && (_calc_J!(alg, integrator, J, lcache, next_step)))
+            if islin
+                J = isode ? f.f : f.f1.f
+                new_jac && !isconstant(J) && update_coefficients!(
+                    J, uprev, p, isnewton(nlsolver) ? t + nlsolver.c * integrator.dt : t
+                )
+            else
+                new_jac && (_calc_J!(alg, integrator, J, lcache, next_step))
+            end
             if new_W
                 # The `Matrix` method of `jacobian2W!` reads the mass operator as is. Any
                 # other W takes the array it holds, so refresh that first if it is mutable.

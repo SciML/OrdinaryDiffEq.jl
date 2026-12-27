@@ -1,5 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
-using OrdinaryDiffEqDifferentiation: update_W!
+using OrdinaryDiffEqDifferentiation: do_newJW, update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using NonlinearSolve: NewtonRaphson
 using ADTypes: AutoForwardDiff
@@ -302,5 +302,58 @@ end
         @test successful_retcode(sol)
         @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
         @test sol.stats.nnonlinconvfail == 0
+    end
+end
+
+@testset "time-dependent MatrixOperator refreshes between TRBDF2 stages" begin
+    a(t) = [-1 - 1000max(t - 1, 0)^12;;]
+    for nlsolve in (NonlinearSolveAlg(NewtonRaphson()), NLNewton())
+        op = MatrixOperator(a(0.0); update_func! = (M, u, p, t) -> copyto!(M, a(t)))
+        sol = solve(
+            ODEProblem(ODEFunction(op), [1.0], (0.0, 2.0)),
+            TRBDF2(; nlsolve, linsolve = LUFactorization()); dt = 1.0, adaptive = false
+        )
+        @test successful_retcode(sol)
+        @test sol.t[end] == 2.0
+        @test sol.stats.nw == 4
+    end
+end
+
+@testset "CompositeAlgorithm without switches reuses constant MatrixOperator" begin
+    A = [-2.0 0.5; 0.5 -3.0]
+    op = MatrixOperator(copy(A))
+    inner = ImplicitEuler(;
+        nlsolve = NonlinearSolveAlg(NewtonRaphson()), linsolve = LHLFactorization()
+    )
+    alg = OrdinaryDiffEqCore.CompositeAlgorithm((inner, ImplicitEuler()), _ -> 1)
+    integ = init(
+        ODEProblem(ODEFunction(op), [1.0, 2.0], (0.0, 1.0)), alg;
+        dt = 0.1, adaptive = false
+    )
+    step!(integ)
+    step!(integ)
+    new_jac, _ = do_newJW(
+        integ, integ.alg, integ.cache.caches[1].nlsolver, false
+    )
+    @test !new_jac
+end
+
+@testset "always_new ImplicitMidpoint evaluates Jacobian at stage time" begin
+    g(u, p, t) = (-2 + 4t) .* u
+    g!(du, u, p, t) = (du .= g(u, p, t); nothing)
+    gj(u, p, t) = [-2 + 4t;;]
+    gj!(J, u, p, t) = (J[1, 1] = -2 + 4t; nothing)
+    for iip in (true, false)
+        prob = ODEProblem(
+            ODEFunction{iip}(iip ? g! : g; jac = iip ? gj! : gj), [1.0], (0.0, 1.0)
+        )
+        alg = ImplicitMidpoint(;
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); always_new = true),
+            linsolve = LUFactorization()
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ [1.0]
     end
 end

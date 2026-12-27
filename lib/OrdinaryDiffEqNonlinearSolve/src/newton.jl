@@ -500,25 +500,21 @@ function update_W!(
     nlcache = nlsolver.cache
     new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
     (; uprev, p, t) = integrator
-    # `f` may support only the backend chosen for the inner solver.
-    autodiff = something(
-        nlcache.autodiff, alg_autodiff(unwrap_alg(integrator, true))
-    )
     W_γdt = dtgamma
     if integrator.alg isa DAEAlgorithm
         if new_jac
             nlcache.J_t = t
-            update_dae_jacobians!(nlsolver, integrator, autodiff)
+            update_dae_jacobians!(nlsolver, integrator, nlcache.autodiff)
         end
         W_γdt = dae_cj(nlsolver, integrator)
         new_W && (nlcache.W[] = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt))
     elseif new_W
-        W_γdt = dtgamma
         mass_matrix = integrator.f.mass_matrix
         update_coefficients!(mass_matrix, uprev, p, t)
         if new_jac || !(nlcache.cache isa NonlinearSolveNoInitCache)
             nlcache.J_t = t
-            nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), autodiff)
+            # `f` may support only the backend chosen for the inner solver.
+            nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
         end
         nlcache.W[] = nlcache.J - mass_matrix * inv(dtgamma)
     end
