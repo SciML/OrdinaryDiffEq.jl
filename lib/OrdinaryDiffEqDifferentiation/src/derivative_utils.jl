@@ -310,12 +310,15 @@ either automatic or finite differencing will be used depending on the `uf` objec
 cache. If `next_step`, then it will evaluate the Jacobian at the next step. `autodiff` is the
 backend to use in place of the one of the integrator's algorithm.
 """
+@inline function _jac_eval_point(integrator, cache, next_step::Bool)
+    next_step || return integrator.t, integrator.uprev
+    t = hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt
+    return t, integrator.u
+end
+
 function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
-    (; dt, t, uprev, f, p, alg) = integrator
-    if next_step
-        t = hasproperty(cache, :tstep) ? cache.tstep : t + dt
-        uprev = integrator.u
-    end
+    (; f, p, alg) = integrator
+    t, uprev = _jac_eval_point(integrator, cache, next_step)
 
     method = if SciMLBase.has_jac(f)
         "user-provided"
@@ -405,11 +408,8 @@ function calc_J!(J, integrator, cache, next_step::Bool = false)
 end
 
 function _calc_J!(alg_member, integrator, J, cache, next_step)
-    (; dt, t, uprev, f, p, alg) = integrator
-    if next_step
-        t = hasproperty(cache, :tstep) ? cache.tstep : t + dt
-        uprev = integrator.u
-    end
+    (; f, p, alg) = integrator
+    t, uprev = _jac_eval_point(integrator, cache, next_step)
 
     if alg isa DAEAlgorithm
         if SciMLBase.has_jac(f)
@@ -987,10 +987,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     end
     lcache = nlsolver === nothing ? cache : nlsolver.cache
     next_step = is_always_new(nlsolver)
-    if next_step
-        t = hasproperty(lcache, :tstep) ? lcache.tstep : t + integrator.dt
-        uprev = integrator.u
-    end
+    t, uprev = _jac_eval_point(integrator, lcache, next_step)
 
     (; J) = lcache
     isdae = integrator.alg isa DAEAlgorithm
@@ -1055,8 +1052,9 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
     elseif W isa WOperator
         if isnewton(nlsolver)
-            # we will call `update_coefficients!` for u/p/t in NLNewton
-            update_coefficients!(W; gamma = dtgamma)
+            # we will call `update_coefficients!` for u/p/t in NLNewton;
+            # keep `W.gamma` synchronized with `W_γdt` when `W` is reused.
+            new_W && update_coefficients!(W; gamma = dtgamma)
         else
             update_coefficients!(W, uprev, p, t; gamma = dtgamma)
         end
@@ -1141,10 +1139,7 @@ end
     # Handle Rosenbrock has no nlsolver so passes cache directly
     cache = nlsolver isa OrdinaryDiffEqCache ? nlsolver : nlsolver.cache
     next_step = is_always_new(nlsolver)
-    if next_step
-        t = hasproperty(cache, :tstep) ? cache.tstep : t + integrator.dt
-        uprev = integrator.u
-    end
+    t, uprev = _jac_eval_point(integrator, cache, next_step)
 
     isdae = integrator.alg isa DAEAlgorithm
     mass_matrix = nothing

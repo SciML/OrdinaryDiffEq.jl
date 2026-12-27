@@ -505,8 +505,11 @@ function update_W!(
         update_coefficients!(mass_matrix, uprev, p, t)
         J = if new_jac || !(nlcache.cache isa NonlinearSolveNoInitCache)
             nlcache.J_t = t
-            # `f` may support only the backend chosen for the inner solver.
-            nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
+            # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
+            # evaluates at stage time); `f` may support only the inner solver's backend.
+            J_new = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
+            nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
+            J_new
         else
             nlcache.J
         end

@@ -2,7 +2,8 @@ using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
 using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
-using LinearSolve: LUFactorization
+using LinearSolve: KrylovJL_GMRES, LUFactorization
+using OrdinaryDiffEqDifferentiation
 using ADTypes, LinearAlgebra, SciMLBase, StaticArrays
 using SciMLBase.SciMLOperators: ScalarOperator
 using Test
@@ -205,4 +206,31 @@ end
     )
     @test SciMLBase.successful_retcode(sol_ad)
     @test sol_ad.u[end] ≈ (0.8)^4 .* [1.0, 2.0]
+end
+
+@testset "OOP changing Jacobian return type and matrix-free W.gamma sync" begin
+    rate(t) = t == 0 ? -2 : -2.5
+    of = ODEFunction((u, p, t) -> rate(t) * u; jac = (u, p, t) -> rate(t))
+    sol_rt = solve(
+        ODEProblem(of, 1.0, (0.0, 0.2)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+        dt = 0.1, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_rt)
+    @test sol_rt.u[end] ≈ 0.64
+
+    g!(du, u, p, t) = (du .= -2 .* u; nothing)
+    alg_g = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson()), linsolve = KrylovJL_GMRES()
+    )
+    integ_g = init(ODEProblem(g!, [1.0, 2.0], (0.0, 10.0)), alg_g; dt = 0.01, adaptive = true)
+    step!(integ_g)
+    step!(integ_g)
+    nl_g = integ_g.cache.nlsolver
+    integ_g.dt = 0.9 * nl_g.cache.W_γdt
+    OrdinaryDiffEqCore.set_EEst!(integ_g, 0.0)
+    OrdinaryDiffEqDifferentiation.update_W!(nl_g, integ_g, integ_g.cache, integ_g.dt, false)
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl_g, integ_g)
+    @test !nl_g.cache.new_W
+    @test nl_g.cache.W.gamma == nl_g.cache.W_γdt
 end
