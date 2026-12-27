@@ -3,7 +3,7 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: HomotopyNonlinearSolveAlg, NLNewton, NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, TrustRegion
 using LineSearch: RobustNonMonotoneLineSearch
-using LinearAlgebra, SciMLBase, SciMLOperators, StaticArrays
+using ADTypes, LinearAlgebra, NonlinearSolveBase, SciMLBase, SciMLOperators, SparseArrays, StaticArrays
 using OrdinaryDiffEqCore: CompositeAlgorithm, Predictor
 import ForwardDiff
 using Test
@@ -337,4 +337,77 @@ end
     sol_hmp = solve!(init(prob_hmp, alg_hmp; dt = 0.125f0, adaptive = false))
     @test sol_hmp.retcode == SciMLBase.ReturnCode.Success
     @test sol_hmp.t[end] == 0.125f0
+end
+
+
+@testset "Sparsity detection rebuilds against the real stage residual" begin
+    struct _InitFiniteProbe <: ADTypes.AbstractSparsityDetector end
+    function ADTypes.jacobian_sparsity(f, u, ::_InitFiniteProbe)
+        y = f(u)
+        S = falses(length(y), length(u))
+        xp = copy(u)
+        for j in eachindex(u)
+            xp[j] += 1.0e-3
+            S[:, j] .= f(xp) .!= y
+            xp[j] = u[j]
+        end
+        return sparse(S)
+    end
+    struct _InitFiniteProbeIIP <: ADTypes.AbstractSparsityDetector end
+    function ADTypes.jacobian_sparsity(f!, y, u, ::_InitFiniteProbeIIP)
+        y0 = similar(y)
+        f!(y0, u)
+        S = falses(length(y), length(u))
+        xp = copy(u)
+        yp = similar(y)
+        for j in eachindex(u)
+            xp[j] += 1.0e-3
+            f!(yp, xp)
+            S[:, j] .= yp .!= y0
+            xp[j] = u[j]
+        end
+        return sparse(S)
+    end
+    struct _InitDetectedNewton{D} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        detector::D
+    end
+    function SciMLBase.__init(prob::NonlinearProblem, alg::_InitDetectedNewton; kwargs...)
+        iip = SciMLBase.isinplace(prob)
+        nf = NonlinearFunction{iip}(prob.f.f; sparsity = alg.detector)
+        ad = iip ? ADTypes.AutoFiniteDiff() : ADTypes.AutoForwardDiff()
+        return init(
+            NonlinearProblem(nf, prob.u0, prob.p),
+            NewtonRaphson(autodiff = ad); kwargs...
+        )
+    end
+
+    A = [-1.0 10.0; -10.0 -1.0]
+    ref_u = [0.22058823529411764, -0.36764705882352944]
+    prob_oop = ODEProblem((u, p, t) -> p * u, [1.0, 0.0], (0.0, 0.2), A)
+    sol_oop = solve(
+        prob_oop, ImplicitEuler(nlsolve = NonlinearSolveAlg(_InitDetectedNewton(_InitFiniteProbe())));
+        dt = 0.2, adaptive = false
+    )
+    @test sol_oop.retcode == SciMLBase.ReturnCode.Success
+    @test sol_oop.u[end] ≈ ref_u
+
+    prob_iip = ODEProblem((du, u, p, t) -> (du .= p * u; nothing), [1.0, 0.0], (0.0, 0.2), A)
+    sol_iip = solve(
+        prob_iip, ImplicitEuler(nlsolve = NonlinearSolveAlg(_InitDetectedNewton(_InitFiniteProbeIIP())));
+        dt = 0.2, adaptive = false
+    )
+    @test sol_iip.retcode == SciMLBase.ReturnCode.Success
+    @test sol_iip.u[end] ≈ ref_u
+end
+
+@testset "OOP fallback preserves first-stage Jacobian stats" begin
+    calls = Ref(0)
+    f_uninf(u, p, t) = (calls[] += 1; Base.inferencebarrier(-u))
+    prob_uninf = ODEProblem(f_uninf, [1.0], (0.0, 0.125))
+    alg_uninf = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = ADTypes.AutoFiniteDiff()))
+    )
+    sol_uninf = solve(prob_uninf, alg_uninf; dt = 0.125, adaptive = false)
+    @test sol_uninf.retcode == SciMLBase.ReturnCode.Success
+    @test sol_uninf.stats.njacs >= 1
 end

@@ -919,8 +919,8 @@ function build_nlsolver(
         cache = _init_homotopy_nonlinear_cache(
             prob, nlalg, cache_abstol, verbose.nonlinear_verbosity
         )
-        nlcache = HomotopyNonlinearSolveCache(
-            ustep, tstep, k, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache, false
+        nlcache = _homotopy_stage_cache(
+            ustep, tstep, k, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache
         )
     elseif nlalg isa Union{NLNewton, NonlinearSolveAlg}
         nf = nlsolve_f(f, alg)
@@ -1008,11 +1008,13 @@ function build_nlsolver(
                 prob, inner_alg, uTolType, verbose.nonlinear_verbosity,
                 conditioning_kwargs(precondition, postcondition)
             )
+            used_placeholder = nlstep_data === nothing && _use_init_placeholder(ztmp)
+            used_placeholder && _zero_init_stats!(cache)
             # Smoothed estimate `W \ tmp` reuses the inner solver's own W factorization (see
             # NonlinearSolveCache); `nothing` when it exposes none (native scalar/StaticArray
             # solve) falls back to the raw estimate.
             est_linsolve = use_w_reuse ? get_linear_cache(cache) : nothing
-            nlcache = NonlinearSolveCache(
+            nlcache = _nl_stage_cache(
                 ustep, tstep, k, atmp, invγdt, prob, cache,
                 use_w_reuse ? J : nothing,
                 use_w_reuse ? W : nothing,
@@ -1156,22 +1158,87 @@ function ode_placeholder(
     return dt * rate_zero - Mz
 end
 
+# Nothing says what a DAE residual returns. It is evaluated if inference cannot type it,
+# or if the state does not convert to that type, as with a view or rectangular residual.
+function oop_dae_placeholder(tmp, α, tstep, invγdt, _p, uprev, f, z)
+    du = (tmp + α * z) * invγdt
+    R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
+    isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)}) || return nothing
+    return try
+        convert(R, z + zero(z))
+    catch e
+        e isa Union{DimensionMismatch, InexactError, MethodError} ? nothing : rethrow()
+    end
+end
+
+function _needs_stage_rebuild(cache)
+    cache === nothing && return false
+    cache isa NonlinearSolveNoInitCache && return false
+    hasproperty(cache, :prob) &&
+        cache.prob.f.sparsity isa ADTypes.AbstractSparsityDetector && return true
+    if hasproperty(cache, :jac_cache) && cache.jac_cache !== nothing
+        jc = cache.jac_cache
+        hasproperty(jc, :autodiff) && jc.autodiff isa ADTypes.AutoSparse && return true
+        hasproperty(jc, :f) && jc.f.sparsity isa ADTypes.AbstractSparsityDetector && return true
+    end
+    if hasproperty(cache, :inner_cache) && cache.inner_cache !== nothing
+        return _needs_stage_rebuild(cache.inner_cache)
+    end
+    return false
+end
+
+function _homotopy_stage_cache(ustep, tstep, k, invγdt, nlfunc, nf, verbose, cache)
+    if _needs_stage_rebuild(cache)
+        return HomotopyNonlinearSolveCache{
+            typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt),
+            typeof(nlfunc), typeof(nf), typeof(verbose), Any,
+        }(ustep, tstep, k, invγdt, nlfunc, nf, verbose, nothing, true)
+    end
+    return HomotopyNonlinearSolveCache(
+        ustep, tstep, k, invγdt, nlfunc, nf, verbose, cache, false
+    )
+end
+
+function _nl_stage_cache(
+        ustep, tstep, k, atmp, invγdt, prob, cache, J, W, uf, jac_config, du1,
+        weight, dz, est_linsolve, W_γdt, new_W, J_t, stalled, fnorm_prev,
+        precondition, postcondition, inner_alg, needs_rebuild::Bool
+    )
+    if _needs_stage_rebuild(cache)
+        return NonlinearSolveCache{
+            typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt), typeof(prob), Any,
+            typeof(J), typeof(W), typeof(uf), typeof(jac_config), typeof(du1),
+            typeof(weight), typeof(dz), typeof(nothing), typeof(fnorm_prev),
+            typeof(precondition), typeof(postcondition), typeof(inner_alg),
+        }(
+            ustep, tstep, k, atmp, invγdt, prob, nothing, J, W, uf, jac_config, du1,
+            weight, dz, nothing, W_γdt, new_W, J_t, stalled, fnorm_prev,
+            precondition, postcondition, inner_alg, true
+        )
+    end
+    return NonlinearSolveCache(
+        ustep, tstep, k, atmp, invγdt, prob, cache, J, W, uf, jac_config, du1,
+        weight, dz, est_linsolve, W_γdt, new_W, J_t, stalled, fnorm_prev,
+        precondition, postcondition, inner_alg, needs_rebuild
+    )
+end
+
+function _zero_init_stats!(cache)
+    if !(cache isa NonlinearSolveNoInitCache) && hasproperty(cache, :stats) &&
+            cache.stats !== nothing
+        cache.stats.nf = 0
+        cache.stats.njacs = 0
+        cache.stats.nsolve = 0
+    end
+    return nothing
+end
+
 function oopdaenlf(z, p)
     tmp, α, tstep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
         if _use_init_placeholder(z)
-            # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it,
-            # or if the state does not convert to that type, as with a view or rectangular residual.
-            du = (tmp + α * z) * invγdt
-            R = Base.promote_op(f, typeof(du), typeof(uprev + z), typeof(_p), typeof(tstep))
-            if isconcretetype(R) && hasmethod(convert, Tuple{Type{R}, typeof(z)})
-                ph = try
-                    convert(R, z + zero(z))
-                catch e
-                    e isa Union{DimensionMismatch, InexactError, MethodError} ? nothing : rethrow()
-                end
-                ph === nothing || return ph
-            end
+            ph = oop_dae_placeholder(tmp, α, tstep, invγdt, _p, uprev, f, z)
+            ph === nothing || return ph
         end
         invγdt = oneunit(invγdt)
     end
@@ -1199,7 +1266,7 @@ end
         cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg,
         needs_rebuild::Bool = false
     )
-    return NonlinearSolveCache(
+    return _nl_stage_cache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
@@ -1258,9 +1325,8 @@ function build_nlsolver(
         cache = _init_homotopy_nonlinear_cache(
             prob, nlalg, cache_abstol, verbose.nonlinear_verbosity
         )
-        nlcache = HomotopyNonlinearSolveCache(
-            nothing, tstep, nothing, invγdt, nlfunc, nf,
-            verbose.nonlinear_verbosity, cache, false
+        nlcache = _homotopy_stage_cache(
+            nothing, tstep, nothing, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache
         )
     elseif nlalg isa Union{NLNewton, NonlinearSolveAlg}
         nf = nlsolve_f(f, alg)
@@ -1330,6 +1396,17 @@ function build_nlsolver(
             else
                 false
             end
+            used_placeholder = if !_use_init_placeholder(ztmp)
+                false
+            elseif isdae
+                oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) !== nothing
+            else
+                ode_placeholder(
+                    tmp, tstep, dt, get_mass_matrix(f), ztmp, nf, p,
+                    _ustep_type(tmp, γ, ztmp)
+                ) !== nothing
+            end
+            used_placeholder && _zero_init_stats!(cache)
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition,
