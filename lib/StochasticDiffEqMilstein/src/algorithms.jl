@@ -201,3 +201,15 @@ Sixth and final variant in the WangLi 3-stage Milstein family.
   - Wang and Li, "Three-stage stochastic Runge-Kutta methods for stochastic differential equations"
 """
 struct WangLi3SMil_F <: StochasticDiffEqAlgorithm end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:RKMilGeneral}) = SciMLBase.SDEAlgSpec(
+        id = :rkmil_general,
+        name = "RKMilGeneral",
+        families = (:milstein,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+end

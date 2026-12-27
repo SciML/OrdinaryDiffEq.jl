@@ -112,7 +112,25 @@ plot(
     wp_set, tags = [:sdirk], include_tags = [:reference],
     reference_tags = [:reference]
 )
+
+# two-tier standard (black dashed) and Pareto-winner (red dashed) references
+plot(
+    wp_set;
+    reference_names = "Rodas5P",            # single String or Vector{String}
+    pareto_reference_names = ["RadauIIA5"], # takes precedence over reference_tags/names
+)
 ```
+
+Passing any explicit selector (`reference_tags`, `reference_names`, or
+`pareto_reference_names`) overrides role metadata attached by [`plot_views`](@ref).
+When generating report plans with [`benchmark_plan`](@ref), `best_ranking = :time`
+(default) keeps coverage-penalized mean log₁₀ time ordering for `best_of_families`
+views, while `best_ranking = :pareto` opts into `:best_of_families_pareto` (ranking
+multi-point curves by unique strict Pareto point count first, then coverage-penalized
+mean log₁₀ time). When the displayed error series includes exact zero values,
+the benchmark plot recipe defaults `xscale` to `:identity` instead of `:log10`
+so all curves remain visible on finite axes (an explicit `xscale` keyword still
+overrides this default).
 
 For example, `auto_tags(KenCarp4())` includes `:order_4`, `:adaptive`, `:implicit`,
 `:sdirk`, `:esdirk`, and `:split`. Explicit setup tags are appended without duplicates.
@@ -159,4 +177,48 @@ DiffEqDevTools.best_by_tag
 DiffEqDevTools.best_of_families
 DiffEqDevTools.with_autodiff_variants
 DiffEqDevTools.autoplot
+```
+
+### Autobenchmark catalogs, profiles, plans, and reports
+
+```@docs
+DiffEqDevTools.AlgorithmSpec
+DiffEqDevTools.AlgorithmCatalog
+DiffEqDevTools.CandidateDisposition
+DiffEqDevTools.default_catalog
+DiffEqDevTools.catalog_specs
+DiffEqDevTools.register_catalog_provider!
+DiffEqDevTools.unregister_catalog_provider!
+DiffEqDevTools.AbstractBenchmarkProfile
+DiffEqDevTools.NonstiffODE
+DiffEqDevTools.StiffODE
+DiffEqDevTools.NonstiffDDE
+DiffEqDevTools.StiffDDE
+DiffEqDevTools.DAE
+DiffEqDevTools.NonstiffSDE
+DiffEqDevTools.StiffSDE
+DiffEqDevTools.BenchmarkContext
+DiffEqDevTools.benchmark_context
+DiffEqDevTools.LaneSpec
+DiffEqDevTools.PlotSpec
+DiffEqDevTools.PlotPlan
+DiffEqDevTools.BenchmarkPlan
+DiffEqDevTools.benchmark_plan
+DiffEqDevTools.BenchmarkFailure
+DiffEqDevTools.BenchmarkReport
+DiffEqDevTools.execute_plan
+DiffEqDevTools.autobenchmark
+DiffEqDevTools.plot_views
+DiffEqDevTools.failure_table
+DiffEqDevTools.exclusion_table
+DiffEqDevTools.report_summary_markdown
+DiffEqDevTools.save_report
+DiffEqDevTools.load_report
+DiffEqDevTools.report_table
+DiffEqDevTools.pareto_frontier
+DiffEqDevTools.pareto_summary
+DiffEqDevTools.rank_methods
+DiffEqDevTools.summarize_reports
+DiffEqDevTools.ReportDiff
+DiffEqDevTools.diff_reports
 ```
