@@ -68,16 +68,19 @@ end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractSDEProblem, ::Nothing) = true
 
+# The default algorithm is only known at runtime, so call through `invokelatest`: a
+# direct call makes inference compile `__init`/`__solve` for every candidate algorithm
+# against the user's problem type.
 function SciMLBase.__init(
         prob::SciMLBase.AbstractSDEProblem, ::Nothing, args...; kwargs...
     )
     alg = default_algorithm(prob; kwargs...)
-    return SciMLBase.__init(prob, alg, args...; kwargs...)
+    return Base.invokelatest(SciMLBase.__init, prob, alg, args...; kwargs...)
 end
 
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractSDEProblem, ::Nothing, args...; kwargs...
     )
     alg = default_algorithm(prob; kwargs...)
-    return SciMLBase.__solve(prob, alg, args...; kwargs...)
+    return Base.invokelatest(SciMLBase.__solve, prob, alg, args...; kwargs...)
 end

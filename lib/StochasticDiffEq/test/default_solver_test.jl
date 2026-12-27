@@ -27,6 +27,11 @@ sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
     SciMLBase.AlgorithmInterpretation.Stratonovich
 @test sol.alg isa RKMil
 
+# Test `init` without an algorithm
+integrator = init(prob, dt = 1 / 2^(3), alg_hints = [:additive])
+@test integrator.alg isa SOSRA
+@test SciMLBase.successful_retcode(solve!(integrator))
+
 # Non-diagonal noise test problem
 f = (du, u, p, t) -> du .= 1.01u
 g = function (du, u, p, t)
