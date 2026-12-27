@@ -359,7 +359,7 @@ struct StructInternalNorm end
 end
 
 
-@testset "mixed Float32 state with Float64 time in residual_within_tolerance" begin
+@testset "mixed Float32 state with Float64 time at roundoff" begin
     f_eq!(du, u, p, t) = (du .= one(eltype(u)) .- u; nothing)
     prob_eq = ODEProblem(f_eq!, Float32[1.0, 1.0], (0.0, 1.0))
     sol_eq = solve(
@@ -380,4 +380,34 @@ end
     )
     @test sol_mix.retcode == ReturnCode.Success
     @test sol_mix.stats.nnonliniter == 1
+end
+
+@testset "a small residual cannot certify an unmoved non-root" begin
+    cubic(x) = 1 + x * (1.0e6 + x * (1.0e12 - 1.0e6 * x))
+    bounded(x, c, b, k, m) = c + b * sin(k * x) - m * x
+
+    # These are bounds on the displacement from the predictor to any root.
+    for (z, residual, atol, rtol, lower, upper) in (
+                (1.0e12, cubic, 200.0, 1.0e-8, 1.0e6, 1.0e6 + 1),
+                (
+                    1.0e6, x -> bounded(x, 1.0e-6, 5.0e-7, 1.0e12, 2.0e-7),
+                    1.0e-3, 1.0e-8, 2.5, 7.5,
+                ),
+                (
+                    1.0f4, x -> bounded(x, 1.0f-2, 5.0f-3, 1.0f7, 2.0f-3),
+                    0.1f0, 1.0f-4, 2.5f0, 7.5f0,
+                ),
+            ), iip in (true, false)
+        f(u, p, t) = u + residual(u - z)
+        f(du, u, p, t) = (du[1] = f(u[1], p, t); nothing)
+        predictor = iip ? (out, u, p, t, dt) -> (out[1] = z; nothing) :
+            (u, p, t, dt) -> z
+        prob = ODEProblem{iip}(f, iip ? [zero(z)] : zero(z), (zero(z), one(z)))
+        inner = NewtonRaphson(autodiff = AutoForwardDiff())
+        alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(inner; predictor))
+        sol = solve(prob, alg; dt = one(z), adaptive = false, abstol = atol, reltol = rtol)
+
+        displacement = (iip ? only(sol.u[end]) : sol.u[end]) - z
+        @test !SciMLBase.successful_retcode(sol) || lower <= displacement <= upper
+    end
 end

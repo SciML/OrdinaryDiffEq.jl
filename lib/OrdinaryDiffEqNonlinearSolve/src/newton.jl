@@ -479,24 +479,6 @@ end
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
-"""
-    residual_within_tolerance(nlsolver, integrator, ustep, γΔt) -> Bool
-
-Whether every component of the stage residual, as the correction `γΔt · fu`, is at the roundoff
-level of that component or passes the integrator's convergence test on its own. One norm over
-all of them would let a large component hide an unsolved small one.
-"""
-function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
-    (; uprev, t, opts) = integrator
-    u = get_u(nlsolver.cache.cache)
-    dz = γΔt .* get_fu(nlsolver.cache.cache)
-    w = calculate_residuals.(
-        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
-    )
-    ϵ = roundoff_level(eltype(u))
-    return all(@. isfinite(dz) & ((abs(dz) <= ϵ * abs(u)) | (abs(w) <= nlsolver.κ)))
-end
-
 function maxabs_axpy(a, x, y)
     # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
     ArrayInterface.fast_scalar_indexing(x) ||
@@ -508,6 +490,70 @@ function maxabs_axpy(a, x, y)
     return m
 end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
+
+@inline function component_at_roundoff(fu, γΔt, radius)
+    resid = γΔt * fu
+    return isfinite(resid) && abs(resid) <= radius
+end
+
+"""
+    residual_at_roundoff(nlcache, γΔt) -> Bool
+
+Whether each component of the stage residual, scaled as `γΔt · fu`, is finite and at the
+roundoff level of the corresponding iterate component. A single norm would let a large
+component hide an unsolved small one.
+"""
+function residual_at_roundoff(nlcache, γΔt)
+    z = get_u(nlcache)
+    fu = get_fu(nlcache)
+    ϵ = roundoff_level(eltype(z))
+    return all(@. component_at_roundoff(fu, γΔt, ϵ * abs(z)))
+end
+
+# A DIRK increment may be small relative to the stage state used in the RHS. When the
+# residual exceeds the stage's own roundoff scale, check whether it crosses zero within
+# that scale along the direction of the Newton step already taken.
+function stage_solved_at_roundoff(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, IIP}, integrator, ustep, γΔt
+    ) where {IIP}
+    (; cache, tmp, γ, α, method) = nlsolver
+    (; f, p, dt) = integrator
+    get_nlstep_data(f) === nothing || return false
+    nlcache = cache.cache
+    z = get_u(nlcache)
+    fu = get_fu(nlcache)
+    ϵ = roundoff_level(eltype(z))
+    scale = method === DIRK ? inv(abs(γ)) : one(γ)
+    radius = @. ϵ * max(abs(z), scale * abs(ustep))
+    if method === DIRK && all(@. isfinite(radius) & component_at_roundoff(fu, γΔt, radius))
+        return true
+    end
+    eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
+    applicable(SciMLBase.get_du, nlcache) || return false
+    δ = SciMLBase.get_du(nlcache)
+    (δ === nothing || iszero(δ)) && return false
+    all(@. isfinite(radius) & isfinite(δ) & (abs(δ) <= radius)) || return false
+    trial = @. ifelse(iszero(δ), z, oftype(z, z + copysign(radius, δ)))
+    (; tstep, invγdt) = cache
+    ftrial = if IIP
+        out = similar(fu)
+        first(
+            _compute_rhs!(
+                tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
+                invγdt, method, p, dt, f, trial
+            )
+        )
+    else
+        first(_compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, trial))
+    end
+    SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
+    return all(
+        @. isfinite(fu) & isfinite(ftrial) & (
+            component_at_roundoff(fu, γΔt, radius) |
+                iszero(ftrial) | (signbit(fu) != signbit(ftrial))
+        )
+    )
+end
 
 """
     unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt) -> Bool
@@ -536,8 +582,11 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     if !(state_units && full_newton) && NonlinearSolveBase.not_terminated(nlcache)
         return true
     end
-    return state_units ? !residual_within_tolerance(nlsolver, integrator, ustep, γΔt) :
-        stage_unsolved(nlcache, γΔt)
+    state_units || return stage_unsolved(nlcache, γΔt)
+    return !(
+        residual_at_roundoff(nlcache, γΔt) ||
+            (full_newton && stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt))
+    )
 end
 
 """
