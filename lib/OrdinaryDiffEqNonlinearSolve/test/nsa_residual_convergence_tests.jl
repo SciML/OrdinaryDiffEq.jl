@@ -548,4 +548,45 @@ end
         sol = solve(prob, alg; dt = 1.0, adaptive = false)
         @test sol.retcode == ReturnCode.ConvergenceFailure
     end
+
+    function steep_coupled(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled!(du, u, p, t) = (du .= steep_coupled(u, p, t); nothing)
+    function steep_coupled_subulp(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 0.1 + x
+        gap = 0.01 + 0.005 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled_subulp!(du, u, p, t) = (du .= steep_coupled_subulp(u, p, t); nothing)
+    for fn in ((steep_coupled, steep_coupled!), (steep_coupled_subulp, steep_coupled_subulp!)),
+            iip in (false, true)
+        prob = ODEProblem{iip}(iip ? fn[2] : fn[1], [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function argerror_rhs(u, p, t)
+        u < 1 && throw(ArgumentError("u must be >= 1"))
+        q = 2.0^57 * (u - 1)
+        return t > 0.9 ? 1 + q / (1 + q * q) : 1.0
+    end
+    sol_ae = solve(
+        ODEProblem(argerror_rhs, 1.0, (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion()));
+        dt = 1.0, adaptive = true,
+    )
+    @test sol_ae.retcode == ReturnCode.Success
+    @test sol_ae.t[end] == 1.0
+    @test sol_ae.u[end] ≈ 2.0
 end
