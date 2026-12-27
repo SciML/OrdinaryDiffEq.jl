@@ -2,7 +2,7 @@ using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
-    NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData,
+    FullSpecialize, NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData,
     successful_retcode
 using ForwardDiff
 import DifferentiationInterface as DI
@@ -279,7 +279,8 @@ end
         return nothing
     end
     prob = DAEProblem(
-        DAEFunction(dabdf2_residual!; jac = dabdf2_jac!), [-0.5, 0.0], [1.0, 0.0],
+        DAEFunction{true, FullSpecialize}(dabdf2_residual!; jac = dabdf2_jac!),
+        [-0.5, 0.0], [1.0, 0.0],
         (0.0, 0.25), [0.5];
         differential_vars = [true, false], initializealg = NoInit(),
         abstol = 1.0e-10, reltol = 1.0e-10,
