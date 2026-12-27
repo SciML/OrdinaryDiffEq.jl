@@ -62,6 +62,7 @@ This bound applies to the explicit component of the split problem.
 
   - **Requires careful splitting** of the problem components
   - **Spectral radius estimation** needed for explicit component
+  - **Adaptive error control** has been validated for identity mass matrices
   - **Test splitting strategies** for optimal performance
   - **Compare with pure implicit** or explicit stabilized alternatives
 
