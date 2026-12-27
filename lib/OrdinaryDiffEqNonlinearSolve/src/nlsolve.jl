@@ -422,6 +422,7 @@ function apply_step!(
 end
 
 function SciMLBase.postamble!(nlsolver::NLSolver, integrator::SciMLBase.DEIntegrator)
+    nlsolver.cache isa NonlinearSolveCache && record_stage_stats!(integrator, nlsolver.cache)
     if SciMLBase.has_stats(integrator)
         integrator.stats.nnonliniter += nlsolver.iter
 

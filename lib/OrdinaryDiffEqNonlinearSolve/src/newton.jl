@@ -52,14 +52,27 @@ end
 # the residual. Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, so
 # `_update_nlsolvealg_W!` counts the real Jacobian evaluations instead.
 function record_stage_stats!(integrator, cache)
-    SciMLBase.has_stats(integrator) && cache.cache !== nothing && !(cache.cache isa NonlinearSolveNoInitCache) ||
+    SciMLBase.has_stats(integrator) && cache.cache !== nothing &&
+        !(cache.cache isa NonlinearSolveNoInitCache) &&
+        hasproperty(cache.cache, :stats) && cache.cache.stats !== nothing ||
         return nothing
-    # The `reinit!` after this evaluates the residual at the new `z` and then zeroes the
-    # inner cache's counters, so count that evaluation here. Placeholder counts are already
-    # zeroed in `build_nlsolver`.
-    integrator.stats.nf += cache.cache.stats.nf + 1
-    cache.W === nothing && (integrator.stats.njacs += cache.cache.stats.njacs)
-    integrator.stats.nsolve += cache.cache.stats.nsolve
+    st = cache.cache.stats
+    integrator.stats.nf += st.nf
+    cache.W === nothing && (integrator.stats.njacs += st.njacs)
+    integrator.stats.nsolve += st.nsolve
+    st.nf = 0
+    st.njacs = 0
+    st.nsolve = 0
+    return nothing
+end
+
+# `reinit!` evaluates the residual at the new `u0` and then zeroes the inner cache's
+# counters, so count that evaluation directly here.
+function _reinit_stage!(integrator, cache, u0, p)
+    SciMLBase.reinit!(cache.cache, u0; p)
+    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
+        integrator.stats.nf += 1
+    end
     return nothing
 end
 
@@ -113,7 +126,7 @@ function initialize!(
     if cache.needs_rebuild
         rebuild_stage_solver!(cache, integrator, z, nlp_params)
     else
-        SciMLBase.reinit!(cache.cache, z, p = nlp_params)
+        _reinit_stage!(integrator, cache, z, nlp_params)
     end
     return nothing
 end
@@ -180,7 +193,7 @@ function initialize!(
         else
             nlstep_data.nlprob.p
         end
-        SciMLBase.reinit!(cache.cache, nlstep_data.nlprob.u0, p = nlprob_p)
+        _reinit_stage!(integrator, cache, nlstep_data.nlprob.u0, nlprob_p)
     else
         if cache.W !== nothing
             dtgamma = method === DIRK ? γ * dt : γ * dt / α
@@ -241,7 +254,7 @@ function initialize!(
             # old, smaller `W` — a `SingularException` here, a silently wrong Jacobian at
             # other sizes. A no-init cache gets a copy of its own.
             znew = cache.cache isa NonlinearSolveNoInitCache ? copy(z) : z
-            SciMLBase.reinit!(cache.cache, znew, p = nlp_params)
+            _reinit_stage!(integrator, cache, znew, nlp_params)
         end
     end
     return nothing
@@ -269,7 +282,7 @@ function rebuild_stage_solver!(cache, integrator, z, nlp_params)
         # The estimator solves with the linear solver of the inner cache.
         cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
     else
-        SciMLBase.reinit!(cache.cache, cache.prob.u0; p = cache.prob.p)
+        _reinit_stage!(integrator, cache, cache.prob.u0, cache.prob.p)
     end
     postcondition === nothing || (postcondition.active = true)
     cache.needs_rebuild = false

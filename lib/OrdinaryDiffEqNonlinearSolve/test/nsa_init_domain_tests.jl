@@ -1,7 +1,7 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: HomotopyNonlinearSolveAlg, NLNewton, NonlinearSolveAlg
-using NonlinearSolve: DFSane, NewtonRaphson, TrustRegion
+using NonlinearSolve: DFSane, LevenbergMarquardt, NewtonRaphson, TrustRegion
 using LineSearch: RobustNonMonotoneLineSearch
 using ADTypes, LinearAlgebra, NonlinearSolveBase, SciMLBase, SciMLOperators, SparseArrays, StaticArrays
 using OrdinaryDiffEqCore: CompositeAlgorithm, Predictor
@@ -420,4 +420,54 @@ end
     sol_uninf = solve(prob_uninf, alg_uninf; dt = 0.125, adaptive = false)
     @test sol_uninf.retcode == SciMLBase.ReturnCode.Success
     @test sol_uninf.stats.njacs >= 1
+end
+
+@testset "Underdetermined OOP DAE with LevenbergMarquardt rebuilds cleanly" begin
+    r(du, u, p, t) = [du[1] + u[1]]
+    prob = DAEProblem{false}(
+        r, [-1.0, 0.0], [1.0, 2.0], (0.0, 0.125); differential_vars = [true, false]
+    )
+    sol = solve(
+        prob, DImplicitEuler(nlsolve = NonlinearSolveAlg(LevenbergMarquardt()));
+        dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] ≈ [0.8888894938056526, 2.0] rtol = 1.0e-4
+end
+
+@testset "Rectangular IIP DAE placeholder uses declared residual length" begin
+    struct _RectDAEInner <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm end
+    function SciMLBase.__init(p::NonlinearProblem, ::_RectDAEInner; kwargs...)
+        f = NonlinearFunction{true}(p.f.f; resid_prototype = zeros(1))
+        return SciMLBase.__init(NonlinearProblem(f, p.u0, p.p), NewtonRaphson(); kwargs...)
+    end
+    r!(out, du, u, p, t) = (out[1] = du[1] + u[1]; nothing)
+    prob = DAEProblem(
+        r!, [-1.0, 0.0], [1.0, 2.0], (0.0, 0.125); differential_vars = [true, false]
+    )
+    sol = solve(
+        prob, DImplicitEuler(nlsolve = NonlinearSolveAlg(_RectDAEInner()));
+        dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] ≈ [0.8888888888888888, 2.0]
+end
+
+@testset "One-step OOP DAE reports real-stage Jacobian stats" begin
+    times = Float64[]
+    function r(du, u, p, t)
+        eltype(du) <: ForwardDiff.Dual && push!(times, t)
+        return du + u
+    end
+    prob = DAEProblem{false}(r, [-1.0], [1.0], (1.0, 1.125); differential_vars = [true])
+    sol = solve(
+        prob,
+        DImplicitEuler(
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = ADTypes.AutoForwardDiff()))
+        );
+        dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.stats.njacs >= 1
+    @test all(==(1.125), times)
 end

@@ -580,7 +580,12 @@ end
 function daenlf(resid, z, p)
     tmp, ustep, α, tstep, dustep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
-        _use_init_placeholder(z) && return copyto!(resid, z)
+        if _use_init_placeholder(z)
+            length(resid) == length(z) && return copyto!(resid, z)
+            fill!(resid, zero(eltype(resid)))
+            copyto!(resid, 1, z, 1, min(length(resid), length(z)))
+            return resid
+        end
         invγdt = oneunit(invγdt)
     end
     us, dus = dae_stage_buffers(ustep, dustep, resid)
@@ -1009,7 +1014,8 @@ function build_nlsolver(
                 conditioning_kwargs(precondition, postcondition)
             )
             used_placeholder = nlstep_data === nothing && _use_init_placeholder(ztmp)
-            used_placeholder && _zero_init_stats!(cache)
+            # `NonlinearSolve` initializes `stats.njacs = 1` before `nlstep_data`'s `jac!` runs.
+            (used_placeholder || nlstep_data !== nothing) && _zero_init_stats!(cache)
             # Smoothed estimate `W \ tmp` reuses the inner solver's own W factorization (see
             # NonlinearSolveCache); `nothing` when it exposes none (native scalar/StaticArray
             # solve) falls back to the raw estimate.
@@ -1218,15 +1224,18 @@ function _nl_stage_cache(
         precondition, postcondition, inner_alg, needs_rebuild::Bool,
         used_placeholder::Bool = false
     )
-    if used_placeholder && _needs_stage_rebuild(cache)
+    sparse_rebuild = used_placeholder && _needs_stage_rebuild(cache)
+    if needs_rebuild || sparse_rebuild
+        init_cache = sparse_rebuild ? nothing : cache
+        init_est = sparse_rebuild ? nothing : est_linsolve
         return NonlinearSolveCache{
             typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt), typeof(prob), Any,
             typeof(J), typeof(W), typeof(uf), typeof(jac_config), typeof(du1),
-            typeof(weight), typeof(dz), typeof(nothing), typeof(fnorm_prev),
+            typeof(weight), typeof(dz), typeof(init_est), typeof(fnorm_prev),
             typeof(precondition), typeof(postcondition), typeof(inner_alg),
         }(
-            ustep, tstep, k, atmp, invγdt, prob, nothing, J, W, uf, jac_config, du1,
-            weight, dz, nothing, W_γdt, new_W, J_t, stalled, fnorm_prev,
+            ustep, tstep, k, atmp, invγdt, prob, init_cache, J, W, uf, jac_config, du1,
+            weight, dz, init_est, W_γdt, new_W, J_t, stalled, fnorm_prev,
             precondition, postcondition, inner_alg, true
         )
     end
@@ -1401,19 +1410,13 @@ function build_nlsolver(
             # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; rebuild on the
             # first real stage so the Jacobian matches the actual residual length without calling
             # `f` during `init`.
-            dae_needs_rebuild = if isdae && _use_init_placeholder(z)
-                du_T = Base.promote_op(*, _ustep_type(tmp, α, z), typeof(invγdt))
-                u_T = Base.promote_op(+, typeof(uprev), typeof(z))
-                R_dae = Base.promote_op(f, du_T, u_T, typeof(p), typeof(tstep))
-                isconcretetype(R_dae) && !(R_dae <: Union{Number, StaticArray}) &&
-                    hasmethod(convert, Tuple{Type{R_dae}, typeof(z)})
-            else
-                false
-            end
+            dae_ph = isdae && _use_init_placeholder(ztmp) ?
+                oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) : nothing
+            dae_needs_rebuild = dae_ph !== nothing && !(dae_ph isa Union{Number, StaticArray})
             used_placeholder = if !_use_init_placeholder(ztmp)
                 false
             elseif isdae
-                oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) !== nothing
+                dae_ph !== nothing
             else
                 _has_ode_placeholder(nf, p, _ustep_type(tmp, γ, ztmp), typeof(tstep))
             end
