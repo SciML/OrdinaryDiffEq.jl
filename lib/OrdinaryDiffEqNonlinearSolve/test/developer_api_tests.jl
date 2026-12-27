@@ -257,8 +257,9 @@ end
     _DevC.set_W_γdt!(::_MyAlwaysNewNewton, dtgamma) = nothing
     _DevD.calc_J(i, c::_MyAlwaysNewJacCache, next_step::Bool) = -2.0
 
-    integ = init(
-        ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0)), ImplicitEuler(); dt = 0.1
+    integ = ExternalClient.init(
+        ExternalClient.ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1
     )
     ns = _MyAlwaysNewNewton((always_new = true,), _MyAlwaysNewJacCache(0.0, 0.0))
     _DevD.update_W!(ns, integ, integ.cache, 0.1, false, (true, true))
