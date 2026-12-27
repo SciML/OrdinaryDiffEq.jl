@@ -33,6 +33,30 @@ These methods are recommended for:
 
 For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact solution of the linear part `Au` using `exp(A*dt)` and treat the nonlinear part `f(u,t)` with Runge-Kutta-like stages. This approach is particularly effective when `A` represents well-understood physics (diffusion, dispersion, linear oscillations).
 
+## [Autonomous problems](@id exponential-rk-autonomous-problems)
+
+`Exprb32`, `Exprb43`, `Exp4`, `EPIRK4s3A`, `EPIRK4s3B`, `EXPRB53s3`, `EPIRK5P1`, and `EPIRK5P2` require an autonomous right-hand side to attain their stated orders. Passing an explicitly time-dependent right-hand side directly can reduce the convergence order.
+
+For an equation `u' = f(u, p, t)` starting at `t₀`, append a state `τ` with `τ' = 1` and `τ(t₀) = t₀`. Evaluate `f` at the state `τ`. For example, the following reformulates `u' = cos(t) + (1 + sin(t))^2 - u^2`, whose solution from `u(0) = 1` is `u(t) = 1 + sin(t)`.
+
+```jldoctest
+julia> using OrdinaryDiffEqExponentialRK
+
+julia> function autonomous(y, p, t)
+           u, τ = y
+           return [cos(τ) + (1 + sin(τ))^2 - u^2, 1.0]
+       end;
+
+julia> prob = ODEProblem(autonomous, [1.0, 0.0], (0.0, 1.0));
+
+julia> sol = solve(prob, Exprb43(); dt = 1 / 64, adaptive = false);
+
+julia> sol.u[end][1] ≈ 1 + sin(1.0)
+true
+```
+
+Split methods such as `ETDRK2`, `ETDRK3`, `ETDRK4`, and `HochOst4` can use a time-dependent nonlinear term directly.
+
 ## Solver Selection Guide
 
 ### Basic exponential time differencing (ETD)
@@ -73,9 +97,9 @@ For problems `du/dt = Au + f(u,t)`, exponential methods compute the exact soluti
 ## Performance Recommendations
 
   - **For most semi-linear problems**: `ETDRK4`
-  - **For adaptive stepsize**: `Exprb43`
-  - **For high stiffness in linear part**: `EPIRK4s3A` or `EPIRK4s3B`
-  - **For maximum accuracy**: `EXPRB53s3`
+  - **For adaptive stepsize on autonomous problems**: `Exprb43`
+  - **For high stiffness in the linear part of autonomous problems**: `EPIRK4s3A` or `EPIRK4s3B`
+  - **For maximum accuracy on autonomous problems**: `EXPRB53s3`
 
 ## Choosing operator caching or Krylov approximation
 

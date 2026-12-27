@@ -6,6 +6,8 @@ CollapsedDocStrings = true
 
 Methods for semi-linear differential equations.
 
+For the exponential Rosenbrock and EPIRK solvers, see the [autonomous problem formulation](@ref exponential-rk-autonomous-problems).
+
 ## Installation
 
 To be able to access the solvers in `OrdinaryDiffEqLinear`, you must first install them use the Julia package manager:
