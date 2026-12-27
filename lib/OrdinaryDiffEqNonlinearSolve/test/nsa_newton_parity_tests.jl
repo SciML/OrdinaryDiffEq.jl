@@ -3,7 +3,8 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
 using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
 using LinearSolve: LUFactorization
-using ADTypes, SciMLBase, StaticArrays
+using ADTypes, LinearAlgebra, SciMLBase, StaticArrays
+using SciMLBase.SciMLOperators: ScalarOperator
 using Test
 
 # `NonlinearSolveAlg(NewtonRaphson())` takes the same Newton iteration as `NLNewton`, so under
@@ -130,4 +131,32 @@ end
             @test sol.u[end] ≈ u0 .* exp(-5.0) rtol = 2.0e-2
         end
     end
+end
+
+@testset "out-of-place ScalarOperator mass matrix and update_linsolve_W!" begin
+    M = ScalarOperator(2.0)
+    f = ODEFunction{false}(
+        (u, p, t) -> [-2.0 * u[1] + 0.5 * u[2], 0.5 * u[1] - 3.0 * u[2]];
+        mass_matrix = M
+    )
+    prob = ODEProblem(f, [1.0, 2.0], (0.0, 1.0))
+    ref_prob = ODEProblem(
+        ODEFunction{false}(f.f; mass_matrix = 2.0 * I), [1.0, 2.0], (0.0, 1.0)
+    )
+    for ALG in (TRBDF2, FBDF, ImplicitEuler)
+        ref = solve(ref_prob, ALG(); reltol = 1.0e-6, abstol = 1.0e-8)
+        sol = solve(
+            prob, ALG(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+            reltol = 1.0e-6, abstol = 1.0e-8
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ ref.u[end] rtol = 2.0e-3
+    end
+
+    oprob = ODEProblem{false}(
+        (u, p, t) -> [-2.0u[1] + 0.5u[2], 0.5u[1] - 3.0u[2]], [1.0, 2.0], (0.0, 1.0)
+    )
+    integ = init(oprob, TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson())); dt = 0.1)
+    step!(integ)
+    @test OrdinaryDiffEqNonlinearSolve.update_linsolve_W!(integ.cache.nlsolver) === nothing
 end
