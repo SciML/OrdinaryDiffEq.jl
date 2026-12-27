@@ -858,7 +858,7 @@ end
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        if SciMLBase.has_jvp(nlsolve_f(integrator))
+        if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
             J = jvp_counter(cache.W)
             if J !== nothing
                 J.njvps = 0
