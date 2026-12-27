@@ -506,10 +506,7 @@ function update_W!(
         J = if new_jac || !(nlcache.cache isa NonlinearSolveNoInitCache)
             nlcache.J_t = t
             # `f` may support only the backend chosen for the inner solver.
-            autodiff = something(
-                nlcache.autodiff, alg_autodiff(unwrap_alg(integrator, true))
-            )
-            nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), autodiff)
+            nlcache.J = calc_J(integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff)
         else
             nlcache.J
         end
