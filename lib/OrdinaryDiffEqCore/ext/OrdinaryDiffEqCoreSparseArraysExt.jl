@@ -3,7 +3,7 @@ module OrdinaryDiffEqCoreSparseArraysExt
 import ArrayInterface
 using SparseArrays: AbstractSparseMatrix, SparseMatrixCSC, SparseVector, nonzeros
 import OrdinaryDiffEqCore: _device_sparse, _mass_matrix_for_checks, _isdiag,
-    find_algebraic_vars_eqs, _find_large_jac_entries!, _build_callback_cache
+    find_algebraic_vars_eqs, _find_large_jac_entries!, _callback_cache_from_prototype
 import OrdinaryDiffEqCore.DiffEqBase
 
 # Sparse GPU wrappers can advertise fast scalar indexing even when their
@@ -14,10 +14,7 @@ _mass_matrix_for_checks(M::AbstractSparseMatrix) = _device_sparse(M) ? SparseMat
 
 # Residuals of a callback condition are dense even when the state is sparse, so a
 # sparse prototype must not produce sparse condition and sign buffers.
-function _build_callback_cache(
-        u, max_len, ::Val{false}, ::Type{uBottomEltype}, ::SparseVector
-    ) where {uBottomEltype}
-    T = real(uBottomEltype)
+function _callback_cache_from_prototype(::SparseVector, max_len, T)
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
 

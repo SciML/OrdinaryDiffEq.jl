@@ -160,3 +160,41 @@ end
     @test sol.retcode == ReturnCode.Success
     @test sol.u[end] ≈ u0 .* exp(-1.0 / 2) rtol = 1.0e-6
 end
+
+@testset "VectorContinuousCallback with a sparse-first ArrayPartition" begin
+    len = 33_000
+    u0 = ArrayPartition(sparsevec(Int16[1], [1.0], 1), ones(len - 1))
+    crossing = 0.05
+    function condition!(out, u, t, integrator)
+        out .= t + 0.5
+        out[end] = t - crossing
+        return nothing
+    end
+    expected_mask = zeros(Int8, len)
+    expected_mask[end] = 1
+
+    inplace = ODEProblem((du, u, p, t) -> fill!(du, 0), u0, (0.0, 0.1))
+    outofplace = ODEProblem((u, p, t) -> zero(u), u0, (0.0, 0.1))
+    @testset "$mode" for (mode, prob, kwargs) in (
+            ("In-place default", inplace, (;)),
+            ("Out-of-place prototype", outofplace, (; callback_residual_prototype = u0)),
+        )
+        recorded = Int8[]
+        function affect!(integrator, mask)
+            append!(recorded, mask)
+            if !isempty(kwargs)
+                cache = integrator.callback_cache
+                @test cache.tmp_condition isa Vector{Float64}
+                @test cache.next_condition isa Vector{Float64}
+                @test cache.next_sign isa Vector{Float64}
+                @test cache.prev_sign isa Vector{Float64}
+            end
+            return terminate!(integrator)
+        end
+        cb = VectorContinuousCallback(condition!, affect!, len)
+        sol = solve(prob, Tsit5(); callback = cb, dt = 0.1, adaptive = false, kwargs...)
+        @test sol.retcode == ReturnCode.Terminated
+        @test sol.t[end] ≈ crossing
+        @test recorded == expected_mask
+    end
+end

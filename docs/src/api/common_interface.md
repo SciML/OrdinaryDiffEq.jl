@@ -74,11 +74,11 @@ For out-of-place solves, the condition residual buffer of a
 `VectorContinuousCallback` is a dense host vector by default, so conditions may
 fill `out` by scalar indexing. A condition that broadcasts over a device-backed
 state can instead pass `callback_residual_prototype` to `solve` or `init` (for
-example, the initial state): residual buffers are then allocated flat on that
-backend — an `ArrayPartition` prototype contributes one backing partition — and
-the condition must be able to write to a device buffer, for example with
-`out .= u .- c` or `copyto!(out, host_values)`, rather than scalar-indexing
-`out`.
+example, the initial state). The solver allocates flat buffers on the prototype's
+backend, using the first backing partition of an `ArrayPartition`. A CPU
+`SparseVector` backing uses dense host buffers. For device buffers, the
+condition must write through operations such as `out .= u .- c` or
+`copyto!(out, host_values)`.
 
 For ODE and SDE problems, `solve` and `solve!` finalize callbacks when stepping
 throws. `solve` also finalizes eligible callbacks on initialization errors except

@@ -278,9 +278,9 @@ end
 # Residual buffers are flat vectors: `similar` on an `ArrayPartition` keeps the
 # partition structure when the residual length equals the state length, and
 # writing through that view falls back to scalar writes into the partitions.
-_flat_callback_prototype(p::RecursiveArrayTools.ArrayPartition) =
-    _flat_callback_prototype(first(p.x))
-_flat_callback_prototype(p) = p
+_callback_cache_from_prototype(p::RecursiveArrayTools.ArrayPartition, max_len, T) =
+    _callback_cache_from_prototype(first(p.x), max_len, T)
+_callback_cache_from_prototype(p, max_len, T) = DiffEqBase.CallbackCache(p, max_len, T, T)
 
 _build_callback_cache(u, max_len, inplace, uEltype) =
     _build_callback_cache(u, max_len, inplace, uEltype, nothing)
@@ -288,13 +288,7 @@ function _build_callback_cache(
         u, max_len, ::Val{true}, ::Type{uBottomEltype}, prototype::Nothing
     ) where {uBottomEltype}
     T = real(uBottomEltype)
-    return DiffEqBase.CallbackCache(_flat_callback_prototype(u), max_len, T, T)
-end
-function _build_callback_cache(
-        u, max_len, ::Val{true}, ::Type{uBottomEltype}, prototype
-    ) where {uBottomEltype}
-    T = real(uBottomEltype)
-    return DiffEqBase.CallbackCache(_flat_callback_prototype(prototype), max_len, T, T)
+    return DiffEqBase.CallbackCache(u, max_len, T, T)
 end
 function _build_callback_cache(
         u, max_len, ::Val{false}, ::Type{uBottomEltype}, prototype::Nothing
@@ -303,10 +297,9 @@ function _build_callback_cache(
     return DiffEqBase.CallbackCache(max_len, T, T)
 end
 function _build_callback_cache(
-        u, max_len, ::Val{false}, ::Type{uBottomEltype}, prototype
+        u, max_len, ::Val, ::Type{uBottomEltype}, prototype
     ) where {uBottomEltype}
-    T = real(uBottomEltype)
-    return DiffEqBase.CallbackCache(_flat_callback_prototype(prototype), max_len, T, T)
+    return _callback_cache_from_prototype(prototype, max_len, real(uBottomEltype))
 end
 
 DiffEqBase.solver_specific_kwargs(::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}) =
