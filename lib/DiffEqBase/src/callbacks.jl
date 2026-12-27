@@ -441,6 +441,14 @@ per-component event mask. The event time is found by rootfinding on the callback
         window_t = integrator.t
     end
 
+    # Check every configured interpolation point in the window before choosing a root.
+    if window_t != integrator.t
+        found, callback_t, min_event_idx, residual = find_vector_window_event(
+            integrator, callback, callback_idx, bottom_sign, bottom_t, nudged_t, window_t
+        )
+        found && return callback_t, bottom_sign, true, min_event_idx, residual
+    end
+
     # Check if an event occurred, inside the nudge window first
     event_occurred = false
     if window_t != integrator.t
@@ -521,6 +529,46 @@ per-component event mask. The event time is found by rootfinding on the callback
     # We still pass around the min_event_idx for now because some stuff in OrdinaryDiffEqCore expects it to be an Int
     return callback_t, bottom_sign,
         event_occurred::Bool, min_event_idx::Int, residual
+end
+
+function find_vector_window_event(
+        integrator, callback, callback_idx, bottom_sign, bottom_t, nudged_t, window_t
+    )
+    callback_t = rightfloat(window_t, integrator.tdir)
+    min_event_idx = -1
+    residual = zero(eltype(integrator.callback_cache.tmp_condition))
+    prev_events = integrator.callback_cache.prev_simultaneous_events
+    simultaneous_events = integrator.callback_cache.simultaneous_events
+    ts = range(integrator.tprev, stop = integrator.t, length = Int64(callback.interp_points))
+    for top_t in Iterators.flatten((ts, (window_t,)))
+        integrator.tdir * (top_t - nudged_t) > 0 || continue
+        integrator.tdir * (top_t - window_t) <= 0 || continue
+        occurred, event_idx, top_sign =
+            check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
+        occurred || continue
+        for idx in 1:callback.len
+            iszero(ArrayInterface.allowed_getindex(event_idx, idx)) && continue
+            function zero_func(abst, p = nothing)
+                return ArrayInterface.allowed_getindex(get_condition(integrator, callback, abst), idx)
+            end
+            if iszero(ArrayInterface.allowed_getindex(top_sign, idx))
+                cbi_t = top_t
+            else
+                left_t = integrator.event_last_time == callback_idx && prev_events[idx] ? nudged_t : bottom_t
+                cbi_t = find_root(zero_func, (left_t, top_t), callback.rootfind; root_verbosity(integrator)...)
+            end
+            if integrator.tdir * cbi_t < integrator.tdir * callback_t
+                simultaneous_events .= Int8(0)
+            end
+            if integrator.tdir * cbi_t <= integrator.tdir * callback_t
+                min_event_idx = idx
+                callback_t = cbi_t
+                residual = zero_func(cbi_t)
+                simultaneous_events[idx] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, idx)))
+            end
+        end
+    end
+    return min_event_idx > 0, callback_t, min_event_idx, residual
 end
 
 @inline function find_callback_time(
