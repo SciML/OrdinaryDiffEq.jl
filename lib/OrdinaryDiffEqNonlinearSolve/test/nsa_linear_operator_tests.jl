@@ -250,3 +250,57 @@ end
         @test norm(integ.u - ref.u[end]) / norm(ref.u[end]) < 1.0e-10
     end
 end
+
+@testset "CompositeAlgorithm refreshes constant MatrixOperator with LHL after callback in other member" begin
+    n = 10
+    B1 = Matrix(Diagonal(vcat([-0.1], fill(-1.0, n - 1))))
+    H = [i == j ? -1.0 : 0.3 / (1 + abs(i - j)) for i in 1:n, j in 1:n]
+    Q = Matrix(qr(H).Q)
+    B2 = Q * Diagonal(vcat([-0.1], fill(-1000.0, n - 1))) * Q'
+    exact_ad = exp(1.5 * B2) * exp(0.5 * B1) * ones(n)
+    cf_ad(integ) = (integ.t < 0.1 || integ.t >= 0.6) ? 2 : 1
+
+    for stiff_alg in (FBDF, TRBDF2), nlsolve in (NLNewton(), NonlinearSolveAlg())
+        op = MatrixOperator(copy(B1))
+        cb = DiscreteCallback((u, t, i) -> t == 0.5, i -> (copyto!(op.A, B2); nothing))
+        alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), stiff_alg(; linsolve = LHLFactorization(), nlsolve)), cf_ad
+        )
+        sol = solve(
+            ODEProblem(ODEFunction(op), ones(n), (0.0, 2.0)), alg;
+            callback = cb, tstops = [0.1, 0.5, 0.6], reltol = 1.0e-6, abstol = 1.0e-8
+        )
+        @test successful_retcode(sol)
+        @test norm(sol.u[end] - exact_ad) / norm(exact_ad) < 1.0e-3
+        @test sol.stats.nnonlinconvfail == 0
+    end
+
+    # Fixed-step switch-back after a callback mutated `op.A` during phase 1.
+    A1 = [-2.0 0.5; 0.5 -3.0]
+    A2 = 20.0 .* A1
+    cf_fix(integ) = (integ.t < 0.2 || integ.t >= 0.6) ? 2 : 1
+    for nlsolve in (NLNewton(), NonlinearSolveAlg())
+        op_ref = MatrixOperator(copy(A1))
+        cb_ref = DiscreteCallback((u, t, i) -> t == 0.4, i -> (copyto!(op_ref.A, A2); nothing))
+        ref_alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), ImplicitEuler(; linsolve = LUFactorization())), cf_fix
+        )
+        ref = solve(
+            ODEProblem(ODEFunction(op_ref), [1.0, 2.0], (0.0, 1.0)), ref_alg;
+            callback = cb_ref, tstops = [0.2, 0.4, 0.6], dt = 0.1, adaptive = false
+        )
+
+        op = MatrixOperator(copy(A1))
+        cb = DiscreteCallback((u, t, i) -> t == 0.4, i -> (copyto!(op.A, A2); nothing))
+        alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), ImplicitEuler(; linsolve = LHLFactorization(), nlsolve)), cf_fix
+        )
+        sol = solve(
+            ODEProblem(ODEFunction(op), [1.0, 2.0], (0.0, 1.0)), alg;
+            callback = cb, tstops = [0.2, 0.4, 0.6], dt = 0.1, adaptive = false
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-10
+        @test sol.stats.nnonlinconvfail == 0
+    end
+end
