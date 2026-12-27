@@ -296,7 +296,7 @@ end
     nl.α = 2.0
     nl.method = OrdinaryDiffEqCore.COEFFICIENT_MULTISTEP
     OrdinaryDiffEqCore.set_EEst!(integ_q, 0.0)
-    OrdinaryDiffEqCore.markfirststage!(nl)
+    OrdinaryDiffEqNonlinearSolve.markfirststage!(nl)
     _, new_W = D.do_newJW(integ_q, integ_q.alg, nl, false)
     @test new_W
 end
