@@ -68,6 +68,62 @@ end
     end
 end
 
+@testset "A rejected TrustRegion trial does not solve the stage" begin
+    function saturated(u, p, t)
+        offset, slope = p
+        s = tanh(slope * (u[1] - offset))
+        return [t + 0.001 * s + 0.01 * s^2]
+    end
+    saturated!(du, u, p, t) = (du[1] = only(saturated(u, p, t)); nothing)
+    # The shifted case has a Newton correction smaller than the state roundoff,
+    # even though its residual stays positive across the sampled neighborhood.
+    for iip in (true, false), p in ((0.0, 1.0e12), (1.0, 1.0e20))
+        prob = ODEProblem{iip}(iip ? saturated! : saturated, [first(p)], (0.0, 1.0), p)
+        alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD); max_iter = 1))
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+end
+
+@testset "Rounding of a stiff stage does not force a step rejection" begin
+    λ = 1.0e8
+    for mass_matrix in (I, Diagonal([1.0, 1.0]), Diagonal([1.0, 0.0]))
+        algebraic = mass_matrix !== I && iszero(mass_matrix[2, 2])
+        function tied_modes!(du, u, p, t)
+            du[1] = -λ * (u[1] - sin(t))
+            du[2] = algebraic ? u[1] - u[2] : -λ * (u[2] - cos(t))
+            return nothing
+        end
+        prob = ODEProblem(
+            ODEFunction(tied_modes!; mass_matrix), [0.0, algebraic ? 0.0 : 1.0], (0.0, 1.0)
+        )
+        alg = FBDF(nlsolve = NonlinearSolveAlg(NewtonRaphson()))
+        exact = (λ^2 * sin(1) - λ * cos(1) + λ * exp(-λ)) / (λ^2 + 1)
+        for kwargs in (
+                (; dt = 0.01, adaptive = false, abstol = 1.0e-12, reltol = 1.0e-10),
+                (; abstol = 1.0e-11, reltol = 1.0e-9),
+            )
+            sol = solve(prob, alg; kwargs...)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.stats.nnonlinconvfail == 0
+            @test sol.u[end][1] ≈ exact atol = 5.0e-10 rtol = 0
+        end
+    end
+end
+
+@testset "A rejected trial with a stale inner Jacobian does not solve the stage" begin
+    # At t=1 the residual is strictly positive and the Newton step from zero
+    # lands on the plateau. The linearization from zero cannot solve it.
+    function plateau(du, u, p, t)
+        x = only(u)
+        return [(1 - t) * only(du) + t * (1 + 1.0e13 * exp(-2x - 400x^2))]
+    end
+    prob = DAEProblem(plateau, [0.0], [0.0], (0.0, 1.0); differential_vars = [true])
+    alg = DImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD); max_iter = 2))
+    sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3)
+    @test sol.retcode == ReturnCode.ConvergenceFailure
+end
+
 @testset "Badly scaled constraint rows are not accepted as solved" begin
     @testset "scale = $s, slope = $k" for (s, k) in ((1.0e-13, 2.0), (1.0e-12, 1.0))
         function g!(du, u, p, t)
@@ -293,6 +349,29 @@ NonlinearSolveBase.get_u(c::MockNegligibleNLCache) = c.u
 NonlinearSolveBase.get_fu(c::MockNegligibleNLCache) = c.fu
 NonlinearSolveBase.refresh_residual!(::MockNegligibleNLCache) = nothing
 
+function mock_stall_solver(nl, integ, mock_inner)
+    (; cache) = nl
+    mock_cache = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
+        cache.ustep, cache.tstep, cache.k, cache.atmp, cache.invγdt, cache.prob, mock_inner,
+        nothing, nothing, nothing, nothing, nothing, cache.weight, cache.dz,
+        nothing, cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
+    )
+    return OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
+        nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α, nl.alg, nl.κ, nl.fast_convergence_cutoff,
+        nl.ηold, 1, nl.maxiters, nl.status, mock_cache
+    )
+end
+
+@testset "An external cache without a reusable Jacobian falls back" begin
+    prob = ODEProblem(linear!, [1.0], (1.0, 2.0))
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AD)))
+    integ = init(prob, alg; dt = 0.1, adaptive = false)
+    nl = integ.cache.nlsolver
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl, integ)
+    mock_inner = MockNegligibleNLCache([0.0], [0.0], nothing, nothing)
+    @test !newton_step_negligible(mock_stall_solver(nl, integ, mock_inner), integ)
+end
+
 @testset "Stale-W restoration does not allocate" begin
     prob = ODEProblem((du, u, p, t) -> (du .= -50 .* u .+ sin(t); nothing), ones(1000), (0.0, 1.0))
     integ = init(
@@ -364,18 +443,7 @@ end
                 ),
             )
             mock_inner = MockNegligibleNLCache(u_val, fu_val, MockNegligibleJacCache(J_val), nothing)
-            mock_nsc = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
-                nl.cache.ustep, nl.cache.tstep, nl.cache.k, nl.cache.atmp,
-                nl.cache.invγdt, nl.cache.prob, mock_inner,
-                nothing, nothing, nothing, nothing, nothing, nl.cache.weight, nl.cache.dz,
-                nothing, nl.cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
-            )
-            mock_nl = OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
-                nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α,
-                nl.alg, nl.κ, nl.fast_convergence_cutoff, nl.ηold,
-                1, nl.maxiters, nl.status, mock_nsc
-            )
-            @test !newton_step_negligible(mock_nl, integ)
+            @test !newton_step_negligible(mock_stall_solver(nl, integ, mock_inner), integ)
         end
     finally
         JLArrays.allowscalar(true)
@@ -518,18 +586,7 @@ end
                 ),
             )
             mock_inner = MockNegligibleNLCache(u_val, fu_val, MockNegligibleJacCache(J_val), nothing)
-            mock_nsc = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
-                nl.cache.ustep, nl.cache.tstep, nl.cache.k, nl.cache.atmp,
-                nl.cache.invγdt, nl.cache.prob, mock_inner,
-                nothing, nothing, nothing, nothing, nothing, nl.cache.weight, nl.cache.dz,
-                nothing, nl.cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
-            )
-            mock_nl = OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
-                nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α,
-                nl.alg, nl.κ, nl.fast_convergence_cutoff, nl.ηold,
-                1, nl.maxiters, nl.status, mock_nsc
-            )
-            @test !newton_step_negligible(mock_nl, integ)
+            @test !newton_step_negligible(mock_stall_solver(nl, integ, mock_inner), integ)
         end
     finally
         JLArrays.allowscalar(true)

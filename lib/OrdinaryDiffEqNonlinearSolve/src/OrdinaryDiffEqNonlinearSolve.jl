@@ -6,7 +6,7 @@ using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
 import SciMLBase: remake
-using SciMLOperators: update_coefficients!
+using SciMLOperators: isconstant, update_coefficients!
 using SciMLBase: DAEFunction, DEIntegrator, NonlinearFunction, NonlinearProblem,
     NonlinearLeastSquaresProblem, LinearProblem, ODEProblem, DAEProblem,
     get_tmp_cache, ReturnCode,
