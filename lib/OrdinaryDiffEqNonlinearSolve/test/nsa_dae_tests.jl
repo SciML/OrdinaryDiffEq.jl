@@ -2,7 +2,7 @@ using OrdinaryDiffEqBDF
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using NonlinearSolve: NewtonRaphson
+using NonlinearSolve: NewtonRaphson, SimpleBroyden, SimpleNewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
 
@@ -74,5 +74,29 @@ nsa(ad) = NonlinearSolveAlg(NewtonRaphson(; autodiff = ad))
         # And it must get there by taking a comparable number of steps: a stage that never
         # converges still integrates the problem, just with `dt` driven to nothing.
         @test 0.25 < sol.stats.naccept / ref.stats.naccept < 4
+    end
+end
+
+# These inner solvers have no `init`, so each iteration builds its own stage problem. The exact
+# solution is `[exp(-t / 2), exp(-t / 2) / 2]`.
+@testset "Inner solvers without `init` solve a DAEProblem" begin
+    linear(du, u, p, t) = [du[1] + u[1] - u[2], u[2] - u[1] / 2]
+    linear!(out, du, u, p, t) = (out .= linear(du, u, p, t); nothing)
+    exact = [exp(-0.5), exp(-0.5) / 2]
+    @testset "iip = $iip, $(nameof(typeof(inner))), $(nameof(ALG))" for iip in (true, false),
+            inner in (SimpleNewtonRaphson(autodiff = AutoForwardDiff()), SimpleBroyden()),
+            (ALG, tol) in ((DFBDF, 1.0e-6), (DABDF2, 1.0e-3), (DImplicitEuler, 1.0e-3))
+
+        prob = DAEProblem{iip}(
+            iip ? linear! : linear, [-0.5, -0.25], [1.0, 0.5], (0.0, 1.0);
+            differential_vars = [true, false]
+        )
+        kwargs = ALG === DImplicitEuler ? (; dt = 1.0e-3, adaptive = false) :
+            (; reltol = 1.0e-8, abstol = 1.0e-8)
+        sol = solve(prob, ALG(nlsolve = NonlinearSolveAlg(inner)); kwargs...)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exact rtol = tol
+        ref = solve(prob, ALG(); kwargs...)
+        @test sol.stats.naccept < 2 * ref.stats.naccept
     end
 end
