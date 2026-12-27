@@ -455,21 +455,12 @@ The keyword only goes where it is understood: an older `NonlinearSolveBase` has 
 keyword and would reject the call.
 """
 function step_inner!(nlcache, recompute_jacobian, defer_residual)
-    jacobian_kwargs = recompute_jacobian === nothing ? (;) : (; recompute_jacobian)
     if defer_residual
-        step!(nlcache; jacobian_kwargs..., evaluate_residual = false)
+        step!(nlcache; recompute_jacobian, evaluate_residual = false)
     else
-        step!(nlcache; jacobian_kwargs...)
+        step!(nlcache; recompute_jacobian)
     end
     return nothing
-end
-
-# The integrator owns the update only when it supplies W. Otherwise the inner solver
-# can request a new Jacobian after an accepted or rejected nonlinear iteration.
-function inner_recompute_jacobian(nlsolver)
-    (; cache, iter) = nlsolver
-    iter == 1 && return cache.W === nothing || cache.new_W
-    return cache.W === nothing ? nothing : false
 end
 
 """
@@ -567,7 +558,7 @@ end
 # cancellation floor. A roundoff-sized perturbation toward the Newton correction
 # must then put that residual on the other side of zero. Checking the actual
 # residual there avoids treating a steep local slope or a stale J as a root.
-function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt)
+function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, J)
     (; cache, γ, method) = nlsolver
     eltype(fu) <: AbstractFloat || return false
     cache.precondition === nothing || return false
@@ -589,12 +580,26 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt)
         cache.prob.f(trial, nlp_params)
     end
     SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-    return all(
+    all(
         @. isfinite(ftrial) & (
             stage_component_at_roundoff(z, fu, γΔt) |
                 iszero(ftrial) | (signbit(fu) != signbit(ftrial))
         )
-    )
+    ) || return false
+    if length(z) > 1
+        # Individual row sign crossings do not certify a common root of a coupled system;
+        # require the actual residual change to match the current Jacobian model.
+        s = trial .- z
+        Js = s isa AbstractVector ? J * s : reshape(J * vec(s), size(fu))
+        tol_lin = sqrt(eps(real(eltype(fu))))
+        all(
+            @. isfinite(Js) & (
+                abs((ftrial - fu) - Js) <=
+                    0.25 * abs(fu) + tol_lin * (abs(ftrial) + abs(fu) + abs(Js))
+            )
+        ) || return false
+    end
+    return true
 end
 
 """
@@ -658,7 +663,7 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     opts.internalnorm(atmp, t) < 1.0e-5 || return false
     γΔt = residual_to_z_scale(nlsolver, isdae)
     return all(@. stage_component_at_roundoff(u, fu, γΔt)) ||
-        roundoff_brackets_stage(nlsolver, integrator, u, ustep, fu, δ, γΔt)
+        roundoff_brackets_stage(nlsolver, integrator, u, ustep, fu, δ, γΔt, J)
 end
 
 # Scale that carries the inner residual into the units of `z`: the stage equation is
@@ -702,7 +707,7 @@ end
         active_u = innersol.u
         cache.stalled = false
     else
-        recompute_jacobian = inner_recompute_jacobian(nlsolver)
+        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
         if inner_solve_failed(nlcache)
             nlcache.retcode === ReturnCode.Singular &&
                 OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
@@ -784,7 +789,7 @@ end
         end
         cache.stalled = false
     else
-        recompute_jacobian = inner_recompute_jacobian(nlsolver)
+        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
         if inner_solve_failed(nlcache)
             nlcache.retcode === ReturnCode.Singular &&
                 OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)

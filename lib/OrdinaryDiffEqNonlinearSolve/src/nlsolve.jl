@@ -158,6 +158,7 @@ function nlsolve!(
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
+    checked_uninformative = false
     for iter in 1:maxiters
         if always_new && isnewton(nlsolver)
             # An out-of-place integrator's `u` may alias `uprev`, so it is rebound, never written.
@@ -193,11 +194,12 @@ function nlsolve!(
         end
 
         if _uninformative_step(nlsolver, ndz)
-            if newton_step_negligible(nlsolver, integrator)
+            if !checked_uninformative && newton_step_negligible(nlsolver, integrator)
                 nlsolver.status = Convergence
                 nlsolver.nfails = 0
                 break
             end
+            checked_uninformative = true
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
                 integrator.opts.verbose, :newton_convergence
@@ -209,6 +211,7 @@ function nlsolve!(
             ndz = ndzprev
             continue
         end
+        checked_uninformative = false
 
         has_prev_θ = hasfield(NL, :prev_θ)
         prev_θ = has_prev_θ ? nlsolver.prev_θ : one(ndz)

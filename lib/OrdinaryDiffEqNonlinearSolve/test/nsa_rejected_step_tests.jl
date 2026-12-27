@@ -592,3 +592,38 @@ end
         JLArrays.allowscalar(true)
     end
 end
+
+@testset "Coupled rejected stage without a common root is not accepted" begin
+    function no_common_root!(du, u, p, t)
+        x = u[1] - 1
+        y = u[2] - 1
+        a = 1 + 2 * tanh(1.0e20 * x)
+        du[1] = t * (x + a)
+        du[2] = t * (y + a + 0.1 + 0.01 * tanh(1.0e20 * y))
+        return nothing
+    end
+    prob = ODEProblem(no_common_root!, [1.0, 1.0], (0.0, 1.0))
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(); max_iter = 1))
+    sol = solve(prob, alg; dt = 1.0, adaptive = false)
+    @test sol.retcode == ReturnCode.ConvergenceFailure
+end
+
+@testset "Consecutive stalled TrustRegion retries do not refactor J repeatedly" begin
+    n = 64
+    J = diagm(fill(-50.0, n))
+    for i in 1:(n - 1)
+        J[i, i + 1] = 1.0
+        J[i + 1, i] = 1.0
+    end
+    f!(du, u, p, t) = (mul!(du, p, u); du .+= sin(t); nothing)
+    j!(jac, u, p, t) = (copyto!(jac, p); nothing)
+    prob = ODEProblem(ODEFunction(f!; jac = j!, jac_prototype = copy(J)), ones(n), (0.0, 0.1), J)
+    alg1 = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(initial_trust_radius = 1.0e-30); max_iter = 2))
+    alg8 = ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(initial_trust_radius = 1.0e-30); max_iter = 8))
+    solve(prob, alg1; dt = 0.1, adaptive = false)
+    solve(prob, alg8; dt = 0.1, adaptive = false)
+    b1 = @allocated solve(prob, alg1; dt = 0.1, adaptive = false)
+    b8 = @allocated solve(prob, alg8; dt = 0.1, adaptive = false)
+    # Only the first uninformative iteration runs `lu(J; check = false)`.
+    @test b8 < b1 + 256_000
+end
