@@ -732,3 +732,85 @@ end
         @test sol.retcode == ReturnCode.ConvergenceFailure
     end
 end
+
+@testset "Steep coupled non-root, ArgumentError probe, Diagonal O(n), and COEFFICIENT_MULTISTEP stale W" begin
+    function steep_coupled(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled!(du, u, p, t) = (du .= steep_coupled(u, p, t); nothing)
+    function steep_coupled_subulp(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 0.1 + x
+        gap = 0.01 + 0.005 * tanh(100 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    steep_coupled_subulp!(du, u, p, t) = (du .= steep_coupled_subulp(u, p, t); nothing)
+    for fn in ((steep_coupled, steep_coupled!), (steep_coupled_subulp, steep_coupled_subulp!)),
+            iip in (false, true)
+        prob = ODEProblem{iip}(iip ? fn[2] : fn[1], [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function argerror_rhs(u, p, t)
+        u < 1 && throw(ArgumentError("u must be >= 1"))
+        q = 2.0^57 * (u - 1)
+        return t > 0.9 ? 1 + q / (1 + q * q) : 1.0
+    end
+    sol_ae = solve(
+        ODEProblem(argerror_rhs, 1.0, (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion()));
+        dt = 1.0, adaptive = true,
+    )
+    @test sol_ae.retcode == ReturnCode.Success
+    @test sol_ae.t[end] == 1.0
+    @test sol_ae.u[end] ≈ 2.0
+
+    n_diag = 4096
+    fd!(du, u, p, t) = (du .= -50 .* u .+ t; nothing)
+    jd!(J, u, p, t) = (fill!(J.diag, -50.0); nothing)
+    prob_d = ODEProblem(
+        ODEFunction(fd!; jac = jd!, jac_prototype = Diagonal(fill(-50.0, n_diag))),
+        ones(n_diag), (0.0, 0.1),
+    )
+    alg_d = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(
+            TrustRegionDogleg(
+                concrete_jac = true, linsolve = DiagonalFactorization(),
+                initial_trust_radius = 1.0e-30,
+            ); max_iter = 1,
+        )
+    )
+    @test solve(prob_d, alg_d; dt = 0.1, adaptive = false).retcode == ReturnCode.ConvergenceFailure
+
+    zero_rhs!(du, u, p, t) = (du .= 0; nothing)
+    integ_ms = init(
+        ODEProblem(zero_rhs!, [1.0], (0.0, 2.0)),
+        QNDF1(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+        dt = 0.85, adaptive = true,
+    )
+    nl_ms = integ_ms.cache.nlsolver
+    nl_ms.method = OrdinaryDiffEqNonlinearSolve.COEFFICIENT_MULTISTEP
+    nl_ms.γ = 1.0
+    for α in (1.0, 0.85)
+        nl_ms.α = α
+        nl_ms.tmp .= α / integ_ms.dt
+        nl_ms.z .= 0
+        OrdinaryDiffEqNonlinearSolve.initialize!(nl_ms, integ_ms)
+        nl_ms.iter = 1
+        OrdinaryDiffEqNonlinearSolve.compute_step!(nl_ms, integ_ms)
+        nl_ms.status = OrdinaryDiffEqNonlinearSolve.Convergence
+        nl_ms.refactorize_W = false
+        OrdinaryDiffEqNonlinearSolve.OrdinaryDiffEqCore.set_EEst!(integ_ms, 0.0)
+    end
+    @test nl_ms.ztmp[1] ≈ 2 / (1 + 0.85) * 0.85
+end
