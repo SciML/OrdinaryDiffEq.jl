@@ -395,14 +395,27 @@ function descent_linsolve(inner_alg)
     return hasproperty(descent, :linsolve) ? descent.linsolve : nothing
 end
 
-# Whether an operator is enough as the Jacobian of the inner solver. A line search and a trust
-# region multiply by its transpose, and the solvers without a descent work on a matrix.
-function only_multiplies_by_jacobian(inner_alg)
+# Whether the inner solver can consume an operator `W` directly without assembling a matrix.
+function supports_operator_W(inner_alg)
     hasproperty(inner_alg, :descent) || return false
-    return all((:linesearch, :trustregion)) do name
-        globalization = hasproperty(inner_alg, name) ? getproperty(inner_alg, name) : nothing
-        globalization === nothing || globalization === missing
-    end
+    descent = inner_alg.descent
+    (
+        descent isa NonlinearSolveBase.NewtonDescent ||
+            descent isa NonlinearSolveBase.MoreTrustRegionDescent ||
+            descent isa NonlinearSolveBase.Dogleg
+    ) || return false
+    ls = hasproperty(inner_alg, :linesearch) ? inner_alg.linesearch : nothing
+    return ls === nothing || ls === missing || nameof(typeof(ls)) === :NoLineSearch
+end
+
+# Only `NewtonDescent` solves `W \ b` directly; trust-region and damped-Newton descents hold
+# normal-equations or augmented least-squares linear caches unsuitable for `W \ tmp`.
+function w_linear_cache(inner_cache)
+    hasproperty(inner_cache, :alg) || return nothing
+    alg = inner_cache.alg
+    hasproperty(alg, :descent) && alg.descent isa NonlinearSolveBase.NewtonDescent ||
+        return nothing
+    return get_linear_cache(inner_cache)
 end
 
 # Analytic jacobian that copies the reused ODE `W` into the inner solver's own buffer each
@@ -1011,7 +1024,7 @@ function build_nlsolver(
             inner_linsolve = descent_linsolve(inner_alg)
             assemble_W = !(W isa AbstractSciMLOperator) || (
                 isconvertible(W) && (
-                    !only_multiplies_by_jacobian(inner_alg) ||
+                    !supports_operator_W(inner_alg) ||
                         (
                         NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
                             !(
@@ -1085,7 +1098,7 @@ function build_nlsolver(
             # Smoothed estimate `W \ tmp` reuses the inner solver's own W factorization (see
             # NonlinearSolveCache); `nothing` when it exposes none (native scalar/StaticArray
             # solve) falls back to the raw estimate.
-            est_linsolve = use_w_reuse ? get_linear_cache(cache) : nothing
+            est_linsolve = use_w_reuse ? w_linear_cache(cache) : nothing
             nlcache = NonlinearSolveCache(
                 ustep, tstep, k, atmp, invγdt, prob, cache,
                 use_w_reuse ? J : nothing,

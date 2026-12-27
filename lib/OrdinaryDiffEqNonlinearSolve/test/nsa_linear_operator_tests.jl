@@ -1,8 +1,10 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDifferentiation: update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
-using LineSearch: BackTracking
-using NonlinearSolve: NewtonRaphson, SimpleNewtonRaphson, TrustRegion
+using JLArrays, SparseArrays
+using LineSearch: BackTracking, NoLineSearch
+using NonlinearSolve: LevenbergMarquardt, NewtonRaphson, PseudoTransient, SimpleNewtonRaphson,
+    TrustRegion
 using ADTypes: AutoForwardDiff
 using LinearAlgebra, Test
 using LinearSolve: KrylovJL_GMRES, LHLFactorization, LUFactorization
@@ -193,4 +195,90 @@ end
         @test successful_retcode(sol)
         @test sol.u[end] ≈ exp(A) * [1.0, 1.0] rtol = 2.0e-4
     end
+end
+
+@testset "operator W stays matrix-free for Krylov trust-region, NoLineSearch, and sparse TrustRegion" begin
+    A = [-50.0 2.0; -1.0 -1.0]
+    f!(du, u, p, t) = mul!(du, A, u)
+    u0 = [1.0, 1.0]
+    prob_op = ODEProblem(ODEFunction(MatrixOperator(A)), u0, (0.0, 1.0))
+    prob_jac = ODEProblem(ODEFunction(f!; jac_prototype = MatrixOperator(A)), u0, (0.0, 1.0))
+    ref = solve(prob_op, FBDF(); reltol = 1.0e-10, abstol = 1.0e-12)
+
+    for prob in (prob_op, prob_jac),
+            inner in (
+                TrustRegion(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()),
+                NewtonRaphson(
+                    linsolve = KrylovJL_GMRES(), linesearch = NoLineSearch(),
+                    autodiff = AutoForwardDiff()
+                ),
+            )
+        sol = solve(prob, FBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test isapprox(sol.u[end], ref.u[end]; rtol = 2.0e-4)
+    end
+
+    # NoLineSearch keeps an operator W.
+    integ = init(
+        prob_op,
+        FBDF(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(linesearch = NoLineSearch(), autodiff = AutoForwardDiff())
+            )
+        )
+    )
+    @test get_linear_cache(integ.cache.nlsolver.cache.cache).A isa AbstractSciMLOperator
+
+    # GPU/JLArray TrustRegion with KrylovJL_GMRES stays matrix-free without scalar indexing.
+    JLArrays.allowscalar(false)
+    try
+        jprob = ODEProblem(ODEFunction(MatrixOperator(jl(Float32.(A)))), jl(Float32.(u0)), (0.0f0, 1.0f0))
+        jsol = solve(
+            jprob,
+            FBDF(
+                nlsolve = NonlinearSolveAlg(
+                    TrustRegion(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff())
+                )
+            );
+            reltol = 1.0f-4, abstol = 1.0f-6
+        )
+        @test successful_retcode(jsol)
+        @test isapprox(Array(jsol.u[end]), Float32.(ref.u[end]); rtol = 2.0e-2)
+    finally
+        JLArrays.allowscalar(true)
+    end
+
+    # Fixed-step ImplicitEuler + TrustRegion on a sparse MatrixOperator succeeds.
+    As = sparse([-50.0 1.0 0.0; 1.0 -10.0 1.0; 0.0 1.0 -1.0])
+    sprob = ODEProblem(ODEFunction(MatrixOperator(As)), ones(3), (0.0, 1.0))
+    sref = solve(sprob, ImplicitEuler(); dt = 0.01, adaptive = false)
+    ssol = solve(
+        sprob,
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AutoForwardDiff())));
+        dt = 0.01, adaptive = false
+    )
+    @test successful_retcode(ssol)
+    @test isapprox(ssol.u[end], sref.u[end]; rtol = 1.0e-2)
+
+    # PseudoTransient assembles the operator W instead of throwing copyto!.
+    psol = solve(
+        prob_op,
+        FBDF(nlsolve = NonlinearSolveAlg(PseudoTransient(autodiff = AutoForwardDiff())));
+        reltol = 1.0e-6, abstol = 1.0e-9
+    )
+    @test successful_retcode(psol)
+    @test isapprox(psol.u[end], ref.u[end]; rtol = 2.0e-4)
+
+    # TRBDF2 + LevenbergMarquardt(disable_geodesic = true) does not feed its 2n×n cache to smooth_est.
+    lmsol = solve(
+        prob_op,
+        TRBDF2(
+            nlsolve = NonlinearSolveAlg(
+                LevenbergMarquardt(disable_geodesic = true, autodiff = AutoForwardDiff())
+            )
+        );
+        reltol = 1.0e-6, abstol = 1.0e-9
+    )
+    @test successful_retcode(lmsol)
+    @test isapprox(lmsol.u[end], ref.u[end]; rtol = 2.0e-4)
 end

@@ -276,7 +276,7 @@ function initialize!(
                 )
             end
             # re-point the estimator linsolve alias at the rebuilt inner cache
-            cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
+            cache.linsolve = cache.W !== nothing ? w_linear_cache(cache.cache) : nothing
             cache.needs_rebuild = false
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
