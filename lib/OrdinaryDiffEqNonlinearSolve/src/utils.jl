@@ -441,12 +441,14 @@ inner_autodiff(inner_alg) = hasproperty(inner_alg, :autodiff) ? inner_alg.autodi
 with_inner_autodiff(alg, nlalg) = alg
 function with_inner_autodiff(alg, nlalg::NonlinearSolveAlg)
     outer, inner = alg_autodiff(alg), inner_autodiff(nlalg.alg)
-    kind(ad) = nameof(typeof(ADTypes.dense_ad(ad)))
-    (inner === nothing || kind(inner) === kind(outer)) && return alg
-    autodiff = if outer isa ADTypes.AutoSparse
-        ConstructionBase.setproperties(outer, (; dense_ad = ADTypes.dense_ad(inner)))
+    inner === nothing && return alg
+    if outer isa ADTypes.AutoSparse
+        inner_dense = ADTypes.dense_ad(inner)
+        inner_dense == ADTypes.dense_ad(outer) && return alg
+        autodiff = ConstructionBase.setproperties(outer, (; dense_ad = inner_dense))
     else
-        inner
+        inner == outer && return alg
+        autodiff = inner
     end
     return remake(alg; autodiff)
 end
@@ -971,13 +973,7 @@ check_conditioning_supported(nlalg, f, isdae::Bool) = nothing
 # `dF/du` and `dF/d(du)` storage with the wrappers that differentiate them, which are `nothing`
 # when the user supplies the Jacobian(s).
 function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz)
-    # cuSPARSE matrices have no `fill!`, so sparse J_du is zeroed through its stored values
-    J_du = similar(J)
-    if J_du isa AbstractSparseMatrix
-        nonzeros(J_du) .= false
-    else
-        fill!(J_du, false)
-    end
+    J_du = zero_stored!(similar(J))
     if islinear(f) || SciMLBase.has_jac(f) ||
             (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
         return DAEJacobiansCache(J_du, nothing, nothing, nothing, nothing, nothing)
@@ -985,6 +981,14 @@ function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz
     uf_u = DAEJacobianUWrapper(f, p, zero(uprev), t)
     uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
     jac_alg = with_inner_autodiff(alg, nlalg)
+    ad = alg_autodiff(jac_alg)
+    if eltype(uprev) <: Complex &&
+            ADTypes.dense_ad(ad) isa Union{AutoForwardDiff, ADTypes.AutoPolyesterForwardDiff}
+        autodiff = ad isa ADTypes.AutoSparse ?
+            ConstructionBase.setproperties(ad, (; dense_ad = AutoFiniteDiff())) :
+            AutoFiniteDiff()
+        jac_alg = remake(jac_alg; autodiff)
+    end
     dae_jac_alg = with_jac_sparsity(jac_alg, J, uf_u, uf_du, du1, u)
     jac_config_u = build_jac_config(dae_jac_alg, nf, uf_u, du1, uprev, u, ztmp, dz)
     jac_config_du = build_jac_config(dae_jac_alg, nf, uf_du, du1, uprev, u, ztmp, dz)
@@ -1272,12 +1276,12 @@ end
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
         cache, prob, J, W, uf, linsolve, tstep, t, invγdt, new_W_dt_cutoff,
-        precondition, postcondition, autodiff
+        dae_jacobians, precondition, postcondition, autodiff
     )
     return NonlinearSolveCache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, linsolve,
-        true, true, true, zero(tstep), new_W_dt_cutoff, t,
+        true, true, true, zero(tstep), new_W_dt_cutoff, t, dae_jacobians,
         false, real(zero(eltype(prob.u0))) * invγdt, precondition,
         postcondition, false, autodiff
     )
@@ -1416,7 +1420,7 @@ function build_nlsolver(
                 elseif isdae
                     Ref(dae_jacobian2W(J, dae_jacobians.J_du, oneunit(inv(t))))
                 else
-                    Ref(J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits))))
+                    Ref(W.W)
                 end
                 prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
                 cache = init(
@@ -1434,15 +1438,11 @@ function build_nlsolver(
                 NonlinearSolveBase.select_jacobian_autodiff(
                     prob, something(nlalg.alg.autodiff, alg_autodiff(alg))
                 ) : nothing
-            nlcache = NonlinearSolveCache(
-                nothing, tstep, nothing, nothing, invγdt, prob, cache,
-                use_w_reuse ? J : nothing, W_ref,
-                use_w_reuse ? uf : nothing,
-                nothing, nothing, nothing, nothing, est_linsolve,
-                true, true, true, zero(tstep), tType(nlalg.new_W_dt_cutoff), t,
-                use_w_reuse ? dae_jacobians : nothing,
-                false, real(zero(eltype(prob.u0))) * invγdt, precondition, postcondition,
-                false, autodiff
+            nlcache = oop_stage_cache(
+                cache, prob, use_w_reuse ? J : nothing, W_ref,
+                use_w_reuse ? uf : nothing, est_linsolve, tstep, t, invγdt,
+                tType(nlalg.new_W_dt_cutoff), use_w_reuse ? dae_jacobians : nothing,
+                precondition, postcondition, autodiff
             )
         else
             nlcache = NLNewtonConstantCache(

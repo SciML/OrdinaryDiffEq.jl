@@ -129,3 +129,36 @@ end
         @test sol.stats.naccept < 2 * ref.stats.naccept
     end
 end
+
+@testset "In-place ComplexF64 DAEProblem falls back from ForwardDiff" begin
+    f!(r, du, u, p, t) = (r[1] = du[1] + 2u[1] - 0.5u[2]; r[2] = u[2] - 0.5u[1]; nothing)
+    prob = DAEProblem{true}(
+        f!, ComplexF64[-1.75 - 0.875im, -0.875 - 0.4375im],
+        ComplexF64[1.0 + 0.5im, 0.5 + 0.25im], (0.0, 1.0);
+        differential_vars = [true, false]
+    )
+    for ALG in (DFBDF, DImplicitEuler, DABDF2),
+            inner in (NewtonRaphson(), NewtonRaphson(autodiff = AutoForwardDiff()))
+
+        sol = solve(prob, ALG(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-4, abstol = 1.0e-6)
+        @test SciMLBase.successful_retcode(sol)
+        ref = solve(prob, ALG(); reltol = 1.0e-4, abstol = 1.0e-6)
+        @test sol.u[end] ≈ ref.u[end] rtol = 1.0e-3
+    end
+end
+
+@testset "with_inner_autodiff keeps same-backend inner options" begin
+    outer_fd = AutoFiniteDiff(fdtype = Val(:forward))
+    inner_fd = AutoFiniteDiff(fdtype = Val(:central))
+    alg_fd = OrdinaryDiffEqNonlinearSolve.with_inner_autodiff(
+        DFBDF(autodiff = outer_fd), NonlinearSolveAlg(NewtonRaphson(autodiff = inner_fd))
+    )
+    @test OrdinaryDiffEqNonlinearSolve.alg_autodiff(alg_fd).fdtype == Val(:central)
+
+    outer_fw = AutoForwardDiff(chunksize = 1)
+    inner_fw = AutoForwardDiff(chunksize = 3)
+    alg_fw = OrdinaryDiffEqNonlinearSolve.with_inner_autodiff(
+        DFBDF(autodiff = outer_fw), NonlinearSolveAlg(NewtonRaphson(autodiff = inner_fw))
+    )
+    @test OrdinaryDiffEqNonlinearSolve.alg_autodiff(alg_fw) == inner_fw
+end

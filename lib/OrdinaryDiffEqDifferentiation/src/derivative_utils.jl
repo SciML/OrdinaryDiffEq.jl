@@ -583,14 +583,21 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         # alone. Nothing is left for `new_W_dt_cutoff` to amortize (a pinned factorization
         # pays its O(n³) instead).
         isnewton(nlsolver) || return false, true
-        isfirstcall(nlsolver) && return true, true
+        (
+            isfirstcall(nlsolver) ||
+                nlsolver.status === Divergence ||
+                nlsolver.status === TryAgain
+        ) && return true, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
         iγdt = inv(nlsolver.γ * integrator.dt)
-        # A `J` that moves with `t`, or that a callback may have changed, is taken once per
-        # step, also when γdt stays the same.
+        # A `J` that moves with `t`, that a callback may have changed, or that may have changed
+        # while another `CompositeAlgorithm` member ran and cleared `derivative_discontinuity`,
+        # is taken once per step, also when γdt stays the same.
         J = isode ? integrator.f.f : integrator.f.f1.f
-        J_moved = !isconstant(J) || integrator.derivative_discontinuity
-        return false, iγdt != W_iγdt || (isfirststage(nlsolver) && J_moved)
+        J_moved = !isconstant(J) || integrator.derivative_discontinuity ||
+            (integrator.alg isa CompositeAlgorithm)
+        new_jac = isfirststage(nlsolver) && J_moved
+        return new_jac, iγdt != W_iγdt || new_jac
     end
     !integrator.opts.adaptive && return true, true # Not adaptive will always refactorize
     errorfail = OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
@@ -1303,6 +1310,7 @@ end
 # Take fresh out-of-place `J_u` and `J_du` at the start of the step.
 function update_dae_jacobians!(nlsolver, integrator, autodiff = nothing)
     lcache = nlsolver.cache
+    lcache.dae_jacobians === nothing && return nothing
     invγdt = dae_invγdt(nlsolver, integrator)
     (; uf_u, uf_du) = lcache.dae_jacobians
     if uf_u !== nothing
