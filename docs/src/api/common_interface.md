@@ -160,9 +160,9 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 
 For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
 `DefaultImplicitODEAlgorithm`, and `solve(prob)` use `FBDF` with LinearSolve's
-`SupernodalLUFactorization(; matching = true)` when the state is a strided CPU
-array, the Jacobian prototype is a CPU `SparseMatrixCSC`, the mass matrix supports
-sparse assembly, and the factorization supports the scalar types. Supported mass
+`SupernodalLUFactorization(; matching = true)` when the state is a strided array
+backed by a CPU `Array`, the Jacobian prototype is a CPU `SparseMatrixCSC`, the mass
+matrix supports sparse assembly, and the factorization supports the scalar types. Supported mass
 matrices are `I` and its scalar multiples, `SparseMatrixCSC`, and CPU
 strided-vector-backed `Diagonal`, `Bidiagonal`, `Tridiagonal`, and `SymTridiagonal`.
 The default sparse route
