@@ -197,3 +197,22 @@ end
     @test sol.u[end] == control.u[end]
     @test sol.stats.naccept == control.stats.naccept
 end
+
+@testset "direct resize! refreshes the derivative: $(nameof(typeof(alg)))" for alg in (
+        VCAB3(), VCAB4(), VCAB5(), VCABM3(), VCABM4(), VCABM5(), VCABM(),
+    )
+    kwargs = (adaptive = false, dt = 0.1)
+    integrator = init(ODEProblem(f_resize!, copy(u0_resize), tspan_resize), alg; kwargs...)
+    for _ in 1:5
+        step!(integrator)
+    end
+    resize!(integrator, 4)
+    integrator.u[4] = u_new_grow
+    fresh = init(
+        ODEProblem(f_resize!, copy(integrator.u), (integrator.t, last(tspan_resize))),
+        alg; kwargs...
+    )
+    step!(integrator)
+    step!(fresh)
+    @test integrator.u ≈ fresh.u
+end

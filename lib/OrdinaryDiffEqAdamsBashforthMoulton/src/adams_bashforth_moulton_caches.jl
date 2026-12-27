@@ -1153,7 +1153,7 @@ function alg_cache(
 end
 
 # `ϕ_*` / nested BS3/RK4 caches are not `rateType`, so `@cache` skips them in `full_cache`.
-function _resize_adams_history!(cache, i)
+function _resize_adams_history!(integrator, cache, i)
     for buf in _adams_ϕ_bufs(cache)
         for x in buf
             resize!(x, i)
@@ -1164,6 +1164,7 @@ function _resize_adams_history!(cache, i)
     if cache isa VCABMCache
         cache.order = 1
     end
+    SciMLBase.derivative_discontinuity!(integrator, true)
     return nothing
 end
 
@@ -1197,7 +1198,7 @@ function resize_non_user_cache!(
         integrator::ODEIntegrator, cache::Union{VCAB3Cache, VCABM3Cache}, i
     )
     _adams_dims_unchanged(cache, i) && return nothing
-    _resize_adams_history!(cache, i)
+    _resize_adams_history!(integrator, cache, i)
     return _resize_nested_cache!(cache.bs3cache, i)
 end
 
@@ -1206,11 +1207,11 @@ function resize_non_user_cache!(
         cache::Union{VCAB4Cache, VCAB5Cache, VCABM4Cache, VCABM5Cache}, i
     )
     _adams_dims_unchanged(cache, i) && return nothing
-    _resize_adams_history!(cache, i)
+    _resize_adams_history!(integrator, cache, i)
     return _resize_nested_cache!(cache.rk4cache, i)
 end
 
 function resize_non_user_cache!(integrator::ODEIntegrator, cache::VCABMCache, i)
     _adams_dims_unchanged(cache, i) && return nothing
-    return _resize_adams_history!(cache, i)
+    return _resize_adams_history!(integrator, cache, i)
 end
