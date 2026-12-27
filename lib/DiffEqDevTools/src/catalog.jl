@@ -528,9 +528,13 @@ function _extract_spec_type(m::Method)
     sig isa DataType || return nothing
     length(sig.parameters) == 2 || return nothing
     arg = _unwrap_unionall(sig.parameters[2])
-    arg isa DataType || return nothing
-    arg <: Type && length(arg.parameters) == 1 || return nothing
-    target = arg.parameters[1]
+    target = if isdefined(Core, :TypeEq) && arg isa Core.TypeEq
+        arg.T
+    elseif arg isa DataType && arg <: Type && length(arg.parameters) == 1
+        arg.parameters[1]
+    else
+        return nothing
+    end
     T = target isa TypeVar ? target.ub : target
     (T === Any || T === Union{} || T isa Union) && return nothing
     return T
