@@ -39,7 +39,8 @@ wrapfun_iip(ff, inputs, ::Val) = wrapfun_iip(ff, inputs)
 
 function wrapfun_dae_iip(ff, inputs)
     return FunctionWrappersWrappers.FunctionWrappersWrapper(
-        Void(ff), (typeof(inputs),), (Nothing,)
+        Void(ff), (typeof(inputs),), (Nothing,);
+        policy = FunctionWrappersWrappers.AllowAll()
     )
 end
 
