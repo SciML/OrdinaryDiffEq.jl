@@ -1,5 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK, OrdinaryDiffEqNonlinearSolve, OrdinaryDiffEqBDF,
-    StaticArrays, LinearAlgebra, Test, ADTypes
+    StaticArrays, LinearAlgebra, Test, ADTypes, ForwardDiff
 
 ## Mass Matrix
 
@@ -298,4 +298,25 @@ end
     @test integ.u !== prob.u0
     @test prob.u0 == [1.0, 0.5]
     @test integ.u ≈ [1.0, 0.0] atol = 1.0e-10
+end
+
+@testset "ShampineCollocationInit out-of-place ForwardDiff partials" begin
+    M = Diagonal([1.0, 1.0, 0.0])
+    function init_state(x)
+        prob = ODEProblem(
+            ODEFunction(rober_oop, mass_matrix = M), x[4:6], (0.0, 1.0e5), Tuple(x[1:3])
+        )
+        return init(
+            prob, KenCarp47(autodiff = AutoForwardDiff(chunksize = 3));
+            abstol = 1.0e-14, reltol = 1.0e-14,
+            initializealg = ShampineCollocationInit()
+        ).u
+    end
+    x = [0.04, 3.0e7, 1.0e4, 1.0, 0.0, 0.2]
+    fd = map(eachindex(x)) do i
+        h = max(abs(x[i]), 1.0) * 1.0e-6
+        dx = h .* (eachindex(x) .== i)
+        (init_state(x + dx) - init_state(x - dx)) / 2h
+    end
+    @test ForwardDiff.jacobian(init_state, x) ≈ reduce(hcat, fd) rtol = 1.0e-5
 end
