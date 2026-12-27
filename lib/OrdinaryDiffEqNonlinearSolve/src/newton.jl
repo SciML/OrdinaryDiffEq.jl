@@ -401,15 +401,6 @@ function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
     return all(@. isfinite(dz) & ((abs(dz) <= ϵ * abs(u)) | (abs(w) <= nlsolver.κ)))
 end
 
-@inline function component_within_tolerance(
-        z, fu, γΔt, uprev, ustep, κ, abstol, reltol, internalnorm, t
-    )
-    dz = γΔt * fu
-    isfinite(dz) || return false
-    resid = abs(dz)
-    resid <= roundoff_level(typeof(resid)) * abs(z) && return true
-    return abs(calculate_residuals(dz, uprev, ustep, abstol, reltol, internalnorm, t)) <= κ
-end
 function maxabs_axpy(a, x, y)
     # `mapreduce` over two arrays allocates on the host, so it only serves GPU arrays
     ArrayInterface.fast_scalar_indexing(x) ||
@@ -453,8 +444,13 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
         stage_unsolved(nlcache, γΔt)
 end
 
+@inline function can_withhold_step(nlsolver)
+    (; alg, cache) = nlsolver
+    return !(takes_stale_jacobian(alg.alg) && cache.postcondition === nothing)
+end
+
 """
-    stalled_inner_step(nlsolver, integrator, ustep, dz, fnorm_prev, γΔt) -> Bool
+    stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt) -> Bool
 
 Whether the `step!` just taken produced no usable iterate: it moved the iterate by less than
 floating-point roundoff *and* failed to reduce the residual, while the residual itself says the
@@ -474,16 +470,17 @@ to the problem's units, and independent of the inner solver's own tolerances, wh
 `build_nlsolver` deliberately zeroes. Only when it sits at the cancellation floor of that
 subtraction is a motionless iterate genuine convergence rather than a stalled step.
 
-`dz` is `u_before - u`, and `fnorm_prev` is `‖fu‖_∞` as it stood before the step, or `nothing`
-after a full Newton step, which cannot be withheld: only an iterate it left in place is judged.
+`dz` is `u_before - u`; full Newton steps without a postcondition cannot be withheld, so only
+an iterate they left in place is judged.
 """
-function stalled_inner_step(nlsolver, integrator, ustep, dz, fnorm_prev, γΔt)
+
+function stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt)
     iszero(dz) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
-    fnorm_prev === nothing && return false
+    can_withhold_step(nlsolver) || return false
     ndisp = maxabs(dz)
     ndisp > roundoff_level(typeof(ndisp)) * maxabs(nlsolver.z) && return false
     nlcache = nlsolver.cache.cache
-    return !residual_dropped(nlcache, fnorm_prev) && stage_unsolved(nlcache, γΔt)
+    return !residual_dropped(nlcache, nlsolver.cache.fnorm_prev) && stage_unsolved(nlcache, γΔt)
 end
 
 function residual_dropped(nlcache, fnorm_prev)
@@ -494,9 +491,7 @@ end
 # The `fnorm_prev` of `stalled_inner_step`. Only an undamped Newton step without a corrector is
 # always applied in full.
 function residual_norm_for_stall(nlsolver)
-    (; alg, cache) = nlsolver
-    takes_stale_jacobian(alg.alg) && cache.postcondition === nothing && return nothing
-    return maxabs(get_fu(cache.cache))
+    return can_withhold_step(nlsolver) ? maxabs(get_fu(nlsolver.cache.cache)) : nothing
 end
 
 # Scale that carries the inner residual into the units of `z`: the stage equation is
@@ -535,8 +530,7 @@ function update_W!(
         nlcache.W[] = J - mass_matrix * inv(dtgamma)
         # `get_W(nlsolver) \ b` may come before the inner solver takes the new `W`. It gets a
         # copy, because it factorizes in place.
-        (; linsolve) = nlcache
-        linsolve === nothing || (linsolve.A = copyto!(linsolve.A, nlcache.W[]))
+        nlcache.linsolve === nothing || update_linsolve_W!(nlsolver)
         set_W_γdt!(nlsolver, dtgamma)
         integrator.stats.nw += 1
     end
@@ -589,8 +583,9 @@ end
             return convert(eltype(z), Inf)
         end
         sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
-        fnorm_prev = residual_norm_for_stall(nlsolver)
+        if can_withhold_step(nlsolver) || nlsolver.iter > 1
+            cache.fnorm_prev = maxabs(get_fu(nlcache))
+        end
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         set_inner_linear_reltol!(
             nlcache, integrator, γΔt,
@@ -614,7 +609,7 @@ end
         end
         active_u = get_u(nlcache)
         dz = z .- active_u
-        cache.stalled = stalled_inner_step(nlsolver, integrator, ustep, dz, fnorm_prev, γΔt)
+        cache.stalled = stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt)
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
@@ -646,7 +641,6 @@ end
     nlstep_data = get_nlstep_data(integrator.f)
     nlcache = nlsolver.cache.cache
     innersol = nothing
-    fnorm_prev = nothing
     γΔt = nothing
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
@@ -676,8 +670,9 @@ end
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
-        fnorm_prev = residual_norm_for_stall(nlsolver)
+        if can_withhold_step(nlsolver) || nlsolver.iter > 1
+            cache.fnorm_prev = maxabs(get_fu(nlcache))
+        end
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         if cache.W isa WOperator
             update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
@@ -763,7 +758,7 @@ end
         @.. broadcast = false atmp = z - ztmp
         if !(nlcache isa NonlinearSolveNoInitCache)
             cache.stalled = stalled_inner_step(
-                nlsolver, integrator, ustep, atmp, fnorm_prev, something(γΔt)
+                nlsolver, integrator, ustep, atmp, something(γΔt)
             )
         end
         calculate_residuals!(

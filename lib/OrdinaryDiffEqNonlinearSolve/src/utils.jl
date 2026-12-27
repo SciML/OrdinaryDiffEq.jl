@@ -1384,9 +1384,7 @@ function build_nlsolver(
                 # differentiates at all.
                 use_w_reuse = can_reuse_w && W isa StaticWOperator &&
                     hasproperty(nlalg.alg, :autodiff)
-                W_ref = use_w_reuse ?
-                    Ref(J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits)))) :
-                    nothing
+                W_ref = use_w_reuse ? Ref(W.W) : nothing
                 prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
                 cache = init(
                     prob, inner_alg; verbose = verbose.nonlinear_verbosity,
