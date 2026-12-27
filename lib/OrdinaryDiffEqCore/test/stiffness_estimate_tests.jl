@@ -7,8 +7,8 @@ using Test
     z = zeros(2)
     uprev = [1.0, 1000.0]
     u = [2.0, 100.0]
-    expected = hypot(1 / 1.2, 10 / 101) / hypot(1 / 1.2, 1 / 101)
-    for abstol in (1.0, [1.0, 1.0], (1.0, 1.0))
+    expected = hypot(1 / 0.201, 10 / 100.001) / hypot(1 / 0.201, 1 / 100.001)
+    for abstol in (1.0e-3, [1.0e-3, 1.0e-3], (1.0e-3, 1.0e-3))
         est = @inferred eigen_est_from_stages(k, z, g, z, uprev, u, abstol, 0.1, ODE_DEFAULT_NORM, 0.0)
         @test est ≈ expected
     end
@@ -16,6 +16,21 @@ using Test
 
     empty = Float64[]
     @test iszero(eigen_est_from_stages(empty, empty, empty, empty, empty, empty, 1.0, 0.1, ODE_DEFAULT_NORM, 0.0))
+end
+
+@testset "Resolved relative-tolerance components" begin
+    u = [1.0e-4, 1.0, 1.0]
+    k = [1.0e-4, 1.0e-4, 0.0]
+    g = [1.0e-4, 1.0e-5, 0.01]
+    z = zeros(3)
+    for abstol in (1.0e-6, (1.0e-6, 1.0e-6, 1.0e-6))
+        @test eigen_est_from_stages(k, z, g, z, u, u, abstol, 1.0e-3, ODE_DEFAULT_NORM, 0.0) ≈ 10
+        rounded_g = [g[1], nextfloat(1.0), g[3]]
+        gprev = [0.0, 1.0, 0.0]
+        scale = [1.1e-6, 0.001001, 0.001001]
+        expected = hypot((k ./ scale)...) / hypot(((rounded_g .- gprev) ./ scale)...)
+        @test eigen_est_from_stages(k, z, rounded_g, gprev, u, u, abstol, 1.0e-3, ODE_DEFAULT_NORM, 0.0) ≈ expected
+    end
 end
 
 @testset "Scaled norm quotient" begin

@@ -136,6 +136,16 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test all(==(1), sol.alg_choice)
     end
+
+    function lorenz_with_passive_states!(du, u, p, t)
+        lorenz!(du, u, p, t)
+        @views du[4:end] .= t
+        return nothing
+    end
+    prob = ODEProblem(lorenz_with_passive_states!, vcat(u0, ones(600)), tspan, p)
+    sol = solve(prob, AutoTsit5(Rodas5P()))
+    @test SciMLBase.successful_retcode(sol)
+    @test all(==(1), sol.alg_choice)
 end
 
 @testset "Matrix state with broadcastable tolerances" begin
