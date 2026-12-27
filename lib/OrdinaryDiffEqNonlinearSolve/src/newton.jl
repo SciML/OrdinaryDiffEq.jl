@@ -558,7 +558,7 @@ end
 # cancellation floor. A roundoff-sized perturbation toward the Newton correction
 # must then put that residual on the other side of zero. Checking the actual
 # residual there avoids treating a steep local slope or a stale J as a root.
-function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, J)
+function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, J, F)
     (; cache, γ, method) = nlsolver
     eltype(fu) <: AbstractFloat || return false
     cache.precondition === nothing || return false
@@ -569,54 +569,56 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, γΔt, 
     roundoff = roundoff_level(eltype(z))
     radius = @. roundoff * max(abs(z), state_scale * abs(ustep))
     all(@. isfinite(radius) & (abs(δ) <= radius)) || return false
-    trial = @. ifelse(iszero(δ), z, z - copysign(radius, δ))
-    all(isfinite, trial) || return false
-    nlp_params = stage_nlp_params(nlsolver, integrator)
-    ftrial = try
-        if SciMLBase.isinplace(cache.prob)
-            out = similar(fu)
-            cache.prob.f(out, trial, nlp_params)
-            out
-        else
-            cache.prob.f(trial, nlp_params)
-        end
-    catch e
-        e isa DomainError && return false
-        rethrow()
-    end
-    SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-    all(
-        @. isfinite(ftrial) & (
-            stage_component_at_roundoff(z, fu, γΔt) |
-                iszero(ftrial) | (signbit(fu) != signbit(ftrial))
-        )
-    ) || return false
+    bracketed = @. stage_component_at_roundoff(z, fu, γΔt)
+    all(bracketed) && return true
+    moved = @. iszero(δ)
     if length(z) > 1
         # Individual row sign crossings do not certify a common root of a coupled system;
         # require the residual error against `J` to be small in state (`u`) space.
         (J isa AbstractMatrix && ArrayInterface.fast_scalar_indexing(J)) || return false
-        s = trial .- z
-        sv = vec(s)
-        df = vec(ftrial .- fu)
-        diff = df .- J * sv
-        F = if J isa StaticArray
-            try
-                LinearAlgebra.lu(J)
-            catch e
-                e isa LinearAlgebra.SingularException && return false
-                rethrow()
-            end
-        else
-            LinearAlgebra.lu(J; check = false)
-        end
-        LinearAlgebra.issuccess(F) || return false
-        err_s = F \ diff
-        rv = vec(radius)
-        all(
-            @. isfinite(err_s) & (abs(err_s) <= 0.25 * ifelse(iszero(sv), rv, abs(sv)))
-        ) || return false
     end
-    return true
+    nlp_params = stage_nlp_params(nlsolver, integrator)
+    for _ in 1:4
+        all(moved) && break
+        ratio = maximum(
+            broadcast((m, d, r) -> (m || iszero(d)) ? zero(r) : abs(d) / r, moved, δ, radius)
+        )
+        isfinite(ratio) || return false
+        ratio > zero(ratio) || break
+        α_probe = max(oftype(ratio, 2), inv(ratio))
+        isfinite(α_probe) || return all(bracketed)
+        trial = @. ifelse(moved, z, oftype(z, z - α_probe * δ))
+        all(isfinite, trial) || return false
+        s = trial .- z
+        any(!iszero, s) || return false
+        ftrial = try
+            if SciMLBase.isinplace(cache.prob)
+                out = similar(fu)
+                cache.prob.f(out, trial, nlp_params)
+                out
+            else
+                cache.prob.f(trial, nlp_params)
+            end
+        catch e
+            e isa DomainError && return false
+            rethrow()
+        end
+        SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
+        all(isfinite, ftrial) || return false
+        if length(z) > 1
+            sv = vec(s)
+            df = vec(ftrial .- fu)
+            diff = df .- J * sv
+            err_s = F \ diff
+            rv = vec(radius)
+            all(
+                @. isfinite(err_s) & (abs(err_s) <= 0.1 * ifelse(iszero(sv), rv, abs(sv)))
+            ) || return false
+        end
+        bracketed = @. bracketed | iszero(ftrial) | (signbit(fu) != signbit(ftrial))
+        moved = @. moved | !iszero(s)
+    end
+    return all(bracketed) && all(moved)
 end
 
 """
@@ -667,10 +669,26 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     _host_indexable(fu) && _host_indexable(J) || return false
     finite_J = J isa AbstractSparseMatrix ? all(isfinite, nonzeros(J)) : all(isfinite, J)
     finite_J && all(isfinite, fu) || return false
+    # Do not pay a dense LU when the caller selected a matrix-free/iterative linear solver.
+    inner_alg = nlsolver.alg.alg
+    if hasproperty(inner_alg, :descent) && hasproperty(inner_alg.descent, :linsolve)
+        ls = inner_alg.descent.linsolve
+        ls !== nothing && !NonlinearSolveBase.needs_concrete_A(ls) && return false
+    end
+    outer_alg = OrdinaryDiffEqCore.unwrap_alg(integrator, true)
+    if hasproperty(outer_alg, :linsolve)
+        ls = outer_alg.linsolve
+        ls !== nothing && !NonlinearSolveBase.needs_concrete_A(ls) && return false
+    end
     # Solve for the full Newton step directly: the inner solver's own step may be
     # shortened or damped by a trust region or line search.
-    F = J isa Number ? J : lu(J; check = false)
-    J isa Number || issuccess(F) || return false
+    is_diag = J isa LinearAlgebra.Diagonal
+    F = (J isa Number || is_diag) ? J : lu(J; check = false)
+    if is_diag
+        all(!iszero, J.diag) || return false
+    elseif !(J isa Number)
+        issuccess(F) || return false
+    end
     δ = _restructure_state(fu, F \ _vec(fu))
     all(isfinite, δ) || return false
     ustep = isdae ? get_dae_uprev(integrator, uprev) .+ z : compute_ustep(tmp, γ, z, method)
@@ -680,7 +698,7 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     opts.internalnorm(atmp, t) < 1.0e-5 || return false
     γΔt = residual_to_z_scale(nlsolver, isdae)
     return all(@. stage_component_at_roundoff(u, fu, γΔt)) ||
-        roundoff_brackets_stage(nlsolver, integrator, u, ustep, fu, δ, γΔt, J)
+        roundoff_brackets_stage(nlsolver, integrator, u, ustep, fu, δ, γΔt, J, F)
 end
 
 # Scale that carries the inner residual into the units of `z`: the stage equation is

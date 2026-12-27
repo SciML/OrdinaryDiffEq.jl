@@ -144,9 +144,6 @@ end
 
 
 @testset "Stale W, unsupported sparse lu, Inf J, and large jump from zero" begin
-    using SparseArrays: sparse
-    using ForwardDiff: ForwardDiff
-
     # Finding 1: stale W/J must not falsely accept an unsolved stage.
     function f_stale!(du, u, p, t)
         du[1] = -20.0 * (u[1] - (t < 0.05 ? 1.0 : -4.0))
@@ -539,48 +536,6 @@ end
     @test b8 < b1 + 256_000
 end
 
-using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
-using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, newton_step_negligible
-using NonlinearSolve: NewtonRaphson, TrustRegion, LevenbergMarquardt
-using LineSearch: BackTracking
-using ADTypes, CommonSolve, ForwardDiff, JLArrays, LinearAlgebra, NonlinearSolveBase,
-    SciMLBase, SparseArrays
-using Test
-
-const AD = AutoForwardDiff()
-
-linear(u, p, t) = -50 .* u .+ sin(t)
-linear!(du, u, p, t) = (du .= linear(u, p, t); nothing)
-constrained!(du, u, p, t) = (du[1] = -50 * u[1] + sin(t); du[2] = u[1] - u[2]; nothing)
-dae(du, u, p, t) = du .- linear(u, p, t)
-struct MockNegligibleJacCache{JT}
-    J::JT
-end
-NonlinearSolveBase.reused_jacobian(c::MockNegligibleJacCache, u) = c.J
-
-struct MockNegligibleNLCache{U, F, JC, DC}
-    u::U
-    fu::F
-    jac_cache::JC
-    descent_cache::DC
-end
-NonlinearSolveBase.get_u(c::MockNegligibleNLCache) = c.u
-NonlinearSolveBase.get_fu(c::MockNegligibleNLCache) = c.fu
-NonlinearSolveBase.refresh_residual!(::MockNegligibleNLCache) = nothing
-
-function mock_stall_solver(nl, integ, mock_inner)
-    (; cache) = nl
-    mock_cache = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
-        cache.ustep, cache.tstep, cache.k, cache.atmp, cache.invγdt, cache.prob, mock_inner,
-        nothing, nothing, nothing, nothing, nothing, cache.weight, cache.dz,
-        nothing, cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
-    )
-    return OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
-        nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α, nl.alg, nl.κ, nl.fast_convergence_cutoff,
-        nl.ηold, 1, nl.maxiters, nl.status, mock_cache
-    )
-end
 @testset "newton_step_negligible rejects wrapped GPU and sparse Jacobians" begin
     integ = init(
         ODEProblem((du, u, p, t) -> (du .= -50 .* u; nothing), [1.0, 2.0], (0.0, 1.0)),
@@ -695,4 +650,85 @@ end
     @test sol_b.retcode == ReturnCode.Success
     @test sol_b.t[end] == 1.0
     @test sol_b.u[end] ≈ 2.0
+end
+
+@testset "Coupled no-root along diagonal direction and Krylov/Diagonal diagnostics" begin
+    using LinearSolve: KrylovJL_GMRES, DiagonalFactorization
+    using NonlinearSolve: TrustRegionDogleg
+    function no_common_root(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(4 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    no_common_root!(du, u, p, t) = (du .= no_common_root(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(iip ? no_common_root! : no_common_root, [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    n = 64
+    J_tri = diagm(-1 => ones(n - 1), 0 => fill(-50.0, n), 1 => ones(n - 1))
+    f_k!(du, u, p, t) = (mul!(du, p, u); du .+= sin(t); nothing)
+    j_k!(jac, u, p, t) = (copyto!(jac, p); nothing)
+    prob_k = ODEProblem(
+        ODEFunction(f_k!; jac = j_k!, jac_prototype = copy(J_tri)), ones(n), (0.0, 0.1), J_tri
+    )
+    inner_k = TrustRegion(;
+        concrete_jac = true, linsolve = KrylovJL_GMRES(), initial_trust_radius = 1.0e-30
+    )
+    integ_k = init(
+        prob_k, ImplicitEuler(; nlsolve = NonlinearSolveAlg(inner_k; max_iter = 2));
+        dt = 0.1, adaptive = false,
+    )
+    nl_k = integ_k.cache.nlsolver
+    nl_k.tmp .= integ_k.uprev
+    @test !newton_step_negligible(nl_k, integ_k)
+
+    prob_d = ODEProblem(
+        ODEFunction(f_k!; jac = j_k!, jac_prototype = Diagonal(fill(-50.0, n))),
+        ones(n), (0.0, 0.1), Diagonal(fill(-50.0, n)),
+    )
+    inner_d = TrustRegionDogleg(;
+        concrete_jac = true, linsolve = DiagonalFactorization(), initial_trust_radius = 1.0e-30
+    )
+    integ_d = init(
+        prob_d, ImplicitEuler(; nlsolve = NonlinearSolveAlg(inner_d; max_iter = 2));
+        dt = 0.1, adaptive = false,
+    )
+    nl_d = integ_d.cache.nlsolver
+    nl_d.tmp .= integ_d.uprev
+    OrdinaryDiffEqNonlinearSolve.nlsolve!(nl_d, integ_d, integ_d.cache)
+    nl_d.z .= 0
+    b_d = @allocated OrdinaryDiffEqNonlinearSolve.nlsolve!(nl_d, integ_d, integ_d.cache)
+    @test b_d < 10_000
+end
+
+@testset "Uncoupled sub-ULP non-root is rejected across probe rounds" begin
+    function subulp_nonroot(u, p, t)
+        x = (u[1] - 1.0) * 2.0^50
+        y = (u[2] - 1.0) * 2.0^50
+        return t .* ((u .- 1.0) .+ [0.5 + x, 0.01 + 0.005 * tanh(400 * y)])
+    end
+    subulp_nonroot!(du, u, p, t) = (du .= subulp_nonroot(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(
+            iip ? subulp_nonroot! : subulp_nonroot, [1.0, 1.0], (0.0, 1.0)
+        )
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 2,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
 end
