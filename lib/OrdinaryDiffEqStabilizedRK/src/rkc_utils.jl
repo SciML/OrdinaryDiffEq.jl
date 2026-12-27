@@ -4,19 +4,23 @@ const RKCAlgs = Union{RKC, TSRKC2, TSRKC3, ESERK4, ESERK5, SERK2, ROCK2, ROCK4, 
 
 function maxeig!(integrator, cache::OrdinaryDiffEqConstantCache)
     isfirst = integrator.iter == 1 || integrator.derivative_discontinuity
-    (; t, dt, uprev, u, f, p, fsalfirst) = integrator
+    (; t, uprev, f, p, fsalfirst) = integrator
+    timeunit = oneunit(t)
     maxiter = (integrator.alg isa Union{ESERK4, ESERK5, SERK2}) ? 100 : 50
 
     T = typeof(integrator.eigen_est)
     safe = (integrator.alg isa RKCAlgs) ? one(T) : T(1.2)
+    # Apply the time unit before taking norms, which may strip units.
+    has_time_units = typeof(timeunit) !== typeof(one(t))
     # Initial guess for eigenvector `z`
     if isfirst
-        if integrator.alg isa RKCAlgs
-            z = fsalfirst
-        else
-            fz = fsalfirst
-            z = f(fz, p, t)
+        z = has_time_units ? oftype(uprev, timeunit * fsalfirst) : fsalfirst
+        if !(integrator.alg isa RKCAlgs)
+            z = f(z, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+            if has_time_units
+                z = oftype(uprev, timeunit * z)
+            end
         end
     else
         z = cache.zprev
@@ -24,9 +28,10 @@ function maxeig!(integrator, cache::OrdinaryDiffEqConstantCache)
     # Perturbation
     u_norm = integrator.opts.internalnorm(uprev, t)
     z_norm = integrator.opts.internalnorm(z, t)
-    pert = eps(u_norm)
-    sqrt_pert = sqrt(pert)
+    stateunit = oneunit(u_norm)
     is_u_zero = u_norm == zero(u_norm)
+    pert = eps(is_u_zero ? one(u_norm) : u_norm / stateunit)
+    sqrt_pert = sqrt(pert)
     is_z_zero = z_norm == zero(z_norm)
     # Normalize `z` such that z-u lie in a circle
     if (!is_u_zero && !is_z_zero)
@@ -35,21 +40,24 @@ function maxeig!(integrator, cache::OrdinaryDiffEqConstantCache)
         z = uprev + quot * z
     elseif !is_u_zero
         dz_u = u_norm * sqrt_pert
-        z = uprev + uprev * dz_u
+        z = uprev + uprev * sqrt_pert
     elseif !is_z_zero
-        dz_u = pert
+        dz_u = pert * stateunit
         quot = dz_u / z_norm
-        z *= quot
+        z = quot * z
     else
-        dz_u = pert
-        z = dz_u * one.(z)
+        z = pert * oneunit.(uprev)
+        dz_u = pert * stateunit
     end # endif
-    # Start power iteration
+    # Store the spectral radius as a number per integration time unit.
     integrator.eigen_est = 0
     for iter in 1:maxiter
         fz = f(z, p, t)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         tmp = fz - fsalfirst
+        if has_time_units
+            tmp = oftype(uprev, timeunit * tmp)
+        end
         Δ = integrator.opts.internalnorm(tmp, t)
         eig_prev = integrator.eigen_est
         integrator.eigen_est = Δ / dz_u * safe
@@ -57,7 +65,7 @@ function maxeig!(integrator, cache::OrdinaryDiffEqConstantCache)
         if integrator.alg isa RKCAlgs # To match the constants given in the paper
             if iter >= 2 &&
                     abs(eig_prev - integrator.eigen_est) <
-                    max(integrator.eigen_est, inv(abs(integrator.opts.dtmax))) * T(0.01)
+                    max(integrator.eigen_est, inv(abs(integrator.opts.dtmax / timeunit))) * T(0.01)
                 integrator.eigen_est *= T(1.2)
                 # Store the eigenvector
                 cache.zprev = z - uprev
@@ -93,19 +101,21 @@ end
 
 function maxeig!(integrator, cache::OrdinaryDiffEqMutableCache)
     isfirst = integrator.iter == 1 || integrator.derivative_discontinuity
-    (; t, dt, uprev, u, f, p, fsalfirst) = integrator
-    fz, z, atmp = cache.k, cache.tmp, cache.atmp
+    (; t, uprev, f, p, fsalfirst) = integrator
+    timeunit = oneunit(t)
+    fz, z = cache.k, cache.tmp
+    # Reuse a stage buffer for the rate difference scaled to state units.
+    δ = hasproperty(cache, :gprev) ? cache.gprev : cache.uᵢ₋₁
     ccache = cache.constantcache
     maxiter = (integrator.alg isa Union{ESERK4, ESERK5, SERK2}) ? 100 : 50
     T = typeof(integrator.eigen_est)
     safe = (integrator.alg isa RKCAlgs) ? one(T) : T(1.2)
     # Initial guess for eigenvector `z`
     if isfirst
-        if integrator.alg isa RKCAlgs
-            @.. z = fsalfirst
-        else
-            @.. fz = fsalfirst
-            f(z, fz, p, t)
+        @.. z = timeunit * fsalfirst
+        if !(integrator.alg isa RKCAlgs)
+            f(fz, z, p, t)
+            @.. z = timeunit * fz
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         end
     else
@@ -114,9 +124,10 @@ function maxeig!(integrator, cache::OrdinaryDiffEqMutableCache)
     # Perturbation
     u_norm = integrator.opts.internalnorm(uprev, t)
     z_norm = integrator.opts.internalnorm(z, t)
-    pert = eps(u_norm)
-    sqrt_pert = sqrt(pert)
+    stateunit = oneunit(u_norm)
     is_u_zero = u_norm == zero(u_norm)
+    pert = eps(is_u_zero ? one(u_norm) : u_norm / stateunit)
+    sqrt_pert = sqrt(pert)
     is_z_zero = z_norm == zero(z_norm)
     # Normalize `z` such that z-u lie in a circle
     if (!is_u_zero && !is_z_zero)
@@ -125,29 +136,29 @@ function maxeig!(integrator, cache::OrdinaryDiffEqMutableCache)
         @..  z = uprev + quot * z
     elseif !is_u_zero
         dz_u = u_norm * sqrt_pert
-        @..  z = uprev + uprev * dz_u
+        @..  z = uprev + uprev * sqrt_pert
     elseif !is_z_zero
-        dz_u = pert
+        dz_u = pert * stateunit
         quot = dz_u / z_norm
         @..  z *= quot
     else
-        dz_u = pert
-        @..  z = dz_u * one(eltype(z))
+        @.. z = pert * oneunit(eltype(z))
+        dz_u = pert * stateunit
     end # endif
-    # Start power iteration
+    # Store the spectral radius as a number per integration time unit.
     integrator.eigen_est = 0
     for iter in 1:maxiter
         f(fz, z, p, t)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        @..  atmp = fz - fsalfirst
-        Δ = integrator.opts.internalnorm(atmp, t)
+        @.. δ = timeunit * (fz - fsalfirst)
+        Δ = integrator.opts.internalnorm(δ, t)
         eig_prev = integrator.eigen_est
         integrator.eigen_est = Δ / dz_u * safe
         # Convergence
         if integrator.alg isa RKCAlgs # To match the constants given in the paper
             if iter >= 2 &&
                     abs(eig_prev - integrator.eigen_est) <
-                    max(integrator.eigen_est, inv(abs(integrator.opts.dtmax))) * T(0.01)
+                    max(integrator.eigen_est, inv(abs(integrator.opts.dtmax / timeunit))) * T(0.01)
                 integrator.eigen_est *= T(1.2)
                 # Store the eigenvector
                 @..  ccache.zprev = z - uprev
@@ -164,7 +175,7 @@ function maxeig!(integrator, cache::OrdinaryDiffEqMutableCache)
         # Next `z`
         if Δ != zero(Δ)
             quot = dz_u / Δ
-            @..  z = uprev + quot * atmp
+            @..  z = uprev + quot * δ
         else
             # An arbitrary change on `z`
             nind = length(uprev)
@@ -279,4 +290,10 @@ function choosedeg_SERK!(integrator, cache::T) where {T}
         cache.internal_deg = cache.mdeg ÷ 10
     end
     return nothing
+end
+
+# The internal norm can strip units, so apply it to the time coefficient.
+function signed_time_norm(c, t, internalnorm)
+    timeunit = oneunit(c)
+    return value(sign(c)) * internalnorm(c / timeunit, t) * timeunit
 end

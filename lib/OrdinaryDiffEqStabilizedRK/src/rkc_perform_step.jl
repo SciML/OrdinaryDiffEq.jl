@@ -20,7 +20,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt((T(1.5) + abs(dt) * integrator.eigen_est) / T(0.811))) + 1
+    mdeg = floor(Int, sqrt((T(1.5) + abs(dt / oneunit(dt)) * integrator.eigen_est) / T(0.811))) + 1
     mdeg = min(max(mdeg, cache.min_stage), cache.max_stage)
     cache.mdeg = max(mdeg, 3) - 2
     choosedeg!(cache)
@@ -103,7 +103,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt((T(1.5) + abs(dt) * integrator.eigen_est) / T(0.811))) + 1
+    mdeg = floor(Int, sqrt((T(1.5) + abs(dt / oneunit(dt)) * integrator.eigen_est) / T(0.811))) + 1
     mdeg = min(max(mdeg, ccache.min_stage), ccache.max_stage)
     ccache.mdeg = max(mdeg, 3) - 2
     choosedeg!(cache)
@@ -145,7 +145,7 @@ end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     @.. broadcast = false g1 = g0 + δt₁ * k
     @.. broadcast = false e = -δt₂ * k
-    c = value(sign(δt₁)) * integrator.opts.internalnorm(δt₁, t)
+    c = signed_time_norm(δt₁, t, integrator.opts.internalnorm)
     tᵢ₋₁ += c
     stage_limiter!(g1, integrator, p, tᵢ₋₁)
     f(k, g1, p, tᵢ₋₁)
@@ -191,7 +191,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt((3 + abs(dt) * integrator.eigen_est) / T(0.353))) + 1
+    mdeg = floor(Int, sqrt((3 + abs(dt / oneunit(dt)) * integrator.eigen_est) / T(0.353))) + 1
     mdeg = min(max(mdeg, cache.min_stage), cache.max_stage)
     cache.mdeg = max(mdeg, 5) - 4
     choosedeg!(cache)
@@ -254,7 +254,7 @@ end
 
     # Stage-2
     c₂ = a₂₁
-    _c₂ = value(sign(c₂)) * integrator.opts.internalnorm(c₂, t)
+    _c₂ = signed_time_norm(c₂, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₂
     uᵢ₋₁ = f(uᵢ₋₁, p, tᵢ₋₂)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -267,7 +267,7 @@ end
 
     # Stage-3
     c₃ = a₃₁ + a₃₂
-    _c₃ = value(sign(c₃)) * integrator.opts.internalnorm(c₃, t)
+    _c₃ = signed_time_norm(c₃, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₃
     uᵢ₋₂ = f(uᵢ₋₂, p, tᵢ₋₂)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -279,7 +279,7 @@ end
 
     #Stage-4
     c₄ = a₄₁ + a₄₂ + a₄₃
-    _c₄ = value(sign(c₄)) * integrator.opts.internalnorm(c₄, t)
+    _c₄ = signed_time_norm(c₄, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₄
     uᵢ₋₃ = f(uᵢ₋₃, p, tᵢ₋₂)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -331,7 +331,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt((3 + abs(dt) * integrator.eigen_est) / T(0.353))) + 1
+    mdeg = floor(Int, sqrt((3 + abs(dt / oneunit(dt)) * integrator.eigen_est) / T(0.353))) + 1
     mdeg = min(max(mdeg, ccache.min_stage), ccache.max_stage)
     ccache.mdeg = max(mdeg, 5) - 4
     choosedeg!(cache)
@@ -399,7 +399,7 @@ end
 
     # Stage-2
     c₂ = a₂₁
-    _c₂ = value(sign(c₂)) * integrator.opts.internalnorm(c₂, t)
+    _c₂ = signed_time_norm(c₂, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₂
     stage_limiter!(Y2, integrator, p, tᵢ₋₂)
     f(k, Y2, p, tᵢ₋₂)
@@ -413,7 +413,7 @@ end
 
     # Stage-3
     c₃ = a₃₁ + a₃₂
-    _c₃ = value(sign(c₃)) * integrator.opts.internalnorm(c₃, t)
+    _c₃ = signed_time_norm(c₃, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₃
     stage_limiter!(Y3, integrator, p, tᵢ₋₂)
     f(k, Y3, p, tᵢ₋₂)
@@ -426,7 +426,7 @@ end
 
     #Stage-4
     c₄ = a₄₁ + a₄₂ + a₄₃
-    _c₄ = value(sign(c₄)) * integrator.opts.internalnorm(c₄, t)
+    _c₄ = signed_time_norm(c₄, t, integrator.opts.internalnorm)
     tᵢ₋₂ = tᵢ₋₁ + _c₄
     stage_limiter!(Y4, integrator, p, tᵢ₋₂)
     f(k, Y4, p, tᵢ₋₂)
@@ -477,7 +477,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt(T(1.54) * abs(dt) * integrator.eigen_est + T(1))) + 1
+    mdeg = floor(Int, sqrt(T(1.54) * abs(dt / oneunit(dt)) * integrator.eigen_est + T(1))) + 1
 
     w0m1 = (T(2) / 13) / (mdeg^2)
     w0 = T(1) + w0m1
@@ -564,7 +564,7 @@ end
     maybe_maxeig!(integrator, cache, alg)
     T = typeof(one(t))
     # The number of degree for Chebyshev polynomial
-    mdeg = floor(Int, sqrt(T(1.54) * abs(dt) * integrator.eigen_est + T(1))) + 1
+    mdeg = floor(Int, sqrt(T(1.54) * abs(dt / oneunit(dt)) * integrator.eigen_est + T(1))) + 1
 
     w0m1 = (T(2) / 13) / (mdeg^2)
     w0 = T(1) + w0m1
@@ -663,7 +663,7 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est)) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est)) + 1)
     mdeg = (mdeg > 4000) ? 4000 : mdeg
     cache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -747,7 +747,7 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est)) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est)) + 1)
     mdeg = (mdeg > 4000) ? 4000 : mdeg
     ccache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -835,7 +835,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     T = typeof(one(t))
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est / T(0.98))) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est / T(0.98))) + 1)
     mdeg = (mdeg > 2000) ? 2000 : mdeg
     cache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -918,7 +918,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     T = typeof(one(t))
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est / T(0.98))) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est / T(0.98))) + 1)
     mdeg = (mdeg > 2000) ? 2000 : mdeg
     ccache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -1005,7 +1005,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     T = typeof(one(t))
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est / T(0.8))) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est / T(0.8))) + 1)
     mdeg = (mdeg > 250) ? 250 : mdeg
     cache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -1074,7 +1074,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
     T = typeof(one(t))
 
-    mdeg = Int(floor(sqrt(abs(dt) * integrator.eigen_est / T(0.8))) + 1)
+    mdeg = Int(floor(sqrt(abs(dt / oneunit(dt)) * integrator.eigen_est / T(0.8))) + 1)
     mdeg = (mdeg > 250) ? 250 : mdeg
     ccache.mdeg = mdeg
     choosedeg_SERK!(integrator, cache)
@@ -1151,7 +1151,7 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
-    mdeg = floor(Int, sqrt(T(1) + T(0.759782816506459) * abs(dt) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (q - T(0.598626091572911)))))) + 1
+    mdeg = floor(Int, sqrt(T(1) + T(0.759782816506459) * abs(dt / oneunit(dt)) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (q - T(0.598626091572911)))))) + 1
     tsw0 = cache.tsw0
     acoshtsw0 = cache.acoshtsw0
     sinhacoshtsw0 = cache.sinhacoshtsw0
@@ -1236,7 +1236,7 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
-    mdeg = floor(Int, sqrt(T(1) + T(0.759782816506459) * abs(dt) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (q - T(0.598626091572911)))))) + 1
+    mdeg = floor(Int, sqrt(T(1) + T(0.759782816506459) * abs(dt / oneunit(dt)) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (q - T(0.598626091572911)))))) + 1
     tsw0 = constantcache.tsw0
     acoshtsw0 = constantcache.acoshtsw0
     sinhacoshtsw0 = constantcache.sinhacoshtsw0
@@ -1334,7 +1334,7 @@ end
     dtsw0 = zero(T)
     d2tsw0 = zero(T)
     if (rkcstep)
-        mdeg = floor(Int, sqrt(T(1.54) * abs(dt) * integrator.eigen_est + T(1))) + 1
+        mdeg = floor(Int, sqrt(T(1.54) * abs(dt / oneunit(dt)) * integrator.eigen_est + T(1))) + 1
         w0m1 = (T(2) / 13) / (mdeg^2)
         w0 = one(T) + w0m1
         w0sqm1 = w0m1 * (w0m1 + T(2))
@@ -1345,7 +1345,7 @@ end
         b = b1
         b2 = b1
     else
-        mdeg = floor(Int, sqrt(T(4) + T(1.267029788142009) * abs(dt) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (T(0.44256220745562963) + q))))) + 1
+        mdeg = floor(Int, sqrt(T(4) + T(1.267029788142009) * abs(dt / oneunit(dt)) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (T(0.44256220745562963) + q))))) + 1
         mdeg2 = mdeg^2
         tsw0 = cache.tsw0
         acoshtsw0 = cache.acoshtsw0
@@ -1473,7 +1473,7 @@ end
     dtsw0 = zero(T)
     d2tsw0 = zero(T)
     if (rkcstep)
-        mdeg = floor(Int, sqrt(T(1.54) * abs(dt) * integrator.eigen_est + T(1))) + 1
+        mdeg = floor(Int, sqrt(T(1.54) * abs(dt / oneunit(dt)) * integrator.eigen_est + T(1))) + 1
         w0m1 = (T(2) / 13) / (mdeg^2)
         w0 = one(T) + w0m1
         w0sqm1 = w0m1 * (w0m1 + T(2))
@@ -1484,7 +1484,7 @@ end
         b = b1
         b2 = b1
     else
-        mdeg = floor(Int, sqrt(T(4) + T(1.267029788142009) * abs(dt) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (T(0.44256220745562963) + q))))) + 1
+        mdeg = floor(Int, sqrt(T(4) + T(1.267029788142009) * abs(dt / oneunit(dt)) * integrator.eigen_est * (onemq + sqrt(T(1) + q * (T(0.44256220745562963) + q))))) + 1
         mdeg2 = mdeg^2
         tsw0 = constantcache.tsw0
         acoshtsw0 = constantcache.acoshtsw0
@@ -1612,7 +1612,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     # choose s from the eigenvalue estimate; min/max_stage are odd from RKL1(; ...) constructor
-    s = ceil(Int, (sqrt(1 + 4 * abs(dt) * integrator.eigen_est) - 1) / 2)
+    s = ceil(Int, (sqrt(1 + 4 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 1) / 2)
     s = max(s, cache.min_stage)
     s = isodd(s) ? s : s + 1
     s = min(s, cache.max_stage)
@@ -1669,7 +1669,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     # choose s from the eigenvalue estimate based on the RKL1 stability bound
-    s = ceil(Int, (sqrt(1 + 4 * abs(dt) * integrator.eigen_est) - 1) / 2)
+    s = ceil(Int, (sqrt(1 + 4 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 1) / 2)
     s = max(s, ccache.min_stage)
     s = isodd(s) ? s : s + 1
     s = min(s, ccache.max_stage)
@@ -1750,7 +1750,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     # choose s from the eigenvalue estimate from the RKL2 stability bound
-    s = ceil(Int, (sqrt(9 + 8 * abs(dt) * integrator.eigen_est) - 1) / 2)
+    s = ceil(Int, (sqrt(9 + 8 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 1) / 2)
     s = max(s, cache.min_stage)
     s = isodd(s) ? s : s + 1
     s = min(s, cache.max_stage)
@@ -1824,7 +1824,7 @@ end
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
-    s = ceil(Int, (sqrt(9 + 8 * abs(dt) * integrator.eigen_est) - 1) / 2)
+    s = ceil(Int, (sqrt(9 + 8 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 1) / 2)
     s = max(s, ccache.min_stage)
     s = isodd(s) ? s : s + 1
     s = min(s, ccache.max_stage)
@@ -1915,7 +1915,7 @@ end
 
     # stability bound for RKG1 is dt*λ ≤ s(s+3)/4
     # solving s² + 3s - 4*dt*λ ≥ 0 → s ≥ (-3 + sqrt(9 + 16*dt*λ))/2
-    s = ceil(Int, (sqrt(9 + 16 * abs(dt) * integrator.eigen_est) - 3) / 2)
+    s = ceil(Int, (sqrt(9 + 16 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 3) / 2)
     s = max(s, cache.min_stage)
     s = min(s, cache.max_stage)
     cache.mdeg = s
@@ -1983,7 +1983,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     # choose s from the eigenvalue estimate from the RKG1 stability bound
-    s = ceil(Int, (sqrt(9 + 16 * abs(dt) * integrator.eigen_est) - 3) / 2)
+    s = ceil(Int, (sqrt(9 + 16 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 3) / 2)
     s = max(s, ccache.min_stage)
     s = min(s, ccache.max_stage)
     ccache.mdeg = s
@@ -2069,7 +2069,7 @@ end
 
     # stability bound for RKG2 is dt*λ ≤ (s+4)(s-1)/6
     # Solve: s² + 3s - (4 + 6*dt*λ) ≥ 0 → s ≥ (-3 + sqrt(25 + 24*dt*λ))/2
-    s = ceil(Int, (sqrt(25 + 24 * abs(dt) * integrator.eigen_est) - 3) / 2)
+    s = ceil(Int, (sqrt(25 + 24 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 3) / 2)
     s = max(s, cache.min_stage)
     s = min(s, cache.max_stage)
     cache.mdeg = s
@@ -2142,7 +2142,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     # choose s from the eigenvalue estimate from the RKG2 stability bound
-    s = ceil(Int, (sqrt(25 + 24 * abs(dt) * integrator.eigen_est) - 3) / 2)
+    s = ceil(Int, (sqrt(25 + 24 * abs(dt / oneunit(dt)) * integrator.eigen_est) - 3) / 2)
     s = max(s, ccache.min_stage)
     s = min(s, ccache.max_stage)
     ccache.mdeg = s
@@ -2232,7 +2232,7 @@ end
 
     # selects stage count from eigenvalue estimate
     T = typeof(one(t))
-    mdeg = max(3, ceil(Int, T(-0.8306782178712795) + T(1.8547887825836553) * (abs(dt) * integrator.eigen_est)^T(0.533871357807877)))
+    mdeg = max(3, ceil(Int, T(-0.8306782178712795) + T(1.8547887825836553) * (abs(dt / oneunit(dt)) * integrator.eigen_est)^T(0.533871357807877)))
     mdeg = min(max(mdeg, cache.min_stage), cache.max_stage)
 
     # solves the equaton for w0, the parameter used to shift the Chebyshev polynomial to be monotone, using bisection on α = acosh(w0)
@@ -2327,7 +2327,7 @@ end
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
 
     T = typeof(one(t))
-    mdeg = max(3, ceil(Int, T(-0.8306782178712795) + T(1.8547887825836553) * (abs(dt) * integrator.eigen_est)^T(0.533871357807877)))
+    mdeg = max(3, ceil(Int, T(-0.8306782178712795) + T(1.8547887825836553) * (abs(dt / oneunit(dt)) * integrator.eigen_est)^T(0.533871357807877)))
     mdeg = min(max(mdeg, ccache.min_stage), ccache.max_stage)
 
     if mdeg != ccache.mdeg
