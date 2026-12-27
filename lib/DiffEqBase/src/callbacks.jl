@@ -601,11 +601,14 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
     # no window to search
     (isdiscrete(integrator.alg) || callback.rootfind == SciMLBase.NoRootFind) &&
         return right_t, integrator.t
+    sample = Base.invokelatest(
+        nudge_window_sample, integrator, callback, conditions_tprev, right_t
+    )::Union{Nothing, typeof(right_t)}
+    return sample === nothing ? (right_t, integrator.t) : (sample, right_t)
+end
+
+function nudge_window_sample(integrator, callback, conditions_tprev, right_t)
     right_sign = nudge_sign(integrator, callback, right_t)
-    # The condition can cross zero again before `right_t` (e.g. a short excursion right
-    # after the event). Sample closer to `tprev` until the condition is back near the root.
-    # A flip seen at one sample only can be rounding noise, so it must hold at twice the
-    # offset or, when that lies past the excursion, at half of it.
     tol = abs(integrator.last_event_error) + callback.abstol
     offset = integrator.dt * callback.repeat_nudge
     while true
@@ -619,39 +622,31 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
                 confirm_t = integrator.tprev + factor * offset
                 nudge_crossed(
                     integrator, callback, confirm_t, right_sign, tol, conditions_tprev, crossed
-                ) == crossed && return t, right_t
+                ) == crossed && return t
             end
         end
     end
-    return right_t, integrator.t
+    return nothing
 end
 
-# Window samples only pick discrete times. `invokelatest` keeps Enzyme from
-# applying FunctionWrappersWrappers' untyped primal-only rule to those calls.
-nudge_condition(integrator, callback, t) =
-    Base.invokelatest(get_condition, integrator, callback, t)
-
-nudge_sign(integrator, callback::ContinuousCallback, t) = sign(nudge_condition(integrator, callback, t))
+nudge_sign(integrator, callback::ContinuousCallback, t) = sign(get_condition(integrator, callback, t))
 
 function nudge_sign(integrator, callback::VectorContinuousCallback, t)
     right_sign = @view(integrator.callback_cache.next_sign[1:(callback.len)])
-    right_sign .= sign.(nudge_condition(integrator, callback, t))
+    right_sign .= sign.(get_condition(integrator, callback, t))
     return right_sign
 end
 
-# `nothing` when back near the root, otherwise the index of the first component whose sign
-# differs from `right_sign` (`0` if none does). A nonzero `only` restricts the check to that component.
 function nudge_crossed(integrator, callback::ContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0)
-    condition = nudge_condition(integrator, callback, t)
+    condition = get_condition(integrator, callback, t)
     abs(condition) <= tol && return nothing
     return Int(sign(condition) != right_sign)
 end
 
-# Only the components that fired last step and sat on their root at `tprev` are checked
 function nudge_crossed(
         integrator, callback::VectorContinuousCallback, t, right_sign, tol, conditions_tprev, only = 0
     )
-    condition = nudge_condition(integrator, callback, t)
+    condition = get_condition(integrator, callback, t)
     near_root = true
     for idx in 1:callback.len
         (only == 0 || idx == only) || continue
