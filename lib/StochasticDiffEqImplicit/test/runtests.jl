@@ -104,6 +104,22 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Out-of-place static one-column diffusion" begin
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using StaticArrays: SA
+        using StochasticDiffEqImplicit
+        using Test
+
+        f(u, p, t) = SA[p[1] - p[2] * u[1]]
+        g(u, p, t) = SA[sqrt(p[1]);;]
+        @testset "$(typeof(u0))" for u0 in ([10.0], SA[9.0])
+            prob = SDEProblem(f, g, u0, (0.0, 10.0), [5.0, 0.5]; noise_rate_prototype = zeros(1, 1))
+            sol = solve(prob, ImplicitEM(); seed = 7)
+            @test successful_retcode(sol)
+            @test sol.t[end] == 10.0
+        end
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia

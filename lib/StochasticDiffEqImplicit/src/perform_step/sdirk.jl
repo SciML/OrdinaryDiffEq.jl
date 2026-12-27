@@ -40,7 +40,20 @@
 
     ggprime = nothing
     mil_correction = nothing
-    if cache isa ImplicitRKMilConstantCache || integrator.opts.adaptive == true
+    if integrator.opts.adaptive && !diagonal_noise && L isa AbstractMatrix
+        # As in the in-place methods, estimate the noise error in state space
+        # using the diffusion norm. The EM/Heun update uses the noise increment above.
+        g_sized = norm(L, 2)
+        if cache isa ImplicitEMConstantCache
+            utilde = @.. uprev + dt * ftmp + integrator.sqdt * g_sized
+            dW_squared = dW .^ 2 .- abs(dt)
+        else
+            utilde = @.. uprev + integrator.sqdt * g_sized
+            dW_squared = dW .^ 2
+        end
+        g_change = norm(integrator.f.g(utilde, p, t), 2) - g_sized
+        mil_correction = g_change * integrator.opts.internalnorm(dW_squared, t) / (2integrator.sqdt)
+    elseif cache isa ImplicitRKMilConstantCache || integrator.opts.adaptive
         if SciMLBase.alg_interpretation(alg) == SciMLBase.AlgorithmInterpretation.Ito ||
                 cache isa ImplicitEMConstantCache
             K = @.. uprev + dt * ftmp

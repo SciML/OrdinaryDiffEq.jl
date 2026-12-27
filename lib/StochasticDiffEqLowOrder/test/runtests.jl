@@ -166,6 +166,24 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test all(isfinite, sol_sa_fixed.u[end])
         @test all(isfinite, sol_sa_adapt.u[end])
     end
+
+    @time @safetestset "RKMilCommute with out-of-place static one-column diffusion" begin
+        using DiffEqNoiseProcess: NoiseGrid
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using StaticArrays: SA
+        using StochasticDiffEqLowOrder
+        using Test
+
+        f(u, p, t) = SA[0.0]
+        g(u, p, t) = SA[2.0;;]
+        # The same Wiener increment drives the diffusion at every step size.
+        noise = NoiseGrid([0.0, 1.0], [[0.0], [0.25]])
+        prob = SDEProblem(f, g, [1.0], (0.0, 1.0); noise, noise_rate_prototype = zeros(1, 1))
+        sol = solve(prob, RKMilCommute())
+        @test successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) ≈ 1.5
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
