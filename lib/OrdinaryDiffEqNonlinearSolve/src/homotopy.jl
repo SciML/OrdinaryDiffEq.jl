@@ -38,7 +38,7 @@ end
 
 function homotopy_oopodenlf(z, p, λ)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, nf = p
-    iszero(invγdt) && return ode_placeholder(tmp, tstep, λ * dt, f, z)
+    iszero(invγdt) && return ode_placeholder(tmp, tstep, λ * dt, f.mass_matrix, z)
     nf[] += 1
     return _compute_homotopy_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, λ, f, z)[1]
 end

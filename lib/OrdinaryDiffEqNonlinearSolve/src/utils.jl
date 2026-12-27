@@ -576,10 +576,11 @@ function daenlf(resid, z, p)
 end
 
 function odenlf(ztmp, z, p)
-    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f = p
+    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix = p
     iszero(invγdt) && return copyto!(ztmp, z)
+
     return _compute_rhs!(
-        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z
+        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z, mass_matrix
     )[1]
 end
 
@@ -985,7 +986,10 @@ function build_nlsolver(
                 nlp_params = if isdae
                     (tmp, ustep, α, tstep, k, invγdt, p, uprev, f)
                 else
-                    (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, f)
+                    (
+                        tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, nf,
+                        get_mass_matrix(f),
+                    )
                 end
                 if use_w_reuse
                     NonlinearProblem(
@@ -1120,8 +1124,7 @@ end
 
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
 # that type and the operations of `_compute_rhs` give the type of the residual.
-function ode_placeholder(tmp, tstep, dt, f, z)
-    mass_matrix = f.mass_matrix
+function ode_placeholder(tmp, tstep, dt, mass_matrix, z)
     Mz = mass_matrix === I ? z : zero(mass_matrix * z) + z
     return dt * zero(tmp / oneunit(tstep)) - Mz
 end
@@ -1140,9 +1143,11 @@ function oopdaenlf(z, p)
 end
 
 function oopodenlf(z, p)
-    tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
-    iszero(invγdt) && return ode_placeholder(tmp, tstep, dt, f, z) * oneunit(invγdt)
-    return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
+    tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix = p
+    iszero(invγdt) && return ode_placeholder(tmp, tstep, dt, mass_matrix, z) * oneunit(invγdt)
+    return _compute_rhs(
+        tmp, γ, α, tstep, invγdt, method, _p, dt, f, z, mass_matrix
+    )[1]
 end
 
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
@@ -1240,7 +1245,7 @@ function build_nlsolver(
             nlp_params = if isdae
                 (tmp, α, tstep, invγdt, p, uprev, f)
             else
-                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f)
+                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, nf, get_mass_matrix(f))
             end
             inner_alg = _nlalg_with_linsolve(nlalg.alg, alg.linsolve)
             prob = NonlinearProblem(
