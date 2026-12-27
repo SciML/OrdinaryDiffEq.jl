@@ -16,7 +16,7 @@ import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 
 import OrdinaryDiffEqDifferentiation: dolinsolve, update_W!
 import OrdinaryDiffEqNonlinearSolve: NLNewton, nlsolve!, build_nlsolver,
-    markfirststage!, du_alias_or_new
+    markfirststage!, du_alias_or_new, update_linsolve_W!
 
 using OrdinaryDiffEqStabilizedRK: ESERK4, ESERK5, SERK2
 

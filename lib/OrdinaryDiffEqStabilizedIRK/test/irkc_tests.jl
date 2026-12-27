@@ -92,3 +92,19 @@ end
     # `NonlinearSolveAlg` counts `f2` twice in the stages of a split problem.
     nlsolve isa NLNewton && @test sols[1].u[end] ≈ exact rtol = 1.0e-2
 end
+
+
+@testset "IRKC with MatrixOperator f1, $(nameof(typeof(nlsolve)))" for nlsolve in
+    (NLNewton(), NonlinearSolveAlg())
+
+    D = [-2.0 0.5; 0.5 -3.0]
+    f2!(du, u, p, t) = (du .= -0.1 .* u; nothing)
+    prob = SplitODEProblem(
+        ODEFunction(SciMLBase.SciMLOperators.MatrixOperator(D)), f2!, [1.0, 2.0], (0.0, 1.0)
+    )
+    Random.seed!(1)
+    sol = solve(prob, IRKC(; nlsolve); reltol = 1.0e-5, abstol = 1.0e-5)
+    @test successful_retcode(sol)
+    # `NonlinearSolveAlg` counts `f2` twice in split problems until that fix merges.
+    nlsolve isa NLNewton && @test sol.u[end] ≈ exp(D - 0.1I) * [1.0, 2.0] rtol = 1.0e-1
+end

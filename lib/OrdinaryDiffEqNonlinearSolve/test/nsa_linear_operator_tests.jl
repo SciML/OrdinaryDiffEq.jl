@@ -74,6 +74,8 @@ end
     prob = ODEProblem(ODEFunction(op), ones(40), (0.0, 1.0))
     alg = ImplicitEuler(; linsolve = LHLFactorization(), nlsolve)
     integrator = init(prob, alg; dt = 0.1, adaptive = false)
+    # Two steps move past `do_newJW`'s `iter <= 1` initial Jacobian refresh.
+    step!(integrator)
     step!(integrator)
     nlsolver = integrator.cache.nlsolver
     (; W) = nlsolver.cache
@@ -200,4 +202,23 @@ end
     @test_throws ArgumentError solve(
         ODEProblem(f!, ones(2), (0.0, 1.0)), FBDF(; linsolve = gmres, nlsolve)
     )
+end
+
+
+@testset "constant MatrixOperator refreshes LHLFactorization after reinit!" begin
+    A = [i == j ? -2.0 : 0.5 / (1 + abs(i - j))^2 for i in 1:20, j in 1:20]
+    op = MatrixOperator(copy(A))
+    prob = ODEProblem(ODEFunction(op), ones(20), (0.0, 1.0))
+    alg = ImplicitEuler(linsolve = LHLFactorization(), nlsolve = NLNewton())
+    integ = init(prob, alg; dt = 0.1, adaptive = false)
+    solve!(integ)
+    op.A .*= 10.0
+    reinit!(integ)
+    solve!(integ)
+    ref = solve(
+        ODEProblem(ODEFunction(MatrixOperator(10.0 .* A)), ones(20), (0.0, 1.0)),
+        alg; dt = 0.1, adaptive = false
+    )
+    @test successful_retcode(integ.sol)
+    @test integ.u ≈ ref.u[end] rtol = 1.0e-12
 end
