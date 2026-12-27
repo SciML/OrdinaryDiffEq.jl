@@ -200,6 +200,12 @@ end
 _shampine_u0(u0, ::Union{Dual, AbstractArray{<:Dual}}) = SciMLBase.value.(u0)
 _shampine_u0(u0, p) = u0
 
+# The parameter Jacobian evaluates the residual with a primal trial state.
+_shampine_trial_state(u, p, t) = u
+function _shampine_trial_state(u, p::Union{Dual, AbstractArray{<:Dual}}, t)
+    return SciMLBase.promote_u0(u, p, t)
+end
+
 #=
 The method:
 
@@ -395,8 +401,9 @@ function _initialize_dae!(
     else
         _u0 = _shampine_u0(u0, p)
         nlequation_oop = @closure (u, p) -> begin
-            update_coefficients!(M, u, p, t)
-            M * (u - _u0) / dt - f(u, p, t)
+            trial_u = _shampine_trial_state(u, p, t)
+            update_coefficients!(M, trial_u, p, t)
+            M * (trial_u - _u0) / dt - f(trial_u, p, t)
         end
 
         jac = if isnothing(f.jac)
@@ -545,7 +552,8 @@ function _initialize_dae!(
 
     _u0 = _shampine_u0(u0, p)
     nlequation = @closure (u, p) -> begin
-        f((u - _u0) / dt, u, p, t)
+        trial_u = _shampine_trial_state(u, p, t)
+        f((trial_u - _u0) / dt, trial_u, p, t)
     end
 
     jac = if isnothing(f.jac)

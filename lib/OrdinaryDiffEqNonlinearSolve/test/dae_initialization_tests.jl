@@ -388,3 +388,36 @@ end
     @test init_sa(p_sa) ≈ SA[inv(1.2), 3.0 - inv(1.2)] atol = 1.0e-10
     @test ForwardDiff.jacobian(init_sa, p_sa) ≈ [-d 0.0; d 1.0] atol = 1.0e-8
 end
+
+@testset "ShampineCollocationInit with state-typed callback output" begin
+    function buffered_rhs(u, p, t)
+        out = similar(u)
+        out[1] = p[1] - u[1]
+        out[2] = u[1] - u[2]
+        return out
+    end
+    buffered_residual(du, u, p, t) = buffered_rhs(u, p, t) - [du[1], zero(du[2])]
+
+    u0 = [2.0, 0.0]
+    p0 = [3.0]
+    tspan = (0.0, 1.0)
+    ode = ODEProblem(
+        ODEFunction{false}(buffered_rhs; mass_matrix = Diagonal([1.0, 0.0])),
+        u0, tspan, p0
+    )
+    dae = DAEProblem{false}(
+        buffered_residual, zeros(2), u0, tspan, p0;
+        differential_vars = [true, false]
+    )
+    initializealg = ShampineCollocationInit(0.1)
+    for (prob, alg) in (
+            (ode, Rodas5P(autodiff = AutoFiniteDiff())),
+            (dae, DFBDF(autodiff = AutoFiniteDiff())),
+        )
+        @testset "$(nameof(typeof(prob)))" begin
+            initialized(p) = init(remake(prob; p), alg; initializealg, dtmax = 1.0).u
+            @test initialized(p0) ≈ fill(2.3 / 1.1, 2)
+            @test ForwardDiff.jacobian(initialized, p0) ≈ fill(0.1 / 1.1, 2, 1)
+        end
+    end
+end
