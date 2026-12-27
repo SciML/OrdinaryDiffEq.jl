@@ -310,9 +310,11 @@ function dumka3_reject_oversize!(integrator, alg::DUMKA3)
         return false
     end
     if !integrator.opts.adaptive
-        throw(ArgumentError(
-            "DUMKA3: |dt| * eigen_est = $(abs(integrator.dt) * integrator.eigen_est) exceeds the stability bound $(_dumka3_stability_bound(alg)) for the allowed stage range; reduce dt or increase max_stages"
-        ))
+        throw(
+            ArgumentError(
+                "DUMKA3: |dt| * eigen_est = $(abs(integrator.dt) * integrator.eigen_est) exceeds the stability bound $(_dumka3_stability_bound(alg)) for the allowed stage range; reduce dt or increase max_stages"
+            )
+        )
     end
     # Prefactor so handle_force_stepfail! / post_newton_controller! lands on the signed bound.
     integrator.dt = integrator.tdir * dtlim * OrdinaryDiffEqCore.get_failfactor(integrator)

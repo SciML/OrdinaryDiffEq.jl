@@ -87,9 +87,11 @@ function _dumka3_index_range(alg::DUMKA3)
     imax = count(<=(alg.max_stages), DUMKA3_degrees)
     imin = count(<(alg.min_stages), DUMKA3_degrees) + 1
     if imax < 1 || imin > imax
-        throw(ArgumentError(
-            "DUMKA3: no tabulated degree lies in [min_stages, max_stages] = [$(alg.min_stages), $(alg.max_stages)]; available degrees are $(DUMKA3_degrees)"
-        ))
+        throw(
+            ArgumentError(
+                "DUMKA3: no tabulated degree lies in [min_stages, max_stages] = [$(alg.min_stages), $(alg.max_stages)]; available degrees are $(DUMKA3_degrees)"
+            )
+        )
     end
     return imin, imax
 end
