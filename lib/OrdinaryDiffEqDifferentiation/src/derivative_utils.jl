@@ -570,6 +570,19 @@ function islinearfunction(f::F, alg)::Tuple{Bool, Bool} where {F}
     return islin, isode
 end
 
+const DEFAULT_MAX_JAC_AGE = 50
+
+@inline function _is_J_aged(cache, success_iter::Int)
+    hasfield(typeof(cache), :J_iter) || return false
+    age = success_iter - cache.J_iter
+    return age >= DEFAULT_MAX_JAC_AGE || age < 0
+end
+
+@inline function _set_J_iter!(cache, success_iter::Int)
+    hasfield(typeof(cache), :J_iter) && (cache.J_iter = success_iter)
+    return nothing
+end
+
 function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     integrator.iter <= 1 && return true, true # at least one JW eval at the start
     repeat_step && return false, false
@@ -620,8 +633,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         jbad = nlsolver.status === TryAgain
     end
     wbad = (!smallstepchange) || (isfs && errorfail) || nlsolver.status === Divergence
-    if wbad && !isfreshJ && hasfield(typeof(nlsolver.cache), :J_iter) &&
-            integrator.iter - nlsolver.cache.J_iter >= 50
+    if wbad && !isfreshJ && _is_J_aged(nlsolver.cache, integrator.success_iter)
         jbad = true
     end
     if isdae
@@ -1009,7 +1021,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     if new_jac && isnewton(lcache)
         lcache.J_t = t
-        hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
+        _set_J_iter!(lcache, integrator.success_iter)
         if isdae
             invγdt = dae_invγdt(nlsolver, integrator)
             # Update the combined DAE wrapper (still used by NonlinearSolveAlg path)
@@ -1397,14 +1409,14 @@ function update_W!(
         if isdae
             if new_jac
                 lcache.J_t = integrator.t
-                hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
+                _set_J_iter!(lcache, integrator.success_iter)
             end
         else
             # OOP calc_W always recomputes J via calc_J (no mutable J to reuse),
             # so J_t should be updated whenever calc_W is called (i.e., new_W).
             if new_jac || new_W
                 lcache.J_t = integrator.t
-                hasfield(typeof(lcache), :J_iter) && (lcache.J_iter = integrator.iter)
+                _set_J_iter!(lcache, integrator.success_iter)
             end
         end
         set_new_W!(nlsolver, new_W)

@@ -12,23 +12,40 @@ using SciMLBase, Test
     end
     prob = ODEProblem(rober!, [1.0, 0.0, 0.0], (0.0, 1.0e5), (0.04, 3.0e7, 1.0e4))
     integ = init(prob, KenCarp4(); abstol = 1.0e-8, reltol = 1.0e-5)
-    step!(integ)
+    while integ.iter <= 1 || integ.success_iter < 1
+        step!(integ)
+    end
     nl = integ.cache.nlsolver
 
     # Force a non-small step change (!smallstepchange) and stale J_t
     nl.cache.J_t = integ.t - 1.0
     nl.cache.W_γdt = 10.0 * nl.γ * integ.dt
-    nl.cache.J_iter = integ.iter
+    nl.cache.J_iter = integ.success_iter
     nl.status = TryAgain
     # TryAgain must refresh J even when !smallstepchange
     @test OrdinaryDiffEqDifferentiation.do_newJW(integ, integ.alg, nl, false) == (true, true)
 
-    # MSBJ = 50: rebuilding W without TryAgain refreshes J once >= 50 steps elapsed
+    # MSBJ = 50: rebuilding W refreshes J once >= 50 accepted steps elapsed
     nl.status = Convergence
-    nl.cache.J_iter = integ.iter - 49
+    nl.cache.J_iter = integ.success_iter - 49
     @test OrdinaryDiffEqDifferentiation.do_newJW(integ, integ.alg, nl, false) == (false, true)
-    nl.cache.J_iter = integ.iter - 50
+    # Rejected attempts inflate `iter` without advancing `success_iter` and must not age J
+    saved_iter = integ.iter
+    integ.iter = integ.success_iter + 60
+    nl.cache.J_iter = integ.success_iter - 1
+    @test OrdinaryDiffEqDifferentiation.do_newJW(integ, integ.alg, nl, false) == (false, true)
+    integ.iter = saved_iter
+    nl.cache.J_iter = integ.success_iter - 50
     @test OrdinaryDiffEqDifferentiation.do_newJW(integ, integ.alg, nl, false) == (true, true)
+    nl.cache.J_iter = integ.success_iter + 1
+    @test OrdinaryDiffEqDifferentiation.do_newJW(integ, integ.alg, nl, false) == (true, true)
+
+    # Actual refresh stamps `success_iter`, and `reinit!` resets safely
+    OrdinaryDiffEqDifferentiation.update_W!(nl, integ, integ.cache, nl.γ * integ.dt, false)
+    @test nl.cache.J_iter == integ.success_iter
+    reinit!(integ)
+    step!(integ)
+    @test nl.cache.J_iter == 0 || nl.cache.J_iter <= integ.success_iter
 end
 
 @testset "Stiff E5 completes with stale-J refresh" begin
@@ -48,7 +65,7 @@ end
         sol = solve(
             prob, alg;
             abstol = 1.7e-28, reltol = 10.0^(-6.5),
-            save_everystep = false, maxiters = Int(1e5),
+            save_everystep = false, maxiters = 100_000,
         )
         @test sol.retcode == ReturnCode.Success
         @test sol.stats.njacs > 50
@@ -56,7 +73,7 @@ end
     sol_kc = solve(
         prob, KenCarp47();
         abstol = 1.7e-28, reltol = 10.0^(-6.5),
-        save_everystep = false, maxiters = Int(1e5),
+        save_everystep = false, maxiters = 100_000,
     )
     @test sol_kc.retcode == ReturnCode.Success
     @test sol_kc.stats.naccept < 8000

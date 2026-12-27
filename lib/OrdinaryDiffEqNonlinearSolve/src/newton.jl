@@ -14,6 +14,17 @@
     end
 end
 
+const DEFAULT_MAX_JAC_AGE = 50
+
+@inline function _nlsolvealg_J_aged(nlsolver, integrator)
+    islin, _ = islinearfunction(integrator)
+    islin && return false
+    isfreshJ = isJcurrent(nlsolver, integrator) && !integrator.derivative_discontinuity
+    isfreshJ && return false
+    age = integrator.success_iter - nlsolver.cache.J_iter
+    return age >= DEFAULT_MAX_JAC_AGE || age < 0
+end
+
 ## initialize!
 
 @muladd function initialize!(
@@ -80,9 +91,13 @@ function initialize!(
         # error-test rejection only reassembles `W` from the stored `J`.
         new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
-        new_w = new_jac || nlsolver.refactorize_W ||
-            abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
+        cutoff = oftype(dtgamma, alg.new_W_dt_cutoff)
+        w_rebuild = abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
             (errorfail(integrator) && !(W_γdt ≈ dtgamma))
+        if !new_jac && w_rebuild && _nlsolvealg_J_aged(nlsolver, integrator)
+            new_jac = true
+        end
+        new_w = new_jac || nlsolver.refactorize_W || w_rebuild
         if new_w
             _update_nlsolvealg_W_oop!(cache, integrator, dtgamma, new_jac)
             cache.new_W = true
@@ -215,9 +230,12 @@ function initialize!(
             # stages run at the `γΔt` `W` was just assembled at.
             cutoff = is_split_W(cache.W) ? zero(dtgamma) :
                 oftype(dtgamma, alg.new_W_dt_cutoff)
-            new_w = new_jac || nlsolver.refactorize_W ||
-                abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
+            w_rebuild = abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
                 (errorfail(integrator) && !(W_γdt ≈ dtgamma))
+            if !new_jac && w_rebuild && _nlsolvealg_J_aged(nlsolver, integrator)
+                new_jac = true
+            end
+            new_w = new_jac || nlsolver.refactorize_W || w_rebuild
             if new_w
                 _update_nlsolvealg_W!(cache, integrator, dtgamma, tstep, new_jac)
                 cache.new_W = true
@@ -322,7 +340,10 @@ function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = tr
     # No estimator refresh needed: the smoothed estimate reuses the inner solver's own W
     # factorization, which the inner Newton re-factorizes itself when it refreshes W.
     nlcache.W_γdt = dtgamma
-    new_jac && (nlcache.J_t = integrator.t)
+    if new_jac
+        nlcache.J_t = integrator.t
+        nlcache.J_iter = integrator.success_iter
+    end
     integrator.stats.nw += 1
     return nothing
 end
@@ -530,6 +551,7 @@ function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
         nlcache.J_t = integrator.t
+        nlcache.J_iter = integrator.success_iter
     end
     nlcache.W[] = nlcache.J - integrator.f.mass_matrix * inv(dtgamma)
     nlcache.W_γdt = dtgamma
@@ -1249,6 +1271,7 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.W_γdt = zero(nlcache.W_γdt)
     nlcache.new_W = true
     nlcache.J_t = zero(nlcache.J_t)
+    nlcache.J_iter = 0
     nlcache.needs_rebuild = true
     return nothing
 end
