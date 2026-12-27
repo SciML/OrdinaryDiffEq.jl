@@ -1384,9 +1384,10 @@ function step_accept_controller!(integrator, cache::PredictiveControllerCache, a
 
     EEst = SciMLBase.value(get_EEst(integrator))
 
+    dt = integrator.dt / oneunit(integrator.dt)
     if integrator.success_iter > 0
         expo = 1 / (get_current_adaptive_order(alg, integrator.cache) + 1)
-        qgus = (dtacc / integrator.dt) *
+        qgus = (dtacc / dt) *
             fastpower((EEst^2) / erracc, expo)
         qgus = max(inv(qmax), min(inv(qmin), qgus / gamma))
         qacc = max(q, qgus)
@@ -1396,7 +1397,7 @@ function step_accept_controller!(integrator, cache::PredictiveControllerCache, a
     if qsteady_min <= qacc <= qsteady_max
         qacc = one(qacc)
     end
-    cache.dtacc = SciMLBase.value(integrator.dt)
+    cache.dtacc = SciMLBase.value(dt)
     cache.erracc = max(1.0e-2, EEst)
 
     return handle_disco_accept!(integrator, cache.controller.basic, integrator.t, integrator.dt / qacc)
