@@ -1,4 +1,4 @@
-using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDifferentiation: update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using NonlinearSolve: NewtonRaphson
@@ -221,4 +221,32 @@ end
     )
     @test successful_retcode(integ.sol)
     @test integ.u ≈ ref.u[end] rtol = 1.0e-12
+end
+
+@testset "CompositeAlgorithm reinit! refreshes mutated constant MatrixOperator with LHL" begin
+    A = [-2.0 0.5; 0.5 -3.0]
+    A2 = 20.0 .* A
+    choice_fun(integ) = integ.iter < 2 ? 1 : 2
+    for nlsolve in (NLNewton(), NonlinearSolveAlg())
+        op = MatrixOperator(copy(A))
+        prob = ODEProblem(ODEFunction(op), [1.0, 2.0], (0.0, 1.0))
+        alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), ImplicitEuler(; linsolve = LHLFactorization(), nlsolve)), choice_fun
+        )
+        integ = init(prob, alg; dt = 0.1, adaptive = false)
+        solve!(integ)
+        copyto!(op.A, A2)
+        reinit!(integ)
+        solve!(integ)
+
+        ref_alg = OrdinaryDiffEqCore.CompositeAlgorithm(
+            (ImplicitEuler(), ImplicitEuler(; linsolve = LHLFactorization(), nlsolve)), choice_fun
+        )
+        ref = solve(
+            ODEProblem(ODEFunction(MatrixOperator(copy(A2))), [1.0, 2.0], (0.0, 1.0)),
+            ref_alg; dt = 0.1, adaptive = false
+        )
+        @test successful_retcode(integ.sol)
+        @test norm(integ.u - ref.u[end]) / norm(ref.u[end]) < 1.0e-10
+    end
 end
