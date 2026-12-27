@@ -1,7 +1,8 @@
 using OrdinaryDiffEq
 using OrdinaryDiffEqBDF, OrdinaryDiffEqFIRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 function ODE(du, u, t, R, K)
-    return du .= u
+    du .= u
+    return
 end
 params = BigFloat[1.0 0.91758707304098; 1.48439909482661 1.0]
 u0 = BigFloat[0.1, 0.1]

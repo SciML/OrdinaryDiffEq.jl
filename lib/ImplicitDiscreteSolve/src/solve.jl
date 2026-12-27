@@ -50,7 +50,8 @@ function perform_step!(integrator, cache::IDSolveCache, repeat_step = false)
     end
 
     # Accept step
-    return u .= znew
+    u .= znew
+    return
 end
 
 """

@@ -24,6 +24,13 @@ all_algs = [
     end
 end
 
+@testset "Kvaerno stage-2 abscissa equals the Ai row sum" begin
+    for alg in (Kvaerno3(), Kvaerno4(), Kvaerno5())
+        tab = SDIRK.ESDIRKIMEXTableau(alg, Float64, Float64)
+        @test tab.c[2] ≈ sum(tab.Ai[2, :]) atol = 1.0e-9
+    end
+end
+
 @testset "Non-IMEX methods solve a SplitODEProblem as f1 + f2" begin
     # A method with no explicit part has nowhere to put `f2`, so it integrates the combined
     # right-hand side, the way a non-split solve of the same method does. Before #4149 the
@@ -41,5 +48,46 @@ end
             @test SciMLBase.successful_retcode(a)
             @test a.u[end] ≈ b.u[end] rtol = 1.0e-12
         end
+    end
+end
+
+@testset "Tableau builders specialize on the element types" begin
+    # Julia does not specialize on an argument declared `T` or `T::Type` that is only passed
+    # on to other calls, so such a builder dispatches its array construction at run time and
+    # compiles it on the first solve instead of in the package image. Only `::Type{T}` and
+    # `::Type{<:X}` are specialized on.
+    # Julia does not specialize on a `Type` argument that is only passed on to other calls,
+    # so an untyped `(T, T2)` builder dispatches its array construction at run time and
+    # compiles it on the first solve instead of in the package image.
+    builders = [
+        getfield(SDIRK, name) for name in names(SDIRK; all = true)
+            if endswith(string(name), "Tableau") && name !== :ESDIRKIMEXTableau &&
+            getfield(SDIRK, name) isa Function
+    ]
+    @test !isempty(builders)
+    for builder in builders, m in methods(builder)
+        eltype_args = Base.unwrap_unionall(m.sig).parameters[(end - 1):end]
+        @test all(p -> p !== Type && p <: Type, eltype_args)
+        @test m.sig <: Union{Tuple{Any, Type, Type}, Tuple{Any, Any, Type, Type}}
+    end
+
+    sig = Base.unwrap_unionall(only(methods(SDIRK.KenCarp4ESDIRKIMEXTableau)).sig)
+    @test !(sig.parameters[2] isa UnionAll) && sig.parameters[2] <: Type
+    @test !(sig.parameters[3] isa UnionAll) && sig.parameters[3] <: Type
+
+    # Disable package caches and inlining so the trace observes the builder compiled
+    # for this call, including when the package's normal workload already covers it.
+    code = """
+    using OrdinaryDiffEqSDIRK
+    OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau(Float64, Float64)
+    """
+    mktemp() do trace_path, _
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project()))
+            --compiled-modules=no --compile=yes --inline=no --trace-compile=$trace_path -e $code`
+        run(cmd)
+        trace = read(trace_path, String)
+        builder = "typeof(OrdinaryDiffEqSDIRK.KenCarp4ESDIRKIMEXTableau)"
+        @test occursin("precompile(Tuple{$builder, Type{Float64}, Type{Float64}})", trace) ||
+            occursin("precompile(Tuple{$builder, Core.TypeEgal{Float64}, Core.TypeEgal{Float64}})", trace)
     end
 end

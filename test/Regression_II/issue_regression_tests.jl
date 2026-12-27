@@ -14,7 +14,8 @@ end
 @testset "NamedArrayPartition with stiff implicit solvers (#2707)" begin
     function int!(du, u, p, t)
         du.y .= u.y .+ t / 10
-        return du.x .= u.x .+ 1.0
+        du.x .= u.x .+ 1.0
+        return
     end
     u0 = NamedArrayPartition((x = zeros(10), y = zeros(10, 10)))
     prob = ODEProblem(int!, u0, (0.0, 2.0))
@@ -74,7 +75,8 @@ end
         A[1, 1] = cos(t)
         A[2, 1] = sin(t)
         A[1, 2] = -sin(t)
-        return A[2, 2] = cos(t)
+        A[2, 2] = cos(t)
+        return
     end
     A = MatrixOperator(ones(2, 2), update_func! = update_func)
     prob = ODEProblem(A, ones(2), (1.0, 6.0))

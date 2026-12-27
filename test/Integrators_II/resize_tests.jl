@@ -1,6 +1,10 @@
 using OrdinaryDiffEq, Test, ADTypes, SparseMatrixColorings, DiffEqBase, ForwardDiff, SciMLBase, LinearSolve
 using OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using PreallocationTools: get_tmp
+using LinearAlgebra: I
+using SciMLOperators: FunctionOperator
+using SparseConnectivityTracer: TracerLocalSparsityDetector
+using OrdinaryDiffEqCore: CompositeAlgorithm
 import OrdinaryDiffEqDifferentiation.DI
 
 f(du, u, p, t) = du .= u
@@ -253,4 +257,207 @@ runSim(Rosenbrock23(autodiff = AutoFiniteDiff()))
     u_modified!(integrator, true)
     @test_nowarn step!(integrator)
     @test length(integrator.u) == 2
+end
+
+@testset "resize! with composite members on different AD backends" begin
+    f!(du, u, p, t) = (du .= -1000 .* (u .- 0.5); nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 0.1))
+    fd = Rosenbrock23(autodiff = AutoFiniteDiff())
+    fdk = Rosenbrock23(autodiff = AutoFiniteDiff(), linsolve = KrylovJL_GMRES())
+    adk = Rosenbrock23(linsolve = KrylovJL_GMRES())
+    for algs in ((fd, Rosenbrock23()), (Rosenbrock23(), fd), (fdk, adk), (adk, fdk))
+        integ = init(prob, CompositeAlgorithm(algs, i -> length(i.u)))
+        step!(integ)
+        resize!(integ, 2)
+        integ.u[2] = 1.0
+        integ.uprev[2] = 1.0
+        u_modified!(integ, true)
+        step!(integ)
+        @test integ.cache.current == 2
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ [0.5, 0.5]
+    end
+end
+
+@testset "same-size resize! with a MatrixOperator jac_prototype" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -1; nothing)
+    f = ODEFunction(f!; jac = jac!, jac_prototype = MatrixOperator(fill(-1.0, 1, 1)))
+    prob = ODEProblem(f, [1.0], (0.0, 0.5))
+    integ = init(prob, Rosenbrock23(); reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    resize!(integ, 1)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u[1] ≈ exp(-0.5) rtol = 1.0e-6
+
+    integ = init(prob, Rosenbrock23(); reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    @test_throws ArgumentError resize!(integ, 2)
+end
+
+@testset "resize! of a composite with a fixed-size operator Jacobian" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (foreach(k -> J[k, k] = -1, axes(J, 1)); nothing)
+    operator_problem(n) = ODEProblem(
+        ODEFunction(f!; jac = jac!, jac_prototype = MatrixOperator(Matrix(-1.0I, n, n))),
+        ones(n), (0.0, 0.5)
+    )
+
+    alg = CompositeAlgorithm((Tsit5(), Rosenbrock23()), i -> length(i.u) == 1 ? 2 : 1)
+    integ = init(operator_problem(1), alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 0.375
+    integ.uprev[2] = 0.375
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-6
+
+    @testset "Default solver with an unused fixed-size Jacobian" for op in (:resize, :delete, :append, :append_value)
+        integ = init(operator_problem(4); reltol = 1.0e-9, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        if op === :delete
+            deleteat!(integ, 4)
+        elseif op === :append_value
+            addat!(integ, 5:5, 0.375)
+        else
+            op === :resize ? resize!(integ, 5) : addat!(integ, 5:5)
+            integ.u[5] = integ.uprev[5] = 0.375
+            u_modified!(integ, true)
+        end
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test all(k -> integ.sol.alg.algs[k] isa Vern7, integ.sol.alg_choice)
+        expected = op === :delete ? fill(exp(-0.5), 3) :
+            [fill(exp(-0.5), 4); 0.375 * exp(-(0.5 - t1))]
+        @test integ.u ≈ expected rtol = 1.0e-8
+    end
+
+    integ = init(operator_problem(4), DefaultODEAlgorithm(stiffalgfirst = true))
+    step!(integ)
+    addat!(integ, 5:5, 0.375)
+    @test_throws DimensionMismatch step!(integ)
+
+    for (n, m) in ((1, 2), (2, 1))
+        integ = init(operator_problem(n), CompositeAlgorithm((Tsit5(), Rosenbrock23()), _ -> 2))
+        step!(integ)
+        resize!(integ, m)
+        integ.u .= 1
+        integ.uprev .= 1
+        u_modified!(integ, true)
+        @test_throws DimensionMismatch step!(integ)
+    end
+end
+
+@testset "resize! with a resizable operator Jacobian" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jv!(w, v, u, p, t) = (w .= .-v; nothing)
+    J = FunctionOperator(
+        jv!, [1.0], [1.0]; u = [1.0], p = SciMLBase.NullParameters(), t = 0.0,
+        islinear = true, isconstant = true
+    )
+    prob = ODEProblem(ODEFunction(f!; jac_prototype = J), [1.0], (0.0, 0.5))
+    alg = Rosenbrock23(linsolve = KrylovJL_GMRES())
+    integ = init(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 0.375
+    integ.uprev[2] = 0.375
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), 0.375 * exp(-(0.5 - t1))] rtol = 1.0e-5
+end
+
+@testset "Default solver defers sparse Jacobian preparation ($op)" for op in (:resize, :delete, :roundtrip)
+    calls = Ref(0)
+    function sparse_decay!(du, u, p, t)
+        calls[] += 1
+        du .= -p .* u
+        p[2] > 1 && (du[1] += u[2])
+        return nothing
+    end
+    ad = AutoSparse(
+        AutoForwardDiff(); sparsity_detector = TracerLocalSparsityDetector(),
+        coloring_algorithm = GreedyColoringAlgorithm()
+    )
+    n = op === :roundtrip ? 2 : 3
+    rates = ones(n)
+    tf = 0.5
+    integ = init(
+        ODEProblem(sparse_decay!, ones(n), (0.0, tf), rates),
+        DefaultODEAlgorithm(autodiff = ad); reltol = 1.0e-8, abstol = 1.0e-10
+    )
+    DiffEqBase.full_cache(integ)
+    before = calls[]
+    if op === :roundtrip
+        resize!(integ, 1)
+        resize!(integ, 2)
+        integ.u[2] = integ.uprev[2] = 1.0
+    elseif op === :delete
+        deleteat!(integ, 3)
+    else
+        resize!(integ, 2)
+    end
+    @test calls[] == before
+    resize!(rates, 2)
+    rates[2] = 2000.0
+    u_modified!(integ, true)
+    solve!(integ)
+    slow, fast = exp(-tf), exp(-rates[2] * tf)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test 4 in integ.sol.alg_choice
+    @test integ.cache.cache4.J[1, 2] ≈ 1.0
+    @test integ.u ≈ [slow + (slow - fast) / (rates[2] - 1), fast] rtol = 1.0e-7 atol = 1.0e-9
+end
+
+@testset "batched operator Jacobian on a matrix state" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jv!(w, v, u, p, t) = (w .= .-v; nothing)
+    u0 = [1.0 2.0 3.0; 4.0 5.0 6.0]
+    J = FunctionOperator(
+        jv!, u0, u0; u = u0, p = SciMLBase.NullParameters(), t = 0.0,
+        islinear = true, isconstant = true
+    )
+    prob = ODEProblem(ODEFunction(f!; jac_prototype = J), u0, (0.0, 0.5))
+    sol = solve(prob, Rosenbrock23(linsolve = KrylovJL_GMRES()); reltol = 1.0e-8, abstol = 1.0e-10)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ exp(-0.5) * u0 rtol = 1.0e-5
+end
+
+@testset "resize! with a Krylov linsolve and concrete_jac" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 0.5))
+    alg = Rosenbrock23(linsolve = KrylovJL_GMRES(), concrete_jac = true)
+    integ = init(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+    step!(integ)
+    t1 = integ.t
+    resize!(integ, 2)
+    integ.u[2] = 1.0
+    integ.uprev[2] = 1.0
+    u_modified!(integ, true)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))] rtol = 1.0e-5
+
+    # `BigFloat` entries of a freshly allocated matrix are undefined references.
+    big_prob = ODEProblem(f!, BigFloat[1], (big"0.0", big"0.5"))
+    for n in (1, 2)
+        integ = init(big_prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+        step!(integ)
+        t1 = integ.t
+        resize!(integ, n)
+        integ.u[2:n] .= 1
+        integ.uprev[2:n] .= 1
+        u_modified!(integ, true)
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test integ.u ≈ [exp(-0.5), exp(-(0.5 - t1))][1:n] rtol = 1.0e-5
+    end
 end

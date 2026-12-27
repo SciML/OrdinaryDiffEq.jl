@@ -22,6 +22,14 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
         nlsolver.cache.stalled
 end
 
+# Two steps of the same length need not mean that the iteration is stuck: a `NonlinearSolveAlg`
+# solver can overshoot the solution and come back to it. The residual tells the two apart.
+stage_residual_dropped(nlsolver) = false
+function stage_residual_dropped(nlsolver::NLSolver{<:NonlinearSolveAlg})
+    (; cache, fnorm_prev) = nlsolver.cache
+    return !(cache isa NonlinearSolveNoInitCache) && residual_dropped(cache, fnorm_prev)
+end
+
 """
     compute_step!(nlsolver, integrator[, γW]) -> residual_norm
 
@@ -109,6 +117,7 @@ function nlsolve!(
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
     @label REDO
+    refactorize_W = nlsolver isa NLSolver && nlsolver.refactorize_W
     # Initialize γW for JET
     γW = one(integrator.dt)
     if isnewton(nlsolver)
@@ -129,25 +138,39 @@ function nlsolve!(
         else
             γW = nlsolver.γ * integrator.dt / nlsolver.α
         end
-        always_new || update_W!(nlsolver, integrator, cache, γW, repeat_step)
+        if !always_new
+            if refactorize_W
+                update_W!(nlsolver, integrator, cache, γW, repeat_step, Val(:refactorize_W))
+            else
+                update_W!(nlsolver, integrator, cache, γW, repeat_step)
+            end
+        end
     end
 
     (; maxiters, κ, fast_convergence_cutoff) = nlsolver
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
+    if refactorize_W && !(always_new && isnewton(nlsolver))
+        nlsolver.refactorize_W = false
+    end
     nlsolver.status = check_div′ ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)
     for iter in 1:maxiters
         if always_new && isnewton(nlsolver)
-            if ArrayInterface.ismutable(integrator.u)
-                @.. integrator.u = integrator.uprev + nlsolver.γ * nlsolver.z
+            # An out-of-place integrator's `u` may alias `uprev`, so it is rebound, never written.
+            if integrator isa SciMLBase.DEIntegrator{<:Any, true}
+                _stage_of_z!(integrator.u, nlsolver, integrator)
             else
-                integrator.u = @.. integrator.uprev + nlsolver.γ * nlsolver.z
+                integrator.u = _stage_of_z(nlsolver, integrator)
             end
             update_W!(nlsolver, integrator, cache, γW, repeat_step, (true, true))
+            if refactorize_W
+                nlsolver.refactorize_W = false
+                refactorize_W = false
+            end
         end
         nlsolver.iter = iter
 
@@ -201,7 +224,7 @@ function nlsolve!(
                     nlsolver.status = Convergence
                     nlsolver.nfails = 0
                     break
-                elseif check_div′
+                elseif check_div′ && !stage_residual_dropped(nlsolver)
                     nlsolver.status = Divergence
                     nlsolver.nfails += 1
                     break
@@ -238,7 +261,7 @@ function nlsolve!(
         check_η_convergence = (
             iter > 1 ||
                 (
-                isadaptive(integrator.alg) &&
+                integrator.opts.adaptive &&
                     (
                     isnewton(nlsolver) ||
                         (
@@ -268,7 +291,10 @@ function nlsolve!(
         )
         nlsolver.status = TryAgain
         nlsolver.nfails += 1
-        always_new || @goto REDO
+        if !always_new
+            OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
+            @goto REDO
+        end
     end
 
     nlsolver.ηold = η
@@ -337,6 +363,32 @@ function _z_of_stage_guess!(nlsolver, integrator, upred)
         @.. broadcast = false z = (upred - nlsolver.tmp) * invγ
     end
     return z
+end
+
+# The stage value the residual evaluates at the current iterate `z`: the
+# inverse of `_z_of_stage_guess`.
+function _stage_of_z(nlsolver, integrator)
+    (; z, tmp, γ) = nlsolver
+    if integrator.f isa DAEFunction
+        return get_dae_uprev(integrator, integrator.uprev) + z
+    elseif nlsolver.method === COEFFICIENT_MULTISTEP
+        return z
+    else
+        return @.. tmp + γ * z
+    end
+end
+
+function _stage_of_z!(u, nlsolver, integrator)
+    (; z, tmp, γ) = nlsolver
+    if integrator.f isa DAEFunction
+        _uprev = get_dae_uprev(integrator, integrator.uprev)
+        @.. broadcast = false u = _uprev + z
+    elseif nlsolver.method === COEFFICIENT_MULTISTEP
+        copyto!(u, z)
+    else
+        @.. broadcast = false u = tmp + γ * z
+    end
+    return u
 end
 
 """

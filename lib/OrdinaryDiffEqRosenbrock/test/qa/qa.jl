@@ -12,7 +12,7 @@ using SciMLTesting, OrdinaryDiffEqRosenbrock, Test
 # module they are imported from.
 const ROSENBROCK_INTERNAL_EXPLICIT_IMPORTS = (
     :_unwrap_val, :_vec,                     # owner SciMLBase, non-public internals
-    :calculate_residuals, :calculate_residuals!, :initialize!,  # owner DiffEqBase, non-public
+    :initialize!,                            # owner DiffEqBase, non-public
     :copyat_or_push!,                        # owner RecursiveArrayTools, non-public
     :trivial_limiter!,                       # OrdinaryDiffEqCore owner-internal, non-public
 )

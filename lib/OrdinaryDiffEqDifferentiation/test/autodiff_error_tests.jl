@@ -77,7 +77,8 @@ for alg in [
         du2 = zeros(2)
         du2[1] = 0.1 * u[1] + 0.2 * u[2]
         du2[2] = 0.1 * t
-        return du .= du2
+        du .= du2
+        return
     end
     prob = ODEProblem(f2, u, (0.0, 1.0))
     sol = solve(prob, alg)

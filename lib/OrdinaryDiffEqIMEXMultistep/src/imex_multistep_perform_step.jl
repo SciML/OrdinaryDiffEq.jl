@@ -17,7 +17,8 @@ function initialize!(integrator, cache::CNAB2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::CNAB2ConstantCache, repeat_step = false)
@@ -57,7 +58,8 @@ function perform_step!(integrator, cache::CNAB2ConstantCache, repeat_step = fals
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::CNAB2Cache)
@@ -116,7 +118,8 @@ function initialize!(integrator, cache::CNLF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::CNLF2ConstantCache, repeat_step = false)
@@ -158,7 +161,8 @@ function perform_step!(integrator, cache::CNLF2ConstantCache, repeat_step = fals
     integrator.stats.nf2 += 1
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::CNLF2Cache)

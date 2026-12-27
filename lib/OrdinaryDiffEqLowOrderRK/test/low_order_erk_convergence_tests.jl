@@ -94,7 +94,7 @@ end
     prob_const = ODEProblem((u, p, t) -> one(u), 0.0, (0.0, 1.0))
     prob_decay = ODEProblem((u, p, t) -> -u, 1.0, (0.0, 1.0))
 
-    for alg in (Alshina2(), FRK65())
+    for alg in (Alshina2(), FRK65(), SIR54())
         sol = solve(prob_const, alg; abstol = 1.0e-6, reltol = 1.0e-6)
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.naccept < 20
@@ -108,4 +108,29 @@ end
         @test errs[1] > errs[3]
         @test errs[3] < 1.0e-7
     end
+end
+
+@testset "Hermite dense output gets the slopes at both ends of the step" begin
+    rhs!(du, u, p, t) = (du[1] = cos(t) - u[1]^2; nothing)
+    rhs(u, p, t) = [cos(t) - u[1]^2]
+    algs = (FRK65(), MSRK5(), MSRK6(), RKM(), SIR54(), Stepanov5(), Anas5())
+    for alg in algs, f in (rhs!, rhs)
+        integrator = init(ODEProblem(f, [1.0], (0.0, 1.0)), alg; dt = 0.1, adaptive = false)
+        step!(integrator)
+        @test integrator.k[1] ≈ rhs(integrator.uprev, nothing, integrator.tprev)
+        @test integrator.k[2] ≈ rhs(integrator.u, nothing, integrator.t)
+    end
+
+    decay = ODEProblem((u, p, t) -> -u^2, 1.0, (0.0, 4.0))
+    for alg in (FRK65(), Stepanov5())
+        sol = solve(decay, alg; abstol = 1.0e-9, reltol = 1.0e-9, saveat = 0.05)
+        @test maximum(abs.(sol.u .- 1 ./ (1 .+ sol.t))) < 1.0e-5
+    end
+end
+
+@testset "Anas5 in-place matches out-of-place" begin
+    prob_iip = ODEProblem((du, u, p, t) -> du .= sin.(u), [1.0], (0.0, 0.5))
+    sol_oop = solve(prob_ode_nonlinear, Anas5(); dt = 1 // 16)
+    sol_iip = solve(prob_iip, Anas5(); dt = 1 // 16)
+    @test sol_iip.u[end][1] ≈ sol_oop.u[end]
 end

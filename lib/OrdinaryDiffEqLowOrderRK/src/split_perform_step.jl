@@ -9,7 +9,8 @@ function initialize!(integrator, cache::SplitEulerConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -39,7 +40,8 @@ function initialize!(integrator, cache::SplitEulerCache)
     integrator.f.f2(cache.tmp, integrator.uprev, integrator.p, integrator.t) # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return integrator.fsalfirst .+= cache.tmp
+    integrator.fsalfirst .+= cache.tmp
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SplitEulerCache, repeat_step = false)

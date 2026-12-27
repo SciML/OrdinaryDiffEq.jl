@@ -7,7 +7,8 @@ function initialize!(integrator, cache::ABDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ABDF2ConstantCache, repeat_step = false)
@@ -77,17 +78,16 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
-    end
-
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     integrator.u = uₙ
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::ABDF2ConstantCache)
+    cache.fsalfirstprev = integrator.fsalfirst
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 function initialize!(integrator, cache::ABDF2Cache)
@@ -173,19 +173,19 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
-    end
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::ABDF2Cache)
+    @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 # SBDF
 
 function initialize!(integrator, cache::SBDFConstantCache)
+    cache.cnt = 0
     (; uprev, p, t) = integrator
     (; f1, f2) = integrator.f
     integrator.kshortsize = 2
@@ -199,26 +199,25 @@ function initialize!(integrator, cache::SBDFConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     alg = unwrap_alg(integrator, true)
-    (; uprev2, uprev3, uprev4, du₁, du₂, k₁, k₂, k₃, nlsolver) = cache
     (; f1, f2) = integrator.f
-    # cnt tracks how many past (uprev_i, k_i) points the fixed-coefficient
-    # formulas below can validly read, which is the number of completed
-    # steps -- not one more than that (that was defect 1: it ran a k-point
-    # formula with only k-1 points on record). It must also drop back to 1
-    # whenever dt changes: the BDF coefficients below are derived assuming
-    # the whole history is spaced at the current dt, so history recorded at
-    # a different dt (e.g. a step clipped to land on tspan[2]) makes the
-    # formula wrong, not just less accurate (see #4329). A dt difference
-    # within roundoff of t is not a step-size change (see #4573).
-    cnt = cache.cnt = min(alg.order, integrator.iter)
-    integrator.iter == 1 && !integrator.derivative_discontinuity && (cnt = cache.cnt = 1)
-    _sbdf_dt_changed(dt, cache.dtprev, t) && (cnt = cache.cnt = 1)
+    if integrator.derivative_discontinuity
+        cache.cnt = 0
+        cache.du₁ = f1(uprev, p, t)
+        cache.du₂ = f2(uprev, p, t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        integrator.stats.nf2 += 1
+        integrator.fsalfirst = cache.du₁ + cache.du₂
+    end
+    (; uprev2, uprev3, uprev4, du₁, du₂, k₁, k₂, k₃, nlsolver) = cache
+    # Only consecutive steps at this spacing, since the last restart, seed the history.
+    cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
     if cache.ark
         # Additive Runge-Kutta Method
@@ -277,6 +276,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
         cache.uprev2 = uprev;
         cache.k₁ = du₂
     )
+    cache.cnt = cnt
     cache.dtprev = dt
     cache.du₁ = f1(u, p, t + dt)
     cache.du₂ = f2(u, p, t + dt)
@@ -285,10 +285,12 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
     integrator.fsallast = cache.du₁ + cache.du₂
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::SBDFCache)
+    cache.cnt = 0
     (; uprev, p, t) = integrator
     (; f1, f2) = integrator.f
     integrator.kshortsize = 2
@@ -300,7 +302,8 @@ function initialize!(integrator, cache::SBDFCache)
     f2(cache.du₂, uprev, p, t)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    @.. broadcast = false integrator.fsalfirst = cache.du₁ + cache.du₂
+    return
 end
 
 function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
@@ -309,12 +312,15 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     (; uprev2, uprev3, uprev4, k₁, k₂, k₃, du₁, du₂, nlsolver) = cache
     (; tmp, z) = nlsolver
     (; f1, f2) = integrator.f
-    # See the matching branch in the constant-cache method for why cnt is
-    # min(order, iter) rather than iter + 1, and why it also resets on a
-    # dt change (#4329, with roundoff tolerance per #4573).
-    cnt = cache.cnt = min(alg.order, integrator.iter)
-    integrator.iter == 1 && !integrator.derivative_discontinuity && (cnt = cache.cnt = 1)
-    _sbdf_dt_changed(dt, cache.dtprev, t) && (cnt = cache.cnt = 1)
+    if integrator.derivative_discontinuity
+        cache.cnt = 0
+        f1(du₁, uprev, p, t)
+        f2(du₂, uprev, p, t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        integrator.stats.nf2 += 1
+        @.. broadcast = false integrator.fsalfirst = du₁ + du₂
+    end
+    cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
     # Explicit part
     if cache.ark
@@ -371,12 +377,14 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
         cache.uprev2 .= uprev;
         cache.k₁ .= du₂
     )
+    cache.cnt = cnt
     cache.dtprev = dt
     f1(du₁, u, p, t + dt)
     f2(du₂, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
-    return @.. broadcast = false integrator.fsallast = du₁ + du₂
+    @.. broadcast = false integrator.fsallast = du₁ + du₂
+    return
 end
 
 # QNDF1
@@ -391,7 +399,8 @@ function initialize!(integrator, cache::QNDF1ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = false)
@@ -459,17 +468,18 @@ function perform_step!(integrator, cache::QNDF1ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    if OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
-        return
-    end
-    cache.dtₙ₋₁ = dt
-    cache.uprev2 = uprev
     integrator.fsallast = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     integrator.u = u
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF1ConstantCache)
+    cache.dtₙ₋₁ = integrator.dt
+    cache.uprev2 = integrator.uprev
+    return nothing
 end
 
 function initialize!(integrator, cache::QNDF1Cache)
@@ -551,14 +561,15 @@ function perform_step!(integrator, cache::QNDF1Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    if OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
-        return
-    end
-    cache.uprev2 .= uprev
-    cache.dtₙ₋₁ = dt
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF1Cache)
+    cache.uprev2 .= integrator.uprev
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 function initialize!(integrator, cache::QNDF2ConstantCache)
@@ -575,7 +586,8 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
@@ -648,6 +660,9 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
     u = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
 
+    # `commit_step!` forms the new `D` from these trial differences.
+    D2[1] = u - uprev
+    D2[2] = D2[1] - d₁
     if integrator.opts.adaptive
         if success_cnt == 0
             OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
@@ -660,8 +675,6 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
             )
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         else
-            D2[1] = u - uprev
-            D2[2] = D2[1] - d₁
             D2[3] = D2[2] - d₂
             utilde = (κ * γ₂ + inv(k + 1)) * D2[3]
             atmp = calculate_residuals(
@@ -672,23 +685,23 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    if OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
-        return
-    end
-
-    Δ = u - uprev
-    cache.D[1] = Δ
-    cache.D[2] = success_cnt == 0 ? zero(Δ) : Δ - d₁
-    cache.uprev3 = uprev2
-    cache.uprev2 = uprev
-    cache.dtₙ₋₂ = dtₙ₋₁
-    cache.dtₙ₋₁ = dt
     integrator.fsallast = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     integrator.u = u
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF2ConstantCache)
+    (; D, D2) = cache
+    D[1] = D2[1]
+    D[2] = integrator.success_iter == cache.success_iter_at_event ? zero(D2[2]) : D2[2]
+    cache.uprev3 = cache.uprev2
+    cache.uprev2 = integrator.uprev
+    cache.dtₙ₋₂ = cache.dtₙ₋₁
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 function initialize!(integrator, cache::QNDF2Cache)
@@ -803,23 +816,25 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
             OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         end
     end
-    if OrdinaryDiffEqCore.get_EEst(integrator) > one(OrdinaryDiffEqCore.get_EEst(integrator))
-        return
-    end
+    f(integrator.fsallast, u, p, t + dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    return
+end
 
-    if success_cnt == 0
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF2Cache)
+    (; u, uprev) = integrator
+    (; D, Dtmp) = cache
+    if integrator.success_iter == cache.success_iter_at_event
         @.. broadcast = false D[2] = false
     else
         @.. broadcast = false D[2] = (u - uprev) - Dtmp[1]
     end
     @.. broadcast = false D[1] = u - uprev
-    cache.uprev3 .= uprev2
+    cache.uprev3 .= cache.uprev2
     cache.uprev2 .= uprev
-    cache.dtₙ₋₂ = dtₙ₋₁
-    cache.dtₙ₋₁ = dt
-    f(integrator.fsallast, u, p, t + dt)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    return
+    cache.dtₙ₋₂ = cache.dtₙ₋₁
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 function initialize!(integrator, cache::QNDFConstantCache{max_order}) where {max_order}
@@ -869,7 +884,7 @@ function perform_step!(
     end
     if dt != dtprev || cache.prevorder != k
         ρ = dt / dtprev
-        integrator.cache.nconsteps = 0
+        cache.nconsteps = 0
         (; U, R, RU) = cache
         calc_R!(R, ρ, k)
         mul!(RU, R, U)
@@ -926,21 +941,21 @@ function perform_step!(
         else
             atmp = calculate_residuals(dd, uprev, u, abstol, reltol, internalnorm, t)
         end
-        OrdinaryDiffEqCore.set_EEst!(integrator, error_constant(integrator, k) * internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, qndf_error_constant(alg, γₖ, k) * internalnorm(atmp, t))
         if k > 1
             atmpm1 = calculate_residuals(
                 D[k],
                 uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm, t
             )
-            cache.EEst1 = error_constant(integrator, k - 1) * internalnorm(atmpm1, t)
+            cache.EEst1 = qndf_error_constant(alg, γₖ, k - 1) * internalnorm(atmpm1, t)
         end
         if k < max_order
             atmpp1 = calculate_residuals(
                 D[k + 2],
                 uprev, u, abstol, reltol, internalnorm, t
             )
-            cache.EEst2 = error_constant(integrator, k + 1) * internalnorm(atmpp1, t)
+            cache.EEst2 = qndf_error_constant(alg, γₖ, k + 1) * internalnorm(atmpp1, t)
         end
     end
     if OrdinaryDiffEqCore.get_EEst(integrator) <= one(OrdinaryDiffEqCore.get_EEst(integrator))
@@ -965,7 +980,8 @@ function perform_step!(
             end
         end
     end
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::QNDFCache{max_order}) where {max_order}
@@ -1076,20 +1092,20 @@ function perform_step!(
         else
             calculate_residuals!(atmp, dd, uprev, u, abstol, reltol, internalnorm, t)
         end
-        OrdinaryDiffEqCore.set_EEst!(integrator, error_constant(integrator, k) * internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, qndf_error_constant(alg, γₖ, k) * internalnorm(atmp, t))
         if k > 1
             calculate_residuals!(
                 atmpm1, D[k], uprev, u, abstol,
                 reltol, internalnorm, t
             )
-            cache.EEst1 = error_constant(integrator, k - 1) * internalnorm(atmpm1, t)
+            cache.EEst1 = qndf_error_constant(alg, γₖ, k - 1) * internalnorm(atmpm1, t)
         end
         if k < max_order
             calculate_residuals!(
                 atmpp1, D[k + 2], uprev, u, abstol,
                 reltol, internalnorm, t
             )
-            cache.EEst2 = error_constant(integrator, k + 1) * internalnorm(atmpp1, t)
+            cache.EEst2 = qndf_error_constant(alg, γₖ, k + 1) * internalnorm(atmpp1, t)
         end
     end
     if OrdinaryDiffEqCore.get_EEst(integrator) <= one(OrdinaryDiffEqCore.get_EEst(integrator))
@@ -1125,7 +1141,8 @@ function initialize!(integrator, cache::MEBDF2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::MEBDF2ConstantCache, repeat_step = false)
@@ -1285,7 +1302,8 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
@@ -1456,7 +1474,8 @@ function perform_step!(
         end
     end
     _fbdf_finish_fixed_step!(integrator, cache)
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 function _fbdf_time_filter!(
@@ -1531,7 +1550,8 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
     reinitFBDF!(integrator, cache)
-    return integrator.derivative_discontinuity = derivative_discontinuity
+    integrator.derivative_discontinuity = derivative_discontinuity
+    return
 end
 
 function perform_step!(
