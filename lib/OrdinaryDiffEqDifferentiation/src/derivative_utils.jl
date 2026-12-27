@@ -300,6 +300,12 @@ function prepare_sparse_jac!(J, jac_prototype; nzval = false)
     return J
 end
 
+@inline function _jac_eval_point(integrator, cache, next_step::Bool)
+    next_step || return integrator.t, integrator.uprev
+    t = hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt
+    return t, integrator.u
+end
+
 """
     calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
 
@@ -310,12 +316,6 @@ either automatic or finite differencing will be used depending on the `uf` objec
 cache. If `next_step`, then it will evaluate the Jacobian at the next step. `autodiff` is the
 backend to use in place of the one of the integrator's algorithm.
 """
-@inline function _jac_eval_point(integrator, cache, next_step::Bool)
-    next_step || return integrator.t, integrator.uprev
-    t = hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt
-    return t, integrator.u
-end
-
 function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
     (; f, p, alg) = integrator
     t, uprev = _jac_eval_point(integrator, cache, next_step)

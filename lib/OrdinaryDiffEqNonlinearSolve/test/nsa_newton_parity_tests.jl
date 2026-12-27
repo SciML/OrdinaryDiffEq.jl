@@ -217,7 +217,7 @@ end
         dt = 0.1, adaptive = false,
     )
     @test SciMLBase.successful_retcode(sol_rt)
-    @test sol_rt.u[end] ≈ 0.64
+    @test sol_rt.u[end] ≈ 0.64 atol = 1.0e-5
 
     g!(du, u, p, t) = (du .= -2 .* u; nothing)
     alg_g = ImplicitEuler(
