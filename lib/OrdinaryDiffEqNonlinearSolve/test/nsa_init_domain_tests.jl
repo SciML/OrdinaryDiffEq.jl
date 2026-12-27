@@ -315,3 +315,18 @@ end
         end
     end
 end
+
+
+@testset "Complex-state real-residual DAE falls back cleanly at init" begin
+    r_cplx(du, u, p, t) = [real(du[1] + u[1]), imag(du[1])]
+    prob_cplx = DAEProblem{false}(
+        r_cplx, ComplexF64[-1], ComplexF64[1 + 2im], (0.0, 0.25);
+        differential_vars = [true]
+    )
+    sol_cplx = solve(
+        prob_cplx, DImplicitEuler(nlsolve = NonlinearSolveAlg());
+        dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol_cplx.retcode == SciMLBase.ReturnCode.Success
+    @test sol_cplx.u[end] ≈ ComplexF64[0.7901234567901234 + 2im] atol = 1.0e-12
+end

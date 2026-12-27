@@ -571,8 +571,7 @@ end
 @inline _is_numeric_scalar(::Type{T}) where {T} =
     T <: Union{AbstractFloat, Complex, Integer, Rational}
 @inline _is_numeric_scalar(::Type{<:Dual{<:Any, V}}) where {V} = _is_numeric_scalar(V)
-@inline function _use_init_placeholder(z, invγdt)
-    iszero(invγdt) || return false
+@inline function _use_init_placeholder(z)
     T = eltype(z)
     return _is_numeric_scalar(T) ||
         (hasmethod(one, Tuple{Type{T}}) && _is_numeric_scalar(typeof(one(T))))
@@ -581,7 +580,7 @@ end
 function daenlf(resid, z, p)
     tmp, ustep, α, tstep, dustep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
-        _use_init_placeholder(z, invγdt) && return copyto!(resid, z)
+        _use_init_placeholder(z) && return copyto!(resid, z)
         invγdt = oneunit(invγdt)
     end
     us, dus = dae_stage_buffers(ustep, dustep, resid)
@@ -591,7 +590,7 @@ end
 function odenlf(ztmp, z, p)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix = p
     if iszero(invγdt)
-        _use_init_placeholder(z, invγdt) && return copyto!(ztmp, z)
+        _use_init_placeholder(z) && return copyto!(ztmp, z)
         invγdt = oneunit(invγdt)
     end
 
@@ -1165,7 +1164,7 @@ end
 function oopdaenlf(z, p)
     tmp, α, tstep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
-        if _use_init_placeholder(z, invγdt)
+        if _use_init_placeholder(z)
             # Nothing says what a DAE residual returns. It is evaluated if inference cannot type it,
             # or if the state does not convert to that type, as with a view or rectangular residual.
             du = (tmp + α * z) * invγdt
@@ -1174,7 +1173,7 @@ function oopdaenlf(z, p)
                 ph = try
                     convert(R, z + zero(z))
                 catch e
-                    e isa Union{DimensionMismatch, MethodError} ? nothing : rethrow()
+                    e isa Union{DimensionMismatch, InexactError, MethodError} ? nothing : rethrow()
                 end
                 ph === nothing || return ph
             end
@@ -1187,7 +1186,7 @@ end
 function oopodenlf(z, p)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix = p
     if iszero(invγdt)
-        if _use_init_placeholder(z, invγdt)
+        if _use_init_placeholder(z)
             ph = ode_placeholder(
                 tmp, tstep, dt, mass_matrix, z, f, _p, _ustep_type(tmp, γ, z)
             )
@@ -1327,11 +1326,12 @@ function build_nlsolver(
             # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; rebuild on the
             # first real stage so the Jacobian matches the actual residual length without calling
             # `f` during `init`.
-            dae_needs_rebuild = if isdae && _use_init_placeholder(z, invγdt)
+            dae_needs_rebuild = if isdae && _use_init_placeholder(z)
                 du_T = Base.promote_op(*, _ustep_type(tmp, α, z), typeof(invγdt))
                 u_T = Base.promote_op(+, typeof(uprev), typeof(z))
                 R_dae = Base.promote_op(f, du_T, u_T, typeof(p), typeof(tstep))
-                !(R_dae <: Union{Number, StaticArray})
+                isconcretetype(R_dae) && !(R_dae <: Union{Number, StaticArray}) &&
+                    hasmethod(convert, Tuple{Type{R_dae}, typeof(z)})
             else
                 false
             end
