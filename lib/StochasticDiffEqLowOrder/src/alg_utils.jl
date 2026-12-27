@@ -26,7 +26,7 @@ alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::EulerHeun) = true
 alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::LambaEulerHeun) = true
 alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::SplitEM) = true
 alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::PCEuler) = true
-alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::SimplifiedEM) = true
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::SimplifiedEM) = is_standard_wiener_noise(prob)
 alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::RKMil) = is_diagonal_noise(prob)
 alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::RKMilCommute) = true
 

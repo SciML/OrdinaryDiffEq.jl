@@ -96,6 +96,31 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SciMLBase.successful_retcode(sol_iip_adapt)
         @test all(isfinite, sol_iip_adapt.u[end])
     end
+
+    @time @safetestset "CorrelatedWienerProcess compatibility (#5447)" begin
+        using StochasticDiffEqWeak, DiffEqNoiseProcess, SciMLBase, Test
+
+        Γ = [4.0 1.5; 1.5 1.0]
+        f!(du, u, p, t) = fill!(du, 0.0)
+        g!(du, u, p, t) = fill!(du, 1.0)
+
+        for alg in (DRI1(), DRI1NM(), RI1(), RDI1WM(), RS1(), PL1WM(), PL1WMA(), NON(), W2Ito1(), IRI1())
+            W = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+            prob = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W)
+            @test_throws ErrorException solve(prob, alg; dt = 0.05, adaptive = false)
+        end
+
+        for alg in (SIEA(), SMEA(), SIEB(), SMEB())
+            W = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+            prob = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W)
+            sol = solve(prob, alg; dt = 0.05, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+        end
+
+        W_std = WienerProcess!(0.0, zeros(2), zeros(2))
+        prob_std = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_std)
+        @test SciMLBase.successful_retcode(solve(prob_std, DRI1(); dt = 0.05, adaptive = false))
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakConvergence1"

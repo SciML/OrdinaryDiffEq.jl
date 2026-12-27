@@ -237,6 +237,26 @@ function alg_compatible(
 end
 alg_compatible(prob, alg::StochasticDiffEqAlgorithm) = false
 
+"""
+    is_standard_wiener_noise(prob::SciMLBase.AbstractSDEProblem) -> Bool
+
+Whether `prob.noise` represents independent standard Wiener increments (`nothing`, or a
+`NoiseProcess` without custom `covariance` using `WHITE_NOISE_DIST` /
+`INPLACE_WHITE_NOISE_DIST`, or a `SimpleNoiseProcess` / wrapper without `covariance`).
+Weak schemes that substitute discrete two- or three-point increments assume independent
+standard normal increments and are incompatible with correlated or non-Wiener processes.
+"""
+function is_standard_wiener_noise(prob::SciMLBase.AbstractSDEProblem)
+    noise = prob.noise
+    noise === nothing && return true
+    if noise isa NoiseProcess
+        noise.covariance === nothing || return false
+        return noise.dist === DiffEqNoiseProcess.WHITE_NOISE_DIST ||
+            noise.dist === DiffEqNoiseProcess.INPLACE_WHITE_NOISE_DIST
+    end
+    return !hasproperty(noise, :covariance) || noise.covariance === nothing
+end
+
 function alg_compatible(
         prob::SciMLBase.AbstractSDEProblem,
         alg::Union{

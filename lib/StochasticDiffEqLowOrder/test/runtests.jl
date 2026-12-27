@@ -166,6 +166,23 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test all(isfinite, sol_sa_fixed.u[end])
         @test all(isfinite, sol_sa_adapt.u[end])
     end
+
+    @time @safetestset "SimplifiedEM rejects CorrelatedWienerProcess (#5447)" begin
+        using StochasticDiffEqLowOrder, DiffEqNoiseProcess, SciMLBase, Test
+
+        Γ = [4.0 1.5; 1.5 1.0]
+        f!(du, u, p, t) = fill!(du, 0.0)
+        g!(du, u, p, t) = fill!(du, 1.0)
+
+        W_corr = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+        prob_corr = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_corr)
+        @test_throws ErrorException solve(prob_corr, SimplifiedEM(); dt = 0.05, adaptive = false)
+        @test SciMLBase.successful_retcode(solve(prob_corr, EM(); dt = 0.05, adaptive = false))
+
+        W_std = WienerProcess!(0.0, zeros(2), zeros(2))
+        prob_std = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_std)
+        @test SciMLBase.successful_retcode(solve(prob_std, SimplifiedEM(); dt = 0.05, adaptive = false))
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
