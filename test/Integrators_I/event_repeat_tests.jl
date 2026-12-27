@@ -314,3 +314,19 @@ end
     @test first.(times) == [1, 2, 1, 2, 1]
     @test last.(times) ≈ [0.5, 0.53, 0.54, 0.58, 0.65] atol = 1.0e-12 rtol = 0
 end
+
+@testset "Single interpolation point in a vector window" begin
+    times = Float64[]
+    cb = VectorContinuousCallback(
+        (out, u, t, integrator) -> (out[1] = (t - 0.5) * (t - 0.502) * (t - 0.506)),
+        (integrator, events) -> begin
+            push!(times, integrator.t)
+            length(times) == 2 && terminate!(integrator)
+        end, 1; interp_points = 1
+    )
+    solve(
+        ODEProblem((u, p, t) -> zero(u), 0.0, (0.0, 1.0)), Tsit5();
+        dt = 0.5, adaptive = false, callback = cb
+    )
+    @test times ≈ [0.5, 0.502]
+end

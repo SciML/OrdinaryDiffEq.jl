@@ -138,7 +138,7 @@ Evaluate a continuous `callback`'s condition function for `integrator` at the ab
 `idxs`/cache so the evaluation is allocation-free where possible. Used by the rootfinding
 that locates continuous-callback event times.
 """
-function get_condition(integrator::DEIntegrator, callback, abst)
+function get_condition(integrator::DEIntegrator, callback, abst, condition = callback.condition)
     tmp = get_tmp(integrator, callback)
     ismutable = !(tmp === nothing)
     if abst == integrator.t
@@ -176,13 +176,13 @@ function get_condition(integrator::DEIntegrator, callback, abst)
     end
     integrator.sol.stats.ncondition += 1
     if callback isa VectorContinuousCallback
-        callback.condition(
+        condition(
             @view(integrator.callback_cache.tmp_condition[1:(callback.len)]),
             tmp, abst, integrator
         )
         return @view(integrator.callback_cache.tmp_condition[1:(callback.len)])
     else
-        return callback.condition(tmp, abst, integrator)
+        return condition(tmp, abst, integrator)
     end
 end
 
@@ -650,57 +650,64 @@ function nudge_tprev(integrator, callback, condition_tprev, conditions_tprev = c
     # no window to search
     (isdiscrete(integrator.alg) || callback.rootfind == SciMLBase.NoRootFind) &&
         return right_t, integrator.t
-    condition_type = typeof(conditions_tprev)
-    right_sign = nudge_sign(integrator, callback, right_t, condition_type)
+    condition = nudge_unwrap(callback.condition)
+    sample = Base.invokelatest(
+        nudge_window_sample, integrator, callback, condition, conditions_tprev, right_t
+    )::Union{Nothing, typeof(right_t)}
+    return sample === nothing ? (right_t, integrator.t) : (sample, right_t)
+end
+
+nudge_unwrap(condition) = condition
+nudge_unwrap(condition::FunctionWrappersWrappers.FunctionWrappersWrapper) =
+    FunctionWrappersWrappers.unwrap(condition)
+
+function nudge_window_sample(integrator, callback, condition, conditions_tprev, right_t)
+    right_sign = nudge_sign(integrator, callback, condition, right_t)
     tol = abs(integrator.last_event_error) + callback.abstol
     offset = integrator.dt * callback.repeat_nudge
     while true
         offset /= 10
         t = integrator.tprev + offset
         (t == integrator.tprev || integrator.dt + offset == integrator.dt) && break
-        crossed = nudge_crossed(integrator, callback, t, right_sign, tol, conditions_tprev, condition_type)
+        crossed = nudge_crossed(integrator, callback, condition, t, right_sign, tol, conditions_tprev)
         crossed === nothing && break
         if crossed > 0
             for factor in (2, 1 // 2)
                 confirm_t = integrator.tprev + factor * offset
                 nudge_crossed(
-                    integrator, callback, confirm_t, right_sign, tol, conditions_tprev, condition_type, crossed
-                ) == crossed && return t, right_t
+                    integrator, callback, condition, confirm_t, right_sign, tol, conditions_tprev, crossed
+                ) == crossed && return t
             end
         end
     end
-    return right_t, integrator.t
+    return nothing
 end
 
-function nudge_condition(integrator, callback, t, ::Type{T}) where {T}
-    return Base.invokelatest(get_condition, integrator, callback, t)::T
-end
+nudge_sign(integrator, callback::ContinuousCallback, condition, t) =
+    sign(get_condition(integrator, callback, t, condition))
 
-nudge_sign(integrator, callback::ContinuousCallback, t, condition_type) =
-    sign(nudge_condition(integrator, callback, t, condition_type))
-
-function nudge_sign(integrator, callback::VectorContinuousCallback, t, condition_type)
+function nudge_sign(integrator, callback::VectorContinuousCallback, condition, t)
     right_sign = @view(integrator.callback_cache.next_sign[1:(callback.len)])
-    right_sign .= sign.(nudge_condition(integrator, callback, t, condition_type))
+    right_sign .= sign.(get_condition(integrator, callback, t, condition))
     return right_sign
 end
 
-function nudge_crossed(integrator, callback::ContinuousCallback, t, right_sign, tol, conditions_tprev, condition_type, only = 0)
-    condition = nudge_condition(integrator, callback, t, condition_type)
-    abs(condition) <= tol && return nothing
-    return Int(sign(condition) != right_sign)
+function nudge_crossed(integrator, callback::ContinuousCallback, condition, t, right_sign, tol, conditions_tprev, only = 0)
+    value = get_condition(integrator, callback, t, condition)
+    abs(value) <= tol && return nothing
+    return Int(sign(value) != right_sign)
 end
 
 function nudge_crossed(
-        integrator, callback::VectorContinuousCallback, t, right_sign, tol, conditions_tprev, condition_type, only = 0
+        integrator, callback::VectorContinuousCallback, condition, t, right_sign, tol, conditions_tprev, only = 0
     )
-    condition = nudge_condition(integrator, callback, t, condition_type)
+    values = get_condition(integrator, callback, t, condition)
     near_root = true
     for idx in 1:callback.len
         (only == 0 || idx == only) || continue
         integrator.callback_cache.prev_simultaneous_events[idx] || continue
         abs(ArrayInterface.allowed_getindex(conditions_tprev, idx)) <= tol || continue
-        cond_val = ArrayInterface.allowed_getindex(condition, idx)
+        cond_val = ArrayInterface.allowed_getindex(values, idx)
         abs(cond_val) <= tol && continue
         sign(cond_val) != ArrayInterface.allowed_getindex(right_sign, idx) && return idx
         near_root = false
