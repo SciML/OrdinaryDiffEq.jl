@@ -9,7 +9,8 @@ function initialize!(integrator, cache::ROCK2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ROCK2ConstantCache, repeat_step = false)
@@ -179,7 +180,8 @@ function initialize!(integrator, cache::ROCK4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ROCK4ConstantCache, repeat_step = false)
@@ -618,7 +620,8 @@ function initialize!(integrator, cache::RKCConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKCConstantCache, repeat_step = false)
@@ -803,7 +806,8 @@ function initialize!(integrator, cache::ESERK4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ESERK4ConstantCache, repeat_step = false)
@@ -973,7 +977,8 @@ function initialize!(integrator, cache::ESERK5ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::ESERK5ConstantCache, repeat_step = false)
@@ -1142,7 +1147,8 @@ function initialize!(integrator, cache::SERK2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SERK2ConstantCache, repeat_step = false)
@@ -1283,7 +1289,8 @@ function initialize!(integrator, cache::TSRKC2ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::TSRKC2ConstantCache, repeat_step = false)
@@ -1457,7 +1464,8 @@ function initialize!(integrator, cache::TSRKC3ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::TSRKC3ConstantCache, repeat_step = false)
@@ -1738,7 +1746,8 @@ function initialize!(integrator, cache::RKL1ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::RKL1Cache)
@@ -1874,7 +1883,8 @@ function initialize!(integrator, cache::RKL2ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::RKL2Cache)
@@ -2038,7 +2048,8 @@ function initialize!(integrator, cache::RKG1ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::RKG1Cache)
@@ -2191,7 +2202,8 @@ function initialize!(integrator, cache::RKG2ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::RKG2Cache)
@@ -2353,7 +2365,8 @@ function initialize!(integrator, cache::RKMC2ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::RKMC2Cache)
@@ -2549,4 +2562,5 @@ end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
     integrator.u = u
+    return
 end

@@ -92,11 +92,13 @@ function interface_v()
 end
 
 function integrators_i()
+    @time @safetestset "Exception finalization" include("Integrators_I/exception_finalization.jl")
     is_APPVEYOR && return
     @time @safetestset "Reinit Tests" include("Integrators_I/reinit_test.jl")
     @time @safetestset "Events Tests" include("Integrators_I/ode_event_tests.jl")
     @time @safetestset "Alg Events Tests" include("Integrators_I/alg_events_tests.jl")
     @time @safetestset "Discrete Callback Dual Tests" include("Integrators_I/discrete_callback_dual_test.jl")
+    @time @safetestset "Dual tstops with Float64 tspan" include("Integrators_I/dual_tstops_test.jl")
     @time @safetestset "Callback Allocation Tests" include("Integrators_I/callback_allocation_tests.jl")
     @time @safetestset "Iterator Tests" include("Integrators_I/iterator_tests.jl")
     @time @safetestset "Integrator Interface Tests" include("Integrators_I/integrator_interface_tests.jl")
@@ -184,13 +186,26 @@ function downstream_group()
     return @time @safetestset "DynamicQuantities + Measurements Tests" include("Downstream/dynamicquantities_measurements.jl")
 end
 
-function ad_group()
-    # Enzyme and Mooncake run on both AD lanes; Zygote runs on Julia <= 1.11.
+# Enzyme and Mooncake run on both lanes of the AD groups; Zygote runs on Julia <= 1.11.
+function ad_i()
     is_APPVEYOR && return
     activate_ad_env()
-    @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    @time @safetestset "Mooncake Extension Imports" include("AD/mooncake_extension_imports.jl")
+    return @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+end
+
+function ad_ii()
+    is_APPVEYOR && return
+    activate_ad_env()
     @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
-    return @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
+    return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
+end
+
+function ad_iii()
+    is_APPVEYOR && return
+    activate_ad_env()
+    return @time @safetestset "Mooncake HVP Tests" include("AD/mooncake_hvp_tests.jl")
 end
 
 function odeinterface_group()
@@ -314,7 +329,9 @@ end
                 "AlgConvergence_I" => algconvergence_i,
                 "AlgConvergence_III" => algconvergence_iii,
                 "Downstream" => downstream_group,
-                "AD" => ad_group,
+                "AD_I" => ad_i,
+                "AD_II" => ad_ii,
+                "AD_III" => ad_iii,
                 "ODEInterfaceRegression" => odeinterface_group,
                 "GPU" => gpu_group,
             ),
@@ -339,6 +356,7 @@ end
                 "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
+                "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.
             # sublibrary Pkg.test is done explicitly above; sublib_env/lib_dir

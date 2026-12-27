@@ -3,6 +3,7 @@ using OrdinaryDiffEq,
     SparseArrays,
     LinearAlgebra
 using OrdinaryDiffEqLinear, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
+using DiffEqBase: add_saveat!, terminate!
 using SciMLOperators: MatrixOperator
 
 f = function (u, p, t)
@@ -16,7 +17,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u + 2
+    integrator.u = integrator.u + 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -63,7 +65,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = function (integrator)
-    return integrator.u = integrator.u .+ 2
+    integrator.u = integrator.u .+ 2
+    return
 end
 
 callback = ContinuousCallback(condition, affect!)
@@ -109,7 +112,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)
@@ -134,7 +138,8 @@ affect! = function (integrator, events)
     return
 end
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 vcb = VectorContinuousCallback(condition, affect!, 1, interp_points = 100)
@@ -147,7 +152,8 @@ end
 
 affect! = nothing
 affect_neg! = function (integrator)
-    return integrator.u[2] = -integrator.u[2]
+    integrator.u[2] = -integrator.u[2]
+    return
 end
 
 callback_single = ContinuousCallback(
@@ -257,6 +263,21 @@ end
 saving_callback2 = DiscreteCallback(condition, affect!; save_positions)
 sol4 = solve(prob, Tsit5(), callback = saving_callback2)
 
+@testset "save after terminating callback" begin
+    terminating_prob = ODEProblem((u, p, t) -> u, 0.0, (0.0, 1.0))
+    terminate_and_save!(integ) = (terminate!(integ); add_saveat!(integ, integ.t))
+    terminating_callback = DiscreteCallback(
+        (u, t, integ) -> t == 0.5, terminate_and_save!;
+        save_positions = (false, true)
+    )
+    terminated_sol = solve(
+        terminating_prob, Tsit5(); callback = terminating_callback,
+        adaptive = false, dt = 0.25, saveat = [0.25], save_end = false
+    )
+    @test terminated_sol.retcode == ReturnCode.Terminated
+    @test last(terminated_sol.t) == 0.5
+end
+
 cbs = CallbackSet(saving_callback, saving_callback2)
 sol4_extra = solve(prob, Tsit5(), callback = cbs)
 
@@ -328,11 +349,12 @@ sol5_1 = solve(prob2, Tsit5(), callback = vcustom_retcode_callback)
 @test sol5.t[end] ≈ sqrt(50 * 2 / 9.81)
 
 affect2! = function (integrator)
-    return if integrator.t >= 3.5
+    if integrator.t >= 3.5
         terminate!(integrator)
     else
         integrator.u[2] = -integrator.u[2]
     end
+    return
 end
 
 vaffect2! = function (integrator, events)
@@ -458,7 +480,8 @@ condition = function (u, t, integrator) # Event when event_f(u,t,k) == 0
 end
 
 affect! = nothingf = affect_neg! = function (integrator)
-    return integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    integrator.u = ArrayPartition(SVector{1}(integrator.u[1]), SVector{1}(-integrator.u[2]))
+    return
 end
 
 callback = ContinuousCallback(condition, affect!, affect_neg!, interp_points = 100)

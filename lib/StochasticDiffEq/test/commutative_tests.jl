@@ -11,12 +11,14 @@ B = Diagonal([σ_const for i in 1:2])
 
 function f_commute(du, u, p, t)
     mul!(du, A, u)
-    return du .+= 1.01u
+    du .+= 1.01u
+    return
 end
 
 function f_commute_oop(u, p, t)
     du = A * u
-    return du += 1.01u
+    du += 1.01u
+    return du
 end
 
 function f_commute_analytic(u0, p, t, W)

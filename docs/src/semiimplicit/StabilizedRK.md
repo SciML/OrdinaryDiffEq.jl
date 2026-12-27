@@ -94,8 +94,8 @@ first_steps("OrdinaryDiffEqStabilizedRK", "ROCK4")
 ## Full list of solvers
 
 ```@docs
-ROCK2 
-ROCK4 
+ROCK2
+ROCK4
 RKC
 RKMC2
 TSRKC2

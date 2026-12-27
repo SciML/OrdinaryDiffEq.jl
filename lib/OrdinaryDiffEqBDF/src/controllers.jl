@@ -48,7 +48,14 @@ end
     post_newton_controller!(integrator, alg)
 @inline OrdinaryDiffEqCore.accept_step_controller(
     integrator, cache::BDFControllerCache, alg,
-) = get_EEst(cache) <= 1
+) = get_EEst(integrator) <= 1
+# The scratch state belongs to the algorithm cache, which `sync_controllers!` leaves alone.
+OrdinaryDiffEqCore.snapshot_controller(::BDFControllerCache) = nothing
+OrdinaryDiffEqCore.restore_controller!(::BDFControllerCache, ::Nothing) = nothing
+
+@inline OrdinaryDiffEqCore.pid_uses_error_estimate(
+    ::Union{QNDF, FBDF, DFBDF, NordsieckBDFAlgs}
+) = true
 
 # Per-algorithm defaults for `CommonControllerOptions` knobs that don't match the
 # generic IController defaults. These match the historical alg-struct kwargs
@@ -247,7 +254,8 @@ function bdf_step_reject_controller!(integrator, cache, EEst1, error_order = cac
         derivative_discontinuity!(integrator, true)
     end
     integrator.dt = integrator.tdir * hₙ
-    return cache.order = kₙ
+    cache.order = kₙ
+    return
 end
 
 function step_reject_controller!(integrator, alg::QNDF)

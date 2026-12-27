@@ -97,6 +97,20 @@ function key_to_label(key::Symbol)
     end
 end
 
+function _as_name_set(names)
+    names === nothing && return Set{String}()
+    names isa AbstractString && return Set{String}([String(names)])
+    return Set{String}(String.(names))
+end
+
+function _setup_reference_role(wp_set::WorkPrecisionSet, i::Int)
+    setups = wp_set.setups
+    if setups isa AbstractVector && i <= length(setups) && setups[i] isa AbstractDict
+        return get(setups[i], :_reference_role, nothing)
+    end
+    return nothing
+end
+
 @recipe function f(
         wp_set::WorkPrecisionSet;
         x = wp_set.error_estimate,
@@ -107,7 +121,10 @@ end
         include_tags = nothing,
         exclude_tags = nothing,
         reference_tags = nothing,
-        reference_style = (linestyle = :dash, linewidth = 1, alpha = 0.5)
+        reference_names = nothing,
+        reference_style = (color = :black, linestyle = :dash, linewidth = 1.5, alpha = 0.65),
+        pareto_reference_names = nothing,
+        pareto_reference_style = (color = :red, linestyle = :dash, linewidth = 2, alpha = 0.85)
     )
     if tags !== nothing || include_tags !== nothing || exclude_tags !== nothing
         wp_set = _subset_wps(
@@ -116,18 +133,50 @@ end
         )
     end
     if view == :benchmark
+        has_zero_x = any(wp_set.wps) do wp
+            xs = get_val_from_wp(wp, x)
+            xs !== nothing && any(v -> v isa Real && isfinite(v) && v == 0, xs)
+        end
         seriestype --> :path
-        xscale --> :log10
+        xscale --> (has_zero_x ? :identity : :log10)
         yscale --> :log10
         markershape --> :auto
         xguide --> key_to_label(x)
         yguide --> key_to_label(y)
         legend --> :outerright
+        size --> (880, max(500, 22 * length(wp_set.wps) + 140))
+        titlefontsize --> 11
+        legendfontsize --> 8
 
-        ref_indices = reference_tags === nothing ? Int[] :
-            findall(wp -> _has_any_tag(wp, _as_tags(reference_tags)), wp_set.wps)
-        main_indices = filter(i -> i ∉ ref_indices, eachindex(wp_set.wps))
-        if isempty(ref_indices) || isempty(main_indices)
+        if reference_tags === nothing && reference_names === nothing && pareto_reference_names === nothing
+            from_roles = true
+            pareto_ref_indices = findall(
+                i -> _setup_reference_role(wp_set, i) === :pareto,
+                eachindex(wp_set.wps),
+            )
+            std_ref_indices = findall(
+                i -> _setup_reference_role(wp_set, i) === :standard && i ∉ pareto_ref_indices,
+                eachindex(wp_set.wps),
+            )
+        else
+            from_roles = false
+            pareto_name_set = _as_name_set(pareto_reference_names)
+            pareto_ref_indices = isempty(pareto_name_set) ? Int[] :
+                findall(wp -> wp.name in pareto_name_set, wp_set.wps)
+            ref_name_set = _as_name_set(reference_names)
+            std_ref_indices = findall(
+                i -> i ∉ pareto_ref_indices && (
+                    (reference_tags !== nothing && _has_any_tag(wp_set.wps[i], _as_tags(reference_tags))) ||
+                        (wp_set.wps[i].name in ref_name_set)
+                ),
+                eachindex(wp_set.wps),
+            )
+        end
+        main_indices = filter(
+            i -> i ∉ std_ref_indices && i ∉ pareto_ref_indices,
+            eachindex(wp_set.wps),
+        )
+        if (isempty(std_ref_indices) && isempty(pareto_ref_indices)) || isempty(main_indices)
             # One uniform group: nothing to contrast the references against.
             linewidth --> 3
             label --> reshape([wp.name for wp in wp_set.wps], 1, length(wp_set.wps))
@@ -135,14 +184,30 @@ end
                 [get_val_from_wp(wp, y) for wp in wp_set.wps]
         end
         # One series per curve, references first: a matrix-valued attribute would be
-        # cycled by the plot-wide series index and so would not line up with two
-        # groups of different sizes.
-        for i in ref_indices
+        # cycled by the plot-wide series index and so would not line up across groups.
+        std_color = get(reference_style, :color, nothing)
+        for i in std_ref_indices
             @series begin
-                linewidth --> get(reference_style, :linewidth, 1)
+                if std_color !== nothing
+                    seriescolor --> std_color
+                end
+                linewidth --> get(reference_style, :linewidth, 1.5)
                 linestyle --> get(reference_style, :linestyle, :dash)
-                seriesalpha --> get(reference_style, :alpha, 0.5)
-                label --> wp_set.wps[i].name
+                seriesalpha --> get(reference_style, :alpha, 0.65)
+                label --> (from_roles ? "$(wp_set.wps[i].name) (ref)" : wp_set.wps[i].name)
+                get_val_from_wp(wp_set.wps[i], x), get_val_from_wp(wp_set.wps[i], y)
+            end
+        end
+        pareto_color = get(pareto_reference_style, :color, nothing)
+        for i in pareto_ref_indices
+            @series begin
+                if pareto_color !== nothing
+                    seriescolor --> pareto_color
+                end
+                linewidth --> get(pareto_reference_style, :linewidth, 2)
+                linestyle --> get(pareto_reference_style, :linestyle, :dash)
+                seriesalpha --> get(pareto_reference_style, :alpha, 0.85)
+                label --> "$(wp_set.wps[i].name) (Pareto)"
                 get_val_from_wp(wp_set.wps[i], x), get_val_from_wp(wp_set.wps[i], y)
             end
         end

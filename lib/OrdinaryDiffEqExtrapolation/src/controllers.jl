@@ -135,7 +135,8 @@ function stepsize_controller_internal!(
             cache.gamma
         @fastmath q = max(inv(get_qmax(integrator)), min(inv(get_qmin(integrator)), qtmp))
     end
-    return integrator.cache.Q[integrator.cache.n_curr - alg.min_order + 1] = q
+    integrator.cache.Q[integrator.cache.n_curr - alg.min_order + 1] = q
+    return
 end
 
 function stepsize_predictor!(
@@ -173,7 +174,8 @@ function stepsize_predictor!(
         ) / cache.gamma
         @fastmath q = max(inv(get_qmax(integrator)), min(inv(get_qmin(integrator)), qtmp))
     end
-    return integrator.cache.Q[n_new - alg.min_order + 1] = q
+    integrator.cache.Q[n_new - alg.min_order + 1] = q
+    return
 end
 
 function step_accept_controller!(
@@ -238,7 +240,8 @@ function step_reject_controller!(
         integrator.cache.Q[integrator.cache.n_old - integrator.alg.min_order + 1]
     dtmin = timedepentdtmin(integrator)
     dt_red = integrator.tdir * max(dtmin, min(abs(integrator.opts.dtmax), abs(dt_red))) # Safety scaling
-    return integrator.dt = dt_red
+    integrator.dt = dt_red
+    return
 end
 
 function stepsize_controller_internal!(
@@ -406,5 +409,6 @@ function step_reject_controller!(
     dt_red = integrator.dt / Q[n_red + 1]
     dtmin = timedepentdtmin(integrator)
     dt_red = integrator.tdir * max(dtmin, min(abs(integrator.opts.dtmax), abs(dt_red))) # Safety scaling
-    return integrator.dt = dt_red
+    integrator.dt = dt_red
+    return
 end

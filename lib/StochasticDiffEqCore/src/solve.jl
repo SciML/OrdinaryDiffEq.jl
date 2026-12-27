@@ -423,7 +423,7 @@ function _sde_init(
             if u isa SArray
                 rand_prototype = zero(u)
             else
-                rand_prototype = (u .- u) ./ sqrt(oneunit(t))
+                rand_prototype = ArrayInterface.untracked_zero(u) ./ sqrt(oneunit(t))
             end
         elseif prob isa SciMLBase.AbstractSDEProblem
             if issparse(u) || issparse(noise_rate_prototype)

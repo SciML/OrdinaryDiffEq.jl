@@ -445,7 +445,7 @@ function calc𝒪estimates(error::Pair)
 end
 
 """
-length(simres::ConvergenceSimulation)
+    length(simres::ConvergenceSimulation)
 
 Returns the number of simultations in the Convergence Simulation
 """

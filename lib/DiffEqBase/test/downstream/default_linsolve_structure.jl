@@ -1,5 +1,6 @@
 using LinearAlgebra, OrdinaryDiffEq, Test, ADTypes
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
+using SciMLBase: successful_retcode
 f = (du, u, p, t) -> du .= u ./ t
 jac = (J, u, p, t) -> (J[1, 1] = 1 / t; J[2, 2] = 1 / t; J[1, 2] = 0; J[2, 1] = 0)
 
@@ -11,6 +12,9 @@ sol = solve(prob, Rosenbrock23())
 @test length(sol.t) < 60
 
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()))
+@test norm(sol.u[end] .- 10.0, Inf) < 1.0e-2
+@test length(sol.t) < 60
+sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()); abstol = 1.0e-7, reltol = 1.0e-7)
 @test sol.u[end] ≈ [10.0, 10.0]
 @test length(sol.t) < 60
 
@@ -23,8 +27,27 @@ sol = solve(prob, Rosenbrock23())
 @test length(sol.t) < 60
 
 sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()))
+@test norm(sol.u[end] .- 10.0, Inf) < 1.0e-2
+@test length(sol.t) < 60
+sol = solve(prob, Rosenbrock23(autodiff = AutoFiniteDiff()); abstol = 1.0e-7, reltol = 1.0e-7)
 @test sol.u[end] ≈ [10.0, 10.0]
 @test length(sol.t) < 60
+
+# The exact trajectory is u(t) = t^3.
+cubic_f = (du, u, p, t) -> du .= u ./ t .+ 2t^2
+for prototype in (Diagonal(zeros(2)), Tridiagonal(Diagonal(zeros(2))))
+    cubic_fun = ODEFunction(cubic_f; jac, jac_prototype = prototype)
+    cubic_prob = ODEProblem(cubic_fun, ones(2), (1.0, 2.0))
+    errors = map((1.0e-5, 1.0e-7, 1.0e-9)) do tol
+        cubic_sol = solve(
+            cubic_prob, Rosenbrock23(autodiff = AutoFiniteDiff());
+            abstol = tol, reltol = tol
+        )
+        @test successful_retcode(cubic_sol)
+        return norm(cubic_sol.u[end] .- 8.0, Inf)
+    end
+    @test errors[1] > errors[2] > errors[3]
+end
 
 #=
 jp = SymTridiagonal(jp_diag)

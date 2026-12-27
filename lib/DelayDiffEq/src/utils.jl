@@ -323,7 +323,7 @@ function build_history_function(
         alg.alg, ode_u, rate_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits, tTypeNoUnits, ode_uprev,
         ode_uprev, ode_f, t0, zero(tType), reltol, p,
-        calck,
+        true,
         Val(isinplace(prob)), DiffEqBase.DEVerbosity()
     )
 

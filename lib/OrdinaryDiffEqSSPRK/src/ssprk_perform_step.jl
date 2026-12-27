@@ -6,7 +6,8 @@ function initialize!(integrator, cache::SSPRK22ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK22ConstantCache, repeat_step = false)
@@ -22,6 +23,7 @@ end
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
     integrator.u = u
+    return
 end
 
 function initialize!(integrator, cache::SSPRK22Cache)
@@ -29,7 +31,8 @@ function initialize!(integrator, cache::SSPRK22Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK22Cache, repeat_step = false)
@@ -92,7 +95,8 @@ function initialize!(integrator, cache::KYKSSPRK42ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::KYKSSPRK42ConstantCache)
@@ -126,7 +130,8 @@ function initialize!(integrator, cache::SSPRK33ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK33ConstantCache, repeat_step = false)
@@ -152,7 +157,8 @@ function initialize!(integrator, cache::SSPRK33Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK33Cache, repeat_step = false)
@@ -183,7 +189,8 @@ function initialize!(integrator, cache::SSPRK53ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK53ConstantCache, repeat_step = false)
@@ -216,7 +223,8 @@ function initialize!(integrator, cache::SSPRK53Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK53Cache, repeat_step = false)
@@ -256,7 +264,8 @@ function initialize!(integrator, cache::SSPRK53_2N1ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -292,7 +301,8 @@ function initialize!(integrator, cache::SSPRK53_2N1Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK53_2N1Cache, repeat_step = false)
@@ -333,7 +343,8 @@ function initialize!(integrator, cache::SSPRK53_2N2ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -369,7 +380,8 @@ function initialize!(integrator, cache::SSPRK53_2N2Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK53_2N2Cache, repeat_step = false)
@@ -408,7 +420,8 @@ function initialize!(integrator, cache::SSPRK53_HConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -444,7 +457,8 @@ function initialize!(integrator, cache::SSPRK53_HCache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK53_HCache, repeat_step = false)
@@ -484,7 +498,8 @@ function initialize!(integrator, cache::SSPRK63ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK63ConstantCache, repeat_step = false)
@@ -520,7 +535,8 @@ function initialize!(integrator, cache::SSPRK63Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK63Cache, repeat_step = false)
@@ -567,7 +583,8 @@ function initialize!(integrator, cache::SSPRK73ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK73ConstantCache, repeat_step = false)
@@ -609,7 +626,8 @@ function initialize!(integrator, cache::SSPRK73Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK73Cache, repeat_step = false)
@@ -660,7 +678,8 @@ function initialize!(integrator, cache::SSPRK83ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK83ConstantCache, repeat_step = false)
@@ -705,7 +724,8 @@ function initialize!(integrator, cache::SSPRK83Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK83Cache, repeat_step = false)
@@ -760,7 +780,8 @@ function initialize!(integrator, cache::SSPRK43ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK43ConstantCache, repeat_step = false)
@@ -804,7 +825,8 @@ function initialize!(integrator, cache::SSPRK43Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK43Cache, repeat_step = false)
@@ -856,7 +878,8 @@ function initialize!(integrator, cache::SSPRK432ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -902,7 +925,8 @@ function initialize!(integrator, cache::SSPRK432Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK432Cache, repeat_step = false)
@@ -953,7 +977,8 @@ function initialize!(integrator, cache::SSPRKMSVS32ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -1083,7 +1108,8 @@ function initialize!(integrator, cache::SSPRKMSVS43ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -1195,7 +1221,8 @@ function initialize!(integrator, cache::SSPRK932ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -1262,7 +1289,8 @@ function initialize!(integrator, cache::SSPRK932Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK932Cache, repeat_step = false)
@@ -1340,7 +1368,8 @@ function initialize!(integrator, cache::SSPRK54ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK54ConstantCache, repeat_step = false)
@@ -1376,7 +1405,8 @@ function initialize!(integrator, cache::SSPRK54Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK54Cache, repeat_step = false)
@@ -1420,7 +1450,8 @@ function initialize!(integrator, cache::SSPRK104ConstantCache)
 
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(
@@ -1463,7 +1494,8 @@ function initialize!(integrator, cache::SSPRK104Cache)
 
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::SSPRK104Cache, repeat_step = false)
@@ -1623,7 +1655,8 @@ function initialize!(integrator, cache::pRRK22ConstantCache)
     integrator.kshortsize = 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK22ConstantCache, repeat_step = false)
@@ -1653,7 +1686,8 @@ function initialize!(integrator, cache::pRRK22Cache)
     (; k, fsalfirst) = cache
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK22Cache, repeat_step = false)
@@ -1713,7 +1747,8 @@ function initialize!(integrator, cache::pRRK33ConstantCache)
     integrator.kshortsize = 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK33ConstantCache, repeat_step = false)
@@ -1748,7 +1783,8 @@ function initialize!(integrator, cache::pRRK33Cache)
     (; k, fsalfirst) = cache
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK33Cache, repeat_step = false)
@@ -1843,7 +1879,8 @@ function initialize!(integrator, cache::pRRK54ConstantCache)
     integrator.kshortsize = 1
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsallast = zero(integrator.fsalfirst)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK54ConstantCache, repeat_step = false)
@@ -1890,7 +1927,8 @@ function initialize!(integrator, cache::pRRK54Cache)
     (; k, fsalfirst) = cache
     integrator.kshortsize = 1
     resize!(integrator.k, integrator.kshortsize)
-    return integrator.k[1] = integrator.fsalfirst
+    integrator.k[1] = integrator.fsalfirst
+    return
 end
 
 @muladd function perform_step!(integrator, cache::pRRK54Cache, repeat_step = false)
