@@ -980,8 +980,8 @@ function calc_W!(
 end
 
 function _stage_jac_time(integrator, cache, next_step)
-    next_step || return nothing
-    return hasproperty(cache, :tstep) ? cache.tstep : integrator.t + integrator.dt
+    next_step && hasproperty(cache, :tstep) && hasproperty(cache, :uf) || return nothing
+    return cache.tstep
 end
 
 _call_calc_J(integrator, cache, next_step, ::Nothing) = calc_J(integrator, cache, next_step)
