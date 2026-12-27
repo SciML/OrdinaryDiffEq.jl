@@ -2,7 +2,7 @@ using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqDifferentiation: update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using JLArrays, SparseArrays
-using LineSearch: BackTracking, NoLineSearch
+using LineSearch: BackTracking, GoldenSection, LiFukushimaLineSearch, NoLineSearch, RobustNonMonotoneLineSearch
 using NonlinearSolve: LevenbergMarquardt, NewtonRaphson, PseudoTransient, RobustMultiNewton,
     SimpleNewtonRaphson, TrustRegion, TrustRegionSubproblem
 using ADTypes: AutoFiniteDiff, AutoForwardDiff
@@ -352,5 +352,51 @@ end
         sol = solve(prob_op, FBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9)
         @test successful_retcode(sol)
         @test isapprox(sol.u[end], ref.u[end]; rtol = 2.0e-4)
+    end
+end
+
+@testset "operator W stays matrix-free for derivative-free line searches and assembles for LM no-geodesic" begin
+    A = [-50.0 2.0; -1.0 -1.0]
+    u0 = [1.0, 1.0]
+    prob_op = ODEProblem(ODEFunction(MatrixOperator(A)), u0, (0.0, 1.0))
+    ref = solve(prob_op, FBDF(nlsolve = NLNewton()); reltol = 1.0e-6, abstol = 1.0e-9)
+
+    # LevenbergMarquardt(disable_geodesic = true) sets concrete_jac = Val(true), so it must
+    # assemble W even though it uses DampedNewtonDescent with a Krylov linear solver.
+    lm_ng = LevenbergMarquardt(
+        disable_geodesic = true, linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()
+    )
+    sol_lm = solve(prob_op, FBDF(nlsolve = NonlinearSolveAlg(lm_ng)); reltol = 1.0e-6, abstol = 1.0e-9)
+    @test successful_retcode(sol_lm)
+    @test isapprox(sol_lm.u[end], ref.u[end]; rtol = 2.0e-4)
+
+    # Derivative-free line searches do not build a derivative operator and must stay matrix-free.
+    for ls in (LiFukushimaLineSearch(), RobustNonMonotoneLineSearch(), GoldenSection())
+        inner = NewtonRaphson(linesearch = ls, linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff())
+        integ = init(prob_op, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner)); dt = 0.05, adaptive = false)
+        lc = get_linear_cache(integ.cache.nlsolver.cache.cache)
+        @test lc.A isa AbstractSciMLOperator
+    end
+
+    # Float32 Diagonal MatrixOperator with LiFukushimaLineSearch + KrylovJL_GMRES succeeds on
+    # CPU and JLArray without scalar indexing when W stays matrix-free.
+    d = Float32.(-collect(1.0:20.0))
+    inner_lf = NewtonRaphson(
+        linesearch = LiFukushimaLineSearch(), linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()
+    )
+    prob_f32 = ODEProblem(ODEFunction(MatrixOperator(Diagonal(d))), ones(Float32, 20), (0.0f0, 0.1f0))
+    sol_f32 = solve(prob_f32, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner_lf)); dt = 0.05f0, adaptive = false)
+    @test successful_retcode(sol_f32)
+
+    JLArrays.allowscalar(false)
+    try
+        jprob_f32 = ODEProblem(
+            ODEFunction(MatrixOperator(Diagonal(jl(d)))), jl(ones(Float32, 20)), (0.0f0, 0.1f0)
+        )
+        jsol_f32 = solve(jprob_f32, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner_lf)); dt = 0.05f0, adaptive = false)
+        @test successful_retcode(jsol_f32)
+        @test isapprox(Array(jsol_f32.u[end]), sol_f32.u[end]; rtol = 1.0f-5)
+    finally
+        JLArrays.allowscalar(true)
     end
 end

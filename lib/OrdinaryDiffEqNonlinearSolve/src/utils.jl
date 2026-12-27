@@ -402,8 +402,9 @@ function supports_operator_W(inner_alg)
         return !isempty(inner_alg.algs) && supports_operator_W(first(inner_alg.algs))
     end
     hasproperty(inner_alg, :descent) || return false
+    hasproperty(inner_alg, :concrete_jac) && inner_alg.concrete_jac === Val(true) && return false
     ls = hasproperty(inner_alg, :linesearch) ? inner_alg.linesearch : nothing
-    ls === nothing || ls === missing || nameof(typeof(ls)) === :NoLineSearch || return false
+    ls === nothing || ls === missing || !hasproperty(ls, :autodiff) || return false
     descent = inner_alg.descent
     (
         descent isa NonlinearSolveBase.NewtonDescent ||
