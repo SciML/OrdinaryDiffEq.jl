@@ -680,16 +680,18 @@ function update_W!(
             # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
             # evaluates at stage time); `f` may support only the inner solver's backend.
             always_new = is_always_new(nlsolver)
-            J_new = calc_J(
-                integrator, nlcache, always_new, nlcache.autodiff;
-                t = always_new ? nlcache.tstep : nothing
-            )
+            J_new = if always_new
+                calc_J(integrator, nlcache, true, nlcache.autodiff; t = nlcache.tstep)
+            else
+                calc_J(integrator, nlcache, false, nlcache.autodiff)
+            end
             nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
             J_new
         else
             nlcache.J
         end
-        nlcache.W[] = J - mass_matrix * inv(dtgamma)
+        W_mat = J - mass_matrix * inv(dtgamma)
+        nlcache.W[] = nlcache.W[] isa StaticWOperator ? StaticWOperator(W_mat) : W_mat
         # `get_W(nlsolver) \ b` may come before the inner solver takes the new `W`. It gets a
         # copy, because it factorizes in place.
         nlcache.linsolve === nothing || update_linsolve_W!(nlsolver)
@@ -838,7 +840,15 @@ end
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
+        if SciMLBase.has_jvp(nlsolve_f(integrator))
+            J = jvp_counter(cache.W)
+            if J !== nothing
+                J.njvps = 0
+                J.nbase_evals = 0
+            end
+        else
+            drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
+        end
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
         # leaves behind is unmoved, so the outer displacement test accepts the stage first.
