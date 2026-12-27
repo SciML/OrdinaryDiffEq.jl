@@ -582,6 +582,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         # alone. Nothing is left for `new_W_dt_cutoff` to amortize (a pinned factorization
         # pays its O(n³) instead).
         isnewton(nlsolver) || return false, true
+        isfirstcall(nlsolver) && return true, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
         iγdt = inv(nlsolver.γ * integrator.dt)
         # A `J` that moves with `t`, or that a callback may have changed, is taken once per

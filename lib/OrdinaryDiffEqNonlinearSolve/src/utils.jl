@@ -463,7 +463,8 @@ Setting `A` triggers refactorization.
 """
 function update_linsolve_W!(nlsolver)
     (; W, linsolve) = nlsolver.cache
-    linsolve.A = linsolve.A === W ? W : _copy_W!(linsolve.A, W)
+    W_val = W isa Ref ? W[] : W
+    linsolve.A = linsolve.A === W_val ? W_val : _copy_W!(linsolve.A, W_val)
     return nothing
 end
 
@@ -1339,7 +1340,8 @@ function build_nlsolver(
             # concrete `J`. The inner solver factorizes it itself, so it takes the matrix.
             can_reuse_w = !isdae && get_nlstep_data(f) === nothing &&
                 precondition === nothing && !(J isa AbstractSciMLOperator) &&
-                !(W isa WOperator)
+                !(f.mass_matrix isa AbstractSciMLOperator) &&
+                (!(W isa AbstractSciMLOperator) || W isa StaticWOperator)
             # An iterative linear solver takes products with the current Jacobian instead of `W`,
             # so there is nothing to share.
             inner_linsolve = descent_linsolve(_nlalg_with_linsolve(nlalg.alg, alg.linsolve))
@@ -1352,7 +1354,7 @@ function build_nlsolver(
             else
                 (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f)
             end
-            W_prototype = can_reuse_w ?
+            W_prototype = use_w_reuse ?
                 J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits))) :
                 nothing
             W_ref = use_w_reuse ? Ref(W_prototype) : nothing
@@ -1379,7 +1381,9 @@ function build_nlsolver(
                 # differentiates at all.
                 use_w_reuse = can_reuse_w && W isa StaticWOperator &&
                     hasproperty(nlalg.alg, :autodiff)
-                W_ref = use_w_reuse ? Ref(W_prototype) : nothing
+                W_ref = use_w_reuse ?
+                    Ref(J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits)))) :
+                    nothing
                 prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
                 cache = init(
                     prob, inner_alg; verbose = verbose.nonlinear_verbosity,
