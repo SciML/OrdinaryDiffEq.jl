@@ -31,14 +31,14 @@ end
     kk[1] = integrator.fsalfirst
 
     # Calc Middle
-    gprevstage = uprev
+    g_penultimate = uprev
     for i in 2:(stages - 1)
         utilde = zero(kk[1])
         for j in 1:(i - 1)
             utilde = utilde + A[j, i] * kk[j]
         end
-        gprevstage = uprev + dt * utilde
-        kk[i] = f(gprevstage, p, t + c[i] * dt)
+        g_penultimate = uprev + dt * utilde
+        kk[i] = f(g_penultimate, p, t + c[i] * dt)
     end
 
     #Calc Last
@@ -60,7 +60,7 @@ end
 
     if integrator.alg isa CompositeAlgorithm
         integrator.eigen_est = eigen_est_from_stages(
-            kk[end], kk[end - 1], u_beforefinal, gprevstage, uprev, u, integrator
+            kk[end], kk[end - 1], u_beforefinal, g_penultimate, uprev, u, integrator
         )
     end
 
@@ -281,9 +281,9 @@ end
     integrator.stats.nf += stages - 1
 
     if integrator.alg isa CompositeAlgorithm
-        gprevstage = stages > 2 ? tmp : uprev
+        g_penultimate = stages == 2 ? uprev : tmp
         integrator.eigen_est = eigen_est_from_stages(
-            kk[end], kk[end - 1], u, gprevstage, uprev, u, integrator
+            kk[end], kk[end - 1], u, g_penultimate, uprev, u, integrator
         )
     end
 
