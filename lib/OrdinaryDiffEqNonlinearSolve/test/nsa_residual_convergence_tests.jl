@@ -4,7 +4,7 @@ using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using LineSearch: BackTracking
 using LinearSolve: KrylovJL_GMRES
-using ADTypes, JLArrays, LinearAlgebra, SciMLBase, StaticArrays
+using ADTypes, JLArrays, LinearAlgebra, SciMLBase, SparseArrays, StaticArrays
 using Test
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
@@ -489,4 +489,63 @@ end
         dt = 1.0, adaptive = false, reltol = 1.0e-8, abstol = 1.0e-10,
     )
     @test sol_incons.retcode == ReturnCode.ConvergenceFailure
+end
+
+@testset "Coupled roundoff probe handles structured Jacobian prototypes" begin
+    f!(du, u, p, t) = (du .= 1.0 + 1.0e-10 .- 1.0e8 .* (u .- 1.0); nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -1.0e8; J[2, 2] = -1.0e8; nothing)
+    for proto in (
+            Diagonal(ones(2)),
+            SymTridiagonal(ones(2), zeros(1)),
+            sparse(Diagonal(ones(2))),
+        )
+        nl = NonlinearSolveAlg(
+            NewtonRaphson(); predictor = (out, u, p, t, dt) -> (out .= 1; nothing)
+        )
+        sol = solve(
+            ODEProblem(ODEFunction(f!; jac = jac!, jac_prototype = proto), zeros(2), (0.0, 1.0)),
+            ImplicitEuler(nlsolve = nl);
+            dt = 1.0, adaptive = false, abstol = 1.0e-9, reltol = 1.0e-9,
+        )
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    function no_common_root(u, p, t)
+        x, y = (u .- 1) .* 2.0^50
+        a = 1 + x
+        gap = 0.1 + 0.05 * tanh(4 * (y - x))
+        return t .* ((u .- 1) .+ [a, a + gap])
+    end
+    no_common_root!(du, u, p, t) = (du .= no_common_root(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(iip ? no_common_root! : no_common_root, [1.0, 1.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
+
+    function subulp_nonroot(u, p, t)
+        x = (u[1] - 1.0) * 2.0^50
+        y = (u[2] - 1.0) * 2.0^50
+        return t .* ((u .- 1.0) .+ [0.5 + x, 0.01 + 0.005 * tanh(400 * y)])
+    end
+    subulp_nonroot!(du, u, p, t) = (du .= subulp_nonroot(u, p, t); nothing)
+    for iip in (false, true)
+        prob = ODEProblem{iip}(
+            iip ? subulp_nonroot! : subulp_nonroot, [1.0, 1.0], (0.0, 1.0)
+        )
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AutoForwardDiff(), initial_trust_radius = 1.0e-30);
+                max_iter = 1,
+            )
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+    end
 end
