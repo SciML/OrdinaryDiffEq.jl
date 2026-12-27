@@ -27,7 +27,9 @@ run_qa(
     # package implements their solver-side methods and re-exports the names so
     # `using OrdinaryDiffEq` keeps surfacing them unqualified.
     reexports_allow = (:BrownFullBasicInit, :ShampineCollocationInit),
-    aqua_kwargs = (; piracies = false, ambiguities = false),
+    # `LineSearch` is listed in `[deps]` solely to enforce the `>= 0.1.24` runtime floor
+    # for nonmonotone line-search history resets across `reinit!`.
+    aqua_kwargs = (; piracies = false, ambiguities = false, stale_deps = (; ignore = [:LineSearch])),
     ei_kwargs = (;
         # Imported into this namespace for dependent sublibraries; ExplicitImports
         # cannot see that cross-package use and reports them as stale.

@@ -226,3 +226,26 @@ end
         @test sol.u[end] ≈ [7 / 9] atol = 1.0e-6
     end
 end
+
+@testset "OOP placeholder does not apply mass matrix before update_coefficients!" begin
+    struct GuardedMass <: AbstractMatrix{Float64}
+        ready::Base.RefValue{Bool}
+    end
+    Base.size(::GuardedMass) = (1, 1)
+    Base.getindex(::GuardedMass, i::Int, j::Int) = 0.25
+    OrdinaryDiffEqNonlinearSolve.ArrayInterface.issingular(::GuardedMass) = false
+    SciMLOperators.update_coefficients!(m::GuardedMass, u, p, t) =
+        (m.ready[] = true; nothing)
+    Base.:*(m::GuardedMass, u::Vector) =
+        m.ready[] ? 0.25u : error("mass applied before update_coefficients!")
+
+    f_gm = ODEFunction{false}((u, p, t) -> -u; mass_matrix = GuardedMass(Ref(false)))
+    sol_gm = solve(
+        ODEProblem(f_gm, [1.0], (0.0, 0.2)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg());
+        dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
+    )
+    @test sol_gm.retcode == SciMLBase.ReturnCode.Success
+    @test sol_gm.t[end] == 0.2
+    @test sol_gm.u[end] ≈ [0.510204081632653]
+end

@@ -47,6 +47,23 @@ end
     nothing
 end
 
+# A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
+# `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
+# the residual. Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, so
+# `_update_nlsolvealg_W!` counts the real Jacobian evaluations instead.
+function record_stage_stats!(integrator, cache, first_stage)
+    SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache) ||
+        return nothing
+    # The `reinit!` after this evaluates the residual at the new `z` and then zeroes the
+    # inner cache's counters, so count that evaluation here.
+    integrator.stats.nf += 1
+    first_stage && return nothing
+    integrator.stats.nf += cache.cache.stats.nf
+    cache.W === nothing && (integrator.stats.njacs += cache.cache.stats.njacs)
+    integrator.stats.nsolve += cache.cache.stats.nsolve
+    return nothing
+end
+
 function initialize!(
         nlsolver::NLSolver{<:NonlinearSolveAlg, false},
         integrator::SciMLBase.DEIntegrator
@@ -58,23 +75,7 @@ function initialize!(
     cache.tstep = integrator.t + nlsolver.c * dt
 
     (; ustep, tstep, k, invγdt) = cache
-    # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
-    # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
-    # the residual, so neither the copies below nor the `+1` apply: nothing is counted and
-    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
-        # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
-        # inner cache's counters, so that evaluation is never visible in
-        # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += 1
-        # Before the first stage the counters hold the work on the placeholder residual.
-        if !first_stage
-            integrator.stats.nf += cache.cache.stats.nf
-            if cache.W === nothing
-                integrator.stats.njacs += cache.cache.stats.njacs
-            end
-            integrator.stats.nsolve += cache.cache.stats.nsolve
-        end
-    end
+    record_stage_stats!(integrator, cache, first_stage)
 
     if cache.W !== nothing
         dtgamma = method === DIRK ? γ * dt : γ * dt / α
@@ -142,29 +143,7 @@ function initialize!(
 
     (; ustep, atmp, tstep, k, invγdt) = cache
 
-    # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
-    # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
-    # the residual, so neither the copies below nor the `+1` apply: nothing is counted and
-    # nothing is invented. `njacs`/`nw` for the reused `W` are still recorded by
-    # `_update_nlsolvealg_W!` — that assembly is the integrator's own work.
-    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
-        # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
-        # inner cache's counters, so that evaluation is never visible in
-        # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += 1
-        # Before the first stage the counters hold the work on the placeholder residual.
-        if !first_stage
-            integrator.stats.nf += cache.cache.stats.nf
-            # Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, which copies the
-            # `W` assembled here rather than evaluating anything, so its `njacs` counts copies
-            # (it tracks `nw`, not Jacobian evaluations). `_update_nlsolvealg_W!` counts the
-            # real ones. Without reuse the inner solver owns the Jacobian and its count stands.
-            if cache.W === nothing
-                integrator.stats.njacs += cache.cache.stats.njacs
-            end
-            integrator.stats.nsolve += cache.cache.stats.nsolve
-        end
-    end
+    record_stage_stats!(integrator, cache, first_stage)
 
     nlstep_data = get_nlstep_data(f)
     if nlstep_data !== nothing

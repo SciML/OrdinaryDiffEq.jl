@@ -1112,7 +1112,12 @@ end
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
 # that type and the operations of `_compute_rhs` give the type of the residual.
 function ode_placeholder(tmp, tstep, dt, mass_matrix, z)
-    Mz = mass_matrix === I ? z : zero(mass_matrix * z) + z
+    Mz = if mass_matrix === I
+        z
+    else
+        T = Base.promote_op(*, eltype(mass_matrix), eltype(z))
+        isconcretetype(T) ? (zero(T) .* z .+ z) : zero(mass_matrix * z) + z
+    end
     return dt * zero(tmp / oneunit(tstep)) - Mz
 end
 
