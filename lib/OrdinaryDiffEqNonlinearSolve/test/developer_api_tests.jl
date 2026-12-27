@@ -212,3 +212,30 @@ end
         @test z ≈ [-1 / 11]
     end
 end
+
+
+@testset "update_W! preserves positional calc_J overloads" begin
+    import OrdinaryDiffEqCore as C
+    import OrdinaryDiffEqDifferentiation as D
+
+    mutable struct _UserJacCache
+        W::Float64
+        J_t::Float64
+    end
+    struct _UserNewton <: C.AbstractNLSolver{Nothing, false}
+        alg::Nothing
+        cache::_UserJacCache
+    end
+    C.isnewton(::_UserNewton) = true
+    C.set_new_W!(::_UserNewton, ::Bool) = nothing
+    C.set_W_γdt!(::_UserNewton, dtgamma) = nothing
+    D.calc_J(i, c::_UserJacCache, next_step::Bool) = -2.0
+
+    integ = ExternalClient.init(
+        ExternalClient.ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1
+    )
+    ns = _UserNewton(nothing, _UserJacCache(0.0, 0.0))
+    D.update_W!(ns, integ, integ.cache, 0.1, false, (true, true))
+    @test ns.cache.W == -12.0
+end

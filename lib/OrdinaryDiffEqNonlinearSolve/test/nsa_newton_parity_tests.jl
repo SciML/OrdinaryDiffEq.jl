@@ -276,3 +276,27 @@ end
     @test SciMLBase.successful_retcode(sol_c)
     @test sol_c.u[end] ≈ 0.6941069710727955 + 0.017355084705251173im atol = 1.0e-6
 end
+
+
+@testset "do_newJW accounts for α on COEFFICIENT_MULTISTEP stages" begin
+    import OrdinaryDiffEqCore
+    import OrdinaryDiffEqDifferentiation as D
+
+    integ_q = init(
+        ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 2.0)),
+        QBDF(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+        dt = 0.01
+    )
+    for _ in 1:3
+        step!(integ_q)
+    end
+    nl = integ_q.cache.nlsolver
+    integ_q.dt = nl.cache.W_γdt
+    nl.γ = 1.0
+    nl.α = 2.0
+    nl.method = OrdinaryDiffEqCore.COEFFICIENT_MULTISTEP
+    OrdinaryDiffEqCore.set_EEst!(integ_q, 0.0)
+    OrdinaryDiffEqCore.markfirststage!(nl)
+    _, new_W = D.do_newJW(integ_q, integ_q.alg, nl, false)
+    @test new_W
+end
