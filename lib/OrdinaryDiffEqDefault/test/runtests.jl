@@ -14,6 +14,7 @@ if TEST_GROUP == "GPU"
     activate_gpu_env()
     @time @safetestset "Autoswitch GPU" include("gpu/autoswitch.jl")
     @time @safetestset "Composite reinit! GPU" include("gpu/composite_reinit.jl")
+    @time @safetestset "Sparse Jacobian prototype with GPU states" include("gpu/sparse_jacobian_prototype.jl")
 end
 
 # Run functional tests

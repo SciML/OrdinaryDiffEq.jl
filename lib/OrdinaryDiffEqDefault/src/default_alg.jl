@@ -41,16 +41,18 @@ an explicit algorithm for an ODE problem.
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
-states, a CPU `SparseMatrixCSC` Jacobian prototype with compatible mass-matrix
-storage selects `FBDF` with `SupernodalLUFactorization(; matching = true)` when
-available for the scalar type. GMRES handles linear-operator ODE functions and
+states, a strided CPU state array and a CPU `SparseMatrixCSC` Jacobian prototype
+with compatible mass-matrix storage select `FBDF` with
+`SupernodalLUFactorization(; matching = true)` when available for the scalar type.
+GMRES handles non-strided states, linear-operator ODE functions, and
 split functions with a linear first operator and no analytic Jacobian. Generated
 Jacobians require a CPU `SparseMatrixCSC` sparsity pattern for sparse LU. A supplied
 `colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because the
 mass-matrix shift can add entries that invalidate the supplied pattern or coloring.
-A supplied `jvp` callback selects matrix-free GMRES with the supplied Jacobian–vector product,
-even when a `jac` callback is also present. Set `concrete_jac = false` to select
-the matrix-free route with the default linear solver. For in-place problems, an
+For in-place problems, a supplied `jvp` callback selects matrix-free GMRES with the
+supplied Jacobian–vector product, even when a `jac` callback is also present.
+Set `concrete_jac = false` to select the matrix-free route with the default linear
+solver. For in-place problems, an
 explicit `linsolve` takes precedence. Passing `linsolve = nothing` lets each stiff
 method select its own linear solver. See [Default algorithm](@ref) for supported
 mass matrices.
@@ -111,7 +113,7 @@ function DiffEqBase.prepare_alg(
     # `alg.algs` of a solution's `alg` is prepared for that solution's problem, while the
     # switch keeps the members as constructed.
     algs = (AS.nonstiffalg..., AS.stiffalg...)
-    if prob.f.jac_prototype isa SparseMatrixCSC && u0 isa AbstractArray && length(u0) > MEDIUMSIZE
+    if prob.f.jac_prototype isa SparseMatrixCSC && supports_sparse_direct(u0) && length(u0) > MEDIUMSIZE
         slot = Int(DefaultSolverChoice.FBDF)
         fbdf = algs[slot]
         explicit_sparse_ad = alg_autodiff(fbdf) isa AutoSparse
@@ -206,6 +208,8 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
+supports_sparse_direct(u) = u isa StridedArray
+
 function has_sparse_jacobian_storage(f, explicit_sparse_ad)
     return f.jac_prototype isa SparseMatrixCSC &&
         (
@@ -241,8 +245,9 @@ function default_sparse_linsolve(u0, prob, concrete_jac)
     return LinearSolve.SupernodalLUFactorization(; matching = true)
 end
 
-function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad)
-    sparse_direct = !SciMLBase.isinplace(f) || fbdf.linsolve !== nothing
+function stiffchoice(reltol, u, f, fbdf, explicit_sparse_ad)
+    len = length(u)
+    sparse_direct = fbdf.linsolve !== nothing || (!SciMLBase.isinplace(f) && supports_sparse_direct(u))
     x = if len > MEDIUMSIZE &&
             (concrete_jac(fbdf) === false || !sparse_direct || !has_sparse_jacobian_storage(f, explicit_sparse_ad))
         DefaultSolverChoice.KrylovFBDF
@@ -259,7 +264,6 @@ function stiffchoice(reltol, len, f, fbdf, explicit_sparse_ad)
 end
 
 function default_autoswitch(AS::AutoSwitchCache, integrator)
-    len = length(integrator.u)
     reltol = integrator.opts.reltol
     slot = Int(DefaultSolverChoice.FBDF)
     fbdf = integrator.alg.algs[slot]
@@ -277,7 +281,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad)
+            stiffchoice(reltol, integrator.u, integrator.f, fbdf, explicit_sparse_ad)
         else
             nonstiffchoice(reltol)
         end
@@ -298,7 +302,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f, fbdf, explicit_sparse_ad)
+        AS.current = stiffchoice(reltol, integrator.u, integrator.f, fbdf, explicit_sparse_ad)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -317,17 +321,17 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
-Above 500 states, a CPU CSC Jacobian prototype with compatible mass-matrix
-storage selects sparse LU for `FBDF`. GMRES handles linear-operator ODE functions
-and split functions with a linear first operator and no analytic Jacobian.
+Above 500 states, automatic sparse LU for `FBDF` requires a strided CPU state array,
+a CPU CSC Jacobian prototype, and compatible mass-matrix storage. GMRES handles
+non-strided states, linear-operator ODE functions, and split functions with a
+linear first operator and no analytic Jacobian.
 Generated Jacobians require a CPU `SparseMatrixCSC` sparsity pattern for sparse LU.
 A supplied `colorvec` or explicit `autodiff = AutoSparse(...)` selects GMRES because
 the mass-matrix shift can add entries that invalidate the supplied pattern or
-coloring. A supplied `jvp` callback selects matrix-free GMRES with the supplied
-Jacobian–vector product,
-even when a `jac` callback is also present. An explicit `linsolve` takes precedence
-for in-place problems. Passing `linsolve = nothing` lets each stiff method select
-its own linear solver.
+coloring. For in-place problems, a supplied `jvp` callback selects matrix-free GMRES
+with the supplied Jacobian–vector product, even when a `jac` callback is also present.
+An explicit `linsolve` takes precedence for in-place problems. Passing
+`linsolve = nothing` lets each stiff method select its own linear solver.
 See [Default algorithm](@ref) for linear solver selection.
 
 # Keywords
