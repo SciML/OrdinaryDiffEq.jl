@@ -194,6 +194,12 @@ end
 
 ## ShampineCollocationInit
 
+# Strip Dual partials from `u0` when `p` carries ForwardDiff Duals so NonlinearSolve
+# solves the primal problem in float precision and applies implicit differentiation
+# via `p`, while preserving `u0` partials when `p` is non-dual.
+_shampine_u0(u0, ::Union{Dual, AbstractArray{<:Dual}}) = SciMLBase.value.(u0)
+_shampine_u0(u0, p) = u0
+
 #=
 The method:
 
@@ -387,16 +393,17 @@ function _initialize_dae!(
         OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
         @.. broadcast = false integrator.u = integrator.uprev + z
     else
-        nlequation_oop = @closure (u, _) -> begin
+        _u0 = _shampine_u0(u0, p)
+        nlequation_oop = @closure (u, p) -> begin
             update_coefficients!(M, u, p, t)
-            M * (u - u0) / dt - f(u, p, t)
+            M * (u - _u0) / dt - f(u, p, t)
         end
 
         jac = if isnothing(f.jac)
             f.jac
         else
             @closure (u, p) -> begin
-                return M * (u .- u0) ./ dt .- f.jac(u, p, t)
+                return M * (u .- _u0) ./ dt .- f.jac(u, p, t)
             end
         end
 
@@ -405,7 +412,7 @@ function _initialize_dae!(
             f.jac_prototype,
             jac
         )
-        nlprob = NonlinearProblem(nlfunc, u0)
+        nlprob = NonlinearProblem(nlfunc, u0, p)
         isAD = _isforwarddiff_alg(integrator.alg)
         nlsolve = default_nlsolve(
             alg.nlsolve, isinplace, u0, nlprob, isAD,
@@ -533,14 +540,13 @@ function _initialize_dae!(
 
     dt = t != 0 ? min(t / 1000, dtmax / 10) : dtmax / 10 # Haven't implemented norm reduction
 
-    nlequation_oop = u -> begin
-        f((u - u0) / dt, u, p, t)
-    end
-
-    nlequation = (u, _) -> nlequation_oop(u)
-
     resid = f(integrator.du, u0, p, t)
     check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
+
+    _u0 = _shampine_u0(u0, p)
+    nlequation = @closure (u, p) -> begin
+        f((u - _u0) / dt, u, p, t)
+    end
 
     jac = if isnothing(f.jac)
         f.jac
@@ -553,7 +559,7 @@ function _initialize_dae!(
         nlequation; f.jac_prototype,
         jac
     )
-    nlprob = NonlinearProblem(nlfunc, u0)
+    nlprob = NonlinearProblem(nlfunc, u0, p)
     isAD = _isforwarddiff_alg(integrator.alg)
     nlsolve = default_nlsolve(
         alg.nlsolve, isinplace, u0, nlprob, isAD,
@@ -563,7 +569,7 @@ function _initialize_dae!(
     nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
         nlequation; f.jac_prototype
     )
-    nlprob = NonlinearProblem(nlfunc, u0)
+    nlprob = NonlinearProblem(nlfunc, u0, p)
     nlsol = solve(
         nlprob, nlsolve; integrator.opts.abstol,
         integrator.opts.reltol, verbose = integrator.opts.verbose.nonlinear_verbosity

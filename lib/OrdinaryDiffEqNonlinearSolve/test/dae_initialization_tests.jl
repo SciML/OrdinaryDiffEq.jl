@@ -1,5 +1,5 @@
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK, OrdinaryDiffEqNonlinearSolve, OrdinaryDiffEqBDF,
-    StaticArrays, LinearAlgebra, Test, ADTypes
+    StaticArrays, LinearAlgebra, Test, ADTypes, ForwardDiff
 
 ## Mass Matrix
 
@@ -298,4 +298,93 @@ end
     @test integ.u !== prob.u0
     @test prob.u0 == [1.0, 0.5]
     @test integ.u ≈ [1.0, 0.0] atol = 1.0e-10
+end
+
+@testset "Out-of-place ShampineCollocationInit under ForwardDiff" begin
+    p0 = [0.04, 3.0e7, 1.0e4]
+    M = Diagonal([1.0, 1.0, 0.0])
+
+    # Original Robertson mass-matrix ODEProblem OOP reproducer (#5545)
+    f_rober = ODEFunction{false, SciMLBase.AutoSpecialize}(rober_oop; mass_matrix = M)
+    prob_rober = ODEProblem(f_rober, [1.0, 0.0, 0.2], (0.0, 1.0e5), Tuple(p0))
+    for autodiff in (AutoForwardDiff(chunksize = 3), AutoFiniteDiff())
+        alg = KenCarp47(; autodiff)
+        function rober_loss(p)
+            sol = @inferred solve(
+                remake(prob_rober; p), alg;
+                abstol = 1.0e-14, reltol = 1.0e-14,
+                initializealg = ShampineCollocationInit()
+            )
+            @test sol.retcode === SciMLBase.ReturnCode.Success
+            @test sol.t[end] == 1.0e5
+            return sum(sol)
+        end
+        @test ForwardDiff.gradient(rober_loss, p0) ≈ zeros(3) atol = 1.0e-8
+    end
+
+    init_rober_u(p) = init(
+        remake(prob_rober; p), KenCarp47(autodiff = AutoForwardDiff(chunksize = 3));
+        abstol = 1.0e-14, reltol = 1.0e-14, initializealg = ShampineCollocationInit()
+    ).u
+    J_rober = ForwardDiff.jacobian(init_rober_u, p0)
+    eps1 = 1.0e-6
+    fd_rober_col1 = (
+        init_rober_u(p0 .+ [eps1, 0.0, 0.0]) .- init_rober_u(p0 .- [eps1, 0.0, 0.0])
+    ) ./ (2 * eps1)
+    @test J_rober[:, 1] ≈ fd_rober_col1 rtol = 1.0e-5
+
+    # Robertson DAEProblem OOP reproducer (dtmax = 1000.0 gives Shampine dt = 100.0)
+    function rober_dae_oop(du, u, p, t)
+        r = rober_oop(u, p, t)
+        return [r[1] - du[1], r[2] - du[2], r[3]]
+    end
+    prob_dae = DAEProblem{false}(
+        rober_dae_oop, [-0.04, 0.04, 0.0], [1.0, 0.0, 0.2], (0.0, 1.0e5), p0;
+        differential_vars = [true, true, false]
+    )
+    alg_dae = DFBDF(autodiff = AutoForwardDiff(chunksize = 3))
+    init_dae_u(p) = init(
+        remake(prob_dae; p), alg_dae; dtmax = 1000.0,
+        abstol = 1.0e-14, reltol = 1.0e-14, initializealg = ShampineCollocationInit()
+    ).u
+    J_dae = ForwardDiff.jacobian(init_dae_u, p0)
+    fd_dae_col1 = (
+        init_dae_u(p0 .+ [eps1, 0.0, 0.0]) .- init_dae_u(p0 .- [eps1, 0.0, 0.0])
+    ) ./ (2 * eps1)
+    @test J_dae[:, 1] ≈ fd_dae_col1 rtol = 1.0e-5
+
+    function dae_loss(p)
+        sol = solve(
+            remake(prob_dae; p), alg_dae; dtmax = 1000.0,
+            abstol = 1.0e-14, reltol = 1.0e-14, initializealg = ShampineCollocationInit()
+        )
+        @test sol.retcode === SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1.0e5
+        return sum(sum, sol.u)
+    end
+    @test ForwardDiff.gradient(dae_loss, p0) ≈ zeros(3) atol = 1.0e-8
+
+    # Non-dual p preserves Dual u0 partials
+    lin_oop(u, p, t) = [-u[1], u[2] - u[1]]
+    init_u0(u0) = init(
+        ODEProblem(ODEFunction{false}(lin_oop; mass_matrix = Diagonal([1.0, 0.0])), u0, (0.0, 1.0)),
+        KenCarp47(); abstol = 1.0e-12, reltol = 1.0e-12,
+        initializealg = ShampineCollocationInit(0.1)
+    ).u
+    @test ForwardDiff.jacobian(init_u0, [1.0, 0.0]) ≈ [inv(1.1) 0.0; inv(1.1) 0.0] atol = 1.0e-10
+
+    # StaticArray OOP ODEProblem with Dual p
+    f_sa(u, p, t) = SA[-p[1] * u[1], u[1] + u[2] - p[2]]
+    init_sa(p) = init(
+        ODEProblem(
+            ODEFunction{false}(f_sa; mass_matrix = Diagonal(SA[1.0, 0.0])),
+            SA[1.0, 0.5], (0.0, 1.0), p
+        ),
+        Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12,
+        initializealg = ShampineCollocationInit(0.1)
+    ).u
+    p_sa = [2.0, 3.0]
+    d = 0.1 / (1 + 0.1 * p_sa[1])^2
+    @test init_sa(p_sa) ≈ SA[inv(1.2), 3.0 - inv(1.2)] atol = 1.0e-10
+    @test ForwardDiff.jacobian(init_sa, p_sa) ≈ [-d 0.0; d 1.0] atol = 1.0e-8
 end
