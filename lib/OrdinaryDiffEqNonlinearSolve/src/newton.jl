@@ -679,7 +679,10 @@ function update_W!(
             update_dae_jacobians!(nlsolver, integrator, nlcache.autodiff)
         end
         W_γdt = dae_cj(nlsolver, integrator)
-        new_W && (nlcache.W[] = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt))
+        if new_W
+            W_mat = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt)
+            nlcache.W[] = nlcache.W[] isa StaticWOperator ? StaticWOperator(W_mat) : W_mat
+        end
     elseif new_W
         mass_matrix = integrator.f.mass_matrix
         update_coefficients!(mass_matrix, uprev, p, t)
@@ -850,7 +853,7 @@ end
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        if SciMLBase.has_jvp(nlsolve_f(integrator))
+        if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
             J = jvp_counter(cache.W)
             if J !== nothing
                 J.njvps = 0
