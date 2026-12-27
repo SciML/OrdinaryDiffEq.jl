@@ -128,7 +128,8 @@ function initialize!(
     (; u, uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
     # The stage problem of `nlstep_data` is the user's own, so `init` did not work on a placeholder.
-    first_stage = iszero(cache.invγdt) && get_nlstep_data(f) === nothing
+    nlstep_data = get_nlstep_data(f)
+    first_stage = iszero(cache.invγdt) && nlstep_data === nothing
 
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = integrator.t + nlsolver.c * dt
@@ -145,7 +146,6 @@ function initialize!(
 
     record_stage_stats!(integrator, cache, first_stage)
 
-    nlstep_data = get_nlstep_data(f)
     if nlstep_data !== nothing
         atmp .= 0
         if f isa DAEFunction

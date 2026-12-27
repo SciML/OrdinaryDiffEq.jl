@@ -589,13 +589,6 @@ end
 
 The inner cache for the stage problem `prob`.
 
-The integrator owns the convergence decision, exactly as it does for `NLNewton`: `nlsolve!`
-drives this cache one `step!` at a time and stops on its own weighted `κ`/`η` test. Zero
-tolerances keep the inner solver's own criterion from ever firing first. Otherwise it terminates
-on an absolute residual bound unrelated to the integrator's tolerances (and scaled by `1/(γ·dt)`,
-so it is trivially met once `dt` grows), after which `step!` becomes a no-op, every later outer
-iteration sees `ndz == 0`, and the outer test accepts the step with an unconverged stage.
-
 An inner algorithm with no `__init` (every SimpleNonlinearSolve algorithm) lands in a
 `NonlinearSolveNoInitCache`, which only records the keywords for a complete `solve` per outer
 iteration. The zero tolerances would make every one of them run to `MaxIters`, so it is built
@@ -1115,8 +1108,10 @@ function ode_placeholder(tmp, tstep, dt, mass_matrix, z)
     Mz = if mass_matrix === I
         z
     else
-        T = Base.promote_op(*, eltype(mass_matrix), eltype(z))
-        isconcretetype(T) ? (zero(T) .* z .+ z) : zero(mass_matrix * z) + z
+        M = Base.promote_op(*, typeof(mass_matrix), typeof(z))
+        T = isconcretetype(M) ? eltype(M) :
+            Base.promote_op(*, eltype(mass_matrix), eltype(z))
+        isconcretetype(T) ? (zero(T) .* z .+ z) : z
     end
     return dt * zero(tmp / oneunit(tstep)) - Mz
 end

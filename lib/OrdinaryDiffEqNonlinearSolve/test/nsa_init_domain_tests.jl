@@ -248,4 +248,26 @@ end
     @test sol_gm.retcode == SciMLBase.ReturnCode.Success
     @test sol_gm.t[end] == 0.2
     @test sol_gm.u[end] ≈ [0.510204081632653]
+
+    struct GuardedMassReal <: AbstractMatrix{Real}
+        ready::Base.RefValue{Bool}
+    end
+    Base.size(::GuardedMassReal) = (1, 1)
+    Base.getindex(::GuardedMassReal, i::Int, j::Int) = 0.25
+    OrdinaryDiffEqNonlinearSolve.ArrayInterface.issingular(::GuardedMassReal) = false
+    SciMLOperators.update_coefficients!(m::GuardedMassReal, u, p, t) =
+        (m.ready[] = true; nothing)
+    Base.:*(m::GuardedMassReal, u::Vector) =
+        m.ready[] ? 0.25u : error("mass applied before update_coefficients!")
+    Base.:*(::GuardedMassReal, s::Number) = reshape([0.25s], 1, 1)
+
+    f_gmr = ODEFunction{false}((u, p, t) -> -u; mass_matrix = GuardedMassReal(Ref(false)))
+    sol_gmr = solve(
+        ODEProblem(f_gmr, [1.0], (0.0, 0.2)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg());
+        dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit(),
+    )
+    @test sol_gmr.retcode == SciMLBase.ReturnCode.Success
+    @test sol_gmr.t[end] == 0.2
+    @test sol_gmr.u[end] ≈ [0.510204081632653]
 end
