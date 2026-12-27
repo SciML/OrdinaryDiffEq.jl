@@ -96,6 +96,31 @@ end
     end
 end
 
+@testset "Large CSC with a supplied Jacobian-vector product" begin
+    n = 501
+    typed_rhs!(du::Vector{Float64}, u::Vector{Float64}, p, t) =
+        decay_rhs!(du, u, p, t)
+    function decay_jvp!(jv, v, u, p, t)
+        @. jv = -50.0 * v
+        return nothing
+    end
+
+    for (jac, slot) in ((nothing, 6), (decay_jac!, 5))
+        @testset "slot $slot" begin
+            f = ODEFunction(
+                typed_rhs!; jac, jvp = decay_jvp!, jac_prototype = spdiagm(0 => ones(n)),
+                mass_matrix = 2I
+            )
+            prob = ODEProblem(f, ones(n), (0.0, 0.04))
+            sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-7, abstol = 1.0e-9)
+            @test sol.retcode == ReturnCode.Success
+            @test all(==(slot), sol.alg_choice)
+            @test (sol.stats.njacs > 0) == (jac !== nothing)
+            @test maximum(abs, sol.u[end] .- exp(-1.0)) < 1.0e-7
+        end
+    end
+end
+
 @testset "Explicit linsolve overrides both large-system slots" begin
     n = 600
     prob = ODEProblem(

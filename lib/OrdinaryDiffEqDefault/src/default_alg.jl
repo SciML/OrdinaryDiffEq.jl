@@ -40,8 +40,9 @@ an explicit algorithm for an ODE problem.
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
 `Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff systems above 500 states, `FBDF`
 defaults to `LinearSolve.jl`'s automatic linear solver with a `SparseMatrixCSC`
-Jacobian prototype. It defaults to matrix-free `KrylovJL_GMRES` if the prototype
-is absent or has another type, or if `concrete_jac = false`.
+Jacobian prototype. The default is matrix-free `KrylovJL_GMRES` when a CSC
+prototype is absent, when `concrete_jac = false`, or when the function supplies
+a `jvp` callback without a `jac` callback and `concrete_jac` is unset.
 
 # Keywords
 
@@ -173,8 +174,11 @@ function stiffchoice(integrator)
     len = length(integrator.u)
     f = integrator.f
     fbdf = integrator.alg.algs[Int(DefaultSolverChoice.FBDF)]
-    x = if len > MEDIUMSIZE &&
-            (!(f.jac_prototype isa SparseMatrixCSC) || concrete_jac(fbdf) === false)
+    concrete = concrete_jac(fbdf)
+    x = if len > MEDIUMSIZE && (
+            !(f.jac_prototype isa SparseMatrixCSC) || concrete === false ||
+                (concrete === nothing && SciMLBase.has_jvp(f) && !SciMLBase.has_jac(f))
+        )
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
@@ -242,8 +246,9 @@ This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` (using `LinearSolve.jl`'s
 default linear solver). Above 500 states, the default is matrix-free
-`KrylovJL_GMRES` when no `SparseMatrixCSC` Jacobian prototype is provided or when
-`concrete_jac = false`.
+`KrylovJL_GMRES` when no `SparseMatrixCSC` Jacobian prototype is provided, when
+`concrete_jac = false`, or when the function supplies a `jvp` callback without
+a `jac` callback and `concrete_jac` is unset.
 
 # Keywords
 
