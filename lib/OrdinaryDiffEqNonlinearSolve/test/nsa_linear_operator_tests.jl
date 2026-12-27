@@ -3,9 +3,9 @@ using OrdinaryDiffEqDifferentiation: update_W!
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton, initialize!
 using JLArrays, SparseArrays
 using LineSearch: BackTracking, NoLineSearch
-using NonlinearSolve: LevenbergMarquardt, NewtonRaphson, PseudoTransient, SimpleNewtonRaphson,
-    TrustRegion
-using ADTypes: AutoForwardDiff
+using NonlinearSolve: LevenbergMarquardt, NewtonRaphson, PseudoTransient, RobustMultiNewton,
+    SimpleNewtonRaphson, TrustRegion, TrustRegionSubproblem
+using ADTypes: AutoFiniteDiff, AutoForwardDiff
 using LinearAlgebra, Test
 using LinearSolve: KrylovJL_GMRES, LHLFactorization, LUFactorization
 using NonlinearSolveBase: get_linear_cache
@@ -172,8 +172,8 @@ end
     )
 end
 
-# A line search and a trust region multiply by the transpose of `W`, and `SimpleNewtonRaphson`
-# works on a matrix. The operator `W` offers neither.
+# `TrustRegion` keeps an operator `W` (relying on `w_linear_cache` for `smooth_est`), while
+# line-search, simple, and default-linsolve damped solvers assemble convertible operator `W`.
 @testset "operator W, $(nameof(typeof(inner))), $(nameof(alg))" for alg in (TRBDF2, FBDF),
         inner in (
             TrustRegion(autodiff = AutoForwardDiff()),
@@ -281,4 +281,76 @@ end
     )
     @test successful_retcode(lmsol)
     @test isapprox(lmsol.u[end], ref.u[end]; rtol = 2.0e-4)
+end
+
+@testset "Krylov PseudoTransient, RobustMultiNewton, BT+GMRES, and Dogleg+LU on operator W" begin
+    A = [-50.0 2.0; -1.0 -1.0]
+    f!(du, u, p, t) = mul!(du, A, u)
+    u0 = [1.0, 1.0]
+    prob_op = ODEProblem(ODEFunction(MatrixOperator(A)), u0, (0.0, 1.0))
+    ref = solve(prob_op, FBDF(); reltol = 1.0e-10, abstol = 1.0e-12)
+
+    for alg in (FBDF, TRBDF2),
+            inner in (
+                PseudoTransient(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()),
+                RobustMultiNewton(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()),
+            )
+        sol = solve(prob_op, alg(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test isapprox(sol.u[end], ref.u[end]; rtol = 2.0e-4)
+    end
+
+    # PseudoTransient + Krylov + AutoFiniteDiff keeps operator W instead of running FD JVPs.
+    calls = Ref(0)
+    f_cnt!(du, u, p, t) = (calls[] += 1; mul!(du, A, u))
+    p_cnt = ODEProblem(ODEFunction(f_cnt!; jac_prototype = MatrixOperator(A)), u0, (0.0, 1.0))
+    integ_pt = init(
+        p_cnt,
+        FBDF(
+            nlsolve = NonlinearSolveAlg(
+                PseudoTransient(linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff())
+            )
+        );
+        reltol = 1.0e-6, abstol = 1.0e-9
+    )
+    @test get_linear_cache(integ_pt.cache.nlsolver.cache.cache).A isa AbstractSciMLOperator
+    sol_pt = solve!(integ_pt)
+    @test successful_retcode(sol_pt)
+    @test isapprox(sol_pt.u[end], ref.u[end]; rtol = 2.0e-4)
+
+    # JLArray (allowscalar(false)) stays matrix-free for Krylov PseudoTransient and RobustMultiNewton.
+    JLArrays.allowscalar(false)
+    try
+        jprob = ODEProblem(ODEFunction(MatrixOperator(jl(Float32.(A)))), jl(Float32.(u0)), (0.0f0, 1.0f0))
+        for inner in (
+                PseudoTransient(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()),
+                RobustMultiNewton(linsolve = KrylovJL_GMRES(), autodiff = AutoForwardDiff()),
+            )
+            jsol = solve(
+                jprob, FBDF(nlsolve = NonlinearSolveAlg(inner));
+                reltol = 1.0f-4, abstol = 1.0f-6
+            )
+            @test successful_retcode(jsol)
+            @test isapprox(Array(jsol.u[end]), Float32.(ref.u[end]); rtol = 2.0e-2)
+        end
+    finally
+        JLArrays.allowscalar(true)
+    end
+
+    # Assembled W with Krylov line search uses WReuseJac (concrete_jac = Val(true)), and Dogleg
+    # exposes newton_descent.linsolve so LUFactorization assembles W.
+    for inner in (
+            NewtonRaphson(
+                linesearch = BackTracking(), linsolve = KrylovJL_GMRES(),
+                autodiff = AutoForwardDiff()
+            ),
+            TrustRegion(
+                subproblem = TrustRegionSubproblem.Dogleg, linsolve = LUFactorization(),
+                autodiff = AutoForwardDiff()
+            ),
+        )
+        sol = solve(prob_op, FBDF(nlsolve = NonlinearSolveAlg(inner)); reltol = 1.0e-6, abstol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test isapprox(sol.u[end], ref.u[end]; rtol = 2.0e-4)
+    end
 end

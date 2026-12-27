@@ -392,20 +392,28 @@ end
 # The linear solver of the inner descent, `nothing` when unset or when it has none.
 function descent_linsolve(inner_alg)
     descent = hasproperty(inner_alg, :descent) ? inner_alg.descent : nothing
-    return hasproperty(descent, :linsolve) ? descent.linsolve : nothing
+    hasproperty(descent, :linsolve) && return descent.linsolve
+    return hasproperty(descent, :newton_descent) ? descent.newton_descent.linsolve : nothing
 end
 
 # Whether the inner solver can consume an operator `W` directly without assembling a matrix.
 function supports_operator_W(inner_alg)
+    if hasproperty(inner_alg, :algs)
+        return !isempty(inner_alg.algs) && supports_operator_W(first(inner_alg.algs))
+    end
     hasproperty(inner_alg, :descent) || return false
+    ls = hasproperty(inner_alg, :linesearch) ? inner_alg.linesearch : nothing
+    ls === nothing || ls === missing || nameof(typeof(ls)) === :NoLineSearch || return false
     descent = inner_alg.descent
     (
         descent isa NonlinearSolveBase.NewtonDescent ||
             descent isa NonlinearSolveBase.MoreTrustRegionDescent ||
             descent isa NonlinearSolveBase.Dogleg
-    ) || return false
-    ls = hasproperty(inner_alg, :linesearch) ? inner_alg.linesearch : nothing
-    return ls === nothing || ls === missing || nameof(typeof(ls)) === :NoLineSearch
+    ) && return true
+    return descent isa NonlinearSolveBase.DampedNewtonDescent &&
+        hasproperty(descent, :linsolve) &&
+        descent.linsolve !== nothing &&
+        !NonlinearSolveBase.needs_concrete_A(descent.linsolve)
 end
 
 # Only `NewtonDescent` solves `W \ b` directly; trust-region and damped-Newton descents hold
@@ -1044,6 +1052,11 @@ function build_nlsolver(
                 (W isa AbstractMatrix && !(W isa AbstractSciMLOperator)) ||
                     matrixfree_W || is_split_W(W)
             )
+            if use_w_reuse && assemble_W && inner_linsolve !== nothing &&
+                    !NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
+                    hasproperty(inner_alg, :concrete_jac) && inner_alg.concrete_jac === Val(false)
+                inner_alg = remake(inner_alg; concrete_jac = Val(true))
+            end
             prob = if nlstep_data !== nothing
                 nlstep_data.nlprob
             else
