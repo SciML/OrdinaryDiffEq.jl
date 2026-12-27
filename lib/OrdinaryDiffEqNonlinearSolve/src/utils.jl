@@ -493,22 +493,8 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 # below its absolute tolerance returns a zero increment on a stage that is not solved yet.
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
-@inline function _krylov_min_state(ui, ::Type{T}) where {T}
-    return isfinite(ui) ? convert(T, real(SciMLBase.value(abs(ui)))) : -one(T)
-end
-
-function _krylov_comp_tol(fu, uprev, γΔt, roundoff, ::Type{T}) where {T}
-    b = convert(T, real(SciMLBase.value(abs(γΔt) * norm(fu))))
-    isfinite(b) || return zero(T)
-    umin = uprev isa Number ? _krylov_min_state(uprev, T) :
-        mapreduce(ui -> _krylov_min_state(ui, T), min, uprev; init = typemax(T))
-    umin < zero(T) && return zero(T)
-    iszero(b) && return typemax(T)
-    return convert(T, real(SciMLBase.value(roundoff * umin / b)))
-end
-
 """
-    set_inner_linear_reltol!(nlcache, integrator, γΔt = nothing, state_units = false)
+    set_inner_linear_reltol!(nlcache, integrator)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
 the way `dolinsolve` does for `NLNewton`.
@@ -516,23 +502,11 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`),
-while the roundoff floor below prevents oversolving near the root.
-
-Near the root the solve may stop once the residual norm reaches the smallest component's
-roundoff level `roundoff * minimum(|uprev|) / (|γΔt| * ‖fu‖)`, capped at `1/10`, when `γΔt`
-is given, the residual is in state units, and `axes(fu) == axes(uprev)`. Because GMRES
-bounds the residual norm rather than each component independently, using `‖fu‖` (rather than
-`|fu[i]|`) prevents loosening the tolerance when a large component couples into one whose
-initial residual is zero or tiny. Otherwise `reltol` is left
-unchanged, because `fu` is scaled by `M / (γΔt)` and an unscaled `lintol / ‖fu‖` floor
-loosens Krylov prematurely on mass-matrix, DAE, and small-scale problems.
-An absolute tolerance would end the solve there with a zero step, and an unmoved iterate
-does not count as solved.
+and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
+Direct factorizations return early with no tolerance update. No roundoff floor is applied,
+because GMRES bounds the residual norm without knowing `‖W⁻¹‖`.
 """
-function set_inner_linear_reltol!(
-        nlcache, integrator, γΔt = nothing, state_units::Bool = false
-    )
+function set_inner_linear_reltol!(nlcache, integrator)
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
     is_iterative = (
@@ -541,19 +515,7 @@ function set_inner_linear_reltol!(
     ) || !NonlinearSolveBase.needs_concrete_A(lincache.alg)
     is_iterative || return nothing
     (; adaptive, reltol) = integrator.opts
-    T = real(eltype(get_u(nlcache)))
-    tol = adaptive && reltol isa Number ? reltol : eps(T)
-    if γΔt !== nothing && state_units
-        fu = get_fu(nlcache)
-        uprev = integrator.uprev
-        if axes(fu) == axes(uprev)
-            floor_tol = min(
-                _krylov_comp_tol(fu, uprev, γΔt, roundoff_level(T), T),
-                one(T) / 10
-            )
-            tol = max(tol, floor_tol)
-        end
-    end
+    tol = adaptive && reltol isa Number ? reltol : eps(real(eltype(get_u(nlcache))))
     set_linear_reltol!(lincache, tol; default_algorithm = true)
     return nothing
 end
