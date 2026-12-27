@@ -433,12 +433,9 @@ end
 (j::WReuseJac)(z, p) = j.W[]
 SciMLBase.isinplace(::WReuseJac, nargs, fname, iip) = iip
 function _copy_W!(J_out, W)
-    J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
-    if is_split_W(W)
-        # `concretize` returns a matrix that nothing updates.
-        jacobian2W!(J_out, W.mass_matrix, W.gamma, W.J)
-    elseif J isa Matrix
-        # `concretize` would allocate the whole matrix.
+    J = is_split_W(W) ? W.J : (W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing)
+    if is_split_W(W) || J isa Matrix
+        # `concretize` would either allocate or return an un-updated matrix.
         jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
     else
         copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
@@ -1301,19 +1298,27 @@ function build_nlsolver(
             else
                 (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f)
             end
-            W_prototype = use_w_reuse ?
-                J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits))) :
+            W_prototype = if use_w_reuse
+                W_mat = J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits)))
+                if SciMLBase.has_jac(f) && f.jac_prototype === nothing &&
+                        ArrayInterface.isstructured(W_mat)
+                    W_mat = collect(W_mat)
+                end
+                one_u = one(uEltypeNoUnits)
+                if typeof(one(eltype(W_mat)) * one_u) !== typeof(one(eltype(W_mat)))
+                    W_mat = W_mat * one_u
+                end
+                W isa StaticWOperator && W_mat isa StaticArray &&
+                    (inner_linsolve === nothing || inner_linsolve isa typeof(\)) ?
+                    StaticWOperator(W_mat, false) : W_mat
+            else
                 nothing
-            if use_w_reuse && SciMLBase.has_jac(f) && f.jac_prototype === nothing &&
-                    ArrayInterface.isstructured(W_prototype)
-                W_prototype = collect(W_prototype)
             end
             W_ref = use_w_reuse ? Ref(W_prototype) : nothing
             prob = oop_stage_problem(nlf, copy(ztmp), nlp_params, W_ref)
-            # NonlinearSolve allocates its Jacobian with `similar(jac_prototype)`, an `MMatrix`
-            # for a static `W`, whose LinearSolve default is GMRES. Its absolute tolerance
-            # returns a zero increment near the root, so static systems solve with `\`.
-            static_W = use_w_reuse && W_prototype isa StaticArray
+            # `StaticWOperator` is an immutable operator holding a static LU, so NonlinearSolve
+            # bypasses `similar(jac_prototype)` (`MMatrix`) and solves directly with `\`.
+            static_W = use_w_reuse && W_prototype isa StaticWOperator
             inner_alg = _nlalg_with_linsolve(
                 nlalg.alg, alg.linsolve === nothing && static_W ? (\) : alg.linsolve
             )
