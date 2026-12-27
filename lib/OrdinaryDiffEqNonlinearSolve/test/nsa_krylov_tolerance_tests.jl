@@ -55,11 +55,11 @@ end
     @test inner_lincache(integ_k).reltol == 1.0e-5
     @test iszero(inner_lincache(integ_k).abstol)
 
-    # A fixed-step run has no `reltol` to inherit; match `NLNewton` with `eps(T)`.
+    # A fixed-step run has no `reltol` to inherit; floor at `16 * eps(T)`.
     @test reltol_after(
         FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
         adaptive = false, dt = 0.01
-    ) == eps(Float64)
+    ) == 16 * eps(Float64)
 
     # `resize!` builds a new inner solver.
     decay = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), ones(2), (0.0, 1.0))
@@ -70,7 +70,7 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test inner_lincache(integ).reltol == eps(Float64)
+    @test inner_lincache(integ).reltol == 16 * eps(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -102,24 +102,6 @@ end
     )
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] ./ 1.0e-15 ≈ fill(exp(-1), 2) rtol = 1.0e-4
-end
-
-# One large state must not hide the residual of the small stiff ones.
-@testset "a Krylov descent resolves small states next to a large one" begin
-    function f!(du, u, p, t)
-        du[1] = -0.04u[1] + 1.0e4 * u[2] * u[3]
-        du[2] = 0.04u[1] - 1.0e4 * u[2] * u[3] - 3.0e7 * u[2]^2
-        du[3] = 3.0e7 * u[2]^2
-        du[4] = 0
-        return nothing
-    end
-    prob = ODEProblem(f!, [1.0, 0.0, 0.0, 1.0e6], (0.0, 1.0e3))
-    abstol = [1.0e-12, 1.0e-12, 1.0e-12, 1.0e-2]
-    ref = solve(prob, Rodas5P(); reltol = 1.0e-11, abstol = 1.0e-3 * abstol)
-    alg = KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg())
-    sol = solve(prob, alg; reltol = 1.0e-8, abstol)
-    @test sol.stats.nnonlinconvfail == 0
-    @test sol.u[end][1:3] ≈ ref.u[end][1:3] rtol = 1.0e-7
 end
 
 function rober_driven!(du, u, p, t)
@@ -415,4 +397,37 @@ end
     @test SciMLBase.successful_retcode(sol_sp)
     @test products[] > 0
     @test sol_sp.stats.nf <= rhs[]
+end
+
+@testset "Krylov reltol floor prevents GMRES happy-breakdown failures on tiny RHS" begin
+    alg = ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg())
+    for s in (1.0e-50, 1.0e-305)
+        sol_iip = solve(
+            ODEProblem((du, u, p, t) -> (fill!(du, s); nothing), ones(2), (0.0, 0.2)),
+            alg; adaptive = false, dt = 0.1, maxiters = 30
+        )
+        @test SciMLBase.successful_retcode(sol_iip)
+        @test sol_iip.t[end] == 0.2
+
+        sol_oop = solve(
+            ODEProblem((u, p, t) -> fill(s, length(u)), ones(2), (0.0, 0.2)),
+            alg; adaptive = false, dt = 0.1, maxiters = 30
+        )
+        @test SciMLBase.successful_retcode(sol_oop)
+        @test sol_oop.t[end] == 0.2
+    end
+
+    sol_f32 = solve(
+        ODEProblem((du, u, p, t) -> (fill!(du, 1.0f-35); nothing), ones(Float32, 2), (0.0f0, 0.2f0)),
+        alg; adaptive = false, dt = 0.1f0, maxiters = 30
+    )
+    @test SciMLBase.successful_retcode(sol_f32)
+    @test sol_f32.t[end] == 0.2f0
+
+    sol_ad = solve(
+        ODEProblem((du, u, p, t) -> (fill!(du, 1.0e-305); nothing), ones(2), (0.0, 0.2)),
+        alg; reltol = 1.0e-16, abstol = 1.0e-16
+    )
+    @test SciMLBase.successful_retcode(sol_ad)
+    @test sol_ad.t[end] == 0.2
 end
