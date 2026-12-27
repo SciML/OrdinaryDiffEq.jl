@@ -340,28 +340,52 @@ beforehand is equivalent for the Newton descent `δu = -W \\ fu`, and unlike rew
 `nlcache.u` afterwards it leaves the inner cache's `u`/`fu` pair mutually consistent.
 
 The scaled residual belongs to the iterate the step starts from, so it must not outlive that
-step. When it rescales `fu`, it saves the starting iterate in `cache.dz` and returns the
-scalar `scale` (or `nothing` if skipped or if `scale`/`inv(scale)` is non-finite) so the
-caller can undo the scaling if `step_inner!` leaves the iterate unchanged, such as on a
-rejected trust-region step or early exit, without allocating. Every reader also calls
-`sync_inner_residual!` first, which re-evaluates at the current iterate whenever the step
-deferred its own evaluation, and the next `initialize!` reinitializes the cache in any case.
+step. When it rescales `fu`, it saves the starting iterate in `cache.dz` and returns `true`
+(otherwise `false`) so the caller can re-evaluate the exact residual if `step_inner!` leaves
+the iterate unchanged, such as on a rejected trust-region step or early exit, without
+allocating on the moving-step path. Every reader also calls `sync_inner_residual!` first,
+which re-evaluates at the current iterate whenever the step deferred its own evaluation, and
+the next `initialize!` reinitializes the cache in any case.
 """
+function current_W_γdt(nlsolver, isdae, dt)
+    return isdae ? nlsolver.α * nlsolver.cache.invγdt :
+        (nlsolver.method === DIRK ? nlsolver.γ * dt : nlsolver.γ * dt / nlsolver.α)
+end
+
+function _restore_inner_residual!(nlcache)
+    active = hasproperty(nlcache, :caches) ? nlcache.caches[nlcache.current] : nlcache
+    hasproperty(active, :prob) && hasproperty(active, :p) || return nothing
+    active.prob.f(get_fu(nlcache), get_u(nlcache), active.p)
+    return nothing
+end
+
+function _host_indexable(x)
+    ArrayInterface.fast_scalar_indexing(x) || return false
+    x isa AbstractArray || return true
+    if x isa LinearAlgebra.SymTridiagonal || x isa LinearAlgebra.Bidiagonal
+        return _host_indexable(x.dv) && _host_indexable(x.ev)
+    elseif x isa LinearAlgebra.Tridiagonal
+        return _host_indexable(x.dl) && _host_indexable(x.d) && _host_indexable(x.du)
+    end
+    p = parent(x)
+    return p === x ? true : _host_indexable(p)
+end
+
 function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     cache = nlsolver.cache
     # `W` is only reused on the plain path; otherwise the inner solver refreshes its own
     # Jacobian at every stage and there is nothing stale to correct.
-    (cache.W === nothing || nlstep_data !== nothing) && return nothing
+    (cache.W === nothing || nlstep_data !== nothing) && return false
     W_γdt = cache.W_γdt
-    iszero(W_γdt) && return nothing
+    iszero(W_γdt) && return false
     isdae = nlsolve_f(integrator) isa DAEFunction
-    γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
-    W_γdt ≈ γdt && return nothing
+    γdt = current_W_γdt(nlsolver, isdae, integrator.dt)
+    W_γdt ≈ γdt && return false
     scale = stale_W_scale(nlsolver.method, isdae, γdt, W_γdt)
-    (isfinite(scale) && isfinite(inv(scale))) || return nothing
+    isfinite(scale) || return false
     copyto!(cache.dz, get_u(nlcache))
     rmul!(get_fu(nlcache), scale)
-    return scale
+    return true
 end
 
 """
@@ -552,24 +576,21 @@ function newton_step_negligible(nlsolver::NLSolver{<:NonlinearSolveAlg}, integra
     tracks_J_age(nlsolver) && !isJcurrent(nlsolver, integrator) && return false
     isdae = nlsolve_f(integrator) isa DAEFunction
     if cache.W !== nothing
-        γdt = isdae ? α * cache.invγdt : (method === DIRK ? γ * dt : γ * dt / α)
+        γdt = current_W_γdt(nlsolver, isdae, dt)
         cache.W_γdt ≈ γdt || return false
     end
     J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, get_u(nlcache))
-    # Matrix-free operators, GPU arrays (including wrappers like Diagonal(JLVector)),
-    # and sparse Jacobians outside UMFPACK's Float64/ComplexF64 CSC Int32/Int64 methods
-    # (including Transpose/Adjoint wrappers) return `false`.
+    # Matrix-free operators, GPU arrays (including nested/multi-vector wrappers), and
+    # sparse Jacobians outside UMFPACK's Float64/ComplexF64 CSC Int32/Int64 methods
+    # (including nested Transpose/Adjoint/view wrappers) return `false`.
     J isa AbstractSciMLOperator && return false
-    Jbase = J isa AbstractArray ? parent(J) : J
-    if J isa AbstractSparseMatrix || Jbase isa AbstractSparseMatrix
+    if J isa AbstractArray && issparse(J)
         J isa SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}} ||
             return false
     end
     sync_inner_residual!(nlcache)
     fu = get_fu(nlcache)
-    ArrayInterface.fast_scalar_indexing(fu) &&
-        ArrayInterface.fast_scalar_indexing(J) &&
-        ArrayInterface.fast_scalar_indexing(Jbase) || return false
+    _host_indexable(fu) && _host_indexable(J) || return false
     finite_J = J isa AbstractSparseMatrix ? all(isfinite, nonzeros(J)) : all(isfinite, J)
     finite_J && all(isfinite, fu) || return false
     # Solve for the full Newton step directly: the inner solver's own step may be
@@ -727,15 +748,15 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        stale_scale = rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
+        rescaled = rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
-        if stale_scale !== nothing && cache.dz == get_u(nlcache)
-            rmul!(get_fu(nlcache), inv(stale_scale))
+        if rescaled && cache.dz == get_u(nlcache)
+            _restore_inner_residual!(nlcache)
         end
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it

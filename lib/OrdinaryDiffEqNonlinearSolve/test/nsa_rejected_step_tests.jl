@@ -381,3 +381,157 @@ end
         JLArrays.allowscalar(true)
     end
 end
+
+@testset "Stale-W restoration preserves exact residual on BackTracking, QNDF1, and TrustRegion" begin
+    f_r!(du, u, p, t) = (du[1] = -50.0 * u[1] + sin(t); nothing)
+
+    # 1A: BackTracking at solved stage with stale W (W_γdt = 1e6 * γdt) must not inflate fu.
+    prob = ODEProblem(f_r!, [1.0], (1.0, 2.0))
+    integ = init(
+        prob,
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AD, linesearch = BackTracking());
+                new_W_dt_cutoff = 1.0e6
+            )
+        );
+        dt = 0.1, adaptive = true
+    )
+    nl = integ.cache.nlsolver
+    nlc = nl.cache.cache
+    nl.tmp .= [1.0]
+    nl.z .= [0.0]
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl, integ)
+    nl.iter = 1
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nl, integ)
+    OrdinaryDiffEqNonlinearSolve.apply_step!(nl, integ)
+    nl.cache.W_γdt = 1.0e6 * nl.γ * integ.dt
+    nl.cache.new_W = false
+    nl.iter = 2
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nl, integ)
+    fu_true = similar(NonlinearSolveBase.get_fu(nlc))
+    nlc.prob.f(fu_true, NonlinearSolveBase.get_u(nlc), nlc.p)
+    @test NonlinearSolveBase.get_fu(nlc) == fu_true
+    @test !nl.cache.stalled
+    @test !OrdinaryDiffEqNonlinearSolve.stage_unsolved(
+        nlc, OrdinaryDiffEqNonlinearSolve.residual_to_z_scale(nl, false)
+    )
+
+    # 1B: BackTracking on unsolved stage with stale W (W_γdt = 0.85 * γdt) must keep stalled=true.
+    integB = init(
+        prob,
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AD, linesearch = BackTracking(maxiters = 1))
+            )
+        );
+        dt = 0.1, adaptive = true
+    )
+    nlB = integB.cache.nlsolver
+    nlcB = nlB.cache.cache
+    nlB.tmp .= [1.0]
+    nlB.z .= [0.0]
+    OrdinaryDiffEqNonlinearSolve.initialize!(nlB, integB)
+    nlcB.jac_cache.J .= [1.0e20;;]
+    nlB.cache.W_γdt = 0.85 * nlB.γ * integB.dt
+    nlB.cache.new_W = false
+    nlB.iter = 2
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nlB, integB)
+    fu_trueB = similar(NonlinearSolveBase.get_fu(nlcB))
+    nlcB.prob.f(fu_trueB, NonlinearSolveBase.get_u(nlcB), nlcB.p)
+    @test NonlinearSolveBase.get_fu(nlcB) == fu_trueB
+    @test nlB.cache.stalled
+
+    # 1C: Pure public QNDF1 + BackTracking with fresh W must not rescale fu by (1 + α) / 2.
+    f_c!(du, u, p, t) = (du[1] = -50.0 * (u[1] - 1.0) + 1.0e-14; nothing)
+    integC = init(
+        ODEProblem(f_c!, [nextfloat(1.0)], (0.0, 1.0)),
+        QNDF1(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AD, linesearch = BackTracking())));
+        dt = 0.1, adaptive = false
+    )
+    step!(integC)
+    step!(integC)
+    nlC = integC.cache.nlsolver
+    nlcC = nlC.cache.cache
+    fu_trueC = similar(NonlinearSolveBase.get_fu(nlcC))
+    nlcC.prob.f(fu_trueC, NonlinearSolveBase.get_u(nlcC), nlcC.p)
+    @test NonlinearSolveBase.get_fu(nlcC) == fu_trueC
+
+    # 1D: Rejected TrustRegion stale-W step restores fu bit-for-bit without 1-ulp drift.
+    integD = init(
+        prob,
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                TrustRegion(autodiff = AD, initial_trust_radius = 1.0e-14)
+            )
+        );
+        dt = 0.1, adaptive = false
+    )
+    nlD = integD.cache.nlsolver
+    nlcD = nlD.cache.cache
+    OrdinaryDiffEqNonlinearSolve.initialize!(nlD, integD)
+    nlD.iter = 1
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nlD, integD)
+    fu0D = copy(NonlinearSolveBase.get_fu(nlcD))
+    nlD.cache.W_γdt = 1.19 * nlD.γ * integD.dt
+    nlD.cache.new_W = false
+    nlD.iter = 2
+    OrdinaryDiffEqNonlinearSolve.compute_step!(nlD, integD)
+    @test NonlinearSolveBase.get_fu(nlcD) == fu0D
+end
+
+@testset "newton_step_negligible rejects nested sparse and GPU wrappers with CPU fu" begin
+    integ = init(
+        ODEProblem((du, u, p, t) -> (du .= -50 .* u; nothing), [1.0, 2.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(TrustRegion()));
+        dt = 0.1, adaptive = false
+    )
+    nl = integ.cache.nlsolver
+    OrdinaryDiffEqNonlinearSolve.initialize!(nl, integ)
+    JLArrays.allowscalar(false)
+    try
+        for (label, J_val, u_val, fu_val) in (
+                (
+                    "UpperTriangular(Transpose(Sparse{BigFloat}))",
+                    UpperTriangular(transpose(sparse(BigFloat[-50.0 0.0; 0.0 -50.0]))),
+                    BigFloat[0.0, 0.0], BigFloat[0.0, 0.0],
+                ),
+                (
+                    "view(Transpose(Sparse{BigFloat}))",
+                    view(transpose(sparse(BigFloat[-50.0 0.0; 0.0 -50.0])), :, :),
+                    BigFloat[0.0, 0.0], BigFloat[0.0, 0.0],
+                ),
+                (
+                    "UpperTriangular(Adjoint(Sparse{Dual}))",
+                    UpperTriangular(adjoint(sparse(ForwardDiff.Dual.([-50.0 0.0; 0.0 -50.0], 1.0)))),
+                    ForwardDiff.Dual.([0.0, 0.0], 0.0), ForwardDiff.Dual.([0.0, 0.0], 0.0),
+                ),
+                (
+                    "SymTridiagonal(JLVector) CPU fu",
+                    SymTridiagonal(jl([-50.0, -50.0]), jl([0.0])),
+                    [0.0, 0.0], [0.0, 0.0],
+                ),
+                (
+                    "UpperTriangular(Transpose(JLMatrix)) CPU fu",
+                    UpperTriangular(transpose(jl([-50.0 0.0; 0.0 -50.0]))),
+                    [0.0, 0.0], [0.0, 0.0],
+                ),
+            )
+            mock_inner = MockNegligibleNLCache(u_val, fu_val, MockNegligibleJacCache(J_val), nothing)
+            mock_nsc = OrdinaryDiffEqNonlinearSolve.NonlinearSolveCache(
+                nl.cache.ustep, nl.cache.tstep, nl.cache.k, nl.cache.atmp,
+                nl.cache.invγdt, nl.cache.prob, mock_inner,
+                nothing, nothing, nothing, nothing, nothing, nl.cache.weight, nl.cache.dz,
+                nothing, nl.cache.W_γdt, true, integ.t, false, 0.0, nothing, nothing, false
+            )
+            mock_nl = OrdinaryDiffEqNonlinearSolve.NLSolver{true, Float64}(
+                nl.z, nl.tmp, nl.ztmp, nl.γ, nl.c, nl.α,
+                nl.alg, nl.κ, nl.fast_convergence_cutoff, nl.ηold,
+                1, nl.maxiters, nl.status, mock_nsc
+            )
+            @test !newton_step_negligible(mock_nl, integ)
+        end
+    finally
+        JLArrays.allowscalar(true)
+    end
+end
