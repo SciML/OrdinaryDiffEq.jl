@@ -1179,15 +1179,15 @@ end
         stage_limiter!(u, integrator, p, t + dt)
         if cache.step == 1
             cache.u_3 .= uprev
-            cache.k3 .= fsalfirst
+            RecursiveArrayTools.recursivecopy!(k3, fsalfirst)
         end
         if cache.step == 2
             cache.u_2 .= uprev
-            cache.k2 .= fsalfirst
+            RecursiveArrayTools.recursivecopy!(k2, fsalfirst)
         end
         if cache.step == 3
             cache.u_1 .= uprev
-            cache.k1 .= fsalfirst
+            RecursiveArrayTools.recursivecopy!(k1, fsalfirst)
         end
         # u
     else
