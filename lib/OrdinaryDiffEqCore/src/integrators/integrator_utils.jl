@@ -1085,7 +1085,7 @@ function instability_jacobian(integrator)
             hasproperty(integrator.cache.nlsolver, :cache) &&
             hasproperty(integrator.cache.nlsolver.cache, :J)
         #BDF
-        integrator.cache.nlsolver.cache.J
+        get_fresh_jacobian(integrator, integrator.cache.nlsolver.cache)
     else #no jac to analyze
         nothing
     end
@@ -1125,6 +1125,8 @@ function jacobian_outliers(jac::AbstractMatrix)
     return entries, sort!(collect(rows)), sort!(collect(cols))
 end
 
+const NONFINITE_JACOBIAN_HINT = "The Jacobian has non-finite entries (NaN/Inf). If using automatic differentiation, check for non-smooth terms such as norm(x) at x = 0. Consider smoothing the RHS or using autodiff = AutoFiniteDiff()."
+
 # rows and columns holding non-finite or unusually large Jacobian entries
 function jacobian_analysis!(msgs::Vector{String}, integrator, sym_eqs, sym_vars)
     jac = instability_jacobian(integrator)
@@ -1134,6 +1136,7 @@ function jacobian_analysis!(msgs::Vector{String}, integrator, sym_eqs, sym_vars)
         (!isfinite(jac) || abs(jac) > 1.0e6) || return msgs
         desc = isfinite(jac) ? "unusually large" : "non-finite"
         push!(msgs, "the Jacobian df/du = $(format_value(jac)) is $desc, suggesting a singularity in the equation")
+        isfinite(jac) || push!(msgs, NONFINITE_JACOBIAN_HINT)
         return msgs
     end
     bad_entries, singularity_rows, singularity_cols = jacobian_outliers(jac)
@@ -1144,6 +1147,7 @@ function jacobian_analysis!(msgs::Vector{String}, integrator, sym_eqs, sym_vars)
     for (_, _, v) in bad_entries
         isfinite(v) ? (has_large = true) : (has_nonfinite = true)
     end
+    has_nonfinite && push!(msgs, NONFINITE_JACOBIAN_HINT)
     entry_desc = if has_nonfinite && has_large
         "non-finite and large"
     elseif has_nonfinite

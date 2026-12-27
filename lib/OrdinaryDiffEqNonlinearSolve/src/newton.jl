@@ -1252,3 +1252,16 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.needs_rebuild = true
     return nothing
 end
+
+function OrdinaryDiffEqCore.get_fresh_jacobian(integrator, cache::NLNewtonConstantCache)
+    integrator.alg isa DAEAlgorithm && return cache.J
+    stats = integrator.stats
+    njacs, nf = stats.njacs, stats.nf
+    iszero(njacs) && return cache.J
+    # Out-of-place Newton retains the factorization of W.
+    return try
+        calc_J(integrator, cache)
+    finally
+        stats.njacs, stats.nf = njacs, nf
+    end
+end
