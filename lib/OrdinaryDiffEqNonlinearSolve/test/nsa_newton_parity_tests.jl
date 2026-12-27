@@ -1,4 +1,4 @@
-using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
 using NonlinearSolve: BackTracking, LevenbergMarquardt, NewtonRaphson, TrustRegion
@@ -159,4 +159,50 @@ end
     integ = init(oprob, TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson())); dt = 0.1)
     step!(integ)
     @test OrdinaryDiffEqNonlinearSolve.update_linsolve_W!(integ.cache.nlsolver) === nothing
+end
+
+@testset "always_new Wfact_t, OOP split composite, and unset inner AD" begin
+    times = Float64[]
+    f!(du, u, p, t) = (du .= (-4 + 6t) .* u; nothing)
+    jac!(J, u, p, t) = (J[1, 1] = -4 + 6t; nothing)
+    function Wfact_t(W, u, p, γdt, t)
+        push!(times, t)
+        W[1, 1] = -4 + 6t - inv(γdt)
+        return nothing
+    end
+    sol_w = solve(
+        ODEProblem(ODEFunction(f!; jac = jac!, Wfact_t), [1.0], (0.0, 1.0)),
+        ImplicitMidpoint(;
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(); always_new = true),
+            linsolve = LUFactorization(),
+        );
+        dt = 1.0, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_w)
+    @test sol_w.t[end] == 1.0
+    @test sol_w.u[end] ≈ [1 / 3]
+    @test all(==(0.5), times)
+
+    sol_sp = solve(
+        SciMLBase.SplitODEProblem((u, p, t) -> -u, (u, p, t) -> zero(u), [1.0], (0.0, 1.0)),
+        OrdinaryDiffEqCore.CompositeAlgorithm(
+            (KenCarp4(nlsolve = NonlinearSolveAlg()), ImplicitEuler()), _ -> 1
+        );
+        dt = 0.25, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_sp)
+    @test sol_sp.t[end] == 1.0
+    @test sol_sp.u[end] ≈ [exp(-1)] rtol = 1.0e-3
+
+    f_real(u::Vector{<:Real}, p, t) = -u
+    sol_ad = solve(
+        ODEProblem(f_real, [1.0, 2.0], (0.0, 1.0)),
+        ImplicitEuler(;
+            autodiff = AutoFiniteDiff(fdtype = Val(:complex)),
+            nlsolve = NonlinearSolveAlg(NewtonRaphson()),
+        );
+        dt = 0.25, adaptive = false,
+    )
+    @test SciMLBase.successful_retcode(sol_ad)
+    @test sol_ad.u[end] ≈ (0.8)^4 .* [1.0, 2.0]
 end

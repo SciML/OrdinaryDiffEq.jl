@@ -348,7 +348,7 @@ function calc_J(integrator, cache, next_step::Bool = false, autodiff = nothing)
         else
             (; uf) = cache
 
-            uf.f = nlsolve_f(f, alg)
+            uf.f = nlsolve_f(f, unwrap_alg(integrator, true))
             uf.p = p
             uf.t = t
             J = jacobian(uf, uprev, integrator, autodiff)
@@ -441,7 +441,7 @@ function _calc_J!(alg_member, integrator, J, cache, next_step)
             f.jac(J, uprev, p, t)
         else
             (; du1, uf, jac_config) = cache
-            uf.f = nlsolve_f(f, alg)
+            uf.f = nlsolve_f(f, alg_member)
             uf.t = t
             if !(p isa SciMLBase.NullParameters)
                 uf.p = p
@@ -988,7 +988,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     lcache = nlsolver === nothing ? cache : nlsolver.cache
     next_step = is_always_new(nlsolver)
     if next_step
-        t = t + integrator.dt
+        t = hasproperty(lcache, :tstep) ? lcache.tstep : t + integrator.dt
         uprev = integrator.u
     end
 
@@ -1063,7 +1063,10 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         if W.J isa AbstractSciMLOperator
             # `update_coefficients!` moves `J` in place, so a solver that caches its factorization
             # cannot see the change. A constant `J` can only be changed by a callback.
-            (new_jac || !isconstant(W.J) || integrator.derivative_discontinuity) && mark_jacobian_updated!(W)
+            (
+                !isnewton(nlsolver) || new_jac || !isconstant(W.J) ||
+                    integrator.derivative_discontinuity
+            ) && mark_jacobian_updated!(W)
         elseif W.J !== nothing
             islin, isode = islinearfunction(integrator)
             islin ? (J = isode ? f.f : f.f1.f) :
@@ -1135,13 +1138,13 @@ end
 @noinline function calc_W(integrator, nlsolver, dtgamma, repeat_step)
     (; t, uprev, p, f) = integrator
 
-    next_step = is_always_new(nlsolver)
-    if next_step
-        t = t + integrator.dt
-        uprev = integrator.u
-    end
     # Handle Rosenbrock has no nlsolver so passes cache directly
     cache = nlsolver isa OrdinaryDiffEqCache ? nlsolver : nlsolver.cache
+    next_step = is_always_new(nlsolver)
+    if next_step
+        t = hasproperty(cache, :tstep) ? cache.tstep : t + integrator.dt
+        uprev = integrator.u
+    end
 
     isdae = integrator.alg isa DAEAlgorithm
     mass_matrix = nothing

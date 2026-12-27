@@ -408,17 +408,9 @@ function takes_stale_jacobian(inner_alg)
         inner_alg.linesearch === missing && inner_alg.trustregion === missing
 end
 
-# The out-of-place Jacobian of a stage: the `W` the integrator holds.
-struct StageW{W} <: Function
-    W::Base.RefValue{W}
-end
-(j::StageW)(z, p) = j.W[]
-# Without this, every `init` looks the answer up in the method table.
-SciMLBase.isinplace(::StageW, nargs, fname, iip) = false
-
 # The out-of-place stage problem, with the matrix in `W_ref` as its Jacobian if there is one.
 function oop_stage_problem(nlf, z, p, W_ref)
-    jac = W_ref === nothing ? (;) : (; jac = StageW(W_ref), jac_prototype = W_ref[])
+    jac = W_ref === nothing ? (;) : (; jac = WReuseJac(W_ref), jac_prototype = W_ref[])
     return NonlinearProblem(
         NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf; jac...), z, p
     )
@@ -438,6 +430,8 @@ end
 struct WReuseJac{W} <: Function
     W::Base.RefValue{W}
 end
+(j::WReuseJac)(z, p) = j.W[]
+SciMLBase.isinplace(::WReuseJac, nargs, fname, iip) = iip
 function _copy_W!(J_out, W)
     J = W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing
     if is_split_W(W)
@@ -1394,9 +1388,8 @@ function build_nlsolver(
             end
             # NonlinearSolve replaces a backend that cannot differentiate this problem.
             autodiff = use_w_reuse ?
-                NonlinearSolveBase.select_jacobian_autodiff(
-                    prob, something(nlalg.alg.autodiff, alg_autodiff(alg))
-                ) : nothing
+                NonlinearSolveBase.select_jacobian_autodiff(prob, nlalg.alg.autodiff) :
+                nothing
             nlcache = oop_stage_cache(
                 cache, prob, use_w_reuse ? J : nothing, W_ref,
                 use_w_reuse ? uf : nothing, est_linsolve, tstep, t, invγdt,

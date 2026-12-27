@@ -121,8 +121,11 @@ function nlsolve!(
                     "$(typeof(cache))"
             )
         )
-        cache === nothing &&
-            throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+        if cache === nothing
+            nlsolver.alg isa NonlinearSolveAlg ||
+                throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+            cache = integrator.cache
+        end
         if nlsolver.method === DIRK
             γW = nlsolver.γ * integrator.dt
         else
