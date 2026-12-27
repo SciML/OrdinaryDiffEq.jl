@@ -35,9 +35,10 @@ function _batched_implicit_endpoint(fn, alg, U, A)
     )
 end
 
-@testset "Compiled implicit solvers" begin
-    u0 = [1.0, 0.5]
-    A0 = [-50.0 1.0; 1.0 -2.0]
+@testset "Compiled implicit solvers ($(length(u0)) equations)" for (u0, A0) in (
+        ([1.0], reshape([-2.0], 1, 1)),
+        ([1.0, 0.5], [-50.0 1.0; 1.0 -2.0]),
+    )
     fn_ad = ODEFunction(stiff_rhs!)
     fn_an = ODEFunction(stiff_rhs!; jac = stiff_jac!)
 

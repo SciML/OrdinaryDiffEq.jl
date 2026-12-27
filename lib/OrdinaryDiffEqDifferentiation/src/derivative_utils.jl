@@ -706,9 +706,13 @@ function jacobian2W!(
             λ = -_scalar_massmatrix_λ(mass_matrix)
             copyto!(W, J + (λ * invdtgamma) * I)
         elseif _is_scalar_massmatrix(mass_matrix)
+            λ = -_scalar_massmatrix_λ(mass_matrix)
+            if ReactantCore.within_compile() && length(W) == 1
+                W .= muladd.(λ, invdtgamma, J)
+                return nothing
+            end
             copyto!(W, J)
             idxs = diagind(W)
-            λ = -_scalar_massmatrix_λ(mass_matrix)
             if is_sparse_csc(W) && _update_sparse_diagonal!(W, λ, invdtgamma, J)
                 nothing
             elseif ArrayInterface.fast_scalar_indexing(J) &&
