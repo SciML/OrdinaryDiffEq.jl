@@ -1062,7 +1062,7 @@ end
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         nsolve_before = _inner_nsolve(nlcache)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
@@ -1155,7 +1155,7 @@ end
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         nsolve_before = _inner_nsolve(nlcache)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(

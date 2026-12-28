@@ -55,11 +55,26 @@ end
     @test inner_lincache(integ_k).reltol == 1.0e-5
     @test iszero(inner_lincache(integ_k).abstol)
 
-    # A fixed-step run has no `reltol` to inherit; match `NLNewton` with `eps(T)`.
-    @test reltol_after(
-        FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
-        adaptive = false, dt = 0.01
-    ) == eps(Float64)
+    # A uniform-scale fixed-step run scales `reltol` purely from tolerances and residual
+    # while keeping `abstol` at zero; a multi-scale run tightens to `eps(T)`.
+    integ_fx = init(
+        prob, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa());
+        reltol = 1.0e-6, abstol = 1.0e-6, adaptive = false, dt = 0.01
+    )
+    for _ in 1:5
+        step!(integ_fx)
+    end
+    @test eps(Float64) < inner_lincache(integ_fx).reltol <= 1.0e-6
+    @test iszero(inner_lincache(integ_fx).abstol)
+
+    ms_prob = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), [1.0e16, 1.0], (0.0, 1.0))
+    integ_ms = init(
+        ms_prob, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa());
+        reltol = 1.0e-3, abstol = 1.0e-6, adaptive = false, dt = 0.01
+    )
+    step!(integ_ms)
+    @test inner_lincache(integ_ms).reltol == eps(Float64)
+    @test iszero(inner_lincache(integ_ms).abstol)
 
     # `resize!` builds a new inner solver.
     decay = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), ones(2), (0.0, 1.0))
@@ -70,7 +85,8 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test inner_lincache(integ).reltol == eps(Float64)
+    @test eps(Float64) < inner_lincache(integ).reltol <= integ.opts.reltol
+    @test iszero(inner_lincache(integ).abstol)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -468,7 +484,8 @@ end
     calls = Ref(0)
     f_count!(du, u, p, t) = (calls[] += 1; fill!(du, 1.0e-50); nothing)
     integ_c = init(
-        ODEProblem(f_count!, ones(2), (0.0, 0.1)), a; dt = 0.1, adaptive = false
+        ODEProblem(f_count!, ones(2), (0.0, 0.1)), a;
+        dt = 0.1, adaptive = false, reltol = [1.0e-3, 1.0e-3]
     )
     sol_c = solve!(integ_c)
     @test sol_c.retcode == SciMLBase.ReturnCode.Success
@@ -836,5 +853,32 @@ end
         @test sol.retcode == SciMLBase.ReturnCode.Success
         @test sol.t[end] == h
         @test sol.u[end] == ones(T, 2)
+    end
+end
+@testset "Fixed-step GMRES keeps RHS budget at matched accuracy" begin
+    function run_fixed(amp, linsolve)
+        n = 128
+        calls = Ref(0)
+        function f!(du, u, p, t)
+            p[] += 1
+            @inbounds for i in 1:n
+                ul = i == 1 ? 0.0 : u[i - 1]
+                ur = i == n ? 0.0 : u[i + 1]
+                du[i] = 900.0 * (ul - 2 * u[i] + ur) - 12.0 * u[i]^3
+            end
+            return nothing
+        end
+        u0 = [amp * (sinpi(i / 129) + 0.12 * sinpi(37 * i / 129)) for i in 1:n]
+        prob = ODEProblem(f!, u0, (0.0, 0.5), calls)
+        alg = KenCarp4(; linsolve, nlsolve = NonlinearSolveAlg(), autodiff = AutoForwardDiff())
+        sol = solve(prob, alg; dt = 0.01, adaptive = false, reltol = 1.0e-6, abstol = 1.0e-9)
+        return sol, calls[]
+    end
+    for (amp, max_calls) in ((1.0e-8, 6_000), (1.0e-4, 12_000))
+        sol_lu, _ = run_fixed(amp, LUFactorization())
+        sol_gm, c_gm = run_fixed(amp, KrylovJL_GMRES())
+        @test SciMLBase.successful_retcode(sol_gm)
+        @test maximum(abs, sol_gm.u[end] .- sol_lu.u[end]) < 1.0e-12
+        @test c_gm <= max_calls
     end
 end
