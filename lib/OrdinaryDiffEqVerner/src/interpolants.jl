@@ -23,7 +23,8 @@ end
 
 ## Vern6
 @def vern6unpack begin
-    (; r011, r012, r013, r014, r015, r016, r042, r043, r044, r045, r046, r052, r053, r054, r055, r056, r062, r063, r064, r065, r066, r072, r073, r074, r075, r076, r082, r083, r084, r085, r086, r092, r093, r094, r095, r096, r102, r103, r104, r105, r106, r112, r113, r114, r115, r116, r122, r123, r124, r125, r126) = cache.tab.interp
+    var"#T#" = constvalue(recursive_unitless_bottom_eltype(y₁))
+    @OnDemandTableauExtract Vern6InterpolationCoefficients var"#T#"
 end
 
 @def vern6pre0 begin
@@ -41,77 +42,50 @@ end
     b12Θ = Θ² * @evalpoly(Θ, r122, r123, r124, r125, r126)
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern6ConstantCache,
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern6pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[4]*b4Θ + k[5]*b5Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[10]*b10Θ + k[11]*b11Θ + k[12]*b12Θ)
-    return @inbounds y₀ +
-        dt * (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ + k[6] * b6Θ + k[7] * b7Θ +
-            k[8] * b8Θ + k[9] * b9Θ + k[10] * b10Θ + k[11] * b11Θ + k[12] * b12Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern6Cache, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern6pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[4]*b4Θ + k[5]*b5Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[10]*b10Θ + k[11]*b11Θ + k[12]*b12Θ)
-    return @inbounds @.. broadcast = false y₀ + dt * (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ +
-            k[6] * b6Θ + k[7] * b7Θ +
-            k[8] * b8Θ + k[9] * b9Θ + k[10] * b10Θ +
-            k[11] * b11Θ + k[12] * b12Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern6pre0
-    return y₀[idxs] +
-        dt * (
-        k[1][idxs] * b1Θ + k[4][idxs] * b4Θ + k[5][idxs] * b5Θ +
-            k[6][idxs] * b6Θ + k[7][idxs] * b7Θ + k[8][idxs] * b8Θ + k[9][idxs] * b9Θ +
-            k[10][idxs] * b10Θ + k[11][idxs] * b11Θ + k[12][idxs] * b12Θ
-    )
+    return @inbounds @views _verner_lincomb(y₀[idxs], dt, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache},
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern6pre0
-    @inbounds @.. broadcast = false out = y₀ +
-        dt *
-        (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ + k[6] * b6Θ +
-            k[7] * b7Θ + k[8] * b8Θ + k[9] * b9Θ + k[10] * b10Θ +
-            k[11] * b11Θ + k[12] * b12Θ
-    )
+    @inbounds _verner_lincomb!(out, y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern6pre0
-    @views @.. broadcast = false out = y₀[idxs] +
-        dt *
-        (
-        k[1][idxs] * b1Θ + k[4][idxs] * b4Θ + k[5][idxs] * b5Θ +
-            k[6][idxs] * b6Θ + k[7][idxs] * b7Θ + k[8][idxs] * b8Θ +
-            k[9][idxs] * b9Θ + k[10][idxs] * b10Θ +
-            k[11][idxs] * b11Θ + k[12][idxs] * b12Θ
-    )
+    @inbounds @views _verner_lincomb!(out, y₀[idxs], dt, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ))
     out
 end
 
@@ -129,54 +103,42 @@ end
     b12Θdiff = Θ * @evalpoly(Θ, 2 * r122, 3 * r123, 4 * r124, 5 * r125, 6 * r126)
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern6pre1
     #@.. broadcast=false k[1]*b1Θdiff + k[4]*b4Θdiff + k[5]*b5Θdiff + k[6]*b6Θdiff + k[7]*b7Θdiff + k[8]*b8Θdiff + k[9]*b9Θdiff + k[10]*b10Θdiff + k[11]*b11Θdiff + k[12]*b12Θdiff
-    return @inbounds k[1] * b1Θdiff + k[4] * b4Θdiff + k[5] * b5Θdiff + k[6] * b6Θdiff +
-        k[7] * b7Θdiff + k[8] * b8Θdiff + k[9] * b9Θdiff + k[10] * b10Θdiff +
-        k[11] * b11Θdiff + k[12] * b12Θdiff
+    return @inbounds _verner_scaled_lincomb(nothing, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern6pre1
-    return k[1][idxs] * b1Θdiff + k[4][idxs] * b4Θdiff + k[5][idxs] * b5Θdiff +
-        k[6][idxs] * b6Θdiff + k[7][idxs] * b7Θdiff + k[8][idxs] * b8Θdiff +
-        k[9][idxs] * b9Θdiff + k[10][idxs] * b10Θdiff + k[11][idxs] * b11Θdiff +
-        k[12][idxs] * b12Θdiff
+    return @inbounds @views _verner_scaled_lincomb(nothing, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern6pre1
-    @inbounds @.. broadcast = false out = k[1] * b1Θdiff + k[4] * b4Θdiff + k[5] * b5Θdiff +
-        k[6] * b6Θdiff + k[7] * b7Θdiff + k[8] * b8Θdiff +
-        k[9] * b9Θdiff + k[10] * b10Θdiff + k[11] * b11Θdiff +
-        k[12] * b12Θdiff
+    @inbounds _verner_scaled_lincomb!(out, nothing, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern6ConstantCache, Vern6Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern6pre1
-    @views @.. broadcast = false out = k[1][idxs] * b1Θdiff + k[4][idxs] * b4Θdiff +
-        k[5][idxs] * b5Θdiff + k[6][idxs] * b6Θdiff +
-        k[7][idxs] * b7Θdiff + k[8][idxs] * b8Θdiff +
-        k[9][idxs] * b9Θdiff + k[10][idxs] * b10Θdiff +
-        k[11][idxs] * b11Θdiff + k[12][idxs] * b12Θdiff
+    @inbounds @views _verner_scaled_lincomb!(out, nothing, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff))
     out
 end
 
@@ -222,83 +184,50 @@ end
     )
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern7ConstantCache,
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern7pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[4]*b4Θ + k[5]*b5Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[11]*b11Θ + k[12]*b12Θ + k[13]*b13Θ + k[14]*b14Θ + k[15]*b15Θ + k[16]*b16Θ)
-    return @inbounds y₀ +
-        dt * (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ + k[6] * b6Θ + k[7] * b7Θ +
-            k[8] * b8Θ + k[9] * b9Θ + k[11] * b11Θ + k[12] * b12Θ + k[13] * b13Θ +
-            k[14] * b14Θ + k[15] * b15Θ + k[16] * b16Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b16Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern7Cache, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern7pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[4]*b4Θ + k[5]*b5Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[11]*b11Θ + k[12]*b12Θ + k[13]*b13Θ + k[14]*b14Θ + k[15]*b15Θ + k[16]*b16Θ)
-    return @inbounds @.. broadcast = false y₀ + dt * (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ +
-            k[6] * b6Θ + k[7] * b7Θ +
-            k[8] * b8Θ + k[9] * b9Θ + k[11] * b11Θ +
-            k[12] * b12Θ + k[13] * b13Θ +
-            k[14] * b14Θ + k[15] * b15Θ + k[16] * b16Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b16Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern7pre0
-    return y₀[idxs] +
-        dt * (
-        k[1][idxs] * b1Θ + k[4][idxs] * b4Θ + k[5][idxs] * b5Θ +
-            k[6][idxs] * b6Θ + k[7][idxs] * b7Θ + k[8][idxs] * b8Θ + k[9][idxs] * b9Θ +
-            k[11][idxs] * b11Θ + k[12][idxs] * b12Θ + k[13][idxs] * b13Θ +
-            k[14][idxs] * b14Θ + k[15][idxs] * b15Θ + k[16][idxs] * b16Θ
-    )
+    return @inbounds @views _verner_lincomb(y₀[idxs], dt, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b16Θ))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache},
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern7pre0
-    @inbounds @.. broadcast = false out = y₀ +
-        dt *
-        (
-        k[1] * b1Θ + k[4] * b4Θ + k[5] * b5Θ + k[6] * b6Θ +
-            k[7] * b7Θ + k[8] * b8Θ + k[9] * b9Θ + k[11] * b11Θ +
-            k[12] * b12Θ + k[13] * b13Θ + k[14] * b14Θ +
-            k[15] * b15Θ + k[16] * b16Θ
-    )
+    @inbounds _verner_lincomb!(out, y₀, dt, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b16Θ))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern7pre0
-    @views @.. broadcast = false out = y₀[idxs] +
-        dt *
-        (
-        k[1][idxs] * b1Θ + k[4][idxs] * b4Θ + k[5][idxs] * b5Θ +
-            k[6][idxs] * b6Θ + k[7][idxs] * b7Θ + k[8][idxs] * b8Θ +
-            k[9][idxs] * b9Θ + k[11][idxs] * b11Θ +
-            k[12][idxs] * b12Θ + k[13][idxs] * b13Θ +
-            k[14][idxs] * b14Θ + k[15][idxs] * b15Θ +
-            k[16][idxs] * b16Θ
-    )
+    @inbounds @views _verner_lincomb!(out, y₀[idxs], dt, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]), (b1Θ, b4Θ, b5Θ, b6Θ, b7Θ, b8Θ, b9Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b16Θ))
     out
 end
 
@@ -319,66 +248,49 @@ end
     b16Θdiff = Θ * @evalpoly(Θ, 2 * r162, 3 * r163, 4 * r164, 5 * r165, 6 * r166, 7 * r167)
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern7pre1
     #@.. broadcast=false k[1]*b1Θdiff + k[4]*b4Θdiff + k[5]*b5Θdiff + k[6]*b6Θdiff + k[7]*b7Θdiff + k[8]*b8Θdiff + k[9]*b9Θdiff + k[11]*b11Θdiff + k[12]*b12Θdiff + k[13]*b13Θdiff + k[14]*b14Θdiff + k[15]*b15Θdiff + k[16]*b16Θdiff
-    return @inbounds k[1] * b1Θdiff + k[4] * b4Θdiff + k[5] * b5Θdiff + k[6] * b6Θdiff +
-        k[7] * b7Θdiff + k[8] * b8Θdiff + k[9] * b9Θdiff + k[11] * b11Θdiff +
-        k[12] * b12Θdiff + k[13] * b13Θdiff + k[14] * b14Θdiff +
-        k[15] * b15Θdiff +
-        k[16] * b16Θdiff
+    return @inbounds _verner_scaled_lincomb(nothing, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b16Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern7pre1
-    return k[1][idxs] * b1Θdiff + k[4][idxs] * b4Θdiff + k[5][idxs] * b5Θdiff +
-        k[6][idxs] * b6Θdiff + k[7][idxs] * b7Θdiff + k[8][idxs] * b8Θdiff +
-        k[9][idxs] * b9Θdiff + k[11][idxs] * b11Θdiff + k[12][idxs] * b12Θdiff +
-        k[13][idxs] * b13Θdiff + k[14][idxs] * b14Θdiff + k[15][idxs] * b15Θdiff +
-        k[16][idxs] * b16Θdiff
+    return @inbounds @views _verner_scaled_lincomb(nothing, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b16Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern7pre1
-    @inbounds @.. broadcast = false out = k[1] * b1Θdiff + k[4] * b4Θdiff + k[5] * b5Θdiff +
-        k[6] * b6Θdiff + k[7] * b7Θdiff + k[8] * b8Θdiff +
-        k[9] * b9Θdiff + k[11] * b11Θdiff + k[12] * b12Θdiff +
-        k[13] * b13Θdiff + k[14] * b14Θdiff +
-        k[15] * b15Θdiff + k[16] * b16Θdiff
+    @inbounds _verner_scaled_lincomb!(out, nothing, (k[1], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b16Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern7ConstantCache, Vern7Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern7pre1
-    @views @.. broadcast = false out = k[1][idxs] * b1Θdiff + k[4][idxs] * b4Θdiff +
-        k[5][idxs] * b5Θdiff + k[6][idxs] * b6Θdiff +
-        k[7][idxs] * b7Θdiff + k[8][idxs] * b8Θdiff +
-        k[9][idxs] * b9Θdiff + k[11][idxs] * b11Θdiff +
-        k[12][idxs] * b12Θdiff + k[13][idxs] * b13Θdiff +
-        k[14][idxs] * b14Θdiff + k[15][idxs] * b15Θdiff +
-        k[16][idxs] * b16Θdiff
+    @inbounds @views _verner_scaled_lincomb!(out, nothing, (k[1][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs]), (b1Θdiff, b4Θdiff, b5Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b16Θdiff))
     out
 end
 
 ## Vern8
 @def vern8unpack begin
-    (; r011, r012, r013, r014, r015, r016, r017, r018, r062, r063, r064, r065, r066, r067, r068, r072, r073, r074, r075, r076, r077, r078, r082, r083, r084, r085, r086, r087, r088, r092, r093, r094, r095, r096, r097, r098, r102, r103, r104, r105, r106, r107, r108, r112, r113, r114, r115, r116, r117, r118, r122, r123, r124, r125, r126, r127, r128, r142, r143, r144, r145, r146, r147, r148, r152, r153, r154, r155, r156, r157, r158, r162, r163, r164, r165, r166, r167, r168, r172, r173, r174, r175, r176, r177, r178, r182, r183, r184, r185, r186, r187, r188, r192, r193, r194, r195, r196, r197, r198, r202, r203, r204, r205, r206, r207, r208, r212, r213, r214, r215, r216, r217, r218) = cache.tab.interp
+    var"#T#" = constvalue(recursive_unitless_bottom_eltype(y₁))
+    @OnDemandTableauExtract Vern8InterpolationCoefficients var"#T#"
 end
 
 @def vern8pre0 begin
@@ -447,93 +359,50 @@ end
     )
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern8ConstantCache,
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern8pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[10]*b10Θ + k[11]*b11Θ + k[12]*b12Θ + k[14]*b14Θ + k[15]*b15Θ + k[16]*b16Θ + k[17]*b17Θ + k[18]*b18Θ + k[19]*b19Θ + k[20]*b20Θ + k[21]*b21Θ)
-    return @inbounds y₀ +
-        dt * (
-        k[1] * b1Θ + k[6] * b6Θ + k[7] * b7Θ + k[8] * b8Θ + k[9] * b9Θ +
-            k[10] * b10Θ + k[11] * b11Θ + k[12] * b12Θ + k[14] * b14Θ +
-            k[15] * b15Θ +
-            k[16] * b16Θ + k[17] * b17Θ + k[18] * b18Θ + k[19] * b19Θ +
-            k[20] * b20Θ +
-            k[21] * b21Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]), (b1Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b14Θ, b15Θ, b16Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern8Cache, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern8pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[6]*b6Θ + k[7]*b7Θ + k[8]*b8Θ + k[9]*b9Θ + k[10]*b10Θ + k[11]*b11Θ + k[12]*b12Θ + k[14]*b14Θ + k[15]*b15Θ + k[16]*b16Θ + k[17]*b17Θ + k[18]*b18Θ + k[19]*b19Θ + k[20]*b20Θ + k[21]*b21Θ)
-    return @inbounds @.. broadcast = false y₀ + dt * (
-        k[1] * b1Θ + k[6] * b6Θ + k[7] * b7Θ +
-            k[8] * b8Θ + k[9] * b9Θ +
-            k[10] * b10Θ + k[11] * b11Θ + k[12] * b12Θ +
-            k[14] * b14Θ + k[15] * b15Θ +
-            k[16] * b16Θ + k[17] * b17Θ + k[18] * b18Θ +
-            k[19] * b19Θ + k[20] * b20Θ +
-            k[21] * b21Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]), (b1Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b14Θ, b15Θ, b16Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern8pre0
-    return y₀[idxs] +
-        dt * (
-        k[1][idxs] * b1Θ + k[6][idxs] * b6Θ + k[7][idxs] * b7Θ +
-            k[8][idxs] * b8Θ + k[9][idxs] * b9Θ + k[10][idxs] * b10Θ +
-            k[11][idxs] * b11Θ + k[12][idxs] * b12Θ + k[14][idxs] * b14Θ +
-            k[15][idxs] * b15Θ + k[16][idxs] * b16Θ + k[17][idxs] * b17Θ +
-            k[18][idxs] * b18Θ + k[19][idxs] * b19Θ + k[20][idxs] * b20Θ +
-            k[21][idxs] * b21Θ
-    )
+    return @inbounds @views _verner_lincomb(y₀[idxs], dt, (k[1][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs], k[21][idxs]), (b1Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b14Θ, b15Θ, b16Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache},
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern8pre0
-    @inbounds @.. broadcast = false out = y₀ +
-        dt *
-        (
-        k[1] * b1Θ + k[6] * b6Θ + k[7] * b7Θ + k[8] * b8Θ +
-            k[9] * b9Θ + k[10] * b10Θ + k[11] * b11Θ +
-            k[12] * b12Θ + k[14] * b14Θ + k[15] * b15Θ +
-            k[16] * b16Θ + k[17] * b17Θ + k[18] * b18Θ +
-            k[19] * b19Θ + k[20] * b20Θ + k[21] * b21Θ
-    )
+    @inbounds _verner_lincomb!(out, y₀, dt, (k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]), (b1Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b14Θ, b15Θ, b16Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern8pre0
-    @views @.. broadcast = false out = y₀[idxs] +
-        dt *
-        (
-        k[1][idxs] * b1Θ + k[6][idxs] * b6Θ + k[7][idxs] * b7Θ +
-            k[8][idxs] * b8Θ + k[9][idxs] * b9Θ +
-            k[10][idxs] * b10Θ + k[11][idxs] * b11Θ +
-            k[12][idxs] * b12Θ + k[14][idxs] * b14Θ +
-            k[15][idxs] * b15Θ + k[16][idxs] * b16Θ +
-            k[17][idxs] * b17Θ + k[18][idxs] * b18Θ +
-            k[19][idxs] * b19Θ + k[20][idxs] * b20Θ +
-            k[21][idxs] * b21Θ
-    )
+    @inbounds @views _verner_lincomb!(out, y₀[idxs], dt, (k[1][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs], k[21][idxs]), (b1Θ, b6Θ, b7Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b14Θ, b15Θ, b16Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ))
     out
 end
 
@@ -602,66 +471,42 @@ end
     )
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern8pre1
     #@.. broadcast=false k[1]*b1Θdiff + k[6]*b6Θdiff + k[7]*b7Θdiff + k[8]*b8Θdiff + k[9]*b9Θdiff + k[10]*b10Θdiff + k[11]*b11Θdiff + k[12]*b12Θdiff + k[14]*b14Θdiff + k[15]*b15Θdiff + k[16]*b16Θdiff + k[17]*b17Θdiff + k[18]*b18Θdiff + k[19]*b19Θdiff + k[20]*b20Θdiff + k[21]*b21Θdiff
-    return @inbounds k[1] * b1Θdiff + k[6] * b6Θdiff + k[7] * b7Θdiff + k[8] * b8Θdiff +
-        k[9] * b9Θdiff + k[10] * b10Θdiff + k[11] * b11Θdiff +
-        k[12] * b12Θdiff +
-        k[14] * b14Θdiff + k[15] * b15Θdiff + k[16] * b16Θdiff +
-        k[17] * b17Θdiff +
-        k[18] * b18Θdiff + k[19] * b19Θdiff + k[20] * b20Θdiff +
-        k[21] * b21Θdiff
+    return @inbounds _verner_scaled_lincomb(nothing, (k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]), (b1Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b14Θdiff, b15Θdiff, b16Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern8pre1
-    return k[1][idxs] * b1Θdiff + k[6][idxs] * b6Θdiff + k[7][idxs] * b7Θdiff +
-        k[8][idxs] * b8Θdiff + k[9][idxs] * b9Θdiff + k[10][idxs] * b10Θdiff +
-        k[11][idxs] * b11Θdiff + k[12][idxs] * b12Θdiff + k[14][idxs] * b14Θdiff +
-        k[15][idxs] * b15Θdiff + k[16][idxs] * b16Θdiff + k[17][idxs] * b17Θdiff +
-        k[18][idxs] * b18Θdiff + k[19][idxs] * b19Θdiff + k[20][idxs] * b20Θdiff +
-        k[21][idxs] * b21Θdiff
+    return @inbounds @views _verner_scaled_lincomb(nothing, (k[1][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs], k[21][idxs]), (b1Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b14Θdiff, b15Θdiff, b16Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern8pre1
-    @inbounds @.. broadcast = false out = k[1] * b1Θdiff + k[6] * b6Θdiff + k[7] * b7Θdiff +
-        k[8] * b8Θdiff + k[9] * b9Θdiff + k[10] * b10Θdiff +
-        k[11] * b11Θdiff + k[12] * b12Θdiff +
-        k[14] * b14Θdiff + k[15] * b15Θdiff +
-        k[16] * b16Θdiff + k[17] * b17Θdiff +
-        k[18] * b18Θdiff + k[19] * b19Θdiff +
-        k[20] * b20Θdiff + k[21] * b21Θdiff
+    @inbounds _verner_scaled_lincomb!(out, nothing, (k[1], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[14], k[15], k[16], k[17], k[18], k[19], k[20], k[21]), (b1Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b14Θdiff, b15Θdiff, b16Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern8ConstantCache, Vern8Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern8pre1
-    @views @.. broadcast = false out = k[1][idxs] * b1Θdiff + k[6][idxs] * b6Θdiff +
-        k[7][idxs] * b7Θdiff + k[8][idxs] * b8Θdiff +
-        k[9][idxs] * b9Θdiff + k[10][idxs] * b10Θdiff +
-        k[11][idxs] * b11Θdiff + k[12][idxs] * b12Θdiff +
-        k[14][idxs] * b14Θdiff + k[15][idxs] * b15Θdiff +
-        k[16][idxs] * b16Θdiff + k[17][idxs] * b17Θdiff +
-        k[18][idxs] * b18Θdiff + k[19][idxs] * b19Θdiff +
-        k[20][idxs] * b20Θdiff + k[21][idxs] * b21Θdiff
+    @inbounds @views _verner_scaled_lincomb!(out, nothing, (k[1][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[10][idxs], k[11][idxs], k[12][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs], k[21][idxs]), (b1Θdiff, b6Θdiff, b7Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b14Θdiff, b15Θdiff, b16Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff))
     out
 end
 
@@ -752,97 +597,50 @@ end
     )
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern9ConstantCache,
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern9pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[2]*b8Θ + k[3]*b9Θ + k[4]*b10Θ + k[5]*b11Θ + k[6]*b12Θ + k[7]*b13Θ + k[8]*b14Θ + k[9]*b15Θ + k[11]*b17Θ + k[12]*b18Θ + k[13]*b19Θ + k[14]*b20Θ + k[15]*b21Θ + k[16]*b22Θ + k[17]*b23Θ + k[18]*b24Θ + k[19]*b25Θ + k[20]*b26Θ)
-    return @inbounds y₀ +
-        dt *
-        (
-        k[1] * b1Θ + k[2] * b8Θ + k[3] * b9Θ + k[4] * b10Θ + k[5] * b11Θ +
-            k[6] * b12Θ + k[7] * b13Θ + k[8] * b14Θ + k[9] * b15Θ + k[11] * b17Θ +
-            k[12] * b18Θ + k[13] * b19Θ + k[14] * b20Θ + k[15] * b21Θ +
-            k[16] * b22Θ +
-            k[17] * b23Θ + k[18] * b24Θ + k[19] * b25Θ + k[20] * b26Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ, b22Θ, b23Θ, b24Θ, b25Θ, b26Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Vern9Cache, idxs::Nothing,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern9pre0
     #@.. broadcast=false y₀ + dt*(k[1]*b1Θ + k[2]*b8Θ + k[3]*b9Θ + k[4]*b10Θ + k[5]*b11Θ + k[6]*b12Θ + k[7]*b13Θ + k[8]*b14Θ + k[9]*b15Θ + k[11]*b17Θ + k[12]*b18Θ + k[13]*b19Θ + k[14]*b20Θ + k[15]*b21Θ + k[16]*b22Θ + k[17]*b23Θ + k[18]*b24Θ + k[19]*b25Θ + k[20]*b26Θ)
-    return @inbounds @.. broadcast = false y₀ + dt * (
-        k[1] * b1Θ + k[2] * b8Θ + k[3] * b9Θ +
-            k[4] * b10Θ + k[5] * b11Θ +
-            k[6] * b12Θ + k[7] * b13Θ + k[8] * b14Θ +
-            k[9] * b15Θ + k[11] * b17Θ +
-            k[12] * b18Θ + k[13] * b19Θ + k[14] * b20Θ +
-            k[15] * b21Θ + k[16] * b22Θ +
-            k[17] * b23Θ + k[18] * b24Θ + k[19] * b25Θ +
-            k[20] * b26Θ
-    )
+    return @inbounds _verner_lincomb(y₀, dt, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ, b22Θ, b23Θ, b24Θ, b25Θ, b26Θ))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern9pre0
-    return y₀[idxs] +
-        dt * (
-        k[1][idxs] * b1Θ + k[2][idxs] * b8Θ + k[3][idxs] * b9Θ +
-            k[4][idxs] * b10Θ + k[5][idxs] * b11Θ + k[6][idxs] * b12Θ +
-            k[7][idxs] * b13Θ + k[8][idxs] * b14Θ + k[9][idxs] * b15Θ + k[11][idxs] * b17Θ +
-            k[12][idxs] * b18Θ + k[13][idxs] * b19Θ + k[14][idxs] * b20Θ +
-            k[15][idxs] * b21Θ +
-            k[16][idxs] * b22Θ + k[17][idxs] * b23Θ + k[18][idxs] * b24Θ +
-            k[19][idxs] * b25Θ + k[20][idxs] * b26Θ
-    )
+    return @inbounds @views _verner_lincomb(y₀[idxs], dt, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ, b22Θ, b23Θ, b24Θ, b25Θ, b26Θ))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern9pre0
-    @inbounds @.. broadcast = false out = y₀ +
-        dt *
-        (
-        k[1] * b1Θ + k[2] * b8Θ + k[3] * b9Θ + k[4] * b10Θ +
-            k[5] * b11Θ + k[6] * b12Θ + k[7] * b13Θ +
-            k[8] * b14Θ + k[9] * b15Θ + k[11] * b17Θ +
-            k[12] * b18Θ + k[13] * b19Θ + k[14] * b20Θ +
-            k[15] * b21Θ + k[16] * b22Θ + k[17] * b23Θ +
-            k[18] * b24Θ + k[19] * b25Θ + k[20] * b26Θ
-    )
+    @inbounds _verner_lincomb!(out, y₀, dt, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ, b22Θ, b23Θ, b24Θ, b25Θ, b26Θ))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{0}}, differential_vars::Nothing
     )
     @vern9pre0
-    @views @.. broadcast = false out = y₀[idxs] +
-        dt *
-        (
-        k[1][idxs] * b1Θ + k[2][idxs] * b8Θ + k[3][idxs] * b9Θ +
-            k[4][idxs] * b10Θ + k[5][idxs] * b11Θ +
-            k[6][idxs] * b12Θ + k[7][idxs] * b13Θ +
-            k[8][idxs] * b14Θ + k[9][idxs] * b15Θ +
-            k[11][idxs] * b17Θ + k[12][idxs] * b18Θ +
-            k[13][idxs] * b19Θ + k[14][idxs] * b20Θ +
-            k[15][idxs] * b21Θ + k[16][idxs] * b22Θ +
-            k[17][idxs] * b23Θ + k[18][idxs] * b24Θ +
-            k[19][idxs] * b25Θ + k[20][idxs] * b26Θ
-    )
+    @inbounds @views _verner_lincomb!(out, y₀[idxs], dt, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θ, b8Θ, b9Θ, b10Θ, b11Θ, b12Θ, b13Θ, b14Θ, b15Θ, b17Θ, b18Θ, b19Θ, b20Θ, b21Θ, b22Θ, b23Θ, b24Θ, b25Θ, b26Θ))
     out
 end
 
@@ -944,72 +742,42 @@ end
     )
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern9pre1
     #@.. broadcast=false k[1]*b1Θdiff + k[2]*b8Θdiff + k[3]*b9Θdiff + k[4]*b10Θdiff + k[5]*b11Θdiff + k[6]*b12Θdiff + k[7]*b13Θdiff + k[8]*b14Θdiff + k[9]*b15Θdiff + k[11]*b17Θdiff + k[12]*b18Θdiff + k[13]*b19Θdiff + k[14]*b20Θdiff + k[15]*b21Θdiff + k[16]*b22Θdiff + k[17]*b23Θdiff + k[18]*b24Θdiff + k[19]*b25Θdiff + k[20]*b26Θdiff
-    return @inbounds k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff + k[4] * b10Θdiff +
-        k[5] * b11Θdiff + k[6] * b12Θdiff + k[7] * b13Θdiff + k[8] * b14Θdiff +
-        k[9] * b15Θdiff + k[11] * b17Θdiff + k[12] * b18Θdiff +
-        k[13] * b19Θdiff +
-        k[14] * b20Θdiff + k[15] * b21Θdiff + k[16] * b22Θdiff +
-        k[17] * b23Θdiff +
-        k[18] * b24Θdiff + k[19] * b25Θdiff + k[20] * b26Θdiff
+    return @inbounds _verner_scaled_lincomb(nothing, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern9pre1
-    return k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff + k[3][idxs] * b9Θdiff +
-        k[4][idxs] * b10Θdiff + k[5][idxs] * b11Θdiff +
-        k[6][idxs] * b12Θdiff + k[7][idxs] * b13Θdiff +
-        k[8][idxs] * b14Θdiff + k[9][idxs] * b15Θdiff +
-        k[11][idxs] * b17Θdiff + k[12][idxs] * b18Θdiff +
-        k[13][idxs] * b19Θdiff + k[14][idxs] * b20Θdiff +
-        k[15][idxs] * b21Θdiff + k[16][idxs] * b22Θdiff +
-        k[17][idxs] * b23Θdiff + k[18][idxs] * b24Θdiff +
-        k[19][idxs] * b25Θdiff + k[20][idxs] * b26Θdiff
+    return @inbounds @views _verner_scaled_lincomb(nothing, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern9pre1
-    @inbounds @.. broadcast = false out = k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff +
-        k[4] * b10Θdiff + k[5] * b11Θdiff + k[6] * b12Θdiff +
-        k[7] * b13Θdiff + k[8] * b14Θdiff + k[9] * b15Θdiff +
-        k[11] * b17Θdiff + k[12] * b18Θdiff +
-        k[13] * b19Θdiff + k[14] * b20Θdiff +
-        k[15] * b21Θdiff + k[16] * b22Θdiff +
-        k[17] * b23Θdiff + k[18] * b24Θdiff +
-        k[19] * b25Θdiff + k[20] * b26Θdiff
+    @inbounds _verner_scaled_lincomb!(out, nothing, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{1}}, differential_vars::Nothing
     )
     @vern9pre1
-    @views @.. broadcast = false out = k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff +
-        k[3][idxs] * b9Θdiff + k[4][idxs] * b10Θdiff +
-        k[5][idxs] * b11Θdiff + k[6][idxs] * b12Θdiff +
-        k[7][idxs] * b13Θdiff + k[8][idxs] * b14Θdiff +
-        k[9][idxs] * b15Θdiff + k[11][idxs] * b17Θdiff +
-        k[12][idxs] * b18Θdiff + k[13][idxs] * b19Θdiff +
-        k[14][idxs] * b20Θdiff + k[15][idxs] * b21Θdiff +
-        k[16][idxs] * b22Θdiff + k[17][idxs] * b23Θdiff +
-        k[18][idxs] * b24Θdiff + k[19][idxs] * b25Θdiff +
-        k[20][idxs] * b26Θdiff
+    @inbounds @views _verner_scaled_lincomb!(out, nothing, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
@@ -1094,81 +862,42 @@ end
     invdt = inv(dt)
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{2}}, differential_vars::Nothing
     )
     @vern9pre2
     #@.. broadcast=false k[1]*b1Θdiff + k[2]*b8Θdiff + k[3]*b9Θdiff + k[4]*b10Θdiff + k[5]*b11Θdiff + k[6]*b12Θdiff + k[7]*b13Θdiff + k[8]*b14Θdiff + k[9]*b15Θdiff + k[11]*b17Θdiff + k[12]*b18Θdiff + k[13]*b19Θdiff + k[14]*b20Θdiff + k[15]*b21Θdiff + k[16]*b22Θdiff + k[17]*b23Θdiff + k[18]*b24Θdiff + k[19]*b25Θdiff + k[20]*b26Θdiff
-    return @inbounds (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff + k[4] * b10Θdiff +
-            k[5] * b11Θdiff + k[6] * b12Θdiff + k[7] * b13Θdiff +
-            k[8] * b14Θdiff +
-            k[9] * b15Θdiff + k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff +
-            k[14] * b20Θdiff + k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff +
-            k[18] * b24Θdiff + k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt
+    return @inbounds _verner_scaled_lincomb(invdt, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @vern9pre2
-    return (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff + k[3][idxs] * b9Θdiff +
-            k[4][idxs] * b10Θdiff + k[5][idxs] * b11Θdiff +
-            k[6][idxs] * b12Θdiff + k[7][idxs] * b13Θdiff +
-            k[8][idxs] * b14Θdiff + k[9][idxs] * b15Θdiff +
-            k[11][idxs] * b17Θdiff + k[12][idxs] * b18Θdiff +
-            k[13][idxs] * b19Θdiff + k[14][idxs] * b20Θdiff +
-            k[15][idxs] * b21Θdiff + k[16][idxs] * b22Θdiff +
-            k[17][idxs] * b23Θdiff + k[18][idxs] * b24Θdiff +
-            k[19][idxs] * b25Θdiff + k[20][idxs] * b26Θdiff
-    ) * invdt
+    return @inbounds @views _verner_scaled_lincomb(invdt, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{2}}, differential_vars::Nothing
     )
     @vern9pre2
-    @inbounds @.. broadcast = false out = (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff +
-            k[4] * b10Θdiff + k[5] * b11Θdiff + k[6] * b12Θdiff +
-            k[7] * b13Θdiff + k[8] * b14Θdiff + k[9] * b15Θdiff +
-            k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff + k[14] * b20Θdiff +
-            k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff + k[18] * b24Θdiff +
-            k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt
+    @inbounds _verner_scaled_lincomb!(out, invdt, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{2}}, differential_vars::Nothing
     )
     @vern9pre2
-    @views @.. broadcast = false out = (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff +
-            k[3][idxs] * b9Θdiff + k[4][idxs] * b10Θdiff +
-            k[5][idxs] * b11Θdiff + k[6][idxs] * b12Θdiff +
-            k[7][idxs] * b13Θdiff + k[8][idxs] * b14Θdiff +
-            k[9][idxs] * b15Θdiff + k[11][idxs] * b17Θdiff +
-            k[12][idxs] * b18Θdiff + k[13][idxs] * b19Θdiff +
-            k[14][idxs] * b20Θdiff + k[15][idxs] * b21Θdiff +
-            k[16][idxs] * b22Θdiff + k[17][idxs] * b23Θdiff +
-            k[18][idxs] * b24Θdiff + k[19][idxs] * b25Θdiff +
-            k[20][idxs] * b26Θdiff
-    ) * invdt
+    @inbounds @views _verner_scaled_lincomb!(out, invdt, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
@@ -1244,81 +973,42 @@ end
     invdt2 = inv(dt)^2
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{3}}, differential_vars::Nothing
     )
     @vern9pre3
     #@.. broadcast=false k[1]*b1Θdiff + k[2]*b8Θdiff + k[3]*b9Θdiff + k[4]*b10Θdiff + k[5]*b11Θdiff + k[6]*b12Θdiff + k[7]*b13Θdiff + k[8]*b14Θdiff + k[9]*b15Θdiff + k[11]*b17Θdiff + k[12]*b18Θdiff + k[13]*b19Θdiff + k[14]*b20Θdiff + k[15]*b21Θdiff + k[16]*b22Θdiff + k[17]*b23Θdiff + k[18]*b24Θdiff + k[19]*b25Θdiff + k[20]*b26Θdiff
-    return @inbounds (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff + k[4] * b10Θdiff +
-            k[5] * b11Θdiff + k[6] * b12Θdiff + k[7] * b13Θdiff +
-            k[8] * b14Θdiff +
-            k[9] * b15Θdiff + k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff +
-            k[14] * b20Θdiff + k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff +
-            k[18] * b24Θdiff + k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt2
+    return @inbounds _verner_scaled_lincomb(invdt2, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @vern9pre3
-    return (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff + k[3][idxs] * b9Θdiff +
-            k[4][idxs] * b10Θdiff + k[5][idxs] * b11Θdiff +
-            k[6][idxs] * b12Θdiff + k[7][idxs] * b13Θdiff +
-            k[8][idxs] * b14Θdiff + k[9][idxs] * b15Θdiff +
-            k[11][idxs] * b17Θdiff + k[12][idxs] * b18Θdiff +
-            k[13][idxs] * b19Θdiff + k[14][idxs] * b20Θdiff +
-            k[15][idxs] * b21Θdiff + k[16][idxs] * b22Θdiff +
-            k[17][idxs] * b23Θdiff + k[18][idxs] * b24Θdiff +
-            k[19][idxs] * b25Θdiff + k[20][idxs] * b26Θdiff
-    ) * invdt2
+    return @inbounds @views _verner_scaled_lincomb(invdt2, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{3}}, differential_vars::Nothing
     )
     @vern9pre3
-    @inbounds @.. broadcast = false out = (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff +
-            k[4] * b10Θdiff + k[5] * b11Θdiff + k[6] * b12Θdiff +
-            k[7] * b13Θdiff + k[8] * b14Θdiff + k[9] * b15Θdiff +
-            k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff + k[14] * b20Θdiff +
-            k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff + k[18] * b24Θdiff +
-            k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt2
+    @inbounds _verner_scaled_lincomb!(out, invdt2, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{3}}, differential_vars::Nothing
     )
     @vern9pre3
-    @views @.. broadcast = false out = (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff +
-            k[3][idxs] * b9Θdiff + k[4][idxs] * b10Θdiff +
-            k[5][idxs] * b11Θdiff + k[6][idxs] * b12Θdiff +
-            k[7][idxs] * b13Θdiff + k[8][idxs] * b14Θdiff +
-            k[9][idxs] * b15Θdiff + k[11][idxs] * b17Θdiff +
-            k[12][idxs] * b18Θdiff + k[13][idxs] * b19Θdiff +
-            k[14][idxs] * b20Θdiff + k[15][idxs] * b21Θdiff +
-            k[16][idxs] * b22Θdiff + k[17][idxs] * b23Θdiff +
-            k[18][idxs] * b24Θdiff + k[19][idxs] * b25Θdiff +
-            k[20][idxs] * b26Θdiff
-    ) * invdt2
+    @inbounds @views _verner_scaled_lincomb!(out, invdt2, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
@@ -1346,80 +1036,41 @@ end
     invdt3 = inv(dt)^3
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{4}}, differential_vars::Nothing
     )
     @vern9pre4
     #@.. broadcast=false k[1]*b1Θdiff + k[2]*b8Θdiff + k[3]*b9Θdiff + k[4]*b10Θdiff + k[5]*b11Θdiff + k[6]*b12Θdiff + k[7]*b13Θdiff + k[8]*b14Θdiff + k[9]*b15Θdiff + k[11]*b17Θdiff + k[12]*b18Θdiff + k[13]*b19Θdiff + k[14]*b20Θdiff + k[15]*b21Θdiff + k[16]*b22Θdiff + k[17]*b23Θdiff + k[18]*b24Θdiff + k[19]*b25Θdiff + k[20]*b26Θdiff
-    return @inbounds (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff + k[4] * b10Θdiff +
-            k[5] * b11Θdiff + k[6] * b12Θdiff + k[7] * b13Θdiff +
-            k[8] * b14Θdiff +
-            k[9] * b15Θdiff + k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff +
-            k[14] * b20Θdiff + k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff +
-            k[18] * b24Θdiff + k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt3
+    return @inbounds _verner_scaled_lincomb(invdt3, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant(
+Base.@noinline @muladd function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @vern9pre4
-    return (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff + k[3][idxs] * b9Θdiff +
-            k[4][idxs] * b10Θdiff + k[5][idxs] * b11Θdiff +
-            k[6][idxs] * b12Θdiff + k[7][idxs] * b13Θdiff +
-            k[8][idxs] * b14Θdiff + k[9][idxs] * b15Θdiff +
-            k[11][idxs] * b17Θdiff + k[12][idxs] * b18Θdiff +
-            k[13][idxs] * b19Θdiff + k[14][idxs] * b20Θdiff +
-            k[15][idxs] * b21Θdiff + k[16][idxs] * b22Θdiff +
-            k[17][idxs] * b23Θdiff + k[18][idxs] * b24Θdiff +
-            k[19][idxs] * b25Θdiff + k[20][idxs] * b26Θdiff
-    ) * invdt3
+    return @inbounds @views _verner_scaled_lincomb(invdt3, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache},
         idxs::Nothing, T::Type{Val{4}}, differential_vars::Nothing
     )
     @vern9pre4
-    @inbounds @.. broadcast = false out = (
-        k[1] * b1Θdiff + k[2] * b8Θdiff + k[3] * b9Θdiff +
-            k[4] * b10Θdiff + k[5] * b11Θdiff + k[6] * b12Θdiff +
-            k[7] * b13Θdiff + k[8] * b14Θdiff + k[9] * b15Θdiff +
-            k[11] * b17Θdiff + k[12] * b18Θdiff +
-            k[13] * b19Θdiff + k[14] * b20Θdiff +
-            k[15] * b21Θdiff + k[16] * b22Θdiff +
-            k[17] * b23Θdiff + k[18] * b24Θdiff +
-            k[19] * b25Θdiff + k[20] * b26Θdiff
-    ) * invdt3
+    @inbounds _verner_scaled_lincomb!(out, invdt3, (k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[11], k[12], k[13], k[14], k[15], k[16], k[17], k[18], k[19], k[20]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end
 
-@muladd function _ode_interpolant!(
+Base.@noinline @muladd function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k,
         cache::Union{Vern9ConstantCache, Vern9Cache}, idxs,
         T::Type{Val{4}}, differential_vars::Nothing
     )
     @vern9pre4
-    @views @.. broadcast = false out = (
-        k[1][idxs] * b1Θdiff + k[2][idxs] * b8Θdiff +
-            k[3][idxs] * b9Θdiff + k[4][idxs] * b10Θdiff +
-            k[5][idxs] * b11Θdiff + k[6][idxs] * b12Θdiff +
-            k[7][idxs] * b13Θdiff + k[8][idxs] * b14Θdiff +
-            k[9][idxs] * b15Θdiff + k[11][idxs] * b17Θdiff +
-            k[12][idxs] * b18Θdiff + k[13][idxs] * b19Θdiff +
-            k[14][idxs] * b20Θdiff + k[15][idxs] * b21Θdiff +
-            k[16][idxs] * b22Θdiff + k[17][idxs] * b23Θdiff +
-            k[18][idxs] * b24Θdiff + k[19][idxs] * b25Θdiff +
-            k[20][idxs] * b26Θdiff
-    ) * invdt3
+    @inbounds @views _verner_scaled_lincomb!(out, invdt3, (k[1][idxs], k[2][idxs], k[3][idxs], k[4][idxs], k[5][idxs], k[6][idxs], k[7][idxs], k[8][idxs], k[9][idxs], k[11][idxs], k[12][idxs], k[13][idxs], k[14][idxs], k[15][idxs], k[16][idxs], k[17][idxs], k[18][idxs], k[19][idxs], k[20][idxs]), (b1Θdiff, b8Θdiff, b9Θdiff, b10Θdiff, b11Θdiff, b12Θdiff, b13Θdiff, b14Θdiff, b15Θdiff, b17Θdiff, b18Θdiff, b19Θdiff, b20Θdiff, b21Θdiff, b22Θdiff, b23Θdiff, b24Θdiff, b25Θdiff, b26Θdiff))
     out
 end

@@ -29,7 +29,7 @@ struct Vern6ExtraStages{T, T2}
     a1211::T
 end
 
-function Vern6ExtraStages(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
+@fold function Vern6ExtraStages(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     # Extra stages for Order 5
     c10 = convert(T2, 0.5)
     a1001 = convert(T, 0.016524159013572806)
@@ -251,7 +251,7 @@ struct Vern6InterpolationCoefficients{T}
     r126::T
 end
 
-function Vern6InterpolationCoefficients(T::Type{<:CompiledFloats})
+@fold function Vern6InterpolationCoefficients(T::Type{<:CompiledFloats})
     r011 = convert(T, 1)
     r012 = convert(T, -7.778593856495576)
     r013 = convert(T, 27.0524385722671)
@@ -423,11 +423,9 @@ struct Vern6Tableau{T, T2}
     btilde7::T
     btilde8::T
     btilde9::T
-    extra::Vern6ExtraStages{T, T2}
-    interp::Vern6InterpolationCoefficients{T}
 end
 
-function Vern6Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
+@fold function Vern6Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     c1 = convert(T2, 0.06)
     c2 = convert(T2, 0.09593333333333333)
     c3 = convert(T2, 0.1439)
@@ -478,14 +476,11 @@ function Vern6Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     btilde8 = convert(T, -101.39980461914912)
     btilde9 = convert(T, 0.03333333333333333)
 
-    extra = Vern6ExtraStages(T, T2)
-    interp = Vern6InterpolationCoefficients(T)
-
     return Vern6Tableau(
         c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63,
         a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94,
         a95, a96, a97, a98, btilde1, btilde4, btilde5, btilde6, btilde7, btilde8,
-        btilde9, extra, interp
+        btilde9
     )
 end
 
@@ -570,14 +565,11 @@ function Vern6Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde8 = convert(T, -74791376208282344108625901 // 737588957781464692067010)
     btilde9 = convert(T, 1 // 30)
 
-    extra = Vern6ExtraStages(T, T2)
-    interp = Vern6InterpolationCoefficients(T)
-
     return Vern6Tableau(
         c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63,
         a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94,
         a95, a96, a97, a98, btilde1, btilde4, btilde5, btilde6, btilde7, btilde8,
-        btilde9, extra, interp
+        btilde9
     )
 end
 
@@ -1464,7 +1456,7 @@ struct Vern8ExtraStages{T, T2}
     a2117::T
 end
 
-function Vern8ExtraStages(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
+@fold function Vern8ExtraStages(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     c14 = convert(T2, 1)
     a1401 = convert(T, 0.04427989419007951)
     a1406 = convert(T, 0.3541049391724449)
@@ -1800,7 +1792,7 @@ struct Vern8InterpolationCoefficients{T}
     r218::T
 end
 
-function Vern8InterpolationCoefficients(T::Type{<:CompiledFloats})
+@fold function Vern8InterpolationCoefficients(T::Type{<:CompiledFloats})
     r011 = convert(T, 1)
     r012 = convert(T, -10.039154650554519)
     r013 = convert(T, 53.79210495862331)
@@ -2150,11 +2142,9 @@ struct Vern8Tableau{T, T2}
     btilde11::T
     btilde12::T
     btilde13::T
-    extra::Vern8ExtraStages{T, T2}
-    interp::Vern8InterpolationCoefficients{T}
 end
 
-function Vern8Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
+@fold function Vern8Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     c2 = convert(T2, 0.05)
     c3 = convert(T2, 0.1065625)
     c4 = convert(T2, 0.15984375)
@@ -2250,9 +2240,6 @@ function Vern8Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
     btilde12 = convert(T, -0.2361324633071542)
     btilde13 = convert(T, 0.36016794372897754)
 
-    extra = Vern8ExtraStages(T, T2)
-    interp = Vern8InterpolationCoefficients(T)
-
     return Vern8Tableau(
         c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401,
         a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705,
@@ -2261,8 +2248,7 @@ function Vern8Tableau(T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats})
         a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205,
         a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306,
         a1307, a1308, a1309, a1310, b1, b6, b7, b8, b9, b10, b11, b12, btilde1,
-        btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13,
-        extra, interp
+        btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13
     )
 end
 
@@ -2506,9 +2492,6 @@ function Vern8Tableau(::Type{T}, ::Type{T2}) where {T, T2}
     btilde12 = convert(T, -306814272936976936753 // 1299331183183744997286)
     btilde13 = convert(T, 28735456870978964189 // 79783493704265043693)
 
-    extra = Vern8ExtraStages(T, T2)
-    interp = Vern8InterpolationCoefficients(T)
-
     return Vern8Tableau(
         c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401,
         a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705,
@@ -2517,8 +2500,7 @@ function Vern8Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205,
         a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306,
         a1307, a1308, a1309, a1310, b1, b6, b7, b8, b9, b10, b11, b12, btilde1,
-        btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13,
-        extra, interp
+        btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13
     )
 end
 
@@ -4381,6 +4363,100 @@ struct RKV76IIaTableau{T, T2}
     bh8::T
     bh9::T
     bh10::T
+end
+
+@fold function RKV76IIaTableau(
+        T::Type{<:CompiledFloats}, T2::Type{<:CompiledFloats}
+    )
+    c1 = convert(T2, 0.0)
+    c2 = convert(T2, 0.069)
+    c3 = convert(T2, 0.118)
+    c4 = convert(T2, 0.177)
+    c5 = convert(T2, 0.501)
+    c6 = convert(T2, 0.773779911530533)
+    c7 = convert(T2, 0.994)
+    c8 = convert(T2, 0.998)
+    c9 = convert(T2, 1.0)
+    c10 = convert(T2, 1.0)
+
+    a21 = convert(T, 0.069)
+    a31 = convert(T, 0.017101449275362317)
+    a32 = convert(T, 0.10089855072463769)
+    a41 = convert(T, 0.04425)
+    a42 = convert(T, 0.0)
+    a43 = convert(T, 0.13275)
+    a51 = convert(T, 0.7353445130709566)
+    a52 = convert(T, 0.0)
+    a53 = convert(T, -2.8301606578569376)
+    a54 = convert(T, 2.595816144785981)
+    a61 = convert(T, -12.21580485360408)
+    a62 = convert(T, 0.0)
+    a63 = convert(T, 48.82665485823736)
+    a64 = convert(T, -38.556155923199285)
+    a65 = convert(T, 2.7190858300965357)
+    a71 = convert(T, 108.86141887041765)
+    a72 = convert(T, 0.0)
+    a73 = convert(T, -432.4521181775778)
+    a74 = convert(T, 343.9115281800118)
+    a75 = convert(T, -20.550411359252738)
+    a76 = convert(T, 1.2235824864010403)
+    a81 = convert(T, 113.47551318837385)
+    a82 = convert(T, 0.0)
+    a83 = convert(T, -450.8122021555997)
+    a84 = convert(T, 358.51327651900897)
+    a85 = convert(T, -21.450466676484456)
+    a86 = convert(T, 1.2740533186059528)
+    a87 = convert(T, -0.002174193904638423)
+    a91 = convert(T, 115.69962233242326)
+    a92 = convert(T, 0.0)
+    a93 = convert(T, -459.6635446100248)
+    a94 = convert(T, 365.5534717131746)
+    a95 = convert(T, -21.885115863497848)
+    a96 = convert(T, 1.2987181096987215)
+    a97 = convert(T, -5.318700918481884e-5)
+    a98 = convert(T, -0.0030984947647318645)
+    a101 = convert(T, 124.15439356124647)
+    a102 = convert(T, 0.0)
+    a103 = convert(T, -493.23187133145973)
+    a104 = convert(T, 392.20862193158007)
+    a105 = convert(T, -23.486415642908533)
+    a106 = convert(T, 1.3623229489089075)
+    a107 = convert(T, -0.007051467367205771)
+    a108 = convert(T, 0.0)
+    a109 = convert(T, 0.0)
+
+    b1 = convert(T, 0.05163520172057869)
+    b2 = convert(T, 0.0)
+    b3 = convert(T, 0.0)
+    b4 = convert(T, 0.2767172535461649)
+    b5 = convert(T, 0.3374175285287151)
+    b6 = convert(T, 0.18844882678109678)
+    b7 = convert(T, 24.54134121634868)
+    b8 = convert(T, -68.81190284469012)
+    b9 = convert(T, 44.416342817764885)
+    b10 = convert(T, 0.0)
+
+    bh1 = convert(T, 0.050896765836929474)
+    bh2 = convert(T, 0.0)
+    bh3 = convert(T, 0.0)
+    bh4 = convert(T, 0.2793777374763234)
+    bh5 = convert(T, 0.3281330142746535)
+    bh6 = convert(T, 0.2241721218186151)
+    bh7 = convert(T, 0.7874574778015077)
+    bh8 = convert(T, 0.0)
+    bh9 = convert(T, 0.0)
+    bh10 = convert(T, -0.6700371172080292)
+
+    return RKV76IIaTableau(
+        c1, c2, c3, c4, c5, c6, c7, c8, c9, c10,
+        a21, a31, a32, a41, a42, a43, a51, a52, a53, a54,
+        a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76,
+        a81, a82, a83, a84, a85, a86, a87,
+        a91, a92, a93, a94, a95, a96, a97, a98,
+        a101, a102, a103, a104, a105, a106, a107, a108, a109,
+        b1, b2, b3, b4, b5, b6, b7, b8, b9, b10,
+        bh1, bh2, bh3, bh4, bh5, bh6, bh7, bh8, bh9, bh10
+    )
 end
 
 function RKV76IIaTableau(::Type{T}, ::Type{T2}) where {T, T2}

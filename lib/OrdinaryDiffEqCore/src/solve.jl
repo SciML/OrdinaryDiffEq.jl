@@ -444,6 +444,15 @@ function resolve_ode_tolerances(prob, u, abstol, reltol)
     return abstol_out, reltol_out
 end
 
+# Identity in primal execution; under Enzyme AD (`enzyme_rules.jl`), attaches a
+# zero shadow when a `Const` `Array` (such as `saveat`, `tstops`, or `prob.p`)
+# is stored into an active solver struct while preserving existing shadows for
+# active inputs. Returning a 1-tuple from the `@noinline` barrier prevents LLVM
+# from forwarding `x` via the `returned` attribute before Enzyme runs.
+@inline _shadow_like(x, anchor) = x
+Base.@noinline _shadow_tuple(x::Array, anchor) = (x,)
+@inline _shadow_like(x::Array, anchor) = _shadow_tuple(x, anchor)[1]
+
 """
     _ode_init(prob, alg, timeseries_init = (), ts_init = (), ks_init = (); kwargs...)
 
@@ -599,7 +608,7 @@ Base.@constprop :aggressive function _ode_init(
         )
     end
 
-    progress && @logmsg(LogLevel(-1), progress_name, _id = progress_id, progress = 0)
+    progress && init_progress(progress_name, progress_id)
 
     tType = eltype(prob.tspan)
     tspan = prob.tspan
@@ -655,13 +664,13 @@ Base.@constprop :aggressive function _ode_init(
     f = alias.alias_f === false ? deepcopy(prob.f) : prob.f
 
     if isnothing(alias.alias_p) || alias.alias_p
-        p = prob.p
+        p = _shadow_like(prob.p, prob)
     else
         p = recursivecopy(prob.p)
     end
 
     if !isnothing(alias.alias_u0) && alias.alias_u0
-        u = prob.u0
+        u = _shadow_like(prob.u0, prob)
     else
         u = recursivecopy(prob.u0)
     end
@@ -922,8 +931,8 @@ Base.@constprop :aggressive function _ode_init(
         typeof(delta), typeof(stage_limiter!), typeof(step_limiter!),
     }(
         maxiters, save_everystep,
-        adaptive, abstol_internal,
-        reltol_internal,
+        adaptive, _shadow_like(abstol_internal, prob),
+        _shadow_like(reltol_internal, prob),
         QT(failfactor),
         tType(dtmax), tType(dtmin),
         internalnorm,
@@ -931,8 +940,8 @@ Base.@constprop :aggressive function _ode_init(
         save_idxs, tstops_internal,
         saveat_internal,
         d_discontinuities_internal,
-        _tstops_cache, saveat,
-        d_discontinuities,
+        _shadow_like(_tstops_cache, prob), _shadow_like(saveat, prob),
+        _shadow_like(d_discontinuities, prob),
         userdata, progress,
         progress_steps,
         progress_name,
@@ -1305,11 +1314,13 @@ function _solve_loop!(integrator::ODEIntegrator)
             end
 
             clear_singular_stepfail!(integrator)
-            step_completed = if integrator.next_step_tstop
-                handle_tstop_step!(integrator)
-            else
+            step_completed = !(
+                integrator.next_step_tstop &&
+                    integrator.t isa AbstractFloat &&
+                    abs(integrator.dt) < eps(abs(integrator.t))
+            )
+            if step_completed
                 perform_step!(integrator, integrator.cache)
-                true
             end
 
             should_exit = integrator.next_step_tstop

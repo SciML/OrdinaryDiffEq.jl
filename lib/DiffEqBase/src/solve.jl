@@ -863,15 +863,35 @@ function init(
     return init(prob.prob, alg, args...; kwargs...)
 end
 
-function get_concrete_problem(prob, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
-    oldprob = prob
-    prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
-    if prob !== oldprob
-        kwargs = (; kwargs..., u0 = SII.state_values(prob), p = SII.parameter_values(prob))
+struct _Unspecified end
+const _UNSPECIFIED = _Unspecified()
+
+@inline function _get_updated_symbolic_problem(indp, prob, u0, p, kwargs)
+    return if u0 === _UNSPECIFIED && p === _UNSPECIFIED
+        get_updated_symbolic_problem(indp, prob; kwargs...)
+    elseif u0 === _UNSPECIFIED
+        get_updated_symbolic_problem(indp, prob; p, kwargs...)
+    elseif p === _UNSPECIFIED
+        get_updated_symbolic_problem(indp, prob; u0, kwargs...)
+    else
+        get_updated_symbolic_problem(indp, prob; u0, p, kwargs...)
     end
-    p = get_concrete_p(prob, kwargs)
+end
+
+function get_concrete_problem(
+        prob, isadapt; alg = nothing, u0 = _UNSPECIFIED, p = _UNSPECIFIED,
+        defer_callback_erasure = Val(false), kwargs...
+    )
+    oldprob = prob
+    prob = _get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob, u0, p, kwargs)
+    if prob !== oldprob
+        u0 = SII.state_values(prob)
+        p = SII.parameter_values(prob)
+    end
+    p = p === _UNSPECIFIED ? get_concrete_p(prob, kwargs) : get_concrete_p(prob, (; p))
     tspan = get_concrete_tspan(prob, isadapt, kwargs, p)
-    u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
+    u0 = u0 === _UNSPECIFIED ? get_concrete_u0(prob, isadapt, tspan[1], kwargs) :
+        get_concrete_u0(prob, isadapt, tspan[1], (; u0))
     tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
     u0_promote = promote_u0(u0, p, tspan[1])
     tspan_promote = promote_tspan(u0_promote, p, tspan, prob, kwargs)
@@ -918,15 +938,20 @@ function _promote_f(
     )
 end
 
-function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
+function get_concrete_problem(
+        prob::DAEProblem, isadapt; alg = nothing, u0 = _UNSPECIFIED, p = _UNSPECIFIED,
+        defer_callback_erasure = Val(false), kwargs...
+    )
     oldprob = prob
-    prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
+    prob = _get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob, u0, p, kwargs)
     if prob !== oldprob
-        kwargs = (; kwargs..., u0 = SII.state_values(prob), p = SII.parameter_values(prob))
+        u0 = SII.state_values(prob)
+        p = SII.parameter_values(prob)
     end
-    p = get_concrete_p(prob, kwargs)
+    p = p === _UNSPECIFIED ? get_concrete_p(prob, kwargs) : get_concrete_p(prob, (; p))
     tspan = get_concrete_tspan(prob, isadapt, kwargs, p)
-    u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
+    u0 = u0 === _UNSPECIFIED ? get_concrete_u0(prob, isadapt, tspan[1], kwargs) :
+        get_concrete_u0(prob, isadapt, tspan[1], (; u0))
     du0 = get_concrete_du0(prob, isadapt, tspan[1], kwargs)
 
     tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
@@ -955,15 +980,19 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_ca
     end
 end
 
-function get_concrete_problem(prob::DDEProblem, isadapt; kwargs...)
+function get_concrete_problem(
+        prob::DDEProblem, isadapt; u0 = _UNSPECIFIED, p = _UNSPECIFIED, kwargs...
+    )
     oldprob = prob
-    prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
+    prob = _get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob, u0, p, kwargs)
     if prob !== oldprob
-        kwargs = (; kwargs..., u0 = SII.state_values(prob), p = SII.parameter_values(prob))
+        u0 = SII.state_values(prob)
+        p = SII.parameter_values(prob)
     end
-    p = get_concrete_p(prob, kwargs)
+    p = p === _UNSPECIFIED ? get_concrete_p(prob, kwargs) : get_concrete_p(prob, (; p))
     tspan = get_concrete_tspan(prob, isadapt, kwargs, p)
-    u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
+    u0 = u0 === _UNSPECIFIED ? get_concrete_u0(prob, isadapt, tspan[1], kwargs) :
+        get_concrete_u0(prob, isadapt, tspan[1], (; u0))
 
     if prob.constant_lags isa Function
         constant_lags = prob.constant_lags(p)
@@ -1394,19 +1423,23 @@ function promote_f(
     end
 
     rhs = despecialize ? ParameterDespecializationWrapper(f.f) : f.f
-    wrapped = FunctionWrappersWrappers.FunctionWrappersWrapper(
-        Void(rhs), (typeof((u0, u0, p_out, t)),), (Nothing,)
-    )
+    wrapped = _wrap_function_wrapper(rhs, typeof((u0, u0, p_out, t)), Nothing)
     if f isa SDEFunction
         g_output = noise_rate_prototype === nothing ? u0 : noise_rate_prototype
         diffusion = despecialize && !(f.g isa ParameterDespecializationWrapper) ?
             ParameterDespecializationWrapper(f.g) : f.g
-        wrapped_g = FunctionWrappersWrappers.FunctionWrappersWrapper(
-            Void(diffusion), (typeof((g_output, u0, p_out, t)),), (Nothing,)
+        wrapped_g = _wrap_function_wrapper(
+            diffusion, typeof((g_output, u0, p_out, t)), Nothing
         )
         return (unwrapped_f(f, wrapped, wrapped_g), p_out)
     end
     return (unwrapped_f(f, wrapped), p_out)
+end
+
+Base.@noinline function _wrap_function_wrapper(rhs, args_type::Type, ret_type::Type)
+    return FunctionWrappersWrappers.FunctionWrappersWrapper(
+        Void(rhs), (args_type,), (ret_type,)
+    )
 end
 
 hasdualpromote(u0, t) = true

@@ -1,4 +1,4 @@
-using SciMLTesting, OrdinaryDiffEqVerner, Test
+using SciMLTesting, OrdinaryDiffEqVerner, EnzymeCore, Test
 
 run_qa(
     OrdinaryDiffEqVerner;
@@ -18,6 +18,10 @@ run_qa(
                 :has_lazy_interpolation,
                 # OrdinaryDiffEqCore test-only helpers (deliberately kept non-public)
                 :lorenz, :lorenz_oop, :lorenz_p, :lorenz_p_params,
+                # EnzymeCore rule registration hooks in OrdinaryDiffEqVernerEnzymeCoreExt
+                :AugmentedReturn, :FwdConfigWidth, :RevConfigWidth,
+                :augmented_primal, :forward, :inactive_type,
+                :needs_primal, :needs_shadow, :reverse,
             ),
         ),
         # Explicit imports of names not (yet) declared public by their owners.
@@ -35,6 +39,18 @@ run_qa(
                 Symbol("@def"), :_unwrap_val,
                 # TruncatedStacktraces internal macro
                 Symbol("@truncate_stacktrace"),
+                # EnzymeCore and internal Verner helpers/tableaus in OrdinaryDiffEqVernerEnzymeCoreExt
+                :Active, :Annotation, :BatchDuplicated, :BatchDuplicatedNoNeed,
+                :BatchMixedDuplicated, :Const, :Duplicated, :DuplicatedNoNeed,
+                :EnzymeRules, :MixedDuplicated, :make_zero,
+                :RKV76IIaTableau,
+                :Vern6ExtraStages, :Vern6InterpolationCoefficients, :Vern6Tableau,
+                :Vern7ExtraStages, :Vern7InterpolationCoefficients, :Vern7Tableau,
+                :Vern8ExtraStages, :Vern8InterpolationCoefficients, :Vern8Tableau,
+                :Vern9ExtraStages, :Vern9InterpolationCoefficients, :Vern9Tableau,
+                :_verner_add!, :_verner_axpy!, :_verner_dot, :_verner_lincomb,
+                :_verner_lincomb!, :_verner_scale!, :_verner_scale_coeff,
+                :_verner_scaled_lincomb, :_verner_scaled_lincomb!, :_verner_y0_axpy!,
             ),
         ),
     ),
