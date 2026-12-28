@@ -133,3 +133,14 @@ function _resolve_predictor(predictor::Predictor.T, extrapolant)
     extrapolant === :interpolant && return Predictor.MaxOrder
     return predictor
 end
+
+# The two-point rate estimate of the Newton convergence test is optimistic on an
+# oscillating solution under a kept Jacobian, so the test is tied to the integrator
+# tolerance (SciML/OrdinaryDiffEq.jl#5450).
+newton_tolerance_exponent(
+    ::Union{
+        OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm, OrdinaryDiffEqNewtonNonAdaptiveSDIRKAlgorithm,
+        OrdinaryDiffEqNewtonAdaptiveESDIRKAlgorithm, OrdinaryDiffEqNewtonNonAdaptiveESDIRKAlgorithm,
+        ImplicitEuler, Trapezoid, SDIRK22, CFNLIRK3,
+    },
+) = 1 // 2

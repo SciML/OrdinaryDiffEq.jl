@@ -78,6 +78,45 @@ can_smooth_est(nlsolver::AbstractNLSolver) = can_smooth_est(nlsolver.cache)
 can_smooth_est(cache::AbstractNLSolverCache) = isnewton(cache)
 can_smooth_est(cache::NonlinearSolveCache) = cache.linsolve !== nothing
 
+"""
+    newton_tolerance_exponent(alg) -> Union{Nothing, Real}
+
+Return the exponent `p` that ties the convergence tolerance `κ` of an `NLNewton`
+solve to the integrator's relative tolerance, or `nothing` to use the `κ` of the
+inner solver unchanged.
+
+With an exponent, [`nlsolve!`](@ref) tests convergence against
+
+    max(10 * eps(one(reltol)) / reltol, min(κ, reltol^p))
+
+so the test never loosens what the inner solver was asked for, and never demands a
+residual below round-off. The test extrapolates the remaining error from a two-point
+estimate of the contraction rate; on an oscillating solution under a kept Jacobian
+that estimate can be optimistic, and a `κ` left at its default then stops the solve
+while the stage still carries error that the step's error estimate cannot see
+(SciML/OrdinaryDiffEq.jl#5450). `AdaptiveRadau` has tied its Newton tolerance to the
+integrator tolerance since #4431; this is the same `fnewt` shape.
+
+`alg` is the algorithm that is stepping, with a composite algorithm resolved to its
+current member. Methods that opt in extend this function for their algorithm types.
+"""
+newton_tolerance_exponent(alg) = nothing
+
+# `κ` for this solve: tightened toward the integrator tolerance for an algorithm that
+# opted in, and floored at round-off so the test stays reachable (#5450).
+@inline function newton_convergence_tolerance(nlsolver::AbstractNLSolver, integrator)
+    κ = nlsolver.κ
+    isnewton(nlsolver) || return κ
+    p = newton_tolerance_exponent(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
+    p === nothing && return κ
+    reltol = integrator.opts.reltol
+    r = reltol isa Number ? reltol : minimum(reltol)
+    r > zero(r) || return κ
+    tied = r^p
+    tied < κ || return κ   # no tightening wanted: keep `κ` exactly as given
+    return convert(typeof(κ), max(10 * eps(one(r)) / r, tied))
+end
+
 is_always_new(nlsolver::AbstractNLSolver) = is_always_new(nlsolver.alg)
 check_div(nlsolver::AbstractNLSolver) = check_div(nlsolver.alg)
 check_div(alg) = isdefined(alg, :check_div) ? alg.check_div : true

@@ -12,6 +12,9 @@ alg_order(alg::FBDF) = 1 #dummy value
 
 issplit(alg::SBDF) = true
 
+# See the SDIRK note; `FBDF` and `NordsieckBDF` are left out pending their own data.
+newton_tolerance_exponent(::Union{ABDF2, QNDF1, QNDF2, QNDF}) = 1 // 2
+
 qsteady_min_default(alg::FBDF) = 9 // 10
 
 qsteady_max_default(alg::QNDF) = 2 // 1
