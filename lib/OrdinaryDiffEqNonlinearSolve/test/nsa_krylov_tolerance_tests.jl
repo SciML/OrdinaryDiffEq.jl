@@ -782,3 +782,39 @@ end
         @test sol_ok.u[end] == ones(2)
     end
 end
+
+@testset "MINRES inconsistent-Success and GMRES happy-breakdown parity" begin
+    precs = Returns((I, I))
+    ls_minres = KrylovJL_MINRES(; precs, warm_start = LinearSolve.WarmStart.None, rtol = 1.0e-3)
+    alg_minres = ImplicitEuler(linsolve = ls_minres, nlsolve = NonlinearSolveAlg())
+    decay(u, p, t) = [-u[1], -1.01 * u[2]]
+    decay(du, u, p, t) = (du .= (-u[1], -1.01 * u[2]); nothing)
+    for iip in (true, false)
+        sol_fx = solve(
+            ODEProblem{iip}(decay, ones(2), (0.0, 0.1)), alg_minres;
+            dt = 0.1, adaptive = false, reltol = 1.0e-3, abstol = 1.0e-6, maxiters = 100
+        )
+        @test SciMLBase.successful_retcode(sol_fx)
+        @test sol_fx.t[end] == 0.1
+        sol_ad = solve(
+            ODEProblem{iip}(decay, ones(2), (0.0, 1.0)), alg_minres;
+            reltol = 1.0e-3, abstol = 1.0e-6, maxiters = 100
+        )
+        @test SciMLBase.successful_retcode(sol_ad)
+        @test sol_ad.t[end] == 1.0
+    end
+
+    ls_gmres = KrylovJL_GMRES(; precs, warm_start = LinearSolve.WarmStart.None)
+    alg_gmres = ImplicitEuler(linsolve = ls_gmres, nlsolve = NonlinearSolveAlg())
+    triangular(u, p, t) = [iszero(t) ? 0.0 : 2.0^-6, 2.0^-40 * (u[1] - 1)]
+    triangular(du, u, p, t) = (du .= (iszero(t) ? 0.0 : 2.0^-6, 2.0^-40 * (u[1] - 1)); nothing)
+    for iip in (true, false)
+        sol_tri = solve(
+            ODEProblem{iip}(triangular, [1.0, 16.0], (0.0, 1.0)), alg_gmres;
+            dt = 1.0, adaptive = false, reltol = 1.0e-6, abstol = 1.0e-9, maxiters = 20
+        )
+        @test SciMLBase.successful_retcode(sol_tri)
+        @test sol_tri.t[end] == 1.0
+        @test sol_tri.u[end] ≈ [1.0 + 2.0^-6, 16.0] atol = 1.0e-12
+    end
+end
