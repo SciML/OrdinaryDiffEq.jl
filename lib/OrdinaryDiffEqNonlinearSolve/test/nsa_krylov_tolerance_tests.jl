@@ -55,11 +55,11 @@ end
     @test inner_lincache(integ_k).reltol == 1.0e-5
     @test iszero(inner_lincache(integ_k).abstol)
 
-    # A fixed-step run has no `reltol` to inherit; floor at `16 * eps(T)`.
+    # A fixed-step run has no `reltol` to inherit; match `NLNewton` with `eps(T)`.
     @test reltol_after(
         FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()), 1.0e-6;
         adaptive = false, dt = 0.01
-    ) == 16 * eps(Float64)
+    ) == eps(Float64)
 
     # `resize!` builds a new inner solver.
     decay = ODEProblem((du, u, p, t) -> (du .= .-u; nothing), ones(2), (0.0, 1.0))
@@ -70,7 +70,7 @@ end
     resize!(integ, 3)
     integ.u[3] = 1.0
     step!(integ)
-    @test inner_lincache(integ).reltol == 16 * eps(Float64)
+    @test inner_lincache(integ).reltol == eps(Float64)
 end
 
 @testset "direct inner solves keep the fixed tolerance" begin
@@ -347,7 +347,7 @@ end
     @test isapprox(sol_m.u[end][2], -4.5e-7; rtol = 5.0e-2)
 end
 
-@testset "user-supplied f.jvp is not charged to stats.nf" begin
+@testset "analytic jvp is not charged to stats.nf (unsplit and split)" begin
     rhs = Ref(0)
     jvps = Ref(0)
     function f_jvp!(du, u, p, t)
@@ -362,41 +362,27 @@ end
         jv[2] = 0.1 * v[1] - 20.0 * v[2]
         return nothing
     end
-    prob_jvp = ODEProblem(ODEFunction(f_jvp!; jvp = jvp!), [1.0, 0.5], (0.0, 1.0))
-    sol_jvp = solve(
-        prob_jvp, ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
-        reltol = 1.0e-6, abstol = 1.0e-8
-    )
-    @test SciMLBase.successful_retcode(sol_jvp)
-    @test jvps[] > 0
-    @test sol_jvp.stats.nf <= rhs[]
-end
-
-
-@testset "SplitFunction analytic jvp is not charged to stats.nf" begin
-    rhs = Ref(0)
-    products = Ref(0)
-    function f_sp!(du, u, p, t)
-        rhs[] += 1
-        du[1] = -u[1] - 0.5 * u[2]^2
-        du[2] = -20.0 * u[2] + 0.1 * u[1]
-        return nothing
-    end
     g_sp!(du, u, p, t) = fill!(du, 0)
-    function jvp_sp!(du, v, u, p, t)
-        products[] += 1
-        du[1] = -v[1] - u[2] * v[2]
-        du[2] = 0.1 * v[1] - 20.0 * v[2]
-        return nothing
-    end
-    prob_sp = SplitODEProblem(SplitFunction(f_sp!, g_sp!; jvp = jvp_sp!), [1.0, 0.5], (0.0, 1.0))
-    sol_sp = solve(
-        prob_sp, KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
-        dt = 0.01, adaptive = false, reltol = 1.0e-6, abstol = 1.0e-8
+    cases = (
+        (
+            ODEProblem(ODEFunction(f_jvp!; jvp = jvp!), [1.0, 0.5], (0.0, 1.0)),
+            ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg()),
+            (; reltol = 1.0e-6, abstol = 1.0e-8),
+        ),
+        (
+            SplitODEProblem(SplitFunction(f_jvp!, g_sp!; jvp = jvp!), [1.0, 0.5], (0.0, 1.0)),
+            KenCarp4(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg()),
+            (; dt = 0.01, adaptive = false, reltol = 1.0e-6, abstol = 1.0e-8),
+        ),
     )
-    @test SciMLBase.successful_retcode(sol_sp)
-    @test products[] > 0
-    @test sol_sp.stats.nf <= rhs[]
+    for (prob_jvp, alg_jvp, kw) in cases
+        rhs[] = 0
+        jvps[] = 0
+        sol_jvp = solve(prob_jvp, alg_jvp; kw...)
+        @test SciMLBase.successful_retcode(sol_jvp)
+        @test jvps[] > 0
+        @test sol_jvp.stats.nf <= rhs[]
+    end
 end
 
 @testset "Krylov reltol floor prevents GMRES happy-breakdown failures on tiny RHS" begin
@@ -430,4 +416,48 @@ end
     )
     @test SciMLBase.successful_retcode(sol_ad)
     @test sol_ad.t[end] == 0.2
+end
+
+@testset "fixed-step GMRES keeps U=2^56 coupled component, BigFloat allocs 0, unsolved tiny state" begin
+    using LinearSolve: WarmStart
+    h, U, c = 2.0^-12, 2.0^56, 2.0^-37
+    function f_coupled!(du, u, p, t)
+        du[1] = iszero(t) ? 0.0 : 2.0^38
+        du[2] = c * (u[1] - U) - u[2] / h
+        return nothing
+    end
+    ls = KrylovJL_GMRES(warm_start = WarmStart.None)
+    inner = NewtonRaphson(linsolve = ls, autodiff = AutoForwardDiff())
+    alg_c = ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg(inner))
+    sol_c = solve(
+        ODEProblem(f_coupled!, [U, 0.0], (0.0, h)), alg_c;
+        dt = h, adaptive = false, abstol = [1.0, 1.0e-12], reltol = 1.0e-3
+    )
+    @test SciMLBase.successful_retcode(sol_c)
+    @test sol_c.u[end][2] ≈ 2.0^-24 rtol = 1.0e-6
+    @test sol_c.stats.nnonliniter == 2
+
+    prob_bf = ODEProblem(
+        (du, u, p, t) -> (du .= .-u; nothing), BigFloat[1, 2], (big"0.0", big"1.0")
+    )
+    integ_bf = init(
+        prob_bf, ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+        reltol = big"1e-6"
+    )
+    function bench_bf(integ)
+        nlc = integ.cache.nlsolver.cache.cache
+        set_inner_linear_reltol!(nlc, integ)
+        return @allocated for _ in 1:100
+            set_inner_linear_reltol!(nlc, integ)
+        end
+    end
+    @test bench_bf(integ_bf) == 0
+
+    sol_tiny = solve(
+        ODEProblem((du, u, p, t) -> (fill!(du, 1.0e-50); nothing), fill(1.0e-50, 2), (0.0, 0.2)),
+        ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+        adaptive = false, dt = 0.1
+    )
+    @test SciMLBase.successful_retcode(sol_tiny)
+    @test sol_tiny.u[end] ≈ fill(1.2e-50, 2) rtol = 1.0e-6
 end
