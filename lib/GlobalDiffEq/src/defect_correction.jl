@@ -92,60 +92,93 @@ function _knot_update!(integrator, P, knots, jumps)
     return nothing
 end
 
-# The error trajectory. At each forward step end, the companion records P(t) + e after the
-# knot update (before the user DiscreteCallbacks), after each of their calls, and after all
-# of them. The values differ only if a DiscreteCallback has a true event at the knot.
-function _true_state_recorder(P, records, first::Bool)
+# The error trajectory. At each forward step end, the companion records the true state
+# P(t) + e before its first user callback call there, after each call, and after all of
+# them. The values differ only if the true solution has an event at the knot.
+mutable struct _KnotStates{V}
+    states::Vector{V}
+    # The number of ContinuousCallback calls at the knot. They come before the
+    # DiscreteCallback calls.
+    continuous::Int
+end
+
+struct _TrajectoryRecorder{I, R}
+    P::I
+    # The `_KnotStates` of each forward step end.
+    records::R
+end
+
+_recorded_true_state(recorder, integrator) = recorder.P(integrator.t) .+ integrator.u
+
+# The first record at a knot. It does nothing if a call at the knot already made it.
+function _record_first!(recorder, integrator)
+    get!(recorder.records, integrator.t) do
+        _KnotStates([_recorded_true_state(recorder, integrator)], 0)
+    end
+    return nothing
+end
+function _record_last!(recorder, integrator)
+    push!(recorder.records[integrator.t].states, _recorded_true_state(recorder, integrator))
+    return nothing
+end
+
+# These run before and after each companion call. A call between two knots has no record.
+_record_before_call!(::Nothing, _) = nothing
+function _record_before_call!(recorder, integrator)
+    _is_step_end(recorder.P, integrator.t) && _record_first!(recorder, integrator)
+    return nothing
+end
+_record_after_call!(::Nothing, _, _) = nothing
+function _record_after_call!(recorder, integrator, label)
+    _is_step_end(recorder.P, integrator.t) || return nothing
+    _record_last!(recorder, integrator)
+    _is_discrete(label) || (recorder.records[integrator.t].continuous += 1)
+    return nothing
+end
+
+function _recorder_callback(recorder, record!)
     affect! = function (integrator)
-        _record_true_state!(records, P, integrator, first)
+        record!(recorder, integrator)
         SciMLBase.derivative_discontinuity!(integrator, false)
         return nothing
     end
     return SciMLBase.DiscreteCallback(
-        (e, t, integrator) -> _is_step_end(P, t), affect!;
+        (e, t, integrator) -> _is_step_end(recorder.P, t), affect!;
         save_positions = (false, false), initializealg = SciMLBase.NoInit()
     )
 end
 
-function _record_true_state!(records, P, integrator, first = false)
-    t = integrator.t
-    true_state = P(t) .+ integrator.u
-    first ? get!(() -> [true_state], records, t) : push!(records[t], true_state)
-    return nothing
-end
-
-# The trajectory recorders, or nothing without a trajectory. The first recorder runs before
-# the user callbacks and the last one after them. `after_call` runs after each companion
-# DiscreteCallback call; it records only at a knot, because only knots have entries.
-function _trajectory_recorders(P, trajectory, T)
-    trajectory || return nothing, (), (), nothing
-    records = Dict{T, Any}()
-    after_call = function (integrator)
-        _is_step_end(P, integrator.t) && _record_true_state!(records, P, integrator)
-        return nothing
-    end
-    return records, (_true_state_recorder(P, records, true),),
-        (_true_state_recorder(P, records, false),), after_call
+# The trajectory recorder and its callbacks, or nothing without a trajectory. The first
+# callback runs before the user DiscreteCallbacks and the last one after them.
+function _trajectory_recorder(P, trajectory, T)
+    trajectory || return nothing, (), ()
+    recorder = _TrajectoryRecorder(P, Dict{T, Any}())
+    return recorder, (_recorder_callback(recorder, _record_first!),),
+        (_recorder_callback(recorder, _record_last!),)
 end
 
 # The global error y(tᵢ) - uᵢ of each saved forward state. A callback can save before and
 # after its affect, so an event time can have several saves; `calls` places each save
-# between the calls at its time. A save after k DiscreteCallback calls gets the true state
-# after k companion calls there. A continuous event needs no such match, because its true
-# counterpart is at another time. At t₀ the error is zero.
+# between the calls at its time. A save after k calls gets the true state after k companion
+# calls there. A continuous event usually has its true counterpart at another time; then
+# its forward call or its companion call has no match at this time, and the count leaves it
+# out. If both solves have a continuous event at this time (for example a condition on t
+# only), the calls match. At t₀ the error is zero.
 function _trajectory_errors(sol, records, calls)
     t = sol.t
-    # The number of saves before each DiscreteCallback call, grouped by time.
-    discrete_saves = Dict{eltype(t), Vector{Int}}()
+    calls_at = Dict{eltype(t), Vector{eltype(calls)}}()
     for c in calls
-        c.discrete && push!(get!(discrete_saves, c.t, Int[]), c.saves)
+        push!(get!(calls_at, c.t, eltype(calls)[]), c)
     end
     return map(eachindex(t)) do i
         t[i] == t[begin] && return zero(sol.u[i])
-        discrete = get(discrete_saves, t[i], Int[])
-        k = count(<(i), discrete)
-        states = records[t[i]]
-        true_state = k == length(discrete) && k > 0 ? states[end] : states[min(1 + k, end)]
+        forward = get(calls_at, t[i], eltype(calls)[])
+        (; states, continuous) = records[t[i]]
+        coincident = continuous > 0 && any(c -> !c.discrete, forward)
+        matched = coincident ? forward : filter(c -> c.discrete, forward)
+        first_state = coincident ? 1 : 1 + continuous
+        k = count(c -> c.saves < i, matched)
+        true_state = k == length(matched) && k > 0 ? states[end] : states[min(first_state + k, end)]
         return true_state .- sol.u[i]
     end
 end
@@ -365,19 +398,20 @@ function _reinitialize_true_state!(integrator, alg)
 end
 
 # A user affect applied to the true state. `record` collects the companion events, the
-# times of the terminating calls, and the time of the last continuous event. `after_call`
-# runs after each call (the trajectory recorder).
+# times of the terminating calls, and the time of the last continuous event. `recorder` is
+# the trajectory recorder or nothing.
 function _recording_true_state_affect(
-        affect!, P, record, label, reinit, after_call = nothing
+        affect!, P, record, label, reinit, recorder
     )
     affect! === nothing && return nothing
     return function (integrator, args...)
         _record_event!(record.events, label, args...)
+        _record_before_call!(recorder, integrator)
         _run_on_true_state!(affect!, integrator, P, args...; record.stops) &&
             push!(record.terminations, integrator.t)
         _is_discrete(label) || (record.event_time[] = integrator.t)
         _reinitialize_true_state!(integrator, reinit)
-        after_call === nothing || after_call(integrator)
+        _record_after_call!(recorder, integrator, label)
         return nothing
     end
 end
@@ -403,7 +437,7 @@ _true_state_view(ũ, ::Nothing) = ũ
 _true_state_view(ũ, idxs) = view(ũ, idxs)
 
 function _companion_callback(
-        callback::SciMLBase.ContinuousCallback, P, record, number, reinit, _ = nothing
+        callback::SciMLBase.ContinuousCallback, P, record, number, reinit, recorder
     )
     condition = function (e, t, integrator)
         ũ = P(t) .+ e
@@ -414,15 +448,15 @@ function _companion_callback(
     return setproperties(
         callback, (;
             condition,
-            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, 1), reinit),
-            affect_neg! = _recording_true_state_affect(callback.affect_neg!, P, record, (number, -1), reinit),
+            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, 1), reinit, recorder),
+            affect_neg! = _recording_true_state_affect(callback.affect_neg!, P, record, (number, -1), reinit, recorder),
             _companion_fields(callback, P)...,
         )
     )
 end
 
 function _companion_callback(
-        callback::SciMLBase.VectorContinuousCallback, P, record, number, reinit, _ = nothing
+        callback::SciMLBase.VectorContinuousCallback, P, record, number, reinit, recorder
     )
     condition = function (out, e, t, integrator)
         ũ = P(t) .+ e
@@ -434,7 +468,7 @@ function _companion_callback(
     return setproperties(
         callback, (;
             condition,
-            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, nothing), reinit),
+            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, nothing), reinit, recorder),
             _companion_fields(callback, P)...,
         )
     )
@@ -447,7 +481,7 @@ end
 # the forward event time (`record.event_knots`). A stop that a companion callback asks for
 # (`record.stops`) is a step end of the true solution too, so the companion checks there.
 function _companion_callback(
-        callback::SciMLBase.DiscreteCallback, P, record, number, reinit, after_call = nothing
+        callback::SciMLBase.DiscreteCallback, P, record, number, reinit, recorder
     )
     condition = function (e, t, integrator)
         knot = _is_step_end(P, t) && !(t in record.event_knots)
@@ -458,7 +492,7 @@ function _companion_callback(
     return setproperties(
         callback, (;
             condition,
-            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, 0), reinit, after_call),
+            affect! = _recording_true_state_affect(callback.affect!, P, record, (number, 0), reinit, recorder),
             _companion_fields(callback, P)...,
         )
     )
@@ -587,14 +621,14 @@ end
 # callbacks, made before the forward solve changes them. The callback state (a counter, the
 # values of a SavingCallback) then starts from the beginning, and the user's callbacks see
 # only the forward solve. `reinit` maps a callback `initializealg` to the companion
-# reinitialization (`_companion_reinit`). Only the DiscreteCallbacks use `after_call`.
+# reinitialization (`_companion_reinit`).
 function _companion_callbacks(
-        callback_list, P, record, reinit, extra...; after_call = nothing
+        callback_list, P, record, reinit, recorder, extra...
     )
     return SciMLBase.CallbackSet(
         extra...,
         (
-            _companion_callback(c, P, record, n, reinit(c.initializealg), after_call)
+            _companion_callback(c, P, record, n, reinit(c.initializealg), recorder)
                 for (n, c) in enumerate(callback_list)
         )...
     )
@@ -678,16 +712,16 @@ function _defect_correction_callbacks(forward, P, prob, kwargs, companion_abstol
         events = Tuple{Int, Int}[], terminations = T[], event_time = Ref(T(NaN)),
         forward.event_knots, stops = Set{T}(),
     )
-    records, first_recorder, last_recorder, after_call = _trajectory_recorders(P, trajectory, T)
+    recorder, first_recorder, last_recorder = _trajectory_recorder(P, trajectory, T)
     callback = SciMLBase.CallbackSet(
         _companion_callbacks(
             forward.companion_list, P, record,
             alg -> _companion_reinit(alg, prob, kwargs, companion_abstol),
-            extra..., first_recorder...; after_call
+            recorder, extra..., first_recorder...
         ),
         last_recorder...
     )
-    return (; record, records, callback)
+    return (; record, recorder, callback)
 end
 
 # The 2-norm of the endpoint error, or with `trajectory` also the forward solution with the
@@ -703,7 +737,7 @@ function _defect_correction_result(
     estimate = LinearAlgebra.norm(endpoint_error)
     trajectory || return estimate
     calls = _forward_call_saves(forward.marks, forward.events)
-    return (; estimate, sol = @set sol.global_error = _trajectory_errors(sol, callbacks.records, calls))
+    return (; estimate, sol = @set sol.global_error = _trajectory_errors(sol, callbacks.recorder.records, calls))
 end
 
 # InterpolatingMode: a dense forward solve, then the companion against its interpolant.

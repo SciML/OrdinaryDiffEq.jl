@@ -232,6 +232,49 @@ end
     end
 end
 
+@testset "Error trajectory with coincident continuous events: $mode" for mode in MODES
+    # The conditions depend only on t, so the true and the forward event have the same time.
+    # Each entry is the state after the calls before it, as in the test above.
+    double(i, _...) = (i.u .*= 2; nothing)
+    at(c; kwargs...) = ContinuousCallback((u, t, i) -> t - c, double; kwargs...)
+    vector = VectorContinuousCallback((out, u, t, i) -> (out[1] = t - 0.5; nothing), double, 1)
+    discrete = DiscreteCallback((u, t, i) -> t == 0.5, double)
+    # (callback, event time, doublings of the entries at that time)
+    cases = (
+        (at(0.5), 0.5, [0, 1]),
+        (at(1 / 3), 1 / 3, [0, 1]),
+        (at(1.0), 1.0, [0, 1]),
+        (at(0.5; save_positions = (true, false)), 0.5, [0]),
+        (vector, 0.5, [0, 1]),
+        (CallbackSet(at(0.5), discrete), 0.5, [0, 1, 1, 2]),
+    )
+    for (callback, t_event, expected) in cases
+        sol = solve(
+            ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0)), GlobalErrorEstimation(Tsit5(); mode, scope = TrajectoryError);
+            callback, abstol = 1.0e-6, reltol = 1.0e-6
+        )
+        doublings = [round(Int, log2(u[1] / exp(-t))) for (t, u) in zip(sol.t, sol.u)]
+        actual = [2.0^k * exp(-t) - u[1] for (k, t, u) in zip(doublings, sol.t, sol.u)]
+        @test doublings[sol.t .== t_event] == expected
+        # The entries at the event time, one by one: the error before the event comes first.
+        for (i, k) in zip(findall(==(t_event), sol.t), expected)
+            exact = 2.0^k * exp(-t_event) - sol.u[i][1]
+            @test sol.global_error[i][1] ≈ exact rtol = 1.0e-2 atol = 1.0e-14
+        end
+        @test all(abs(e[1] - a) <= 1.0e-2 * abs(a) + 1.0e-14 for (e, a) in zip(sol.global_error, actual))
+    end
+
+    # The true solution also has an event at a forward step end without a forward event: a
+    # tstop at log 2. The next entries stay correct.
+    sol = solve(
+        ODEProblem(decay!, [1.0], (0.0, T)), GlobalErrorEstimation(Tsit5(); mode, scope = TrajectoryError);
+        callback = reset_callback(), tstops = [log(2)], abstol = 1.0e-6, reltol = 1.0e-6
+    )
+    late = findall(t -> log(2) + 1.0e-4 < t < 2log(2) - 1.0e-4, sol.t)
+    @test !isempty(late)
+    @test all(abs(sol.global_error[i][1] - (2exp(-sol.t[i]) - sol.u[i][1])) <= 1.0e-8 for i in late)
+end
+
 @testset "Initialization affects: $mode" for mode in MODES
     # The forward initialization doubles u. The true solution starts with the same affect,
     # so the companion does not apply it to the true state again.
