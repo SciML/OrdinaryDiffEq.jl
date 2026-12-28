@@ -158,38 +158,25 @@ Filter = x -> x === SciMLOperators.AbstractSciMLOperator
 
 ## Default algorithm
 
-For stiff in-place ODE systems above 500 states, `DefaultODEAlgorithm`,
-`DefaultImplicitODEAlgorithm`, and `solve(prob)` use `FBDF` with LinearSolve's
-`SupernodalLUFactorization(; matching = true)` when the state is a strided array
-backed by a CPU `Array`, the Jacobian prototype is a CPU `SparseMatrixCSC`, the mass
-matrix supports sparse assembly, and the factorization supports the scalar types. Supported mass
-matrices are `I` and its scalar multiples, `SparseMatrixCSC`, and CPU
-strided-vector-backed `Diagonal`, `Bidiagonal`, `Tridiagonal`, and `SymTridiagonal`.
-The default sparse route
-requires matching state and factorization scalar types among `Float16`, `Float32`,
-`Float64`, and `BigFloat`, including their complex counterparts. If the
-factorization is unavailable or the scalar types are incompatible, the default
-uses GMRES.
+For stiff in-place ODEs above 500 states, the default algorithms use FBDF with
+LinearSolve's `SupernodalLUFactorization(; matching = true)` when available for a
+strided state backed by a CPU `Array`, a CPU `SparseMatrixCSC` Jacobian prototype,
+and a compatible mass matrix. Supported mass matrices are scalar multiples of
+`I`, CSC matrices, and `Diagonal`, `Bidiagonal`, `Tridiagonal` and
+`SymTridiagonal` with CPU strided-vector storage. State and factorization
+scalar types must match and be `Float16`, `Float32`, `Float64`, `BigFloat` or
+their complex counterparts.
 
-GPU-backed or other non-strided states, dense or missing Jacobian prototypes,
-unsupported mass matrices, and ODE functions backed by a linear operator use
-matrix-free GMRES at this size. A `SplitFunction` with a linear first operator
-also uses GMRES when it has no analytic Jacobian.
-Generated Jacobians require a CPU `SparseMatrixCSC` `sparsity` pattern for sparse
-LU. `ODEFunction` defaults `sparsity` to the Jacobian prototype. For a
-`SplitFunction` whose first component supplies no pattern, pass `sparsity`
-explicitly. A supplied `colorvec` or explicit `autodiff = AutoSparse(...)` also
-selects GMRES for generated Jacobians. The mass-matrix shift,
-including the shift by `I`, can add entries that invalidate the supplied
-sparsity pattern or coloring. For in-place problems, a supplied `jvp` callback
-selects matrix-free GMRES with the supplied Jacobian–vector product, even when a
-`jac` callback is also present.
+Other storage and scalar types, linear-operator ODEs, splits with a linear first
+operator and no analytic Jacobian, and supplied `jvp` callbacks use GMRES.
+Generated Jacobians require CSC `sparsity` and automatic coloring for sparse LU.
+An explicit `colorvec` or `autodiff = AutoSparse(...)` selects GMRES because the
+mass-matrix shift can change the pattern. `ODEFunction` defaults `sparsity` to the
+Jacobian prototype. A split may need an explicit pattern.
 
-Set `concrete_jac = false` on either default algorithm constructor to use
-matrix-free GMRES with the default linear solver even when the sparse prototype
-and mass matrix support factorization.
-An explicit `linsolve` takes precedence for in-place problems. Passing
-`linsolve = nothing` lets each stiff method select its own linear solver.
+Set `concrete_jac = false` for matrix-free GMRES with the default linear solver.
+For in-place problems an explicit `linsolve` takes precedence, and passing
+`linsolve = nothing` lets each method choose its linear solver.
 Out-of-place FBDF factors the shifted matrix directly.
 
 ```@docs
