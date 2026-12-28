@@ -980,8 +980,9 @@ function calc_W!(
     )::NTuple{2, Bool}
 end
 
+_uses_stage_jac_time(::Any) = false
 function _stage_jac_time(integrator, cache, next_step)
-    next_step && hasproperty(cache, :tstep) && hasproperty(cache, :uf) || return nothing
+    next_step && _uses_stage_jac_time(cache) || return nothing
     return cache.tstep
 end
 
