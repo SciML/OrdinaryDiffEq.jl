@@ -108,7 +108,60 @@ end
     end
 end
 
+function _dabdf2_seed_derivative_weight(integrator, cache, ρ)
+    c1 = ρ^2 / (1 + 2ρ)
+    return integrator.success_iter == 1 ? c1 / (cache.nlsolver.γ * integrator.dt) :
+        zero(cache.seed_history.previous)
+end
+
+function _dabdf2_correct_seed_error!(integrator, cache, est, ρ, b0)
+    history = cache.seed_history
+    if history === nothing || history.correction === nothing || integrator.success_iter > 3
+        return est
+    end
+
+    # Only Euler and the first BDF2 step use u₀ in their derivative. Track its
+    # coefficients through the same three-point stencil as the error estimate.
+    current = _dabdf2_seed_derivative_weight(integrator, cache, ρ)
+    weight = b0 * (current - (1 + ρ) * history.previous + ρ * history.older)
+    if cache isa DABDF2Cache
+        est .+= weight .* history.correction
+    else
+        est = est .+ weight .* history.correction
+    end
+    return est
+end
+
+function _dabdf2_commit_seed_history!(integrator, cache)
+    history = cache.seed_history
+    if history !== nothing && history.correction !== nothing && integrator.success_iter <= 3
+        ρ = integrator.dt / cache.dtₙ₋₁
+        history.older = history.previous
+        history.previous = _dabdf2_seed_derivative_weight(integrator, cache, ρ)
+    end
+    return nothing
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::DABDF2ConstantCache)
+    if integrator.iter > 1 || integrator.derivative_discontinuity
+        _dabdf2_commit_seed_history!(integrator, cache)
+        cache.fsalfirstprev = integrator.fsalfirst
+        cache.dtₙ₋₁ = integrator.dt
+    end
+    return nothing
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::DABDF2Cache)
+    if integrator.iter > 1 || integrator.derivative_discontinuity
+        _dabdf2_commit_seed_history!(integrator, cache)
+        cache.fsalfirstprev .= integrator.fsalfirst
+        cache.dtₙ₋₁ = integrator.dt
+    end
+    return nothing
+end
+
 function initialize!(integrator, cache::DABDF2ConstantCache)
+    _dabdf2_init_seeds!(integrator, cache)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.du
@@ -129,6 +182,7 @@ end
         # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
         integrator.fsallast = integrator.fsalfirst
         cache.fsalfirstprev = integrator.fsalfirst
+        _dabdf2_start_seed_history!(cache.seed_history, dtₙ)
         return
     end
 
@@ -153,21 +207,17 @@ end
     integrator.fsallast = du
 
     if integrator.opts.adaptive
-        tmp = integrator.fsallast - (1 + dtₙ / dtₙ₋₁) * integrator.fsalfirst +
-            (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
-        est = (dtₙ₋₁ + dtₙ) / 6 * tmp
+        tmp = integrator.fsallast - (1 + ρ) * integrator.fsalfirst +
+            ρ * cache.fsalfirstprev
+        b0 = (dtₙ₋₁ + dtₙ) / 6
+        est = _dabdf2_correct_seed_error!(integrator, cache, b0 * tmp, ρ, b0)
         atmp = calculate_residuals(
             est, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
-    end
-
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, integrator.opts.internalnorm(atmp, t)
+        )
     end
 
     integrator.u = uₙ
@@ -180,6 +230,7 @@ end
 end
 
 function initialize!(integrator, cache::DABDF2Cache)
+    _dabdf2_init_seeds!(integrator, cache)
     integrator.kshortsize = 2
     (; k₁, k₂) = cache.eulercache
     resize!(integrator.k, integrator.kshortsize)
@@ -203,6 +254,7 @@ end
         # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
         @.. broadcast = false integrator.fsallast = integrator.fsalfirst
         cache.fsalfirstprev .= integrator.fsalfirst
+        _dabdf2_start_seed_history!(cache.seed_history, dt)
         return
     end
 
@@ -232,19 +284,16 @@ end
             integrator.fsallast - btilde1 * integrator.fsalfirst +
                 btilde2 * cache.fsalfirstprev
         )
+        _dabdf2_correct_seed_error!(integrator, cache, tmp, ρ, btilde0)
         calculate_residuals!(
             atmp, tmp, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, integrator.opts.internalnorm(atmp, t)
+        )
     end
 
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
-    end
     return
 end
 

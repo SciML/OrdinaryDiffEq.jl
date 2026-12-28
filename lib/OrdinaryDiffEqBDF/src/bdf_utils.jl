@@ -643,6 +643,287 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
+mutable struct DABDF2SeedHistory{U, T}
+    correction::Union{Nothing, U}
+    previous::T
+    older::T
+end
+
+function _dabdf2_seed_history(u, dt)
+    T = eltype(u)
+    V = SciMLBase.value(T)
+    # The startup linearization uses primal coefficients and only handles one AD layer.
+    (V === T || SciMLBase.value(V) !== V) && return nothing
+    weight = zero(inv(dt))
+    return DABDF2SeedHistory{typeof(u), typeof(weight)}(nothing, weight, weight)
+end
+
+_dabdf2_tangent(x) = x - SciMLBase.value(x)
+
+function _dabdf2_significant_correction(u, correction, t)
+    magnitude = ODE_DEFAULT_NORM(correction, t)
+    scale = max(one(magnitude), ODE_DEFAULT_NORM(u, t))
+    return magnitude > 8 * eps(scale) ? correction : zero(u)
+end
+
+function _dabdf2_user_jacobian(f, du, u, p, t, separated)
+    if SciMLBase.isinplace(f)
+        prototype = f.jac_prototype
+        J_u = prototype === nothing ? zeros(eltype(u), length(u), length(u)) :
+            fill!(similar(prototype, eltype(u)), zero(eltype(u)))
+        J_du = copy(J_u)
+        if separated
+            f.jac_u(J_u, du, u, p, t)
+            f.jac_du(J_du, du, u, p, t)
+        else
+            f.jac(J_u, du, u, p, zero(t), t)
+            f.jac(J_du, du, u, p, one(t), t)
+            J_du -= J_u
+        end
+    elseif separated
+        J_u = f.jac_u(du, u, p, t)
+        J_du = f.jac_du(du, u, p, t)
+    else
+        J_u = f.jac(du, u, p, zero(t), t)
+        J_du = f.jac(du, u, p, one(t), t) - J_u
+    end
+    return J_u, J_du
+end
+
+function _dabdf2_seed_columns(J_u, J_du, mask)
+    return ifelse.(transpose(mask), J_du, J_u)
+end
+
+function _dabdf2_seed_columns(J_u::Diagonal, J_du::Diagonal, mask)
+    return Diagonal(ifelse.(mask, diag(J_du), diag(J_u)))
+end
+
+function _dabdf2_seed_columns(J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, mask)
+    m, n = size(J_u)
+    T = promote_type(eltype(J_u), eltype(J_du))
+    colptr = Vector{Int}(undef, n + 1)
+    nnz_total = 0
+    @inbounds for j in 1:n
+        colptr[j] = nnz_total + 1
+        src = mask[j] ? J_du : J_u
+        nnz_total += length(nzrange(src, j))
+    end
+    colptr[n + 1] = nnz_total + 1
+    rowval = Vector{Int}(undef, nnz_total)
+    nzval = Vector{T}(undef, nnz_total)
+    pos = 1
+    @inbounds for j in 1:n
+        src = mask[j] ? J_du : J_u
+        rows = rowvals(src)
+        vals = nonzeros(src)
+        for k in nzrange(src, j)
+            rowval[pos] = rows[k]
+            nzval[pos] = vals[k]
+            pos += 1
+        end
+    end
+    return SparseMatrixCSC(m, n, colptr, rowval, nzval)
+end
+
+struct _DABDF2SeedResidual{F, DU, U, P, T, M}
+    f::F
+    du::DU
+    u::U
+    p::P
+    t::T
+    mask::M
+end
+
+function (s::_DABDF2SeedResidual)(x)
+    du_probe = ifelse.(s.mask, x, s.du)
+    u_probe = ifelse.(s.mask, s.u, x)
+    return s.f(du_probe, u_probe, s.p, s.t)
+end
+
+function (s::_DABDF2SeedResidual)(out, x)
+    du_probe = ifelse.(s.mask, x, s.du)
+    u_probe = ifelse.(s.mask, s.u, x)
+    s.f(out, du_probe, u_probe, s.p, s.t)
+    return nothing
+end
+
+function _dabdf2_has_iip_dae_jacobians(cache)
+    cache isa DABDF2Cache || return false
+    nlcache = cache.nlsolver.cache
+    hasproperty(nlcache, :dae_jacobians) || return false
+    dae_jac = nlcache.dae_jacobians
+    dae_jac === nothing && return false
+    return dae_jac.uf_u !== nothing && dae_jac.uf_du !== nothing &&
+        dae_jac.jac_config_u !== nothing && dae_jac.jac_config_u[1] !== nothing &&
+        dae_jac.jac_config_du !== nothing && dae_jac.jac_config_du[1] !== nothing &&
+        nlcache.J isa AbstractMatrix && dae_jac.J_du isa AbstractMatrix
+end
+
+function _dabdf2_seed_backend(integrator)
+    backend = alg_autodiff(integrator.alg)
+    if backend isa AutoSparse &&
+            ADTypes.sparsity_detector(backend) isa ADTypes.NoSparsityDetector
+        f = integrator.f
+        pattern = f.jac_prototype !== nothing ? f.jac_prototype : f.sparsity
+        if pattern isa AbstractMatrix
+            backend = AutoSparse(
+                dense_ad(backend);
+                sparsity_detector = ADTypes.KnownJacobianSparsityDetector(pattern),
+                coloring_algorithm = ADTypes.coloring_algorithm(backend)
+            )
+        end
+    end
+    return backend
+end
+
+function _dabdf2_seed_nf(backend, x)
+    dense = dense_ad(backend)
+    if x isa Number
+        if dense isa AutoFiniteDiff &&
+                (dense.fdtype == Val(:forward) || dense.fdtype == Val(:central))
+            return 2
+        end
+        return 1
+    end
+    if !(backend isa AutoSparse) && dense isa AutoFiniteDiff
+        if dense.fdtype == Val(:forward)
+            return length(x) + 1
+        elseif dense.fdtype == Val(:central)
+            return 2 * length(x)
+        elseif dense.fdtype == Val(:complex)
+            return length(x)
+        end
+    end
+    return 1
+end
+
+function _dabdf2_seed_jacobian(integrator, cache, r)
+    (; f, du, u, p, t, differential_vars) = integrator
+    separated = hasproperty(f, :jac_u) && f.jac_u !== nothing &&
+        hasproperty(f, :jac_du) && f.jac_du !== nothing
+    if SciMLBase.has_jac(f) || separated
+        J_u, J_du = _dabdf2_user_jacobian(f, du, u, p, t, separated)
+        if differential_vars isa Bool
+            return differential_vars ? J_du : J_u
+        end
+        return _dabdf2_seed_columns(J_u, J_du, vec(differential_vars))
+    end
+
+    if SciMLBase.isinplace(f) && _dabdf2_has_iip_dae_jacobians(cache)
+        nlcache = cache.nlsolver.cache
+        dae_jac = nlcache.dae_jacobians
+        (; uf_u, uf_du, jac_config_u, jac_config_du, J_du) = dae_jac
+        (; J, du1) = nlcache
+
+        uf_u.du_fixed .= du
+        uf_u.p = p
+        uf_u.t = t
+        uf_du.u_fixed .= u
+        uf_du.p = p
+        uf_du.t = t
+
+        if differential_vars isa Bool
+            if differential_vars
+                OrdinaryDiffEqDifferentiation.jacobian!(
+                    J_du, uf_du, uf_u.du_fixed, du1, integrator, jac_config_du
+                )
+                return J_du
+            end
+            OrdinaryDiffEqDifferentiation.jacobian!(
+                J, uf_u, u, du1, integrator, jac_config_u
+            )
+            return J
+        end
+
+        OrdinaryDiffEqDifferentiation.jacobian!(
+            J, uf_u, u, du1, integrator, jac_config_u
+        )
+        OrdinaryDiffEqDifferentiation.jacobian!(
+            J_du, uf_du, uf_u.du_fixed, du1, integrator, jac_config_du
+        )
+        return _dabdf2_seed_columns(J, J_du, vec(differential_vars))
+    end
+
+    du_typed = if u isa AbstractArray
+        eltype(du) === eltype(u) ? du : oftype(u, du)
+    else
+        promote(du, u)[1]
+    end
+    x = ifelse.(differential_vars, du_typed, u)
+    residual = _DABDF2SeedResidual(f, du_typed, u, p, t, differential_vars)
+    backend = _dabdf2_seed_backend(integrator)
+    jac = if x isa Number
+        DI.derivative(residual, dense_ad(backend), x)
+    elseif SciMLBase.isinplace(f)
+        DI.jacobian(residual, similar(r, eltype(x)), backend, x)
+    else
+        DI.jacobian(residual, backend, x)
+    end
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, _dabdf2_seed_nf(backend, x))
+    return jac
+end
+
+function _dabdf2_solve_seed_system(jac, rhs)
+    factor = lu!(convert(Matrix, jac); check = false)
+    return issuccess(factor) ? factor \ rhs : nothing
+end
+
+function _dabdf2_solve_seed_system(jac::Diagonal, rhs)
+    any(iszero, diag(jac)) && return nothing
+    return jac \ rhs
+end
+
+function _dabdf2_solve_seed_system(jac::SparseMatrixCSC, rhs)
+    sol = solve(SciMLBase.LinearProblem(jac, rhs), PureKLUFactorization())
+    return SciMLBase.successful_retcode(sol) ? sol.u : nothing
+end
+
+function _dabdf2_init_seeds!(integrator, cache)
+    history = cache.seed_history
+    history === nothing && return nothing
+    history.correction = nothing
+    (; f, du, u, p, t, differential_vars) = integrator
+    if !integrator.opts.adaptive || differential_vars === nothing || all(differential_vars)
+        return nothing
+    end
+
+    inplace = SciMLBase.isinplace(f)
+    r = if inplace
+        f(cache.atmp, du, u, p, t)
+        cache.atmp
+    else
+        f(du, u, p, t)
+    end
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    all(iszero ∘ _dabdf2_tangent, r) && return nothing
+
+    # Solving for (du on differential columns, u on algebraic columns) removes
+    # the derivative-dependent residual even when the equations mix both parts.
+    jac = SciMLBase.value.(_dabdf2_seed_jacobian(integrator, cache, r))
+    integrator.stats.njacs += 1
+    if jac isa Number
+        iszero(jac) && return nothing
+        correction = _dabdf2_significant_correction(u, -_dabdf2_tangent(r) / jac, t)
+        iszero(correction) || (history.correction = correction)
+        return nothing
+    end
+
+    correction = _dabdf2_solve_seed_system(jac, [-_dabdf2_tangent(ri) for ri in vec(r)])
+    correction === nothing && return nothing
+    state_correction = map(u, differential_vars, reshape(correction, size(u))) do ui, isdiff, ci
+        isdiff ? zero(ui) : _dabdf2_significant_correction(ui, ci, t)
+    end
+    all(iszero, state_correction) || (history.correction = state_correction)
+    return nothing
+end
+
+function _dabdf2_start_seed_history!(history, dt)
+    if history !== nothing && history.correction !== nothing
+        history.previous = history.older = -inv(dt)
+    end
+    return nothing
+end
+
 function clear_qndf2_history!(integrator, cache)
     cache.dtₙ₋₁ = zero(integrator.dt)
     cache.dtₙ₋₂ = zero(integrator.dt)

@@ -1,7 +1,7 @@
 module OrdinaryDiffEqBDF
 
 import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
-    alg_extrapolates,
+    alg_extrapolates, alg_autodiff,
     default_controller, IController,
     OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCache,
     OrdinaryDiffEqNewtonAdaptiveAlgorithm,
@@ -29,7 +29,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
-import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
+import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!, ODE_DEFAULT_NORM
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
 
@@ -37,10 +37,14 @@ using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
-using LinearAlgebra: mul!, I, Diagonal
+using LinearAlgebra: mul!, I, Diagonal, diag, lu!, issuccess
+using LinearSolve: PureKLUFactorization
+using SparseArrays: SparseMatrixCSC, nzrange, rowvals, nonzeros
+import DifferentiationInterface as DI
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller
+import OrdinaryDiffEqDifferentiation
 
 @static if Base.pkgversion(OrdinaryDiffEqCore) >= v"3.10"
     @eval begin
@@ -55,7 +59,7 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
-import ADTypes: AutoForwardDiff
+import ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff, AutoSparse, dense_ad
 
 using Reexport: Reexport, @reexport
 import SciMLBase
