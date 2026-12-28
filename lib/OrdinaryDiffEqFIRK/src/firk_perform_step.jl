@@ -2748,35 +2748,55 @@ function _gausslegendre_stage_input_bounds(uprev, z, J)
     return all(v -> all(isfinite, v), bounds) ? bounds : nothing
 end
 
-function _gausslegendre_residual_within_roundoff(
-        r, zi, mag, dt_abs, factor, use_stage_input, uprev, z, J, A, stage, component,
-        stage_input_bounds
-    )
-    z_abs = abs(zi)
-    drift_abs = dt_abs * mag
-    _within_roundoff_bound(r, z_abs, drift_abs, factor) && return (true, stage_input_bounds)
-
-    # Cap the residual in state units even when the Jacobian overestimates sensitivity.
-    use_stage_input && _within_roundoff_bound(r, abs(uprev[component]), z_abs, factor) ||
-        return (false, stage_input_bounds)
-
-    if stage_input_bounds === nothing
-        stage_input_bounds = _gausslegendre_stage_input_bounds(uprev, z, J)
-        stage_input_bounds === nothing && return (false, stage_input_bounds)
+function _gausslegendre_residual_roundoff(r, uprev, z, ks, A, dt, J, factor, use_stage_input)
+    factor > 0 && dt isa GaussLegendreRoundoffFloat &&
+        eltype(uprev) <: GaussLegendreRoundoffFloat &&
+        all(k -> eltype(k) <: GaussLegendreRoundoffFloat, ks) || return false
+    dt_abs = abs(dt)
+    n = length(uprev)
+    bounds = nothing
+    for i in eachindex(z), l in 1:n
+        ri = r[(i - 1) * n + l]
+        zi = abs(_vec(z[i])[l])
+        drift = dt_abs * sum(j -> abs(A[i, j] * _vec(ks[j])[l]), eachindex(ks))
+        _within_roundoff_bound(ri, zi, drift, factor) && continue
+        # Cap the residual in state units even when the Jacobian overestimates sensitivity.
+        use_stage_input && _within_roundoff_bound(ri, abs(_vec(uprev)[l]), zi, factor) || return false
+        if bounds === nothing
+            bounds = _gausslegendre_stage_input_bounds(_vec(uprev), z, J)
+            bounds === nothing && return false
+        end
+        input = let bounds = bounds
+            sum(j -> abs(A[i, j]) * bounds[j][l], eachindex(ks))
+        end
+        _within_roundoff_bound(ri, zi, drift, factor, dt_abs * input) || return false
     end
-    input_bound = zero(dt_abs)
-    for j in eachindex(stage_input_bounds)
-        input_bound += abs(A[stage, j]) * stage_input_bounds[j][component]
-    end
-    within_bound = _within_roundoff_bound(r, z_abs, drift_abs, factor, dt_abs * input_bound)
-    return (within_bound, stage_input_bounds)
+    return true
 end
 
-function _dw_within_roundoff(dw, uprev, z, factor)
-    return all(
-        t -> _within_roundoff_bound(t[1], abs(t[2]), abs(t[3]), factor),
-        zip(dw, uprev, z)
-    )
+function _gausslegendre_newton_status(cache, alg, η, iter, ndw, ndwprev, roundoff, dw, uprev, z, factor)
+    if !isfinite(ndw)
+        return η, iter == 1 && isinf(ndw) ? OrdinaryDiffEqCore.SlowConvergence : Divergence
+    end
+    roundoff = roundoff && all(eachindex(z)) do i
+        return eltype(dw[i]) <: GaussLegendreRoundoffFloat &&
+            all(((d, u, zi),) -> _within_roundoff_bound(d, abs(u), abs(zi), factor), zip(dw[i], uprev, z[i]))
+    end
+    measured = iter > 1 && isfinite(ndwprev)
+    if measured
+        θ = ndw / ndwprev
+        if roundoff
+            0 <= θ < 1 && (η = min(η, θ / (1 - θ)))
+        else
+            ndw * θ^(alg.maxiters - iter) > cache.κ * (1 - θ) && return η, VerySlowConvergence
+            θ > 1 && return η, Divergence
+            η = θ / (1 - θ)
+        end
+    end
+    if roundoff || (η * ndw < cache.κ && (measured || iszero(ndw)))
+        return η, η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
+    end
+    return η, OrdinaryDiffEqCore.SlowConvergence
 end
 
 @muladd function _gausslegendre_substep_constant(
@@ -2792,13 +2812,7 @@ end
 
     n = length(uprev_local)
     roundoff_factor = _gausslegendre_roundoff_factor(typeof(κ), num_stages)
-    check_roundoff = roundoff_factor > zero(roundoff_factor) &&
-        dt_local isa GaussLegendreRoundoffFloat &&
-        eltype(uprev_local) <: GaussLegendreRoundoffFloat
-    check_stage_input = J_local isa GaussLegendreRoundoffFloat ||
-        J_local isa AbstractMatrix{<:GaussLegendreRoundoffFloat}
-    uprev_vec = _vec(uprev_local)
-    dt_abs = check_roundoff ? abs(dt_local) : zero(roundoff_factor)
+    check_stage_input = J_local isa Union{GaussLegendreRoundoffFloat, AbstractMatrix{<:GaussLegendreRoundoffFloat}}
     W_full = kron(I(num_stages), I(n)) - dt_local * kron(A, J_local)
     LU_full = lu(W_full; check = false)
     integrator.stats.nw += 1
@@ -2823,33 +2837,19 @@ end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
         r = zeros(eltype(uprev_local), num_stages * n)
-        roundoff = check_roundoff && all(fi -> eltype(fi) <: GaussLegendreRoundoffFloat, ff)
-        use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
-        stage_input_bounds = nothing
         for i in 1:num_stages
-            acc = @.. A[i, 1] * ff[1]
-            mag = roundoff ? abs.(acc) : nothing
-            for j in 2:num_stages
-                term = @.. A[i, j] * ff[j]
-                acc = @.. acc + term
-                if roundoff
-                    mag = @.. mag + abs(term)
-                end
+            acc = zero(uprev_local)
+            for j in 1:num_stages
+                acc = @.. acc + A[i, j] * ff[j]
             end
 
             ri = ((i - 1) * n + 1):(i * n)
-            resid = @.. z[i] - dt_local * acc
-            @views r[ri] .= _vec(resid)
-            if roundoff
-                for (l, (rl, zl, ml)) in enumerate(zip(resid, z[i], mag))
-                    roundoff, stage_input_bounds = _gausslegendre_residual_within_roundoff(
-                        rl, zl, ml, dt_abs, roundoff_factor, use_stage_input,
-                        uprev_vec, z, J_local, A, i, l, stage_input_bounds
-                    )
-                    roundoff || break
-                end
-            end
+            @views r[ri] .= @.. z[i] - dt_local * acc
         end
+        roundoff = _gausslegendre_residual_roundoff(
+            r, uprev_local, z, ff, A, dt_local, J_local, roundoff_factor,
+            check_stage_input && iter > 1 && isfinite(ndw)
+        )
         if !all(isfinite, r)
             cache.status = Divergence
             break
@@ -2876,49 +2876,20 @@ end
             )
                 for i in 1:num_stages
         )
-        finite_norm = isfinite(ndw)
-        # A finite first correction can overflow during tolerance scaling or norm evaluation.
-        if !finite_norm && !(iter == 1 && isinf(ndw))
-            cache.status = Divergence
+        η, status = _gausslegendre_newton_status(
+            cache, alg, η, iter, ndw, ndwprev, roundoff, dw, uprev_local, z, roundoff_factor
+        )
+        if status < OrdinaryDiffEqCore.SlowConvergence
+            cache.status = status
             break
-        end
-        roundoff = roundoff && eltype(dw_flat) <: GaussLegendreRoundoffFloat
-        if roundoff
-            for i in 1:num_stages
-                if !_dw_within_roundoff(dw[i], uprev_local, z[i], roundoff_factor)
-                    roundoff = false
-                    break
-                end
-            end
-        end
-
-        measured_contraction = iter > 1 && isfinite(ndwprev)
-        if measured_contraction
-            if roundoff
-                if ndw < ndwprev
-                    θ = ndw / ndwprev
-                    if isfinite(θ) && θ < one(θ)
-                        η = min(η, θ / (one(θ) - θ))
-                    end
-                end
-            else
-                θ = ndw / ndwprev
-                (diverge = θ > 1) && (cache.status = Divergence)
-                (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
-                    (cache.status = VerySlowConvergence)
-                if diverge || veryslowconvergence
-                    break
-                end
-                η = θ / (1 - θ)
-            end
         end
 
         for i in 1:num_stages
             z[i] = @.. z[i] - dw[i]
         end
 
-        if finite_norm && (roundoff || (η * ndw < κ && (measured_contraction || iszero(ndw))))
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
+        if status > OrdinaryDiffEqCore.SlowConvergence
+            cache.status = status
             success = true
             break
         end
@@ -3046,14 +3017,8 @@ end
     f, p = integrator.f, integrator.p
     n = length(uprev_local)
     roundoff_factor = _gausslegendre_roundoff_factor(typeof(κ), num_stages)
-    check_roundoff = roundoff_factor > zero(roundoff_factor) &&
-        dt_local isa GaussLegendreRoundoffFloat &&
-        eltype(uprev_local) <: GaussLegendreRoundoffFloat &&
-        eltype(ks[1]) <: GaussLegendreRoundoffFloat
-    check_stage_input = check_roundoff && J_local isa AbstractMatrix{<:GaussLegendreRoundoffFloat} &&
+    check_stage_input = J_local isa AbstractMatrix{<:GaussLegendreRoundoffFloat} &&
         (new_jac || first(islinearfunction(integrator)))
-    uprev_vec = _vec(uprev_local)
-    dt_abs = check_roundoff ? abs(dt_local) : zero(roundoff_factor)
 
     W .= kron(I(num_stages), I(n)) .- dt_local .* kron(A, J_local)
     integrator.stats.nw += 1
@@ -3074,34 +3039,17 @@ end
         end
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, num_stages)
 
-        roundoff = check_roundoff
-        use_stage_input = check_stage_input && iter > 1 && isfinite(ndw)
-        stage_input_bounds = nothing
-        k1_vec = _vec(ks[1])
         for i in 1:num_stages
-            z_vec = _vec(z[i])
-            ri_offset = (i - 1) * n
-            for l in 1:n
-                term1 = A[i, 1] * k1_vec[l]
-                acc_l = term1
-                mag_l = roundoff ? abs(term1) : zero(dt_abs)
-                for j in 2:num_stages
-                    term = A[i, j] * _vec(ks[j])[l]
-                    acc_l += term
-                    if roundoff
-                        mag_l += abs(term)
-                    end
-                end
-                r_l = z_vec[l] - dt_local * acc_l
-                ubuff[ri_offset + l] = r_l
-                if roundoff
-                    roundoff, stage_input_bounds = _gausslegendre_residual_within_roundoff(
-                        r_l, z_vec[l], mag_l, dt_abs, roundoff_factor,
-                        use_stage_input, uprev_vec, z, J_local, A, i, l, stage_input_bounds
-                    )
-                end
+            @.. tmp = zero(uprev_local)
+            for j in 1:num_stages
+                @.. tmp = tmp + A[i, j] * ks[j]
             end
+            ubuff[((i - 1) * n + 1):(i * n)] .= _vec(z[i]) .- dt_local .* _vec(tmp)
         end
+        roundoff = _gausslegendre_residual_roundoff(
+            ubuff, uprev_local, z, ks, A, dt_local, J_local, roundoff_factor,
+            check_stage_input && iter > 1 && isfinite(ndw)
+        )
         if !all(isfinite, ubuff)
             cache.status = Divergence
             break
@@ -3132,55 +3080,20 @@ end
                 internalnorm(atmp, t_local)
             end for i in 1:num_stages
         )
-        finite_norm = isfinite(ndw)
-        if !finite_norm && !(iter == 1 && isinf(ndw))
-            cache.status = Divergence
+        η, status = _gausslegendre_newton_status(
+            cache, alg, η, iter, ndw, ndwprev, roundoff, dw, uprev_local, z, roundoff_factor
+        )
+        if status < OrdinaryDiffEqCore.SlowConvergence
+            cache.status = status
             break
-        end
-        if roundoff
-            for i in 1:num_stages
-                z_vec = _vec(z[i])
-                dw_vec = _vec(dw[i])
-                for l in 1:n
-                    if !_within_roundoff_bound(
-                            dw_vec[l], abs(uprev_vec[l]), abs(z_vec[l]),
-                            roundoff_factor
-                        )
-                        roundoff = false
-                        break
-                    end
-                end
-                roundoff || break
-            end
-        end
-
-        measured_contraction = iter > 1 && isfinite(ndwprev)
-        if measured_contraction
-            if roundoff
-                if ndw < ndwprev
-                    θ = ndw / ndwprev
-                    if isfinite(θ) && θ < one(θ)
-                        η = min(η, θ / (one(θ) - θ))
-                    end
-                end
-            else
-                θ = ndw / ndwprev
-                (diverge = θ > 1) && (cache.status = Divergence)
-                (veryslowconvergence = ndw * θ^(maxiters - iter) > κ * (1 - θ)) &&
-                    (cache.status = VerySlowConvergence)
-                if diverge || veryslowconvergence
-                    break
-                end
-                η = θ / (1 - θ)
-            end
         end
 
         for i in 1:num_stages
             @.. z[i] = z[i] - dw[i]
         end
 
-        if finite_norm && (roundoff || (η * ndw < κ && (measured_contraction || iszero(ndw))))
-            cache.status = η < alg.fast_convergence_cutoff ? FastConvergence : Convergence
+        if status > OrdinaryDiffEqCore.SlowConvergence
+            cache.status = status
             success = true
             break
         end
