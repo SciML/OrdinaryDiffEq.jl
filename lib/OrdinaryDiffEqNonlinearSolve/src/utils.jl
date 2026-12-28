@@ -443,17 +443,27 @@ function _copy_W!(J_out, W)
     if W isa WOperator
         M = W.mass_matrix
         J = is_split_W(W) ? W.J : (W.J isa MatrixOperator ? W.J.A : nothing)
-        if !(M isa AbstractSciMLOperator) && (
-                is_split_W(W) || (
+        if !(M isa AbstractSciMLOperator)
+            if M isa AbstractArray && eltype(M) <: Unsigned && J isa AbstractMatrix
+                neg_invγ = -inv(W.gamma)
+                if J_out isa Matrix
+                    @inbounds for idx in CartesianIndices(J_out)
+                        J_out[idx] = muladd(M[idx], neg_invγ, J[idx])
+                    end
+                else
+                    copyto!(J_out, muladd.(M, neg_invγ, J))
+                end
+                return J_out
+            elseif is_split_W(W) || (
                     J isa Matrix && J_out isa Matrix && (
                         M isa UniformScaling || M isa LinearAlgebra.Diagonal ||
                             (M isa AbstractArray && IndexStyle(M) === IndexLinear())
                     )
                 )
-            )
-            # `concretize` would either allocate or return an un-updated matrix.
-            jacobian2W!(J_out, M, W.gamma, J)
-            return J_out
+                # `concretize` would either allocate or return an un-updated matrix.
+                jacobian2W!(J_out, M, W.gamma, J)
+                return J_out
+            end
         end
     end
     copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
