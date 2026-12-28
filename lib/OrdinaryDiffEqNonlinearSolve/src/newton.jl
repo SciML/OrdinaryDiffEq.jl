@@ -517,7 +517,6 @@ function _krylov_tiny_w_roundoff(
     isempty(cv.R) && return false
     b = lincache.b
     b isa AbstractArray || return false
-    T = typeof(real(one(eltype(get_u(nlcache)))))
     Tb = typeof(real(one(eltype(b))))
     r11 = abs(cv.R[1])
     (isfinite(r11) && r11 > zero(Tb)) || return false
@@ -540,14 +539,15 @@ function _krylov_tiny_w_roundoff(
         verbose = integrator.opts.verbose.linear_verbosity
     )
     _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
+    SciMLBase.has_stats(integrator) && (integrator.stats.nsolve += 1)
     SciMLBase.successful_retcode(linres) || return false
     hasproperty(linres, :stats) && hasproperty(linres.stats, :inconsistent) &&
         linres.stats.inconsistent && return false
     Δu = linres.u
     if nlstep_data === nothing
-        u_vec = _vec(get_u(nlcache))
-        ustep_vec = _vec(ustep)
-        return all(@. isfinite(Δu) & (abs(Δu) <= eps(T) * max(abs(u_vec), abs(ustep_vec))))
+        Δu_shaped = axes(Δu) == axes(ustep) ? Δu : _reshape(Δu, size(ustep))
+        return all(isfinite, Δu) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, Δu_shaped, true))
     end
     return _nlstep_subtol_check(Δu, nlsolver, integrator, ustep, nlstep_data)
 end
