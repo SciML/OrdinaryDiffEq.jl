@@ -454,17 +454,40 @@ function inner_solve_failed(nlcache)
         !SciMLBase.successful_retcode(nlcache.retcode)
 end
 
-# `Krylov.gmres!` with `abstol = 0` and `reltol = eps(T)` can exit on happy breakdown
-# (`Hbis <= eps(T)^(3//4)`) with `rNorm / β` slightly above `eps(T)` on tiny RHS
-# magnitudes; retry once at `16 * eps(T)` without loosening normal solves.
-function _retry_krylov_breakdown!(nlcache)
+# Return a retry `reltol` when an iterative linear solve exited on happy breakdown
+# (`Hbis <= btol = eps(T)^(3//4)`) with a usable residual reduction, or `zero(T)` for
+# inconsistent systems, iteration/time limits, or stalled residuals.
+function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
+    floor_tol = 16 * eps(T)
+    hasproperty(lincache, :cacheval) || return floor_tol
+    cv = lincache.cacheval
+    hasproperty(cv, :stats) || return floor_tol
+    st = cv.stats
+    hasproperty(st, :inconsistent) && st.inconsistent && return zero(T)
+    hasproperty(st, :status) && (
+        st.status == "maximum number of iterations exceeded" ||
+            st.status == "time limit exceeded" ||
+            st.status == "user-requested exit"
+    ) && return zero(T)
+    hasproperty(st, :residuals) || return floor_tol
+    rs = st.residuals
+    if length(rs) >= 2 && isfinite(rs[1]) && isfinite(rs[end]) && rs[1] > 0
+        rel = rs[end] / rs[1]
+        rel < T(1 // 10) || return zero(T)
+        return max(floor_tol, 2 * oftype(floor_tol, rel))
+    end
+    return floor_tol
+end
+
+function _retry_krylov_breakdown!(nlcache, defer_residual::Bool = defers_residual(nlcache))
     nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return false
     NonlinearSolveBase.needs_concrete_A(lincache.alg) && return false
-    floor_tol = 16 * eps(real(one(eltype(get_u(nlcache)))))
-    lincache.reltol < floor_tol || return false
-    set_linear_reltol!(lincache, floor_tol)
+    T = typeof(real(one(eltype(get_u(nlcache)))))
+    retry_tol = _krylov_breakdown_tol(lincache, T)
+    lincache.reltol < retry_tol || return false
+    set_linear_reltol!(lincache, retry_tol)
     if hasproperty(nlcache, :caches) && hasproperty(nlcache, :current)
         sub = nlcache.caches[nlcache.current]
         hasproperty(sub, :force_stop) && (sub.force_stop = false)
@@ -472,7 +495,7 @@ function _retry_krylov_breakdown!(nlcache)
     end
     hasproperty(nlcache, :force_stop) && (nlcache.force_stop = false)
     hasproperty(nlcache, :retcode) && (nlcache.retcode = ReturnCode.Default)
-    step_inner!(nlcache, false, defers_residual(nlcache))
+    step_inner!(nlcache, false, defer_residual)
     return true
 end
 
@@ -929,7 +952,11 @@ end
         # line search collapses on a stage that is already solved — so the residual, not the
         # retcode alone, has the say.
         failed = inner_solve_failed(nlcache) &&
-            (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
+            (
+            !_retry_krylov_breakdown!(
+                nlcache, nlstep_data === nothing && defers_residual(nlcache)
+            ) || inner_solve_failed(nlcache)
+        )
         if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
             J = jvp_counter(cache.W)
             if J !== nothing

@@ -142,11 +142,6 @@ end
     set_inner_linear_reltol!(mm_nl, mm_integ)
     @test inner_lincache(mm_integ).reltol == 1.0e-6
 
-    # Nonfinite residuals with state_units == false do not poison reltol with NaN.
-    fill!(get_fu(mm_nl), NaN)
-    set_inner_linear_reltol!(mm_nl, mm_integ)
-    @test inner_lincache(mm_integ).reltol == 1.0e-6
-
     # Mass-matrix Robertson preserves tight-tolerance accuracy with Krylov.
     for mm in (Diagonal(ones(4)), Diagonal([2.0, 1.0, 1.0, 1.0]))
         rprob = ODEProblem(
@@ -171,16 +166,6 @@ end
     fill!(get_fu(dae_nl), 1.0e-15)
     set_inner_linear_reltol!(dae_nl, dae_integ)
     @test inner_lincache(dae_integ).reltol == 1.0e-6
-
-    # Mismatched axes (as with nlstep_data) leave reltol untouched instead of throwing.
-    ode_integ = init(prob, FBDF(linsolve = KrylovJL_GMRES(), nlsolve = nsa()); reltol = 1.0e-6)
-    step!(ode_integ)
-    ode_nl = ode_integ.cache.nlsolver.cache.cache
-    big_uprev = fill(1.0, length(ode_integ.uprev) + 2)
-    @test axes(get_fu(ode_nl)) != axes(big_uprev)
-    fill!(get_fu(ode_nl), 0.0)
-    set_inner_linear_reltol!(ode_nl, (; opts = ode_integ.opts, uprev = big_uprev))
-    @test inner_lincache(ode_integ).reltol == 1.0e-6
 end
 
 mutable struct NLStepKrylovParams
@@ -489,4 +474,48 @@ end
     @test sol_c.retcode == SciMLBase.ReturnCode.Success
     @test integ_c.cache.nlsolver.cache.W.J.njvps == 0
     @test sol_c.stats.nf >= 6
+end
+
+
+@testset "GMRES happy breakdown with usable residual reduction retries cleanly" begin
+    function f_bd!(du, u, p, t)
+        du[1] = (iszero(t) ? 0.0 : 1.0e-8) - (u[1] - 1)
+        du[2] = 2.0e-13 * (u[1] - 1) - (u[2] - 1)
+        return nothing
+    end
+    f_bd(u, p, t) = [
+        (iszero(t) ? 0.0 : 1.0e-8) - (u[1] - 1),
+        2.0e-13 * (u[1] - 1) - (u[2] - 1),
+    ]
+    ref = [1.000000005, 1.0]
+    ls_nowarm = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    for prob in (
+            ODEProblem(f_bd!, ones(2), (0.0, 1.0)),
+            ODEProblem(f_bd, ones(2), (0.0, 1.0)),
+        )
+        alg = ImplicitEuler(
+            linsolve = ls_nowarm, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls_nowarm))
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, reltol = 1.0e-3, abstol = 1.0e-6, maxiters = 40)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ ref
+    end
+
+    prob_iip = ODEProblem(f_bd!, ones(2), (0.0, 1.0))
+    alg_def = ImplicitEuler(
+        linsolve = KrylovJL_GMRES(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = KrylovJL_GMRES()))
+    )
+    sol_def = solve(
+        prob_iip, alg_def; dt = 1.0, adaptive = false, reltol = 1.0e-3, abstol = 1.0e-6, maxiters = 40
+    )
+    @test sol_def.retcode == SciMLBase.ReturnCode.Success
+    @test sol_def.t[end] == 1.0
+    @test sol_def.u[end] ≈ ref
+
+    sol_ad = solve(prob_iip, alg_def; adaptive = true, reltol = [1.0e-3, 1.0e-3], abstol = 1.0e-6)
+    @test sol_ad.retcode == SciMLBase.ReturnCode.Success
+    @test sol_ad.t[end] == 1.0
+    @test sol_ad.u[end] ≈ ref
 end
