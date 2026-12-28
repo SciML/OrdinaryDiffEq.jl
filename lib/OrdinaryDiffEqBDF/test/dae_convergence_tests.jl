@@ -227,6 +227,28 @@ end
     end
 end
 
+@testset "DABDF2 dense interpolation derivatives" begin
+    # u₁ = u₂ = t + t² with u₁′ = 1 + 2t and u₂ constrained to u₁.
+    function residual!(res, du, u, p, t)
+        res[1] = du[1] - (1 + 2t)
+        res[2] = u[2] - u[1]
+        return nothing
+    end
+    residual(du, u, p, t) = [du[1] - (1 + 2t), u[2] - u[1]]
+    dt = 1 / 8
+    @testset "In-place = $iip" for (iip, f) in ((true, residual!), (false, residual))
+        prob = DAEProblem(
+            f, [1.0, 1.0], [0.0, 0.0], (0.0, 1.0); differential_vars = [true, false]
+        )
+        sol = solve(prob, DABDF2(); dt, adaptive = false, dense = true)
+        @test successful_retcode(sol)
+        @test sol(dt, Val{1}; idxs = 1) ≈ 1 + 2dt
+        for t in (17 / 32, 19 / 32, 29 / 32, 31 / 32)
+            @test sol(t, Val{1}; idxs = 1) ≈ 1 + 2t atol = 1.0e-2
+        end
+    end
+end
+
 @testset "DABDF2 accepted startup history" begin
     # Exact solution y(t) = t + t²/2. BDF2 differentiates this quadratic exactly.
     exact(t) = t + t^2 / 2

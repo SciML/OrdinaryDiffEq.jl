@@ -125,7 +125,7 @@ function initialize!(integrator, cache::DABDF2ConstantCache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
-    (; t, duprev) = integrator
+    (; t, duprev, k) = integrator
     (; nlsolver) = cache
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
@@ -170,8 +170,8 @@ end
     integrator.u = uₙ
 
     if integrator.opts.calck
-        integrator.k[2] = startup ? duprev : integrator.k[1]
-        integrator.k[1] = du
+        k[1] = duprev
+        k[2] = du
     end
     return
 end
@@ -193,7 +193,7 @@ function initialize!(integrator, cache::DABDF2Cache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2Cache, repeat_step = false)
-    (; t, dt, du, duprev) = integrator
+    (; t, dt, du, duprev, k) = integrator
     (; atmp, nlsolver) = cache
     (; z, tmp) = nlsolver
     uₙ, uₙ₋₁, uₙ₋₂ = integrator.u, integrator.uprev, integrator.uprev2
@@ -240,9 +240,9 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    if startup && integrator.opts.calck
-        @.. broadcast = false integrator.k[2] = duprev
-        @.. broadcast = false integrator.k[1] = du
+    if integrator.opts.calck
+        @.. broadcast = false k[1] = duprev
+        @.. broadcast = false k[2] = du
     end
     return
 end
