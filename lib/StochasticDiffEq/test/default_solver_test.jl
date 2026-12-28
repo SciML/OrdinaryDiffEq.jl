@@ -62,3 +62,13 @@ sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
 # Test with :stratonovich hint - should use LambaEulerHeun
 sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
 @test sol.alg isa LambaEulerHeun
+
+# The default algorithm runs in the caller's world, so a paused task does not pick up
+# methods redefined after it started
+paused_drift(u, p, t) = 0.0
+prob = SDEProblem(paused_drift, (u, p, t) -> 0.0, 1.0, (0.0, 1.0))
+gate = Channel{Nothing}(1)
+task = @async (take!(gate); solve(prob, dt = 1 / 2^(3)))
+@eval paused_drift(u, p, t) = 1.0
+put!(gate, nothing)
+@test fetch(task).u[end] == 1.0

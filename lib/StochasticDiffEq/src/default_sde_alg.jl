@@ -68,19 +68,21 @@ end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractSDEProblem, ::Nothing) = true
 
-# The default algorithm is only known at runtime, so call through `invokelatest`: a
-# direct call makes inference compile `__init`/`__solve` for every candidate algorithm
-# against the user's problem type.
+# The default algorithm is only known at runtime. Reading the function out of a `Ref{Any}`
+# stops inference from compiling `__init`/`__solve` for every candidate against the user's
+# problem type while, unlike `invokelatest`, keeping the caller's world age.
 function SciMLBase.__init(
         prob::SciMLBase.AbstractSDEProblem, ::Nothing, args...; kwargs...
     )
     alg = default_algorithm(prob; kwargs...)
-    return Base.invokelatest(SciMLBase.__init, prob, alg, args...; kwargs...)
+    init_alg = Ref{Any}(SciMLBase.__init)[]
+    return init_alg(prob, alg, args...; kwargs...)
 end
 
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractSDEProblem, ::Nothing, args...; kwargs...
     )
     alg = default_algorithm(prob; kwargs...)
-    return Base.invokelatest(SciMLBase.__solve, prob, alg, args...; kwargs...)
+    solve_alg = Ref{Any}(SciMLBase.__solve)[]
+    return solve_alg(prob, alg, args...; kwargs...)
 end
