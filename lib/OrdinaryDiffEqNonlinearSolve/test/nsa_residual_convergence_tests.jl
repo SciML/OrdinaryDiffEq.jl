@@ -585,3 +585,69 @@ end
     @test sol.t[end] == 2.0
     @test all(x -> abs(x) < 1.0e-10, sol.u[end])
 end
+
+@testset "Componentwise roundoff probe and zero seminorm guard" begin
+    function coupled_no_root(u, p, t)
+        x, y = u .- 1
+        return u + [1.0e-6 - 1.0e12 * x, 1.0e-8 - 5.0e-9 * tanh(2.0e18 * y)]
+    end
+    sol_coupled = solve(
+        ODEProblem(coupled_no_root, zeros(2), (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> ones(2)
+            )
+        );
+        dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3
+    )
+    @test sol_coupled.retcode == ReturnCode.ConvergenceFailure
+    @test sol_coupled.t[end] == 0.0
+
+    tiny_pos(u, p, t) = u + (2eps(1.0) + eps(1.0) * tanh(2.0^57 * (u - 1)))
+    sol_tiny = solve(
+        ODEProblem(tiny_pos, 0.0, (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> 1.0
+            )
+        );
+        dt = 1.0, adaptive = false
+    )
+    @test sol_tiny.retcode == ReturnCode.ConvergenceFailure
+    @test sol_tiny.t[end] == 0.0
+
+    tiny_pos_mv(u, p, t) = u .+ (2eps(1.0) + eps(1.0) * tanh(2.0^57 * (u[1] - 1)))
+    sol_tiny_mv = solve(
+        ODEProblem(tiny_pos_mv, MVector(0.0), (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> MVector(1.0)
+            )
+        );
+        dt = 1.0, adaptive = false
+    )
+    @test sol_tiny_mv.retcode == ReturnCode.ConvergenceFailure
+    @test sol_tiny_mv.t[end] == 0.0
+
+    function seminorm_rhs(u, p, t)
+        z = u[2] - 1
+        return [0.0, -0.25 - 17z^2 - 72z^3 - 80z^4]
+    end
+    onlyfirst(x, t) = abs(x)
+    onlyfirst(x::AbstractArray, t) = abs(first(x))
+    sol_semi = solve(
+        ODEProblem(seminorm_rhs, [1.0, 1.0], (0.0, 1.0)),
+        ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(autodiff = AutoForwardDiff());
+                predictor = (u, p, t, dt) -> u
+            )
+        );
+        dt = 1.0, adaptive = false, internalnorm = onlyfirst
+    )
+    @test sol_semi.retcode == ReturnCode.Success
+    @test sol_semi.u[end] ≈ [1.0, 0.5]
+end
