@@ -424,3 +424,12 @@ end
     @test successful_retcode(sol_pm)
     @test sol_pm.u[end] ≈ [0.9530583214793741, 0.9672830725462305] atol = 1.0e-12
 end
+
+@testset "ScalarOperator with explicit backslash stays on scalar path" begin
+    using SciMLOperators: ScalarOperator
+    prob_sc = ODEProblem(ODEFunction{true}(ScalarOperator(-2.0)), ones(2), (0.0, 0.5))
+    alg_sc = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = (\))))
+    sol_sc = solve(prob_sc, alg_sc; dt = 0.125, adaptive = false)
+    @test successful_retcode(sol_sc)
+    @test sol_sc.u[end] ≈ [0.4096, 0.4096]
+end
