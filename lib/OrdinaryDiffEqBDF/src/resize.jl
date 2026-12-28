@@ -7,18 +7,6 @@ end
 
 const FBDFLikeCache = Union{FBDFCache, DFBDFCache}
 
-function extra_state_buffers(integrator::OrdinaryDiffEqCore.ODEIntegrator, cache::FBDFLikeCache)
-    return Iterators.filter(
-        buffer -> buffer isa AbstractArray && ArrayInterface.ismutable(buffer),
-        Iterators.flatten(
-            (
-                (integrator.du, integrator.duprev),
-                cache.u_history, cache.u_corrector, cache.dense,
-            )
-        )
-    )
-end
-
 function resize_bdf_buffers_zeroed!(buffers, i)
     for buffer in buffers
         buffer isa AbstractArray && ArrayInterface.ismutable(buffer) || continue

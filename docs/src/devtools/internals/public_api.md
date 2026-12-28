@@ -345,7 +345,6 @@ OrdinaryDiffEqCore.DefaultCache
 OrdinaryDiffEqCore.strip_cache
 OrdinaryDiffEqCore.@cache
 OrdinaryDiffEqCore.alg_cache
-OrdinaryDiffEqCore.extra_state_buffers
 OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!

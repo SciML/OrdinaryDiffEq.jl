@@ -1236,9 +1236,7 @@ mutable struct JacConfigResizeTarget{U, C, D}
 end
 
 function resized_jac_config(uf, jac_config, du1, integrator)
-    target = JacConfigResizeTarget(uf, jac_config, du1)
-    resize_jac_config!(target, integrator)
-    return target.jac_config
+    return resize_jac_config!(JacConfigResizeTarget(uf, jac_config, du1), integrator)
 end
 
 # `resize_J_W!` resizes `J_du`; the wrappers' fixed arguments and their configs are resized here.
