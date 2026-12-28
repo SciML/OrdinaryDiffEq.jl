@@ -457,10 +457,41 @@ end
 # Return a retry `reltol` when an iterative linear solve exited on happy breakdown
 # (`Hbis <= btol = eps(T)^(3//4)`) with a usable residual reduction, or `zero(T)` for
 # inconsistent systems, iteration/time limits, or stalled residuals.
-function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
-    floor_tol = 16 * eps(T)
-    hasproperty(lincache, :cacheval) || return floor_tol
+function _krylov_workspace(lincache)
+    hasproperty(lincache, :cacheval) || return nothing
+    alg = lincache.alg
     cv = lincache.cacheval
+    if alg isa LinearSolve.KrylovJL
+        return cv
+    elseif alg isa LinearSolve.DefaultLinearSolver &&
+            alg.alg === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES &&
+            hasproperty(cv, :KrylovJL_GMRES)
+        return cv.KrylovJL_GMRES
+    end
+    return nothing
+end
+
+function _inner_nsolve(nlcache)
+    return hasproperty(nlcache, :stats) && hasproperty(nlcache.stats, :nsolve) ?
+        nlcache.stats.nsolve : -1
+end
+
+function _krylov_inconsistent(nlcache, nsolve_before::Int)::Bool
+    nsolve_before >= 0 && _inner_nsolve(nlcache) <= nsolve_before && return false
+    lincache = get_linear_cache(nlcache)
+    lincache === nothing && return false
+    cv = _krylov_workspace(lincache)
+    cv === nothing && return false
+    hasproperty(cv, :stats) || return false
+    st = cv.stats
+    return hasproperty(st, :inconsistent) && st.inconsistent
+end
+
+function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
+    max_tol = _inner_lintol(T)
+    floor_tol = min(16 * eps(T), max_tol)
+    hasproperty(lincache, :cacheval) || return floor_tol
+    cv = something(_krylov_workspace(lincache), lincache.cacheval)
     hasproperty(cv, :stats) || return floor_tol
     st = cv.stats
     hasproperty(st, :inconsistent) && st.inconsistent && return zero(T)
@@ -473,8 +504,8 @@ function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
     rs = st.residuals
     if length(rs) >= 2 && isfinite(rs[1]) && isfinite(rs[end]) && rs[1] > 0
         rel = rs[end] / rs[1]
-        rel < T(1 // 10) || return zero(T)
-        return max(floor_tol, 2 * oftype(floor_tol, rel))
+        rel < max_tol || return zero(T)
+        return max(floor_tol, min(2 * oftype(floor_tol, rel), max_tol))
     end
     return floor_tol
 end
@@ -573,19 +604,6 @@ function _krylov_recovery_info(lincache)
             return (
                 LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
                 cv.KrylovJL_GMRES, lincache.Pl, lincache.Pr,
-            )
-        elseif hasproperty(cv, :KrylovJL_GMRES_ILU0) &&
-                isdefined(LinearSolve.DefaultAlgorithmChoice, :KrylovJL_GMRES_ILU0) &&
-                choice === getfield(LinearSolve.DefaultAlgorithmChoice, :KrylovJL_GMRES_ILU0)
-            sub = cv.KrylovJL_GMRES_ILU0
-            sub_cv = hasproperty(sub, :cacheval) ? sub.cacheval : sub
-            Pl = hasproperty(sub, :Pl) ? sub.Pl : lincache.Pl
-            Pr = hasproperty(sub, :Pr) ? sub.Pr : lincache.Pr
-            return (
-                LinearSolve.KrylovJL_GMRES(
-                    gmres_restart = 30, warm_start = LinearSolve.WarmStart.None
-                ),
-                sub_cv, Pl, Pr,
             )
         end
     end
@@ -1005,6 +1023,7 @@ end
         sync_inner_residual!(nlcache)
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
+        nsolve_before = _inner_nsolve(nlcache)
         set_inner_linear_reltol!(nlcache, integrator)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
@@ -1013,8 +1032,14 @@ end
         # An inner solver can also give up *because* there is nothing left to correct — a
         # line search collapses on a stage that is already solved — so the residual, not the
         # retcode alone, has the say.
-        if inner_solve_failed(nlcache) &&
-                (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
+        failed = inner_solve_failed(nlcache)
+        if failed && _retry_krylov_breakdown!(nlcache)
+            failed = inner_solve_failed(nlcache)
+        end
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+            return convert(eltype(z), Inf)
+        end
+        if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt) &&
                     !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
@@ -1088,6 +1113,7 @@ end
         cache.fnorm_prev = maxabs(get_fu(nlcache))
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
+        nsolve_before = _inner_nsolve(nlcache)
         set_inner_linear_reltol!(nlcache, integrator)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
@@ -1100,13 +1126,16 @@ end
         # An inner solver can also give up *because* there is nothing left to correct — a
         # line search collapses on a stage that is already solved — so the residual, not the
         # retcode alone, has the say.
-        failed = inner_solve_failed(nlcache) &&
-            (
-            !_retry_krylov_breakdown!(
+        failed = inner_solve_failed(nlcache)
+        if failed && _retry_krylov_breakdown!(
                 nlcache, nlstep_data === nothing && defers_residual(nlcache)
-            ) || inner_solve_failed(nlcache)
-        )
+            )
+            failed = inner_solve_failed(nlcache)
+        end
         _drain_nlsolve_jvp!(integrator, cache.W)
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+            return convert(eltype(atmp), Inf)
+        end
         if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt)
