@@ -44,6 +44,7 @@ using ForwardDiff: Dual
 import OrdinaryDiffEqCore
 
 import SciMLOperators: islinear, isconstant, isconvertible, AbstractSciMLOperator, ScalarOperator,
+    IdentityOperator,
     MatrixOperator, concretize, mark_jacobian_updated!
 import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
 
