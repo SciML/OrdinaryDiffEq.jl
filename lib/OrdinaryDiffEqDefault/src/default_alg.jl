@@ -38,11 +38,9 @@ an explicit algorithm for an ODE problem.
 
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
-`Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff systems above 500 states, `FBDF`
-defaults to `LinearSolve.jl`'s automatic linear solver with a `SparseMatrixCSC`
-Jacobian prototype. The default is matrix-free `KrylovJL_GMRES` when a CSC
-prototype is absent, when `concrete_jac = false`, or when the function supplies
-a `jvp` callback without a `jac` callback and `concrete_jac` is unset.
+`Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff systems above 500 states, `FBDF` uses
+`LinearSolve.jl`'s default linear solver when a `SparseMatrixCSC` Jacobian prototype
+is provided, and matrix-free `KrylovJL_GMRES` otherwise.
 
 # Keywords
 
@@ -74,27 +72,12 @@ function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
-const DefaultCompositeAlgorithm = CompositeAlgorithm{
-    <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
-}
-
-isdefaultalg(::DefaultCompositeAlgorithm) = true
-
-function DiffEqBase.prepare_alg(
-        alg::DefaultCompositeAlgorithm, u0, p, prob::SciMLBase.AbstractODEProblem
+function isdefaultalg(
+        alg::CompositeAlgorithm{
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+        }
     )
-    auto = alg.choice_function
-    if !(auto isa Union{AutoSwitch, AutoSwitchCache})
-        return invoke(DiffEqBase.prepare_alg, Tuple{CompositeAlgorithm, Any, Any, Any}, alg, u0, p, prob)
-    end
-
-    # Keep the original members in the switch so preparation uses the target problem's sparsity.
-    algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), (auto.nonstiffalg..., auto.stiffalg...))
-    switch = AutoSwitch(
-        auto.nonstiffalg, auto.stiffalg, auto.maxstiffstep, auto.maxnonstiffstep,
-        auto.nonstifftol, auto.stifftol, auto.dtfac, auto.stiffalgfirst, auto.switch_max
-    )
-    return CompositeAlgorithm(algs, switch)
+    return true
 end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
@@ -170,20 +153,13 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
-function stiffchoice(integrator)
-    len = length(integrator.u)
-    f = integrator.f
-    fbdf = integrator.alg.algs[Int(DefaultSolverChoice.FBDF)]
-    concrete = concrete_jac(fbdf)
-    x = if len > MEDIUMSIZE && (
-            !(f.jac_prototype isa SparseMatrixCSC) || concrete === false ||
-                (concrete === nothing && SciMLBase.has_jvp(f) && !SciMLBase.has_jac(f))
-        )
+function stiffchoice(reltol, len, f)
+    x = if len > MEDIUMSIZE && !(f.jac_prototype isa SparseMatrixCSC)
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
     else
-        if integrator.opts.reltol < LOW_TOL || !_is_identity_massmatrix(f.mass_matrix)
+        if reltol < LOW_TOL || !_is_identity_massmatrix(f.mass_matrix)
             DefaultSolverChoice.Rodas5P
         else
             DefaultSolverChoice.Rosenbrock23
@@ -193,6 +169,7 @@ function stiffchoice(integrator)
 end
 
 function default_autoswitch(AS::AutoSwitchCache, integrator)
+    len = length(integrator.u)
     reltol = integrator.opts.reltol
 
     # Choose the starting method
@@ -205,7 +182,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(integrator)
+            stiffchoice(reltol, len, integrator.f)
         else
             nonstiffchoice(reltol)
         end
@@ -226,7 +203,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(integrator)
+        AS.current = stiffchoice(reltol, len, integrator.f)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -235,7 +212,14 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     return AS.current
 end
 
-is_mass_matrix_alg(::DefaultCompositeAlgorithm) = true
+# hack for the default alg
+function is_mass_matrix_alg(
+        alg::CompositeAlgorithm{
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+        }
+    )
+    return true
+end
 
 """
     DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
@@ -245,10 +229,8 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` (using `LinearSolve.jl`'s
-default linear solver). Above 500 states, the default is matrix-free
-`KrylovJL_GMRES` when no `SparseMatrixCSC` Jacobian prototype is provided, when
-`concrete_jac = false`, or when the function supplies a `jvp` callback without
-a `jac` callback and `concrete_jac` is unset.
+default linear solver, or matrix-free `KrylovJL_GMRES` above 500 states when no
+`SparseMatrixCSC` Jacobian prototype is provided).
 
 # Keywords
 
