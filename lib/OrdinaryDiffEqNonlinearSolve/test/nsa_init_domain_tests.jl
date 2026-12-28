@@ -253,7 +253,7 @@ end
     end
 end
 
-using SparseConnectivityTracer: TracerSparsityDetector
+using SparseConnectivityTracer: TracerLocalSparsityDetector, TracerSparsityDetector
 
 struct DetectedSparseNewton <:
     OrdinaryDiffEqNonlinearSolve.NonlinearSolveBase.AbstractNonlinearSolveAlgorithm end
@@ -470,4 +470,85 @@ end
     @test sol.retcode == SciMLBase.ReturnCode.Success
     @test sol.stats.njacs >= 1
     @test all(==(1.125), times)
+end
+
+@testset "Rectangular OOP DAE with declared sparsity skips init clash" begin
+    struct _WithSparsity{S} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        sparsity::S
+    end
+    function SciMLBase.__init(p::NonlinearProblem, a::_WithSparsity; kw...)
+        f = NonlinearFunction{false}(p.f.f; sparsity = a.sparsity)
+        return SciMLBase.__init(
+            NonlinearProblem(f, p.u0, p.p),
+            NewtonRaphson(autodiff = ADTypes.AutoFiniteDiff()); kw...
+        )
+    end
+    calls = Ref(0)
+    function r(du, u, p, t)
+        calls[] += 1
+        return [du[1] + u[1], du[2] + u[2], du[1] + du[2] + u[1] + u[2]]
+    end
+    prob = DAEProblem{false}(
+        r, [-1.0, -2.0], [1.0, 2.0], (0.0, 0.125); differential_vars = [true, true]
+    )
+    inner = _WithSparsity(sparse(Bool[1 0; 0 1; 1 1]))
+    integ = init(
+        prob, DImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+        dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test calls[] == 0
+    sol = solve!(integ)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] ≈ [0.8888888888888888, 1.7777777777777777]
+end
+
+@testset "Local sparsity tracing keeps init pattern across stages" begin
+    struct _WithLocalSparsity{S} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        sparsity::S
+    end
+    function SciMLBase.__init(p::NonlinearProblem, a::_WithLocalSparsity; kw...)
+        f = NonlinearFunction{false}(p.f.f; sparsity = a.sparsity)
+        return SciMLBase.__init(
+            NonlinearProblem(f, p.u0, p.p),
+            NewtonRaphson(autodiff = ADTypes.AutoFiniteDiff()); kw...
+        )
+    end
+    f_switch(u, p, t) = [-u[1] + 800 * (t - 0.125) * u[2], -800 * (t - 0.125) * u[1] - u[2]]
+    prob = ODEProblem(f_switch, [1.0, 2.0], (0.0, 0.25))
+    inner = _WithLocalSparsity(TracerLocalSparsityDetector())
+    sol = solve(prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(inner)); dt = 0.125, adaptive = false)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+end
+
+@testset "Static RHS with abstract element type falls back from placeholder" begin
+    prob = ODEProblem((u, p, t) -> SVector{2, Any}(-u[1], -u[2]), [1.0, 2.0], (0.0, 0.125))
+    ref = [0.8888888888888888, 1.7777777777777777]
+    for nlalg in (
+            NonlinearSolveAlg(NewtonRaphson(autodiff = ADTypes.AutoFiniteDiff())),
+            HomotopyNonlinearSolveAlg(),
+        )
+        sol = solve(prob, ImplicitEuler(nlsolve = nlalg); dt = 0.125, adaptive = false)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ ref
+    end
+end
+
+@testset "TRBDF2 with AutoSparse keeps error smoothing enabled" begin
+    function f_sparse_trbdf2!(du, u, p, t)
+        du[1] = -1.0e4 * (u[1] - cos(t)) - sin(t)
+        du[2] = -u[2]
+        return nothing
+    end
+    prob = ODEProblem(f_sparse_trbdf2!, [1.0, 1.0], (0.0, 4.0))
+    ad = ADTypes.AutoSparse(
+        ADTypes.AutoForwardDiff(); sparsity_detector = TracerSparsityDetector()
+    )
+    alg = TRBDF2(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = ad)))
+    integ = init(prob, alg; reltol = 1.0e-6, abstol = 1.0e-7)
+    @test OrdinaryDiffEqNonlinearSolve.can_smooth_est(integ.cache.nlsolver)
+    step!(integ)
+    @test OrdinaryDiffEqNonlinearSolve.can_smooth_est(integ.cache.nlsolver)
+    sol = solve!(integ)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.stats.naccept < 80
 end

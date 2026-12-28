@@ -577,6 +577,24 @@ end
         (hasmethod(one, Tuple{Type{T}}) && _is_numeric_scalar(typeof(one(T))))
 end
 
+const _INIT_TRACED_KEY = :_OrdinaryDiffEqNonlinearSolve_init_traced
+
+@noinline function _mark_init_traced!()
+    traced = get(task_local_storage(), _INIT_TRACED_KEY, nothing)
+    traced isa Ref{Bool} && (traced[] = true)
+    return nothing
+end
+
+function _init_stage_solver_tracked(
+        prob, inner_alg, ::Type{T}, verbose, conditioning
+    ) where {T}
+    traced = Ref(false)
+    cache = task_local_storage(_INIT_TRACED_KEY, traced) do
+        init_stage_solver(prob, inner_alg, T, verbose, conditioning)
+    end
+    return cache, traced[]
+end
+
 function daenlf(resid, z, p)
     tmp, ustep, α, tstep, dustep, invγdt, _p, uprev, f = p
     if iszero(invγdt)
@@ -586,6 +604,7 @@ function daenlf(resid, z, p)
             copyto!(resid, 1, z, 1, min(length(resid), length(z)))
             return resid
         end
+        _mark_init_traced!()
         invγdt = oneunit(invγdt)
     end
     us, dus = dae_stage_buffers(ustep, dustep, resid)
@@ -596,6 +615,7 @@ function odenlf(ztmp, z, p)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix = p
     if iszero(invγdt)
         _use_init_placeholder(z) && return copyto!(ztmp, z)
+        _mark_init_traced!()
         invγdt = oneunit(invγdt)
     end
 
@@ -1009,7 +1029,7 @@ function build_nlsolver(
                 nlalg.alg,
                 wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
             )
-            cache = init_stage_solver(
+            cache, init_traced = _init_stage_solver_tracked(
                 prob, inner_alg, uTolType, verbose.nonlinear_verbosity,
                 conditioning_kwargs(precondition, postcondition)
             )
@@ -1031,7 +1051,7 @@ function build_nlsolver(
                 dz,
                 est_linsolve,
                 zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition,
-                postcondition, inner_alg, false, used_placeholder
+                postcondition, inner_alg, false, used_placeholder, init_traced
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1140,19 +1160,32 @@ end
 # An out-of-place ODE solve only takes an `f` that returns the type of `u / t`, so a zero rate of
 # that type and the operations of `_compute_rhs` give the type of the residual. Return `nothing`
 # when the rate type cannot be inferred concretely, so the caller evaluates the real residual.
-@inline function _has_ode_placeholder(
+@inline function _has_concrete_zero(::Type{T}) where {T}
+    isconcretetype(T) || return false
+    if T <: AbstractArray
+        E = eltype(T)
+        E === T && return false
+        return _has_concrete_zero(E) &&
+            (!(T <: StaticArray) || hasmethod(zero, Tuple{Type{T}}))
+    end
+    return hasmethod(zero, Tuple{Type{T}})
+end
+
+@inline function _ode_rate_type(
         f::F, _p::P, ::Type{UT}, ::Type{TT}
     ) where {F, P, UT, TT}
     R = Base.promote_op(f, UT, P, TT)
-    return isconcretetype(R) && (
-        R <: AbstractArray && !(R <: StaticArray) ? isconcretetype(eltype(R)) :
-            hasmethod(zero, Tuple{Type{R}})
-    )
+    return _has_concrete_zero(R) ? R : nothing
 end
+
+@inline _has_ode_placeholder(f::F, _p::P, ::Type{UT}, ::Type{TT}) where {F, P, UT, TT} =
+    _ode_rate_type(f, _p, UT, TT) !== nothing
 
 function ode_placeholder(
         tmp, tstep, dt, mass_matrix, z, f::F, _p::P, ::Type{UT}
     ) where {F, P, UT}
+    R = _ode_rate_type(f, _p, UT, typeof(tstep))
+    R === nothing && return nothing
     Mz = if mass_matrix === I
         z
     else
@@ -1161,16 +1194,8 @@ function ode_placeholder(
             Base.promote_op(*, eltype(mass_matrix), eltype(z))
         isconcretetype(T) ? (zero(T) .* z .+ z) : z
     end
-    R = Base.promote_op(f, UT, P, typeof(tstep))
-    rate_zero = if !isconcretetype(R)
-        return nothing
-    elseif R <: AbstractArray && !(R <: StaticArray)
-        isconcretetype(eltype(R)) ? map(_ -> zero(eltype(R)), tmp) : return nothing
-    elseif hasmethod(zero, Tuple{Type{R}})
-        zero(R)
-    else
-        return nothing
-    end
+    rate_zero = R <: AbstractArray && !(R <: StaticArray) ?
+        map(_ -> zero(eltype(R)), tmp) : zero(R)
     return dt * rate_zero - Mz
 end
 
@@ -1187,15 +1212,23 @@ function oop_dae_placeholder(tmp, α, tstep, invγdt, _p, uprev, f, z)
     end
 end
 
+_is_dynamic_sparsity_detector(d) = d isa ADTypes.AbstractSparsityDetector &&
+    !(d isa Union{ADTypes.KnownJacobianSparsityDetector, ADTypes.NoSparsityDetector})
+
 function _needs_stage_rebuild(cache)
     cache === nothing && return false
     cache isa NonlinearSolveNoInitCache && return false
-    hasproperty(cache, :prob) &&
-        cache.prob.f.sparsity isa ADTypes.AbstractSparsityDetector && return true
-    if hasproperty(cache, :jac_cache) && cache.jac_cache !== nothing
-        jc = cache.jac_cache
-        hasproperty(jc, :autodiff) && jc.autodiff isa ADTypes.AutoSparse && return true
-        hasproperty(jc, :f) && jc.f.sparsity isa ADTypes.AbstractSparsityDetector && return true
+    has_explicit_jac = hasproperty(cache, :prob) && SciMLBase.has_jac(cache.prob.f)
+    if !has_explicit_jac
+        hasproperty(cache, :prob) &&
+            _is_dynamic_sparsity_detector(cache.prob.f.sparsity) && return true
+        if hasproperty(cache, :jac_cache) && cache.jac_cache !== nothing
+            jc = cache.jac_cache
+            hasproperty(jc, :autodiff) && jc.autodiff isa ADTypes.AutoSparse &&
+                _is_dynamic_sparsity_detector(jc.autodiff.sparsity_detector) && return true
+            hasproperty(jc, :f) &&
+                _is_dynamic_sparsity_detector(jc.f.sparsity) && return true
+        end
     end
     if hasproperty(cache, :inner_cache) && cache.inner_cache !== nothing
         return _needs_stage_rebuild(cache.inner_cache)
@@ -1222,20 +1255,20 @@ function _nl_stage_cache(
         ustep, tstep, k, atmp, invγdt, prob, cache, J, W, uf, jac_config, du1,
         weight, dz, est_linsolve, W_γdt, new_W, J_t, stalled, fnorm_prev,
         precondition, postcondition, inner_alg, needs_rebuild::Bool,
-        used_placeholder::Bool = false
+        used_placeholder::Bool = false, init_traced::Bool = false
     )
-    sparse_rebuild = used_placeholder && _needs_stage_rebuild(cache)
+    sparse_rebuild = used_placeholder && !init_traced && _needs_stage_rebuild(cache)
     if needs_rebuild || sparse_rebuild
         init_cache = sparse_rebuild ? nothing : cache
-        init_est = sparse_rebuild ? nothing : est_linsolve
+        est_type = sparse_rebuild && est_linsolve !== nothing ? Any : typeof(est_linsolve)
         return NonlinearSolveCache{
             typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt), typeof(prob), Any,
             typeof(J), typeof(W), typeof(uf), typeof(jac_config), typeof(du1),
-            typeof(weight), typeof(dz), typeof(init_est), typeof(fnorm_prev),
+            typeof(weight), typeof(dz), est_type, typeof(fnorm_prev),
             typeof(precondition), typeof(postcondition), typeof(inner_alg),
         }(
             ustep, tstep, k, atmp, invγdt, prob, init_cache, J, W, uf, jac_config, du1,
-            weight, dz, init_est, W_γdt, new_W, J_t, stalled, fnorm_prev,
+            weight, dz, est_linsolve, W_γdt, new_W, J_t, stalled, fnorm_prev,
             precondition, postcondition, inner_alg, true
         )
     end
@@ -1247,6 +1280,7 @@ function _nl_stage_cache(
 end
 
 function _zero_init_stats!(cache)
+    cache === nothing && return nothing
     if !(cache isa NonlinearSolveNoInitCache) && hasproperty(cache, :stats) &&
             cache.stats !== nothing
         cache.stats.nf = 0
@@ -1263,6 +1297,7 @@ function oopdaenlf(z, p)
             ph = oop_dae_placeholder(tmp, α, tstep, invγdt, _p, uprev, f, z)
             ph === nothing || return ph
         end
+        _mark_init_traced!()
         invγdt = oneunit(invγdt)
     end
     return _compute_rhs(tmp, α, tstep, invγdt, _p, uprev, f, z)[1]
@@ -1277,6 +1312,7 @@ function oopodenlf(z, p)
             )
             ph === nothing || return ph * oneunit(invγdt)
         end
+        _mark_init_traced!()
         invγdt = oneunit(invγdt)
     end
     return _compute_rhs(
@@ -1287,13 +1323,14 @@ end
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
         cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition, inner_alg,
-        needs_rebuild::Bool = false, used_placeholder::Bool = false
+        needs_rebuild::Bool = false, used_placeholder::Bool = false,
+        init_traced::Bool = false
     )
     return _nl_stage_cache(
         nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
         zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
-        postcondition, inner_alg, needs_rebuild, used_placeholder
+        postcondition, inner_alg, needs_rebuild, used_placeholder, init_traced
     )
 end
 
@@ -1386,10 +1423,20 @@ function build_nlsolver(
                 NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf),
                 copy(ztmp), nlp_params
             )
+            # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; skip inner
+            # `init` until the first real stage so a declared rectangular sparsity pattern does
+            # not clash with the square placeholder and `f` is not called during `init`.
+            dae_ph = isdae && _use_init_placeholder(ztmp) ?
+                oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) : nothing
+            dae_needs_rebuild = dae_ph !== nothing && !(dae_ph isa Union{Number, StaticArray})
             conditioning = conditioning_kwargs(precondition, postcondition)
-            cache = init_stage_solver(
-                prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
-            )
+            cache, init_traced = if dae_needs_rebuild
+                nothing, false
+            else
+                _init_stage_solver_tracked(
+                    prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
+                )
+            end
             W_ref = nothing
             if cache isa NonlinearSolveNoInitCache && !isdae && f.nlstep_data === nothing &&
                     precondition === nothing && W isa StaticWOperator
@@ -1407,12 +1454,6 @@ function build_nlsolver(
                     prob, inner_alg; verbose = verbose.nonlinear_verbosity, conditioning...
                 )
             end
-            # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; rebuild on the
-            # first real stage so the Jacobian matches the actual residual length without calling
-            # `f` during `init`.
-            dae_ph = isdae && _use_init_placeholder(ztmp) ?
-                oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) : nothing
-            dae_needs_rebuild = dae_ph !== nothing && !(dae_ph isa Union{Number, StaticArray})
             used_placeholder = if !_use_init_placeholder(ztmp)
                 false
             elseif isdae
@@ -1424,7 +1465,7 @@ function build_nlsolver(
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
                 W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition,
-                inner_alg, dae_needs_rebuild, used_placeholder
+                inner_alg, dae_needs_rebuild, used_placeholder, init_traced
             )
         else
             # Build separated DAE Jacobian cache if applicable

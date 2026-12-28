@@ -51,14 +51,18 @@ end
 # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
 # the residual. Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, so
 # `_update_nlsolvealg_W!` counts the real Jacobian evaluations instead.
-function record_stage_stats!(integrator, cache)
-    SciMLBase.has_stats(integrator) && cache.cache !== nothing &&
-        !(cache.cache isa NonlinearSolveNoInitCache) &&
-        hasproperty(cache.cache, :stats) && cache.cache.stats !== nothing ||
+record_stage_stats!(integrator, cache) =
+    _record_stage_stats!(integrator, cache.cache, cache.W === nothing)
+
+_record_stage_stats!(integrator, ::Nothing, ::Bool) = nothing
+_record_stage_stats!(integrator, ::NonlinearSolveNoInitCache, ::Bool) = nothing
+function _record_stage_stats!(integrator, nlcache, count_jacs::Bool)
+    SciMLBase.has_stats(integrator) &&
+        hasproperty(nlcache, :stats) && nlcache.stats !== nothing ||
         return nothing
-    st = cache.cache.stats
+    st = nlcache.stats
     integrator.stats.nf += st.nf
-    cache.W === nothing && (integrator.stats.njacs += st.njacs)
+    count_jacs && (integrator.stats.njacs += st.njacs)
     integrator.stats.nsolve += st.nsolve
     st.nf = 0
     st.njacs = 0
@@ -68,9 +72,12 @@ end
 
 # `reinit!` evaluates the residual at the new `u0` and then zeroes the inner cache's
 # counters, so count that evaluation directly here.
-function _reinit_stage!(integrator, cache, u0, p)
-    SciMLBase.reinit!(cache.cache, u0; p)
-    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
+_reinit_stage!(integrator, cache, u0, p) =
+    _reinit_inner_stage!(integrator, cache.cache, u0, p)
+
+function _reinit_inner_stage!(integrator, nlcache, u0, p)
+    SciMLBase.reinit!(nlcache, u0; p)
+    if SciMLBase.has_stats(integrator) && !(nlcache isa NonlinearSolveNoInitCache)
         integrator.stats.nf += 1
     end
     return nothing
@@ -540,72 +547,89 @@ end
 
 ## compute_step!
 
-@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator)
-    (; uprev, t, p, dt, opts) = integrator
-    (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
+function _compute_step_oop!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false},
+        nlcache::NonlinearSolveNoInitCache,
+        integrator
+    )
+    (; uprev, p, dt) = integrator
+    (; z, tmp, γ, α, cache, method) = nlsolver
     (; tstep, invγdt) = cache
-
-    nlcache = nlsolver.cache.cache
-    if nlcache isa NonlinearSolveNoInitCache
-        # A no-init cache can only run a complete inner solve.
-        if integrator.f isa DAEFunction
-            nlp_params = (
-                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
-            )
-        else
-            nlp_params = (
-                tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
-                get_mass_matrix(integrator.f),
-            )
-        end
-        innersol = solve(
-            NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
-            conditioning_kwargs(cache)...
+    # A no-init cache can only run a complete inner solve.
+    if integrator.f isa DAEFunction
+        nlp_params = (
+            tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
         )
-        if !SciMLBase.successful_retcode(innersol.retcode)
-            innersol.retcode === ReturnCode.Singular &&
-                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-            return convert(eltype(z), Inf)
-        end
-        active_u = innersol.u
-        cache.stalled = false
     else
-        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        if inner_solve_failed(nlcache)
-            nlcache.retcode === ReturnCode.Singular &&
-                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-            return convert(eltype(z), Inf)
-        end
-        sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
-        γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        set_inner_linear_reltol!(nlcache, integrator)
-        step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
-        # `step!` can *land* in a terminal state as well as start in one. Checking only on
-        # entry defers a failed step to the next call, which never comes: the iterate it
-        # leaves behind is unmoved, so the outer displacement test accepts the stage first.
-        # An inner solver can also give up *because* there is nothing left to correct — a
-        # line search collapses on a stage that is already solved — so the residual, not the
-        # retcode alone, has the say.
-        if inner_solve_failed(nlcache)
-            sync_inner_residual!(nlcache)
-            if stage_unsolved(nlcache, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(z), Inf)
-            end
-        end
-        active_u = get_u(nlcache)
-        cache.stalled = stalled_inner_step(
-            nlcache, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
+        nlp_params = (
+            tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+            get_mass_matrix(integrator.f),
         )
     end
+    innersol = solve(
+        NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
+        conditioning_kwargs(cache)...
+    )
+    if !SciMLBase.successful_retcode(innersol.retcode)
+        innersol.retcode === ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return true
+    end
+    nlsolver.ztmp = copy(innersol.u)
+    cache.stalled = false
+    return false
+end
+
+function _compute_step_oop!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false},
+        nlcache,
+        integrator
+    )
+    (; z, cache) = nlsolver
+    recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
+    if inner_solve_failed(nlcache)
+        nlcache.retcode === ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return true
+    end
+    sync_inner_residual!(nlcache)
+    cache.fnorm_prev = maxabs(get_fu(nlcache))
+    γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
+    set_inner_linear_reltol!(nlcache, integrator)
+    step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
+    # `step!` can *land* in a terminal state as well as start in one. Checking only on
+    # entry defers a failed step to the next call, which never comes: the iterate it
+    # leaves behind is unmoved, so the outer displacement test accepts the stage first.
+    # An inner solver can also give up *because* there is nothing left to correct — a
+    # line search collapses on a stage that is already solved — so the residual, not the
+    # retcode alone, has the say.
+    if inner_solve_failed(nlcache)
+        sync_inner_residual!(nlcache)
+        if stage_unsolved(nlcache, γΔt)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return true
+        end
+    end
+    active_u = get_u(nlcache)
+    cache.stalled = stalled_inner_step(
+        nlcache, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
+    )
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
     # iteration on, `z .- active_u` below is identically zero however far the inner solver
     # moved, and `_uninformative_step` reads that as "made no progress" until the stage runs
     # out of iterations.
     nlsolver.ztmp = copy(active_u)
+    return false
+end
+
+@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator)
+    (; uprev, t, opts) = integrator
+    (; z, tmp, γ, cache, method) = nlsolver
+
+    _compute_step_oop!(nlsolver, cache.cache, integrator) &&
+        return convert(eltype(z), Inf)
 
     ustep = if nlsolve_f(integrator) isa DAEFunction
         get_dae_uprev(integrator, uprev) .+ z
@@ -613,7 +637,7 @@ end
         compute_ustep(tmp, γ, z, method)
     end
     atmp = calculate_residuals(
-        z .- active_u, uprev, ustep, opts.abstol, opts.reltol,
+        z .- nlsolver.ztmp, uprev, ustep, opts.abstol, opts.reltol,
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
