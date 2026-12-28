@@ -412,9 +412,7 @@ function (j::WReuseJac)(J_out, z, p)
             if M isa AbstractArray && eltype(M) <: Unsigned && J isa AbstractMatrix
                 neg_invγ = -inv(W.gamma)
                 if J_out isa Matrix
-                    @inbounds for idx in CartesianIndices(J_out)
-                        J_out[idx] = muladd(M[idx], neg_invγ, J[idx])
-                    end
+                    J_out .= muladd.(M, neg_invγ, J)
                 else
                     copyto!(J_out, muladd.(M, neg_invγ, J))
                 end

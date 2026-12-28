@@ -704,3 +704,39 @@ end
     @test sol_def.t[end] == 1.0e14
     @test sol_def.u[end] ≈ [1.0, 1.0, 1.0]
 end
+
+@testset "GMRES recovery accepts sub-tolerance multi-pivot step and counts nsolve" begin
+    δ = 2.0^-40
+    ls = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    alg = ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls)))
+    for iip in (true, false), correction in (2 * eps(), 4 * eps())
+        f(u, p, t) = [
+            (1 - δ) * (u[1] - 1) + (iszero(t) ? 0.0 : δ * correction),
+            (1 - δ / 2) * (u[2] - 1) + (iszero(t) ? 0.0 : δ * correction),
+        ]
+        f(du, u, p, t) = (du .= f(u, p, t); nothing)
+        sol = solve(
+            ODEProblem{iip}(f, ones(2), (0.0, 1.0)), alg;
+            dt = 1.0, adaptive = false, maxiters = 8, reltol = 1.0e-8, abstol = 1.0e-12
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ [1.0, 1.0] atol = 1.0e-12
+    end
+
+    function f_work!(du, u, p, t)
+        du[1] = -1.0e-14 * (u[1] - 1) + 1.0e-40
+        du[2] = -4.0e-14 * (u[2] - 1) + 1.0e-40
+        return nothing
+    end
+    sol_w = solve(
+        ODEProblem(f_work!, ones(2), (0.0, 2.0e14)),
+        ImplicitEuler(
+            linsolve = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
+            nlsolve = NonlinearSolveAlg()
+        );
+        dt = 1.0e14, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_w)
+    @test sol_w.stats.nsolve >= 3
+end
