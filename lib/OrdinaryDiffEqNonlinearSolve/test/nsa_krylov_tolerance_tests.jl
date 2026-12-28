@@ -558,3 +558,42 @@ end
     @test !SciMLBase.successful_retcode(sol_gm)
     @test sol_gm.t[end] == 0.0
 end
+
+@testset "Anisotropic tiny-W GMRES breakdown does not accept a zero increment" begin
+    h, U = 2.0^46, 2.0^66
+    function rhs!(du, u, p, t)
+        du[1] = -(u[1] - U) / h + (iszero(t) ? 0.0 : 2.0^-34)
+        du[2] = (1 - 2.0^-35) * (u[2] - U) / h + (iszero(t) ? 0.0 : 2.0^-37)
+        return nothing
+    end
+    function rhs(u, p, t)
+        return [
+            -(u[1] - U) / h + (iszero(t) ? 0.0 : 2.0^-34),
+            (1 - 2.0^-35) * (u[2] - U) / h + (iszero(t) ? 0.0 : 2.0^-37),
+        ]
+    end
+    ls = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    alg_gm = ImplicitEuler(
+        linsolve = ls,
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls))
+    )
+    alg_lu = ImplicitEuler(
+        linsolve = LUFactorization(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = LUFactorization()))
+    )
+    for f in (rhs!, rhs)
+        prob = ODEProblem(f, fill(U, 2), (0.0, h))
+        sol_gm = solve(
+            prob, alg_gm;
+            dt = h, adaptive = false, reltol = 1.0e-12, abstol = 1.0e-8, maxiters = 8
+        )
+        @test !SciMLBase.successful_retcode(sol_gm)
+        @test sol_gm.t[end] == 0.0
+        sol_lu = solve(
+            prob, alg_lu;
+            dt = h, adaptive = false, reltol = 1.0e-12, abstol = 1.0e-8, maxiters = 8
+        )
+        @test SciMLBase.successful_retcode(sol_lu)
+        @test sol_lu.u[end] - prob.u0 ≈ [0.0, 2.0^44]
+    end
+end
