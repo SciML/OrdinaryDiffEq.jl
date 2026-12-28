@@ -1,4 +1,5 @@
 using Test, DelayDiffEq, OrdinaryDiffEqLowStorageRK, OrdinaryDiffEqSSPRK, OrdinaryDiffEqVerner
+using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 using SciMLBase: ReturnCode
