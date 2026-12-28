@@ -204,3 +204,23 @@ end
     @test successful_retcode(sol_sc)
     @test sol_sc.u[end] ≈ [0.4096, 0.4096]
 end
+
+@testset "WReuseJac handles AbstractMatrix mass matrix without linear indexing" begin
+    struct _CartesianMass <: AbstractMatrix{Float64}
+        A::Matrix{Float64}
+    end
+    Base.size(M::_CartesianMass) = size(M.A)
+    Base.getindex(M::_CartesianMass, i::Int, j::Int) = M.A[i, j]
+    Base.getindex(::_CartesianMass, ::Int) = error("CartesianMass forbids linear indexing")
+    Base.:-(M::_CartesianMass) = -M.A
+    ArrayInterface.issingular(M::_CartesianMass) = ArrayInterface.issingular(M.A)
+    LinearAlgebra.mul!(y::AbstractVector, M::_CartesianMass, x::AbstractVector) = mul!(y, M.A, x)
+
+    M_mat = [2.0 0.0; 0.0 3.0]
+    A_mat = [-2.0 1.0; 1.0 -2.0]
+    f_cm = ODEFunction(MatrixOperator(A_mat); mass_matrix = _CartesianMass(M_mat))
+    alg_cm = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = (\))))
+    sol_cm = solve(ODEProblem(f_cm, ones(2), (0.0, 0.1)), alg_cm; dt = 0.1, adaptive = false)
+    @test sol_cm.retcode == SciMLBase.ReturnCode.Success
+    @test sol_cm.u[end] ≈ (M_mat - 0.1 * A_mat) \ (M_mat * ones(2))
+end
