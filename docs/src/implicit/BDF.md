@@ -79,25 +79,6 @@ and can break down on Robertson's DAE, throwing during its iteration.
     resolved and the solve can return `Success` with a wrong algebraic variable. The same
     holds for the IterativeSolvers.jl backends, whose default `precs` is the identity.
 
-A solve can also fail at a tight tolerance where a larger one succeeds:
-
-```julia
-using OrdinaryDiffEqBDF, LinearSolve
-function F!(r, du, u, p, t)
-    r[1] = (du[1] + u[1]) * (1 + du[1]^2 + u[2]^2)
-    r[2] = u[2] - u[1]^2
-    return nothing
-end
-prob = DAEProblem(F!, [-1.0, -2.0], [1.0, 1.0], (0.0, 1.0); differential_vars = [true, false])
-solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-7, reltol = 1e-7).retcode  # Success
-solve(prob, DFBDF(; linsolve = KrylovJL_GMRES()); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
-solve(prob, DFBDF(); abstol = 1e-8, reltol = 1e-8).retcode  # Unstable
-```
-
-The exact solution is `[exp(-t), exp(-2t)]`; at `1e-7` the matrix-free solve is within `1e-8`
-of it. At `1e-8` the matrix-free solve stops near `t = 1e-28` and the assembled `DFBDF()` at
-`t = 0`.
-
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
 as `ldiv = false`, `M` or `atol`, are passed through and can return a wrong `Success`, as

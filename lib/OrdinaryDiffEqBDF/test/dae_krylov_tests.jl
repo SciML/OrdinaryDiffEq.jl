@@ -90,13 +90,11 @@ end
     )
     maxerr(sol) = maximum(maximum(abs, u .- [exp(-t), exp(-2t)]) for (u, t) in zip(sol.u, sol.t))
     alg = DFBDF(; linsolve = KrylovJL_GMRES())
-    sol = solve(prob, alg; abstol = 1.0e-7, reltol = 1.0e-7)
-    @test successful_retcode(sol)
-    @test maxerr(sol) < 1.0e-6
-    # At this tolerance the step size collapses; the solve must not report `Success`
-    # with a wrong state.
-    sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
-    @test !successful_retcode(sol) || maxerr(sol) < 1.0e-6
+    for tol in (1.0e-7, 1.0e-8)
+        sol = solve(prob, alg; abstol = tol, reltol = tol)
+        @test successful_retcode(sol)
+        @test maxerr(sol) < 1.0e-6
+    end
 end
 
 function swapped!(res, du, u, p, t)

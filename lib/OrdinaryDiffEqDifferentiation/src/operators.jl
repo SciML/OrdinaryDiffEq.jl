@@ -377,9 +377,9 @@ end
 
 function (P::DAERowPrecs)(W, p)
     (; weight, colscale, rowscale, probe, tangent) = P
-    T = eltype(rowscale)
+    T = real(eltype(rowscale))
     if has_dae_stage(W)
-        colscale .= weight ./ minimum(weight)
+        colscale .= weight ./ minimum(real, weight)
         tangent .= probe ./ colscale
         LinearAlgebra.mul!(rowscale, W, tangent)
         # An overflowed row must fail the solve: dividing by `Inf` would hide it.
