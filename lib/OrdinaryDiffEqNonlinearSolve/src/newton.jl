@@ -478,8 +478,9 @@ function _krylov_recovery_info(lincache)
                 LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
                 cv.KrylovJL_GMRES, lincache.Pl, lincache.Pr,
             )
-        elseif choice === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES_ILU0 &&
-                hasproperty(cv, :KrylovJL_GMRES_ILU0)
+        elseif hasproperty(cv, :KrylovJL_GMRES_ILU0) &&
+                isdefined(LinearSolve.DefaultAlgorithmChoice, :KrylovJL_GMRES_ILU0) &&
+                choice === getfield(LinearSolve.DefaultAlgorithmChoice, :KrylovJL_GMRES_ILU0)
             sub = cv.KrylovJL_GMRES_ILU0
             sub_cv = hasproperty(sub, :cacheval) ? sub.cacheval : sub
             Pl = hasproperty(sub, :Pl) ? sub.Pl : lincache.Pl
