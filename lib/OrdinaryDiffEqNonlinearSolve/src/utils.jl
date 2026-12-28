@@ -299,7 +299,8 @@ function DAEJacobianDuWrapper(f, p, u_fixed, t)
 end
 
 function (m::DAEJacobianDuWrapper)(out, w)
-    du = isone(m.cj) ? w : m.cj .* w
+    cj = _cj_for_state(m.cj, w)
+    du = isone(cj) ? w : cj .* w
     return m.f(out, du, _match_eltype(m.u_fixed, du), m.p, m.t)
 end
 
@@ -326,7 +327,8 @@ function DAEJacobianDuDerivativeWrapper(f, p, u_fixed, t)
 end
 
 function (m::DAEJacobianDuDerivativeWrapper)(w)
-    du = isone(m.cj) ? w : m.cj .* w
+    cj = _cj_for_state(m.cj, w)
+    du = isone(cj) ? w : cj .* w
     return m.f(du, _match_eltype(m.u_fixed, du), m.p, m.t)
 end
 

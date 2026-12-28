@@ -413,6 +413,42 @@ function find_cache_algorithm(target, cache, alg)
     return nothing
 end
 
+function _resize_single_jac_config(jac_config, uf, du1, u, autodiff_alg, integrator)
+    (isnothing(jac_config) || isnothing(jac_config[1])) && return jac_config
+    config = jac_config[1]
+    if config isa SparseJacobianConfig
+        if integrator.cache isa OrdinaryDiffEqCore.DefaultCache
+            # Sparsity detection can call the RHS before the caller has resized its parameters.
+            config.resize_pending = true
+        else
+            resize_sparse_jac_config!(config, autodiff_alg, uf, u, du1)
+        end
+        return jac_config
+    end
+
+    uf_unwrapped = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
+
+    # for correct FiniteDiff dirs
+    if autodiff_alg isa AutoFiniteDiff
+        ad_right = SciMLBase.@set autodiff_alg.dir = 1
+        ad_left = SciMLBase.@set autodiff_alg.dir = -1
+    else
+        ad_right = autodiff_alg
+        ad_left = autodiff_alg
+    end
+
+    return (
+        [
+            DI.prepare!_jacobian(
+                uf_unwrapped, du1, c, ad, u
+            )
+                for (ad, c) in zip(
+                    (ad_right, ad_left), jac_config
+                )
+        ]...,
+    )
+end
+
 """
     resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
 
@@ -420,43 +456,41 @@ Resize the Jacobian differentiation configuration on `cache` to match a changed 
 By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
 """
 function resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
-    if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
-        config = cache.jac_config[1]
-        if config isa SparseJacobianConfig
-            if integrator.cache isa OrdinaryDiffEqCore.DefaultCache
-                # Sparsity detection can call the RHS before the caller has resized its parameters.
-                config.resize_pending = true
-            else
-                resize_sparse_jac_config!(config, alg_autodiff(alg), cache.uf, integrator.u, cache.du1)
-            end
-            return cache.jac_config
-        end
+    cache.jac_config = _resize_single_jac_config(
+        cache.jac_config, cache.uf, cache.du1, integrator.u, alg_autodiff(alg), integrator
+    )
+    return cache.jac_config
+end
 
-        uf = cache.uf
-        uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
+"""
+    resize_dae_jacobians!(cache, integrator, i::Int, alg = cache_algorithm(integrator, cache))
 
-        # for correct FiniteDiff dirs
-        autodiff_alg = alg_autodiff(alg)
-        if autodiff_alg isa AutoFiniteDiff
-            ad_right = SciMLBase.@set autodiff_alg.dir = 1
-            ad_left = SciMLBase.@set autodiff_alg.dir = -1
-        else
-            ad_right = autodiff_alg
-            ad_left = autodiff_alg
-        end
-
-        cache.jac_config = (
-            [
-                DI.prepare!_jacobian(
-                    uf, cache.du1, config, ad, integrator.u
-                )
-                    for (ad, config) in zip(
-                        (ad_right, ad_left), cache.jac_config
-                    )
-            ]...,
+Resize the separated DAE Jacobian wrappers and differentiation configurations on `cache`
+to match a changed state length `i`.
+"""
+function resize_dae_jacobians!(
+        cache, integrator, i::Int, alg = cache_algorithm(integrator, cache)
+    )
+    (isdefined(cache, :dae_jacobians) && cache.dae_jacobians !== nothing) || return nothing
+    dae_jac = cache.dae_jacobians
+    dae_jac.uf_u === nothing || resize!(dae_jac.uf_u.du_fixed, i)
+    dae_jac.uf_du === nothing || resize!(dae_jac.uf_du.u_fixed, i)
+    if hasproperty(dae_jac, :jac_config_u) &&
+            (dae_jac.jac_config_u !== nothing || dae_jac.jac_config_du !== nothing)
+        dae_alg = hasproperty(dae_jac, :jac_alg) && dae_jac.jac_alg !== nothing ?
+            dae_jac.jac_alg : alg
+        autodiff_alg = alg_autodiff(dae_alg)
+        new_jcu = _resize_single_jac_config(
+            dae_jac.jac_config_u, dae_jac.uf_u, cache.du1, integrator.u, autodiff_alg, integrator
+        )
+        new_jcdu = _resize_single_jac_config(
+            dae_jac.jac_config_du, dae_jac.uf_du, cache.du1, integrator.u, autodiff_alg, integrator
+        )
+        cache.dae_jacobians = typeof(dae_jac)(
+            dae_jac.J_du, dae_jac.uf_u, dae_jac.uf_du, new_jcu, new_jcdu, dae_jac.jac_alg
         )
     end
-    return cache.jac_config
+    return nothing
 end
 
 """

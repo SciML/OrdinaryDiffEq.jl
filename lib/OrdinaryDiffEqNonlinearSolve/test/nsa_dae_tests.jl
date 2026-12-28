@@ -1,7 +1,7 @@
 using OrdinaryDiffEqBDF
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using NonlinearSolve: DFSane, KrylovJL_GMRES, NewtonRaphson, SimpleBroyden, SimpleNewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
@@ -232,4 +232,76 @@ end
     @test SciMLBase.successful_retcode(sol_kr)
     @test integ_kr.cache.nlsolver.cache.W === nothing
     @test calls[] <= 30
+end
+@testset "DAE W reuse stage retry, mixed precision, and resize!" begin
+    # 1. Stage-point retry when default Jacobian at t=0 is singular (W=0) while stage tstep=0.5 is nonsingular (W=4)
+    f_sing(du, u, p, t) = du + (8t - 2) * u
+    f_sing(r, du, u, p, t) = (r .= du .+ (8t - 2) .* u; nothing)
+    jac_sing(du, u, p, cj, t) = reshape([cj + 8t - 2], 1, 1)
+    jac_sing(J, du, u, p, cj, t) = (J[1, 1] = cj + 8t - 2; nothing)
+    for iip in (true, false)
+        sol_sing = solve(
+            DAEProblem{iip}(DAEFunction{iip}(f_sing; jac = jac_sing), [2.0], [1.0], (0.0, 0.5)),
+            DImplicitEuler(nlsolve = NonlinearSolveAlg());
+            dt = 0.5, adaptive = false, maxiters = 10
+        )
+        @test sol_sing.retcode == ReturnCode.Success
+        @test sol_sing.u[end] ≈ [0.5] rtol = 1.0e-6
+    end
+
+    # 2. Mixed-precision Float32 state + Float64 time preserves Vector{Float32} residual arguments (IIP;
+    #    OOP `_compute_rhs` already widens `dustep` on base)
+    f_mp_fd!(r, du::Vector{Float32}, u::Vector{Float32}, p, t) = (r .= du .+ u; nothing)
+    for nlalg in (NLNewton(), NonlinearSolveAlg(NewtonRaphson(autodiff = AutoFiniteDiff())))
+        alg = nlalg isa NLNewton ? DImplicitEuler(nlsolve = nlalg, autodiff = AutoFiniteDiff()) :
+            DImplicitEuler(nlsolve = nlalg)
+        sol_mp = solve(
+            DAEProblem(f_mp_fd!, Float32[-1], Float32[1], (0.0, 0.25)),
+            alg; dt = 0.25, adaptive = false, maxiters = 10
+        )
+        @test sol_mp.retcode == ReturnCode.Success
+        @test sol_mp.u[end] ≈ Float32[0.8] rtol = 1.0e-5
+    end
+    f_mp_ad(du, u, p, t) = du .+ u
+    f_mp_ad(r, du, u, p, t) = (r .= du .+ u; nothing)
+    for iip in (true, false),
+            nlalg in (NLNewton(), NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))
+        alg = nlalg isa NLNewton ? DImplicitEuler(nlsolve = nlalg, autodiff = AutoForwardDiff()) :
+            DImplicitEuler(nlsolve = nlalg)
+        sol_mp = solve(
+            DAEProblem{iip}(f_mp_ad, Float32[-1], Float32[1], (0.0, 0.25)),
+            alg; dt = 0.25, adaptive = false, maxiters = 10
+        )
+        @test sol_mp.retcode == ReturnCode.Success
+        @test eltype(sol_mp.u[end]) === Float32
+        @test sol_mp.u[end] ≈ Float32[0.8] rtol = 1.0e-5
+    end
+
+    # 3. resize! resizes separated DAE Jacobian wrappers and configs (both shrink 3 -> 2 and grow 3 -> 5)
+    f_rs!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    for ad in (AutoForwardDiff(), AutoFiniteDiff()),
+            nlalg in (NLNewton(), NonlinearSolveAlg(NewtonRaphson(autodiff = ad))),
+            newlen in (2, 5)
+        alg = nlalg isa NLNewton ? DImplicitEuler(nlsolve = nlalg, autodiff = ad) :
+            DImplicitEuler(nlsolve = nlalg)
+        prob_rs = DAEProblem(f_rs!, [-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], (0.0, 0.2))
+        integ_rs = init(
+            prob_rs, alg; dt = 0.1, adaptive = false, dense = false, save_everystep = false
+        )
+        step!(integ_rs)
+        resize!(integ_rs, newlen)
+        resize!(integ_rs.du, newlen)
+        if newlen > 3
+            resize!(integ_rs.duprev, newlen)
+            for k in 4:newlen
+                integ_rs.u[k] = float(k)
+                integ_rs.du[k] = -float(k)
+                integ_rs.duprev[k] = -float(k)
+            end
+        end
+        step!(integ_rs)
+        @test integ_rs.t ≈ 0.2
+        @test length(integ_rs.u) == newlen
+        @test all(isfinite, integ_rs.u)
+    end
 end

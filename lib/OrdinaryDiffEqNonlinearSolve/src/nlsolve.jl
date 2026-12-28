@@ -106,6 +106,8 @@ function nlsolve!(
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
     retried = false
+    stage_retry = false
+    stage_retried = false
     @label REDO
     refactorize_W = nlsolver isa NLSolver && nlsolver.refactorize_W
     # Initialize γW for JET
@@ -132,7 +134,15 @@ function nlsolve!(
             γW = nlsolver.γ * integrator.dt / nlsolver.α
         end
         if !always_new
-            if refactorize_W
+            if stage_retry
+                apply_predictor!(nlsolver, integrator)
+                if integrator isa SciMLBase.DEIntegrator{<:Any, true}
+                    _stage_of_z!(integrator.u, nlsolver, integrator)
+                else
+                    integrator.u = _stage_of_z(nlsolver, integrator)
+                end
+                update_W!(nlsolver, integrator, cache, γW, repeat_step, Val(:stage))
+            elseif refactorize_W
                 update_W!(nlsolver, integrator, cache, γW, repeat_step, Val(:refactorize_W))
             else
                 update_W!(nlsolver, integrator, cache, γW, repeat_step)
@@ -142,8 +152,9 @@ function nlsolve!(
 
     (; maxiters, κ, fast_convergence_cutoff) = nlsolver
 
-    apply_predictor!(nlsolver, integrator)
+    stage_retry || apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
+    stage_retry = false
     if refactorize_W && !(always_new && isnewton(nlsolver))
         nlsolver.refactorize_W = false
     end
@@ -266,18 +277,31 @@ function nlsolve!(
 
     # Once: the retry takes no new Jacobian for a linear `f` or a repeated step, so the stored
     # one can still be from an earlier `t` when it fails too.
-    if isnewton(nlsolver) && nlsolver.status == Divergence &&
-            !isJcurrent(nlsolver, integrator) && !retried
-        @SciMLMessage(
-            lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",
-            integrator.opts.verbose, :newton_convergence
-        )
-        nlsolver.status = TryAgain
-        nlsolver.nfails += 1
-        retried = true
-        if !always_new
-            OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
-            @goto REDO
+    if isnewton(nlsolver) && nlsolver.status == Divergence
+        stale_retry = !isJcurrent(nlsolver, integrator) && !retried
+        singular_or_stalled = (
+            isdefined(integrator, :singular_stepfail) && integrator.singular_stepfail
+        ) || _uninformative_step(nlsolver) || !isfinite(ndz)
+        can_stage_retry = !always_new && nlsolver.alg isa NonlinearSolveAlg &&
+            integrator.alg isa DAEAlgorithm && nlsolver.cache.tstep != integrator.t &&
+            isJcurrent(nlsolver, integrator) && !stage_retried && singular_or_stalled
+        if stale_retry || can_stage_retry
+            @SciMLMessage(
+                lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",
+                integrator.opts.verbose, :newton_convergence
+            )
+            nlsolver.status = TryAgain
+            nlsolver.nfails += 1
+            if stale_retry
+                retried = true
+            else
+                stage_retry = true
+                stage_retried = true
+            end
+            if !always_new
+                OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
+                @goto REDO
+            end
         end
     end
 

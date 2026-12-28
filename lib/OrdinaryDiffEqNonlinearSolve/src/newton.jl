@@ -932,8 +932,9 @@ function update_W!(
     W_γdt = dtgamma
     if integrator.alg isa DAEAlgorithm
         if new_jac
-            nlcache.J_t = t
-            update_dae_jacobians!(nlsolver, integrator, nlcache.autodiff)
+            stage_eval = is_always_new(nlsolver) || newJW === Val(:stage)
+            nlcache.J_t = stage_eval ? nlcache.tstep : t
+            update_dae_jacobians!(nlsolver, integrator, nlcache.autodiff, stage_eval)
         end
         W_γdt = dae_cj(nlsolver, integrator)
         if new_W
@@ -1709,6 +1710,7 @@ function Base.resize!(nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i:
     resize!(nlcache.du1, i)
 
     resize_jac_config!(nlcache, integrator)
+    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
     resize!(nlcache.weight, i)
 
     # resize J and W (or rather create new ones of appropriate size and type)
@@ -1725,6 +1727,7 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.weight === nothing || resize!(nlcache.weight, i)
     nlcache.dz === nothing || resize!(nlcache.dz, i)
     nlcache.jac_config === nothing || resize_jac_config!(nlcache, integrator)
+    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
     nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
