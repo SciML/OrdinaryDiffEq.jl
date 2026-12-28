@@ -575,7 +575,7 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
         return false
     nlp_params = stage_nlp_params(nlsolver, integrator)
     function eval_probe(pt)
-        fpt = try
+        f_probe = try
             if SciMLBase.isinplace(cache.prob)
                 out = similar(fu)
                 cache.prob.f(out, pt, nlp_params)
@@ -588,11 +588,11 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
             return nothing
         end
         SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-        return fpt
+        return f_probe
     end
-    function linear_model_ok(pt, fpt, z0, f0)
+    function linear_model_ok(pt, f_probe, z0, f0)
         sv = _vec(pt .- z0)
-        df = _vec(fpt .- f0)
+        df = _vec(f_probe .- f0)
         err_s = J isa Number ? (df .- J .* sv) ./ J : F \ (df .- J * sv)
         rv = _vec(radius)
         return all(
