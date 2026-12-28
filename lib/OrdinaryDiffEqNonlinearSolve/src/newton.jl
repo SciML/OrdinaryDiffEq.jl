@@ -53,6 +53,7 @@ function initialize!(
     )
     (; uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    dt = _stage_dt(dt, γ)
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
 
@@ -113,6 +114,7 @@ function initialize!(
     )
     (; u, uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    dt = _stage_dt(dt, γ)
 
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
