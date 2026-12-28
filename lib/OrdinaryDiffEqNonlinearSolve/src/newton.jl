@@ -519,11 +519,22 @@ end
 # before Krylov sees the rest of the spectrum. Verify the unchanged iterate by solving the
 # pivot-scaled system `(inv(|R[1,1]|) * W) Δu = inv(|R[1,1]|) * b` and accepting only when
 # that solve succeeds cleanly (non-inconsistent) with a componentwise negligible step.
+function _krylov_step_within_tol(v, nlsolver, integrator, ustep, nlstep_data)::Bool
+    all(isfinite, v) || return false
+    if nlstep_data === nothing
+        v_shaped = axes(v) == axes(ustep) ? v : _reshape(v, size(ustep))
+        return all(residual_tolerance_mask(nlsolver, integrator, ustep, v_shaped, true))
+    end
+    return _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)
+end
+
 function _krylov_tiny_w_roundoff(
-        nlsolver, integrator, ustep, γΔt, nlstep_data = nothing
+        nlsolver, integrator, ustep, γΔt, nlstep_data = nothing;
+        allow_success::Bool = false
     )::Bool
     nlcache = nlsolver.cache.cache
-    nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
+    (allow_success || nlcache.retcode === ReturnCode.InternalLinearSolveFailed) ||
+        return false
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return false
     info = _krylov_recovery_info(lincache)
@@ -561,13 +572,10 @@ function _krylov_tiny_w_roundoff(
     SciMLBase.successful_retcode(linres) || return false
     hasproperty(linres, :stats) && hasproperty(linres.stats, :inconsistent) &&
         linres.stats.inconsistent && return false
-    Δu = linres.u
-    if nlstep_data === nothing
-        Δu_shaped = axes(Δu) == axes(ustep) ? Δu : _reshape(Δu, size(ustep))
-        return all(isfinite, Δu) &&
-            all(residual_tolerance_mask(nlsolver, integrator, ustep, Δu_shaped, true))
-    end
-    return _nlstep_subtol_check(Δu, nlsolver, integrator, ustep, nlstep_data)
+    _krylov_step_within_tol(linres.u, nlsolver, integrator, ustep, nlstep_data) ||
+        return false
+    return !allow_success ||
+        _krylov_step_within_tol(lincache.u, nlsolver, integrator, ustep, nlstep_data)
 end
 
 """
@@ -995,7 +1003,10 @@ end
         if failed && _retry_krylov_breakdown!(nlcache)
             failed = inner_solve_failed(nlcache)
         end
-        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before) &&
+                !_krylov_tiny_w_roundoff(
+                nlsolver, integrator, ustep, γΔt; allow_success = true
+            )
             return convert(eltype(z), Inf)
         end
         if failed
@@ -1099,7 +1110,17 @@ end
         end
         _drain_nlsolve_jvp!(integrator, cache.W)
         if !failed && _krylov_inconsistent(nlcache, nsolve_before)
-            return convert(eltype(atmp), Inf)
+            ustep = if nlsolve_f(integrator) isa DAEFunction
+                _uprev = get_dae_uprev(integrator, uprev)
+                @.. broadcast = false ustep = _uprev + z
+            else
+                compute_ustep!(ustep, tmp, γ, z, method)
+            end
+            if !_krylov_tiny_w_roundoff(
+                    nlsolver, integrator, ustep, γΔt, nlstep_data; allow_success = true
+                )
+                return convert(eltype(atmp), Inf)
+            end
         end
         if failed
             sync_inner_residual!(nlcache)
