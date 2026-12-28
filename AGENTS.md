@@ -1,9 +1,9 @@
-<!-- sciml-agents-guide v0.2.1 sha256:630ab72c014f generated, do not edit; repository rules are in AGENTS.repo.md -->
+<!-- sciml-agents-guide v0.2.2 sha256:0x195b85f00061 generated, do not edit; repository rules are in AGENTS.repo.md -->
 # Agent guide for OrdinaryDiffEq.jl
 
 Rules for this repository alone are in `AGENTS.repo.md`; read it too. Where they differ, `AGENTS.repo.md` wins.
 
-_SciML shared guide v0.2.1, generated from the guide the SciML maintainers share across the SciML and JuliaSymbolics repositories. The whole file is replaced at each update, so do not edit it: to change it, open an issue in this repository._
+_SciML shared guide v0.2.2, generated from the guide the SciML maintainers share across the SciML and JuliaSymbolics repositories. The whole file is replaced at each update, so do not edit it: to change it, open an issue in this repository._
 
 This guide is for anyone writing or reviewing code in this repository, people and coding agents alike. It says what maintainers expect from a pull request and how the automated review works.
 
