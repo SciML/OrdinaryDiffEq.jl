@@ -461,7 +461,7 @@ function _krylov_workspace(lincache)
     hasproperty(lincache, :cacheval) || return nothing
     alg = lincache.alg
     cv = lincache.cacheval
-    if alg isa LinearSolve.KrylovJL
+    if alg isa LinearSolve.KrylovJL && nameof(alg.KrylovAlg) === :gmres!
         return cv
     elseif alg isa LinearSolve.DefaultLinearSolver &&
             alg.alg === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES &&
@@ -504,8 +504,12 @@ function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
     rs = st.residuals
     if length(rs) >= 2 && isfinite(rs[1]) && isfinite(rs[end]) && rs[1] > 0
         rel = rs[end] / rs[1]
-        rel < max_tol || return zero(T)
-        return max(floor_tol, min(2 * oftype(floor_tol, rel), max_tol))
+        if rel < max_tol
+            return max(floor_tol, min(2 * oftype(floor_tol, rel), max_tol))
+        elseif rs[end] <= max_tol && rel <= 2 * eps(T)^(3 // 4)
+            return max(floor_tol, 2 * oftype(floor_tol, rel))
+        end
+        return zero(T)
     end
     return floor_tol
 end
@@ -592,7 +596,7 @@ function _krylov_recovery_info(lincache)
     hasproperty(lincache, :cacheval) || return nothing
     alg = lincache.alg
     cv = lincache.cacheval
-    if alg isa LinearSolve.KrylovJL
+    if alg isa LinearSolve.KrylovJL && nameof(alg.KrylovAlg) === :gmres!
         return (
             remake(alg; warm_start = LinearSolve.WarmStart.None, precs = nothing),
             cv, lincache.Pl, lincache.Pr,
