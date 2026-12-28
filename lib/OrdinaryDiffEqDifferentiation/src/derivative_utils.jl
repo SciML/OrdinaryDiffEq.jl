@@ -598,6 +598,28 @@ function islinearfunction(f::F, alg)::Tuple{Bool, Bool} where {F}
     return islin, isode
 end
 
+@inline function _stage_iγdt(nlsolver, dt)
+    iγdt = inv(nlsolver.γ * dt)
+    if hasfield(typeof(nlsolver), :method) &&
+            nlsolver.method === OrdinaryDiffEqCore.COEFFICIENT_MULTISTEP
+        return nlsolver.α * iγdt
+    end
+    return iγdt
+end
+
+@inline function _linear_solver_needs_refresh(nlsolver)
+    return isfirstcall(nlsolver) || (
+        hasfield(typeof(nlsolver), :status) &&
+            (nlsolver.status === Divergence || nlsolver.status === TryAgain)
+    )
+end
+
+@inline function _linear_solver_switched(integrator, nlsolver)
+    return integrator.alg isa CompositeAlgorithm &&
+        hasfield(typeof(nlsolver.cache), :tstep) &&
+        integrator.tdir * (nlsolver.cache.tstep - integrator.tprev) <= zero(integrator.t)
+end
+
 function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
     integrator.iter <= 1 && return true, true # at least one JW eval at the start
     repeat_step && return false, false
@@ -609,21 +631,14 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
         # alone. Nothing is left for `new_W_dt_cutoff` to amortize (a pinned factorization
         # pays its O(n³) instead).
         isnewton(nlsolver) || return false, true
-        (
-            isfirstcall(nlsolver) ||
-                nlsolver.status === Divergence ||
-                nlsolver.status === TryAgain
-        ) && return true, true
+        _linear_solver_needs_refresh(nlsolver) && return true, true
         W_iγdt = inv(nlsolver.cache.W_γdt)
-        iγdt = nlsolver.method === OrdinaryDiffEqCore.COEFFICIENT_MULTISTEP ?
-            nlsolver.α * inv(nlsolver.γ * integrator.dt) :
-            inv(nlsolver.γ * integrator.dt)
+        iγdt = _stage_iγdt(nlsolver, integrator.dt)
         # A `J` that moves with `t` refreshes at every stage; a constant one only when a
         # callback flagged it or another `CompositeAlgorithm` member ran since this sub-cache
         # last stepped and cleared `derivative_discontinuity`.
         J = isode ? integrator.f.f : integrator.f.f1.f
-        switched = integrator.alg isa CompositeAlgorithm &&
-            integrator.tdir * (nlsolver.cache.tstep - integrator.tprev) <= zero(integrator.t)
+        switched = _linear_solver_switched(integrator, nlsolver)
         new_jac = !isconstant(J) ||
             (isfirststage(nlsolver) && (integrator.derivative_discontinuity || switched))
         return new_jac, iγdt != W_iγdt || new_jac || !isconstant(integrator.f.mass_matrix)
@@ -656,15 +671,15 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
                 get_new_W_γdt_cutoff(nlsolver)
         else
             W_iγdt = inv(nlsolver.cache.W_γdt)
-            iγdt = nlsolver.method === OrdinaryDiffEqCore.COEFFICIENT_MULTISTEP ?
-                nlsolver.α * inv(nlsolver.γ * integrator.dt) :
-                inv(nlsolver.γ * integrator.dt)
+            iγdt = _stage_iγdt(nlsolver, integrator.dt)
             smallstepchange = abs(iγdt / W_iγdt - 1) <=
                 get_new_W_γdt_cutoff(nlsolver)
         end
-        jbad = nlsolver.status === TryAgain && smallstepchange
+        jbad = hasfield(typeof(nlsolver), :status) && nlsolver.status === TryAgain && smallstepchange
     end
-    wbad = (!smallstepchange) || (isfs && errorfail) || nlsolver.status === Divergence
+    wbad = (!smallstepchange) || (isfs && errorfail) || (
+        hasfield(typeof(nlsolver), :status) && nlsolver.status === Divergence
+    )
     if isdae
         # With separated dF/du and dF/d(du), W = J_u + cj * J_du can be
         # reconstructed cheaply when cj changes (new_W without new_jac).
