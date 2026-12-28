@@ -499,9 +499,11 @@ function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
         isfinite(dz) & ((abs(dz) <= ϵ * abs(ui)) | (abs(w) <= κ))
     end
     if u isa Number || ArrayInterface.fast_scalar_indexing(u)
-        values = Base.Broadcast.instantiate(Base.broadcasted(
-            predicate, fu, u, uprev, ustep, opts.abstol, opts.reltol
-        ))
+        values = Base.Broadcast.instantiate(
+            Base.broadcasted(
+                predicate, fu, u, uprev, ustep, opts.abstol, opts.reltol
+            )
+        )
         return all(identity, values)
     end
     return all(predicate.(fu, u, uprev, ustep, opts.abstol, opts.reltol))
