@@ -49,6 +49,13 @@ end
 @inline OrdinaryDiffEqCore.accept_step_controller(
     integrator, cache::BDFControllerCache, alg,
 ) = get_EEst(integrator) <= 1
+# The scratch state belongs to the algorithm cache, which `sync_controllers!` leaves alone.
+OrdinaryDiffEqCore.snapshot_controller(::BDFControllerCache) = nothing
+OrdinaryDiffEqCore.restore_controller!(::BDFControllerCache, ::Nothing) = nothing
+
+@inline OrdinaryDiffEqCore.pid_uses_error_estimate(
+    ::Union{QNDF, FBDF, DFBDF, NordsieckBDFAlgs}
+) = true
 
 # Per-algorithm defaults for `CommonControllerOptions` knobs that don't match the
 # generic IController defaults. These match the historical alg-struct kwargs

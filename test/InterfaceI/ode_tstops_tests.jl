@@ -410,3 +410,24 @@ end
         @test integ.controller_cache.dtacc == integ.t - integ.tprev
     end
 end
+
+@testset "Adjacent tstop outside the domain is rejected" for tdir in (1, -1)
+    stop = -tdir * 1.0
+    tspan = (stop - tdir * 0.25, tdir > 0 ? nextfloat(stop) : prevfloat(stop))
+    forbidden = Float64[]
+    outside(u, p, t) = tdir * t > tdir * stop && (push!(forbidden, t); true)
+    callback_times = Float64[]
+    callback = DiscreteCallback(
+        (u, t, integrator) -> true, integrator -> push!(callback_times, integrator.t);
+        save_positions = (false, false)
+    )
+    prob = ODEProblem((u, p, t) -> 1.0, 0.0, tspan)
+    sol = solve(
+        prob, Tsit5(); dt = 0.125, dtmax = 0.125, tstops = [stop],
+        isoutofdomain = outside, callback
+    )
+    @test sol.retcode == ReturnCode.Unstable
+    @test sol.t[end] == stop
+    @test forbidden == [last(tspan)]
+    @test all(t -> tdir * t <= tdir * stop, callback_times)
+end

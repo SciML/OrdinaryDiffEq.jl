@@ -272,20 +272,22 @@ OrdinaryDiffEqCore.default_nlsolve
 
 These hooks are a version-controlled, developer-only contract for implicit
 solver packages. Cache constructors create an opaque nonlinear solver with
-`build_nlsolver`; step implementations mark stages, drive the solve, classify
-failure, and query optional workspace capabilities through the remaining
-functions. `compute_step!` and `initial_η` are extension points for sibling
-packages that implement an `AbstractNLSolver` subtype. The Anderson helpers are
-shared implementations, but their concrete workspace types and fields remain
-internal.
+`build_nlsolver`; step implementations mark stages, request factorization
+refreshes, drive the solve, classify failure, and query optional workspace
+capabilities through the remaining functions. `compute_step!` and `initial_η`
+are extension points for sibling packages that implement an `AbstractNLSolver`
+subtype. The Anderson helpers are shared implementations, but their concrete
+workspace types and fields remain internal.
 
 ```@docs
 OrdinaryDiffEqNonlinearSolve.build_nlsolver
 OrdinaryDiffEqNonlinearSolve.nlsolve!
 OrdinaryDiffEqNonlinearSolve.nlsolvefail
 OrdinaryDiffEqNonlinearSolve.markfirststage!
+OrdinaryDiffEqNonlinearSolve.refactorize_next_solve!
 OrdinaryDiffEqNonlinearSolve.du_alias_or_new
 OrdinaryDiffEqNonlinearSolve.can_smooth_est
+OrdinaryDiffEqNonlinearSolve.stage_predictor
 OrdinaryDiffEqNonlinearSolve.compute_step!
 OrdinaryDiffEqNonlinearSolve.initial_η
 OrdinaryDiffEqNonlinearSolve.anderson
@@ -346,8 +348,13 @@ OrdinaryDiffEqCore.alg_cache
 OrdinaryDiffEqCore.get_fsalfirstlast
 OrdinaryDiffEqCore.get_fresh_jacobian
 OrdinaryDiffEqCore.perform_step!
+OrdinaryDiffEqCore.step_end_time
 OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
+OrdinaryDiffEqCore.mark_singular_stepfail!
+OrdinaryDiffEqCore.clear_singular_stepfail!
+OrdinaryDiffEqCore._singular_retry_overflows
+OrdinaryDiffEqCore._step_reciprocal_overflows
 ```
 
 ```@autodocs
@@ -395,6 +402,21 @@ OrdinaryDiffEqCore.initialize_saveat
 OrdinaryDiffEqCore.initialize_d_discontinuities
 OrdinaryDiffEqCore.fix_dt_at_bounds!
 OrdinaryDiffEqCore.handle_tstop!
+```
+
+## Discrete parameter history
+
+Several state saves can share a time during initialization, event handling or
+finalization. Index providers can associate a parameter value with each of these
+saves by its solution index. A continuation with `erase_sol = false` appends to
+the same history. With `erase_sol = true`, the solver rebuilds the collection
+using the new span and initialized parameters before initializing callbacks.
+The rebuilt collection must have the same concrete type as the original.
+Call `init` again if the span or parameters change that type, including a
+change to or from `nothing`.
+
+```@docs
+OrdinaryDiffEqCore.save_discrete_state!
 ```
 
 ## Dense output / interpolation

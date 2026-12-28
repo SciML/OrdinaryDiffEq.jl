@@ -36,6 +36,62 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SMEB() isa StochasticDiffEqAlgorithm
         @test IRI1() isa StochasticDiffEqNewtonAdaptiveAlgorithm
     end
+
+    @time @safetestset "W2Ito1 vector state with scalar WienerProcess" begin
+        using StochasticDiffEqWeak, DiffEqNoiseProcess, SciMLBase, Random, Test
+
+        function brusselator_f!(du, u, p, t)
+            du[1] = (p[1] - 1) * u[1] + p[1] * u[1]^2 + (u[1] + 1)^2 * u[2]
+            du[2] = -p[1] * u[1] - p[1] * u[1]^2 - (u[1] + 1)^2 * u[2]
+            return nothing
+        end
+        function brusselator_f(u, p, t)
+            return [
+                (p[1] - 1) * u[1] + p[1] * u[1]^2 + (u[1] + 1)^2 * u[2],
+                -p[1] * u[1] - p[1] * u[1]^2 - (u[1] + 1)^2 * u[2],
+            ]
+        end
+        function scalar_noise!(du, u, p, t)
+            du[1] = p[2] * u[1] * (1 + u[1])
+            du[2] = -p[2] * u[1] * (1 + u[1])
+            return nothing
+        end
+        function scalar_noise(u, p, t)
+            v = p[2] * u[1] * (1 + u[1])
+            return [v, -v]
+        end
+
+        u0 = [-0.1, 0.0]
+        tspan = (0.0, 1.0)
+        p = [1.9, 0.1]
+
+        Random.seed!(42)
+        prob_iip = SDEProblem(
+            brusselator_f!, scalar_noise!, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_iip = solve(prob_iip, W2Ito1(); dt = 0.1, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_iip)
+        @test all(isfinite, sol_iip.u[end])
+
+        Random.seed!(42)
+        prob_oop = SDEProblem(
+            brusselator_f, scalar_noise, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_oop = solve(prob_oop, W2Ito1(); dt = 0.1, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_oop)
+        @test sol_iip.u[end] ≈ sol_oop.u[end] atol = 1.0e-12
+
+        Random.seed!(42)
+        prob_iip_adapt = SDEProblem(
+            brusselator_f!, scalar_noise!, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_iip_adapt = solve(prob_iip_adapt, W2Ito1(); abstol = 1.0e-2, reltol = 1.0e-2)
+        @test SciMLBase.successful_retcode(sol_iip_adapt)
+        @test all(isfinite, sol_iip_adapt.u[end])
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakConvergence1"

@@ -35,3 +35,17 @@ AutoTsit5(stiff_alg; kwargs...) = AutoAlgSwitch(Tsit5(), stiff_alg; kwargs...)
 # Methods whose `perform_step!` applies the solve-level stage limiter opt into
 # `has_stage_limiter`; see the enforcement test in the OrdinaryDiffEq test suite.
 OrdinaryDiffEqCore.has_stage_limiter(::Tsit5) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:Tsit5}) = SciMLBase.ODEAlgSpec(
+        id = :tsit5,
+        name = "Tsit5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+    )
+end

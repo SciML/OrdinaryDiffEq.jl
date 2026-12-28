@@ -244,6 +244,37 @@ end
     end
 end
 
+@testset "reinit accepts a saveat of any type" begin
+    problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    callback = DiscreteCallback((u, t, integrator) -> t == 0.5, terminate!; save_positions = (false, false))
+    common = (; callback, adaptive = false, dt = 0.25, save_start = false, save_everystep = false)
+    # The solve ends at t = 0.5, which is saved only if the active schedule asks for it.
+    schedules = (0.3, [0.25, 1.0], [0.5, 1.0], (0.25, 1.0), 0.25:0.75:1.0, [0, 1], ())
+    for first_saveat in schedules, second_saveat in schedules
+        integrator = init(problem, Tsit5(); common..., saveat = first_saveat)
+        solve!(integrator)
+        reinit!(integrator; saveat = second_saveat)
+        @test solve!(integrator).t == solve(problem, Tsit5(); common..., saveat = second_saveat).t
+        reinit!(integrator)
+        @test solve!(integrator).t == solve(problem, Tsit5(); common..., saveat = first_saveat).t
+    end
+end
+
+@testset "endpoint save with explicit saveat times" begin
+    problem = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    common = (; adaptive = false, dt = 0.2, saveat = [0.5, 0.55, 1.0])
+
+    integrator = init(problem, Tsit5(); common...)
+    foreach(_ -> step!(integrator), 1:3)
+    SciMLBase.change_t_via_interpolation!(integrator, 0.5, Val{true})
+    @test solve!(integrator).t == [0.5, 0.55, 1.0]
+
+    # `save_on = false` overrides `saveat`, also where the solve stops.
+    callback = DiscreteCallback((u, t, integrator) -> t == 0.5, terminate!; save_positions = (false, false))
+    sol = solve(problem, Tsit5(); common..., callback, tstops = [0.5], save_on = false, save_start = true)
+    @test sol.t == [0.0]
+end
+
 @testset "reinit replacement saveat governs early-termination endpoint" begin
     for direction in (1.0, -1.0)
         callback = DiscreteCallback(
