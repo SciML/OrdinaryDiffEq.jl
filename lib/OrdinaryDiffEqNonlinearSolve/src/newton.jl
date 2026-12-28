@@ -1054,26 +1054,29 @@ end
         if failed && _retry_krylov_breakdown!(nlcache)
             failed = inner_solve_failed(nlcache)
         end
-        if !failed && _krylov_inconsistent(nlcache, nsolve_before) &&
-                !_krylov_tiny_w_roundoff(
+        krylov_certified = false
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+            _krylov_tiny_w_roundoff(
                 nlsolver, integrator, ustep, γΔt; allow_success = true
-            )
-            return convert(eltype(z), Inf)
+            ) || return convert(eltype(z), Inf)
+            krylov_certified = true
         end
         if failed
             sync_inner_residual!(nlcache)
-            if stage_unsolved(nlcache, γΔt) &&
-                    !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(z), Inf)
+            if stage_unsolved(nlcache, γΔt)
+                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
+                    nlcache.retcode === ReturnCode.Singular &&
+                        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                    return convert(eltype(z), Inf)
+                end
+                krylov_certified = true
             end
         end
         active_u = get_u(nlcache)
         ndisp = maxabs(z .- active_u)
-        cache.stalled = stalled_inner_step(
-            nlsolver, integrator, ustep, ndisp, maxabs(z), cache.fnorm_prev, γΔt
-        )
+        cache.stalled = krylov_certified ? false : stalled_inner_step(
+                nlsolver, integrator, ustep, ndisp, maxabs(z), cache.fnorm_prev, γΔt
+            )
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
@@ -1109,6 +1112,7 @@ end
     nlcache = nlsolver.cache.cache
     innersol = nothing
     γΔt = nothing
+    krylov_certified = false
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
         # time: `solve!` runs the complete inner solve and its returned solution is the only
@@ -1172,6 +1176,7 @@ end
                 )
                 return convert(eltype(atmp), Inf)
             end
+            krylov_certified = true
         end
         if failed
             sync_inner_residual!(nlcache)
@@ -1187,6 +1192,7 @@ end
                         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
                     return convert(eltype(atmp), Inf)
                 end
+                krylov_certified = true
             end
         end
     end
@@ -1244,10 +1250,10 @@ end
         @.. broadcast = false atmp = z - ztmp
         ndisp = maxabs(atmp)
         if !(nlcache isa NonlinearSolveNoInitCache)
-            cache.stalled = stalled_inner_step(
-                nlsolver, integrator, ustep, ndisp, maxabs(z),
-                cache.fnorm_prev, something(γΔt)
-            )
+            cache.stalled = krylov_certified ? false : stalled_inner_step(
+                    nlsolver, integrator, ustep, ndisp, maxabs(z),
+                    cache.fnorm_prev, something(γΔt)
+                )
         end
         calculate_residuals!(
             atmp, atmp, uprev, ustep, opts.abstol, opts.reltol,
