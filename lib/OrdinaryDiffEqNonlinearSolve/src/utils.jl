@@ -1423,20 +1423,22 @@ function build_nlsolver(
                 NonlinearFunction{false, SciMLBase.FullSpecialize}(nlf),
                 copy(ztmp), nlp_params
             )
-            # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; skip inner
-            # `init` until the first real stage so a declared rectangular sparsity pattern does
-            # not clash with the square placeholder and `f` is not called during `init`.
+            # A non-fixed-shape DAE residual (e.g. `Vector`) may be rectangular; still run
+            # inner `init` at `t = 0` so local sparsity tracers observe the initial point, and
+            # defer to stage 1 only if a declared rectangular pattern clashes with the square
+            # placeholder or if `init` did not trace the residual.
             dae_ph = isdae && _use_init_placeholder(ztmp) ?
                 oop_dae_placeholder(tmp, α, tstep, invγdt, p, uprev, f, ztmp) : nothing
-            dae_needs_rebuild = dae_ph !== nothing && !(dae_ph isa Union{Number, StaticArray})
+            may_be_rect_dae = dae_ph !== nothing && !(dae_ph isa Union{Number, StaticArray})
             conditioning = conditioning_kwargs(precondition, postcondition)
-            cache, init_traced = if dae_needs_rebuild
-                nothing, false
-            else
+            cache, init_traced = try
                 _init_stage_solver_tracked(
                     prob, inner_alg, uTolType, verbose.nonlinear_verbosity, conditioning
                 )
+            catch e
+                may_be_rect_dae && e isa DimensionMismatch ? (nothing, false) : rethrow()
             end
+            dae_needs_rebuild = cache === nothing || (may_be_rect_dae && !init_traced)
             W_ref = nothing
             if cache isa NonlinearSolveNoInitCache && !isdae && f.nlstep_data === nothing &&
                     precondition === nothing && W isa StaticWOperator

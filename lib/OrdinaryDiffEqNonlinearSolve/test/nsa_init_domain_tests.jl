@@ -552,3 +552,46 @@ end
     @test sol.retcode == SciMLBase.ReturnCode.Success
     @test sol.stats.naccept < 80
 end
+
+@testset "Size-selected inner algorithm survives resize!" begin
+    struct _SizeSelectedNewton <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm end
+    function SciMLBase.__init(p::NonlinearProblem, ::_SizeSelectedNewton; kw...)
+        return init(p, length(p.u0) == 1 ? NewtonRaphson() : TrustRegion(); kw...)
+    end
+    decay!(du, u, p, t) = (du .= -u; nothing)
+    grow!(i) = (resize!(i, 2); i.u[2] = 1.0; nothing)
+    cb = DiscreteCallback((u, t, i) -> t == 0.125, grow!)
+    prob = ODEProblem(decay!, [1.0], (0.0, 0.25))
+    sol = solve(
+        prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(_SizeSelectedNewton()));
+        dt = 0.125, adaptive = false, tstops = [0.125], callback = cb
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.t[end] == 0.25
+    @test sol.u[end] ≈ [0.7901234567901234, 0.8888888888888888]
+end
+
+@testset "OOP DAE local sparsity tracing observes t = 0" begin
+    struct _DetectedDAENewton{D, A} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        detector::D
+        ad::A
+    end
+    function SciMLBase.__init(p::NonlinearProblem, a::_DetectedDAENewton; kw...)
+        f = NonlinearFunction{false}(p.f.f; sparsity = a.detector)
+        return init(NonlinearProblem(f, p.u0, p.p), NewtonRaphson(autodiff = a.ad); kw...)
+    end
+    r(du, u, p, t) = du + u + 80 * (t - 0.125) * [u[2], -u[1]]
+    prob = DAEProblem{false}(
+        r, [-1.0, -10.0], [1.0, 0.0], (0.0, 0.25); differential_vars = [true, true]
+    )
+    for ad in (ADTypes.AutoForwardDiff(), ADTypes.AutoFiniteDiff())
+        inner = _DetectedDAENewton(TracerLocalSparsityDetector(), ad)
+        sol = solve(
+            prob, DImplicitEuler(nlsolve = NonlinearSolveAlg(inner));
+            dt = 0.125, adaptive = false, initializealg = SciMLBase.NoInit()
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 0.25
+        @test sol.u[end] ≈ [0.35359116022099446, 0.3928790669122161]
+    end
+end

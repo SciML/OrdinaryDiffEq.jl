@@ -283,10 +283,19 @@ function rebuild_stage_solver!(cache, integrator, z, nlp_params)
         cache.prob, cache.inner_alg, real(eltype(cache.prob.u0)),
         integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
     )
-    # An out-of-place `f` can return a different array type than the state (and placeholder).
+    # An out-of-place `f` can return a different array type than the state (and placeholder),
+    # while after `resize!` a size-dependent `inner_alg` may select a different cache type
+    # than the concrete field; match the existing `cache.cache.alg` on size change.
     if new_cache isa fieldtype(typeof(cache), :cache)
         cache.cache = new_cache
         # The estimator solves with the linear solver of the inner cache.
+        cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
+    elseif cache.cache !== nothing && length(get_u(cache.cache)) != length(z) &&
+            hasproperty(cache.cache, :alg)
+        cache.cache = init_stage_solver(
+            cache.prob, cache.cache.alg, real(eltype(cache.prob.u0)),
+            integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
+        )
         cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
     else
         _reinit_stage!(integrator, cache, cache.prob.u0, cache.prob.p)
