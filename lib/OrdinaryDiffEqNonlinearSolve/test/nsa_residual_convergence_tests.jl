@@ -393,19 +393,21 @@ end
     n = 128
     f = ODEFunction(equilibrium!; jac = jac!, jac_prototype = spdiagm(0 => -ones(n)))
     prob = ODEProblem(f, ones(n), (0.0, 1.0))
-    task = Task() do
-        integrator = init(
-            prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(; linsolve = KLUFactorization())));
-            dt = 0.01, adaptive = false, save_everystep = false
-        )
-        for _ in 1:3
-            step!(integrator)
+    for tol in (1.0e-6, fill(1.0e-6, n))
+        task = Task() do
+            integrator = init(
+                prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(; linsolve = KLUFactorization())));
+                dt = 0.01, adaptive = false, save_everystep = false, abstol = tol, reltol = tol
+            )
+            for _ in 1:3
+                step!(integrator)
+            end
+            bytes = @allocated step!(integrator)
+            return bytes, copy(integrator.u)
         end
-        bytes = @allocated step!(integrator)
-        return bytes, copy(integrator.u)
+        schedule(task)
+        bytes, u = fetch(task)
+        @test bytes == 0
+        @test u == ones(n)
     end
-    schedule(task)
-    bytes, u = fetch(task)
-    @test bytes == 0
-    @test u == ones(n)
 end
