@@ -4,6 +4,7 @@ using CUDA, CUDA.CUSPARSE
 using CUDSS
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
 using OrdinaryDiffEqBDF: FBDF
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NewtonRaphson
 using LinearSolve: LUFactorization, KrylovJL_GMRES
 using SciMLBase: successful_retcode
 using OrdinaryDiffEqDifferentiation: jacobian2W!, _use_allocating_sparse_W_path
@@ -66,6 +67,7 @@ reference = solve(
             ("LU", Rosenbrock23(linsolve = LUFactorization())),
             ("GMRES", Rosenbrock23(linsolve = KrylovJL_GMRES(), concrete_jac = true)),
             ("FBDF", FBDF(linsolve = KrylovJL_GMRES(), concrete_jac = true)),
+            ("NonlinearSolveAlg", FBDF(nlsolve = NonlinearSolveAlg(NewtonRaphson()))),
         )
 
         @testset "$name" for (name, alg) in algs

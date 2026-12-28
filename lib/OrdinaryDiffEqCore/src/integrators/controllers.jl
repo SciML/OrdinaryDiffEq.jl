@@ -263,10 +263,13 @@ end
 
 @inline function step_reject_controller!(integrator, alg)
     step_reject_controller!(integrator, integrator.controller_cache, alg)
+    # restart the Newton contraction-rate estimate after a rejected step
     cache = integrator.cache
-    if hasfield(typeof(cache), :nlsolve)
-        nlsolve = cache.nlsolve
-        nlsolve.prev_θ = one(nlsolve.prev_θ)
+    if hasfield(typeof(cache), :nlsolver)
+        nlsolver = cache.nlsolver
+        if hasfield(typeof(nlsolver), :prev_θ)
+            nlsolver.prev_θ = one(nlsolver.prev_θ)
+        end
     end
     return nothing
 end

@@ -1184,3 +1184,18 @@ end
     end
     @test clock.slots == (save_discretes ? [(nothing, 1.0, 7.0, false), (nothing, 1.125, 7.0, false)] : [])
 end
+
+@testset "Rejected restart preserves failed-step state" begin
+    iprob = NonlinearProblem((u, p) -> 0.0, nothing)
+    data = SciMLBase.OverrideInitData(iprob, nothing, nothing, (vp, sol) -> [1.0])
+    for initialization_data in (nothing, data)
+        clock = (p, span) -> iszero(first(span)) ? Float64[] : nothing
+        prob = save_discretes_test_prob(; clock, initialization_data)
+        integ = init(prob, Tsit5())
+        solve!(integ)
+        integ.force_stepfail = true
+        integ.last_stepfail = true
+        @test_throws ArgumentError reinit!(integ, [2.0]; t0 = 1.0, tf = 1.5)
+        @test (integ.force_stepfail, integ.last_stepfail) == (true, true)
+    end
+end
