@@ -299,8 +299,7 @@ function DAEJacobianDuWrapper(f, p, u_fixed, t)
 end
 
 function (m::DAEJacobianDuWrapper)(out, w)
-    cj = _cj_for_state(m.cj, w)
-    du = isone(cj) ? w : cj .* w
+    du = isone(m.cj) ? w : _cj_for_state(m.cj, w) .* w
     return m.f(out, du, _match_eltype(m.u_fixed, du), m.p, m.t)
 end
 
@@ -327,8 +326,7 @@ function DAEJacobianDuDerivativeWrapper(f, p, u_fixed, t)
 end
 
 function (m::DAEJacobianDuDerivativeWrapper)(w)
-    cj = _cj_for_state(m.cj, w)
-    du = isone(cj) ? w : cj .* w
+    du = isone(m.cj) ? w : _cj_for_state(m.cj, w) .* w
     return m.f(du, _match_eltype(m.u_fixed, du), m.p, m.t)
 end
 
@@ -342,7 +340,7 @@ SciMLBase.has_Wfact_t(::DAEJacobianUWrapper) = false
 SciMLBase.has_Wfact_t(::DAEJacobianDuWrapper) = false
 
 # Cache structs bundling DAE-specific separated Jacobian state
-struct DAEJacobiansCache{JduType, ufuType, ufduType, jcuType, jcduType, algType}
+struct DAEJacobiansCache{JduType, ufuType, ufduType, jcuType, jcduType, algType, CjType}
     J_du::JduType
     uf_u::ufuType
     uf_du::ufduType
@@ -350,12 +348,20 @@ struct DAEJacobiansCache{JduType, ufuType, ufduType, jcuType, jcduType, algType}
     jac_config_du::jcduType
     # The algorithm that supplies the backend
     jac_alg::algType
+    J_cj::CjType
+end
+function DAEJacobiansCache(J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg)
+    return DAEJacobiansCache(J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg, 0.0)
 end
 
-struct DAEJacobiansConstantCache{JduType, ufuType, ufduType}
+struct DAEJacobiansConstantCache{JduType, ufuType, ufduType, CjType}
     J_du::JduType
     uf_u::ufuType
     uf_du::ufduType
+    J_cj::CjType
+end
+function DAEJacobiansConstantCache(J_du, uf_u, uf_du)
+    return DAEJacobiansConstantCache(J_du, uf_u, uf_du, 0.0)
 end
 
 # `J_u` and `J_du` are stored in `J`'s sparsity pattern (the union of dF/du and dF/d(du)),
@@ -955,7 +961,7 @@ function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz
     J_du = zero_stored!(similar(J))
     if islinear(f) || SciMLBase.has_jac(f) ||
             (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
-        return DAEJacobiansCache(J_du, nothing, nothing, nothing, nothing, nothing)
+        return DAEJacobiansCache(J_du, nothing, nothing, nothing, nothing, nothing, zero(one(inv(oneunit(t)))))
     end
     uf_u = DAEJacobianUWrapper(f, p, zero(uprev), t)
     uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
@@ -972,17 +978,17 @@ function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz
     jac_config_u = build_jac_config(dae_jac_alg, nf, uf_u, du1, uprev, u, ztmp, dz)
     jac_config_du = build_jac_config(dae_jac_alg, nf, uf_du, du1, uprev, u, ztmp, dz)
     return DAEJacobiansCache(
-        J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg
+        J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg, zero(one(inv(oneunit(t))))
     )
 end
 
 function build_dae_jacobians(f, p, t, J, uprev)
     if SciMLBase.has_jac(f) || (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
-        return DAEJacobiansConstantCache(copy(J), nothing, nothing)
+        return DAEJacobiansConstantCache(copy(J), nothing, nothing, zero(one(inv(oneunit(t)))))
     end
     uf_u = DAEJacobianUDerivativeWrapper(f, p, zero(uprev), t)
     uf_du = DAEJacobianDuDerivativeWrapper(f, p, copy(uprev), t)
-    return DAEJacobiansConstantCache(copy(J), uf_u, uf_du)
+    return DAEJacobiansConstantCache(copy(J), uf_u, uf_du, zero(one(inv(oneunit(t)))))
 end
 
 function build_nlsolver(
@@ -1334,6 +1340,10 @@ function build_nlsolver(
         invγdt = inv(oneunit(t) * one(uTolType))
 
         J, W = build_J_W(alg, u, uprev, p, t, dt, f, nothing, uEltypeNoUnits, Val(false))
+        if isdae && (SciMLBase.has_jac(f) || (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))) &&
+                f.jac_prototype === nothing && ArrayInterface.isstructured(J)
+            J = collect(J)
+        end
         dae_jacobians = isdae ? build_dae_jacobians(f, p, t, J, uprev) : nothing
         if nlalg isa NonlinearSolveAlg
             check_conditioning_supported(nlalg, f, isdae)
@@ -1372,8 +1382,8 @@ function build_nlsolver(
                 else
                     J - f.mass_matrix * inv(oneunit(_dtgamma_prototype(t, dt, uEltypeNoUnits)))
                 end
-                if !isdae && SciMLBase.has_jac(f) && f.jac_prototype === nothing &&
-                        ArrayInterface.isstructured(W_mat)
+                if (SciMLBase.has_jac(f) || (isdae && SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))) &&
+                        f.jac_prototype === nothing && ArrayInterface.isstructured(W_mat)
                     W_mat = collect(W_mat)
                 end
                 one_u = one(uEltypeNoUnits)

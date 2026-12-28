@@ -305,3 +305,51 @@ end
         @test all(isfinite, integ_rs.u)
     end
 end
+@testset "DAE W reuse stage scale, analytic cancellation, and widening" begin
+    # 1. Rapidly varying residual scale and finite divergence on fixed-step DImplicitEuler
+    f_scale!(r, du, u, p, t) = (r .= exp(-300t) .* (du .+ u); nothing)
+    sol_scale = solve(
+        DAEProblem(f_scale!, [-1.0], [1.0], (0.0, 0.1)),
+        DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 0.1, adaptive = false
+    )
+    @test sol_scale.retcode == ReturnCode.Success
+    @test sol_scale.u[end] ≈ [10 / 11] rtol = 1.0e-6
+
+    f_fdiv!(r, du, u, p, t) = (r .= du .+ 3t .* u; nothing)
+    sol_fdiv = solve(
+        DAEProblem(f_fdiv!, [0.0], [1.0], (0.0, 1.0)),
+        DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 1.0, adaptive = false
+    )
+    @test sol_fdiv.retcode == ReturnCode.Success
+    @test sol_fdiv.u[end] ≈ [0.25] rtol = 1.0e-6
+
+    # 2. Combined analytic Jacobian at cj = 2 with 2^55 cancellation
+    f_can!(r, du, u, p, t) = (r .= 2.0^55 .* (du .- 2 .* u) .+ u .- 2t; nothing)
+    jac_can!(J, du, u, p, cj, t) = (J[1, 1] = 2.0^55 * (cj - 2) + 1; nothing)
+    sol_can_iip = solve(
+        DAEProblem(DAEFunction(f_can!; jac = jac_can!), [0.0], [0.0], (0.0, 0.5)),
+        DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 0.5, adaptive = false
+    )
+    @test sol_can_iip.retcode == ReturnCode.Success
+    @test sol_can_iip.u[end] ≈ [1.0] rtol = 1.0e-6
+
+    f_can(du, u, p, t) = 2.0^55 .* (du .- 2 .* u) .+ u .- 2t
+    jac_can(du, u, p, cj, t) = reshape([2.0^55 * (cj - 2) + 1], 1, 1)
+    sol_can_oop = solve(
+        DAEProblem(DAEFunction{false}(f_can; jac = jac_can), [0.0], [0.0], (0.0, 0.5)),
+        DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 0.5, adaptive = false
+    )
+    @test sol_can_oop.retcode == ReturnCode.Success
+    @test sol_can_oop.u[end] ≈ [1.0] rtol = 1.0e-6
+
+    # 3. OOP analytic Jacobian widening from Diagonal at t = 0 to dense Matrix at t > 0
+    f_wide(du, u, p, t) = [du[1] + u[1] - t * u[2], du[2] + 2u[2]]
+    jac_wide(du, u, p, cj, t) =
+        iszero(t) ? Diagonal([cj + 1, cj + 2]) : [cj + 1 -t; 0 cj + 2]
+    sol_wide = solve(
+        DAEProblem(DAEFunction(f_wide; jac = jac_wide), [-1.0, -2.0], [1.0, 1.0], (0.0, 0.2)),
+        DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 0.1, adaptive = false
+    )
+    @test sol_wide.retcode == ReturnCode.Success
+    @test sol_wide.u[end] ≈ [0.8459595959595959, 0.6944444444444444] rtol = 1.0e-6
+end

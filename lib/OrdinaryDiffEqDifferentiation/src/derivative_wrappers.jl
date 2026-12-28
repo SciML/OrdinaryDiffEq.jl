@@ -487,7 +487,8 @@ function resize_dae_jacobians!(
             dae_jac.jac_config_du, dae_jac.uf_du, cache.du1, integrator.u, autodiff_alg, integrator
         )
         cache.dae_jacobians = typeof(dae_jac)(
-            dae_jac.J_du, dae_jac.uf_u, dae_jac.uf_du, new_jcu, new_jcdu, dae_jac.jac_alg
+            dae_jac.J_du, dae_jac.uf_u, dae_jac.uf_du, new_jcu, new_jcdu, dae_jac.jac_alg,
+            dae_jac.J_cj,
         )
     end
     return nothing

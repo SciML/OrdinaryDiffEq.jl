@@ -938,7 +938,7 @@ function update_W!(
         end
         W_γdt = dae_cj(nlsolver, integrator)
         if new_W
-            W_mat = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt)
+            W_mat = dae_jacobian2W(nlcache.J, nlcache.dae_jacobians.J_du, W_γdt - nlcache.dae_jacobians.J_cj)
             _set_oop_W!(nlcache.W, W_mat)
         end
     elseif new_W

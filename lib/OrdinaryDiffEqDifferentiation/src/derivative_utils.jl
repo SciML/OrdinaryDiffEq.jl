@@ -467,7 +467,8 @@ For user-provided Jacobians, extracts via f.jac(cj=0) and f.jac(cj=1).
 For AD/FD, uses separate wrapper functions.
 """
 function calc_J_dae!(J_u, J_du, integrator, cache)
-    return _calc_J_dae!(_current_alg(cache, integrator), integrator, J_u, J_du, cache)::Nothing
+    _calc_J_dae!(_current_alg(cache, integrator), integrator, J_u, J_du, cache)
+    return nothing
 end
 
 function _calc_J_dae!(
@@ -478,29 +479,31 @@ function _calc_J_dae!(
     (; f, p) = integrator
     cj_eval = iszero(cj) ? one(cj) : cj
 
+    J_cj = zero(cj_eval)
     if SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f)
         # User provides separated Jacobians directly
         f.jac_u(J_u, duprev, uprev, p, t)
         f.jac_du(J_du, duprev, uprev, p, t)
     elseif SciMLBase.has_jac(f)
-        # Extract from combined Jacobian at cj = 0 and cj = cj_eval so large cj stays accurate
+        # Keep the combined Jacobian at cj_eval in J_u so W = J_u + (cj - J_cj) * J_du
+        # preserves accuracy when cj matches cj_eval even under cancellation.
         cj_zero = zero(cj_eval)
 
         if !isnothing(integrator.f.jac_prototype) &&
                 is_sparse_csc(integrator.f.jac_prototype)
             prepare_sparse_jac!(J_u, integrator.f.jac_prototype)
-            f.jac(J_u, duprev, uprev, p, cj_zero, t)
+            f.jac(J_u, duprev, uprev, p, cj_eval, t)
 
             prepare_sparse_jac!(J_du, integrator.f.jac_prototype)
-            f.jac(J_du, duprev, uprev, p, cj_eval, t)
+            f.jac(J_du, duprev, uprev, p, cj_zero, t)
         else
-            f.jac(J_u, duprev, uprev, p, cj_zero, t)
-            f.jac(J_du, duprev, uprev, p, cj_eval, t)
+            f.jac(J_u, duprev, uprev, p, cj_eval, t)
+            f.jac(J_du, duprev, uprev, p, cj_zero, t)
         end
-        # J_du holds the combined Jacobian at cj_eval. Subtract J_u with the same
-        # assembly path so matching sparse layouts keep their stored positions.
-        dae_jacobian2W!(J_du, J_du, J_u, -one(eltype(J_u)))
+        LinearAlgebra.rmul!(J_du, -one(eltype(J_du)))
+        dae_jacobian2W!(J_du, J_du, J_u, one(eltype(J_u)))
         isone(cj_eval) || LinearAlgebra.rmul!(J_du, inv(cj_eval))
+        J_cj = cj_eval
     else
         dae_jac = cache.dae_jacobians
         (; uf_u, uf_du, jac_config_u, jac_config_du) = dae_jac
@@ -528,11 +531,13 @@ function _calc_J_dae!(
     end
 
     integrator.stats.njacs += 1
-    return nothing
+    return J_cj
 end
 
 @inline function _cj_for_state(cj, x)
-    return cj isa AbstractFloat ? oftype(float(real(constvalue(one(eltype(x))))), cj) : cj
+    cj isa AbstractFloat || return cj
+    T = typeof(real(constvalue(one(eltype(x)))))
+    return T <: AbstractFloat ? oftype(one(T), cj) : cj
 end
 
 """
@@ -548,16 +553,18 @@ function calc_J_dae(
     (; f, p) = integrator
     cj_eval = iszero(cj) ? one(cj) : cj
 
+    J_cj = zero(cj_eval)
     if SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f)
         # User provides separated Jacobians directly
         J_u = f.jac_u(duprev, uprev, p, t)
         J_du = f.jac_du(duprev, uprev, p, t)
     elseif SciMLBase.has_jac(f)
-        # Extract from combined Jacobian at cj = 0 and cj = cj_eval so large cj stays accurate
+        # Keep J_combined at cj_eval so W = J_u + (cj - J_cj) * J_du stays exact at cj = cj_eval.
         cj_zero = zero(cj_eval)
-        J_u = f.jac(duprev, uprev, p, cj_zero, t)
-        J_combined = f.jac(duprev, uprev, p, cj_eval, t)
-        J_du = isone(cj_eval) ? (J_combined - J_u) : (J_combined - J_u) / cj_eval
+        J_zero = f.jac(duprev, uprev, p, cj_zero, t)
+        J_u = f.jac(duprev, uprev, p, cj_eval, t)
+        J_du = isone(cj_eval) ? (J_u - J_zero) : (J_u - J_zero) / cj_eval
+        J_cj = cj_eval
     else
         dae_jac = cache.dae_jacobians
         uf_du = dae_jac.uf_du
@@ -570,7 +577,7 @@ function calc_J_dae(
     end
 
     integrator.stats.njacs += 1
-    return J_u, J_du
+    return J_u, J_du, J_cj
 end
 
 """
@@ -946,7 +953,9 @@ function dae_jacobian2W!(
     )::Nothing
     @boundscheck axes(W) == axes(J_u) == axes(J_du) ||
         throw(DimensionMismatch("W, J_u, J_du must have matching axes"))
-    if _use_allocating_sparse_W_path(W)
+    if iszero(cj)
+        copyto!(W, J_u)
+    elseif _use_allocating_sparse_W_path(W)
         # Sparse GPU arrays (e.g. CuSparseMatrixCSC/CSR) don't support
         # broadcasting into W. Same path as jacobian2W!: allocate then copyto!.
         copyto!(W, J_u + convert(eltype(W), cj) * J_du)
@@ -961,8 +970,12 @@ function dae_jacobian2W!(
     )::Nothing
     @boundscheck axes(W) == axes(J_u) == axes(J_du) ||
         throw(DimensionMismatch("W, J_u, J_du must have matching axes"))
-    @inbounds @simd ivdep for i in eachindex(W)
-        W[i] = muladd(cj, J_du[i], J_u[i])
+    if iszero(cj)
+        copyto!(W, J_u)
+    else
+        @inbounds @simd ivdep for i in eachindex(W)
+            W[i] = muladd(cj, J_du[i], J_u[i])
+        end
     end
     return nothing
 end
@@ -970,6 +983,7 @@ end
 function dae_jacobian2W(
         J_u::AbstractMatrix, J_du::AbstractMatrix, cj::Number
     )
+    iszero(cj) && return J_u
     if _use_allocating_sparse_W_path(J_u)
         return J_u + convert(eltype(J_u), cj) * J_du
     end
@@ -1021,12 +1035,14 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         )
     end
     lcache = nlsolver === nothing ? cache : nlsolver.cache
+    isdae = integrator.alg isa DAEAlgorithm
     next_step = is_always_new(nlsolver) || newJW === Val(:stage)
     t_stage = _stage_jac_time(integrator, lcache, next_step)
-    t, uprev = _jac_eval_point(integrator, next_step, t_stage)
+    t_jac_t, uprev = _jac_eval_point(integrator, next_step, t_stage)
+    t = isdae && !next_step && _uses_stage_jac_time(lcache) ?
+        integrator.t + nlsolver.c * integrator.dt : t_jac_t
 
     (; J) = lcache
-    isdae = integrator.alg isa DAEAlgorithm
     mass_matrix = nothing
     if !isdae
         mass_matrix = integrator.f.mass_matrix
@@ -1066,7 +1082,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         end
     end
     if new_jac && isnewton(lcache)
-        lcache.J_t = t
+        lcache.J_t = t_jac_t
         if isdae
             invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
             # The combined wrapper only serves `resize!`, which colors a sparse `J` with it.
@@ -1100,9 +1116,13 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     # calculate W
     if isdae && W isa WOperator && _uses_split_W(alg, f)
-        J_du = lcache.dae_jacobians.J_du
-        new_jac && _calc_J_dae!(alg, integrator, J, J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
-        new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
+        dae_jac = lcache.dae_jacobians
+        J_du = dae_jac.J_du
+        if new_jac
+            J_cj = _calc_J_dae!(alg, integrator, J, J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
+            lcache.dae_jacobians = dae_jac = SciMLBase.@set dae_jac.J_cj = J_cj
+        end
+        new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator) - dae_jac.J_cj, new_jac, f.jac_prototype)
     elseif W isa WOperator
         if isnewton(nlsolver)
             # we will call `update_coefficients!` for u/p/t in NLNewton;
@@ -1137,11 +1157,12 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             dae_jac = isnewton(lcache) ? lcache.dae_jacobians : nothing
             if dae_jac !== nothing
                 if new_jac
-                    _calc_J_dae!(alg, integrator, J, dae_jac.J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
+                    J_cj = _calc_J_dae!(alg, integrator, J, dae_jac.J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
+                    lcache.dae_jacobians = dae_jac = SciMLBase.@set dae_jac.J_cj = J_cj
                 end
                 if new_W
                     cj = dae_cj(nlsolver, integrator)
-                    dae_jacobian2W!(W, J, dae_jac.J_du, cj)
+                    dae_jacobian2W!(W, J, dae_jac.J_du, cj - dae_jac.J_cj)
                 end
             else
                 # Fallback: no separated Jacobians available
@@ -1224,29 +1245,11 @@ end
     else
         integrator.stats.nw += 1
         if isdae && cache.dae_jacobians !== nothing
+            update_dae_jacobians!(nlsolver, integrator, nothing, next_step)
             dae_jac = cache.dae_jacobians
             cj = dae_cj(nlsolver, integrator)
-            cj_eval = iszero(cj) ? one(cj) : cj
-            invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
-            du_eval = next_step ? @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
-                integrator.duprev
-            if dae_jac.uf_u !== nothing
-                dae_jac.uf_u.du_fixed = next_step ? du_eval : @.(nlsolver.tmp * invγdt)
-                dae_jac.uf_u.p = p
-                dae_jac.uf_u.t = t
-            end
-            if dae_jac.uf_du !== nothing
-                dae_jac.uf_du.u_fixed = uprev
-                dae_jac.uf_du.p = p
-                dae_jac.uf_du.t = t
-                hasproperty(dae_jac.uf_du, :cj) && (dae_jac.uf_du.cj = cj_eval)
-            end
-            J_u, J_du = calc_J_dae(integrator, cache, nothing, t, uprev, du_eval, cj_eval)
-            cache.J = J_u
-            dae_jac = typeof(dae_jac)(J_du, dae_jac.uf_u, dae_jac.uf_du)
-            cache.dae_jacobians = dae_jac
-            W = dae_jacobian2W(J_u, J_du, cj)
-            J = J_u
+            W = dae_jacobian2W(cache.J, dae_jac.J_du, cj - dae_jac.J_cj)
+            J = cache.J
         elseif isdae
             J = islin ? isode ? f.f : f.f1.f : _call_calc_J(integrator, cache, next_step, t_stage)
             W = J
@@ -1387,7 +1390,9 @@ function update_dae_jacobians!(
     lcache = nlsolver.cache
     lcache.dae_jacobians === nothing && return nothing
     t_stage = _stage_jac_time(integrator, lcache, stage_eval)
-    t_eval, u_eval = _jac_eval_point(integrator, stage_eval, t_stage)
+    t_jac_t, u_eval = _jac_eval_point(integrator, stage_eval, t_stage)
+    t_eval = !stage_eval && _uses_stage_jac_time(lcache) ?
+        integrator.t + nlsolver.c * integrator.dt : t_jac_t
     invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
     cj = dae_cj(nlsolver, integrator)
     cj_eval = iszero(cj) ? one(cj) : cj
@@ -1403,10 +1408,10 @@ function update_dae_jacobians!(
         uf_du.t = t_eval
         hasproperty(uf_du, :cj) && (uf_du.cj = cj_eval)
     end
-    lcache.J, J_du = calc_J_dae(
+    lcache.J, J_du, J_cj = calc_J_dae(
         integrator, lcache, autodiff, t_eval, u_eval, du_eval, cj_eval
     )
-    lcache.dae_jacobians = typeof(lcache.dae_jacobians)(J_du, uf_u, uf_du)
+    lcache.dae_jacobians = typeof(lcache.dae_jacobians)(J_du, uf_u, uf_du, J_cj)
     return nothing
 end
 
@@ -1460,12 +1465,13 @@ function update_W!(
                 dae_jac = lcache.dae_jacobians
                 if dae_jac !== nothing
                     cj = dae_cj(nlsolver, integrator)
+                    Δcj = cj - dae_jac.J_cj
                     if lcache.W isa StaticWOperator
                         W = StaticWOperator(
-                            dae_jacobian2W(lcache.J, dae_jac.J_du, cj)
+                            dae_jacobian2W(lcache.J, dae_jac.J_du, Δcj)
                         )
                     else
-                        W = dae_jacobian2W(lcache.J, dae_jac.J_du, cj)
+                        W = dae_jacobian2W(lcache.J, dae_jac.J_du, Δcj)
                         if !isa(W, Number)
                             W = DiffEqBase.default_factorize(W)
                         end

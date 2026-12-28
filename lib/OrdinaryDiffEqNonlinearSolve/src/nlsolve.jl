@@ -284,7 +284,8 @@ function nlsolve!(
         ) || _uninformative_step(nlsolver) || !isfinite(ndz)
         can_stage_retry = !always_new && nlsolver.alg isa NonlinearSolveAlg &&
             integrator.alg isa DAEAlgorithm && nlsolver.cache.tstep != integrator.t &&
-            isJcurrent(nlsolver, integrator) && !stage_retried && singular_or_stalled
+            isJcurrent(nlsolver, integrator) && !stage_retried &&
+            (singular_or_stalled || !integrator.opts.adaptive)
         if stale_retry || can_stage_retry
             @SciMLMessage(
                 lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",
