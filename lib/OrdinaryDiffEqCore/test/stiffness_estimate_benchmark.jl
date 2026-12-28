@@ -5,7 +5,10 @@ using Statistics: median
 
 BLAS.set_num_threads(1)
 
-decay!(du, u, p, t) = (du .= -u; nothing)
+function decay!(du, u, p, t)
+    @. du = -u
+    return nothing
+end
 
 function advance!(integrator, steps)
     for _ in 1:steps

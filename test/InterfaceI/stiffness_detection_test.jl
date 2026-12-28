@@ -200,13 +200,13 @@ end
     heun = OrdinaryDiffEqCore.AutoAlgSwitch(
         ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Heun()), stiff; maxstiffstep = 2
     )
-    for f in (forced_decay!, forced_decay)
-        prob = ODEProblem(f, [1.0e8, 0.0], (0.0, tfinal), rate)
+    for f in (forced_decay!, forced_decay), magnitude in (1.0, 1.0e8)
+        prob = ODEProblem(f, [magnitude, 0.0], (0.0, tfinal), rate)
         sol = solve(prob, heun; dt = 1.0e-5, maxiters = 1000, abstol = 1.0e-4, reltol = 1.0e-4)
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == tfinal
         @test 2 in sol.alg_choice
-        @test sol.u[end][1] ≈ 1.0e8 * exp(-tfinal) rtol = 2.0e-4
+        @test sol.u[end][1] ≈ magnitude * exp(-tfinal) rtol = 2.0e-4
         @test sol.u[end][2] ≈ expected_fast atol = 8.0e-4
     end
 end

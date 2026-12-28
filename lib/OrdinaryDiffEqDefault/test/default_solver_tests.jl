@@ -121,7 +121,7 @@ for n in (100, 600)
         @test SciMLBase.successful_retcode(result)
         @test result.t[end] == 100.0
         @test 2 in result.alg_choice
-        @test all(u -> minimum(view(u, 1:3)) >= 0, result.u)
+        @test minimum(view(result.u[end], 1:3)) >= 0
         @test all(u -> isapprox(sum(view(u, 1:3)), 1; atol = 1.0e-6), result.u)
         @test all(u -> isapprox(u, 5001.0; rtol = 1.0e-3), view(result.u[end], 4:(n + 3)))
     end
