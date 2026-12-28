@@ -498,15 +498,23 @@ function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
         w = calculate_residuals(dz, prev, step, abstol, reltol, norm, t)
         isfinite(dz) & ((abs(dz) <= ϵ * abs(ui)) | (abs(w) <= κ))
     end
-    if u isa Number || ArrayInterface.fast_scalar_indexing(u)
-        values = Base.Broadcast.instantiate(
-            Base.broadcasted(
-                predicate, fu, u, uprev, ustep, opts.abstol, opts.reltol
-            )
-        )
-        return all(identity, values)
+    if u isa Number
+        return predicate(fu, u, uprev, ustep, opts.abstol, opts.reltol)
+    elseif ArrayInterface.fast_scalar_indexing(u)
+        for i in CartesianIndices(axes(u))
+            predicate(
+                fu[i], u[i], uprev[i], ustep[i],
+                residual_tolerance_at(opts.abstol, i), residual_tolerance_at(opts.reltol, i)
+            ) || return false
+        end
+        return true
     end
     return all(predicate.(fu, u, uprev, ustep, opts.abstol, opts.reltol))
+end
+
+@inline residual_tolerance_at(tol::Number, i) = tol
+@inline function residual_tolerance_at(tol, i::CartesianIndex)
+    return tol[CartesianIndex(ntuple(d -> size(tol, d) == 1 ? firstindex(tol, d) : i[d], ndims(tol)))]
 end
 
 function maxabs_axpy(a, x, y)
