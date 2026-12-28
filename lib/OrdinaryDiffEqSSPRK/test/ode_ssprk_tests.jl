@@ -658,7 +658,7 @@ end
         end
         return nothing
     end
-    prob = ODEProblem(rhs!, ArrayPartition([MVector(1.0), MVector(2.0)]), (0.0, 1.0))
+    prob = ODEProblem(rhs!, ArrayPartition([MVector(1.0, 2.0)]), (0.0, 1.0))
 
     h0 = 1 / 32
     for (trigger_step, stored_field, check_field) in ((1, :k3, :k3), (2, :k2, :k2), (3, :k1, :k2))
