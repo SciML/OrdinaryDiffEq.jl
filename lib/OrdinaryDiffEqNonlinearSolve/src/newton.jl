@@ -536,19 +536,76 @@ islinear(::_ScaledLinOp) = true
 isconstant(::_ScaledLinOp) = true
 isconvertible(::_ScaledLinOp) = false
 
+function _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)::Bool
+    perm = nlstep_data.u0perm
+    uprev_sub = @view(integrator.uprev[perm])
+    ustep_sub = @view(ustep[perm])
+    abstol_sub = integrator.opts.abstol isa AbstractArray ?
+        @view(integrator.opts.abstol[perm]) : integrator.opts.abstol
+    reltol_sub = integrator.opts.reltol isa AbstractArray ?
+        @view(integrator.opts.reltol[perm]) : integrator.opts.reltol
+    internalnorm = Ref(integrator.opts.internalnorm)
+    return all(
+        @. isfinite(v) & (
+            abs(
+                calculate_residuals(
+                    v, uprev_sub, ustep_sub, abstol_sub, reltol_sub,
+                    internalnorm, integrator.t
+                )
+            ) <= nlsolver.κ
+        )
+    )
+end
+
+function _krylov_recovery_info(lincache)
+    hasproperty(lincache, :cacheval) || return nothing
+    alg = lincache.alg
+    cv = lincache.cacheval
+    if alg isa LinearSolve.KrylovJL
+        return (
+            remake(alg; warm_start = LinearSolve.WarmStart.None, precs = nothing),
+            cv, lincache.Pl, lincache.Pr,
+        )
+    elseif alg isa LinearSolve.DefaultLinearSolver
+        choice = alg.alg
+        if choice === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES &&
+                hasproperty(cv, :KrylovJL_GMRES)
+            return (
+                LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
+                cv.KrylovJL_GMRES, lincache.Pl, lincache.Pr,
+            )
+        elseif choice === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES_ILU0 &&
+                hasproperty(cv, :KrylovJL_GMRES_ILU0)
+            sub = cv.KrylovJL_GMRES_ILU0
+            sub_cv = hasproperty(sub, :cacheval) ? sub.cacheval : sub
+            Pl = hasproperty(sub, :Pl) ? sub.Pl : lincache.Pl
+            Pr = hasproperty(sub, :Pr) ? sub.Pr : lincache.Pr
+            return (
+                LinearSolve.KrylovJL_GMRES(
+                    gmres_restart = 30, warm_start = LinearSolve.WarmStart.None
+                ),
+                sub_cv, Pl, Pr,
+            )
+        end
+    end
+    return nothing
+end
+
 # `Krylov.gmres!` compares `|R[i,i]|` and `Hbis` against an unscaled `btol = eps(T)^(3//4)`,
-# so a large `γΔt` can shrink `W = J - M/(γΔt)` below `btol` and trigger a spurious
-# `inconsistent` exit on step 1 before Krylov sees the rest of the spectrum. Verify the
-# unchanged iterate only by solving the dimensionless system `(|γΔt| * W) Δu = |γΔt| * b`
-# and accepting when that solve converges cleanly with a componentwise sub-ulp step.
-function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)::Bool
+# so a tiny `W` (large `γΔt` or cancellation) can trigger a spurious `inconsistent` exit
+# before Krylov sees the rest of the spectrum. Verify the unchanged iterate by solving the
+# pivot-scaled system `(inv(|R[1,1]|) * W) Δu = inv(|R[1,1]|) * b` and accepting only when
+# that solve succeeds cleanly (non-inconsistent) with a componentwise negligible step.
+function _krylov_tiny_w_roundoff(
+        nlsolver, integrator, ustep, γΔt, nlstep_data = nothing
+    )::Bool
     nlcache = nlsolver.cache.cache
     nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return false
-    lincache.alg isa LinearSolve.KrylovJL || return false
-    hasproperty(lincache, :cacheval) || return false
-    cv = lincache.cacheval
+    info = _krylov_recovery_info(lincache)
+    info === nothing && return false
+    alg, cv, Pl, Pr = info
     hasproperty(cv, :stats) && hasproperty(cv, :R) || return false
     st = cv.stats
     hasproperty(st, :inconsistent) && st.inconsistent || return false
@@ -562,30 +619,32 @@ function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)::Bool
     s = inv(Tb(r11))
     (isfinite(s) && s > zero(Tb)) || return false
     fu = get_fu(nlcache)
-    all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
-    alg = remake(lincache.alg; warm_start = LinearSolve.WarmStart.None, precs = nothing)
+    if nlstep_data === nothing
+        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
+    else
+        _nlstep_subtol_check(fu, nlsolver, integrator, ustep, nlstep_data) || return false
+    end
     b_scaled = s .* b
     all(isfinite, b_scaled) || return false
     lp = LinearProblem(_ScaledLinOp(s, lincache.A), b_scaled)
     rtol = lincache.reltol === nothing ? 16 * eps(Tb) : max(Tb(lincache.reltol), 16 * eps(Tb))
     linres = solve(
         lp, alg;
-        Pl = lincache.Pl, Pr = lincache.Pr,
+        Pl, Pr,
         reltol = rtol, abstol = zero(Tb),
         verbose = integrator.opts.verbose.linear_verbosity
     )
     _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
     SciMLBase.successful_retcode(linres) || return false
-    if hasproperty(linres, :cache) && hasproperty(linres.cache, :cacheval) &&
-            hasproperty(linres.cache.cacheval, :stats) &&
-            hasproperty(linres.cache.cacheval.stats, :inconsistent) &&
-            linres.cache.cacheval.stats.inconsistent
-        return false
-    end
+    hasproperty(linres, :stats) && hasproperty(linres.stats, :inconsistent) &&
+        linres.stats.inconsistent && return false
     Δu = linres.u
-    u_vec = _vec(get_u(nlcache))
-    ustep_vec = _vec(ustep)
-    return all(@. isfinite(Δu) & (abs(Δu) <= eps(T) * max(abs(u_vec), abs(ustep_vec))))
+    if nlstep_data === nothing
+        u_vec = _vec(get_u(nlcache))
+        ustep_vec = _vec(ustep)
+        return all(@. isfinite(Δu) & (abs(Δu) <= eps(T) * max(abs(u_vec), abs(ustep_vec))))
+    end
+    return _nlstep_subtol_check(Δu, nlsolver, integrator, ustep, nlstep_data)
 end
 
 """
@@ -1056,7 +1115,7 @@ end
                 else
                     compute_ustep!(ustep, tmp, γ, z, method)
                 end
-                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
+                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt, nlstep_data)
                     nlcache.retcode === ReturnCode.Singular &&
                         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
                     return convert(eltype(atmp), Inf)
