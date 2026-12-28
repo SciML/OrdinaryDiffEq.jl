@@ -398,17 +398,59 @@ function _retry_krylov_breakdown!(nlcache, defer_residual::Bool = defers_residua
     return true
 end
 
-# `Krylov.gmres!` compares `|R[1,1]|` against an unscaled `btol = eps(T)^(3//4)`, so a
-# large `dt` can trigger a spurious `inconsistent` exit on a well-conditioned `W = J - I/(γΔt)`.
-# Accept the unchanged iterate only when the dimensionless operator `γΔt * W` is well above
-# `btol`, the implied Newton step `‖fu‖ / |R[1,1]|` is sub-ulp at the state scale, and the
-# scaled residual satisfies the stage tolerance.
-function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
+function _drain_nlsolve_jvp!(integrator, W)
+    if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
+        J = jvp_counter(W)
+        if J !== nothing
+            J.njvps = 0
+            J.nbase_evals = 0
+        end
+    else
+        drain_jvp_count!(integrator, unwrap_alg(integrator, true), W)
+    end
+    return nothing
+end
+
+struct _ScaledLinOp{T, S, A} <: AbstractSciMLOperator{T}
+    s::S
+    A::A
+end
+function _ScaledLinOp(s, A)
+    return _ScaledLinOp{promote_type(typeof(s), eltype(A)), typeof(s), typeof(A)}(s, A)
+end
+Base.size(L::_ScaledLinOp) = size(L.A)
+Base.size(L::_ScaledLinOp, d::Integer) = size(L.A, d)
+Base.:*(L::_ScaledLinOp, x::AbstractVecOrMat) = L.s * (L.A * x)
+function LinearAlgebra.mul!(y::AbstractArray, L::_ScaledLinOp, x::AbstractArray)
+    mul!(y, L.A, x)
+    lmul!(L.s, y)
+    return y
+end
+function LinearAlgebra.mul!(
+        y::AbstractArray, L::_ScaledLinOp, x::AbstractArray, α::Number, β::Number
+    )
+    if iszero(β)
+        mul!(y, L.A, x)
+        lmul!(α * L.s, y)
+        return y
+    end
+    return mul!(y, L.A, x, α * L.s, β)
+end
+islinear(::_ScaledLinOp) = true
+isconstant(::_ScaledLinOp) = true
+isconvertible(::_ScaledLinOp) = false
+
+# `Krylov.gmres!` compares `|R[i,i]|` and `Hbis` against an unscaled `btol = eps(T)^(3//4)`,
+# so a large `γΔt` can shrink `W = J - M/(γΔt)` below `btol` and trigger a spurious
+# `inconsistent` exit on step 1 before Krylov sees the rest of the spectrum. Verify the
+# unchanged iterate only by solving the dimensionless system `(|γΔt| * W) Δu = |γΔt| * b`
+# and accepting when that solve converges cleanly with a componentwise sub-ulp step.
+function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)::Bool
     nlcache = nlsolver.cache.cache
     nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return false
-    NonlinearSolveBase.needs_concrete_A(lincache.alg) && return false
+    lincache.alg isa LinearSolve.KrylovJL || return false
     hasproperty(lincache, :cacheval) || return false
     cv = lincache.cacheval
     hasproperty(cv, :stats) && hasproperty(cv, :R) || return false
@@ -416,12 +458,35 @@ function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
     hasproperty(st, :inconsistent) && st.inconsistent || return false
     isempty(cv.R) && return false
     T = typeof(real(one(eltype(get_u(nlcache)))))
+    s = abs(γΔt)
     r11 = abs(cv.R[1])
-    isfinite(r11) && abs(γΔt) * r11 > eps(T)^(3 // 4) || return false
+    (isfinite(s) && s > zero(T) && isfinite(r11) && s * r11 > eps(T)^(3 // 4)) || return false
     fu = get_fu(nlcache)
-    scale = max(maxabs(get_u(nlcache)), maxabs(ustep))
-    return isfinite(scale) && maxabs(fu) <= eps(T) * r11 * scale &&
-        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
+    all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
+    b = lincache.b
+    b isa AbstractArray || return false
+    alg = remake(lincache.alg; warm_start = LinearSolve.WarmStart.None, precs = nothing)
+    b_scaled = s .* b
+    lp = LinearProblem(_ScaledLinOp(s, lincache.A), b_scaled)
+    rtol = lincache.reltol === nothing ? 16 * eps(T) : max(lincache.reltol, 16 * eps(T))
+    linres = solve(
+        lp, alg;
+        Pl = lincache.Pl, Pr = lincache.Pr,
+        reltol = rtol, abstol = zero(T),
+        verbose = integrator.opts.verbose.linear_verbosity
+    )
+    _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
+    SciMLBase.successful_retcode(linres) || return false
+    if hasproperty(linres, :cache) && hasproperty(linres.cache, :cacheval) &&
+            hasproperty(linres.cache.cacheval, :stats) &&
+            hasproperty(linres.cache.cacheval.stats, :inconsistent) &&
+            linres.cache.cacheval.stats.inconsistent
+        return false
+    end
+    Δu = linres.u
+    u_vec = _vec(get_u(nlcache))
+    ustep_vec = _vec(ustep)
+    return all(@. isfinite(Δu) & (abs(Δu) <= eps(T) * max(abs(u_vec), abs(ustep_vec))))
 end
 
 """
@@ -943,15 +1008,7 @@ end
                 nlcache, nlstep_data === nothing && defers_residual(nlcache)
             ) || inner_solve_failed(nlcache)
         )
-        if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
-            J = jvp_counter(cache.W)
-            if J !== nothing
-                J.njvps = 0
-                J.nbase_evals = 0
-            end
-        else
-            drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
-        end
+        _drain_nlsolve_jvp!(integrator, cache.W)
         if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt)
