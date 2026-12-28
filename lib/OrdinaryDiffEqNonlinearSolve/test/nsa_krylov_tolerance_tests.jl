@@ -764,4 +764,21 @@ end
         @test SciMLBase.successful_retcode(sol_lu)
         @test sol_lu.u[end] ≈ expected
     end
+
+    h_ok = 2.0^46
+    ls_ok = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    alg_ok = ImplicitEuler(
+        linsolve = ls_ok, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls_ok))
+    )
+    rhs_ok(u, p, t) = [2.0^-100, 0.0]
+    rhs_ok(du, u, p, t) = (du .= (2.0^-100, 0.0); nothing)
+    for iip in (true, false)
+        sol_ok = solve(
+            ODEProblem{iip}(rhs_ok, ones(2), (0.0, h_ok)), alg_ok;
+            dt = h_ok, adaptive = false, maxiters = 6
+        )
+        @test sol_ok.retcode == SciMLBase.ReturnCode.Success
+        @test sol_ok.t[end] == h_ok
+        @test sol_ok.u[end] == ones(2)
+    end
 end
