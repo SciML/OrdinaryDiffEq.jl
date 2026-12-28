@@ -32,7 +32,7 @@ import SciMLBase: is_diagonal_noise, has_Wfact, _vec, _reshape, _unwrap_val
 using OrdinaryDiffEqCore: current_extrapolant!,
     isnewton, set_new_W!, get_W
 using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
-    markfirststage!, NLNewton
+    markfirststage!, NLNewton, can_smooth_est
 import OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqDifferentiation: calc_J, calc_J!, dolinsolve
 

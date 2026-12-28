@@ -29,6 +29,22 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test successful_retcode(sol)
     end
 
+    @time @safetestset "Adaptive SKenCarp with PseudoTransient" begin
+        using StochasticDiffEqImplicit
+        using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+        using NonlinearSolve: PseudoTransient
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using Test
+
+        f(du, u, p, t) = (du .= -u; nothing)
+        g(du, u, p, t) = (du .= 0.05; nothing)
+        prob = SDEProblem(f, g, [1.0, 2.0], (0.0, 1.0))
+        sol = solve(prob, SKenCarp(; nlsolve = NonlinearSolveAlg(PseudoTransient())); dt = 0.01, seed = 123)
+        @test successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test all(isfinite, sol.u[end])
+    end
+
     @time @safetestset "Non-diagonal noise, out-of-place, fixed step (OrdinaryDiffEq.jl#3172)" begin
         using StochasticDiffEqImplicit
         using SciMLBase: SDEProblem, solve, successful_retcode
