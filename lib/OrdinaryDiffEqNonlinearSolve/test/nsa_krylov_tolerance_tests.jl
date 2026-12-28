@@ -740,3 +740,28 @@ end
     @test SciMLBase.successful_retcode(sol_w)
     @test sol_w.stats.nsolve >= 3
 end
+
+@testset "GMRES breakdown cap and inconsistent-Success rejection" begin
+    h = 2.0^42
+    A1 = Diagonal([1 / h - 2.0^-38, 1 / h - 2.0^-94])
+    b1 = [2.0^-74, 2.0^-78]
+    A2 = [1 / h - 2.0^-37 0.0; -2.0^-37 1 / h - 2.0^-94]
+    b2 = [2.0^-74, 0.0]
+    alg_gmres = ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg())
+    alg_lu = ImplicitEuler(linsolve = LUFactorization(), nlsolve = NonlinearSolveAlg())
+    for (A, b, expected) in (
+                (A1, b1, [2.0^-36, 65536.0]),
+                (A2, b2, [2.0^-37, -1048576.0]),
+            ),
+            iip in (true, false)
+        f(u, p, t) = A * u .+ (iszero(t) ? zeros(2) : b)
+        f(du, u, p, t) = (mul!(du, A, u); iszero(t) || (du .+= b); nothing)
+        prob = ODEProblem{iip}(f, zeros(2), (0.0, h))
+        sol = solve(prob, alg_gmres; dt = h, adaptive = false, abstol = 1.0e-4)
+        @test !SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 0.0
+        sol_lu = solve(prob, alg_lu; dt = h, adaptive = false, abstol = 1.0e-4)
+        @test SciMLBase.successful_retcode(sol_lu)
+        @test sol_lu.u[end] ≈ expected
+    end
+end
