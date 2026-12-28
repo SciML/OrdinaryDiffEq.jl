@@ -453,3 +453,15 @@ end
     @test sol_cm.retcode == SciMLBase.ReturnCode.Success
     @test sol_cm.u[end] ≈ (M_mat - 0.1 * A_mat) \ (M_mat * ones(2))
 end
+
+@testset "WReuseJac handles Unsigned mass matrix without negation wraparound" begin
+    A = [-2.0 1.0; 1.0 -2.0]
+    f = ODEFunction(MatrixOperator(A); mass_matrix = UInt[1 0; 0 1])
+    prob = ODEProblem(f, ones(2), (0.0, 0.1))
+    for ls in (LUFactorization(), (\))
+        alg = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls)))
+        sol = solve(prob, alg; dt = 0.1, adaptive = false)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end] ≈ [10 / 11, 10 / 11]
+    end
+end
