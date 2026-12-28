@@ -29,6 +29,91 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
     return dt
 end
 
+"""
+    use_cvhin_initdt(alg)
+
+Return whether an ODE algorithm opts in to CVHin initial timestep estimation.
+The default is `false`, which selects the Hairer-Wanner estimate.
+"""
+use_cvhin_initdt(alg) = false
+function use_cvhin_initdt(integrator::ODEIntegrator)
+    alg = integrator.alg
+    if alg isa CompositeAlgorithm
+        return _eval_index(use_cvhin_initdt, alg.algs, integrator.cache.current)::Bool
+    end
+    return use_cvhin_initdt(alg)
+end
+
+@inline @muladd function _refine_cvhin(prepare_probe, hub_inv, _fType, dtmin, smalldt, dtmax, tdir, t, integrator)
+    _tType = eltype(t)
+    oneunit_tType = oneunit(t)
+    # An unbounded horizon has no finite span to scale the trial step by.
+    tdist = abs(integrator.tspan_end - integrator.t)
+    tdist = isfinite(tdist) ? tdist : oneunit_tType
+    hlb = max(dtmin, 100 * eps(_fType) * oneunit_tType)
+
+    hub = convert(_fType, 0.1) * tdist
+    if hub * hub_inv > oneunit_tType
+        hub = oneunit_tType / hub_inv
+    end
+    hub = min(hub, dtmax)
+
+    if hub < hlb
+        return tdir * max(dtmin, hub)
+    end
+
+    probe = prepare_probe()
+    hg = min(sqrt(hlb * hub), hub)
+    hs = hg
+    hnew = hg
+    for count in 1:4
+        rate_change = nothing
+        for _ in 1:4
+            hg < dtmin && break
+            rate_change = probe(hg * tdir)
+            rate_change === nothing || break
+            hg *= convert(_fType, 0.2)
+        end
+
+        if rate_change === nothing
+            count <= 2 && return tdir * min(smalldt, hub)
+            hnew = hs
+            break
+        end
+        hs = hg
+        yddnrm = rate_change / hg * oneunit_tType
+
+        # BDF starts at order one, so the startup error estimate is quadratic in h.
+        if SciMLBase.value(yddnrm) > 0
+            hnew = convert(
+                _tType,
+                oneunit_tType * SciMLBase.value(
+                    DiffEqBase.stripunits(sqrt(2 / yddnrm))
+                )
+            )
+            hnew = min(hnew, hub)
+        else
+            hnew = hub
+        end
+
+        count == 4 && break
+        hrat = hnew / hg
+        if hrat > convert(_fType, 0.5) && hrat < 2
+            break
+        end
+        if count > 1 && hrat > 2
+            hnew = hg
+            break
+        end
+        hg = clamp(hnew, hlb, hub)
+    end
+
+    h0 = convert(_fType, 0.5) * hnew
+    h0 = clamp(h0, hlb, hub)
+
+    return tdir * h0
+end
+
 @muladd function _ode_initdt_iip(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, noise_prototype, order, integrator
@@ -201,6 +286,10 @@ end
         d₁ = internalnorm(tmp, t)
     end
 
+    cvhin = g === nothing && use_cvhin_initdt(integrator)
+    # auto_dt_reset! budgets two calls. The trial probes count themselves.
+    cvhin && (integrator.stats.nf -= 1)
+
     # Better than checking any(x->any(isnan, x), f₀)
     # because it also checks if partials are NaN
     # https://discourse.julialang.org/t/incorporating-forcing-functions-in-the-ode-model/70133/26
@@ -210,6 +299,63 @@ end
             integrator.opts.verbose, :init_NaN
         )
         return tdir * dtmin
+    end
+
+    if cvhin
+        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
+        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
+        hub_inv = zero(_fType)
+        if u0 isa Array
+            @inbounds for i in eachindex(u0)
+                denom_i = convert(_fType, 0.1) * abs(u0[i]) + abs(sk[i])
+                numer_i = abs(f₀[i]) * oneunit_tType
+                if internalnorm(denom_i, t) > 0
+                    hub_inv = max(hub_inv, internalnorm(numer_i, t) / internalnorm(denom_i, t))
+                end
+            end
+        else
+            # GPU-compatible: use abs/max broadcasts instead of scalar indexing
+            # abs.(sk) handles ComplexF64 caches (sk can be complex when u0 is complex)
+            denoms = @.. broadcast = false convert(_fType, 0.1) * abs(u0) + abs(sk)
+            nums = @.. broadcast = false abs(f₀) * oneunit_tType
+            hub_inv = maximum(nums ./ max.(denoms, eps(_fType) .* oneunit.(denoms)))
+        end
+        # Strip ForwardDiff.Dual tracking — step size bounds don't need AD
+        hub_inv = SciMLBase.value(hub_inv)
+
+        mass_scratch, scaled_change, initial_rate, scale = ftmp, tmp, f₀, sk
+        return _refine_cvhin(
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, t, integrator
+        ) do
+            trial_u = zero(u0)
+            trial_f = zero(initial_rate)
+            return function (hgs)
+                if u0 isa Array
+                    @inbounds @simd ivdep for i in eachindex(u0)
+                        trial_u[i] = u0[i] + hgs * initial_rate[i]
+                    end
+                else
+                    @.. broadcast = false trial_u = u0 + hgs * initial_rate
+                end
+                f(trial_f, trial_u, p, t + convert(_tType, hgs))
+                integrator.stats.nf += 1
+
+                if mass_scratch !== nothing
+                    integrator.alg.linsolve(mass_scratch, prob.f.mass_matrix, trial_f, false)
+                    copyto!(trial_f, mass_scratch)
+                end
+
+                all(isfinite, trial_f) || return nothing
+                if u0 isa Array
+                    @inbounds @simd ivdep for i in eachindex(u0)
+                        scaled_change[i] = (trial_f[i] - initial_rate[i]) / scale[i] * oneunit_tType
+                    end
+                else
+                    @.. broadcast = false scaled_change = (trial_f - initial_rate) / scale * oneunit_tType
+                end
+                return internalnorm(scaled_change, t)
+            end
+        end
     end
 
     dt₀ = ifelse(
@@ -309,9 +455,9 @@ end
 """
     ode_determine_initdt(u0, t, tdir, dtmax, abstol, reltol, internalnorm, prob, integrator) -> dt
 
-Compute an automatic initial step size for `prob` using the standard
-Hairer–Nørsett–Wanner heuristic (based on the norms of `f` and its derivative at
-`u0`), respecting `dtmax`, the tolerances, and the integration direction `tdir`.
+Compute an automatic initial step size for `prob`, respecting `dtmax`, the
+tolerances, and the integration direction `tdir`. The default estimator is
+Hairer–Nørsett–Wanner. Algorithms can opt in to CVHin via [`use_cvhin_initdt`](@ref).
 """
 function ode_determine_initdt(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
@@ -440,6 +586,9 @@ _lift_primal_rate(::Type, f₀) = f₀
         d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
     end
 
+    cvhin = g === nothing && use_cvhin_initdt(integrator)
+    cvhin && (integrator.stats.nf -= 1)
+
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
     if isnan(d₁)
         @SciMLMessage(
@@ -447,6 +596,32 @@ _lift_primal_rate(::Type, f₀) = f₀
             integrator.opts.verbose, :init_NaN
         )
         return tdir * dtmin
+    end
+
+    if cvhin
+        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
+        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
+        # Unit-safe: divide by sk first, then use norm to strip any Unitful dimensions.
+        # Reformulation: |f₀*Δt| / (0.1*|u| + |sk|) = |f₀*Δt/sk| / (0.1*|u/sk| + 1)
+        # This avoids adding u0 and sk when they have incompatible units
+        # (e.g., Unitful u0 with explicit dimensionless tolerances).
+        scaled_u = internalnorm.(u0 ./ sk, t)
+        scaled_f = internalnorm.(f₀ ./ sk .* oneunit_tType, t)
+        hub_inv = SciMLBase.value(
+            maximum(scaled_f ./ (convert(_fType, 0.1) .* scaled_u .+ one(_fType)))
+        )
+
+        return _refine_cvhin(
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, t, integrator
+        ) do
+            return function (hgs)
+                trial_u = @.. broadcast = false u0 + hgs * f₀
+                trial_f = _lift_primal_rate(inferredtype, f(trial_u, p, t + convert(_tType, hgs)))
+                integrator.stats.nf += 1
+                any(x -> any(!isfinite, x), trial_f) && return nothing
+                return internalnorm((trial_f .- f₀) ./ sk .* oneunit_tType, t)
+            end
+        end
     end
 
     if d₀ < 1 // 10^(5) || d₁ < 1 // 10^(5)

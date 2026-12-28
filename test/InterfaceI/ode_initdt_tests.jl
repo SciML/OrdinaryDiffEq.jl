@@ -104,6 +104,7 @@ end
     prob_b = DAEProblem(
         dae_lin!, du0b, u0b, (5.0, 0.0); differential_vars = [true, false]
     )
+    prob_f = remake(prob_b; du0 = [-1.0, -1.0], u0 = [1.0, 1.0], tspan = (0.0, 5.0))
     for alg in (DImplicitEuler(), DABDF2(), DFBDF())
         # Core #908 regression: auto initdt must be negative for tspan[1] > tspan[2].
         integ = init(prob_b, alg)
@@ -113,6 +114,12 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == 0.0
         @test sol.u[end][1] ≈ 1.0 atol = 1.0e-2
+
+        @test init(prob_f, alg).dt > 0
+        sol_f = solve(prob_f, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test SciMLBase.successful_retcode(sol_f)
+        @test sol_f.t[end] == 5.0
+        @test sol_f.u[end] ≈ fill(exp(-5), 2) rtol = 1.0e-2
     end
 end
 
@@ -169,3 +176,57 @@ dt64 = init(ODEProblem(relax!, [0.0], (0.0, 1.0)), Tsit5()).dt
 # A refined step still below machine epsilon falls back to the default.
 stiff_decay = ODEProblem((du, u, p, t) -> (du .= -1.0e16 .* u; nothing), [1.0], (0.0, 1.0))
 @test init(stiff_decay, Rodas5P()).dt == 1.0e-6
+
+# An unbounded horizon must still produce a finite trial step.
+@testset "Automatic initdt on an unbounded tspan" begin
+    for (nm, f) in (
+                ("in-place", (du, u, p, t) -> (du .= 0.0; nothing)),
+                ("out-of-place", (u, p, t) -> zero(u)),
+            ), alg in (Tsit5(), FBDF())
+        evaluated = Float64[]
+        tracked = nm == "in-place" ?
+            (du, u, p, t) -> (push!(evaluated, t); f(du, u, p, t)) :
+            (u, p, t) -> (push!(evaluated, t); f(u, p, t))
+        prob = ODEProblem(tracked, [1.0], (0.0, Inf))
+        integ = init(prob, alg)
+        @test isfinite(integ.dt) && integ.dt > 0
+        @test all(isfinite, evaluated)
+        step!(integ)
+        @test integ.t > 0
+        @test integ.u == [1.0]
+    end
+end
+
+# A positive dtmax below the heuristic step must still bound the trial step.
+@testset "CVHin initdt respects a small dtmax" begin
+    for (nm, prob) in (
+            ("in-place", ODEProblem((du, u, p, t) -> (du .= 1.0; nothing), Float32[1.0], (0.0f0, 1.0f0))),
+            ("out-of-place", ODEProblem((u, p, t) -> one.(u), Float32[1.0], (0.0f0, 1.0f0))),
+        )
+        integ = init(prob, FBDF(); dtmax = 1.0f-6)
+        @test isfinite(integ.dt) && 0 < abs(integ.dt) <= 1.0f-6
+    end
+end
+
+# The Euler startup probe must stay inside the RHS domain.
+@testset "Automatic initdt keeps the probe in the RHS domain" begin
+    for passive in (false, true), isinplace in (false, true)
+        seen = Float64[]
+        function rhs(u, p, t)
+            push!(seen, u[1] + 0.5)
+            rate = -1.0e4 * log(u[1] + 0.5)
+            return passive ? [rate, 0.0] : [rate]
+        end
+        rhs!(du, u, p, t) = copyto!(du, rhs(u, p, t))
+        prob = ODEProblem(isinplace ? rhs! : rhs, passive ? [1.5, 0.0] : [1.5], (0.0, 0.1))
+        integ = init(prob, Tsit5())
+        @test isfinite(integ.dt) && integ.dt > 0
+        @test all(>(0), seen)
+        sol = solve(prob, Tsit5())
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][1] ≈ 0.5 atol = 1.0e-2
+        if passive
+            @test all(iszero ∘ last, sol.u)
+        end
+    end
+end
