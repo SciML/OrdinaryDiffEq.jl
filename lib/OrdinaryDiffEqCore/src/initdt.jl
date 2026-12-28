@@ -29,10 +29,6 @@ function _fallback_if_tiny(dt, tiny_first, tdir, smalldt, dtmin, integrator)
     return dt
 end
 
-function _initdt_tdist(integrator::ODEIntegrator)
-    return abs(integrator.tspan_end - integrator.t)
-end
-
 """
     use_cvhin_initdt(alg)
 
@@ -46,6 +42,78 @@ function use_cvhin_initdt(integrator::ODEIntegrator)
         return _eval_index(use_cvhin_initdt, alg.algs, integrator.cache.current)::Bool
     end
     return use_cvhin_initdt(alg)
+end
+
+@inline @muladd function _refine_cvhin(prepare_probe, hub_inv, _fType, dtmin, smalldt, dtmax, tdir, order, t, integrator)
+    _tType = eltype(t)
+    oneunit_tType = oneunit(t)
+    # An unbounded horizon has no finite span to scale the trial step by.
+    tdist = abs(integrator.tspan_end - integrator.t)
+    tdist = isfinite(tdist) ? tdist : oneunit_tType
+    hlb = max(dtmin, 100 * eps(_fType) * oneunit_tType)
+
+    hub = convert(_fType, 0.1) * tdist
+    if hub * hub_inv > oneunit_tType
+        hub = oneunit_tType / hub_inv
+    end
+    hub = min(hub, dtmax)
+
+    if hub < hlb
+        return tdir * max(dtmin, hub)
+    end
+
+    probe = prepare_probe()
+    hg = min(sqrt(hlb * hub), hub)
+    hs = hg
+    hnew = hg
+    for count in 1:4
+        rate_change = nothing
+        for _ in 1:4
+            hg < dtmin && break
+            rate_change = probe(hg * tdir)
+            rate_change === nothing || break
+            hg *= convert(_fType, 0.2)
+        end
+
+        if rate_change === nothing
+            count <= 2 && return tdir * min(smalldt, hub)
+            hnew = hs
+            break
+        end
+        hs = hg
+        yddnrm = rate_change / hg * oneunit_tType
+
+        # Strip units before unwrapping AD or Measurement scalar values.
+        if SciMLBase.value(yddnrm) > 0
+            hnew = convert(
+                _tType,
+                oneunit_tType * SciMLBase.value(
+                    DiffEqBase.stripunits(
+                        (2 / yddnrm)^(1 / (order + 1))
+                    )
+                )
+            )
+            hnew = min(hnew, hub)
+        else
+            hnew = hub
+        end
+
+        count == 4 && break
+        hrat = hnew / hg
+        if hrat > convert(_fType, 0.5) && hrat < 2
+            break
+        end
+        if count > 1 && hrat > 2
+            hnew = hg
+            break
+        end
+        hg = clamp(hnew, hlb, hub)
+    end
+
+    h0 = convert(_fType, 0.5) * hnew
+    h0 = clamp(h0, hlb, hub)
+
+    return tdir * h0
 end
 
 @muladd function _ode_initdt_iip(
@@ -195,176 +263,6 @@ end
         end
     end
 
-    if g === nothing && use_cvhin_initdt(integrator)
-        # auto_dt_reset! adds 2 to stats.nf (for H-W's f₀+f₁), but CVHin
-        # only shares f₀ with that assumption. Compensate by subtracting 1;
-        # iteration f calls are tracked individually inside the loop.
-        integrator.stats.nf -= 1
-
-        # Dimensionless float type for scalar constants (handles Unitful and
-        # DynamicQuantities by stripping units; eps() is undefined for Quantity)
-        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
-
-        # NaN check via d₁ = norm(f₀/sk)
-        if u0 isa Array
-            @inbounds @simd ivdep for i in eachindex(u0)
-                tmp[i] = f₀[i] / sk[i] * oneunit_tType
-            end
-        else
-            @.. broadcast = false tmp = f₀ / sk * oneunit_tType
-        end
-        d₁ = internalnorm(tmp, t)
-
-        if isnan(d₁)
-            @SciMLMessage(
-                "First function call produced NaNs. Exiting. Double check that none of the initial conditions, parameters, or timespan values are NaN.",
-                integrator.opts.verbose, :init_NaN
-            )
-            return tdir * dtmin
-        end
-
-        # An unbounded horizon has no finite span to scale the trial step by.
-        tdist = _initdt_tdist(integrator)
-        tdist = isfinite(tdist) ? tdist : oneunit_tType
-        hlb = max(dtmin, 100 * eps(_fType) * oneunit_tType)
-
-        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
-        hub_inv = zero(_fType)
-        if u0 isa Array
-            @inbounds for i in eachindex(u0)
-                denom_i = convert(_fType, 0.1) * abs(u0[i]) + abs(sk[i])
-                numer_i = abs(f₀[i]) * oneunit_tType
-                if internalnorm(denom_i, t) > 0
-                    hub_inv = max(hub_inv, internalnorm(numer_i, t) / internalnorm(denom_i, t))
-                end
-            end
-        else
-            # GPU-compatible: use abs/max broadcasts instead of scalar indexing
-            # abs.(sk) handles ComplexF64 caches (sk can be complex when u0 is complex)
-            denoms = @.. broadcast = false convert(_fType, 0.1) * abs(u0) + abs(sk)
-            nums = @.. broadcast = false abs(f₀) * oneunit_tType
-            hub_inv = maximum(nums ./ max.(denoms, eps(_fType) .* oneunit.(denoms)))
-        end
-        # Strip ForwardDiff.Dual tracking — step size bounds don't need AD
-        hub_inv = SciMLBase.value(hub_inv)
-
-        hub = convert(_fType, 0.1) * tdist
-        if hub * hub_inv > oneunit_tType
-            hub = oneunit_tType / hub_inv
-        end
-        hub = min(hub, abs(dtmax_tdir))
-
-        if hub < hlb
-            return tdir * max(dtmin, hub)
-        end
-
-        hg = min(sqrt(hlb * hub), hub)
-        hs = hg
-        hnew = hg
-        p_order = order
-        u₁ = zero(u0)
-        f₁ = zero(f₀)
-
-        for count1 in 1:4
-            # Inner loop: try hg, shrink by 0.2 if f₁ has NaN/Inf
-            hg_ok = false
-            for count2 in 1:4
-                hg < dtmin && break
-                hgs = hg * tdir
-                if u0 isa Array
-                    @inbounds @simd ivdep for i in eachindex(u0)
-                        u₁[i] = u0[i] + hgs * f₀[i]
-                    end
-                else
-                    @.. broadcast = false u₁ = u0 + hgs * f₀
-                end
-                f(f₁, u₁, p, t + convert(_tType, hgs))
-                integrator.stats.nf += 1
-
-                if !_is_identity_massmatrix(prob.f.mass_matrix) && ftmp !== nothing && (
-                        !(prob.f isa DynamicalODEFunction) ||
-                            any(!_is_identity_massmatrix, prob.f.mass_matrix)
-                    )
-                    integrator.alg.linsolve(ftmp, prob.f.mass_matrix, f₁, false)
-                    copyto!(f₁, ftmp)
-                end
-
-                ydd_ok = true
-                if u0 isa Array
-                    @inbounds for i in eachindex(f₁)
-                        if !isfinite(f₁[i])
-                            ydd_ok = false
-                            break
-                        end
-                    end
-                else
-                    ydd_ok = all(isfinite, f₁)
-                end
-
-                if ydd_ok
-                    hg_ok = true
-                    break
-                end
-                hg *= convert(_fType, 0.2)
-            end
-
-            if !hg_ok
-                if count1 <= 2
-                    return tdir * min(smalldt, hub)
-                end
-                hnew = hs
-                break
-            end
-            hs = hg
-
-            # Second derivative estimate: yddnrm = norm((f₁-f₀)/sk)/hg
-            if u0 isa Array
-                @inbounds @simd ivdep for i in eachindex(u0)
-                    tmp[i] = (f₁[i] - f₀[i]) / sk[i] * oneunit_tType
-                end
-            else
-                @.. broadcast = false tmp = (f₁ - f₀) / sk * oneunit_tType
-            end
-            yddnrm = internalnorm(tmp, t) / hg * oneunit_tType
-
-            # Order-dependent step proposal: h ~ (2/yddnrm)^(1/(p+1))
-            # `value ∘ stripunits` strips DynamicQuantities/Unitful first, then
-            # any AD/Measurement wrappers, so the formula reduces to a plain
-            # numeric scalar before the `_tType` convert (otherwise a
-            # Quantity{Measurement} `yddnrm` propagates through and
-            # convert(Quantity{Float64}, Quantity{Measurement}) errors).
-            if SciMLBase.value(yddnrm) > 0
-                hnew = convert(
-                    _tType,
-                    oneunit_tType * SciMLBase.value(
-                        DiffEqBase.stripunits(
-                            (2 / yddnrm)^(1 / (p_order + 1))
-                        )
-                    )
-                )
-                hnew = min(hnew, hub)
-            else
-                hnew = hub
-            end
-
-            count1 == 4 && break
-            hrat = hnew / hg
-            if hrat > convert(_fType, 0.5) && hrat < 2
-                break
-            end
-            if count1 > 1 && hrat > 2
-                hnew = hg
-                break
-            end
-            hg = clamp(hnew, hlb, hub)
-        end
-
-        h0 = convert(_fType, 0.5) * hnew
-        h0 = clamp(h0, hlb, hub)
-
-        return tdir * max(dtmin, min(h0, abs(dtmax_tdir)))
-    end
-
     # d₁: fold in diffusion terms when g !== nothing
     # Pre-initialize g₀ so JET doesn't flag it as potentially undefined in the d₂ block
     g₀ = nothing
@@ -390,6 +288,10 @@ end
         d₁ = internalnorm(tmp, t)
     end
 
+    cvhin = g === nothing && use_cvhin_initdt(integrator)
+    # auto_dt_reset! budgets two calls. The trial probes count themselves.
+    cvhin && (integrator.stats.nf -= 1)
+
     # Better than checking any(x->any(isnan, x), f₀)
     # because it also checks if partials are NaN
     # https://discourse.julialang.org/t/incorporating-forcing-functions-in-the-ode-model/70133/26
@@ -399,6 +301,63 @@ end
             integrator.opts.verbose, :init_NaN
         )
         return tdir * dtmin
+    end
+
+    if cvhin
+        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
+        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
+        hub_inv = zero(_fType)
+        if u0 isa Array
+            @inbounds for i in eachindex(u0)
+                denom_i = convert(_fType, 0.1) * abs(u0[i]) + abs(sk[i])
+                numer_i = abs(f₀[i]) * oneunit_tType
+                if internalnorm(denom_i, t) > 0
+                    hub_inv = max(hub_inv, internalnorm(numer_i, t) / internalnorm(denom_i, t))
+                end
+            end
+        else
+            # GPU-compatible: use abs/max broadcasts instead of scalar indexing
+            # abs.(sk) handles ComplexF64 caches (sk can be complex when u0 is complex)
+            denoms = @.. broadcast = false convert(_fType, 0.1) * abs(u0) + abs(sk)
+            nums = @.. broadcast = false abs(f₀) * oneunit_tType
+            hub_inv = maximum(nums ./ max.(denoms, eps(_fType) .* oneunit.(denoms)))
+        end
+        # Strip ForwardDiff.Dual tracking — step size bounds don't need AD
+        hub_inv = SciMLBase.value(hub_inv)
+
+        mass_scratch, scaled_change, initial_rate, scale = ftmp, tmp, f₀, sk
+        return _refine_cvhin(
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, order, t, integrator
+        ) do
+            trial_u = zero(u0)
+            trial_f = zero(initial_rate)
+            return function (hgs)
+                if u0 isa Array
+                    @inbounds @simd ivdep for i in eachindex(u0)
+                        trial_u[i] = u0[i] + hgs * initial_rate[i]
+                    end
+                else
+                    @.. broadcast = false trial_u = u0 + hgs * initial_rate
+                end
+                f(trial_f, trial_u, p, t + convert(_tType, hgs))
+                integrator.stats.nf += 1
+
+                if mass_scratch !== nothing
+                    integrator.alg.linsolve(mass_scratch, prob.f.mass_matrix, trial_f, false)
+                    copyto!(trial_f, mass_scratch)
+                end
+
+                all(isfinite, trial_f) || return nothing
+                if u0 isa Array
+                    @inbounds @simd ivdep for i in eachindex(u0)
+                        scaled_change[i] = (trial_f[i] - initial_rate[i]) / scale[i] * oneunit_tType
+                    end
+                else
+                    @.. broadcast = false scaled_change = (trial_f - initial_rate) / scale * oneunit_tType
+                end
+                return internalnorm(scaled_change, t)
+            end
+        end
     end
 
     dt₀ = ifelse(
@@ -610,126 +569,6 @@ _lift_primal_rate(::Type, f₀) = f₀
         throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
 
-    if g === nothing && use_cvhin_initdt(integrator)
-        # auto_dt_reset! adds 2 to stats.nf (for H-W's f₀+f₁), but CVHin
-        # only shares f₀ with that assumption. Compensate by subtracting 1;
-        # iteration f calls are tracked individually inside the loop.
-        integrator.stats.nf -= 1
-
-        # Dimensionless float type for scalar constants (handles Unitful and
-        # DynamicQuantities by stripping units; eps() is undefined for Quantity)
-        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
-
-        # NaN check via d₁ = norm(f₀/sk)
-        d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
-        if isnan(d₁)
-            @SciMLMessage(
-                "First function call produced NaNs. Exiting. Double check that none of the initial conditions, parameters, or timespan values are NaN.",
-                integrator.opts.verbose, :init_NaN
-            )
-            return tdir * dtmin
-        end
-
-        # An unbounded horizon has no finite span to scale the trial step by.
-        tdist = _initdt_tdist(integrator)
-        tdist = isfinite(tdist) ? tdist : oneunit_tType
-        hlb = max(dtmin, 100 * eps(_fType) * oneunit_tType)
-
-        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
-        # Unit-safe: divide by sk first, then use norm to strip any Unitful dimensions.
-        # Reformulation: |f₀*Δt| / (0.1*|u| + |sk|) = |f₀*Δt/sk| / (0.1*|u/sk| + 1)
-        # This avoids adding u0 and sk when they have incompatible units
-        # (e.g., Unitful u0 with explicit dimensionless tolerances).
-        scaled_u = internalnorm.(u0 ./ sk, t)
-        scaled_f = internalnorm.(f₀ ./ sk .* oneunit_tType, t)
-        hub_inv = SciMLBase.value(
-            maximum(scaled_f ./ (convert(_fType, 0.1) .* scaled_u .+ one(_fType)))
-        )
-
-        hub = convert(_fType, 0.1) * tdist
-        if hub * hub_inv > oneunit_tType
-            hub = oneunit_tType / hub_inv
-        end
-        hub = min(hub, abs(dtmax_tdir))
-
-        if hub < hlb
-            return tdir * max(dtmin, hub)
-        end
-
-        hg = min(sqrt(hlb * hub), hub)
-        hs = hg
-        hnew = hg
-        p_order = order
-
-        for count1 in 1:4
-            hg_ok = false
-            f₁ = f₀  # will be overwritten if inner loop succeeds
-            for count2 in 1:4
-                hg < dtmin && break
-                hgs = hg * tdir
-                u₁ = @.. broadcast = false u0 + hgs * f₀
-                f₁ = _lift_primal_rate(inferredtype, f(u₁, p, t + convert(_tType, hgs)))
-                integrator.stats.nf += 1
-
-                if !any(x -> any(!isfinite, x), f₁)
-                    hg_ok = true
-                    break
-                end
-                hg *= convert(_fType, 0.2)
-            end
-
-            if !hg_ok
-                if count1 <= 2
-                    return tdir * min(smalldt, hub)
-                end
-                hnew = hs
-                break
-            end
-            hs = hg
-
-            # Second derivative estimate
-            yddnrm = internalnorm(
-                (f₁ .- f₀) ./ sk .* oneunit_tType, t
-            ) / hg * oneunit_tType
-
-            # Order-dependent step proposal: h ~ (2/yddnrm)^(1/(p+1))
-            # `value ∘ stripunits` strips DynamicQuantities/Unitful first, then
-            # any AD/Measurement wrappers, so the formula reduces to a plain
-            # numeric scalar before the `_tType` convert (otherwise a
-            # Quantity{Measurement} `yddnrm` propagates through and
-            # convert(Quantity{Float64}, Quantity{Measurement}) errors).
-            if SciMLBase.value(yddnrm) > 0
-                hnew = convert(
-                    _tType,
-                    oneunit_tType * SciMLBase.value(
-                        DiffEqBase.stripunits(
-                            (2 / yddnrm)^(1 / (p_order + 1))
-                        )
-                    )
-                )
-                hnew = min(hnew, hub)
-            else
-                hnew = hub
-            end
-
-            count1 == 4 && break
-            hrat = hnew / hg
-            if hrat > convert(_fType, 0.5) && hrat < 2
-                break
-            end
-            if count1 > 1 && hrat > 2
-                hnew = hg
-                break
-            end
-            hg = clamp(hnew, hlb, hub)
-        end
-
-        h0 = convert(_fType, 0.5) * hnew
-        h0 = clamp(h0, hlb, hub)
-
-        return tdir * max(dtmin, min(h0, abs(dtmax_tdir)))
-    end
-
     # d₁: fold in diffusion terms when g !== nothing
     # Pre-initialize g₀ so JET doesn't flag it as potentially undefined in the d₂ block
     g₀ = nothing
@@ -749,6 +588,9 @@ _lift_primal_rate(::Type, f₀) = f₀
         d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
     end
 
+    cvhin = g === nothing && use_cvhin_initdt(integrator)
+    cvhin && (integrator.stats.nf -= 1)
+
     # Also catch NaN AD partials that NAN_CHECK on values may miss (matches IIP).
     if isnan(d₁)
         @SciMLMessage(
@@ -756,6 +598,32 @@ _lift_primal_rate(::Type, f₀) = f₀
             integrator.opts.verbose, :init_NaN
         )
         return tdir * dtmin
+    end
+
+    if cvhin
+        _fType = typeof(DiffEqBase.stripunits(real(one(_tType))))
+        # Upper bound: most restrictive component of |f₀| / (0.1*|u0| + tol)
+        # Unit-safe: divide by sk first, then use norm to strip any Unitful dimensions.
+        # Reformulation: |f₀*Δt| / (0.1*|u| + |sk|) = |f₀*Δt/sk| / (0.1*|u/sk| + 1)
+        # This avoids adding u0 and sk when they have incompatible units
+        # (e.g., Unitful u0 with explicit dimensionless tolerances).
+        scaled_u = internalnorm.(u0 ./ sk, t)
+        scaled_f = internalnorm.(f₀ ./ sk .* oneunit_tType, t)
+        hub_inv = SciMLBase.value(
+            maximum(scaled_f ./ (convert(_fType, 0.1) .* scaled_u .+ one(_fType)))
+        )
+
+        return _refine_cvhin(
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, order, t, integrator
+        ) do
+            return function (hgs)
+                trial_u = @.. broadcast = false u0 + hgs * f₀
+                trial_f = _lift_primal_rate(inferredtype, f(trial_u, p, t + convert(_tType, hgs)))
+                integrator.stats.nf += 1
+                any(x -> any(!isfinite, x), trial_f) && return nothing
+                return internalnorm((trial_f .- f₀) ./ sk .* oneunit_tType, t)
+            end
+        end
     end
 
     if d₀ < 1 // 10^(5) || d₁ < 1 // 10^(5)
