@@ -909,21 +909,190 @@ function perform_step!(integrator, cache::FriedliCache, repeat_step = false)
     # integrator.k is automatically set due to aliasing
 end
 
+####################################
+# Krogstad:
+#   U2 = un + dt * (1/2 phi1(dt/2 A)) F1
+#   U3 = un + dt * ((1/2 phi1(dt/2 A) - phi2(dt/2 A)) F1 + phi2(dt/2 A) F2)
+#   U4 = un + dt * ((phi1(dt A) - 2 phi2(dt A)) F1 + 2 phi2(dt A) F3)
+#   u  = un + dt * (B1 F1 + B2 (F2 + F3) + B4 F4)
+# where Fi = N(Ui) + A un
+function perform_step!(integrator, cache::KrogstadConstantCache, repeat_step = false)
+    (; t, dt, uprev, f, p) = integrator
+    A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
+    alg = unwrap_alg(integrator, true)
+
+    Au = A * uprev
+    F1 = integrator.fsalfirst
+    halfdt = dt / 2
+    if alg.krylov
+        kwargs = _arnoldi_kwargs(alg, A, integrator, nothing)
+        # Krylov on F1 (first column)
+        Ks = arnoldi(A, F1; kwargs...)
+        w1_half = phiv(halfdt, Ks, 2)
+        w1 = phiv(dt, Ks, 3)
+        U2 = uprev + halfdt * w1_half[:, 2]
+        F2 = _compute_nl(f, U2, p, t + halfdt, A) + Au
+        # Krylov on F2 (second column)
+        Ks = arnoldi(A, F2; kwargs...)
+        w2_half = phiv(halfdt, Ks, 2)
+        w2 = phiv(dt, Ks, 3)
+        U3 = uprev + halfdt * w1_half[:, 2] + dt * (w2_half[:, 3] - w1_half[:, 3])
+        F3 = _compute_nl(f, U3, p, t + halfdt, A) + Au
+        # Krylov on F3 (third column)
+        w3 = phiv(dt, A, F3, 3; kwargs...)
+        U4 = uprev + dt * (w1[:, 2] - 2w1[:, 3] + 2w3[:, 3])
+        F4 = _compute_nl(f, U4, p, t + dt, A) + Au
+        if isa(f, SplitFunction)
+            integrator.stats.nf2 += 3
+        else
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
+        end
+        # Krylov on F4 (fourth column)
+        w4 = phiv(dt, A, F4, 3; kwargs...)
+        # update u
+        u = uprev +
+            dt * (
+            w1[:, 2] - 3w1[:, 3] + 4w1[:, 4] + 2w2[:, 3] - 4w2[:, 4] +
+                2w3[:, 3] - 4w3[:, 4] + 4w4[:, 4] - w4[:, 3]
+        )
+    else
+        A21, A31, A32, A41, A43, B1, B2, B4 = cache.ops
+        # stage 1 (fsaled)
+        # stage 2
+        U2 = uprev + dt * (A21 * F1)
+        F2 = f.f2(U2, p, t + halfdt) + Au
+        # stage 3
+        U3 = uprev + dt * (A31 * F1 + A32 * F2)
+        F3 = f.f2(U3, p, t + halfdt) + Au
+        # stage 4
+        U4 = uprev + dt * (A41 * F1 + A43 * F3)
+        F4 = f.f2(U4, p, t + dt) + Au
+        integrator.stats.nf2 += 3
+        # update u
+        u = uprev + dt * (B1 * F1 + B2 * (F2 + F3) + B4 * F4) # B3 = B2
+    end
+
+    # Update integrator state
+    integrator.fsallast = f(u, p, t + dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
+    integrator.u = u
+    return
+end
+
+function perform_step!(integrator, cache::KrogstadCache, repeat_step = false)
+    (; t, dt, uprev, u, f, p) = integrator
+    (; tmp, rtmp, rtmp2, Au, F2, F3, F4, J, KsCache) = cache
+    A = isa(f, SplitFunction) ? f.f1.f : (calc_J!(J, integrator, cache); J) # get linear operator
+    alg = unwrap_alg(integrator, true)
+
+    F1 = integrator.fsalfirst
+    mul!(Au, A, uprev)
+    halfdt = dt / 2
+    if alg.krylov
+        Ks, phiv_cache, ws, herm = KsCache
+        w1_half, w2_half, w1, w2, w3, w4 = ws
+        kwargs = _arnoldi_kwargs(alg, A, integrator, herm)
+        # Krylov on F1 (first column)
+        arnoldi!(Ks, A, F1; kwargs...)
+        phiv!(w1_half, halfdt, Ks, 2; cache = phiv_cache)
+        phiv!(w1, dt, Ks, 3; cache = phiv_cache)
+        @muladd @.. broadcast = false @views tmp = uprev + halfdt * w1_half[:, 2] # tmp is U2
+        _compute_nl!(F2, f, tmp, p, t + halfdt, A, rtmp)
+        F2 .+= Au
+        # Krylov on F2 (second column)
+        arnoldi!(Ks, A, F2; kwargs...)
+        phiv!(w2_half, halfdt, Ks, 2; cache = phiv_cache)
+        phiv!(w2, dt, Ks, 3; cache = phiv_cache)
+        @muladd @.. broadcast = false @views tmp = uprev + halfdt * w1_half[:, 2] +
+            dt * (w2_half[:, 3] - w1_half[:, 3]) # tmp is U3
+        _compute_nl!(F3, f, tmp, p, t + halfdt, A, rtmp)
+        F3 .+= Au
+        # Krylov on F3 (third column)
+        arnoldi!(Ks, A, F3; kwargs...)
+        phiv!(w3, dt, Ks, 3; cache = phiv_cache)
+        @muladd @.. broadcast = false @views tmp = uprev +
+            dt * (w1[:, 2] - 2w1[:, 3] + 2w3[:, 3]) # tmp is U4
+        _compute_nl!(F4, f, tmp, p, t + dt, A, rtmp)
+        F4 .+= Au
+        if isa(f, SplitFunction)
+            integrator.stats.nf2 += 3
+        else
+            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
+        end
+        # Krylov on F4 (fourth column)
+        arnoldi!(Ks, A, F4; kwargs...)
+        phiv!(w4, dt, Ks, 3; cache = phiv_cache)
+        # update u
+        @muladd @.. broadcast = false @views rtmp = w1[:, 2] - 3w1[:, 3] + 4w1[:, 4] +
+            2w2[:, 3] - 4w2[:, 4] + 2w3[:, 3] - 4w3[:, 4] + 4w4[:, 4] - w4[:, 3]
+        @muladd @.. broadcast = false u = uprev + dt * rtmp
+    else
+        A21, A31, A32, A41, A43, B1, B2, B4 = cache.ops
+        # stage 1 (fsaled)
+        # stage 2
+        mul!(rtmp, A21, F1)
+        @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U2
+        f.f2(F2, tmp, p, t + halfdt)
+        F2 .+= Au
+        # stage 3
+        mul!(rtmp, A31, F1)
+        mul!(rtmp2, A32, F2)
+        rtmp .+= rtmp2
+        @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U3
+        f.f2(F3, tmp, p, t + halfdt)
+        F3 .+= Au
+        # stage 4
+        mul!(rtmp, A41, F1)
+        mul!(rtmp2, A43, F3)
+        rtmp .+= rtmp2
+        @muladd @.. broadcast = false tmp = uprev + dt * rtmp # tmp is U4
+        f.f2(F4, tmp, p, t + dt)
+        F4 .+= Au
+        integrator.stats.nf2 += 3
+        # update u
+        mul!(rtmp, B1, F1)
+        F2 .+= F3 # B3 = B2
+        mul!(rtmp2, B2, F2)
+        rtmp .+= rtmp2
+        mul!(rtmp2, B4, F4)
+        rtmp .+= rtmp2
+        @muladd @.. broadcast = false u = uprev + dt * rtmp
+    end
+
+    # Update integrator state
+    f(integrator.fsallast, u, p, t + dt)
+    return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    # integrator.k is automatically set due to aliasing
+end
+
 #############################################
 # Embedded ExpRK pair integrators
+
+@inline _expRK_pair_stage(f, u, p, t, Au, ::Nothing) = f.f2(u, p, t) + Au
+@inline function _expRK_pair_stage(f, u, p, t, Au, a::Number)
+    # The tableau uses the coefficient frozen at the start of the step.
+    stage_rate = _expRK_updated_coefficient(f.f1.f, u, p, t)
+    correction = if stage_rate isa ExpRKFixedExactScalar && a isa ExpRKFixedExactScalar
+        # Subtract the actions to avoid overflow in fixed-width coefficient arithmetic.
+        stage_rate * u - a * u
+    else
+        (stage_rate - a) * u
+    end
+    return f.f2(u, p, t) + correction + Au
+end
 
 function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
-    update_expRK_operators!(cache, alg, f, dt)
-
-    Au = A * uprev
+    ops, Au, a = _expRK_pair_step_data!(cache, alg, f, A, uprev, p, t, dt)
     F1 = integrator.fsalfirst
     halfdt = dt / 2
     threequarterdt = 3dt / 4
     nf2 = 2
-    if alg.krylov
+    if ops === nothing
         kwargs = _arnoldi_kwargs(alg, A, integrator, nothing)
         # Krylov on F1 (first column)
         Ks = arnoldi(A, F1; kwargs...)
@@ -984,19 +1153,19 @@ function perform_step!(integrator, cache::ERK32ZBConstantCache, repeat_step = fa
             _expRK_EEst!(integrator, utilde, u)
         end
     else
-        A21, A31, A32, B1, B2, B3, E1, E2, E3, E4 = cache.ops
+        A21, A31, A32, B1, B2, B3, E1, E2, E3, E4 = ops
         # stage 1 (fsaled)
         # stage 2
         U2 = uprev + dt * (A21 * F1)
-        F2 = f.f2(U2, p, t + halfdt) + Au
+        F2 = _expRK_pair_stage(f, U2, p, t + halfdt, Au, a)
         # stage 3
         U3 = uprev + dt * (A31 * F1 + A32 * F2)
-        F3 = f.f2(U3, p, t + threequarterdt) + Au
+        F3 = _expRK_pair_stage(f, U3, p, t + threequarterdt, Au, a)
         # update u with the third order estimate
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3)
         if integrator.opts.adaptive
             # the second order estimate uses the nonlinearity at the new solution
-            F4 = f.f2(u, p, t + dt) + Au
+            F4 = _expRK_pair_stage(f, u, p, t + dt, Au, a)
             nf2 += 1
             utilde = dt * (E1 * F1 + E2 * F2 + E3 * F3 + E4 * F4)
             _expRK_EEst!(integrator, utilde, u)
@@ -1154,13 +1323,11 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
     (; t, dt, uprev, f, p) = integrator
     A = isa(f, SplitFunction) ? f.f1.f : calc_J(integrator, cache) # get linear operator
     alg = unwrap_alg(integrator, true)
-    update_expRK_operators!(cache, alg, f, dt)
-
-    Au = A * uprev
+    ops, Au, a = _expRK_pair_step_data!(cache, alg, f, A, uprev, p, t, dt)
     F1 = integrator.fsalfirst
     halfdt = dt / 2
     sixthdt = dt / 6
-    if alg.krylov
+    if ops === nothing
         kwargs = _arnoldi_kwargs(alg, A, integrator, nothing)
         # Krylov on F1 (first column)
         Ks = arnoldi(A, F1; kwargs...)
@@ -1253,20 +1420,20 @@ function perform_step!(integrator, cache::ERK43ZBConstantCache, repeat_step = fa
         end
     else
         A21, A31, A32, A41, A42, A43, A51, A52, A53, A54,
-            B1, B2, B3, B4, B5, E1, E2, E3, E4, E5 = cache.ops
+            B1, B2, B3, B4, B5, E1, E2, E3, E4, E5 = ops
         # stage 1 (fsaled)
         # stage 2
         U2 = uprev + dt * (A21 * F1)
-        F2 = f.f2(U2, p, t + sixthdt) + Au
+        F2 = _expRK_pair_stage(f, U2, p, t + sixthdt, Au, a)
         # stage 3
         U3 = uprev + dt * (A31 * F1 + A32 * F2)
-        F3 = f.f2(U3, p, t + halfdt) + Au
+        F3 = _expRK_pair_stage(f, U3, p, t + halfdt, Au, a)
         # stage 4
         U4 = uprev + dt * (A41 * F1 + A42 * F2 + A43 * F3)
-        F4 = f.f2(U4, p, t + halfdt) + Au
+        F4 = _expRK_pair_stage(f, U4, p, t + halfdt, Au, a)
         # stage 5 is the third order estimate
         U5 = uprev + dt * (A51 * F1 + A52 * F2 + A53 * F3 + A54 * F4)
-        F5 = f.f2(U5, p, t + dt) + Au
+        F5 = _expRK_pair_stage(f, U5, p, t + dt, Au, a)
         integrator.stats.nf2 += 4
         # update u with the fourth order estimate
         u = uprev + dt * (B1 * F1 + B2 * F2 + B3 * F3 + B4 * F4 + B5 * F5)

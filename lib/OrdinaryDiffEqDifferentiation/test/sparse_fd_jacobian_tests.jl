@@ -5,8 +5,8 @@ import DifferentiationInterface as DI
 
 # The sparse finite-difference Jacobian takes its colour count for `stats.nf` from
 # the cached preparation, so `calc_J!` no longer recomputes a colouring. Julia < 1.12
-# still allocates a constant 48 bytes per call in the DifferentiationInterface path
-# (3 KB at N = 30 before this change, growing with N), hence the small bound.
+# still reports a constant 48 bytes when measured at testset scope (3 KB at N = 30
+# before this change, growing with N), hence the small bound.
 # Forward differences count the real `f` calls exactly; central differences have
 # always reported 2 * colours (FiniteDiff makes one extra base evaluation).
 const N = 30
@@ -69,7 +69,8 @@ end
     integ = init(prob, Rodas5P(autodiff = AutoFiniteDiff(fdtype = Val(:forward))); save_everystep = false)
     step!(integ)
     cache = integ.cache
-    wrapped = map(Wrapper, cache.jac_config)
+    prep = OrdinaryDiffEqDifferentiation.sparse_jacobian_prep(cache.jac_config[1])
+    wrapped = (Wrapper(prep), Wrapper(prep))
     wrapped_jacobian!() = OrdinaryDiffEqDifferentiation.jacobian!(
         cache.J, cache.uf, integ.uprev, cache.du1, integ, wrapped
     )
