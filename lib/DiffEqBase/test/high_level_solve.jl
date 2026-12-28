@@ -146,3 +146,37 @@ end
         @test erased.kwargs[:callback].continuous_callbacks isa Vector{Any}
     end
 end
+
+# Integer states and time spans are floated when the solver adapts its step. The
+# concretized problem must keep a concrete type, so `solve` infers a concrete solution.
+@testset "integer state and tspan concretization infers" begin
+    struct IntegerInferenceAlgorithm <: SciMLBase.AbstractODEAlgorithm end
+    SciMLBase.isadaptive(::IntegerInferenceAlgorithm) = true
+
+    concrete_adaptive(prob) = DiffEqBase.get_concrete_problem(prob, true)
+    prepare_adaptive(prob) = DiffEqBase._prepare_alg_and_problem(
+        prob, IntegerInferenceAlgorithm(), prob.u0, prob.p
+    )
+
+    for (u0, tspan, T) in (
+            (2, (1.0e-5, 8.0), Float64), (2.0, (1, 8), Float64), (2, (1, 8), Float64),
+            (Float32(2), (1.0f0, 8.0f0), Float32),
+        )
+        prob = ODEProblem((u, p, t) -> u, u0, tspan)
+        concrete = @inferred concrete_adaptive(prob)
+        @test concrete isa ODEProblem{T, Tuple{T, T}}
+        @test concrete.u0 === T(2)
+        @test concrete.tspan === (T(tspan[1]), T(tspan[2]))
+        prepared, _ = @inferred prepare_adaptive(prob)
+        @test prepared isa ODEProblem{T, Tuple{T, T}}
+    end
+
+    dae_prob = DAEProblem((du, u, p, t) -> du - u, 1, 2, (1, 8))
+    concrete_dae = @inferred concrete_adaptive(dae_prob)
+    @test concrete_dae isa DAEProblem{Float64, Float64, Tuple{Float64, Float64}}
+
+    # A non-adaptive solver keeps an integer state unchanged.
+    @test DiffEqBase.get_concrete_problem(
+        ODEProblem((u, p, t) -> u, 2, (1, 8)), false
+    ) isa ODEProblem{Int, Tuple{Int, Int}}
+end
