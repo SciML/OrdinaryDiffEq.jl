@@ -814,3 +814,25 @@ end
     end
     @test nl_ms.ztmp[1] ≈ 2 / (1 + 0.85) * 0.85
 end
+@testset "Rejected TrustRegion rejects discontinuous RHS sign change" begin
+    K_disc = 1.0e12
+    offset_disc = 1000.0
+    function disc_rhs(u, p, t)
+        y = u[1] - offset_disc
+        g = y < 0 ? 2.0 : -2.0 + exp(-K_disc * y)
+        return [y + g + t - 1]
+    end
+    disc_rhs!(du, u, p, t) = (du .= disc_rhs(u, p, t); nothing)
+    for iip in (true, false), max_iter in (1, 2)
+        prob = ODEProblem{iip}(iip ? disc_rhs! : disc_rhs, [offset_disc], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AutoForwardDiff()); max_iter)
+        )
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, abstol = 1.0e-3, reltol = 1.0e-3)
+        z = sol.u[end][1] - offset_disc
+        G = z < 0 ? 2.0 : -2.0 + exp(-K_disc * z)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+        @test abs(G) > 0.5
+    end
+end

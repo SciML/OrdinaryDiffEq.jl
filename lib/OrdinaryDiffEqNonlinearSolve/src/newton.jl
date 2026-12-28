@@ -570,11 +570,9 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
     radius = @. roundoff * max(abs(z), state_scale * abs(ustep))
     all(@. isfinite(radius) & (abs(δ) <= radius)) || return false
     coupled = length(z) > 1
-    if coupled
-        # Individual row sign crossings do not certify a common root of a coupled system;
-        # require the residual error against `J` to be small in state (`u`) space.
-        (J isa AbstractMatrix && ArrayInterface.fast_scalar_indexing(J)) || return false
-    end
+    # Require a concrete host-indexable Jacobian to check the linear model in state space.
+    (J isa Number || (J isa AbstractMatrix && ArrayInterface.fast_scalar_indexing(J))) ||
+        return false
     nlp_params = stage_nlp_params(nlsolver, integrator)
     function eval_probe(pt)
         fpt = try
@@ -593,10 +591,10 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
         return fpt
     end
     function linear_model_ok(pt, fpt, z0, f0)
-        sv = vec(pt .- z0)
-        df = vec(fpt .- f0)
-        err_s = F \ (df .- J * sv)
-        rv = vec(radius)
+        sv = _vec(pt .- z0)
+        df = _vec(fpt .- f0)
+        err_s = J isa Number ? (df .- J .* sv) ./ J : F \ (df .- J * sv)
+        rv = _vec(radius)
         return all(
             @. isfinite(err_s) & (abs(err_s) <= 0.1 * ifelse(iszero(sv), rv, abs(sv)))
         )
@@ -620,6 +618,7 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
         end
     end
     moved = @. iszero(δ_cur)
+    last_s = nothing
     for _ in 1:4
         all(moved) && break
         ratio = maximum(
@@ -637,14 +636,21 @@ function roundoff_brackets_stage(nlsolver, integrator, z, ustep, fu, δ, bracket
         any(!iszero, s) || return false
         ftrial = eval_probe(trial)
         (ftrial !== nothing && all(isfinite, ftrial)) || return false
-        if coupled
-            linear_model_ok(trial, ftrial, z_cur, fu_cur) || return false
-        end
+        linear_model_ok(trial, ftrial, z_cur, fu_cur) || return false
+        last_s = s
         bracketed = @. bracketed | iszero(ftrial) | (signbit(fu_cur) != signbit(ftrial))
         moved = @. moved | !iszero(s)
     end
     (all(bracketed) && all(moved)) || return false
-    if coupled
+    if !coupled && last_s !== nothing
+        trial2 = @. oftype(z_cur, z_cur + 2 * last_s)
+        all(isfinite, trial2) || return false
+        s2 = trial2 .- z_cur
+        any(!iszero, s2 .- last_s) || return false
+        ftrial2 = eval_probe(trial2)
+        (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+        linear_model_ok(trial2, ftrial2, z_cur, fu_cur) || return false
+    elseif coupled
         idx = LinearIndices(z_cur)
         trial_orth = @. oftype(
             z_cur,
