@@ -629,3 +629,78 @@ end
     @test sol_c.t[end] == 1.0
     @test sol_c.u[end] ≈ [1.0, 1.0]
 end
+
+@testset "GMRES recovery checks linres.stats, nlstep_data u0perm, and DefaultLinearSolver" begin
+    # Finding #1: rescaled solve returns Success with stats.inconsistent = true and cache = nothing
+    h, U = 2.0^46, 2.0^100
+    f_inc(u, p, t) = [
+        -(u[1] - U) / h + (iszero(t) ? 0.0 : 2.0^-2),
+        (1 - 2.0^-49) * (u[2] - U) / h + (iszero(t) ? 0.0 : 2.0^-4),
+    ]
+    function f_inc!(du, u, p, t)
+        du[1] = -(u[1] - U) / h + (iszero(t) ? 0.0 : 2.0^-2)
+        du[2] = (1 - 2.0^-49) * (u[2] - U) / h + (iszero(t) ? 0.0 : 2.0^-4)
+        return nothing
+    end
+    ls_inc = KrylovJL_GMRES(
+        warm_start = LinearSolve.WarmStart.None,
+        precs = Returns((I, I)),
+        reorthogonalization = true
+    )
+    alg_inc = ImplicitEuler(
+        linsolve = ls_inc, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls_inc))
+    )
+    alg_lu = ImplicitEuler(
+        linsolve = LUFactorization(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = LUFactorization()))
+    )
+    for f in (f_inc, f_inc!)
+        prob_inc = ODEProblem(f, fill(U, 2), (0.0, h))
+        sol_inc = solve(
+            prob_inc, alg_inc;
+            dt = h, adaptive = false, reltol = 1.0e-9, abstol = 1.0e-9, maxiters = 8
+        )
+        @test !SciMLBase.successful_retcode(sol_inc)
+        @test sol_inc.t[end] == 0.0
+        sol_lu = solve(
+            prob_inc, alg_lu;
+            dt = h, adaptive = false, reltol = 1.0e-9, abstol = 1.0e-9, maxiters = 8
+        )
+        @test SciMLBase.successful_retcode(sol_lu)
+        @test sol_lu.u[end] - prob_inc.u0 ≈ [0.0, 2.0^91]
+    end
+
+    # Finding #2: reduced nlstep_data uses u0perm views
+    f_nl!(du, u, p, t) = (du .= iszero(t) ? (0.0, 0.0, 0.0) : (1.0e-10, 1.0e-10, 0.0); nothing)
+    r_nl!(r, z, p) = (r .= (1.0e-14, 3.0e-14) .* (z .- p[]); nothing)
+    stage = NonlinearProblem(NonlinearFunction{true}(r_nl!), zeros(2), Ref(0.0))
+    noop = (prob, tmp) -> nothing
+    data = SciMLBase.ODENLStepData(
+        stage, [1, 2],
+        (prob, c) -> (prob.p[] = 1.0e-10 * c[1]), noop, noop,
+        (z, sol) -> (z[1:2] .= sol.u; z[3] = 0.0)
+    )
+    prob_nl = ODEProblem(ODEFunction(f_nl!; nlstep_data = data), ones(3), (0.0, 1.0))
+    ls_nl = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None)
+    alg_nl = ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls_nl)))
+    sol_nl = solve(prob_nl, alg_nl; dt = 1.0, adaptive = false, maxiters = 8)
+    @test SciMLBase.successful_retcode(sol_nl)
+    @test sol_nl.t[end] == 1.0
+    @test sol_nl.u[end] ≈ [1.0, 1.0, 1.0]
+    sol_nl_tight = solve(
+        prob_nl, alg_nl;
+        dt = 1.0, adaptive = false, reltol = 1.0e-12, abstol = 1.0e-12, maxiters = 8
+    )
+    @test !SciMLBase.successful_retcode(sol_nl_tight)
+
+    # Finding #3: DefaultLinearSolver choosing KrylovJL_GMRES recovers cleanly
+    A_def = [-1.0e-14 1.0e-14 1.0e-40; 4.0e-14 -4.0e-14 2.0e-40; 0.0 0.0 0.0]
+    prob_def = ODEProblem(ODEFunction(MatrixOperator(A_def)), ones(3), (0.0, 1.0e14))
+    sol_def = solve(
+        prob_def, ImplicitEuler(nlsolve = NonlinearSolveAlg());
+        dt = 1.0e14, adaptive = false, maxiters = 8
+    )
+    @test SciMLBase.successful_retcode(sol_def)
+    @test sol_def.t[end] == 1.0e14
+    @test sol_def.u[end] ≈ [1.0, 1.0, 1.0]
+end
