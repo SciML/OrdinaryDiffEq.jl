@@ -1,4 +1,5 @@
 using OrdinaryDiffEqSDIRK
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using Test
 
 const SDIRK = OrdinaryDiffEqSDIRK
@@ -36,15 +37,17 @@ const SDIRK = OrdinaryDiffEqSDIRK
         @test sol.u[end] ≈ big"0.5" atol = big"1e-55" rtol = 0
     end
 
-    for prob in (
-            ODEProblem((u, p, t) -> t, 0.0, (0 // 1, 2 // 5000)),
-            ODEProblem((du, u, p, t) -> (du .= t), [0.0], (0 // 1, 2 // 5000)),
-        )
-        sol = solve(prob, alg; dt = 1 // 5000, adaptive = false)
-        @test SciMLBase.successful_retcode(sol)
-        @test eltype(sol.t) == Rational{Int}
-        @test sol.t == [0 // 1, 1 // 5000, 2 // 5000]
-        @test first(sol.u[end]) ≈ 8.0e-8 atol = 1.0e-15
+    for rational_alg in (alg, SDIRK22(nlsolve = NonlinearSolveAlg()))
+        for prob in (
+                ODEProblem((u, p, t) -> t, 0.0, (0 // 1, 2 // 5000)),
+                ODEProblem((du, u, p, t) -> (du .= t), [0.0], (0 // 1, 2 // 5000)),
+            )
+            sol = solve(prob, rational_alg; dt = 1 // 5000, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test eltype(sol.t) == Rational{Int}
+            @test sol.t == [0 // 1, 1 // 5000, 2 // 5000]
+            @test first(sol.u[end]) ≈ 8.0e-8 atol = 1.0e-15
+        end
     end
 
     stiff_prob = ODEProblem((u, p, t) -> -10000u, 1.0, (0.0, 1.0))
