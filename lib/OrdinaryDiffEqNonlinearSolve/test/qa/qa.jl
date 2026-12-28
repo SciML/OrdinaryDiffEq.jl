@@ -82,7 +82,7 @@ run_qa(
                 # ForwardDiff internals.
                 :Tag, :pickchunksize,
                 # LinearSolve internals.
-                :DefaultAlgorithmChoice, :DefaultLinearSolver,
+                :DefaultAlgorithmChoice, :DefaultLinearSolver, :update_tolerances!,
             ),
         ),
     ),

@@ -517,27 +517,90 @@ _inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maxim
 _inner_lintol(::Type{T}) where {T} = eps(real(one(T)))^(4 // 5)
 
 """
-    set_inner_linear_reltol!(nlcache, integrator)
+    set_inner_linear_reltol!(nlcache, integrator, γΔt = nothing)
 
 Point the inner solver's iterative linear solve at the integrator's relative tolerance,
-the way `dolinsolve` does for `NLNewton`.
+the way `dolinsolve` does for `NLNewton`, keeping the linear `abstol` at zero.
 
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
-tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
+tighter than the step can use, and it is paid in Jacobian-vector products. A vector `reltol`
+or `nlstep_data` problem keeps `eps(T)`. On a fixed-step run with scalar `reltol`, the
+relative tolerance is scaled purely from the component tolerance spread and residual scale,
+`clamp(min_i(tol_i) / max(max_i(tol_i), |γΔt| * maxabs(fu)), eps(T), reltol)`, so
+uniform-scale runs avoid over-solving to machine precision while multi-scale runs tighten to
+`eps(T)` without setting a nonzero linear `abstol`.
 Direct factorizations and `DefaultLinearSolver` return early with no tolerance update: the
 default inner solver has no weight preconditioner, so loosening its relative tolerance drops
-small components next to large ones. No roundoff floor is applied, because GMRES bounds the
-residual norm without knowing `‖W⁻¹‖`.
+small components next to large ones.
 """
-function set_inner_linear_reltol!(nlcache, integrator)
+function _tol_extrema(r::T, abstol::Real, uprev::Number) where {T}
+    ti = muladd(r, convert(T, abs(uprev)), convert(T, abs(abstol)))
+    return ti, ti
+end
+
+function _tol_extrema(r::T, abstol::Real, uprev) where {T}
+    a = convert(T, abs(abstol))
+    u_min, u_max = extrema(abs, uprev)
+    return muladd(r, convert(T, u_min), a), muladd(r, convert(T, u_max), a)
+end
+
+function _tol_extrema(r::T, abstol::AbstractArray, uprev) where {T}
+    return mapreduce(
+        (ai, ui) -> begin
+            ti = muladd(r, convert(T, abs(ui)), convert(T, abs(ai)))
+            (ti, ti)
+        end,
+        (p, q) -> (min(p[1], q[1]), max(p[2], q[2])),
+        abstol, uprev
+    )
+end
+
+function _fixed_step_linear_reltol(nlcache, integrator, γΔt, ::Type{T}) where {T}
+    (; abstol, reltol) = integrator.opts
+    uprev = integrator.uprev
+    if !(T <: AbstractFloat) || get_nlstep_data(integrator.f) !== nothing ||
+            !(reltol isa Real) || !(abstol isa Real || abstol isa AbstractArray) ||
+            isempty(uprev)
+        return eps(T)
+    end
+    r = convert(T, abs(reltol))
+    (!isfinite(r) || r <= eps(T)) && return eps(T)
+    if abstol isa AbstractArray && (uprev isa Number || axes(abstol) != axes(uprev))
+        return eps(T)
+    end
+    tol_min, tol_max = _tol_extrema(r, abstol, uprev)
+    f_scale = γΔt === nothing ? zero(T) :
+        convert(T, abs(γΔt)) * convert(T, maxabs(get_fu(nlcache)))
+    denom = max(tol_max, f_scale)
+    (!isfinite(tol_min) || !isfinite(denom) || iszero(denom)) && return eps(T)
+    raw = tol_min / denom
+    return isfinite(raw) ? clamp(raw, eps(T), r) : eps(T)
+end
+
+function set_inner_linear_reltol!(nlcache, integrator, γΔt = nothing)
     lincache = get_linear_cache(nlcache)
     lincache === nothing && return nothing
     NonlinearSolveBase.needs_concrete_A(lincache.alg) && return nothing
     (; adaptive, reltol) = integrator.opts
-    tol = adaptive && reltol isa Number ? reltol : eps(real(one(eltype(get_u(nlcache)))))
-    set_linear_reltol!(lincache, tol)
+    if adaptive && reltol isa Number
+        iszero(lincache.abstol) && lincache.reltol == reltol && return nothing
+        set_linear_reltol!(lincache, reltol)
+    else
+        T = real(eltype(get_u(nlcache)))
+        tol = if !(T <: AbstractFloat)
+            eps(real(one(eltype(get_u(nlcache)))))
+        elseif adaptive
+            eps(T)
+        else
+            _fixed_step_linear_reltol(nlcache, integrator, γΔt, T)
+        end
+        if !iszero(lincache.abstol) || lincache.reltol != tol
+            LinearSolve.update_tolerances!(
+                lincache; abstol = zero(lincache.abstol), reltol = tol
+            )
+        end
+    end
     return nothing
 end
 

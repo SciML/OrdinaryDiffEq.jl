@@ -705,40 +705,22 @@ function stage_solved_at_roundoff(
     within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
     bracketed = @. component_at_roundoff(fu, γΔt, radius) & within_tol
     all(bracketed) && return true
-    coupled_model = if length(z) > 1
-        # Individual row sign crossings do not certify a common root of a coupled system;
-        # require the actual residual change to match the current Jacobian model.
-        hasfield(typeof(nlcache), :jac_cache) || return false
-        applicable(NonlinearSolveBase.reused_jacobian, nlcache.jac_cache, z) || return false
-        if cache.W !== nothing
-            γdt_cur = method === DIRK ? γ * dt : γ * dt / α
-            cache.W_γdt ≈ γdt_cur || return false
-        end
-        J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, z)
-        supported_lu = J isa Union{
-            Matrix, StaticArray, LinearAlgebra.Diagonal,
-            LinearAlgebra.Tridiagonal, LinearAlgebra.SymTridiagonal,
-        } || J isa SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}}
-        (supported_lu && ArrayInterface.fast_scalar_indexing(J)) || return false
-        is_diag = J isa LinearAlgebra.Diagonal
-        finite_J = if J isa AbstractSparseMatrix
-            all(isfinite, nonzeros(J))
-        elseif is_diag
-            all(x -> isfinite(x) && !iszero(x), J.diag)
-        elseif J isa LinearAlgebra.Tridiagonal
-            all(isfinite, J.dl) && all(isfinite, J.d) && all(isfinite, J.du)
-        elseif J isa LinearAlgebra.SymTridiagonal
-            all(isfinite, J.dv) && all(isfinite, J.ev)
-        else
-            all(isfinite, J)
-        end
-        finite_J || return false
-        F = is_diag ? J : LinearAlgebra.lu(J; check = false)
-        (is_diag || LinearAlgebra.issuccess(F)) || return false
-        (J, F, vec(radius))
+    is_scalar_host = length(z) == 1 && ArrayInterface.fast_scalar_indexing(z)
+    is_scalar_host ||
+        (
+        all(within_tol) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, δ, one(γΔt)))
+    ) ||
+        return false
+    fu_norm = maxabs(fu)
+    (isfinite(fu_norm) && !iszero(fu_norm)) || return false
+    z0 = zero(eltype(radius))
+    r_max = if z isa Number
+        iszero(radius) ? z0 : abs(δ) / radius
     else
-        nothing
+        maximum(@. ifelse(iszero(radius), z0, abs(δ) / radius))
     end
+    (isfinite(r_max) && r_max > zero(r_max)) || return false
     (; tstep, invγdt) = cache
     function eval_probe(pt)
         fpt = try
@@ -759,77 +741,51 @@ function stage_solved_at_roundoff(
         SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
         return fpt
     end
-    function linear_model_ok(model, pt, fpt, z0, f0)
-        J, F, rv = model
-        sv = vec(pt .- z0)
-        df = vec(fpt .- f0)
-        err_s = F \ (df .- J * sv)
-        return all(
-            @. isfinite(err_s) & (abs(err_s) <= 0.1 * ifelse(iszero(sv), rv, abs(sv)))
-        )
+    # Require a 2-point directional linearity certificate along the public Newton step `δ`
+    # (where `J * δ = -fu`) so a jump discontinuity cannot pass as a root crossing.
+    function dir_linear_ok(α_k, ft_k)
+        c_k = one(α_k) - α_k
+        err = maxabs(@. ft_k - c_k * fu)
+        return isfinite(err) && err <= 0.15 * abs(α_k) * fu_norm
     end
-    z_cur = z
-    fu_cur = fu
-    δ_cur = δ
-    if coupled_model !== nothing
-        _, F, _ = coupled_model
-        δ_newton = z isa AbstractVector ? (F \ vec(fu)) : reshape(F \ vec(fu), size(z))
-        (all(isfinite, δ_newton) && all(@. abs(δ_newton) <= radius)) || return false
-        z_step = @. oftype(z, z - δ_newton)
-        if any(z_step .!= z)
-            all(isfinite, z_step) || return false
-            f_step = eval_probe(z_step)
-            (f_step !== nothing && all(isfinite, f_step)) || return false
-            linear_model_ok(coupled_model, z_step, f_step, z, fu) || return false
-            δ_rem = z isa AbstractVector ? (F \ vec(f_step)) :
-                reshape(F \ vec(f_step), size(z))
-            all(isfinite, δ_rem) || return false
-            bracketed = @. bracketed | iszero(f_step) | (signbit(fu) != signbit(f_step))
-            z_cur = z_step
-            fu_cur = f_step
-            δ_cur = δ_rem
-        else
-            δ_cur = δ_newton
-        end
-    end
-    moved = @. iszero(δ_cur)
-    probe_sign = coupled_model !== nothing ? -one(eltype(radius)) : one(eltype(radius))
+    α_probe = max(oftype(r_max, 4), 4 * inv(r_max))
+    isfinite(α_probe) || return false
+    trial = nothing
+    s = nothing
     for _ in 1:4
-        all(moved) && break
-        ratio = maximum(
-            broadcast(
-                (m, d, r) -> (m || iszero(d)) ? zero(r) : abs(d) / r, moved, δ_cur, radius
-            )
-        )
-        isfinite(ratio) || return false
-        ratio > zero(ratio) || break
-        α_probe = max(oftype(ratio, 2), inv(ratio))
-        isfinite(α_probe) || return all(bracketed)
-        trial = @. ifelse(moved, z_cur, oftype(z_cur, z_cur + probe_sign * α_probe * δ_cur))
-        all(isfinite, trial) || return false
-        s = trial .- z_cur
-        any(!iszero, s) || return false
-        ftrial = eval_probe(trial)
-        (ftrial !== nothing && all(isfinite, ftrial)) || return false
-        if coupled_model !== nothing
-            linear_model_ok(coupled_model, trial, ftrial, z_cur, fu_cur) || return false
+        cand = @. oftype(z, z + α_probe * δ)
+        all(isfinite, cand) || return false
+        cand_s = cand .- z
+        moved = z isa Number ? !iszero(cand_s) : all(bracketed .| (cand .!= z))
+        if moved
+            trial = cand
+            s = cand_s
+            break
         end
-        bracketed = @. bracketed | iszero(ftrial) | (signbit(fu_cur) != signbit(ftrial))
-        moved = @. moved | !iszero(s)
+        α_probe *= 2
+        isfinite(α_probe) || return false
     end
-    (all(bracketed) && all(moved)) || return false
-    if coupled_model !== nothing
-        idx = LinearIndices(z_cur)
-        trial_orth = @. oftype(
-            z_cur,
-            z_cur + ifelse(isodd(idx), copysign(radius, δ), -copysign(radius, δ)),
-        )
-        all(isfinite, trial_orth) || return false
-        f_orth = eval_probe(trial_orth)
-        (f_orth !== nothing && all(isfinite, f_orth)) || return false
-        linear_model_ok(coupled_model, trial_orth, f_orth, z_cur, fu_cur) || return false
+    trial === nothing && return false
+    ftrial = eval_probe(trial)
+    (ftrial !== nothing && all(isfinite, ftrial)) || return false
+    α1 = is_scalar_host ? first(s) / first(δ) : α_probe
+    if is_scalar_host
+        ft_val = first(ftrial)
+        (iszero(ft_val) || (signbit(first(fu)) != signbit(ft_val))) || return false
     end
-    return true
+    dir_linear_ok(α1, ftrial) || return false
+    trial2 = @. oftype(z, z + 2 * s)
+    all(isfinite, trial2) || return false
+    s2 = trial2 .- z
+    moved2 = z isa Number ? !iszero(s2 - s) : all(bracketed .| (s2 .!= s))
+    moved2 || return false
+    ftrial2 = eval_probe(trial2)
+    (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+    α2 = is_scalar_host ? first(s2) / first(δ) : 2 * α1
+    dir_linear_ok(α2, ftrial2) || return false
+    d2 = maxabs(@. ftrial2 - 2 * ftrial + fu)
+    d1 = maxabs(@. ftrial - fu)
+    return isfinite(d2) && isfinite(d1) && d2 <= 0.1 * d1
 end
 
 """
@@ -1033,7 +989,7 @@ end
         prev_dropped = nlsolver.iter > 1 && fnorm_cur < prev_fnorm
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         nsolve_before = _inner_nsolve(nlcache)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
@@ -1134,7 +1090,7 @@ end
         end
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
         nsolve_before = _inner_nsolve(nlcache)
-        set_inner_linear_reltol!(nlcache, integrator)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
