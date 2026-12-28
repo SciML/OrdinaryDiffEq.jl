@@ -11,6 +11,13 @@ using Test
         OrdinaryDiffEqTsit5, target_modules = (OrdinaryDiffEqTsit5,), mode = :typo
     )
 
+    @testset "Out-of-place vector stage is type stable" begin
+        u = [1.0, 2.0]
+        @test_opt target_modules = (OrdinaryDiffEqTsit5,) OrdinaryDiffEqTsit5._tsit5_stage(
+            u, 0.05, (0.25, 0.5), (u, u)
+        )
+    end
+
     # `AutoSpecialize` stores callbacks type-erased, which JET reports as dynamic dispatch.
     # `FullSpecialize` does not, so everything else in the solver loop has to be inferred.
     @testset "FullSpecialize solve is type stable" begin
