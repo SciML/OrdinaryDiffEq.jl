@@ -588,3 +588,15 @@ end
     @test discontinuous.retcode == ReturnCode.ConvergenceFailure
     @test discontinuous.t[end] == 0.0
 end
+
+
+@testset "2D stiff linear operator at fixed steps stays converged at roundoff" begin
+    a(t) = [-1.0 - 1000t^2 0.5; 0.0 -1.0 - 50t]
+    f!(du, u, p, t) = (mul!(du, a(t), u); nothing)
+    prob = ODEProblem(f!, [1.0, 1.0], (0.0, 2.0))
+    alg = ImplicitEuler(; nlsolve = NonlinearSolveAlg())
+    sol = solve(prob, alg; dt = 0.02, adaptive = false)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.t[end] == 2.0
+    @test all(x -> abs(x) < 1.0e-10, sol.u[end])
+end

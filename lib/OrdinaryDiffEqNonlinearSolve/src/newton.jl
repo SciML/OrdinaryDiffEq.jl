@@ -696,7 +696,6 @@ function stage_solved_at_roundoff(
             all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
         return true
     end
-    length(z) == 1 || return false
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
     applicable(SciMLBase.get_du, nlcache) || return false
     δ = SciMLBase.get_du(nlcache)
@@ -706,10 +705,22 @@ function stage_solved_at_roundoff(
     within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
     bracketed = @. component_at_roundoff(fu, γΔt, radius) & within_tol
     all(bracketed) && return true
-    fu_val = first(fu)
-    δ_val = first(δ)
-    r_val = first(radius)
-    (iszero(fu_val) || iszero(δ_val)) && return false
+    is_scalar_host = length(z) == 1 && ArrayInterface.fast_scalar_indexing(z)
+    is_scalar_host ||
+        (
+        all(within_tol) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, δ, one(γΔt)))
+    ) ||
+        return false
+    fu_norm = maxabs(fu)
+    (isfinite(fu_norm) && !iszero(fu_norm)) || return false
+    z0 = zero(eltype(radius))
+    r_max = if z isa Number
+        iszero(radius) ? z0 : abs(δ) / radius
+    else
+        maximum(@. ifelse(iszero(radius), z0, abs(δ) / radius))
+    end
+    (isfinite(r_max) && r_max > zero(r_max)) || return false
     (; tstep, invγdt) = cache
     function eval_probe(pt)
         fpt = try
@@ -732,12 +743,12 @@ function stage_solved_at_roundoff(
     end
     # Require a 2-point directional linearity certificate along the public Newton step `δ`
     # (where `J * δ = -fu`) so a jump discontinuity cannot pass as a root crossing.
-    function scalar_linear_ok(s_val, ft_val)
-        f_pred = fu_val * (one(s_val) - s_val / δ_val)
-        err_s = abs(δ_val * (ft_val - f_pred) / fu_val)
-        return isfinite(err_s) && err_s <= 0.1 * abs(s_val)
+    function dir_linear_ok(α_k, ft_k)
+        c_k = one(α_k) - α_k
+        err = maxabs(@. ft_k - c_k * fu)
+        return isfinite(err) && err <= 0.15 * abs(α_k) * fu_norm
     end
-    α_probe = max(oftype(r_val, 2), r_val / abs(δ_val))
+    α_probe = max(oftype(r_max, 4), 4 * inv(r_max))
     isfinite(α_probe) || return false
     trial = nothing
     s = nothing
@@ -745,7 +756,8 @@ function stage_solved_at_roundoff(
         cand = @. oftype(z, z + α_probe * δ)
         all(isfinite, cand) || return false
         cand_s = cand .- z
-        if !iszero(first(cand_s))
+        moved = z isa Number ? !iszero(cand_s) : all(bracketed .| (cand .!= z))
+        if moved
             trial = cand
             s = cand_s
             break
@@ -756,17 +768,24 @@ function stage_solved_at_roundoff(
     trial === nothing && return false
     ftrial = eval_probe(trial)
     (ftrial !== nothing && all(isfinite, ftrial)) || return false
-    s_val = first(s)
-    ft_val = first(ftrial)
-    (iszero(ft_val) || (signbit(fu_val) != signbit(ft_val))) || return false
-    scalar_linear_ok(s_val, ft_val) || return false
+    α1 = is_scalar_host ? first(s) / first(δ) : α_probe
+    if is_scalar_host
+        ft_val = first(ftrial)
+        (iszero(ft_val) || (signbit(first(fu)) != signbit(ft_val))) || return false
+    end
+    dir_linear_ok(α1, ftrial) || return false
     trial2 = @. oftype(z, z + 2 * s)
     all(isfinite, trial2) || return false
-    s2_val = first(trial2 .- z)
-    (isfinite(s2_val) && !iszero(s2_val - s_val)) || return false
+    s2 = trial2 .- z
+    moved2 = z isa Number ? !iszero(s2 - s) : all(bracketed .| (s2 .!= s))
+    moved2 || return false
     ftrial2 = eval_probe(trial2)
     (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
-    return scalar_linear_ok(s2_val, first(ftrial2))
+    α2 = is_scalar_host ? first(s2) / first(δ) : 2 * α1
+    dir_linear_ok(α2, ftrial2) || return false
+    d2 = maxabs(@. ftrial2 - 2 * ftrial + fu)
+    d1 = maxabs(@. ftrial - fu)
+    return isfinite(d2) && isfinite(d1) && d2 <= 0.1 * d1
 end
 
 """
