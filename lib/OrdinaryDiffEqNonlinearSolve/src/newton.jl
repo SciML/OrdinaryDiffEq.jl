@@ -537,6 +537,7 @@ function stage_solved_at_roundoff(
             all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
         return true
     end
+    length(z) == 1 || return false
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
     applicable(SciMLBase.get_du, nlcache) || return false
     δ = SciMLBase.get_du(nlcache)
@@ -546,40 +547,10 @@ function stage_solved_at_roundoff(
     within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
     bracketed = @. component_at_roundoff(fu, γΔt, radius) & within_tol
     all(bracketed) && return true
-    coupled_model = if length(z) > 1
-        # Individual row sign crossings do not certify a common root of a coupled system;
-        # require the actual residual change to match the current Jacobian model.
-        hasfield(typeof(nlcache), :jac_cache) || return false
-        applicable(NonlinearSolveBase.reused_jacobian, nlcache.jac_cache, z) || return false
-        if cache.W !== nothing
-            γdt_cur = method === DIRK ? γ * dt : γ * dt / α
-            cache.W_γdt ≈ γdt_cur || return false
-        end
-        J = NonlinearSolveBase.reused_jacobian(nlcache.jac_cache, z)
-        supported_lu = J isa Union{
-            Matrix, StaticArray, LinearAlgebra.Diagonal,
-            LinearAlgebra.Tridiagonal, LinearAlgebra.SymTridiagonal,
-        } || J isa SparseMatrixCSC{<:Union{Float64, ComplexF64}, <:Union{Int32, Int64}}
-        (supported_lu && ArrayInterface.fast_scalar_indexing(J)) || return false
-        is_diag = J isa LinearAlgebra.Diagonal
-        finite_J = if J isa AbstractSparseMatrix
-            all(isfinite, nonzeros(J))
-        elseif is_diag
-            all(x -> isfinite(x) && !iszero(x), J.diag)
-        elseif J isa LinearAlgebra.Tridiagonal
-            all(isfinite, J.dl) && all(isfinite, J.d) && all(isfinite, J.du)
-        elseif J isa LinearAlgebra.SymTridiagonal
-            all(isfinite, J.dv) && all(isfinite, J.ev)
-        else
-            all(isfinite, J)
-        end
-        finite_J || return false
-        F = is_diag ? J : LinearAlgebra.lu(J; check = false)
-        (is_diag || LinearAlgebra.issuccess(F)) || return false
-        (J, F, vec(radius))
-    else
-        nothing
-    end
+    fu_val = first(fu)
+    δ_val = first(δ)
+    r_val = first(radius)
+    (iszero(fu_val) || iszero(δ_val)) && return false
     (; tstep, invγdt) = cache
     function eval_probe(pt)
         fpt = try
@@ -600,77 +571,43 @@ function stage_solved_at_roundoff(
         SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
         return fpt
     end
-    function linear_model_ok(model, pt, fpt, z0, f0)
-        J, F, rv = model
-        sv = vec(pt .- z0)
-        df = vec(fpt .- f0)
-        err_s = F \ (df .- J * sv)
-        return all(
-            @. isfinite(err_s) & (abs(err_s) <= 0.1 * ifelse(iszero(sv), rv, abs(sv)))
-        )
+    # Require a 2-point directional linearity certificate along the public Newton step `δ`
+    # (where `J * δ = -fu`) so a jump discontinuity cannot pass as a root crossing.
+    function scalar_linear_ok(s_val, ft_val)
+        f_pred = fu_val * (one(s_val) - s_val / δ_val)
+        err_s = abs(δ_val * (ft_val - f_pred) / fu_val)
+        return isfinite(err_s) && err_s <= 0.1 * abs(s_val)
     end
-    z_cur = z
-    fu_cur = fu
-    δ_cur = δ
-    if coupled_model !== nothing
-        _, F, _ = coupled_model
-        δ_newton = z isa AbstractVector ? (F \ vec(fu)) : reshape(F \ vec(fu), size(z))
-        (all(isfinite, δ_newton) && all(@. abs(δ_newton) <= radius)) || return false
-        z_step = @. oftype(z, z - δ_newton)
-        if any(z_step .!= z)
-            all(isfinite, z_step) || return false
-            f_step = eval_probe(z_step)
-            (f_step !== nothing && all(isfinite, f_step)) || return false
-            linear_model_ok(coupled_model, z_step, f_step, z, fu) || return false
-            δ_rem = z isa AbstractVector ? (F \ vec(f_step)) :
-                reshape(F \ vec(f_step), size(z))
-            all(isfinite, δ_rem) || return false
-            bracketed = @. bracketed | iszero(f_step) | (signbit(fu) != signbit(f_step))
-            z_cur = z_step
-            fu_cur = f_step
-            δ_cur = δ_rem
-        else
-            δ_cur = δ_newton
-        end
-    end
-    moved = @. iszero(δ_cur)
-    probe_sign = coupled_model !== nothing ? -one(eltype(radius)) : one(eltype(radius))
+    α_probe = max(oftype(r_val, 2), r_val / abs(δ_val))
+    isfinite(α_probe) || return false
+    trial = nothing
+    s = nothing
     for _ in 1:4
-        all(moved) && break
-        ratio = maximum(
-            broadcast(
-                (m, d, r) -> (m || iszero(d)) ? zero(r) : abs(d) / r, moved, δ_cur, radius
-            )
-        )
-        isfinite(ratio) || return false
-        ratio > zero(ratio) || break
-        α_probe = max(oftype(ratio, 2), inv(ratio))
-        isfinite(α_probe) || return all(bracketed)
-        trial = @. ifelse(moved, z_cur, oftype(z_cur, z_cur + probe_sign * α_probe * δ_cur))
-        all(isfinite, trial) || return false
-        s = trial .- z_cur
-        any(!iszero, s) || return false
-        ftrial = eval_probe(trial)
-        (ftrial !== nothing && all(isfinite, ftrial)) || return false
-        if coupled_model !== nothing
-            linear_model_ok(coupled_model, trial, ftrial, z_cur, fu_cur) || return false
+        cand = @. oftype(z, z + α_probe * δ)
+        all(isfinite, cand) || return false
+        cand_s = cand .- z
+        if !iszero(first(cand_s))
+            trial = cand
+            s = cand_s
+            break
         end
-        bracketed = @. bracketed | iszero(ftrial) | (signbit(fu_cur) != signbit(ftrial))
-        moved = @. moved | !iszero(s)
+        α_probe *= 2
+        isfinite(α_probe) || return false
     end
-    (all(bracketed) && all(moved)) || return false
-    if coupled_model !== nothing
-        idx = LinearIndices(z_cur)
-        trial_orth = @. oftype(
-            z_cur,
-            z_cur + ifelse(isodd(idx), copysign(radius, δ), -copysign(radius, δ)),
-        )
-        all(isfinite, trial_orth) || return false
-        f_orth = eval_probe(trial_orth)
-        (f_orth !== nothing && all(isfinite, f_orth)) || return false
-        linear_model_ok(coupled_model, trial_orth, f_orth, z_cur, fu_cur) || return false
-    end
-    return true
+    trial === nothing && return false
+    ftrial = eval_probe(trial)
+    (ftrial !== nothing && all(isfinite, ftrial)) || return false
+    s_val = first(s)
+    ft_val = first(ftrial)
+    (iszero(ft_val) || (signbit(fu_val) != signbit(ft_val))) || return false
+    scalar_linear_ok(s_val, ft_val) || return false
+    trial2 = @. oftype(z, z + 2 * s)
+    all(isfinite, trial2) || return false
+    s2_val = first(trial2 .- z)
+    (isfinite(s2_val) && !iszero(s2_val - s_val)) || return false
+    ftrial2 = eval_probe(trial2)
+    (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+    return scalar_linear_ok(s2_val, first(ftrial2))
 end
 
 """
