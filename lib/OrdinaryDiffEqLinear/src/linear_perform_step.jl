@@ -919,10 +919,12 @@ function _refresh_snapshot(snapshot::AbstractMatrix, A::AbstractMatrix)
     return copy(A)
 end
 
+_enzyme_active(cache) = false
+
 function _can_reuse_exp_matrix(
         exp_matrix_cache::LinearExponentialMatrixCache, dt, A
     )
-    return exp_matrix_cache.valid &&
+    return !_enzyme_active(exp_matrix_cache) && exp_matrix_cache.valid &&
         exp_matrix_cache.dt === dt &&
         _matrix_matches_snapshot(A, exp_matrix_cache.snapshot)
 end
