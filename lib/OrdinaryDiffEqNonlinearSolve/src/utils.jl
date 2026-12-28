@@ -138,6 +138,32 @@ get_new_W!(nlcache::NonlinearSolveCache)::Bool = nlcache.new_W
 get_W(nlsolver::AbstractNLSolver) = get_W(nlsolver.cache)
 get_W(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W
 
+_convert_stage_value(::Type{T}, x) where {T} = x
+function _convert_stage_value(::Type{T}, x) where {T <: Rational}
+    typeof(x) === T && return x
+    return T(float(x))
+end
+_stage_time(t, c, dt, ::Type{T}) where {T} = _convert_stage_value(T, t + c * dt)
+_stage_dt(dt, γ) = dt
+function _stage_dt(dt, γ::Rational)
+    dt isa Rational || return dt
+    typeof(γ) === typeof(dt) && return dt
+    return promote(dt, γ)[1]
+end
+_stage_approx(a, b) = a ≈ b
+function _stage_approx(a::Rational, b::Rational)
+    typeof(a) === typeof(b) && return a ≈ b
+    return a ≈ _convert_stage_value(typeof(a), b)
+end
+_nlsolver_dtgamma_type(t, ::Type{T}) where {T} = typeof(t)
+function _nlsolver_dtgamma_type(t, ::Type{Rational{I}}) where {I}
+    if typeof(t) <: Rational
+        return promote_type(typeof(t), Rational{I})
+    else
+        return typeof(t)
+    end
+end
+
 set_W_γdt!(nlsolver::AbstractNLSolver, W_γdt) = set_W_γdt!(nlsolver.cache, W_γdt)
 function set_W_γdt!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, W_γdt)
     nlcache.W_γdt = W_γdt
@@ -850,6 +876,7 @@ function build_nlsolver(
     # build cache of non-linear solver
     ustep = zero(u)
     tstep = zero(t)
+    dtgamma_tType = _nlsolver_dtgamma_type(t, tTypeNoUnits)
     k = zero(rate_prototype)
     atmp = similar(u, uEltypeNoUnits)
     atmp .= false
@@ -1001,7 +1028,8 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(tstep), true, t, false, real(zero(eltype(u))) * invγdt, precondition, postcondition, false
+                zero(dtgamma_tType), true, dtgamma_tType(t), false,
+                real(zero(eltype(u))) * invγdt, precondition, postcondition, false
             )
         else
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
@@ -1061,9 +1089,9 @@ function build_nlsolver(
 
             nlcache = NLNewtonCache(
                 ustep, tstep, k, atmp, dz, J, W, true,
-                true, true, tType(dt), du1, uf, jac_config,
-                linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
-                dae_jacobians
+                true, true, dtgamma_tType(dt), du1, uf, jac_config,
+                linsolve, weight, invγdt, dtgamma_tType(nlalg.new_W_dt_cutoff),
+                dtgamma_tType(t), dae_jacobians
             )
         end
     elseif nlalg isa NLFunctional
@@ -1146,6 +1174,7 @@ function build_nlsolver(
 
     # build cache of non-linear solver
     tstep = zero(t)
+    dtgamma_tType = _nlsolver_dtgamma_type(t, tTypeNoUnits)
 
     if nlalg isa HomotopyNonlinearSolveAlg
         isdae && throw(
@@ -1262,8 +1291,8 @@ function build_nlsolver(
             end
 
             nlcache = NLNewtonConstantCache(
-                tstep, J, W, true, true, true, tType(dt), uf,
-                invγdt, tType(nlalg.new_W_dt_cutoff), t,
+                tstep, J, W, true, true, true, dtgamma_tType(dt), uf,
+                invγdt, dtgamma_tType(nlalg.new_W_dt_cutoff), dtgamma_tType(t),
                 dae_jacobians
             )
         end

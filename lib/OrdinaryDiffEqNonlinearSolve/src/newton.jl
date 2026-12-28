@@ -24,7 +24,7 @@ end
     (; cache) = nlsolver
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
 
     nothing
 end
@@ -38,7 +38,7 @@ end
     (; weight) = cache
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
     calculate_residuals!(
         weight, fill!(weight, one(eltype(u))), uprev, u,
         opts.abstol, opts.reltol, opts.internalnorm, t
@@ -54,7 +54,7 @@ function initialize!(
     (; uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
 
     (; ustep, tstep, k, invγdt) = cache
     # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
@@ -82,7 +82,7 @@ function initialize!(
             nlsolver.status === TryAgain || !integrator.opts.adaptive
         new_w = new_jac || nlsolver.refactorize_W ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
-            (errorfail(integrator) && !(W_γdt ≈ dtgamma))
+            (errorfail(integrator) && !(_stage_approx(W_γdt, dtgamma)))
         if new_w
             _update_nlsolvealg_W_oop!(cache, integrator, dtgamma, new_jac)
             cache.new_W = true
@@ -115,7 +115,7 @@ function initialize!(
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
 
     if cache.weight !== nothing
         weight = cache.weight
@@ -217,7 +217,7 @@ function initialize!(
                 oftype(dtgamma, alg.new_W_dt_cutoff)
             new_w = new_jac || nlsolver.refactorize_W ||
                 abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
-                (errorfail(integrator) && !(W_γdt ≈ dtgamma))
+                (errorfail(integrator) && !(_stage_approx(W_γdt, dtgamma)))
             if new_w
                 _update_nlsolvealg_W!(cache, integrator, dtgamma, tstep, new_jac)
                 cache.new_W = true
@@ -353,7 +353,7 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     iszero(W_γdt) && return nothing
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
-    W_γdt ≈ γdt && return nothing
+    _stage_approx(W_γdt, γdt) && return nothing
     rmul!(get_fu(nlcache), stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
     return nothing
 end
@@ -892,7 +892,7 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
+    !(_stage_approx(W_γdt, γdt)) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
@@ -958,6 +958,7 @@ function _compute_rhs(tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f:
             ztmp = tmp .+ f(z, p, tstep) .- (mass_matrix * z) .* (α * invγdt)
         end
     else
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             ztmp = (dt * f(ustep, p, tstep) - z) * invγdt
         else
@@ -995,6 +996,7 @@ function _compute_rhs!(
         end
     else
         f(k, ustep, p, tstep)
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             @.. ztmp = (dt * k - z) * invγdt
         else
@@ -1043,6 +1045,7 @@ function _compute_rhs!(
         end
     else
         f(k, ustep, p, tstep)
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             @simd ivdep for i in eachindex(z)
                 ztmp[i] = (dt * k[i] - z[i]) * invγdt

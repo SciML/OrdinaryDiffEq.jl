@@ -13,8 +13,22 @@ const _PureSDIRKAlg = Union{
 
 # step_limiter! accessor — only some pure SDIRK algorithms have the field
 _esdirk_step_limiter!(alg::OrdinaryDiffEqNewtonESDIRKAlgorithm) = alg.step_limiter!
-_esdirk_step_limiter!(alg::Union{ImplicitMidpoint, SDIRK2, TRBDF2, ImplicitEuler, Trapezoid}) = alg.step_limiter!
+_esdirk_step_limiter!(alg::Union{ImplicitMidpoint, SDIRK2, SDIRK22, TRBDF2, ImplicitEuler, Trapezoid}) = alg.step_limiter!
 _esdirk_step_limiter!(alg) = trivial_limiter!
+
+_sdirk22_time_type(::Type{T}) where {T} = T
+function _sdirk22_time_type(::Type{Rational{I}}) where {I <: Integer}
+    if isbitstype(I) && sizeof(I) < sizeof(Int128)
+        return Rational{Int128}
+    else
+        return Rational{BigInt}
+    end
+end
+_pure_sdirk_nlsolver_time(alg, t, dt, ::Type{T}) where {T} = (t, dt, T)
+function _pure_sdirk_nlsolver_time(::SDIRK22, t, dt, ::Type{T}) where {T <: Rational}
+    S = _sdirk22_time_type(T)
+    return (t, dt, S)
+end
 
 # smooth_est accessor — only adaptive algorithms carry this flag
 _esdirk_smooth_est(alg::OrdinaryDiffEqNewtonESDIRKAlgorithm) = alg.smooth_est
@@ -157,9 +171,10 @@ function alg_cache(
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     γ, c = _nlsolver_γc(alg, tab)
+    nlsolver_t, nlsolver_dt, nlsolver_tType = _pure_sdirk_nlsolver_time(alg, t, dt, tTypeNoUnits)
     nlsolver = build_nlsolver(
-        alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
-        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, Val(false), verbose
+        alg, u, uprev, p, nlsolver_t, nlsolver_dt, f, rate_prototype, uEltypeNoUnits,
+        uBottomEltypeNoUnits, nlsolver_tType, γ, c, Val(false), verbose
     )
     uprev3 = (alg isa Trapezoid) ? u : nothing
     tprev2 = (alg isa Trapezoid) ? t : nothing
@@ -174,9 +189,10 @@ function alg_cache(
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
     γ, c = _nlsolver_γc(alg, tab)
+    nlsolver_t, nlsolver_dt, nlsolver_tType = _pure_sdirk_nlsolver_time(alg, t, dt, tTypeNoUnits)
     nlsolver = build_nlsolver(
-        alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
-        uBottomEltypeNoUnits, tTypeNoUnits, γ, c, Val(true), verbose
+        alg, u, uprev, p, nlsolver_t, nlsolver_dt, f, rate_prototype, uEltypeNoUnits,
+        uBottomEltypeNoUnits, nlsolver_tType, γ, c, Val(true), verbose
     )
     fsalfirst = zero(rate_prototype)
     s = tab.s

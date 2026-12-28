@@ -294,19 +294,22 @@ end
     author={Kennedy, Christopher A and Carpenter, Mark H},
     year={2016}}",
     extra_keyword_description = """
+    - `smooth_est`: whether to use a smoothed estimate for error control.
     - `predictor`: per-stage Newton initial-guess strategy, a `Predictor` enum value
         (`extrapolant` is deprecated).
     - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
     """,
     extra_keyword_default = """
+    smooth_est = true,
     predictor = Predictor.Linear,
     step_limiter! = trivial_limiter!,
     """
 )
 struct SDIRK22{AD, F, F2, StepLimiter, CJ} <:
-    OrdinaryDiffEqNewtonAdaptiveAlgorithm
+    OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm
     linsolve::F
     nlsolve::F2
+    smooth_est::Bool
     predictor::Predictor.T
     step_limiter!::StepLimiter
     autodiff::AD
@@ -317,7 +320,7 @@ function SDIRK22(;
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
         linsolve = nothing, nlsolve = NLNewton(),
-        predictor = Predictor.Linear, extrapolant = nothing,
+        smooth_est = true, predictor = Predictor.Linear, extrapolant = nothing,
         step_limiter! = trivial_limiter!
     )
     autodiff = _fixup_ad(autodiff)
@@ -325,6 +328,7 @@ function SDIRK22(;
     return SDIRK22(
         linsolve,
         nlsolve,
+        smooth_est,
         _resolve_predictor(predictor, extrapolant),
         step_limiter!,
         autodiff,

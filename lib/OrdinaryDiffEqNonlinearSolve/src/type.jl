@@ -550,6 +550,7 @@ LinearAlgebra.mul!(y, P::_WeightPreconditioner, x) =
 mutable struct NLNewtonCache{
         uType,
         tType,
+        tstepType,
         tType2,
         rateType,
         J,
@@ -560,7 +561,7 @@ mutable struct NLNewtonCache{
         DC,
     } <: AbstractNLSolverCache
     ustep::uType
-    tstep::tType
+    tstep::tstepType
     k::rateType
     atmp::uType
     dz::uType
@@ -581,8 +582,9 @@ mutable struct NLNewtonCache{
     dae_jacobians::DC
 end
 
-mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: AbstractNLSolverCache
-    tstep::tType
+mutable struct NLNewtonConstantCache{tType, tstepType, tType2, J, W, ufType, DC} <:
+    AbstractNLSolverCache
+    tstep::tstepType
     J::J
     W::W
     new_W::Bool
@@ -660,10 +662,10 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, tstepType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
     AbstractNLSolverCache
     ustep::uType
-    tstep::tType
+    tstep::tstepType
     k::rateType
     atmp::uType
     invγdt::tType2
