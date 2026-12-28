@@ -388,3 +388,51 @@ end
         @test all(>=(stop), callback_times)
     end
 end
+
+# The algebraic value is moved by 5 tolerances after one accepted step, as a Newton solve with an
+# old Jacobian can do. The error estimate of the next step then does not shrink with dt, and only
+# the restart at order 1 gets past it, which needs the order to stay reduced between rejections.
+@testset "FBDF restarts after repeated rejections: $name" for (name, alg, prob) in (
+        (
+            "FBDF in place", FBDF(),
+            ODEProblem(
+                ODEFunction(
+                    (du, u, p, t) -> (du[1] = u[2] - u[1]; du[2] = u[2] - cos(t); nothing);
+                    mass_matrix = Diagonal([1.0, 0.0])
+                ), [0.0, 1.0], (0.0, 20.0)
+            ),
+        ),
+        (
+            "FBDF out of place", FBDF(),
+            ODEProblem(
+                ODEFunction{false}(
+                    (u, p, t) -> [u[2] - u[1], u[2] - cos(t)];
+                    mass_matrix = Diagonal([1.0, 0.0])
+                ), [0.0, 1.0], (0.0, 20.0)
+            ),
+        ),
+        (
+            "DFBDF in place", DFBDF(),
+            DAEProblem(
+                (r, du, u, p, t) -> (r[1] = du[1] - u[2] + u[1]; r[2] = u[2] - cos(t); nothing),
+                [1.0, 0.0], [0.0, 1.0], (0.0, 20.0); differential_vars = [true, false]
+            ),
+        ),
+    )
+    reltol = 1.0e-6
+    retcodes = map(51:70) do step
+        accepted = Ref(0)
+        perturb = DiscreteCallback(
+            (u, t, integrator) -> true, integrator -> begin
+                accepted[] += 1
+                accepted[] == step && (integrator.u[2] *= 1 + 5reltol)
+                derivative_discontinuity!(integrator, false)
+            end; save_positions = (false, false)
+        )
+        solve(
+            prob, alg; reltol, abstol = 1.0e-10, callback = perturb,
+            initializealg = BrownFullBasicInit(), verbose = DEVerbosity(SciMLLogging.None())
+        ).retcode
+    end
+    @test count(!=(ReturnCode.Success), retcodes) == 0
+end
