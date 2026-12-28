@@ -818,3 +818,23 @@ end
         @test sol_tri.u[end] ≈ [1.0 + 2.0^-6, 16.0] atol = 1.0e-12
     end
 end
+
+@testset "GMRES minimum-pivot recovery on anisotropic tiny-W systems" begin
+    ls = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    alg = ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls)))
+    for (T, h, b) in (
+                (Float32, 2.0f0^20, 2.0f0^-50),
+                (Float64, 2.0^48, 2.0^-110),
+            ),
+            iip in (true, false)
+        f(u, p, t) = [one(T) - u[1] + b, b]
+        f(du, u, p, t) = (du[1] = one(T) - u[1] + b; du[2] = b; nothing)
+        sol = solve(
+            ODEProblem{iip}(f, ones(T, 2), (zero(T), h)), alg;
+            dt = h, adaptive = false, maxiters = 12
+        )
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == h
+        @test sol.u[end] == ones(T, 2)
+    end
+end
