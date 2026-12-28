@@ -1,8 +1,6 @@
 # Developer API
 
-`OrdinaryDiffEqCore.get_W_γdt` exposes the scale used to form the cached Newton
-matrix `W`. `IRKC` uses it to smooth the error estimate when it reuses `W`
-across stages or steps.
+`OrdinaryDiffEqCore.get_W_γdt` exposes the cached Newton matrix scale for IRKC error smoothing.
 
 # Numerical updates
 

@@ -205,18 +205,7 @@ Return the `W = M/(γΔt) - J` matrix (or its factorization) held by the nonline
 solver's cache.
 """
 function get_W end
-"""
-    get_W_γdt(nlsolver)
-
-Return the scale stored for the current `W` from [`get_W`](@ref). For ODE
-Newton solves, this is the stage scale `γΔt` used to form `W`. For residual-form
-DAE Newton solves, the stored scale is `cj = α/(γΔt)`.
-
-Implement this hook for nonlinear solvers that expose a cached `W` for error
-smoothing. Update the stored scale when forming `W` and retain it when reusing
-`W`, even if the current stage requests a different scale. Call after `W` has
-been formed.
-"""
+"""Return the scale of the formed [`W`](@ref get_W) (ODE `γΔt` or residual DAE `α/(γΔt)`), retained when reusing `W`."""
 function get_W_γdt end
 """
     isfirstcall(nlsolver) -> Bool

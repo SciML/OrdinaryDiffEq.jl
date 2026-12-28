@@ -14,7 +14,7 @@ import OrdinaryDiffEqCore: default_controller, IController,
 import SciMLBase: alg_order, _unwrap_val, _reshape, _vec
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 
-import OrdinaryDiffEqDifferentiation: dolinsolve, update_W!
+import OrdinaryDiffEqDifferentiation: dolinsolve
 import OrdinaryDiffEqNonlinearSolve: NLNewton, nlsolve!, build_nlsolver,
     markfirststage!, du_alias_or_new
 
