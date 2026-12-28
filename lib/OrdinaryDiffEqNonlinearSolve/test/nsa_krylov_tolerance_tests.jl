@@ -597,3 +597,35 @@ end
         @test sol_lu.u[end] - prob.u0 ≈ [0.0, 2.0^44]
     end
 end
+
+@testset "GMRES breakdown recovery preserves Float32 RHS and cancellation-small W" begin
+    function f32!(du, u, p, t)
+        du[1] = -1.0f-8 * (u[1] - 1) + 1.0f-25
+        du[2] = -4.0f-8 * (u[2] - 1) + 1.0f-25
+        return nothing
+    end
+    sol32 = solve(
+        ODEProblem(f32!, ones(Float32, 2), (0.0, 1.0e8)),
+        ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
+        dt = 1.0e8, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol32)
+    @test sol32.t[end] == 1.0e8
+    @test sol32.u[end] ≈ Float32[1, 1]
+
+    function f_cancel!(du, u, p, t)
+        d1, d2 = 2.0^-40, 2.0^-39
+        du[1] = (1 - d1) * (u[1] - 1) + d1 * 2.0^-57
+        du[2] = (1 - d2) * (u[2] - 1) + d2 * 2.0^-56
+        return nothing
+    end
+    ls = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None, precs = Returns((I, I)))
+    sol_c = solve(
+        ODEProblem(f_cancel!, ones(2), (0.0, 1.0)),
+        ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = ls)));
+        dt = 1.0, adaptive = false
+    )
+    @test SciMLBase.successful_retcode(sol_c)
+    @test sol_c.t[end] == 1.0
+    @test sol_c.u[end] ≈ [1.0, 1.0]
+end
