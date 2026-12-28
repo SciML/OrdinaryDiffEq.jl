@@ -1,6 +1,6 @@
 using OrdinaryDiffEqDifferentiation: set_linear_reltol!
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
-using LinearSolve, LinearAlgebra, Test
+using LinearSolve, LinearAlgebra, SciMLBase, Test
 
 # 1D Allen-Cahn: stiff enough that the Newton path takes several Krylov iterations.
 const N = 24
@@ -41,12 +41,13 @@ newton_cache(integrator) = integrator.cache.nlsolver.cache.linsolve
     end
     @test newton_cache(integrator).reltol == 1.0e-5
 
-    # Rosenbrock already sets both tolerances at `init`; nothing may undo that.
+    # Rosenbrock already sets the relative tolerance at `init`.
     integrator = init(prob, Rodas5P(linsolve = KrylovJL_GMRES()); reltol = 1.0e-7, abstol = 1.0e-7)
     for _ in 1:5
         step!(integrator)
     end
     @test integrator.cache.linsolve.reltol == 1.0e-7
+    @test iszero(integrator.cache.linsolve.abstol)
 end
 
 @testset "set_linear_reltol! only touches solvers that have a tolerance" begin
@@ -55,15 +56,39 @@ end
 
     krylov = init(LinearProblem(copy(A), copy(b)), KrylovJL_GMRES())
     @test set_linear_reltol!(krylov, 1.0e-5).reltol == 1.0e-5
+    @test iszero(krylov.abstol)
+
+    # Fixed-step Newton uses eps as its linear relative tolerance.
+    for tol in (0.0, eps(Float64))
+        absolute = init(LinearProblem(copy(A), copy(b)), KrylovJL_GMRES(); abstol = 1.0e-9)
+        set_linear_reltol!(absolute, tol)
+        @test (absolute.abstol, absolute.reltol) == (1.0e-9, tol)
+    end
 
     # A factorization has no tolerance to update; `update_tolerances!` throws for one,
     # so the guard must keep it out.
     lu = init(LinearProblem(copy(A), copy(b)), LUFactorization())
-    before = lu.reltol
-    @test set_linear_reltol!(lu, 1.0e-5).reltol == before
+    before = (lu.abstol, lu.reltol)
+    set_linear_reltol!(lu, 1.0e-5)
+    @test (lu.abstol, lu.reltol) == before
 
     # Per-component tolerances have no scalar to hand a `LinearCache`.
     vec_tol = init(LinearProblem(copy(A), copy(b)), KrylovJL_GMRES())
-    before = vec_tol.reltol
-    @test set_linear_reltol!(vec_tol, fill(1.0e-5, 8)).reltol == before
+    before = (vec_tol.abstol, vec_tol.reltol)
+    set_linear_reltol!(vec_tol, fill(1.0e-5, 8))
+    @test (vec_tol.abstol, vec_tol.reltol) == before
+end
+
+@testset "GMRES resolves small left-preconditioned residuals" begin
+    # Scaling the identity preserves the condition number but shrinks the residual.
+    precs = Returns((Diagonal(fill(1.0e12, 2)), I))
+    linsolve = KrylovJL_GMRES(; precs)
+    decay!(du, u, p, t) = (du .= .-u)
+    decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    for method in (Rodas5P, FBDF, NordsieckBDF)
+        alg = method(; linsolve, concrete_jac = true)
+        sol = solve(decay, alg; reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
+    end
 end

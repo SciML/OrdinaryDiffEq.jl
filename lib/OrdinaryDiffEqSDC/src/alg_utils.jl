@@ -1,5 +1,6 @@
 isfsal(::SDC) = false
 issplit(::SDC) = true
+OrdinaryDiffEqCore.isimplicit(alg::SDC) = !(alg.sweeper in (SDCSweeper.FE, SDCSweeper.Picard))
 
 """
     sdc_iteration_order(alg)
