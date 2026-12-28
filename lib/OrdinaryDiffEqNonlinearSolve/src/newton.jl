@@ -786,7 +786,8 @@ end
         if inner_solve_failed(nlcache) &&
                 (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
             sync_inner_residual!(nlcache)
-            if stage_unsolved(nlcache, γΔt)
+            if stage_unsolved(nlcache, γΔt) &&
+                    !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
                 nlcache.retcode === ReturnCode.Singular &&
                     OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
                 return convert(eltype(z), Inf)
@@ -868,6 +869,14 @@ end
         step_inner!(
             nlcache, recompute_jacobian, nlstep_data === nothing && defers_residual(nlcache)
         )
+        # `step!` can *land* in a terminal state as well as start in one. Checking only on
+        # entry defers a failed step to the next call, which never comes: the iterate it
+        # leaves behind is unmoved, so the outer displacement test accepts the stage first.
+        # An inner solver can also give up *because* there is nothing left to correct — a
+        # line search collapses on a stage that is already solved — so the residual, not the
+        # retcode alone, has the say.
+        failed = inner_solve_failed(nlcache) &&
+            (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
         if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
             J = jvp_counter(cache.W)
             if J !== nothing
@@ -877,19 +886,20 @@ end
         else
             drain_jvp_count!(integrator, unwrap_alg(integrator, true), cache.W)
         end
-        # `step!` can *land* in a terminal state as well as start in one. Checking only on
-        # entry defers a failed step to the next call, which never comes: the iterate it
-        # leaves behind is unmoved, so the outer displacement test accepts the stage first.
-        # An inner solver can also give up *because* there is nothing left to correct — a
-        # line search collapses on a stage that is already solved — so the residual, not the
-        # retcode alone, has the say.
-        if inner_solve_failed(nlcache) &&
-                (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
+        if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(atmp), Inf)
+                ustep = if nlsolve_f(integrator) isa DAEFunction
+                    _uprev = get_dae_uprev(integrator, uprev)
+                    @.. broadcast = false ustep = _uprev + z
+                else
+                    compute_ustep!(ustep, tmp, γ, z, method)
+                end
+                if !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
+                    nlcache.retcode === ReturnCode.Singular &&
+                        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                    return convert(eltype(atmp), Inf)
+                end
             end
         end
     end

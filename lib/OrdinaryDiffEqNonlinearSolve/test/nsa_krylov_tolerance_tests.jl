@@ -301,21 +301,7 @@ end
     @test sol_s.u[end][2] ≈ 5.0e-13 rtol = 1.0e-6
     @test sol_s.stats.nnonliniter >= 2
 
-    prob_bf = ODEProblem(
-        (du, u, p, t) -> (du .= .-u; nothing), BigFloat[1, 1], (big"0.0", big"1.0")
-    )
-    integ_bf = init(
-        prob_bf, ImplicitEuler(linsolve = LUFactorization(), nlsolve = NonlinearSolveAlg());
-        reltol = big"1e-6"
-    )
-    function tol_allocs(integ)
-        nlc = integ.cache.nlsolver.cache.cache
-        set_inner_linear_reltol!(nlc, integ)
-        return @allocated for _ in 1:100
-            set_inner_linear_reltol!(nlc, integ)
-        end
-    end
-    @test tol_allocs(integ_bf) == 0
+
 end
 
 
@@ -440,18 +426,20 @@ end
     prob_bf = ODEProblem(
         (du, u, p, t) -> (du .= .-u; nothing), BigFloat[1, 2], (big"0.0", big"1.0")
     )
-    integ_bf = init(
-        prob_bf, ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg());
-        reltol = big"1e-6"
-    )
-    function bench_bf(integ)
+    function tol_allocs(integ)
         nlc = integ.cache.nlsolver.cache.cache
         set_inner_linear_reltol!(nlc, integ)
         return @allocated for _ in 1:100
             set_inner_linear_reltol!(nlc, integ)
         end
     end
-    @test bench_bf(integ_bf) == 0
+    for ls in (LUFactorization(), KrylovJL_GMRES())
+        integ_bf = init(
+            prob_bf, ImplicitEuler(linsolve = ls, nlsolve = NonlinearSolveAlg());
+            reltol = big"1e-6"
+        )
+        @test tol_allocs(integ_bf) == 0
+    end
 
     sol_tiny = solve(
         ODEProblem((du, u, p, t) -> (fill!(du, 1.0e-50); nothing), fill(1.0e-50, 2), (0.0, 0.2)),
@@ -460,4 +448,45 @@ end
     )
     @test SciMLBase.successful_retcode(sol_tiny)
     @test sol_tiny.u[end] ≈ fill(1.2e-50, 2) rtol = 1.0e-6
+end
+
+
+@testset "Tiny-W GMRES breakdown checks roundoff and drains retry JVPs" begin
+    a = ImplicitEuler(linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg())
+    f_ok!(du, u, p, t) = (
+        du[1] = -1.0e-14 * (u[1] - 1) + 1.0e-40;
+        du[2] = -4.0e-14 * (u[2] - 1) + 1.0e-40;
+        nothing
+    )
+    f_ok(u, p, t) = [-1.0e-14 * (u[1] - 1) + 1.0e-40, -4.0e-14 * (u[2] - 1) + 1.0e-40]
+    for prob_ok in (
+            ODEProblem(f_ok!, ones(2), (0.0, 1.0e14)),
+            ODEProblem(f_ok, ones(2), (0.0, 1.0e14)),
+        )
+        sol_ok = solve(prob_ok, a; dt = 1.0e14, adaptive = false, maxiters = 20)
+        @test sol_ok.retcode == SciMLBase.ReturnCode.Success
+        @test sol_ok.t[end] == 1.0e14
+        @test sol_ok.u[end] ≈ [1.0, 1.0]
+    end
+
+    f_bad!(du, u, p, t) = (
+        du[1] = -1.0e-14 * (u[1] - 2);
+        du[2] = -4.0e-14 * (u[2] - 2);
+        nothing
+    )
+    sol_bad = solve(
+        ODEProblem(f_bad!, ones(2), (0.0, 1.0e14)), a;
+        dt = 1.0e14, adaptive = false, maxiters = 20
+    )
+    @test !SciMLBase.successful_retcode(sol_bad)
+
+    calls = Ref(0)
+    f_count!(du, u, p, t) = (calls[] += 1; fill!(du, 1.0e-50); nothing)
+    integ_c = init(
+        ODEProblem(f_count!, ones(2), (0.0, 0.1)), a; dt = 0.1, adaptive = false
+    )
+    sol_c = solve!(integ_c)
+    @test sol_c.retcode == SciMLBase.ReturnCode.Success
+    @test integ_c.cache.nlsolver.cache.W.J.njvps == 0
+    @test sol_c.stats.nf >= 6
 end
