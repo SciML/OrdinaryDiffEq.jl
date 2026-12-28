@@ -436,13 +436,23 @@ end
 (j::WReuseJac)(z, p) = j.W[]
 SciMLBase.isinplace(::WReuseJac, nargs, fname, iip) = iip
 function _copy_W!(J_out, W)
-    J = is_split_W(W) ? W.J : (W isa WOperator && W.J isa MatrixOperator ? W.J.A : nothing)
-    if (is_split_W(W) || J isa Matrix) && !(W.mass_matrix isa AbstractSciMLOperator)
-        # `concretize` would either allocate or return an un-updated matrix.
-        jacobian2W!(J_out, W.mass_matrix, W.gamma, J)
-    else
-        copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
+    if W isa WOperator
+        M = W.mass_matrix
+        J = is_split_W(W) ? W.J : (W.J isa MatrixOperator ? W.J.A : nothing)
+        if !(M isa AbstractSciMLOperator) && (
+                is_split_W(W) || (
+                    J isa Matrix && J_out isa Matrix && (
+                        M isa UniformScaling || M isa LinearAlgebra.Diagonal ||
+                            (M isa AbstractArray && IndexStyle(M) === IndexLinear())
+                    )
+                )
+            )
+            # `concretize` would either allocate or return an un-updated matrix.
+            jacobian2W!(J_out, M, W.gamma, J)
+            return J_out
+        end
     end
+    copyto!(J_out, W isa AbstractSciMLOperator ? concretize(W) : W)
     return J_out
 end
 
