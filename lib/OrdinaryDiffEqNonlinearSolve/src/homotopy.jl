@@ -28,11 +28,9 @@ function _init_homotopy_nonlinear_cache(prob, alg, abstol, verbose)
 end
 
 function _init_homotopy_nonlinear_cache_tracked(prob, alg, abstol, verbose)
-    traced = Ref(false)
-    cache = task_local_storage(_INIT_TRACED_KEY, traced) do
+    return _with_init_traced() do
         _init_homotopy_nonlinear_cache(prob, alg, abstol, verbose)
     end
-    return cache, traced[]
 end
 
 function homotopy_odenlf(ztmp, z, p, λ)

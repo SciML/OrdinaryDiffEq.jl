@@ -585,14 +585,18 @@ const _INIT_TRACED_KEY = :_OrdinaryDiffEqNonlinearSolve_init_traced
     return nothing
 end
 
+function _with_init_traced(f::F) where {F}
+    traced = Ref(false)
+    res = task_local_storage(f, _INIT_TRACED_KEY, traced)
+    return res, traced[]
+end
+
 function _init_stage_solver_tracked(
         prob, inner_alg, ::Type{T}, verbose, conditioning
     ) where {T}
-    traced = Ref(false)
-    cache = task_local_storage(_INIT_TRACED_KEY, traced) do
+    return _with_init_traced() do
         init_stage_solver(prob, inner_alg, T, verbose, conditioning)
     end
-    return cache, traced[]
 end
 
 function daenlf(resid, z, p)

@@ -140,7 +140,7 @@ function initialize!(
         nlp_params = (tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), f)
     else
         nlp_params = (
-            tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+            tmp, γ, α, tstep, invγdt, method, p, dt, cache.prob.p[9],
             get_mass_matrix(f),
         )
     end
@@ -268,7 +268,7 @@ function initialize!(
         else
             nlp_params = (
                 tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt,
-                nlsolve_f(integrator), get_mass_matrix(f),
+                cache.prob.p[11], get_mass_matrix(f),
             )
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
@@ -593,7 +593,7 @@ function _compute_step_oop!(
         )
     else
         nlp_params = (
-            tmp, γ, α, tstep, invγdt, method, p, dt, nlsolve_f(integrator),
+            tmp, γ, α, tstep, invγdt, method, p, dt, cache.prob.p[9],
             get_mass_matrix(integrator.f),
         )
     end

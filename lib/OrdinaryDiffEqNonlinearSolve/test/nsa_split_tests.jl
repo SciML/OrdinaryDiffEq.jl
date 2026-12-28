@@ -58,3 +58,15 @@ nothing_explicit(du, u, p, t) = (du .= 0; nothing)
         @test sol.u[end][1] ≈ exp(-4) atol = 1.0e-8
     end
 end
+
+@testset "AutoAlgSwitch split member keeps its own nlsolve_f" begin
+    import OrdinaryDiffEqCore
+    prob = SplitODEProblem((u, p, t) -> -u, (u, p, t) -> zero(u), [1.0], (0.0, 0.125))
+    alg = OrdinaryDiffEqCore.AutoAlgSwitch(
+        KenCarp4(nlsolve = NonlinearSolveAlg()),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg())
+    )
+    it = init(prob, alg; dt = 0.125, adaptive = false)
+    OrdinaryDiffEqCore.perform_step!(it, it.cache.caches[1])
+    @test it.u ≈ [exp(-0.125)] rtol = 1.0e-4
+end
