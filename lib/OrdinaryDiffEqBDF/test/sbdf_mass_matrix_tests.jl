@@ -1,6 +1,6 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using RecursiveArrayTools: ArrayPartition
-using SciMLBase: SplitFunction, SplitODEProblem, successful_retcode
+using SciMLBase: MatrixOperator, SplitFunction, SplitODEProblem, successful_retcode
 
 # `M u' = M (-4u) + M (-u)` is `u' = -5u`, so the endpoint is `exp(-5) u0`.
 @testset "SBDF split solve keeps a diagonal mass matrix" begin
@@ -42,12 +42,61 @@ using SciMLBase: SplitFunction, SplitODEProblem, successful_retcode
         @test sol.u[end] ≈ exact2 atol = 1.0e-6
     end
 
-    @testset "non-diagonal mass matrix, inplace=$inplace" for inplace in (true, false)
+    @testset "uniform scaling, inplace=$inplace" for inplace in (true, false)
         f1f, f2f = inplace ? (f1a!, f2a!) : (f1a, f2a)
-        f = SplitFunction{inplace}(f1f, f2f; mass_matrix = [2.0 1.0; 1.0 3.0])
-        prob = SplitODEProblem(f, u0, (0.0, 1.0))
-        @test_throws ArgumentError init(prob, SBDF2(); dt = 1.0e-4, adaptive = false)
+        f = SplitFunction{inplace}(f1f, f2f; mass_matrix = 2I)
+        sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), SBDF2(); dt = 1.0e-4)
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ exp(-2.5) * u0 atol = 1.0e-7
     end
+end
+
+@testset "SBDF split solve with concrete and wrapped mass matrices" begin
+    u0 = [1.0, -1.0]
+    @testset "mass=$matrix, wrapped=$wrapped, inplace=$inplace" for
+        matrix in (Diagonal(ones(2)), [2.0 1.0; 1.0 2.0], [3.0 1.0; 1.0 3.0]),
+            wrapped in (false, true), inplace in (true, false)
+        M = copy(matrix)
+        f1(u, p, t) = -4 * (M * u)
+        f2(u, p, t) = -((u[1] - u[2]) / 2) * u0
+        f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+        f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+        mass_matrix = wrapped ? MatrixOperator(M) : M
+        f1f, f2f = inplace ? (f1!, f2!) : (f1, f2)
+        f = SplitFunction{inplace}(ODEFunction{inplace}(f1f; mass_matrix), f2f)
+        prob = SplitODEProblem(f, u0, (0.0, 1.0))
+        integrator = init(prob, SBDF2(); dt = 1.0e-4, adaptive = false, save_everystep = false)
+        sol = solve!(integrator)
+        exact = exp(-4 - inv(M[1, 1] - M[1, 2])) * u0
+        @test successful_retcode(sol)
+        @test norm(sol.u[end] - exact, Inf) < 1.0e-7
+        @test M == matrix
+
+        if matrix[1, 1] == 3
+            M[1, 1] = M[2, 2] = 4
+            reinit!(integrator)
+            sol = solve!(integrator)
+            fresh = solve(prob, SBDF2(); dt = 1.0e-4, adaptive = false, save_everystep = false)
+            @test successful_retcode(sol)
+            @test successful_retcode(fresh)
+            @test norm(sol.u[end] - exp(-4 - 1 / 3) * u0, Inf) < 1.0e-7
+            @test sol.u[end] ≈ fresh.u[end] atol = 1.0e-12
+            @test M == [4.0 1.0; 1.0 4.0]
+        end
+    end
+end
+
+@testset "SBDF preserves an in-place matrix state with diagonal mass" begin
+    M = Diagonal([2.0, 3.0, 4.0, 5.0])
+    u0 = ones(2, 2)
+    f1!(du, u, p, t) = (vec(du) .= -(M * vec(u)); nothing)
+    f2!(du, u, p, t) = (fill!(du, 0); nothing)
+    f = SplitFunction{true}(ODEFunction{true}(f1!; mass_matrix = M), f2!; mass_matrix = M)
+    sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), SBDF2(); dt = 0.001)
+    @test successful_retcode(sol)
+    @test sol.u[end] isa typeof(u0)
+    @test axes(sol.u[end]) == axes(u0)
+    @test norm(sol.u[end] - exp(-1) * u0, Inf) < 1.0e-6
 end
 
 @testset "SBDF preserves the out-of-place partition with diagonal mass" begin

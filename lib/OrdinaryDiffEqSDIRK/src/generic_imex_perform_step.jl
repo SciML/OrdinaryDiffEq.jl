@@ -49,8 +49,7 @@ end
 # also what the Hermite interpolant wants.
 #
 # Explicit IMEX increments are `M kⱼ = dt f2(uⱼ)`, including on implicit-first-stage
-# tableaux. That inverse is elementwise too, so every split method that uses this
-# stepper is restricted to diagonal `M`.
+# tableaux. Implicit-first-stage methods can use a factorization for nondiagonal `M`.
 #
 # An algebraic row (`d == 0`) has `f(u) = 0`, which says nothing about `z₁`. The FSAL
 # vector holds `du/dt = z_s/dt` there, so the next step starts from the derivative of
@@ -81,18 +80,44 @@ end
 # A scalar mass matrix (`λ * I`, or a SciMLOperators `ScalarOperator`, which reports
 # `axes(M) == ()`) has no `diag`; its diagonal is the scalar itself, which
 # broadcasts in `_mmdiv`, `_fsal_to_stage` and `_stage_to_fsal`.
-_mmdiag_values(mass_matrix::UniformScaling, u, p, t) = mass_matrix.λ
-_mmdiag_values(mass_matrix::AbstractMatrix, u, p, t) = diag(mass_matrix)
+_mmdiag_values(mass_matrix::UniformScaling, u, p, t) = mass_matrix[1, 1]
+_mmdiag_values(mass_matrix::AbstractMatrix, u, p, t) = _imex_mass_layout(u, diag(mass_matrix))
 function _mmdiag_values(mass_matrix, u, p, t)
     M = update_coefficients(mass_matrix, u, p, t)
-    return axes(M) == () ? convert(Number, M) : diag(M)
+    axes(M) == () && return convert(Number, M)
+    A = convert(AbstractMatrix, M)
+    isdiag(A) || throw(ArgumentError("Explicit-first-stage SDIRK methods require a diagonal mass matrix."))
+    return _imex_mass_layout(u, diag(A))
 end
 
-# `_mmdiag` skips implicit-first-stage tableaux, but those methods still add
-# explicit IMEX increments. `nothing` means `M === I`.
-function _imex_kdiag(mass_matrix, u, p, t)
-    mass_matrix === I && return nothing
-    return _mmdiag_values(mass_matrix, u, p, t)
+_imex_mass_layout(u, x) = restructure(u, x)
+_imex_mass_layout(u::Number, x) = only(x)
+
+_imex_mass_factor(M) = nothing
+_imex_mass_factor(M::AbstractMatrix) = isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M)))
+function _imex_mass_factor(M::SciMLBase.MatrixOperator)
+    return SciMLBase.isconstant(M) ? _imex_mass_factor(convert(AbstractMatrix, M)) : nothing
+end
+
+_imex_mass_scale(M::UniformScaling, u, p, t, cached) = M === I ? nothing : M[1, 1]
+_imex_mass_scale(M::AbstractMatrix, u, p, t, cached) = _imex_matrix_scale(M, u, cached)
+function _imex_mass_scale(M, u, p, t, cached)
+    updated = update_coefficients(M, u, p, t)
+    return axes(updated) == () ? convert(Number, updated) :
+        _imex_matrix_scale(convert(AbstractMatrix, updated), u, cached)
+end
+
+function _imex_matrix_scale(M, u, cached)
+    if cached !== nothing && M == cached[].matrix
+        return cached[].factor
+    elseif isdiag(M)
+        return _imex_mass_layout(u, diag(M))
+    end
+    factor = lu(M)
+    if cached !== nothing
+        cached[] = (matrix = copy(M), factor = factor)
+    end
+    return factor
 end
 
 @inline function _imex_scale_k!(k, dt, mmd)
@@ -102,6 +127,21 @@ end
 
 @inline _imex_scale_k(f2val, dt, ::Nothing) = dt .* f2val
 @inline _imex_scale_k(f2val, dt, mmd) = dt .* _mmdiv.(f2val, mmd)
+function _imex_scale_k(f2val, dt, factor::Factorization)
+    return dt .* _imex_mass_layout(f2val, factor \ vec(f2val))
+end
+function _imex_scale_k(f2val::Number, dt, factor::Factorization)
+    return dt * only(factor \ [f2val])
+end
+function _imex_scale_k!(k::Array{T}, dt, factor::Factorization{T}) where {T}
+    ldiv!(factor, vec(k))
+    @.. broadcast = false k = dt * k
+    return nothing
+end
+function _imex_scale_k!(k, dt, factor::Factorization)
+    copyto!(k, _imex_scale_k(k, dt, factor))
+    return nothing
+end
 
 @muladd function _alpha_guess!(z, a, zs, i)
     if i == 2
@@ -247,9 +287,9 @@ end
 
     # ---------------- Stage 1 ----------------
     mmd = _mmdiag(tab, integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
-    mmd_k = nothing
-    if is_imex
-        mmd_k = _imex_kdiag(integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    mmd_k = mmd
+    if is_imex && !tab.explicit_first_stage
+        mmd_k = _imex_mass_scale(integrator.f.mass_matrix, uprev, p, t, cache.mass_factor)
     end
     if tab.explicit_first_stage
         if is_imex && tab.fsal &&
@@ -846,9 +886,9 @@ end
 
     # ---------------- Stage 1 ----------------
     mmd = _mmdiag(tab, integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
-    mmd_k = nothing
-    if is_imex
-        mmd_k = _imex_kdiag(integrator.f.mass_matrix, integrator.uprev, p, integrator.t)
+    mmd_k = mmd
+    if is_imex && !tab.explicit_first_stage
+        mmd_k = _imex_mass_scale(integrator.f.mass_matrix, uprev, p, t, cache.mass_factor)
     end
     if tab.explicit_first_stage
         if is_imex

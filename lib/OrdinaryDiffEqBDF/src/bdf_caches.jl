@@ -89,14 +89,7 @@ end
 
 # SBDF
 
-function check_sbdf_mass_matrix(mass_matrix)
-    if mass_matrix isa AbstractMatrix && !isdiag(mass_matrix)
-        throw(ArgumentError("SBDF only works with diagonal mass matrices"))
-    end
-    return nothing
-end
-
-@cache mutable struct SBDFConstantCache{rateType, N, uType, dtType} <: OrdinaryDiffEqConstantCache
+@cache mutable struct SBDFConstantCache{rateType, N, uType, dtType, MF} <: OrdinaryDiffEqConstantCache
     cnt::Int
     ark::Bool
     k2::rateType
@@ -110,9 +103,10 @@ end
     du₁::rateType
     du₂::rateType
     dtprev::dtType
+    mass_factor::MF
 end
 
-@cache mutable struct SBDFCache{uType, rateType, N, dtType} <: BDFMutableCache
+@cache mutable struct SBDFCache{uType, rateType, N, dtType, MF} <: BDFMutableCache
     cnt::Int
     ark::Bool
     u::uType
@@ -128,6 +122,7 @@ end
     du₁::rateType
     du₂::rateType
     dtprev::dtType
+    mass_factor::MF
 end
 
 function alg_cache(
@@ -136,7 +131,6 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    check_sbdf_mass_matrix(f.mass_matrix)
     γ, c = Int64(1) // 1, 1
     nlsolver = build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
@@ -157,7 +151,7 @@ function alg_cache(
 
     return SBDFConstantCache(
         1, alg.ark, k2, nlsolver, uprev2, uprev3, uprev4, k₁, k₂, k₃, du₁,
-        du₂, dtprev
+        du₂, dtprev, _sbdf_mass_factor(f.mass_matrix)
     )
 end
 
@@ -167,7 +161,6 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    check_sbdf_mass_matrix(f.mass_matrix)
     γ, c = Int64(1) // 1, 1
     nlsolver = build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
@@ -190,7 +183,7 @@ function alg_cache(
 
     return SBDFCache(
         1, alg.ark, u, uprev, fsalfirst, nlsolver, uprev2, uprev3, uprev4, k₁, k₂, k₃,
-        du₁, du₂, dtprev
+        du₁, du₂, dtprev, _sbdf_mass_factor(f.mass_matrix)
     )
 end
 

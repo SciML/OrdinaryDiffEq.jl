@@ -29,11 +29,16 @@ Out-of-place solver cache for the ESDIRK-IMEX methods. Holds the nonlinear solve
 `tprev2` used by the embedded error estimate. Declared public so downstream IMEX
 solvers can reuse the ESDIRK-IMEX step.
 """
-mutable struct ESDIRKIMEXConstantCache{Tab, N, U3, T2} <: OrdinaryDiffEqConstantCache
+mutable struct ESDIRKIMEXConstantCache{Tab, N, U3, T2, MF} <: OrdinaryDiffEqConstantCache
     nlsolver::N
     tab::Tab
     uprev3::U3
     tprev2::T2
+    mass_factor::MF
+end
+
+function ESDIRKIMEXConstantCache(nlsolver, tab, uprev3, tprev2)
+    return ESDIRKIMEXConstantCache(nlsolver, tab, uprev3, tprev2, nothing)
 end
 
 function ESDIRKIMEXConstantCache(nlsolver, tab)
@@ -49,7 +54,7 @@ stage-derivative buffers `ks`, error temporary `atmp`, nonlinear solver
 (`uprev2`/`uprev3`/`tprev2`) and `algebraic_vars` mask.
 """
 mutable struct ESDIRKIMEXCache{
-        uType, rateType, uNoUnitsType, N, Tab, kType, StepLimiter, U2, AV, U3, T2,
+        uType, rateType, uNoUnitsType, N, Tab, kType, StepLimiter, U2, AV, U3, T2, MF,
     } <: SDIRKMutableCache
     u::uType
     uprev::uType
@@ -64,12 +69,23 @@ mutable struct ESDIRKIMEXCache{
     algebraic_vars::AV
     uprev3::U3
     tprev2::T2
+    mass_factor::MF
 end
 
-function ESDIRKIMEXCache(u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, step_limiter!)
+function ESDIRKIMEXCache(u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, step_limiter!; mass_factor = nothing)
     return ESDIRKIMEXCache(
         u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, step_limiter!,
-        nothing, nothing, nothing, nothing
+        nothing, nothing, nothing, nothing, mass_factor
+    )
+end
+
+function ESDIRKIMEXCache(
+        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, step_limiter!,
+        uprev2, algebraic_vars, uprev3, tprev2
+    )
+    return ESDIRKIMEXCache(
+        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, step_limiter!,
+        uprev2, algebraic_vars, uprev3, tprev2, nothing
     )
 end
 
@@ -93,16 +109,13 @@ function OrdinaryDiffEqCore.strip_cache(cache::ESDIRKIMEXCache)
         nothing, nothing, nothing,
         Vector{Nothing}(undef, s),
         Vector{Nothing}(undef, s),
-        nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing
+        nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing
     )
 end
 
-function check_imex_mass_matrix(alg, tab, f)
+function _imex_mass_factor(alg, tab, f)
     if f isa SplitFunction && issplit(alg) && !tab.explicit_first_stage
-        M = f.mass_matrix
-        if M isa AbstractMatrix && !isdiag(M)
-            throw(ArgumentError(lazy"$(nameof(typeof(alg))) only works with diagonal mass matrices on split problems."))
-        end
+        return _imex_mass_factor(f.mass_matrix)
     end
     return nothing
 end
@@ -114,14 +127,13 @@ function alg_cache(
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    check_imex_mass_matrix(alg, tab, f)
     γ = tab.Ai[tab.s, tab.s]
     c = tab.nlsolver_init_c
     nlsolver = build_nlsolver(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits, tTypeNoUnits, γ, c, Val(false), verbose
     )
-    return ESDIRKIMEXConstantCache(nlsolver, tab)
+    return ESDIRKIMEXConstantCache(nlsolver, tab, nothing, nothing, _imex_mass_factor(alg, tab, f))
 end
 
 function alg_cache(
@@ -131,7 +143,6 @@ function alg_cache(
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
     tab = ESDIRKIMEXTableau(alg, constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits))
-    check_imex_mass_matrix(alg, tab, f)
     γ = tab.Ai[tab.s, tab.s]
     c = tab.nlsolver_init_c
     nlsolver = build_nlsolver(
@@ -153,7 +164,8 @@ function alg_cache(
     recursivefill!(atmp, false)
 
     return ESDIRKIMEXCache(
-        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, alg.step_limiter!
+        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, alg.step_limiter!;
+        mass_factor = _imex_mass_factor(alg, tab, f)
     )
 end
 

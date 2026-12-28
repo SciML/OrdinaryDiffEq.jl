@@ -36,8 +36,8 @@ using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
 using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
-using RecursiveArrayTools: ArrayPartition, recursivefill!
-using LinearAlgebra: mul!, I, Diagonal, diag, isdiag, UniformScaling
+using RecursiveArrayTools: recursivefill!
+using LinearAlgebra: mul!, ldiv!, lu, Factorization, I, Diagonal, diag, isdiag, UniformScaling
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller

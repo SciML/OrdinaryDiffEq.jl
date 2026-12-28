@@ -192,21 +192,47 @@ end
 @inline _sbdf_mmdiv(x, ::Nothing) = x
 @inline _sbdf_mmdiv(x, d) = iszero(d) ? zero(x) : x / d
 
-_sbdf_mmdiag_values(mass_matrix::UniformScaling, u, p, t) = mass_matrix.λ
-_sbdf_mmdiag_values(mass_matrix::AbstractMatrix, u, p, t) = diag(mass_matrix)
-function _sbdf_mmdiag_values(mass_matrix, u, p, t)
-    M = SciMLBase.update_coefficients(mass_matrix, u, p, t)
-    return axes(M) == () ? convert(Number, M) : diag(M)
+_sbdf_mass_factor(M) = nothing
+_sbdf_mass_factor(M::AbstractMatrix) = isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M)))
+function _sbdf_mass_factor(M::SciMLBase.MatrixOperator)
+    return SciMLBase.isconstant(M) ? _sbdf_mass_factor(convert(AbstractMatrix, M)) : nothing
 end
 
-function _sbdf_mmdiag(mass_matrix, u, p, t)
-    mass_matrix === I && return nothing
-    return _sbdf_mmdiag_values(mass_matrix, u, p, t)
+_sbdf_mass_scale(M::UniformScaling, u, p, t, cached) = M === I ? nothing : M[1, 1]
+_sbdf_mass_scale(M::AbstractMatrix, u, p, t, cached) = _sbdf_matrix_scale(M, u, cached)
+function _sbdf_mass_scale(M, u, p, t, cached)
+    updated = SciMLBase.update_coefficients(M, u, p, t)
+    return axes(updated) == () ? convert(Number, updated) :
+        _sbdf_matrix_scale(convert(AbstractMatrix, updated), u, cached)
 end
 
-_sbdf_match_diagonal(u, mmd) = mmd
-_sbdf_match_diagonal(u::ArrayPartition, mmd::AbstractVector) =
-    ArrayInterface.restructure(u, mmd)
+function _sbdf_matrix_scale(M, u, cached)
+    if cached !== nothing && M == cached[].matrix
+        return cached[].factor
+    elseif isdiag(M)
+        return _sbdf_match_diagonal(u, diag(M))
+    end
+    factor = lu(M)
+    if cached !== nothing
+        cached[] = (matrix = copy(M), factor = factor)
+    end
+    return factor
+end
+
+_sbdf_match_diagonal(u, d) = ArrayInterface.restructure(u, d)
+_sbdf_match_diagonal(u::Number, d) = only(d)
+
+_sbdf_mass_div(x, factor::Factorization) = ArrayInterface.restructure(x, factor \ vec(x))
+_sbdf_mass_div(x::Number, factor::Factorization) = only(factor \ [x])
+_sbdf_increment(x, dt, d) = dt .* _sbdf_mmdiv.(x, d)
+_sbdf_increment(x, dt, factor::Factorization) = dt .* _sbdf_mass_div(x, factor)
+
+function _sbdf_mass_div!(dest::Array{T}, x::Array{T}, factor::Factorization{T}) where {T}
+    return ldiv!(vec(dest), factor, vec(x))
+end
+function _sbdf_mass_div!(dest, x, factor)
+    return copyto!(dest, _sbdf_mass_div(x, factor))
+end
 
 function initialize!(integrator, cache::SBDFConstantCache)
     cache.cnt = 0
@@ -243,28 +269,28 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
     # Only consecutive steps at this spacing, since the last restart, seed the history.
     cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
-    mmd = _sbdf_match_diagonal(uprev, _sbdf_mmdiag(f.mass_matrix, uprev, p, t))
+    mmd = _sbdf_mass_scale(f.mass_matrix, uprev, p, t, cache.mass_factor)
     if cache.ark
         # Additive Runge-Kutta Method
-        du₂ = f2(uprev + dt .* _sbdf_mmdiv.(du₁, mmd), p, t)
+        du₂ = f2(uprev + _sbdf_increment(du₁, dt, mmd), p, t)
         integrator.stats.nf2 += 1
     end
     if cnt == 1
-        tmp = uprev + dt .* _sbdf_mmdiv.(du₂, mmd)
+        tmp = uprev + _sbdf_increment(du₂, dt, mmd)
     elseif cnt == 2
         tmp = γ * (
             2 * uprev - Int64(1) // 2 * uprev2 +
-                dt .* _sbdf_mmdiv.(2 * du₂ - k₁, mmd)
+                _sbdf_increment(2 * du₂ - k₁, dt, mmd)
         )
     elseif cnt == 3
         tmp = γ * (
             3 * uprev - Int64(3) // 2 * uprev2 + Int64(1) // 3 * uprev3 +
-                dt .* _sbdf_mmdiv.(3 * (du₂ - k₁) + k₂, mmd)
+                _sbdf_increment(3 * (du₂ - k₁) + k₂, dt, mmd)
         )
     else
         tmp = γ * (
             4 * uprev - 3 * uprev2 + Int64(4) // 3 * uprev3 - Int64(1) // 4 * uprev4 +
-                dt .* _sbdf_mmdiv.(4 * du₂ - 6 * k₁ + 4 * k₂ - k₃, mmd)
+                _sbdf_increment(4 * du₂ - 6 * k₁ + 4 * k₂ - k₃, dt, mmd)
         )
     end
     nlsolver.tmp = tmp
@@ -276,7 +302,7 @@ function perform_step!(integrator, cache::SBDFConstantCache, repeat_step = false
 
     # initial guess
     if alg.extrapolant == :linear
-        z = dt .* _sbdf_mmdiv.(du₁, mmd)
+        z = _sbdf_increment(du₁, dt, mmd)
     else # :constant
         z = zero(u)
     end
@@ -336,6 +362,27 @@ function initialize!(integrator, cache::SBDFCache)
     return
 end
 
+function _sbdf_full_mass_tmp!(cache, uprev, dt, γ, cnt, factor)
+    (; uprev2, uprev3, uprev4, du₂, k₁, k₂, k₃) = cache
+    (; tmp, z) = cache.nlsolver
+    if cnt == 1
+        copyto!(tmp, uprev)
+        copyto!(z, du₂)
+    elseif cnt == 2
+        @.. broadcast = false tmp = 2 * uprev - 1 // 2 * uprev2
+        @.. broadcast = false z = 2 * du₂ - k₁
+    elseif cnt == 3
+        @.. broadcast = false tmp = 3 * uprev - 3 // 2 * uprev2 + 1 // 3 * uprev3
+        @.. broadcast = false z = 3 * (du₂ - k₁) + k₂
+    else
+        @.. broadcast = false tmp = 4 * uprev - 3 * uprev2 + 4 // 3 * uprev3 - 1 // 4 * uprev4
+        @.. broadcast = false z = 4 * du₂ - 6 * k₁ + 4 * k₂ - k₃
+    end
+    _sbdf_mass_div!(z, z, factor)
+    @.. broadcast = false tmp = γ * (tmp + dt * z)
+    return nothing
+end
+
 function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     alg = unwrap_alg(integrator, true)
@@ -352,15 +399,22 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     end
     cnt = _sbdf_dt_changed(dt, cache.dtprev, t) ? 1 : min(alg.order, cache.cnt + 1)
     nlsolver.γ = γ = inv(γₖ[cnt])
-    mmd = _sbdf_mmdiag(f.mass_matrix, uprev, p, t)
+    mmd = _sbdf_mass_scale(f.mass_matrix, uprev, p, t, cache.mass_factor)
     # Explicit part
     if cache.ark
         # Additive Runge-Kutta Method
-        @.. broadcast = false u = uprev + dt * _sbdf_mmdiv(du₁, mmd)
+        if mmd isa Factorization
+            _sbdf_mass_div!(z, du₁, mmd)
+            @.. broadcast = false u = uprev + dt * z
+        else
+            @.. broadcast = false u = uprev + dt * _sbdf_mmdiv(du₁, mmd)
+        end
         f2(du₂, u, p, t)
         integrator.stats.nf2 += 1
     end
-    if cnt == 1
+    if mmd isa Factorization
+        _sbdf_full_mass_tmp!(cache, uprev, dt, γ, cnt, mmd)
+    elseif cnt == 1
         @.. broadcast = false tmp = uprev + dt * _sbdf_mmdiv(du₂, mmd)
     elseif cnt == 2
         @.. broadcast = false tmp = γ * (
@@ -384,7 +438,12 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
 
     # initial guess
     if alg.extrapolant == :linear
-        @.. broadcast = false z = dt * _sbdf_mmdiv(du₁, mmd)
+        if mmd isa Factorization
+            _sbdf_mass_div!(z, du₁, mmd)
+            @.. broadcast = false z = dt * z
+        else
+            @.. broadcast = false z = dt * _sbdf_mmdiv(du₁, mmd)
+        end
     else # :constant
         @.. broadcast = false z = zero(eltype(u))
     end

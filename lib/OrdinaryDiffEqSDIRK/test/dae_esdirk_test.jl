@@ -1,5 +1,6 @@
 using OrdinaryDiffEqSDIRK, LinearAlgebra, Test
-using SciMLBase: alg_order, SplitFunction, SplitODEProblem
+using SciMLBase: alg_order, MatrixOperator, SplitFunction, SplitODEProblem
+using RecursiveArrayTools: ArrayPartition
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 import DifferentiationInterface as DI
@@ -239,18 +240,75 @@ end
     end
 end
 
-@testset "IMEX-SSP diagonal restriction applies to split problems" begin
+@testset "IMEX-SSP solve with a non-diagonal mass matrix" begin
     M = [2.0 1.0; 1.0 3.0]
     for inplace in (true, false)
         prob = lin_mm_prob(M; inplace)
-        split_f = SplitFunction{inplace}(prob.f, prob.f; mass_matrix = M)
-        split_prob = SplitODEProblem(split_f, prob.u0, prob.tspan)
         @testset "$(nameof(typeof(alg))), inplace=$inplace" for alg in
             (IMEXSSP222(), IMEXSSP2322(), IMEXSSP3332(), IMEXSSP3433())
-            @test_throws ArgumentError init(split_prob, alg; dt = 0.01)
             @test observed_order(prob, alg) ≥ alg_order(alg) - 0.35
         end
     end
+end
+
+@testset "IMEX-SSP split solve with concrete and wrapped mass matrices" begin
+    u0 = [1.0, -1.0]
+    @testset "mass=$matrix, wrapped=$wrapped, inplace=$inplace" for
+        matrix in (Diagonal(ones(2)), [2.0 1.0; 1.0 2.0], [3.0 1.0; 1.0 3.0]),
+            wrapped in (false, true), inplace in (true, false)
+        M = copy(matrix)
+        f1(u, p, t) = -4 * (M * u)
+        f2(u, p, t) = -((u[1] - u[2]) / 2) * u0
+        f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+        f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+        mass_matrix = wrapped ? MatrixOperator(M) : M
+        f1f, f2f = inplace ? (f1!, f2!) : (f1, f2)
+        f = SplitFunction{inplace}(ODEFunction{inplace}(f1f; mass_matrix), f2f)
+        prob = SplitODEProblem(f, u0, (0.0, 1.0))
+        integrator = init(prob, IMEXSSP222(); dt = 1.0e-4, adaptive = false, save_everystep = false)
+        sol = solve!(integrator)
+        exact = exp(-4 - inv(M[1, 1] - M[1, 2])) * u0
+        @test SciMLBase.successful_retcode(sol)
+        @test norm(sol.u[end] - exact, Inf) < 1.0e-7
+        @test M == matrix
+
+        if matrix[1, 1] == 3
+            M[1, 1] = M[2, 2] = 4
+            reinit!(integrator)
+            sol = solve!(integrator)
+            fresh = solve(prob, IMEXSSP222(); dt = 1.0e-4, adaptive = false, save_everystep = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test SciMLBase.successful_retcode(fresh)
+            @test norm(sol.u[end] - exp(-4 - 1 / 3) * u0, Inf) < 1.0e-7
+            @test sol.u[end] ≈ fresh.u[end] atol = 1.0e-12
+            @test M == [4.0 1.0; 1.0 4.0]
+        end
+    end
+end
+
+@testset "IMEX-SSP preserves an in-place matrix state with diagonal mass" begin
+    M = Diagonal([2.0, 3.0, 4.0, 5.0])
+    u0 = ones(2, 2)
+    f1!(du, u, p, t) = (vec(du) .= -(M * vec(u)); nothing)
+    f2!(du, u, p, t) = (fill!(du, 0); nothing)
+    f = SplitFunction{true}(ODEFunction{true}(f1!; mass_matrix = M), f2!; mass_matrix = M)
+    sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), IMEXSSP222(); dt = 0.001, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] isa typeof(u0)
+    @test axes(sol.u[end]) == axes(u0)
+    @test norm(sol.u[end] - exp(-1) * u0, Inf) < 1.0e-6
+end
+
+@testset "IMEX-SSP preserves an out-of-place partition with diagonal mass" begin
+    M = Diagonal(ones(2))
+    u0 = ArrayPartition([1.0], [2.0])
+    f1(u, p, t) = -4 * u
+    f2(u, p, t) = -u
+    f = SplitFunction{false}(ODEFunction{false}(f1; mass_matrix = M), f2; mass_matrix = M)
+    sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), IMEXSSP222(); dt = 1.0e-4, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] isa typeof(u0)
+    @test norm(sol.u[end] - exp(-5) * u0, Inf) < 1.0e-6
 end
 
 @testset "Fixed-step IMEX-SSP reuses FSAL" begin
