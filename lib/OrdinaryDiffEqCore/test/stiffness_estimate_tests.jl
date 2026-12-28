@@ -54,3 +54,13 @@ end
         end
     end
 end
+
+@testset "Proportional stage differences" begin
+    g = collect(range(0.125, 4.0; length = 32))
+    g[16] = 0
+    k = -2g
+    z = zeros(32)
+    uprev = g .* 100
+    u = reverse(uprev)
+    @test (@inferred eigen_est_from_stages(k, z, g, z, uprev, u, 0.01, 0.1, ODE_DEFAULT_NORM, 0.0)) ≈ 2
+end

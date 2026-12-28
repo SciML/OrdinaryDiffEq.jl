@@ -112,7 +112,8 @@ function eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
     estimate = eigen_est_from_stages(
         k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
     )
-    if !(k isa Number) && isautoswitch(integrator.alg)
+    alg = integrator.alg
+    if !(k isa Number) && alg isa CompositeAlgorithm && alg.choice_function isa AutoSwitchCache
         limit = 3 * min(estimate, oftype(estimate, abs(integrator.eigen_est)))
         if limit > estimate && abs(limit * integrator.dt) >= 1
             return _eigen_est_absolute_guard(
@@ -157,6 +158,11 @@ end
 @inline _eigen_est_wide(x::Complex{Float16}) = Complex{Float32}(x)
 
 @inline _eigen_est_resolved(g, gprev, dg) = !iszero(dg)
+@inline function _eigen_est_resolved(g::T, gprev::T, dg) where {T <: Union{Float32, Float64}}
+    magnitude = max(abs(g), abs(gprev))
+    return abs(dg) > max(eps(T) * magnitude, nextfloat(zero(T)))
+end
+
 @inline function _eigen_est_resolved(
         g::Union{AbstractFloat, Complex{<:AbstractFloat}},
         gprev::Union{AbstractFloat, Complex{<:AbstractFloat}}, dg
@@ -219,13 +225,37 @@ end
     return (kparts[1] / gparts[1]) * sqrt(kparts[2] / gparts[2])
 end
 
-function _eigen_est_loop(
+@inline function _eigen_est_proportional(k, kprev, g, gprev, i, slope)
+    dk = abs(k[i] - kprev[i])
+    dg = abs(g[i] - gprev[i])
+    return isfinite(dk) & (dk == slope * dg)
+end
+
+@inline function _eigen_est_loop(
         k::Array{T}, kprev::Array{T}, g::Array{T}, gprev::Array{T},
         u0::Array{T}, u1::Array{T}, abstol::T, reltol::T, internalnorm::typeof(ODE_DEFAULT_NORM), t
     ) where {T <: Union{Float32, Float64}}
+    idxs = eachindex(k, kprev, g, gprev, u0, u1)
+    if length(idxs) >= 16 && zero(T) < abstol <= one(T) && zero(T) <= reltol < one(T)
+        i = first(idxs)
+        dk, dg, scale, _, _ = _eigen_est_differences(
+            k[i], kprev[i], g[i], gprev[i], u0[i], u1[i], abstol, reltol, internalnorm, t
+        )
+        slope = abs(dk / dg)
+        if isfinite(slope) && min(abs(dk / scale), abs(dg / scale)) >= sqrt(floatmin(T)) &&
+                _eigen_est_proportional(k, kprev, g, gprev, last(idxs), slope)
+            # A common slope is the quotient for every positive choice of weights.
+            proportional = true
+            @inbounds @simd for j in idxs
+                proportional &= _eigen_est_proportional(k, kprev, g, gprev, j, slope) &
+                    isfinite(u0[j]) & isfinite(u1[j])
+            end
+            proportional && return slope
+        end
+    end
     kfull = gfull = krel = grel = kabs = gabs = zero(T)
-    needs_scaling = false
-    @inbounds @simd for i in eachindex(k, kprev, g, gprev, u0, u1)
+    has_relative = has_absolute = false
+    @inbounds @simd for i in idxs
         dk, dg, scale, resolved, relative = _eigen_est_differences(
             k[i], kprev[i], g[i], gprev[i], u0[i], u1[i], abstol, reltol, internalnorm, t
         )
@@ -233,13 +263,23 @@ function _eigen_est_loop(
         k2, g2 = abs2(dk * weight), abs2(dg * weight)
         kfull += k2
         gfull += g2
-        krel += ifelse(resolved & relative, k2, zero(T))
-        grel += ifelse(resolved & relative, g2, zero(T))
-        kabs += ifelse(resolved & !relative, k2, zero(T))
-        gabs += ifelse(resolved & !relative, g2, zero(T))
-        needs_scaling |= (!iszero(dk) & (k2 < floatmin(T))) | (!iszero(dg) & (g2 < floatmin(T)))
+        use_relative = resolved & relative
+        use_absolute = resolved & !relative
+        krel += ifelse(use_relative, k2, zero(T))
+        grel += ifelse(use_relative, g2, zero(T))
+        kabs += ifelse(use_absolute, k2, zero(T))
+        gabs += ifelse(use_absolute, g2, zero(T))
+        has_relative |= use_relative
+        has_absolute |= use_absolute
     end
-    if needs_scaling || !(isfinite(kfull) && isfinite(gfull))
+    # This floor bounds the relative error from rounding subnormal squares
+    # by one unit of roundoff.
+    floor = floatmin(T) * length(k)
+    if !(isfinite(kfull) && isfinite(gfull)) ||
+            (kfull < floor && !(iszero(kfull) && k == kprev)) ||
+            (gfull < floor && !(iszero(gfull) && g == gprev)) ||
+            (has_relative && min(krel, grel) < floor) ||
+            (has_absolute && min(kabs, gabs) < floor)
         return _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
     end
     full = sqrt(kfull) / sqrt(gfull)
