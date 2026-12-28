@@ -1,12 +1,14 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
-using ADTypes: AutoForwardDiff, AutoFiniteDiff
+using ADTypes: ADTypes, AutoEnzyme, AutoFiniteDiff, AutoForwardDiff, AutoSparse
+using Enzyme
 using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
     FullSpecialize, NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData,
     successful_retcode
 using ForwardDiff
 using LinearSolve: PureKLUFactorization
 using SparseArrays: sparse
+using SparseMatrixColorings: GreedyColoringAlgorithm
 import DifferentiationInterface as DI
 
 afd_cs3 = AutoForwardDiff(chunksize = 3)
@@ -442,6 +444,91 @@ end
             @test sol.t[end] == 0.01
             @test ForwardDiff.partials(sol.u[end][1], 1) ≈ 0.01 atol = 1.0e-8
             @test ForwardDiff.partials(sol.u[end][end], 1) ≈ 1.0 atol = 1.0e-8
+        end
+    end
+end
+
+@testset "DABDF2 ForwardDiff parameter with AutoEnzyme" begin
+    function enz_res!(r, du, u, p, t)
+        r[1] = du[1] - p
+        r[2] = u[2] - 1 - p
+        return nothing
+    end
+    enz_res(du, u, p, t) = [du[1] - p, u[2] - 1 - p]
+    p = ForwardDiff.Dual{typeof(ForwardDiff.Tag(enz_res, Float64))}(0.0, 1.0)
+    for f in (enz_res!, enz_res), consistent in (true, false)
+        @testset "in-place = $(f === enz_res!), consistent = $consistent" begin
+            u0 = [one(p), consistent ? 1 + p : one(p)]
+            prob = DAEProblem(
+                f, zeros(2), u0, (0.0, 0.02), p;
+                differential_vars = [true, false], initializealg = NoInit()
+            )
+            sol = solve(
+                prob, DABDF2(; autodiff = AutoEnzyme(; mode = Enzyme.Forward));
+                dt = 0.001, abstol = 1.0e-8, reltol = 1.0e-8
+            )
+            @test successful_retcode(sol)
+            @test sol.t[end] == 0.02
+            @test ForwardDiff.partials(sol.u[end][1], 1) ≈ 0.02 atol = 1.0e-7
+            @test ForwardDiff.partials(sol.u[end][2], 1) ≈ 1.0 atol = 1.0e-7
+        end
+    end
+end
+
+@testset "DABDF2 AutoSparse startup Jacobians" begin
+    function autosparse_problem(n, consistent, explicit_autosparse)
+        function r!(res, du, u, p, t)
+            @inbounds for i in 1:(n - 2)
+                res[i] = du[i] - p + u[i] - u[i + 1]
+            end
+            res[n - 1] = du[n - 1] - p
+            res[n] = u[n] - 1 - p
+            return nothing
+        end
+        pat = sparse(vcat(1:n, 1:(n - 2)), vcat(1:n, 2:(n - 1)), ones(2n - 2), n, n)
+        p = ForwardDiff.Dual{typeof(ForwardDiff.Tag(r!, Float64))}(0.0, 1.0)
+        u0 = fill(zero(p), n)
+        u0[end] = 1 + (consistent ? p : zero(p))
+        f = DAEFunction{true, FullSpecialize}(r!; jac_prototype = pat)
+        prob = DAEProblem(
+            f, zeros(n), u0, (0.0, 0.01), p;
+            differential_vars = [trues(n - 1); false], initializealg = NoInit(),
+            dt = 1.0e-4, abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        alg = if explicit_autosparse
+            ad = AutoSparse(
+                AutoForwardDiff();
+                sparsity_detector = ADTypes.KnownJacobianSparsityDetector(pat),
+                coloring_algorithm = GreedyColoringAlgorithm()
+            )
+            DABDF2(; autodiff = ad, linsolve = PureKLUFactorization())
+        else
+            DABDF2(; linsolve = PureKLUFactorization())
+        end
+        return prob, alg
+    end
+
+    function init_alloc(prob, alg)
+        init(prob, alg)
+        return @allocated init(prob, alg)
+    end
+
+    cases = ((true, true), (false, true), (true, false))
+    for (consistent, explicit_autosparse) in cases
+        @testset "consistent = $consistent, explicit_autosparse = $explicit_autosparse" begin
+            small, alg_small = autosparse_problem(512, consistent, explicit_autosparse)
+            large, alg_large = autosparse_problem(1024, consistent, explicit_autosparse)
+            small_alloc, large_alloc = fetch(
+                @async (init_alloc(small, alg_small), init_alloc(large, alg_large))
+            )
+            @test small_alloc < 10_000_000
+            @test large_alloc < 3 * small_alloc
+
+            sol = solve(small, alg_small)
+            @test successful_retcode(sol)
+            @test sol.t[end] == 0.01
+            @test ForwardDiff.partials(sol.u[end][1], 1) ≈ 0.01 atol = 1.0e-7
+            @test ForwardDiff.partials(sol.u[end][end], 1) ≈ 1.0 atol = 1.0e-7
         end
     end
 end

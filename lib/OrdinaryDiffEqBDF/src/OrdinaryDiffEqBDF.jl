@@ -39,11 +39,12 @@ using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
 using LinearAlgebra: mul!, I, Diagonal, diag, lu!, issuccess
 using LinearSolve: PureKLUFactorization
-using SparseArrays: SparseMatrixCSC
+using SparseArrays: SparseMatrixCSC, nzrange, rowvals, nonzeros
 import DifferentiationInterface as DI
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller
+import OrdinaryDiffEqDifferentiation
 
 @static if Base.pkgversion(OrdinaryDiffEqCore) >= v"3.10"
     @eval begin
@@ -58,7 +59,7 @@ end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
     nlsolve!, nlsolvefail, markfirststage!
-import ADTypes: AutoForwardDiff, dense_ad
+import ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff, AutoSparse, dense_ad
 
 using Reexport: Reexport, @reexport
 import SciMLBase
