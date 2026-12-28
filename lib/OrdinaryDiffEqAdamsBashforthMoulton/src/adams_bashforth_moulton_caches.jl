@@ -1152,66 +1152,39 @@ function alg_cache(
     )
 end
 
-# `ϕ_*` / nested BS3/RK4 caches are not `rateType`, so `@cache` skips them in `full_cache`.
-function _resize_adams_history!(integrator, cache, i)
-    for buf in _adams_ϕ_bufs(cache)
-        for x in buf
-            resize!(x, i)
-            recursivefill!(x, false)
-        end
-    end
-    cache.step = 1
-    if cache isa VCABMCache
-        cache.order = 1
-    end
-    SciMLBase.derivative_discontinuity!(integrator, true)
-    return nothing
-end
-
-function _resize_nested_cache!(nested, i)
-    for c in full_cache(nested)
-        c !== nothing && resize!(c, i)
-    end
-    return nothing
-end
-
-_adams_ϕ_bufs(cache::Union{VCAB3Cache, VCAB4Cache, VCAB5Cache}) =
-    (cache.ϕstar_nm1, cache.ϕ_n, cache.ϕstar_n)
-_adams_ϕ_bufs(cache::Union{VCABM3Cache, VCABM4Cache, VCABM5Cache, VCABMCache}) =
-    (cache.ϕstar_nm1, cache.ϕ_n, cache.ϕ_np1, cache.ϕstar_n)
-
-function _adams_dims_unchanged(cache, i)
-    buf = first(_adams_ϕ_bufs(cache))
-    isempty(buf) && return false
-    x = first(buf)
-    i isa Integer && return length(x) == i
-    i isa Tuple || return false
-    size(x) == i && return true
-    # `ArrayPartition` takes per-partition lengths instead of `size`.
-    if hasfield(typeof(x), :x) && getfield(x, :x) isa Tuple
-        return map(length, getfield(x, :x)) == i
-    end
-    return false
-end
-
-function resize_non_user_cache!(
-        integrator::ODEIntegrator, cache::Union{VCAB3Cache, VCABM3Cache}, i
-    )
-    _adams_dims_unchanged(cache, i) && return nothing
-    _resize_adams_history!(integrator, cache, i)
-    return _resize_nested_cache!(cache.bs3cache, i)
-end
-
+# These history and startup buffers are omitted by `@cache`'s `full_cache`.
 function resize_non_user_cache!(
         integrator::ODEIntegrator,
-        cache::Union{VCAB4Cache, VCAB5Cache, VCABM4Cache, VCABM5Cache}, i
+        cache::Union{VCAB3Cache, VCAB4Cache, VCAB5Cache, VCABM3Cache, VCABM4Cache, VCABM5Cache, VCABMCache},
+        i
     )
-    _adams_dims_unchanged(cache, i) && return nothing
-    _resize_adams_history!(integrator, cache, i)
-    return _resize_nested_cache!(cache.rk4cache, i)
-end
+    x = first(cache.ϕstar_nm1)
+    (i isa Integer ? length(x) : size(x)) == i && return nothing
+    # ArrayPartition also accepts a tuple of per-partition lengths.
+    if i isa Tuple && hasfield(typeof(x), :x) && x.x isa Tuple && map(length, x.x) == i
+        return nothing
+    end
 
-function resize_non_user_cache!(integrator::ODEIntegrator, cache::VCABMCache, i)
-    _adams_dims_unchanged(cache, i) && return nothing
-    return _resize_adams_history!(integrator, cache, i)
+    history = (cache.ϕstar_nm1, cache.ϕ_n, cache.ϕstar_n)
+    if hasfield(typeof(cache), :ϕ_np1)
+        history = (history..., cache.ϕ_np1)
+    end
+    for buf in history, x in buf
+        resize!(x, i)
+        recursivefill!(x, false)
+    end
+    startup = if hasfield(typeof(cache), :bs3cache)
+        full_cache(cache.bs3cache)
+    elseif hasfield(typeof(cache), :rk4cache)
+        full_cache(cache.rk4cache)
+    else
+        ()
+    end
+    for buf in startup
+        buf === nothing || resize!(buf, i)
+    end
+    cache.step = 1
+    cache isa VCABMCache && (cache.order = 1)
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    return nothing
 end

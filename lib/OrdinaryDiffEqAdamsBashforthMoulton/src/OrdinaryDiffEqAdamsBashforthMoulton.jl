@@ -8,7 +8,7 @@ import OrdinaryDiffEqCore: OrdinaryDiffEqMutableCache, OrdinaryDiffEqConstantCac
     OrdinaryDiffEqAdamsVarOrderVarStepAlgorithm,
     constvalue,
     trivial_limiter!, get_fsalfirstlast,
-    generic_solver_docstring
+    generic_solver_docstring, ODEIntegrator
 import SciMLBase: alg_order, full_cache, resize_non_user_cache!
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
 import OrdinaryDiffEqLowOrderRK: BS3ConstantCache, BS3Cache, RK4ConstantCache, RK4Cache
@@ -18,7 +18,6 @@ import FastBroadcast: @..
 using FastBroadcast: Serial
 import OrdinaryDiffEqCore
 
-import OrdinaryDiffEqCore: ODEIntegrator
 using Reexport: @reexport
 import SciMLBase
 @reexport using SciMLBase
