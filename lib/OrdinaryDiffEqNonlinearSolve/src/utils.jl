@@ -55,6 +55,9 @@ isnewton(::Union{NLNewtonCache, NLNewtonConstantCache}) = true
 # With a `W` of its own the cache takes part in the integrator's `W`-reuse policy; without one
 # the inner solver owns the Jacobian.
 isnewton(cache::NonlinearSolveCache) = cache.W !== nothing
+OrdinaryDiffEqDifferentiation._uses_stage_jac_time(
+    ::Union{NLNewtonCache, NLNewtonConstantCache, NonlinearSolveCache}
+) = true
 
 """
     can_smooth_est(nlsolver::AbstractNLSolver) -> Bool
@@ -499,10 +502,7 @@ the way `dolinsolve` does for `NLNewton`.
 The `linsolve_kwargs` tolerance above is a fixed `eps^(4//5)`, so a Krylov descent solve
 runs to ~1e-13 however loose the integrator is — at `reltol = 1e-3` that is ten orders
 tighter than the step can use, and it is paid in Jacobian-vector products. A fixed-step run
-and a vector `reltol` have no scalar to inherit and use `16 * eps(T)`.
-Adaptive scalar `reltol` values are also floored at `16 * eps(T)` so `Krylov.gmres!`
-with `abstol = 0` does not exit on happy breakdown (`Hbis <= eps(T)^(3//4)`) with `rNorm / β`
-slightly above `eps(T)`, while still resolving small coupled components.
+and a vector `reltol` have no scalar to inherit and use `eps(T)` (matching `NLNewton`).
 Direct factorizations and `DefaultLinearSolver` return early with no tolerance update: the
 default inner solver has no weight preconditioner, so loosening its relative tolerance drops
 small components next to large ones. No roundoff floor is applied, because GMRES bounds the
@@ -513,8 +513,7 @@ function set_inner_linear_reltol!(nlcache, integrator)
     lincache === nothing && return nothing
     NonlinearSolveBase.needs_concrete_A(lincache.alg) && return nothing
     (; adaptive, reltol) = integrator.opts
-    min_tol = 16 * eps(real(one(eltype(get_u(nlcache)))))
-    tol = adaptive && reltol isa Number ? max(reltol, min_tol) : min_tol
+    tol = adaptive && reltol isa Number ? reltol : eps(real(one(eltype(get_u(nlcache)))))
     set_linear_reltol!(lincache, tol)
     return nothing
 end
@@ -1001,7 +1000,8 @@ function build_nlsolver(
             # factorization needs the matrix assembled. Only LHL takes a matrix and its shift.
             inner_linsolve = descent_linsolve(inner_alg)
             assemble_W = !(W isa AbstractSciMLOperator) || (
-                isconvertible(W) && NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
+                isconvertible(W) && !(W isa WOperator && W.J isa ScalarOperator) &&
+                    NonlinearSolveBase.needs_concrete_A(inner_linsolve) &&
                     !(
                     inner_linsolve isa LinearSolve.LHLFactorization &&
                         (!matrixfree_W || W.J isa MatrixOperator)
@@ -1291,7 +1291,8 @@ function build_nlsolver(
                 (!(W isa AbstractSciMLOperator) || W isa StaticWOperator)
             # An iterative linear solver takes products with the current Jacobian instead of `W`,
             # so there is nothing to share.
-            inner_linsolve = descent_linsolve(_nlalg_with_linsolve(nlalg.alg, alg.linsolve))
+            base_inner_alg = _nlalg_with_linsolve(nlalg.alg, alg.linsolve)
+            inner_linsolve = descent_linsolve(base_inner_alg)
             use_w_reuse = can_reuse_w && takes_stale_jacobian(nlalg.alg) && (
                 inner_linsolve === nothing || NonlinearSolveBase.needs_concrete_A(inner_linsolve)
             )
@@ -1322,9 +1323,8 @@ function build_nlsolver(
             # `StaticWOperator` is an immutable operator holding a static LU, so NonlinearSolve
             # bypasses `similar(jac_prototype)` (`MMatrix`) and solves directly with `\`.
             static_W = use_w_reuse && W_prototype isa StaticWOperator
-            inner_alg = _nlalg_with_linsolve(
-                nlalg.alg, alg.linsolve === nothing && static_W ? (\) : alg.linsolve
-            )
+            inner_alg = alg.linsolve === nothing && static_W ?
+                _nlalg_with_linsolve(nlalg.alg, (\)) : base_inner_alg
             # Zero tolerances: the integrator owns convergence (see the in-place branch above).
             cache = init(
                 prob, inner_alg; verbose = verbose.nonlinear_verbosity,

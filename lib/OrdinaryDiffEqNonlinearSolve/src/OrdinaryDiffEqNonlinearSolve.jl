@@ -43,8 +43,8 @@ import ForwardDiff: ForwardDiff
 using ForwardDiff: Dual
 import OrdinaryDiffEqCore
 
-import SciMLOperators: islinear, isconvertible, AbstractSciMLOperator, MatrixOperator,
-    concretize
+import SciMLOperators: islinear, isconvertible, AbstractSciMLOperator, ScalarOperator,
+    MatrixOperator, concretize
 import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
 
 import OrdinaryDiffEqCore: default_nlsolve
