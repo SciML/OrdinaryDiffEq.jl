@@ -1,8 +1,9 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, NLNewton
-using NonlinearSolve: NewtonRaphson
-using ADTypes, SciMLBase
+using NonlinearSolve: DFSane, NewtonRaphson
+using OrdinaryDiffEqDifferentiation: calc_J
+using ADTypes, LinearAlgebra, SciMLBase, StaticArrays
 using Test
 
 const FCALLS = Ref(0)
@@ -90,4 +91,42 @@ end
         end
         @test excess[2] <= excess[1] + 0.25
     end
+end
+
+# These right-hand sides reject dual numbers.
+@testset "a Jacobian-free inner solver builds no Jacobian, $(nameof(typeof(u0)))" for u0 in
+    (ones(8), SVector(1.0, 2.0))
+
+    f(u::Union{Vector{Float64}, SVector{2, Float64}}, p, t) = -u
+    sol = solve(
+        ODEProblem(f, u0, (0.0, 1.0)),
+        TRBDF2(nlsolve = NonlinearSolveAlg(DFSane()), smooth_est = false);
+        reltol = 1.0e-4, abstol = 1.0e-7
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ exp(-1) * u0 rtol = 1.0e-3
+    @test iszero(sol.stats.njacs)
+    @test iszero(sol.stats.nw)
+end
+
+@testset "f calls of one Jacobian, chunk size $outer outside and $inner inside" for (outer, inner) in
+    ((1, 12), (12, 1), (4, 4))
+
+    calls = Ref(0)
+    f(u, p, t) = (calls[] += 1; -u)
+    integrator = init(
+        ODEProblem(f, ones(12), (0.0, 1.0)),
+        TRBDF2(
+            autodiff = AutoForwardDiff(chunksize = outer),
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff(chunksize = inner)))
+        )
+    )
+    step!(integrator)
+    calls[] = 0
+    nf = integrator.stats.nf
+    J = calc_J(
+        integrator, integrator.cache.nlsolver.cache, false, AutoForwardDiff(chunksize = inner)
+    )
+    @test J ≈ -I(12)
+    @test integrator.stats.nf - nf == calls[]
 end
