@@ -286,6 +286,10 @@ strict Rosenbrock methods (e.g. `Rodas5P`) that re-evaluate `J` every step.
 
 See https://github.com/SciML/OrdinaryDiffEq.jl/issues/2653 for why the structure must
 track `jac_prototype` rather than whatever `f.jac` happens to fill in.
+
+When `J` and `jac_prototype` have different sizes (after `resize!`), `J` keeps its
+current structure and only its stored entries are set to `nzval`; the prototype's
+structure cannot be broadcast across different sizes.
 """
 function prepare_sparse_jac!(J, jac_prototype; nzval = false)
     if ArrayInterface.same_sparsity_structure(J, jac_prototype) ||
