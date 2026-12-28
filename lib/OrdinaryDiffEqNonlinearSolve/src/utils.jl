@@ -143,6 +143,7 @@ struct InnerFactorization{C}
     linsolve::C
 end
 function Base.:\(W::InnerFactorization, b)
+    !isempty(b) && iszero(maxabs(b)) && return zero(W.linsolve.u)
     W.linsolve.b = b
     res = solve!(W.linsolve)
     if !SciMLBase.successful_retcode(res.retcode) && res.retcode !== SciMLBase.ReturnCode.Default
@@ -496,8 +497,8 @@ end
 # (`AbsNormSafeBestTerminationMode`) would nonetheless run its full per-iteration bookkeeping:
 # best-objective tracking with a state copy, a circular objective trace, and — because it
 # defaults to `max_stalled_steps = 32` — a state-difference buffer and a second norm. All of it
-# is dead weight here, so ask for the elementwise mode, which stops at the first nonzero entry.
-_inner_termination() = NonlinearSolveBase.AbsTerminationMode()
+# is dead weight here, so ask for the plain absolute-norm mode instead.
+_inner_termination() = NonlinearSolveBase.AbsNormTerminationMode(Base.Fix1(maximum, abs))
 
 # Tolerances for the inner NonlinearSolve. `nlsolve!` drives that cache one `step!` at a time
 # and decides convergence itself with the integrator's weighted `κ`/`η` test, exactly as it does

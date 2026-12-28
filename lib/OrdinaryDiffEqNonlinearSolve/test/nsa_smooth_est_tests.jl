@@ -146,3 +146,11 @@ end
     @test SciMLBase.successful_retcode(sol_lu)
     @test sol_lu.u[end] ≈ SVector(1.0, 2.0) * exp(-10.0) rtol = 1.0e-4
 end
+
+@testset "KenCarp4 bypasses singular smoothing solve on zero error estimate" begin
+    prob_eq = ODEProblem((u, p, t) -> 4u, [0.0], (0.0, 1.0))
+    alg_eq = KenCarp4(nlsolve = NonlinearSolveAlg(NewtonRaphson(linsolve = LUFactorization())))
+    sol_eq = solve(prob_eq, alg_eq; dt = 1.0)
+    @test SciMLBase.successful_retcode(sol_eq)
+    @test sol_eq.u[end] == [0.0]
+end

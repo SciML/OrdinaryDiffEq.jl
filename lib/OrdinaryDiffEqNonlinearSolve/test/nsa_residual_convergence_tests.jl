@@ -640,3 +640,16 @@ end
     @test sol_ae.t[end] == 1.0
     @test sol_ae.u[end] ≈ 2.0
 end
+
+@testset "undamped Newton judges roundoff-sized moves" begin
+    f_round(u, p, t) = min(2.0, u + 0.5 + max(0.0, 0.5 - u)) -
+        2.0^50 * clamp(u, -eps(), eps())
+    prob_round = ODEProblem(f_round, 0.0, (0.0, 1.0))
+    alg_round = ImplicitEuler(
+        predictor = OrdinaryDiffEqSDIRK.Predictor.Linear,
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(); max_iter = 4)
+    )
+    sol_round = solve(prob_round, alg_round; dt = 1.0, adaptive = false)
+    @test !SciMLBase.successful_retcode(sol_round)
+    @test sol_round.t[end] == 0.0
+end

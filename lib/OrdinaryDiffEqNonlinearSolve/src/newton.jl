@@ -896,12 +896,23 @@ subtraction is a motionless iterate genuine convergence rather than a stalled st
 an iterate they left in place is judged.
 """
 
-function stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt)
-    iszero(dz) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
-    can_withhold_step(nlsolver) || return false
+function stalled_inner_step(
+        nlsolver, integrator, ustep, dz, γΔt, prev_dropped::Bool = false
+    )
     ndisp = maxabs(dz)
+    iszero(ndisp) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     ndisp > roundoff_level(typeof(ndisp)) * maxabs(nlsolver.z) && return false
     nlcache = nlsolver.cache.cache
+    if !can_withhold_step(nlsolver) && defers_residual(nlcache)
+        # On a polishing step of an undamped Newton solve whose residual already dropped on
+        # the previous iteration (or is already within tolerance), skip the extra deferred `f`.
+        prev_dropped && return false
+        fu_prev = get_fu(nlcache)
+        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu_prev, γΔt)) &&
+            return false
+        return !residual_dropped(nlcache, maxabs(fu_prev)) &&
+            stage_unsolved(nlcache, γΔt)
+    end
     return !residual_dropped(nlcache, nlsolver.cache.fnorm_prev) && stage_unsolved(nlcache, γΔt)
 end
 
@@ -1016,9 +1027,10 @@ end
             return convert(eltype(z), Inf)
         end
         sync_inner_residual!(nlcache)
-        if can_withhold_step(nlsolver) || nlsolver.iter > 1
-            cache.fnorm_prev = maxabs(get_fu(nlcache))
-        end
+        prev_fnorm = cache.fnorm_prev
+        fnorm_cur = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_cur
+        prev_dropped = nlsolver.iter > 1 && fnorm_cur < prev_fnorm
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         nsolve_before = _inner_nsolve(nlcache)
         set_inner_linear_reltol!(nlcache, integrator)
@@ -1050,7 +1062,7 @@ end
         end
         active_u = get_u(nlcache)
         dz = z .- active_u
-        cache.stalled = stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt)
+        cache.stalled = stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt, prev_dropped)
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
@@ -1083,6 +1095,7 @@ end
     nlcache = nlsolver.cache.cache
     innersol = nothing
     γΔt = nothing
+    prev_dropped = false
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
         # time: `solve!` runs the complete inner solve and its returned solution is the only
@@ -1111,9 +1124,10 @@ end
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
-        if can_withhold_step(nlsolver) || nlsolver.iter > 1
-            cache.fnorm_prev = maxabs(get_fu(nlcache))
-        end
+        prev_fnorm = cache.fnorm_prev
+        fnorm_cur = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_cur
+        prev_dropped = nlsolver.iter > 1 && fnorm_cur < prev_fnorm
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
         if cache.W isa WOperator
             update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
@@ -1223,7 +1237,7 @@ end
         @.. broadcast = false atmp = z - ztmp
         if !(nlcache isa NonlinearSolveNoInitCache)
             cache.stalled = stalled_inner_step(
-                nlsolver, integrator, ustep, atmp, something(γΔt)
+                nlsolver, integrator, ustep, atmp, something(γΔt), prev_dropped
             )
         end
         calculate_residuals!(
