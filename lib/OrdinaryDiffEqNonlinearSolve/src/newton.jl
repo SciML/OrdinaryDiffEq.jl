@@ -553,22 +553,25 @@ function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)::Bool
     st = cv.stats
     hasproperty(st, :inconsistent) && st.inconsistent || return false
     isempty(cv.R) && return false
-    T = typeof(real(one(eltype(get_u(nlcache)))))
-    s = abs(γΔt)
-    r11 = abs(cv.R[1])
-    (isfinite(s) && s > zero(T) && isfinite(r11) && s * r11 > eps(T)^(3 // 4)) || return false
-    fu = get_fu(nlcache)
-    all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
     b = lincache.b
     b isa AbstractArray || return false
+    T = typeof(real(one(eltype(get_u(nlcache)))))
+    Tb = typeof(real(one(eltype(b))))
+    r11 = abs(cv.R[1])
+    (isfinite(r11) && r11 > zero(Tb)) || return false
+    s = inv(Tb(r11))
+    (isfinite(s) && s > zero(Tb)) || return false
+    fu = get_fu(nlcache)
+    all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
     alg = remake(lincache.alg; warm_start = LinearSolve.WarmStart.None, precs = nothing)
     b_scaled = s .* b
+    all(isfinite, b_scaled) || return false
     lp = LinearProblem(_ScaledLinOp(s, lincache.A), b_scaled)
-    rtol = lincache.reltol === nothing ? 16 * eps(T) : max(lincache.reltol, 16 * eps(T))
+    rtol = lincache.reltol === nothing ? 16 * eps(Tb) : max(Tb(lincache.reltol), 16 * eps(Tb))
     linres = solve(
         lp, alg;
         Pl = lincache.Pl, Pr = lincache.Pr,
-        reltol = rtol, abstol = zero(T),
+        reltol = rtol, abstol = zero(Tb),
         verbose = integrator.opts.verbose.linear_verbosity
     )
     _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
