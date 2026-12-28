@@ -411,3 +411,39 @@ end
         @test u == ones(n)
     end
 end
+
+@testset "Tuple tolerances in residual_within_tolerance" begin
+    function coupled!(du, u, p, t)
+        du[1] = -u[1] + 0.1 * u[2]
+        du[2] = -2.0 * u[2]
+        return nothing
+    end
+    prob = ODEProblem(coupled!, [1.0, 2.0], (0.0, 0.2))
+    for (abstol, reltol) in (
+            ((1.0e-6, 1.0e-8), 1.0e-6),
+            ((1.0e-6,), (1.0e-6, 1.0e-8)),
+            ((1.0e-6, 1.0e-8), (1.0e-6, 1.0e-8)),
+        )
+        sol_nsa = solve(
+            prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+            abstol, reltol
+        )
+        sol_nl = solve(
+            prob, ImplicitEuler();
+            abstol, reltol
+        )
+        @test sol_nsa.retcode == ReturnCode.Success
+        @test sol_nl.retcode == ReturnCode.Success
+        @test sol_nsa.u[end] ≈ sol_nl.u[end] rtol = 1.0e-5 atol = 1.0e-6
+    end
+    sol_vec = solve(
+        prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+        abstol = [1.0e-6, 1.0e-8], reltol = [1.0e-6, 1.0e-8]
+    )
+    sol_tup = solve(
+        prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson()));
+        abstol = (1.0e-6, 1.0e-8), reltol = (1.0e-6, 1.0e-8)
+    )
+    @test sol_tup.retcode == ReturnCode.Success
+    @test sol_tup.u[end] == sol_vec.u[end]
+end

@@ -513,6 +513,8 @@ function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
 end
 
 @inline residual_tolerance_at(tol::Number, i::CartesianIndex) = tol
+@inline residual_tolerance_at(tol::Tuple, i::CartesianIndex) =
+    length(tol) == 1 ? first(tol) : tol[i[1]]
 @inline function residual_tolerance_at(tol, i::CartesianIndex)
     return tol[CartesianIndex(ntuple(d -> size(tol, d) == 1 ? firstindex(tol, d) : i[d], ndims(tol)))]
 end
