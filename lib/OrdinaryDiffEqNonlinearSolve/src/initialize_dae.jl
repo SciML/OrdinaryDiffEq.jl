@@ -198,6 +198,7 @@ end
 # solves the primal problem in float precision and applies implicit differentiation
 # via `p`, while preserving `u0` partials when `p` is non-dual.
 _shampine_u0(u0, ::Union{Dual, AbstractArray{<:Dual}}) = SciMLBase.value.(u0)
+_shampine_u0(u0::AbstractArray{<:Complex}, ::Union{Dual, AbstractArray{<:Dual}}) = u0
 _shampine_u0(u0, p) = u0
 
 # The parameter Jacobian evaluates the residual with a primal trial state.
@@ -205,6 +206,13 @@ _shampine_trial_state(u, p, t) = u
 function _shampine_trial_state(u, p::Union{Dual, AbstractArray{<:Dual}}, t)
     return SciMLBase.promote_u0(u, p, t)
 end
+_shampine_trial_state(u::AbstractArray{<:Complex}, p, t) = u
+_shampine_trial_state(u::AbstractArray{<:Complex}, p::Union{Dual, AbstractArray{<:Dual}}, t) = u
+
+_shampine_problem_parameter(u0, captured, p) = p
+_shampine_problem_parameter(::AbstractArray{<:Complex}, captured, p) = captured
+_shampine_nlprob(nlfunc, u0, p) = NonlinearProblem(nlfunc, u0, p)
+_shampine_nlprob(nlfunc, u0::AbstractArray{<:Complex}, p) = NonlinearProblem(nlfunc, u0)
 
 #=
 The method:
@@ -400,17 +408,19 @@ function _initialize_dae!(
         @.. broadcast = false integrator.u = integrator.uprev + z
     else
         _u0 = _shampine_u0(u0, p)
-        nlequation_oop = @closure (u, p) -> begin
-            trial_u = _shampine_trial_state(u, p, t)
-            update_coefficients!(M, trial_u, p, t)
-            M * (trial_u - _u0) / dt - f(trial_u, p, t)
+        nlequation_oop = @closure (u, pₓ) -> begin
+            pₓ = _shampine_problem_parameter(u0, p, pₓ)
+            trial_u = _shampine_trial_state(u, pₓ, t)
+            update_coefficients!(M, trial_u, pₓ, t)
+            M * (trial_u - _u0) / dt - f(trial_u, pₓ, t)
         end
 
         jac = if isnothing(f.jac)
             f.jac
         else
-            @closure (u, p) -> begin
-                return M * (u .- _u0) ./ dt .- f.jac(u, p, t)
+            @closure (u, pₓ) -> begin
+                pₓ = _shampine_problem_parameter(u0, p, pₓ)
+                return M * (u .- _u0) ./ dt .- f.jac(u, pₓ, t)
             end
         end
 
@@ -419,7 +429,7 @@ function _initialize_dae!(
             f.jac_prototype,
             jac
         )
-        nlprob = NonlinearProblem(nlfunc, u0, p)
+        nlprob = _shampine_nlprob(nlfunc, u0, p)
         isAD = _isforwarddiff_alg(integrator.alg)
         nlsolve = default_nlsolve(
             alg.nlsolve, isinplace, u0, nlprob, isAD,
@@ -551,23 +561,25 @@ function _initialize_dae!(
     check_dae_tolerance(integrator, resid, integrator.opts.abstol, t, isinplace) && return
 
     _u0 = _shampine_u0(u0, p)
-    nlequation = @closure (u, p) -> begin
-        trial_u = _shampine_trial_state(u, p, t)
-        f((trial_u - _u0) / dt, trial_u, p, t)
+    nlequation = @closure (u, pₓ) -> begin
+        pₓ = _shampine_problem_parameter(u0, p, pₓ)
+        trial_u = _shampine_trial_state(u, pₓ, t)
+        f((trial_u - _u0) / dt, trial_u, pₓ, t)
     end
 
     jac = if isnothing(f.jac)
         f.jac
     else
-        @closure (u, p) -> begin
-            return f.jac(u, p, inv(dt), t)
+        @closure (u, pₓ) -> begin
+            pₓ = _shampine_problem_parameter(u0, p, pₓ)
+            return f.jac(u, pₓ, inv(dt), t)
         end
     end
     nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
         nlequation; f.jac_prototype,
         jac
     )
-    nlprob = NonlinearProblem(nlfunc, u0, p)
+    nlprob = _shampine_nlprob(nlfunc, u0, p)
     isAD = _isforwarddiff_alg(integrator.alg)
     nlsolve = default_nlsolve(
         alg.nlsolve, isinplace, u0, nlprob, isAD,
@@ -577,7 +589,7 @@ function _initialize_dae!(
     nlfunc = NonlinearFunction{false, SciMLBase.FullSpecialize}(
         nlequation; f.jac_prototype
     )
-    nlprob = NonlinearProblem(nlfunc, u0, p)
+    nlprob = _shampine_nlprob(nlfunc, u0, p)
     nlsol = solve(
         nlprob, nlsolve; integrator.opts.abstol,
         integrator.opts.reltol, verbose = integrator.opts.verbose.nonlinear_verbosity

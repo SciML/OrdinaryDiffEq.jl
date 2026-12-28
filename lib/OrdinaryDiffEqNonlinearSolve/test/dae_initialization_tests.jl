@@ -421,3 +421,40 @@ end
         end
     end
 end
+
+@testset "ShampineCollocationInit with complex state under ForwardDiff" begin
+    complex_rhs(u, p, t) = [-p[1] * u[1], u[1] + u[2] - 3]
+    complex_residual(du, u, p, t) = complex_rhs(u, p, t) - [du[1], zero(du[2])]
+
+    function initialized_real_part(p)
+        prob = ODEProblem(
+            ODEFunction{false}(complex_rhs; mass_matrix = Diagonal([1.0, 0.0])),
+            ComplexF64[1 + im, 0], (0.0, 1.0), [p]
+        )
+        return real(
+            init(
+                prob, Rodas5P(autodiff = AutoFiniteDiff());
+                initializealg = ShampineCollocationInit(0.125),
+                abstol = 1.0e-12, reltol = 1.0e-12
+            ).u[1]
+        )
+    end
+    @test initialized_real_part(3.0) ≈ 8 / 11 atol = 1.0e-12
+    @test ForwardDiff.derivative(initialized_real_part, 3.0) ≈ -8 / 121 atol = 1.0e-12
+
+    function initialized_dae_real_part(p)
+        prob = DAEProblem{false}(
+            complex_residual, ComplexF64[0, 0], ComplexF64[1 + im, 0], (0.0, 1.0), [p];
+            differential_vars = [true, false]
+        )
+        return real(
+            init(
+                prob, DFBDF(autodiff = AutoFiniteDiff());
+                initializealg = ShampineCollocationInit(), dtmax = 1.25,
+                abstol = 1.0e-12, reltol = 1.0e-12
+            ).u[1]
+        )
+    end
+    @test initialized_dae_real_part(3.0) ≈ 8 / 11 atol = 1.0e-12
+    @test ForwardDiff.derivative(initialized_dae_real_part, 3.0) ≈ -8 / 121 atol = 1.0e-12
+end
