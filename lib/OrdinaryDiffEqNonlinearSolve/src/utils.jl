@@ -275,6 +275,28 @@ SciMLBase.has_Wfact_t(f::DAEResidualDerivativeWrapper) = SciMLBase.has_Wfact_t(f
 @inline _match_eltype(fixed, x) = eltype(fixed) === eltype(x) ? fixed : eltype(x).(fixed)
 
 # IIP: varies u only, du held fixed → Jacobian is dF/du
+# IIP: differentiates combined stage residual F(z) = f((α*z+tmp)*invγdt, z+uprev)
+# without DiffCache/ReinterpretArray so methods typed on `Vector{T}` work under ForwardDiff.
+mutable struct DAEJacobianCombinedWrapper{F, pType, alphaType, gammaType, tmpType, uprevType, tType} <: Function
+    f::F
+    p::pType
+    α::alphaType
+    invγdt::gammaType
+    tmp::tmpType
+    uprev::uprevType
+    t::tType
+end
+
+function (m::DAEJacobianCombinedWrapper)(out, x)
+    tmp_du = (m.α .* x .+ m.tmp) .* m.invγdt
+    tmp_u = x .+ m.uprev
+    return m.f(out, _match_eltype(tmp_du, tmp_u), tmp_u, m.p, m.t)
+end
+
+SciMLBase.has_jac(::DAEJacobianCombinedWrapper) = false
+SciMLBase.has_Wfact(::DAEJacobianCombinedWrapper) = false
+SciMLBase.has_Wfact_t(::DAEJacobianCombinedWrapper) = false
+
 mutable struct DAEJacobianUWrapper{F, pType, duType, tType} <: Function
     f::F
     p::pType
@@ -375,7 +397,7 @@ function with_jac_sparsity(alg, J, uf_u, uf_du, du1, u)
     if detector isa ADTypes.KnownJacobianSparsityDetector
         stored(A) = zip(findnz(A)[1], findnz(A)[2])
         stored_J = Set(stored(J))
-        for (wrapper, x) in ((uf_u, u), (uf_du, uf_u.du_fixed))
+        for (wrapper, x) in ((uf_u, zero(u)), (uf_du, zero(u)))
             detected = sparse(ADTypes.jacobian_sparsity(wrapper, du1, x, detector))
             issubset(stored(detected), stored_J) || throw(
                 DimensionMismatch(
@@ -1014,14 +1036,29 @@ check_conditioning_supported(nlalg, f, isdae::Bool) = nothing
 
 # `dF/du` and `dF/d(du)` storage with the wrappers that differentiate them, which are `nothing`
 # when the user supplies the Jacobian(s).
-function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz)
+function OrdinaryDiffEqDifferentiation.dae_jac_du_eval(
+        nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, next_step::Bool
+    )
+    invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
+    return next_step ?
+        @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
+        @.(nlsolver.tmp * invγdt)
+end
+
+function OrdinaryDiffEqDifferentiation.resize_dae_u_wrapper!(
+        uf_u::DAEJacobianCombinedWrapper, u, i::Int
+    )
+    resize!(uf_u.tmp, i)
+    resize!(uf_u.uprev, i)
+    return uf_u
+end
+
+function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz, α, invγdt, tmp)
     J_du = zero_stored!(similar(J))
     if islinear(f) || SciMLBase.has_jac(f) ||
             (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
         return DAEJacobiansCache(J_du, nothing, nothing, nothing, nothing, nothing, zero(one(inv(oneunit(t)))))
     end
-    uf_u = DAEJacobianUWrapper(f, p, zero(uprev), t)
-    uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
     jac_alg = with_inner_autodiff(alg, nlalg)
     ad = alg_autodiff(jac_alg)
     if eltype(uprev) <: Complex &&
@@ -1031,6 +1068,8 @@ function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz
             AutoFiniteDiff()
         jac_alg = remake(jac_alg; autodiff)
     end
+    uf_u = DAEJacobianCombinedWrapper(f, p, α, invγdt, copy(tmp), copy(uprev), t)
+    uf_du = DAEJacobianDuWrapper(f, p, copy(uprev), t)
     dae_jac_alg = with_jac_sparsity(jac_alg, J, uf_u, uf_du, du1, u)
     jac_config_u = build_jac_config(dae_jac_alg, nf, uf_u, du1, uprev, u, ztmp, dz)
     jac_config_du = build_jac_config(dae_jac_alg, nf, uf_du, du1, uprev, u, ztmp, dz)
@@ -1039,11 +1078,11 @@ function build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz
     )
 end
 
-function build_dae_jacobians(f, p, t, J, uprev)
+function build_dae_jacobians(f, p, t, J, uprev, α, invγdt, tmp)
     if SciMLBase.has_jac(f) || (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))
         return DAEJacobiansConstantCache(copy(J), nothing, nothing, zero(one(inv(oneunit(t)))))
     end
-    uf_u = DAEJacobianUDerivativeWrapper(f, p, zero(uprev), t)
+    uf_u = DAEResidualDerivativeWrapper(f, p, α, invγdt, copy(tmp), copy(uprev), t)
     uf_du = DAEJacobianDuDerivativeWrapper(f, p, copy(uprev), t)
     return DAEJacobiansConstantCache(copy(J), uf_u, uf_du, zero(one(inv(oneunit(t)))))
 end
@@ -1175,7 +1214,7 @@ function build_nlsolver(
             )
             # Built before any linear solver takes a `J` that cannot hold the pattern.
             dae_jacobians = isdae && use_w_reuse ?
-                build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz) :
+                build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz, α, invγdt, tmp) :
                 nothing
             prob = if nlstep_data !== nothing
                 nlstep_data.nlprob
@@ -1250,7 +1289,7 @@ function build_nlsolver(
             )
         else
             dae_jacobians = isdae ?
-                build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz) :
+                build_dae_jacobians(alg, nlalg, nf, f, p, t, J, du1, u, uprev, ztmp, dz, α, invγdt, tmp) :
                 nothing
             du = isdae ? k : nothing # k will be overwritten at solve time, but has the right type.
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
@@ -1397,16 +1436,17 @@ function build_nlsolver(
         invγdt = inv(oneunit(t) * one(uTolType))
 
         J, W = build_J_W(alg, u, uprev, p, t, dt, f, nothing, uEltypeNoUnits, Val(false))
-        if isdae && (SciMLBase.has_jac(f) || (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))) &&
-                f.jac_prototype === nothing && ArrayInterface.isstructured(J)
-            J = collect(J)
-        end
-        dae_jacobians = isdae ? build_dae_jacobians(f, p, t, J, uprev) : nothing
         if nlalg isa NonlinearSolveAlg
             check_conditioning_supported(nlalg, f, isdae)
             γ = tTypeNoUnits(γ)
             α = tTypeNoUnits(α)
             dt = tTypeNoUnits(dt)
+            if isdae && (SciMLBase.has_jac(f) || (SciMLBase.has_jac_u(f) && SciMLBase.has_jac_du(f))) &&
+                    f.jac_prototype === nothing && ArrayInterface.isstructured(J)
+                J = collect(J)
+            end
+            dae_jacobians = isdae ?
+                build_dae_jacobians(f, p, t, J, uprev, α, invγdt, tmp) : nothing
             precondition = build_stage_conditioner(
                 Val(false), Val(:pre), nlalg.precondition, u, tmp, float(γ), p
             )
@@ -1504,6 +1544,8 @@ function build_nlsolver(
                 precondition, postcondition, autodiff
             )
         else
+            dae_jacobians = isdae ?
+                build_dae_jacobians(f, p, t, J, uprev, α, invγdt, tmp) : nothing
             nlcache = NLNewtonConstantCache(
                 tstep, J, W, true, true, true, tType(dt), uf,
                 invγdt, tType(nlalg.new_W_dt_cutoff), t,

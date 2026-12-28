@@ -71,7 +71,8 @@ import OrdinaryDiffEqDifferentiation: update_W!, do_newJW, is_always_new, build_
     WOperator, StaticWOperator, wrapprecs, default_krylov_warm_start,
     build_jac_config, dolinsolve, drain_jvp_count!, jvp_counter, set_linear_reltol!,
     resize_jac_config!, resize_dae_jacobians!, jacobian2W!, calc_J, _dtgamma_prototype,
-    update_dae_jacobians!, dae_jacobian2W, dae_cj, _cj_for_state
+    update_dae_jacobians!, dae_jacobian2W, dae_cj, _cj_for_state,
+    dae_invγdt
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse
 import StaticArraysCore: StaticArray

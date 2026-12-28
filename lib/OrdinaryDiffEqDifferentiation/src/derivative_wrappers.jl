@@ -468,12 +468,14 @@ end
 Resize the separated DAE Jacobian wrappers and differentiation configurations on `cache`
 to match a changed state length `i`.
 """
+@inline resize_dae_u_wrapper!(uf_u, u, i::Int) = resize!(uf_u.du_fixed, i)
+
 function resize_dae_jacobians!(
         cache, integrator, i::Int, alg = cache_algorithm(integrator, cache)
     )
     (isdefined(cache, :dae_jacobians) && cache.dae_jacobians !== nothing) || return nothing
     dae_jac = cache.dae_jacobians
-    dae_jac.uf_u === nothing || resize!(dae_jac.uf_u.du_fixed, i)
+    dae_jac.uf_u === nothing || resize_dae_u_wrapper!(dae_jac.uf_u, integrator.u, i)
     dae_jac.uf_du === nothing || resize!(dae_jac.uf_du.u_fixed, i)
     if hasproperty(dae_jac, :jac_config_u) &&
             (dae_jac.jac_config_u !== nothing || dae_jac.jac_config_du !== nothing)

@@ -401,3 +401,45 @@ end
     @test integ.t == 2.0
     @test integ.u ≈ [0.25, 0.25] rtol = 1.0e-6
 end
+
+@testset "NLNewton preserves duprev analytic evaluation and structured OOP Jacobians" begin
+    using LinearAlgebra: Diagonal, Tridiagonal
+
+    f_an(du, u, p, t) = @. 2du^2 - du^3 - 1
+    f_an!(r, du, u, p, t) = (r .= f_an(du, u, p, t); nothing)
+    jac_an(du, u, p, cj, t) = reshape([cj * (4du[1] - 3du[1]^2)], 1, 1)
+    jac_an!(J, du, u, p, cj, t) = (J .= jac_an(du, u, p, cj, t); nothing)
+
+    for iip in (false, true)
+        fun = DAEFunction{iip}(iip ? f_an! : f_an; jac = iip ? jac_an! : jac_an)
+        prob = DAEProblem(fun, [1.0], [1.0], (0.0, 0.5))
+        sol = solve(prob, DImplicitEuler(nlsolve = NLNewton()); dt = 0.5, adaptive = false, maxiters = 20)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.5
+        @test sol.u[end] ≈ [1.5]
+    end
+
+    f_lin(du, u, p, t) = du + u
+    for Jfn in (
+            (du, u, p, cj, t) -> Diagonal(fill(cj + 1, length(u))),
+            (du, u, p, cj, t) -> Tridiagonal(zeros(length(u) - 1), fill(cj + 1, length(u)), zeros(length(u) - 1)),
+        )
+        prob = DAEProblem(DAEFunction(f_lin; jac = Jfn), [-1.0, -2.0], [1.0, 2.0], (0.0, 0.1))
+        sol = solve(prob, DImplicitEuler(nlsolve = NLNewton()); dt = 0.1, adaptive = false, maxiters = 20)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ [10 / 11, 20 / 11]
+    end
+end
+
+@testset "Combined DAE Jacobian avoids cancellation between partials" begin
+    f_cancel(du, u, p, t) = @. 2.0^55 * (du - 2u) + u - 2t
+    f_cancel!(r, du, u, p, t) = (r .= f_cancel(du, u, p, t); nothing)
+    for iip in (false, true), ad in (AutoFiniteDiff(), AutoForwardDiff())
+        prob = DAEProblem{iip}(iip ? f_cancel! : f_cancel, [0.0], [0.0], (0.0, 0.5))
+        alg = DImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = ad)))
+        sol = solve(prob, alg; dt = 0.5, adaptive = false, maxiters = 20)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.5
+        @test sol.u[end] ≈ [1.0]
+    end
+end

@@ -471,10 +471,13 @@ function calc_J_dae!(J_u, J_du, integrator, cache)
     return nothing
 end
 
+@inline dae_jac_du_eval(nlsolver, integrator, next_step::Bool) = integrator.duprev
+
 function _calc_J_dae!(
         alg_member, integrator, J_u, J_du, cache,
         t = integrator.t, uprev = integrator.uprev, duprev = integrator.duprev,
-        cj = one(inv(oneunit(integrator.t)))
+        cj = one(inv(oneunit(integrator.t))),
+        z_eval = zero(uprev), du_num = duprev
     )
     (; f, p) = integrator
     cj_eval = iszero(cj) ? one(cj) : cj
@@ -517,14 +520,24 @@ function _calc_J_dae!(
         # Mirrors `build_J_W`: storage comes from the user's `jac_prototype` or `sparsity`.
         explicit = integrator.f.jac_prototype !== nothing || integrator.f.sparsity !== nothing
 
-        # Compute J_u = dF/du at (du_fixed, uprev)
-        check_pattern_stored(alg_member, uf_u, du1, uprev, J_u, explicit) ||
-            _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
+        has_combined = hasproperty(uf_u, :invγdt) && !iszero(cj)
+        if has_combined
+            # Differentiate the combined residual F(z) = f((α*z+tmp)*invγdt, z+uprev) directly
+            # so cancellation between dF/du and cj*dF/d(du) cannot drop the stage derivative.
+            check_pattern_stored(alg_member, uf_u, du1, z_eval, J_u, explicit) ||
+                _jacobian!(alg_member, integrator, J_u, uf_u, z_eval, du1, jac_config_u)
+            J_cj = cj_eval
+            du_pt = du_num
+        else
+            check_pattern_stored(alg_member, uf_u, du1, uprev, J_u, explicit) ||
+                _jacobian!(alg_member, integrator, J_u, uf_u, uprev, du1, jac_config_u)
+            du_pt = uf_u.du_fixed
+        end
 
         # Compute J_du = dF/d(du) with cj-scaled input so FD perturbations match the stage scale
         cj_du_raw = hasproperty(uf_du, :cj) && !iszero(uf_du.cj) ? uf_du.cj : one(cj_eval)
-        cj_du = _cj_for_state(cj_du_raw, uf_u.du_fixed)
-        w_du = isone(cj_du) ? uf_u.du_fixed : uf_u.du_fixed .* inv(cj_du)
+        cj_du = _cj_for_state(cj_du_raw, du_pt)
+        w_du = isone(cj_du) ? du_pt : du_pt .* inv(cj_du)
         check_pattern_stored(alg_member, uf_du, du1, w_du, J_du, explicit) ||
             _jacobian!(alg_member, integrator, J_du, uf_du, w_du, du1, jac_config_du)
         isone(cj_du) || LinearAlgebra.rmul!(J_du, inv(cj_du))
@@ -548,7 +561,8 @@ OOP variant: compute and return separated DAE Jacobians.
 function calc_J_dae(
         integrator, cache, autodiff = nothing,
         t = integrator.t, uprev = integrator.uprev, duprev = integrator.duprev,
-        cj = one(inv(oneunit(integrator.t)))
+        cj = one(inv(oneunit(integrator.t))),
+        z_eval = zero(uprev), du_num = duprev
     )
     (; f, p) = integrator
     cj_eval = iszero(cj) ? one(cj) : cj
@@ -567,11 +581,20 @@ function calc_J_dae(
         J_cj = cj_eval
     else
         dae_jac = cache.dae_jacobians
+        uf_u = dae_jac.uf_u
         uf_du = dae_jac.uf_du
+        has_combined = hasproperty(uf_u, :invγdt) && !iszero(cj)
+        if has_combined
+            J_u = jacobian(uf_u, z_eval, integrator, autodiff)
+            J_cj = cj_eval
+            du_pt = du_num
+        else
+            J_u = jacobian(uf_u, uprev, integrator, autodiff)
+            du_pt = uf_u.du_fixed
+        end
         cj_du_raw = hasproperty(uf_du, :cj) && !iszero(uf_du.cj) ? uf_du.cj : one(cj_eval)
-        cj_du = _cj_for_state(cj_du_raw, dae_jac.uf_u.du_fixed)
-        w_du = isone(cj_du) ? dae_jac.uf_u.du_fixed : dae_jac.uf_u.du_fixed .* inv(cj_du)
-        J_u = jacobian(dae_jac.uf_u, uprev, integrator, autodiff)
+        cj_du = _cj_for_state(cj_du_raw, du_pt)
+        w_du = isone(cj_du) ? du_pt : du_pt .* inv(cj_du)
         J_du = jacobian(uf_du, w_du, integrator, autodiff)
         isone(cj_du) || (J_du = J_du / cj_du)
     end
@@ -1085,18 +1108,13 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         (true, true) : do_newJW(integrator, alg, nlsolver, repeat_step, newJW)
 
     du_eval_dae = nothing
+    du_num_dae = nothing
+    z_eval_dae = nothing
     cj_eval_dae = one(inv(oneunit(integrator.t)))
     if isdae && isnewton(lcache)
         cj_dae = dae_cj(nlsolver, integrator)
         cj_eval_dae = iszero(cj_dae) ? one(cj_dae) : cj_dae
-        if new_jac
-            invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
-            du_eval_dae = next_step ?
-                @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
-                @.(nlsolver.tmp * invγdt)
-        else
-            du_eval_dae = integrator.duprev
-        end
+        du_eval_dae = new_jac ? dae_jac_du_eval(nlsolver, integrator, next_step) : integrator.duprev
     elseif isdae
         du_eval_dae = integrator.duprev
     end
@@ -1104,6 +1122,10 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         lcache.J_t = t_jac_t
         if isdae
             invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
+            du_num_dae = next_step ?
+                @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
+                @.(nlsolver.tmp * invγdt)
+            z_eval_dae = next_step ? nlsolver.z : zero(integrator.uprev)
             # The combined wrapper only serves `resize!`, which colors a sparse `J` with it.
             if lcache.uf !== nothing
                 lcache.uf.α = nlsolver.α
@@ -1114,11 +1136,13 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             dae_jac = lcache.dae_jacobians
             if dae_jac !== nothing
                 if dae_jac.uf_u !== nothing
-                    if next_step
-                        dae_jac.uf_u.du_fixed .= du_eval_dae
+                    if hasproperty(dae_jac.uf_u, :invγdt)
+                        dae_jac.uf_u.α = nlsolver.α
+                        dae_jac.uf_u.invγdt = invγdt
+                        dae_jac.uf_u.tmp .= nlsolver.tmp
+                        dae_jac.uf_u.uprev .= integrator.uprev
                     else
-                        # du at z=0 evaluation point: du = tmp * invγdt
-                        dae_jac.uf_u.du_fixed .= nlsolver.tmp .* invγdt
+                        dae_jac.uf_u.du_fixed .= du_num_dae
                     end
                     dae_jac.uf_u.p = p
                     dae_jac.uf_u.t = t
@@ -1138,7 +1162,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         dae_jac = lcache.dae_jacobians
         J_du = dae_jac.J_du
         if new_jac
-            J_cj = _calc_J_dae!(alg, integrator, J, J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
+            J_cj = _calc_J_dae!(alg, integrator, J, J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae, z_eval_dae, du_num_dae)
             lcache.dae_jacobians = dae_jac = SciMLBase.@set dae_jac.J_cj = J_cj
         end
         new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator) - dae_jac.J_cj, new_jac, f.jac_prototype)
@@ -1176,7 +1200,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
             dae_jac = isnewton(lcache) ? lcache.dae_jacobians : nothing
             if dae_jac !== nothing
                 if new_jac
-                    J_cj = _calc_J_dae!(alg, integrator, J, dae_jac.J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae)
+                    J_cj = _calc_J_dae!(alg, integrator, J, dae_jac.J_du, lcache, t, uprev, du_eval_dae, cj_eval_dae, z_eval_dae, du_num_dae)
                     lcache.dae_jacobians = dae_jac = SciMLBase.@set dae_jac.J_cj = J_cj
                 end
                 if new_W
@@ -1415,11 +1439,20 @@ function update_dae_jacobians!(
     invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
     cj = dae_cj(nlsolver, integrator)
     cj_eval = iszero(cj) ? one(cj) : cj
-    du_eval = stage_eval ? @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
+    du_eval = dae_jac_du_eval(nlsolver, integrator, stage_eval)
+    du_num = stage_eval ? @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
         @.(nlsolver.tmp * invγdt)
+    z_eval = stage_eval ? nlsolver.z : zero(integrator.uprev)
     (; uf_u, uf_du) = lcache.dae_jacobians
     if uf_u !== nothing
-        uf_u.du_fixed = stage_eval ? du_eval : @. nlsolver.tmp * invγdt
+        if hasproperty(uf_u, :invγdt)
+            uf_u.α = nlsolver.α
+            uf_u.invγdt = invγdt
+            uf_u.tmp = nlsolver.tmp
+            uf_u.uprev = integrator.uprev
+        else
+            uf_u.du_fixed = du_num
+        end
         uf_u.p = integrator.p
         uf_u.t = t_eval
         uf_du.u_fixed = @. u_eval
@@ -1428,7 +1461,7 @@ function update_dae_jacobians!(
         hasproperty(uf_du, :cj) && (uf_du.cj = cj_eval)
     end
     lcache.J, J_du, J_cj = calc_J_dae(
-        integrator, lcache, autodiff, t_eval, u_eval, du_eval, cj_eval
+        integrator, lcache, autodiff, t_eval, u_eval, du_eval, cj_eval, z_eval, du_num
     )
     lcache.dae_jacobians = typeof(lcache.dae_jacobians)(J_du, uf_u, uf_du, J_cj)
     return nothing

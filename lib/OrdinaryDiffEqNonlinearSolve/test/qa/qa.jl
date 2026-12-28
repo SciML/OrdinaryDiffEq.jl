@@ -52,6 +52,7 @@ run_qa(
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
                 :default_krylov_warm_start, :do_newJW, :_dtgamma_prototype,
                 :update_dae_jacobians!, :dae_jacobian2W, :dae_cj, :resize_dae_jacobians!, :_cj_for_state,
+                :dae_invγdt,
                 # `@SciMLMessage` reached through OrdinaryDiffEqCore (owner SciMLLogging).
                 Symbol("@SciMLMessage"),
                 # SciMLBase internals (owner of these names but not public).
@@ -77,6 +78,7 @@ run_qa(
                 :not_terminated,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
                 :default_krylov_warm_start, :_uses_stage_jac_time,
+                :dae_jac_du_eval, :resize_dae_u_wrapper!,
                 # SciMLBase internals.
                 :value, :anyeltypedual, :forwarddiff_chunksize,
                 :has_Wfact, :has_Wfact_t, :has_jac_u, :has_jac_du, :postamble!,
