@@ -164,8 +164,7 @@ end
     end
 end
 
-# `precs` is refreshed against the unscaled Newton matrix, and the residual is normalized with
-# the refreshed left preconditioner.
+# `precs` is refreshed against the Newton matrix of the current step.
 @testset "Matrix-free DAE solve with a refreshed preconditioner" begin
     F! = (r, du, u, p, t) -> (r[1] = du[1] + u[1] - 1000t; r[2] = u[2] - 1000t; nothing)
     prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 0.04); differential_vars = [true, false])
@@ -226,10 +225,9 @@ LinearAlgebra.mul!(y::AbstractVector, P::MulOnlyPrec, x::AbstractVector) = (y .=
     @test sol.u[end] ≈ [0.5] rtol = 1.0e-5
 end
 
-# `precs` is first built when the integrator is initialized, before any Newton iterate: the
-# operator is then linearized at the supplied `du0`, where `F` is defined. DNordsieckBDF's
-# predictor starts Newton at `du0`; DFBDF's starts at `du = 0`, outside the domain of `F`.
-@testset "Matrix-free DAE precs applied at initialization" begin
+# `precs` is first called for the first Newton iterate. DNordsieckBDF's predictor starts Newton
+# at `du0`, where `F` is defined; DFBDF's starts at `du = 0`, outside the domain of `F`.
+@testset "Matrix-free DAE precs first called at a stage" begin
     F! = (r, du, u, p, t) -> (r[1] = log(du[1] - 0.5) - log(0.5); nothing)
     prob = DAEProblem(F!, [1.0], [1.0], (0.0, 1.0))
     precs = (A, p) -> (Diagonal(mul!(zeros(1), A, ones(1))), I)
@@ -342,8 +340,7 @@ LinearAlgebra.ldiv!(P::TwoArgLdiv, x::AbstractVector) = (x ./= P.d; x)
     end
 end
 
-# The error-weight preconditioner does not equilibrate the rows of `F`; a `precs` that does
-# resolves a row scaled far below the other (the example in docs/src/implicit/BDF.md).
+# A user `precs` replaces the default row scaling and has to scale the rows of `F` itself.
 @testset "Row-equilibrating precs on the matrix-free DAE path" begin
     F! = (r, du, u, p, t) -> (r[1] = 1.0e16 * (u[1] - 1 - t); r[2] = u[2] - 1 - t; nothing)
     prob = DAEProblem(F!, zeros(2), ones(2), (0.0, 1.0); differential_vars = [false, false])
@@ -351,6 +348,64 @@ end
     sol = solve(prob, DFBDF(; linsolve); initializealg = SciMLBase.NoInit())
     @test successful_retcode(sol)
     @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-8
+end
+
+# A residual norm sees the rows of `F` at the scale of the largest. Without row scaling GMRES
+# returned `Success` with `u[2] ≈ 1`. The exact solution is `[1 + t, 1 + t]`.
+@testset "Rows of F at disparate scales without precs" begin
+    fixed! = (r, du, u, p, t) -> (r[1] = 1.0e16 * (u[1] - 1 - t); r[2] = u[2] - 1 - t; nothing)
+    # The separation grows after the first step, so scales taken there would not do.
+    growing! = (r, du, u, p, t) -> (r[1] = exp10(16t) * (u[1] - 1 - t); r[2] = u[2] - 1 - t; nothing)
+    for F! in (fixed!, growing!), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+        prob = DAEProblem(F!, zeros(2), ones(2), (0.0, 1.0); differential_vars = [false, false])
+        for linsolve in (KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB()),
+                kw in ((;), (; dt = 0.1, adaptive = false))
+
+            sol = solve(prob, alg(; linsolve); initializealg = SciMLBase.NoInit(), kw...)
+            @test successful_retcode(sol)
+            @test sol.t[end] ≈ 1
+            @test sol.u[end] ≈ [2.0, 2.0] rtol = 1.0e-6
+        end
+    end
+end
+
+# With automatic step selection no step size exists when the linear solver is built; `cj = 1`
+# there made this Newton matrix `cj - 1` zero and the factorization threw.
+@testset "Matrix-free DAE precs with an automatic first step" begin
+    F! = (r, du, u, p, t) -> (r[1] = du[1] - u[1] + 1 + t; nothing)
+    prob = DAEProblem(F!, [0.0], [1.0], (0.0, 1.0))
+    for alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+        seen = Float64[]
+        precs = function (A, p)
+            push!(seen, only(mul!(zeros(1), A, ones(1))))
+            return (LinearAlgebra.lu(fill(last(seen), 1, 1)), I)
+        end
+        sol = solve(prob, alg(; linsolve = KrylovJL_GMRES(; precs)); abstol = 1.0e-6, reltol = 1.0e-6)
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ [3 - exp(1)] rtol = 1.0e-2
+        # `W = cj - 1`, and the first step is far below 1.
+        @test first(seen) > 1.0e3
+    end
+end
+
+# Float32 has little room between the scales of `F` and the error weights and GMRES's absolute
+# breakdown threshold (6e-6), and `inv` of a subnormal residual norm overflows.
+@testset "Float32 matrix-free DAE solves near the floating point limits" begin
+    opts = (; adaptive = false, initializealg = SciMLBase.NoInit())
+    F! = (r, du, u, p, t) -> (r[1] = du[1] - 1; nothing)
+    prob = DAEProblem(F!, Float32[1], Float32[0], (0.0f0, 1.0f0))
+    sol = solve(prob, DImplicitEuler(; linsolve = KrylovJL_GMRES()); dt = 1.0f0, abstol = 1.0f-6, opts...)
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ Float32[1]
+
+    # The first residual is `[-1f-40, 0]`, subnormal, with error weights near one.
+    G! = (r, du, u, p, t) -> (r[1] = 1.0f-38 * (u[1] - t); r[2] = 1.0f-38 * u[2]; nothing)
+    prob = DAEProblem(
+        G!, zeros(Float32, 2), zeros(Float32, 2), (0.0f0, 0.01f0); differential_vars = [false, false]
+    )
+    sol = solve(prob, DImplicitEuler(; linsolve = KrylovJL_GMRES()); dt = 0.01f0, abstol = 1.0f0, opts...)
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ Float32[0.01, 0] rtol = 1.0f-3
 end
 
 # ForwardDiff cannot dual a complex number and finite differences are rejected, so complex

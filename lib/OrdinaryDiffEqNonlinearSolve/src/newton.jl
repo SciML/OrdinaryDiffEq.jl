@@ -867,6 +867,11 @@ end
     else
         reltol = eps(real(one(eltype(dz))))
     end
+    # A tolerance that is not a scalar above machine epsilon leaves LinearSolve's absolute
+    # floor in place, which `F` in small units would pass with no correction.
+    if matrix_free_dae && !(reltol isa Number && reltol > eps(real(one(eltype(dz)))))
+        reltol = sqrt(eps(real(one(eltype(dz)))))
+    end
 
     if is_always_new(nlsolver) || (iter == 1 && new_W)
         linres = dolinsolve(

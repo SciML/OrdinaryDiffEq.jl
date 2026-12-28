@@ -52,14 +52,6 @@ algorithm; callers holding a cache that stores it (e.g. `cache.alg`) should
 pass it so the call stays a static dispatch. Charges `stats.nf` for the
 Jacobian-vector products the solve applied (see `drain_jvp_count!`) and
 returns the LinearSolve result.
-
-When the operator is the matrix-free DAE Newton matrix of an in-place `DAEProblem`, the
-`precs` preconditioners are refreshed against that unscaled operator first. The system is
-then solved divided by the norm of its left preconditioned right-hand side, so that the
-Krylov solver's absolute stopping floors do not depend on the units of the residual. The
-solution is unchanged; the operator scale is restored afterwards, also when the solve throws,
-and `b` is restored up to rounding. The left preconditioner is applied as the backend applies it:
-`ldiv!(Pl, x)` for `IterativeSolversJL` and `ldiv!(y, Pl, x)` otherwise.
 """
 function dolinsolve(
         integrator, linsolve;
@@ -83,7 +75,8 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     end
 
     set_linear_reltol!(linsolve, reltol; default_algorithm = true)
-    linres = solve_linear_system!(linsolve, linsolve.A)
+    refresh_row_precs!(linsolve, linsolve.A)
+    linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
     drain_jvp_count!(integrator, _alg, linsolve.A)
@@ -91,7 +84,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     return linres
 end
 
-solve_linear_system!(linsolve, A) = solve!(linsolve)
+refresh_row_precs!(linsolve, A) = nothing
 
 """
     default_krylov_warm_start(linsolver) -> linsolver
@@ -131,7 +124,8 @@ end
 
 Attach a diagonal (`weight`-based) left/right preconditioner to `linsolver` when it
 supports `precs` and none was supplied, returning the reconfigured solver;
-otherwise return `linsolver` unchanged.
+otherwise return `linsolver` unchanged. For the matrix-free DAE Newton matrix see
+`DAERowPrecs` and `DeferredPrecs`.
 """
 function wrapprecs(linsolver, W, weight)
     if hasproperty(linsolver, :precs) && isnothing(linsolver.precs)

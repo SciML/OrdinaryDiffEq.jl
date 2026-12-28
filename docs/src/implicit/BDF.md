@@ -57,13 +57,13 @@ uses the assembled Newton matrix. Complex states are not supported matrix-free (
 cannot differentiate complex numbers); use the assembled matrix with
 `AutoFiniteDiff(; fdtype = Val(:central))` and a factorization `linsolve`.
 
-The linear solves work as on the ODE Krylov path: without `precs` the error-weight
-preconditioner is installed, the tolerances are set the same way, and a linear solve that
-does not converge rejects the step. Before each Krylov solve, `precs` is refreshed against the
-unscaled Newton matrix when it is due, and the Newton system is then divided by the norm of
-its residual under the refreshed left preconditioner, applied as the Krylov backend applies it. The solver's absolute stopping floors therefore do not depend on the units
-of `F`: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14` and `1e-16`. A zero
-correction for a nonzero residual rejects the step.
+Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
+on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
+matrix, taken with one extra Jacobian-vector product per linear solve. The rows of `F` can
+therefore be in different units: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14`
+and `1e-16`. A `precs` you supply replaces both and is first called at the first Newton
+iterate of the first step, so it always sees the matrix of an actual stage. A linear solve that
+does not converge, or a zero correction for a nonzero residual, rejects the step.
 
 The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
 release with its tolerance update
@@ -71,22 +71,15 @@ release with its tolerance update
 throw from `update_tolerances!`. IterativeSolvers' `bicgstabl` draws a random shadow residual
 and can break down on Robertson's DAE, throwing during its iteration.
 
-!!! warning "Badly row-scaled residuals"
+!!! warning "Row scaling with your own `precs`"
 
-    The error-weight preconditioner scales the columns of the Newton matrix by the state
-    tolerances; it does not equilibrate the rows of `F`. Without a `precs` that does, rows of
-    `F` many orders of magnitude below the others are not resolved and the solve can return
-    `Success` with a wrong algebraic variable. For
-    `F = [1e16 (u₁ - 1 - t), u₂ - 1 - t]`, all variables algebraic, from `u = [1, 1]` with
-    `initializealg = NoInit()` over `(0, 1)` at the default tolerances,
-    `DFBDF(; linsolve = KrylovJL_GMRES())` returns `Success` with `u₂ ≈ 1.0` at `t = 1` (truth 2);
-    `KrylovJL_GMRES(precs = Returns((Diagonal([1e16, 1.0]), I)))` returns `[2.0, 2.0]`.
+    A Krylov solve measures its residual in one norm, which sees the rows of `F` only at the
+    scale of the largest. A `precs` you supply has to scale the rows itself: with
+    `precs = Returns((I, I))`, rows of `F` many orders of magnitude below the others are not
+    resolved and the solve can return `Success` with a wrong algebraic variable. The same
+    holds for the IterativeSolvers.jl backends, whose default `precs` is the identity.
 
-When rejected steps drive the step size very small, `cj = α/(γ h)` scales the rows of the Newton
-matrix that contain `du` far above the algebraic rows, the same separation as a badly row-scaled
-`F`, even when `F` itself is of ordinary scale. The Newton iteration can then accept steps with
-a wrong `du` until the step size collapses, and the solve fails where a larger tolerance
-succeeds:
+A solve can also fail at a tight tolerance where a larger one succeeds:
 
 ```julia
 using OrdinaryDiffEqBDF, LinearSolve

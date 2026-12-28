@@ -36,7 +36,7 @@ run_qa(
                 :AbstractSciMLOperator,  # SciMLOperators
                 # LinearSolve internals
                 :DefaultLinearSolver, :LinearCache,
-                :init_cacheval, :needs_concrete_A,
+                :init_cacheval, :needs_concrete_A, :_isidentity_struct,
                 # documented in the LinearSolve manual but not yet declared
                 # `public` there (SciML/LinearSolve.jl make-public follow-up)
                 Symbol("update_tolerances!"),

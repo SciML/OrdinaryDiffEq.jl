@@ -1,4 +1,4 @@
-using OrdinaryDiffEqDifferentiation: dae_jvp_cache, set_dae_jvp_cj!, set_dae_jvp_scale!
+using OrdinaryDiffEqDifferentiation: dae_jvp_cache, set_dae_jvp_cj!
 using SciMLOperators: update_coefficients!
 using SciMLBase: DAEFunction
 using ADTypes
@@ -29,9 +29,8 @@ end
     end
 end
 
-# IterativeSolvers' BiCGStab applies the operator to columns of a matrix; the Newton
-# iteration applies it scaled by the inverse size of its residual.
-@testset "Matrix-free DAE Newton operator on views and with a scale" begin
+# IterativeSolvers' BiCGStab applies the operator to columns of a matrix.
+@testset "Matrix-free DAE Newton operator on views" begin
     u, du, cj = [1.0, 1.0], [-1.0, -2.0], 10.0
     autodiff = AutoForwardDiff()
     J = dae_jvp_cache(DAEFunction{true}(manufactured!), copy(u), nothing, 0.0; autodiff)
@@ -41,10 +40,6 @@ end
     JV = zeros(2, 2)
     mul!(view(JV, :, 1), J, view(V, :, 1))
     @test JV[:, 1] ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
-    set_dae_jvp_scale!(J, 1.0e-16)
-    @test mul!(zeros(2), J, V[:, 1]) ≈ 1.0e-16 * [3 * (cj + 1), -1.5] rtol = 1.0e-6
-    set_dae_jvp_scale!(J, 1.0)
-    @test mul!(zeros(2), J, V[:, 1]) ≈ [3 * (cj + 1), -1.5] rtol = 1.0e-6
 end
 
 @testset "Matrix-free DAE Newton operator rejects finite differences" begin
