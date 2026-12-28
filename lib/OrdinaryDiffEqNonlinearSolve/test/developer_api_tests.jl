@@ -293,3 +293,88 @@ end
     _ExtD.update_W!(ns, integ, integ.cache, 0.1, false, (true, true))
     @test ns.cache.W == -12.0
 end
+
+@testset "do_newJW preserves external AbstractNLSolver without stage metadata" begin
+    import OrdinaryDiffEqCore as _DoC
+    import OrdinaryDiffEqDifferentiation as _DoD
+    using OrdinaryDiffEqCore: CompositeAlgorithm
+    using OrdinaryDiffEqSDIRK: TRBDF2
+    using SciMLOperators: MatrixOperator, ScalarOperator
+
+    mutable struct _MinExtCache
+        W::Float64
+        J_t::Float64
+        W_γdt::Float64
+    end
+    struct _MinExtNewton <: _DoC.AbstractNLSolver{Nothing, false}
+        alg::Nothing
+        cache::_MinExtCache
+        γ::Float64
+        fast_convergence_cutoff::Float64
+    end
+    _DoC.isnewton(::_MinExtNewton) = true
+    _DoC.isfirstcall(::_MinExtNewton) = false
+    _DoC.isfirststage(::_MinExtNewton) = true
+    _DoC.isJcurrent(::_MinExtNewton, integ) = false
+    _DoC.get_new_W_γdt_cutoff(::_MinExtNewton) = 0.0
+    _DoC.set_new_W!(::_MinExtNewton, ::Bool) = nothing
+    _DoC.set_W_γdt!(ns::_MinExtNewton, dtgamma) = (ns.cache.W_γdt = dtgamma; nothing)
+    _DoD.calc_J(i, c::_MinExtCache, next_step::Bool) = -2.0
+
+    # 1. Stale Jacobian with Val(:refactorize_W)
+    integ_stale = ExternalClient.init(
+        ExternalClient.ODEProblem((u, p, t) -> -2u, 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1, adaptive = true
+    )
+    ExternalClient.step!(integ_stale)
+    ExternalClient.step!(integ_stale)
+    ns_stale = _MinExtNewton(nothing, _MinExtCache(0.0, 0.0, 0.05), 1.0, 1.0)
+    _DoD.update_W!(ns_stale, integ_stale, integ_stale.cache, 0.1, false, Val(:refactorize_W))
+    @test ns_stale.cache.W == -12.0
+
+    # 2. Scalar linear operator with default automatic request
+    integ_scal = ExternalClient.init(
+        ExternalClient.ODEProblem{false}(ScalarOperator(-2.0), 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1, adaptive = true
+    )
+    ExternalClient.step!(integ_scal)
+    ExternalClient.step!(integ_scal)
+    ns_scal = _MinExtNewton(nothing, _MinExtCache(0.0, 0.0, 0.05), 1.0, 1.0)
+    @test _DoD.do_newJW(integ_scal, integ_scal.alg, ns_scal, false) == (false, true)
+
+    # 3. Matrix linear operator under CompositeAlgorithm with default automatic request
+    ie = ExternalClient.ImplicitEuler()
+    comp_alg = CompositeAlgorithm((ie, TRBDF2()), _ -> 1)
+    integ_comp = ExternalClient.init(
+        ExternalClient.ODEProblem{false}(MatrixOperator([-2.0;;]), [1.0], (0.0, 1.0)),
+        comp_alg; dt = 0.1, adaptive = true
+    )
+    ExternalClient.step!(integ_comp)
+    ExternalClient.step!(integ_comp)
+    ns_comp = _MinExtNewton(nothing, _MinExtCache(0.0, 0.0, 0.05), 1.0, 1.0)
+    @test _DoD.do_newJW(integ_comp, integ_comp.alg, ns_comp, false) == (false, true)
+
+    # Also exercise update_W! end-to-end when the client wraps W in a WOperator
+    mutable struct _MinExtOpCache
+        W::Any
+        J_t::Float64
+        W_γdt::Float64
+    end
+    struct _MinExtOpNewton <: _DoC.AbstractNLSolver{Nothing, false}
+        alg::Nothing
+        cache::_MinExtOpCache
+        γ::Float64
+        fast_convergence_cutoff::Float64
+    end
+    _DoC.isnewton(::_MinExtOpNewton) = true
+    _DoC.isfirstcall(::_MinExtOpNewton) = false
+    _DoC.isfirststage(::_MinExtOpNewton) = true
+    _DoC.isJcurrent(::_MinExtOpNewton, integ) = false
+    _DoC.get_new_W_γdt_cutoff(::_MinExtOpNewton) = 0.0
+    _DoC.set_new_W!(::_MinExtOpNewton, ::Bool) = nothing
+    _DoC.set_W_γdt!(ns::_MinExtOpNewton, dtgamma) = (ns.cache.W_γdt = dtgamma; nothing)
+    w_scal = _DoD.WOperator{false}(1.0, 0.05, ScalarOperator(-2.0), 1.0, nothing)
+    ns_scal_op = _MinExtOpNewton(nothing, _MinExtOpCache(w_scal, 0.0, 0.05), 1.0, 1.0)
+    _DoD.update_W!(ns_scal_op, integ_scal, integ_scal.cache, 0.1, false)
+    @test ns_scal_op.cache.W.gamma == 0.1
+end
