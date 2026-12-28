@@ -392,15 +392,36 @@ function _retry_krylov_breakdown!(nlcache, defer_residual::Bool = defers_residua
     retry_tol = _krylov_breakdown_tol(lincache, T)
     lincache.reltol < retry_tol || return false
     set_linear_reltol!(lincache, retry_tol)
-    if hasproperty(nlcache, :caches) && hasproperty(nlcache, :current)
-        sub = nlcache.caches[nlcache.current]
-        hasproperty(sub, :force_stop) && (sub.force_stop = false)
-        hasproperty(sub, :retcode) && (sub.retcode = ReturnCode.Default)
-    end
     hasproperty(nlcache, :force_stop) && (nlcache.force_stop = false)
     hasproperty(nlcache, :retcode) && (nlcache.retcode = ReturnCode.Default)
     step_inner!(nlcache, false, defer_residual)
     return true
+end
+
+# `Krylov.gmres!` compares `|R[1,1]|` against an unscaled `btol = eps(T)^(3//4)`, so a
+# large `dt` can trigger a spurious `inconsistent` exit on a well-conditioned `W = J - I/(γΔt)`.
+# Accept the unchanged iterate only when the dimensionless operator `γΔt * W` is well above
+# `btol`, the implied Newton step `‖fu‖ / |R[1,1]|` is sub-ulp at the state scale, and the
+# scaled residual satisfies the stage tolerance.
+function _krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
+    nlcache = nlsolver.cache.cache
+    nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
+    lincache = get_linear_cache(nlcache)
+    lincache === nothing && return false
+    NonlinearSolveBase.needs_concrete_A(lincache.alg) && return false
+    hasproperty(lincache, :cacheval) || return false
+    cv = lincache.cacheval
+    hasproperty(cv, :stats) && hasproperty(cv, :R) || return false
+    st = cv.stats
+    hasproperty(st, :inconsistent) && st.inconsistent || return false
+    isempty(cv.R) && return false
+    T = typeof(real(one(eltype(get_u(nlcache)))))
+    r11 = abs(cv.R[1])
+    isfinite(r11) && abs(γΔt) * r11 > eps(T)^(3 // 4) || return false
+    fu = get_fu(nlcache)
+    scale = max(maxabs(get_u(nlcache)), maxabs(ustep))
+    return isfinite(scale) && maxabs(fu) <= eps(T) * r11 * scale &&
+        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
 end
 
 """
@@ -810,7 +831,7 @@ end
                 (!_retry_krylov_breakdown!(nlcache) || inner_solve_failed(nlcache))
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt) &&
-                    !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
+                    !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
                 nlcache.retcode === ReturnCode.Singular &&
                     OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
                 return convert(eltype(z), Inf)
@@ -922,7 +943,7 @@ end
                 else
                     compute_ustep!(ustep, tmp, γ, z, method)
                 end
-                if !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
+                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
                     nlcache.retcode === ReturnCode.Singular &&
                         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
                     return convert(eltype(atmp), Inf)

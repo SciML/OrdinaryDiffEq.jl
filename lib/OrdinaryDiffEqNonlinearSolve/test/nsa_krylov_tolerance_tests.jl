@@ -519,3 +519,42 @@ end
     @test sol_ad.t[end] == 1.0
     @test sol_ad.u[end] ≈ ref
 end
+
+
+@testset "Singular LU and near-singular GMRES failures are not accepted" begin
+    f_sing(u, p, t) = u .- 1024.0 .+ 2.0^-41
+    f_sing!(du, u, p, t) = (du .= u .- 1024.0 .+ 2.0^-41; nothing)
+    alg_lu = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(
+            NewtonRaphson(linsolve = LUFactorization(), autodiff = AutoForwardDiff())
+        )
+    )
+    for prob in (
+            ODEProblem(f_sing, fill(1024.0, 2), (0.0, 1.0)),
+            ODEProblem(f_sing!, fill(1024.0, 2), (0.0, 1.0)),
+        )
+        sol = solve(prob, alg_lu; dt = 1.0, adaptive = false)
+        @test !SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 0.0
+    end
+
+    function g_nearsing(u, p, t)
+        s = 1.0 - eps()
+        b = 2.0^-40
+        return [s * (u[1] - 1024.0) + b, (2s - 1) * (u[2] - 1024.0) + b]
+    end
+    alg_gm = ImplicitEuler(
+        nlsolve = NonlinearSolveAlg(
+            NewtonRaphson(
+                linsolve = KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
+                autodiff = AutoForwardDiff()
+            )
+        )
+    )
+    sol_gm = solve(
+        ODEProblem(g_nearsing, fill(1024.0, 2), (0.0, 1.0)), alg_gm;
+        dt = 1.0, adaptive = false
+    )
+    @test !SciMLBase.successful_retcode(sol_gm)
+    @test sol_gm.t[end] == 0.0
+end
