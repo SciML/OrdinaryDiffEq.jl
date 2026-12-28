@@ -497,25 +497,19 @@ function _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)::Bool
 end
 
 function _krylov_recovery_info(lincache)
-    hasproperty(lincache, :cacheval) || return nothing
+    cv = _krylov_workspace(lincache)
+    cv === nothing && return nothing
     alg = lincache.alg
-    cv = lincache.cacheval
-    if alg isa LinearSolve.KrylovJL && nameof(alg.KrylovAlg) === :gmres!
+    if alg isa LinearSolve.KrylovJL
         return (
             remake(alg; warm_start = LinearSolve.WarmStart.None, precs = nothing),
             cv, lincache.Pl, lincache.Pr,
         )
-    elseif alg isa LinearSolve.DefaultLinearSolver
-        choice = alg.alg
-        if choice === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES &&
-                hasproperty(cv, :KrylovJL_GMRES)
-            return (
-                LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
-                cv.KrylovJL_GMRES, lincache.Pl, lincache.Pr,
-            )
-        end
     end
-    return nothing
+    return (
+        LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
+        cv, lincache.Pl, lincache.Pr,
+    )
 end
 
 # `Krylov.gmres!` compares `|R[i,i]|` and `Hbis` against an unscaled `btol = eps(T)^(3//4)`,
@@ -526,7 +520,7 @@ end
 function _krylov_step_within_tol(v, nlsolver, integrator, ustep, nlstep_data)::Bool
     all(isfinite, v) || return false
     if nlstep_data === nothing
-        v_shaped = axes(v) == axes(ustep) ? v : _reshape(v, size(ustep))
+        v_shaped = v isa Number || axes(v) == axes(ustep) ? v : _reshape(v, size(ustep))
         return all(residual_tolerance_mask(nlsolver, integrator, ustep, v_shaped, true))
     end
     return _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)
@@ -551,9 +545,18 @@ function _krylov_tiny_w_roundoff(
     b = lincache.b
     b isa AbstractArray || return false
     Tb = typeof(real(one(eltype(b))))
-    r11 = abs(cv.R[1])
-    (isfinite(r11) && r11 > zero(Tb)) || return false
-    s = inv(Tb(r11))
+    rmin = Tb(Inf)
+    k = max(1, min(hasproperty(st, :niter) ? st.niter : 1, length(b)))
+    for i in 1:k
+        idx = (i * (i + 1)) ÷ 2
+        idx <= length(cv.R) || break
+        ri = Tb(abs(cv.R[idx]))
+        if isfinite(ri) && ri > zero(Tb) && ri < rmin
+            rmin = ri
+        end
+    end
+    (isfinite(rmin) && rmin > zero(Tb)) || return false
+    s = inv(rmin)
     (isfinite(s) && s > zero(Tb)) || return false
     fu = get_fu(nlcache)
     if nlstep_data === nothing
@@ -573,9 +576,32 @@ function _krylov_tiny_w_roundoff(
     )
     _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
     SciMLBase.has_stats(integrator) && (integrator.stats.nsolve += 1)
-    SciMLBase.successful_retcode(linres) || return false
     hasproperty(linres, :stats) && hasproperty(linres.stats, :inconsistent) &&
         linres.stats.inconsistent && return false
+    if !SciMLBase.successful_retcode(linres)
+        linres.retcode === ReturnCode.MaxIters || return false
+        hasproperty(linres, :stats) && hasproperty(linres.stats, :niter) &&
+            linres.stats.niter >= length(b) || return false
+        (Pl === I || Pl isa IdentityOperator) &&
+            (Pr === I || Pr isa IdentityOperator) || return false
+        all(isfinite, linres.u) || return false
+        r = if b isa StaticArray
+            b - lincache.A * linres.u
+        else
+            r_buf = similar(b)
+            mul!(r_buf, lincache.A, linres.u)
+            r_buf .= b .- r_buf
+        end
+        _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
+        all(isfinite, r) || return false
+        rnorm = norm(r)
+        bnorm = norm(b)
+        (isfinite(rnorm) && isfinite(bnorm) && rnorm < bnorm) || return false
+        err_bound = Tb(rnorm) / rmin
+        isfinite(err_bound) || return false
+        _krylov_step_within_tol(err_bound, nlsolver, integrator, ustep, nlstep_data) ||
+            return false
+    end
     _krylov_step_within_tol(linres.u, nlsolver, integrator, ustep, nlstep_data) ||
         return false
     return !allow_success ||
