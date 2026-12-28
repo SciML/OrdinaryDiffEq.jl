@@ -78,7 +78,7 @@ function _bridged_adjoint(
     T = eltype(vterm)
     terminal! = (out, u, p, t, i) -> (copyto!(out, vterm); nothing)
     # The integrand uses the exact r = ∂F/∂ε, with the sign of SciMLSensitivity's adjoint
-    # convention. A VJP through F (SciMLSensitivity's `GaussIntegrand`) is a finite
+    # convention. A VJP through F (as in SciMLSensitivity's Gauss adjoints) is a finite
     # difference in ε for `autojacvec = false`, which loses the small r against f(u).
     # The sum over the reverse steps gives +∫ λᵀ r dt and μ(t) = ∫ₜ fₚᵀ λ ds.
     quad_values = DiffEqCallbacks.IntegrandValuesSum([zero(T); μ0])
@@ -93,15 +93,12 @@ function _bridged_adjoint(
     quad = sensealg isa SciMLSensitivity.GaussAdjoint ?
         DiffEqCallbacks.IntegratingSumCallback(quad_f, quad_values, zeros(T, 1 + m); integrand_inplace = true) :
         DiffEqCallbacks.IntegratingGKSumCallback(quad_f, quad_values, zeros(T, 1 + m); integrand_inplace = true)
-    # The Gauss method of `ODEAdjointProblem` needs a `GaussIntegrand`, but only uses it for
-    # checkpointing. `autojacvec = false` builds it without a ReverseDiff tape of f.
-    integrand = SciMLSensitivity.GaussIntegrand(
-        forced_sol, SciMLSensitivity.GaussAdjoint(autojacvec = false), forced_sol.t, nothing
+    # The equation of λ is the same for a QuadratureAdjoint. Its `ODEAdjointProblem` method is
+    # public, and the method for a Gauss adjoint needs the internal `GaussIntegrand`.
+    aprob = SciMLSensitivity.ODEAdjointProblem(
+        forced_sol, _as_quadrature(sensealg), adjoint_alg, [terminal_time], terminal!
     )
-    aprob, cost, _ = SciMLSensitivity.ODEAdjointProblem(
-        forced_sol, sensealg, adjoint_alg, integrand, quad, [terminal_time], terminal!,
-        nothing, nothing, nothing, nothing, Val(true); abstol, reltol
-    )
+    cost = aprob.kwargs[:callback]
     # The windows are sorted and do not overlap, so a binary search finds the window of a
     # time. A linear search costs O(N²) for a callback that acts at each step.
     starts = [w.a for w in windows]
@@ -145,8 +142,10 @@ function _bridged_adjoint(
         save_positions = (false, false),
         initializealg = isdae ? GlobalDiffEq.BrownFullBasicInit(abstol = reinit_abstol) : SciMLBase.NoInit()
     )
+    # `cost` is the callback of `aprob`. A merge would put it before `quad`.
     asol = SciMLBase.solve(
-        aprob, adjoint_alg; callback = SciMLBase.CallbackSet(quad, cost, bridge), tstops = stops,
+        aprob, adjoint_alg; callback = SciMLBase.CallbackSet(quad, cost, bridge),
+        merge_callbacks = false, tstops = stops,
         save_everystep = false, save_start = false, save_end = true, abstol, reltol
     )
     SciMLBase.successful_retcode(asol) || throw(
@@ -296,6 +295,15 @@ _as_gauss_kronrod(s::SciMLSensitivity.InterpolatingAdjoint{CS, AD, FDT}) where {
     SciMLSensitivity.GaussKronrodAdjoint(;
     chunk_size = CS, autodiff = AD, diff_type = FDT, autojacvec = s.autojacvec,
     checkpointing = s.checkpointing
+)
+
+# The QuadratureAdjoint with the VJP settings of a Gauss adjoint, for the equation of λ.
+_as_quadrature(
+    s::Union{
+        SciMLSensitivity.GaussAdjoint{CS, AD, FDT}, SciMLSensitivity.GaussKronrodAdjoint{CS, AD, FDT},
+    }
+) where {CS, AD, FDT} = SciMLSensitivity.QuadratureAdjoint(;
+    chunk_size = CS, autodiff = AD, diff_type = FDT, autojacvec = s.autojacvec
 )
 
 GlobalDiffEq._gauss_rule_order(::SciMLSensitivity.GaussAdjoint, adjoint_alg) =

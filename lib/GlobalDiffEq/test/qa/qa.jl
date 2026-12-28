@@ -23,9 +23,6 @@ run_qa(
                 :_rhs, :_rhs_jacobian, :_parameters_at, :_calls_before_entry, :_entry_bridge,
                 :_parameter_vjp,
                 :_supports_events, :_unsupported_events_error, :_gauss_rule_order,
-                # SciMLSensitivity's integrand type of the Gauss adjoints: the method of
-                # `ODEAdjointProblem` for a Gauss adjoint needs it.
-                :GaussIntegrand,
             ),
         ),
     ),
