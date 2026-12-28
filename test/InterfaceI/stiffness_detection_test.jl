@@ -184,15 +184,30 @@ end
     rate = 1.0e4
     tfinal = 1.0
     expected_fast = rate * (rate * sin(tfinal) - cos(tfinal) + exp(-rate * tfinal)) / (1 + rate^2)
-    alg = AutoTsit5(Rodas5P(autodiff = AutoFiniteDiff()); maxstiffstep = 2)
-    for magnitude in (1.0, 1.0e8)
+    stiff = Rodas5P(autodiff = AutoFiniteDiff())
+    alg = AutoTsit5(stiff; maxstiffstep = 2)
+    for magnitude in (1.0, 1.0e8), (abstol, reltol) in ((1.0e-6, 1.0e-3), (1.0e-6, 1.0e-12))
         prob = ODEProblem(forced_decay!, [magnitude, 0.0], (0.0, tfinal), rate)
-        sol = solve(prob, alg; dt = 1.0e-5, maxiters = 1000)
+        sol = solve(prob, alg; dt = 1.0e-5, maxiters = 1000, abstol, reltol)
         @test SciMLBase.successful_retcode(sol)
         @test sol.t[end] == tfinal
         @test 2 in sol.alg_choice
-        @test sol.u[end][1] ≈ magnitude * exp(-tfinal) rtol = 0.002
-        @test sol.u[end][2] ≈ expected_fast rtol = 0.002
+        @test sol.u[end][1] ≈ magnitude * exp(-tfinal) rtol = 2reltol atol = 8abstol
+        @test sol.u[end][2] ≈ expected_fast rtol = 2reltol atol = 8abstol
+    end
+
+    forced_decay(u, p, t) = [-u[1], -p * (u[2] - sin(t))]
+    heun = OrdinaryDiffEqCore.AutoAlgSwitch(
+        ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Heun()), stiff; maxstiffstep = 2
+    )
+    for f in (forced_decay!, forced_decay)
+        prob = ODEProblem(f, [1.0e8, 0.0], (0.0, tfinal), rate)
+        sol = solve(prob, heun; dt = 1.0e-5, maxiters = 1000, abstol = 1.0e-4, reltol = 1.0e-4)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == tfinal
+        @test 2 in sol.alg_choice
+        @test sol.u[end][1] ≈ 1.0e8 * exp(-tfinal) rtol = 2.0e-4
+        @test sol.u[end][2] ≈ expected_fast atol = 8.0e-4
     end
 end
 

@@ -33,6 +33,17 @@ end
     end
 end
 
+@testset "Resolved absolute-tolerance components" begin
+    u = [1.0e4, 0.0]
+    k = [1.0e4, 0.02]
+    g = [1.0e4, 2.0e-6]
+    z = zeros(2)
+    for abstol in (1.0e-6, [1.0e-6, 1.0e-6], (1.0e-6, 1.0e-6))
+        est = @inferred eigen_est_from_stages(k, z, g, z, u, u, abstol, 1.0e-4, ODE_DEFAULT_NORM, 0.0)
+        @test est ≈ 1.0e4
+    end
+end
+
 @testset "Scaled norm quotient" begin
     for magnitude in (1.0f-30, 1.0f20)
         k = Float32[2magnitude, 4magnitude]

@@ -66,9 +66,9 @@ error-control scale `abstol[i] + reltol[i] * max(|uprev[i]|, |u[i]|)`. The weigh
 components with different magnitudes comparable while avoiding the large quotients caused
 by dividing componentwise by a comparatively small stage difference.
 
-The estimate also considers a weighted quotient over components whose relative tolerance
-term dominates their absolute tolerance and whose stage changes resolve a nonzero derivative
-difference. This keeps components with larger error scales from being masked in the full norm.
+The estimate also considers separate weighted quotients for absolute- and relative-tolerance
+dominated components with resolved stage changes and nonzero derivative differences. This
+keeps either group from being masked in the full norm.
 
 `abstol` and `reltol` may be scalars, arrays indexed like the state, or values that
 broadcast against it, such as a tuple for a vector state or one tolerance per row
@@ -126,8 +126,8 @@ end
     a = _eigen_est_wide(abstol)
     r = _eigen_est_wide(reltol) * max(internalnorm(_eigen_est_wide(u0), t), internalnorm(_eigen_est_wide(u1), t))
     scale = a + r
-    relative = r >= a && !iszero(dk) && _eigen_est_resolved(g, gprev, dg)
-    return dk / scale, dg / scale, relative
+    resolved = !iszero(dk) && _eigen_est_resolved(g, gprev, dg)
+    return dk / scale, dg / scale, resolved, r >= a
 end
 
 # Scaled sum of squares (LAPACK `lassq`): `(scale, ssq)` represents the running
@@ -169,30 +169,67 @@ end
     return (kparts[1] / gparts[1]) * sqrt(kparts[2] / gparts[2])
 end
 
-function _eigen_est_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+function _eigen_est_loop(
+        k::Array{T}, kprev::Array{T}, g::Array{T}, gprev::Array{T},
+        u0::Array{T}, u1::Array{T}, abstol::T, reltol::T, internalnorm::typeof(ODE_DEFAULT_NORM), t
+    ) where {T <: Union{Float32, Float64}}
+    kfull = gfull = krel = grel = kabs = gabs = zero(T)
+    needs_scaling = false
+    @inbounds @simd for i in eachindex(k, kprev, g, gprev, u0, u1)
+        dk, dg, resolved, relative = _eigen_est_component(
+            k[i], kprev[i], g[i], gprev[i], u0[i], u1[i], abstol, reltol, internalnorm, t
+        )
+        k2, g2 = abs2(dk), abs2(dg)
+        kfull += k2
+        gfull += g2
+        krel += ifelse(resolved & relative, k2, zero(T))
+        grel += ifelse(resolved & relative, g2, zero(T))
+        kabs += ifelse(resolved & !relative, k2, zero(T))
+        gabs += ifelse(resolved & !relative, g2, zero(T))
+        needs_scaling |= (!iszero(dk) & (k2 < floatmin(T))) | (!iszero(dg) & (g2 < floatmin(T)))
+    end
+    if needs_scaling || !(isfinite(kfull) && isfinite(gfull))
+        return _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+    end
+    full = sqrt(kfull) / sqrt(gfull)
+    rel = iszero(grel) ? full : max(full, sqrt(krel) / sqrt(grel))
+    return iszero(gabs) ? rel : max(rel, sqrt(kabs) / sqrt(gabs))
+end
+
+_eigen_est_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t) =
+    _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+
+function _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
     idxs = eachindex(k, kprev, g, gprev, u0, u1)
     i0 = first(idxs)
-    dk, dg, relative = _eigen_est_component(
+    dk, dg, resolved, relative = _eigen_est_component(
         k[i0], kprev[i0], g[i0], gprev[i0], u0[i0], u1[i0],
         _eigen_tol_at(abstol, i0), _eigen_tol_at(reltol, i0), internalnorm, t
     )
     kparts, gparts = (abs(dk), one(abs(dk))), (abs(dg), one(abs(dg)))
-    krel = relative ? kparts : (zero(kparts[1]), kparts[2])
-    grel = relative ? gparts : (zero(gparts[1]), gparts[2])
+    kzero, gzero = (zero(kparts[1]), kparts[2]), (zero(gparts[1]), gparts[2])
+    krel, grel = resolved && relative ? (kparts, gparts) : (kzero, gzero)
+    kabs, gabs = resolved && !relative ? (kparts, gparts) : (kzero, gzero)
     @inbounds for i in Iterators.drop(idxs, 1)
-        dk, dg, relative = _eigen_est_component(
+        dk, dg, resolved, relative = _eigen_est_component(
             k[i], kprev[i], g[i], gprev[i], u0[i], u1[i],
             _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), internalnorm, t
         )
         kparts = _eigen_est_lassq(kparts..., dk)
         gparts = _eigen_est_lassq(gparts..., dg)
-        if relative
-            krel = _eigen_est_lassq(krel..., dk)
-            grel = _eigen_est_lassq(grel..., dg)
+        if resolved
+            if relative
+                krel = _eigen_est_lassq(krel..., dk)
+                grel = _eigen_est_lassq(grel..., dg)
+            else
+                kabs = _eigen_est_lassq(kabs..., dk)
+                gabs = _eigen_est_lassq(gabs..., dg)
+            end
         end
     end
     full = _eigen_est_norm_ratio(kparts, gparts)
-    return iszero(grel[1]) ? full : max(full, _eigen_est_norm_ratio(krel, grel))
+    rel = iszero(grel[1]) ? full : max(full, _eigen_est_norm_ratio(krel, grel))
+    return iszero(gabs[1]) ? rel : max(rel, _eigen_est_norm_ratio(kabs, gabs))
 end
 
 function _eigen_est_norm_parts_broadcast(getdiff, components)
@@ -201,14 +238,22 @@ function _eigen_est_norm_parts_broadcast(getdiff, components)
     return scale, mapreduce(component -> abs2(getdiff(component) / scale), +, components)
 end
 
+function _eigen_est_group_broadcast(components, relative, estimate)
+    gparts = _eigen_est_norm_parts_broadcast(
+        component -> component[3] && component[4] == relative ? component[2] : zero(component[2]), components
+    )
+    iszero(gparts[1]) && return estimate
+    kparts = _eigen_est_norm_parts_broadcast(
+        component -> component[3] && component[4] == relative ? component[1] : zero(component[1]), components
+    )
+    return max(estimate, _eigen_est_norm_ratio(kparts, gparts))
+end
+
 function _eigen_est_broadcast(components)
     kparts = _eigen_est_norm_parts_broadcast(first, components)
     gparts = _eigen_est_norm_parts_broadcast(component -> component[2], components)
     full = _eigen_est_norm_ratio(kparts, gparts)
-    grel = _eigen_est_norm_parts_broadcast(component -> component[3] ? component[2] : zero(component[2]), components)
-    iszero(grel[1]) && return full
-    krel = _eigen_est_norm_parts_broadcast(component -> component[3] ? component[1] : zero(component[1]), components)
-    return max(full, _eigen_est_norm_ratio(krel, grel))
+    return _eigen_est_group_broadcast(components, false, _eigen_est_group_broadcast(components, true, full))
 end
 
 """
