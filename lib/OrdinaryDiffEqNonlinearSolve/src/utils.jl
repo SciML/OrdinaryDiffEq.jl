@@ -55,6 +55,9 @@ isnewton(::Union{NLNewtonCache, NLNewtonConstantCache}) = true
 # With a `W` of its own the cache takes part in the integrator's `W`-reuse policy; without one
 # the inner solver owns the Jacobian.
 isnewton(cache::NonlinearSolveCache) = cache.W !== nothing
+OrdinaryDiffEqDifferentiation._uses_stage_jac_time(
+    ::Union{NLNewtonCache, NLNewtonConstantCache, NonlinearSolveCache}
+) = true
 
 """
     can_smooth_est(nlsolver::AbstractNLSolver) -> Bool
@@ -1290,7 +1293,8 @@ function build_nlsolver(
                 (!(W isa AbstractSciMLOperator) || W isa StaticWOperator)
             # An iterative linear solver takes products with the current Jacobian instead of `W`,
             # so there is nothing to share.
-            inner_linsolve = descent_linsolve(_nlalg_with_linsolve(nlalg.alg, alg.linsolve))
+            base_inner_alg = _nlalg_with_linsolve(nlalg.alg, alg.linsolve)
+            inner_linsolve = descent_linsolve(base_inner_alg)
             use_w_reuse = can_reuse_w && takes_stale_jacobian(nlalg.alg) && (
                 inner_linsolve === nothing || NonlinearSolveBase.needs_concrete_A(inner_linsolve)
             )
@@ -1321,9 +1325,8 @@ function build_nlsolver(
             # `StaticWOperator` is an immutable operator holding a static LU, so NonlinearSolve
             # bypasses `similar(jac_prototype)` (`MMatrix`) and solves directly with `\`.
             static_W = use_w_reuse && W_prototype isa StaticWOperator
-            inner_alg = _nlalg_with_linsolve(
-                nlalg.alg, alg.linsolve === nothing && static_W ? (\) : alg.linsolve
-            )
+            inner_alg = alg.linsolve === nothing && static_W ?
+                _nlalg_with_linsolve(nlalg.alg, (\)) : base_inner_alg
             # Zero tolerances: the integrator owns convergence (see the in-place branch above).
             cache = init(
                 prob, inner_alg; verbose = verbose.nonlinear_verbosity,
