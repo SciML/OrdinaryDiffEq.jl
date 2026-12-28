@@ -62,6 +62,47 @@ end
     end
 end
 
+@testset "Endpoint derivative with identity mass matrices" begin
+    ramp!(du, u, p, t) = (du[1] = t; nothing)
+    ramp(u, p, t) = [t]
+    matrices = (
+        I, 1.0I, Diagonal([1.0]), Matrix{Float64}(I, 1, 1),
+        SciMLBase.MatrixOperator(Diagonal([1.0])),
+    )
+    for mass_matrix in matrices, rhs in (ramp!, ramp)
+        @testset "$(typeof(mass_matrix)), $(nameof(rhs))" begin
+            f = ODEFunction(rhs; mass_matrix)
+            prob = ODEProblem(f, [0.0], (0.0, 0.75))
+            dt = 1 / 8
+            for alg in (ImplicitMidpoint(), IMEXSSP222(), IMEXSSP3332(), IMEXSSP3433())
+                @testset "$(nameof(typeof(alg)))" begin
+                    integrator = init(prob, alg; dt, adaptive = false)
+                    step!(integrator)
+                    @test integrator.fsallast ≈ ramp(integrator.u, nothing, integrator.t)
+                    @test get_du(integrator)[1] == integrator.t
+
+                    sol = solve(prob, alg; dt, adaptive = false)
+                    t = 5dt / 4
+                    @test sol(t)[1] ≈ t^2 / 2 atol = 1.0e-12
+                    @test sol(t, Val{1})[1] ≈ t atol = 1.0e-12
+                end
+            end
+
+            for alg in (SDIRK2(), SSPSDIRK2(), SFSDIRK4())
+                integrator = init(prob, alg; dt, adaptive = false)
+                step!(integrator)
+                @test get_du(integrator)[1] == integrator.t
+            end
+
+            hits = Float64[]
+            condition(u, t, integrator) = get_du(integrator)[1] >= 0.75
+            callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
+            solve(prob, ImplicitMidpoint(); dt, adaptive = false, callback)
+            @test hits == [0.75]
+        end
+    end
+end
+
 @testset "Non-IMEX methods solve a SplitODEProblem as f1 + f2" begin
     # A method with no explicit part has nowhere to put `f2`, so it integrates the combined
     # right-hand side, the way a non-split solve of the same method does. Before #4149 the

@@ -29,6 +29,12 @@ end
     _perform_step_iip!(integrator, cache, repeat_step, cache.tab)
 end
 
+# With a non-identity mass matrix, these implicit-first-stage methods use the last stage slope for Hermite.
+_stage_fsal(stage_fsal::Bool, mass_matrix, u, p, t) = stage_fsal
+function _stage_fsal(::Nothing, mass_matrix, u, p, t)
+    return !_is_identity_fsal_mass_matrix(update_coefficients(mass_matrix, u, p, t))
+end
+
 # ===========================================================================
 # FSAL <-> stage-variable conversion under a mass matrix
 # ===========================================================================
@@ -738,9 +744,7 @@ end
     # ---------------- fsallast ----------------
     if is_imex
         integrator.f(integrator.fsallast, u, p, t + dt)
-        # Under a mass matrix `f(u)` is not `du/dt`, so keep `z_s/dt` for Hermite.
-        # IE keeps `f(u)`: its DAE error estimate reads the algebraic residual.
-    elseif tab.explicit_fsallast && (integrator.f.mass_matrix === I || E === :ie_dd2)
+    elseif tab.explicit_fsallast && !_stage_fsal(tab.stage_fsal, integrator.f.mass_matrix, u, p, t + dt)
         integrator.f(integrator.fsallast, u, p, t + tab.fsallast_c * dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     else
@@ -1796,7 +1800,7 @@ end
         integrator.k[1] = integrator.fsalfirst
         integrator.fsallast = integrator.f(u, p, t + dt)
         integrator.k[2] = integrator.fsallast
-    elseif tab.explicit_fsallast && (integrator.f.mass_matrix === I || E === :ie_dd2)
+    elseif tab.explicit_fsallast && !_stage_fsal(tab.stage_fsal, integrator.f.mass_matrix, u, p, t + dt)
         integrator.fsallast = integrator.f(u, p, t + tab.fsallast_c * dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
         integrator.k[1] = integrator.fsalfirst

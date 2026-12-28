@@ -27,7 +27,11 @@ struct ESDIRKIMEXTableau{T, T2, E}
     fsallast_c::T2
     const_stage_guess::Vector{T2}
     stage1_extrapolation::Bool
+    stage_fsal::Union{Bool, Nothing}
 end
+
+ConstructionBase.constructorof(::Type{ESDIRKIMEXTableau{T, T2, E}}) where {T, T2, E} =
+    ESDIRKIMEXTableau{T, T2, E}
 
 # Default-flavor ctor: errors-as-`:standard`. Equivalent to the explicit ::Val(:standard).
 function ESDIRKIMEXTableau(
@@ -61,8 +65,30 @@ function ESDIRKIMEXTableau(
     return ESDIRKIMEXTableau{eltype(bi), eltype(c), E}(
         Ai, bi, Ae, be, c, ce_vec, btilde, ebtilde, α, order, s, reuse_W_at_stage2,
         split_guess, nlsolver_init_c, explicit_first_stage, fsal, stiffly_accurate,
-        explicit_fsallast, fsallast_c, const_stage_guess, stage1_extrapolation
+        explicit_fsallast, fsallast_c, const_stage_guess, stage1_extrapolation, false
     )
+end
+
+function _mass_matrix_fsal_tableau(tab, alg, mass_matrix)
+    mass_matrix === I && return tab
+    alg isa Union{
+        ImplicitMidpoint, SDIRK2, SSPSDIRK2,
+        SFSDIRK4, SFSDIRK5, SFSDIRK6, SFSDIRK7, SFSDIRK8,
+    } || return tab
+
+    # Varying operators are checked at the endpoint instead of at cache construction.
+    stage_fsal = SciMLBase.isconstant(mass_matrix) ? !_is_identity_fsal_mass_matrix(mass_matrix) : nothing
+    return stage_fsal === false ? tab : ConstructionBase.setproperties(tab, (; stage_fsal))
+end
+
+_is_identity_fsal_mass_matrix(mass_matrix) = OrdinaryDiffEqCore._is_identity_massmatrix(mass_matrix)
+_is_identity_fsal_mass_matrix(::SciMLBase.SciMLOperators.IdentityOperator) = true
+function _is_identity_fsal_mass_matrix(mass_matrix::SciMLBase.SciMLOperators.AbstractSciMLOperator)
+    if axes(mass_matrix) == ()
+        return isone(convert(Number, mass_matrix))
+    end
+    matrix = SciMLBase.isconvertible(mass_matrix) ? convert(AbstractMatrix, mass_matrix) : mass_matrix
+    return OrdinaryDiffEqCore._is_identity_massmatrix(matrix)
 end
 
 

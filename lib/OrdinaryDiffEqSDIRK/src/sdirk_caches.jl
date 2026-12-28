@@ -163,7 +163,7 @@ function alg_cache(
     )
     uprev3 = (alg isa Trapezoid) ? u : nothing
     tprev2 = (alg isa Trapezoid) ? t : nothing
-    return ESDIRKIMEXConstantCache(nlsolver, tab, uprev3, tprev2)
+    return ESDIRKIMEXConstantCache(nlsolver, _mass_matrix_fsal_tableau(tab, alg, f.mass_matrix), uprev3, tprev2)
 end
 
 function alg_cache(
@@ -196,7 +196,8 @@ function alg_cache(
     tprev2 = (alg isa Trapezoid) ? t : nothing
     uprev2_field = alg_extrapolates(alg) ? uprev2 : nothing
     return ESDIRKIMEXCache(
-        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, tab, _esdirk_step_limiter!(alg),
+        u, uprev, fsalfirst, zs, ks, atmp, nlsolver,
+        _mass_matrix_fsal_tableau(tab, alg, f.mass_matrix), _esdirk_step_limiter!(alg),
         uprev2_field, algebraic_vars, uprev3, tprev2
     )
 end
