@@ -13,15 +13,21 @@ const SDIRK = OrdinaryDiffEqSDIRK
     γ = (2 - sqrt(2.0)) / 2
     amplification(q) = (1 + (1 - 2γ) * q) / (1 - γ * q)^2
     λ = -1.0e4
+    unsmoothed_alg = SDIRK22(smooth_est = false)
     for prob in (ODEProblem(f, 1.0, (0.0, 1.0), λ), ODEProblem(f!, [1.0], (0.0, 1.0), λ))
         sol = solve(prob, alg; dt = 1.0, adaptive = false)
         @test SciMLBase.successful_retcode(sol)
         @test first(sol.u[end]) ≈ amplification(λ) atol = 1.0e-12
 
-        sol = solve(remake(prob; p = -1.0), alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8)
+        sol = solve(
+            remake(prob; p = -1.0), unsmoothed_alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8
+        )
         @test SciMLBase.successful_retcode(sol)
         @test sol.stats.nreject > 0
         @test first(sol.u[end]) ≈ exp(-1.0) atol = 1.0e-6
+
+        default_sol = solve(remake(prob; p = -1.0), alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8)
+        @test default_sol.stats.naccept < 100
     end
 
     setprecision(BigFloat, 256) do
@@ -29,6 +35,33 @@ const SDIRK = OrdinaryDiffEqSDIRK
         sol = solve(prob, alg; dt = BigFloat(1), adaptive = false)
         @test sol.u[end] ≈ big"0.5" atol = big"1e-55" rtol = 0
     end
+
+    for prob in (
+            ODEProblem((u, p, t) -> t, 0.0, (0 // 1, 2 // 5000)),
+            ODEProblem((du, u, p, t) -> (du .= t), [0.0], (0 // 1, 2 // 5000)),
+        )
+        sol = solve(prob, alg; dt = 1 // 5000, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test eltype(sol.t) == Rational{Int}
+        @test sol.t == [0 // 1, 1 // 5000, 2 // 5000]
+        @test first(sol.u[end]) ≈ 8.0e-8 atol = 1.0e-15
+    end
+
+    stiff_prob = ODEProblem((u, p, t) -> -10000u, 1.0, (0.0, 1.0))
+    stiff_sol = solve(stiff_prob, alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8)
+    @test stiff_sol.stats.naccept < 100
+    @test abs(stiff_sol.u[end]) < 1.0e-12
+    @test !unsmoothed_alg.smooth_est
+
+    limiter_calls = Ref(0)
+    limiter = (u, integrator, p, t) -> (limiter_calls[] += 1)
+    limited_alg = SDIRK22(; step_limiter! = limiter)
+    limited_integrator = init(
+        ODEProblem(f!, [1.0], (0.0, 1.0), -1.0), limited_alg; dt = 0.25, adaptive = false
+    )
+    @test limited_integrator.cache.step_limiter! === limiter
+    solve!(limited_integrator)
+    @test limiter_calls[] == 4
 end
 
 all_algs = [

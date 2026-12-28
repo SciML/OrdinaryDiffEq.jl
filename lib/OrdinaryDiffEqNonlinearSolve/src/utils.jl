@@ -150,11 +150,6 @@ function _stage_dt(dt, γ::Rational)
     typeof(γ) === typeof(dt) && return dt
     return promote(dt, γ)[1]
 end
-_stage_approx(a, b) = a ≈ b
-function _stage_approx(a::Rational, b::Rational)
-    typeof(a) === typeof(b) && return a ≈ b
-    return a ≈ _convert_stage_value(typeof(a), b)
-end
 _nlsolver_dtgamma_type(t, ::Type{T}) where {T} = typeof(t)
 function _nlsolver_dtgamma_type(t, ::Type{Rational{I}}) where {I}
     if typeof(t) <: Rational

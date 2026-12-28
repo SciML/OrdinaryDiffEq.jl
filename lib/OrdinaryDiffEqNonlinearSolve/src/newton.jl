@@ -82,7 +82,7 @@ function initialize!(
             nlsolver.status === TryAgain || !integrator.opts.adaptive
         new_w = new_jac || nlsolver.refactorize_W ||
             abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
-            (errorfail(integrator) && !(_stage_approx(W_γdt, dtgamma)))
+            (errorfail(integrator) && !(W_γdt ≈ dtgamma))
         if new_w
             _update_nlsolvealg_W_oop!(cache, integrator, dtgamma, new_jac)
             cache.new_W = true
@@ -217,7 +217,7 @@ function initialize!(
                 oftype(dtgamma, alg.new_W_dt_cutoff)
             new_w = new_jac || nlsolver.refactorize_W ||
                 abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
-                (errorfail(integrator) && !(_stage_approx(W_γdt, dtgamma)))
+                (errorfail(integrator) && !(W_γdt ≈ dtgamma))
             if new_w
                 _update_nlsolvealg_W!(cache, integrator, dtgamma, tstep, new_jac)
                 cache.new_W = true
@@ -353,7 +353,7 @@ function rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
     iszero(W_γdt) && return nothing
     isdae = nlsolve_f(integrator) isa DAEFunction
     γdt = isdae ? nlsolver.α * cache.invγdt : nlsolver.γ * integrator.dt
-    _stage_approx(W_γdt, γdt) && return nothing
+    W_γdt ≈ γdt && return nothing
     rmul!(get_fu(nlcache), stale_W_scale(nlsolver.method, isdae, γdt, W_γdt))
     return nothing
 end
@@ -892,7 +892,7 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
-    !(_stage_approx(W_γdt, γdt)) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
+    !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 
     calculate_residuals!(
