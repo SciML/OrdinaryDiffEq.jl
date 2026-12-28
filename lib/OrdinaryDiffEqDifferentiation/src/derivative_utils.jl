@@ -1069,17 +1069,21 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     new_jac, new_W = sparse_jacobian_resize_pending(lcache) ?
         (true, true) : do_newJW(integrator, alg, nlsolver, repeat_step, newJW)
 
-    du_eval_dae = isdae ? integrator.duprev : nothing
+    du_eval_dae = nothing
     cj_eval_dae = one(inv(oneunit(integrator.t)))
     if isdae && isnewton(lcache)
         cj_dae = dae_cj(nlsolver, integrator)
         cj_eval_dae = iszero(cj_dae) ? one(cj_dae) : cj_dae
         if new_jac
             invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
-            if next_step
-                du_eval_dae = @. (nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt
-            end
+            du_eval_dae = next_step ?
+                @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
+                @.(nlsolver.tmp * invγdt)
+        else
+            du_eval_dae = integrator.duprev
         end
+    elseif isdae
+        du_eval_dae = integrator.duprev
     end
     if new_jac && isnewton(lcache)
         lcache.J_t = t_jac_t
@@ -1397,7 +1401,7 @@ function update_dae_jacobians!(
     cj = dae_cj(nlsolver, integrator)
     cj_eval = iszero(cj) ? one(cj) : cj
     du_eval = stage_eval ? @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
-        integrator.duprev
+        @.(nlsolver.tmp * invγdt)
     (; uf_u, uf_du) = lcache.dae_jacobians
     if uf_u !== nothing
         uf_u.du_fixed = stage_eval ? du_eval : @. nlsolver.tmp * invγdt

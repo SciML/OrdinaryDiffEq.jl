@@ -1710,11 +1710,11 @@ function Base.resize!(nlcache::NLNewtonCache, ::AbstractNLSolver, integrator, i:
     resize!(nlcache.du1, i)
 
     resize_jac_config!(nlcache, integrator)
-    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
     resize!(nlcache.weight, i)
 
     # resize J and W (or rather create new ones of appropriate size and type)
     resize_J_W!(nlcache, integrator, i)
+    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
 
     return nothing
 end
@@ -1727,8 +1727,8 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     nlcache.weight === nothing || resize!(nlcache.weight, i)
     nlcache.dz === nothing || resize!(nlcache.dz, i)
     nlcache.jac_config === nothing || resize_jac_config!(nlcache, integrator)
-    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
     nlcache.W === nothing || nlcache.W isa Ref || resize_J_W!(nlcache, integrator, i)
+    nlcache.dae_jacobians === nothing || resize_dae_jacobians!(nlcache, integrator, i)
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
     # `initialize!` rebuilds the inner cache and estimator linear solver before use.

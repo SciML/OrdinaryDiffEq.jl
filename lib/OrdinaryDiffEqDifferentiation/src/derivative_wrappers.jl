@@ -480,6 +480,14 @@ function resize_dae_jacobians!(
         dae_alg = hasproperty(dae_jac, :jac_alg) && dae_jac.jac_alg !== nothing ?
             dae_jac.jac_alg : alg
         autodiff_alg = alg_autodiff(dae_alg)
+        if autodiff_alg isa ADTypes.AutoSparse && is_sparse_csc(cache.J) &&
+                size(cache.J) == (i, i) && !sparse_jacobian_resize_pending(cache)
+            autodiff_alg = ADTypes.AutoSparse(
+                ADTypes.dense_ad(autodiff_alg);
+                sparsity_detector = ADTypes.KnownJacobianSparsityDetector(cache.J),
+                coloring_algorithm = ADTypes.coloring_algorithm(autodiff_alg),
+            )
+        end
         new_jcu = _resize_single_jac_config(
             dae_jac.jac_config_u, dae_jac.uf_u, cache.du1, integrator.u, autodiff_alg, integrator
         )

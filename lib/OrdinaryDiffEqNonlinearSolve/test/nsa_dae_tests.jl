@@ -353,3 +353,51 @@ end
     @test sol_wide.retcode == ReturnCode.Success
     @test sol_wide.u[end] ≈ [0.8459595959595959, 0.6944444444444444] rtol = 1.0e-6
 end
+
+
+@testset "Analytic DAE Jacobian evaluates at stage derivative" begin
+    g(x) = x + 2.0^50 * min(x + 0.5, 0.0)^3
+    target(t) = (1 - t) * g(-1.0) + t * 0.25
+    fa(du, u, p, t) = [g(du[1]) - target(t)]
+    fa!(r, du, u, p, t) = (r[1] = g(du[1]) - target(t); nothing)
+    ja(du, u, p, cj, t) = reshape([cj * (1 + 3 * 2.0^50 * min(du[1] + 0.5, 0.0)^2)], 1, 1)
+    ja!(J, du, u, p, cj, t) = (J .= ja(du, u, p, cj, t); nothing)
+    for dae in (DAEFunction(fa; jac = ja), DAEFunction(fa!; jac = ja!))
+        prob = DAEProblem(dae, [-1.0], [1.0], (0.0, 1.0))
+        sol = solve(prob, DImplicitEuler(nlsolve = NonlinearSolveAlg()); dt = 1.0, adaptive = false)
+        u = only(sol.u[end])
+        @test sol.retcode == ReturnCode.Success
+        @test u ≈ 1.25 atol = 1.0e-10
+        @test abs(g(u - 1) - target(1.0)) < 1.0e-10
+    end
+end
+
+@testset "Sparse DAE resize re-pins union pattern for separated configs" begin
+    using SparseConnectivityTracer: TracerLocalSparsityDetector
+    using LinearSolve: LUFactorization
+    function residual_rs!(r, du, u, p, t)
+        r[1] = du[1] + u[1]
+        for i in 2:length(u)
+            r[i] = du[i] + u[i] + u[i - 1]
+        end
+        return nothing
+    end
+    dt = 1.0
+    ad = AutoSparse(
+        AutoForwardDiff();
+        sparsity_detector = TracerLocalSparsityDetector(),
+    )
+    prob = DAEProblem(residual_rs!, [-1.0, -3.0, -5.0], [1.0, 2.0, 3.0], (0.0, 2dt))
+    alg = DImplicitEuler(
+        autodiff = ad, linsolve = LUFactorization(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoFiniteDiff())),
+    )
+    integ = init(prob, alg; dt, adaptive = false, dense = false, save_everystep = false)
+    step!(integ)
+    resize!(integ, 2)
+    resize!(integ.du, 2)
+    resize!(integ.duprev, 2)
+    step!(integ)
+    @test integ.t == 2.0
+    @test integ.u ≈ [0.25, 0.25] rtol = 1.0e-6
+end

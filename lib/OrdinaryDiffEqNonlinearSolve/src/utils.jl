@@ -350,18 +350,12 @@ struct DAEJacobiansCache{JduType, ufuType, ufduType, jcuType, jcduType, algType,
     jac_alg::algType
     J_cj::CjType
 end
-function DAEJacobiansCache(J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg)
-    return DAEJacobiansCache(J_du, uf_u, uf_du, jac_config_u, jac_config_du, jac_alg, 0.0)
-end
 
 struct DAEJacobiansConstantCache{JduType, ufuType, ufduType, CjType}
     J_du::JduType
     uf_u::ufuType
     uf_du::ufduType
     J_cj::CjType
-end
-function DAEJacobiansConstantCache(J_du, uf_u, uf_du)
-    return DAEJacobiansConstantCache(J_du, uf_u, uf_du, 0.0)
 end
 
 # `J_u` and `J_du` are stored in `J`'s sparsity pattern (the union of dF/du and dF/d(du)),
