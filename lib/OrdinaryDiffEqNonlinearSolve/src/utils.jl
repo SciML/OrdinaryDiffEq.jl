@@ -941,11 +941,12 @@ function build_nlsolver(
         )
         cache_abstol = nlalg.abstol === nothing ? zero(nlalg.κ * one(uTolType)) :
             nlalg.abstol
-        cache = _init_homotopy_nonlinear_cache(
+        cache, init_traced = _init_homotopy_nonlinear_cache_tracked(
             prob, nlalg, cache_abstol, verbose.nonlinear_verbosity
         )
         nlcache = _homotopy_stage_cache(
-            ustep, tstep, k, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache
+            ustep, tstep, k, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache,
+            init_traced
         )
     elseif nlalg isa Union{NLNewton, NonlinearSolveAlg}
         nf = nlsolve_f(f, alg)
@@ -1239,8 +1240,10 @@ function _needs_stage_rebuild(cache)
     return false
 end
 
-function _homotopy_stage_cache(ustep, tstep, k, invγdt, nlfunc, nf, verbose, cache)
-    if _needs_stage_rebuild(cache)
+function _homotopy_stage_cache(
+        ustep, tstep, k, invγdt, nlfunc, nf, verbose, cache, init_traced::Bool = false
+    )
+    if !init_traced && _needs_stage_rebuild(cache)
         return HomotopyNonlinearSolveCache{
             typeof(ustep), typeof(tstep), typeof(k), typeof(invγdt),
             typeof(nlfunc), typeof(nf), typeof(verbose), Any,
@@ -1382,11 +1385,12 @@ function build_nlsolver(
         )
         cache_abstol = nlalg.abstol === nothing ? zero(nlalg.κ * one(uTolType)) :
             nlalg.abstol
-        cache = _init_homotopy_nonlinear_cache(
+        cache, init_traced = _init_homotopy_nonlinear_cache_tracked(
             prob, nlalg, cache_abstol, verbose.nonlinear_verbosity
         )
         nlcache = _homotopy_stage_cache(
-            nothing, tstep, nothing, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache
+            nothing, tstep, nothing, invγdt, nlfunc, nf, verbose.nonlinear_verbosity, cache,
+            init_traced
         )
     elseif nlalg isa Union{NLNewton, NonlinearSolveAlg}
         nf = nlsolve_f(f, alg)

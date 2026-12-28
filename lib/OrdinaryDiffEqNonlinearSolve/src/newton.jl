@@ -83,6 +83,23 @@ function _reinit_inner_stage!(integrator, nlcache, u0, p)
     return nothing
 end
 
+_try_reinit_square_dae!(integrator, cache, z, nlp_params) =
+    _try_reinit_square_dae_inner!(integrator, cache.cache, z, nlp_params)
+
+function _try_reinit_square_dae_inner!(integrator, nlcache, z, nlp_params)
+    try
+        SciMLBase.reinit!(nlcache, z; p = nlp_params)
+    catch e
+        e isa Union{DimensionMismatch, BoundsError} && return false
+        rethrow()
+    end
+    applicable(get_fu, nlcache) && length(get_fu(nlcache)) == length(z) || return false
+    if SciMLBase.has_stats(integrator) && !(nlcache isa NonlinearSolveNoInitCache)
+        integrator.stats.nf += 1
+    end
+    return true
+end
+
 function initialize!(
         nlsolver::NLSolver{<:NonlinearSolveAlg, false},
         integrator::SciMLBase.DEIntegrator
@@ -131,7 +148,12 @@ function initialize!(
     refresh_stage_conditioners!(cache, tmp, γ, method, p)
     z = apply_stage_predictor!!(nlsolver)
     if cache.needs_rebuild
-        rebuild_stage_solver!(cache, integrator, z, nlp_params)
+        if cache.cache !== nothing && f isa DAEFunction &&
+                _try_reinit_square_dae!(integrator, cache, z, nlp_params)
+            cache.needs_rebuild = false
+        else
+            rebuild_stage_solver!(cache, integrator, z, nlp_params)
+        end
     else
         _reinit_stage!(integrator, cache, z, nlp_params)
     end

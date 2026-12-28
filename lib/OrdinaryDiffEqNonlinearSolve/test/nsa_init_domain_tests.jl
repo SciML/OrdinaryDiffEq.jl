@@ -595,3 +595,49 @@ end
         @test sol.u[end] ≈ [0.35359116022099446, 0.3928790669122161]
     end
 end
+
+@testset "Square OOP Vector DAE reuses init cache without phantom njacs" begin
+    struct _CountJacDAE <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        calls::Base.RefValue{Int}
+    end
+    function SciMLBase.__init(p::NonlinearProblem, a::_CountJacDAE; kw...)
+        jac(z, q) = (a.calls[] += 1; fill(q[2] * q[4] + 1, 1, 1))
+        f = NonlinearFunction{false}(p.f.f; jac)
+        return init(NonlinearProblem(f, p.u0, p.p), NewtonRaphson(); kw...)
+    end
+    calls = Ref(0)
+    r(du, u, p, t) = du + u
+    prob = DAEProblem{false}(r, [-1.0], [1.0], (0.0, 1.0); differential_vars = [true])
+    integ = init(
+        prob, DImplicitEuler(nlsolve = NonlinearSolveAlg(_CountJacDAE(calls)));
+        dt = 0.125, adaptive = false, save_everystep = false, initializealg = SciMLBase.NoInit()
+    )
+    step!(integ)
+    @test (integ.stats.njacs, calls[]) == (1, 1)
+    step!(integ)
+    @test (integ.stats.njacs, calls[]) == (2, 2)
+end
+
+@testset "HomotopySweep with TracerSparsityDetector keeps init-traced pattern" begin
+    struct _HomotopySparseNewton{D} <: NonlinearSolveBase.AbstractNonlinearSolveAlgorithm
+        detector::D
+    end
+    function SciMLBase.__init(p::NonlinearProblem, a::_HomotopySparseNewton; kw...)
+        f = NonlinearFunction{false}(p.f.f; sparsity = a.detector)
+        return init(
+            NonlinearProblem(f, p.u0, p.p),
+            NewtonRaphson(autodiff = ADTypes.AutoFiniteDiff()); kw...
+        )
+    end
+    f_diag_stage1(u, p, t) = t == 0.125 ? -u : [-u[1] + 10u[2], -10u[1] - u[2]]
+    prob = ODEProblem(f_diag_stage1, [1.0, 2.0], (0.0, 0.25))
+    nl = HomotopyNonlinearSolveAlg(
+        NonlinearSolveBase.HomotopySweep(
+            inner = _HomotopySparseNewton(TracerSparsityDetector())
+        )
+    )
+    sol = solve(prob, ImplicitEuler(nlsolve = nl); dt = 0.125, adaptive = false)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.t[end] == 0.25
+    @test sol.u[end] ≈ [1.13934929, 0.31430325] rtol = 1.0e-6
+end
