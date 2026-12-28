@@ -272,6 +272,8 @@ SciMLBase.has_Wfact_t(f::DAEResidualDerivativeWrapper) = SciMLBase.has_Wfact_t(f
 # These pass the differentiation variable directly to f, so ForwardDiff
 # handles mixed Float64/Dual arithmetic natively. No DiffCache needed.
 
+@inline _match_eltype(fixed, x) = eltype(fixed) === eltype(x) ? fixed : eltype(x).(fixed)
+
 # IIP: varies u only, du held fixed → Jacobian is dF/du
 mutable struct DAEJacobianUWrapper{F, pType, duType, tType} <: Function
     f::F
@@ -281,19 +283,24 @@ mutable struct DAEJacobianUWrapper{F, pType, duType, tType} <: Function
 end
 
 function (m::DAEJacobianUWrapper)(out, u)
-    return m.f(out, m.du_fixed, u, m.p, m.t)
+    return m.f(out, _match_eltype(m.du_fixed, u), u, m.p, m.t)
 end
 
-# IIP: varies du only, u held fixed → Jacobian is dF/d(du)
-mutable struct DAEJacobianDuWrapper{F, pType, uType, tType} <: Function
+# IIP: varies du (scaled by `cj`) only, u held fixed → Jacobian is `cj * dF/d(du)`
+mutable struct DAEJacobianDuWrapper{F, pType, uType, tType, cType} <: Function
     f::F
     p::pType
     u_fixed::uType
     t::tType
+    cj::cType
+end
+function DAEJacobianDuWrapper(f, p, u_fixed, t)
+    return DAEJacobianDuWrapper(f, p, u_fixed, t, one(inv(oneunit(t))))
 end
 
-function (m::DAEJacobianDuWrapper)(out, du)
-    return m.f(out, du, m.u_fixed, m.p, m.t)
+function (m::DAEJacobianDuWrapper)(out, w)
+    du = isone(m.cj) ? w : m.cj .* w
+    return m.f(out, du, _match_eltype(m.u_fixed, du), m.p, m.t)
 end
 
 # OOP: varies u only → Jacobian is dF/du
@@ -304,17 +311,24 @@ mutable struct DAEJacobianUDerivativeWrapper{F, pType, duType, tType}
     t::tType
 end
 
-(m::DAEJacobianUDerivativeWrapper)(u) = m.f(m.du_fixed, u, m.p, m.t)
+(m::DAEJacobianUDerivativeWrapper)(u) = m.f(_match_eltype(m.du_fixed, u), u, m.p, m.t)
 
-# OOP: varies du only → Jacobian is dF/d(du)
-mutable struct DAEJacobianDuDerivativeWrapper{F, pType, uType, tType}
+# OOP: varies du (scaled by `cj`) only → Jacobian is `cj * dF/d(du)`
+mutable struct DAEJacobianDuDerivativeWrapper{F, pType, uType, tType, cType}
     f::F
     p::pType
     u_fixed::uType
     t::tType
+    cj::cType
+end
+function DAEJacobianDuDerivativeWrapper(f, p, u_fixed, t)
+    return DAEJacobianDuDerivativeWrapper(f, p, u_fixed, t, one(inv(oneunit(t))))
 end
 
-(m::DAEJacobianDuDerivativeWrapper)(du) = m.f(du, m.u_fixed, m.p, m.t)
+function (m::DAEJacobianDuDerivativeWrapper)(w)
+    du = isone(m.cj) ? w : m.cj .* w
+    return m.f(du, _match_eltype(m.u_fixed, du), m.p, m.t)
+end
 
 SciMLBase.has_jac(::DAEJacobianUWrapper) = false
 SciMLBase.has_jac(::DAEJacobianDuWrapper) = false
@@ -1089,7 +1103,7 @@ function build_nlsolver(
             nlstep_data = get_nlstep_data(f)
             use_w_reuse = nlstep_data === nothing &&
                 precondition === nothing &&
-                (!isdae || takes_stale_jacobian(nlalg.alg)) &&
+                (!isdae || (takes_stale_jacobian(nlalg.alg) && (inner_linsolve === nothing || NonlinearSolveBase.needs_concrete_A(inner_linsolve)))) &&
                 (
                 (W isa AbstractMatrix && !(W isa AbstractSciMLOperator)) ||
                     (matrixfree_W && !isdae) || is_split_W(W)

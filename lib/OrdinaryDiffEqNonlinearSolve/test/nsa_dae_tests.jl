@@ -2,7 +2,7 @@ using OrdinaryDiffEqBDF
 using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
-using NonlinearSolve: DFSane, NewtonRaphson, SimpleBroyden, SimpleNewtonRaphson
+using NonlinearSolve: DFSane, KrylovJL_GMRES, NewtonRaphson, SimpleBroyden, SimpleNewtonRaphson
 using ADTypes, LinearAlgebra, SciMLBase
 using Test
 
@@ -161,4 +161,75 @@ end
         DFBDF(autodiff = outer_fw), NonlinearSolveAlg(NewtonRaphson(autodiff = inner_fw))
     )
     @test OrdinaryDiffEqNonlinearSolve.alg_autodiff(alg_fw) == inner_fw
+end
+
+@testset "DAE W reuse stage time, split AD/FD, analytic cj, and matrix-free Krylov" begin
+    # 1. Stage-time evaluation with always_new = true
+    f_st(du, u, p, t) = exp(-160t) * (du + u)
+    f_st(r, du, u, p, t) = (r .= exp(-160t) .* (du .+ u); nothing)
+    for iip in (true, false)
+        sol_st = solve(
+            DAEProblem{iip}(f_st, [-1.0], [1.0], (0.0, 0.1)),
+            DImplicitEuler(nlsolve = NonlinearSolveAlg(always_new = true));
+            dt = 0.1, adaptive = false
+        )
+        @test SciMLBase.successful_retcode(sol_st)
+        @test sol_st.u[end] ≈ [1 / 1.1] rtol = 1.0e-6
+    end
+
+    # 2. Split ForwardDiff matching element types
+    f_dual(du::Vector{T}, u::Vector{T}, p, t) where {T} = du + u
+    f_dual(r, du::Vector{T}, u::Vector{T}, p, t) where {T} = (r .= du .+ u; nothing)
+    for iip in (true, false)
+        sol_dual = solve(
+            DAEProblem{iip}(f_dual, [-1.0], [1.0], (0.0, 1.0)),
+            DImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+            dt = 0.05, adaptive = false
+        )
+        @test SciMLBase.successful_retcode(sol_dual)
+    end
+
+    # 3. Scaled finite-difference differentiation of du
+    f_fd(du, u, p, t) = du .- 1.0e12
+    f_fd(r, du, u, p, t) = (r .= du .- 1.0e12; nothing)
+    for iip in (true, false)
+        sol_fd = solve(
+            DAEProblem{iip}(f_fd, [1.0e12], [0.0], (0.0, 1.0e-6)),
+            DImplicitEuler(nlsolve = NonlinearSolveAlg());
+            dt = 1.0e-6, adaptive = false, maxiters = 50
+        )
+        @test SciMLBase.successful_retcode(sol_fd)
+        @test sol_fd.u[end] ≈ [1.0e6] rtol = 1.0e-5
+    end
+
+    # 4. Analytic combined Jacobian extracted at cj instead of cj = 1
+    f_an(du, u, p, t) = u + 1.0e-18 * du .- 1
+    f_an(r, du, u, p, t) = (r .= u .+ 1.0e-18 .* du .- 1; nothing)
+    jac_an(du, u, p, cj, t) = reshape([1 + 1.0e-18 * cj], 1, 1)
+    jac_an(J, du, u, p, cj, t) = (J[1, 1] = 1 + 1.0e-18 * cj; nothing)
+    for iip in (true, false)
+        sol_an = solve(
+            DAEProblem{iip}(DAEFunction{iip}(f_an; jac = jac_an), [1.0e18], [0.0], (0.0, 1.0e-18)),
+            DImplicitEuler(nlsolve = NonlinearSolveAlg());
+            dt = 1.0e-18, adaptive = false, maxiters = 50
+        )
+        @test SciMLBase.successful_retcode(sol_an)
+        @test sol_an.u[end] ≈ [0.5] rtol = 1.0e-5
+    end
+
+    # 5. IIP DAE with KrylovJL_GMRES stays matrix-free
+    calls = Ref(0)
+    f_kr!(r, du, u, c, t) = (c[] += 1; r .= du .+ u; nothing)
+    n = 128
+    prob_kr = DAEProblem(f_kr!, fill(-1.0, n), ones(n), (0.0, 0.1), calls)
+    inner_kr = NewtonRaphson(autodiff = AutoFiniteDiff(), linsolve = KrylovJL_GMRES())
+    integ_kr = init(
+        prob_kr, DImplicitEuler(nlsolve = NonlinearSolveAlg(inner_kr));
+        dt = 0.1, adaptive = false, maxiters = 50
+    )
+    calls[] = 0
+    sol_kr = solve!(integ_kr)
+    @test SciMLBase.successful_retcode(sol_kr)
+    @test integ_kr.cache.nlsolver.cache.W === nothing
+    @test calls[] <= 30
 end
