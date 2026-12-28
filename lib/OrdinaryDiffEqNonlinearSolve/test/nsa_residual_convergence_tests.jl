@@ -3,9 +3,9 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden, TrustRegion
 using LineSearch: BackTracking
-using LinearSolve: KrylovJL_GMRES
+using LinearSolve: KrylovJL_GMRES, KLUFactorization
 using ADTypes, JLArrays, LinearAlgebra, SciMLBase, StaticArrays
-using Test
+using Test, SparseArrays
 
 # The outer convergence test used to infer "close to the root" from the displacement the inner
 # solver produced, and never from the residual. That inference is only sound for a step that
@@ -380,4 +380,32 @@ end
     )
     @test sol_mix.retcode == ReturnCode.Success
     @test sol_mix.stats.nnonliniter == 1
+end
+
+@testset "Equilibrium step allocations" begin
+    function equilibrium!(du, u, p, t)
+        @. du = 1 - u
+        return nothing
+    end
+    function jac!(J, u, p, t)
+        return nothing
+    end
+    n = 128
+    f = ODEFunction(equilibrium!; jac = jac!, jac_prototype = spdiagm(0 => -ones(n)))
+    prob = ODEProblem(f, ones(n), (0.0, 1.0))
+    task = Task() do
+        integrator = init(
+            prob, ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(; linsolve = KLUFactorization())));
+            dt = 0.01, adaptive = false, save_everystep = false
+        )
+        for _ in 1:3
+            step!(integrator)
+        end
+        bytes = @allocated step!(integrator)
+        return bytes, copy(integrator.u)
+    end
+    schedule(task)
+    bytes, u = fetch(task)
+    @test bytes == 0
+    @test u == ones(n)
 end

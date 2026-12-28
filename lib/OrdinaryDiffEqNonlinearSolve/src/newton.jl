@@ -489,12 +489,22 @@ all of them would let a large component hide an unsolved small one.
 function residual_within_tolerance(nlsolver, integrator, ustep, γΔt)
     (; uprev, t, opts) = integrator
     u = get_u(nlsolver.cache.cache)
-    dz = γΔt .* get_fu(nlsolver.cache.cache)
-    w = calculate_residuals.(
-        dz, uprev, ustep, opts.abstol, opts.reltol, Ref(opts.internalnorm), t
-    )
+    fu = get_fu(nlsolver.cache.cache)
     ϵ = roundoff_level(eltype(u))
-    return all(@. isfinite(dz) & ((abs(dz) <= ϵ * abs(u)) | (abs(w) <= nlsolver.κ)))
+    κ = nlsolver.κ
+    norm = opts.internalnorm
+    predicate = (fi, ui, prev, step, abstol, reltol) -> begin
+        dz = γΔt * fi
+        w = calculate_residuals(dz, prev, step, abstol, reltol, norm, t)
+        isfinite(dz) & ((abs(dz) <= ϵ * abs(ui)) | (abs(w) <= κ))
+    end
+    if u isa Number || ArrayInterface.fast_scalar_indexing(u)
+        values = Base.Broadcast.instantiate(Base.broadcasted(
+            predicate, fu, u, uprev, ustep, opts.abstol, opts.reltol
+        ))
+        return all(identity, values)
+    end
+    return all(predicate.(fu, u, uprev, ustep, opts.abstol, opts.reltol))
 end
 
 function maxabs_axpy(a, x, y)
