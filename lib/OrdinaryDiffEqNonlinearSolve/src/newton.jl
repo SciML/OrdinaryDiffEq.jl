@@ -787,39 +787,16 @@ function stage_solved_at_roundoff(
     ϵ = roundoff_level(eltype(z))
     scale = method === DIRK ? inv(abs(γ)) : one(γ)
     radius = @. ϵ * max(abs(z), scale * abs(ustep))
-    if method === DIRK &&
-            all(@. isfinite(radius) & component_at_roundoff(fu, γΔt, radius)) &&
-            all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
-        return true
-    end
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
     applicable(SciMLBase.get_du, nlcache) || return false
-    δ = SciMLBase.get_du(nlcache)
-    (δ === nothing || iszero(δ)) && return false
-    all(@. isfinite(radius) & isfinite(δ) & (abs(δ) <= radius)) || return false
+    all(isfinite, radius) || return false
     all(isfinite, fu) || return false
-    within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
-    bracketed = @. component_at_roundoff(fu, γΔt, radius) & within_tol
-    all(bracketed) && return true
+    δ = SciMLBase.get_du(nlcache)
+    δ === nothing && return false
     is_scalar_host = length(z) == 1 && ArrayInterface.fast_scalar_indexing(z)
-    is_scalar_host ||
-        (
-        all(within_tol) &&
-            all(residual_tolerance_mask(nlsolver, integrator, ustep, δ, one(γΔt)))
-    ) ||
-        return false
-    fu_norm = maxabs(fu)
-    (isfinite(fu_norm) && !iszero(fu_norm)) || return false
-    z0 = zero(eltype(radius))
-    r_max = if z isa Number
-        iszero(radius) ? z0 : abs(δ) / radius
-    else
-        maximum(@. ifelse(iszero(radius), z0, abs(δ) / radius))
-    end
-    (isfinite(r_max) && r_max > zero(r_max)) || return false
     (; tstep, invγdt) = cache
     function eval_probe(pt)
-        fpt = try
+        f_probe = try
             if IIP
                 out = similar(fu)
                 _compute_rhs!(
@@ -835,14 +812,62 @@ function stage_solved_at_roundoff(
             return nothing
         end
         SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
-        return fpt
+        return f_probe
     end
-    # Require a 2-point directional linearity certificate along the public Newton step `δ`
-    # (where `J * δ = -fu`) so a jump discontinuity cannot pass as a root crossing.
+    if iszero(δ)
+        is_scalar_host || return false
+        # On mutable StaticArrays (MVector, SizedVector), NonlinearSolveBase can record
+        # the rounded displacement `u_new - u == 0` in `du`. Probe along the roundoff
+        # box directly and certify a linear root within `radius` from the secant slope.
+        s_mag = 4 * first(radius)
+        (isfinite(s_mag) && s_mag > zero(s_mag)) || return false
+        fu0 = first(fu)
+        step_s = signbit(fu0) ? -s_mag : s_mag
+        trial = @. oftype(z, z + step_s)
+        all(isfinite, trial) || return false
+        s = trial .- z
+        iszero(first(s)) && return false
+        ftrial = eval_probe(trial)
+        (ftrial !== nothing && all(isfinite, ftrial)) || return false
+        ft1 = first(ftrial)
+        (iszero(ft1) || (signbit(fu0) != signbit(ft1))) || return false
+        df1 = abs(ft1 - fu0)
+        (isfinite(df1) && abs(fu0) * abs(first(s)) <= first(radius) * df1) || return false
+        trial2 = @. oftype(z, z + 2 * s)
+        all(isfinite, trial2) || return false
+        s2 = trial2 .- z
+        iszero(first(s2) - first(s)) && return false
+        ftrial2 = eval_probe(trial2)
+        (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+        ft2 = first(ftrial2)
+        return isfinite(ft2) && abs(ft2 - 2 * ft1 + fu0) <= 0.1 * df1
+    end
+    all(@. isfinite(δ) & (abs(δ) <= radius)) || return false
+    unresolved = z isa Number ? !iszero(fu) : .!iszero.(fu)
+    if !is_scalar_host
+        within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
+        all(within_tol) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, δ, one(γΔt))) ||
+            return false
+    end
+    z0 = zero(eltype(radius))
+    r_max = if z isa Number
+        iszero(radius) ? z0 : abs(δ) / radius
+    else
+        maximum(@. ifelse(iszero(radius), z0, abs(δ) / radius))
+    end
+    (isfinite(r_max) && r_max > zero(r_max)) || return false
+    # Require a componentwise 2-point directional linearity certificate along the public
+    # Newton step `δ` (where `J * δ = -fu`) so a jump discontinuity or dominant equation
+    # cannot pass an unsolved component as a root crossing.
     function dir_linear_ok(α_k, ft_k)
         c_k = one(α_k) - α_k
-        err = maxabs(@. ft_k - c_k * fu)
-        return isfinite(err) && err <= 0.15 * abs(α_k) * fu_norm
+        return all(
+            @. !unresolved | (
+                isfinite(ft_k) &
+                    (abs(ft_k - c_k * fu) <= 0.15 * abs(α_k) * abs(fu))
+            )
+        )
     end
     α_probe = max(oftype(r_max, 4), 4 * inv(r_max))
     isfinite(α_probe) || return false
@@ -852,7 +877,7 @@ function stage_solved_at_roundoff(
         cand = @. oftype(z, z + α_probe * δ)
         all(isfinite, cand) || return false
         cand_s = cand .- z
-        moved = z isa Number ? !iszero(cand_s) : all(bracketed .| (cand .!= z))
+        moved = z isa Number ? !iszero(cand_s) : any(cand .!= z)
         if moved
             trial = cand
             s = cand_s
@@ -865,23 +890,23 @@ function stage_solved_at_roundoff(
     ftrial = eval_probe(trial)
     (ftrial !== nothing && all(isfinite, ftrial)) || return false
     α1 = is_scalar_host ? first(s) / first(δ) : α_probe
-    if is_scalar_host
-        ft_val = first(ftrial)
-        (iszero(ft_val) || (signbit(first(fu)) != signbit(ft_val))) || return false
-    end
+    all(@. !unresolved | iszero(ftrial) | (signbit(fu) != signbit(ftrial))) || return false
     dir_linear_ok(α1, ftrial) || return false
     trial2 = @. oftype(z, z + 2 * s)
     all(isfinite, trial2) || return false
     s2 = trial2 .- z
-    moved2 = z isa Number ? !iszero(s2 - s) : all(bracketed .| (s2 .!= s))
+    moved2 = z isa Number ? !iszero(s2 - s) : any(s2 .!= s)
     moved2 || return false
     ftrial2 = eval_probe(trial2)
     (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
     α2 = is_scalar_host ? first(s2) / first(δ) : 2 * α1
     dir_linear_ok(α2, ftrial2) || return false
-    d2 = maxabs(@. ftrial2 - 2 * ftrial + fu)
-    d1 = maxabs(@. ftrial - fu)
-    return isfinite(d2) && isfinite(d1) && d2 <= 0.1 * d1
+    return all(
+        @. !unresolved | (
+            isfinite(ftrial2) & isfinite(ftrial) &
+                (abs(ftrial2 - 2 * ftrial + fu) <= 0.1 * abs(ftrial - fu))
+        )
+    )
 end
 
 """
@@ -901,6 +926,7 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
     nlcache = cache.cache
     # A deferred residual also holds back the termination check.
     sync_inner_residual!(nlcache)
+    all(iszero, get_fu(nlcache)) && return false
     # A mass matrix, a `precondition` or the residual form of a DAE scales each equation as the
     # user likes, and then a small residual does not mean that its component is solved.
     f = integrator.f
@@ -912,10 +938,8 @@ function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
         return true
     end
     state_units || return stage_unsolved(nlcache, γΔt)
-    return !(
-        residual_at_roundoff(nlsolver, integrator, ustep, γΔt) ||
-            (full_newton && stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt))
-    )
+    full_newton && return !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
+    return !residual_at_roundoff(nlsolver, integrator, ustep, γΔt)
 end
 
 """
@@ -1046,8 +1070,9 @@ end
             end
         end
         active_u = get_u(nlcache)
+        ndisp = maxabs(z .- active_u)
         cache.stalled = stalled_inner_step(
-            nlsolver, integrator, ustep, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
+            nlsolver, integrator, ustep, ndisp, maxabs(z), cache.fnorm_prev, γΔt
         )
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
@@ -1062,6 +1087,11 @@ end
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
+    if !(nlcache isa NonlinearSolveNoInitCache) && !cache.stalled &&
+            iszero(ndz) && !iszero(maxabs(z .- active_u)) &&
+            NonlinearSolveBase.not_terminated(nlcache)
+        cache.stalled = true
+    end
     # NDF and BDF are special because the truncation error is directly
     # proportional to the total displacement.
     if has_special_newton_error(integrator.alg)
@@ -1212,9 +1242,10 @@ end
             compute_ustep!(ustep, tmp, γ, z, method)
         end
         @.. broadcast = false atmp = z - ztmp
+        ndisp = maxabs(atmp)
         if !(nlcache isa NonlinearSolveNoInitCache)
             cache.stalled = stalled_inner_step(
-                nlsolver, integrator, ustep, maxabs(atmp), maxabs(z),
+                nlsolver, integrator, ustep, ndisp, maxabs(z),
                 cache.fnorm_prev, something(γΔt)
             )
         end
@@ -1223,6 +1254,11 @@ end
             opts.internalnorm, t
         )
         ndz = opts.internalnorm(atmp, t)
+        if !(nlcache isa NonlinearSolveNoInitCache) && !cache.stalled &&
+                iszero(ndz) && !iszero(ndisp) &&
+                NonlinearSolveBase.not_terminated(nlcache)
+            cache.stalled = true
+        end
     end
 
     if has_special_newton_error(integrator.alg)
