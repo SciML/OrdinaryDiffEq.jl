@@ -44,7 +44,7 @@ function use_cvhin_initdt(integrator::ODEIntegrator)
     return use_cvhin_initdt(alg)
 end
 
-@inline @muladd function _refine_cvhin(prepare_probe, hub_inv, _fType, dtmin, smalldt, dtmax, tdir, order, t, integrator)
+@inline @muladd function _refine_cvhin(prepare_probe, hub_inv, _fType, dtmin, smalldt, dtmax, tdir, t, integrator)
     _tType = eltype(t)
     oneunit_tType = oneunit(t)
     # An unbounded horizon has no finite span to scale the trial step by.
@@ -83,14 +83,12 @@ end
         hs = hg
         yddnrm = rate_change / hg * oneunit_tType
 
-        # Strip units before unwrapping AD or Measurement scalar values.
+        # BDF starts at order one, so the startup error estimate is quadratic in h.
         if SciMLBase.value(yddnrm) > 0
             hnew = convert(
                 _tType,
                 oneunit_tType * SciMLBase.value(
-                    DiffEqBase.stripunits(
-                        (2 / yddnrm)^(1 / (order + 1))
-                    )
+                    DiffEqBase.stripunits(sqrt(2 / yddnrm))
                 )
             )
             hnew = min(hnew, hub)
@@ -327,7 +325,7 @@ end
 
         mass_scratch, scaled_change, initial_rate, scale = ftmp, tmp, f₀, sk
         return _refine_cvhin(
-            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, order, t, integrator
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, t, integrator
         ) do
             trial_u = zero(u0)
             trial_f = zero(initial_rate)
@@ -614,7 +612,7 @@ _lift_primal_rate(::Type, f₀) = f₀
         )
 
         return _refine_cvhin(
-            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, order, t, integrator
+            hub_inv, _fType, dtmin, smalldt, abs(dtmax_tdir), tdir, t, integrator
         ) do
             return function (hgs)
                 trial_u = @.. broadcast = false u0 + hgs * f₀

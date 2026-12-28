@@ -105,6 +105,39 @@ using OrdinaryDiffEqSDIRK
         end
     end
 
+    @testset "QNDF2 logarithmic RHS domain" begin
+        for isinplace in (false, true), passive in (false, true)
+            @testset "isinplace=$isinplace passive=$passive" begin
+                min_arg = Ref(Inf)
+                function rhs(u, p, t)
+                    x = u[1] + 0.5
+                    if x isa Float64
+                        min_arg[] = min(min_arg[], x)
+                    end
+                    rate = 300 * x^2 * log(x)
+                    return passive ? [rate, 0.0] : [rate]
+                end
+                rhs!(du, u, p, t) = copyto!(du, rhs(u, p, t))
+                u0 = passive ? [-0.49, 0.0] : [-0.49]
+                prob = ODEProblem(isinplace ? rhs! : rhs, u0, (0.0, 1.0))
+                alg = QNDF2()
+
+                integ = init(prob, alg)
+                @test integ.dt > 0
+                @test min_arg[] > 0
+                sol = solve(prob, alg)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == 1.0
+                @test min_arg[] > 0
+
+                accurate = solve(prob, alg; abstol = 1.0e-12, reltol = 1.0e-10)
+                @test accurate.retcode == ReturnCode.Success
+                # For y = -log(x), Ei(y(1)) - Ei(y(0)) = 300.
+                @test accurate.u[end][1] + 0.5 ≈ 0.0004723976402244251 atol = 1.0e-7
+            end
+        end
+    end
+
     @testset "Backward integration" begin
         function f_back!(du, u, p, t)
             du[1] = -u[1]
