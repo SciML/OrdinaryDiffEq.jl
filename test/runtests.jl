@@ -332,7 +332,12 @@ end
             core = () -> nothing,
             groups = Dict(
                 "InterfaceI" => interface_i,
-                "InterfaceII" => interface_ii,
+                "InterfaceII" => function ()
+                    interface_ii()
+                    interface_iii()
+                    interface_iv()
+                    return interface_v()
+                end,
                 "InterfaceIII" => interface_iii,
                 "InterfaceIV" => interface_iv,
                 "InterfaceV" => interface_v,
@@ -360,7 +365,7 @@ end
             # Downstream, AD, and ODEInterfaceRegression — none of which the old
             # `All` branch ran.
             all = [
-                "InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV",
+                "InterfaceI", "InterfaceII",
                 "Integrators_I", "Integrators_II",
                 "Regression_I", "Regression_II",
             ],
@@ -368,9 +373,10 @@ end
             # groups, reproducing the old `GROUP == "Interface"` /
             # `"Integrators"` / `"Regression"` branches.
             umbrellas = Dict(
-                "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
+                "Interface" => ["InterfaceI", "InterfaceII"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
+                "AlgConvergence" => ["AlgConvergence_I", "AlgConvergence_III"],
                 "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.

@@ -348,7 +348,7 @@ function build_null_integrator(
     )
     sol = solve(prob, args...; kwargs...)
     # The DAE initialization in `build_null_solution` may change the parameter
-    # object `prob.p` via `@set!`, hence use the "new" prob instead of the "old" one.
+    # object `prob.p` via `@reset`, hence use the "new" prob instead of the "old" one.
     prob = sol.prob
     return NullODEIntegrator{
         isinplace(prob), typeof(prob), eltype(prob.tspan), typeof(sol),
@@ -384,7 +384,7 @@ function hack_null_solution_init(prob)
         nlsol = solve(initializeprob)
         success = SciMLBase.successful_retcode(nlsol)
         if prob.f.initialization_data.initializeprobpmap !== nothing
-            @set! prob.p = prob.f.initializeprobpmap(prob, nlsol)
+            @reset prob.p = prob.f.initializeprobpmap(prob, nlsol)
         end
     else
         success = true
@@ -941,7 +941,7 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_ca
     f_promote, p_promote = promote_f(
         prob.f, Val(SciMLBase.specialization(prob.f)), u0_promote, p,
         tspan_promote[1], Val(_uses_forwarddiff(alg)),
-        _forwarddiff_chunksize(alg)
+        _forwarddiff_chunksize(alg); du0 = du0_promote
     )
     if isconcreteu0(prob, tspan[1], kwargs) && typeof(u0_promote) === typeof(prob.u0) &&
             isconcretedu0(prob, tspan[1], kwargs) && typeof(du0_promote) === typeof(prob.du0) &&
@@ -1133,8 +1133,11 @@ function _replace_dae_residual(f::DAEFunction{iip, specialize}, residual) where 
         f.initialization_data,
         f.nlstep_data
     )
-    replaced = SciMLBase.widen_bounded_type_params(replaced)
-    return _widen_type_parameter(replaced, Val(:ID))
+    if specialize === SciMLBase.AutoDespecialize
+        return _widen_type_parameter(SciMLBase.widen_bounded_type_params(replaced), Val(:ID))
+    end
+    # A concrete Nothing for absent metadata keeps DAEProblem's remake inferable.
+    return replaced.nlstep_data === nothing ? replaced : SciMLBase.widen_bounded_type_params(replaced)
 end
 
 _promote_parameters(::Val{SciMLBase.AutoDespecialize}, p) =
@@ -1152,12 +1155,28 @@ function _promote_jac_prototype(f, uElType, despecialize)
     return f
 end
 
+function _dae_wrap_path(f, specialize, u0, du0, t)
+    return f isa DAEFunction && isinplace(f) &&
+        (
+        specialize === SciMLBase.AutoSpecialize ||
+            specialize === SciMLBase.AutoDespecialize ||
+            specialize === AutoDePSpecialize ||
+            specialize === SciMLBase.FunctionWrapperSpecialize
+    ) &&
+        !(f.f isa AbstractSciMLOperator) && !_is_concretized(f) &&
+        # DAE solver work arrays may use either the state or derivative prototype.
+        typeof(du0) === typeof(u0) && !(u0 isa SubArray) &&
+        eltype(u0) !== Any &&
+        RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
+        one(t) === oneunit(t)
+end
+
 # Full path for algorithms that use ForwardDiff internally (e.g. Rosenbrock).
 # These algorithms precompile AFTER the ForwardDiff extension loads, so
 # backedges to hasdualpromote/wrapfun_iip don't cause invalidation issues.
 function promote_f(
         f::F, ::Val{specialize}, u0, p, t, ::Val{true},
-        ::Val{CS} = Val(1), noise_rate_prototype = nothing
+        ::Val{CS} = Val(1), noise_rate_prototype = nothing; du0 = u0
     ) where {F, specialize, CS}
     despecialize = specialize === SciMLBase.AutoDespecialize
     p_out = _promote_parameters(Val(specialize), p)
@@ -1168,15 +1187,9 @@ function promote_f(
     # represented by the fixed dual signatures installed below.
     f isa SDEFunction && return (f, p_out)
 
-    dae_wrap_path = despecialize && f isa DAEFunction && isinplace(f) &&
-        !(f.f isa AbstractSciMLOperator) &&
-        !(f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper) &&
-        !(u0 isa SubArray) && eltype(u0) !== Any &&
-        RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
-        one(t) === oneunit(t) && hasdualpromote(u0, t)
-    if dae_wrap_path
-        residual = ParameterDespecializationWrapper(f.f)
-        wrapped = wrapfun_dae_iip(residual, (u0, u0, u0, p_out, t), Val(CS))
+    if _dae_wrap_path(f, specialize, u0, du0, t) && hasdualpromote(u0, t)
+        residual = despecialize ? ParameterDespecializationWrapper(f.f) : f.f
+        wrapped = wrapfun_dae_iip(residual, (u0, du0, u0, p_out, t), Val(CS))
         return (_replace_dae_residual(f, wrapped), p_out)
     end
 
@@ -1319,7 +1332,7 @@ end
 # Uses a simple single-signature FunctionWrapper instead.
 function promote_f(
         f::F, ::Val{specialize}, u0, p, t, ::Val{false},
-        ::Val{CS} = Val(1), noise_rate_prototype = nothing
+        ::Val{CS} = Val(1), noise_rate_prototype = nothing; du0 = u0
     ) where {F, specialize, CS}
     despecialize = specialize === SciMLBase.AutoDespecialize
     p_out = _promote_parameters(Val(specialize), p)
@@ -1327,15 +1340,9 @@ function promote_f(
     f = _promote_jac_prototype(f, uElType, despecialize)
     despecialize && !_is_concretized(f) && (f = _despecialize_auxiliary_functions(f))
 
-    dae_wrap_path = despecialize && f isa DAEFunction && isinplace(f) &&
-        !(f.f isa AbstractSciMLOperator) &&
-        !(f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper) &&
-        !(u0 isa SubArray) && eltype(u0) !== Any &&
-        RecursiveArrayTools.recursive_unitless_eltype(u0) === eltype(u0) &&
-        one(t) === oneunit(t)
-    if dae_wrap_path
-        residual = ParameterDespecializationWrapper(f.f)
-        wrapped = wrapfun_dae_iip(residual, (u0, u0, u0, p_out, t))
+    if _dae_wrap_path(f, specialize, u0, du0, t)
+        residual = despecialize ? ParameterDespecializationWrapper(f.f) : f.f
+        wrapped = wrapfun_dae_iip(residual, (u0, du0, u0, p_out, t))
         return (_replace_dae_residual(f, wrapped), p_out)
     end
 
