@@ -1022,7 +1022,13 @@ function build_nlsolver(
                 nothing
             end
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
-            linsolver = _newton_lhl(default_krylov_warm_start(alg.linsolve))
+            # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
+            matrix_free_dae = isdae && J isa AbstractSciMLOperator
+            # LinearSolve judges a warm start by the unpreconditioned residual, where a large
+            # row of a DAE hides that the guess spoils a small one, so that solve starts cold.
+            linsolver = _newton_lhl(
+                matrix_free_dae ? alg.linsolve : default_krylov_warm_start(alg.linsolve)
+            )
             precs = if isnothing(linsolver)
                 Pl = LinearSolve.InvPreconditioner(_WeightPreconditioner(_vec(weight)))
                 Pr = _WeightPreconditioner(_vec(weight))
@@ -1030,8 +1036,6 @@ function build_nlsolver(
             else
                 (;)
             end
-            # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
-            matrix_free_dae = isdae && J isa AbstractSciMLOperator
             linsolve = init(
                 linprob, wrapprecs(linsolver, W, weight);
                 precs...,

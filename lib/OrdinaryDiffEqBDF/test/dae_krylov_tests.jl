@@ -367,6 +367,39 @@ end
     end
 end
 
+# One implicit Euler step of 1 from zero, without `precs`.
+@testset "Default row scaling of a matrix-free DAE solve" begin
+    function onestep(F!, linsolve)
+        prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 1.0); differential_vars = [false, false])
+        return solve(
+            prob, DImplicitEuler(; linsolve); dt = 1.0, adaptive = false, abstol = 1.0e-6,
+            initializealg = SciMLBase.NoInit()
+        )
+    end
+    # Krylov.jl multiplies by the preconditioners with `ldiv = false`. With `ldiv = true` a
+    # warm-started GMRES broke down in the second Newton iteration.
+    F! = (r, du, u, p, t) -> (r[1] = 1.0e16 * (u[1] - 1.0e-14 * t); r[2] = u[2] - t; nothing)
+    for ldiv in (true, false), krylov in (KrylovJL_GMRES, KrylovJL_FGMRES, KrylovJL_BICGSTAB)
+        sol = onestep(F!, krylov(; ldiv))
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ [1.0e-14, 1.0] rtol = 1.0e-6
+        @test sol.u[end][1] ≈ 1.0e-14 rtol = 1.0e-6
+    end
+    # The first row is orthogonal, exactly or to rounding, to one of the vectors that
+    # `DAERowPrecs` estimates the row sizes with.
+    probes = ([1 + cos(1.0), cos(4.0) - 1], [1 + sin(1.0), 1 + sin(8.0)])
+    for (a, b) in probes, δ in (0, 1.0e-15, 1.0e-12), c in (0, 1)
+        F! = (r, du, u, p, t) -> begin
+            r[1] = b * (1 + δ) * u[1] - a * u[2] - 10t
+            r[2] = u[2] - c * t
+            nothing
+        end
+        sol = onestep(F!, KrylovJL_GMRES())
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ [(10 + a * c) / (b * (1 + δ)), c] rtol = 1.0e-6
+    end
+end
+
 # With automatic step selection no step size exists when the linear solver is built; `cj = 1`
 # there made this Newton matrix `cj - 1` zero and the factorization threw.
 @testset "Matrix-free DAE precs with an automatic first step" begin

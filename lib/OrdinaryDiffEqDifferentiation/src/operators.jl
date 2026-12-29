@@ -351,39 +351,55 @@ const DAEJVPCache = JVPCache{<:Any, <:DAEPushforward}
 has_dae_stage(W::DAEJVPCache) = !iszero(W.jvp_op.cj[])
 
 """
-    DAERowPrecs(weight)
+    DAERowPrecs(weight; ldiv = true)
 
 The default `precs` of a matrix-free DAE Newton solve: `Pr` scales the columns by the error
 weights, as on the ODE path, and `Pl` scales each row of the result to order one. A residual
 norm sees the rows of `F` only at the scale of the largest, so without `Pl` a small row is
-left unsolved while the solve reports convergence. The size of row `i` is estimated as
-`|(W (ξ ./ weight))ᵢ|`, one product with `W`, for a fixed `ξ` with `1 ≤ |ξⱼ| ≤ 2`. The weights
-are divided by the smallest one, which keeps the products clear of underflow.
+left unsolved while the solve reports convergence. The size of row `i` is estimated as the
+larger `|(W (ξ ./ weight))ᵢ|` of two fixed `ξ` with `1 ≤ |ξⱼ| ≤ 2`, since a row can cancel
+against one of them. The weights are divided by the smallest one, which keeps the products
+clear of underflow. With `ldiv = false`, where Krylov.jl multiplies by the preconditioners,
+they are the reciprocals.
 """
 struct DAERowPrecs{V, W}
     weight::W
     colscale::V
     rowscale::V
-    probe::V
+    probes::NTuple{2, V}
     tangent::V
+    product::V
+    ldiv::Bool
 end
 
-function DAERowPrecs(weight)
+function DAERowPrecs(weight; ldiv = true)
     # Irregular in `j`: a constant or linear probe is annihilated by difference stencils.
-    ξ = map(j -> (c = cos(abs2(float(j))); c + copysign(one(c), c)), 1:length(weight))
-    probe = copyto!(similar(weight), ξ)
-    return DAERowPrecs(weight, similar(weight), similar(weight), probe, similar(weight))
+    probes = map((j -> cos(float(j)^2), j -> sin(float(j)^3))) do f
+        ξ = map(j -> (c = f(j); c + copysign(one(c), c)), 1:length(weight))
+        copyto!(similar(weight), ξ)
+    end
+    return DAERowPrecs(
+        weight, similar(weight), similar(weight), probes, similar(weight), similar(weight), ldiv
+    )
 end
 
 function (P::DAERowPrecs)(W, p)
-    (; weight, colscale, rowscale, probe, tangent) = P
+    (; weight, colscale, rowscale, probes, tangent, product) = P
     T = real(eltype(rowscale))
     if has_dae_stage(W)
         colscale .= weight ./ minimum(real, weight)
-        tangent .= probe ./ colscale
-        LinearAlgebra.mul!(rowscale, W, tangent)
+        fill!(rowscale, zero(T))
+        for probe in probes
+            tangent .= probe ./ colscale
+            LinearAlgebra.mul!(product, W, tangent)
+            @. rowscale = max(abs(rowscale), abs(product))
+        end
         # An overflowed row must fail the solve: dividing by `Inf` would hide it.
         @. rowscale = ifelse(isfinite(rowscale), max(abs(rowscale), floatmin(T)), T(NaN))
+        if !P.ldiv
+            rowscale .= inv.(rowscale)
+            colscale .= inv.(colscale)
+        end
     else
         fill!(colscale, one(T))
         fill!(rowscale, one(T))
@@ -420,13 +436,17 @@ LinearSolve._isidentity_struct(D::DeferredPreconditioner) = LinearSolve._isident
 
 function wrapprecs(linsolver, W::DAEJVPCache, weight)
     hasproperty(linsolver, :precs) || return linsolver
-    precs = isnothing(linsolver.precs) ? DAERowPrecs(_vec(weight)) :
+    precs = if isnothing(linsolver.precs)
+        ldiv = !(linsolver isa LinearSolve.KrylovJL) || get(linsolver.kwargs, :ldiv, true)
+        DAERowPrecs(_vec(weight); ldiv)
+    else
         DeferredPrecs(linsolver.precs)
+    end
     # `remake` drops the positional arguments an `IterativeSolversJL` carries.
     return ConstructionBase.setproperties(linsolver, (; precs))
 end
 
-# The row scales follow the current iterate: one product per solve, where scales kept from an
+# The row scales follow the current iterate: two products per solve, where scales kept from an
 # earlier step could hide a row that has shrunk against the others since.
 function refresh_row_precs!(linsolve, ::DAEJVPCache)
     alg = linsolve.alg

@@ -59,10 +59,11 @@ cannot differentiate complex numbers); use the assembled matrix with
 
 Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
 on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
-matrix, taken with one extra Jacobian-vector product per linear solve. The rows of `F` can
+matrix, taken with two extra Jacobian-vector products per linear solve. The rows of `F` can
 therefore be in different units: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14`
 and `1e-16`. A `precs` you supply replaces both and is first called at the first Newton
-iterate of the first step, so it always sees the matrix of an actual stage. A linear solve that
+iterate of the first step, so it always sees the matrix of an actual stage. These solves start
+from zero unless you set the `warm_start` of the `linsolve`. A linear solve that
 does not converge, or a zero correction for a nonzero residual, rejects the step.
 
 The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
@@ -81,8 +82,9 @@ and can break down on Robertson's DAE, throwing during its iteration.
 
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
-as `ldiv = false`, `M` or `atol`, are passed through and can return a wrong `Success`, as
-`ldiv = false` and `atol` also do on the ODE Krylov path.
+as `M` or `atol`, are passed through and can return a wrong `Success`, as `atol` also does on
+the ODE Krylov path. With `ldiv = false` Krylov.jl multiplies by the preconditioners, so a
+`precs` you supply has to return their inverses.
 
 ## Optional FBDF time filtering
 
