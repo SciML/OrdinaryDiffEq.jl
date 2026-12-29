@@ -207,7 +207,6 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     config = jacobian_preparation(cached_config, backend, J, f, x, fx)
     dense = ADTypes.dense_ad(alg_autodiff(alg))
 
-    num_of_chunks = 0
     if dense isa AutoForwardDiff
         if alg_autodiff(alg) isa AutoSparse
             integrator.stats.nf += maximum(ncolors(config))
@@ -250,8 +249,8 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
         return shrunk_jacobian!(
-            get_chunksize(alg), get_chunksize(config.config), integrator, wrapped,
-            fx, J, backend, x, num_of_chunks
+            get_chunksize(alg), get_chunksize(config.config), wrapped, fx, J, backend, x,
+            integrator.iter
         )
     end
     result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
@@ -261,26 +260,21 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     return result
 end
 
-# The chunk is only known from types when it is set explicitly; then the width is chosen
-# by a flat selector with literal widths, which `juliac --trim` can follow.
-function shrunk_jacobian!(
-        ::Val{A}, ::Val{C}, integrator, f, fx, J, backend, x, num_of_chunks
-    ) where {A, C}
-    if A isa Integer && A > 0
-        # At most 12 widths (ForwardDiff's default chunk limit) are compiled; larger
-        # states take several sweeps at width 12.
-        width = min(length(x), C, 12)
-        integrator.stats.nf += cld(length(x), width) - num_of_chunks
-        return selected_width_jacobian!(f, fx, J, backend, x, integrator.iter, Val(min(C, 12)))
+# An explicit chunk of at most 12 (ForwardDiff's default chunk limit, which keeps the
+# number of compiled widths small) selects the width `length(x) < C` from types, which
+# `juliac --trim` can follow. Larger or default chunks keep the run-time width.
+function shrunk_jacobian!(::Val{A}, ::Val{C}, f, fx, J, backend, x, iter) where {A, C}
+    if A isa Integer && 0 < A <= 12
+        return selected_width_jacobian!(f, fx, J, backend, x, iter, Val(C))
     end
     smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
     resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
-    return evaluate_jacobian!(f, fx, J, resized, smaller, x, integrator.iter)
+    return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
 end
 
-@generated function selected_width_jacobian!(f, fx, J, backend, x, iter, ::Val{M}) where {M}
-    ex = :(width_jacobian!(f, fx, J, backend, x, iter, Val($M)))
-    for k in (M - 1):-1:1
+@generated function selected_width_jacobian!(f, fx, J, backend, x, iter, ::Val{C}) where {C}
+    ex = :(width_jacobian!(f, fx, J, backend, x, iter, Val($(max(C - 1, 1)))))
+    for k in (C - 2):-1:1
         ex = :(length(x) == $k ? width_jacobian!(f, fx, J, backend, x, iter, Val($k)) : $ex)
     end
     return ex
