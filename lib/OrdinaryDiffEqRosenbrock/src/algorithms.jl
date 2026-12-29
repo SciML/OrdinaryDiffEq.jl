@@ -94,7 +94,7 @@ for (Alg, desc, refs, is_W) in [
         ),
         (
             :Rodas5Pr,
-            "Variant of Rodas5P with additional residual control.",
+            "Variant of Rodas5P that also checks the residual of its interpolant at the step midpoint during adaptive solves with `calck = true`.\nFor endpoint-only output, pass `calck = true` with `dense = false, save_everystep = false` to keep this check.",
             "- Steinebach G. Rosenbrock methods within OrdinaryDiffEq.jl - Overview, recent developments and applications -\n  Preprint 2024. Proceedings of the JuliaCon Conferences.\n  https://proceedings.juliacon.org/papers/eb04326e1de8fa819a3595b376508a40",
             false,
         ),
