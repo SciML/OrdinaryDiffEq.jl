@@ -190,6 +190,97 @@ let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     end
 end
 
+@testset "RKV76IIa interpolation stages" begin
+    @testset "Accepted stages" begin
+        decay(u, p, t) = -u
+        decay!(du, u, p, t) = (du .= -u; nothing)
+        alg = RKV76IIa(lazy = false)
+        for (f, u0) in ((decay, 1.0), (decay!, [1.0]))
+            prob = ODEProblem(f, u0, (0.0, 2.0))
+            sol = solve(
+                prob, alg; dt = 2.0, abstol = 1.0e-10, reltol = 1.0e-10,
+                controller = OrdinaryDiffEqCore.PIDController(0.7, -0.4, 0.0)
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.nreject > 0
+            @test sol.stats.naccept > 0
+            for (lo, hi) in zip(sol.t, @view sol.t[2:end])
+                t = (lo + hi) / 2
+                @test first(sol(t)) ≈ exp(-t) atol = 1.0e-9 rtol = 0
+            end
+
+            sol = solve(
+                remake(prob; tspan = (0.0, 0.5)), alg;
+                dt = 0.5, dtmin = 0.5, force_dtmin = true, abstol = 1.0e-16, reltol = 1.0e-16
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.naccept == 1
+            @test first(sol(0.25)) ≈ exp(-0.25) atol = 1.0e-9 rtol = 0
+        end
+    end
+
+    @testset "Selected components" begin
+        coupled(u, p, t) = [u[2], 0.0]
+        coupled!(du, u, p, t) = (du[1] = u[2]; du[2] = 0.0; nothing)
+        cb = ContinuousCallback((u, t, integrator) -> t - 0.15, _ -> nothing)
+        for f in (coupled, coupled!), idxs in (1, [1]),
+                alg in (RKV76IIa(), OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), RKV76IIa()), _ -> 2)),
+                callback in (nothing, cb)
+            prob = ODEProblem(f, [1.0, 2.0], (0.0, 0.5))
+            sol = solve(
+                prob, alg; dt = 0.25, adaptive = false, dense = true,
+                save_idxs = idxs, callback
+            )
+            @test sol(0.125) ≈ (idxs isa Int ? 1.25 : [1.25]) atol = 1.0e-13
+            @test sol(0.125, Val{1}) ≈ (idxs isa Int ? 2.0 : [2.0]) atol = 1.0e-13
+        end
+    end
+
+    @testset "History across resize" begin
+        unit_rate!(du, u, p, t) = (du .= 1; nothing)
+        function grow!(integrator)
+            resize!(integrator, 2)
+            integrator.u[2] = integrator.u[1] + 1
+            return nothing
+        end
+        cb = DiscreteCallback((u, t, integrator) -> t == 0.5, grow!)
+        prob = ODEProblem(unit_rate!, [0.0], (0.0, 1.0))
+        for alg in (
+                RKV76IIa(), RKV76IIa(lazy = false),
+                OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), RKV76IIa()), _ -> 2),
+            )
+            sol = solve(prob, alg; dt = 0.25, adaptive = false, callback = cb)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol(0.125) ≈ [0.125] atol = 1.0e-13
+            @test sol(0.625) ≈ [0.625, 1.625] atol = 1.0e-13
+        end
+    end
+
+    @testset "Interleaved lazy intervals" begin
+        interleave = Ref(false)
+        function decay!(du, u, p, t)
+            du .= -u
+            interleave[] && yield()
+            return nothing
+        end
+        prob = ODEProblem(decay!, [1.0], (0.0, 0.5))
+        serial = solve(prob, RKV76IIa(); dt = 0.25, adaptive = false)
+        ts = (0.125, 0.375)
+        expected = map(serial, ts)
+        sol = solve(prob, RKV76IIa(); dt = 0.25, adaptive = false)
+        interleave[] = true
+        first_query, second_query = @sync begin
+            first_query = @async sol(ts[1])
+            second_query = @async sol(ts[2])
+            (first_query, second_query)
+        end
+        interleave[] = false
+        @test fetch(first_query) == expected[1]
+        @test fetch(second_query) == expected[2]
+        @test map(sol, ts) == expected
+    end
+end
+
 # -------------------------------------------------------------
 ### Backward solve lazy interpolation dt sign regression test
 # Tests that lazy interpolation during a backward solve produces correct results.

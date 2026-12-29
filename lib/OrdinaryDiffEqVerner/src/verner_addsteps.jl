@@ -1396,8 +1396,11 @@ end
         copyat_or_push!(k, 9, k9)
         copyat_or_push!(k, 10, k10)
     end
-    if (allow_calc_end && length(k) < 16) || force_calc_end
-        (; tmp, rtmp, thread, interp) = cache
+    # A truncated step must rebuild extra stages if they are kept for saving.
+    if (allow_calc_end && length(k) < 16) || force_calc_end || (always_calc_begin && length(k) == 16)
+        (; thread, interp) = cache
+        tmp = zero(uprev)
+        rtmp = zero(k[1])
         for i in 11:16
             rkv76iia_extra_state!(tmp, i, k, uprev, dt, interp.a, thread)
             f(rtmp, tmp, p, t + interp.c[i] * dt)
@@ -1432,7 +1435,7 @@ end
         copyat_or_push!(k, 9, f(uprev + dt * (a91 * k[1] + a92 * k[2] + a93 * k[3] + a94 * k[4] + a95 * k[5] + a96 * k[6] + a97 * k[7] + a98 * k[8]), p, t + c9 * dt))
         copyat_or_push!(k, 10, f(uprev + dt * (a101 * k[1] + a102 * k[2] + a103 * k[3] + a104 * k[4] + a105 * k[5] + a106 * k[6] + a107 * k[7] + a108 * k[8] + a109 * k[9]), p, t + c10 * dt))
     end
-    if (allow_calc_end && length(k) < 16) || force_calc_end
+    if (allow_calc_end && length(k) < 16) || force_calc_end || (always_calc_begin && length(k) == 16)
         (; interp) = cache
         for i in 11:16
             copyat_or_push!(

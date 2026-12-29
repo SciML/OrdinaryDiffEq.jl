@@ -321,7 +321,6 @@ end
     k10::rateType
     utilde::uType
     tmp::uType
-    rtmp::rateType
     atmp::uNoUnitsType
     tab::TabType
     interp::InterpType
@@ -356,9 +355,8 @@ function alg_cache(
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return RKV76IIaCache(
-        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp, tab,
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, atmp, tab,
         interp, alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
@@ -383,7 +381,7 @@ end
 # The dense output reads `interp`, which the generic `strip_cache` drops.
 function OrdinaryDiffEqCore.strip_cache(cache::RKV76IIaCache)
     return RKV76IIaCache(
-        ntuple(_ -> nothing, 16)..., cache.tab, cache.interp, ntuple(_ -> nothing, 4)...
+        ntuple(_ -> nothing, 15)..., cache.tab, cache.interp, ntuple(_ -> nothing, 4)...
     )
 end
 function OrdinaryDiffEqCore.strip_cache(cache::RKV76IIaConstantCache)

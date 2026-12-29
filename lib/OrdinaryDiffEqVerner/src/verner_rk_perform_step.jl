@@ -1596,11 +1596,16 @@ end
     return nothing
 end
 
+function rkv76iia_stage_count(integrator, cache)
+    # Saving selected components requires the extra stages while the full state is available.
+    return !_unwrap_val(cache.lazy) ||
+        (integrator.opts.dense && integrator.opts.save_idxs !== nothing) ? 16 : 10
+end
+
 function initialize!(integrator, cache::RKV76IIaConstantCache)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    alg = unwrap_alg(integrator, false)
-    _unwrap_val(cache.lazy) ? (integrator.kshortsize = 10) : (integrator.kshortsize = 16)
+    integrator.kshortsize = rkv76iia_stage_count(integrator, cache)
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
 
     # Avoid undefined entries if k is an array of arrays
@@ -1662,18 +1667,14 @@ end
     integrator.k[10] = k10
 
     integrator.u = u
+    return nothing
+end
 
-    if !_unwrap_val(cache.lazy) && (
-            integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
-        )
-        (; interp) = cache
-        k = integrator.k
-        for i in 11:16
-            k[i] = f(rkv76iia_extra_state(i, k, uprev, dt, interp.a), p, t + interp.c[i] * dt)
-        end
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
-    end
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::RKV76IIaConstantCache)
+    integrator.kshortsize == 16 || return nothing
+    (; k, t, uprev, u, dt, f, p) = integrator
+    _ode_addsteps!(k, t, uprev, u, dt, f, p, cache, false, true, true)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     return nothing
 end
 
@@ -1682,17 +1683,15 @@ function resize_non_user_cache!(
     )
     active = integrator.cache isa OrdinaryDiffEqCore.CompositeCache ?
         integrator.cache.caches[integrator.cache.current] : integrator.cache
-    # Eager interpolation stages live only in integrator.k, which belongs to the active member.
-    (active === cache && !_unwrap_val(cache.lazy)) || return nothing
-    for j in 11:16
+    active === cache || return nothing
+    for j in 11:integrator.kshortsize
         resize!(integrator.k[j], i)
     end
     return nothing
 end
 
 function initialize!(integrator, cache::RKV76IIaCache)
-    alg = unwrap_alg(integrator, false)
-    _unwrap_val(cache.lazy) ? (integrator.kshortsize = 10) : (integrator.kshortsize = 16)
+    integrator.kshortsize = rkv76iia_stage_count(integrator, cache)
     (; k) = integrator
     resize!(k, integrator.kshortsize)
     k[1] = cache.k1
@@ -1705,10 +1704,8 @@ function initialize!(integrator, cache::RKV76IIaCache)
     k[8] = cache.k8
     k[9] = cache.k9
     k[10] = cache.k10
-    if !_unwrap_val(cache.lazy)
-        for i in 11:16
-            k[i] = similar(cache.k1)
-        end
+    for i in 11:integrator.kshortsize
+        k[i] = zero(cache.k1)
     end
     return
 end
@@ -1761,17 +1758,17 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    if !_unwrap_val(cache.lazy) && (
-            integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
-        )
-        (; interp) = cache
-        k = integrator.k
-        for i in 11:16
-            rkv76iia_extra_state!(tmp, i, k, uprev, dt, interp.a, thread)
-            f(k[i], tmp, p, t + interp.c[i] * dt)
-        end
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
+    return nothing
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::RKV76IIaCache)
+    integrator.kshortsize == 16 || return nothing
+    (; k, t, uprev, dt, f, p) = integrator
+    (; tmp, thread, interp) = cache
+    for i in 11:16
+        rkv76iia_extra_state!(tmp, i, k, uprev, dt, interp.a, thread)
+        f(k[i], tmp, p, t + interp.c[i] * dt)
     end
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     return nothing
 end
