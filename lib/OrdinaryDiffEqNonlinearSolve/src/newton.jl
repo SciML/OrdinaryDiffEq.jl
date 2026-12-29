@@ -71,26 +71,6 @@ function initialize!(
         integrator.stats.nsolve += cache.cache.stats.nsolve
     end
 
-    if cache.W !== nothing
-        dtgamma = method === DIRK ? γ * dt : γ * dt / α
-        W_γdt = cache.W_γdt
-        first_call = iszero(W_γdt)
-        # Same `do_newJW` split as the in-place `initialize!` below: a fresh `J` only on
-        # first use, failure, retry, or non-adaptive integration; a `γΔt` drift or an
-        # error-test rejection only reassembles `W` from the stored `J`.
-        new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
-            nlsolver.status === TryAgain || !integrator.opts.adaptive
-        new_w = new_jac || nlsolver.refactorize_W ||
-            abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
-            (errorfail(integrator) && !(W_γdt ≈ dtgamma))
-        if new_w
-            _update_nlsolvealg_W_oop!(cache, integrator, dtgamma, new_jac)
-            cache.new_W = true
-        else
-            cache.new_W = false
-        end
-    end
-
     if cache.cache isa NonlinearSolveNoInitCache
         return nothing
     end
@@ -131,7 +111,7 @@ function initialize!(
     # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
     # the residual, so neither the copies below nor the `+1` apply: nothing is counted and
     # nothing is invented. `njacs`/`nw` for the reused `W` are still recorded by
-    # `_update_nlsolvealg_W!` — that assembly is the integrator's own work.
+    # `update_W!` — that assembly is the integrator's own work.
     if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
         # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
         # inner cache's counters, so that evaluation is never visible in
@@ -139,7 +119,7 @@ function initialize!(
         integrator.stats.nf += cache.cache.stats.nf + 1
         # Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, which copies the
         # `W` assembled here rather than evaluating anything, so its `njacs` counts copies
-        # (it tracks `nw`, not Jacobian evaluations). `_update_nlsolvealg_W!` counts the
+        # (it tracks `nw`, not Jacobian evaluations). `update_W!` counts the
         # real ones. Without reuse the inner solver owns the Jacobian and its count stands.
         if cache.W === nothing
             integrator.stats.njacs += cache.cache.stats.njacs
@@ -189,42 +169,6 @@ function initialize!(
         end
         SciMLBase.reinit!(cache.cache, nlstep_data.nlprob.u0, p = nlprob_p)
     else
-        if cache.W !== nothing
-            dtgamma = method === DIRK ? γ * dt : γ * dt / α
-            W_γdt = cache.W_γdt
-            first_call = iszero(W_γdt)
-            # Mirror the legacy do_newJW split: a fresh Jacobian is only needed when the
-            # iteration failed or on first use, while a dt/gamma change merely requires
-            # reassembling W = J - M/γdt from the stored J (jacobian2W! is O(nnz), a
-            # Jacobian evaluation is not). Without adaptivity there is no error test to
-            # catch the step a stale Jacobian degrades and no way to pull it back, so
-            # `do_newJW` refuses to freeze `J` there and this must too. `TryAgain` is
-            # `nlsolve!` re-entering to retry a stale-Jacobian divergence, which must get a
-            # fresh `J` — and hence a fresh `J_t` — or it would loop.
-            new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
-                nlsolver.status === TryAgain ||
-                !integrator.opts.adaptive
-            # `oftype`: `new_W_dt_cutoff` defaults to a `Rational`, and comparing a `Float64`
-            # against one goes through the slow mixed-type path on every stage. A split `W`
-            # takes every `γΔt` change, as in `do_newJW`: the update is a scalar write plus
-            # an O(n²) re-shift, so there is nothing to save by tolerating a stale one.
-            #
-            # `errorfail` is `do_newJW`'s: the `dt` cut after a rejected step usually moves
-            # `γΔt` too little to trip the cutoff but far enough to cost the chord iteration
-            # its convergence rate. The `γΔt` inequality stands in for `isfirststage` — later
-            # stages run at the `γΔt` `W` was just assembled at.
-            cutoff = is_split_W(cache.W) ? zero(dtgamma) :
-                oftype(dtgamma, alg.new_W_dt_cutoff)
-            new_w = new_jac || nlsolver.refactorize_W ||
-                abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
-                (errorfail(integrator) && !(W_γdt ≈ dtgamma))
-            if new_w
-                _update_nlsolvealg_W!(cache, integrator, dtgamma, tstep, new_jac)
-                cache.new_W = true
-            else
-                cache.new_W = false
-            end
-        end
         if f isa DAEFunction
             nlp_params = (
                 tmp, ustep, α, tstep, k, invγdt, p,
@@ -241,7 +185,10 @@ function initialize!(
                 # used at build time. Only array sizes change, so the jac's concrete type —
                 # and hence `cache.prob`'s concrete type — is preserved and `init` stays
                 # type-stable.
-                new_f = SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...)
+                f_z = cache.prob.f
+                new_f = SciMLBase.remake(
+                    f_z; reuse_jac_kwargs(cache.W, f_z.jac isa WReuseJac)...
+                )
                 SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
             else
                 SciMLBase.remake(cache.prob; u0 = copy(z), p = nlp_params)
@@ -268,6 +215,7 @@ function initialize!(
                     verbose = integrator.opts.verbose.nonlinear_verbosity,
                     abstol = zero(uT), reltol = zero(uT),
                     termination_condition = _inner_termination(),
+                    linsolve_kwargs = (; reltol = _inner_lintol(uT)),
                     conditioning_kwargs(cache)...
                 )
             end
@@ -285,45 +233,6 @@ function initialize!(
             SciMLBase.reinit!(cache.cache, znew, p = nlp_params)
         end
     end
-    return nothing
-end
-
-function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = true)
-    (; J, W, uf, jac_config, du1) = nlcache
-    (; f, p, uprev, alg) = integrator
-    mass_matrix = f.mass_matrix
-    if W isa AbstractSciMLOperator && !is_split_W(W)
-        # Matrix-free reused W: refresh its state and gamma in place; its own `mul!`
-        # supplies the Jacobian action to the inner (Krylov) solve, so there is no
-        # concrete J to reassemble.
-        update_coefficients!(W, uprev, p, tstep; gamma = dtgamma)
-    else
-        # A split `W` reaches here too: `J` is its own `W.J`, and `jacobian2W!` on a
-        # `WOperator` only writes `gamma`.
-        if new_jac
-            if SciMLBase.has_jac(f)
-                f.jac(J, uprev, p, tstep)
-            elseif uf !== nothing
-                uf.f = nlsolve_f(f, alg)
-                uf.t = tstep
-                if !(p isa SciMLBase.NullParameters)
-                    uf.p = p
-                end
-                jacobian!(J, uf, uprev, du1, integrator, jac_config)
-            end
-            # `calc_J!` is bypassed here, so this is the only place the reused-`W`
-            # path can record a Jacobian evaluation.
-            integrator.stats.njacs += 1
-            # A solver caching a reduction of `J` cannot see an in-place write.
-            mark_jacobian_updated!(W)
-        end
-        jacobian2W!(W, mass_matrix, dtgamma, J)
-    end
-    # No estimator refresh needed: the smoothed estimate reuses the inner solver's own W
-    # factorization, which the inner Newton re-factorizes itself when it refreshes W.
-    nlcache.W_γdt = dtgamma
-    new_jac && (nlcache.J_t = integrator.t)
-    integrator.stats.nw += 1
     return nothing
 end
 
@@ -449,6 +358,256 @@ function inner_solve_failed(nlcache)
         !SciMLBase.successful_retcode(nlcache.retcode)
 end
 
+# Return a retry `reltol` when an iterative linear solve exited on happy breakdown
+# (`Hbis <= btol = eps(T)^(3//4)`) with a usable residual reduction, or `zero(T)` for
+# inconsistent systems, iteration/time limits, or stalled residuals.
+function _krylov_workspace(lincache)
+    hasproperty(lincache, :cacheval) || return nothing
+    alg = lincache.alg
+    cv = lincache.cacheval
+    if alg isa LinearSolve.KrylovJL && nameof(alg.KrylovAlg) === :gmres!
+        return cv
+    elseif alg isa LinearSolve.DefaultLinearSolver &&
+            alg.alg === LinearSolve.DefaultAlgorithmChoice.KrylovJL_GMRES &&
+            hasproperty(cv, :KrylovJL_GMRES)
+        return cv.KrylovJL_GMRES
+    end
+    return nothing
+end
+
+function _inner_nsolve(nlcache)
+    return hasproperty(nlcache, :stats) && hasproperty(nlcache.stats, :nsolve) ?
+        nlcache.stats.nsolve : -1
+end
+
+function _krylov_inconsistent(nlcache, nsolve_before::Int)::Bool
+    nsolve_before >= 0 && _inner_nsolve(nlcache) <= nsolve_before && return false
+    lincache = get_linear_cache(nlcache)
+    lincache === nothing && return false
+    cv = _krylov_workspace(lincache)
+    cv === nothing && return false
+    hasproperty(cv, :stats) || return false
+    st = cv.stats
+    return hasproperty(st, :inconsistent) && st.inconsistent
+end
+
+function _krylov_breakdown_tol(lincache, ::Type{T}) where {T}
+    max_tol = _inner_lintol(T)
+    floor_tol = min(16 * eps(T), max_tol)
+    hasproperty(lincache, :cacheval) || return floor_tol
+    cv = something(_krylov_workspace(lincache), lincache.cacheval)
+    hasproperty(cv, :stats) || return floor_tol
+    st = cv.stats
+    hasproperty(st, :inconsistent) && st.inconsistent && return zero(T)
+    hasproperty(st, :status) && (
+        st.status == "maximum number of iterations exceeded" ||
+            st.status == "time limit exceeded" ||
+            st.status == "user-requested exit"
+    ) && return zero(T)
+    hasproperty(st, :residuals) || return floor_tol
+    rs = st.residuals
+    if length(rs) >= 2 && isfinite(rs[1]) && isfinite(rs[end]) && rs[1] > 0
+        rel = rs[end] / rs[1]
+        if rel < max_tol
+            return max(floor_tol, min(2 * oftype(floor_tol, rel), max_tol))
+        elseif rs[end] <= max_tol && rel <= 2 * eps(T)^(3 // 4)
+            return max(floor_tol, 2 * oftype(floor_tol, rel))
+        end
+        return zero(T)
+    end
+    return floor_tol
+end
+
+function _retry_krylov_breakdown!(nlcache, defer_residual::Bool = defers_residual(nlcache))
+    nlcache.retcode === ReturnCode.InternalLinearSolveFailed || return false
+    lincache = get_linear_cache(nlcache)
+    lincache === nothing && return false
+    NonlinearSolveBase.needs_concrete_A(lincache.alg) && return false
+    T = typeof(real(one(eltype(get_u(nlcache)))))
+    retry_tol = _krylov_breakdown_tol(lincache, T)
+    lincache.reltol < retry_tol || return false
+    set_linear_reltol!(lincache, retry_tol)
+    hasproperty(nlcache, :force_stop) && (nlcache.force_stop = false)
+    hasproperty(nlcache, :retcode) && (nlcache.retcode = ReturnCode.Default)
+    step_inner!(nlcache, false, defer_residual)
+    return true
+end
+
+function _drain_nlsolve_jvp!(integrator, W)
+    if SciMLBase.has_jvp(integrator.f) || SciMLBase.has_jvp(nlsolve_f(integrator))
+        J = jvp_counter(W)
+        if J !== nothing
+            J.njvps = 0
+            J.nbase_evals = 0
+        end
+    else
+        drain_jvp_count!(integrator, unwrap_alg(integrator, true), W)
+    end
+    return nothing
+end
+
+struct _ScaledLinOp{T, S, A} <: AbstractSciMLOperator{T}
+    s::S
+    A::A
+end
+function _ScaledLinOp(s, A)
+    return _ScaledLinOp{promote_type(typeof(s), eltype(A)), typeof(s), typeof(A)}(s, A)
+end
+Base.size(L::_ScaledLinOp) = size(L.A)
+Base.size(L::_ScaledLinOp, d::Integer) = size(L.A, d)
+Base.:*(L::_ScaledLinOp, x::AbstractVecOrMat) = L.s * (L.A * x)
+function LinearAlgebra.mul!(y::AbstractArray, L::_ScaledLinOp, x::AbstractArray)
+    mul!(y, L.A, x)
+    lmul!(L.s, y)
+    return y
+end
+function LinearAlgebra.mul!(
+        y::AbstractArray, L::_ScaledLinOp, x::AbstractArray, α::Number, β::Number
+    )
+    if iszero(β)
+        mul!(y, L.A, x)
+        lmul!(α * L.s, y)
+        return y
+    end
+    return mul!(y, L.A, x, α * L.s, β)
+end
+islinear(::_ScaledLinOp) = true
+isconstant(::_ScaledLinOp) = true
+isconvertible(::_ScaledLinOp) = false
+
+function _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)::Bool
+    perm = nlstep_data.u0perm
+    uprev_sub = @view(integrator.uprev[perm])
+    ustep_sub = @view(ustep[perm])
+    abstol_sub = integrator.opts.abstol isa AbstractArray ?
+        @view(integrator.opts.abstol[perm]) : integrator.opts.abstol
+    reltol_sub = integrator.opts.reltol isa AbstractArray ?
+        @view(integrator.opts.reltol[perm]) : integrator.opts.reltol
+    internalnorm = Ref(integrator.opts.internalnorm)
+    return all(
+        @. isfinite(v) & (
+            abs(
+                calculate_residuals(
+                    v, uprev_sub, ustep_sub, abstol_sub, reltol_sub,
+                    internalnorm, integrator.t
+                )
+            ) <= nlsolver.κ
+        )
+    )
+end
+
+function _krylov_recovery_info(lincache)
+    cv = _krylov_workspace(lincache)
+    cv === nothing && return nothing
+    alg = lincache.alg
+    if alg isa LinearSolve.KrylovJL
+        return (
+            remake(alg; warm_start = LinearSolve.WarmStart.None, precs = nothing),
+            cv, lincache.Pl, lincache.Pr,
+        )
+    end
+    return (
+        LinearSolve.KrylovJL_GMRES(warm_start = LinearSolve.WarmStart.None),
+        cv, lincache.Pl, lincache.Pr,
+    )
+end
+
+# `Krylov.gmres!` compares `|R[i,i]|` and `Hbis` against an unscaled `btol = eps(T)^(3//4)`,
+# so a tiny `W` (large `γΔt` or cancellation) can trigger a spurious `inconsistent` exit
+# before Krylov sees the rest of the spectrum. Verify the unchanged iterate by solving the
+# pivot-scaled system `(inv(|R[1,1]|) * W) Δu = inv(|R[1,1]|) * b` and accepting only when
+# that solve succeeds cleanly (non-inconsistent) with a componentwise negligible step.
+function _krylov_step_within_tol(v, nlsolver, integrator, ustep, nlstep_data)::Bool
+    all(isfinite, v) || return false
+    if nlstep_data === nothing
+        v_shaped = v isa Number || axes(v) == axes(ustep) ? v : _reshape(v, size(ustep))
+        return all(residual_tolerance_mask(nlsolver, integrator, ustep, v_shaped, true))
+    end
+    return _nlstep_subtol_check(v, nlsolver, integrator, ustep, nlstep_data)
+end
+
+function _krylov_tiny_w_roundoff(
+        nlsolver, integrator, ustep, γΔt, nlstep_data = nothing;
+        allow_success::Bool = false
+    )::Bool
+    nlcache = nlsolver.cache.cache
+    (allow_success || nlcache.retcode === ReturnCode.InternalLinearSolveFailed) ||
+        return false
+    lincache = get_linear_cache(nlcache)
+    lincache === nothing && return false
+    info = _krylov_recovery_info(lincache)
+    info === nothing && return false
+    alg, cv, Pl, Pr = info
+    hasproperty(cv, :stats) && hasproperty(cv, :R) || return false
+    st = cv.stats
+    hasproperty(st, :inconsistent) && st.inconsistent || return false
+    isempty(cv.R) && return false
+    b = lincache.b
+    b isa AbstractArray || return false
+    Tb = typeof(real(one(eltype(b))))
+    rmin = Tb(Inf)
+    k = max(1, min(hasproperty(st, :niter) ? st.niter : 1, length(b)))
+    for i in 1:k
+        idx = (i * (i + 1)) ÷ 2
+        idx <= length(cv.R) || break
+        ri = Tb(abs(cv.R[idx]))
+        if isfinite(ri) && ri > zero(Tb) && ri < rmin
+            rmin = ri
+        end
+    end
+    (isfinite(rmin) && rmin > zero(Tb)) || return false
+    s = inv(rmin)
+    (isfinite(s) && s > zero(Tb)) || return false
+    fu = get_fu(nlcache)
+    if nlstep_data === nothing
+        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)) || return false
+    else
+        _nlstep_subtol_check(fu, nlsolver, integrator, ustep, nlstep_data) || return false
+    end
+    b_scaled = s .* b
+    all(isfinite, b_scaled) || return false
+    lp = LinearProblem(_ScaledLinOp(s, lincache.A), b_scaled)
+    rtol = lincache.reltol === nothing ? 16 * eps(Tb) : max(Tb(lincache.reltol), 16 * eps(Tb))
+    linres = solve(
+        lp, alg;
+        Pl, Pr,
+        reltol = rtol, abstol = zero(Tb),
+        verbose = integrator.opts.verbose.linear_verbosity
+    )
+    _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
+    SciMLBase.has_stats(integrator) && (integrator.stats.nsolve += 1)
+    hasproperty(linres, :stats) && hasproperty(linres.stats, :inconsistent) &&
+        linres.stats.inconsistent && return false
+    if !SciMLBase.successful_retcode(linres)
+        linres.retcode === ReturnCode.MaxIters || return false
+        hasproperty(linres, :stats) && hasproperty(linres.stats, :niter) &&
+            linres.stats.niter >= length(b) || return false
+        (Pl === I || Pl isa IdentityOperator) &&
+            (Pr === I || Pr isa IdentityOperator) || return false
+        all(isfinite, linres.u) || return false
+        r = if b isa StaticArray
+            b - lincache.A * linres.u
+        else
+            r_buf = similar(b)
+            mul!(r_buf, lincache.A, linres.u)
+            r_buf .= b .- r_buf
+        end
+        _drain_nlsolve_jvp!(integrator, nlsolver.cache.W)
+        all(isfinite, r) || return false
+        rnorm = norm(r)
+        bnorm = norm(b)
+        (isfinite(rnorm) && isfinite(bnorm) && rnorm < bnorm) || return false
+        err_bound = Tb(rnorm) / rmin
+        isfinite(err_bound) || return false
+        _krylov_step_within_tol(err_bound, nlsolver, integrator, ustep, nlstep_data) ||
+            return false
+    end
+    _krylov_step_within_tol(linres.u, nlsolver, integrator, ustep, nlstep_data) ||
+        return false
+    return !allow_success ||
+        _krylov_step_within_tol(lincache.u, nlsolver, integrator, ustep, nlstep_data)
+end
+
 """
     stage_unsolved(nlcache, γΔt) -> Bool
 
@@ -456,14 +615,14 @@ Whether the residual still says the stage equation is unsolved. `γΔt · fu` ca
 of the iterate `u` it corrects, so `‖γΔt·fu‖ / max(‖u‖, ‖u + γΔt·fu‖)` is the relative residual
 of the stage equation — invariant to the problem's units, and independent of the inner solver's
 own tolerances, which `build_nlsolver` deliberately zeroes. At the cancellation floor of that
-subtraction there is nothing left to solve.
+subtraction there is nothing left to solve. A nonfinite residual is unsolved.
 """
 function stage_unsolved(nlcache, γΔt)
     fu = get_fu(nlcache)
     u = get_u(nlcache)
     resid = abs(γΔt) * maxabs(fu)
     scale = max(maxabs_axpy(γΔt, u, fu), maxabs(u))
-    return resid > roundoff_level(typeof(resid)) * scale
+    return !(isfinite(resid) && resid <= roundoff_level(typeof(resid)) * scale)
 end
 
 # A step that moves the iterate by no more than a handful of ulps, and a residual that small
@@ -486,12 +645,220 @@ function maxabs_axpy(a, x, y)
 end
 maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
 
+@inline function component_at_roundoff(fu, γΔt, radius)
+    resid = γΔt * fu
+    return isfinite(resid) && abs(resid) <= radius
+end
+
+function residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
+    (; uprev, t, opts) = integrator
+    internalnorm = Ref(opts.internalnorm)
+    return @. abs(
+        calculate_residuals(
+            γΔt * fu, uprev, ustep, opts.abstol, opts.reltol, internalnorm, t
+        )
+    ) <= nlsolver.κ
+end
+
 """
-    stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt) -> Bool
+    residual_at_roundoff(nlsolver, integrator, ustep, γΔt) -> Bool
+
+Whether each component of the stage residual, scaled as `γΔt · fu`, is finite and at the
+roundoff level of the corresponding iterate component. A single norm would let a large
+component hide an unsolved small one.
+"""
+function residual_at_roundoff(nlsolver, integrator, ustep, γΔt)
+    nlcache = nlsolver.cache.cache
+    z = get_u(nlcache)
+    fu = get_fu(nlcache)
+    ϵ = roundoff_level(eltype(z))
+    all(@. component_at_roundoff(fu, γΔt, ϵ * abs(z))) || return false
+    return all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
+end
+
+# A DIRK increment may be small relative to the stage state used in the RHS. When the
+# residual exceeds the stage's own roundoff scale, check whether it crosses zero within
+# that scale along the direction of the Newton step already taken.
+function stage_solved_at_roundoff(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, IIP}, integrator, ustep, γΔt
+    ) where {IIP}
+    (; cache, tmp, γ, α, method) = nlsolver
+    (; f, p, dt) = integrator
+    get_nlstep_data(f) === nothing || return false
+    nlcache = cache.cache
+    z = get_u(nlcache)
+    fu = get_fu(nlcache)
+    ϵ = roundoff_level(eltype(z))
+    scale = method === DIRK ? inv(abs(γ)) : one(γ)
+    radius = @. ϵ * max(abs(z), scale * abs(ustep))
+    eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
+    applicable(SciMLBase.get_du, nlcache) || return false
+    all(isfinite, radius) || return false
+    all(isfinite, fu) || return false
+    δ = SciMLBase.get_du(nlcache)
+    δ === nothing && return false
+    is_scalar_host = length(z) == 1 && ArrayInterface.fast_scalar_indexing(z)
+    (; tstep, invγdt) = cache
+    function eval_probe(pt)
+        f_probe = try
+            if IIP
+                out = similar(fu)
+                _compute_rhs!(
+                    tmp, out, similar(cache.ustep), γ, α, tstep, similar(cache.k),
+                    invγdt, method, p, dt, f, pt
+                )
+                out
+            else
+                first(_compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, pt))
+            end
+        catch e
+            e isa InterruptException && rethrow()
+            return nothing
+        end
+        SciMLBase.has_stats(integrator) && (integrator.stats.nf += 1)
+        return f_probe
+    end
+    if iszero(δ)
+        is_scalar_host || return false
+        # On mutable StaticArrays (MVector, SizedVector), NonlinearSolveBase can record
+        # the rounded displacement `u_new - u == 0` in `du`. Probe along the roundoff
+        # box directly and certify a linear root within `radius` from the secant slope.
+        s_mag = 4 * first(radius)
+        (isfinite(s_mag) && s_mag > zero(s_mag)) || return false
+        fu0 = first(fu)
+        step_s = signbit(fu0) ? -s_mag : s_mag
+        trial = @. oftype(z, z + step_s)
+        all(isfinite, trial) || return false
+        s = trial .- z
+        iszero(first(s)) && return false
+        ftrial = eval_probe(trial)
+        (ftrial !== nothing && all(isfinite, ftrial)) || return false
+        ft1 = first(ftrial)
+        (iszero(ft1) || (signbit(fu0) != signbit(ft1))) || return false
+        df1 = abs(ft1 - fu0)
+        (isfinite(df1) && abs(fu0) * abs(first(s)) <= first(radius) * df1) || return false
+        trial2 = @. oftype(z, z + 2 * s)
+        all(isfinite, trial2) || return false
+        s2 = trial2 .- z
+        iszero(first(s2) - first(s)) && return false
+        ftrial2 = eval_probe(trial2)
+        (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+        ft2 = first(ftrial2)
+        return isfinite(ft2) && abs(ft2 - 2 * ft1 + fu0) <= 0.1 * df1
+    end
+    all(@. isfinite(δ) & (abs(δ) <= radius)) || return false
+    unresolved = z isa Number ? !iszero(fu) : .!iszero.(fu)
+    if !is_scalar_host
+        within_tol = residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
+        all(within_tol) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, δ, one(γΔt))) ||
+            return false
+    end
+    z0 = zero(eltype(radius))
+    r_max = if z isa Number
+        iszero(radius) ? z0 : abs(δ) / radius
+    else
+        maximum(@. ifelse(iszero(radius), z0, abs(δ) / radius))
+    end
+    (isfinite(r_max) && r_max > zero(r_max)) || return false
+    # Require a componentwise 2-point directional linearity certificate along the public
+    # Newton step `δ` (where `J * δ = -fu`) so a jump discontinuity or dominant equation
+    # cannot pass an unsolved component as a root crossing.
+    function dir_linear_ok(α_k, ft_k)
+        c_k = one(α_k) - α_k
+        return all(
+            @. !unresolved | (
+                isfinite(ft_k) &
+                    (abs(ft_k - c_k * fu) <= 0.15 * abs(α_k) * abs(fu))
+            )
+        )
+    end
+    α_probe = max(oftype(r_max, 4), 4 * inv(r_max))
+    isfinite(α_probe) || return false
+    trial = nothing
+    s = nothing
+    for _ in 1:4
+        cand = @. oftype(z, z + α_probe * δ)
+        all(isfinite, cand) || return false
+        cand_s = cand .- z
+        moved = z isa Number ? !iszero(cand_s) : any(cand .!= z)
+        if moved
+            trial = cand
+            s = cand_s
+            break
+        end
+        α_probe *= 2
+        isfinite(α_probe) || return false
+    end
+    trial === nothing && return false
+    ftrial = eval_probe(trial)
+    (ftrial !== nothing && all(isfinite, ftrial)) || return false
+    α1 = is_scalar_host ? first(s) / first(δ) : α_probe
+    all(@. !unresolved | iszero(ftrial) | (signbit(fu) != signbit(ftrial))) || return false
+    dir_linear_ok(α1, ftrial) || return false
+    trial2 = @. oftype(z, z + 2 * s)
+    all(isfinite, trial2) || return false
+    s2 = trial2 .- z
+    moved2 = z isa Number ? !iszero(s2 - s) : any(s2 .!= s)
+    moved2 || return false
+    ftrial2 = eval_probe(trial2)
+    (ftrial2 !== nothing && all(isfinite, ftrial2)) || return false
+    α2 = is_scalar_host ? first(s2) / first(δ) : 2 * α1
+    dir_linear_ok(α2, ftrial2) || return false
+    return all(
+        @. !unresolved | (
+            isfinite(ftrial2) & isfinite(ftrial) &
+                (abs(ftrial2 - 2 * ftrial + fu) <= 0.1 * abs(ftrial - fu))
+        )
+    )
+end
+
+"""
+    unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt) -> Bool
+
+Whether an iterate that the last `step!` did not move at all still has to be solved for. The
+residual decides after an unclipped full Newton step (`NewtonDescent`, no `postcondition`, and
+`defers_residual`) if it has the units of the state, and otherwise once the inner solver has
+terminated. One that is still running has
+decided nothing yet: its trial may have been rejected, and no residual bound can rule that out.
+
+An applied Newton step alone is not enough. Its `W` may come from a point where `f` is so much
+steeper that the increment is lost to rounding.
+"""
+function unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
+    cache = nlsolver.cache
+    nlcache = cache.cache
+    # A deferred residual also holds back the termination check.
+    sync_inner_residual!(nlcache)
+    all(iszero, get_fu(nlcache)) && return false
+    # A mass matrix, a `precondition` or the residual form of a DAE scales each equation as the
+    # user likes, and then a small residual does not mean that its component is solved.
+    f = integrator.f
+    state_units = cache.precondition === nothing && !(f isa DAEFunction) && f.mass_matrix === I
+    full_newton = cache.postcondition === nothing && defers_residual(nlcache) &&
+        hasproperty(nlcache.alg, :descent) &&
+        nlcache.alg.descent isa NonlinearSolveBase.NewtonDescent
+    if !(state_units && full_newton) && NonlinearSolveBase.not_terminated(nlcache)
+        return true
+    end
+    state_units || return stage_unsolved(nlcache, γΔt)
+    full_newton && return !stage_solved_at_roundoff(nlsolver, integrator, ustep, γΔt)
+    return !residual_at_roundoff(nlsolver, integrator, ustep, γΔt)
+end
+
+@inline function can_withhold_step(nlsolver)
+    (; alg, cache) = nlsolver
+    return !(takes_stale_jacobian(alg.alg) && cache.postcondition === nothing)
+end
+
+"""
+    stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt) -> Bool
 
 Whether the `step!` just taken produced no usable iterate: it moved the iterate by less than
 floating-point roundoff *and* failed to reduce the residual, while the residual itself says the
 stage equation is not yet solved.
+
+An exactly unmoved iterate is left to [`unmoved_iterate_unsolved`](@ref).
 
 The outer convergence test reads a small displacement as proximity to the root. That inference
 is only sound for a step that solves the Newton system, where the displacement is `W⁻¹F` and so
@@ -505,17 +872,39 @@ to the problem's units, and independent of the inner solver's own tolerances, wh
 `build_nlsolver` deliberately zeroes. Only when it sits at the cancellation floor of that
 subtraction is a motionless iterate genuine convergence rather than a stalled step.
 
-`ndisp` and `nz` are `‖u - u_before‖_∞` and `‖u_before‖_∞`, and `fnorm_prev` is `‖fu‖_∞` as it
-stood before the step.
+`dz` is `u_before - u`; full Newton steps without a postcondition cannot be withheld, so only
+an iterate they left in place is judged.
 """
-function stalled_inner_step(nlcache, ndisp, nz, fnorm_prev, γΔt)
-    ndisp > roundoff_level(typeof(ndisp)) * nz && return false
-    return !residual_dropped(nlcache, fnorm_prev) && stage_unsolved(nlcache, γΔt)
+
+function stalled_inner_step(
+        nlsolver, integrator, ustep, dz, γΔt, prev_dropped::Bool = false
+    )
+    ndisp = maxabs(dz)
+    iszero(ndisp) && return unmoved_iterate_unsolved(nlsolver, integrator, ustep, γΔt)
+    ndisp > roundoff_level(typeof(ndisp)) * maxabs(nlsolver.z) && return false
+    nlcache = nlsolver.cache.cache
+    if !can_withhold_step(nlsolver) && defers_residual(nlcache)
+        # On a polishing step of an undamped Newton solve whose residual already dropped on
+        # the previous iteration (or is already within tolerance), skip the extra deferred `f`.
+        prev_dropped && return false
+        fu_prev = get_fu(nlcache)
+        all(residual_tolerance_mask(nlsolver, integrator, ustep, fu_prev, γΔt)) &&
+            return false
+        return !residual_dropped(nlcache, maxabs(fu_prev)) &&
+            stage_unsolved(nlcache, γΔt)
+    end
+    return !residual_dropped(nlcache, nlsolver.cache.fnorm_prev) && stage_unsolved(nlcache, γΔt)
 end
 
 function residual_dropped(nlcache, fnorm_prev)
     sync_inner_residual!(nlcache)
     return maxabs(get_fu(nlcache)) < fnorm_prev
+end
+
+# The `fnorm_prev` of `stalled_inner_step`. Only an undamped Newton step without a corrector is
+# always applied in full.
+function residual_norm_for_stall(nlsolver)
+    return can_withhold_step(nlsolver) ? maxabs(get_fu(nlsolver.cache.cache)) : nothing
 end
 
 # Scale that carries the inner residual into the units of `z`: the stage equation is
@@ -526,23 +915,67 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
-function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
-    if new_jac
-        nlcache.J = calc_J(integrator, nlcache)
-        nlcache.J_t = integrator.t
+# The out-of-place inner problem reads `W` through a `Ref` captured by its `jac`, so `W` stays
+# an unfactorized matrix here. As in `calc_W`, every new `W` takes a fresh `J`, except under a
+# no-init inner solver: it always runs to its root, so a kept `J` costs it only iterations.
+function _set_oop_W!(W_ref, W_mat)
+    W_old = W_ref[]
+    W_ref[] = W_old isa StaticWOperator ?
+        StaticWOperator(convert(typeof(W_old.W), W_mat)) : W_mat
+    return nothing
+end
+
+function update_W!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false},
+        integrator::SciMLBase.DEIntegrator{<:Any, false}, cache, dtgamma,
+        repeat_step::Bool, newJW = nothing
+    )
+    isnewton(nlsolver) || return nothing
+    nlcache = nlsolver.cache
+    new_jac, new_W = do_newJW(integrator, integrator.alg, nlsolver, repeat_step, newJW)
+    if new_W
+        (; uprev, p, t) = integrator
+        mass_matrix = integrator.f.mass_matrix
+        update_coefficients!(mass_matrix, uprev, p, t)
+        J = if new_jac || !(nlcache.cache isa NonlinearSolveNoInitCache)
+            nlcache.J_t = t
+            # Keep `is_always_new` for NLNewton `(uprev, t)` parity (`always_new = true`
+            # evaluates at stage time); `f` may support only the inner solver's backend.
+            J_new = calc_J(
+                integrator, nlcache, is_always_new(nlsolver), nlcache.autodiff;
+                t = nlcache.tstep
+            )
+            nlcache.cache isa NonlinearSolveNoInitCache && (nlcache.J = J_new)
+            J_new
+        else
+            nlcache.J
+        end
+        W_mat = J - mass_matrix * inv(dtgamma)
+        _set_oop_W!(nlcache.W, W_mat)
+        # `get_W(nlsolver) \ b` may come before the inner solver takes the new `W`. It gets a
+        # copy, because it factorizes in place.
+        nlcache.linsolve === nothing || update_linsolve_W!(nlsolver)
+        set_W_γdt!(nlsolver, dtgamma)
+        integrator.stats.nw += 1
     end
-    nlcache.W[] = nlcache.J - integrator.f.mass_matrix * inv(dtgamma)
-    nlcache.W_γdt = dtgamma
-    integrator.stats.nw += 1
+    set_new_W!(nlsolver, new_W)
     return nothing
 end
 
 ## compute_step!
 
-@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator)
+@muladd function compute_step!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator, γW = nothing
+    )
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, invγdt) = cache
+
+    ustep = if nlsolve_f(integrator) isa DAEFunction
+        get_dae_uprev(integrator, uprev) .+ z
+    else
+        compute_ustep(tmp, γ, z, method)
+    end
 
     nlcache = nlsolver.cache.cache
     if nlcache isa NonlinearSolveNoInitCache
@@ -564,18 +997,23 @@ end
             return convert(eltype(z), Inf)
         end
         active_u = innersol.u
+        dz = z .- active_u
         cache.stalled = false
     else
-        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
+        recompute_jacobian = is_always_new(nlsolver) || (nlsolver.iter == 1 && cache.new_W)
         if inner_solve_failed(nlcache)
             nlcache.retcode === ReturnCode.Singular &&
                 OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             return convert(eltype(z), Inf)
         end
         sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
+        prev_fnorm = cache.fnorm_prev
+        fnorm_cur = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_cur
+        prev_dropped = nlsolver.iter > 1 && fnorm_cur < prev_fnorm
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        set_inner_linear_reltol!(nlcache, integrator)
+        nsolve_before = _inner_nsolve(nlcache)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
         # `step!` can *land* in a terminal state as well as start in one. Checking only on
         # entry defers a failed step to the next call, which never comes: the iterate it
@@ -583,36 +1021,50 @@ end
         # An inner solver can also give up *because* there is nothing left to correct — a
         # line search collapses on a stage that is already solved — so the residual, not the
         # retcode alone, has the say.
-        if inner_solve_failed(nlcache)
+        failed = inner_solve_failed(nlcache)
+        if failed && _retry_krylov_breakdown!(nlcache)
+            failed = inner_solve_failed(nlcache)
+        end
+        krylov_certified = false
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+            _krylov_tiny_w_roundoff(
+                nlsolver, integrator, ustep, γΔt; allow_success = true
+            ) || return convert(eltype(z), Inf)
+            krylov_certified = true
+        end
+        if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(z), Inf)
+                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt)
+                    nlcache.retcode === ReturnCode.Singular &&
+                        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                    return convert(eltype(z), Inf)
+                end
+                krylov_certified = true
             end
         end
         active_u = get_u(nlcache)
-        cache.stalled = stalled_inner_step(
-            nlcache, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
-        )
+        dz = z .- active_u
+        cache.stalled = krylov_certified ? false :
+            stalled_inner_step(nlsolver, integrator, ustep, dz, γΔt, prev_dropped)
     end
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
-    # iteration on, `z .- active_u` below is identically zero however far the inner solver
+    # iteration on, `z .- active_u` above is identically zero however far the inner solver
     # moved, and `_uninformative_step` reads that as "made no progress" until the stage runs
     # out of iterations.
     nlsolver.ztmp = copy(active_u)
 
-    ustep = if nlsolve_f(integrator) isa DAEFunction
-        get_dae_uprev(integrator, uprev) .+ z
-    else
-        compute_ustep(tmp, γ, z, method)
-    end
     atmp = calculate_residuals(
-        z .- active_u, uprev, ustep, opts.abstol, opts.reltol,
+        dz, uprev, ustep, opts.abstol, opts.reltol,
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
+    if !(nlcache isa NonlinearSolveNoInitCache) && !cache.stalled &&
+            iszero(ndz) && !iszero(maxabs(z .- active_u)) &&
+            NonlinearSolveBase.not_terminated(nlcache)
+        cache.stalled = true
+    end
     # NDF and BDF are special because the truncation error is directly
     # proportional to the total displacement.
     if has_special_newton_error(integrator.alg)
@@ -621,7 +1073,9 @@ end
     return ndz
 end
 
-@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator)
+@muladd function compute_step!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, true}, integrator, γW = nothing
+    )
     (; uprev, t, p, dt, opts) = integrator
     (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
     (; tstep, invγdt, atmp, ustep) = cache
@@ -630,6 +1084,8 @@ end
     nlcache = nlsolver.cache.cache
     innersol = nothing
     γΔt = nothing
+    prev_dropped = false
+    krylov_certified = false
     if nlcache isa NonlinearSolveNoInitCache
         # A no-init cache holds no iteration state, so it cannot be driven one `step!` at a
         # time: `solve!` runs the complete inner solve and its returned solution is the only
@@ -648,7 +1104,7 @@ end
         end
         cache.stalled = false
     else
-        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
+        recompute_jacobian = is_always_new(nlsolver) || (nlsolver.iter == 1 && cache.new_W)
         if inner_solve_failed(nlcache)
             nlcache.retcode === ReturnCode.Singular &&
                 OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
@@ -658,10 +1114,17 @@ end
         # evaluation settled after it would overwrite the rescaled residual, and the unscaled
         # residual is the one `step!` will produce again, so it is the like-for-like read.
         sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
+        prev_fnorm = cache.fnorm_prev
+        fnorm_cur = maxabs(get_fu(nlcache))
+        cache.fnorm_prev = fnorm_cur
+        prev_dropped = nlsolver.iter > 1 && fnorm_cur < prev_fnorm
         γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
+        if cache.W isa WOperator
+            update_coefficients!(cache.W, _stage_of_z!(ustep, nlsolver, integrator), p, tstep)
+        end
         rescale_stale_W_rhs!(nlcache, nlsolver, integrator, nlstep_data)
-        set_inner_linear_reltol!(nlcache, integrator)
+        nsolve_before = _inner_nsolve(nlcache)
+        set_inner_linear_reltol!(nlcache, integrator, γΔt)
         # The `nlstep_data` branch below reads the residual on every iteration, so deferring
         # there would only move the same evaluation a few lines later.
         step_inner!(
@@ -673,12 +1136,42 @@ end
         # An inner solver can also give up *because* there is nothing left to correct — a
         # line search collapses on a stage that is already solved — so the residual, not the
         # retcode alone, has the say.
-        if inner_solve_failed(nlcache)
+        failed = inner_solve_failed(nlcache)
+        if failed && _retry_krylov_breakdown!(
+                nlcache, nlstep_data === nothing && defers_residual(nlcache)
+            )
+            failed = inner_solve_failed(nlcache)
+        end
+        _drain_nlsolve_jvp!(integrator, cache.W)
+        if !failed && _krylov_inconsistent(nlcache, nsolve_before)
+            ustep = if nlsolve_f(integrator) isa DAEFunction
+                _uprev = get_dae_uprev(integrator, uprev)
+                @.. broadcast = false ustep = _uprev + z
+            else
+                compute_ustep!(ustep, tmp, γ, z, method)
+            end
+            if !_krylov_tiny_w_roundoff(
+                    nlsolver, integrator, ustep, γΔt, nlstep_data; allow_success = true
+                )
+                return convert(eltype(atmp), Inf)
+            end
+            krylov_certified = true
+        end
+        if failed
             sync_inner_residual!(nlcache)
             if stage_unsolved(nlcache, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(atmp), Inf)
+                ustep = if nlsolve_f(integrator) isa DAEFunction
+                    _uprev = get_dae_uprev(integrator, uprev)
+                    @.. broadcast = false ustep = _uprev + z
+                else
+                    compute_ustep!(ustep, tmp, γ, z, method)
+                end
+                if !_krylov_tiny_w_roundoff(nlsolver, integrator, ustep, γΔt, nlstep_data)
+                    nlcache.retcode === ReturnCode.Singular &&
+                        OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+                    return convert(eltype(atmp), Inf)
+                end
+                krylov_certified = true
             end
         end
     end
@@ -734,16 +1227,22 @@ end
             compute_ustep!(ustep, tmp, γ, z, method)
         end
         @.. broadcast = false atmp = z - ztmp
+        ndisp = maxabs(atmp)
         if !(nlcache isa NonlinearSolveNoInitCache)
-            cache.stalled = stalled_inner_step(
-                nlcache, maxabs(atmp), maxabs(z), cache.fnorm_prev, something(γΔt)
-            )
+            cache.stalled = krylov_certified ? false : stalled_inner_step(
+                    nlsolver, integrator, ustep, atmp, something(γΔt), prev_dropped
+                )
         end
         calculate_residuals!(
             atmp, atmp, uprev, ustep, opts.abstol, opts.reltol,
             opts.internalnorm, t
         )
         ndz = opts.internalnorm(atmp, t)
+        if !(nlcache isa NonlinearSolveNoInitCache) && !cache.stalled &&
+                iszero(ndz) && !iszero(ndisp) &&
+                NonlinearSolveBase.not_terminated(nlcache)
+            cache.stalled = true
+        end
     end
 
     if has_special_newton_error(integrator.alg)
@@ -1246,9 +1745,7 @@ function Base.resize!(nlcache::NonlinearSolveCache, ::AbstractNLSolver, integrat
     resize_conditioner!(nlcache.precondition, i)
     resize_conditioner!(nlcache.postcondition, i)
     # `initialize!` rebuilds the inner cache and estimator linear solver before use.
-    nlcache.W_γdt = zero(nlcache.W_γdt)
-    nlcache.new_W = true
-    nlcache.J_t = zero(nlcache.J_t)
+    nlcache.firstcall = true
     nlcache.needs_rebuild = true
     return nothing
 end

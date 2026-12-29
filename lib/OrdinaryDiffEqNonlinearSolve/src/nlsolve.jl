@@ -6,21 +6,10 @@
 # displacement as a perfect solve (`ndz < 1e-5` on the first iteration, `η·ndz ≈ 0 < κ` on
 # later ones) and accept the stage with no correction applied.
 #
-# Two disjoint symptoms. An exactly unmoved iterate from a cache that has not terminated has
-# decided nothing yet (a cache that terminated at zero displacement either reached the root
-# exactly or failed, and `compute_step!` turns failures into `Inf`). A displacement that is
-# merely below roundoff is not self-evidently either, so `compute_step!` puts the question to
-# the residual — see `stalled_inner_step`.
-_uninformative_step(nlsolver, ndz) = false
-function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
-    nlcache = nlsolver.cache.cache
-    # A no-init cache is `solve!`-driven, so it has no trial-step state to reject (and no
-    # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
-    # complete inner solve returned the iterate unchanged, which is genuine convergence.
-    nlcache isa NonlinearSolveNoInitCache && return false
-    return (iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)) ||
-        nlsolver.cache.stalled
-end
+# An iterate that moved by less than roundoff may also sit at the root already, and so may one
+# that a full Newton step leaves unmoved, so `compute_step!` decides — see `stalled_inner_step`.
+_uninformative_step(nlsolver) = false
+_uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}) = nlsolver.cache.stalled
 
 # Two steps of the same length need not mean that the iteration is stuck: a `NonlinearSolveAlg`
 # solver can overshoot the solution and come back to it. The residual tells the two apart.
@@ -116,6 +105,7 @@ function nlsolve!(
     ) where {NL <: AbstractNLSolver}
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
+    retried = false
     @label REDO
     refactorize_W = nlsolver isa NLSolver && nlsolver.refactorize_W
     # Initialize γW for JET
@@ -131,8 +121,11 @@ function nlsolve!(
                     "$(typeof(cache))"
             )
         )
-        cache === nothing &&
-            throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+        if cache === nothing
+            nlsolver.alg isa NonlinearSolveAlg ||
+                throw(ArgumentError("cache is not passed to `nlsolve!` when using NLNewton"))
+            cache = integrator.cache
+        end
         if nlsolver.method === DIRK
             γW = nlsolver.γ * integrator.dt
         else
@@ -192,7 +185,7 @@ function nlsolve!(
             break
         end
 
-        if _uninformative_step(nlsolver, ndz)
+        if _uninformative_step(nlsolver)
             @SciMLMessage(
                 lazy"Inner nonlinear solver made no progress (iter = $(iter)); the unmoved iterate is not treated as convergence",
                 integrator.opts.verbose, :newton_convergence
@@ -258,19 +251,7 @@ function nlsolve!(
         η = SciMLBase.value(θ / (1 - θ))
         # don't trust θ for non-adaptive on first iter because the solver doesn't provide feedback
         # for us to know whether our previous nlsolve converged sufficiently well
-        check_η_convergence = (
-            iter > 1 ||
-                (
-                integrator.opts.adaptive &&
-                    (
-                    isnewton(nlsolver) ||
-                        (
-                        nlsolver.alg isa NonlinearSolveAlg &&
-                            nlsolver.cache.W !== nothing
-                    )
-                )
-            )
-        )
+        check_η_convergence = iter > 1 || (integrator.opts.adaptive && isnewton(nlsolver))
         if (iter == 1 && ndz < 1.0e-5) ||
                 (check_η_convergence && η >= zero(η) && η * ndz < κ)
             @SciMLMessage(
@@ -283,14 +264,17 @@ function nlsolve!(
         end
     end
 
-    if tracks_J_age(nlsolver) && nlsolver.status == Divergence &&
-            !isJcurrent(nlsolver, integrator)
+    # Once: the retry takes no new Jacobian for a linear `f` or a repeated step, so the stored
+    # one can still be from an earlier `t` when it fails too.
+    if isnewton(nlsolver) && nlsolver.status == Divergence &&
+            !isJcurrent(nlsolver, integrator) && !retried
         @SciMLMessage(
             lazy"Newton iteration failed with stale Jacobian, retrying with fresh Jacobian",
             integrator.opts.verbose, :newton_convergence
         )
         nlsolver.status = TryAgain
         nlsolver.nfails += 1
+        retried = true
         if !always_new
             OrdinaryDiffEqCore.clear_singular_stepfail!(integrator)
             @goto REDO
