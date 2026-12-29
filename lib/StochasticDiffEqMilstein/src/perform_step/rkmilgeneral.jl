@@ -259,12 +259,10 @@ end
     (; t, dt, uprev, u, W, p, f) = integrator
     Jalg = cache.Jalg
     dW = W.dW
-    diagonal_noise = is_diagonal_noise(integrator.sol.prob)
-    scalar_or_diagonal = dW isa Number || diagonal_noise
 
     # Try coefficient-based computation first (handles adaptivity + consistency)
     J = _compute_iterated_I(
-        dt, dW, W.dZ, W, integrator.alg, diagonal_noise
+        dt, dW, W.dZ, W, integrator.alg, is_diagonal_noise(integrator.sol.prob)
     )
     if J === nothing
         # Fallback: legacy LevyArea path (scalar/diagonal/commutative noise)
@@ -274,7 +272,7 @@ end
     end
 
     if SciMLBase.alg_interpretation(integrator.alg) == SciMLBase.AlgorithmInterpretation.Ito
-        if scalar_or_diagonal
+        if dW isa Number || is_diagonal_noise(integrator.sol.prob)
             J = J .- 1 // 2 .* abs(dt)
         else
             J = J - UniformScaling(abs(dt) / 2)
@@ -286,8 +284,9 @@ end
     K = @.. uprev + dt * du1
     mil_correction = zero(u)
     ggprime_norm = zero(eltype(u))
+    diagonal_ggprime = nothing
 
-    diagonal_ggprime = if scalar_or_diagonal
+    if dW isa Number || is_diagonal_noise(integrator.sol.prob)
         utilde = (
             SciMLBase.alg_interpretation(integrator.alg) ==
                 SciMLBase.AlgorithmInterpretation.Ito ? K : uprev
@@ -295,7 +294,7 @@ end
         ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
         mil_correction = ggprime .* J
         u = K + L .* dW + mil_correction
-        ggprime
+        diagonal_ggprime = ggprime
     else
         for i in 1:length(dW)
             Ktmp = K + integrator.sqdt * @view(L[:, i])
@@ -308,7 +307,6 @@ end
             mil_correction += ggprime * @view(J[i, :])
         end
         u = K + L * dW + mil_correction
-        nothing
     end
 
     if integrator.opts.adaptive
@@ -316,10 +314,7 @@ end
         (; abstol, reltol, delta, internalnorm) = integrator.opts
         if diagonal_ggprime !== nothing
             # The centered iterated integral has RMS |dt| / sqrt(2).
-            # Scale by K to keep the estimate independent of the trial noise increment.
             noise_scale = sqrt(abs(dt) / 2) * integrator.sqdt
-            # Mixed time/noise defects also detect additive-noise errors.
-            # The probes can leave the state domain; reject the trial step then.
             diffusion_end, drift_noise = try
                 (f.g(K, p, t + dt), f((@.. K + integrator.sqdt * L), p, t + dt))
             catch e
@@ -334,11 +329,11 @@ end
                 internalnorm((drift_noise - du2) * integrator.sqdt * mixed_scale, t)
             tmp = calculate_residuals(tmp, uprev, K, abstol, reltol, internalnorm, t)
         else
-            En = internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
-            tmp = internalnorm((@.. dt * (du2 - du1) / 2), t)
+            En = integrator.opts.internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
+            tmp = integrator.opts.internalnorm((@.. dt * (du2 - du1) / 2), t)
             tmp = calculate_residuals(tmp, En, uprev, u, abstol, reltol, delta, internalnorm, t)
         end
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(tmp, t))
     end
     integrator.u = u
 end
@@ -347,14 +342,12 @@ end
     (; du1, du2, K, tmp, ggprime, L, mil_correction) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     dW = W.dW
-    diagonal_noise = is_diagonal_noise(integrator.sol.prob)
-    scalar_or_diagonal = dW isa Number || diagonal_noise
     sqdt = integrator.sqdt
     Jalg = cache.Jalg
 
     # Try coefficient-based computation first
     J_coeffs = _compute_iterated_I(
-        dt, dW, W.dZ, W, integrator.alg, diagonal_noise
+        dt, dW, W.dZ, W, integrator.alg, is_diagonal_noise(integrator.sol.prob)
     )
     if J_coeffs !== nothing
         Jalg.J .= J_coeffs
@@ -373,7 +366,7 @@ end
     if SciMLBase.alg_interpretation(integrator.alg) == SciMLBase.AlgorithmInterpretation.Ito
         if dW isa Number
             J -= abs(dt) / 2
-        elseif diagonal_noise
+        elseif is_diagonal_noise(integrator.sol.prob)
             @.. J -= 1 // 2 * abs(dt)
         elseif ArrayInterface.fast_scalar_indexing(J)
             @inbounds for i in diagind(J)
@@ -384,7 +377,7 @@ end
         end
     end
 
-    if scalar_or_diagonal
+    if dW isa Number || is_diagonal_noise(integrator.sol.prob)
         @.. K = uprev + dt * du1
         @.. du2 = zero(eltype(u))
         tmp .= (
@@ -415,9 +408,9 @@ end
     end
 
     if integrator.opts.adaptive
-        (; abstol, reltol, delta, internalnorm) = integrator.opts
         integrator.f(du2, K, p, t + dt)
-        if scalar_or_diagonal
+        if dW isa Number || is_diagonal_noise(integrator.sol.prob)
+            (; abstol, reltol, delta, internalnorm) = integrator.opts
             noise_scale = sqrt(abs(dt) / 2) * integrator.sqdt
             @.. mil_correction = internalnorm(delta * dt * (du2 - du1) / 2, t) +
                 internalnorm(ggprime * noise_scale, t)
@@ -435,11 +428,20 @@ end
             @.. tmp = mil_correction + internalnorm((ggprime - L) * mixed_scale, t) +
                 internalnorm((du1 - du2) * sqdt * mixed_scale, t)
             calculate_residuals!(tmp, tmp, uprev, K, abstol, reltol, internalnorm, t)
-        else
-            En = internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
-            @.. tmp = internalnorm(delta * dt * (du2 - du1) / 2, t) + En
-            calculate_residuals!(tmp, tmp, uprev, u, abstol, reltol, internalnorm, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(tmp, t))
+            return nothing
         end
+
+        En = integrator.opts.internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
+        @.. tmp = integrator.opts.internalnorm(
+            integrator.opts.delta * dt * (du2 - du1) /
+                2, t
+        ) + En
+
+        calculate_residuals!(
+            tmp, tmp, uprev, u, integrator.opts.abstol,
+            integrator.opts.reltol, integrator.opts.internalnorm, t
+        )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
     end
     return nothing
