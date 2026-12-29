@@ -359,17 +359,12 @@ function calc_J(integrator, cache, next_step::Bool = false)
     end
 
     integrator.stats.njacs += 1
-    # Lets a Rosenbrock step keep the Jacobian that `calc_W` evaluated.
-    jac_reuse = get_jac_reuse(cache)
-    jac_reuse === nothing || (jac_reuse.cached_J = J)
     return J
 end
 
 function get_fresh_jacobian(integrator, cache::OrdinaryDiffEqCache)
     (; stats) = integrator
     njacs, nf = stats.njacs, stats.nf
-    jac_reuse = get_jac_reuse(cache)
-    cached_J = jac_reuse === nothing ? nothing : jac_reuse.cached_J
     J = if SciMLBase.isinplace(integrator.sol.prob) && cache.J isa AbstractMatrix
         Jfresh = if is_sparse(cache.J)
             prepare_sparse_jac!(
@@ -392,7 +387,6 @@ function get_fresh_jacobian(integrator, cache::OrdinaryDiffEqCache)
         calc_J(integrator, cache)
     end
     stats.njacs, stats.nf = njacs, nf #fix stats after call
-    jac_reuse === nothing || (jac_reuse.cached_J = cached_J)
     return J
 end
 
@@ -1114,7 +1108,8 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
     return new_jac, new_W
 end
 
-@noinline function calc_W(integrator, nlsolver, dtgamma, repeat_step)
+# `fresh_J` is a Jacobian the caller already got from `calc_J` for this step.
+@noinline function calc_W(integrator, nlsolver, dtgamma, repeat_step, fresh_J = nothing)
     (; t, uprev, p, f) = integrator
 
     next_step = is_always_new(nlsolver)
@@ -1139,14 +1134,14 @@ end
     J = nothing
     if cache.W isa StaticWOperator
         integrator.stats.nw += 1
-        J = calc_J(integrator, cache, next_step)
+        J = @something fresh_J calc_J(integrator, cache, next_step)
         W = StaticWOperator(J - mass_matrix * inv(dtgamma))
     elseif cache.W isa WOperator
         integrator.stats.nw += 1
         J = if islin
             isode ? f.f : f.f1.f
         else
-            calc_J(integrator, cache, next_step)
+            @something fresh_J calc_J(integrator, cache, next_step)
         end
         W = WOperator{false}(mass_matrix, dtgamma, J, uprev, cache.W.jacvec)
     elseif cache.W isa AbstractSciMLOperator
@@ -1163,10 +1158,12 @@ end
             W = dae_jacobian2W(J_u, J_du, cj)
             J = J_u
         elseif isdae
-            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step)
+            J = islin ? isode ? f.f : f.f1.f :
+                @something(fresh_J, calc_J(integrator, cache, next_step))
             W = J
         else
-            J = islin ? isode ? f.f : f.f1.f : calc_J(integrator, cache, next_step)
+            J = islin ? isode ? f.f : f.f1.f :
+                @something(fresh_J, calc_J(integrator, cache, next_step))
             W = J - mass_matrix * inv(dtgamma)
 
             if !isa(W, Number)
@@ -1174,8 +1171,8 @@ end
             end
         end
     end
-    # A fresh out-of-place Rosenbrock step keeps the estimate `calc_J` made from J.
-    is_compos && (isarray || repeat_step || get_jac_reuse(cache) === nothing) && (
+    # A caller that passed `fresh_J` keeps the estimate `calc_J` made from it.
+    is_compos && fresh_J === nothing && (
         integrator.eigen_est = isarray ? constvalue(opnorm(J, Inf)) :
             integrator.opts.internalnorm(J, t)
     )
@@ -1254,12 +1251,10 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
         # for numerical consistency with the IIP path (calc_W handles
         # StaticWOperator, WOperator, AbstractSciMLOperator, etc.).
         dT = calc_tderivative(integrator, cache)
-        njacs = integrator.stats.njacs
-        W = calc_W(integrator, cache, dtgamma, repeat_step)
+        J = calc_J(integrator, cache)
+        W = calc_W(integrator, cache, dtgamma, repeat_step, J)
 
-        # `calc_J` caches J for future reuse. `calc_W` calls it unless the problem is
-        # linear or W is an operator.
-        integrator.stats.njacs == njacs && calc_J(integrator, cache)
+        jac_reuse.cached_J = J
         jac_reuse.cached_dT = dT
         jac_reuse.cached_W = W
         jac_reuse.pending_dtgamma = dtgamma
