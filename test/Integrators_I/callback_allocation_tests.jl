@@ -118,3 +118,39 @@ end
     @test times ≈ [0.025 + k / 20 for k in 0:399] atol = 1.0e-12 rtol = 0
     @test bytes < 200_000
 end
+
+@testset "Vector window stops at the earliest event" begin
+    prob = ODEProblem((u, p, t) -> zero(u), 0.0, (0.0, 1.0))
+    function condition!(out, u, t, integrator)
+        out[1] = (t - 0.5) * (t - 0.502) * (t - 0.6)
+        out[2] = t - 0.5002
+        return
+    end
+    function second_step_calls(interp_points)
+        times = Float64[]
+        components = Int[]
+        function affect!(integrator, events)
+            push!(times, integrator.t)
+            append!(components, findall(!iszero, events))
+            2 in components && terminate!(integrator)
+            return
+        end
+        cb = VectorContinuousCallback(
+            condition!, affect!, 2; interp_points, save_positions = (false, false)
+        )
+        integrator = init(
+            prob, Tsit5(); callback = cb, dt = 0.5, adaptive = false,
+            erase_callbacks = false, save_everystep = false
+        )
+        step!(integrator)
+        calls = integrator.sol.stats.ncondition
+        step!(integrator)
+        @test times ≈ [0.5, 0.5002] atol = 1.0e-12 rtol = 0
+        @test components == [1, 2]
+        @test integrator.sol.retcode == SciMLBase.ReturnCode.Terminated
+        return integrator.sol.stats.ncondition - calls
+    end
+    sparse_calls = second_step_calls(1_000)
+    dense_calls = second_step_calls(10_000)
+    @test dense_calls <= sparse_calls + 32
+end

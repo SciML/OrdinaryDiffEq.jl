@@ -441,32 +441,18 @@ per-component event mask. The event time is found by rootfinding on the callback
         window_t = integrator.t
     end
 
-    # Check every configured interpolation point in the window before choosing a root.
-    if window_t != integrator.t
-        found, callback_t, min_event_idx, residual = find_vector_window_event(
-            integrator, callback, callback_idx, bottom_sign, bottom_t, nudged_t, window_t
-        )
-        found && return callback_t, bottom_sign, true, min_event_idx, residual
-    end
-
-    # Check if an event occurred, inside the nudge window first
     event_occurred = false
     if window_t != integrator.t
-        event_occurred, event_idx, top_sign =
-            check_event_occurrence_upto(integrator, callback, bottom_sign, window_t)
-        top_t = window_t
+        event_occurred, event_idx, top_t, top_sign, bottom_t, nudged_t =
+            find_vector_window_bracket(integrator, callback, bottom_sign, bottom_t, nudged_t, window_t)
         if !event_occurred
-            nudged_t = window_t
-            for idx in 1:callback.len
-                if prev_simultaneous_events[idx]
-                    ArrayInterface.allowed_setindex!(bottom_sign, ArrayInterface.allowed_getindex(top_sign, idx), idx)
-                end
-            end
+            copyto!(bottom_sign, top_sign)
+            bottom_t = nudged_t = window_t
         end
     end
     if !event_occurred
         event_occurred, event_idx, top_t, top_sign =
-            check_event_occurrence(integrator, callback, bottom_sign)
+            check_event_occurrence(integrator, callback, bottom_sign, bottom_t)
     end
 
     # Find callback time if occurrence
@@ -531,46 +517,40 @@ per-component event mask. The event time is found by rootfinding on the callback
         event_occurred::Bool, min_event_idx::Int, residual
 end
 
-function find_vector_window_event(
-        integrator, callback, callback_idx, bottom_sign, bottom_t, nudged_t, window_t
+function find_vector_window_bracket(
+        integrator, callback, bottom_sign, bottom_t, nudged_t, window_t
     )
-    callback_t = rightfloat(window_t, integrator.tdir)
-    min_event_idx = -1
-    residual = zero(eltype(integrator.callback_cache.tmp_condition))
     prev_events = integrator.callback_cache.prev_simultaneous_events
-    simultaneous_events = integrator.callback_cache.simultaneous_events
-    ts = callback.interp_points > 1 ?
-        range(integrator.tprev, stop = integrator.t, length = Int64(callback.interp_points)) : ()
-    for top_t in Iterators.flatten((ts, (window_t,)))
-        integrator.tdir * (top_t - bottom_t) > 0 || continue
-        integrator.tdir * (top_t - window_t) <= 0 || continue
-        occurred, event_idx, top_sign =
-            check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
-        occurred || continue
-        for idx in 1:callback.len
-            iszero(ArrayInterface.allowed_getindex(event_idx, idx)) && continue
-            prev_events[idx] && integrator.tdir * (top_t - nudged_t) <= 0 && continue
-            function zero_func(abst, p = nothing)
-                return ArrayInterface.allowed_getindex(get_condition(integrator, callback, abst), idx)
-            end
-            if iszero(ArrayInterface.allowed_getindex(top_sign, idx))
-                cbi_t = top_t
+    if callback.interp_points > 1
+        ts = range(integrator.tprev, stop = integrator.t, length = Int64(callback.interp_points))
+        for i in 2:length(ts)
+            top_t = ts[i]
+            integrator.tdir * (top_t - window_t) >= 0 && break
+            occurred, event_idx, top_sign =
+                check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
+            if integrator.tdir * (top_t - nudged_t) > 0
+                occurred && return true, event_idx, top_t, top_sign, bottom_t, nudged_t
+                copyto!(bottom_sign, top_sign)
+                nudged_t = top_t
             else
-                left_t = integrator.event_last_time == callback_idx && prev_events[idx] ? nudged_t : bottom_t
-                cbi_t = find_root(zero_func, (left_t, top_t), callback.rootfind; root_verbosity(integrator)...)
+                # Components that just fired keep their sign at the nudged bound.
+                for idx in 1:callback.len
+                    if prev_events[idx]
+                        ArrayInterface.allowed_setindex!(event_idx, zero(eltype(event_idx)), idx)
+                    end
+                end
+                any(isone, event_idx) && return true, event_idx, top_t, top_sign, bottom_t, nudged_t
+                for idx in 1:callback.len
+                    if !prev_events[idx]
+                        ArrayInterface.allowed_setindex!(bottom_sign, ArrayInterface.allowed_getindex(top_sign, idx), idx)
+                    end
+                end
             end
-            if integrator.tdir * cbi_t < integrator.tdir * callback_t
-                simultaneous_events .= Int8(0)
-            end
-            if integrator.tdir * cbi_t <= integrator.tdir * callback_t
-                min_event_idx = idx
-                callback_t = cbi_t
-                residual = zero_func(cbi_t)
-                simultaneous_events[idx] = -_crossing_int8(value(ArrayInterface.allowed_getindex(bottom_sign, idx)))
-            end
+            bottom_t = top_t
         end
     end
-    return min_event_idx > 0, callback_t, min_event_idx, residual
+    occurred, event_idx, top_sign = check_event_occurrence_upto(integrator, callback, bottom_sign, window_t)
+    return occurred, event_idx, window_t, top_sign, bottom_t, nudged_t
 end
 
 @inline function find_callback_time(
@@ -726,7 +706,7 @@ end
 """
 Determine if an event occurred in the integration time step
 """
-function check_event_occurrence(integrator, callback, bottom_sign)
+function check_event_occurrence(integrator, callback, bottom_sign, search_start = integrator.tprev)
     top_t = integrator.t
     event_occurred, event_idx, top_sign =
         check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
@@ -739,7 +719,9 @@ function check_event_occurrence(integrator, callback, bottom_sign)
             stop = integrator.t,
             length = Int64(callback.interp_points)
         )  # Int64: avoid i686 _linspace InexactError
-        for i in 2:length(ts)
+        first_i = search_start == integrator.tprev ? 2 :
+            searchsortedlast(ts, search_start; rev = integrator.tdir < 0) + 1
+        for i in first_i:length(ts)
             top_t = ts[i]
             event_occurred, event_idx, top_sign =
                 check_event_occurrence_upto(integrator, callback, bottom_sign, top_t)
