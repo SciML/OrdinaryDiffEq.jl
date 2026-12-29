@@ -26,14 +26,20 @@ tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
 """
-function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
+function set_linear_reltol!(linsolve, reltol; default_algorithm = false, _preserve_abstol = false)
     use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
             (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg))
         # Left preconditioning can shrink a nonzero residual below any fixed absolute
         # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
         # which a purely relative solve may never reach, and for absolute-only solves.
-        relative_only = reltol > eps(real(one(linsolve.reltol)))
+        # The Newton Krylov path preserves the floor when it uses the internal
+        # weight-based `InvPreconditioner`: clearing it there forces GMRES to iterate
+        # to relative accuracy even when the preconditioned residual is already below
+        # the absolute threshold, which amplifies one-ULP input differences (#5602).
+        # Other paths (Rosenbrock, user-supplied preconditioners) clear the floor so a
+        # shrunk residual cannot cause a zero correction.
+        relative_only = reltol > eps(real(one(linsolve.reltol))) && !_preserve_abstol
         abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
         if linsolve.reltol != reltol || linsolve.abstol != abstol
             LinearSolve.update_tolerances!(linsolve; abstol, reltol)
@@ -41,6 +47,15 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
     end
     return linsolve
 end
+
+# Whether the linear solve is a Newton iteration that can absorb a within-tolerance
+# linear error via the outer loop and therefore should keep the absolute floor for
+# roundoff reproducibility (#5602). Rosenbrock/W-methods have no outer iteration,
+# and user-supplied preconditioners need the floor cleared to avoid a shrunk residual.
+_is_newton_linsolve(integrator, linsolve) = integrator !== nothing && hasproperty(integrator, :cache) &&
+    hasproperty(integrator.cache, :nlsolver)
+_preserve_abstol(integrator, linsolve) =
+    linsolve.Pl isa LinearSolve.InvPreconditioner && _is_newton_linsolve(integrator, linsolve)
 
 """
     dolinsolve(integrator, linsolve; alg = unwrap_alg(integrator, true), A = nothing, linu = nothing, b = nothing, reltol = …) -> linres
@@ -74,7 +89,10 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
         LinearSolve.reinit!(linsolve; A)
     end
 
-    set_linear_reltol!(linsolve, reltol; default_algorithm = true)
+    set_linear_reltol!(
+        linsolve, reltol;
+        default_algorithm = true, _preserve_abstol = _preserve_abstol(integrator, linsolve)
+    )
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
