@@ -3,7 +3,7 @@ using OrdinaryDiffEqCore: DEVerbosity
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton, NonlinearSolveAlg
 using RecursiveArrayTools: ArrayPartition
-using SciMLBase: derivative_discontinuity!, get_proposed_dt
+using SciMLBase: derivative_discontinuity!, get_proposed_dt, set_proposed_dt!
 
 foop = (u, p, t) -> u * p
 proboop = ODEProblem(foop, ones(2), (0.0, 1000.0), 1.0)
@@ -544,5 +544,46 @@ end
         @test sol.t[end] == last(tspan)
         @test abs(sol.u[end][1] - (last(tspan) - T)) < 2.0e-12
         @test sol.u[end][2] == 1.0
+    end
+end
+
+@testset "Adaptive QNDF2 discards divided differences without a reusable W" begin
+    T = 2.0
+    for explicit in (false, true)
+        f(u, p, t) = [(explicit ? p[] : t > T) ? 8.5 : 4t]
+        prob = ODEProblem(ODEFunction(f; mass_matrix = [2.0;;]), [0.0], (1.0, 2.5), Ref(false))
+        stops = explicit ? (; tstops = [T]) : (; d_discontinuities = [T])
+        integ = init(prob, QNDF2(nlsolve = NonlinearSolveAlg()); dt = 0.01, reltol = 1.0e-9, abstol = 1.0e-12, stops...)
+        step!(integ, T - first(prob.tspan), true)
+        @test integ.t ≈ T
+        start = only(integ.u)
+        if explicit
+            integ.p[] = true
+            derivative_discontinuity!(integ, true)
+        end
+        set_proposed_dt!(integ, 0.125)
+        step!(integ)
+        @test only(integ.u) - start ≈ 4.25 * (integ.t - T) atol = 1.0e-8
+        solve!(integ)
+        @test integ.sol.retcode == ReturnCode.Success
+        @test only(integ.u) - start ≈ 2.125 atol = 1.0e-8
+    end
+end
+
+@testset "DFBDF controls interpolation error in continuous algebraic components" begin
+    T = 2.0
+    g(t) = t > T ? 2(t - T) + 64(t - T)^2 : 0.0
+    dae(du, u, p, t) = [du[1], u[2] - g(t)]
+    function dae!(res, du, u, p, t)
+        res[1] = du[1]
+        res[2] = u[2] - g(t)
+        return nothing
+    end
+    cb = DiscreteCallback((u, t, i) -> t == T, i -> derivative_discontinuity!(i, true); save_positions = (false, false))
+    for f in (dae, dae!), event in ((; d_discontinuities = [T]), (; tstops = [T], callback = cb))
+        prob = DAEProblem(f, zeros(2), zeros(2), (1.0, 2.125); differential_vars = [true, false])
+        sol = solve(prob, DFBDF(); dt = 0.125, dtmax = 0.125, abstol = 1.0e-8, reltol = 1.0e-6, saveat = [2.0625], event...)
+        @test sol.retcode == ReturnCode.Success
+        @test only(sol.u)[2] ≈ 0.375 atol = 1.0e-6
     end
 end

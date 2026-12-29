@@ -591,13 +591,7 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
 end
 
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
-    # Without a reusable `W` an adaptive mass-matrix restart step has no error estimate,
-    # so keep the history there and let the error control handle the jump.
-    if integrator.derivative_discontinuity &&
-            (
-            integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver) ||
-                !integrator.opts.adaptive
-        )
+    if integrator.derivative_discontinuity
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,
@@ -677,10 +671,19 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
             # backward Euler error from the derivative at the start of the step.
             if mass_matrix === I
                 utilde = (u - uprev - dt * integrator.fsalfirst) / 2
+            elseif !can_smooth_est(nlsolver)
+                half_step_u = qndf2_two_half_steps!(integrator, cache, mass_matrix)
+                nlsolvefail(nlsolver) && return
+                utilde = 2 * (half_step_u - u)
             else
                 # Back to the units of `u`: (M - γdt J) \ r = -(W \ r) / γdt.
                 r = (mass_matrix * (u - uprev) - dt * integrator.fsalfirst) / 2
-                utilde = _reshape(nlsolver.cache.W \ _vec(r), axes(r)) / -nlsolver.cache.W_γdt
+                correction = if r isa Number
+                    nlsolver.cache.W \ r
+                else
+                    ArrayInterface.restructure(r, nlsolver.cache.W \ vec(r))
+                end
+                utilde = correction / -nlsolver.cache.W_γdt
                 integrator.stats.nsolve += 1
             end
             atmp = calculate_residuals(
@@ -743,13 +746,7 @@ function initialize!(integrator, cache::QNDF2Cache)
 end
 
 function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
-    # Without a reusable `W` an adaptive mass-matrix restart step has no error estimate,
-    # so keep the history there and let the error control handle the jump.
-    if integrator.derivative_discontinuity &&
-            (
-            integrator.f.mass_matrix === I || can_smooth_est(cache.nlsolver) ||
-                !integrator.opts.adaptive
-        )
+    if integrator.derivative_discontinuity
         reset_qndf2_history!(integrator, cache)
     elseif integrator.iter <= cache.iter_at_event
         # `reinit!(; reinit_cache=false)` zeroes `iter` without calling `initialize!`,
@@ -831,13 +828,19 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
             # backward Euler error from the derivative at the start of the step.
             if mass_matrix === I
                 @.. broadcast = false utilde = ((u - uprev) - dt * integrator.fsalfirst) / 2
+            elseif !can_smooth_est(nlsolver)
+                copyto!(D2[1], u)
+                half_step_u = qndf2_two_half_steps!(integrator, cache, mass_matrix)
+                nlsolvefail(nlsolver) && return
+                copyto!(u, D2[1])
+                @.. broadcast = false utilde = 2 * (half_step_u - u)
             else
                 # Back to the units of `u`: (M - γdt J) \ r = -(W \ r) / γdt.
                 @.. broadcast = false utilde = u - uprev
                 mul!(ztmp, mass_matrix, utilde)
                 @.. broadcast = false ztmp = (ztmp - dt * integrator.fsalfirst) / 2
                 dolinsolve(
-                    integrator, nlsolver.cache.linsolve; b = _vec(ztmp), linu = _vec(utilde)
+                    integrator, nlsolver.cache.linsolve; b = vec(ztmp), linu = vec(utilde)
                 )
                 integrator.stats.nsolve += 1
                 @.. broadcast = false utilde = utilde / -nlsolver.cache.W_γdt
@@ -869,6 +872,46 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
+end
+
+# Two backward Euler half steps supply the local error of the full trial
+# without a reusable W. The caller keeps the full trial as the candidate.
+function qndf2_two_half_steps!(integrator, cache::QNDF2ConstantCache, mass_matrix)
+    (; dt, uprev) = integrator
+    nlsolver = cache.nlsolver
+    half_dt = dt / 2
+    nlsolver.γ = 1 // 2
+    nlsolver.c = 1 // 2
+    nlsolver.z = uprev
+    nlsolver.tmp = (mass_matrix * uprev) / half_dt
+    midpoint = nlsolve!(nlsolver, integrator, cache)
+    nlsolver.c = 1
+    if nlsolvefail(nlsolver)
+        return midpoint
+    end
+    nlsolver.z = midpoint
+    nlsolver.tmp = (mass_matrix * midpoint) / half_dt
+    return nlsolve!(nlsolver, integrator, cache)
+end
+
+function qndf2_two_half_steps!(integrator, cache::QNDF2Cache, mass_matrix)
+    (; dt, uprev) = integrator
+    nlsolver = cache.nlsolver
+    half_dt = dt / 2
+    nlsolver.γ = 1 // 2
+    nlsolver.c = 1 // 2
+    copyto!(nlsolver.z, uprev)
+    mul!(nlsolver.tmp, mass_matrix, uprev)
+    @.. broadcast = false nlsolver.tmp = nlsolver.tmp / half_dt
+    midpoint = nlsolve!(nlsolver, integrator, cache)
+    nlsolver.c = 1
+    if nlsolvefail(nlsolver)
+        return midpoint
+    end
+    copyto!(nlsolver.z, midpoint)
+    mul!(nlsolver.tmp, mass_matrix, midpoint)
+    @.. broadcast = false nlsolver.tmp = nlsolver.tmp / half_dt
+    return nlsolve!(nlsolver, integrator, cache)
 end
 
 function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF2Cache)

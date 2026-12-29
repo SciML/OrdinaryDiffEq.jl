@@ -191,6 +191,8 @@ function calc_finite_difference_weights(ts, t, order, ::Val{N}) where {N}
     return c
 end
 
+fbdf_restart_state!(integrator, cache) = integrator.uprev
+
 function reinitFBDF!(integrator, cache)
     # This function is used to initialize arrays that store past history information.
     # It will be used in the first-time step advancing and event handling.
@@ -200,6 +202,7 @@ function reinitFBDF!(integrator, cache)
     ) = cache
     (; t, dt, uprev) = integrator
 
+    restart_state = uprev
     if integrator.derivative_discontinuity
         order = cache.order = 1
         consfailcnt = cache.consfailcnt = cache.nconsteps = 0
@@ -213,16 +216,20 @@ function reinitFBDF!(integrator, cache)
         if !restart
             cache.restart_dt = zero(dt)
         elseif iters_from_event != 0 || t != ts[1] || iszero(cache.restart_dt)
+            restart_state = fbdf_restart_state!(integrator, cache)
+            integrator.force_stepfail && return nothing
             cache.restart_dt = dt
+        else
+            restart_state = u_history[1]
         end
         iters_from_event = cache.iters_from_event = 0
         fill!(ts, zero(eltype(ts)))
         for i in eachindex(u_history)
             h = u_history[i]
             if h isa AbstractArray && ArrayInterface.ismutable(h)
-                restart ? copyto!(h, uprev) : fill!(h, zero(eltype(h)))
+                restart ? copyto!(h, restart_state) : fill!(h, zero(eltype(h)))
             elseif restart
-                u_history[i] = uprev
+                u_history[i] = restart_state
             end
         end
         for h in u_corrector
@@ -230,12 +237,14 @@ function reinitFBDF!(integrator, cache)
                 fill!(h, zero(eltype(h)))
             end
         end
+    elseif iters_from_event == 0 && !iszero(cache.restart_dt)
+        restart_state = u_history[1]
     end
 
     if uprev isa AbstractArray && ArrayInterface.ismutable(uprev)
         if iters_from_event == 0
             ts[1] = t
-            copyto!(u_history[1], uprev)
+            copyto!(u_history[1], restart_state)
         elseif iters_from_event == 1 && t != ts[1]
             ts[2] = ts[1]
             ts[1] = t
@@ -252,7 +261,7 @@ function reinitFBDF!(integrator, cache)
     else
         if iters_from_event == 0
             ts[1] = t
-            u_history[1] = uprev
+            u_history[1] = restart_state
         elseif iters_from_event == 1 && t != ts[1]
             ts[2] = ts[1]
             ts[1] = t
