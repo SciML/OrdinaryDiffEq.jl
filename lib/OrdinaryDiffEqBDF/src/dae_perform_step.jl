@@ -125,12 +125,13 @@ function initialize!(integrator, cache::DABDF2ConstantCache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
-    (; t, duprev) = integrator
+    (; t, duprev, k) = integrator
     (; nlsolver) = cache
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
     dtₙ₋₁ = dabdf2_previous_dt!(integrator, cache)
     startup = iszero(dtₙ₋₁)
+    ρ = startup ? zero(dtₙ / oneunit(dtₙ)) : dtₙ / dtₙ₋₁
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
     nlsolver.z = zero(uₙ)
@@ -138,7 +139,6 @@ end
         nlsolver.γ = 1
         nlsolver.tmp = zero(uₙ)
     else
-        ρ = dtₙ / dtₙ₋₁
         c1 = ρ^2 / (1 + 2ρ)
         nlsolver.γ = (1 + ρ) / (1 + 2ρ)
         nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
@@ -156,9 +156,10 @@ end
         est = if startup
             (dtₙ / 2) * (du - duprev)
         else
-            tmp = integrator.fsallast - (1 + dtₙ / dtₙ₋₁) * integrator.fsalfirst +
-                (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
-            (dtₙ₋₁ + dtₙ) / 6 * tmp
+            tmp = du - (1 + ρ) * integrator.fsalfirst + ρ * cache.fsalfirstprev
+            # On smooth steps, the BDF2 derivative defect is approximately -tmp/3.
+            # The factor γ*dtₙ converts it to a state error and vanishes on retry as dtₙ → 0.
+            (dtₙ * nlsolver.γ / 3) * tmp
         end
         atmp = calculate_residuals(
             est, uₙ₋₁, uₙ, integrator.opts.abstol,
@@ -170,8 +171,8 @@ end
     integrator.u = uₙ
 
     if integrator.opts.calck
-        integrator.k[2] = startup ? duprev : integrator.k[1]
-        integrator.k[1] = du
+        k[1] = duprev
+        k[2] = du
     end
     return
 end
@@ -193,7 +194,7 @@ function initialize!(integrator, cache::DABDF2Cache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2Cache, repeat_step = false)
-    (; t, dt, du, duprev) = integrator
+    (; t, dt, du, duprev, k) = integrator
     (; atmp, nlsolver) = cache
     (; z, tmp) = nlsolver
     uₙ, uₙ₋₁, uₙ₋₂ = integrator.u, integrator.uprev, integrator.uprev2
@@ -224,7 +225,7 @@ end
         if startup
             @.. broadcast = false tmp = (dt / 2) * (du - duprev)
         else
-            btilde0 = (dtₙ₋₁ + dt) * Int64(1) // 6
+            btilde0 = dt * nlsolver.γ / 3
             btilde1 = 1 + ρ
             btilde2 = ρ
             @.. broadcast = false tmp = btilde0 *
@@ -240,9 +241,9 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    if startup && integrator.opts.calck
-        @.. broadcast = false integrator.k[2] = duprev
-        @.. broadcast = false integrator.k[1] = du
+    if integrator.opts.calck
+        @.. broadcast = false k[1] = duprev
+        @.. broadcast = false k[2] = du
     end
     return
 end

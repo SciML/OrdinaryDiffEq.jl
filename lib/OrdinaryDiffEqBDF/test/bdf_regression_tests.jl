@@ -52,6 +52,35 @@ end
     end
 end
 
+@testset "FBDF LTE with unequal history steps" begin
+    h = 0.625
+    f(u, p, t) = 3t^2
+    f!(du, u, p, t) = (du[1] = f(u, p, t); nothing)
+    for iip in (false, true)
+        prob = iip ? ODEProblem(f!, [0.0], (0.0, 1.0)) : ODEProblem(f, 0.0, (0.0, 1.0))
+        integ = init(prob, FBDF(); dt = h, abstol = 1.0, reltol = 0.0)
+        cache = integ.cache
+        cache.order = 2
+        cache.iters_from_event = 3
+        integ.derivative_discontinuity = false
+        for (j, t) in enumerate((0.0, -h / 2, -4h / 5))
+            cache.ts[j] = t
+            if iip
+                cache.u_history[j][1] = t^3
+            else
+                cache.u_history[j] = t^3
+            end
+        end
+        OrdinaryDiffEqCore.perform_step!(integ, cache)
+        # BDF2 with P(-h) = -9h^3/10 gives u(h) = 23h^3/10.
+        local_error = 13h^3 / 10
+        @test only(integ.u) - h^3 ≈ local_error
+        # For this cubic the estimate scales that error by h * Q'(h) / Q(h),
+        # where Q(t) = t * (t + h/2) * (t + 4h/5).
+        @test OrdinaryDiffEqCore.get_EEst(integ) ≈ (20 / 9) * local_error
+    end
+end
+
 @testset "DFBDF with non-default max_order" begin
     # Test that DFBDF works with max_order < 5 (regression test for hardcoded Val(5))
     # The bug caused BoundsError when max_order != 5 due to data/type mismatch
