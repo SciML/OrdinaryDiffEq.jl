@@ -140,15 +140,22 @@ const global γstar = [
     -0.0038269,
 ]
 
-# A rejected startup step must not advance the history, or the retry takes an
-# Adams step built from it.
-function startup_step_rejected!(integrator, cache, k)
-    integrator.opts.adaptive || return false
-    EEst = OrdinaryDiffEqCore.get_EEst(integrator)
-    EEst > one(EEst) || return false
-    cache.step = k
-    for i in 1:(k - 1)
-        cache.dts[i] = cache.dts[i + 1]
+function OrdinaryDiffEqCore.finalize_step!(
+        integrator, cache::Union{
+            VCAB3Cache, VCAB3ConstantCache, VCAB4Cache, VCAB4ConstantCache,
+            VCAB5Cache, VCAB5ConstantCache, VCABM3Cache, VCABM3ConstantCache,
+            VCABM4Cache, VCABM4ConstantCache, VCABM5Cache, VCABM5ConstantCache,
+        }, accepted
+    )
+    k = cache.step
+    k == cache.order && return nothing
+    if accepted
+        cache.ϕstar_nm1, cache.ϕstar_n = cache.ϕstar_n, cache.ϕstar_nm1
+        cache.step = k + 1
+    else
+        for i in 1:(k - 1)
+            cache.dts[i] = cache.dts[i + 1]
+        end
     end
-    return true
+    return nothing
 end
