@@ -997,3 +997,24 @@ end
         @test sol.stats.njacs == sol.stats.nw
     end
 end
+
+@testset "Out-of-place Rosenbrock W-methods reuse the cached J" begin
+    f(u, p, t) = [-u[1]^2, u[1] * u[2] - u[2]]
+    prob = ODEProblem{false}(f, [1.0, 2.0], (0.0, 1.0))
+    integrator = init(prob, Rosenbrock23(max_jac_age = 20); dt = 0.001, dtmax = 0.001)
+    foreach(_ -> step!(integrator), 1:3)
+
+    @test integrator.stats.njacs == 1
+    @test integrator.stats.nw == 3
+    @test integrator.cache.jac_reuse.cached_J ≈ [-2.0 0.0; 2.0 0.0]
+end
+
+@testset "Scalar composite stiffness estimate keeps the precision of J" begin
+    f = ODEFunction{false}((u, p, t) -> -1.0e5 * u; jac_prototype = Float16(0))
+    prob = ODEProblem(f, 1.0, (0.0, 1.0))
+    alg = OrdinaryDiffEqCore.CompositeAlgorithm((Rosenbrock23(), Rosenbrock23()), _ -> 1)
+    integrator = init(prob, alg)
+    step!(integrator)
+
+    @test integrator.eigen_est ≈ 1.0e5
+end

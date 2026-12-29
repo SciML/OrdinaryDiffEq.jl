@@ -1174,7 +1174,8 @@ end
             end
         end
     end
-    is_compos && (
+    # A fresh out-of-place Rosenbrock step keeps the estimate `calc_J` made from J.
+    is_compos && (isarray || repeat_step || get_jac_reuse(cache) === nothing) && (
         integrator.eigen_est = isarray ? constvalue(opnorm(J, Inf)) :
             integrator.opts.internalnorm(J, t)
     )
@@ -1258,12 +1259,7 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
 
         # `calc_J` caches J for future reuse. `calc_W` calls it unless the problem is
         # linear or W is an operator.
-        if integrator.stats.njacs == njacs
-            calc_J(integrator, cache)
-        elseif integrator.alg isa CompositeAlgorithm && integrator.uprev isa Number
-            # `calc_W` measures a scalar J with `internalnorm`; keep the estimate of `calc_J`.
-            integrator.eigen_est = constvalue(opnorm(jac_reuse.cached_J, Inf))
-        end
+        integrator.stats.njacs == njacs && calc_J(integrator, cache)
         jac_reuse.cached_dT = dT
         jac_reuse.cached_W = W
         jac_reuse.pending_dtgamma = dtgamma
