@@ -643,24 +643,68 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
-# A jump in algebraic sensitivities at startup need not shrink with dt.
-function _dfbdf_error_norm(integrator, atmp)
-    dvars = integrator.differential_vars
-    if integrator.cache.iters_from_event == 0 && dvars !== nothing &&
-            (dvars isa Bool ? !dvars : any(!, dvars)) && _dfbdf_has_dual(atmp)
-        atmp = _dfbdf_primal(atmp, dvars)
-    end
-    return integrator.opts.internalnorm(atmp, integrator.t)
-end
-
-_dfbdf_has_dual(x) = _dfbdf_has_dual_type(eltype(x))
 function _dfbdf_has_dual_type(::Type{T}) where {T}
-    return isconcretetype(T) && !(SciMLBase.value(zero(T)) isa T)
+    return isconcretetype(T) && SciMLBase.value(T) !== T
 end
 
-_dfbdf_primal(a::Number, dvars) = first(dvars) ? a : convert(typeof(a), SciMLBase.value(a))
-_dfbdf_primal(a::AbstractArray, dvars::Bool) = map(x -> _dfbdf_primal(x, dvars), a)
-_dfbdf_primal(a::AbstractArray, dvars) = map(_dfbdf_primal, a, dvars)
+_dfbdf_restructure(a, v) = ArrayInterface.restructure(a, v)
+_dfbdf_restructure(a::Number, v) = only(v)
+function _dfbdf_restructure(a::ArrayPartition, v)
+    stops = cumsum(map(length, a.x))
+    starts = (0, Base.front(stops)...)
+    return ArrayPartition(
+        map(a.x, starts, stops) do part, start, stop
+            _dfbdf_restructure(part, view(v, (start + 1):stop))
+        end
+    )
+end
+
+_dfbdf_residual(f, du, u, p, t, ::Val{false}) = f(du, u, p, t)
+function _dfbdf_residual(f, du, u, p, t, ::Val{true})
+    r = similar(u)
+    f(r, du, u, p, t)
+    return r
+end
+
+function _dfbdf_startup_state(integrator)
+    (; f, uprev, duprev, p, t, differential_vars) = integrator
+    iip = Val(SciMLBase.isinplace(integrator.sol.prob))
+    r = _dfbdf_residual(f, duprev, uprev, p, t, iip)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    tangent_residual = r .- SciMLBase.value.(r)
+    all(iszero, tangent_residual) && return uprev
+
+    mask = differential_vars isa Bool ? differential_vars :
+        _dfbdf_restructure(uprev, differential_vars)
+    # Solve the linearized constraint for the algebraic state and differential velocity.
+    mixed_residual = x -> begin
+        dx = _dfbdf_restructure(uprev, x)
+        du = @. duprev + ifelse(mask, dx, zero(dx))
+        u = @. uprev + ifelse(mask, zero(dx), dx)
+        vec(collect(_dfbdf_residual(f, du, u, p, t, iip)))
+    end
+    J = jacobian(mixed_residual, zeros(eltype(uprev), length(uprev)))
+    dx = _dfbdf_restructure(uprev, J \ vec(collect(tangent_residual)))
+    return @. uprev - ifelse(mask, zero(dx), dx)
+end
+
+function reinitDFBDF!(integrator, cache)
+    (; uprev, differential_vars, derivative_discontinuity) = integrator
+    project = integrator.opts.adaptive && _dfbdf_has_dual_type(eltype(uprev)) &&
+        differential_vars !== nothing && any(!, differential_vars)
+    if !project || derivative_discontinuity || cache.iters_from_event > 0
+        reinitFBDF!(integrator, cache)
+    end
+    if project && derivative_discontinuity
+        start = _dfbdf_startup_state(integrator)
+        if uprev isa AbstractArray && ArrayInterface.ismutable(uprev)
+            copyto!(cache.u_history[1], start)
+        else
+            cache.u_history[1] = start
+        end
+    end
+    return nothing
+end
 
 function clear_qndf2_history!(integrator, cache)
     cache.dtₙ₋₁ = zero(integrator.dt)

@@ -2,7 +2,10 @@ using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
-    NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData, successful_retcode
+    NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData,
+    set_proposed_dt!, successful_retcode
+using DiffEqBase: ODE_DEFAULT_NORM
+using RecursiveArrayTools: ArrayPartition
 using ForwardDiff
 import DifferentiationInterface as DI
 
@@ -271,4 +274,87 @@ end
             end
         end
     end
+end
+
+@testset "DFBDF controls algebraic sensitivities after a history reset" begin
+    for restart in (false, true)
+        origin = restart ? 0.5 : 0.0
+        sensitivity(t) = t <= origin ? zero(t) : sin(60 * (t - origin))^2
+        function residual!(r, du, u, p, t)
+            r[1] = du[1]
+            r[2] = u[2] - p[1] * sensitivity(t)
+            return nothing
+        end
+        residual(du, u, p, t) = [du[1], u[2] - p[1] * sensitivity(t)]
+        callback = DiscreteCallback(
+            (u, t, i) -> t == origin, i -> begin
+                derivative_discontinuity!(i, true)
+                set_proposed_dt!(i, 0.25)
+            end
+        )
+        solver_options = restart ? (; dt = 0.1, callback, tstops = [origin]) : (; dt = 0.25)
+        for (form, f) in (("iip", residual!), ("oop", residual))
+            @testset "$form, restart=$restart" begin
+                prob = DAEProblem(
+                    f, [0.0, 0.0], [1.0, 0.0], (0.0, origin + 0.25), [0.0];
+                    differential_vars = [true, false], initializealg = NoInit(),
+                )
+                sample_time = origin + 0.03
+                derivative = ForwardDiff.derivative(0.0) do p
+                    sol = solve(
+                        prob, DFBDF(autodiff = AutoFiniteDiff()); p = [p],
+                        abstol = 1.0e-9, reltol = 1.0e-9, solver_options...,
+                    )
+                    @test successful_retcode(sol)
+                    sol(sample_time)[2]
+                end
+                @test abs(derivative - sensitivity(sample_time)) < 1.0e-5
+            end
+        end
+    end
+end
+
+@testset "DFBDF preserves partitioned state and error norms" begin
+    @testset "partition-aware norm" begin
+        pack(v) = ArrayPartition(v[1:1], v[2:2])
+        residual(du, u, p, t) = pack([du[1] + u[1], u[2] - p[1] * t])
+        partnorm(x::Union{Number, ArrayPartition}, t) = ODE_DEFAULT_NORM(x, t)
+        prob = DAEProblem(
+            residual, pack([-1.0, 0.0]), pack([1.0, 0.0]), (0.0, 0.25), [0.0];
+            differential_vars = [true, false], initializealg = NoInit(),
+        )
+        derivative = ForwardDiff.derivative(0.0) do p
+            sol = solve(
+                prob, DFBDF(autodiff = AutoFiniteDiff()); p = [p],
+                abstol = 1.0e-9, reltol = 1.0e-9, internalnorm = partnorm,
+            )
+            @test successful_retcode(sol)
+            sol.u[end][2]
+        end
+        @test derivative ≈ 0.25
+    end
+
+    @testset "empty leading partition" begin
+        function residual!(r, du, u, p, t)
+            r[1] = du[1] + p[1] * u[1]
+            r[2] = u[1] + u[2] - 1
+            return nothing
+        end
+        prob = DAEProblem(
+            residual!, ArrayPartition(Float64[], [-0.5, 0.0]),
+            ArrayPartition(Float64[], [1.0, 0.0]), (0.0, 0.25), [0.5];
+            differential_vars = [true, false], initializealg = NoInit(),
+        )
+        sol = solve(prob, DFBDF(); abstol = 1.0e-9, reltol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test sol.u[end].x[2] ≈ [exp(-0.125), 1 - exp(-0.125)] atol = 1.0e-8
+    end
+end
+
+@testset "DFBDF detects dual element types" begin
+    dual = ForwardDiff.Dual(1.0, 1.0)
+    nested_dual = ForwardDiff.Dual(dual, one(dual))
+    @test !OrdinaryDiffEqBDF._dfbdf_has_dual_type(Float64)
+    @test OrdinaryDiffEqBDF._dfbdf_has_dual_type(typeof(dual))
+    @test OrdinaryDiffEqBDF._dfbdf_has_dual_type(typeof(nested_dual))
 end

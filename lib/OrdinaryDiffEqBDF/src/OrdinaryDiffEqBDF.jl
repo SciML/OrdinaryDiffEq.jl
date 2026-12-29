@@ -36,7 +36,8 @@ using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
 using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
-using RecursiveArrayTools: recursivefill!
+using RecursiveArrayTools: ArrayPartition, recursivefill!
+using ForwardDiff: jacobian
 using LinearAlgebra: mul!, I, Diagonal
 import ArrayInterface
 import OrdinaryDiffEqCore
