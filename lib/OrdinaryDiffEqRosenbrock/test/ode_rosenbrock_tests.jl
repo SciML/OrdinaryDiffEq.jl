@@ -764,6 +764,22 @@ end
     end
 end
 
+@testset "Vector reltol with scaled left-preconditioned GMRES" begin
+    function f!(du, u, p, t)
+        du[1] = 1 - u[1]
+        du[2] = 2 - 2 * u[2]
+        return nothing
+    end
+
+    prob = ODEProblem(f!, zeros(2), (0.0, 1.0))
+    precs = Returns((LinearSolve.InvPreconditioner(1.0e-6 * I), I))
+    alg = Rodas5P(linsolve = KrylovJL_GMRES(; precs))
+    sol = solve(prob, alg; reltol = [1.0e-4, 2.0e-4], abstol = 1.0e-7, dt = 0.01)
+    expected = -expm1.(-[1.0, 2.0])
+    @test SciMLBase.successful_retcode(sol)
+    @test norm(sol.u[end] - expected, Inf) < 1.0e-4
+end
+
 # Every stage of a Rosenbrock step performs one linear solve, so `nsolve` must
 # agree between the out-of-place and in-place implementations.
 @testset "nsolve matches between OOP and IIP" begin
