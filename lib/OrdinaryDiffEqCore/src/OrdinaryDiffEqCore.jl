@@ -193,11 +193,18 @@ convergence estimate.
 function set_new_W! end
 """
     set_W_γdt!(nlsolver, W_γdt)
+    set_W_γdt!(nlsolver, W_γdt, new_W::Bool)
 
-Store the `γΔt` value at which the current `W` was formed and return it. A change
-in `γΔt` beyond [`get_new_W_γdt_cutoff`](@ref) triggers a `W` refactorization.
+Record the scale of the current `W` and return it. When `new_W` is omitted or
+true, also record the scale used to decide when to refresh `W` via
+[`get_new_W_γdt_cutoff`](@ref). Pass false when shifting a live operator while
+reusing the Newton linearization.
 """
 function set_W_γdt! end
+function set_W_γdt!(nlsolver, W_γdt, new_W::Bool)
+    new_W && set_W_γdt!(nlsolver, W_γdt)
+    return W_γdt
+end
 """
     get_W(nlsolver)
 

@@ -558,6 +558,7 @@ mutable struct NLNewtonCache{
         jcType,
         lsType,
         DC,
+        WActiveScale,
     } <: AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -570,6 +571,7 @@ mutable struct NLNewtonCache{
     firststage::Bool
     firstcall::Bool
     W_γdt::tType
+    W_active_γdt::WActiveScale
     du1::uType
     uf::ufType
     jac_config::jcType

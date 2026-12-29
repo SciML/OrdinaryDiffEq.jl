@@ -1,6 +1,6 @@
 # Developer API
 
-`OrdinaryDiffEqCore.get_W_γdt` exposes the cached Newton matrix scale for IRKC error smoothing.
+`OrdinaryDiffEqCore.get_W_γdt` exposes the active Newton matrix scale for IRKC error smoothing. The three-argument `set_W_γdt!` can record a live operator shift while retaining the Newton reuse metadata.
 
 # Numerical updates
 

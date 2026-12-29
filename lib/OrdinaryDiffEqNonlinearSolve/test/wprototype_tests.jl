@@ -1,9 +1,26 @@
 import ODEProblemLibrary: prob_ode_vanderpol_stiff
 using SciMLOperators
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF
+using OrdinaryDiffEqSDIRK: TRBDF2
+using OrdinaryDiffEqCore: get_W, get_W_γdt
+using SciMLBase: set_proposed_dt!
 using LinearAlgebra
 using LinearSolve
 using Test
+
+function shifted_W_operator(J)
+    gamma_op = ScalarOperator(
+        0.0;
+        update_func = (old_val, u, p, t; gamma) -> gamma,
+        accepted_kwargs = Val((:gamma,))
+    )
+    transform_op = ScalarOperator(
+        0.0;
+        update_func = (old_op, u, p, t; gamma) -> inv(gamma),
+        accepted_kwargs = Val((:gamma,))
+    )
+    return -(I - gamma_op * J) * transform_op
+end
 
 for prob in (prob_ode_vanderpol_stiff,)
     # Ensure all solutions use the same linear solve for fair comparison.
@@ -14,17 +31,7 @@ for prob in (prob_ode_vanderpol_stiff,)
         # Manually construct a custom W operator using the Jacobian
         N = length(prob.u0)
         J_op = MatrixOperator(zeros(N, N); update_func! = prob.f.jac)
-        gamma_op = ScalarOperator(
-            0.0;
-            update_func = (old_val, u, p, t; gamma) -> gamma,
-            accepted_kwargs = Val((:gamma,))
-        )
-        transform_op = ScalarOperator(
-            0.0;
-            update_func = (old_op, u, p, t; gamma) -> inv(gamma),
-            accepted_kwargs = Val((:gamma,))
-        )
-        W_op = -(I - gamma_op * J_op) * transform_op
+        W_op = shifted_W_operator(J_op)
 
         # Make problem with custom MatrixOperator jac_prototype
         f_J = ODEFunction(prob.f.f; jac_prototype = J_op)
@@ -66,4 +73,24 @@ for prob in (prob_ode_vanderpol_stiff,)
             @test all(t -> isapprox(left(t), right(t); rtol), sample_times)
         end
     end
+end
+
+@testset "Custom W reports its active shift" begin
+    f!(du, u, p, t) = (du .= -2 .* u; nothing)
+    J = MatrixOperator(-2 * Matrix{Float64}(I, 2, 2))
+    f = ODEFunction(f!; jac_prototype = J, W_prototype = shifted_W_operator(J))
+    prob = ODEProblem(f, ones(2), (0.0, 1.0))
+    integrator = init(prob, TRBDF2(linsolve = KrylovJL_GMRES()); dt = 0.01, abstol = 1.0e-3, reltol = 1.0e-3)
+    step!(integrator)
+    nlsolver = integrator.cache.nlsolver
+    first_scale = @inferred get_W_γdt(nlsolver)
+    first_time = integrator.t
+
+    set_proposed_dt!(integrator, 0.0105)
+    step!(integrator)
+    @test integrator.t - first_time ≈ 0.0105
+    action = mul!(zeros(2), get_W(nlsolver), ones(2))
+    active_scale = -inv(action[1] + 2)
+    @test active_scale ≈ 1.05 * first_scale
+    @test get_W_γdt(nlsolver) ≈ active_scale
 end
