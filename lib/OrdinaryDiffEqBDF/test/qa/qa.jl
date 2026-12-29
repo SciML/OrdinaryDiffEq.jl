@@ -25,8 +25,6 @@ run_qa(
                 # OrdinaryDiffEqCore owner-internal helpers (deliberately excluded
                 # from the public solver-author extension surface).
                 :_resolved_QT, :trivial_limiter!,
-                # SciMLBase internal.
-                :_unwrap_val,
                 # TruncatedStacktraces internal macro.
                 Symbol("@truncate_stacktrace"),
             ),

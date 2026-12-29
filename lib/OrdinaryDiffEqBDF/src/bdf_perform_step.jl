@@ -664,8 +664,34 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
     D2[1] = u - uprev
     D2[2] = D2[1] - d₁
     if integrator.opts.adaptive
-        if success_cnt == 0
+        if integrator.success_iter == 0
             OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+        elseif success_cnt == 0
+            # After a restart `dt` is carried over from before it, so estimate the
+            # backward Euler error from the derivative at the start of the step.
+            if mass_matrix === I
+                utilde = (u - uprev - dt * integrator.fsalfirst) / 2
+            elseif !can_smooth_est(nlsolver)
+                half_step_u = qndf2_two_half_steps!(integrator, cache, mass_matrix)
+                nlsolvefail(nlsolver) && return
+                utilde = 2 * (half_step_u - u)
+            else
+                # Back to the units of `u`: (M - γdt J) \ r = -(W \ r) / γdt.
+                r = (mass_matrix * (u - uprev) - dt * integrator.fsalfirst) / 2
+                correction = if r isa Number
+                    nlsolver.cache.W \ r
+                else
+                    ArrayInterface.restructure(r, nlsolver.cache.W \ vec(r))
+                end
+                utilde = correction / -nlsolver.cache.W_γdt
+                integrator.stats.nsolve += 1
+            end
+            atmp = calculate_residuals(
+                utilde, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm,
+                t
+            )
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         elseif success_cnt == 1
             utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             atmp = calculate_residuals(
@@ -795,8 +821,35 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
 
 
     if integrator.opts.adaptive
-        if success_cnt == 0
+        if integrator.success_iter == 0
             OrdinaryDiffEqCore.set_EEst!(integrator, one(OrdinaryDiffEqCore.get_EEst(integrator)))
+        elseif success_cnt == 0
+            # After a restart `dt` is carried over from before it, so estimate the
+            # backward Euler error from the derivative at the start of the step.
+            if mass_matrix === I
+                @.. broadcast = false utilde = ((u - uprev) - dt * integrator.fsalfirst) / 2
+            elseif !can_smooth_est(nlsolver)
+                copyto!(D2[1], u)
+                half_step_u = qndf2_two_half_steps!(integrator, cache, mass_matrix)
+                nlsolvefail(nlsolver) && return
+                copyto!(u, D2[1])
+                @.. broadcast = false utilde = 2 * (half_step_u - u)
+            else
+                # Back to the units of `u`: (M - γdt J) \ r = -(W \ r) / γdt.
+                @.. broadcast = false utilde = u - uprev
+                mul!(ztmp, mass_matrix, utilde)
+                @.. broadcast = false ztmp = (ztmp - dt * integrator.fsalfirst) / 2
+                dolinsolve(
+                    integrator, nlsolver.cache.linsolve; b = vec(ztmp), linu = vec(utilde)
+                )
+                integrator.stats.nsolve += 1
+                @.. broadcast = false utilde = utilde / -nlsolver.cache.W_γdt
+            end
+            calculate_residuals!(
+                atmp, utilde, uprev, u, integrator.opts.abstol,
+                integrator.opts.reltol, integrator.opts.internalnorm, t
+            )
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
         elseif success_cnt == 1
             @.. broadcast = false utilde = (u - uprev) - ((uprev - uprev2) * dt / dtₙ₋₁)
             calculate_residuals!(
@@ -819,6 +872,46 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     return
+end
+
+# Two backward Euler half steps supply the local error of the full trial
+# without a reusable W. The caller keeps the full trial as the candidate.
+function qndf2_two_half_steps!(integrator, cache::QNDF2ConstantCache, mass_matrix)
+    (; dt, uprev) = integrator
+    nlsolver = cache.nlsolver
+    half_dt = dt / 2
+    nlsolver.γ = 1 // 2
+    nlsolver.c = 1 // 2
+    nlsolver.z = uprev
+    nlsolver.tmp = (mass_matrix * uprev) / half_dt
+    midpoint = nlsolve!(nlsolver, integrator, cache)
+    nlsolver.c = 1
+    if nlsolvefail(nlsolver)
+        return midpoint
+    end
+    nlsolver.z = midpoint
+    nlsolver.tmp = (mass_matrix * midpoint) / half_dt
+    return nlsolve!(nlsolver, integrator, cache)
+end
+
+function qndf2_two_half_steps!(integrator, cache::QNDF2Cache, mass_matrix)
+    (; dt, uprev) = integrator
+    nlsolver = cache.nlsolver
+    half_dt = dt / 2
+    nlsolver.γ = 1 // 2
+    nlsolver.c = 1 // 2
+    copyto!(nlsolver.z, uprev)
+    mul!(nlsolver.tmp, mass_matrix, uprev)
+    @.. broadcast = false nlsolver.tmp = nlsolver.tmp / half_dt
+    midpoint = nlsolve!(nlsolver, integrator, cache)
+    nlsolver.c = 1
+    if nlsolvefail(nlsolver)
+        return midpoint
+    end
+    copyto!(nlsolver.z, midpoint)
+    mul!(nlsolver.tmp, mass_matrix, midpoint)
+    @.. broadcast = false nlsolver.tmp = nlsolver.tmp / half_dt
+    return nlsolve!(nlsolver, integrator, cache)
 end
 
 function OrdinaryDiffEqCore.commit_step!(integrator, cache::QNDF2Cache)
@@ -1319,6 +1412,7 @@ function perform_step!(
 
     tdt = t + dt
     k = order
+    restart_dt = fbdf_restart_dt(cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -1331,7 +1425,7 @@ function perform_step!(
         end
         u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     else
-        u₀ = u
+        u₀ = iszero(restart_dt) ? u : uprev
     end
     markfirststage!(nlsolver)
 
@@ -1390,7 +1484,7 @@ function perform_step!(
 
     terkp1 = (u - u₀)
     for j in 1:(k + 1)
-        terkp1 *= j * dt / (tdt - ts[j])
+        terkp1 *= j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
     end
 
     lte = -1 / (1 + k)
@@ -1400,10 +1494,7 @@ function perform_step!(
     lte *= terkp1
 
     if integrator.opts.adaptive
-        for i in 1:(k + 1)
-            ts_tmp[i + 1] = ts[i]
-        end
-        ts_tmp[1] = tdt
+        fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
         atmp = calculate_residuals(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -1564,6 +1655,7 @@ function perform_step!(
 
     k = order
     tdt = t + dt
+    restart_dt = fbdf_restart_dt(cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -1575,7 +1667,7 @@ function perform_step!(
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     else
-        @.. broadcast = false u₀ = u
+        copyto!(u₀, iszero(restart_dt) ? u : uprev)
     end
     markfirststage!(nlsolver)
     @.. broadcast = false nlsolver.z = u₀
@@ -1624,7 +1716,8 @@ function perform_step!(
     #for terkp1, we could use corrector and predictor to make an estimation.
     @.. broadcast = false terkp1_tmp = (u - u₀)
     for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / (tdt - ts[j])
+        factor = j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+        @.. broadcast = false terkp1_tmp *= factor
     end
 
     lte = -1 / (1 + k)
@@ -1634,10 +1727,7 @@ function perform_step!(
     @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
-        for i in 1:(k + 1)
-            ts_tmp[i + 1] = ts[i]
-        end
-        ts_tmp[1] = tdt
+        fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
         calculate_residuals!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t

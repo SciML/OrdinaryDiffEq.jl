@@ -622,7 +622,7 @@ end
     nlsolver::N
     ts::tsType
     ts_tmp::tsType
-    t_old::tType
+    restart_dt::tType
     u_history::uuType
     order::Int
     prev_order::Int
@@ -686,7 +686,7 @@ function alg_cache(
     nconsteps = 0
     consfailcnt = 0
     qwait = 3 # order + 2, matching nconsteps >= order + 2 for failure-free runs
-    t_old = zero(t)
+    restart_dt = zero(t)
     iters_from_event = 0
 
     T_stald = real(uBottomEltypeNoUnits)
@@ -715,7 +715,7 @@ function alg_cache(
     dd_D = zeros(typeof(t), n_filt, n_filt)
 
     return FBDFConstantCache(
-        nlsolver, ts, ts_tmp, t_old, u_history, order, prev_order,
+        nlsolver, ts, ts_tmp, restart_dt, u_history, order, prev_order,
         u_corrector, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, terkm2,
         terkm1, terk, terkp1, r, weights, iters_from_event, fd_weights, stald,
         alg.time_filter, 0, ts_asc, α_bar, dd_c, dd_D
@@ -731,7 +731,7 @@ end
     nlsolver::N
     ts::tsType
     ts_tmp::tsType
-    t_old::tType
+    restart_dt::tType
     u_history::uuType
     order::Int
     prev_order::Int
@@ -805,7 +805,7 @@ function alg_cache(
     nconsteps = 0
     consfailcnt = 0
     qwait = 3 # order + 2, matching nconsteps >= order + 2 for failure-free runs
-    t_old = zero(t)
+    restart_dt = zero(t)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, zero(uEltypeNoUnits))
     u₀ = similar(u)
@@ -841,7 +841,7 @@ function alg_cache(
     dd_D = zeros(typeof(t), n_filt, n_filt)
 
     return FBDFCache(
-        fsalfirst, nlsolver, ts, ts_tmp, t_old, u_history, order, prev_order,
+        fsalfirst, nlsolver, ts, ts_tmp, restart_dt, u_history, order, prev_order,
         u_corrector, u₀, bdf_coeffs, Val(MO), nconsteps, consfailcnt, qwait, tmp, atmp,
         terkm2, terkm1, terk, terkp1, terk_tmp, terkp1_tmp, r, weights, equi_ts,
         iters_from_event, dense, alg.step_limiter!, fd_weights, stald,

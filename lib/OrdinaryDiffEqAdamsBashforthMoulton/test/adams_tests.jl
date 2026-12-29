@@ -1,4 +1,5 @@
 using OrdinaryDiffEqAdamsBashforthMoulton, DiffEqDevTools, DiffEqBase, Test
+using OrdinaryDiffEqCore: PIDController
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 
 probArr = Vector{ODEProblem}(undef, 2)
@@ -121,5 +122,24 @@ end
         sol = solve(prob, alg; dt = 0.01f0)
         @test eltype(sol.u[end]) == Float32
         @test sol.u[end] ≈ Float32[1, 0.5] * exp(-1.0f0) rtol = 1.0e-4
+    end
+end
+
+@testset "Accepted RK startup publishes the endpoint derivative" begin
+    f!(du, u, p, t) = (du[1] = -2u[1]; nothing)
+    prob = ODEProblem(f!, [1.0], (0.0, 0.25))
+    for options in (
+            (;
+                controller = PIDController(
+                    0.6, 0.0, 0.0; accept_safety = 0.5
+                ),
+            ),
+            (; dtmin = 0.125, force_dtmin = true),
+        )
+        sol = solve(prob, VCABM4(); dt = 0.125, dtmax = 0.125, reltol = 1.0e-5, abstol = 1.0e-8, options...)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[2] == 0.125
+        @test only(sol(0.125, Val{1})) ≈ -2only(sol.u[2])
+        @test only(sol.u[end]) ≈ exp(-0.5) atol = 2.0e-5
     end
 end

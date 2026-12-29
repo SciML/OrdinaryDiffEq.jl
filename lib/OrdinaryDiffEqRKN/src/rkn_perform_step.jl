@@ -268,7 +268,7 @@ end
         k2_1 = f.f1(duprev, kdu, p, t + c1 * dt)
         cache.k₂ = ArrayPartition((k2_1, k2_1))
         kdu = uprev + dt * (c2 * duprev + dt * a32 * k1_2)
-        k3_1 = f.f1(duprev, kdu, p, t + c1 * dt)
+        k3_1 = f.f1(duprev, kdu, p, t + c2 * dt)
         cache.k₃ = ArrayPartition((k3_1, k3_1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     else
@@ -326,7 +326,7 @@ end
         @.. broadcast = false kdu = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[1])
         f.f1(k₂.x[1], duprev, kdu, p, t + c1 * dt)
         @.. broadcast = false kdu = uprev + dt * (c2 * duprev + dt * a32 * k1cache.x[2])
-        f.f1(k₃.x[1], duprev, kdu, p, t + c1 * dt)
+        f.f1(k₃.x[1], duprev, kdu, p, t + c2 * dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     else
         @.. broadcast = false ku = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[1])

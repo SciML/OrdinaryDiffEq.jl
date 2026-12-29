@@ -29,7 +29,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     DIRK, COEFFICIENT_MULTISTEP, isnewton, set_new_W!,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
-import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
+import DiffEqBase: BrownFullBasicInit, calculate_residuals, calculate_residuals!, initialize!
 using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
     ImplicitEulerESDIRKIMEXTableau
 
@@ -54,13 +54,14 @@ else
 end
 
 using OrdinaryDiffEqNonlinearSolve: NLNewton, du_alias_or_new, build_nlsolver,
-    nlsolve!, nlsolvefail, markfirststage!
+    nlsolve!, nlsolvefail, markfirststage!, can_smooth_est
 import ADTypes: AutoForwardDiff
 
 using Reexport: Reexport, @reexport
 import SciMLBase
 using SciMLBase: DAEFunction, DAEProblem, ODEProblem, ODEFunction,
     derivative_discontinuity!, solve
+using OrdinaryDiffEqDifferentiation: dolinsolve
 @reexport using SciMLBase
 
 include("algorithms.jl")

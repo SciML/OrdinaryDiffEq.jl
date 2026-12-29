@@ -191,6 +191,8 @@ function calc_finite_difference_weights(ts, t, order, ::Val{N}) where {N}
     return c
 end
 
+fbdf_restart_state!(integrator, cache) = integrator.uprev
+
 function reinitFBDF!(integrator, cache)
     # This function is used to initialize arrays that store past history information.
     # It will be used in the first-time step advancing and event handling.
@@ -200,19 +202,34 @@ function reinitFBDF!(integrator, cache)
     ) = cache
     (; t, dt, uprev) = integrator
 
+    restart_state = uprev
     if integrator.derivative_discontinuity
         order = cache.order = 1
         consfailcnt = cache.consfailcnt = cache.nconsteps = 0
         cache.qwait = 3 # order + 2, matching nconsteps >= order + 2 for failure-free runs
-        iters_from_event = cache.iters_from_event = 0
         if hasproperty(cache, :stald)
             stald_reset!(cache.stald)
         end
 
+        # Keep the first trial's restart spacing through rejections at the same time.
+        restart = integrator.iter > 0
+        if !restart
+            cache.restart_dt = zero(dt)
+        elseif iters_from_event != 0 || t != ts[1] || iszero(cache.restart_dt)
+            restart_state = fbdf_restart_state!(integrator, cache)
+            integrator.force_stepfail && return nothing
+            cache.restart_dt = dt
+        else
+            restart_state = u_history[1]
+        end
+        iters_from_event = cache.iters_from_event = 0
         fill!(ts, zero(eltype(ts)))
-        for h in u_history
+        for i in eachindex(u_history)
+            h = u_history[i]
             if h isa AbstractArray && ArrayInterface.ismutable(h)
-                fill!(h, zero(eltype(h)))
+                restart ? copyto!(h, restart_state) : fill!(h, zero(eltype(h)))
+            elseif restart
+                u_history[i] = restart_state
             end
         end
         for h in u_corrector
@@ -220,12 +237,14 @@ function reinitFBDF!(integrator, cache)
                 fill!(h, zero(eltype(h)))
             end
         end
+    elseif iters_from_event == 0 && !iszero(cache.restart_dt)
+        restart_state = u_history[1]
     end
 
     if uprev isa AbstractArray && ArrayInterface.ismutable(uprev)
         if iters_from_event == 0
             ts[1] = t
-            copyto!(u_history[1], uprev)
+            copyto!(u_history[1], restart_state)
         elseif iters_from_event == 1 && t != ts[1]
             ts[2] = ts[1]
             ts[1] = t
@@ -242,7 +261,7 @@ function reinitFBDF!(integrator, cache)
     else
         if iters_from_event == 0
             ts[1] = t
-            u_history[1] = uprev
+            u_history[1] = restart_state
         elseif iters_from_event == 1 && t != ts[1]
             ts[2] = ts[1]
             ts[1] = t
@@ -386,11 +405,32 @@ function _resample_at_chebyshev_direct_iip!(k, u, u_history, thetas, n)
     return
 end
 
+@inline fbdf_restart_dt(cache) = cache.iters_from_event == 0 ? cache.restart_dt : zero(cache.restart_dt)
+
+@inline function fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+    return iszero(restart_dt) ? tdt - ts[j] : dt + (j - 1) * restart_dt
+end
+
+function fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
+    if iszero(restart_dt)
+        ts_tmp[1] = tdt
+        for i in 1:(k + 1)
+            ts_tmp[i + 1] = ts[i]
+        end
+    else
+        ts_tmp[1] = dt
+        for i in 1:(k + 1)
+            ts_tmp[i + 1] = -(i - 1) * restart_dt
+        end
+    end
+    return nothing
+end
+
 function estimate_terk!(integrator, cache, k, ::Val{max_order}) where {max_order}
     #calculate hᵏ⁻¹yᵏ⁻¹
     (; ts_tmp, terk_tmp, u_history, fd_weights) = cache
-    (; t, dt, u) = integrator
-    calc_finite_difference_weights!(fd_weights, ts_tmp, t + dt, k - 1)
+    (; dt, u) = integrator
+    calc_finite_difference_weights!(fd_weights, ts_tmp, ts_tmp[1], k - 1)
     @.. broadcast = false terk_tmp = fd_weights[1, k] * u
     for i in 2:k
         @.. broadcast = false terk_tmp += fd_weights[i, k] * u_history[i - 1]
@@ -400,8 +440,8 @@ end
 
 function estimate_terk(integrator, cache, k, ::Val{max_order}, u) where {max_order}
     (; ts_tmp, u_history, fd_weights) = cache
-    (; t, dt) = integrator
-    calc_finite_difference_weights!(fd_weights, ts_tmp, t + dt, k - 1)
+    dt = integrator.dt
+    calc_finite_difference_weights!(fd_weights, ts_tmp, ts_tmp[1], k - 1)
     terk = @.. broadcast = false fd_weights[1, k] * u
     #@show terk,fd_weights[1,k+1]
     if u isa Number

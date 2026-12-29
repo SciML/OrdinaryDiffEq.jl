@@ -556,6 +556,7 @@ end
 # Variable Step Size Multistep Methods
 
 function initialize!(integrator, cache::VCAB3ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
@@ -578,11 +579,9 @@ end
     tmp = dts[3]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[3] = dts[2]
         dts[2] = dts[1]
@@ -591,6 +590,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2
         perform_step!(integrator, tab)
+        return nothing
     else
         g_coefs!(cache, k)
         u = uprev
@@ -624,6 +624,7 @@ end
 end
 
 function initialize!(integrator, cache::VCAB3Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -645,11 +646,9 @@ end
     tmp = dts[3]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[3] = dts[2]
         dts[2] = dts[1]
@@ -660,6 +659,7 @@ end
         perform_step!(integrator, bs3cache)
         (; k4) = bs3cache
         integrator.fsallast .= k4
+        return nothing
     else
         g_coefs!(cache, k)
         @.. broadcast = false thread = thread u = uprev
@@ -689,6 +689,7 @@ end
 end
 
 function initialize!(integrator, cache::VCAB4ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 2
@@ -712,16 +713,13 @@ end
     tmp = dts[4]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[4] = dts[3]
         dts[3] = dts[2]
@@ -731,6 +729,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2 || k == 3
         perform_step!(integrator, rk4constcache)
+        return nothing
     else
         g_coefs!(cache, k)
         u = uprev
@@ -764,6 +763,7 @@ end
 end
 
 function initialize!(integrator, cache::VCAB4Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -788,16 +788,13 @@ end
     tmp = dts[4]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[4] = dts[3]
         dts[3] = dts[2]
@@ -809,6 +806,7 @@ end
         rk4cache.fsalfirst .= k1
         perform_step!(integrator, rk4cache)
         integrator.fsallast .= rk4cache.k
+        return nothing
     else
         g_coefs!(cache, k)
         @.. broadcast = false thread = thread u = uprev
@@ -840,6 +838,7 @@ end
 # VCAB5
 
 function initialize!(integrator, cache::VCAB5ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 2
@@ -863,22 +862,18 @@ end
     tmp = dts[5]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 4
         dts[4] = dts[3]
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[5] = dts[4]
         dts[4] = dts[3]
@@ -889,6 +884,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2 || k == 3 || k == 4
         perform_step!(integrator, rk4constcache)
+        return nothing
     else
         g_coefs!(cache, k)
         u = uprev
@@ -922,6 +918,7 @@ end
 end
 
 function initialize!(integrator, cache::VCAB5Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -946,22 +943,18 @@ end
     tmp = dts[5]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 4
         dts[4] = dts[3]
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[5] = dts[4]
         dts[4] = dts[3]
@@ -974,6 +967,7 @@ end
         rk4cache.fsalfirst .= k1
         perform_step!(integrator, rk4cache)
         integrator.fsallast .= rk4cache.k
+        return nothing
     else
         g_coefs!(cache, k)
         @.. broadcast = false thread = thread u = uprev
@@ -1005,6 +999,7 @@ end
 # VCABM3
 
 function initialize!(integrator, cache::VCABM3ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 2
@@ -1028,11 +1023,9 @@ end
     tmp = dts[3]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[3] = dts[2]
         dts[2] = dts[1]
@@ -1041,6 +1034,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2
         perform_step!(integrator, tab)
+        return nothing
     else
         g_coefs!(cache, k + 1)
         u = uprev
@@ -1078,6 +1072,7 @@ end
 end
 
 function initialize!(integrator, cache::VCABM3Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -1102,11 +1097,9 @@ end
     tmp = dts[3]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[3] = dts[2]
         dts[2] = dts[1]
@@ -1117,6 +1110,7 @@ end
         perform_step!(integrator, bs3cache)
         (; k4) = bs3cache
         integrator.fsallast .= k4
+        return nothing
     else
         g_coefs!(cache, k + 1)
         @.. broadcast = false thread = thread u = uprev
@@ -1152,6 +1146,7 @@ end
 # VCABM4
 
 function initialize!(integrator, cache::VCABM4ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 2
@@ -1175,16 +1170,13 @@ end
     tmp = dts[4]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[4] = dts[3]
         dts[3] = dts[2]
@@ -1194,6 +1186,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2 || k == 3
         perform_step!(integrator, rk4constcache)
+        return nothing
     else
         g_coefs!(cache, k + 1)
         u = uprev
@@ -1231,6 +1224,7 @@ end
 end
 
 function initialize!(integrator, cache::VCABM4Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -1255,16 +1249,13 @@ end
     tmp = dts[4]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[4] = dts[3]
         dts[3] = dts[2]
@@ -1276,6 +1267,7 @@ end
         rk4cache.fsalfirst .= k1
         perform_step!(integrator, rk4cache)
         integrator.fsallast .= rk4cache.k
+        return nothing
     else
         g_coefs!(cache, k + 1)
         @.. broadcast = false thread = thread u = uprev
@@ -1311,6 +1303,7 @@ end
 # VCABM5
 
 function initialize!(integrator, cache::VCABM5ConstantCache)
+    cache.step = 1
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.kshortsize = 2
@@ -1334,22 +1327,18 @@ end
     tmp = dts[5]
     if k == 1
         dts[1] = dt
-        cache.step += 1
     elseif k == 2
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 3
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     elseif k == 4
         dts[4] = dts[3]
         dts[3] = dts[2]
         dts[2] = dts[1]
         dts[1] = dt
-        cache.step += 1
     else
         dts[5] = dts[4]
         dts[4] = dts[3]
@@ -1360,6 +1349,7 @@ end
     ϕ_and_ϕstar!(cache, k1, k)
     if k == 1 || k == 2 || k == 3 || k == 4
         perform_step!(integrator, rk4constcache)
+        return nothing
     else
         g_coefs!(cache, k + 1)
         u = uprev
@@ -1397,6 +1387,7 @@ end
 end
 
 function initialize!(integrator, cache::VCABM5Cache)
+    cache.step = 1
     (; fsalfirst, k4) = cache
 
     integrator.kshortsize = 2
@@ -1428,28 +1419,25 @@ end
             dts[1] = dt
         elseif k == 1
             dts[1] = dt
-            cache.step += 1
         elseif k == 2
             dts[2] = dts[1]
             dts[1] = dt
-            cache.step += 1
         elseif k == 3
             dts[3] = dts[2]
             dts[2] = dts[1]
             dts[1] = dt
-            cache.step += 1
         elseif k == 4
             dts[4] = dts[3]
             dts[3] = dts[2]
             dts[2] = dts[1]
             dts[1] = dt
-            cache.step += 1
         end
-        ϕ_and_ϕstar!(cache, k1, 5)
+        ϕ_and_ϕstar!(cache, k1, k)
         if k <= 4
             rk4cache.fsalfirst .= k1
             perform_step!(integrator, rk4cache)
             integrator.fsallast .= rk4cache.k
+            return nothing
         else
             g_coefs!(cache, 6)
             @.. broadcast = false thread = thread u = muladd(g[1], ϕstar_n[1], uprev)

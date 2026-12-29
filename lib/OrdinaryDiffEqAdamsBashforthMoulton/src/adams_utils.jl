@@ -139,3 +139,23 @@ const global γstar = [
     -0.00421495,
     -0.0038269,
 ]
+
+function OrdinaryDiffEqCore.finalize_step!(
+        integrator, cache::Union{
+            VCAB3Cache, VCAB3ConstantCache, VCAB4Cache, VCAB4ConstantCache,
+            VCAB5Cache, VCAB5ConstantCache, VCABM3Cache, VCABM3ConstantCache,
+            VCABM4Cache, VCABM4ConstantCache, VCABM5Cache, VCABM5ConstantCache,
+        }, accepted
+    )
+    k = cache.step
+    k == cache.order && return nothing
+    if accepted
+        cache.ϕstar_nm1, cache.ϕstar_n = cache.ϕstar_n, cache.ϕstar_nm1
+        cache.step = k + 1
+    else
+        for i in 1:(k - 1)
+            cache.dts[i] = cache.dts[i + 1]
+        end
+    end
+    return nothing
+end
