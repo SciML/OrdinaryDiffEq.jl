@@ -31,11 +31,11 @@ function eval_f2(f2, u, p, t, iip::Bool = SciMLBase.isinplace(f2))
     return iip ? eval_f2!(similar(u), f2, u, p, t) : f2(u, p, t)
 end
 
-function eval_f2_in(buf, f2, u, p, t, iip)
+function eval_f2_in(buf, f2::F, u, p, t, iip) where {F}
     return buf === nothing ? eval_f2(f2, u, p, t, iip) : eval_f2!(buf, f2, u, p, t)
 end
 
-function probe_f2(buf, f2, u, p, t, iip)
+function probe_f2(buf, f2::F, u, p, t, iip) where {F}
     try
         return eval_f2_in(buf, f2, u, p, t, iip)
     catch err
@@ -85,13 +85,15 @@ function is_underresolved(u, up, v, keep)
     return false
 end
 
-function fd_directional(integrator, f2, u, v, p, t, dt, iip::Bool = SciMLBase.isinplace(f2), Jv = zero(v))
+function fd_directional(
+        integrator, f2::F, u, v, p, t, dt, iip::Bool = SciMLBase.isinplace(f2), Jv = zero(v)
+    ) where {F}
     return fd_directional_add(
         Jv, integrator.stats, f2, u, v, p, t, dt, iip, nothing, nothing, nothing
     )
 end
 
-function fd_directional_add(Jv, stats, f2, u, v, p, t, dt, iip, buf_fu, fp, up)
+function fd_directional_add(Jv, stats, f2::F, u, v, p, t, dt, iip, buf_fu, fp, up) where {F}
     nv = direction_norm(v)
     iszero(nv) && return Jv
     fu = eval_f2_in(buf_fu, f2, u, p, t, iip)
@@ -108,9 +110,9 @@ function fd_directional_add(Jv, stats, f2, u, v, p, t, dt, iip, buf_fu, fp, up)
 end
 
 function probe_group(
-        Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, ε,
+        Jv, stats, f2::F, u, v, fu, p, t, iip, fp, up, keep::K, ε,
         forward = perturb(up, u, ε, v, keep)
-    )
+    ) where {F, K}
     first_error = nothing
     for h in (ε, -ε)
         trial = h == ε ? forward : perturb(up, u, h, v, keep)
@@ -126,13 +128,13 @@ function probe_group(
     return probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, first_error)
 end
 
-function fd_unresolved(Jv, stats, f2, u::Number, v, fu, p, t, iip, fp, up, ε)
+function fd_unresolved(Jv, stats, f2::F, u::Number, v, fu, p, t, iip, fp, up, ε) where {F}
     return probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep_all, nothing)
 end
 
 component_scale(ui, vi) = abs(vi) / max(abs(ui), oneunit(ui))
 
-function fd_unresolved(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, ε)
+function fd_unresolved(Jv, stats, f2::F, u, v, fu, p, t, iip, fp, up, ε) where {F}
     resolved = (ui, vi) -> !iszero(vi) && shifted(ui, vi, ε, keep_all) != ui
     if any(i -> resolved(u[i], v[i]), eachindex(u, v))
         Jv = probe_group(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, resolved, ε)
@@ -170,14 +172,18 @@ end
 
 component_state(::Nothing, u::Number, i, ui) = ui
 component_state(::Nothing, u::SArray, i, ui) = StaticArrays.setindex(u, ui, i)
-component_state(::Nothing, u, i, ui) = setindex!(copy(u), ui, i)
+function component_state(::Nothing, u, i, ui)
+    up = copy(u)
+    up[i] = ui
+    return up
+end
 function component_state(up, u, i, ui)
     copyto!(up, u)
     up[i] = ui
     return up
 end
 
-function probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, first_error)
+function probe_components(Jv, stats, f2::F, u, v, fu, p, t, iip, fp, up, keep, first_error) where {F}
     relstep = sqrt(eps(real(eltype(u))))
     @inbounds for i in eachindex(u)
         ui, vi = u[i], v[i]
