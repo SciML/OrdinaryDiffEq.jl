@@ -85,24 +85,12 @@ end
 # Fake values since non-FSAL
 get_fsalfirstlast(cache::RosenbrockMutableCache, u) = (nothing, nothing)
 
-# LinearSolve uses a normwise bound, so use the tightest requested component.
-@inline _scalar_linear_reltol(reltol::Number) = reltol
-@inline _scalar_linear_reltol(reltol) = isempty(reltol) ? one(eltype(reltol)) : minimum(reltol)
-
-@inline function _init_rosenbrock_linsolve(alg, W, rhs, tmp, weight, u, p, t, reltol, verbose)
-    linprob = LinearProblem(W, _vec(rhs), (nothing, u, p, t); u0 = _vec(tmp))
-    linear_reltol = _scalar_linear_reltol(reltol)
-    linsolve = init(
-        linprob, wrapprecs(alg.linsolve, W, weight);
-        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = linear_reltol, reltol = linear_reltol,
-        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
-        verbose = verbose.linear_verbosity
-    )
-    if !(reltol isa Number)
-        set_linear_reltol!(linsolve, linear_reltol; default_algorithm = isnothing(alg.linsolve))
-    end
-    return linsolve
+@inline function _init_rosenbrock_linsolve(prob, alg; reltol, kwargs...)
+    reltol isa Number && return init(prob, alg; abstol = reltol, reltol, kwargs...)
+    # LinearSolve uses a normwise bound, so use the tightest requested component.
+    tol = isempty(reltol) ? one(eltype(reltol)) : minimum(reltol)
+    linsolve = init(prob, alg; abstol = tol, reltol = tol, kwargs...)
+    return set_linear_reltol!(linsolve, tol; default_algorithm = isnothing(alg))
 end
 
 tabtype(::HybridExplicitImplicitRK) = Tsit5DATableau
@@ -274,8 +262,13 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = _init_rosenbrock_linsolve(
-        alg, W, linsolve_tmp, tmp, weight, u, p, t, reltol, verbose
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
+        verbose = verbose.linear_verbosity
     )
 
     mass_matrix = f.mass_matrix
@@ -345,8 +338,13 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = _init_rosenbrock_linsolve(
-        alg, W, linsolve_tmp, tmp, weight, u, p, t, reltol, verbose
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
+        verbose = verbose.linear_verbosity
     )
 
     algebraic_vars = f.mass_matrix === I ? nothing :
@@ -592,8 +590,14 @@ function alg_cache(
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
     linsolve_tmp = zero(rate_prototype)
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
+
     linsolve = _init_rosenbrock_linsolve(
-        alg, W, linsolve_tmp, tmp, weight, u, p, t, reltol, verbose
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
+        verbose = verbose.linear_verbosity
     )
 
     # Return the cache struct with vectors
@@ -729,8 +733,13 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, du2)
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = _init_rosenbrock_linsolve(
-        alg, W, linsolve_tmp, tmp, weight, u, p, t, reltol, verbose
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
+        verbose = verbose.linear_verbosity
     )
 
     # Detect algebraic variables from mass matrix
