@@ -105,10 +105,18 @@ function wrapfun_dae_iip(
     dualT1 = ArrayInterface.promote_eltype(T1, dualT)
     dualT2 = ArrayInterface.promote_eltype(T2, dualT)
     dualT3 = ArrayInterface.promote_eltype(T3, dualT)
-    return _make_fww(
+    # Separated Jacobians differentiate one of du or u. Initialization and
+    # sparse coloring can use other tags, chunk sizes, or tracer types.
+    return FunctionWrappersWrappers.FunctionWrappersWrapper(
         Void(ff),
-        Tuple{T1, T2, T3, T4, T5},
-        Tuple{dualT1, dualT2, dualT3, T4, T5}
+        (
+            Tuple{T1, T2, T3, T4, T5},
+            Tuple{dualT1, dualT2, dualT3, T4, T5},
+            Tuple{dualT1, T2, dualT3, T4, T5},
+            Tuple{dualT1, dualT2, T3, T4, T5},
+        ),
+        (Nothing, Nothing, Nothing, Nothing);
+        policy = FunctionWrappersWrappers.AllowAll()
     )
 end
 

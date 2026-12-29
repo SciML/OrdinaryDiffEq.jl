@@ -113,6 +113,21 @@ using Test
         @test fbdf_dense_interp_allocs() == (0, 0)
     end
 
+    function fbdf_resample_allocs(n)
+        u = [1.0, 2.0]
+        history = [u .- j for j in 1:(n - 1)]
+        nodes = Float64.(1:-1:(2 - n))
+        k = [similar(u) for _ in 1:n]
+        OrdinaryDiffEqBDF._resample_at_chebyshev_direct_iip!(k, u, history, nodes, n)
+        return @allocated OrdinaryDiffEqBDF._resample_at_chebyshev_direct_iip!(k, u, history, nodes, n)
+    end
+
+    @testset "FBDF Chebyshev Resampling Runtime Allocation Check" begin
+        for n in 2:6
+            @test fbdf_resample_allocs(n) == 0
+        end
+    end
+
     # Static analysis tests below. These use AllocCheck's check_allocs which
     # analyzes compiled code and may invalidate method caches.
     # Use FullSpecialize to avoid FunctionWrappers dynamic dispatch noise.
