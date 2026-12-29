@@ -947,8 +947,12 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            smooth_est && (utilde = LU1 \ utilde; integrator.stats.nsolve += 1)
-            smooth_est || (utilde = @.. -utilde / γdt)
+            if smooth_est
+                utilde = _reshape(LU1 \ _vec(utilde), axes(u))
+                integrator.stats.nsolve += 1
+            else
+                utilde = @.. -utilde / γdt
+            end
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end
@@ -1548,8 +1552,12 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            smooth_est && (utilde = LU1 \ utilde; integrator.stats.nsolve += 1)
-            smooth_est || (utilde = @.. -utilde / γdt)
+            if smooth_est
+                utilde = _reshape(LU1 \ _vec(utilde), axes(u))
+                integrator.stats.nsolve += 1
+            else
+                utilde = @.. -utilde / γdt
+            end
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end

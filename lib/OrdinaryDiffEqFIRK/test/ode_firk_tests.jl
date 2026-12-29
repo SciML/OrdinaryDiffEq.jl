@@ -463,6 +463,19 @@ end
     end
 end
 
+@testset "Out-of-place Radau mass-matrix error-estimate retry" begin
+    f = ODEFunction((u, p, t) -> -2u; mass_matrix = 2I)
+    for (Alg, dt) in ((RadauIIA5, 0.5), (RadauIIA9, 1.0))
+        @testset "$Alg" begin
+            prob = ODEProblem(f, ones(2, 2), (0.0, 2dt))
+            sol = solve(prob, Alg(smooth_est = false); dt, reltol = 1.0e-8, abstol = 1.0e-8)
+            @test sol.retcode == ReturnCode.Success
+            @test size(sol.u[end]) == (2, 2)
+            @test sol.u[end] ≈ fill(exp(-last(prob.tspan)), 2, 2) atol = 1.0e-8
+        end
+    end
+end
+
 @testset "FIRK stiff member of an AutoSwitch composite (#4364)" begin
     function rober_firk!(du, u, p, t)
         y1, y2, y3 = u
