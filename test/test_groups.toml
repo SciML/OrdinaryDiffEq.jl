@@ -37,5 +37,5 @@ runner = ["self-hosted", "Linux", "X64", "gpu"]
 timeout = 120
 
 [Trim]
-versions = ["pre"]
+versions = ["1.12", "pre"]
 os = ["ubuntu-latest"]
