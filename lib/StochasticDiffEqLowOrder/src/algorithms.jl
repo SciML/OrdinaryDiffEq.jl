@@ -200,3 +200,81 @@ struct PCEuler{T <: Real, F} <: StochasticDiffEqAlgorithm
     ggprime::F
 end
 PCEuler(ggprime; theta = 1 / 2, eta = 1 / 2) = PCEuler(theta, eta, ggprime)
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:EM}) = SciMLBase.SDEAlgSpec(
+        id = :em,
+        name = "EM",
+        families = (:euler_maruyama,),
+        domains = (:nonstiff, :stiff, :weak),
+        coverage = :core,
+        roles = (:reference,),
+        tags = (:fixed_step,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SimplifiedEM}) = SciMLBase.SDEAlgSpec(
+        id = :simplified_em,
+        name = "SimplifiedEM",
+        families = (:euler_maruyama,),
+        domains = (:weak,),
+        coverage = :recommended,
+        tags = (:fixed_step, :weak),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:LambaEM}) = SciMLBase.SDEAlgSpec(
+        id = :lamba_em,
+        name = "LambaEM",
+        families = (:euler_maruyama,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:EulerHeun}) = SciMLBase.SDEAlgSpec(
+        id = :euler_heun,
+        name = "EulerHeun",
+        families = (:euler_maruyama,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        tags = (:fixed_step, :stratonovich),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:LambaEulerHeun}) = SciMLBase.SDEAlgSpec(
+        id = :lamba_euler_heun,
+        name = "LambaEulerHeun",
+        families = (:euler_maruyama,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        tags = (:stratonovich,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RKMil}) = SciMLBase.SDEAlgSpec(
+        id = :rkmil,
+        name = "RKMil",
+        families = (:milstein,),
+        domains = (:nonstiff, :stiff),
+        coverage = :core,
+        tags = (:diagonal_only,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RKMilCommute}) = SciMLBase.SDEAlgSpec(
+        id = :rkmil_commute,
+        name = "RKMilCommute",
+        families = (:milstein,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :scalar),
+    )
+end

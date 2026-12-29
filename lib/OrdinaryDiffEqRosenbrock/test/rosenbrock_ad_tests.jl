@@ -1,5 +1,5 @@
 using OrdinaryDiffEqRosenbrock, Test
-using SciMLBase: ODEProblem, ODEFunction, ContinuousCallback, terminate!
+using SciMLBase: ODEProblem, ODEFunction, ContinuousCallback, DiscreteCallback, successful_retcode, terminate!
 using ForwardDiff
 using LinearAlgebra: Diagonal
 
@@ -112,4 +112,41 @@ end
     end
 
     @test ForwardDiff.derivative(loss_dt, 2.0) ≈ exp(-2.0) rtol = 1.0e-6
+end
+
+@testset "Adaptive rejection of a singular step on a ForwardDiff clock" begin
+    start = 1.0f6
+    stop = start + 0.5f0
+    one_ulp = eps(start)
+    alg = Rosenbrock23()
+    equilibrium = ODEFunction(
+        (u, p, t) -> p[1] * (u - p[2]);
+        jac = (u, p, t) -> p[1], tgrad = (u, p, t) -> zero(u),
+    )
+    seed = init(
+        ODEProblem(equilibrium, 1.0f0, (start, stop), (1.0f0, 1.0f0)),
+        alg; dt = one_ulp,
+    )
+
+    function equilibrium_at_stop(q, dt)
+        start_time = start + zero(q)
+        stop_time = stop + zero(q)
+        callback_count = Ref(0)
+        callback = DiscreteCallback(
+            (u, t, integrator) -> t == stop_time,
+            integrator -> (callback_count[] += 1),
+        )
+        rate = inv(dt * seed.cache.d)
+        prob = ODEProblem(equilibrium, q, (start_time, stop_time), (rate, q))
+        sol = solve(prob, alg; dt, callback)
+        @test successful_retcode(sol)
+        @test ForwardDiff.value(last(sol.t)) == stop
+        @test ForwardDiff.value(last(sol.u)) == ForwardDiff.value(q)
+        @test callback_count[] == 1
+        return last(sol.u)
+    end
+
+    for dt in (one_ulp, 4one_ulp)
+        @test ForwardDiff.derivative(q -> equilibrium_at_stop(q, dt), 1.0f0) == 1.0f0
+    end
 end
