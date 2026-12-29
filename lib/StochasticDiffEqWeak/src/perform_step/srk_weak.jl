@@ -191,6 +191,9 @@ end
                 sqrt(dt)
         )
         chi1 = map(x -> (x^2 - dt) / 2, _dW)
+        if m > 1
+            _dZ = map(x -> calc_twopoint_random(integrator.sqdt, x), W.dZ)
+        end
     else
         # define three-point distributed random variables
         sqrtdt = sqrt(dt)
