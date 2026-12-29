@@ -582,9 +582,7 @@ end
 end
 
 @inline function _nlsolver_status(nlsolver)
-    if hasfield(typeof(nlsolver), :status)
-        return getfield(nlsolver, :status)
-    elseif hasproperty(nlsolver, :status)
+    if hasfield(typeof(nlsolver), :status) || hasproperty(nlsolver, :status)
         return nlsolver.status
     end
     return nothing
