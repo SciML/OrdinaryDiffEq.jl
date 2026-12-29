@@ -14,8 +14,10 @@
         If `eigen_est` is not provided, `upper_bound` will be estimated using the power iteration.
     - `eigen_est_interval`: with the internal power-iteration estimator, recompute
         the spectral radius estimate every `eigen_est_interval` accepted steps. It is also
-        recomputed on the first step, after step rejections, at discontinuities, and before a
-        trial step more than twice as large as the step at the last estimate. The default is 25.
+        recomputed on the first step, after step rejections, and at discontinuities.
+        If a trial step is more than twice as large as the step at the last estimate,
+        an extra check can raise the estimate without delaying the next scheduled
+        refresh. The default interval is 25.
         Use 1 to recompute the estimate at every step when stiffness changes rapidly.
         With a fixed or decreasing step size, estimate reuse can miss growth in the
         spectral radius until the interval expires. Choose a step size that also

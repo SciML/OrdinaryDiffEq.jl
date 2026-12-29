@@ -640,3 +640,21 @@ end
         @test max_error < 0.02
     end
 end
+
+@testset "ROCK2 step growth during a brief dip in stiffness" begin
+    # The first full step starts at the minimum of the decay rate. Reusing
+    # that minimum would leave the subsequent fixed steps under-resolved.
+    rate(t) = 10 + 990 * (1 - exp(-((t - 0.02) / 0.008)^2))
+    dip_rhs(u, p, t) = @. 2t - rate(t) * (u - growth_exact(t))
+    function dip_rhs!(du, u, p, t)
+        @. du = 2t - rate(t) * (u - growth_exact(t))
+        return nothing
+    end
+    for rhs in (dip_rhs!, dip_rhs)
+        prob = ODEProblem(rhs, [1.0], (0.0, 0.27))
+        sol = solve(prob, ROCK2(); dt = 0.025, adaptive = false, tstops = [0.01, 0.02])
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t ≈ [0.0; 0.01; 0.02:0.025:0.27]
+        @test maximum(abs, only.(sol.u) .- growth_exact.(sol.t)) < 0.02
+    end
+end

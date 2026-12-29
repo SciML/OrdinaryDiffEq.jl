@@ -189,6 +189,7 @@ still fresh: with `alg.eigen_est_interval > 1` the estimate is only recomputed
 every `eigen_est_interval` steps, plus always on the first step, after step
 rejections, and at discontinuities. ROCK2 also refreshes before stage
 selection when the proposed step more than doubles since the last estimate.
+This extra check can only raise the estimate and leaves the interval unchanged.
 """
 function maybe_maxeig!(integrator, cache, alg)
     if alg.eigen_est !== nothing
@@ -198,14 +199,21 @@ function maybe_maxeig!(integrator, cache, alg)
     ccache = cache isa OrdinaryDiffEqConstantCache ? cache : cache.constantcache
     EEst = OrdinaryDiffEqCore.get_EEst(integrator)
     if ccache.eig_age >= alg.eigen_est_interval || integrator.iter <= 1 ||
-            integrator.derivative_discontinuity || EEst > one(EEst) ||
-            (ccache isa ROCK2ConstantCache && abs(integrator.dt) > 2 * ccache.eig_dt)
+            integrator.derivative_discontinuity || EEst > one(EEst)
         maxeig!(integrator, cache)
         ccache.eig_age = 1
         if ccache isa ROCK2ConstantCache
             ccache.eig_dt = abs(integrator.dt)
         end
     else
+        if ccache isa ROCK2ConstantCache && abs(integrator.dt) > 2 * ccache.eig_dt
+            # A brief dip in stiffness must not reduce the stage count until
+            # the next regular refresh, especially without adaptive rejection.
+            previous = integrator.eigen_est
+            maxeig!(integrator, cache)
+            integrator.eigen_est = max(previous, integrator.eigen_est)
+            ccache.eig_dt = abs(integrator.dt)
+        end
         ccache.eig_age += 1
     end
     return nothing
