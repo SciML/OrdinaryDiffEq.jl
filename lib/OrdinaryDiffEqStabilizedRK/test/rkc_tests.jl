@@ -588,3 +588,55 @@ end
         @test sol_rkl.retcode == ReturnCode.Success
     end
 end
+
+@testset "ROCK2 startup radius" begin
+    startup_rhs(u, k, t) = [1 - k * (u[1] - 1)^2]
+    function startup_rhs!(du, u, k, t)
+        du[1] = 1 - k * (u[1] - 1)^2
+        return nothing
+    end
+
+    k = 1.0e6
+    tspan = (0.0, 0.02)
+    exact = 1 + tanh(sqrt(k) * last(tspan)) / sqrt(k)
+    # The Jacobian starts at zero. The solution develops a fast relaxation
+    # of amplitude 1/sqrt(k) that can require more stages.
+    for prob in (
+            ODEProblem(startup_rhs!, [1.0], tspan, k),
+            ODEProblem(startup_rhs, [1.0], tspan, k),
+        )
+        for (abstol, reltol, fraction) in ((1.0e-5, 1.0e-2, 0.01), (1.0e-8, 1.0e-5, 0.001))
+            sol = solve(prob, ROCK2(); abstol, reltol, maxiters = 1_000)
+            @test sol.retcode == ReturnCode.Success
+            @test abs(sol.u[end][1] - exact) <= fraction / sqrt(k)
+        end
+    end
+end
+
+growth_exact(t) = 1 + t^2
+function growth_rhs(u, p, t)
+    lambda = 10 + 12_000 * min(t, 0.08)
+    return @. 2t - lambda * (u - growth_exact(t))
+end
+function growth_rhs!(du, u, p, t)
+    lambda = 10 + 12_000 * min(t, 0.08)
+    @. du = 2t - lambda * (u - growth_exact(t))
+    return nothing
+end
+
+@testset "ROCK2 radius refresh at 20% incremental step growth" begin
+    # u(t) = 1 + t^2 exactly. The time-dependent decay rate applies to
+    # deviations from u, so it is independent of the solution's scale.
+    for rhs in (growth_rhs!, growth_rhs)
+        prob = ODEProblem(rhs, [1.0], (0.0, 2.0))
+        i = init(prob, ROCK2(); dt = 0.001, adaptive = false)
+        max_error = 0.0
+        for n in 0:18
+            set_proposed_dt!(i, 0.001 * 1.2^n)
+            step!(i)
+            max_error = max(max_error, abs(only(i.u) - growth_exact(i.t)))
+        end
+        @test i.t ≈ 0.001 * sum(1.2 .^ (0:18))
+        @test max_error < 0.02
+    end
+end

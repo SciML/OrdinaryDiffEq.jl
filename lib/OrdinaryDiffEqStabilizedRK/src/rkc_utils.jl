@@ -187,7 +187,8 @@ Update `integrator.eigen_est`. Uses `alg.eigen_est` when provided; otherwise
 runs the power iteration (`maxeig!`), skipping it when the previous estimate is
 still fresh: with `alg.eigen_est_interval > 1` the estimate is only recomputed
 every `eigen_est_interval` steps, plus always on the first step, after step
-rejections, and at discontinuities.
+rejections, and at discontinuities. ROCK2 also refreshes before stage
+selection when the proposed step more than doubles since the last estimate.
 """
 function maybe_maxeig!(integrator, cache, alg)
     if alg.eigen_est !== nothing
@@ -197,9 +198,13 @@ function maybe_maxeig!(integrator, cache, alg)
     ccache = cache isa OrdinaryDiffEqConstantCache ? cache : cache.constantcache
     EEst = OrdinaryDiffEqCore.get_EEst(integrator)
     if ccache.eig_age >= alg.eigen_est_interval || integrator.iter <= 1 ||
-            integrator.derivative_discontinuity || EEst > one(EEst)
+            integrator.derivative_discontinuity || EEst > one(EEst) ||
+            (ccache isa ROCK2ConstantCache && abs(integrator.dt) > 2 * ccache.eig_dt)
         maxeig!(integrator, cache)
         ccache.eig_age = 1
+        if ccache isa ROCK2ConstantCache
+            ccache.eig_dt = abs(integrator.dt)
+        end
     else
         ccache.eig_age += 1
     end
