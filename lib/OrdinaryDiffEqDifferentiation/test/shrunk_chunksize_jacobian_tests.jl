@@ -54,6 +54,14 @@ end
         args = (ODD.unwrap_alg(integ, true), integ, zeros(2, 2), c.uf, integ.u, c.du1, c.jac_config)
         ci, _ = only(code_typed(ODD._jacobian!, typeof.(args)))
         @test isempty(dynamic_calls(ci))
+        # The selector is not inlined, so check the callee as well.
+        alg, integ, J, uf, u, du, cfg = args
+        sargs = (
+            ODD.get_chunksize(alg), ODD.get_chunksize(cfg[1].config), integ, uf, du, J,
+            AutoForwardDiff(chunksize = chunk), u, 1,
+        )
+        ci, _ = only(code_typed(ODD.shrunk_jacobian!, typeof.(sargs)))
+        @test isempty(dynamic_calls(ci))
     end
 end
 

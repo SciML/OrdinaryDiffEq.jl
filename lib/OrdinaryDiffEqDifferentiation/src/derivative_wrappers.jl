@@ -267,7 +267,8 @@ function shrunk_jacobian!(
         ::Val{A}, ::Val{C}, integrator, f, fx, J, backend, x, num_of_chunks
     ) where {A, C}
     if A isa Integer && A > 0
-        # At most 12 widths are compiled; larger states take several sweeps at width 12.
+        # At most 12 widths (ForwardDiff's default chunk limit) are compiled; larger
+        # states take several sweeps at width 12.
         width = min(length(x), C, 12)
         integrator.stats.nf += cld(length(x), width) - num_of_chunks
         return selected_width_jacobian!(f, fx, J, backend, x, integrator.iter, Val(min(C, 12)))
