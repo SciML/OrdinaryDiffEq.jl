@@ -1,8 +1,8 @@
-# `jac` and `jvp` of a `SplitSDEFunction` are those of `f1`, while these methods step
-# `f1 + f2`. When the estimator used that supplied derivative, add `Df2 * f(uprev)`.
+# A supplied split derivative is that of f1, whereas a generated JVP
+# differentiates the full drift.
 function uses_split_f1_derivative(f, J)
     f isa SplitSDEFunction || return false
-    if J isa Union{AbstractMatrix, Number}
+    if !SciMLBase.isinplace(f) || J isa Union{AbstractMatrix, Number} || J isa typeof(f.jac_prototype)
         return SciMLBase.has_jac(f) || has_Wfact(f)
     end
     return SciMLBase.has_jvp(f)
@@ -10,20 +10,15 @@ end
 
 function add_split_f2_action(Jf, integrator, fprev, J)
     uses_split_f1_derivative(integrator.f, J) || return Jf
-    return Jf .+ f2_drift_action(integrator, fprev)
+    (; uprev, p, t, f, dt) = integrator
+    return fd_directional(integrator, f.f2, uprev, fprev, p, t, dt, false, Jf)
 end
 
-function add_split_f2_action!(Jf, integrator, fprev, J, buf_fu, buf_fp, buf_up)
+function add_split_f2_action!(Jf, integrator, fprev, J, fu, fp, up)
     uses_split_f1_derivative(integrator.f, J) || return nothing
-    (; uprev, p, t, f, dt) = integrator
-    fp = typeof(buf_fp) === typeof(buf_fu) ? buf_fp : similar(buf_fu)
-    fd_directional!(Jf, integrator, f.f2, uprev, fprev, p, t, dt, buf_fu, fp, buf_up)
+    (; uprev, p, t, f, dt, stats) = integrator
+    fd_directional_add(Jf, stats, f.f2, uprev, fprev, p, t, dt, true, fu, fp, up)
     return nothing
-end
-
-function f2_drift_action(integrator, fprev)
-    (; uprev, p, t, f, dt) = integrator
-    return fd_directional(integrator, f.f2, uprev, fprev, p, t, dt, SciMLBase.isinplace(f))
 end
 
 function eval_f2!(du, f2, u, p, t)
@@ -32,307 +27,178 @@ function eval_f2!(du, f2, u, p, t)
     return du
 end
 
-function safe_eval_f2!(du, f2, u, p, t)
-    try
-        eval_f2!(du, f2, u, p, t)
-        return true
-    catch err
-        err isa DomainError || rethrow()
-        return false
-    end
-end
-
 function eval_f2(f2, u, p, t, iip::Bool = SciMLBase.isinplace(f2))
-    if iip
-        du = similar(u)
-        return eval_f2!(du, f2, u, p, t)
-    end
-    return f2(u, p, t)
+    return iip ? eval_f2!(similar(u), f2, u, p, t) : f2(u, p, t)
 end
 
-function safe_eval_f2(f2, u, p, t, iip::Bool = SciMLBase.isinplace(f2))
+function eval_f2_in(buf, f2, u, p, t, iip)
+    return buf === nothing ? eval_f2(f2, u, p, t, iip) : eval_f2!(buf, f2, u, p, t)
+end
+
+function probe_f2(buf, f2, u, p, t, iip)
     try
-        return eval_f2(f2, u, p, t, iip)
+        return eval_f2_in(buf, f2, u, p, t, iip)
     catch err
-        err isa DomainError || rethrow()
-        return nothing
+        err isa Union{DomainError, ArgumentError} || rethrow()
+        return err
     end
 end
 
 direction_norm(v::Number) = abs(v)
 direction_norm(v) = norm(v)
 
-function fd_step(u, v, dt)
-    T = real(eltype(u))
-    relstep = sqrt(eps(T))
+function fd_step(u, nv, dt)
+    relstep = sqrt(eps(real(eltype(u))))
     nu = direction_norm(u)
-    nv = direction_norm(v)
     isfinite(nu) || (nu = zero(nu))
     ε = max(relstep * nu, relstep) / nv
     dtcap = abs(dt)
-    if !iszero(dtcap)
-        ε = min(ε, dtcap)
-    end
-    return ε
+    return iszero(dtcap) ? ε : min(ε, dtcap)
 end
 
-perturb(u::Number, ε, v) = u + ε * v
-perturb(u, ε, v) = u .+ ε .* v
+function accumulate_difference(Jv, fp, fu, h, weight, buf)
+    if buf === nothing
+        return Jv .+ weight .* ((fp .- fu) ./ h)
+    end
+    @.. Jv += weight * ((fp - fu) / h)
+    return Jv
+end
 
-_is_underresolved(ui, upi, vi) = !iszero(vi) && upi == ui
+keep_all(ui, vi) = !iszero(vi)
+function shifted(ui, vi, h, keep)
+    return keep(ui, vi) ? ui + h * vi : ui
+end
 
-any_underresolved(u::Number, up, v) = _is_underresolved(u, up, v)
-function any_underresolved(u, up, v)
+perturb(::Nothing, u::Number, h, v, keep) = shifted(u, v, h, keep)
+perturb(::Nothing, u, h, v, keep) = shifted.(u, v, h, Ref(keep))
+perturb(up, u, h, v, keep) = broadcast!(shifted, up, u, v, h, Ref(keep))
+
+is_underresolved(u::Number, up, v, keep) = keep(u, v) && up == u
+function is_underresolved(u, up, v, keep)
     @inbounds for i in eachindex(u, up, v)
-        if _is_underresolved(u[i], up[i], v[i])
+        if up[i] == u[i] && keep(u[i], v[i])
             return true
         end
     end
     return false
 end
 
-function _component_step_candidates(ui, relstep, T)
-    h1 = relstep * max(abs(ui), oneunit(T))
-    h2 = (!iszero(ui) && abs(ui) < oneunit(T)) ? relstep * abs(ui) : zero(h1)
-    return (h1, -h1, h2, -h2)
+function fd_directional(integrator, f2, u, v, p, t, dt, iip::Bool = SciMLBase.isinplace(f2), Jv = zero(v))
+    return fd_directional_add(
+        Jv, integrator.stats, f2, u, v, p, t, dt, iip, nothing, nothing, nothing
+    )
 end
 
-function fd_directional(integrator, f2, u, v, p, t, dt, iip::Bool = SciMLBase.isinplace(f2))
+function fd_directional_add(Jv, stats, f2, u, v, p, t, dt, iip, buf_fu, fp, up)
     nv = direction_norm(v)
-    iszero(nv) && return zero(v)
+    iszero(nv) && return Jv
+    fu = eval_f2_in(buf_fu, f2, u, p, t, iip)
+    OrdinaryDiffEqCore.increment_nf!(stats, 1)
 
-    fu = eval_f2(f2, u, p, t, iip)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-
-    ε = fd_step(u, v, dt)
+    ε = fd_step(u, nv, dt)
     if !iszero(ε)
-        up = perturb(u, ε, v)
-        if up != u && !any_underresolved(u, up, v)
-            fp = safe_eval_f2(f2, up, p, t, iip)
-            if fp !== nothing
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                return (fp .- fu) ./ ε
-            end
-            up_back = perturb(u, -ε, v)
-            if up_back != u && !any_underresolved(u, up_back, v)
-                fp_back = safe_eval_f2(f2, up_back, p, t, iip)
-                if fp_back !== nothing
-                    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                    return (fu .- fp_back) ./ ε
-                end
-            end
-            return fd_component_sum(integrator, f2, u, v, fu, p, t, nothing, iip)
+        forward = perturb(up, u, ε, v, keep_all)
+        if !is_underresolved(u, forward, v, keep_all)
+            return probe_group(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep_all, ε, forward)
         end
     end
-
-    return fd_directional_split(integrator, f2, u, v, fu, p, t, dt, iip)
+    return fd_unresolved(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, ε)
 end
 
-function fd_directional_split(
-        integrator, f2, u, v, fu, p, t, dt, iip::Bool = SciMLBase.isinplace(f2)
+function probe_group(
+        Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, ε,
+        forward = perturb(up, u, ε, v, keep)
     )
-    if u isa Number
-        return fd_component_sum(integrator, f2, u, v, fu, p, t, nothing, iip)
+    first_error = nothing
+    for h in (ε, -ε)
+        trial = h == ε ? forward : perturb(up, u, h, v, keep)
+        is_underresolved(u, trial, v, keep) && continue
+        OrdinaryDiffEqCore.increment_nf!(stats, 1)
+        result = probe_f2(fp, f2, trial, p, t, iip)
+        if result isa Exception
+            first_error = something(first_error, result)
+        else
+            return accumulate_difference(Jv, result, fu, h, true, fp)
+        end
     end
-    ε = fd_step(u, v, dt)
-    if iszero(ε)
-        return fd_component_sum(integrator, f2, u, v, fu, p, t, nothing, iip)
-    end
-    up = perturb(u, ε, v)
-    lost = _is_underresolved.(u, up, v)
-    resolved = ifelse.(lost, zero.(v), v)
-    Jv = zero(fu)
-    if direction_norm(resolved) > 0
-        Jv = Jv .+ fd_directional_once(integrator, f2, u, resolved, fu, p, t, dt, iip)
-    end
-    if any(lost)
-        Jv = Jv .+ fd_component_sum(integrator, f2, u, v, fu, p, t, lost, iip)
-    end
-    return Jv
+    return probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, first_error)
 end
 
-function fd_directional_once(
-        integrator, f2, u, v, fu, p, t, dt, iip::Bool = SciMLBase.isinplace(f2)
-    )
-    ε = fd_step(u, v, dt)
-    if !iszero(ε)
-        up = perturb(u, ε, v)
-        if up != u && !any_underresolved(u, up, v)
-            fp = safe_eval_f2(f2, up, p, t, iip)
-            if fp !== nothing
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                return (fp .- fu) ./ ε
-            end
-        end
-        up_back = perturb(u, -ε, v)
-        if up_back != u && !any_underresolved(u, up_back, v)
-            fp_back = safe_eval_f2(f2, up_back, p, t, iip)
-            if fp_back !== nothing
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                return (fu .- fp_back) ./ ε
-            end
-        end
-    end
-    return fd_component_sum(integrator, f2, u, v, fu, p, t, nothing, iip)
+function fd_unresolved(Jv, stats, f2, u::Number, v, fu, p, t, iip, fp, up, ε)
+    return probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep_all, nothing)
 end
 
-function fd_component_sum(
-        integrator, f2, u, v, fu, p, t, lost, iip::Bool = SciMLBase.isinplace(f2)
-    )
-    T = real(eltype(u))
-    relstep = sqrt(eps(T))
-    if u isa Number
-        for h in _component_step_candidates(u, relstep, T)
-            iszero(h) && continue
-            up = u + h
-            actual = up - u
-            iszero(actual) && continue
-            fp = safe_eval_f2(f2, up, p, t, iip)
-            if fp !== nothing
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                return v * (fp - fu) / actual
-            end
-        end
-        return zero(fu)
+component_scale(ui, vi) = abs(vi) / max(abs(ui), oneunit(ui))
+
+function fd_unresolved(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, ε)
+    resolved = (ui, vi) -> !iszero(vi) && shifted(ui, vi, ε, keep_all) != ui
+    if any(i -> resolved(u[i], v[i]), eachindex(u, v))
+        Jv = probe_group(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, resolved, ε)
     end
-    Jv = zero(fu)
-    if u isa SArray
-        @inbounds for i in eachindex(u)
-            (lost === nothing || lost[i]) || continue
-            vi = v[i]
-            iszero(vi) && continue
-            ui = u[i]
-            for h in _component_step_candidates(ui, relstep, T)
-                iszero(h) && continue
-                upi = ui + h
-                actual = upi - ui
-                iszero(actual) && continue
-                up = StaticArrays.setindex(u, upi, i)
-                fp = safe_eval_f2(f2, up, p, t, iip)
-                if fp !== nothing
-                    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                    Jv = Jv .+ vi .* (fp .- fu) ./ actual
-                    break
-                end
-            end
+
+    relstep = sqrt(eps(real(eltype(u))))
+    ceiling = nothing
+    # One perturbation serves components whose relative drift scales differ by at most two.
+    while true
+        largest = nothing
+        @inbounds for i in eachindex(u, v)
+            ui, vi = u[i], v[i]
+            (iszero(vi) || resolved(ui, vi)) && continue
+            scale = component_scale(ui, vi)
+            (ceiling === nothing || scale < ceiling) || continue
+            largest = largest === nothing ? scale : max(largest, scale)
         end
-        return Jv
-    end
-    up = copy(u)
-    @inbounds for i in eachindex(u)
-        (lost === nothing || lost[i]) || continue
-        vi = v[i]
-        iszero(vi) && continue
-        ui = u[i]
-        for h in _component_step_candidates(ui, relstep, T)
-            iszero(h) && continue
-            upi = ui + h
-            actual = upi - ui
-            iszero(actual) && continue
-            up[i] = upi
-            fp = safe_eval_f2(f2, up, p, t, iip)
-            if fp !== nothing
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                Jv = Jv .+ vi .* (fp .- fu) ./ actual
-                break
-            end
+        largest === nothing && return Jv
+
+        floor = largest / 2
+        keep = let upper = largest
+            (ui, vi) -> !iszero(vi) && !resolved(ui, vi) && floor <= component_scale(ui, vi) <= upper
         end
-        up[i] = ui
+        h = relstep / largest
+        if isfinite(h) && !iszero(h)
+            Jv = probe_group(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, h)
+        else
+            Jv = probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, nothing)
+        end
+        iszero(floor) && return Jv
+        ceiling = floor
     end
-    return Jv
+    return
 end
 
-function fd_directional!(Jf, integrator, f2, u, v, p, t, dt, fu, fp, up)
-    nv = direction_norm(v)
-    iszero(nv) && return nothing
-
-    eval_f2!(fu, f2, u, p, t)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-
-    ε = fd_step(u, v, dt)
-    if !iszero(ε)
-        @.. up = u + ε * v
-        if up != u && !any_underresolved(u, up, v)
-            if safe_eval_f2!(fp, f2, up, p, t)
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                @.. Jf += (fp - fu) / ε
-                return nothing
-            end
-            @.. up = u - ε * v
-            if up != u && !any_underresolved(u, up, v) && safe_eval_f2!(fp, f2, up, p, t)
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                @.. Jf += (fu - fp) / ε
-                return nothing
-            end
-            fd_component_sum!(Jf, integrator, f2, u, v, fu, fp, up, p, t, nothing)
-            return nothing
-        end
-    end
-
-    fd_directional_split!(Jf, integrator, f2, u, v, fu, fp, up, p, t, dt)
-    return nothing
-end
-
-function fd_directional_split!(Jf, integrator, f2, u, v, fu, fp, up, p, t, dt)
-    ε = fd_step(u, v, dt)
-    if iszero(ε)
-        fd_component_sum!(Jf, integrator, f2, u, v, fu, fp, up, p, t, nothing)
-        return nothing
-    end
-    @.. up = u + ε * v
-    lost = _is_underresolved.(u, up, v)
-    resolved = ifelse.(lost, zero.(v), v)
-    if direction_norm(resolved) > 0
-        fd_directional_once!(Jf, integrator, f2, u, resolved, fu, fp, up, p, t, dt)
-    end
-    if any(lost)
-        fd_component_sum!(Jf, integrator, f2, u, v, fu, fp, up, p, t, lost)
-    end
-    return nothing
-end
-
-function fd_directional_once!(Jf, integrator, f2, u, v, fu, fp, up, p, t, dt)
-    ε = fd_step(u, v, dt)
-    if !iszero(ε)
-        @.. up = u + ε * v
-        if up != u && !any_underresolved(u, up, v) && safe_eval_f2!(fp, f2, up, p, t)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-            @.. Jf += (fp - fu) / ε
-            return nothing
-        end
-        @.. up = u - ε * v
-        if up != u && !any_underresolved(u, up, v) && safe_eval_f2!(fp, f2, up, p, t)
-            OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-            @.. Jf += (fu - fp) / ε
-            return nothing
-        end
-    end
-    fd_component_sum!(Jf, integrator, f2, u, v, fu, fp, up, p, t, nothing)
-    return nothing
-end
-
-function fd_component_sum!(Jf, integrator, f2, u, v, fu, fp, up, p, t, lost)
-    T = real(eltype(u))
-    relstep = sqrt(eps(T))
+component_state(::Nothing, u::Number, i, ui) = ui
+component_state(::Nothing, u::SArray, i, ui) = StaticArrays.setindex(u, ui, i)
+component_state(::Nothing, u, i, ui) = component_state(copy(u), u, i, ui)
+function component_state(up, u, i, ui)
     copyto!(up, u)
+    up[i] = ui
+    return up
+end
+
+function probe_components(Jv, stats, f2, u, v, fu, p, t, iip, fp, up, keep, first_error)
+    relstep = sqrt(eps(real(eltype(u))))
     @inbounds for i in eachindex(u)
-        (lost === nothing || lost[i]) || continue
-        vi = v[i]
-        iszero(vi) && continue
-        ui = u[i]
-        for h in _component_step_candidates(ui, relstep, T)
-            iszero(h) && continue
-            upi = ui + h
-            actual = upi - ui
+        ui, vi = u[i], v[i]
+        keep(ui, vi) || continue
+        h = relstep * abs(ui)
+        h_default = relstep * max(abs(ui), oneunit(ui))
+        component_error = nothing
+        for step in (h_default, -h_default, h, -h)
+            target = ui + step
+            actual = target - ui
             iszero(actual) && continue
-            up[i] = upi
-            if safe_eval_f2!(fp, f2, up, p, t)
-                OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                @.. Jf += vi * (fp - fu) / actual
+            trial = component_state(up, u, i, target)
+            OrdinaryDiffEqCore.increment_nf!(stats, 1)
+            result = probe_f2(fp, f2, trial, p, t, iip)
+            if result isa Exception
+                component_error = something(component_error, result)
+            else
+                Jv = accumulate_difference(Jv, result, fu, actual, vi, fp)
+                component_error = nothing
                 break
             end
         end
-        up[i] = ui
+        component_error === nothing || throw(something(first_error, component_error))
     end
-    return nothing
+    return Jv
 end

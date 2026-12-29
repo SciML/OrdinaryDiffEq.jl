@@ -1,7 +1,7 @@
 using StochasticDiffEqImplicit
 using OrdinaryDiffEqCore: get_EEst
 using SciMLBase: SDEFunction, SplitSDEFunction, SplitSDEProblem, init, solve, step!,
-    successful_retcode
+    successful_retcode, MatrixOperator
 using ADTypes: AutoFiniteDiff
 using LinearAlgebra: Diagonal
 using LinearSolve: KrylovJL_GMRES
@@ -227,6 +227,28 @@ end
     end
 end
 
+@testset "A supplied Jacobian operator includes the split f2 action" begin
+    f1!(du, u, p, t) = (du[1] = 100 * (1 - u[1]); du[2] = 0; nothing)
+    f2!(du, u, p, t) = (du[1] = 0; du[2] = -5u[2]; nothing)
+    jac_prototype = MatrixOperator(Diagonal([-100.0, 0.0]))
+    f1 = SDEFunction{true}(f1!, no_noise!; jac_prototype)
+    f = SplitSDEFunction{true}(f1, f2!, no_noise!)
+    u0 = ones(2)
+
+    @testset "$(nameof(Alg))" for Alg in (ISSEM, ImplicitEM, ImplicitEulerHeun, ImplicitRKMil)
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 0.1)),
+            Alg(; linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff());
+            dt = 0.01, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.t^2 / 2 .* [0.0, 25.0]
+        scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+        @test get_EEst(integrator) ≈ sqrt(sum(abs2, Ed ./ scale) / 2) rtol = 1.0e-2
+    end
+end
+
 struct DirtyVector <: AbstractVector{Float64}
     data::Vector{Float64}
 end
@@ -443,4 +465,101 @@ end
     Ed2 = delta * integrator2.t^2 / 2 .* [0.0, 100.0]
     scale2 = abstol .+ max.(abs.(u0), abs.(integrator2.u)) .* reltol
     @test get_EEst(integrator2) ≈ sqrt(sum(abs2, Ed2 ./ scale2) / 2) rtol = 1.0e-2
+end
+
+@testset "Split drift probes retry on the admissible side" begin
+    a = 2.0^-40
+    f1(u, p, t) = u isa SVector ? SVector(1.0, 1 - a) : [1.0, 1 - a]
+    function f2(u, p, t)
+        u[2] <= 1 || throw(ArgumentError("explicit drift requires u[2] <= 1"))
+        drift = -(u[2] - 1) / a - 1
+        return u isa SVector ? SVector(0.0, drift) : [0.0, drift]
+    end
+    f1!(du, u, p, t) = (du[1] = 1; du[2] = 1 - a; nothing)
+    f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+    jac(u, p, t) = u isa SVector ? zero(SMatrix{2, 2, Float64}) : zeros(2, 2)
+    jac!(J, u, p, t) = (fill!(J, 0); nothing)
+    @testset "$(nameof(Alg)), $kind" for Alg in (ISSEM, ImplicitEM),
+            kind in (:vector, :static, :inplace)
+        u0 = kind === :static ? SVector(1.0, 1.0) : ones(2)
+        f = if kind === :inplace
+            SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+        else
+            SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
+        end
+        dt = 1.0e-10
+        integrator = init(
+            SplitSDEProblem(f, u0, (0.0, 2dt)), Alg(; autodiff = AutoFiniteDiff());
+            dt, abstol = 1.0e-6, reltol = 1.0e-3
+        )
+        step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        @test integrator.t == dt
+        @test integrator.u[2] <= 1
+        @test get_EEst(integrator) ≈ delta * dt^2 / (2sqrt(2) * (abstol + reltol)) rtol = 1.0e-2
+    end
+end
+
+@testset "Split drift groups unresolved directions of similar scale" begin
+    a = 2.0^-40
+    function f1!(du, u, calls, t)
+        fill!(du, a)
+        du[1] = 1
+        return nothing
+    end
+    function f2!(du, u, calls, t)
+        calls[] += 1
+        @. du = (1 - u) / a
+        du[1] = 0
+        return nothing
+    end
+    f1(u, calls, t) = (du = similar(u); f1!(du, u, calls, t); du)
+    f2(u, calls, t) = (du = similar(u); f2!(du, u, calls, t); du)
+    jac(u, calls, t) = Diagonal(zero(u))
+    jac!(J, u, calls, t) = (fill!(J.diag, 0); nothing)
+
+    function step_cost(alg, iip, n)
+        f = if iip
+            SplitSDEFunction{true}(
+                SDEFunction{true}(f1!, no_noise!; jac = jac!, jac_prototype = Diagonal(zeros(n))),
+                f2!, no_noise!
+            )
+        else
+            SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
+        end
+        return measure_step(alg, f, n)
+    end
+
+    function measure_step(alg, f, n)
+        return fetch(
+            @async begin
+                calls = Ref(0)
+                u0 = ones(n)
+                dt = 1.0e-8
+                integrator = init(
+                    SplitSDEProblem(f, u0, (0.0, 1.0), calls), alg;
+                    dt, dtmax = dt, abstol = 1.0e-6, reltol = 1.0e-3, save_everystep = false
+                )
+                step!(integrator)
+                step!(integrator)
+                before = calls[]
+                bytes = @allocated step!(integrator)
+                (; delta, abstol, reltol) = integrator.opts
+                expected = sqrt((n - 1) / n) * delta * dt^2 / (2 * (abstol + reltol))
+                return bytes, calls[] - before, get_EEst(integrator), expected
+            end
+        )
+    end
+
+    @testset "$(nameof(Alg)), iip = $iip" for Alg in (ISSEM, ImplicitEM), iip in (false, true)
+        alg = Alg(; autodiff = AutoFiniteDiff())
+        bytes, calls, eest, expected = step_cost(alg, iip, 512)
+        bytes2, calls2, eest2, expected2 = step_cost(alg, iip, 4096)
+        @test eest ≈ expected rtol = 1.0e-2
+        @test eest2 ≈ expected2 rtol = 1.0e-2
+        @test calls2 <= calls + 1
+        if iip
+            @test bytes == bytes2 == 0
+        end
+    end
 end
