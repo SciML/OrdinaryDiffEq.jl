@@ -2,7 +2,7 @@
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
-The SDIRK family and `ABDF2`, `QNDF1`, `QNDF2` and `QNDF` tie their Newton convergence tolerance to the integrator's relative tolerance; their numerical results change. Implicit algorithm authors can extend `OrdinaryDiffEqNonlinearSolve.newton_tolerance_exponent` to opt in.
+ `ABDF2`, `QNDF1`, `QNDF2` and `QNDF` tie their Newton convergence tolerance to the integrator's relative tolerance; their numerical results change. Implicit algorithm authors can extend `OrdinaryDiffEqNonlinearSolve.newton_tolerance_exponent` to opt in.
 
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes
 

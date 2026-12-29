@@ -87,15 +87,17 @@ inner solver unchanged.
 
 With an exponent, [`nlsolve!`](@ref) tests convergence against
 
-    max(10 * eps(one(reltol)) / reltol, min(κ, reltol^p))
+    min(κ, max(10 * eps(one(eltype(u))) / reltol, reltol^p))
 
 so the test never loosens what the inner solver was asked for, and never demands a
-residual below round-off. The test extrapolates the remaining error from a two-point
-estimate of the contraction rate; on an oscillating solution under a kept Jacobian
-that estimate can be optimistic, and a `κ` left at its default then stops the solve
-while the stage still carries error that the step's error estimate cannot see
-(SciML/OrdinaryDiffEq.jl#5450). `AdaptiveRadau` has tied its Newton tolerance to the
-integrator tolerance since #4431; this is the same `fnewt` shape.
+residual below the precision the Newton correction is computed in.
+
+This suits a method that solves one nonlinear system per step, where the accuracy of
+that solve is the accuracy of the step — the BDF methods, and the `fnewt` tolerance
+`AdaptiveRadau` has used since #4431. For a multi-stage method each stage error
+reaches the step through the tableau weights, so a single exponent gives no relative
+bound on the step; those methods are not opted in here
+(SciML/OrdinaryDiffEq.jl#5450).
 
 `alg` is the algorithm that is stepping, with a composite algorithm resolved to its
 current member. Methods that opt in extend this function for their algorithm types.
@@ -110,11 +112,16 @@ newton_tolerance_exponent(alg) = nothing
     p = newton_tolerance_exponent(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
     p === nothing && return κ
     reltol = integrator.opts.reltol
-    r = reltol isa Number ? reltol : minimum(reltol)
+    r = float(SciMLBase.value(reltol isa Number ? reltol : minimum(reltol)))
     r > zero(r) || return κ
     tied = r^p
     tied < κ || return κ   # no tightening wanted: keep `κ` exactly as given
-    return convert(typeof(κ), max(10 * eps(one(r)) / r, tied))
+    # The floor keeps the test reachable at tight tolerance. It is taken from the
+    # precision the Newton correction is computed in, not from whatever type the
+    # tolerance happens to be stored in, and the outer `min` means it can never
+    # loosen the `κ` the inner solver was given.
+    u_eps = eps(float(real(typeof(SciMLBase.value(one(eltype(integrator.u)))))))
+    return convert(typeof(κ), min(κ, max(10 * u_eps / r, tied)))
 end
 
 is_always_new(nlsolver::AbstractNLSolver) = is_always_new(nlsolver.alg)

@@ -46,3 +46,10 @@ end
         @test newton_tolerance_exponent(alg) === nothing
     end
 end
+
+@testset "A Float32 tolerance does not loosen the threshold" begin
+    osc32 = ODEProblem(f!, Float32[1, 0], (0.0f0, Float32(2π * 20.6)))
+    sol = solve(osc32, QNDF(); reltol = 1.0f-6, abstol = 1.0f-9, save_everystep = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] ≈ Float32(2π * 20.6)
+end

@@ -41,7 +41,6 @@ using OrdinaryDiffEqDifferentiation: dolinsolve
 using OrdinaryDiffEqNonlinearSolve: du_alias_or_new, markfirststage!, build_nlsolver,
     nlsolve!, nlsolvefail, can_smooth_est, stage_predictor,
     NLNewton
-import OrdinaryDiffEqNonlinearSolve: newton_tolerance_exponent
 import ADTypes: AutoForwardDiff
 using CommonSolve: solve
 
