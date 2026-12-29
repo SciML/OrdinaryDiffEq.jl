@@ -123,16 +123,21 @@ end
 
 @testset "Rejected first trial after a declared discontinuity" begin
     T = 0.5
-    f!(du, u, p, t) = (du[1] = t > T ? -2u[1] + 1 : 0; nothing)
-    prob = ODEProblem(f!, [0.0], (0.0, 1.0))
-    integ = init(prob, VCABM4(); d_discontinuities = [T], dt = 0.125, dtmax = 0.125, reltol = 1.0e-8, abstol = 1.0e-10)
+    f!(du, u, p, t) = (du[1] = t > T ? 1.0 : 0.0; nothing)
+    prob = ODEProblem(f!, [0.0], (0.0, 1.0), Ref(true))
+    isoutofdomain(u, p, t) = p[] && u[1] > 0.1
+    integ = init(
+        prob, VCABM4(); d_discontinuities = [T], dt = 0.125, dtmax = 0.125,
+        reltol = 1.0e-8, abstol = 1.0e-10, isoutofdomain
+    )
     step!(integ, T, true)
     nreject = integ.stats.nreject
     step!(integ)
     @test integ.stats.nreject > nreject
     @test integ.cache.step == 2
-    @test only(integ.sol(integ.t, Val{1})) ≈ -2only(integ.u) + 1
+    @test only(integ.sol(integ.t, Val{1})) ≈ 1.0
+    integ.p[] = false
     solve!(integ)
     @test integ.sol.retcode == ReturnCode.Success
-    @test only(integ.u) ≈ -expm1(-1.0) / 2 atol = 1.0e-8
+    @test only(integ.u) ≈ 0.5 atol = 1.0e-8
 end
