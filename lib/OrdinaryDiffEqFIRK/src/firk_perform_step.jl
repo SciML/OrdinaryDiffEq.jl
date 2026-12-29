@@ -766,7 +766,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations
     rtol = @.. reltol^(2 / 3) / 10
@@ -931,7 +930,7 @@ end
         tmp = @.. e1dt * z1 + e2dt * z2 + e3dt * z3
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         utilde = @.. integrator.fsalfirst + tmp
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
         else
@@ -947,12 +946,9 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            if smooth_est
-                utilde = _reshape(LU1 \ _vec(utilde), axes(u))
-                integrator.stats.nsolve += 1
-            else
-                utilde = @.. -utilde / γdt
-            end
+            smooth_est = alg.smooth_est || mass_matrix !== I
+            utilde = smooth_est ? _reshape(LU1 \ _vec(utilde), axes(u)) : (@.. -utilde / γdt)
+            integrator.stats.nsolve += smooth_est
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end
@@ -991,7 +987,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations
     c1m1 = c1 - 1
@@ -1211,7 +1206,7 @@ end
         !_is_identity_massmatrix(mass_matrix) && (mul!(w1, mass_matrix, tmp); copyto!(tmp, w1))
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             linres1 = dolinsolve(
                 integrator, cache.linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
@@ -1233,7 +1228,7 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             @.. ubuff = fsallast + tmp
 
-            if smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 linres1 = dolinsolve(
                     integrator, cache.linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
@@ -1284,7 +1279,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations rtol pow is (num stages + 1)/(2*num stages)
     rtol = @.. reltol^(3 / 5) / 10
@@ -1538,7 +1532,7 @@ end
         tmp = @.. e1dt * z1 + e2dt * z2 + e3dt * z3 + e4dt * z4 + e5dt * z5
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         utilde = @.. integrator.fsalfirst + tmp
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
         else
@@ -1552,12 +1546,9 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            if smooth_est
-                utilde = _reshape(LU1 \ _vec(utilde), axes(u))
-                integrator.stats.nsolve += 1
-            else
-                utilde = @.. -utilde / γdt
-            end
+            smooth_est = alg.smooth_est || mass_matrix !== I
+            utilde = smooth_est ? _reshape(LU1 \ _vec(utilde), axes(u)) : (@.. -utilde / γdt)
+            integrator.stats.nsolve += smooth_est
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end
@@ -1609,7 +1600,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations
     c1m1 = c1 - 1
@@ -1944,7 +1934,7 @@ end
         !_is_identity_massmatrix(mass_matrix) && (mul!(w1, mass_matrix, tmp); copyto!(tmp, w1))
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             linres1 = dolinsolve(
                 integrator, cache.linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
@@ -1966,7 +1956,7 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             @.. ubuff = fsallast + tmp
 
-            if smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 linres1 = dolinsolve(
                     integrator, cache.linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
@@ -2014,7 +2004,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations rtol pow is (num stages + 1)/(2*num stages)
     rtol = @.. reltol^((num_stages + 1) / (num_stages * 2)) / 10
@@ -2254,7 +2243,7 @@ end
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         #utilde = @..  1 / γ * dt * integrator.fsalfirst + tmp
         utilde = @.. integrator.fsalfirst + tmp
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
         else
@@ -2269,7 +2258,7 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             #utilde = @..  1 / γ * dt * f0 + tmp
             utilde = @.. f0 + tmp
-            if smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 utilde = _reshape(LU1 \ _vec(utilde), axes(u))
                 integrator.stats.nsolve += 1
             else
@@ -2319,7 +2308,6 @@ end
     alg = unwrap_alg(integrator, true)
     (; maxiters) = alg
     mass_matrix = integrator.f.mass_matrix
-    smooth_est = alg.smooth_est || mass_matrix !== I
 
     # precalculations
     γdt = γ / dt
@@ -2639,7 +2627,7 @@ end
         #@.. ubuff=1 / γ * dt * integrator.fsalfirst + tmp
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if smooth_est
+        if alg.smooth_est || mass_matrix !== I
             dolinsolve(
                 integrator, linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
@@ -2662,7 +2650,7 @@ end
             #@..  ubuff = 1 / γ * dt * fsallast + tmp
             @.. ubuff = fsallast + tmp
 
-            if smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 dolinsolve(
                     integrator, linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
