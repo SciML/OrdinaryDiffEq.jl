@@ -1,3 +1,12 @@
+function _update_drift_J_from_Wfact_t!(J, f, uprev, p, dt, t)
+    # `calc_W!` skips `J` when `Wfact_t` is supplied; recover `J = W + M / h`
+    # at unit step magnitude to avoid cancelling large `inv(dt)` terms.
+    h = dt < zero(dt) ? -oneunit(dt) : oneunit(dt)
+    f.Wfact_t(J, uprev, p, h, t)
+    jacobian2W!(J, f.mass_matrix, -h, J)
+    return nothing
+end
+
 @muladd function perform_step!(
         integrator,
         cache::Union{
@@ -242,6 +251,13 @@ end
         if has_Wfact(f)
             # This means the Jacobian was never computed!
             f.jac(J, uprev, p, t)
+        elseif has_Wfact_t(f)
+            # `calc_W!` skips `J` when `Wfact_t` is supplied.
+            if SciMLBase.has_jac(f)
+                calc_J!(J, integrator, nlsolver.cache)
+            else
+                _update_drift_J_from_Wfact_t!(J, f, uprev, p, dt, t)
+            end
         end
 
         mul!(vec(z), J, vec(fsalfirst))

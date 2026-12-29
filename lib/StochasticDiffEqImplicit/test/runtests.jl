@@ -104,6 +104,77 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
     end
+
+    @time @safetestset "Drift error estimate with Wfact_t (OrdinaryDiffEq.jl#5428)" begin
+        using LinearAlgebra: Diagonal, I, mul!
+        using OrdinaryDiffEqCore: get_EEst
+        using SciMLBase: SDEFunction, SDEProblem, init, step!
+        using StochasticDiffEqImplicit
+        using Test
+
+        f(du, u, p, t) = (du .= -2 .* u; nothing)
+        g(du, u, p, t) = (du .= 0; nothing)
+        W(W, u, p, h, t) = (W[1, 1] = -2 - inv(h); nothing)
+        njac = Ref(0)
+        jac(J, u, p, t) = (njac[] += 1; J[1, 1] = -2; nothing)
+
+        # Without jac, with jac, and with a nonzero-initialized jac_prototype.
+        for kw in (
+                (; Wfact_t = W),
+                (; Wfact_t = W, jac = jac),
+                (; Wfact_t = W, jac_prototype = ones(1, 1)),
+            )
+            njac[] = 0
+            prob = SDEProblem(SDEFunction(f, g; kw...), [1.0], (0.0, 1.0))
+            integrator = init(
+                prob, ImplicitEM(); dt = 0.1, abstol = 1.0, reltol = 0.0, delta = 1.0
+            )
+            step!(integrator)
+            # Expected: dt^2 / 2 * |J * f(u0)| = 0.1^2 / 2 * |-2 * -2| = 0.02
+            @test get_EEst(integrator) ≈ 0.02 rtol = 1.0e-14
+            @test integrator.cache.nlsolver.cache.J ≈ [-2.0;;] rtol = 1.0e-14
+            if haskey(kw, :jac)
+                @test njac[] == 1
+            end
+        end
+
+        # Sibling in-place algorithms sharing the drift error estimate path.
+        for alg in (ImplicitEulerHeun(), ImplicitRKMil(), ISSEM(), ISSEulerHeun())
+            prob_ref = SDEProblem(SDEFunction(f, g), [1.0], (0.0, 1.0))
+            prob_w = SDEProblem(SDEFunction(f, g; Wfact_t = W), [1.0], (0.0, 1.0))
+            int_ref = init(prob_ref, alg; dt = 0.1, abstol = 1.0, reltol = 0.0, delta = 1.0)
+            int_w = init(prob_w, alg; dt = 0.1, abstol = 1.0, reltol = 0.0, delta = 1.0)
+            step!(int_ref)
+            step!(int_w)
+            @test get_EEst(int_w) ≈ get_EEst(int_ref) rtol = 1.0e-14
+            @test int_w.cache.nlsolver.cache.J ≈ [-2.0;;] rtol = 1.0e-14
+        end
+
+        # Non-identity mass matrix and small dt (unit-magnitude h avoids cancelling inv(dt)).
+        A = [-2.0 0.5; 0.0 -3.0]
+        M = Diagonal([2.0, 3.0])
+        f2(du, u, p, t) = (mul!(du, A, u); nothing)
+        g2(du, u, p, t) = (du .= 0; nothing)
+        function W2(W, u, p, h, t)
+            copyto!(W, A)
+            inv_h = inv(h)
+            W[1, 1] -= M[1, 1] * inv_h
+            W[2, 2] -= M[2, 2] * inv_h
+            return nothing
+        end
+        u0 = [1.0, 2.0]
+        dt_small = 1.0e-8
+        expected_eest = sqrt(sum(abs2, dt_small^2 .* (A * (A * u0)) ./ 2) / 2)
+        prob_m = SDEProblem(
+            SDEFunction(f2, g2; mass_matrix = M, Wfact_t = W2), u0, (0.0, 1.0)
+        )
+        int_m = init(
+            prob_m, ImplicitEM(); dt = dt_small, abstol = 1.0, reltol = 0.0, delta = 1.0
+        )
+        step!(int_m)
+        @test int_m.cache.nlsolver.cache.J ≈ A rtol = 1.0e-14
+        @test get_EEst(int_m) ≈ expected_eest rtol = 1.0e-13
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia

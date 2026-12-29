@@ -164,6 +164,8 @@ end
         if has_Wfact(f)
             # This means the Jacobian was never computed!
             f.jac(J, uprev, p, t)
+        elseif has_Wfact_t(f) && !SciMLBase.has_jac(f)
+            _update_drift_J_from_Wfact_t!(J, f, uprev, p, dt, t)
         else
             calc_J!(J, integrator, nlsolver.cache)
         end

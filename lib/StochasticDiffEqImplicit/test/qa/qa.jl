@@ -27,7 +27,7 @@ run_qa(
                 # OrdinaryDiffEqCore internals with no public replacement yet.
                 :current_extrapolant!, :isnewton, :_fixup_ad,
                 # SciMLBase internals (not yet `public` on registered SciMLBase).
-                :has_Wfact, :_vec, :_reshape, :_unwrap_val,
+                :has_Wfact, :has_Wfact_t, :_vec, :_reshape, :_unwrap_val,
             ),
         ),
     ),
