@@ -289,7 +289,7 @@ function fbdf_restart_state!(integrator, cache::Union{DFBDFCache, DFBDFConstantC
         integrator.u = uprev
     end
     SciMLBase.initialize_dae!(integrator, BrownFullBasicInit())
-    integrator.force_stepfail = integrator.sol.retcode != SciMLBase.ReturnCode.Default
+    integrator.force_stepfail = integrator.sol.retcode ∉ (SciMLBase.ReturnCode.Default, SciMLBase.ReturnCode.Success)
     return integrator.u
 end
 
@@ -308,7 +308,7 @@ function perform_step!(
     k = order
     tdt = t + dt
     restart_dt = fbdf_restart_dt(cache)
-    restart_state = u_history[1]
+    restart_state = cache.iters_from_event == 0 ? u_history[1] : uprev
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -484,7 +484,7 @@ function perform_step!(
     k = order
     tdt = t + dt
     restart_dt = fbdf_restart_dt(cache)
-    restart_state = u_history[1]
+    restart_state = cache.iters_from_event == 0 ? u_history[1] : uprev
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
