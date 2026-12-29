@@ -381,6 +381,27 @@ end
     end
 end
 
+@testset "Rodas5Pr residual tolerance is sign symmetric" begin
+    f(u, p, t) = zero(u)
+    f!(du, u, p, t) = fill!(du, zero(eltype(du)))
+    const_tol = 1 / 1024
+    for (rhs, positive) in ((f, 1.0), (f, [1.0, 1.0]), (f!, [1.0, 1.0]))
+        sols = map((positive, -positive)) do u0
+            prob = ODEProblem(rhs, u0, (0.0, 1.0))
+            sol = solve(
+                prob, Rodas5Pr(); abstol = const_tol, reltol = const_tol,
+                dt = 1 / 8, calck = true, maxiters = 32
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test last(sol.t) == last(prob.tspan)
+            @test all(==(u0), sol.u)
+            @test sol.stats.nreject == 0
+            sol
+        end
+        @test sols[1].t == sols[2].t
+    end
+end
+
 @testset "ADTypes" begin
     for T in [
             Rosenbrock23,
