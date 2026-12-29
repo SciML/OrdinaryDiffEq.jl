@@ -1,5 +1,6 @@
 using OrdinaryDiffEqBDF, DiffEqDevTools, ADTypes
 using SciMLBase: successful_retcode
+using OrdinaryDiffEqNonlinearSolve: NLNewton
 import SciMLBase
 using Test, Random
 Random.seed!(100)
@@ -223,5 +224,85 @@ end
         err = abs(sol_iip.u[end][1] - exact)
         @test err <= prev_err
         prev_err = err
+    end
+end
+
+@testset "DABDF2 accepted startup history" begin
+    # Exact solution y(t) = t + t²/2. BDF2 differentiates this quadratic exactly.
+    exact(t) = t + t^2 / 2
+    function residual!(res, du, u, p, t)
+        res[1] = du[1] - (1 + t)
+        res[2] = u[2] - u[1]
+        return nothing
+    end
+    residual(du, u, p, t) = du - (1 + t)
+    prob_iip = DAEProblem(
+        residual!, [1.0, 1.0], [0.0, 0.0], (0.0, 1.0);
+        differential_vars = [true, false]
+    )
+    prob_oop = DAEProblem(residual, 1.0, 0.0, (0.0, 1.0))
+
+    for (prob, state) in ((prob_iip, x -> [x, x]), (prob_oop, identity))
+        @testset "in-place=$(SciMLBase.isinplace(prob))" begin
+            domain_end = Ref(Inf)
+            # Resolve the stage equations more tightly than the step tolerance so
+            # the history checks below measure the analytic BDF recurrence.
+            alg = DABDF2(; nlsolve = NLNewton(; κ = 1.0e-9))
+            integrator = init(
+                prob, alg; dt = 0.25, abstol = 1.0e-4, reltol = 1.0e-8,
+                isoutofdomain = (u, p, t) -> t > domain_end[]
+            )
+            step!(integrator)
+            t₁ = integrator.t
+            @test integrator.stats.nreject > 0
+            @test 0 < t₁ < 0.02
+            @test integrator.u ≈ state(t₁ * (1 + t₁))
+
+            # The derivative difference for BDF2 vanishes only with the true left
+            # derivative from startup. The Euler state error is propagated by BDF2.
+            h₂ = 0.25
+            set_proposed_dt!(integrator, h₂)
+            step!(integrator)
+            t₂ = integrator.t
+            @test t₂ ≈ t₁ + h₂
+            ρ = h₂ / t₁
+            e₁ = t₁^2 / 2
+            e₂ = (1 + ρ^2 / (1 + 2ρ)) * e₁
+            @test integrator.u ≈ state(exact(t₂) + e₂)
+
+            # This rejected BDF2 trial has zero LTE. Its dt and left derivative
+            # must stay out of the accepted history used by the retry.
+            domain_end[] = t₂ + 0.125
+            nreject = integrator.stats.nreject
+            set_proposed_dt!(integrator, 0.25)
+            step!(integrator)
+            t₃ = integrator.t
+            @test integrator.stats.nreject > nreject
+            @test t₂ < t₃ ≤ domain_end[]
+            ρ = (t₃ - t₂) / h₂
+            @test integrator.u ≈ state(exact(t₃) + e₂ + (ρ^2 / (1 + 2ρ)) * (e₂ - e₁))
+
+            fixed = init(
+                prob, DABDF2(); dt = 0.125, adaptive = false, tstops = [0.1875],
+                save_everystep = false
+            )
+            step!(fixed)
+            step!(fixed)
+            step!(fixed)
+            @test fixed.t ≈ 0.3125
+            # Fixed steps of 1/8, 1/16, 1/8 give successive BDF2 factors 1/8 and 4/5.
+            @test fixed.u ≈ state(exact(fixed.t) + (1 + (1 + 4 / 5) / 8) * (0.125^2 / 2))
+
+            event_time = fixed.t
+            SciMLBase.set_u!(fixed, state(2.0))
+            step!(fixed)
+            @test fixed.t > event_time
+            @test fixed.u ≈ state(2 + (fixed.t - event_time) * (1 + fixed.t))
+
+            reinit!(fixed; reinit_cache = false)
+            step!(fixed)
+            @test fixed.t ≈ 0.125
+            @test fixed.u ≈ state(fixed.t * (1 + fixed.t))
+        end
     end
 end
