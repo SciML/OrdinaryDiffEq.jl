@@ -394,6 +394,8 @@ function (P::DAERowPrecs)(W, p)
             LinearAlgebra.mul!(product, W, tangent)
             @. rowscale = max(abs(rowscale), abs(product))
         end
+        # Both probes cancelled, or the row is zero: `floatmin` would drown the other rows.
+        @. rowscale = ifelse(iszero(rowscale), one(T), rowscale)
         # An overflowed row must fail the solve: dividing by `Inf` would hide it.
         @. rowscale = ifelse(isfinite(rowscale), max(abs(rowscale), floatmin(T)), T(NaN))
         if !P.ldiv

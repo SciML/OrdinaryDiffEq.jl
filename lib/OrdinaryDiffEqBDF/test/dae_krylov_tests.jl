@@ -369,8 +369,8 @@ end
 
 # One implicit Euler step of 1 from zero, without `precs`.
 @testset "Default row scaling of a matrix-free DAE solve" begin
-    function onestep(F!, linsolve)
-        prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 1.0); differential_vars = [false, false])
+    function onestep(F!, linsolve; n = 2)
+        prob = DAEProblem(F!, zeros(n), zeros(n), (0.0, 1.0); differential_vars = falses(n))
         return solve(
             prob, DImplicitEuler(; linsolve); dt = 1.0, adaptive = false, abstol = 1.0e-6,
             initializealg = SciMLBase.NoInit()
@@ -397,6 +397,30 @@ end
         sol = onestep(F!, KrylovJL_GMRES())
         @test successful_retcode(sol)
         @test sol.u[end] ≈ [(10 + a * c) / (b * (1 + δ)), c] rtol = 1.0e-6
+    end
+    # `H` is exactly zero on both vectors.
+    a, b = [map(j -> f(j) + copysign(1, f(j)), 1:3) for f in (j -> cos(j^2), j -> sin(j^3))]
+    minor(x, i) = a[1] * x[i] - a[i] * x[1]
+    H(x) = minor(b, 2) * minor(x, 3) - minor(b, 3) * minor(x, 2)
+    @test iszero(H(a)) && iszero(H(b))
+    for s in (1, 1.0e-10, 1.0e-20), c in (0, 1), linsolve in (KrylovJL_GMRES(), KrylovJL_BICGSTAB())
+        F! = (r, du, u, p, t) -> begin
+            r[1] = u[1] - c * t
+            r[2] = u[2] - c * t
+            r[3] = s * (H(u) - 10t)
+            nothing
+        end
+        sol = onestep(F!, linsolve; n = 3)
+        correct = isapprox(
+            sol.u[end], [c, c, (10 - H([c, c, 0])) / H([0, 0, 1])]; rtol = 1.0e-6
+        )
+        # BiCGStab may fail on the unscaled row in tiny units, but not with `Success`.
+        @test successful_retcode(sol) ? correct : s == 1.0e-20
+    end
+    # A row that is zero at the first iterate cannot be solved for, however small its residual.
+    for s in (1, 1.0e-20)
+        F! = (r, du, u, p, t) -> (r[1] = u[1] + u[1]^2 - t; r[2] = s * (u[2]^2 - 1); nothing)
+        @test !successful_retcode(onestep(F!, KrylovJL_GMRES()))
     end
 end
 
