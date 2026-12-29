@@ -64,6 +64,11 @@ end
     @test SciMLBase.strip_solution(linear_sol; strip_alg = true)(0.375) ≈ 0.375
     dense_sol = solve(const_prob; adaptive = false, dt = 0.25)
     @test SciMLBase.strip_solution(dense_sol; strip_alg = true)(0.375) ≈ 0.375
+    init_lazy_alg = CompositeAlgorithm((Tsit5(), Vern7()), i -> i.iter == 0 ? 2 : 1)
+    init_lazy_sol = solve(const_prob, init_lazy_alg; adaptive = false, dt = 0.25)
+    @test init_lazy_sol.alg_choice == [2, 1, 1, 1, 1]
+    @test SciMLBase.strip_solution(init_lazy_sol; strip_alg = true)(0.375) ≈ 0.375
+    @test SciMLBase.strip_solution(init_lazy_sol; strip_alg = false)(0.375) ≈ 0.375
     lazy_alg = CompositeAlgorithm((Tsit5(), Vern7()), _ -> 2)
     lazy_sol = solve(const_prob, lazy_alg; adaptive = false, dt = 0.25)
     @test_throws SciMLBase.LazyInterpolationException SciMLBase.strip_solution(lazy_sol)

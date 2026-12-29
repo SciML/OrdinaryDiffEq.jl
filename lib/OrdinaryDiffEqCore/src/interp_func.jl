@@ -105,10 +105,21 @@ function InterpolationData(id::InterpolationData, f)
 end
 
 function _composite_uses_lazy_interpolation(alg::CompositeAlgorithm, interp::InterpolationData)
-    interp.dense || return false
+    (!interp.dense || isempty(interp.ks)) && return false
     choices = interp.alg_choice
     choices === nothing && return SciMLBase.has_lazy_interpolation(alg)
-    return any(i -> SciMLBase.has_lazy_interpolation(alg.algs[i]), choices)
+    isempty(choices) && return false
+    ts = interp.ts
+    start = if length(ts) >= 2 && length(choices) == length(ts) &&
+            ts[firstindex(ts)] != ts[firstindex(ts) + 1]
+        firstindex(choices) + 1
+    else
+        firstindex(choices)
+    end
+    for idx in start:lastindex(choices)
+        SciMLBase.has_lazy_interpolation(alg.algs[choices[idx]]) && return true
+    end
+    return false
 end
 
 _composite_uses_lazy_interpolation(alg::CompositeAlgorithm, interp) = SciMLBase.has_lazy_interpolation(alg)
