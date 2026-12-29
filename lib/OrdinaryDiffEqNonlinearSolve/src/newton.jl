@@ -650,6 +650,21 @@ maxabs_axpy(a, x::Number, y::Number) = abs(x + a * y)
     return isfinite(resid) && abs(resid) <= radius
 end
 
+# ForwardDiff comparisons are lexicographic; check every primal and partial leaf.
+@inline function dual_at_roundoff(x, radius)
+    x0 = ForwardDiff.value(x)
+    radius0 = ForwardDiff.value(radius)
+    if x0 isa Dual || radius0 isa Dual
+        dual_at_roundoff(x0, radius0) || return false
+    else
+        isfinite(x0) && isfinite(radius0) && abs(x0) <= abs(radius0) || return false
+    end
+    xp = ForwardDiff.partials(x)
+    rp = ForwardDiff.partials(radius)
+    length(xp) == length(rp) || return false
+    return all(i -> dual_at_roundoff(xp[i], rp[i]), eachindex(xp))
+end
+
 function residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt)
     (; uprev, t, opts) = integrator
     internalnorm = Ref(opts.internalnorm)
@@ -691,6 +706,11 @@ function stage_solved_at_roundoff(
     ϵ = roundoff_level(eltype(z))
     scale = method === DIRK ? inv(abs(γ)) : one(γ)
     radius = @. ϵ * max(abs(z), scale * abs(ustep))
+    if method === DIRK && (eltype(z) <: Dual || eltype(fu) <: Dual) &&
+            all(@. dual_at_roundoff(γΔt * fu, radius)) &&
+            all(residual_tolerance_mask(nlsolver, integrator, ustep, fu, γΔt))
+        return true
+    end
     eltype(z) <: AbstractFloat && eltype(fu) <: AbstractFloat || return false
     applicable(SciMLBase.get_du, nlcache) || return false
     all(isfinite, radius) || return false

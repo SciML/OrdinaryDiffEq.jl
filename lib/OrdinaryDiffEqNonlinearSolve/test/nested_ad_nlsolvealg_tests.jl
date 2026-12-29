@@ -2,6 +2,7 @@ using Test
 using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqBDF
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+import OrdinaryDiffEqNonlinearSolve
 using DiffEqBase: DAEProblem, ODEProblem, ReturnCode
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit
 using ForwardDiff
@@ -80,4 +81,30 @@ end
         initializealg = BrownFullBasicInit()
     )
     @test sol.retcode == ReturnCode.Success
+end
+
+@testset "fixed-step ForwardDiff with NonlinearSolveAlg" begin
+    f(u, p, t) = -p * u
+    alg = ImplicitEuler(nlsolve = NonlinearSolveAlg())
+    dt = 0.01
+
+    function run(p)
+        prob = ODEProblem(f, 1.0, (0.0, 1.0), p)
+        return solve(prob, alg; dt, adaptive = false, abstol = 1.0e-8, reltol = 1.0e-6)
+    end
+
+    primal = Ref{Float64}()
+    sensitivity = ForwardDiff.derivative(2.0) do p
+        sol = run(p)
+        @test sol.retcode == ReturnCode.Success
+        @test ForwardDiff.value(sol.t[end]) == 1.0
+        primal[] = ForwardDiff.value(sol.u[end])
+        return sol.u[end]
+    end
+    q = 1 + dt * 2.0
+    @test primal[] ≈ q^(-100) rtol = 1.0e-10
+    @test sensitivity ≈ -100 * dt * q^(-101) rtol = 1.0e-9
+    @test !OrdinaryDiffEqNonlinearSolve.dual_at_roundoff(
+        ForwardDiff.Dual(0.0, 1.0), ForwardDiff.Dual(1.0e-15, 1.0e-16)
+    )
 end
