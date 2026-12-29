@@ -117,6 +117,10 @@ end
         k = [[0.0], [0.0]], t = 0.0, uprev = [0.0], u = [0.0], dt = 0.1,
         f = f, p = 1.0, kshortsize = 2,
     )
+    ordinary = (;
+        k = [[0.0], [0.0]], t = 0.0, uprev = [0.0], u = [0.0], dt = 0.1,
+        f = f, p = AddstepsDispatchTag(), kshortsize = 2,
+    )
     empty!(ADDSTEPS_TAG_CALLS)
     @test DelayDiffEq._force_calc_end(generic, cache) == false
     flag = DelayDiffEq._force_calc_end(tagged, cache)
@@ -126,5 +130,8 @@ end
         tagged.p, cache, false, true, flag
     )
     @test ADDSTEPS_TAG_CALLS == [true]
+    @test DelayDiffEq._force_calc_end(ordinary, cache) == false
+    @test DelayDiffEq._force_calc_end(tagged, cache) == true
+    @test DelayDiffEq._force_calc_end(ordinary, cache) == false
     @test DelayDiffEq._force_calc_end(generic, cache) == false
 end

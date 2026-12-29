@@ -52,24 +52,42 @@ const _GENERIC_ODE_ADDSTEPS_LOCK = ReentrantLock()
 
 @inline _dispatch_type(::Type{T}) where {T} = Type{T}
 @inline _dispatch_type(x) = typeof(x)
+# Val and a separate marker distinguish type objects from ordinary values without
+# constructing Type{T} on the hot path.
+@inline _cache_key(::Type{T}) where {T} = Val{T}
+@inline _cache_key(x) = Val{typeof(x)}
+@inline _cache_marker(::Type) = Val{true}
+@inline _cache_marker(x) = Val{false}
 
-function _uses_generic_ode_addsteps(integrator, cache)
-    signature = Tuple{
-        _dispatch_type(integrator.k), _dispatch_type(integrator.t),
-        _dispatch_type(integrator.uprev), _dispatch_type(integrator.u),
-        _dispatch_type(integrator.dt), _dispatch_type(integrator.f),
-        _dispatch_type(integrator.p), _dispatch_type(cache),
-        _dispatch_type(false), _dispatch_type(true), _dispatch_type(true),
+@inline function _uses_generic_ode_addsteps(integrator, cache, p)
+    cache_key = Tuple{
+        _cache_key(integrator.k), _cache_marker(integrator.k),
+        _cache_key(integrator.t), _cache_marker(integrator.t),
+        _cache_key(integrator.uprev), _cache_marker(integrator.uprev),
+        _cache_key(integrator.u), _cache_marker(integrator.u),
+        _cache_key(integrator.dt), _cache_marker(integrator.dt),
+        _cache_key(integrator.f), _cache_marker(integrator.f),
+        _cache_key(p), _cache_marker(p), _cache_key(cache), _cache_marker(cache),
+        _cache_key(false), _cache_marker(false),
+        _cache_key(true), _cache_marker(true),
+        _cache_key(true), _cache_marker(true),
     }
     lock(_GENERIC_ODE_ADDSTEPS_LOCK)
     try
-        result = get(_GENERIC_ODE_ADDSTEPS, signature, nothing)
+        result = get(_GENERIC_ODE_ADDSTEPS, cache_key, nothing)
         if result !== nothing
             return result
         end
+        signature = Tuple{
+            _dispatch_type(integrator.k), _dispatch_type(integrator.t),
+            _dispatch_type(integrator.uprev), _dispatch_type(integrator.u),
+            _dispatch_type(integrator.dt), _dispatch_type(integrator.f),
+            _dispatch_type(p), _dispatch_type(cache),
+            _dispatch_type(false), _dispatch_type(true), _dispatch_type(true),
+        }
         result = which(OrdinaryDiffEqCore._ode_addsteps!, signature) ===
             _GENERIC_ODE_ADDSTEPS_METHOD
-        _GENERIC_ODE_ADDSTEPS[signature] = result
+        _GENERIC_ODE_ADDSTEPS[cache_key] = result
         return result
     finally
         unlock(_GENERIC_ODE_ADDSTEPS_LOCK)
@@ -79,8 +97,8 @@ end
 # Generic Hermite addsteps owns k[2] only when the solver stores
 # kshortsize <= 1.
 # Specialized addsteps still receive force_calc_end so lazy interpolants can refresh.
-function _force_calc_end(integrator, cache)
-    _uses_generic_ode_addsteps(integrator, cache) || return true
+@inline function _force_calc_end(integrator, cache)
+    _uses_generic_ode_addsteps(integrator, cache, integrator.p) || return true
     return integrator.kshortsize <= 1
 end
 
