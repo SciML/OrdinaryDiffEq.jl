@@ -19,10 +19,13 @@ function resize_non_user_cache!(
         integrator::OrdinaryDiffEqCore.ODEIntegrator,
         cache::FBDFCache, i::Int
     )
-    resize!(integrator.u, i)
-    resize!(integrator.uprev, i)
-    # The generic resize runs before integrator.u has its new size.
-    resize_nlsolver!(integrator, i)
+    # The Jacobian and history rebuild need the resized state buffers.
+    length(integrator.u) == length(integrator.uprev) == i || return nothing
+    # Resize the owned solver directly, including with older NonlinearSolve releases.
+    (; nlsolver) = cache
+    resize!(nlsolver, integrator, i)
+    nlsolver.alg isa NLNewton && resize!(nlsolver.cache.linsolve, i)
+    isnewton(nlsolver) && (nlsolver.cache.firstcall = true)
     resize_bdf_buffers!(cache.u_history, i)
     resize_bdf_buffers!(cache.u_corrector, i)
     resize_bdf_buffers!(cache.dense, i)
@@ -49,6 +52,14 @@ function resize_non_user_cache!(
     cache.prevorder = 1
     cache.nconsteps = 0
     cache.consfailcnt = 0
+    integrator.derivative_discontinuity = true
+    return nothing
+end
+
+function resize_non_user_cache!(
+        integrator::OrdinaryDiffEqCore.ODEIntegrator,
+        cache::SBDFCache, i::Int
+    )
     integrator.derivative_discontinuity = true
     return nothing
 end

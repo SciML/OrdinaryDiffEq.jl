@@ -1,140 +1,3 @@
-using Statistics
-
-# Errors recorded for a tolerance whose solve failed or was cut off by `timeout`.
-_nan_errors() = Dict{Symbol, Float64}(:l∞ => NaN, :L2 => NaN, :final => NaN, :l2 => NaN, :L∞ => NaN)
-
-_setup_tags(setup) = Vector{Symbol}(get(setup, :tags, Symbol[]))
-_setup_name(setup) = get(setup, :name, _default_name(setup[:alg]))
-
-"""
-    preset_algorithm_tags(alg) -> Vector{Symbol}
-
-Return package-provided metadata tags for `alg` (such as provider, family, and structural
-trait tags). Solver packages may specialize `DiffEqDevTools.preset_algorithm_tags(alg::MyAlg)`
-so [`auto_tags`](@ref) and [`WorkPrecisionSet`](@ref) pick up their metadata automatically.
-"""
-preset_algorithm_tags(alg) = _preset_algorithm_tags(alg)
-_preset_algorithm_tags(alg) = Symbol[]
-
-const _FAMILY_TAGS = Set(
-    [
-        :adams, :amf, :bdf, :esdirk, :exponential, :explicit_rk, :extrapolation, :firk,
-        :imex, :implicit_rk, :linear, :low_storage_rk, :multirate, :multistep,
-        :partitioned, :rk, :rkn, :rosenbrock, :sdc, :sdirk, :ssprk, :stabilized,
-        :stabilized_rk, :symplectic, :taylor,
-    ]
-)
-const _TRAIT_TAGS = Set(
-    [
-        :adaptive, :composite, :explicit, :fixed_step, :implicit, :split, :variable_order,
-    ]
-)
-const _ROLE_TAGS = Set([:recommended, :reference])
-const _PROVIDER_TAGS = Set([:external, :lsoda, :odeinterface, :ordinarydiffeq, :sundials])
-const _VARIANT_TAGS = Set(
-    [
-        :dae_residual, :dense, :dense_output, :dynamic, :endpoint, :mass_matrix,
-        :matrix_free, :simd, :sparse, :static, :timeseries,
-    ]
-)
-const _DOMAIN_TAGS = Set([:bv, :dae, :dde, :nonstiff, :ode, :pde, :rode, :sde, :stiff])
-
-"""
-    tag_kind(tag::Symbol) -> Symbol
-
-Return the semantic kind of a benchmark tag: `:family`, `:trait`, `:role`, `:provider`,
-`:variant`, `:domain`, or `:unknown`. Order tags such as `:order_5` are traits, and
-automatic-differentiation tags such as `:autodiff_forwarddiff` are variants.
-
-[`autoplot`](@ref) uses only `:family` tags for automatic family discovery. Pass its
-`families` keyword for one-off custom families. Packages defining a stable family tag
-can make it discoverable with a specialization such as
-`DiffEqDevTools.tag_kind(::Val{:my_family}) = :family`.
-"""
-tag_kind(tag::Symbol) = tag_kind(Val(tag))
-function tag_kind(::Val{tag}) where {tag}
-    tag in _FAMILY_TAGS && return :family
-    (tag in _TRAIT_TAGS || startswith(string(tag), "order_")) && return :trait
-    tag in _ROLE_TAGS && return :role
-    tag in _PROVIDER_TAGS && return :provider
-    (tag in _VARIANT_TAGS || startswith(string(tag), "autodiff_")) && return :variant
-    tag in _DOMAIN_TAGS && return :domain
-    return :unknown
-end
-
-function _known_alg_order(alg)
-    applicable(SciMLBase.alg_order, alg) || return nothing
-    try
-        return SciMLBase.alg_order(alg)
-    catch err
-        if err isa ErrorException && err.msg == "Order is not defined for this algorithm"
-            return nothing
-        end
-        rethrow()
-    end
-end
-
-_order_tag(order) = Symbol("order_", replace(string(order), "//" => "_", "." => "_"))
-
-"""
-    auto_tags(alg) -> Vector{Symbol}
-
-Return preset metadata tags derived from the public traits and type hierarchy of `alg`.
-Differential-equation algorithms receive an order tag such as `:order_5` (or
-`:order_3_2` for order `3 // 2`) when their order is defined, plus `:adaptive` or
-`:fixed_step`. When OrdinaryDiffEqCore is loaded, the result also describes known
-implicitness, families, and structural traits such as `:rosenbrock`, `:firk`, `:sdirk`,
-`:split`, and `:multistep`.
-
-Algorithms without applicable traits return an empty vector. [`WorkPrecision`](@ref)
-and [`WorkPrecisionSet`](@ref) merge these presets with explicit tags by default.
-"""
-auto_tags(alg) = Symbol[]
-function auto_tags(alg::AbstractDEAlgorithm)
-    presets = preset_algorithm_tags(alg)
-    tags = Symbol[]
-    order = :variable_order in presets ? nothing : _known_alg_order(alg)
-    order === nothing || push!(tags, _order_tag(order))
-    push!(tags, SciMLBase.isadaptive(alg) ? :adaptive : :fixed_step)
-    append!(tags, presets)
-    return unique!(tags)
-end
-
-function _combined_tags(alg, tags, include_auto_tags)
-    combined = include_auto_tags ? auto_tags(alg) : Symbol[]
-    append!(combined, tags)
-    return unique!(combined)
-end
-
-function _timed_out(timeout, solve_time, name, abstol)
-    (timeout === nothing || solve_time <= timeout) && return false
-    @warn "$name exceeded the $(timeout)s timeout at abstol=$abstol " *
-        "($(round(solve_time, sigdigits = 3))s); recording this point as NaN."
-    return true
-end
-
-# Build the `errors` StructArray from the per-tolerance error `Dict`s.
-# A failed tolerance records a different key set than a successful one and `Dict`
-# iteration order is unspecified, so `NamedTuple.(dicts)` can yield differently-typed
-# NamedTuples whose element type widens to bare `NamedTuple` — which StructArrays 0.7
-# rejects. Use the union of keys in a fixed order and fill the gaps with NaN.
-function _dicts_to_structarray(dicts)
-    ks = Tuple(sort!(unique!(mapreduce(d -> collect(keys(d)), vcat, dicts))))
-    V = mapreduce(valtype, promote_type, dicts)
-    T = all(d -> length(d) == length(ks), dicts) ? V : promote_type(V, Float64)
-    NT = NamedTuple{ks, NTuple{length(ks), T}}
-    return StructArray([NT(Tuple(get(d, k, NaN) for k in ks)) for d in dicts])
-end
-
-# Default names of algorithms:
-# Workaround for `MethodOfSteps` algorithms, otherwise they are all called "MethodOfSteps"
-# Ideally this would be a trait (in SciMLBase?), so packages could implement it
-_default_name(alg) = __default_name(alg)
-function _default_name(alg::AbstractDDEAlgorithm)
-    return isdefined(alg, :alg) ? _default_name(alg.alg) : __default_name(alg)
-end
-__default_name(alg) = string(nameof(typeof(alg)))
-
 ## Shootouts
 
 """
@@ -313,111 +176,10 @@ Base.show(io::IO, set::ShootoutSet) = print(io, "ShootoutSet of $(set.N) shootou
 Base.firstindex(shoot::ShootoutSet) = 1
 Base.lastindex(shoot::ShootoutSet) = lastindex(shoot.shootouts)
 
-## WorkPrecisions
-
-"""
-    WorkPrecision(
+function SciMLBenchmarkTools.WorkPrecision(
         prob, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
-        numruns = 20, seconds = 2, tags = Symbol[], auto_tags = true,
-        timeout = nothing, kwargs...
-    )
-
-Measure error and execution time for `alg` at corresponding absolute and relative
-tolerances. When `dts` is provided, its entries select a fixed time step for each
-tolerance pair. The result stores the measured errors, timings, solver statistics, and
-inputs for plotting a work-precision diagram.
-
-Use `appxsol` as a numerical reference when the problem has no analytic solution.
-`tags` attaches metadata symbols used by [`filter_by_tags`](@ref) and the plot recipe.
-They are merged with [`auto_tags(alg)`](@ref) unless `auto_tags = false`.
-`timeout` gives a per-tolerance wall-clock budget in seconds; see
-[`WorkPrecisionSet`](@ref). Additional keyword arguments are forwarded to `solve`.
-"""
-mutable struct WorkPrecision
-    prob::Any
-    abstols::Any
-    reltols::Any
-    errors::Any
-    times::Any
-    dts::Any
-    stats::Any
-    name::Any
-    error_estimate::Any
-    N::Int
-    tags::Vector{Symbol}
-end
-
-function WorkPrecision(
-        prob, abstols, reltols, errors, times, dts, stats, name, error_estimate, N
-    )
-    return WorkPrecision(
-        prob, abstols, reltols, errors, times, dts, stats, name, error_estimate, N,
-        Symbol[]
-    )
-end
-
-"""
-    WorkPrecisionSet(
-        prob, abstols, reltols, setups; error_estimates = nothing,
-        timeout = nothing, kwargs...
-    )
-
-Build one [`WorkPrecision`](@ref) result for each solver configuration in `setups` so
-their work-precision curves can be compared. Each setup is a dictionary containing an
-`:alg` and may override the shared tolerances or fixed step sizes with `:abstols`,
-`:reltols`, or `:dts`, or its legend entry with `:name`. Preset tags from
-[`auto_tags`](@ref) are attached by default and merged with any `:tags` entry. Set
-`:auto_tags => false` in a setup to use only its explicit tags. The resulting metadata
-is used by [`filter_by_tags`](@ref), [`best_of_families`](@ref), [`autoplot`](@ref),
-and the plot recipe to build family and cross-family comparisons.
-
-`error_estimates` requests several error metrics from a single run (for example
-`[:final, :l2, :L2]`), so plots for each metric can be drawn without re-solving; the
-computed metrics are reported by [`available_errors`](@ref). `error_estimate` remains
-the metric the plot recipe defaults to.
-
-`timeout` is a per-tolerance wall-clock budget in seconds. A solve is never
-interrupted, but once one exceeds the budget its repeated timing runs are skipped and
-its error and time are recorded as `NaN`, which the plot recipe drops.
-"""
-mutable struct WorkPrecisionSet
-    wps::Vector{WorkPrecision}
-    N::Int
-    abstols::Any
-    reltols::Any
-    prob::Any
-    setups::Any
-    names::Any
-    error_estimate::Any
-    numruns::Any
-    active_error_estimates::Vector{Symbol}
-end
-
-function WorkPrecisionSet(
-        wps, N, abstols, reltols, prob, setups, names, error_estimate, numruns
-    )
-    return WorkPrecisionSet(
-        wps, N, abstols, reltols, prob, setups, names, error_estimate, numruns,
-        Symbol[error_estimate]
-    )
-end
-
-"""
-    available_errors(wp_set::WorkPrecisionSet) -> Vector{Symbol}
-
-Return the error estimates computed for `wp_set`, i.e. the `error_estimates` requested
-from [`WorkPrecisionSet`](@ref) or, when none were, the single `error_estimate`. Each
-one is a valid `x` for the plot recipe.
-"""
-available_errors(wp_set::WorkPrecisionSet) = wp_set.active_error_estimates
-
-_needs_timeseries(error_estimates) = any(e -> e ∈ TIMESERIES_ERRORS, error_estimates)
-_needs_dense(error_estimates) = any(e -> e ∈ DENSE_ERRORS, error_estimates)
-
-function WorkPrecision(
-        prob, alg, abstols, reltols, dts = nothing;
-        name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -440,8 +202,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -547,17 +310,22 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
+        prob, abstols, reltols, _dicts_to_structarray(errors, requested_errors),
         times, dts, stats, name, error_estimate, N,
         _combined_tags(alg, tags, auto_tags)
     )
 end
 
 # Work precision information for a BVP
-function WorkPrecision(
+function SciMLBenchmarkTools.WorkPrecision(
         prob::AbstractBVProblem, alg, abstols, reltols, dts = nothing;
         name = nothing, appxsol = nothing, error_estimate = :final,
+        error_estimates = nothing,
         numruns = 20, seconds = 2, timeout = nothing,
         timeseries_errors::Union{Bool, Nothing} = nothing,
         dense_errors::Union{Bool, Nothing} = nothing,
@@ -580,8 +348,9 @@ function WorkPrecision(
     end
 
     let _prob = _prob
-        timeseries_errors = something(timeseries_errors, error_estimate ∈ TIMESERIES_ERRORS)
-        dense_errors = something(dense_errors, error_estimate ∈ DENSE_ERRORS)
+        requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+        timeseries_errors = something(timeseries_errors, _needs_timeseries(requested_errors))
+        dense_errors = something(dense_errors, _needs_dense(requested_errors))
         for i in 1:N
             t_start = time()
             if dts === nothing
@@ -624,8 +393,8 @@ function WorkPrecision(
                     end
                 else
                     errors[i] = Dict{Symbol, Float64}()
-                    for err in keys(errsol.errors)
-                        errors[i][err] = mean(errsol.errors[err])
+                    for err in keys(sol.errors)
+                        errors[i][err] = mean(sol.errors[err])
                     end
                 end
 
@@ -687,128 +456,18 @@ function WorkPrecision(
             end
         end
     end
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
+    for d in errors, err in requested_errors
+        get!(d, err, NaN)
+    end
     return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
+        prob, abstols, reltols, _dicts_to_structarray(errors, requested_errors),
         times, dts, stats, name, error_estimate, N,
         _combined_tags(alg, tags, auto_tags)
     )
 end
 
-# Work precision information for a nonlinear problem.
-function WorkPrecision(
-        prob::NonlinearProblem, alg, abstols, reltols, dts = nothing; name = nothing,
-        appxsol = nothing, error_estimate = :l2, numruns = 20, seconds = 2,
-        timeout = nothing, tags::Vector{Symbol} = Symbol[], auto_tags::Bool = true,
-        kwargs...
-    )
-    N = length(abstols)
-    errors = Vector{Dict{Symbol, Float64}}(undef, N)
-    times = Vector{Float64}(undef, N)
-    stats = Vector{Any}(undef, N)
-    if name === nothing
-        name = "WP-Alg"
-    end
-
-    if haskey(kwargs, :prob_choice)
-        _prob = prob[kwargs[:prob_choice]]
-    elseif prob isa AbstractArray
-        _prob = prob[1]
-    else
-        _prob = prob
-    end
-
-    let _prob = _prob
-        for i in 1:N
-            t_start = time()
-            sol = solve(_prob, alg; kwargs..., abstol = abstols[i], reltol = reltols[i])
-
-            stats[i] = sol.stats
-
-            if _timed_out(timeout, time() - t_start, name, abstols[i])
-                errors[i] = Dict{Symbol, Float64}(error_estimate => NaN)
-                times[i] = NaN
-                continue
-            end
-
-            err = appxsol === nothing ? sol.resid : (sol .- appxsol)
-            if error_estimate == :l2
-                errors[i] = Dict(error_estimate => norm(err, 2))
-            elseif error_estimate == :l∞ || error_estimate == :linf
-                errors[i] = Dict(error_estimate => norm(err, Inf))
-            else
-                error("Unsupported norm used: $(error_estimate).")
-            end
-
-            benchmark_f = let dts = dts, _prob = _prob, alg = alg, sol = sol,
-                    abstols = abstols, reltols = reltols, kwargs = kwargs
-
-                () -> @elapsed solve(
-                    _prob, alg;
-                    abstol = abstols[i],
-                    reltol = reltols[i],
-                    kwargs...
-                )
-            end
-            benchmark_f() # pre-compile
-
-            b_t = benchmark_f()
-            if b_t > seconds
-                times[i] = b_t
-            else
-                times[i] = mapreduce(i -> benchmark_f(), min, 2:numruns; init = b_t)
-            end
-        end
-    end
-
-    return WorkPrecision(
-        prob, abstols, reltols, _dicts_to_structarray(errors),
-        times, dts, stats, name, error_estimate, N,
-        _combined_tags(alg, tags, auto_tags)
-    )
-end
-
-function WorkPrecisionSet(
-        prob,
-        abstols, reltols, setups;
-        print_names = false, names = nothing, appxsol = nothing,
-        error_estimate = :final, error_estimates = nothing,
-        test_dt = nothing, timeout = nothing, kwargs...
-    )
-    N = length(setups)
-    @assert names === nothing || length(setups) == length(names)
-    wps = Vector{WorkPrecision}(undef, N)
-    if names === nothing
-        names = [_setup_name(setup) for setup in setups]
-    end
-
-    active = error_estimates === nothing ? Symbol[error_estimate] : collect(error_estimates)
-    timeseries_errors = error_estimates === nothing ? nothing : _needs_timeseries(active)
-    dense_errors = error_estimates === nothing ? nothing : _needs_dense(active)
-
-    for i in 1:N
-        print_names && println(names[i])
-        _abstols = get(setups[i], :abstols, abstols)
-        _reltols = get(setups[i], :reltols, reltols)
-        _dts = get(setups[i], :dts, nothing)
-        filtered_setup = filter(p -> p.first in SciMLBase.allowedkeywords, setups[i])
-
-        wps[i] = WorkPrecision(
-            prob, setups[i][:alg], _abstols, _reltols, _dts;
-            appxsol,
-            error_estimate,
-            timeout,
-            timeseries_errors,
-            dense_errors,
-            tags = _setup_tags(setups[i]),
-            auto_tags = get(setups[i], :auto_tags, true),
-            name = names[i], kwargs..., filtered_setup...
-        )
-    end
-    return WorkPrecisionSet(
-        wps, N, abstols, reltols, prob, setups, names, error_estimate,
-        nothing, active
-    )
-end
+_dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
 
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
@@ -850,7 +509,7 @@ function _calculate_error!(
     sol = solve(
         _prob, setups[1][:alg];
         kwargs..., filtered_setup..., abstol = _abstols[1],
-        reltol = _reltols[1], dt = _dts[1],
+        reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
     )
@@ -864,7 +523,7 @@ function _calculate_error!(
         sol = solve(
             _prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[j],
-            reltol = _reltols[j], dt = _dts[j],
+            reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
         )
@@ -874,7 +533,7 @@ function _calculate_error!(
     return nothing
 end
 
-function WorkPrecisionSet(
+function SciMLBenchmarkTools.WorkPrecisionSet(
         prob::AbstractRODEProblem, abstols, reltols, setups,
         test_dt = nothing;
         numruns = 20, numruns_error = 20,
@@ -950,7 +609,7 @@ function WorkPrecisionSet(
         _sol = solve(
             prob, setups[k][:alg];
             kwargs..., filtered_setup..., abstol = _abstols[k][1],
-            reltol = _reltols[k][1], dt = _dts[k][1],
+            reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
         )
@@ -963,7 +622,7 @@ function WorkPrecisionSet(
                     prob, setups[k][:alg];
                     kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
-                    reltol = _reltols[k][j], dt = _dts[k][j],
+                    reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false
                 )
@@ -978,10 +637,11 @@ function WorkPrecisionSet(
     end
 
     stats = nothing
+    requested_errors = error_estimates === nothing ? (error_estimate,) : error_estimates
     wps = [
         WorkPrecision(
             prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray(errors[i]),
+            _dicts_to_structarray(errors[i], requested_errors),
             times[:, i], _dts[i], stats, names[i], error_estimate, N,
             _combined_tags(
                 setups[i][:alg], _setup_tags(setups[i]),
@@ -997,7 +657,22 @@ function WorkPrecisionSet(
     )
 end
 
-function WorkPrecisionSet(
+function _ensemble_weak_final_error(samples, expected_value)
+    if any(
+            s -> s isa SciMLBase.AbstractSciMLSolution &&
+                !SciMLBase.successful_retcode(s),
+            samples,
+        )
+        return NaN
+    end
+    target = (
+            !isempty(samples) && first(samples) isa Number &&
+            expected_value isa AbstractArray && length(expected_value) == 1
+        ) ? only(expected_value) : expected_value
+    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
+end
+
+function SciMLBenchmarkTools.WorkPrecisionSet(
         prob::AbstractEnsembleProblem, abstols, reltols, setups,
         test_dt = nothing;
         numruns = 5, trajectories = 1000,
@@ -1034,7 +709,7 @@ function WorkPrecisionSet(
                 filtered_setup...,
                 abstol = _abstols[k][j],
                 reltol = _reltols[k][j],
-                dt = _dts[k][j],
+                _dt_kwargs(setups[k], _dts[k], j)...,
                 timeseries_errors = false,
                 dense_errors = false,
                 trajectories = Int(trajectories), kwargs...
@@ -1049,12 +724,7 @@ function WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        LinearAlgebra.norm(
-                            Statistics.mean(
-                                solutions[i, j].u .-
-                                    expected_value
-                            )
-                        )
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -1103,7 +773,7 @@ function WorkPrecisionSet(
             filtered_setup...,
             abstol = _abstols[k][1],
             reltol = _reltols[k][1],
-            dt = _dts[k][1],
+            _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false,
             trajectories = Int(trajectories), kwargs...
@@ -1118,7 +788,7 @@ function WorkPrecisionSet(
                     filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j],
-                    dt = _dts[k][j],
+                    _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
                     dense_errors = false,
                     trajectories = Int(trajectories),
@@ -1137,7 +807,9 @@ function WorkPrecisionSet(
     wps = [
         WorkPrecision(
             prob, _abstols[i], _reltols[i],
-            _dicts_to_structarray([Dict(error_estimate => err) for err in errors[i]]),
+            _dicts_to_structarray(
+                [Dict(error_estimate => err) for err in errors[i]], (error_estimate,)
+            ),
             times[:, i],
             _dts[i], stats, names[i], error_estimate, N,
             _combined_tags(
@@ -1154,7 +826,7 @@ function WorkPrecisionSet(
     )
 end
 
-function WorkPrecisionSet(
+function SciMLBenchmarkTools.WorkPrecisionSet(
         prob::AbstractBVProblem,
         abstols, reltols, setups;
         print_names = false, names = nothing, appxsol = nothing,
@@ -1183,6 +855,7 @@ function WorkPrecisionSet(
             prob, setups[i][:alg], _abstols, _reltols, _dts;
             appxsol,
             error_estimate,
+            error_estimates = active,
             timeout,
             timeseries_errors,
             dense_errors,
@@ -1271,301 +944,4 @@ end
 function _sample_mean_spread(means)
     center = mean(means)
     return sqrt(sum(m -> norm(m - center)^2, means) / (length(means) - 1))
-end
-
-## Tagging and filtering
-
-_as_tags(tags) = tags isa Symbol ? (tags,) : Tuple(tags)
-
-"""
-    get_tags(wp_set::WorkPrecisionSet) -> Vector{Vector{Symbol}}
-
-Return the tags of each entry of `wp_set`, in order. Tags come from the `:tags` entry
-of the corresponding setup dictionary.
-"""
-get_tags(wp_set::WorkPrecisionSet) = [wp.tags for wp in wp_set.wps]
-
-"""
-    unique_tags(wp_set::WorkPrecisionSet) -> Vector{Symbol}
-
-Return every tag used by any entry of `wp_set`, sorted and deduplicated.
-"""
-function unique_tags(wp_set::WorkPrecisionSet)
-    alltags = Symbol[]
-    for wp in wp_set.wps
-        append!(alltags, wp.tags)
-    end
-    return unique!(sort!(alltags))
-end
-
-_has_all_tags(wp, tags) = all(t -> t in wp.tags, tags)
-_has_any_tag(wp, tags) = any(t -> t in wp.tags, tags)
-
-"""
-    filter_by_tags(wp_set::WorkPrecisionSet, tags::Symbol...) -> WorkPrecisionSet
-
-Return the entries of `wp_set` tagged with every one of `tags` (AND logic), as a new
-`WorkPrecisionSet`. Passing no tags returns `wp_set` unchanged.
-"""
-function filter_by_tags(wp_set::WorkPrecisionSet, tags::Symbol...)
-    isempty(tags) && return wp_set
-    return _subset_wps(wp_set, findall(wp -> _has_all_tags(wp, tags), wp_set.wps))
-end
-
-"""
-    exclude_by_tags(wp_set::WorkPrecisionSet, tags::Symbol...) -> WorkPrecisionSet
-
-Return the entries of `wp_set` carrying none of `tags` (OR logic on the exclusion), as
-a new `WorkPrecisionSet`. Passing no tags returns `wp_set` unchanged.
-"""
-function exclude_by_tags(wp_set::WorkPrecisionSet, tags::Symbol...)
-    isempty(tags) && return wp_set
-    return _subset_wps(wp_set, findall(wp -> !_has_any_tag(wp, tags), wp_set.wps))
-end
-
-"""
-    merge_wp_sets(sets::WorkPrecisionSet...) -> WorkPrecisionSet
-
-Concatenate the entries of several `WorkPrecisionSet`s into one. The tolerances,
-problem and error estimates are taken from the first set, so merging results computed
-on different problems or tolerance grids gives a set whose metadata describes only the
-first of them.
-"""
-function merge_wp_sets(sets::WorkPrecisionSet...)
-    isempty(sets) && throw(ArgumentError("At least one WorkPrecisionSet is required"))
-    wps = reduce(vcat, [s.wps for s in sets])
-    setups = reduce(vcat, [s.setups for s in sets])
-    names = reduce(vcat, [s.names for s in sets])
-    first_set = first(sets)
-    return WorkPrecisionSet(
-        wps, length(wps), first_set.abstols, first_set.reltols, first_set.prob,
-        setups, names, first_set.error_estimate, first_set.numruns,
-        first_set.active_error_estimates
-    )
-end
-
-function _subset_wps(
-        wp_set::WorkPrecisionSet, indices;
-        error_estimate::Union{Nothing, Symbol} = nothing
-    )
-    isempty(indices) &&
-        @warn "No entries match the requested tags. Returning an empty WorkPrecisionSet."
-    setups = wp_set.setups isa AbstractVector ? wp_set.setups[indices] : wp_set.setups
-    names = wp_set.names isa AbstractVector ? wp_set.names[indices] : wp_set.names
-    est = something(error_estimate, wp_set.error_estimate)
-    return WorkPrecisionSet(
-        wp_set.wps[indices], length(indices), wp_set.abstols, wp_set.reltols,
-        wp_set.prob, setups, names, est, wp_set.numruns,
-        wp_set.active_error_estimates
-    )
-end
-
-# Indices selected by the plot recipe's tag keywords: `tags` narrows (AND), then
-# `include_tags` adds back entries matching all of those tags, then `exclude_tags`
-# drops any entry carrying one of them.
-function _selected_indices(
-        wp_set::WorkPrecisionSet; tags = nothing, include_tags = nothing,
-        exclude_tags = nothing
-    )
-    indices = collect(eachindex(wp_set.wps))
-    if tags !== nothing
-        ts = _as_tags(tags)
-        indices = filter(i -> _has_all_tags(wp_set.wps[i], ts), indices)
-    end
-    if include_tags !== nothing
-        ts = _as_tags(include_tags)
-        extra = findall(wp -> _has_all_tags(wp, ts), wp_set.wps)
-        indices = sort!(union(indices, extra))
-    end
-    if exclude_tags !== nothing
-        ts = _as_tags(exclude_tags)
-        indices = filter(i -> !_has_any_tag(wp_set.wps[i], ts), indices)
-    end
-    return indices
-end
-
-## Best-of-family selection
-
-# (log10(error), log10(time)) for the tolerances that produced a usable measurement,
-# sorted by increasing error.
-function _wp_points(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
-    metric = something(error_estimate, wp.error_estimate)
-    metric in propertynames(wp.errors) || throw(
-        ArgumentError(
-            "Error estimate :$metric is not available in WorkPrecision $(wp.name); " *
-                "available estimates: $(propertynames(wp.errors))"
-        )
-    )
-    errs = getproperty(wp.errors, metric)
-    pts = [
-        (log10(e), log10(t)) for (e, t) in zip(errs, wp.times)
-            if !isnan(e) && !isnan(t) && e > 0 && t > 0
-    ]
-    return sort!(pts; by = first)
-end
-
-function _trapezoid(pts)
-    return sum(
-        0.5 * (pts[i][2] + pts[i - 1][2]) * (pts[i][1] - pts[i - 1][1])
-            for i in 2:length(pts)
-    )
-end
-
-"""
-    wp_area(wp::WorkPrecision) -> Float64
-
-Trapezoidal area under the log₁₀(time)-vs-log₁₀(error) curve of `wp`, using the
-tolerances that produced a usable (positive, non-`NaN`) error and time. Lower is
-better. Returns `Inf` when fewer than two such points exist.
-
-The area grows with the width of the error range covered, so it only compares methods
-that span a similar range; [`best_by_tag`](@ref) normalizes by that width instead.
-"""
-function wp_area(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
-    pts = _wp_points(wp; error_estimate)
-    length(pts) < 2 && return Inf
-    return _trapezoid(pts)
-end
-
-# Rank key: most usable tolerance points first, then lowest mean log10 time across the
-# error range covered. Ranking on the mean rather than the raw area keeps methods that
-# reach a wider range of accuracies from being penalized for it.
-function _wp_rank(wp::WorkPrecision; error_estimate::Union{Nothing, Symbol} = nothing)
-    pts = _wp_points(wp; error_estimate)
-    length(pts) < 2 && return (-length(pts), Inf)
-    span = pts[end][1] - pts[1][1]
-    span == 0 && return (-length(pts), mean(p[2] for p in pts))
-    return (-length(pts), _trapezoid(pts) / span)
-end
-
-function _best_indices(
-        wp_set::WorkPrecisionSet, tag::Symbol, n::Int, metric::Symbol;
-        error_estimate::Union{Nothing, Symbol} = nothing
-    )
-    metric === :area ||
-        throw(ArgumentError("Unknown metric: $metric. Supported metrics: :area"))
-    candidates = findall(wp -> tag in wp.tags, wp_set.wps)
-    isempty(candidates) && return candidates
-    perm = sortperm([_wp_rank(wp_set.wps[i]; error_estimate) for i in candidates])
-    return candidates[perm[1:min(n, length(perm))]]
-end
-
-"""
-    best_by_tag(wp_set::WorkPrecisionSet, tag::Symbol; n = 1, metric = :area,
-        error_estimate = nothing) -> WorkPrecisionSet
-
-Return the `n` best-performing entries of `wp_set` tagged `tag`. With `metric = :area`
-(the only metric currently supported) entries are ranked first by how many tolerances
-produced a usable measurement — so a method that fails at tight tolerances does not win
-on the few points it survived — and then by their mean log₁₀ solve time over the
-log₁₀ error range they cover, i.e. [`wp_area`](@ref) normalized by that range. Pass
-`error_estimate` (for example `:L2` on a multi-error set) to rank and plot against that
-metric instead of the set default.
-"""
-function best_by_tag(
-        wp_set::WorkPrecisionSet, tag::Symbol; n::Int = 1, metric::Symbol = :area,
-        error_estimate::Union{Nothing, Symbol} = nothing
-    )
-    return _subset_wps(
-        wp_set, _best_indices(wp_set, tag, n, metric; error_estimate); error_estimate
-    )
-end
-
-"""
-    best_of_families(wp_set::WorkPrecisionSet, family_tags; n = 1, metric = :area,
-        error_estimate = nothing) -> WorkPrecisionSet
-
-Combine the `n` best entries of each family in `family_tags` (see
-[`best_by_tag`](@ref)) into one `WorkPrecisionSet` for a cross-family comparison. An
-entry belonging to several families is included once. Throws an `ArgumentError` when no
-entry carries any of `family_tags`. Pass `error_estimate` to rank and plot against a
-specific metric in [`available_errors`](@ref).
-"""
-function best_of_families(
-        wp_set::WorkPrecisionSet, family_tags; n::Int = 1, metric::Symbol = :area,
-        error_estimate::Union{Nothing, Symbol} = nothing
-    )
-    indices = _best_family_indices(wp_set, family_tags, n, metric; error_estimate)
-    isempty(indices) &&
-        throw(ArgumentError("No entries found for any of the family tags $family_tags"))
-    return _subset_wps(wp_set, indices; error_estimate)
-end
-
-function _best_family_indices(
-        wp_set::WorkPrecisionSet, family_tags, n, metric;
-        error_estimate::Union{Nothing, Symbol} = nothing
-    )
-    indices = Int[]
-    for tag in family_tags
-        append!(indices, _best_indices(wp_set, tag, n, metric; error_estimate))
-    end
-    return sort!(unique!(indices))
-end
-
-## AutoDiff comparison helpers
-
-# Short name of an AD backend, e.g. AutoForwardDiff() -> "ForwardDiff".
-function ad_backend_name(backend)
-    name = string(nameof(typeof(backend)))
-    return startswith(name, "Auto") ? name[5:end] : name
-end
-
-"""
-    with_autodiff_variants(setups; ad_backends, tag_prefix = :autodiff)
-        -> Vector{Dict{Symbol, Any}}
-
-Expand `setups` with one copy per entry of `ad_backends`, each copy replacing `:alg`
-with the same algorithm rebuilt for that backend. Setups whose algorithm takes no
-`autodiff` argument (explicit Runge-Kutta methods, say) are passed through unexpanded.
-
-The originals are kept and tagged `\$(tag_prefix)_default`; each variant is tagged with
-the lowercased backend name, e.g. `:autodiff_forwarddiff` for `AutoForwardDiff()`, and
-named after its backend so the legends stay readable. Existing tags are preserved and
-the input setups are not mutated, so the result plots as an AD comparison via
-`plot(wp_set, tags = [:autodiff_forwarddiff])`.
-"""
-function with_autodiff_variants(setups; ad_backends, tag_prefix::Symbol = :autodiff)
-    result = Vector{Dict{Symbol, Any}}()
-    for setup in setups
-        original = Dict{Symbol, Any}(setup)
-        original[:tags] = [_setup_tags(setup); Symbol(tag_prefix, :_default)]
-        push!(result, original)
-
-        hasfield(typeof(setup[:alg]), :autodiff) || continue
-        for backend in ad_backends
-            variant = Dict{Symbol, Any}(setup)
-            variant[:alg] = remake(setup[:alg]; autodiff = backend)
-            variant[:name] = "$(_setup_name(setup)) ($(ad_backend_name(backend)))"
-            variant[:tags] = [
-                _setup_tags(setup);
-                Symbol(tag_prefix, :_, lowercase(ad_backend_name(backend)))
-            ]
-            push!(result, variant)
-        end
-    end
-    return result
-end
-
-Base.length(wp::WorkPrecision) = wp.N
-Base.size(wp::WorkPrecision) = length(wp)
-Base.getindex(wp::WorkPrecision, i::Int) = wp.times[i]
-Base.getindex(wp::WorkPrecision, ::Colon) = wp.times
-Base.firstindex(wp::WorkPrecision) = 1
-Base.lastindex(wp::WorkPrecision) = lastindex(wp.times)
-
-function Base.show(io::IO, wp::WorkPrecision)
-    println(io, "Name: $(wp.name)")
-    println(io, "Times: $(wp.times)")
-    return println(io, "Errors: $(wp.errors)")
-end
-
-Base.length(wp_set::WorkPrecisionSet) = wp_set.N
-Base.size(wp_set::WorkPrecisionSet) = length(wp_set)
-Base.getindex(wp_set::WorkPrecisionSet, i::Int) = wp_set.wps[i]
-Base.getindex(wp_set::WorkPrecisionSet, ::Colon) = wp_set.wps
-Base.firstindex(wp_set::WorkPrecisionSet) = 1
-Base.lastindex(wp_set::WorkPrecisionSet) = lastindex(wp_set.wps)
-
-function Base.show(io::IO, wp_set::WorkPrecisionSet)
-    return println(io, "WorkPrecisionSet of $(wp_set.N) wps")
 end
