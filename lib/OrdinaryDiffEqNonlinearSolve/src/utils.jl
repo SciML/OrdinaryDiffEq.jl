@@ -138,26 +138,8 @@ get_new_W!(nlcache::NonlinearSolveCache)::Bool = nlcache.new_W
 get_W(nlsolver::AbstractNLSolver) = get_W(nlsolver.cache)
 get_W(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W
 
-_convert_stage_value(::Type{T}, x) where {T} = x
-function _convert_stage_value(::Type{T}, x) where {T <: Rational}
-    typeof(x) === T && return x
-    return T(float(x))
-end
-_stage_time(t, c, dt, ::Type{T}) where {T} = _convert_stage_value(T, t + c * dt)
-_stage_dt(dt, γ) = dt
-function _stage_dt(dt, γ::Rational)
-    dt isa Rational || return dt
-    typeof(γ) === typeof(dt) && return dt
-    return promote(dt, γ)[1]
-end
-_nlsolver_dtgamma_type(t, ::Type{T}) where {T} = typeof(t)
-function _nlsolver_dtgamma_type(t, ::Type{Rational{I}}) where {I}
-    if typeof(t) <: Rational
-        return promote_type(typeof(t), Rational{I})
-    else
-        return typeof(t)
-    end
-end
+_W_γdt_init(t, dt, γ) = oftype(t, dt)
+_W_γdt_init(t::Rational, dt, γ::AbstractFloat) = oftype(γ, dt)
 
 set_W_γdt!(nlsolver::AbstractNLSolver, W_γdt) = set_W_γdt!(nlsolver.cache, W_γdt)
 function set_W_γdt!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, W_γdt)
@@ -871,7 +853,6 @@ function build_nlsolver(
     # build cache of non-linear solver
     ustep = zero(u)
     tstep = zero(t)
-    dtgamma_tType = _nlsolver_dtgamma_type(t, tTypeNoUnits)
     k = zero(rate_prototype)
     atmp = similar(u, uEltypeNoUnits)
     atmp .= false
@@ -1023,7 +1004,7 @@ function build_nlsolver(
                 weight,
                 dz,
                 est_linsolve,
-                zero(dtgamma_tType), true, dtgamma_tType(t), false,
+                zero(_W_γdt_init(t, dt, γ)), true, t, false,
                 real(zero(eltype(u))) * invγdt, precondition, postcondition, false
             )
         else
@@ -1084,9 +1065,9 @@ function build_nlsolver(
 
             nlcache = NLNewtonCache(
                 ustep, tstep, k, atmp, dz, J, W, true,
-                true, true, dtgamma_tType(dt), du1, uf, jac_config,
-                linsolve, weight, invγdt, dtgamma_tType(nlalg.new_W_dt_cutoff),
-                dtgamma_tType(t), dae_jacobians
+                true, true, _W_γdt_init(t, dt, γ), du1, uf, jac_config,
+                linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
+                dae_jacobians
             )
         end
     elseif nlalg isa NLFunctional
@@ -1130,12 +1111,12 @@ end
 
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
 @noinline function oop_stage_cache(
-        cache, prob, J, W, uf, tstep, t, invγdt, precondition, postcondition
+        cache, prob, J, W, uf, W_γdt, t, invγdt, precondition, postcondition
     )
     return NonlinearSolveCache(
-        nothing, tstep, nothing, nothing, invγdt, prob, cache, J, W, uf,
+        nothing, zero(t), nothing, nothing, invγdt, prob, cache, J, W, uf,
         nothing, nothing, nothing, nothing, nothing,
-        zero(tstep), true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
+        W_γdt, true, t, false, real(zero(eltype(prob.u0))) * invγdt, precondition,
         postcondition, false
     )
 end
@@ -1169,7 +1150,6 @@ function build_nlsolver(
 
     # build cache of non-linear solver
     tstep = zero(t)
-    dtgamma_tType = _nlsolver_dtgamma_type(t, tTypeNoUnits)
 
     if nlalg isa HomotopyNonlinearSolveAlg
         isdae && throw(
@@ -1264,7 +1244,7 @@ function build_nlsolver(
             end
             nlcache = oop_stage_cache(
                 cache, prob, W_ref === nothing ? nothing : J, W_ref,
-                W_ref === nothing ? nothing : uf, tstep, t, invγdt, precondition, postcondition
+                W_ref === nothing ? nothing : uf, zero(_W_γdt_init(t, dt, γ)), t, invγdt, precondition, postcondition
             )
         else
             # Build separated DAE Jacobian cache if applicable
@@ -1286,8 +1266,8 @@ function build_nlsolver(
             end
 
             nlcache = NLNewtonConstantCache(
-                tstep, J, W, true, true, true, dtgamma_tType(dt), uf,
-                invγdt, dtgamma_tType(nlalg.new_W_dt_cutoff), dtgamma_tType(t),
+                tstep, J, W, true, true, true, _W_γdt_init(t, dt, γ), uf,
+                invγdt, tType(nlalg.new_W_dt_cutoff), t,
                 dae_jacobians
             )
         end

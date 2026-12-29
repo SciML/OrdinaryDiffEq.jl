@@ -24,7 +24,7 @@ end
     (; cache) = nlsolver
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
+    cache.tstep = integrator.t + nlsolver.c * dt
 
     nothing
 end
@@ -38,7 +38,7 @@ end
     (; weight) = cache
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
+    cache.tstep = integrator.t + nlsolver.c * dt
     calculate_residuals!(
         weight, fill!(weight, one(eltype(u))), uprev, u,
         opts.abstol, opts.reltol, opts.internalnorm, t
@@ -55,7 +55,7 @@ function initialize!(
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
     dt = _stage_dt(dt, γ)
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
+    cache.tstep = integrator.t + nlsolver.c * dt
 
     (; ustep, tstep, k, invγdt) = cache
     # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
@@ -117,7 +117,7 @@ function initialize!(
     dt = _stage_dt(dt, γ)
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = _stage_time(integrator.t, nlsolver.c, dt, typeof(cache.tstep))
+    cache.tstep = integrator.t + nlsolver.c * dt
 
     if cache.weight !== nothing
         weight = cache.weight
@@ -923,6 +923,10 @@ function get_dae_uprev(integrator, uprev)
         uprev
     end
 end
+
+# Match the arithmetic of the tableau when an irrational stage uses a rational grid.
+_stage_dt(dt, γ) = dt
+_stage_dt(dt::Rational, γ::AbstractFloat) = oftype(γ, dt)
 
 function _compute_rhs(tmp, α, tstep, invγdt, p, uprev, f::TF, z) where {TF <: DAEFunction}
     ustep = @.. uprev + z

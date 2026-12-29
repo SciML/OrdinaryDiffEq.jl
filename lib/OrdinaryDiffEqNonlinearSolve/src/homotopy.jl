@@ -120,7 +120,7 @@ function nlsolve!(
     f = nlsolve_f(integrator)
 
     nlcache.invγdt = inv(dt * γ)
-    nlcache.tstep = _stage_time(t, nlsolver.c, dt, typeof(nlcache.tstep))
+    nlcache.tstep = t + nlsolver.c * dt
     (; tstep, invγdt, nlfunc) = nlcache
 
     nlcache.nf[] = 0

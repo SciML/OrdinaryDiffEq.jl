@@ -287,7 +287,7 @@ function SDIRK2(;
 end
 
 @doc SDIRK_docstring(
-    "A two-stage, second-order, L-stable SDIRK method with a first-order embedded error estimate.",
+    "An SDIRK method.",
     "SDIRK22";
     references = "@techreport{kennedy2016diagonally,
     title={Diagonally implicit Runge-Kutta methods for ordinary differential equations. A review},

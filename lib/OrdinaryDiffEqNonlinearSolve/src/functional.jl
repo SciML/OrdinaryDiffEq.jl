@@ -4,9 +4,7 @@
         nlsolver::NLSolver{<:NLFunctional},
         integrator::SciMLBase.DEIntegrator
     )
-    nlsolver.cache.tstep = _stage_time(
-        integrator.t, nlsolver.c, integrator.dt, typeof(nlsolver.cache.tstep)
-    )
+    nlsolver.cache.tstep = integrator.t + nlsolver.c * integrator.dt
 
     nothing
 end
@@ -18,7 +16,7 @@ end
     (; cache) = nlsolver
 
     cache.history = 0
-    cache.tstep = _stage_time(integrator.t, nlsolver.c, integrator.dt, typeof(cache.tstep))
+    cache.tstep = integrator.t + nlsolver.c * integrator.dt
 
     nothing
 end
