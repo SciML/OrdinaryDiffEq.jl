@@ -570,18 +570,25 @@ end
     end
 end
 
-@testset "DFBDF controls interpolation error in continuous algebraic components" begin
+@testset "DFBDF controls interpolation error after an algebraic restart" begin
     T = 2.0
-    g(t) = t > T ? 2(t - T) + 64(t - T)^2 : 0.0
-    dae(du, u, p, t) = [du[1], u[2] - g(t)]
+    g(p, t) = t > T ? 2(t - T) + 64(t - T)^2 : p
+    dae(du, u, p, t) = [du[1], u[2] - g(p, t)]
     function dae!(res, du, u, p, t)
         res[1] = du[1]
-        res[2] = u[2] - g(t)
+        res[2] = u[2] - g(p, t)
         return nothing
     end
     cb = DiscreteCallback((u, t, i) -> t == T, i -> derivative_discontinuity!(i, true); save_positions = (false, false))
-    for f in (dae, dae!), event in ((; d_discontinuities = [T]), (; tstops = [T], callback = cb))
-        prob = DAEProblem(f, zeros(2), zeros(2), (1.0, 2.125); differential_vars = [true, false])
+    for f in (dae, dae!), (event, initial_y) in (
+                ((; d_discontinuities = [T]), 0.0),
+                ((; tstops = [T], callback = cb), 0.0),
+                ((; d_discontinuities = [T]), 1.0e12),
+            )
+        prob = DAEProblem(
+            f, zeros(2), [0.0, initial_y], (1.0, 2.125), initial_y;
+            differential_vars = [true, false]
+        )
         sol = solve(prob, DFBDF(); dt = 0.125, dtmax = 0.125, abstol = 1.0e-8, reltol = 1.0e-6, saveat = [2.0625], event...)
         @test sol.retcode == ReturnCode.Success
         @test only(sol.u)[2] ≈ 0.375 atol = 1.0e-6
