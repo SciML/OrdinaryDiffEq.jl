@@ -1,7 +1,7 @@
 using StochasticDiffEqImplicit
 using OrdinaryDiffEqCore: get_EEst
 using SciMLBase: SDEFunction, SplitSDEFunction, SplitSDEProblem, init, solve, step!,
-    successful_retcode, MatrixOperator
+    successful_retcode, MatrixOperator, isinplace
 using ADTypes: AutoFiniteDiff
 using LinearAlgebra: Diagonal
 using LinearSolve: KrylovJL_GMRES
@@ -10,6 +10,16 @@ using Test
 
 no_noise(u, p, t) = zero(u)
 no_noise!(du, u, p, t) = (du .= zero(eltype(u)); nothing)
+
+function warm_split_callbacks(integrator)
+    # Warm the nested SciMLBase calls independently of the solver's step.
+    (; f, uprev, p, t) = integrator
+    du = similar(uprev)
+    f.f1(du, uprev, p, t)
+    f.f2(du, uprev, p, t)
+    f(du, uprev, p, t)
+    return nothing
+end
 
 # These methods step `f1 + f2`. A supplied `jac` or `jvp` is that of `f1` only, so the
 # drift estimate `dt^2 / 2 * J * f(uprev)` must still include the action of `f2`.
@@ -428,6 +438,7 @@ end
                     dt = 0.01, dtmax = 0.01, adaptive = true,
                     abstol = 1.0e-3, reltol = 0.1, save_everystep = false
                 )
+                warm_split_callbacks(integrator)
                 step!(integrator)
                 step!(integrator)
                 uprev = copy(integrator.uprev)
@@ -469,26 +480,25 @@ end
 
 @testset "Split drift probes retry on the admissible side" begin
     a = 2.0^-40
-    start = prevfloat(1.0, 2)
-    f1(u, p, t) = u isa SVector ? SVector(1.0, 1 - a) : [1.0, 1 - a]
+    f1(u, p, t) = u isa SVector ? SVector(1.0, 1 + a) : [1.0, 1 + a]
     function f2(u, p, t)
-        u[2] <= 1 || throw(ArgumentError("explicit drift requires u[2] <= 1"))
-        drift = -(u[2] - start) / a - 1
+        u[2] <= -1 || throw(ArgumentError("explicit drift requires u[2] <= -1"))
+        drift = -u[2] - 2
         return u isa SVector ? SVector(0.0, drift) : [0.0, drift]
     end
-    f1!(du, u, p, t) = (du[1] = 1; du[2] = 1 - a; nothing)
+    f1!(du, u, p, t) = (du[1] = 1; du[2] = 1 + a; nothing)
     f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
     jac(u, p, t) = u isa SVector ? zero(SMatrix{2, 2, Float64}) : zeros(2, 2)
     jac!(J, u, p, t) = (fill!(J, 0); nothing)
     @testset "$(nameof(Alg)), $kind" for Alg in (ISSEM, ImplicitEM),
             kind in (:vector, :static, :inplace)
-        u0 = kind === :static ? SVector(1.0, start) : [1.0, start]
+        u0 = kind === :static ? SVector(1.0, -1.0) : [1.0, -1.0]
         f = if kind === :inplace
             SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
         else
             SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
         end
-        dt = 1.0e-12
+        dt = 1.0e-17
         integrator = init(
             SplitSDEProblem(f, u0, (0.0, 2dt)), Alg(; autodiff = AutoFiniteDiff());
             dt, abstol = 1.0e-6, reltol = 1.0e-3
@@ -496,8 +506,8 @@ end
         step!(integrator)
         (; delta, abstol, reltol) = integrator.opts
         @test integrator.t == dt
-        @test integrator.u[2] <= 1
-        @test get_EEst(integrator) ≈ delta * dt^2 / (2sqrt(2) * (abstol + reltol * start)) rtol = 1.0e-2
+        @test integrator.u[2] <= -1
+        @test get_EEst(integrator) ≈ delta * dt^2 * a / (2sqrt(2) * (abstol + reltol)) rtol = 1.0e-2
     end
 end
 
@@ -541,6 +551,7 @@ end
                     SplitSDEProblem(f, u0, (0.0, 1.0), calls), alg;
                     dt, dtmax = dt, abstol = 1.0e-6, reltol = 1.0e-3, save_everystep = false
                 )
+                isinplace(f) && warm_split_callbacks(integrator)
                 step!(integrator)
                 step!(integrator)
                 before = calls[]
