@@ -190,6 +190,84 @@ let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
     end
 end
 
+struct RKVScalar <: Number
+    value::Float64
+end
+
+Base.zero(::Type{RKVScalar}) = RKVScalar(0.0)
+Base.one(::Type{RKVScalar}) = 1.0
+Base.oneunit(::Type{RKVScalar}) = RKVScalar(1.0)
+Base.abs(x::RKVScalar) = abs(x.value)
+Base.:+(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value + y.value)
+Base.:-(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value - y.value)
+Base.:*(x::RKVScalar, a::Union{Int, Float64}) = RKVScalar(x.value * a)
+Base.:*(a::Union{Int, Float64}, x::RKVScalar) = x * a
+Base.muladd(a::Union{Int, Float64}, x::RKVScalar, y::RKVScalar) =
+    RKVScalar(muladd(a, x.value, y.value))
+Base.muladd(x::RKVScalar, a::Union{Int, Float64}, y::RKVScalar) = muladd(a, x, y)
+
+@testset "RKV76IIa dense interpolation" begin
+    @testset "Constant slopes in the state precision" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (fill!(du, one(eltype(u))); nothing)
+        for (F, step) in ((Float16, 0.25), (Float32, 0.25), (Float64, 0.001)),
+                f in (unit_rate, unit_rate!), lazy in (true, false)
+            dt = F(step)
+            t = dt * F(0.375)
+            prob = ODEProblem(f, F[0], (zero(F), dt))
+            sol = solve(prob, RKV76IIa(; lazy); dt, adaptive = false)
+            @test SciMLBase.interp_summary(sol.interp) == "specialized 7th order interpolation"
+            out = similar(prob.u0)
+            for (order, expected) in ((Val{0}, t), (Val{1}, one(F)), (Val{2}, zero(F)), (Val{3}, zero(F)))
+                @test sol(t, order) isa Vector{F}
+                @test only(sol(t, order)) == expected
+                @test sol(t, order; idxs = 1) === expected
+                sol(out, t, order)
+                @test only(out) == expected
+                sol(out, t, order; idxs = [1])
+                @test only(out) == expected
+            end
+        end
+    end
+
+    @testset "Custom scalar first derivative" begin
+        unit_rate(u, p, t) = RKVScalar(1.0)
+        unit_rate!(du, u, p, t) = (du[1] = RKVScalar(1.0); nothing)
+        for (f, u0) in ((unit_rate, RKVScalar(0.0)), (unit_rate!, [RKVScalar(0.0)])),
+                lazy in (true, false)
+            prob = ODEProblem(f, u0, (0.0, 0.25))
+            sol = solve(prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false, abstol = 1.0e-6)
+            slope = first(sol(0.17, Val{1}))
+            @test slope isa RKVScalar
+            @test slope.value ≈ 1.0 atol = 1.0e-9 rtol = 0
+            slope = sol(0.17, Val{1}; idxs = 1)
+            @test slope isa RKVScalar
+            @test slope.value ≈ 1.0 atol = 1.0e-9 rtol = 0
+        end
+    end
+
+    @testset "Limited endpoint" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (du .= 1; nothing)
+        limit!(u, integrator, p, t) = (u .= min.(u, 0.15); nothing)
+        for f in (unit_rate, unit_rate!), lazy in (true, false)
+            prob = ODEProblem(f, [0.0], (0.0, 0.25))
+            sol = solve(
+                prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false,
+                step_limiter = limit!
+            )
+            @test sol.u[end] == [0.15]
+            @test sol(sol.t[end]) == sol.u[end]
+            @test sol(prevfloat(sol.t[end])) ≈ sol.u[end] atol = eps(0.15) rtol = 0
+            t = 0.125
+            @test only(sol(t)) ≈ 0.075 atol = 1.0e-13
+            @test only(sol(t, Val{1})) ≈ 0.4 atol = 1.0e-13
+            @test only(sol(t, Val{2})) ≈ 0.0 atol = 1.0e-13
+            @test only(sol(t, Val{3})) ≈ 76.8 atol = 1.0e-11
+        end
+    end
+end
+
 @testset "RKV76IIa interpolation stages" begin
     @testset "Accepted stages" begin
         decay(u, p, t) = -u

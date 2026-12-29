@@ -55,5 +55,5 @@ function SciMLBase.interp_summary(
             RKV76IIaCache, RKV76IIaConstantCache,
         },
     }
-    return dense ? "specialized 7th order lazy interpolation" : "1st order linear"
+    return dense ? "specialized 7th order interpolation" : "1st order linear"
 end

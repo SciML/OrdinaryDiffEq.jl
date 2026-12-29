@@ -1426,14 +1426,19 @@ end
 end
 
 ## RKV76IIa
+const RKV76IIA_CORRECTION_STAGES = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16)
+const RKV76IIA_INTERPOLATION_ORDERS = Union{
+    Type{Val{0}}, Type{Val{1}}, Type{Val{2}}, Type{Val{3}},
+}
+
 @inline function rkv76iia_weights(Θ, r, ::Type{Val{0}})
-    return ntuple(Val(16)) do i
+    return map(RKV76IIA_CORRECTION_STAGES) do i
         Θ * @evalpoly(Θ, r[i, 1], r[i, 2], r[i, 3], r[i, 4], r[i, 5], r[i, 6], r[i, 7])
     end
 end
 
 @inline function rkv76iia_weights(Θ, r, ::Type{Val{1}})
-    return ntuple(Val(16)) do i
+    return map(RKV76IIA_CORRECTION_STAGES) do i
         @evalpoly(
             Θ, r[i, 1], 2 * r[i, 2], 3 * r[i, 3], 4 * r[i, 4], 5 * r[i, 5], 6 * r[i, 6],
             7 * r[i, 7]
@@ -1442,7 +1447,7 @@ end
 end
 
 @inline function rkv76iia_weights(Θ, r, ::Type{Val{2}})
-    return ntuple(Val(16)) do i
+    return map(RKV76IIA_CORRECTION_STAGES) do i
         @evalpoly(
             Θ, 2 * r[i, 2], 6 * r[i, 3], 12 * r[i, 4], 20 * r[i, 5], 30 * r[i, 6],
             42 * r[i, 7]
@@ -1451,146 +1456,105 @@ end
 end
 
 @inline function rkv76iia_weights(Θ, r, ::Type{Val{3}})
-    return ntuple(Val(16)) do i
+    return map(RKV76IIA_CORRECTION_STAGES) do i
         @evalpoly(Θ, 6 * r[i, 3], 24 * r[i, 4], 60 * r[i, 5], 120 * r[i, 6], 210 * r[i, 7])
     end
 end
 
-# Applied once to the summed stages, as for Vern9, so large weights times 1/dt^(n-1) do not overflow.
-# `true` is the multiplicative identity and keeps the first derivative's type.
-rkv76iia_dtscale(dt, ::Type{Val{1}}) = true
-rkv76iia_dtscale(dt, ::Type{Val{2}}) = inv(dt)
-rkv76iia_dtscale(dt, ::Type{Val{3}}) = inv(dt)^2
+rkv76iia_endpoint_weight(Θ, ::Type{Val{0}}) = Θ^2 * (3 - 2 * Θ)
+rkv76iia_endpoint_weight(Θ, ::Type{Val{1}}) = 6 * Θ * (1 - Θ)
+rkv76iia_endpoint_weight(Θ, ::Type{Val{2}}) = 6 * (1 - 2 * Θ)
+rkv76iia_endpoint_weight(Θ, ::Type{Val{3}}) = -12 * one(Θ)
 
-@muladd function _ode_interpolant(
+rkv76iia_result_weights(weights, Θ, coefficient) = weights
+function rkv76iia_result_weights(weights, Θ, coefficient::Union{Float16, Float32})
+    return map(w -> convert(typeof(Θ * coefficient), w), weights)
+end
+
+@inline function rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    r = cache.interp.r
+    h = rkv76iia_endpoint_weight(Θ, deriv)
+    b = rkv76iia_weights(Θ, r, deriv)
+    endpoint = rkv76iia_weights(one(Θ), r, Val{0})
+    # Subtract the endpoint part of the continuous extension from each stage weight.
+    weights = map((w, e) -> muladd(-h, e, w), b, endpoint)
+    return (; Θ, dt, h, weights = rkv76iia_result_weights(weights, Θ, cache.tab.b1), deriv = deriv())
+end
+
+@inline function rkv76iia_interpolation_stages(k)
+    return (k[1], map(i -> k[i], RKV76IIA_CORRECTION_STAGES)...)
+end
+
+@inline @muladd function rkv76iia_dense(
+        data, y₀, y₁, k₁, k₄, k₅, k₆, k₇, k₈, k₉, k₁₁, k₁₂, k₁₃, k₁₄, k₁₅, k₁₆
+    )
+    (; Θ, dt, h, weights, deriv) = data
+    correction = (k₄ - k₁) * weights[1] + (k₅ - k₁) * weights[2] +
+        (k₆ - k₁) * weights[3] + (k₇ - k₁) * weights[4] + (k₈ - k₁) * weights[5] +
+        (k₉ - k₁) * weights[6] + (k₁₁ - k₁) * weights[7] + (k₁₂ - k₁) * weights[8] +
+        (k₁₃ - k₁) * weights[9] + (k₁₄ - k₁) * weights[10] +
+        (k₁₅ - k₁) * weights[11] + (k₁₆ - k₁) * weights[12]
+    return rkv76iia_dense_result(Θ, dt, h, y₀, y₁, k₁, correction, deriv)
+end
+
+@inline @muladd function rkv76iia_dense_result(Θ, dt, h, y₀, y₁, k₁, correction, ::Val{0})
+    return (1 - h) * y₀ + h * y₁ + dt * ((Θ - h) * k₁ + correction)
+end
+
+@inline @muladd function rkv76iia_dense_result(Θ, dt, h, y₀, y₁, k₁, correction, ::Val{1})
+    iszero(dt) && return k₁ + correction
+    displacement = y₁ - (y₀ + dt * k₁)
+    return k₁ + correction + displacement * (h / dt)
+end
+
+rkv76iia_dtscale(dt, ::Val{2}) = inv(dt)
+rkv76iia_dtscale(dt, ::Val{3}) = inv(dt)^2
+
+@inline @muladd function rkv76iia_dense_result(
+        Θ, dt, h, y₀, y₁, k₁, correction, deriv::Union{Val{2}, Val{3}}
+    )
+    displacement = y₁ - (y₀ + dt * k₁)
+    return (correction + displacement * (h / dt)) * rkv76iia_dtscale(dt, deriv)
+end
+
+@inline function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::RKV76IIaConstantCache,
-        idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
+        idxs::Nothing, deriv::RKV76IIA_INTERPOLATION_ORDERS, differential_vars::Nothing
     )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    return @inbounds y₀ + dt * (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] +
-            k[13] * b[13] + k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    )
+    data = rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    return rkv76iia_dense(data, y₀, y₁, rkv76iia_interpolation_stages(k)...)
 end
 
-@muladd function _ode_interpolant(
+@inline function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::RKV76IIaCache,
-        idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
+        idxs::Nothing, deriv::RKV76IIA_INTERPOLATION_ORDERS, differential_vars::Nothing
     )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    return @inbounds @.. broadcast = false y₀ + dt * (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] +
-            k[13] * b[13] + k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    )
+    data = rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    return broadcast(rkv76iia_dense, Ref(data), y₀, y₁, rkv76iia_interpolation_stages(k)...)
 end
 
-@muladd function _ode_interpolant(
+@inline function _ode_interpolant(
         Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs, T::Type{Val{0}}, differential_vars::Nothing
+        idxs, deriv::RKV76IIA_INTERPOLATION_ORDERS, differential_vars::Nothing
     )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    return y₀[idxs] + dt * (
-        k[1][idxs] * b[1] + k[4][idxs] * b[4] + k[5][idxs] * b[5] +
-            k[6][idxs] * b[6] + k[7][idxs] * b[7] + k[8][idxs] * b[8] +
-            k[9][idxs] * b[9] + k[11][idxs] * b[11] + k[12][idxs] * b[12] +
-            k[13][idxs] * b[13] + k[14][idxs] * b[14] + k[15][idxs] * b[15] +
-            k[16][idxs] * b[16]
-    )
+    data = rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    stages = map(stage -> stage[idxs], rkv76iia_interpolation_stages(k))
+    return rkv76iia_dense(data, y₀[idxs], y₁[idxs], stages...)
 end
 
-@muladd function _ode_interpolant!(
+@inline function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs::Nothing, T::Type{Val{0}}, differential_vars::Nothing
+        idxs::Nothing, deriv::RKV76IIA_INTERPOLATION_ORDERS, differential_vars::Nothing
     )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    @inbounds @.. broadcast = false out = y₀ + dt * (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] +
-            k[13] * b[13] + k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    )
-    return out
+    data = rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    return broadcast!(rkv76iia_dense, out, Ref(data), y₀, y₁, rkv76iia_interpolation_stages(k)...)
 end
 
-@muladd function _ode_interpolant!(
+@inline function _ode_interpolant!(
         out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs, T::Type{Val{0}}, differential_vars::Nothing
+        idxs, deriv::RKV76IIA_INTERPOLATION_ORDERS, differential_vars::Nothing
     )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    @views @.. broadcast = false out = y₀[idxs] + dt * (
-        k[1][idxs] * b[1] + k[4][idxs] * b[4] + k[5][idxs] * b[5] +
-            k[6][idxs] * b[6] + k[7][idxs] * b[7] + k[8][idxs] * b[8] +
-            k[9][idxs] * b[9] + k[11][idxs] * b[11] + k[12][idxs] * b[12] +
-            k[13][idxs] * b[13] + k[14][idxs] * b[14] + k[15][idxs] * b[15] +
-            k[16][idxs] * b[16]
-    )
-    return out
-end
-
-@muladd function _ode_interpolant(
-        Θ, dt, y₀, y₁, k, cache::RKV76IIaConstantCache,
-        idxs::Nothing, T::Union{Type{Val{1}}, Type{Val{2}}, Type{Val{3}}}, differential_vars::Nothing
-    )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    return @inbounds (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] + k[13] * b[13] +
-            k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    ) * rkv76iia_dtscale(dt, T)
-end
-
-@muladd function _ode_interpolant(
-        Θ, dt, y₀, y₁, k, cache::RKV76IIaCache,
-        idxs::Nothing, T::Union{Type{Val{1}}, Type{Val{2}}, Type{Val{3}}}, differential_vars::Nothing
-    )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    s = rkv76iia_dtscale(dt, T)
-    return @inbounds @.. broadcast = false (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] + k[13] * b[13] +
-            k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    ) * s
-end
-
-@muladd function _ode_interpolant(
-        Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs, T::Union{Type{Val{1}}, Type{Val{2}}, Type{Val{3}}}, differential_vars::Nothing
-    )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    return (
-        k[1][idxs] * b[1] + k[4][idxs] * b[4] + k[5][idxs] * b[5] + k[6][idxs] * b[6] +
-            k[7][idxs] * b[7] + k[8][idxs] * b[8] + k[9][idxs] * b[9] +
-            k[11][idxs] * b[11] + k[12][idxs] * b[12] + k[13][idxs] * b[13] +
-            k[14][idxs] * b[14] + k[15][idxs] * b[15] + k[16][idxs] * b[16]
-    ) * rkv76iia_dtscale(dt, T)
-end
-
-@muladd function _ode_interpolant!(
-        out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs::Nothing, T::Union{Type{Val{1}}, Type{Val{2}}, Type{Val{3}}}, differential_vars::Nothing
-    )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    s = rkv76iia_dtscale(dt, T)
-    @inbounds @.. broadcast = false out = (
-        k[1] * b[1] + k[4] * b[4] + k[5] * b[5] + k[6] * b[6] + k[7] * b[7] +
-            k[8] * b[8] + k[9] * b[9] + k[11] * b[11] + k[12] * b[12] + k[13] * b[13] +
-            k[14] * b[14] + k[15] * b[15] + k[16] * b[16]
-    ) * s
-    return out
-end
-
-@muladd function _ode_interpolant!(
-        out, Θ, dt, y₀, y₁, k, cache::Union{RKV76IIaConstantCache, RKV76IIaCache},
-        idxs, T::Union{Type{Val{1}}, Type{Val{2}}, Type{Val{3}}}, differential_vars::Nothing
-    )
-    b = rkv76iia_weights(Θ, cache.interp.r, T)
-    s = rkv76iia_dtscale(dt, T)
-    @views @.. broadcast = false out = (
-        k[1][idxs] * b[1] + k[4][idxs] * b[4] + k[5][idxs] * b[5] + k[6][idxs] * b[6] +
-            k[7][idxs] * b[7] + k[8][idxs] * b[8] + k[9][idxs] * b[9] +
-            k[11][idxs] * b[11] + k[12][idxs] * b[12] + k[13][idxs] * b[13] +
-            k[14][idxs] * b[14] + k[15][idxs] * b[15] + k[16][idxs] * b[16]
-    ) * s
-    return out
+    data = rkv76iia_interpolation_data(Θ, dt, cache, deriv)
+    @views stages = map(stage -> stage[idxs], rkv76iia_interpolation_stages(k))
+    return @views broadcast!(rkv76iia_dense, out, Ref(data), y₀[idxs], y₁[idxs], stages...)
 end
