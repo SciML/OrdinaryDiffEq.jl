@@ -7,6 +7,34 @@ import OrdinaryDiffEqCore: alg_autodiff
 import LinearAlgebra: Diagonal
 import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix
 
+# Traverse stored entries and the contiguous gaps between them to avoid a sparse
+# lookup for every element of the dense Newton matrix.
+function OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W::Matrix, mass_matrix::SparseMatrixCSC{<:AbstractFloat}, dtgamma::Number, J::Matrix
+    )::Nothing
+    @boundscheck axes(W) == axes(J) == axes(mass_matrix) ||
+        throw(DimensionMismatch("W: $(axes(W)), J: $(axes(J)), mass matrix: $(axes(mass_matrix))"))
+    invdtgamma = inv(dtgamma)
+    zero_shift = -zero(eltype(mass_matrix))
+    rows = rowvals(mass_matrix)
+    values = nonzeros(mass_matrix)
+    @inbounds for j in axes(W, 2)
+        start = 1
+        for k in nzrange(mass_matrix, j)
+            row = Int(rows[k])
+            @simd for i in start:(row - 1)
+                W[i, j] = muladd(zero_shift, invdtgamma, J[i, j])
+            end
+            W[row, j] = muladd(-values[k], invdtgamma, J[row, j])
+            start = row + 1
+        end
+        @simd for i in start:size(W, 1)
+            W[i, j] = muladd(zero_shift, invdtgamma, J[i, j])
+        end
+    end
+    return nothing
+end
+
 # Override the sparse checking functions
 OrdinaryDiffEqDifferentiation.is_sparse(::AbstractSparseMatrix) = true
 OrdinaryDiffEqDifferentiation.is_sparse_csc(::SparseMatrixCSC) = true
