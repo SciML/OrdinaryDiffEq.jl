@@ -1,6 +1,6 @@
 using DiffEqNoiseProcess: NoiseGrid
 using SciMLBase: successful_retcode
-using StochasticDiffEqWeak: SDEProblem, RI5, solve
+using StochasticDiffEqWeak: AutoAlgSwitch, SDEProblem, RI3, RI5, solve
 using Test
 
 @testset "RI5 adaptive standard Wiener noise" begin
@@ -32,6 +32,35 @@ using Test
             sol = solve(prob, RI5(); adaptive = false, dt = 0.5, seed = 1844)
             @test successful_retcode(sol)
             @test iszero(sol.u[end])
+        end
+    end
+
+    @testset "AutoAlgSwitch uses the active tableau" begin
+        function f!(du, u, p, t)
+            fill!(du, 0)
+            return nothing
+        end
+        function g!(du, u, p, t)
+            fill!(du, 1)
+            return nothing
+        end
+
+        # RI3 receives a three-point increment. RI5 must preserve the given
+        # Wiener increment even when it lies in the quantizer's zero bin.
+        for (algs, increment) in (((RI5(), RI3()), sqrt(3.0)), ((RI3(), RI5()), 0.4))
+            alg = AutoAlgSwitch(algs...; stiffalgfirst = true)
+            times = [0.0, 1.0]
+            scalar_noise = NoiseGrid(times, [0.0, increment], [0.0, 0.0])
+            vector_noise = NoiseGrid(times, [[0.0], [increment]], [[0.0], [0.0]])
+            scalar_prob = SDEProblem(
+                (u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 1.0); noise = scalar_noise
+            )
+            vector_prob = SDEProblem(f!, g!, [0.0], (0.0, 1.0); noise = vector_noise)
+            for prob in (scalar_prob, vector_prob)
+                sol = solve(prob, alg; adaptive = true, dt = 1.0, abstol = 10.0, reltol = 0.0)
+                @test successful_retcode(sol)
+                @test only(sol.u[end]) ≈ increment
+            end
         end
     end
 

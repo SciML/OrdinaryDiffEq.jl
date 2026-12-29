@@ -7,15 +7,15 @@
     (; t, dt, uprev, u, W, p, f) = integrator
 
     m = length(W.dW)
-    gaussian = integrator.opts.adaptive && m == 1 && unwrap_alg(integrator, false) isa RI5
+    gaussian = integrator.opts.adaptive && m == 1 && cache.signed_wiener
     if gaussian
         # RI5's first-order diffusion weights sum to -1. Brownian increments
         # can be subdivided consistently when an adaptive step is rejected.
         _dW = -W.dW
     else
-        dW_scaled = W.dW / sqrt(dt)
+        sqrtdt = sqrt(dt)
         sq3dt = sqrt(3 * dt)
-        _dW = map(x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), dW_scaled)
+        _dW = map(x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x / sqrtdt), W.dW)
     end
     chi1 = map(x -> (x^2 - dt) / 2, _dW) # diagonal of Ihat2
 
@@ -192,7 +192,7 @@ end
 
     m = length(W.dW)
     gaussian = integrator.opts.adaptive && m == 1 &&
-        (!(W.dW isa Number) || length(uprev) == 1) && unwrap_alg(integrator, false) isa RI5
+        (!(W.dW isa Number) || length(uprev) == 1) && tab.signed_wiener
     sq3dt = sqrt(3 * dt)
     if W.dW isa Union{SArray, Number}
         if gaussian

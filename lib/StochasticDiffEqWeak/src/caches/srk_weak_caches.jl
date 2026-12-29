@@ -61,6 +61,8 @@ struct DRI1ConstantCache{T, T2} <: StochasticDiffEqConstantCache
     beta42::T
     beta43::T
 
+    signed_wiener::Bool
+
     #quantile(Normal(),1/6)
     NORMAL_ONESIX_QUANTILE::T
 end
@@ -115,7 +117,7 @@ function DRI1ConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -178,7 +180,7 @@ function RI1ConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -241,7 +243,7 @@ function RI3ConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -304,7 +306,7 @@ function RI5ConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, true, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -367,7 +369,7 @@ function RI6ConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -430,7 +432,7 @@ function RDI2WMConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -493,7 +495,7 @@ function RDI3WMConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
@@ -556,7 +558,7 @@ function RDI4WMConstantCache(T::Type, T2::Type)
     return DRI1ConstantCache(
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
-        beta23, beta31, beta32, beta33, beta42, beta43, NORMAL_ONESIX_QUANTILE
+        beta23, beta31, beta32, beta33, beta42, beta43, false, NORMAL_ONESIX_QUANTILE
     )
 end
 
