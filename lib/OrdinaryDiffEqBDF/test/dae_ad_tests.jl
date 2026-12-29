@@ -244,3 +244,31 @@ end
         end
     end
 end
+
+@testset "DFBDF dense output preserves algebraic sensitivities" begin
+    function residual!(out, du, u, p, t)
+        out[1] = du[1] + u[1]
+        out[2] = u[2] - p[1] * sin(60t)^2
+        return nothing
+    end
+    function residual(du, u, p, t)
+        return [du[1] + u[1], u[2] - p[1] * sin(60t)^2]
+    end
+
+    for (label, f) in (("iip", residual!), ("oop", residual))
+        @testset "$label" begin
+            prob = DAEProblem(
+                f, [-1.0, 0.0], [1.0, 0.0], (0.0, 1.0), [0.0];
+                differential_vars = [true, false], initializealg = NoInit(),
+            )
+            sol = solve(prob, DFBDF(); p = [0.0], abstol = 1.0e-9, reltol = 1.0e-9)
+            @test successful_retcode(sol)
+            for t in (0.123, 0.257, 0.377, 0.623, 0.899)
+                value(p) = solve(
+                    prob, DFBDF(); p = [p], abstol = 1.0e-9, reltol = 1.0e-9
+                )(t)[2]
+                @test ForwardDiff.derivative(value, 0.0) ≈ sin(60t)^2 atol = 1.0e-5
+            end
+        end
+    end
+end
