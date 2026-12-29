@@ -40,6 +40,10 @@ default_controller(QT, alg::QNDF1) = IController(QT, alg)
 default_controller(QT, alg::QNDF2) = IController(QT, alg)
 default_controller(QT, alg::DABDF2) = IController(QT, alg)
 
+# At a step ratio ρ ≤ 2, the BDF2 parasitic increment factor ρ² / (1 + 2ρ) is at most 4/5.
+qmax_default(::DABDF2) = 2
+qmax_first_step_default(alg::DABDF2) = qmax_default(alg)
+
 alg_extrapolates(alg::DImplicitEuler) = true
 alg_extrapolates(alg::DABDF2) = true
 
