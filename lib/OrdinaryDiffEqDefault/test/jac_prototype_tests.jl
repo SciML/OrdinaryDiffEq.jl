@@ -445,3 +445,43 @@ end
         end
     end
 end
+
+@testset "Generated Jacobian with separate CSC sparsity" begin
+    n = 501
+    tf = 0.04
+    decay!(du, u, p, t) = (@. du = -50 * u; nothing)
+    diagonal = spdiagm(0 => trues(n))
+    upper = spdiagm(0 => trues(n), 1 => trues(n - 1))
+    for (label, prototype, sparsity, slot) in (
+            ("extra superdiagonal", spdiagm(0 => zeros(n), 1 => zeros(n - 1)), diagonal, 6),
+            ("different positions", spdiagm(-1 => zeros(n - 1), 0 => zeros(n)), upper, 6),
+            ("matching stored entries", spdiagm(0 => zeros(n)), diagonal, 5),
+            ("diagonal added by mass shift", spzeros(n, n), diagonal, 5),
+        )
+        @testset "$label" begin
+            f = ODEFunction(decay!; jac_prototype = prototype, sparsity = copy(sparsity), mass_matrix = 2I)
+            prob = ODEProblem(f, ones(n), (0.0, tf))
+            sol = solve(prob; reltol = 1.0e-7, abstol = 1.0e-9)
+            @test successful_retcode(sol)
+            @test sol.t[end] == tf
+            @test all(==(slot), sol.alg_choice)
+            @test (sol.stats.njacs > 0) == (slot == 5)
+            @test maximum(abs, sol.u[end] .- exp(-1)) < 1.0e-6
+        end
+    end
+end
+
+@testset "Large out-of-place BigFloat with a CSC Jacobian" begin
+    n = 501
+    tf = big"0.02"
+    jac_prototype = spzeros(BigFloat, n, n)
+    forcing(u, p, t) = fill(big"-50.0", n)
+    jac(u, p, t) = copy(jac_prototype)
+    f = ODEFunction(forcing; jac, jac_prototype, mass_matrix = 2I)
+    prob = ODEProblem(f, ones(BigFloat, n), (big"0.0", tf))
+    sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
+    @test successful_retcode(sol)
+    @test sol.t[end] == tf
+    @test all(==(6), sol.alg_choice)
+    @test maximum(abs, sol.u[end] .- (1 - 25 * tf)) < 1.0e-8
+end

@@ -86,16 +86,19 @@ function DiffEqBase.prepare_alg(
     algs = (AS.nonstiffalg..., AS.stiffalg...)
     slot = Int(DefaultSolverChoice.FBDF)
     fbdf = algs[slot]
+    prepared_algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), algs)
     if fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
             concrete_jac(fbdf) !== false && SciMLBase.isinplace(prob) &&
             !SciMLBase.has_jvp(prob.f) && has_strided_cpu_storage(u0) &&
             length(u0) > MEDIUMSIZE && has_sparse_jacobian_storage(prob.f, fbdf)
         linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
         if linsolve !== nothing
-            algs = (algs[1:(slot - 1)]..., remake(fbdf; linsolve), algs[(slot + 1):end]...)
+            prepared_algs = (
+                prepared_algs[1:(slot - 1)]..., remake(prepared_algs[slot]; linsolve),
+                prepared_algs[(slot + 1):end]...,
+            )
         end
     end
-    prepared_algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), algs)
     auto = AutoSwitch(
         AS.nonstiffalg, AS.stiffalg, AS.maxstiffstep, AS.maxnonstiffstep,
         AS.nonstifftol, AS.stifftol, AS.dtfac, AS.stiffalgfirst, AS.switch_max
@@ -197,12 +200,21 @@ function has_sparse_jacobian_storage(f, fbdf)
     )
 end
 
+function same_csc_pattern(A::SparseMatrixCSC, B::SparseMatrixCSC)
+    return A === B || (
+        size(A) == size(B) && rowvals(A) == rowvals(B) &&
+            all(j -> nzrange(A, j) == nzrange(B, j), axes(A, 2))
+    )
+end
+
 function default_sparse_linsolve(u0, prob, concrete_jac)
     isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
     f = prob.f
     # Linear ODEs use the RHS operator, and linear splits skip Jacobian differentiation setup.
     f isa ODEFunction && SciMLBase.islinear(f.f) && return nothing
     f isa SplitFunction && f.jac === nothing && SciMLBase.islinear(f) && return nothing
+    # Colored differentiation writes into the prototype after adding mass-matrix entries.
+    f.jac === nothing && !same_csc_pattern(f.jac_prototype, f.sparsity) && return nothing
 
     T = SciMLBase.value(eltype(u0))
     J = SciMLBase.value(eltype(f.jac_prototype))
@@ -223,8 +235,7 @@ function stiffchoice(AS, integrator)
     x = if len > MEDIUMSIZE
         slot = Int(DefaultSolverChoice.FBDF)
         fbdf = integrator.alg.algs[slot]
-        direct = fbdf.linsolve !== nothing || (!SciMLBase.isinplace(f) && has_strided_cpu_storage(u))
-        if direct && concrete_jac(fbdf) !== false &&
+        if fbdf.linsolve !== nothing && concrete_jac(fbdf) !== false &&
                 has_sparse_jacobian_storage(f, AS.stiffalg[slot - NUM_NONSTIFF])
             DefaultSolverChoice.FBDF
         else

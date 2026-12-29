@@ -169,15 +169,18 @@ their complex counterparts.
 
 Other storage and scalar types, linear-operator ODEs, splits with a linear first
 operator and no analytic Jacobian, and supplied `jvp` callbacks use GMRES.
-Generated Jacobians require CSC `sparsity` and automatic coloring for sparse LU.
-An explicit `colorvec` or `autodiff = AutoSparse(...)` selects GMRES because the
-mass-matrix shift can change the pattern. `ODEFunction` defaults `sparsity` to the
-Jacobian prototype. A split may need an explicit pattern.
+For generated Jacobians, sparse LU requires automatic coloring and CSC
+`sparsity` with the same stored positions as the Jacobian prototype after
+mass-matrix entries are added. An explicit `colorvec` or
+`autodiff = AutoSparse(...)` selects GMRES for generated Jacobians.
+`ODEFunction` defaults `sparsity` to the Jacobian prototype. A split may need
+an explicit pattern.
 
 Set `concrete_jac = false` for matrix-free GMRES with the default linear solver.
 For in-place problems an explicit `linsolve` takes precedence, and passing
 `linsolve = nothing` lets each method choose its linear solver.
-Out-of-place FBDF factors the shifted matrix directly.
+Large out-of-place problems use the FBDF variant configured with GMRES by default.
+The out-of-place cache handles its own shifted-matrix solves.
 
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
