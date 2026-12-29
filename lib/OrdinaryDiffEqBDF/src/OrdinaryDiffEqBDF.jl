@@ -37,7 +37,7 @@ using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
-using LinearAlgebra: mul!, ldiv!, lu, Factorization, I, Diagonal, diag, isdiag, UniformScaling
+using LinearAlgebra: mul!, ldiv!, lu, issuccess, Factorization, I, Diagonal, diag, isdiag, UniformScaling
 import ArrayInterface
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: default_controller

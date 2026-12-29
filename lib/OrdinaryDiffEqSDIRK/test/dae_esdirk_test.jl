@@ -1,6 +1,7 @@
 using OrdinaryDiffEqSDIRK, LinearAlgebra, Test
-using SciMLBase: alg_order, MatrixOperator, SplitFunction, SplitODEProblem
+using SciMLBase: alg_order, MatrixOperator, NoInit, SplitFunction, SplitODEProblem
 using RecursiveArrayTools: ArrayPartition
+using StaticArrays: SMatrix, SVector
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
 import DifferentiationInterface as DI
@@ -309,6 +310,43 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u[end] isa typeof(u0)
     @test norm(sol.u[end] - exp(-5) * u0, Inf) < 1.0e-6
+end
+
+@testset "IMEX-SSP preserves static states with a coupled mass matrix" begin
+    M = SMatrix{2, 2}(2.0, 1.0, 1.0, 2.0)
+    u0 = SVector(1.0, -1.0)
+    f1(u, p, t) = -4 * (M * u)
+    f2(u, p, t) = -((u[1] - u[2]) / 2) * u0
+    @testset "explicit rate=$rate" for (explicit, rate) in ((f2, 1), ((u, p, t) -> zero(u), 0))
+        f = SplitFunction{false}(f1, explicit; mass_matrix = M)
+        sol = solve(
+            SplitODEProblem(f, u0, (0.0, 1.0)), IMEXSSP222();
+            dt = 1.0e-4, adaptive = false
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] isa typeof(u0)
+        @test sol.u[end] ≈ exp(-4 - rate) * u0 atol = 1.0e-6
+    end
+end
+
+@testset "IMEX-SSP preserves consistent coupled singular mass solves" begin
+    M = [1.0 0 0; 0 1 1; 0 1 1]
+    u0 = ones(3)
+    f1(u, p, t) = -(M * u) + [0, u[3] - u[2], u[2] - u[3]]
+    f2(u, p, t) = [-u[1], 0, 0]
+    f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+    f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+    @testset "inplace=$inplace" for inplace in (true, false)
+        implicit, explicit = inplace ? (f1!, f2!) : (f1, f2)
+        f = SplitFunction{inplace}(ODEFunction{inplace}(implicit; mass_matrix = M), explicit)
+        sol = solve(
+            SplitODEProblem(f, u0, (0.0, 1.0)), IMEXSSP222();
+            dt = 0.001, adaptive = false, initializealg = NoInit()
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ exp.([-2, -1, -1]) atol = 1.0e-6
+        @test sol.u[end][2] ≈ sol.u[end][3] atol = 1.0e-10
+    end
 end
 
 @testset "Fixed-step IMEX-SSP reuses FSAL" begin

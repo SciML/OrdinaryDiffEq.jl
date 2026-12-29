@@ -187,13 +187,19 @@ end
 # The implicit residual is `dt f1(u) - M z`, so the stage variable lives in
 # `u` units: `z = dt M⁻¹ f1`. History terms built from `f2` therefore need the
 # same inverse. `k₁` stores the unscaled `f2`, and the inverse is applied when
-# those values enter `tmp`. `nothing` means `M === I`.
+# those values enter `tmp`. `nothing` keeps the explicit increment unscaled.
 
 @inline _sbdf_mmdiv(x, ::Nothing) = x
 @inline _sbdf_mmdiv(x, d) = iszero(d) ? zero(x) : x / d
 
+struct SBDFMassLU{F}
+    factor::F
+end
+
 _sbdf_mass_factor(M) = nothing
-_sbdf_mass_factor(M::AbstractMatrix) = isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M)))
+function _sbdf_mass_factor(M::AbstractMatrix)
+    return isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M; check = false)))
+end
 function _sbdf_mass_factor(M::SciMLBase.MatrixOperator)
     return SciMLBase.isconstant(M) ? _sbdf_mass_factor(convert(AbstractMatrix, M)) : nothing
 end
@@ -208,30 +214,36 @@ end
 
 function _sbdf_matrix_scale(M, u, cached)
     if cached !== nothing && M == cached[].matrix
-        return cached[].factor
+        factor = cached[].factor
     elseif isdiag(M)
         return _sbdf_match_diagonal(u, diag(M))
+    else
+        factor = lu(M; check = false)
+        if cached !== nothing
+            cached[] = (matrix = copy(M), factor = factor)
+        end
     end
-    factor = lu(M)
-    if cached !== nothing
-        cached[] = (matrix = copy(M), factor = factor)
-    end
-    return factor
+    # A coupled singular mass has no inverse. Keep the unscaled increment for
+    # consistent problems where the explicit contribution is already in state units.
+    return issuccess(factor) ? SBDFMassLU(factor) : nothing
 end
 
 _sbdf_match_diagonal(u, d) = ArrayInterface.restructure(u, d)
 _sbdf_match_diagonal(u::Number, d) = only(d)
 
-_sbdf_mass_div(x, factor::Factorization) = ArrayInterface.restructure(x, factor \ vec(x))
-_sbdf_mass_div(x::Number, factor::Factorization) = only(factor \ [x])
+_sbdf_mass_div(x, mass::SBDFMassLU) = ArrayInterface.restructure(x, mass.factor \ vec(x))
+_sbdf_mass_div(x::Number, mass::SBDFMassLU) = only(mass.factor \ [x])
 _sbdf_increment(x, dt, d) = dt .* _sbdf_mmdiv.(x, d)
-_sbdf_increment(x, dt, factor::Factorization) = dt .* _sbdf_mass_div(x, factor)
+_sbdf_increment(x, dt, mass::SBDFMassLU) = dt .* _sbdf_mass_div(x, mass)
 
-function _sbdf_mass_div!(dest::Array{T}, x::Array{T}, factor::Factorization{T}) where {T}
-    return ldiv!(vec(dest), factor, vec(x))
+function _sbdf_mass_div!(dest::Array{T}, x::Array{T}, mass::SBDFMassLU{<:Factorization{T}}) where {T}
+    if dest === x
+        return ldiv!(mass.factor, vec(dest))
+    end
+    return ldiv!(vec(dest), mass.factor, vec(x))
 end
-function _sbdf_mass_div!(dest, x, factor)
-    return copyto!(dest, _sbdf_mass_div(x, factor))
+function _sbdf_mass_div!(dest, x, mass::SBDFMassLU)
+    return copyto!(dest, _sbdf_mass_div(x, mass))
 end
 
 function initialize!(integrator, cache::SBDFConstantCache)
@@ -403,7 +415,7 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
     # Explicit part
     if cache.ark
         # Additive Runge-Kutta Method
-        if mmd isa Factorization
+        if mmd isa SBDFMassLU
             _sbdf_mass_div!(z, du₁, mmd)
             @.. broadcast = false u = uprev + dt * z
         else
@@ -412,7 +424,7 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
         f2(du₂, u, p, t)
         integrator.stats.nf2 += 1
     end
-    if mmd isa Factorization
+    if mmd isa SBDFMassLU
         _sbdf_full_mass_tmp!(cache, uprev, dt, γ, cnt, mmd)
     elseif cnt == 1
         @.. broadcast = false tmp = uprev + dt * _sbdf_mmdiv(du₂, mmd)
@@ -438,7 +450,7 @@ function perform_step!(integrator, cache::SBDFCache, repeat_step = false)
 
     # initial guess
     if alg.extrapolant == :linear
-        if mmd isa Factorization
+        if mmd isa SBDFMassLU
             _sbdf_mass_div!(z, du₁, mmd)
             @.. broadcast = false z = dt * z
         else

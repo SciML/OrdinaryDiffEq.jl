@@ -93,8 +93,14 @@ end
 _imex_mass_layout(u, x) = restructure(u, x)
 _imex_mass_layout(u::Number, x) = only(x)
 
+struct IMEXMassLU{F}
+    factor::F
+end
+
 _imex_mass_factor(M) = nothing
-_imex_mass_factor(M::AbstractMatrix) = isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M)))
+function _imex_mass_factor(M::AbstractMatrix)
+    return isdiag(M) ? nothing : Ref((matrix = copy(M), factor = lu(M; check = false)))
+end
 function _imex_mass_factor(M::SciMLBase.MatrixOperator)
     return SciMLBase.isconstant(M) ? _imex_mass_factor(convert(AbstractMatrix, M)) : nothing
 end
@@ -109,15 +115,18 @@ end
 
 function _imex_matrix_scale(M, u, cached)
     if cached !== nothing && M == cached[].matrix
-        return cached[].factor
+        factor = cached[].factor
     elseif isdiag(M)
         return _imex_mass_layout(u, diag(M))
+    else
+        factor = lu(M; check = false)
+        if cached !== nothing
+            cached[] = (matrix = copy(M), factor = factor)
+        end
     end
-    factor = lu(M)
-    if cached !== nothing
-        cached[] = (matrix = copy(M), factor = factor)
-    end
-    return factor
+    # For a coupled singular mass, the unscaled increment remains valid when
+    # multiplying it by the mass matrix leaves the explicit contribution unchanged.
+    return issuccess(factor) ? IMEXMassLU(factor) : nothing
 end
 
 @inline function _imex_scale_k!(k, dt, mmd)
@@ -127,19 +136,19 @@ end
 
 @inline _imex_scale_k(f2val, dt, ::Nothing) = dt .* f2val
 @inline _imex_scale_k(f2val, dt, mmd) = dt .* _mmdiv.(f2val, mmd)
-function _imex_scale_k(f2val, dt, factor::Factorization)
-    return dt .* _imex_mass_layout(f2val, factor \ vec(f2val))
+function _imex_scale_k(f2val, dt, mass::IMEXMassLU)
+    return dt .* _imex_mass_layout(f2val, mass.factor \ vec(f2val))
 end
-function _imex_scale_k(f2val::Number, dt, factor::Factorization)
-    return dt * only(factor \ [f2val])
+function _imex_scale_k(f2val::Number, dt, mass::IMEXMassLU)
+    return dt * only(mass.factor \ [f2val])
 end
-function _imex_scale_k!(k::Array{T}, dt, factor::Factorization{T}) where {T}
-    ldiv!(factor, vec(k))
+function _imex_scale_k!(k::Array{T}, dt, mass::IMEXMassLU{<:Factorization{T}}) where {T}
+    ldiv!(mass.factor, vec(k))
     @.. broadcast = false k = dt * k
     return nothing
 end
-function _imex_scale_k!(k, dt, factor::Factorization)
-    copyto!(k, _imex_scale_k(k, dt, factor))
+function _imex_scale_k!(k, dt, mass::IMEXMassLU)
+    copyto!(k, _imex_scale_k(k, dt, mass))
     return nothing
 end
 

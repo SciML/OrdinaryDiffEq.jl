@@ -34,7 +34,7 @@ using SciMLBase: SciMLBase, SplitFunction, ODEProblem, _vec, _reshape, _unwrap_v
 # `calculate_residuals`/`calculate_residuals!` are only called.
 import DiffEqBase: initialize!
 using DiffEqBase: calculate_residuals, calculate_residuals!
-using LinearAlgebra: mul!, ldiv!, lu, Factorization, diag, isdiag, I, UniformScaling
+using LinearAlgebra: mul!, ldiv!, lu, issuccess, Factorization, diag, isdiag, I, UniformScaling
 using ArrayInterface: restructure
 import OrdinaryDiffEqCore
 

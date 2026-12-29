@@ -1,6 +1,8 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using RecursiveArrayTools: ArrayPartition
-using SciMLBase: MatrixOperator, SplitFunction, SplitODEProblem, successful_retcode
+using SciMLBase: MatrixOperator, NoInit, SplitFunction, SplitODEProblem, successful_retcode
+using SparseArrays: sparse
+using StaticArrays: SMatrix, SVector
 
 # `M u' = M (-4u) + M (-u)` is `u' = -5u`, so the endpoint is `exp(-5) u0`.
 @testset "SBDF split solve keeps a diagonal mass matrix" begin
@@ -112,4 +114,49 @@ end
         @test sol.u[end] isa typeof(u0)
         @test sol.u[end] ≈ exp(-5) * u0 atol = 1.0e-5
     end
+end
+
+@testset "SBDF preserves static states with a coupled mass matrix" begin
+    M = SMatrix{2, 2}(2.0, 1.0, 1.0, 2.0)
+    u0 = SVector(1.0, -1.0)
+    f1(u, p, t) = -4 * (M * u)
+    f2(u, p, t) = -((u[1] - u[2]) / 2) * u0
+    @testset "explicit rate=$rate" for (explicit, rate) in ((f2, 1), ((u, p, t) -> zero(u), 0))
+        f = SplitFunction{false}(f1, explicit; mass_matrix = M)
+        sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), SBDF2(); dt = 1.0e-4)
+        @test successful_retcode(sol)
+        @test sol.u[end] isa typeof(u0)
+        @test sol.u[end] ≈ exp(-4 - rate) * u0 atol = 1.0e-6
+    end
+end
+
+@testset "SBDF preserves consistent coupled singular mass solves" begin
+    M = [1.0 0 0; 0 1 1; 0 1 1]
+    u0 = ones(3)
+    f1(u, p, t) = -(M * u) + [0, u[3] - u[2], u[2] - u[3]]
+    f2(u, p, t) = [-u[1], 0, 0]
+    f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+    f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+    @testset "inplace=$inplace" for inplace in (true, false)
+        implicit, explicit = inplace ? (f1!, f2!) : (f1, f2)
+        f = SplitFunction{inplace}(ODEFunction{inplace}(implicit; mass_matrix = M), explicit)
+        sol = solve(
+            SplitODEProblem(f, u0, (0.0, 1.0)), SBDF2();
+            dt = 0.001, initializealg = NoInit()
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ exp.([-2, -1, -1]) atol = 1.0e-6
+        @test sol.u[end][2] ≈ sol.u[end][3] atol = 1.0e-10
+    end
+end
+
+@testset "SBDF in-place sparse mass solve" begin
+    M = sparse([1.0 0 0; 0 3 1; 0 1 3])
+    u0 = [1.0, 2.0, 3.0]
+    f1!(du, u, p, t) = (mul!(du, M, u, -1, 0); nothing)
+    f2!(du, u, p, t) = (du .= (-u[1], 0, 0); nothing)
+    f = SplitFunction{true}(ODEFunction{true}(f1!; mass_matrix = M), f2!)
+    sol = solve(SplitODEProblem(f, u0, (0.0, 1.0)), SBDF2(); dt = 0.001)
+    @test successful_retcode(sol)
+    @test sol.u[end] ≈ u0 .* exp.([-2, -1, -1]) atol = 1.0e-6
 end
