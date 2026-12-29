@@ -2,6 +2,7 @@ using Random
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
 using SciMLLogging: None
+using SciMLBase: ReturnCode, terminate!
 
 linear_prob = remake(prob_sde_linear, tspan = (0.0, 0.1))
 wp_default_dts = WorkPrecisionSet(
@@ -234,4 +235,67 @@ end
         error_estimate = :weak_final,
     )
     @test isnan(only(wp_fail.wps[1].errors.weak_final))
+end
+
+@testset "Direct weak profile rejects invalid ensembles" begin
+    for parallel_type in (:none, :threads), fail_on_call in (1, 9)
+        visits = Threads.Atomic{Int}(0)
+        function condition(u, t, integ)
+            return t == 0.5 && Threads.atomic_add!(visits, 1) + 1 == fail_on_call
+        end
+        fail!(integ) = terminate!(integ, ReturnCode.Unstable)
+        affect! = fail_on_call == 1 ? terminate! : fail!
+        callback = DiscreteCallback(condition, affect!)
+        prob = SDEProblem((u, p, t) -> 1.0, (u, p, t) -> 0.0, 0.0, (0.0, 1.0); callback)
+        prof = NonstiffSDE(;
+            coverage = :core, error_mode = :weak, expected_value = 1.25,
+            dts = [0.25], abstols = [0.01], reltols = [0.01],
+            numruns = 3, numruns_error = 4, exclude = [:dri1, :rdi1wm], parallel_type,
+        )
+        report = autobenchmark(prob, prof; env = @__MODULE__, verbose = None())
+        @test isnan(only(report.weak[1].errors.weak_final))
+        @test isnan(only(report.weak[1].times))
+        @test length(report.failures) == 1
+        @test isempty(pareto_frontier(report.weak))
+        @test visits[] == (fail_on_call == 1 ? 4 : 12)
+    end
+end
+
+@testset "Expected-value ensemble work-precision samples" begin
+    for ensemblealg in (EnsembleSerial(), EnsembleThreads())
+        prob = SDEProblem((u, p, t) -> 1.0, (u, p, t) -> 0.0, 0.0, (0.0, 1.0))
+        setups = [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)]
+        options = (; ensemblealg, numruns = 3, trajectories = 4, save_everystep = false, verbose = None())
+        function benchmark(prob, target = 1.25)
+            return WorkPrecisionSet(prob, [0.01], [0.01], setups; expected_value = target, options...)
+        end
+
+        stop = DiscreteCallback((u, t, i) -> t == 0.5, terminate!)
+        for fail_on_visit in (1, 3)
+            visits = zeros(Int, 4)
+            function prob_func(prob, ctx)
+                visits[ctx.sim_id] += 1
+                if ctx.sim_id == 1 && visits[1] == fail_on_visit
+                    return remake(prob; callback = stop)
+                end
+                return prob
+            end
+            wp_set = benchmark(EnsembleProblem(prob; prob_func))
+            @test isnan(only(wp_set[1].errors.weak_final))
+            @test isnan(only(wp_set[1].times))
+            @test isempty(pareto_frontier(wp_set))
+            @test visits == fill(fail_on_visit, 4)
+        end
+
+        finish = DiscreteCallback((u, t, i) -> t == 1.0, terminate!)
+        wp_set = benchmark(EnsembleProblem(remake(prob; callback = finish)))
+        @test only(wp_set[1].errors.weak_final) == 0.25
+        @test only(wp_set[1].times) > 0
+
+        stopped = remake(prob; callback = stop)
+        custom = EnsembleProblem(stopped; output_func = (sol, ctx) -> (2 * sol.u[end], false))
+        wp_set = benchmark(custom, 1.25)
+        @test only(wp_set[1].errors.weak_final) == 0.25
+        @test only(wp_set[1].times) > 0
+    end
 end
