@@ -35,6 +35,19 @@ using Test
         end
     end
 
+    @testset "Fixed-step replay with mixed precision" begin
+        f!(du, u, p, t) = fill!(du, 0.0f0)
+        g!(du, u, p, t) = fill!(du, 1.0f0)
+        dt = prevfloat(1.0)
+        increment = 0.9674216f0
+        # The normalized increment rounds to the zero-bin boundary in Float32.
+        noise = NoiseGrid([0.0, dt], [[0.0f0], [increment]], [[0.0f0], [0.0f0]])
+        prob = SDEProblem(f!, g!, [0.0f0], (0.0, dt); noise)
+        sol = solve(prob, RI5(); adaptive = false, dt)
+        @test successful_retcode(sol)
+        @test only(sol.u[end]) == 0.0f0
+    end
+
     @testset "AutoAlgSwitch uses the active tableau" begin
         function f!(du, u, p, t)
             fill!(du, 0)
