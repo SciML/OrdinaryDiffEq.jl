@@ -6,12 +6,18 @@
     ) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
-    # define three-point distributed random variables
-    dW_scaled = W.dW / sqrt(dt)
-    sq3dt = sqrt(3 * dt)
-    _dW = map(x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), dW_scaled)
-    chi1 = map(x -> (x^2 - dt) / 2, _dW) # diagonal of Ihat2
     m = length(W.dW)
+    gaussian = integrator.opts.adaptive && m == 1 && unwrap_alg(integrator, false) isa RI5
+    if gaussian
+        # RI5's first-order diffusion weights sum to -1. Brownian increments
+        # can be subdivided consistently when an adaptive step is rejected.
+        _dW = -W.dW
+    else
+        dW_scaled = W.dW / sqrt(dt)
+        sq3dt = sqrt(3 * dt)
+        _dW = map(x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), dW_scaled)
+    end
+    chi1 = map(x -> (x^2 - dt) / 2, _dW) # diagonal of Ihat2
 
     # compute stage values
     k1 = integrator.f(uprev, p, t)
@@ -154,10 +160,11 @@
             # check against EM
             uhat = uprev + k1 * dt
         end
+        embedded_dW = gaussian ? W.dW : _dW
         if is_diagonal_noise(integrator.sol.prob)
-            uhat += g1 .* _dW
+            uhat += g1 .* embedded_dW
         else
-            uhat += g1 * _dW
+            uhat += g1 * embedded_dW
         end
 
         resids = calculate_residuals(
@@ -184,21 +191,28 @@ end
     ) = cache.tab
 
     m = length(W.dW)
+    gaussian = integrator.opts.adaptive && m == 1 &&
+        (!(W.dW isa Number) || length(uprev) == 1) && unwrap_alg(integrator, false) isa RI5
     sq3dt = sqrt(3 * dt)
     if W.dW isa Union{SArray, Number}
-        # tbd
-        _dW = map(
-            x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), W.dW /
-                sqrt(dt)
-        )
+        if gaussian
+            _dW = -W.dW
+            chi1 = map(x -> (x^2 - dt) / 2, _dW)
+        else
+            _dW = map(
+                x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), W.dW /
+                    sqrt(dt)
+            )
+        end
     else
-        # define three-point distributed random variables
-        sqrtdt = sqrt(dt)
-        @.. chi1 = W.dW / sqrtdt
-        calc_threepoint_random!(_dW, sq3dt, NORMAL_ONESIX_QUANTILE, chi1)
+        if gaussian
+            @.. _dW = -W.dW
+        else
+            sqrtdt = sqrt(dt)
+            @.. chi1 = W.dW / sqrtdt
+            calc_threepoint_random!(_dW, sq3dt, NORMAL_ONESIX_QUANTILE, chi1)
+        end
         map!(x -> (x^2 - dt) / 2, chi1, _dW)
-
-        # define two-point distributed random variables
         if m > 1
             calc_twopoint_random!(_dZ, integrator.sqdt, W.dZ)
         end
@@ -319,10 +333,14 @@ end
             # check against EM
             @.. uhat = uprev + k1 * dt
         end
+        embedded_dW = gaussian ? W.dW : _dW
         if is_diagonal_noise(integrator.sol.prob)
-            @.. uhat = uhat + g1 .* _dW
+            @.. uhat = uhat + g1 .* embedded_dW
+        elseif gaussian
+            mul!(tmp1, g1, embedded_dW)
+            @.. uhat = uhat + tmp1
         else
-            @.. uhat = uhat + g1 * _dW
+            @.. uhat = uhat + g1 * embedded_dW
         end
         @.. tmp = u - uhat
 
