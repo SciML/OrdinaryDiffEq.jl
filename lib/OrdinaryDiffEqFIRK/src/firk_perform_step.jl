@@ -142,11 +142,15 @@ end
 function firk_W!(
         W::Tridiagonal, J::Tridiagonal, mass_matrix::Union{UniformScaling, Diagonal}, scale
     )
-    offdiag = zero(eltype(mass_matrix))
-    @. W.dl = muladd(scale, offdiag, J.dl)
-    @. W.du = muladd(scale, offdiag, J.du)
-    @inbounds for i in eachindex(W.d)
-        W.d[i] = muladd(scale, mass_matrix[i, i], J.d[i])
+    checkbounds(W, axes(J)...)
+    mass_matrix isa Diagonal && checkbounds(mass_matrix, axes(J)...)
+    n = size(J, 1)
+    @inbounds for i in 1:n
+        W[i, i] = muladd(scale, mass_matrix[i, i], J[i, i])
+    end
+    @inbounds for i in 1:(n - 1)
+        W[i + 1, i] = muladd(scale, mass_matrix[i + 1, i], J[i + 1, i])
+        W[i, i + 1] = muladd(scale, mass_matrix[i, i + 1], J[i, i + 1])
     end
     return W
 end

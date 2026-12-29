@@ -39,16 +39,25 @@ end
 
 @testset "Tridiagonal FIRK stage matrix assembly" begin
     J = Tridiagonal([1.0, 0.0, 3.0], [2.0, -1.0, 0.0, 4.0], [0.5, 0.0, -2.0])
-    for mass_matrix in (I, Diagonal([1.2, 0.0, 0.8, 2.0])),
-            scale in (-2.5, -2.5 - 0.4im, NaN)
+    for mass_matrix in (I, Diagonal([1.25, 0.0, 0.75, 2.0])),
+            scale in (-2.5, -2.5 - 0.5im, NaN)
 
         W = similar(J, typeof(scale))
         expected = similar(Matrix(J), typeof(scale))
         OrdinaryDiffEqFIRK.firk_W!(W, J, mass_matrix, scale)
         OrdinaryDiffEqFIRK.firk_W!(expected, Matrix(J), mass_matrix, scale)
-        @test isequal(W.dl, diag(expected, -1))
-        @test isequal(W.d, diag(expected))
-        @test isequal(W.du, diag(expected, 1))
+        @test isequal(diag(W, -1), diag(expected, -1))
+        @test isequal(diag(W), diag(expected))
+        @test isequal(diag(W, 1), diag(expected, 1))
+    end
+    J1 = Tridiagonal(Float64[], [-2.0], Float64[])
+    M1 = Diagonal(Any[1.25])
+    for scale in (-2.5, -2.5 - 0.5im, NaN)
+        W1 = similar(J1, typeof(scale))
+        expected1 = similar(Matrix(J1), typeof(scale))
+        OrdinaryDiffEqFIRK.firk_W!(W1, J1, M1, scale)
+        OrdinaryDiffEqFIRK.firk_W!(expected1, Matrix(J1), M1, scale)
+        @test isequal(diag(W1), diag(expected1))
     end
 end
 
@@ -77,6 +86,26 @@ end
         sol_dense = solve(prob_dense, alg; abstol = 1.0e-8, reltol = 1.0e-8)
         @test sol_tri.retcode == ReturnCode.Success
         @test sol_tri.u[end] ≈ sol_dense.u[end] atol = 1.0e-6
+    end
+end
+
+@testset "One-state Tridiagonal FIRK solves with Diagonal{Any} mass matrix" begin
+    f1!(du, u, p, t) = (du[1] = -2.0 * u[1]; nothing)
+    J1 = Tridiagonal(Float64[], [-2.0], Float64[])
+    M1 = Diagonal(Any[1.25])
+    prob = ODEProblem(
+        ODEFunction(f1!; jac_prototype = J1, mass_matrix = M1),
+        [1.0], (0.0, 0.1)
+    )
+    exact(t) = exp(-2.0 * t / 1.25)
+    for alg in (
+            RadauIIA3(), RadauIIA5(), RadauIIA9(),
+            AdaptiveRadau(), AdaptiveRadau(threading = true),
+        )
+        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][1] ≈ exact(0.1) atol = 1.0e-6
+        @test sol(0.05)[1] ≈ exact(0.05) atol = 1.0e-6
     end
 end
 
