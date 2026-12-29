@@ -233,6 +233,18 @@ function nlsolve!(
 
             # divergence
             if check_div′ && θ > 2
+                # The error of an iterate whose corrections grow by θ is about
+                # `ndz / (θ - 1) < ndz`, so below κ it is already converged and the
+                # growth is round-off noise that a smaller `dt` would not remove.
+                if ndz <= κ
+                    @SciMLMessage(
+                        lazy"Newton iteration converged at floating point limit: θ = $(θ), ndz = $(ndz)",
+                        integrator.opts.verbose, :convergence_limit
+                    )
+                    nlsolver.status = Convergence
+                    nlsolver.nfails = 0
+                    break
+                end
                 @SciMLMessage(
                     lazy"Newton iteration diverging: θ = $(θ) > 2, ndz = $(ndz), ndzprev = $(ndzprev)",
                     integrator.opts.verbose, :newton_convergence
