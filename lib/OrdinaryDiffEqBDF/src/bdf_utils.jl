@@ -667,10 +667,10 @@ function _dfbdf_residual(f, du, u, p, t, ::Val{true})
 end
 
 function _dfbdf_startup_state(integrator)
-    (; f, uprev, duprev, p, t, differential_vars) = integrator
+    (; f, uprev, duprev, p, t, differential_vars, stats) = integrator
     iip = Val(SciMLBase.isinplace(integrator.sol.prob))
     r = _dfbdf_residual(f, duprev, uprev, p, t, iip)
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    OrdinaryDiffEqCore.increment_nf!(stats, 1)
     tangent_residual = r .- SciMLBase.value.(r)
     all(iszero, tangent_residual) && return uprev
 
@@ -681,9 +681,11 @@ function _dfbdf_startup_state(integrator)
         dx = _dfbdf_restructure(uprev, x)
         du = @. duprev + ifelse(mask, dx, zero(dx))
         u = @. uprev + ifelse(mask, zero(dx), dx)
+        OrdinaryDiffEqCore.increment_nf!(stats, 1)
         vec(collect(_dfbdf_residual(f, du, u, p, t, iip)))
     end
     J = jacobian(mixed_residual, zeros(eltype(uprev), length(uprev)))
+    stats.njacs += 1
     dx = _dfbdf_restructure(uprev, J \ vec(collect(tangent_residual)))
     return @. uprev - ifelse(mask, zero(dx), dx)
 end

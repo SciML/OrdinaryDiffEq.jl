@@ -315,7 +315,7 @@ end
 end
 
 @testset "DFBDF preserves partitioned state and error norms" begin
-    @testset "partition-aware norm" begin
+    @testset "partition-aware norm, project=$project" for project in (false, true)
         pack(v) = ArrayPartition(v[1:1], v[2:2])
         residual(du, u, p, t) = pack([du[1] + u[1], u[2] - p[1] * t])
         partnorm(x::Union{Number, ArrayPartition}, t) = ODE_DEFAULT_NORM(x, t)
@@ -324,11 +324,13 @@ end
             differential_vars = [true, false], initializealg = NoInit(),
         )
         derivative = ForwardDiff.derivative(0.0) do p
+            u0 = pack([one(p), project ? p : zero(p)])
             sol = solve(
-                prob, DFBDF(autodiff = AutoFiniteDiff()); p = [p],
+                prob, DFBDF(autodiff = AutoFiniteDiff()); u0, p = [p],
                 abstol = 1.0e-9, reltol = 1.0e-9, internalnorm = partnorm,
             )
             @test successful_retcode(sol)
+            @test sol.u[1][2] == u0[2]
             sol.u[end][2]
         end
         @test derivative ≈ 0.25
