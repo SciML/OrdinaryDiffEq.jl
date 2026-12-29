@@ -247,15 +247,11 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        # Select the active width from the cached type, keeping every temporary backend
-        # concrete for `juliac --trim`. Matching the state length preserves both the
-        # dual input type and the single RHS sweep used before shrinking.
-        integrator.stats.nf += 1 - num_of_chunks
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
-        return resized_jacobian!(
-            wrapped, fx, J, backend, x, integrator.iter,
-            Val(1), get_chunksize(config.config)
+        return shrunk_jacobian!(
+            get_chunksize(alg), get_chunksize(config.config), integrator, wrapped,
+            fx, J, backend, x, num_of_chunks
         )
     end
     result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
@@ -265,20 +261,34 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     return result
 end
 
-function resized_jacobian!(f, fx, J, backend, x, iter, ::Val{L}, ::Val{H}) where {L, H}
-    if L == H
-        smaller = AutoForwardDiff(; chunksize = L, tag = backend.tag)
-        resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
-        return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
+# The chunk is only known from types when it is set explicitly; then the width is chosen
+# by a flat selector with literal widths, which `juliac --trim` can follow.
+function shrunk_jacobian!(
+        ::Val{A}, ::Val{C}, integrator, f, fx, J, backend, x, num_of_chunks
+    ) where {A, C}
+    if A isa Integer && A > 0
+        # At most 12 widths are compiled; larger states take several sweeps at width 12.
+        width = min(length(x), C, 12)
+        integrator.stats.nf += cld(length(x), width) - num_of_chunks
+        return selected_width_jacobian!(f, fx, J, backend, x, integrator.iter, Val(min(C, 12)))
     end
-    # A binary search bounds the inference depth while covering every possible width,
-    # including lengths that halving the configured chunk would skip.
-    middle = (L + H) ÷ 2
-    if length(x) <= middle
-        return resized_jacobian!(f, fx, J, backend, x, iter, Val(L), Val(middle))
-    else
-        return resized_jacobian!(f, fx, J, backend, x, iter, Val(middle + 1), Val(H))
+    smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+    resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
+    return evaluate_jacobian!(f, fx, J, resized, smaller, x, integrator.iter)
+end
+
+@generated function selected_width_jacobian!(f, fx, J, backend, x, iter, ::Val{M}) where {M}
+    ex = :(width_jacobian!(f, fx, J, backend, x, iter, Val($M)))
+    for k in (M - 1):-1:1
+        ex = :(length(x) == $k ? width_jacobian!(f, fx, J, backend, x, iter, Val($k)) : $ex)
     end
+    return ex
+end
+
+function width_jacobian!(f, fx, J, backend, x, iter, ::Val{W}) where {W}
+    smaller = AutoForwardDiff(; chunksize = W, tag = backend.tag)
+    resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
+    return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
 end
 
 mutable struct SparseJacobianConfig{P}
