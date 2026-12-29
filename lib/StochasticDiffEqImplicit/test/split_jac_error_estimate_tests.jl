@@ -469,10 +469,11 @@ end
 
 @testset "Split drift probes retry on the admissible side" begin
     a = 2.0^-40
+    start = prevfloat(1.0, 2)
     f1(u, p, t) = u isa SVector ? SVector(1.0, 1 - a) : [1.0, 1 - a]
     function f2(u, p, t)
         u[2] <= 1 || throw(ArgumentError("explicit drift requires u[2] <= 1"))
-        drift = -(u[2] - 1) / a - 1
+        drift = -(u[2] - start) / a - 1
         return u isa SVector ? SVector(0.0, drift) : [0.0, drift]
     end
     f1!(du, u, p, t) = (du[1] = 1; du[2] = 1 - a; nothing)
@@ -481,13 +482,13 @@ end
     jac!(J, u, p, t) = (fill!(J, 0); nothing)
     @testset "$(nameof(Alg)), $kind" for Alg in (ISSEM, ImplicitEM),
             kind in (:vector, :static, :inplace)
-        u0 = kind === :static ? SVector(1.0, 1.0) : ones(2)
+        u0 = kind === :static ? SVector(1.0, start) : [1.0, start]
         f = if kind === :inplace
             SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
         else
             SplitSDEFunction{false}(SDEFunction{false}(f1, no_noise; jac), f2, no_noise)
         end
-        dt = 1.0e-10
+        dt = 1.0e-12
         integrator = init(
             SplitSDEProblem(f, u0, (0.0, 2dt)), Alg(; autodiff = AutoFiniteDiff());
             dt, abstol = 1.0e-6, reltol = 1.0e-3
@@ -496,7 +497,7 @@ end
         (; delta, abstol, reltol) = integrator.opts
         @test integrator.t == dt
         @test integrator.u[2] <= 1
-        @test get_EEst(integrator) ≈ delta * dt^2 / (2sqrt(2) * (abstol + reltol)) rtol = 1.0e-2
+        @test get_EEst(integrator) ≈ delta * dt^2 / (2sqrt(2) * (abstol + reltol * start)) rtol = 1.0e-2
     end
 end
 
@@ -509,7 +510,7 @@ end
     end
     function f2!(du, u, calls, t)
         calls[] += 1
-        @. du = (1 - u) / a
+        @. du = 1 - u
         du[1] = 0
         return nothing
     end
@@ -545,7 +546,7 @@ end
                 before = calls[]
                 bytes = @allocated step!(integrator)
                 (; delta, abstol, reltol) = integrator.opts
-                expected = sqrt((n - 1) / n) * delta * dt^2 / (2 * (abstol + reltol))
+                expected = sqrt((n - 1) / n) * delta * dt^2 * a / (2 * (abstol + reltol))
                 return bytes, calls[] - before, get_EEst(integrator), expected
             end
         )

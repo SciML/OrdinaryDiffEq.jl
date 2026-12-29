@@ -247,7 +247,7 @@ end
         end
 
         mul!(vec(z), J, vec(fsalfirst))
-        add_split_f2_action!(z, integrator, fsalfirst, J, k, dz, tmp)
+        add_split_f2_action!(z, integrator, fsalfirst, J, nlsolver.ztmp, dz, tmp)
         @.. k = dt * dt * z / 2
 
         # k is Ed

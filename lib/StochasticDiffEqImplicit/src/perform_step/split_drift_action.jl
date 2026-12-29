@@ -58,9 +58,9 @@ end
 
 function accumulate_difference(Jv, fp, fu, h, weight, buf)
     if buf === nothing
-        return Jv .+ weight .* ((fp .- fu) ./ h)
+        return Jv .+ (weight .* (fp .- fu)) ./ h
     end
-    @.. Jv += weight * ((fp - fu) / h)
+    @.. Jv += (weight * (fp - fu)) / h
     return Jv
 end
 
@@ -70,8 +70,10 @@ function shifted(ui, vi, h, keep)
 end
 
 perturb(::Nothing, u::Number, h, v, keep) = shifted(u, v, h, keep)
-perturb(::Nothing, u, h, v, keep) = shifted.(u, v, h, Ref(keep))
-perturb(up, u, h, v, keep) = broadcast!(shifted, up, u, v, h, Ref(keep))
+perturb(::Nothing, u, h, v, keep::F) where {F} = broadcast((ui, vi) -> shifted(ui, vi, h, keep), u, v)
+function perturb(up, u, h, v, keep::F) where {F}
+    return broadcast!((ui, vi) -> shifted(ui, vi, h, keep), up, u, v)
+end
 
 is_underresolved(u::Number, up, v, keep) = keep(u, v) && up == u
 function is_underresolved(u, up, v, keep)
@@ -168,7 +170,7 @@ end
 
 component_state(::Nothing, u::Number, i, ui) = ui
 component_state(::Nothing, u::SArray, i, ui) = StaticArrays.setindex(u, ui, i)
-component_state(::Nothing, u, i, ui) = component_state(copy(u), u, i, ui)
+component_state(::Nothing, u, i, ui) = setindex!(copy(u), ui, i)
 function component_state(up, u, i, ui)
     copyto!(up, u)
     up[i] = ui
