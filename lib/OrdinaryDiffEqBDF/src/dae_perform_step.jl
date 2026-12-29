@@ -131,6 +131,7 @@ end
 
     dtₙ₋₁ = dabdf2_previous_dt!(integrator, cache)
     startup = iszero(dtₙ₋₁)
+    ρ = startup ? zero(dtₙ / oneunit(dtₙ)) : dtₙ / dtₙ₋₁
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
     nlsolver.z = zero(uₙ)
@@ -138,7 +139,6 @@ end
         nlsolver.γ = 1
         nlsolver.tmp = zero(uₙ)
     else
-        ρ = dtₙ / dtₙ₋₁
         c1 = ρ^2 / (1 + 2ρ)
         nlsolver.γ = (1 + ρ) / (1 + 2ρ)
         nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
@@ -156,9 +156,10 @@ end
         est = if startup
             (dtₙ / 2) * (du - duprev)
         else
-            tmp = integrator.fsallast - (1 + dtₙ / dtₙ₋₁) * integrator.fsalfirst +
-                (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
-            (dtₙ₋₁ + dtₙ) / 6 * tmp
+            tmp = du - (1 + ρ) * integrator.fsalfirst + ρ * cache.fsalfirstprev
+            # On smooth steps, the BDF2 derivative defect is approximately -tmp/3.
+            # The factor γ*dtₙ converts it to a state error and vanishes on retry as dtₙ → 0.
+            (dtₙ * nlsolver.γ / 3) * tmp
         end
         atmp = calculate_residuals(
             est, uₙ₋₁, uₙ, integrator.opts.abstol,
@@ -224,7 +225,7 @@ end
         if startup
             @.. broadcast = false tmp = (dt / 2) * (du - duprev)
         else
-            btilde0 = (dtₙ₋₁ + dt) * Int64(1) // 6
+            btilde0 = dt * nlsolver.γ / 3
             btilde1 = 1 + ρ
             btilde2 = ρ
             @.. broadcast = false tmp = btilde0 *

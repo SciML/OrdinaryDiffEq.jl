@@ -306,3 +306,38 @@ end
         end
     end
 end
+
+@testset "DABDF2 adaptive forcing at a tstop" begin
+    # u₁' = forcing(t) and u₂ = u₁, so both states equal the integral of the forcing.
+    tstop = 1.0
+    residual(du, u, forcing, t) = [du[1] - forcing(t), u[2] - u[1]]
+    function residual!(res, du, u, forcing, t)
+        res[1] = du[1] - forcing(t)
+        res[2] = u[2] - u[1]
+        return nothing
+    end
+
+    # Use the left-hand derivative at the exact stop so the jump enters the next trial.
+    cases = (
+        ("jump", t -> t <= tstop ? 0.0 : 1.0, t -> max(0.0, t - tstop), 0.25, 1.0e-5),
+        ("smooth", t -> t^2, t -> t^3 / 3, 1 / 1024, 5.0e-4),
+    )
+    forms = (("in-place", residual!), ("out-of-place", residual))
+    for (case, forcing, exact, dt, error_bound) in cases, (form, f) in forms
+        @testset "$case, $form" begin
+            prob = DAEProblem(
+                f, zeros(2), zeros(2), (0.0, 2.0), forcing;
+                differential_vars = [true, false]
+            )
+            sol = solve(
+                prob, DABDF2(); dt, tstops = [tstop], abstol = 1.0e-6,
+                reltol = 1.0e-6, dense = false
+            )
+            @test successful_retcode(sol)
+            @test tstop in sol.t
+            @test sol.t[end] == 2.0
+            max_error = maximum(maximum(abs, u .- exact(t)) for (t, u) in zip(sol.t, sol.u))
+            @test max_error < error_bound
+        end
+    end
+end
