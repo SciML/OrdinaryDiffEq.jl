@@ -67,14 +67,19 @@ end
         args = (ODD.unwrap_alg(integ, true), integ, zeros(2, 2), c.uf, integ.u, c.du1, c.jac_config)
         ci, _ = only(code_typed(ODD._jacobian!, typeof.(args)))
         @test isempty(dynamic_calls(ci))
-        # The selector is not inlined, so check the callee as well.
+        # The callees are not inlined, so check each of them as well.
         alg, integ, J, uf, u, du, cfg = args
-        sargs = (
-            ODD.get_chunksize(alg), ODD.get_chunksize(cfg[1].config), uf, du, J,
-            AutoForwardDiff(chunksize = chunk), u, 1,
+        backend = AutoForwardDiff(chunksize = chunk)
+        rest = (uf, du, J, backend, u, 1)
+        callees = (
+            ODD.shrunk_jacobian! => (ODD.get_chunksize(alg), ODD.get_chunksize(cfg[1].config), rest...),
+            ODD.selected_width_jacobian! => (rest..., Val(chunk)),
+            ODD.width_jacobian! => (rest..., Val(max(chunk - 1, 1))),
         )
-        ci, _ = only(code_typed(ODD.shrunk_jacobian!, typeof.(sargs)))
-        @test isempty(dynamic_calls(ci))
+        for (callee, cargs) in callees
+            ci, _ = only(code_typed(callee, typeof.(cargs)))
+            @test isempty(dynamic_calls(ci))
+        end
     end
 end
 
