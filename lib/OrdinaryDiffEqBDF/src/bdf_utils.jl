@@ -204,21 +204,19 @@ function reinitFBDF!(integrator, cache)
         order = cache.order = 1
         consfailcnt = cache.consfailcnt = cache.nconsteps = 0
         cache.qwait = 3 # order + 2, matching nconsteps >= order + 2 for failure-free runs
-        iters_from_event = cache.iters_from_event = 0
         if hasproperty(cache, :stald)
             stald_reset!(cache.stald)
         end
 
-        # A restart has no history: hold `uprev` at nodes `dt` apart behind `t`, so the
-        # order-1 estimate does not depend on the clock and a predictor sees no slope.
+        # Keep the first trial's restart spacing through rejections at the same time.
         restart = integrator.iter > 0
-        if restart
-            for i in eachindex(ts)
-                ts[i] = t - (i - 1) * dt
-            end
-        else
-            fill!(ts, zero(eltype(ts)))
+        if !restart
+            cache.restart_dt = zero(dt)
+        elseif iters_from_event != 0 || t != ts[1] || iszero(cache.restart_dt)
+            cache.restart_dt = dt
         end
+        iters_from_event = cache.iters_from_event = 0
+        fill!(ts, zero(eltype(ts)))
         for i in eachindex(u_history)
             h = u_history[i]
             if h isa AbstractArray && ArrayInterface.ismutable(h)
@@ -398,11 +396,32 @@ function _resample_at_chebyshev_direct_iip!(k, u, u_history, thetas, n)
     return
 end
 
+@inline fbdf_restart_dt(cache) = cache.iters_from_event == 0 ? cache.restart_dt : zero(cache.restart_dt)
+
+@inline function fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+    return iszero(restart_dt) ? tdt - ts[j] : dt + (j - 1) * restart_dt
+end
+
+function fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
+    if iszero(restart_dt)
+        ts_tmp[1] = tdt
+        for i in 1:(k + 1)
+            ts_tmp[i + 1] = ts[i]
+        end
+    else
+        ts_tmp[1] = dt
+        for i in 1:(k + 1)
+            ts_tmp[i + 1] = -(i - 1) * restart_dt
+        end
+    end
+    return nothing
+end
+
 function estimate_terk!(integrator, cache, k, ::Val{max_order}) where {max_order}
     #calculate hᵏ⁻¹yᵏ⁻¹
     (; ts_tmp, terk_tmp, u_history, fd_weights) = cache
-    (; t, dt, u) = integrator
-    calc_finite_difference_weights!(fd_weights, ts_tmp, t + dt, k - 1)
+    (; dt, u) = integrator
+    calc_finite_difference_weights!(fd_weights, ts_tmp, ts_tmp[1], k - 1)
     @.. broadcast = false terk_tmp = fd_weights[1, k] * u
     for i in 2:k
         @.. broadcast = false terk_tmp += fd_weights[i, k] * u_history[i - 1]
@@ -412,8 +431,8 @@ end
 
 function estimate_terk(integrator, cache, k, ::Val{max_order}, u) where {max_order}
     (; ts_tmp, u_history, fd_weights) = cache
-    (; t, dt) = integrator
-    calc_finite_difference_weights!(fd_weights, ts_tmp, t + dt, k - 1)
+    dt = integrator.dt
+    calc_finite_difference_weights!(fd_weights, ts_tmp, ts_tmp[1], k - 1)
     terk = @.. broadcast = false fd_weights[1, k] * u
     #@show terk,fd_weights[1,k+1]
     if u isa Number

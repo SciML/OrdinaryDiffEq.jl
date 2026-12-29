@@ -278,6 +278,7 @@ function perform_step!(
         integrator, cache::DFBDFConstantCache{max_order},
         repeat_step = false
     ) where {max_order}
+    reinitFBDF!(integrator, cache)
     (;
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         ts_tmp, iters_from_event, nconsteps,
@@ -285,7 +286,8 @@ function perform_step!(
     (; t, dt, u, f, p, uprev) = integrator
 
     k = order
-    reinitFBDF!(integrator, cache)
+    tdt = t + dt
+    restart_dt = fbdf_restart_dt(cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -354,7 +356,7 @@ function perform_step!(
 
     terkp1 = z
     for j in 1:(k + 1)
-        terkp1 *= j * dt / (t + dt - ts[j])
+        terkp1 *= j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
     end
 
     lte = -1 / (1 + k)
@@ -364,10 +366,7 @@ function perform_step!(
     lte *= terkp1
 
     if integrator.opts.adaptive
-        for i in 1:(k + 1)
-            ts_tmp[i + 1] = ts[i]
-        end
-        ts_tmp[1] = t + dt
+        fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
         atmp = calculate_residuals(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -453,14 +452,16 @@ function perform_step!(
         integrator, cache::DFBDFCache{max_order},
         repeat_step = false
     ) where {max_order}
+    reinitFBDF!(integrator, cache)
     (;
         ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
-    reinitFBDF!(integrator, cache)
     k = order
+    tdt = t + dt
+    restart_dt = fbdf_restart_dt(cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -509,7 +510,7 @@ function perform_step!(
 
     @.. broadcast = false terkp1_tmp = z
     for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / (t + dt - ts[j])
+        @.. broadcast = false terkp1_tmp *= j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
     end
 
     lte = -1 / (1 + k)
@@ -519,10 +520,7 @@ function perform_step!(
     @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
         (; abstol, reltol, internalnorm) = integrator.opts
-        for i in 1:(k + 1)
-            ts_tmp[i + 1] = ts[i]
-        end
-        ts_tmp[1] = t + dt
+        fbdf_error_nodes!(ts_tmp, ts, tdt, dt, k, restart_dt)
         calculate_residuals!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t

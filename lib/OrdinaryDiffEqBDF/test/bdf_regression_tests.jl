@@ -470,8 +470,20 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end] ≈ 0.125 atol = 1.0e-10
     end
-    # Out-of-place DFBDF reads its order before the reset; the restarted history must
-    # not hand its predictor a slope. u(3) = 1 + (2^2 - 1^2) / 4 = 1.75, both directions.
+    @testset "Large-time DFBDF restart" begin
+        t0 = 1.0e8
+        T = t0 + 2.0
+        g(t) = t > T ? 1 + 8(t - T) : 0.0
+        prob = DAEProblem(
+            (du, u, p, t) -> du .- g(t), [0.0], [0.0], (t0, T + 0.125);
+            differential_vars = [true]
+        )
+        sol = solve(prob, DFBDF(); d_discontinuities = [T], dt = 0.125, reltol = 1.0e-8, abstol = 1.0e-10)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == T + 0.125
+        @test abs(only(sol.u[end]) - 0.1875) < 2.0e-8
+    end
+    # u(3) = 1 + (2^2 - 1^2) / 4 = 1.75 for the forward and backward callback cases.
     for (tspan, h, g) in (
             ((1.0, 3.0), 1.0, t -> t <= 2 ? 0.0 : (t - 1) / 2),
             ((3.0, 1.0), -1.0, t -> t >= 2 ? 0.0 : (t - 3) / 2),
