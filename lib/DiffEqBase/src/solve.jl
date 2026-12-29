@@ -348,7 +348,7 @@ function build_null_integrator(
     )
     sol = solve(prob, args...; kwargs...)
     # The DAE initialization in `build_null_solution` may change the parameter
-    # object `prob.p` via `@set!`, hence use the "new" prob instead of the "old" one.
+    # object `prob.p` via `@reset`, hence use the "new" prob instead of the "old" one.
     prob = sol.prob
     return NullODEIntegrator{
         isinplace(prob), typeof(prob), eltype(prob.tspan), typeof(sol),
@@ -384,7 +384,7 @@ function hack_null_solution_init(prob)
         nlsol = solve(initializeprob)
         success = SciMLBase.successful_retcode(nlsol)
         if prob.f.initialization_data.initializeprobpmap !== nothing
-            @set! prob.p = prob.f.initializeprobpmap(prob, nlsol)
+            @reset prob.p = prob.f.initializeprobpmap(prob, nlsol)
         end
     else
         success = true
