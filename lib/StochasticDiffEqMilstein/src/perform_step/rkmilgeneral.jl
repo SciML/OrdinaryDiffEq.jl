@@ -319,8 +319,14 @@ end
             # Scale by K to keep the estimate independent of the trial noise increment.
             noise_scale = sqrt(abs(dt) / 2) * integrator.sqdt
             # Mixed time/noise defects also detect additive-noise errors.
-            diffusion_end = f.g(K, p, t + dt)
-            drift_noise = f((@.. K + integrator.sqdt * L), p, t + dt)
+            # The probes can leave the state domain; reject the trial step then.
+            diffusion_end, drift_noise = try
+                (f.g(K, p, t + dt), f((@.. K + integrator.sqdt * L), p, t + dt))
+            catch e
+                e isa DomainError || rethrow()
+                integrator.force_stepfail = true
+                return nothing
+            end
             mixed_scale = sqrt(abs(dt) / 3)
             tmp = @.. internalnorm(delta * dt * (du2 - du1) / 2, t) +
                 internalnorm(diagonal_ggprime * noise_scale, t) +
@@ -416,8 +422,15 @@ end
             @.. mil_correction = internalnorm(delta * dt * (du2 - du1) / 2, t) +
                 internalnorm(ggprime * noise_scale, t)
             @.. tmp = K + sqdt * L
-            f(du1, tmp, p, t + dt)
-            f.g(ggprime, K, p, t + dt)
+            try
+                f(du1, tmp, p, t + dt)
+                f.g(ggprime, K, p, t + dt)
+            catch e
+                e isa DomainError || rethrow()
+                @.. u = uprev
+                integrator.force_stepfail = true
+                return nothing
+            end
             mixed_scale = sqrt(abs(dt) / 3)
             @.. tmp = mil_correction + internalnorm((ggprime - L) * mixed_scale, t) +
                 internalnorm((du1 - du2) * sqdt * mixed_scale, t)

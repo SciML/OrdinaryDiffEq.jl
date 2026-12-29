@@ -15,6 +15,10 @@ f_gbm(u, p, t) = p.mu .* u
 g_gbm(u, p, t) = p.sigma .* u
 f_gbm!(du, u, p, t) = (du .= p.mu .* u)
 g_gbm!(du, u, p, t) = (du .= p.sigma .* u)
+f_sqrt(u, p, t) = sqrt(u)
+f_sqrt!(du, u, p, t) = (du .= sqrt.(u))
+g_lin(u, p, t) = -3u
+g_lin!(du, u, p, t) = (du .= -3 .* u)
 rms(v, t) = norm(v) / sqrt(length(v))
 
 @testset "RKMilGeneral adaptive scalar and diagonal error estimates" begin
@@ -71,6 +75,23 @@ rms(v, t) = norm(v) / sqrt(length(v))
                 @test get_EEst(integrator_oop) ≈ expected
                 @test get_EEst(integrator_iip) ≈ expected
             end
+        end
+    end
+
+    @testset "adaptive probe leaving the drift domain" begin
+        # The drift probe K + sqrt(dt) * g(u0) = -0.25 leaves the domain of
+        # sqrt at dt = 0.25, so the trial step must be rejected and retried
+        # with a smaller step instead of throwing.
+        noise_oop = NoiseGrid([0.0, 0.25], [0.0, -0.5], [0.0, 0.0])
+        noise_iip = NoiseGrid([0.0, 0.25], [[0.0], [-0.5]], [[0.0], [0.0]])
+        prob_oop = SDEProblem(f_sqrt, g_lin, 1.0, (0.0, 0.25); noise = noise_oop)
+        prob_iip = SDEProblem(f_sqrt!, g_lin!, [1.0], (0.0, 0.25); noise = noise_iip)
+        for prob in (prob_oop, prob_iip)
+            sol = solve(prob, RKMilGeneral(); dt = 0.25, abstol = 10.0, reltol = 0.0)
+            @test successful_retcode(sol)
+            @test sol.t[end] == 0.25
+            accepted = Iterators.flatten(u isa AbstractArray ? u : [u] for u in sol.u)
+            @test all(x -> isfinite(x) && x > 0, accepted)
         end
     end
 end
