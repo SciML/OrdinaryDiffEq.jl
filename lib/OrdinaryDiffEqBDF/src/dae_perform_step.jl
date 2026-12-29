@@ -274,6 +274,20 @@ function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {ma
     return
 end
 
+function dfbdf_restart_differential_vars(integrator, cache)
+    # The first two steps can use the pre-jump algebraic state.
+    if cache.iters_from_event < 2 && !iszero(cache.restart_dt)
+        return integrator.differential_vars
+    end
+    return nothing
+end
+
+function dfbdf_restart_norm(atmp, differential_vars, internalnorm, t)
+    return internalnorm(ifelse.(differential_vars, atmp, zero(eltype(atmp))), t)
+end
+
+dfbdf_restart_norm(atmp, ::Nothing, internalnorm, t) = internalnorm(atmp, t)
+
 function perform_step!(
         integrator, cache::DFBDFConstantCache{max_order},
         repeat_step = false
@@ -288,6 +302,7 @@ function perform_step!(
     k = order
     tdt = t + dt
     restart_dt = fbdf_restart_dt(cache)
+    differential_vars = dfbdf_restart_differential_vars(integrator, cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -371,14 +386,16 @@ function perform_step!(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, dfbdf_restart_norm(atmp, differential_vars, integrator.opts.internalnorm, t)
+        )
 
         terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
         atmp = calculate_residuals(
             terk, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = dfbdf_restart_norm(atmp, differential_vars, integrator.opts.internalnorm, t)
 
         if k > 1
             terkm1 = estimate_terk(integrator, cache, k, Val(max_order), u)
@@ -462,6 +479,7 @@ function perform_step!(
     k = order
     tdt = t + dt
     restart_dt = fbdf_restart_dt(cache)
+    differential_vars = dfbdf_restart_differential_vars(integrator, cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -526,13 +544,15 @@ function perform_step!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(
+            integrator, dfbdf_restart_norm(atmp, differential_vars, integrator.opts.internalnorm, t)
+        )
         estimate_terk!(integrator, cache, k + 1, Val(max_order))
         calculate_residuals!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = dfbdf_restart_norm(atmp, differential_vars, integrator.opts.internalnorm, t)
 
         if k > 1
             estimate_terk!(integrator, cache, k, Val(max_order))

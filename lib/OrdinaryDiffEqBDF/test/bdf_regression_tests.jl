@@ -483,7 +483,7 @@ end
         @test sol.t[end] == T + 0.125
         @test abs(only(sol.u[end]) - 0.1875) < 2.0e-8
     end
-    # u(3) = 1 + (2^2 - 1^2) / 4 = 1.75 for the forward and backward callback cases.
+    # Both callback cases integrate the same increment, (2^2 - 1^2) / 4.
     for (tspan, h, g) in (
             ((1.0, 3.0), 1.0, t -> t <= 2 ? 0.0 : (t - 1) / 2),
             ((3.0, 1.0), -1.0, t -> t >= 2 ? 0.0 : (t - 3) / 2),
@@ -493,5 +493,27 @@ end
         sol = solve(prob, DFBDF(); callback = cb, tstops = [2.0], dt = h, dtmax = 1.0, abstol = 1.0e-6, reltol = 1.0e-3)
         @test sol.retcode == ReturnCode.Success
         @test first(sol.u[end]) ≈ 1.75 atol = 1.0e-4
+    end
+end
+
+@testset "DFBDF restart with a jump in an algebraic variable" begin
+    T = 10.00001
+    tspan = (10.0, T + 1.0e-5)
+    g(t) = t > T ? 1.0 : 0.0
+    function dae(du, u, p, t)
+        return [du[1] - u[2], u[2] - g(t)]
+    end
+    function dae!(res, du, u, p, t)
+        res[1] = du[1] - u[2]
+        res[2] = u[2] - g(t)
+        return nothing
+    end
+    for f in (dae, dae!)
+        prob = DAEProblem(f, zeros(2), zeros(2), tspan; differential_vars = [true, false])
+        sol = solve(prob, DFBDF(); d_discontinuities = [T], dt = 1.0e-6, dtmax = 1.0e-6, reltol = 1.0e-10, abstol = 1.0e-12)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == last(tspan)
+        @test abs(sol.u[end][1] - (last(tspan) - T)) < 2.0e-12
+        @test sol.u[end][2] == 1.0
     end
 end
