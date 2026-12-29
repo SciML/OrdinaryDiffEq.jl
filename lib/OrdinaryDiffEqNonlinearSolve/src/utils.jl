@@ -58,6 +58,7 @@ isnewton(cache::NonlinearSolveCache) = cache.W !== nothing
 OrdinaryDiffEqDifferentiation._uses_stage_jac_time(
     ::Union{NLNewtonCache, NLNewtonConstantCache, NonlinearSolveCache}
 ) = true
+OrdinaryDiffEqDifferentiation._uses_dae_stage_jac_time(::NonlinearSolveCache) = true
 
 """
     can_smooth_est(nlsolver::AbstractNLSolver) -> Bool
@@ -1036,11 +1037,18 @@ check_conditioning_supported(nlalg, f, isdae::Bool) = nothing
 
 # `dF/du` and `dF/d(du)` storage with the wrappers that differentiate them, which are `nothing`
 # when the user supplies the Jacobian(s).
+@inline function OrdinaryDiffEqDifferentiation.dae_jac_at_z(
+        nlsolver::NLSolver{<:NonlinearSolveAlg}, next_step::Bool
+    )
+    return next_step || stage_predictor(nlsolver.alg) !== nothing
+end
+
 function OrdinaryDiffEqDifferentiation.dae_jac_du_eval(
         nlsolver::NLSolver{<:NonlinearSolveAlg}, integrator, next_step::Bool
     )
     invγdt = _cj_for_state(dae_invγdt(nlsolver, integrator), nlsolver.tmp)
-    return next_step ?
+    use_z = OrdinaryDiffEqDifferentiation.dae_jac_at_z(nlsolver, next_step)
+    return use_z ?
         @.((nlsolver.tmp + nlsolver.α * nlsolver.z) * invγdt) :
         @.(nlsolver.tmp * invγdt)
 end

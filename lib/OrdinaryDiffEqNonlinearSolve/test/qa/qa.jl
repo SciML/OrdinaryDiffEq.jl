@@ -78,6 +78,7 @@ run_qa(
                 :not_terminated,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
                 :default_krylov_warm_start, :_uses_stage_jac_time,
+                :_uses_dae_stage_jac_time, :dae_jac_at_z,
                 :dae_jac_du_eval, :resize_dae_u_wrapper!,
                 # SciMLBase internals.
                 :value, :anyeltypedual, :forwarddiff_chunksize,

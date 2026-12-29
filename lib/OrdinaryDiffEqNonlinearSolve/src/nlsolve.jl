@@ -109,6 +109,7 @@ function nlsolve!(
     stage_retry = false
     stage_retried = false
     @label REDO
+    predictor_applied = false
     refactorize_W = nlsolver isa NLSolver && nlsolver.refactorize_W
     # Initialize γW for JET
     γW = one(integrator.dt)
@@ -134,6 +135,12 @@ function nlsolve!(
             γW = nlsolver.γ * integrator.dt / nlsolver.α
         end
         if !always_new
+            if !stage_retry && integrator.f isa DAEFunction &&
+                    nlsolver.alg isa NonlinearSolveAlg &&
+                    stage_predictor(nlsolver.alg) !== nothing
+                apply_predictor!(nlsolver, integrator)
+                predictor_applied = true
+            end
             if stage_retry
                 apply_predictor!(nlsolver, integrator)
                 if integrator isa SciMLBase.DEIntegrator{<:Any, true}
@@ -152,7 +159,7 @@ function nlsolve!(
 
     (; maxiters, κ, fast_convergence_cutoff) = nlsolver
 
-    stage_retry || apply_predictor!(nlsolver, integrator)
+    (stage_retry || predictor_applied) || apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
     stage_retry = false
     if refactorize_W && !(always_new && isnewton(nlsolver))

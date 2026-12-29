@@ -3,7 +3,7 @@ using OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NLNewton, NonlinearSolveAlg
 using NonlinearSolve: DFSane, KrylovJL_GMRES, NewtonRaphson, SimpleBroyden, SimpleNewtonRaphson
-using ADTypes, LinearAlgebra, SciMLBase
+using ADTypes, LinearAlgebra, SciMLBase, SparseArrays
 using Test
 
 # Robertson in fully implicit residual form, third equation algebraic. The stage residual of
@@ -442,4 +442,95 @@ end
         @test sol.t[end] == 0.5
         @test sol.u[end] ≈ [1.0]
     end
+end
+
+
+@testset "DAE Jacobian edge cases (zero shift, predictor base, mixed precision)" begin
+    # 1. Sparse zero-shift fast-path avoids 0.0 * Inf = NaN
+    f_ovf!(r, du, u, p, t) = (r[1] = 1.0e308 * (du[1] - 2u[1]) + u[1] - 2t; nothing)
+    j_ovf!(J, du, u, p, cj, t) = (J[1, 1] = 1.0e308 * (cj - 2) + 1; nothing)
+    prob_ovf = DAEProblem(
+        DAEFunction(f_ovf!; jac = j_ovf!, jac_prototype = sparse([1], [1], [1.0])),
+        [0.0], [0.0], (0.0, 0.5),
+    )
+    alg_fd = DImplicitEuler(
+        linsolve = LUFactorization(),
+        nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())),
+    )
+    sol_ovf = solve(prob_ovf, alg_fd; dt = 0.5, adaptive = false)
+    @test sol_ovf.retcode == ReturnCode.Success
+    @test sol_ovf.t[end] == 0.5
+    @test sol_ovf.u[end] ≈ [1.0]
+
+    f_fin!(r, du, u, p, t) = (r[1] = 2.0^1023 * (du[1] - u[1] - t); nothing)
+    j_fin!(J, du, u, p, cj, t) = (J[1, 1] = 2.0^1023 * (cj - 1); nothing)
+    prob_fin = DAEProblem(
+        DAEFunction(f_fin!; jac = j_fin!, jac_prototype = sparse([1], [1], [1.0])),
+        [0.0], [0.0], (0.0, 0.5),
+    )
+    sol_fin = solve(prob_fin, alg_fd; dt = 0.5, adaptive = false)
+    @test sol_fin.retcode == ReturnCode.Success
+    @test sol_fin.t[end] == 0.5
+    @test sol_fin.u[end] ≈ [0.5]
+
+    # 2. NLNewton analytic Jacobian stays at integrator.t
+    r_at(du, u, p, t) = @. sqrt(du + 1.5 - 2t) - sqrt(0.5)
+    r_at!(o, du, u, p, t) = (o .= r_at(du, u, p, t); nothing)
+    j_at(du, u, p, cj, t) = reshape([cj / (2 * sqrt(du[1] + 1.5 - 2t))], 1, 1)
+    j_at!(J, du, u, p, cj, t) = (J[1, 1] = j_at(du, u, p, cj, t)[1]; nothing)
+    for iip in (true, false)
+        fun = DAEFunction{iip}(iip ? r_at! : r_at; jac = iip ? j_at! : j_at)
+        prob = DAEProblem(fun, [-1.0], [1.0], (0.0, 0.5))
+        sol = solve(prob, DImplicitEuler(nlsolve = NLNewton()); dt = 0.5, adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end] ≈ [1.0]
+    end
+
+    # 3. Adaptive DFBDF uses predictor base u₀ in DAE Jacobian wrappers
+    function r_log(du, u, p, t)
+        shift = 0.1 - max(0.0, 1.5 * (t - 0.5))
+        return @. du - 1 + 0.1 * (log(u + shift) - log(t + shift))
+    end
+    r_log!(o, du, u, p, t) = (o .= r_log(du, u, p, t); nothing)
+    for iip in (true, false)
+        prob = DAEProblem{iip}(iip ? r_log! : r_log, [1.0], [0.0], (0.0, 1.0))
+        alg = DFBDF(nlsolve = NonlinearSolveAlg(always_new = true))
+        sol = solve(prob, alg; dt = 0.5, dtmax = 0.5, abstol = 1.0, reltol = 0.0)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ [1.0] atol = 1.0e-4
+    end
+
+    # 4. IIP domain-sensitive residual with custom predictor
+    log_res!(r, du, u, p, t) = (r[1] = log(du[1] + 0.25 - t) - log(1.25 - t); nothing)
+    pred!(out, uprev, p, t, dt) = (out[1] = uprev[1] + dt; nothing)
+    prob_pred = DAEProblem(log_res!, [1.0], [0.0], (0.0, 0.5))
+    sol_pred = solve(
+        prob_pred, DImplicitEuler(nlsolve = NonlinearSolveAlg(predictor = pred!));
+        dt = 0.5, adaptive = false,
+    )
+    @test sol_pred.retcode == ReturnCode.Success
+    @test sol_pred.u[end] ≈ [0.5]
+
+    # 5. Mixed-precision Float32 state with Float64 tspan/dt
+    mp_f!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    jac_typed!(J::Matrix{T}, du, u, p, cj::T, t) where {T} = (J[1, 1] = 1 + cj; nothing)
+    for nlalg in (NLNewton(), NonlinearSolveAlg())
+        prob_mp = DAEProblem(
+            DAEFunction(mp_f!; jac = jac_typed!), Float32[-1], Float32[1], (0.0, 0.25),
+        )
+        sol_mp = solve(prob_mp, DImplicitEuler(nlsolve = nlalg); dt = 0.25, adaptive = false)
+        @test sol_mp.retcode == ReturnCode.Success
+        @test sol_mp.u[end] ≈ Float32[0.8]
+    end
+
+    # OOP mixed-precision Float32 state + Float64 dt preserves precision in DAEResidualDerivativeWrapper
+    # (IIP `DAEJacobianCombinedWrapper` matches `eltype(out)` and already fails on base).
+    dt_mp = 0.3
+    f_mp_c(du, u, dt, t) = @. 2.0^45 * (du - inv(dt) * u) + u - t / dt
+    prob_c = DAEProblem(f_mp_c, Float32[0], Float32[0], (0.0, dt_mp), dt_mp)
+    alg_c = DImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())))
+    sol_c = solve(prob_c, alg_c; dt = dt_mp, adaptive = false)
+    @test sol_c.retcode == ReturnCode.Success
+    @test sol_c.u[end] ≈ Float32[1.0]
 end
