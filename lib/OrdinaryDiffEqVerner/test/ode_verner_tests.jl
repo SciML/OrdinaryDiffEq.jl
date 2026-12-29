@@ -231,6 +231,25 @@ Base.muladd(x::RKVScalar, a::Union{Int, Float64}, y::RKVScalar) = muladd(a, x, y
         end
     end
 
+    @testset "Float16 third derivatives" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (fill!(du, one(eltype(u))); nothing)
+        for (dt, θ) in ((Float16(0.25), Float16(0.9375)), (Float16(0.0038), Float16(0.5))),
+                f in (unit_rate, unit_rate!), lazy in (true, false)
+            t = θ * dt
+            prob = ODEProblem(f, Float16[0], (Float16(0), dt))
+            sol = solve(prob, RKV76IIa(; lazy); dt, adaptive = false)
+            @test only(sol(t, Val{3})) === Float16(0)
+            @test sol(t, Val{3}; idxs = 1) === Float16(0)
+            out = similar(prob.u0)
+            sol(out, t, Val{3})
+            @test only(out) === Float16(0)
+            sol(out, t, Val{3}; idxs = [1])
+            @test only(out) === Float16(0)
+            @test sol(Float32(t), Val{3}; idxs = 1) === 0.0f0
+        end
+    end
+
     @testset "Custom scalar first derivative" begin
         unit_rate(u, p, t) = RKVScalar(1.0)
         unit_rate!(du, u, p, t) = (du[1] = RKVScalar(1.0); nothing)

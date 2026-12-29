@@ -1466,9 +1466,12 @@ rkv76iia_endpoint_weight(Θ, ::Type{Val{1}}) = 6 * Θ * (1 - Θ)
 rkv76iia_endpoint_weight(Θ, ::Type{Val{2}}) = 6 * (1 - 2 * Θ)
 rkv76iia_endpoint_weight(Θ, ::Type{Val{3}}) = -12 * one(Θ)
 
-rkv76iia_result_weights(weights, Θ, coefficient) = weights
-function rkv76iia_result_weights(weights, Θ, coefficient::Union{Float16, Float32})
+rkv76iia_result_weights(weights, Θ, dt, coefficient, deriv) = weights
+function rkv76iia_result_weights(weights, Θ, dt, coefficient::Union{Float16, Float32}, deriv)
     return map(w -> convert(typeof(Θ * coefficient), w), weights)
+end
+function rkv76iia_result_weights(weights, Θ::Float16, dt::Float16, coefficient::Float16, ::Type{Val{3}})
+    return weights
 end
 
 @inline function rkv76iia_interpolation_data(Θ, dt, cache, deriv)
@@ -1478,7 +1481,8 @@ end
     endpoint = rkv76iia_weights(one(Θ), r, Val{0})
     # Subtract the endpoint part of the continuous extension from each stage weight.
     weights = map((w, e) -> muladd(-h, e, w), b, endpoint)
-    return (; Θ, dt, h, weights = rkv76iia_result_weights(weights, Θ, cache.tab.b1), deriv = deriv())
+    weights = rkv76iia_result_weights(weights, Θ, dt, cache.tab.b1, deriv)
+    return (; Θ, dt, h, weights, deriv = deriv())
 end
 
 @inline function rkv76iia_interpolation_stages(k)
@@ -1510,11 +1514,19 @@ end
 rkv76iia_dtscale(dt, ::Val{2}) = inv(dt)
 rkv76iia_dtscale(dt, ::Val{3}) = inv(dt)^2
 
+rkv76iia_derivative_dt(dt, deriv) = dt
+rkv76iia_derivative_dt(dt::Float16, ::Val{3}) = Float32(dt)
+
 @inline @muladd function rkv76iia_dense_result(
         Θ, dt, h, y₀, y₁, k₁, correction, deriv::Union{Val{2}, Val{3}}
     )
     displacement = y₁ - (y₀ + dt * k₁)
-    return (correction + displacement * (h / dt)) * rkv76iia_dtscale(dt, deriv)
+    work_dt = rkv76iia_derivative_dt(dt, deriv)
+    value = (correction + displacement * (h / work_dt)) * rkv76iia_dtscale(work_dt, deriv)
+    if Θ isa Float16 && dt isa Float16 && deriv isa Val{3}
+        return oftype(displacement, value)
+    end
+    return value
 end
 
 @inline function _ode_interpolant(
