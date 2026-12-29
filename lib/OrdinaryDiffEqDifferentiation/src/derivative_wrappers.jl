@@ -247,21 +247,38 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        # Runs on every Jacobian while the configured chunk exceeds `length(x)` (from `init`
-        # on, or after `deleteat!`). A literal chunk 1 keeps `smaller` concrete (statically
-        # dispatched, e.g. for `juliac --trim`) but costs `length(x)` f calls, not one.
-        integrator.stats.nf += length(x) - num_of_chunks
-        smaller = AutoForwardDiff(; chunksize = 1, tag = backend.tag)
+        # Select the active width from the cached type, keeping every temporary backend
+        # concrete for `juliac --trim`. Matching the state length preserves both the
+        # dual input type and the single RHS sweep used before shrinking.
+        integrator.stats.nf += 1 - num_of_chunks
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
-        resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
-        return evaluate_jacobian!(wrapped, fx, J, resized, smaller, x, integrator.iter)
+        return resized_jacobian!(
+            wrapped, fx, J, backend, x, integrator.iter,
+            Val(1), get_chunksize(config.config)
+        )
     end
     result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
     if cached_config isa SparseJacobianConfig && cached_config.resize_pending
         cached_config.resize_pending = false
     end
     return result
+end
+
+function resized_jacobian!(f, fx, J, backend, x, iter, ::Val{L}, ::Val{H}) where {L, H}
+    if L == H
+        smaller = AutoForwardDiff(; chunksize = L, tag = backend.tag)
+        resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
+        return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
+    end
+    # A binary search bounds the inference depth while covering every possible width,
+    # including lengths that halving the configured chunk would skip.
+    middle = (L + H) ÷ 2
+    if length(x) <= middle
+        return resized_jacobian!(f, fx, J, backend, x, iter, Val(L), Val(middle))
+    else
+        return resized_jacobian!(f, fx, J, backend, x, iter, Val(middle + 1), Val(H))
+    end
 end
 
 mutable struct SparseJacobianConfig{P}
