@@ -11,6 +11,8 @@ function initialize!(integrator, cache::AN5ConstantCache)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
     integrator.k[integrator.kshortsize] = integrator.fsallast
+    # A composite or `reinit!` can come back here with history from earlier steps
+    cache.order = 1
     return
 end
 
@@ -91,7 +93,12 @@ function initialize!(integrator, cache::AN5Cache)
     integrator.k[6] = cache.tsit5cache.k6
     integrator.k[7] = cache.tsit5cache.k7
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
-    return increment_nf!(integrator.stats, 1)
+    increment_nf!(integrator.stats, 1)
+    # A composite or `reinit!` can come back here with history from earlier steps
+    cache.order = 1
+    # `uprev` is current here; on a retried step `u` is the rejected value
+    cache.resize_restart = false
+    return nothing
 end
 
 @muladd function perform_step!(integrator, cache::AN5Cache, repeat_step = false)
