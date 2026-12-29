@@ -255,6 +255,18 @@ function _get_noise_grid_source(W)
     end
 end
 
+function _rkmilgeneral_probe_failure!(integrator, u)
+    (; t, dt, p, opts) = integrator
+    if opts.force_dtmin && abs(dt) <= DiffEqBase.timedepentdtmin(integrator) &&
+            !DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK(dt, u, p, t + dt)
+        # The estimate is unavailable. Keep it finite for the controller history.
+        OrdinaryDiffEqCore.set_EEst!(integrator, 2)
+        return true
+    end
+    integrator.force_stepfail = true
+    return false
+end
+
 @muladd function perform_step!(integrator, cache::RKMilGeneralConstantCache)
     (; t, dt, uprev, u, W, p, f) = integrator
     Jalg = cache.Jalg
@@ -319,7 +331,9 @@ end
                 (f.g(K, p, t + dt), f((@.. K + integrator.sqdt * L), p, t + dt))
             catch e
                 e isa DomainError || rethrow()
-                integrator.force_stepfail = true
+                if _rkmilgeneral_probe_failure!(integrator, u)
+                    integrator.u = u
+                end
                 return nothing
             end
             mixed_scale = sqrt(abs(dt) / 3)
@@ -420,8 +434,9 @@ end
                 f.g(ggprime, K, p, t + dt)
             catch e
                 e isa DomainError || rethrow()
-                @.. u = uprev
-                integrator.force_stepfail = true
+                if !_rkmilgeneral_probe_failure!(integrator, u)
+                    @.. u = uprev
+                end
                 return nothing
             end
             mixed_scale = sqrt(abs(dt) / 3)

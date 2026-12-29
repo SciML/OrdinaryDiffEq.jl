@@ -1,5 +1,5 @@
 using StochasticDiffEqMilstein
-using StochasticDiffEqMilstein.SciMLBase: init, step!, SDEProblem, solve, successful_retcode
+using StochasticDiffEqMilstein.SciMLBase: init, step!, SDEProblem, solve, successful_retcode, DiscreteCallback
 using DiffEqNoiseProcess: NoiseGrid
 using OrdinaryDiffEqCore: get_EEst
 using LinearAlgebra: norm
@@ -92,6 +92,21 @@ rms(v, t) = norm(v) / sqrt(length(v))
             @test sol.t[end] == 0.25
             accepted = Iterators.flatten(u isa AbstractArray ? u : [u] for u in sol.u)
             @test all(x -> isfinite(x) && x > 0, accepted)
+
+            times = Float64[]
+            callback = DiscreteCallback(
+                (u, t, integrator) -> true, integrator -> push!(times, integrator.t);
+                save_positions = (false, false)
+            )
+            forced = solve(
+                prob, RKMilGeneral(); dt = 0.25, dtmin = 0.25, force_dtmin = true,
+                abstol = 10.0, reltol = 0.0, maxiters = 25, callback
+            )
+            @test successful_retcode(forced)
+            @test forced.t[end] == 0.25
+            @test forced.u[end] == 2.75 .* oneunit.(prob.u0)
+            @test forced.stats.naccept == 1
+            @test times == [0.25]
         end
     end
 end
