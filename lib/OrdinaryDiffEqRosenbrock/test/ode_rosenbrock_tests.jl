@@ -986,3 +986,14 @@ end
         @test sol.retcode === ReturnCode.Singular
     end
 end
+
+@testset "Out-of-place Rosenbrock evaluates J once per W" begin
+    f(u, p, t) = [-50 * u[1] + u[2]^2, u[1] - u[2] + cos(t)]
+    prob = ODEProblem{false}(f, [1.0, 1.0], (0.0, 5.0))
+
+    for alg in (Rosenbrock23(), Rodas5P())
+        sol = solve(prob, alg)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.njacs == sol.stats.nw
+    end
+end

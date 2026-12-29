@@ -359,12 +359,17 @@ function calc_J(integrator, cache, next_step::Bool = false)
     end
 
     integrator.stats.njacs += 1
+    # Lets a Rosenbrock step keep the Jacobian that `calc_W` evaluated.
+    jac_reuse = get_jac_reuse(cache)
+    jac_reuse === nothing || (jac_reuse.cached_J = J)
     return J
 end
 
 function get_fresh_jacobian(integrator, cache::OrdinaryDiffEqCache)
     (; stats) = integrator
     njacs, nf = stats.njacs, stats.nf
+    jac_reuse = get_jac_reuse(cache)
+    cached_J = jac_reuse === nothing ? nothing : jac_reuse.cached_J
     J = if SciMLBase.isinplace(integrator.sol.prob) && cache.J isa AbstractMatrix
         Jfresh = if is_sparse(cache.J)
             prepare_sparse_jac!(
@@ -387,6 +392,7 @@ function get_fresh_jacobian(integrator, cache::OrdinaryDiffEqCache)
         calc_J(integrator, cache)
     end
     stats.njacs, stats.nf = njacs, nf #fix stats after call
+    jac_reuse === nothing || (jac_reuse.cached_J = cached_J)
     return J
 end
 
@@ -1247,11 +1253,17 @@ function calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step
         # for numerical consistency with the IIP path (calc_W handles
         # StaticWOperator, WOperator, AbstractSciMLOperator, etc.).
         dT = calc_tderivative(integrator, cache)
+        njacs = integrator.stats.njacs
         W = calc_W(integrator, cache, dtgamma, repeat_step)
 
-        # Cache J for future reuse (calc_W computes J internally but
-        # doesn't expose it, so we recompute — cheap relative to W).
-        jac_reuse.cached_J = calc_J(integrator, cache)
+        # `calc_J` caches J for future reuse. `calc_W` calls it unless the problem is
+        # linear or W is an operator.
+        if integrator.stats.njacs == njacs
+            calc_J(integrator, cache)
+        elseif integrator.alg isa CompositeAlgorithm && integrator.uprev isa Number
+            # `calc_W` measures a scalar J with `internalnorm`; keep the estimate of `calc_J`.
+            integrator.eigen_est = constvalue(opnorm(jac_reuse.cached_J, Inf))
+        end
         jac_reuse.cached_dT = dT
         jac_reuse.cached_W = W
         jac_reuse.pending_dtgamma = dtgamma
