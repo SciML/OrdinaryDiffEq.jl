@@ -534,12 +534,12 @@ end
     f1(u, calls, t) = (du = similar(u); f1!(du, u, calls, t); du)
     f2(u, calls, t) = (du = similar(u); f2!(du, u, calls, t); du)
     jac(u, calls, t) = Diagonal(zero(u))
-    jac!(J, u, calls, t) = (fill!(J.diag, 0); nothing)
+    jac!(J, u, calls, t) = nothing
 
     function step_cost(alg, iip, n)
         f = if iip
             SplitSDEFunction{true}(
-                SDEFunction{true}(f1!, no_noise!; jac = jac!, jac_prototype = Diagonal(zeros(n))),
+                SDEFunction{true}(f1!, no_noise!; jac = jac!, jac_prototype = MatrixOperator(Diagonal(zeros(n)))),
                 f2!, no_noise!
             )
         else
