@@ -19,7 +19,8 @@ const LIB_DIR = joinpath(dirname(@__DIR__), "lib")
 
 function trim_group()
     if !is_APPVEYOR && VERSION >= v"1.12.0"
-        activate_group_env(joinpath(@__DIR__, "trim"); parent = dirname(@__DIR__))
+        # Solver packages are loaded only in their generated compilation projects.
+        activate_group_env(joinpath(@__DIR__, "trim"); develop = false, develop_sources = false)
         @time @safetestset "Trim Tests" include("trim/trim_tests.jl")
     end
     return

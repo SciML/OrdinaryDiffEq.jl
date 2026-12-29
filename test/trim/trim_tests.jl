@@ -7,6 +7,7 @@
 
 using Test
 using JuliaC
+using TOML
 
 @assert VERSION >= v"1.12.0" "Trim tests require Julia 1.12+"
 
@@ -60,37 +61,28 @@ const SOLVER_ORDER = ["tsit5", "fbdf", "rodas5p", "auto"]
 # Generated projects live at test/trim/<solver>/, so ../../.. reaches the repo root.
 const LIB_REL_PATH = "../../.."
 
-# All deps for generated sub-projects: name => (uuid, lib_subdir_or_nothing).
-# Packages with a non-nothing lib_subdir get a [sources] entry pointing to
-# the local monorepo checkout.
-const ALL_DEPS = Dict(
-    "ADTypes" => ("47edcb42-4c32-4615-8424-f2b9edc5f35b", nothing),
-    "LinearSolve" => ("7ed4a6bd-45f5-4d41-b270-4a48e9bafcae", nothing),
-    "SciMLBase" => ("0bca4576-84f4-4d90-8ffe-ffa030f20462", nothing),
-    "SciMLLogging" => ("a6db7da4-7206-11f0-1eab-35f2a5dbe1d1", nothing),
-    "OrdinaryDiffEqCore" => ("bbf590c4-e513-4bbe-9b18-05decba2e5d8", "OrdinaryDiffEqCore"),
-    "OrdinaryDiffEqTsit5" => ("b1df2697-797e-41e3-8120-5422d3b24e4a", "OrdinaryDiffEqTsit5"),
-    "OrdinaryDiffEqBDF" => ("6ad6398a-0878-4a85-9266-38940aa047c8", "OrdinaryDiffEqBDF"),
-    "OrdinaryDiffEqRosenbrock" => ("43230ef6-c299-4910-a778-202eb28ce4ce", "OrdinaryDiffEqRosenbrock"),
-    "OrdinaryDiffEqDefault" => ("50262376-6c5a-4cf5-baba-aaf4f84d72d7", "OrdinaryDiffEqDefault"),
-    "DiffEqBase" => ("2b5f629d-d688-5b77-993f-72d75c75574e", "DiffEqBase"),
+# Only the selected solver is a direct dependency. Its [sources] entries
+# resolve local solver dependencies transitively on Julia 1.12+.
+const SHARED_DEPS = Dict(
+    "DiffEqBase" => "2b5f629d-d688-5b77-993f-72d75c75574e",
+    "SciMLBase" => "0bca4576-84f4-4d90-8ffe-ffa030f20462",
+    "SciMLLogging" => "a6db7da4-7206-11f0-1eab-35f2a5dbe1d1",
+)
+const IMPLICIT_DEPS = Dict(
+    "ADTypes" => "47edcb42-4c32-4615-8424-f2b9edc5f35b",
+    "LinearSolve" => "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae",
 )
 
 # ── Code generation ────────────────────────────────────────────────────
 
 function generate_project_toml(cfg::SolverConfig)
-    deps = Dict{String, String}()
-    sources = Dict{String, String}()
-
-    # Add all shared deps + local packages
-    for (pkg, (uuid, lib_subdir)) in ALL_DEPS
-        deps[pkg] = uuid
-        if lib_subdir !== nothing
-            sources[pkg] = "$LIB_REL_PATH/lib/$lib_subdir"
-        end
+    deps = copy(SHARED_DEPS)
+    if cfg.pkg != "OrdinaryDiffEqTsit5"
+        merge!(deps, IMPLICIT_DEPS)
     end
-    # The solver's own package (may already be in ALL_DEPS, that's fine — Dict deduplicates)
     deps[cfg.pkg] = cfg.uuid
+    sources = Dict(cfg.pkg => "$LIB_REL_PATH/lib/$(cfg.pkg)")
+    sources["DiffEqBase"] = "$LIB_REL_PATH/lib/DiffEqBase"
 
     deps_str = join(["$k = \"$v\"" for (k, v) in sort(collect(deps))], "\n")
     sources_str = join(["$k = {path = \"$v\"}" for (k, v) in sort(collect(sources))], "\n")
@@ -105,31 +97,36 @@ function generate_project_toml(cfg::SolverConfig)
 end
 
 function generate_main_jl(name::String, cfg::SolverConfig)
+    implicit_imports = cfg.pkg == "OrdinaryDiffEqTsit5" ? "" :
+        "using ADTypes: AutoForwardDiff\nusing LinearSolve: LUFactorization"
+    # Fixed steps force Tsit5 to interpolate at saveat points inside steps.
+    stepping = cfg.pkg == "OrdinaryDiffEqTsit5" ? "adaptive = false," : ""
     return """
     using $(cfg.pkg): $(cfg.alg_type)
-    using SciMLBase: ODEProblem, ODEFunction, solve
-    using ADTypes: AutoForwardDiff
-    using LinearSolve: LUFactorization
-    using OrdinaryDiffEqCore: DEVerbosity
+    using SciMLBase: ODEProblem, ODEFunction, FullSpecialize, solve, successful_retcode
+    using DiffEqBase: DEVerbosity
     using SciMLLogging: None
+    $implicit_imports
 
-    function lotka_volterra!(du, u, p, t)::Nothing
-        α, β, γ, δ = p
-        du[1] = α * u[1] - β * u[1] * u[2]
-        du[2] = δ * u[1] * u[2] - γ * u[2]
+    function coupled_decay!(du, u, p, t)::Nothing
+        α, β = p
+        du[1] = -α * u[1]
+        du[2] = β * (u[1] - u[2])
         return nothing
     end
 
     function run_solve(outfile::String, α::Float64, β::Float64)::Int
-        p = [α, β, 2.0, 1.0]
+        p = [α, β]
         u0 = [1.0, 1.0]
         tspan = (0.0, 10.0)
 
-        f = ODEFunction{true}(lotka_volterra!)
+        # Keep the RHS and callback types concrete for static compilation.
+        f = ODEFunction{true, FullSpecialize}(coupled_decay!)
         prob = ODEProblem(f, u0, tspan, p)
         solver = $(cfg.constructor)
-        sol = solve(prob, solver; saveat = 0.1, abstol = 1e-8, reltol = 1e-8,
-                    verbose = DEVerbosity(None()))
+        sol = solve(prob, solver; saveat = 0.1, abstol = 1e-10, reltol = 1e-10,
+                    dt = 0.075, dtmax = 0.075, $stepping verbose = DEVerbosity(None()))
+        successful_retcode(sol) || return -1
 
         io = open(outfile, "w")
         for i in eachindex(sol.t)
@@ -146,11 +143,12 @@ function generate_main_jl(name::String, cfg::SolverConfig)
             return Int32(1)
         end
         outfile = args[1]
-        α = length(args) >= 2 ? parse(Float64, args[2]) : 1.5
-        β = length(args) >= 3 ? parse(Float64, args[3]) : 1.0
+        α = length(args) >= 2 ? parse(Float64, args[2]) : 1.0
+        β = length(args) >= 3 ? parse(Float64, args[3]) : 2.0
 
         n = run_solve(outfile, α, β)
-        Core.println("Solved Lotka-Volterra with $(cfg.display_name): \$(n) timesteps written to \$(outfile)")
+        n < 0 && return Int32(1)
+        Core.println("Solved coupled decay with $(cfg.display_name): \$(n) timesteps written to \$(outfile)")
         return Int32(0)
     end
     """
@@ -183,7 +181,7 @@ function compile_solver(solver_name::String, build_dir::String)
                 trim_mode = "safe",
                 file = abspath(main_jl),
                 project = abspath(test_dir),
-                verbose = true,
+                verbose = false,
             )
             JuliaC.compile_products(img)
 
@@ -206,24 +204,34 @@ function compile_solver(solver_name::String, build_dir::String)
     return (exe_path, n_errors)
 end
 
+# For alpha=1, beta=2 and u0=[1,1], the exact solution is
+# [exp(-t), 2exp(-t)-exp(-2t)]. The absolute budget covers the fixed-step
+# Tsit5 interpolation error; adaptive solvers use tighter solve tolerances.
+function valid_output(lines::Vector{String})
+    length(lines) == 101 || return false
+    for (i, line) in enumerate(lines)
+        parts = split(line, ",")
+        length(parts) == 3 || return false
+        values = tryparse.(Float64, parts)
+        any(isnothing, values) && return false
+        t, u, v = something.(values)
+        all(isfinite, (t, u, v)) || return false
+        isapprox(t, (i - 1) / 10; atol = 1.0e-12, rtol = 0) || return false
+        isapprox(u, exp(-t); atol = 1.0e-7, rtol = 1.0e-7) || return false
+        isapprox(v, 2exp(-t) - exp(-2t); atol = 1.0e-7, rtol = 1.0e-7) || return false
+    end
+    return true
+end
+
 function validate_output(exe_path::String, solver_name::String, build_dir::String)
     outfile = joinpath(build_dir, "$(solver_name)_output.csv")
-    run(`$(exe_path) $(outfile) 1.5 1.0`)
-
+    run(`$(exe_path) $(outfile) 1.0 2.0`)
     lines = readlines(outfile)
-    @test length(lines) > 10
-
-    parts = split(lines[1], ",")
-    @test length(parts) == 3
-    @test parse(Float64, parts[1]) == 0.0
-    @test parse(Float64, parts[2]) > 0.0
-    @test parse(Float64, parts[3]) > 0.0
-
-    last_parts = split(lines[end], ",")
-    @test parse(Float64, last_parts[1]) ≈ 10.0
-
+    @test valid_output(lines)
     return length(lines)
 end
+
+include("validator_tests.jl")
 
 # ── Test entry point ───────────────────────────────────────────────────
 
@@ -236,21 +244,31 @@ function run_trim_tests(solvers = SOLVER_ORDER)
         generate_test_project(name, cfg)
     end
 
-    for name in solvers
-        @testset "Trim: $(SOLVER_CONFIGS[name].display_name)" begin
-            build_dir = joinpath(top_build_dir, name)
-            mkpath(build_dir)
+    @testset "Trim solvers" begin
+        for name in solvers
+            @testset "Trim: $(SOLVER_CONFIGS[name].display_name)" begin
+                build_dir = joinpath(top_build_dir, name)
+                mkpath(build_dir)
 
-            exe_path, n_errors = compile_solver(name, build_dir)
-            @test n_errors == 0
-            @test isfile(exe_path)
+                exe_path, n_errors = compile_solver(name, build_dir)
+                @test n_errors == 0
+                @test isfile(exe_path)
 
-            if isfile(exe_path) && n_errors == 0
-                validate_output(exe_path, name, build_dir)
+                if isfile(exe_path) && n_errors == 0
+                    validate_output(exe_path, name, build_dir)
+                    if name == "tsit5"
+                        # Overflow forces an unsuccessful solve. @main must propagate it.
+                        failed_output = joinpath(build_dir, "failed_solve.csv")
+                        @test !success(`$exe_path $failed_output -10000.0 2.0`)
+                        @test !isfile(failed_output)
+                    end
+                end
             end
         end
     end
     return
 end
 
-run_trim_tests()
+if get(ENV, "TRIM_VALIDATE_ONLY", "false") != "true"
+    run_trim_tests(isempty(ARGS) ? SOLVER_ORDER : ARGS)
+end
