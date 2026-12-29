@@ -678,16 +678,21 @@ function _dfbdf_startup_state(integrator)
         _dfbdf_restructure(uprev, differential_vars)
     # Solve the linearized constraint for the algebraic state and differential velocity.
     mixed_residual = x -> begin
-        dx = _dfbdf_restructure(uprev, x)
-        du = @. duprev + ifelse(mask, dx, zero(dx))
-        u = @. uprev + ifelse(mask, zero(dx), dx)
+        perturbation = _dfbdf_restructure(uprev, x)
+        du = @. duprev + ifelse(mask, perturbation, zero(perturbation))
+        u = @. uprev + ifelse(mask, zero(perturbation), perturbation)
         OrdinaryDiffEqCore.increment_nf!(stats, 1)
         vec(collect(_dfbdf_residual(f, du, u, p, t, iip)))
     end
-    J = jacobian(mixed_residual, zeros(eltype(uprev), length(uprev)))
+    ad = dense_ad(alg_autodiff(unwrap_alg(integrator, true)))
+    factorization = lu(jacobian(mixed_residual, ad, zeros(eltype(uprev), length(uprev))))
     stats.njacs += 1
-    dx = _dfbdf_restructure(uprev, J \ vec(collect(tangent_residual)))
-    return @. uprev - ifelse(mask, zero(dx), dx)
+    correction = -(factorization \ vec(collect(tangent_residual)))
+    # Refine the tangent when the Jacobian has finite-difference error.
+    r = mixed_residual(correction)
+    correction -= factorization \ (r .- SciMLBase.value.(r))
+    dx = _dfbdf_restructure(uprev, correction)
+    return @. uprev + ifelse(mask, zero(dx), dx)
 end
 
 function reinitDFBDF!(integrator, cache)

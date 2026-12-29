@@ -360,3 +360,19 @@ end
     @test OrdinaryDiffEqBDF._dfbdf_has_dual_type(typeof(dual))
     @test OrdinaryDiffEqBDF._dfbdf_has_dual_type(typeof(nested_dual))
 end
+
+@testset "DFBDF projects tangents with the finite-difference backend" begin
+    function residual!(r, du, u, p, t)
+        r[1] = du[1] + 0.5u[1]
+        r[2] = u[1] + u[2] - 1
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, [ForwardDiff.Dual(-0.5, 0.0), ForwardDiff.Dual(0.0, 0.0)],
+        [ForwardDiff.Dual(1.0, 1.0), ForwardDiff.Dual(0.0, -1.0)], (0.0, 0.25);
+        differential_vars = [true, false], initializealg = NoInit(),
+    )
+    sol = solve(prob, DFBDF(autodiff = AutoFiniteDiff()); abstol = 1.0e-9, reltol = 1.0e-9)
+    @test successful_retcode(sol)
+    @test ForwardDiff.partials(sol.u[end][2], 1) ≈ -exp(-0.125) atol = 1.0e-7
+end
