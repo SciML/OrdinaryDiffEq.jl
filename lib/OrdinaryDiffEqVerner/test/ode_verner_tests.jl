@@ -202,6 +202,7 @@ Base.:+(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value + y.value)
 Base.:-(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value - y.value)
 Base.:*(x::RKVScalar, a::Union{Int, Float64}) = RKVScalar(x.value * a)
 Base.:*(a::Union{Int, Float64}, x::RKVScalar) = x * a
+Base.:/(x::RKVScalar, a::Float64) = RKVScalar(x.value / a)
 Base.muladd(a::Union{Int, Float64}, x::RKVScalar, y::RKVScalar) =
     RKVScalar(muladd(a, x.value, y.value))
 Base.muladd(x::RKVScalar, a::Union{Int, Float64}, y::RKVScalar) = muladd(a, x, y)
@@ -236,7 +237,10 @@ Base.muladd(x::RKVScalar, a::Union{Int, Float64}, y::RKVScalar) = muladd(a, x, y
         for (f, u0) in ((unit_rate, RKVScalar(0.0)), (unit_rate!, [RKVScalar(0.0)])),
                 lazy in (true, false)
             prob = ODEProblem(f, u0, (0.0, 0.25))
-            sol = solve(prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false, abstol = 1.0e-6)
+            sol = solve(
+                prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false,
+                abstol = 1.0e-6, reltol = 1.0e-6, internalnorm = (u, t) -> maximum(abs, u)
+            )
             slope = first(sol(0.17, Val{1}))
             @test slope isa RKVScalar
             @test slope.value ≈ 1.0 atol = 1.0e-9 rtol = 0
