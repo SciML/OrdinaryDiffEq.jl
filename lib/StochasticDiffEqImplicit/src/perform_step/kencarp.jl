@@ -313,12 +313,14 @@ end
             else
                 @.. g1 = btilde1 * z₁ + btilde2 * z₂ + btilde3 * z₃ + btilde4 * z₄
             end
-            if alg.smooth_est # From Shampine
+            if alg.smooth_est && can_smooth_est(nlsolver) # From Shampine
                 linres = dolinsolve(
                     integrator, nlsolver.cache.linsolve;
                     b = _vec(g1),
                     linu = _vec(E₁)
                 )
+            elseif alg.smooth_est
+                E₁ .= g1
             else
                 E₁ .= dz
             end
