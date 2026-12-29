@@ -646,7 +646,8 @@ end
 # A jump in algebraic sensitivities at startup need not shrink with dt.
 function _dfbdf_error_norm(integrator, atmp)
     dvars = integrator.differential_vars
-    if dvars !== nothing && (dvars isa Bool ? !dvars : any(!, dvars)) && !isempty(atmp)
+    if integrator.success_iter == 0 && dvars !== nothing &&
+            (dvars isa Bool ? !dvars : any(!, dvars)) && !isempty(atmp)
         a = first(atmp)
         if !(SciMLBase.value(a) isa typeof(a))
             atmp = _dfbdf_primal(atmp, dvars)
