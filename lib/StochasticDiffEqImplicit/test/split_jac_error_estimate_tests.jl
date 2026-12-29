@@ -21,6 +21,12 @@ function warm_split_callbacks(integrator)
     return nothing
 end
 
+function measure_warmed_step(integrator, measure)
+    step!(integrator)
+    step!(integrator)
+    return measure(integrator)
+end
+
 # These methods step `f1 + f2`. A supplied `jac` or `jvp` is that of `f1` only, so the
 # drift estimate `dt^2 / 2 * J * f(uprev)` must still include the action of `f2`.
 @testset "Split drift estimate includes f2 when jac is supplied" begin
@@ -426,8 +432,16 @@ end
     end
     n = 64
     u0 = ones(n)
-    Jf = fill(3.0625, n)
     f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+
+    function measure(integrator)
+        uprev = copy(integrator.u)
+        bytes = @allocated step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        Ed = delta * integrator.dt^2 / 2 .* ((-1.75)^2 .* uprev)
+        scale = abstol .+ max.(abs.(uprev), abs.(integrator.u)) .* reltol
+        return bytes, get_EEst(integrator), sqrt(sum(abs2, Ed ./ scale) / length(uprev))
+    end
 
     @testset "$(nameof(Alg))" for Alg in (ImplicitEM, ISSEM)
         bytes, eest, expected = fetch(
@@ -439,14 +453,7 @@ end
                     abstol = 1.0e-3, reltol = 0.1, save_everystep = false
                 )
                 warm_split_callbacks(integrator)
-                step!(integrator)
-                step!(integrator)
-                uprev = copy(integrator.uprev)
-                allocs = @allocated step!(integrator)
-                (; delta, abstol, reltol) = integrator.opts
-                Ed = delta * integrator.dt^2 / 2 .* ((-1.75)^2 .* uprev)
-                scale = abstol .+ max.(abs.(uprev), abs.(integrator.u)) .* reltol
-                allocs, get_EEst(integrator), sqrt(sum(abs2, Ed ./ scale) / n)
+                Base.invokelatest(measure_warmed_step, integrator, measure)
             end
         )
         @test bytes == 0
@@ -541,6 +548,16 @@ end
         return measure_step(alg, f, n)
     end
 
+    function measure(integrator)
+        calls = integrator.p
+        before = calls[]
+        bytes = @allocated step!(integrator)
+        (; delta, abstol, reltol) = integrator.opts
+        n = length(integrator.u)
+        expected = sqrt((n - 1) / n) * delta * integrator.dt^2 * a / (2 * (abstol + reltol))
+        return bytes, calls[] - before, get_EEst(integrator), expected
+    end
+
     function measure_step(alg, f, n)
         return fetch(
             @async begin
@@ -552,13 +569,7 @@ end
                     dt, dtmax = dt, abstol = 1.0e-6, reltol = 1.0e-3, save_everystep = false
                 )
                 isinplace(f) && warm_split_callbacks(integrator)
-                step!(integrator)
-                step!(integrator)
-                before = calls[]
-                bytes = @allocated step!(integrator)
-                (; delta, abstol, reltol) = integrator.opts
-                expected = sqrt((n - 1) / n) * delta * dt^2 * a / (2 * (abstol + reltol))
-                return bytes, calls[] - before, get_EEst(integrator), expected
+                Base.invokelatest(measure_warmed_step, integrator, measure)
             end
         )
     end
