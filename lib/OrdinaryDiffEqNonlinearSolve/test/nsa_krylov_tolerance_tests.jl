@@ -55,6 +55,42 @@ end
     end
 end
 
+@testset "composite Newton clears the floor for a user InvPreconditioner" begin
+    # A user `InvPreconditioner` that scales the residual by 1e-12 must not keep the
+    # absolute floor on the inner Krylov descent, even though it is type-identical to
+    # the solver's weight preconditioner and runs on a Newton outer loop. Kept, the
+    # floor makes GMRES stop at iteration zero with an empty correction and the outer
+    # loop accepts the stage unconverged.
+    decay!(du, u, p, t) = (du .= .-u)
+    decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
+
+    owned = init(
+        decay, FBDF(; linsolve = KrylovJL_GMRES(), nlsolve = nsa());
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(owned)
+    @test inner_lincache(owned).abstol == _inner_lintol(Float64)
+    @test inner_lincache(owned).reltol == 1.0e-7
+
+    user = init(
+        decay,
+        FBDF(; linsolve = KrylovJL_GMRES(; precs = tiny), nlsolve = nsa(), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(user)
+    @test iszero(inner_lincache(user).abstol)
+    @test inner_lincache(user).reltol == 1.0e-7
+
+    sol = solve(
+        decay,
+        FBDF(; linsolve = KrylovJL_GMRES(; precs = tiny), nlsolve = nsa(), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
+end
+
 @testset "loosening the Krylov tolerance costs no accuracy" begin
     ref = solve(prob, Rodas5P(); reltol = 1.0e-13, abstol = 1.0e-15)
     for tol in (1.0e-6, 1.0e-9)

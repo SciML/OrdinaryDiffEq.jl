@@ -443,8 +443,7 @@ function set_inner_linear_reltol!(nlcache, integrator)
     opts = integrator.opts
     # A fixed-step run has no `reltol` to inherit; `NLNewton` uses `eps` there.
     reltol = opts.adaptive ? opts.reltol : eps(real(eltype(get_u(nlcache))))
-    preserve = lincache.Pl isa LinearSolve.InvPreconditioner &&
-        hasproperty(integrator, :cache) && hasproperty(integrator.cache, :nlsolver)
+    preserve = should_preserve_abstol(integrator, lincache)
     set_linear_reltol!(lincache, reltol; _preserve_abstol = preserve)
     return nothing
 end
