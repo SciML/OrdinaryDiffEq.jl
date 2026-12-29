@@ -552,7 +552,7 @@ function _tol_extrema(r::T, abstol::AbstractArray, uprev) where {T}
             (ti, ti)
         end,
         (p, q) -> (min(p[1], q[1]), max(p[2], q[2])),
-        abstol, uprev
+        abstol, uprev; init = (typemax(T), typemin(T))
     )
 end
 

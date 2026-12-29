@@ -378,3 +378,48 @@ end
     _DoD.update_W!(ns_scal_op, integ_scal, integ_scal.cache, 0.1, false)
     @test ns_scal_op.cache.W.gamma == 0.1
 end
+
+@testset "do_newJW honors property-exposed external status" begin
+    import OrdinaryDiffEqCore as _PropC
+    import OrdinaryDiffEqDifferentiation as _PropD
+
+    mutable struct _PropStatusCache
+        W::Float64
+        J_t::Float64
+        W_γdt::Float64
+    end
+    struct _PropStatusNewton <: _PropC.AbstractNLSolver{Nothing, false}
+        alg::Nothing
+        cache::_PropStatusCache
+        γ::Float64
+        fast_convergence_cutoff::Float64
+        _status::_PropC.NLStatus
+    end
+    Base.getproperty(ns::_PropStatusNewton, name::Symbol) =
+        name === :status ? getfield(ns, :_status) : getfield(ns, name)
+    Base.propertynames(::_PropStatusNewton, private::Bool = false) = (:status,)
+    _PropC.isnewton(::_PropStatusNewton) = true
+    _PropC.isfirstcall(::_PropStatusNewton) = false
+    _PropC.isfirststage(::_PropStatusNewton) = false
+    _PropC.isJcurrent(::_PropStatusNewton, integ) = false
+    _PropC.get_new_W_γdt_cutoff(::_PropStatusNewton) = 0.0
+    _PropC.set_new_W!(::_PropStatusNewton, ::Bool) = nothing
+    _PropC.set_W_γdt!(ns::_PropStatusNewton, dtgamma) = (ns.cache.W_γdt = dtgamma; nothing)
+
+    integ = ExternalClient.init(
+        ExternalClient.ODEProblem((u, p, t) -> -u^2, 1.0, (0.0, 1.0)),
+        ExternalClient.ImplicitEuler(); dt = 0.1, adaptive = true
+    )
+    ExternalClient.step!(integ)
+    ExternalClient.step!(integ)
+    solver(status) = _PropStatusNewton(
+        nothing, _PropStatusCache(0.0, 0.0, integ.dt), 1.0, 1.0, status
+    )
+
+    @test _PropD._linear_solver_needs_refresh(solver(_PropC.Divergence))
+    @test _PropD._linear_solver_needs_refresh(solver(_PropC.TryAgain))
+    @test !_PropD._linear_solver_needs_refresh(solver(_PropC.Convergence))
+    @test _PropD.do_newJW(integ, integ.alg, solver(_PropC.TryAgain), false) == (true, true)
+    @test _PropD.do_newJW(integ, integ.alg, solver(_PropC.Divergence), false) == (false, true)
+    @test _PropD.do_newJW(integ, integ.alg, solver(_PropC.Convergence), false) == (false, false)
+end

@@ -581,11 +581,18 @@ end
     return iγdt
 end
 
+@inline function _nlsolver_status(nlsolver)
+    if hasfield(typeof(nlsolver), :status)
+        return getfield(nlsolver, :status)
+    elseif hasproperty(nlsolver, :status)
+        return nlsolver.status
+    end
+    return nothing
+end
+
 @inline function _linear_solver_needs_refresh(nlsolver)
-    return isfirstcall(nlsolver) || (
-        hasfield(typeof(nlsolver), :status) &&
-            (nlsolver.status === Divergence || nlsolver.status === TryAgain)
-    )
+    status = _nlsolver_status(nlsolver)
+    return isfirstcall(nlsolver) || status === Divergence || status === TryAgain
 end
 
 @inline function _linear_solver_switched(integrator, nlsolver)
@@ -649,11 +656,10 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
             smallstepchange = abs(iγdt / W_iγdt - 1) <=
                 get_new_W_γdt_cutoff(nlsolver)
         end
-        jbad = hasfield(typeof(nlsolver), :status) && nlsolver.status === TryAgain && smallstepchange
+        jbad = _nlsolver_status(nlsolver) === TryAgain && smallstepchange
     end
-    wbad = (!smallstepchange) || (isfs && errorfail) || (
-        hasfield(typeof(nlsolver), :status) && nlsolver.status === Divergence
-    )
+    wbad = (!smallstepchange) || (isfs && errorfail) ||
+        _nlsolver_status(nlsolver) === Divergence
     if isdae
         # With separated dF/du and dF/d(du), W = J_u + cj * J_du can be
         # reconstructed cheaply when cj changes (new_W without new_jac).
