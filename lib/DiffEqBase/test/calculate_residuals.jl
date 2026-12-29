@@ -353,6 +353,13 @@ end
             @test value == components(elements[indices])
         end
         @test StepControlNorm(rms)(x, 0.5) ≈ rms(components(elements), 0.5)
+
+        # the norm does not change the state, and sees changes of the state between calls
+        @test getdata(x) === elements
+        @test components(elements) == components([d, 2d, 3d, 4d])
+        elements[1] = 5d
+        @test getdata(StepControlNorm((x, t) -> x)(x, 0.5)) == components([5d, 2d, 3d, 4d])
+        @test StepControlNorm(rms)(x, 0.5) ≈ rms(components([5d, 2d, 3d, 4d]), 0.5)
     end
 
     # the norm is called with plain time
