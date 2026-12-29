@@ -9,7 +9,8 @@ const GROUP = current_group()
 const LIB_DIR = joinpath(dirname(@__DIR__), "lib")
 
 # Folder-based v1.2 layout: each functional group's test files live in its own
-# `test/<GroupKey>/` folder (matching the test_groups.toml key casing). The group
+# `test/<GroupKey>/` folder (matching the test_groups.toml key casing, except
+# the explicitly registered Trim group in `test/trim/`). The group
 # bodies below `@safetestset include` the files from those folders, reproducing the
 # corresponding `if GROUP == ...` branch of the previous hand-written runtests.jl
 # verbatim (same files, same order, same @safetestset isolation, same version /

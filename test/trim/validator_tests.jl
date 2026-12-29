@@ -28,3 +28,31 @@
         @test !valid_output(readlines(output))
     end
 end
+
+@testset "Known trim verifier failures" begin
+    main = joinpath(TRIM_DIR, "fbdf", "main.jl")
+    failure = ErrorException("Failed to compile $(abspath(main))")
+    jacobian = """
+    Verifier error #1: unresolved call from statement DifferentiationInterface.prepare_jacobian(...)
+    Stacktrace:
+        @ OrdinaryDiffEqDifferentiation /checkout/lib/OrdinaryDiffEqDifferentiation/src/derivative_wrappers.jl:252
+    """
+    controller = """
+    Verifier error #2: unresolved call from statement OrdinaryDiffEqCore.CompositeController(...)
+    Stacktrace:
+        @ OrdinaryDiffEqCore /checkout/lib/OrdinaryDiffEqCore/src/alg_utils.jl:798
+    """
+    for name in KNOWN_BROKEN_SOLVERS
+        @test is_known_trim_failure(failure, name, main, jacobian)
+    end
+    @test is_known_trim_failure(failure, "auto", main, jacobian * controller)
+    @test !is_known_trim_failure(failure, "tsit5", main, jacobian)
+    @test !is_known_trim_failure(failure, "fbdf", main, controller)
+    @test !is_known_trim_failure(failure, "fbdf", main, "file not found")
+    @test !is_known_trim_failure(failure, "fbdf", main, jacobian * "ERROR: missing dependency\n")
+    @test !is_known_trim_failure(failure, "fbdf", main, jacobian * "Verifier error #2: unrelated call\n")
+    @test !is_known_trim_failure(failure, "fbdf", main, replace(jacobian, "derivative_wrappers.jl" => "other.jl"))
+    @test !is_known_trim_failure(ErrorException("Error encountered during instantiate/precompile of app project."), "fbdf", main, jacobian)
+    @test !is_known_trim_failure(ArgumentError("missing fixture"), "fbdf", main, jacobian)
+    @test !is_known_trim_failure(failure, "fbdf", "missing.jl", jacobian)
+end

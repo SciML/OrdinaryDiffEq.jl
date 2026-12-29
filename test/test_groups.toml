@@ -39,3 +39,4 @@ timeout = 120
 [Trim]
 versions = ["1.12", "pre"]
 os = ["ubuntu-latest"]
+timeout = 30

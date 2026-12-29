@@ -167,6 +167,31 @@ end
 
 # ── Compile & validate ─────────────────────────────────────────────────
 
+# #5459 fixes the implicit solvers' runtime-sized Jacobian chunk fallback.
+# DefaultODEAlgorithm also has dynamic composite default_controller dispatch.
+const KNOWN_BROKEN_SOLVERS = ("fbdf", "rodas5p", "auto")
+
+function is_known_trim_failure(err, solver_name, main_jl, log::String)
+    solver_name in KNOWN_BROKEN_SOLVERS || return false
+    err isa ErrorException && err.msg == "Failed to compile $(abspath(main_jl))" || return false
+    occursin(r"(?m)^(ERROR:|fatal:|Internal error:|LLVM ERROR:|signal \()", log) && return false
+    blocks = split(log, r"(?m)^Verifier error #\d+:")
+    length(blocks) > 1 || return false
+    for block in blocks[2:end]
+        diagnostic = first(split(block, '\n'; limit = 2))
+        jacobian = (
+            occursin("DifferentiationInterface.prepare_jacobian", diagnostic) ||
+                occursin("OrdinaryDiffEqDifferentiation.evaluate_jacobian!", diagnostic)
+        ) && occursin(r"@ OrdinaryDiffEqDifferentiation .*src/derivative_wrappers.jl:\d+", block)
+        controller = solver_name == "auto" && (
+            occursin("default_controller", diagnostic) ||
+                occursin("OrdinaryDiffEqCore.CompositeController", diagnostic)
+        ) && occursin(r"@ OrdinaryDiffEqCore .*src/alg_utils.jl:\d+", block)
+        jacobian || controller || return false
+    end
+    return true
+end
+
 function compile_solver(solver_name::String, build_dir::String)
     test_dir = joinpath(TRIM_DIR, solver_name)
     main_jl = joinpath(test_dir, "main.jl")
@@ -174,7 +199,7 @@ function compile_solver(solver_name::String, build_dir::String)
     outname = joinpath(build_dir, solver_name)
     logfile = joinpath(LOG_DIR, "$(solver_name)_compile.log")
 
-    open(logfile, "w") do log
+    compiled = open(logfile, "w") do log
         redirect_stdio(; stdout = log, stderr = log) do
             img = JuliaC.ImageRecipe(;
                 output_type = "--output-exe",
@@ -183,15 +208,23 @@ function compile_solver(solver_name::String, build_dir::String)
                 project = abspath(test_dir),
                 verbose = false,
             )
-            JuliaC.compile_products(img)
+            try
+                JuliaC.compile_products(img)
+            catch err
+                flush(log)
+                is_known_trim_failure(err, solver_name, main_jl, read(logfile, String)) || rethrow()
+                return false
+            end
 
             link = JuliaC.LinkRecipe(; image_recipe = img, outname = outname)
             JuliaC.link_products(link)
 
             bundle = JuliaC.BundleRecipe(; link_recipe = link, output_dir = build_dir)
             JuliaC.bundle_products(bundle)
+            return true
         end
     end
+    compiled || return nothing
 
     exe_path = Sys.iswindows() ? "$outname.exe" : outname
     if !isfile(exe_path)
@@ -200,8 +233,7 @@ function compile_solver(solver_name::String, build_dir::String)
         isfile(bundled_path) && (exe_path = bundled_path)
     end
 
-    n_errors = count(contains("Verifier error"), readlines(logfile))
-    return (exe_path, n_errors)
+    return exe_path
 end
 
 # For alpha=1, beta=2 and u0=[1,1], the exact solution is
@@ -227,8 +259,9 @@ function validate_output(exe_path::String, solver_name::String, build_dir::Strin
     outfile = joinpath(build_dir, "$(solver_name)_output.csv")
     run(`$(exe_path) $(outfile) 1.0 2.0`)
     lines = readlines(outfile)
-    @test valid_output(lines)
-    return length(lines)
+    valid = valid_output(lines)
+    @test valid
+    return valid
 end
 
 include("validator_tests.jl")
@@ -237,30 +270,36 @@ include("validator_tests.jl")
 
 function run_trim_tests(solvers = SOLVER_ORDER)
     mkpath(LOG_DIR)
-    top_build_dir = mktempdir(; cleanup = false)
-
     for name in solvers
         cfg = SOLVER_CONFIGS[name]
         generate_test_project(name, cfg)
     end
 
-    @testset "Trim solvers" begin
-        for name in solvers
-            @testset "Trim: $(SOLVER_CONFIGS[name].display_name)" begin
-                build_dir = joinpath(top_build_dir, name)
-                mkpath(build_dir)
+    mktempdir() do top_build_dir
+        @testset "Trim solvers" begin
+            for name in solvers
+                @testset "Trim: $(SOLVER_CONFIGS[name].display_name)" begin
+                    build_dir = joinpath(top_build_dir, name)
+                    mkpath(build_dir)
 
-                exe_path, n_errors = compile_solver(name, build_dir)
-                @test n_errors == 0
-                @test isfile(exe_path)
-
-                if isfile(exe_path) && n_errors == 0
-                    validate_output(exe_path, name, build_dir)
-                    if name == "tsit5"
-                        # Overflow forces an unsuccessful solve. @main must propagate it.
-                        failed_output = joinpath(build_dir, "failed_solve.csv")
-                        @test !success(`$exe_path $failed_output -10000.0 2.0`)
-                        @test !isfile(failed_output)
+                    exe_path = compile_solver(name, build_dir)
+                    trimmed = !isnothing(exe_path)
+                    if trimmed
+                        @test isfile(exe_path)
+                        validate_output(exe_path, name, build_dir) || continue
+                        if name == "tsit5"
+                            # Overflow forces an unsuccessful solve. @main must propagate it.
+                            failed_output = joinpath(build_dir, "failed_solve.csv")
+                            process = run(ignorestatus(`$exe_path $failed_output -10000.0 2.0`))
+                            @test process.exitcode == 1
+                            @test !isfile(failed_output)
+                        end
+                    end
+                    if name in KNOWN_BROKEN_SOLVERS
+                        # A complete successful compile, run and validation must fail as an unexpected pass.
+                        @test_broken trimmed
+                    else
+                        @test trimmed
                     end
                 end
             end
