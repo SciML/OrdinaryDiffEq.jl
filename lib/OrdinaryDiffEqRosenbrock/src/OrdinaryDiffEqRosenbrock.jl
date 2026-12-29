@@ -214,7 +214,7 @@ PrecompileTools.@compile_workload begin
         )
     end
 
-    if Preferences.@load_preference("PrecompileAutoDePSpecialize", true)
+    if Preferences.@load_preference("PrecompileAutoDePSpecialize", false)
         push!(
             prob_list,
             ODEProblem{true, SciMLBase.AutoDePSpecialize}(

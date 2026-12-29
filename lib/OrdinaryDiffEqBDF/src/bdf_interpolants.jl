@@ -226,11 +226,7 @@ function _bdf_active_order(k)
     return max(n, 1)
 end
 
-# Function barrier on the active order: _CHEB_NODES and _BARY_WEIGHTS are
-# tuples of differently sized tuples, so indexing them with a runtime `n`
-# is type-unstable and boxes the result. The unrolled branch dispatches
-# each kernel on a literal Val(1)..Val(6), giving it a statically known
-# order so the table lookups constant-fold to concrete NTuple types.
+# Specialize the interpolation kernel on the active order.
 # Orders above 6 throw BoundsError.
 function _ode_interpolant(
         Θ, dt, y₀, y₁, k,
