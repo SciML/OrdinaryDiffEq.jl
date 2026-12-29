@@ -250,6 +250,28 @@ for solver in (Rodas4, Rodas4P, Rodas5, Rodas5P, FBDF, QNDF)
     @test maximum(sol - refsol) < 1.0e-11
 end
 
+@testset "QNDF near-equilibrium initial conditions" begin
+    for i in 1:19, ulps in (-8, -1, 1, 8)
+        u = copy(res.u)
+        u[i] = nextfloat(u[i], ulps)
+        prob = ODEProblem(f, u, (0, 20.0), deepcopy(p_inv))
+        refprob = ODEProblem(f, copy(u), (0, 20.0), deepcopy(p_inv))
+        ref = solve(
+            refprob, Rodas4(), saveat = 0.1, callback = cb, tstops = [1.0],
+            reltol = 1.0e-12, abstol = 1.0e-17, initializealg = BrownFullBasicInit()
+        )
+        sol = solve(
+            prob, QNDF(), saveat = 0.1, callback = cb, tstops = [1.0],
+            reltol = 1.0e-14, abstol = 1.0e-14, initializealg = BrownFullBasicInit()
+        )
+        @test ref.retcode == ReturnCode.Success
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 20.0
+        @test sol.t == ref.t
+        @test maximum(abs, Array(sol) - Array(ref)) < 1.0e-11
+    end
+end
+
 function hardstop!(du, u, p, t)
     pm, pg = p
     y, f_wall, dy = u
