@@ -65,8 +65,8 @@ end
 
     @testset "Mass-weighted defect" begin
         for (implicit, explicit) in ((f1!, f2!), (f1, f2)), mass in (0.5, 2.0)
-            split = SplitFunction(implicit, explicit; mass_matrix = mass * I)
-            prob = SplitODEProblem(split, [1.0], (0.0, 1.0))
+            f = ODEFunction(implicit; mass_matrix = mass * I)
+            prob = SplitODEProblem(f, explicit, [1.0], (0.0, 1.0))
             integrator = init(prob, alg; dt, abstol = tol, reltol = tol)
             step!(integrator)
             @test integrator.t ≈ dt
