@@ -21,16 +21,23 @@ the integrator is. `LinearSolve.update_tolerances!` is the entry point that does
 effect.
 
 Concrete factorization algorithms are left alone because they have no tolerance to set.
-When `default_algorithm` is true, the cache may select an iterative algorithm whose
-tolerance must be updated; factorization paths safely ignore it. A non-scalar `reltol`
+When `default_algorithm` is true and the cache uses `DefaultLinearSolver`, update the
+tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
 """
 function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
+    use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
-            (default_algorithm || !LinearSolve.needs_concrete_A(linsolve.alg)) &&
-            linsolve.reltol != reltol
-        LinearSolve.update_tolerances!(linsolve; reltol)
+            (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg))
+        # Left preconditioning can shrink a nonzero residual below any fixed absolute
+        # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
+        # which a purely relative solve may never reach, and for absolute-only solves.
+        relative_only = reltol > eps(real(one(linsolve.reltol)))
+        abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
+        if linsolve.reltol != reltol || linsolve.abstol != abstol
+            LinearSolve.update_tolerances!(linsolve; abstol, reltol)
+        end
     end
     return linsolve
 end
@@ -67,10 +74,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
         LinearSolve.reinit!(linsolve; A)
     end
 
-    set_linear_reltol!(
-        linsolve, reltol;
-        default_algorithm = hasproperty(_alg, :linsolve) && isnothing(_alg.linsolve)
-    )
+    set_linear_reltol!(linsolve, reltol; default_algorithm = true)
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!

@@ -26,6 +26,28 @@ end
 const PROB = rober_like(4)
 nsa(; kw...) = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()); kw...)
 
+@testset "Newton selects the guarded LHL policy only for an omitted count" begin
+    for refine in (nothing, 0, 1, 2)
+        linear = isnothing(refine) ? LHLFactorization() : LHLFactorization(; refine)
+        expected = linear
+        if isnothing(refine) && isdefined(LinearSolve, :lhl_for_newton)
+            expected = LinearSolve.lhl_for_newton(linear)
+            @test expected !== linear
+        end
+        for nl in (OrdinaryDiffEqNonlinearSolve.NLNewton(), nsa())
+            integ = init(PROB, TRBDF2(linsolve = linear, nlsolve = nl))
+            @test integ.cache.nlsolver.cache.linsolve.alg === expected
+            @test integ.alg.linsolve === linear
+        end
+        # The inner Newton solver's own choice takes precedence over the ODE's.
+        inner = NewtonRaphson(linsolve = linear)
+        for outer in (nothing, LUFactorization())
+            configured = @inferred OrdinaryDiffEqNonlinearSolve._nlalg_with_linsolve(inner, outer)
+            @test configured.descent.linsolve === expected
+        end
+    end
+end
+
 @testset "the inner solver receives the split W itself" begin
     integ = init(
         PROB, TRBDF2(linsolve = LHLFactorization(), nlsolve = nsa());

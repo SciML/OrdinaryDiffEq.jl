@@ -51,6 +51,9 @@ end
 @inline accept_step_controller(
     integrator, cache::JVODEControllerCache, alg,
 ) = get_EEst(cache) <= 1
+# The scratch state belongs to the algorithm cache, which `sync_controllers!` leaves alone.
+snapshot_controller(::JVODEControllerCache) = nothing
+restore_controller!(::JVODEControllerCache, ::Nothing) = nothing
 
 function stepsize_controller!(integrator, alg::JVODE)
     if iszero(get_EEst(integrator))
