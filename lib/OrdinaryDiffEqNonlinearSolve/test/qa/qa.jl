@@ -6,7 +6,7 @@ using Aqua
             :NLNewton, :NLFunctional, :NLAnderson, :NonlinearSolveAlg,
             :HomotopyNonlinearSolveAlg, :build_nlsolver, :nlsolve!, :nlsolvefail,
             :markfirststage!, :du_alias_or_new, :can_smooth_est, :compute_step!,
-            :initial_η, :anderson, :anderson!,
+            :initial_η, :anderson, :anderson!, :update_linsolve_W!,
         )
         @test Base.ispublic(OrdinaryDiffEqNonlinearSolve, name)
     end
@@ -50,7 +50,9 @@ run_qa(
                 # NonlinearSolveBase — owner-internal, no public alternative
                 :not_terminated, :get_u, :get_fu,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
-                :default_krylov_warm_start,
+                :default_krylov_warm_start, :do_newJW, :_dtgamma_prototype,
+                :update_dae_jacobians!, :dae_jacobian2W, :dae_cj, :resize_dae_jacobians!, :_cj_for_state,
+                :dae_invγdt,
                 # `@SciMLMessage` reached through OrdinaryDiffEqCore (owner SciMLLogging).
                 Symbol("@SciMLMessage"),
                 # SciMLBase internals (owner of these names but not public).
@@ -61,7 +63,7 @@ run_qa(
                 :WOperator, :StaticWOperator,
                 # OrdinaryDiffEqDifferentiation:
                 :build_J_W, :build_jac_config, :build_uf, :dolinsolve,
-                :is_always_new, :jacobian!, :jacobian2W!, :resize_jac_config!,
+                :is_always_new, :jacobian2W!, :resize_jac_config!,
                 :update_W!, :wrapprecs,
                 # ForwardDiff / StaticArraysCore internals.
                 :Dual, :StaticArray,
@@ -75,12 +77,16 @@ run_qa(
                 # NonlinearSolveBase — owner-internal, no public alternative
                 :not_terminated,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
-                :default_krylov_warm_start,
+                :default_krylov_warm_start, :_uses_stage_jac_time,
+                :_uses_dae_stage_jac_time, :dae_jac_at_z,
+                :dae_jac_du_eval, :resize_dae_u_wrapper!,
                 # SciMLBase internals.
                 :value, :anyeltypedual, :forwarddiff_chunksize,
                 :has_Wfact, :has_Wfact_t, :has_jac_u, :has_jac_du, :postamble!,
                 # ForwardDiff internals.
                 :Tag, :pickchunksize,
+                # LinearSolve internals.
+                :DefaultAlgorithmChoice, :DefaultLinearSolver, :update_tolerances!,
             ),
         ),
     ),

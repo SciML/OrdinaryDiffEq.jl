@@ -217,6 +217,10 @@ end
 function OrdinaryDiffEqDifferentiation.dae_jacobian2W!(
         W::SparseMatrixCSC, J_u::SparseMatrixCSC, J_du::SparseMatrixCSC, cj::Number
     )::Nothing
+    if iszero(cj) && axes(W) == axes(J_u) == axes(J_du)
+        copyto!(W, J_u)
+        return nothing
+    end
     if axes(W) == axes(J_u) == axes(J_du) &&
             iszero(muladd(cj, zero(eltype(J_du)), zero(eltype(J_u))))
         return _assemble_sparse_W!(W, J_du, cj, J_u, _add_partial)

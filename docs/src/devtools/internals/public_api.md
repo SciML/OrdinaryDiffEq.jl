@@ -285,6 +285,7 @@ OrdinaryDiffEqNonlinearSolve.nlsolve!
 OrdinaryDiffEqNonlinearSolve.nlsolvefail
 OrdinaryDiffEqNonlinearSolve.markfirststage!
 OrdinaryDiffEqNonlinearSolve.refactorize_next_solve!
+OrdinaryDiffEqNonlinearSolve.update_linsolve_W!
 OrdinaryDiffEqNonlinearSolve.du_alias_or_new
 OrdinaryDiffEqNonlinearSolve.can_smooth_est
 OrdinaryDiffEqNonlinearSolve.stage_predictor

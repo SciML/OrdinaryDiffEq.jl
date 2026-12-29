@@ -75,22 +75,22 @@ function Base.showerror(io::IO, e::FirstAutodiffJacError)
     Base.showerror(io, e.e)
 end
 
-function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
-    alg = unwrap_alg(integrator, true)
+function jacobian(
+        f::F, x::AbstractArray{<:Number}, integrator, autodiff = nothing
+    ) where {F}
+    autodiff = @something autodiff alg_autodiff(unwrap_alg(integrator, true))
 
     # Update stats.nf
 
-    dense = ADTypes.dense_ad(alg_autodiff(alg))
+    dense = ADTypes.dense_ad(autodiff)
 
     if dense isa AutoForwardDiff
         sparsity, colorvec = sparsity_colorvec(integrator.f, x)
         maxcolor = maximum(colorvec)
-        chunk_size = (get_chunksize(alg) == Val(0) || get_chunksize(alg) == Val(nothing)) ?
-            nothing : get_chunksize(alg)
+        chunk_size = OrdinaryDiffEqCore._get_fwd_chunksize_int(dense)
         num_of_chunks = div(
             maxcolor,
-            isnothing(chunk_size) ?
-                getsize(ForwardDiff.pickchunksize(maxcolor)) : _unwrap_val(chunk_size),
+            iszero(chunk_size) ? getsize(ForwardDiff.pickchunksize(maxcolor)) : chunk_size,
             RoundUp
         )
 
@@ -112,9 +112,9 @@ function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
     # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
     dense = gpu_safe_autodiff(dense, x)
 
-    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+    autodiff_alg = gpu_safe_autodiff(autodiff, x)
 
-    if alg_autodiff(alg) isa AutoSparse
+    if autodiff isa AutoSparse
         autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
     else
         autodiff_alg = dense
@@ -134,10 +134,12 @@ function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
 end
 
 # fallback for scalar x, is needed for calc_J to work
-function jacobian(f::F, x, integrator) where {F}
-    alg = unwrap_alg(integrator, true)
+function jacobian(
+        f::F, x, integrator, autodiff = nothing
+    ) where {F}
+    autodiff = @something autodiff alg_autodiff(unwrap_alg(integrator, true))
 
-    dense = ADTypes.dense_ad(alg_autodiff(alg))
+    dense = ADTypes.dense_ad(autodiff)
 
     if dense isa AutoForwardDiff
         integrator.stats.nf += 1
@@ -156,7 +158,7 @@ function jacobian(f::F, x, integrator) where {F}
     # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
     dense = gpu_safe_autodiff(dense, x)
 
-    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+    autodiff_alg = gpu_safe_autodiff(autodiff, x)
 
     if autodiff_alg isa AutoSparse
         autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
@@ -411,6 +413,42 @@ function find_cache_algorithm(target, cache, alg)
     return nothing
 end
 
+function _resize_single_jac_config(jac_config, uf, du1, u, autodiff_alg, integrator)
+    (isnothing(jac_config) || isnothing(jac_config[1])) && return jac_config
+    config = jac_config[1]
+    if config isa SparseJacobianConfig
+        if integrator.cache isa OrdinaryDiffEqCore.DefaultCache
+            # Sparsity detection can call the RHS before the caller has resized its parameters.
+            config.resize_pending = true
+        else
+            resize_sparse_jac_config!(config, autodiff_alg, uf, u, du1)
+        end
+        return jac_config
+    end
+
+    uf_unwrapped = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
+
+    # for correct FiniteDiff dirs
+    if autodiff_alg isa AutoFiniteDiff
+        ad_right = SciMLBase.@set autodiff_alg.dir = 1
+        ad_left = SciMLBase.@set autodiff_alg.dir = -1
+    else
+        ad_right = autodiff_alg
+        ad_left = autodiff_alg
+    end
+
+    return (
+        [
+            DI.prepare!_jacobian(
+                uf_unwrapped, du1, c, ad, u
+            )
+                for (ad, c) in zip(
+                    (ad_right, ad_left), jac_config
+                )
+        ]...,
+    )
+end
+
 """
     resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
 
@@ -418,43 +456,52 @@ Resize the Jacobian differentiation configuration on `cache` to match a changed 
 By default `alg` is the algorithm that owns the cache, which for a composite or default algorithm is the member using it.
 """
 function resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator, cache))
-    if !isnothing(cache.jac_config) && !isnothing(cache.jac_config[1])
-        config = cache.jac_config[1]
-        if config isa SparseJacobianConfig
-            if integrator.cache isa OrdinaryDiffEqCore.DefaultCache
-                # Sparsity detection can call the RHS before the caller has resized its parameters.
-                config.resize_pending = true
-            else
-                resize_sparse_jac_config!(config, alg_autodiff(alg), cache.uf, integrator.u, cache.du1)
-            end
-            return cache.jac_config
+    cache.jac_config = _resize_single_jac_config(
+        cache.jac_config, cache.uf, cache.du1, integrator.u, alg_autodiff(alg), integrator
+    )
+    return cache.jac_config
+end
+
+"""
+    resize_dae_jacobians!(cache, integrator, i::Int, alg = cache_algorithm(integrator, cache))
+
+Resize the separated DAE Jacobian wrappers and differentiation configurations on `cache`
+to match a changed state length `i`.
+"""
+@inline resize_dae_u_wrapper!(uf_u, u, i::Int) = resize!(uf_u.du_fixed, i)
+
+function resize_dae_jacobians!(
+        cache, integrator, i::Int, alg = cache_algorithm(integrator, cache)
+    )
+    (isdefined(cache, :dae_jacobians) && cache.dae_jacobians !== nothing) || return nothing
+    dae_jac = cache.dae_jacobians
+    dae_jac.uf_u === nothing || resize_dae_u_wrapper!(dae_jac.uf_u, integrator.u, i)
+    dae_jac.uf_du === nothing || resize!(dae_jac.uf_du.u_fixed, i)
+    if hasproperty(dae_jac, :jac_config_u) &&
+            (dae_jac.jac_config_u !== nothing || dae_jac.jac_config_du !== nothing)
+        dae_alg = hasproperty(dae_jac, :jac_alg) && dae_jac.jac_alg !== nothing ?
+            dae_jac.jac_alg : alg
+        autodiff_alg = alg_autodiff(dae_alg)
+        if autodiff_alg isa ADTypes.AutoSparse && is_sparse_csc(cache.J) &&
+                size(cache.J) == (i, i) && !sparse_jacobian_resize_pending(cache)
+            autodiff_alg = ADTypes.AutoSparse(
+                ADTypes.dense_ad(autodiff_alg);
+                sparsity_detector = ADTypes.KnownJacobianSparsityDetector(cache.J),
+                coloring_algorithm = ADTypes.coloring_algorithm(autodiff_alg),
+            )
         end
-
-        uf = cache.uf
-        uf = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
-
-        # for correct FiniteDiff dirs
-        autodiff_alg = alg_autodiff(alg)
-        if autodiff_alg isa AutoFiniteDiff
-            ad_right = SciMLBase.@set autodiff_alg.dir = 1
-            ad_left = SciMLBase.@set autodiff_alg.dir = -1
-        else
-            ad_right = autodiff_alg
-            ad_left = autodiff_alg
-        end
-
-        cache.jac_config = (
-            [
-                DI.prepare!_jacobian(
-                    uf, cache.du1, config, ad, integrator.u
-                )
-                    for (ad, config) in zip(
-                        (ad_right, ad_left), cache.jac_config
-                    )
-            ]...,
+        new_jcu = _resize_single_jac_config(
+            dae_jac.jac_config_u, dae_jac.uf_u, cache.du1, integrator.u, autodiff_alg, integrator
+        )
+        new_jcdu = _resize_single_jac_config(
+            dae_jac.jac_config_du, dae_jac.uf_du, cache.du1, integrator.u, autodiff_alg, integrator
+        )
+        cache.dae_jacobians = typeof(dae_jac)(
+            dae_jac.J_du, dae_jac.uf_u, dae_jac.uf_du, new_jcu, new_jcdu, dae_jac.jac_alg,
+            dae_jac.J_cj,
         )
     end
-    return cache.jac_config
+    return nothing
 end
 
 """
