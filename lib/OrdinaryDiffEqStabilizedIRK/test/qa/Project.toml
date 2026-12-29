@@ -1,6 +1,8 @@
 [deps]
 AllocCheck = "9b6a8646-10ed-4001-bbdc-1d2f46dfbb1a"
+ArrayInterface = "4fba245c-0d91-5ea0-9b3e-6abc04ee57a9"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+GPUArraysCore = "46192b85-c4d5-4398-a991-12ede77f4527"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"
 LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
@@ -15,7 +17,9 @@ path = "../../../OrdinaryDiffEqCore"
 
 [compat]
 AllocCheck = "0.2"
+ArrayInterface = "7.28"
 Aqua = "0.8.11"
+GPUArraysCore = "0.2"
 JET = "0.9, 0.11, 0.12"
 JLArrays = "0.3"
 LinearSolve = "5.24"
