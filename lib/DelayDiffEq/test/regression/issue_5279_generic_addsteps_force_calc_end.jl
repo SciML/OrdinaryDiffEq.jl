@@ -65,6 +65,9 @@ end
 
 struct AddstepsDispatchCache end
 struct AddstepsDispatchParams end
+struct AddstepsDispatchTag end
+
+const ADDSTEPS_TAG_CALLS = Bool[]
 
 # Specialized on the parameter type only: it shares its cache type with
 # the generic fallback below.
@@ -73,6 +76,15 @@ function OrdinaryDiffEqCore._ode_addsteps!(
         cache::AddstepsDispatchCache, always_calc_begin, allow_calc_end,
         force_calc_end
     )
+    return nothing
+end
+
+function OrdinaryDiffEqCore._ode_addsteps!(
+        k, t, uprev, u, dt, f, p::Type{AddstepsDispatchTag},
+        cache::AddstepsDispatchCache, always_calc_begin, allow_calc_end,
+        force_calc_end
+    )
+    push!(ADDSTEPS_TAG_CALLS, force_calc_end)
     return nothing
 end
 
@@ -91,5 +103,28 @@ end
     @test DelayDiffEq._force_calc_end(generic, cache) == false
     @test DelayDiffEq._force_calc_end(specialized, cache) == true
     @test DelayDiffEq._force_calc_end(specialized, cache) == true
+    @test DelayDiffEq._force_calc_end(generic, cache) == false
+end
+
+@testset "type-valued parameters retain their addsteps dispatch" begin
+    cache = AddstepsDispatchCache()
+    f = (du, u, p, t) -> nothing
+    tagged = (;
+        k = [[0.0], [0.0]], t = 0.0, uprev = [0.0], u = [0.0], dt = 0.1,
+        f = f, p = AddstepsDispatchTag, kshortsize = 2,
+    )
+    generic = (;
+        k = [[0.0], [0.0]], t = 0.0, uprev = [0.0], u = [0.0], dt = 0.1,
+        f = f, p = 1.0, kshortsize = 2,
+    )
+    empty!(ADDSTEPS_TAG_CALLS)
+    @test DelayDiffEq._force_calc_end(generic, cache) == false
+    flag = DelayDiffEq._force_calc_end(tagged, cache)
+    @test flag == true
+    OrdinaryDiffEqCore._ode_addsteps!(
+        tagged.k, tagged.t, tagged.uprev, tagged.u, tagged.dt, tagged.f,
+        tagged.p, cache, false, true, flag
+    )
+    @test ADDSTEPS_TAG_CALLS == [true]
     @test DelayDiffEq._force_calc_end(generic, cache) == false
 end

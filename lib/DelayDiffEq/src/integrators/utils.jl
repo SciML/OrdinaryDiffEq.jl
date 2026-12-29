@@ -47,21 +47,33 @@ const _GENERIC_ODE_ADDSTEPS_METHOD = which(
     OrdinaryDiffEqCore._ode_addsteps!,
     Tuple{Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any}
 )
+const _GENERIC_ODE_ADDSTEPS = Dict{DataType, Bool}()
+const _GENERIC_ODE_ADDSTEPS_LOCK = ReentrantLock()
+
+@inline _dispatch_type(::Type{T}) where {T} = Type{T}
+@inline _dispatch_type(x) = typeof(x)
 
 function _uses_generic_ode_addsteps(integrator, cache)
-    # Classify by the method selected for the complete argument tuple:
-    # a specialized method may dispatch on the parameter or function type
-    # while sharing a cache type with a generic solve.
-    selected = which(
-        OrdinaryDiffEqCore._ode_addsteps!,
-        typeof(
-            (
-                integrator.k, integrator.t, integrator.uprev, integrator.u,
-                integrator.dt, integrator.f, integrator.p, cache, false, true, true,
-            )
-        )
-    )
-    return selected === _GENERIC_ODE_ADDSTEPS_METHOD
+    signature = Tuple{
+        _dispatch_type(integrator.k), _dispatch_type(integrator.t),
+        _dispatch_type(integrator.uprev), _dispatch_type(integrator.u),
+        _dispatch_type(integrator.dt), _dispatch_type(integrator.f),
+        _dispatch_type(integrator.p), _dispatch_type(cache),
+        _dispatch_type(false), _dispatch_type(true), _dispatch_type(true),
+    }
+    lock(_GENERIC_ODE_ADDSTEPS_LOCK)
+    try
+        result = get(_GENERIC_ODE_ADDSTEPS, signature, nothing)
+        if result !== nothing
+            return result
+        end
+        result = which(OrdinaryDiffEqCore._ode_addsteps!, signature) ===
+            _GENERIC_ODE_ADDSTEPS_METHOD
+        _GENERIC_ODE_ADDSTEPS[signature] = result
+        return result
+    finally
+        unlock(_GENERIC_ODE_ADDSTEPS_LOCK)
+    end
 end
 
 # Generic Hermite addsteps owns k[2] only when the solver stores
