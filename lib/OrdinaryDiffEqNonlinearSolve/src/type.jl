@@ -139,7 +139,8 @@ end
 """
     NLNewton(;
         κ = 1 // 100, max_iter = 10, fast_convergence_cutoff = 1 // 5,
-        new_W_dt_cutoff = 1 // 5, always_new = false, check_div = true, relax = nothing
+        new_W_dt_cutoff = 1 // 5, always_new = false, check_div = true, relax = nothing,
+        nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto
     )
 
 Quasi-Newton nonlinear solver for the implicit stage equations. Uses the
@@ -156,6 +157,8 @@ possible) to solve `g(z) = 0`.
   - `always_new`: force recomputation of `W` on every solve.
   - `check_div`: enable early divergence detection.
   - `relax`: optional relaxation parameter in `[0, 1)` damping the Newton update.
+  - `nonstructural_zeros`: policy for stored zeros in sparse Newton solves. Use
+    `LinearSolve.NonstructuralZeros.None` to preserve the stored pattern.
   - `predictor`: optional callable seeding each stage solve, `predictor(uprev, p, t, dt)`
     out of place and `predictor(upred, uprev, p, t, dt)` in place, returning a guess
     for the stage value at stage time `t`. Applied to every implicit stage of any
@@ -180,13 +183,16 @@ struct NLNewton{K, C1, C2, R, P} <: AbstractNLSolverAlgorithm
     check_div::Bool
     relax::R
     predictor::P
+    nonstructural_zeros::LinearSolve.NonstructuralZeros.T
 end
+
+NLNewton(args::Vararg{Any, 8}) = NLNewton(args..., LinearSolve.NonstructuralZeros.Auto)
 
 function NLNewton(;
         κ = 1 // 100, max_iter = 10, fast_convergence_cutoff = 1 // 5,
         new_W_dt_cutoff = 1 // 5, always_new = false, check_div = true,
         relax = nothing, precondition = nothing, postcondition = nothing,
-        predictor = nothing
+        predictor = nothing, nonstructural_zeros = LinearSolve.NonstructuralZeros.Auto
     )
     reject_conditioning(NLNewton, precondition, postcondition)
     check_predictor(NLNewton, predictor)
@@ -196,7 +202,7 @@ function NLNewton(;
 
     return NLNewton(
         κ, max_iter, fast_convergence_cutoff, new_W_dt_cutoff, always_new, check_div,
-        relax, predictor
+        relax, predictor, nonstructural_zeros
     )
 end
 
@@ -654,7 +660,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -682,10 +688,13 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     J_t::tType
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
+    # `‖fu‖_∞` before the last `step!`.
+    fnorm_prev::fnormType
     # Stage-coordinate adapters around the algorithm's `precondition`/`postcondition`
     # (see `StageConditioner`). `precondition` is composed into the inner problem's
     # residual by `init` and only kept here so the resize path can re-compose it;
     # `postcondition` is additionally applied to the stage predictor in `initialize!`.
     precondition::preType
     postcondition::postType
+    needs_rebuild::Bool
 end

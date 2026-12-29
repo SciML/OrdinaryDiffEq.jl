@@ -1,7 +1,8 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
-using SciMLBase: AutoDespecialize, DAEFunction, DAEProblem, NoInit, successful_retcode
+using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
+    NonlinearProblem, NoInit, NullParameters, OverrideInit, OverrideInitData, successful_retcode
 using ForwardDiff
 import DifferentiationInterface as DI
 
@@ -43,6 +44,79 @@ end
             end
         end
     end
+end
+
+dae_rate(::NullParameters) = 1.0
+dae_rate(p::Vector) = only(p)
+
+struct SpecializedDAEResidual{Rate} end
+
+function (::SpecializedDAEResidual{Rate})(out, du, u, p, t) where {Rate}
+    out[1] = du[1] + Rate * dae_rate(p) * u[1]
+    out[2] = u[2] - u[1]
+    return nothing
+end
+
+function autospecialized_dae_integrator(::Val{Rate}, p, alg) where {Rate}
+    f = DAEFunction{true, AutoSpecialize}(SpecializedDAEResidual{Rate}())
+    prob = DAEProblem(
+        f, [-Rate * dae_rate(p), 0.0], [1.0, 1.0], (0.0, 0.1), p;
+        differential_vars = [true, false]
+    )
+    return init(prob, alg; dt = 0.001, abstol = 1.0e-8, reltol = 1.0e-8)
+end
+
+@testset "AutoSpecialize reuses DAE solver types" begin
+    for p in (NullParameters(), [0.5]),
+            Alg in (DFBDF, DABDF2, DImplicitEuler, DNordsieckBDF)
+        alg = Alg()
+        integrators = map((Val(1), Val(2))) do rate
+            autospecialized_dae_integrator(rate, p, alg)
+        end
+        a, b = integrators
+        @test typeof(a.sol.prob) === typeof(b.sol.prob)
+        @test typeof(a) === typeof(b)
+        @test typeof(a.cache) === typeof(b.cache)
+        sols = map(solve!, integrators)
+        @test typeof(sols[1]) === typeof(sols[2])
+        for (rate, sol) in enumerate(sols)
+            @test successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-0.1 * rate * dae_rate(p)), 2) rtol = 1.0e-3
+        end
+    end
+end
+
+@testset "Wrapped DAE residual with inconsistent initial conditions" begin
+    function residual!(out, du, u, p, t)
+        out[1] = du[1] + u[1]
+        out[2] = u[2] - u[1]
+        out[3] = u[3] - 2u[1]
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], (0.0, 0.1);
+        differential_vars = [true, false, false]
+    )
+    dtmax = 0.1
+    for initializealg in (BrownFullBasicInit(), ShampineCollocationInit()),
+            autodiff in (afd_cs3, AutoFiniteDiff())
+        sol = solve(prob, DFBDF(; autodiff); initializealg, dtmax, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        # Collocation solves (u - u0) / dt + u = 0 at dtmax / 10.
+        x0 = initializealg isa ShampineCollocationInit ? inv(1 + dtmax / 10) : 1.0
+        exact_start = x0 .* [1.0, 1.0, 2.0]
+        @test sol.u[1] ≈ exact_start
+        @test sol.u[end] ≈ exp(-0.1) .* exact_start rtol = 1.0e-6
+    end
+
+    initprob = NonlinearProblem((y, p) -> y .- [1.0, 1.0, 2.0], zeros(3))
+    initialization_data = OverrideInitData(initprob, nothing, nl_sol -> nl_sol.u, nothing)
+    dae = DAEFunction{true, AutoSpecialize}(residual!; initialization_data)
+    override_prob = DAEProblem(dae, prob.du0, prob.u0, prob.tspan)
+    sol = solve(override_prob, DFBDF(); initializealg = OverrideInit())
+    @test successful_retcode(sol)
+    @test sol.u[1] ≈ [1.0, 1.0, 2.0]
+    @test sol.u[end] ≈ exp(-0.1) .* [1.0, 1.0, 2.0] rtol = 1.0e-3
 end
 
 function f(out, du, u, p, t)

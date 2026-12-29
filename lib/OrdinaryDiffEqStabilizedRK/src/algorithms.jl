@@ -12,14 +12,16 @@
         `(integrator) -> integrator.eigen_est = upper_bound`,
         where `upper_bound` is an estimated upper bound on the spectral radius of the Jacobian matrix.
         If `eigen_est` is not provided, `upper_bound` will be estimated using the power iteration.
-    - `eigen_est_interval`: with the internal power-iteration estimator, only recompute
-        the spectral radius estimate every `eigen_est_interval` accepted steps. It is always
-        recomputed on the first step, after step rejections, and at discontinuities, so a
-        stale estimate that under-resolves the stability region self-corrects through a
-        rejection. The default of 25 matches the classical RKC/ROCK Fortran codes and is a
-        good choice for parabolic problems whose spectral radius varies slowly; set it to 1
-        to recompute every step (more robust when the dominant eigenvalue changes rapidly,
-        at the cost of a few extra function evaluations per step).
+    - `eigen_est_interval`: with the internal power-iteration estimator, recompute
+        the spectral radius estimate every `eigen_est_interval` accepted steps. It is also
+        recomputed on the first step, after step rejections, and at discontinuities.
+        If a trial step is more than twice as large as the step at the last estimate,
+        an extra check can raise the estimate without delaying the next scheduled
+        refresh. The default interval is 25.
+        Use 1 to recompute the estimate at every step when stiffness changes rapidly.
+        With a fixed or decreasing step size, estimate reuse can miss growth in the
+        spectral radius until the interval expires. Choose a step size that also
+        resolves changes in stiffness within the step.
     """,
     """
     min_stages = 0,
@@ -417,3 +419,16 @@ OrdinaryDiffEqCore.has_stage_limiter(
         RKL1, RKL2, RKG1, RKG2,
     },
 ) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:ROCK2}) = SciMLBase.ODEAlgSpec(
+        id = :rock2,
+        name = "ROCK2",
+        families = (:stabilized_rk,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+end

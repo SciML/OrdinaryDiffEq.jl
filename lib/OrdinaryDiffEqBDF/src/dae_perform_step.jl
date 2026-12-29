@@ -108,7 +108,16 @@ end
     end
 end
 
+@inline function dabdf2_previous_dt!(integrator, cache)
+    # Zero marks missing history across retries, including after a discontinuity.
+    if integrator.success_iter == 0 || integrator.derivative_discontinuity
+        cache.dtₙ₋₁ = zero(cache.dtₙ₋₁)
+    end
+    return cache.dtₙ₋₁
+end
+
 function initialize!(integrator, cache::DABDF2ConstantCache)
+    cache.dtₙ₋₁ = zero(cache.dtₙ₋₁)
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.k[1] = integrator.du
@@ -116,33 +125,24 @@ function initialize!(integrator, cache::DABDF2ConstantCache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2ConstantCache, repeat_step = false)
-    (; t, f, p) = integrator
-    (; dtₙ₋₁, nlsolver) = cache
+    (; t, duprev, k) = integrator
+    (; nlsolver) = cache
     dtₙ, uₙ, uₙ₋₁, uₙ₋₂ = integrator.dt, integrator.u, integrator.uprev, integrator.uprev2
 
-    if integrator.iter == 1 && !integrator.derivative_discontinuity
-        cache.dtₙ₋₁ = dtₙ
-        perform_step!(integrator, cache.eulercache, repeat_step)
-        integrator.fsalfirst = @.. broadcast = false (integrator.u - integrator.uprev) / dtₙ
-        # DImplicitEuler is not FSAL and leaves integrator.fsallast stale, but DABDF2 is
-        # FSAL: the next step copies fsallast into fsalfirst. Seed fsallast with the
-        # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
-        integrator.fsallast = integrator.fsalfirst
-        cache.fsalfirstprev = integrator.fsalfirst
-        return
-    end
-
-    # precalculations
-    ρ = dtₙ / dtₙ₋₁
-    c1 = ρ^2 / (1 + 2ρ)
-
-    nlsolver.γ = (1 + ρ) / (1 + 2ρ)
+    dtₙ₋₁ = dabdf2_previous_dt!(integrator, cache)
+    startup = iszero(dtₙ₋₁)
+    ρ = startup ? zero(dtₙ / oneunit(dtₙ)) : dtₙ / dtₙ₋₁
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
-
     nlsolver.z = zero(uₙ)
-
-    nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
+    if startup
+        nlsolver.γ = 1
+        nlsolver.tmp = zero(uₙ)
+    else
+        c1 = ρ^2 / (1 + 2ρ)
+        nlsolver.γ = (1 + ρ) / (1 + 2ρ)
+        nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
+    end
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
 
@@ -153,9 +153,14 @@ end
     integrator.fsallast = du
 
     if integrator.opts.adaptive
-        tmp = integrator.fsallast - (1 + dtₙ / dtₙ₋₁) * integrator.fsalfirst +
-            (dtₙ / dtₙ₋₁) * cache.fsalfirstprev
-        est = (dtₙ₋₁ + dtₙ) / 6 * tmp
+        est = if startup
+            (dtₙ / 2) * (du - duprev)
+        else
+            tmp = du - (1 + ρ) * integrator.fsalfirst + ρ * cache.fsalfirstprev
+            # On smooth steps, the BDF2 derivative defect is approximately -tmp/3.
+            # The factor γ*dtₙ converts it to a state error and vanishes on retry as dtₙ → 0.
+            (dtₙ * nlsolver.γ / 3) * tmp
+        end
         atmp = calculate_residuals(
             est, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -163,25 +168,25 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
-    end
-
     integrator.u = uₙ
 
     if integrator.opts.calck
-        integrator.k[2] = integrator.k[1]
-        integrator.k[1] = integrator.du
+        k[1] = duprev
+        k[2] = du
     end
     return
 end
 
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::DABDF2ConstantCache)
+    cache.fsalfirstprev = integrator.duprev
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
+end
+
 function initialize!(integrator, cache::DABDF2Cache)
+    cache.dtₙ₋₁ = zero(cache.dtₙ₋₁)
     integrator.kshortsize = 2
-    (; k₁, k₂) = cache.eulercache
+    (; k₁, k₂) = cache
     resize!(integrator.k, integrator.kshortsize)
     integrator.k .= [k₁, k₂]
     integrator.k[1] .= integrator.du
@@ -189,31 +194,24 @@ function initialize!(integrator, cache::DABDF2Cache)
 end
 
 @muladd function perform_step!(integrator, cache::DABDF2Cache, repeat_step = false)
-    (; t, dt, du, f, p) = integrator
-    (; atmp, dtₙ₋₁, nlsolver) = cache
+    (; t, dt, du, duprev, k) = integrator
+    (; atmp, nlsolver) = cache
     (; z, tmp) = nlsolver
-    uₙ, uₙ₋₁, uₙ₋₂, dtₙ = integrator.u, integrator.uprev, integrator.uprev2, integrator.dt
+    uₙ, uₙ₋₁, uₙ₋₂ = integrator.u, integrator.uprev, integrator.uprev2
 
-    if integrator.iter == 1 && !integrator.derivative_discontinuity
-        cache.dtₙ₋₁ = dtₙ
-        perform_step!(integrator, cache.eulercache, repeat_step)
-        @.. broadcast = false integrator.fsalfirst = (uₙ - uₙ₋₁) / dt
-        # DImplicitEuler is not FSAL and leaves integrator.fsallast stale, but DABDF2 is
-        # FSAL: the next step copies fsallast into fsalfirst. Seed fsallast with the
-        # startup derivative so the first BDF2 error estimate sees a valid duₙ₋₁.
-        @.. broadcast = false integrator.fsallast = integrator.fsalfirst
-        cache.fsalfirstprev .= integrator.fsalfirst
-        return
-    end
-
-    # precalculations
-    ρ = dtₙ / dtₙ₋₁
-    c1 = ρ^2 / (1 + 2ρ)
-
-    nlsolver.γ = (1 + ρ) / (1 + 2ρ)
+    dtₙ₋₁ = dabdf2_previous_dt!(integrator, cache)
+    startup = iszero(dtₙ₋₁)
+    ρ = startup ? zero(dt / oneunit(dt)) : dt / dtₙ₋₁
     nlsolver.α = Int64(1) // 1
     nlsolver.method = COEFFICIENT_MULTISTEP
-    @.. broadcast = false nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
+    if startup
+        nlsolver.γ = 1
+        @. nlsolver.tmp = false
+    else
+        c1 = ρ^2 / (1 + 2ρ)
+        nlsolver.γ = (1 + ρ) / (1 + 2ρ)
+        @.. broadcast = false nlsolver.tmp = -c1 * uₙ₋₁ + c1 * uₙ₋₂
+    end
     nlsolver.z .= zero(eltype(z))
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
@@ -222,16 +220,20 @@ end
     @.. broadcast = false du = (nlsolver.α * z + nlsolver.tmp) * inv(nlsolver.γ * dt)
 
     @.. broadcast = false integrator.fsallast = du
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    startup || OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     if integrator.opts.adaptive
-        btilde0 = (dtₙ₋₁ + dtₙ) * Int64(1) // 6
-        btilde1 = 1 + ρ
-        btilde2 = ρ
-        @.. broadcast = false tmp = btilde0 *
-            (
-            integrator.fsallast - btilde1 * integrator.fsalfirst +
-                btilde2 * cache.fsalfirstprev
-        )
+        if startup
+            @.. broadcast = false tmp = (dt / 2) * (du - duprev)
+        else
+            btilde0 = dt * nlsolver.γ / 3
+            btilde1 = 1 + ρ
+            btilde2 = ρ
+            @.. broadcast = false tmp = btilde0 *
+                (
+                integrator.fsallast - btilde1 * integrator.fsalfirst +
+                    btilde2 * cache.fsalfirstprev
+            )
+        end
         calculate_residuals!(
             atmp, tmp, uₙ₋₁, uₙ, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -239,13 +241,17 @@ end
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
-    ################################### Finalize
-
-    if OrdinaryDiffEqCore.get_EEst(integrator) < one(OrdinaryDiffEqCore.get_EEst(integrator))
-        @.. broadcast = false cache.fsalfirstprev = integrator.fsalfirst
-        cache.dtₙ₋₁ = dtₙ
+    if integrator.opts.calck
+        @.. broadcast = false k[1] = duprev
+        @.. broadcast = false k[2] = du
     end
     return
+end
+
+function OrdinaryDiffEqCore.commit_step!(integrator, cache::DABDF2Cache)
+    @.. broadcast = false cache.fsalfirstprev = integrator.duprev
+    cache.dtₙ₋₁ = integrator.dt
+    return nothing
 end
 
 function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {max_order}
