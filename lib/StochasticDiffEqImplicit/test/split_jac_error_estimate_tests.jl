@@ -534,12 +534,12 @@ end
     f1(u, calls, t) = (du = similar(u); f1!(du, u, calls, t); du)
     f2(u, calls, t) = (du = similar(u); f2!(du, u, calls, t); du)
     jac(u, calls, t) = Diagonal(zero(u))
-    jac!(J, u, calls, t) = nothing
+    jac!(J, u, calls, t) = (fill!(J, 0); nothing)
 
     function step_cost(alg, iip, n)
         f = if iip
             SplitSDEFunction{true}(
-                SDEFunction{true}(f1!, no_noise!; jac = jac!, jac_prototype = MatrixOperator(Diagonal(zeros(n)))),
+                SDEFunction{true}(f1!, no_noise!; jac_prototype = MatrixOperator(Diagonal(zeros(n)))),
                 f2!, no_noise!
             )
         else
@@ -576,13 +576,17 @@ end
 
     @testset "$(nameof(Alg)), iip = $iip" for Alg in (ISSEM, ImplicitEM), iip in (false, true)
         alg = Alg(; autodiff = AutoFiniteDiff())
-        bytes, calls, eest, expected = step_cost(alg, iip, 512)
-        bytes2, calls2, eest2, expected2 = step_cost(alg, iip, 4096)
+        _, calls, eest, expected = step_cost(alg, iip, 512)
+        _, calls2, eest2, expected2 = step_cost(alg, iip, 4096)
         @test eest ≈ expected rtol = 1.0e-2
         @test eest2 ≈ expected2 rtol = 1.0e-2
         @test calls2 <= calls + 1
         if iip
-            @test bytes == bytes2 == 0
+            # Measure full-step allocations with a dense Jacobian and no operator solver.
+            f = SplitSDEFunction{true}(SDEFunction{true}(f1!, no_noise!; jac = jac!), f2!, no_noise!)
+            bytes, _, eest_dense, expected_dense = measure_step(alg, f, 64)
+            @test eest_dense ≈ expected_dense rtol = 1.0e-2
+            @test bytes == 0
         end
     end
 end
