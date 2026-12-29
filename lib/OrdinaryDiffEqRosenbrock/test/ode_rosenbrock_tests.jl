@@ -741,6 +741,29 @@ end
     end
 end
 
+@testset "Vector reltol in mutable Rosenbrock caches" begin
+    trajectory(t) = 1 + sin(8t) / 128
+    function f!(du, u, p, t)
+        g = trajectory(t)
+        dg = cos(8t) / 16
+        du[1] = dg + 4 * (g - u[1])
+        du[2] = -dg + 4 * (-g - u[2])
+        return nothing
+    end
+
+    prob = ODEProblem(f!, [1.0, -1.0], (0.0, 1.0))
+    a = 1 / 1024
+    ode_reltol = [a, a / 2]
+    for alg in (Rosenbrock23(), Rodas5P(linsolve = KrylovJL_GMRES()))
+        integ = init(prob, alg; abstol = a, reltol = ode_reltol, dt = 1 / 8)
+        solve!(integ)
+        @test SciMLBase.successful_retcode(integ.sol)
+        @test integ.opts.reltol == ode_reltol
+        @test integ.cache.linsolve.reltol == minimum(ode_reltol)
+        @test norm(integ.sol.u[end] - [trajectory(1.0), -trajectory(1.0)], Inf) < 2a
+    end
+end
+
 # Every stage of a Rosenbrock step performs one linear solve, so `nsolve` must
 # agree between the out-of-place and in-place implementations.
 @testset "nsolve matches between OOP and IIP" begin
