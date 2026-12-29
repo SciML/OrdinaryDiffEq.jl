@@ -151,6 +151,17 @@ end
     @test sol3.retcode == ReturnCode.Success
 end
 
+@testset "Finalizing a composite step does not allocate" begin
+    finalize_bytes(integ) = @allocated OrdinaryDiffEqCore.finalize_step!(integ, integ.cache, true)
+    for alg in (AutoTsit5(Rosenbrock23()), CompositeAlgorithm((Tsit5(), Vern7(), BS3()), _ -> 3)),
+            prob in (prob_ode_linear, prob_ode_2Dlinear)
+
+        integ = init(prob, alg)
+        finalize_bytes(integ)
+        @test finalize_bytes(integ) == 0
+    end
+end
+
 @testset "QNDF inside a CompositeAlgorithm (#4953)" begin
     f(u, p, t) = -1000 .* (u .- 0.5)
     f!(du, u, p, t) = (du .= -1000 .* (u .- 0.5); nothing)
