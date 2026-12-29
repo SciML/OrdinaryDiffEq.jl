@@ -29,6 +29,26 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test successful_retcode(sol)
     end
 
+    @time @safetestset "Adaptive split-step with matrix-free linsolve (OrdinaryDiffEq.jl#5464)" begin
+        using StochasticDiffEqImplicit
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using LinearSolve: KrylovJL_GMRES
+        using ADTypes: AutoForwardDiff, AutoFiniteDiff
+        using Test
+
+        f(du, u, p, t) = (du .= -u; nothing)
+        g(du, u, p, t) = (du .= 0; nothing)
+        prob = SDEProblem(f, g, ones(2), (0.0, 1.0))
+
+        for Alg in (ISSEM, ISSEulerHeun), autodiff in (AutoForwardDiff(), AutoFiniteDiff())
+            dense = solve(prob, Alg(; autodiff))
+            krylov = solve(prob, Alg(; autodiff, linsolve = KrylovJL_GMRES()))
+            @test successful_retcode(dense)
+            @test successful_retcode(krylov)
+            @test krylov.u[end] ≈ dense.u[end] rtol = 1.0e-2
+        end
+    end
+
     @time @safetestset "Non-diagonal noise, out-of-place, fixed step (OrdinaryDiffEq.jl#3172)" begin
         using StochasticDiffEqImplicit
         using SciMLBase: SDEProblem, solve, successful_retcode
