@@ -56,6 +56,7 @@ end
         @test integrator.t - old_t ≈ next_dt
         action = mul!(zeros(2), OrdinaryDiffEqCore.get_W(nlsolver), ones(2))
         active_scale = -inv(action[1] + 2)
+        @test active_scale ≈ γ * next_dt
         @test OrdinaryDiffEqCore.get_W_γdt(nlsolver) ≈ active_scale
         new_u = integrator.u[1]
         defect = next_dt * (0.5 - γ) * (-2) * (new_u - old_u)

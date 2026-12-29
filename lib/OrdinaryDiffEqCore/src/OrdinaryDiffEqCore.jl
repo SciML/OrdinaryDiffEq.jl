@@ -210,7 +210,8 @@ function get_W end
 
 Return the scale of [`get_W(nlsolver)`](@ref get_W) for an `NLNewton` solver:
 `γΔt` for a DIRK stage, `γΔt/α` for a coefficient-multistep ODE method, or
-`α/(γΔt)` for a residual DAE. Reusing `W` retains its scale.
+`α/(γΔt)` for a residual DAE. The scale follows the active operator shift or
+the shift used to form a reused factorization.
 """
 function get_W_γdt end
 """

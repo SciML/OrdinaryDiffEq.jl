@@ -1038,8 +1038,11 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
     elseif W isa WOperator
         if isnewton(nlsolver)
-            # NLNewton refreshes u/p/t separately from the stored shift.
-            (new_W || isdae) && update_coefficients!(W; gamma = dtgamma)
+            # Live solvers read the shift from W even when the Jacobian is reused.
+            linsolve = alg.linsolve
+            live_W = linsolve === nothing || linsolve isa LinearSolve.LHLFactorization ||
+                !LinearSolve.needs_concrete_A(linsolve)
+            (new_W || isdae || live_W) && update_coefficients!(W; gamma = dtgamma)
         else
             update_coefficients!(W, uprev, p, t; gamma = dtgamma)
         end
