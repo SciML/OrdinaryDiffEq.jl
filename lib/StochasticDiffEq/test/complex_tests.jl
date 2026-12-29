@@ -1,9 +1,10 @@
+using ADTypes
 using StochasticDiffEq, OrdinaryDiffEqDifferentiation, Test
 
 tspan = (0.0, 1.0)
 explicit = [SRIW1(), SRIW2(), SOSRI(), SOSRI2(), SRA2(), SRA3(), SOSRA(), SOSRA2()]
 implicit_autodiff = [SKenCarp(), ImplicitEulerHeun()]
-implicit_noautodiff = [SKenCarp(autodiff = false), ImplicitEulerHeun(autodiff = false)]
+implicit_noautodiff = [SKenCarp(autodiff = AutoFiniteDiff()), ImplicitEulerHeun(autodiff = AutoFiniteDiff())]
 
 @testset "Out-of-place methods" begin
     u0 = 1.0 + 1.0im
@@ -34,6 +35,12 @@ end
 
     for alg in Iterators.flatten((explicit, implicit_noautodiff))
         sol = solve(prob, alg)
+        @test eltype(sol.u[end]) == ComplexF64
+    end
+
+    for alg in (ImplicitEM(autodiff = AutoFiniteDiff()), ISSEM(autodiff = AutoFiniteDiff()))
+        sol = solve(prob, alg; adaptive = false, dt = 0.01)
+        @test eltype(sol.t) == Float64
         @test eltype(sol.u[end]) == ComplexF64
     end
 

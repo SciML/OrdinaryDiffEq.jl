@@ -4,9 +4,28 @@
     "Explicit Runge-Kutta Method.",
     """E. Hairer, S.P. Norsett, G. Wanner, (1993) Solving Ordinary Differential Equations I.
     Nonstiff Problems. 2nd Edition. Springer Series in Computational Mathematics,
-    Springer-Verlag.""", "", ""
+    Springer-Verlag.""",
+    """
+    - `stage_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`
+    - `thread`: For in-place problems on supported CPU arrays, `thread = FastBroadcast.Threaded()` enables parallel state updates. Add FastBroadcast and OhMyThreads (Polyester for FastBroadcast 1) to the active project, load both, and start Julia with multiple threads. Zero-dimensional arrays use serial updates. The default is `FastBroadcast.Serial()`.
+    """,
+    """
+    stage_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    step_limiter! = OrdinaryDiffEq.trivial_limiter!,
+    thread = Serial(),
+    """
 )
-struct Euler <: OrdinaryDiffEqAlgorithm end
+Base.@kwdef struct Euler{StageLimiter, StepLimiter} <: OrdinaryDiffEqAlgorithm
+    stage_limiter!::StageLimiter = trivial_limiter!
+    step_limiter!::StepLimiter = trivial_limiter!
+    thread::Union{Serial, Threaded} = Serial()
+end
+
+Euler(stage_limiter!, step_limiter!) = Euler(stage_limiter!, step_limiter!, Serial())
+function Euler{S, L}(stage_limiter!, step_limiter!) where {S, L}
+    return Euler{S, L}(stage_limiter!, step_limiter!, Serial())
+end
 
 @doc generic_solver_docstring(
     "1st order fully explicit method for testing split accuracy",
@@ -14,8 +33,7 @@ struct Euler <: OrdinaryDiffEqAlgorithm end
     "Split Method.",
     "", "", ""
 )
-struct SplitEuler <:
-    OrdinaryDiffEqExponentialAlgorithm{0, false, Val{:forward}, Val{true}, nothing} end
+struct SplitEuler <: OrdinaryDiffEqExponentialAlgorithm end
 
 @doc explicit_rk_docstring(
     "The second order Heun's method. Uses embedded Euler method for adaptivity.",
@@ -28,11 +46,7 @@ Base.@kwdef struct Heun{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Heun(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Heun(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -46,11 +60,7 @@ Base.@kwdef struct Ralston{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Ralston(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Ralston(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -64,11 +74,7 @@ Base.@kwdef struct Midpoint{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Midpoint(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Midpoint(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -88,11 +94,7 @@ end
 Base.@kwdef struct RK4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RK4(stage_limiter!, step_limiter! = trivial_limiter!)
-    return RK4(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -112,11 +114,7 @@ end
 Base.@kwdef struct BS3{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function BS3(stage_limiter!, step_limiter! = trivial_limiter!)
-    return BS3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -137,11 +135,7 @@ Base.@kwdef struct OwrenZen3{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen3(stage_limiter!, step_limiter! = trivial_limiter!)
-    return OwrenZen3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -162,11 +156,7 @@ Base.@kwdef struct OwrenZen4{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen4(stage_limiter!, step_limiter! = trivial_limiter!)
-    return OwrenZen4(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -187,11 +177,7 @@ Base.@kwdef struct OwrenZen5{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function OwrenZen5(stage_limiter!, step_limiter! = trivial_limiter!)
-    return OwrenZen5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -208,21 +194,13 @@ end
     publisher={Elsevier}
     }",
     extra_keyword_description = """- `lazy`: determines if the lazy interpolant is used.""",
-    extra_keyword_default = "lazy = true"
+    extra_keyword_default = "lazy = Val{true}()"
 )
 Base.@kwdef struct BS5{StageLimiter, StepLimiter, Thread, L} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
     lazy::L = Val{true}()
-end
-# Convert Bool lazy to Val for backwards compatibility
-function BS5(stage_limiter!::StageLimiter, step_limiter!::StepLimiter, thread::Thread, lazy::Bool) where {StageLimiter, StepLimiter, Thread}
-    return BS5{StageLimiter, StepLimiter, Thread, Val{lazy}}(stage_limiter!, step_limiter!, thread, Val{lazy}())
-end
-# for backwards compatibility
-function BS5(stage_limiter!, step_limiter! = trivial_limiter!; lazy = true)
-    return BS5(stage_limiter!, step_limiter!, False(), lazy)
 end
 
 @doc explicit_rk_docstring(
@@ -242,13 +220,32 @@ end
 Base.@kwdef struct DP5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function DP5(stage_limiter!, step_limiter! = trivial_limiter!)
-    return DP5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
+"""
+    AutoDP5(alg; kwargs...)
+
+Construct an automatic solver switch that starts with `DP5()` and changes to
+`alg` when the problem becomes stiff.
+
+# Arguments
+
+- `alg`: Stiff solver algorithm to use after the switch.
+
+# Keywords
+
+- `kwargs...`: Forwarded to [`AutoAlgSwitch`](@ref), including its switching
+  criterion and stiffness-detection options.
+
+# Examples
+
+```julia
+sol = solve(prob, AutoDP5(Rodas5P()))
+```
+
+See [`AutoAlgSwitch`](@ref) for the switching options accepted through `kwargs`.
+"""
 AutoDP5(alg; kwargs...) = AutoAlgSwitch(DP5(), alg; kwargs...)
 
 @doc explicit_rk_docstring(
@@ -270,12 +267,8 @@ AutoDP5(alg; kwargs...) = AutoAlgSwitch(DP5(), alg; kwargs...)
 Base.@kwdef struct Anas5{StageLimiter, StepLimiter, Thread, T} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
     w::T = 1
-end
-# for backwards compatibility
-function Anas5(stage_limiter!, step_limiter! = trivial_limiter!; w = 1)
-    return Anas5(stage_limiter!, step_limiter!, False(), w)
 end
 
 @doc explicit_rk_docstring(
@@ -287,11 +280,7 @@ end
 Base.@kwdef struct RKO65{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RKO65(stage_limiter!, step_limiter! = trivial_limiter!)
-    return RKO65(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -313,14 +302,10 @@ Base.@kwdef struct FRK65{StageLimiter, StepLimiter, Thread, T} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
     omega::T = 0.0
 end
 
-# for backwards compatibility
-function FRK65(stage_limiter!, step_limiter! = trivial_limiter!; omega = 0.0)
-    return FRK65(stage_limiter!, step_limiter!, False(), omega)
-end
 
 @doc explicit_rk_docstring(
     """Method designed to have good stability properties
@@ -341,11 +326,7 @@ end
 Base.@kwdef struct RKM{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function RKM(stage_limiter!, step_limiter! = trivial_limiter!)
-    return RKM(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -364,10 +345,7 @@ end
 Base.@kwdef struct Ralston4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-function Ralston4(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Ralston4(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -377,11 +355,7 @@ end
 Base.@kwdef struct MSRK5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function MSRK5(stage_limiter!, step_limiter! = trivial_limiter!)
-    return MSRK5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -391,11 +365,7 @@ end
 Base.@kwdef struct MSRK6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function MSRK6(stage_limiter!, step_limiter! = trivial_limiter!)
-    return MSRK6(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -421,7 +391,7 @@ end
 Base.@kwdef struct PSRK4p7q6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -441,7 +411,7 @@ end
 Base.@kwdef struct PSRK3p5q4{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -461,7 +431,7 @@ end
 Base.@kwdef struct PSRK3p6q5{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -479,11 +449,7 @@ Base.@kwdef struct Stepanov5{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Stepanov5(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Stepanov5(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -502,11 +468,7 @@ Base.@kwdef struct SIR54{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function SIR54(stage_limiter!, step_limiter! = trivial_limiter!)
-    return SIR54(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -530,11 +492,7 @@ Base.@kwdef struct Alshina2{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Alshina2(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Alshina2(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -558,11 +516,7 @@ Base.@kwdef struct Alshina3{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
-end
-# for backwards compatibility
-function Alshina3(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Alshina3(stage_limiter!, step_limiter!, False())
+    thread::Thread = Serial()
 end
 
 @doc explicit_rk_docstring(
@@ -585,9 +539,84 @@ end
 Base.@kwdef struct Alshina6{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
-# for backwards compatibility
-function Alshina6(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Alshina6(stage_limiter!, step_limiter!, False())
+
+OrdinaryDiffEqCore.has_stage_limiter(
+    ::Union{
+        Alshina2, Alshina3, Alshina6, Anas5, BS3, BS5, DP5, Euler, FRK65, Heun,
+        MSRK5, MSRK6, Midpoint, OwrenZen3, OwrenZen4, OwrenZen5, PSRK3p5q4, PSRK3p6q5,
+        PSRK4p7q6, RK4, RKM, RKO65, Ralston, Ralston4, SIR54, Stepanov5,
+    },
+) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:BS5}) = SciMLBase.ODEAlgSpec(
+        id = :bs5,
+        name = "BS5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:DP5}) = SciMLBase.ODEAlgSpec(
+        id = :dp5,
+        name = "DP5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        dense = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:BS3}) = SciMLBase.ODEAlgSpec(
+        id = :bs3,
+        name = "BS3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:RK4}) = SciMLBase.ODEAlgSpec(
+        id = :rk4,
+        name = "RK4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen3}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen3,
+        name = "OwrenZen3",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen4}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen4,
+        name = "OwrenZen4",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:OwrenZen5}) = SciMLBase.ODEAlgSpec(
+        id = :owrenzen5,
+        name = "OwrenZen5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :comprehensive,
+        dense = true,
+        mass_matrix = false,
+    )
 end

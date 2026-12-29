@@ -1,4 +1,4 @@
-using OrdinaryDiffEq
+using OrdinaryDiffEq, SciMLBase
 # https://github.com/SciML/DiffEqBase.jl/issues/1231
 @testset "Successive different callbacks in same integration step" begin
     cb = ContinuousCallback(
@@ -9,7 +9,12 @@ using OrdinaryDiffEq
 
     vcb = VectorContinuousCallback(
         (out, u, t, integrator) -> out .= (t - 1.0e-8, t - 2.0e-8, t - 2.0e-7),
-        (integrator, event_index) -> push!(record, event_index),
+        (integrator, events) -> begin
+            for (idx, dir) in enumerate(events)
+                iszero(dir) && continue
+                push!(record, idx)
+            end
+        end,
         3;
         abstol = 0.0
     )
@@ -37,8 +42,8 @@ using OrdinaryDiffEq
         du[1] = -3sin(3t)
         du[2] = -sin(t)
     end
-    affect1 = (integ,) -> push!(record, 1)
-    affect2 = (integ,) -> push!(record, 2)
+    affect1 = (integ) -> push!(record, 1)
+    affect2 = (integ) -> push!(record, 2)
     cb1 = ContinuousCallback((u, i, integ) -> u[2], affect1, affect1; rootfind = SciMLBase.LeftRootFind, abstol = 0.0)
     cb2 = ContinuousCallback((u, i, integ) -> u[1], affect2, affect2; rootfind = SciMLBase.RightRootFind, abstol = 0.0)
 
@@ -53,9 +58,26 @@ using OrdinaryDiffEq
     @test record == [2, 2, 1, 2, 2, 1, 2, 2]
 end
 
+@testset "Discontinuity detection is opt-in" begin
+    prob = ODEProblem((u, p, t) -> u, 1.0, (0.0, 2.0))
+
+    function solve_with_callback(maybe_discontinuity)
+        callback = ContinuousCallback(
+            (u, t, integrator) -> t - 0.5,
+            integrator -> nothing;
+            maybe_discontinuity
+        )
+        return solve(prob, Tsit5(); callback)
+    end
+
+    sol_default = solve_with_callback(false)
+    sol_discontinuity_candidate = solve_with_callback(true)
+    @test sol_default.t == sol_discontinuity_candidate.t
+end
+
 @testset "Successive same event detection" begin
-    @testset for affect_integrator in [false, true]
-        @testset for tdir in [1, -1]
+    @testset "affect_integrator: affect_integrator" for affect_integrator in [false, true]
+        @testset "tdir: $tdir" for tdir in [1, -1]
             poly(t) = (t - 0.1) * (t - 0.4) * (t - 0.8)
             function affect!(integrator, index = 1)
                 push!(record, tdir * integrator.t)
@@ -75,7 +97,7 @@ end
 
             cb = ContinuousCallback(
                 (u, t, integrator) -> poly(tdir * t),
-                affect!; abstol = abstol
+                affect!; abstol
             )
 
             record = []
@@ -84,7 +106,7 @@ end
 
             vcb = VectorContinuousCallback(
                 (out, u, t, integrator) -> out .= (poly(tdir * t), poly(tdir * t - 0.1)),
-                affect!, 2; abstol = abstol
+                affect!, 2; abstol
             )
 
             record = []
@@ -95,7 +117,7 @@ end
 
             cb = ContinuousCallback(
                 (u, t, integrator) -> poly(t^2),
-                affect!; abstol = abstol
+                affect!; abstol
             )
 
             record = []
@@ -104,7 +126,7 @@ end
 
             vcb = VectorContinuousCallback(
                 (out, u, t, integrator) -> out .= (poly(t^2), poly(t^2 - 0.1)),
-                affect!, 2; abstol = abstol
+                affect!, 2; abstol
             )
 
             record = []

@@ -1,4 +1,5 @@
-using OrdinaryDiffEq, CUDA, Test
+using OrdinaryDiffEq, SciMLBase, CUDA, Test
+using OrdinaryDiffEqLowStorageRK: ORK256, CarpenterKennedy2N54, SHLDDRK64, DGLDDRK73_C
 CUDA.allowscalar(false)
 N = 256
 # Define the initial condition as normal arrays
@@ -8,7 +9,8 @@ gu0 = CuArray(Float32.(u0))
 
 # Define the discretized PDE as an ODE function
 function f(du, u, p, t)
-    return @. du = u
+    @. du = u
+    return
 end
 prob = ODEProblem{true, SciMLBase.FullSpecialize}(f, u0, (0.0f0, 10.0f0))
 prob2 = ODEProblem{true, SciMLBase.FullSpecialize}(f, gu0, (0.0f0, 10.0f0))

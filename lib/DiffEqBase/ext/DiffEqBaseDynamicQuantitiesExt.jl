@@ -1,14 +1,16 @@
 module DiffEqBaseDynamicQuantitiesExt
 
-using DiffEqBase
-using DynamicQuantities
-using LinearAlgebra
+import DiffEqBase
+import DynamicQuantities: UnionAbstractQuantity, ustrip
+import LinearAlgebra: LinearAlgebra, lu
 import DiffEqBase: default_factorize
 
 @inline DiffEqBase.ODE_DEFAULT_NORM(u::UnionAbstractQuantity, t) = abs(ustrip(u))
 @inline function DiffEqBase.UNITLESS_ABS2(x::UnionAbstractQuantity)
     return real(abs2(ustrip(x)))
 end
+
+DiffEqBase.stripunits(x::UnionAbstractQuantity) = ustrip(x)
 
 DiffEqBase._rate_prototype(u, t::UnionAbstractQuantity, onet) = u / oneunit(t)
 DiffEqBase.timedepentdtmin(t::UnionAbstractQuantity, dtmin) =

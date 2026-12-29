@@ -2,13 +2,16 @@ name: Benchmark this PR
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, v7]
     paths-ignore: ['docs/**']
 
 permissions:
   pull-requests: write
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   benchmark:
     runs-on: ubuntu-latest
@@ -21,12 +24,6 @@ jobs:
       # Force consistent Julia depot path for self-hosted runners
       JULIA_DEPOT_PATH: ~/.julia
     steps:
-      # Clean stale AirspeedVelocity installation to avoid path issues
-      - name: Clean AirspeedVelocity cache
-        run: |
-          rm -rf ~/.julia/bin/benchpkg* ~/.julia/bin/asvjl* || true
-          rm -rf ~/.julia/packages/AirspeedVelocity || true
-          rm -rf ~/.julia/compiled/*/AirspeedVelocity || true
       - uses: MilesCranmer/AirspeedVelocity.jl@action-v1
         with:
           julia-version: ${{ matrix.version }}

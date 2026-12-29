@@ -7,18 +7,21 @@ function initialize!(integrator, cache::EulerConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::EulerConstantCache, repeat_step = false)
     (; t, dt, uprev, f, p) = integrator
     @muladd u = @.. broadcast = false uprev + dt * integrator.fsalfirst
+    integrator.opts.stage_limiter!(u, integrator, p, t + dt)
     k = f(u, p, t + dt) # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::EulerCache, u) = (cache.fsalfirst, cache.k)
@@ -36,7 +39,9 @@ end
 
 function perform_step!(integrator, cache::EulerCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    @muladd @.. broadcast = false u = uprev + dt * integrator.fsalfirst
+    (; thread) = cache
+    @muladd @.. broadcast = false thread = thread u = uprev + dt * integrator.fsalfirst
+    integrator.opts.stage_limiter!(u, integrator, p, t + dt)
     f(integrator.fsallast, u, p, t + dt) # For the interpolation, needs k at the updated point
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
@@ -50,7 +55,8 @@ function initialize!(integrator, cache::Union{HeunConstantCache, RalstonConstant
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -67,7 +73,6 @@ end
     else # Ralston
         a₁ = 2 * dt / 3
         a₂ = dt / 4
-        a₃ = 3 * a₂
     end
 
     tmp = @.. broadcast = false uprev + a₁ * fsalfirst
@@ -77,21 +82,21 @@ end
     if cache isa HeunConstantCache
         u = @.. broadcast = false uprev + a₂ * (fsalfirst + k2)
     else
-        u = @.. broadcast = false uprev + a₂ * fsalfirst + a₃ * k2
+        u = @.. broadcast = false uprev + a₂ * fsalfirst + 3 * a₂ * k2
     end
 
     if integrator.opts.adaptive
         if cache isa HeunConstantCache
             tmp = @.. broadcast = false a₂ * (k2 - fsalfirst)
         else
-            tmp = @.. broadcast = false a₃ * (k2 - fsalfirst)
+            tmp = @.. broadcast = false 3 * a₂ * (k2 - fsalfirst)
         end
 
         atmp = calculate_residuals(
             tmp, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     k = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -119,7 +124,8 @@ end
         repeat_step = false
     )
     (; t, dt, uprev, u, f, p) = integrator
-    (; fsalfirst, k, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; fsalfirst, k, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
 
     # precalculations
     if cache isa HeunCache
@@ -128,7 +134,6 @@ end
     else # Ralston
         a₁ = 2 * dt / 3
         a₂ = dt / 4
-        a₃ = 3 * a₂
     end
 
     @.. broadcast = false thread = thread tmp = uprev + a₁ * fsalfirst
@@ -139,18 +144,16 @@ end
     if cache isa HeunCache
         @.. broadcast = false thread = thread u = uprev + a₂ * (fsalfirst + k)
         stage_limiter!(u, integrator, p, t + dt)
-        step_limiter!(u, integrator, p, t + dt)
     else
-        @.. broadcast = false thread = thread u = uprev + a₂ * fsalfirst + a₃ * k
+        @.. broadcast = false thread = thread u = uprev + a₂ * fsalfirst + 3 * a₂ * k
         stage_limiter!(u, integrator, p, t + dt)
-        step_limiter!(u, integrator, p, t + dt)
     end
 
     if integrator.opts.adaptive
         if cache isa HeunCache
             @.. broadcast = false thread = thread tmp = a₂ * (k - fsalfirst)
         else
-            @.. broadcast = false thread = thread tmp = a₃ * (k - fsalfirst)
+            @.. broadcast = false thread = thread tmp = 3 * a₂ * (k - fsalfirst)
         end
 
         calculate_residuals!(
@@ -158,7 +161,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     f(integrator.fsallast, u, p, t + dt) # For the interpolation, needs k at the updated point
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -173,7 +176,8 @@ function initialize!(integrator, cache::MidpointConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -194,7 +198,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -216,15 +220,15 @@ end
 
 @muladd function perform_step!(integrator, cache::MidpointCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, k, fsalfirst, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; tmp, k, fsalfirst, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     halfdt = dt / 2
     @.. broadcast = false thread = thread tmp = uprev + halfdt * fsalfirst
-    stage_limiter!(k, tmp, p, t + halfdt)
+    stage_limiter!(tmp, integrator, p, t + halfdt)
     f(k, tmp, p, t + halfdt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     @.. broadcast = false thread = thread u = uprev + dt * k
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread tmp = dt * (fsalfirst - k)
         calculate_residuals!(
@@ -232,7 +236,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     f(k, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -247,7 +251,8 @@ function initialize!(integrator, cache::RK4ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RK4ConstantCache, repeat_step = false)
@@ -309,7 +314,7 @@ end
             t
         )
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
-        integrator.EEst = convert(typeof(one(t)), 2.1342) * max(e1, e2)
+        OrdinaryDiffEqCore.set_EEst!(integrator, convert(typeof(one(t)), 2.1342) * max(e1, e2))
     end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -331,7 +336,8 @@ end
 
 @muladd function perform_step!(integrator, cache::RK4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, fsalfirst, k₂, k₃, k₄, k, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; tmp, fsalfirst, k₂, k₃, k₄, k, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     k₁ = fsalfirst
     halfdt = dt / 2
     ttmp = t + halfdt
@@ -346,7 +352,6 @@ end
     f(k₄, tmp, p, t + dt)
     @.. broadcast = false thread = thread u = uprev + (dt / 6) * (2 * (k₂ + k₃) + (k₁ + k₄))
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     if integrator.opts.adaptive
@@ -409,13 +414,13 @@ end
             thread
         )
         e2 = integrator.opts.internalnorm(atmp, t)
-        integrator.EEst = convert(typeof(one(t)), 2.1342) * max(e1, e2)
+        OrdinaryDiffEqCore.set_EEst!(integrator, convert(typeof(one(t)), 2.1342) * max(e1, e2))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
     end
 end
 
 function initialize!(integrator, cache::Anas5ConstantCache)
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -426,7 +431,8 @@ function initialize!(integrator, cache::Anas5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::Anas5ConstantCache, repeat_step = false)
@@ -459,26 +465,16 @@ end
     integrator.fsallast = k7
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
+    integrator.k[2] = k7
     integrator.u = u
 end
 
 get_fsalfirstlast(cache::Anas5Cache, u) = (cache.k1, cache.k7)
 function initialize!(integrator, cache::Anas5Cache)
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
+    integrator.k[2] = cache.k7
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k7  # setup pointers
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
@@ -488,7 +484,8 @@ end
 @muladd function perform_step!(integrator, cache::Anas5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
     uidx = eachindex(integrator.uprev)
-    (; k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, c2, c3, c4, c5, c6, b1, b3, b4, b5, b6) = cache.tab
     alg = unwrap_alg(integrator, false)
     w = alg.w
@@ -503,7 +500,7 @@ end
     a63 += (189 // 100) * a65
     a64 += (-459 // 200) * a65
     @tight_loop_macros for i in uidx
-        @inbounds tmp[i] = uprev[i] + a21 * k1[i]
+        @inbounds tmp[i] = uprev[i] + dt * a21 * k1[i]
     end
     stage_limiter!(tmp, integrator, p, t + c2 * dt)
     f(k2, tmp, p, t + c2 * dt)
@@ -538,7 +535,6 @@ end
             (b1 * k1[i] + b3 * k3[i] + b4 * k4[i] + b5 * k5[i] + b6 * k6[i])
     end
     stage_limiter!(tmp, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k7, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
 end

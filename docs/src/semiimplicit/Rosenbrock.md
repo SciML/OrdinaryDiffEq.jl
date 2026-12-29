@@ -65,6 +65,14 @@ first_steps = evalfile("./common_first_steps.jl")
 first_steps("OrdinaryDiffEqRosenbrock", "Rodas5P")
 ```
 
+## Fixed sparse Jacobian patterns
+
+For an in-place problem whose sparse Jacobian prototype reserves entries that can
+become nonzero during integration, use `Rodas5P(linsolve = KLUFactorization(),
+nonstructural_zeros = NonstructuralZeros.None)` to disable LinearSolve's zero
+reduction. Import `KLUFactorization` and `NonstructuralZeros` from `LinearSolve`.
+The default is `NonstructuralZeros.Auto`.
+
 ## Full list of solvers
 
 ```@docs
@@ -72,6 +80,7 @@ Rosenbrock23
 Rosenbrock32
 ROS3P
 Rodas3
+Rodas3d
 Rodas23W
 Rodas3P
 Rodas4
@@ -82,6 +91,8 @@ Rodas5
 Rodas5P
 Rodas5Pe
 Rodas5Pr
+Rodas4PW
+Rodas6P
 RosenbrockW6S4OS
 ROS2
 ROS2PR

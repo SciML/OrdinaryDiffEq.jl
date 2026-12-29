@@ -8,33 +8,6 @@ function SciMLBase.__solve(
     return integrator.sol
 end
 
-# Compile-time detection for OrdinaryDiffEqCore version compatibility
-# Detects if DEOptions has typeof(verbose) as a type parameter (PR #2895)
-"""
-    _count_deoptions_typeparams()
-
-Count the number of type parameters in OrdinaryDiffEqCore.DEOptions.
-Used for compile-time detection of API changes.
-"""
-function _count_deoptions_typeparams()
-    count = 0
-    T = OrdinaryDiffEqCore.DEOptions
-    while T isa UnionAll
-        count += 1
-        T = T.body
-    end
-    return count
-end
-
-"""
-    DEOPTIONS_HAS_VERBOSE_TYPEPARAM
-
-Compile-time constant that is `true` if OrdinaryDiffEqCore.DEOptions includes
-`typeof(verbose)` as a type parameter (OrdinaryDiffEqCore >= 1.37.0 or with PR #2895).
-Old version has 20 parameters, new version has 21 parameters (adds typeof(verbose)).
-"""
-const DEOPTIONS_HAS_VERBOSE_TYPEPARAM = _count_deoptions_typeparams() >= 21
-
 function SciMLBase.__init(
         prob::Union{SciMLBase.AbstractDDEProblem, AbstractSDDEProblem},
         alg::AbstractMethodOfStepsAlgorithm,
@@ -51,29 +24,22 @@ function SciMLBase.__init(
             saveat isa Number || prob.tspan[1] in saveat,
         save_end = nothing,
         save_discretes = true,
-        save_noise = save_everystep,
         callback = nothing,
         dense = save_everystep && isempty(saveat),
-        calck = (callback !== nothing && callback != CallbackSet()) || # Empty callback
-            dense, # and no dense output
+        # The history function interpolates the current and past steps, so the
+        # interpolation data must be computed even when no dense output is saved.
+        calck = true,
+        seed = UInt64(0),
         dt = zero(eltype(prob.tspan)),
         dtmin = DiffEqBase.prob2dtmin(prob; use_end_time = false),
         dtmax = eltype(prob.tspan)(prob.tspan[end] - prob.tspan[1]),
         force_dtmin = false,
         adaptive = isadaptive(alg),
-        gamma = OrdinaryDiffEqCore.gamma_default(alg.alg),
         abstol = nothing,
         reltol = nothing,
-        qmin = OrdinaryDiffEqCore.qmin_default(alg.alg),
-        qmax = OrdinaryDiffEqCore.qmax_default(alg.alg),
-        qsteady_min = OrdinaryDiffEqCore.qsteady_min_default(alg.alg),
-        qsteady_max = OrdinaryDiffEqCore.qsteady_max_default(alg.alg),
-        qoldinit = isadaptive(alg) ? 1 // 10^4 : 0,
         controller = nothing,
         fullnormalize = true,
         failfactor = 2,
-        beta1 = nothing,
-        beta2 = nothing,
         maxiters = adaptive ? 1000000 : typemax(Int),
         internalnorm = DiffEqBase.ODE_DEFAULT_NORM,
         internalopnorm = opnorm,
@@ -94,30 +60,35 @@ function SciMLBase.__init(
         allow_extrapolation = OrdinaryDiffEqCore.alg_extrapolates(alg),
         initialize_integrator = true,
         alias_u0 = false,
-        seed = UInt64(0),
         # keyword arguments for DDEs
         discontinuity_interp_points::Int = 10,
         discontinuity_abstol = eltype(prob.tspan)(1 // Int64(10)^12),
         discontinuity_reltol = 0,
         initializealg = DDEDefaultInit(),
+        delta = nothing,
+        save_noise = false,
+        stage_limiter = OrdinaryDiffEqCore.trivial_limiter!,
+        step_limiter = OrdinaryDiffEqCore.trivial_limiter!,
         kwargs...
     )
     is_stochastic = prob isa AbstractSDDEProblem
+    order_discontinuity_t0 = is_stochastic ? Int(prob.order_discontinuity_t0) :
+        prob.order_discontinuity_t0
 
-    if haskey(kwargs, :initial_order)
-        @warn "initial_order has been deprecated. Please specify order_discontinuity_t0 in the DDEProblem/SDDEProblem instead."
-        order_discontinuity_t0::Int = kwargs[:initial_order]
-    else
-        order_discontinuity_t0 = is_stochastic ? Int(prob.order_discontinuity_t0) : prob.order_discontinuity_t0
-    end
-
-    # Handle verbose argument: convert Bool or AbstractVerbosityPreset to DEVerbosity
+    # Handle verbose argument: convert AbstractVerbosityPreset to DEVerbosity
     if verbose isa Bool
-        if verbose
-            verbose_spec = DEVerbosity()
-        else
-            verbose_spec = DEVerbosity(None())
-        end
+        throw(
+            ArgumentError(
+                """
+                Passing a `Bool` for `verbose` is no longer supported in OrdinaryDiffEq v7: `verbose` now takes a verbosity object.
+
+                    solve(prob, alg; verbose = DEVerbosity(SciMLLogging.None()))  # was verbose = false
+                    solve(prob, alg; verbose = DEVerbosity())                     # was verbose = true
+
+                `DEVerbosity` and `SciMLLogging` are both exported by OrdinaryDiffEq, so no extra `using` is needed; from another solver package add `using DiffEqBase, SciMLLogging`. Per-message control is documented at https://docs.sciml.ai/OrdinaryDiffEq/stable/verbosity/
+                """
+            )
+        )
     elseif verbose isa AbstractVerbosityPreset
         verbose_spec = DEVerbosity(verbose)
     else
@@ -142,7 +113,9 @@ function SciMLBase.__init(
                     auto.stiffalgfirst,
                     auto.switch_max
                 )
-            )
+            );
+            constrained = isconstrained(alg),
+            fpsolve = alg.fpsolve
         )
     end
 
@@ -168,13 +141,25 @@ function SciMLBase.__init(
     tdir = sign(last(tspan) - t0)
     tTypeNoUnits = typeof(one(tType))
 
+    if has_constant_lags(prob)
+        for lag in constant_lags
+            if tdir * lag < zero(lag)
+                throw(
+                    ArgumentError(
+                        "constant_lags must point back in time: nonnegative for a forward tspan, nonpositive for a reversed tspan. Got lag $lag for tspan $tspan."
+                    )
+                )
+            end
+        end
+    end
+
     # Allow positive dtmax, but auto-convert
     dtmax > zero(dtmax) && tdir < zero(tdir) && (dtmax *= tdir)
 
-    # no fixed-point iterations for constrained algorithms,
-    # and thus `dtmax` should match minimal lag
+    # constrained algorithms take steps no longer than the minimal lag
+    fixed_step_lag = zero(tType)
     if isconstrained(alg) && has_constant_lags(prob)
-        min_lag = minimum(abs, constant_lags)
+        min_lag = minimum(abs, Iterators.filter(!iszero, constant_lags); init = abs(dtmax))
         old_dtmax = abs(dtmax)
         dtmax = tdir * min(old_dtmax, min_lag)
         if min_lag < old_dtmax
@@ -183,44 +168,65 @@ function SciMLBase.__init(
                 verbose_spec, :constrained_step
             )
         end
+
+        # fixed steps are taken from `dt` and are not limited by `dtmax`,
+        # and without `dt` they run from one tstop to the next
+        nonzero_lags = Iterators.filter(!iszero, constant_lags)
+        if !adaptive && !isempty(nonzero_lags)
+            old_dt = abs(dt)
+            dt_lag = minimum(abs, nonzero_lags)
+            fixed_step_lag = tType(dt_lag)
+            if iszero(old_dt) || dt_lag < old_dt
+                dt = tdir * dt_lag
+                @SciMLMessage(
+                    lazy"Constrained algorithm: setting dt from $old_dt to $dt_lag (minimum lag)",
+                    verbose_spec, :constrained_step
+                )
+            end
+        end
     end
 
     # get absolute and relative tolerances
-    abstol_internal = get_abstol(u0, tspan, alg.alg; abstol = abstol)
-    reltol_internal = get_reltol(u0, tspan, alg.alg; reltol = reltol)
+    abstol_internal = get_abstol(u0, tspan, alg.alg; abstol)
+    reltol_internal = get_reltol(u0, tspan, alg.alg; reltol)
 
     # get rate prototype
     rate_prototype = rate_prototype_of(u0, tspan)
 
     # compute noise_rate_prototype for SDDE
-    if is_stochastic
-        _noise_rate_prototype = prob.noise_rate_prototype
+    noise_rate_prototype = if is_stochastic
+        _nrp = prob.noise_rate_prototype
         if is_diagonal_noise(prob)
-            noise_rate_prototype = rate_prototype
-        elseif _noise_rate_prototype !== nothing
-            noise_rate_prototype = copy(_noise_rate_prototype)
+            rate_prototype
+        elseif _nrp !== nothing
+            copy(_nrp)
         else
-            noise_rate_prototype = nothing
+            nothing
         end
     else
-        noise_rate_prototype = nothing
+        nothing
     end
+
+    # MethodOfSteps always maintains a dense history interpolant and copies `integrator.k`
+    # into it on every accepted step; solvers such as Rosenbrock and DP5 skip updating `k`
+    # when `opts.calck == false`. `opts.dense` still controls whether `sol.k` is stored.
+    calck = true
 
     # get states (possibly different from the ODE integrator!)
     u, uprev,
         uprev2 = u_uprev_uprev2(
         u0, alg;
-        alias_u0 = alias_u0,
-        adaptive = adaptive,
-        allow_extrapolation = allow_extrapolation,
-        calck = calck
+        alias_u0,
+        adaptive,
+        allow_extrapolation,
+        calck
     )
     uEltypeNoUnits = recursive_unitless_eltype(u)
     uBottomEltypeNoUnits = recursive_unitless_bottom_eltype(u)
 
     # get the differential vs algebraic variables
     differential_vars = if is_stochastic
-        OrdinaryDiffEqCore.get_differential_vars(f, u)
+        nothing
     elseif prob isa DAEProblem
         prob.differential_vars
     else
@@ -231,8 +237,8 @@ function SciMLBase.__init(
     history = build_history_function(
         prob, alg, rate_prototype, reltol_internal,
         differential_vars;
-        dt = dt, dtmin = dtmin, calck = false,
-        adaptive = adaptive, internalnorm = internalnorm
+        dt, dtmin, calck = true,
+        adaptive, internalnorm
     )
     f_with_history = if is_stochastic
         SDEFunctionWrapper(f, history)
@@ -241,15 +247,13 @@ function SciMLBase.__init(
     end
 
     # ── Noise creation (SDDE only) ─────────────────────────────────────
-    if is_stochastic
-        W, P, sqdt = _create_sdde_noise(
+    W, P, sqdt = if is_stochastic
+        _create_sdde_noise(
             prob, alg.alg, u0, t0, tType(dt), tdir, noise_rate_prototype,
             save_noise, seed, isinplace(prob), isadaptive(alg)
         )
     else
-        W = nothing
-        P = nothing
-        sqdt = nothing
+        (nothing, nothing, nothing)
     end
 
     # initialize output arrays of the solution
@@ -260,11 +264,12 @@ function SciMLBase.__init(
     ts, timeseries,
         ks = solution_arrays(
         u, tspan, rate_prototype;
-        timeseries_init = timeseries_init,
-        ts_init = ts_init,
-        ks_init = ks_init,
-        save_idxs = save_idxs,
-        save_start = save_start
+        timeseries_init,
+        ts_init,
+        ks_init,
+        save_idxs,
+        save_start,
+        is_stochastic
     )
 
     # build cache
@@ -278,7 +283,7 @@ function SciMLBase.__init(
             nothing, uEltypeNoUnits, uBottomEltypeNoUnits,
             tTypeNoUnits, uprev, f_with_history, t0,
             tType(dt), Val{isinplace(prob)},
-            OrdinaryDiffEqCore.DEVerbosity()
+            DiffEqBase.DEVerbosity()
         )
     else
         OrdinaryDiffEqCore.alg_cache(
@@ -286,7 +291,7 @@ function SciMLBase.__init(
             uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2,
             f_with_history, t0, zero(tType), reltol_internal, p,
             calck,
-            Val(isinplace(prob)), OrdinaryDiffEqCore.DEVerbosity()
+            Val(isinplace(prob)), DiffEqBase.DEVerbosity()
         )
     end
 
@@ -302,16 +307,16 @@ function SciMLBase.__init(
     sol = if is_stochastic
         SciMLBase.build_solution(
             prob, alg.alg, ts, timeseries;
-            dense = dense, k = ks, interp = id, saved_subsystem = saved_subsystem,
-            alg_choice = id.alg_choice, calculate_error = false,
-            stats = stats, W = W
+            dense, k = ks, interp = id, saved_subsystem,
+            id.alg_choice, calculate_error = false,
+            stats, W,
         )
     else
         SciMLBase.build_solution(
             prob, alg.alg, ts, timeseries;
-            dense = dense, k = ks, interp = id, saved_subsystem = saved_subsystem,
-            alg_choice = id.alg_choice, calculate_error = false,
-            stats = stats
+            dense, k = ks, interp = id, saved_subsystem,
+            id.alg_choice, calculate_error = false,
+            stats,
         )
     end
 
@@ -346,8 +351,8 @@ function SciMLBase.__init(
     # reserve capacity for the solution
     _sizehint_solution!(
         sol, alg, tspan, tstops_internal, saveat_internal;
-        save_everystep = save_everystep, adaptive = adaptive, dt = tType(dt),
-        dtmin = dtmin, internalnorm = internalnorm
+        save_everystep, adaptive, dt = tType(dt),
+        dtmin, internalnorm
     )
 
     # create array of tracked discontinuities
@@ -363,25 +368,11 @@ function SciMLBase.__init(
 
     # separate options of integrator and of dummy ODE integrator since ODE integrator always saves
     # every step and every index (necessary for history function)
-    QT = tTypeNoUnits <: Integer ? typeof(qmin) : typeof(internalnorm(u, t0))
+    QT = OrdinaryDiffEqCore.determine_controller_datatype(u, internalnorm, tspan)
 
     # Setting up the step size controller
-    if (beta1 !== nothing || beta2 !== nothing) && controller !== nothing
-        throw(ArgumentError("Setting both the legacy PID parameters `beta1, beta2 = $((beta1, beta2))` and the `controller = $controller` is not allowed."))
-    end
-
-    if (beta1 !== nothing || beta2 !== nothing)
-        message = "Providing the legacy PID parameters `beta1, beta2` is deprecated. Use the keyword argument `controller` instead."
-        Base.depwarn(message, :init)
-        Base.depwarn(message, :solve)
-    end
-
     if controller === nothing
-        controller = OrdinaryDiffEqCore.default_controller(
-            alg.alg, cache,
-            convert(QT, qoldinit)::QT, beta1,
-            beta2
-        )
+        controller = OrdinaryDiffEqCore.default_controller(QT, alg.alg)
     end
 
     save_end_user = save_end
@@ -391,13 +382,20 @@ function SciMLBase.__init(
 
     # Compute delta for SDE algorithms (used by Milstein-type methods).
     # For pure DDE, delta is nothing (unused).
-    delta = is_stochastic ?
-        convert(recursive_unitless_bottom_eltype(u), 1 // 1) : nothing
+    if delta === nothing && is_stochastic
+        delta = convert(recursive_unitless_bottom_eltype(u), 1 // 1)
+    end
 
-    # Construct DEOptions using full constructor (with delta and save_noise fields)
+    # Resolve solve-level limiters, honoring (with a deprecation warning) a
+    # non-trivial `stage_limiter!`/`step_limiter!` field on the underlying method.
+    stage_limiter, step_limiter = OrdinaryDiffEqCore.resolve_stage_step_limiters(
+        alg.alg, stage_limiter, step_limiter, verbose_spec
+    )
+
+    # Construct DEOptions
     opts = OrdinaryDiffEqCore.DEOptions{
         typeof(abstol_internal), typeof(reltol_internal),
-        QT, tType, typeof(controller),
+        QT, tType,
         typeof(internalnorm), typeof(internalopnorm),
         typeof(save_end_user),
         typeof(callback_set),
@@ -408,23 +406,16 @@ function SciMLBase.__init(
         typeof(save_idxs),
         typeof(maxiters), typeof(tstops),
         typeof(saveat), typeof(d_discontinuities), typeof(verbose_spec),
-        typeof(delta),
+        typeof(delta), typeof(stage_limiter), typeof(step_limiter),
     }(
         maxiters,
         save_everystep,
         adaptive,
         abstol_internal,
         reltol_internal,
-        QT(gamma),
-        QT(qmax),
-        QT(qmin),
-        QT(qsteady_max),
-        QT(qsteady_min),
-        QT(qoldinit),
         QT(failfactor),
         tType(dtmax),
         tType(dtmin),
-        controller,
         internalnorm,
         internalopnorm,
         save_idxs,
@@ -443,6 +434,8 @@ function SciMLBase.__init(
         timeseries_errors,
         dense_errors,
         delta,
+        stage_limiter,
+        step_limiter,
         dense,
         save_on,
         save_start,
@@ -470,6 +463,22 @@ function SciMLBase.__init(
     prev_idx = 1
     prev2_idx = 1
 
+    EEstT = if tTypeNoUnits <: Integer
+        QT
+    elseif prob isa SciMLBase.AbstractDiscreteProblem
+        constvalue(tTypeNoUnits)
+    else
+        typeof(internalnorm(u, t0))
+    end
+
+    disco_probs = OrdinaryDiffEqCore._disco_problems(
+        callback_set, tType, u, tType(dt), uprev, k, cache, nothing, differential_vars,
+        f_with_history, t0, p
+    )
+    controller_cache = OrdinaryDiffEqCore.setup_controller_cache(
+        alg.alg, cache, controller, EEstT, disco_probs
+    )
+
     # create integrator combining the new defined problem function with history
     # information, the new solution, the parameters of the ODE integrator, and
     # parameters of fixed-point iteration
@@ -482,9 +491,11 @@ function SciMLBase.__init(
     iter = 0
     kshortsize = 0
     reeval_fsal = false
-    u_modified = false
-    EEst = QT(1)
+    derivative_discontinuity = false
+    EEst = oneunit(EEstT) # https://github.com/JuliaPhysics/Measurements.jl/pull/135
     just_hit_tstop = false
+    next_step_tstop = false
+    tstop_target = zero(t0)
     do_error_check = true
     isout = false
     accept_step = false
@@ -494,12 +505,14 @@ function SciMLBase.__init(
     vector_event_last_time = 1
     last_event_error = zero(uBottomEltypeNoUnits)
     dtchangeable = OrdinaryDiffEqCore.isdtchangeable(alg.alg)
-    q11 = QT(1)
     success_iter = 0
     erracc = QT(1)
     dtacc = tType(1)
+    is_disco_step = false
+    disco_checkpoint = zero(t0)
 
     fsalfirst, fsallast = OrdinaryDiffEqCore.get_fsalfirstlast(cache, rate_prototype)
+    OrdinaryDiffEqCore.set_EEst!(controller_cache, EEst)
     integrator = DDEIntegrator{
         typeof(alg.alg), isinplace(prob), typeof(u0), tType,
         typeof(p),
@@ -512,7 +525,8 @@ function SciMLBase.__init(
         typeof(d_discontinuities_propagated),
         typeof(fsalfirst),
         typeof(last_event_error), typeof(callback_cache),
-        typeof(differential_vars), typeof(initializealg),
+        typeof(differential_vars), typeof(controller_cache),
+        typeof(initializealg),
         typeof(W), typeof(P), typeof(sqdt), Nothing,
     }(
         sol, u, k,
@@ -539,11 +553,6 @@ function SciMLBase.__init(
         dtpropose,
         tdir,
         eigen_est,
-        EEst,
-        QT(qoldinit),
-        q11,
-        erracc,
-        dtacc,
         success_iter,
         iter,
         length(ts),
@@ -554,6 +563,9 @@ function SciMLBase.__init(
         force_stepfail,
         last_stepfail,
         just_hit_tstop,
+        next_step_tstop,
+        tstop_target,
+        fixed_step_lag,
         do_error_check,
         event_last_time,
         vector_event_last_time,
@@ -561,13 +573,15 @@ function SciMLBase.__init(
         accept_step,
         isout,
         reeval_fsal,
-        u_modified,
+        derivative_discontinuity,
         isdae,
         opts,
         stats,
         history,
         differential_vars,
+        controller_cache,
         ode_integrator, fsalfirst, fsallast, initializealg,
+        is_disco_step, disco_checkpoint,
         W, P, sqdt, nothing,
     )
 
@@ -576,7 +590,8 @@ function SciMLBase.__init(
         SciMLBase.initialize_dae!(integrator)
         initialize_solution!(integrator)
         OrdinaryDiffEqCore.initialize_callbacks!(integrator, initialize_save)
-        if save_on && save_start
+        if save_on && save_start &&
+                (!isdefined(opts, :save_discretes) || opts.save_discretes)
             SciMLBase.save_discretes_if_enabled!(integrator, opts.callback; skip_duplicates = true)
         end
         DiffEqBase.initialize!(integrator)
@@ -591,7 +606,14 @@ function SciMLBase.__init(
         OrdinaryDiffEqCore.modify_dt_for_tstops!(integrator)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
         integrator.W.dt = integrator.dt
+        if initialize_integrator && !iszero(integrator.fixed_step_lag)
+            _setup_sdde_noise!(integrator.W, integrator.u, integrator.p)
+        end
     end
+
+    # Starting-time discontinuity handling: mirrors OrdinaryDiffEqCore's __init.
+    OrdinaryDiffEqCore.handle_starting_time_discontinuity!(integrator)
+
 
     return integrator
 end
@@ -631,13 +653,14 @@ function DiffEqBase.solve!(integrator::DDEIntegrator)
     if SciMLBase.has_analytic(f)
         SciMLBase.calculate_solution_errors!(
             sol;
-            timeseries_errors = opts.timeseries_errors,
-            dense_errors = opts.dense_errors
+            opts.timeseries_errors,
+            opts.dense_errors
         )
     end
     sol.retcode == ReturnCode.Default || return sol
 
-    return integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    integrator.sol = SciMLBase.solution_new_retcode(sol, ReturnCode.Success)
+    return integrator.sol
 end
 
 function OrdinaryDiffEqCore.initialize_callbacks!(
@@ -650,13 +673,13 @@ function OrdinaryDiffEqCore.initialize_callbacks!(
     # set up additional initial values of newly created DDE integrator
     # (such as fsalfirst) and its callbacks
 
-    integrator.u_modified = true
+    integrator.derivative_discontinuity = true
 
-    u_modified = initialize!(callbacks, integrator.u, integrator.t, integrator)
+    derivative_discontinuity = initialize!(callbacks, integrator.u, integrator.t, integrator)
 
     # if the user modifies u, we need to fix previous values before initializing
     # FSAL in order for the starting derivatives to be correct
-    if u_modified
+    if derivative_discontinuity
         if isinplace(prob)
             recursivecopy!(integrator.uprev, integrator.u)
         else
@@ -688,7 +711,8 @@ function OrdinaryDiffEqCore.initialize_callbacks!(
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
-    return integrator.u_modified = false
+    integrator.derivative_discontinuity = false
+    return
 end
 
 function initialize_tstops_d_discontinuities_propagated(
@@ -713,7 +737,8 @@ function initialize_tstops_d_discontinuities_propagated(
         maxlag = tdir * (tf - t0)
         next_order = neutral ? order_discontinuity_t0 : order_discontinuity_t0 + 1
         for lag in constant_lags
-            if tdir * lag < maxlag
+            # a zero lag maps a discontinuity onto itself
+            if !iszero(lag) && tdir * lag < maxlag
                 t = tdir * (t0 + lag)
                 push!(tstops_propagated, t)
 
@@ -726,31 +751,12 @@ function initialize_tstops_d_discontinuities_propagated(
     return tstops_propagated, d_discontinuities_propagated
 end
 
-# Override check_prob_alg_pairing: MethodOfSteps wrapping an SDE algorithm can solve SDDEProblem
-function DiffEqBase.check_prob_alg_pairing(prob::SDDEProblem, alg::AbstractMethodOfStepsAlgorithm)
-    # MethodOfSteps wrapping an SDE algorithm is valid for SDDEProblem
-    if !(alg.alg isa SDEAlgUnion)
-        throw(SciMLBase.ProblemSolverPairingError(prob, alg))
-    end
-    if isdefined(prob, :u0) && SciMLBase.eltypedual(prob.u0) &&
-            !SciMLBase.isautodifferentiable(alg)
-        throw(SciMLBase.DirectAutodiffError())
-    end
-    return nothing
-end
-
-# SDE caches don't have fsalfirst/fsallast (SDE algorithms are never FSAL)
-OrdinaryDiffEqCore.get_fsalfirstlast(cache::StochasticDiffEqConstantCache, u) = (zero(u), zero(u))
-OrdinaryDiffEqCore.get_fsalfirstlast(cache::StochasticDiffEqMutableCache, u) = (zero(u), zero(u))
-
-## Note: StochasticDiffEqCore already defines initialize!(integrator, cache::StochasticDiffEqCache)
-
 struct DDEDefaultInit <: SciMLBase.DAEInitializationAlgorithm end
 
 function SciMLBase.initialize_dae!(integrator::DDEIntegrator, initializealg = integrator.initializealg)
     return OrdinaryDiffEqCore._initialize_dae!(
         integrator, integrator.sol.prob, initializealg,
-        Val(DiffEqBase.isinplace(integrator.sol.prob))
+        Val(SciMLBase.isinplace(integrator.sol.prob))
     )
 end
 

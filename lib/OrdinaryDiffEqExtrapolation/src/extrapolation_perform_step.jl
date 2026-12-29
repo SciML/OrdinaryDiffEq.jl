@@ -10,7 +10,8 @@ function initialize!(integrator, cache::AitkenNevilleCache)
 
     cache.step_no = 1
     alg = unwrap_alg(integrator, false)
-    return cache.cur_order = max(alg.init_order, alg.min_order)
+    cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(integrator, cache::AitkenNevilleCache, repeat_step = false)
@@ -41,33 +42,33 @@ function perform_step!(integrator, cache::AitkenNevilleCache, repeat_step = fals
             # Balance workload of threads by computing T[1,1] with T[max_order,1] on
             # same thread, T[2,1] with T[max_order-1,1] on same thread. Similarly fill
             # first column of T matrix
-            @threaded alg.threading for i in 1:2
+            @threaded alg.threading slot for i in 1:2
                 startIndex = (i == 1) ? 1 : max_order
                 endIndex = (i == 1) ? max_order - 1 : max_order
                 for index in startIndex:endIndex
                     dt_temp = dt / (2^(index - 1))
                     # Solve using Euler method
-                    @muladd @.. broadcast = false u_tmps[Threads.threadid()] = uprev +
+                    @muladd @.. broadcast = false u_tmps[slot] = uprev +
                         dt_temp *
                         fsalfirst
                     f(
-                        k_tmps[Threads.threadid()], u_tmps[Threads.threadid()], p,
+                        k_tmps[slot], u_tmps[slot], p,
                         t + dt_temp
                     )
                     for j in 2:(2^(index - 1))
-                        @muladd @.. broadcast = false u_tmps[Threads.threadid()] = u_tmps[Threads.threadid()] +
+                        @muladd @.. broadcast = false u_tmps[slot] = u_tmps[slot] +
                             dt_temp *
-                            k_tmps[Threads.threadid()]
+                            k_tmps[slot]
                         f(
-                            k_tmps[Threads.threadid()], u_tmps[Threads.threadid()], p,
+                            k_tmps[slot], u_tmps[slot], p,
                             t + j * dt_temp
                         )
                     end
-                    @.. broadcast = false T[index, 1] = u_tmps[Threads.threadid()]
+                    @.. broadcast = false T[index, 1] = u_tmps[slot]
                 end
             end
         end
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)^max_order - 1
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2^max_order - 1)
     end
 
     # Richardson extrapolation
@@ -98,28 +99,28 @@ function perform_step!(integrator, cache::AitkenNevilleCache, repeat_step = fals
             )
             EEst = integrator.opts.internalnorm(atmp, t)
 
-            beta1 = integrator.opts.controller.beta1
-            e = integrator.EEst
-            qold = integrator.qold
+            beta1 = integrator.controller_cache.controller.beta1
+            e = OrdinaryDiffEqCore.get_EEst(integrator)
+            qold = integrator.controller_cache.q11
 
-            integrator.opts.controller.beta1 = 1 / (i + 1)
-            integrator.EEst = EEst
+            integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
             dtpropose = step_accept_controller!(
                 integrator, alg,
                 stepsize_controller!(integrator, alg)
             )
-            integrator.EEst = e
-            integrator.opts.controller.beta1 = beta1
-            integrator.qold = qold
+            OrdinaryDiffEqCore.set_EEst!(integrator, e)
+            integrator.controller_cache.controller.beta1 = beta1
+            integrator.controller_cache.q11 = qold
 
             work = A / dtpropose
 
             if work < minimum_work
-                integrator.opts.controller.beta1 = 1 / (i + 1)
+                integrator.controller_cache.controller.beta1 = 1 / (i + 1)
                 cache.dtpropose = dtpropose
                 cache.cur_order = i
                 minimum_work = work
-                integrator.EEst = EEst
+                OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
             end
         end
     end
@@ -143,7 +144,8 @@ function initialize!(integrator, cache::AitkenNevilleConstantCache)
     integrator.k[2] = integrator.fsallast
     cache.step_no = 1
     alg = unwrap_alg(integrator, false)
-    return cache.cur_order = max(alg.init_order, alg.min_order)
+    cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_step = false)
@@ -192,7 +194,7 @@ function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_ste
             end
         end
 
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)^max_order - 1
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2^max_order - 1)
     end
 
     # Richardson extrapolation
@@ -223,28 +225,28 @@ function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_ste
             )
             EEst = integrator.opts.internalnorm(atmp, t)
 
-            beta1 = integrator.opts.controller.beta1
-            e = integrator.EEst
-            qold = integrator.qold
+            beta1 = integrator.controller_cache.controller.beta1
+            e = OrdinaryDiffEqCore.get_EEst(integrator)
+            qold = integrator.controller_cache.q11
 
-            integrator.opts.controller.beta1 = 1 / (i + 1)
-            integrator.EEst = EEst
+            integrator.controller_cache.controller.beta1 = 1 / (i + 1)
+            OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
             dtpropose = step_accept_controller!(
                 integrator, alg,
                 stepsize_controller!(integrator, alg)
             )
-            integrator.EEst = e
-            integrator.opts.controller.beta1 = beta1
-            integrator.qold = qold
+            OrdinaryDiffEqCore.set_EEst!(integrator, e)
+            integrator.controller_cache.controller.beta1 = beta1
+            integrator.controller_cache.q11 = qold
 
             work = A / dtpropose
 
             if work < minimum_work
-                integrator.opts.controller.beta1 = 1 / (i + 1)
+                integrator.controller_cache.controller.beta1 = 1 / (i + 1)
                 cache.dtpropose = dtpropose
                 cache.cur_order = i
                 minimum_work = work
-                integrator.EEst = EEst
+                OrdinaryDiffEqCore.set_EEst!(integrator, EEst)
             end
         end
     end
@@ -258,7 +260,8 @@ function perform_step!(integrator, cache::AitkenNevilleConstantCache, repeat_ste
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitEulerExtrapolationCache)
@@ -269,9 +272,10 @@ function initialize!(integrator, cache::ImplicitEulerExtrapolationCache)
     integrator.k[2] = integrator.fsallast
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
-    return cache.step_no = 1
+    cache.step_no = 1
     #alg = unwrap_alg(integrator, true)
     #cache.cur_order = max(alg.init_order, alg.min_order)
+    return
 end
 
 function perform_step!(
@@ -329,8 +333,6 @@ function perform_step!(
                     )
                 end
 
-                cache.linsolve[1] = linres.cache
-
                 integrator.stats.nsolve += 1
                 @.. broadcast = false u_tmps2[1] = u_tmps[1]
                 @.. broadcast = false u_tmps[1] = u_tmps[1] - k_tmps[1]
@@ -363,68 +365,65 @@ function perform_step!(
         let n_curr = n_curr, uprev = uprev, dt = dt, p = p, t = t, T = T, W = W,
                 integrator = integrator, cache = cache, repeat_step = repeat_step,
                 k_tmps = k_tmps, u_tmps = u_tmps, u_tmps2 = u_tmps2, diff1 = diff1,
-                diff2 = diff2
+                diff2 = diff2, J = J
 
-            @threaded alg.threading for i in 1:2
+            @threaded alg.threading slot for i in 1:2
                 startIndex = (i == 1) ? 1 : n_curr + 1
                 endIndex = (i == 1) ? n_curr : n_curr + 1
                 for index in startIndex:endIndex
                     dt_temp = dt / sequence[index]
-                    jacobian2W!(W[Threads.threadid()], integrator.f.mass_matrix, dt_temp, J)
-                    @.. broadcast = false k_tmps[Threads.threadid()] = integrator.fsalfirst
-                    @.. broadcast = false u_tmps[Threads.threadid()] = uprev
+                    jacobian2W!(W[slot], integrator.f.mass_matrix, dt_temp, J)
+                    @.. broadcast = false k_tmps[slot] = integrator.fsalfirst
+                    @.. broadcast = false u_tmps[slot] = uprev
                     for j in 1:sequence[index]
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()]
+                        @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot]
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step && j == 1
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
 
-                        cache.linsolve[Threads.threadid()] = linres.cache
-
-                        @.. broadcast = false u_tmps2[Threads.threadid()] = u_tmps[Threads.threadid()]
-                        @.. broadcast = false u_tmps[Threads.threadid()] = u_tmps[Threads.threadid()] -
-                            k_tmps[Threads.threadid()]
+                        @.. broadcast = false u_tmps2[slot] = u_tmps[slot]
+                        @.. broadcast = false u_tmps[slot] = u_tmps[slot] -
+                            k_tmps[slot]
                         if index <= 2 && j >= 2
                             # Deuflhard Stability check for initial two sequences
-                            @.. broadcast = false diff2[Threads.threadid()] = u_tmps[Threads.threadid()] -
-                                u_tmps2[Threads.threadid()]
-                            @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                            @.. broadcast = false diff2[slot] = u_tmps[slot] -
+                                u_tmps2[slot]
+                            @.. broadcast = false diff2[slot] = 0.5 *
                                 (
-                                diff2[Threads.threadid()] -
-                                    diff1[Threads.threadid()]
+                                diff2[slot] -
+                                    diff1[slot]
                             )
-                            if integrator.opts.internalnorm(diff1[Threads.threadid()], t) <
-                                    integrator.opts.internalnorm(diff2[Threads.threadid()], t)
+                            if integrator.opts.internalnorm(diff1[slot], t) <
+                                    integrator.opts.internalnorm(diff2[slot], t)
                                 # Divergence of iteration, overflow is possible. Force fail and start with smaller step
                                 integrator.force_stepfail = true
                                 return
                             end
                         end
-                        @.. broadcast = false diff1[Threads.threadid()] = u_tmps[Threads.threadid()] -
-                            u_tmps2[Threads.threadid()]
+                        @.. broadcast = false diff1[slot] = u_tmps[slot] -
+                            u_tmps2[slot]
                         f(
-                            k_tmps[Threads.threadid()], u_tmps[Threads.threadid()], p,
+                            k_tmps[slot], u_tmps[slot], p,
                             t + j * dt_temp
                         )
                     end
 
-                    @.. broadcast = false T[index, 1] = u_tmps[Threads.threadid()]
+                    @.. broadcast = false T[index, 1] = u_tmps[slot]
                 end
-                integrator.force_stepfail ? break : continue
             end
         end
 
@@ -457,12 +456,13 @@ function perform_step!(
             @.. broadcast = false integrator.u = T[i + 1, i + 1]
             @.. broadcast = false cache.utilde = T[i + 1, i]
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -470,12 +470,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         sequence[(n_curr + 2):(win_max + 1)] .//
                             sequence[1]^2
@@ -511,8 +511,6 @@ function perform_step!(
                         )
                     end
 
-                    cache.linsolve[1] = linres.cache
-
                     integrator.stats.nsolve += 1
                     @.. broadcast = false u_tmps[1] = u_tmps[1] - k_tmps[1]
                     f(k_tmps[1], u_tmps[1], p, t + j * dt_temp)
@@ -537,12 +535,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = T[n_curr + 1, n_curr + 1]
                 @.. broadcast = false cache.utilde = T[n_curr + 1, n_curr]
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -566,7 +565,8 @@ function initialize!(integrator, cache::ImplicitEulerExtrapolationConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -630,7 +630,7 @@ function perform_step!(
     else
         J = calc_J(integrator, cache) # Store the calculated jac as it won't change in internal discretisation
         let n_curr = n_curr, dt = dt, integrator = integrator, cache = cache,
-                repeat_step = repeat_step, uprev = uprev, T = T
+                repeat_step = repeat_step, uprev = uprev, T = T, J = J
 
             @threaded alg.threading for i in 1:2
                 startIndex = (i == 1) ? 1 : n_curr + 1
@@ -661,7 +661,6 @@ function perform_step!(
                     end
                     T[index, 1] = u_tmp
                 end
-                integrator.force_stepfail ? break : continue
             end
         end
 
@@ -697,11 +696,11 @@ function perform_step!(
             utilde = T[i + 1, i]
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -709,12 +708,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         sequence[(n_curr + 2):(win_max + 1)] .//
                             sequence[1]^2
@@ -752,16 +751,16 @@ function perform_step!(
                             ((sequence[i] / sequence[i - j + 1]) - 1)
                     end
                 end
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = T[n_curr + 1, n_curr + 1]
                 utilde = T[n_curr + 1, n_curr]
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -778,7 +777,8 @@ function perform_step!(
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = k_temp
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ExtrapolationMidpointDeuflhardCache)
@@ -851,27 +851,27 @@ function perform_step!(
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
                     t = t, T = T
 
-                @threaded alg.threading for i in 1:2
+                @threaded alg.threading slot for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
                     endIndex = (i == 1) ? n_curr - 1 : n_curr
                     for index in startIndex:endIndex
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
                             dt_int_temp *
                             fsalfirst # Euler starting step
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false T[index + 1] = u_temp4[Threads.threadid()] +
+                            @.. broadcast = false T[index + 1] = u_temp4[slot] +
                                 2 * dt_int_temp *
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                         end
                     end
                 end
@@ -881,25 +881,25 @@ function perform_step!(
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
                     t = t, T = T
 
-                @threaded alg.threading for i in 0:(n_curr ÷ 2)
+                @threaded alg.threading slot for i in 0:(n_curr ÷ 2)
                     indices = (i, n_curr - i)
                     for index in indices
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
                             dt_int_temp *
                             fsalfirst # Euler starting step
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()], u_temp3[Threads.threadid()], p,
+                                k_tmps[slot], u_temp3[slot], p,
                                 t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false T[index + 1] = u_temp4[Threads.threadid()] +
+                            @.. broadcast = false T[index + 1] = u_temp4[slot] +
                                 2 * dt_int_temp *
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                         end
                         if indices[2] <= indices[1]
                             break
@@ -930,22 +930,23 @@ function perform_step!(
             @.. broadcast = false integrator.u = extrapolation_scalars[i + 1] * u_temp1
             @.. broadcast = false cache.utilde = extrapolation_scalars_2[i] * u_temp2
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
 
         # Check if an approximation of some order in the order window can be accepted
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif integrator.EEst <=
+            elseif OrdinaryDiffEqCore.get_EEst(integrator) <=
                     tol^(
                     stage_number[n_curr - alg.min_order + 1] /
                         stage_number[win_max - alg.min_order + 1] - 1
@@ -968,7 +969,7 @@ function perform_step!(
                     @.. broadcast = false u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 #integrator.u .= extrapolation_scalars[n_curr+1] * sum( broadcast(*, cache.T[1:(n_curr+1)], extrapolation_weights[1:(n_curr+1), (n_curr+1)]) ) # Approximation of extrapolation order n_curr
                 #cache.utilde .= extrapolation_scalars_2[n_curr] * sum( broadcast(*, cache.T[2:(n_curr+1)], extrapolation_weights_2[1:n_curr, n_curr]) ) # and its internal counterpart
 
@@ -985,12 +986,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
                 @.. broadcast = false cache.utilde = extrapolation_scalars_2[n_curr] * u_temp2
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -1020,7 +1022,8 @@ function initialize!(integrator, cache::ExtrapolationMidpointDeuflhardConstantCa
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -1149,21 +1152,21 @@ function perform_step!(
             ) # and its internal counterpart
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
 
         # Check if an approximation of some order in the order window can be accepted
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif integrator.EEst <=
+            elseif OrdinaryDiffEqCore.get_EEst(integrator) <=
                     tol^(
                     stage_number[n_curr - alg.min_order + 1] /
                         stage_number[win_max - alg.min_order + 1] - 1
@@ -1186,7 +1189,7 @@ function perform_step!(
                     u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = eltype(uprev).(extrapolation_scalars[n_curr + 1]) *
                     sum(
                     broadcast(
@@ -1213,11 +1216,11 @@ function perform_step!(
                 ) # and its internal counterpart
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -1243,7 +1246,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitDeuflhardExtrapolationCache)
@@ -1315,8 +1319,6 @@ function perform_step!(
                 )
             end
 
-            cache.linsolve[1] = linres.cache
-
             integrator.stats.nsolve += 1
             @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
             @.. broadcast = false diff1[1] = u_temp1 - u_temp2
@@ -1338,7 +1340,6 @@ function perform_step!(
                         b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
                 end
-                cache.linsolve[1] = linres.cache
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false T[i + 1] = 2 * u_temp1 - u_temp2 - 2 * k # Explicit Midpoint rule
@@ -1367,9 +1368,9 @@ function perform_step!(
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 1:2
+                @threaded alg.threading slot for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
                     endIndex = (i == 1) ? n_curr - 1 : n_curr
 
@@ -1377,88 +1378,86 @@ function perform_step!(
                         j_int_temp = 4 * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
                         jacobian2W!(
-                            W[Threads.threadid()], integrator.f.mass_matrix,
+                            W[slot], integrator.f.mass_matrix,
                             dt_int_temp, J
                         )
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = fsalfirst
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false linsolve_tmps[slot] = fsalfirst
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
-                        cache.linsolve[Threads.threadid()] = linres.cache
 
-                        @.. broadcast = false k_tmps[Threads.threadid()] = -k_tmps[Threads.threadid()]
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
-                            k_tmps[Threads.threadid()] # Euler starting step
-                        @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                            u_temp4[Threads.threadid()]
+                        @.. broadcast = false k_tmps[slot] = -k_tmps[slot]
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
+                            k_tmps[slot] # Euler starting step
+                        @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                            u_temp4[slot]
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()] -
+                            @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot] -
                                 (
-                                u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
+                                u_temp3[slot] -
+                                    u_temp4[slot]
                             ) /
                                 dt_int_temp
 
-                            linsolve = cache.linsolve[Threads.threadid()]
+                            linsolve = cache.linsolve[slot]
 
                             if !repeat_step && j == 1
                                 linres = dolinsolve(
                                     integrator, linsolve;
-                                    A = W[Threads.threadid()],
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    A = W[slot],
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             else
                                 linres = dolinsolve(
                                     integrator, linsolve; A = nothing,
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             end
-                            cache.linsolve[Threads.threadid()] = linres.cache
 
                             @.. broadcast = false T[index + 1] = 2 *
-                                u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()] -
-                                2 * k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                u_temp3[slot] -
+                                u_temp4[slot] -
+                                2 * k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                             if (index <= 1)
                                 # Deuflhard Stability check for initial two sequences
-                                @.. broadcast = false diff2[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
-                                @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                                @.. broadcast = false diff2[slot] = u_temp3[slot] -
+                                    u_temp4[slot]
+                                @.. broadcast = false diff2[slot] = 0.5 *
                                     (
-                                    diff2[Threads.threadid()] -
-                                        diff1[Threads.threadid()]
+                                    diff2[slot] -
+                                        diff1[slot]
                                 )
                                 if (
                                         integrator.opts.internalnorm(
-                                            diff1[Threads.threadid()],
+                                            diff1[slot],
                                             t
                                         ) <
                                             integrator.opts.internalnorm(
-                                            diff2[Threads.threadid()],
+                                            diff2[slot],
                                             t
                                         )
                                     )
@@ -1469,103 +1468,100 @@ function perform_step!(
                             end
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 0:(n_curr ÷ 2)
+                @threaded alg.threading slot for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i) #Use flag to avoid union
                     for index in indices
                         index == -1 && continue
                         j_int_temp = 4 * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
                         jacobian2W!(
-                            W[Threads.threadid()], integrator.f.mass_matrix,
+                            W[slot], integrator.f.mass_matrix,
                             dt_int_temp, J
                         )
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = fsalfirst
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false linsolve_tmps[slot] = fsalfirst
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
-                        cache.linsolve[Threads.threadid()] = linres.cache
 
-                        @.. broadcast = false k_tmps[Threads.threadid()] = -k_tmps[Threads.threadid()]
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
-                            k_tmps[Threads.threadid()] # Euler starting step
-                        @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                            u_temp4[Threads.threadid()]
+                        @.. broadcast = false k_tmps[slot] = -k_tmps[slot]
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
+                            k_tmps[slot] # Euler starting step
+                        @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                            u_temp4[slot]
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()] -
+                            @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot] -
                                 (
-                                u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
+                                u_temp3[slot] -
+                                    u_temp4[slot]
                             ) /
                                 dt_int_temp
 
-                            linsolve = cache.linsolve[Threads.threadid()]
+                            linsolve = cache.linsolve[slot]
 
                             if !repeat_step && j == 1
                                 linres = dolinsolve(
                                     integrator, linsolve;
-                                    A = W[Threads.threadid()],
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    A = W[slot],
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             else
                                 linres = dolinsolve(
                                     integrator, linsolve; A = nothing,
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             end
-                            cache.linsolve[Threads.threadid()] = linres.cache
 
                             @.. broadcast = false T[index + 1] = 2 *
-                                u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()] -
-                                2 * k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                u_temp3[slot] -
+                                u_temp4[slot] -
+                                2 * k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                             if (index <= 1)
                                 # Deuflhard Stability check for initial two sequences
-                                @.. broadcast = false diff2[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
-                                @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                                @.. broadcast = false diff2[slot] = u_temp3[slot] -
+                                    u_temp4[slot]
+                                @.. broadcast = false diff2[slot] = 0.5 *
                                     (
-                                    diff2[Threads.threadid()] -
-                                        diff1[Threads.threadid()]
+                                    diff2[slot] -
+                                        diff1[slot]
                                 )
                                 if (
                                         integrator.opts.internalnorm(
-                                            diff1[Threads.threadid()],
+                                            diff1[slot],
                                             t
                                         ) <
                                             integrator.opts.internalnorm(
-                                            diff2[Threads.threadid()],
+                                            diff2[slot],
                                             t
                                         )
                                     )
@@ -1576,7 +1572,6 @@ function perform_step!(
                             end
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -1604,12 +1599,13 @@ function perform_step!(
             @.. broadcast = false integrator.u = extrapolation_scalars[i + 1] * u_temp1
             @.. broadcast = false cache.utilde = extrapolation_scalars_2[i] * u_temp2
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -1617,11 +1613,11 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         while n_curr <= win_max
             tol = integrator.opts.internalnorm(cache.utilde - integrator.u, t) /
-                integrator.EEst # Used by the convergence monitor
-            if accept_step_controller(integrator, integrator.opts.controller)
+                OrdinaryDiffEqCore.get_EEst(integrator) # Used by the convergence monitor
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif integrator.EEst <=
+            elseif OrdinaryDiffEqCore.get_EEst(integrator) <=
                     tol^(
                     stage_number[n_curr - alg.min_order + 1] /
                         stage_number[win_max - alg.min_order + 1] - 1
@@ -1640,25 +1636,36 @@ function perform_step!(
                 @.. broadcast = false linsolve_tmps[1] = fsalfirst
 
                 linsolve = cache.linsolve[1]
-                linres = dolinsolve(
-                    integrator, linsolve; b = _vec(linsolve_tmps[1]),
-                    linu = _vec(k)
-                )
-                cache.linsolve[1] = linres.cache
+
+                # `jacobian2W!` above overwrote W[1] in place, and the LU factors
+                # live in that same array, so the cached factorization must be
+                # invalidated by passing the new `A`.
+                if !repeat_step
+                    linres = dolinsolve(
+                        integrator, linsolve; A = W[1],
+                        b = _vec(linsolve_tmps[1]), linu = _vec(k)
+                    )
+                else
+                    linres = dolinsolve(
+                        integrator, linsolve; A = nothing,
+                        b = _vec(linsolve_tmps[1]), linu = _vec(k)
+                    )
+                end
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
                 for j in 2:j_int
                     f(k, cache.u_temp1, p, t + (j - 1) * dt_int)
                     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-                    @.. broadcast = false linsolve_tmps[1] = dt_int * k - (u_temp1 - u_temp2)
+                    # W is built for `dt_int`, so the residual is scaled the same
+                    # way as in the internal-discretisation loop above.
+                    @.. broadcast = false linsolve_tmps[1] = k - (u_temp1 - u_temp2) / dt_int
 
                     linsolve = cache.linsolve[1]
                     linres = dolinsolve(
-                        integrator, linsolve; b = _vec(linsolve_tmps[1]),
-                        linu = _vec(k)
+                        integrator, linsolve; A = nothing,
+                        b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
-                    cache.linsolve[1] = linres.cache
 
                     integrator.stats.nsolve += 1
                     @.. broadcast = false T[n_curr + 1] = 2 * u_temp1 - u_temp2 - 2 * k # Explicit Midpoint rule
@@ -1666,7 +1673,7 @@ function perform_step!(
                     @.. broadcast = false u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 #integrator.u .= extrapolation_scalars[n_curr+1] * sum( broadcast(*, cache.T[1:(n_curr+1)], extrapolation_weights[1:(n_curr+1), (n_curr+1)]) ) # Approximation of extrapolation order n_curr
                 #cache.utilde .= extrapolation_scalars_2[n_curr] * sum( broadcast(*, cache.T[2:(n_curr+1)], extrapolation_weights_2[1:n_curr, n_curr]) ) # and its internal counterpart
 
@@ -1683,12 +1690,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
                 @.. broadcast = false cache.utilde = extrapolation_scalars_2[n_curr] * u_temp2
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -1718,7 +1726,8 @@ function initialize!(integrator, cache::ImplicitDeuflhardExtrapolationConstantCa
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -1802,7 +1811,7 @@ function perform_step!(
             # Romberg sequence --> 1, 2, 4, 8, ..., 2^(i)
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T
+                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
@@ -1853,12 +1862,11 @@ function perform_step!(
                             end
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, integrator = integrator, p = p, t = t, T = T
+                    dt = dt, integrator = integrator, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i)
@@ -1905,7 +1913,6 @@ function perform_step!(
                             end
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -1934,22 +1941,22 @@ function perform_step!(
             ) # and its internal counterpart
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
 
         # Check if an approximation of some order in the order window can be accepted
         while n_curr <= win_max
-            tol = integrator.opts.internalnorm(utilde - u, t) / integrator.EEst # Used by the convergence monitor
-            if accept_step_controller(integrator, integrator.opts.controller)
+            tol = integrator.opts.internalnorm(utilde - u, t) / OrdinaryDiffEqCore.get_EEst(integrator) # Used by the convergence monitor
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif integrator.EEst <=
+            elseif OrdinaryDiffEqCore.get_EEst(integrator) <=
                     tol^(
                     stage_number[n_curr - alg.min_order + 1] /
                         stage_number[win_max - alg.min_order + 1] - 1
@@ -1983,7 +1990,7 @@ function perform_step!(
                     u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = eltype(uprev).(extrapolation_scalars[n_curr + 1]) *
                     sum(
                     broadcast(
@@ -2010,11 +2017,11 @@ function perform_step!(
                 ) # and its internal counterpart
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -2117,28 +2124,28 @@ function perform_step!(
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
                     t = t, T = T
 
-                @threaded alg.threading for i in 1:2
+                @threaded alg.threading slot for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
                     endIndex = (i == 1) ? n_curr - 1 : n_curr
 
                     for index in startIndex:endIndex
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
                             dt_int_temp *
                             fsalfirst # Euler starting step
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false T[index + 1] = u_temp4[Threads.threadid()] +
+                            @.. broadcast = false T[index + 1] = u_temp4[slot] +
                                 2 * dt_int_temp *
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                         end
                     end
                 end
@@ -2148,27 +2155,27 @@ function perform_step!(
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
                     t = t, T = T
 
-                @threaded alg.threading for i in 0:(n_curr ÷ 2)
+                @threaded alg.threading slot for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i)
                     for index in indices
                         index == -1 && continue
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] +
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] +
                             dt_int_temp *
                             fsalfirst # Euler starting step
                         for j in 2:j_int_temp
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false T[index + 1] = u_temp4[Threads.threadid()] +
+                            @.. broadcast = false T[index + 1] = u_temp4[slot] +
                                 2 * dt_int_temp *
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                                k_tmps[slot] # Explicit Midpoint rule
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                         end
                     end
                 end
@@ -2196,12 +2203,13 @@ function perform_step!(
             @.. broadcast = false integrator.u = extrapolation_scalars[i + 1] * u_temp1
             @.. broadcast = false cache.utilde = extrapolation_scalars_2[i] * u_temp2
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -2209,12 +2217,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         subdividing_sequence[(n_curr + 2):(win_max + 1)] .//
                             subdividing_sequence[1]^2
@@ -2238,7 +2246,7 @@ function perform_step!(
                     @.. broadcast = false u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 #integrator.u .= extrapolation_scalars[n_curr+1] * sum( broadcast(*, cache.T[1:(n_curr+1)], extrapolation_weights[1:(n_curr+1), (n_curr+1)]) ) # Approximation of extrapolation order n_curr
                 #cache.utilde .= extrapolation_scalars_2[n_curr] * sum( broadcast(*, cache.T[2:(n_curr+1)], extrapolation_weights_2[1:n_curr, n_curr]) ) # and its internal counterpart
 
@@ -2255,12 +2263,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
                 @.. broadcast = false cache.utilde = extrapolation_scalars_2[n_curr] * u_temp2
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -2290,7 +2299,8 @@ function initialize!(integrator, cache::ExtrapolationMidpointHairerWannerConstan
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -2419,11 +2429,11 @@ function perform_step!(
             ) # and its internal counterpart
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -2431,12 +2441,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         subdividing_sequence[(n_curr + 2):(win_max + 1)] .//
                             subdividing_sequence[1]^2
@@ -2460,7 +2470,7 @@ function perform_step!(
                     u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = eltype(uprev).(extrapolation_scalars[n_curr + 1]) *
                     sum(
                     broadcast(
@@ -2487,11 +2497,11 @@ function perform_step!(
                 ) # and its internal counterpart
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -2530,7 +2540,8 @@ function initialize!(integrator, cache::ImplicitHairerWannerExtrapolationConstan
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -2622,7 +2633,7 @@ function perform_step!(
             # Romberg sequence --> 1, 2, 4, 8, ..., 2^(i)
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T
+                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
@@ -2674,12 +2685,11 @@ function perform_step!(
                             diff1 = u_temp3 - u_temp4
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, integrator = integrator, p = p, t = t, T = T
+                    dt = dt, integrator = integrator, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i)
@@ -2730,7 +2740,6 @@ function perform_step!(
                             diff1 = u_temp3 - u_temp4
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -2759,11 +2768,11 @@ function perform_step!(
             ) # and its internal counterpart
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -2771,12 +2780,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         subdividing_sequence[(n_curr + 2):(win_max + 1)] .//
                             subdividing_sequence[1]^2
@@ -2814,7 +2823,7 @@ function perform_step!(
                     u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = eltype(uprev).(extrapolation_scalars[n_curr + 1]) *
                     sum(
                     broadcast(
@@ -2841,11 +2850,11 @@ function perform_step!(
                 ) # and its internal counterpart
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -2871,7 +2880,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitHairerWannerExtrapolationCache)
@@ -2945,7 +2955,6 @@ function perform_step!(
                     b = _vec(linsolve_tmps[1]), linu = _vec(k)
                 )
             end
-            cache.linsolve[1] = linres.cache
 
             integrator.stats.nsolve += 1
             @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
@@ -2968,7 +2977,6 @@ function perform_step!(
                         b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
                 end
-                cache.linsolve[1] = linres.cache
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false T[i + 1] = 2 * u_temp1 - u_temp2 - 2 * k # Explicit Midpoint rule
@@ -3002,9 +3010,9 @@ function perform_step!(
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 1:2
+                @threaded alg.threading slot for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
                     endIndex = (i == 1) ? n_curr - 1 : n_curr
 
@@ -3012,92 +3020,90 @@ function perform_step!(
                         j_int_temp = 4 * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
                         jacobian2W!(
-                            W[Threads.threadid()], integrator.f.mass_matrix,
+                            W[slot], integrator.f.mass_matrix,
                             dt_int_temp, J
                         )
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = fsalfirst
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false linsolve_tmps[slot] = fsalfirst
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
-                        cache.linsolve[Threads.threadid()] = linres.cache
 
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] -
-                            k_tmps[Threads.threadid()] # Euler starting step
-                        @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                            u_temp4[Threads.threadid()]
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] -
+                            k_tmps[slot] # Euler starting step
+                        @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                            u_temp4[slot]
                         for j in 2:(j_int_temp + 1)
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()] -
+                            @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot] -
                                 (
-                                u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
+                                u_temp3[slot] -
+                                    u_temp4[slot]
                             ) /
                                 dt_int_temp
 
-                            linsolve = cache.linsolve[Threads.threadid()]
+                            linsolve = cache.linsolve[slot]
                             if !repeat_step && j == 1
                                 linres = dolinsolve(
                                     integrator, linsolve;
-                                    A = W[Threads.threadid()],
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    A = W[slot],
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             else
                                 linres = dolinsolve(
                                     integrator, linsolve; A = nothing,
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             end
-                            cache.linsolve[Threads.threadid()] = linres.cache
 
                             @.. broadcast = false T[index + 1] = 2 *
-                                u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()] -
-                                2 * k_tmps[Threads.threadid()] # Explicit Midpoint rule
+                                u_temp3[slot] -
+                                u_temp4[slot] -
+                                2 * k_tmps[slot] # Explicit Midpoint rule
                             if (j == j_int_temp + 1)
                                 @.. broadcast = false T[index + 1] = 0.5(
                                     T[index + 1] +
-                                        u_temp4[Threads.threadid()]
+                                        u_temp4[slot]
                                 )
                             end
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                             if (index <= 1)
                                 # Deuflhard Stability check for initial two sequences
-                                @.. broadcast = false diff2[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
-                                @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                                @.. broadcast = false diff2[slot] = u_temp3[slot] -
+                                    u_temp4[slot]
+                                @.. broadcast = false diff2[slot] = 0.5 *
                                     (
-                                    diff2[Threads.threadid()] -
-                                        diff1[Threads.threadid()]
+                                    diff2[slot] -
+                                        diff1[slot]
                                 )
                                 if (
                                         integrator.opts.internalnorm(
-                                            diff1[Threads.threadid()],
+                                            diff1[slot],
                                             t
                                         ) <
                                             integrator.opts.internalnorm(
-                                            diff2[Threads.threadid()],
+                                            diff2[slot],
                                             t
                                         )
                                     )
@@ -3106,20 +3112,19 @@ function perform_step!(
                                     return
                                 end
                             end
-                            @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()]
+                            @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                                u_temp4[slot]
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 0:(n_curr ÷ 2)
-                    tid = Threads.threadid()
+                @threaded alg.threading slot for i in 0:(n_curr ÷ 2)
+                    tid = slot
                     linsolvetmp = linsolve_tmps[tid]
                     ktmp = k_tmps[tid]
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i) #Use flag to avoid type union/branch
@@ -3143,7 +3148,6 @@ function perform_step!(
                                 b = _vec(linsolvetmp), linu = _vec(ktmp)
                             )
                         end
-                        cache.linsolve[tid] = linres.cache
 
                         @.. broadcast = false u_temp3[tid] = u_temp4[tid] - ktmp # Euler starting step
                         @.. broadcast = false diff1[tid] = u_temp3[tid] - u_temp4[tid]
@@ -3168,7 +3172,6 @@ function perform_step!(
                                     linu = _vec(ktmp)
                                 )
                             end
-                            cache.linsolve[tid] = linres.cache
 
                             @.. broadcast = false T[index + 1] = 2 * u_temp3[tid] -
                                 u_temp4[tid] - 2 * ktmp # Explicit Midpoint rule
@@ -3197,7 +3200,6 @@ function perform_step!(
                             @.. broadcast = false diff1[tid] = u_temp3[tid] - u_temp4[tid]
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -3225,12 +3227,13 @@ function perform_step!(
             @.. broadcast = false integrator.u = extrapolation_scalars[i + 1] * u_temp1
             @.. broadcast = false cache.utilde = extrapolation_scalars_2[i] * u_temp2
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -3238,15 +3241,15 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            EEst1 = one(integrator.EEst)
+            EEst1 = one(OrdinaryDiffEqCore.get_EEst(integrator))
             for i in (n_curr + 2):(win_max + 1)
                 EEst1 *= subdividing_sequence[i] / subdividing_sequence[1]
             end
             EEst1 *= EEst1
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif (n_curr < alg.min_order + 1) || integrator.EEst <= EEst1
+            elseif (n_curr < alg.min_order + 1) || OrdinaryDiffEqCore.get_EEst(integrator) <= EEst1
                 # Reject current approximation order but pass convergence monitor
                 # Compute approximation of order (n_curr + 1)
                 n_curr = n_curr + 1
@@ -3273,7 +3276,6 @@ function perform_step!(
                         b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
                 end
-                cache.linsolve[1] = linres.cache
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
@@ -3295,7 +3297,6 @@ function perform_step!(
                             b = _vec(linsolve_tmps[1]), linu = _vec(k)
                         )
                     end
-                    cache.linsolve[1] = linres.cache
 
                     integrator.stats.nsolve += 1
                     @.. broadcast = false T[n_curr + 1] = 2 * u_temp1 - u_temp2 - 2 * k # Explicit Midpoint rule
@@ -3306,7 +3307,7 @@ function perform_step!(
                     @.. broadcast = false u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 #integrator.u .= extrapolation_scalars[n_curr+1] * sum( broadcast(*, cache.T[1:(n_curr+1)], extrapolation_weights[1:(n_curr+1), (n_curr+1)]) ) # Approximation of extrapolation order n_curr
                 #cache.utilde .= extrapolation_scalars_2[n_curr] * sum( broadcast(*, cache.T[2:(n_curr+1)], extrapolation_weights_2[1:n_curr, n_curr]) ) # and its internal counterpart
 
@@ -3323,12 +3324,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
                 @.. broadcast = false cache.utilde = extrapolation_scalars_2[n_curr] * u_temp2
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -3358,7 +3360,8 @@ function initialize!(integrator, cache::ImplicitEulerBarycentricExtrapolationCon
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(
@@ -3448,7 +3451,7 @@ function perform_step!(
             # Romberg sequence --> 1, 2, 4, 8, ..., 2^(i)
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T
+                    dt = dt, u_temp2 = u_temp2, u_temp2 = u_temp2, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
@@ -3498,12 +3501,11 @@ function perform_step!(
                             diff1 = u_temp3 - u_temp4
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
-                    dt = dt, integrator = integrator, p = p, t = t, T = T
+                    dt = dt, integrator = integrator, p = p, t = t, T = T, J = J
 
                 @threaded alg.threading for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i)
@@ -3552,7 +3554,6 @@ function perform_step!(
                             diff1 = u_temp3 - u_temp4
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -3581,11 +3582,11 @@ function perform_step!(
             ) # and its internal counterpart
             # FIXME this should be stored in the controller cache
             res = calculate_residuals(
-                u, utilde, integrator.opts.abstol,
+                u - utilde, integrator.uprev, u, integrator.opts.abstol,
                 integrator.opts.reltol, integrator.opts.internalnorm,
                 t
             )
-            integrator.EEst = integrator.opts.internalnorm(res, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -3593,12 +3594,12 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
             elseif (n_curr < alg.min_order + 1) ||
-                    integrator.EEst <=
-                    typeof(integrator.EEst)(
+                    OrdinaryDiffEqCore.get_EEst(integrator) <=
+                    typeof(OrdinaryDiffEqCore.get_EEst(integrator))(
                     prod(
                         subdividing_sequence[(n_curr + 2):(win_max + 1)] .//
                             subdividing_sequence[1]^2
@@ -3634,7 +3635,7 @@ function perform_step!(
                     u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 u = eltype(uprev).(extrapolation_scalars[n_curr + 1]) *
                     sum(
                     broadcast(
@@ -3661,11 +3662,11 @@ function perform_step!(
                 ) # and its internal counterpart
                 # FIXME this should be stored in the controller cache
                 res = calculate_residuals(
-                    u, utilde, integrator.opts.abstol,
+                    u - utilde, integrator.uprev, u, integrator.opts.abstol,
                     integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(res, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(res, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor
@@ -3691,7 +3692,8 @@ function perform_step!(
     integrator.u = u
     integrator.fsallast = f(u, p, t + dt)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function initialize!(integrator, cache::ImplicitEulerBarycentricExtrapolationCache)
@@ -3767,7 +3769,6 @@ function perform_step!(
                     b = _vec(linsolve_tmps[1]), linu = _vec(k)
                 )
             end
-            cache.linsolve[1] = linres.cache
 
             integrator.stats.nsolve += 1
             @.. broadcast = false u_temp1 = u_temp2 - k # Euler starting step
@@ -3789,7 +3790,6 @@ function perform_step!(
                         b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
                 end
-                cache.linsolve[1] = linres.cache
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false T[i + 1] = u_temp1 - k
@@ -3823,9 +3823,9 @@ function perform_step!(
             # 1 + 2 + 4 + ... + 2^(i-1) = 2^(i) - 1
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 1:2
+                @threaded alg.threading slot for i in 1:2
                     startIndex = (i == 1) ? 0 : n_curr
                     endIndex = (i == 1) ? n_curr - 1 : n_curr
 
@@ -3833,89 +3833,87 @@ function perform_step!(
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
                         jacobian2W!(
-                            W[Threads.threadid()], integrator.f.mass_matrix,
+                            W[slot], integrator.f.mass_matrix,
                             dt_int_temp, J
                         )
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = fsalfirst
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false linsolve_tmps[slot] = fsalfirst
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
-                        cache.linsolve[Threads.threadid()] = linres.cache
 
-                        @.. broadcast = false k_tmps[Threads.threadid()] = -k_tmps[Threads.threadid()]
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] -
-                            k_tmps[Threads.threadid()] # Euler starting step
-                        @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                            u_temp4[Threads.threadid()]
+                        @.. broadcast = false k_tmps[slot] = -k_tmps[slot]
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] -
+                            k_tmps[slot] # Euler starting step
+                        @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                            u_temp4[slot]
                         for j in 2:(j_int_temp + 1)
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()]
+                            @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot]
 
-                            linsolve = cache.linsolve[Threads.threadid()]
+                            linsolve = cache.linsolve[slot]
 
                             if !repeat_step && j == 1
                                 linres = dolinsolve(
                                     integrator, linsolve;
-                                    A = W[Threads.threadid()],
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    A = W[slot],
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             else
                                 linres = dolinsolve(
                                     integrator, linsolve; A = nothing,
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             end
-                            cache.linsolve[Threads.threadid()] = linres.cache
 
-                            @.. broadcast = false T[index + 1] = u_temp3[Threads.threadid()] -
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
+                            @.. broadcast = false T[index + 1] = u_temp3[slot] -
+                                k_tmps[slot] # Explicit Midpoint rule
                             if (j == j_int_temp + 1)
                                 @.. broadcast = false T[index + 1] = 0.25(
                                     T[index + 1] +
                                         2 *
-                                        u_temp3[Threads.threadid()] +
-                                        u_temp4[Threads.threadid()]
+                                        u_temp3[slot] +
+                                        u_temp4[slot]
                                 )
                             end
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                             if (index <= 1)
                                 # Deuflhard Stability check for initial two sequences
-                                @.. broadcast = false diff2[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
-                                @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                                @.. broadcast = false diff2[slot] = u_temp3[slot] -
+                                    u_temp4[slot]
+                                @.. broadcast = false diff2[slot] = 0.5 *
                                     (
-                                    diff2[Threads.threadid()] -
-                                        diff1[Threads.threadid()]
+                                    diff2[slot] -
+                                        diff1[slot]
                                 )
                                 if (
                                         integrator.opts.internalnorm(
-                                            diff1[Threads.threadid()],
+                                            diff1[slot],
                                             t
                                         ) <
                                             integrator.opts.internalnorm(
-                                            diff2[Threads.threadid()],
+                                            diff2[slot],
                                             t
                                         )
                                     )
@@ -3924,107 +3922,104 @@ function perform_step!(
                                     return
                                 end
                             end
-                            @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()]
+                            @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                                u_temp4[slot]
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         else
             let n_curr = n_curr, subdividing_sequence = subdividing_sequence, uprev = uprev,
                     dt = dt, u_temp3 = u_temp3, u_temp4 = u_temp4, k_tmps = k_tmps, p = p,
-                    t = t, T = T
+                    t = t, T = T, J = J
 
-                @threaded alg.threading for i in 0:(n_curr ÷ 2)
+                @threaded alg.threading slot for i in 0:(n_curr ÷ 2)
                     indices = i != n_curr - i ? (i, n_curr - i) : (-1, n_curr - i)
                     for index in indices
                         index == -1 && continue
                         j_int_temp = sequence_factor * subdividing_sequence[index + 1]
                         dt_int_temp = dt / j_int_temp # Stepsize of the ith internal discretisation
                         jacobian2W!(
-                            W[Threads.threadid()], integrator.f.mass_matrix,
+                            W[slot], integrator.f.mass_matrix,
                             dt_int_temp, J
                         )
-                        @.. broadcast = false u_temp4[Threads.threadid()] = uprev
-                        @.. broadcast = false linsolve_tmps[Threads.threadid()] = fsalfirst
+                        @.. broadcast = false u_temp4[slot] = uprev
+                        @.. broadcast = false linsolve_tmps[slot] = fsalfirst
 
-                        linsolve = cache.linsolve[Threads.threadid()]
+                        linsolve = cache.linsolve[slot]
 
                         if !repeat_step
                             linres = dolinsolve(
                                 integrator, linsolve;
-                                A = W[Threads.threadid()],
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                A = W[slot],
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         else
                             linres = dolinsolve(
                                 integrator, linsolve; A = nothing,
-                                b = _vec(linsolve_tmps[Threads.threadid()]),
-                                linu = _vec(k_tmps[Threads.threadid()])
+                                b = _vec(linsolve_tmps[slot]),
+                                linu = _vec(k_tmps[slot])
                             )
                         end
-                        cache.linsolve[Threads.threadid()] = linres.cache
 
-                        @.. broadcast = false u_temp3[Threads.threadid()] = u_temp4[Threads.threadid()] -
-                            k_tmps[Threads.threadid()] # Euler starting step
-                        @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                            u_temp4[Threads.threadid()]
+                        @.. broadcast = false u_temp3[slot] = u_temp4[slot] -
+                            k_tmps[slot] # Euler starting step
+                        @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                            u_temp4[slot]
                         for j in 2:(j_int_temp + 1)
                             f(
-                                k_tmps[Threads.threadid()],
-                                cache.u_temp3[Threads.threadid()],
+                                k_tmps[slot],
+                                cache.u_temp3[slot],
                                 p, t + (j - 1) * dt_int_temp
                             )
-                            @.. broadcast = false linsolve_tmps[Threads.threadid()] = k_tmps[Threads.threadid()]
+                            @.. broadcast = false linsolve_tmps[slot] = k_tmps[slot]
 
-                            linsolve = cache.linsolve[Threads.threadid()]
+                            linsolve = cache.linsolve[slot]
 
                             if (!repeat_step && j == 1)
                                 linres = dolinsolve(
                                     integrator, linsolve;
-                                    A = W[Threads.threadid()],
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    A = W[slot],
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             else
                                 linres = dolinsolve(
                                     integrator, linsolve; A = nothing,
-                                    b = _vec(linsolve_tmps[Threads.threadid()]),
-                                    linu = _vec(k_tmps[Threads.threadid()])
+                                    b = _vec(linsolve_tmps[slot]),
+                                    linu = _vec(k_tmps[slot])
                                 )
                             end
-                            cache.linsolve[Threads.threadid()] = linres.cache
 
-                            @.. broadcast = false T[index + 1] = u_temp3[Threads.threadid()] -
-                                k_tmps[Threads.threadid()] # Explicit Midpoint rule
+                            @.. broadcast = false T[index + 1] = u_temp3[slot] -
+                                k_tmps[slot] # Explicit Midpoint rule
                             if (j == j_int_temp + 1)
                                 @.. broadcast = false T[index + 1] = 0.25(
                                     T[index + 1] +
                                         2 *
-                                        u_temp3[Threads.threadid()] +
-                                        u_temp4[Threads.threadid()]
+                                        u_temp3[slot] +
+                                        u_temp4[slot]
                                 )
                             end
-                            @.. broadcast = false u_temp4[Threads.threadid()] = u_temp3[Threads.threadid()]
-                            @.. broadcast = false u_temp3[Threads.threadid()] = T[index + 1]
+                            @.. broadcast = false u_temp4[slot] = u_temp3[slot]
+                            @.. broadcast = false u_temp3[slot] = T[index + 1]
                             if (index <= 1)
                                 # Deuflhard Stability check for initial two sequences
-                                @.. broadcast = false diff2[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                    u_temp4[Threads.threadid()]
-                                @.. broadcast = false diff2[Threads.threadid()] = 0.5 *
+                                @.. broadcast = false diff2[slot] = u_temp3[slot] -
+                                    u_temp4[slot]
+                                @.. broadcast = false diff2[slot] = 0.5 *
                                     (
-                                    diff2[Threads.threadid()] -
-                                        diff1[Threads.threadid()]
+                                    diff2[slot] -
+                                        diff1[slot]
                                 )
                                 if (
                                         integrator.opts.internalnorm(
-                                            diff1[Threads.threadid()],
+                                            diff1[slot],
                                             t
                                         ) <
                                             integrator.opts.internalnorm(
-                                            diff2[Threads.threadid()],
+                                            diff2[slot],
                                             t
                                         )
                                     )
@@ -4033,11 +4028,10 @@ function perform_step!(
                                     return
                                 end
                             end
-                            @.. broadcast = false diff1[Threads.threadid()] = u_temp3[Threads.threadid()] -
-                                u_temp4[Threads.threadid()]
+                            @.. broadcast = false diff1[slot] = u_temp3[slot] -
+                                u_temp4[slot]
                         end
                     end
-                    integrator.force_stepfail ? break : continue
                 end
             end
         end
@@ -4065,12 +4059,13 @@ function perform_step!(
             @.. broadcast = false integrator.u = extrapolation_scalars[i + 1] * u_temp1
             @.. broadcast = false cache.utilde = extrapolation_scalars_2[i] * u_temp2
 
+            @.. broadcast = false cache.tmp = integrator.u - cache.utilde
             calculate_residuals!(
-                cache.atmp, integrator.u, cache.utilde,
+                cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
             cache.n_curr = i # Update cache's n_curr for stepsize_controller_internal!
             stepsize_controller_internal!(integrator, alg) # Update cache.Q
         end
@@ -4078,17 +4073,17 @@ function perform_step!(
         # Check if an approximation of some order in the order window can be accepted
         # Make sure a stepsize scaling factor of order (alg.min_order + 1) is provided for the step_*_controller!
         while n_curr <= win_max
-            EEst1 = one(integrator.EEst)
+            EEst1 = one(OrdinaryDiffEqCore.get_EEst(integrator))
             for i in (n_curr + 2):(win_max + 1)
                 EEst1 *= subdividing_sequence[i] / subdividing_sequence[1]
             end
             EEst1 *= EEst1
 
             #@show integrator.opts.internalnorm(integrator.u - cache.utilde,t)
-            if accept_step_controller(integrator, integrator.opts.controller)
+            if accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
                 # Accept current approximation u of order n_curr
                 break
-            elseif (n_curr < alg.min_order + 1) || integrator.EEst <= EEst1
+            elseif (n_curr < alg.min_order + 1) || OrdinaryDiffEqCore.get_EEst(integrator) <= EEst1
                 # Reject current approximation order but pass convergence monitor
                 # Compute approximation of order (n_curr + 1)
                 n_curr = n_curr + 1
@@ -4115,7 +4110,6 @@ function perform_step!(
                         b = _vec(linsolve_tmps[1]), linu = _vec(k)
                     )
                 end
-                cache.linsolve[1] = linres.cache
 
                 integrator.stats.nsolve += 1
                 @.. broadcast = false k = -k
@@ -4130,7 +4124,6 @@ function perform_step!(
                         integrator, linsolve; b = _vec(linsolve_tmps[1]),
                         linu = _vec(k)
                     )
-                    cache.linsolve[1] = linres.cache
 
                     integrator.stats.nsolve += 1
                     @.. broadcast = false T[n_curr + 1] = u_temp1 - k # Explicit Midpoint rule
@@ -4144,7 +4137,7 @@ function perform_step!(
                     @.. broadcast = false u_temp1 = T[n_curr + 1]
                 end
 
-                # Update u, integrator.EEst and cache.Q
+                # Update u, OrdinaryDiffEqCore.get_EEst(integrator) and cache.Q
                 #integrator.u .= extrapolation_scalars[n_curr+1] * sum( broadcast(*, cache.T[1:(n_curr+1)], extrapolation_weights[1:(n_curr+1), (n_curr+1)]) ) # Approximation of extrapolation order n_curr
                 #cache.utilde .= extrapolation_scalars_2[n_curr] * sum( broadcast(*, cache.T[2:(n_curr+1)], extrapolation_weights_2[1:n_curr, n_curr]) ) # and its internal counterpart
 
@@ -4161,12 +4154,13 @@ function perform_step!(
                 @.. broadcast = false integrator.u = extrapolation_scalars[n_curr + 1] * u_temp1
                 @.. broadcast = false cache.utilde = extrapolation_scalars_2[n_curr] * u_temp2
 
+                @.. broadcast = false cache.tmp = integrator.u - cache.utilde
                 calculate_residuals!(
-                    cache.atmp, integrator.u, cache.utilde,
+                    cache.atmp, cache.tmp, integrator.uprev, integrator.u,
                     integrator.opts.abstol, integrator.opts.reltol,
                     integrator.opts.internalnorm, t
                 )
-                integrator.EEst = integrator.opts.internalnorm(cache.atmp, t)
+                OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(cache.atmp, t))
                 stepsize_controller_internal!(integrator, alg) # Update cache.Q
             else
                 # Reject the current approximation and not pass convergence monitor

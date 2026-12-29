@@ -1,36 +1,28 @@
 module DiffEqBaseTrackerExt
 
-using DiffEqBase
-import DiffEqBase: value
+import DiffEqBase
 import Tracker
+import RecursiveArrayTools
+import SciMLBase: AbstractDEProblem, value
+import SciMLBase
 
 # Support adaptive with non-tracked time
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::Tracker.TrackedArray, t)
-    return sqrt(sum(abs2, DiffEqBase.value(u)) / length(u))
+    return sqrt(sum(abs2, value(u)) / length(u))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::AbstractArray{<:Tracker.TrackedReal, N},
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((DiffEqBase.value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::Array{<:Tracker.TrackedReal, N},
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((DiffEqBase.value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
-@inline DiffEqBase.ODE_DEFAULT_NORM(u::Tracker.TrackedReal, t) = abs(DiffEqBase.value(u))
+@inline DiffEqBase.ODE_DEFAULT_NORM(u::Tracker.TrackedReal, t) = abs(value(u))
 
 # Support TrackedReal time, don't drop tracking on the adaptivity there
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
@@ -43,24 +35,18 @@ end
         u::AbstractArray{<:Tracker.TrackedReal, N},
         t::Tracker.TrackedReal
     ) where {N}
-    return sqrt(
-        sum(x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]), zip(u, Iterators.repeated(t))) /
-            length(u)
-    )
+    return sqrt(sum(abs2, u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::Array{<:Tracker.TrackedReal, N},
         t::Tracker.TrackedReal
     ) where {N}
-    return sqrt(
-        sum(x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]), zip(u, Iterators.repeated(t))) /
-            length(u)
-    )
+    return sqrt(sum(abs2, u) / max(length(u), 1))
 end
 @inline DiffEqBase.ODE_DEFAULT_NORM(u::Tracker.TrackedReal, t::Tracker.TrackedReal) = abs(u)
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -71,7 +57,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -82,7 +68,7 @@ function DiffEqBase.solve_up(
 end
 
 function DiffEqBase.solve_up(
-        prob::DiffEqBase.AbstractDEProblem,
+        prob::AbstractDEProblem,
         sensealg::Union{
             SciMLBase.AbstractOverloadingSensitivityAlgorithm,
             Nothing,
@@ -107,11 +93,21 @@ Tracker.@grad function DiffEqBase.solve_up(
         SciMLBase.TrackerOriginator(), args...; kwargs...
     )
 
+    # In RecursiveArrayTools v4 `AbstractVectorOfArray <: AbstractArray`, so
+    # the `sol isa AbstractArray` branch below now matches ODESolution and
+    # returns the nested `Vector{Vector{Float64}}` in `sol.u`. Downstream
+    # `sum(solve(...))` then reduces the outer vector element-wise and Tracker
+    # errors with "Function output is not scalar". Return the wrapper itself
+    # for AbstractVectorOfArray so the caller's reduction goes through the
+    # RAT v4 AbstractArray interface and produces a scalar as before.
+    if sol isa RecursiveArrayTools.AbstractVectorOfArray
+        return sol, pb_f
+    end
     if sol isa AbstractArray
         !hasfield(typeof(sol), :u) && return sol, pb_f # being safe here
         return sol.u, pb_f # AbstractNoTimeSolution isa AbstractArray
     end
-    return convert(AbstractArray, sol), pb_f
+    return sol, pb_f
 end
 
 end

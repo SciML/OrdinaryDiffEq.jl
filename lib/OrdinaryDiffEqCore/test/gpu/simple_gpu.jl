@@ -6,18 +6,20 @@ function f(du, u, p, t)
     return mul!(du, A, u)
 end
 function jac(J, u, p, t)
-    return J .= A
+    J .= A
+    return
 end
 function jac(u, p, t)
     return A
 end
 function tgrad(du, u, p, t)
-    return du .= 0
+    du .= 0
+    return
 end
 function tgrad(u, p, t)
     return zero(u)
 end
-ff = ODEFunction(f, jac = jac, tgrad = tgrad)
+ff = ODEFunction(f; jac, tgrad)
 CUDA.allowscalar(false)
 A = cu(-rand(3, 3))
 u0 = cu([1.0; 0.0; 0.0])

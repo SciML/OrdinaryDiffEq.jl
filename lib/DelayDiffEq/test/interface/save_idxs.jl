@@ -14,7 +14,8 @@ const prob_notinplace = DDEProblem(
 # in-place problem
 function f_inplace(du, u, h, p, t)
     du[1] = -h(p, t - 1 / 5)[1] + u[1]
-    return du[2] = -h(p, t - 1 / 3)[2] - h(p, t - 1 / 5)[2]
+    du[2] = -h(p, t - 1 / 3)[2] - h(p, t - 1 / 5)[2]
+    return
 end
 const prob_inplace = DDEProblem(
     f_inplace, ones(2), (p, t) -> zeros(2), (0.0, 100.0),
@@ -23,7 +24,7 @@ const prob_inplace = DDEProblem(
 
 const alg = MethodOfSteps(BS3())
 
-@testset for prob in (prob_notinplace, prob_inplace)
+@testset "iip: $(isinplace(prob))" for prob in (prob_notinplace, prob_inplace)
     # reference solution
     dde_int = init(prob, alg)
     sol = solve!(dde_int)

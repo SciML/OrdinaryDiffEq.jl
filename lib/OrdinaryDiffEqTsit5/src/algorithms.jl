@@ -17,13 +17,9 @@ Base.@kwdef struct Tsit5{StageLimiter, StepLimiter, Thread} <:
     OrdinaryDiffEqAdaptiveAlgorithm
     stage_limiter!::StageLimiter = trivial_limiter!
     step_limiter!::StepLimiter = trivial_limiter!
-    thread::Thread = False()
+    thread::Thread = Serial()
 end
 @truncate_stacktrace Tsit5 3
-# for backwards compatibility
-function Tsit5(stage_limiter!, step_limiter! = trivial_limiter!)
-    return Tsit5(stage_limiter!, step_limiter!, False())
-end
 
 """
 Automatic switching algorithm that can switch between the (non-stiff) `Tsit5()` and `stiff_alg`.
@@ -35,3 +31,21 @@ To gain access to stiff algorithms you might have to install additional librarie
 such as `OrdinaryDiffEqRosenbrock`.
 """
 AutoTsit5(stiff_alg; kwargs...) = AutoAlgSwitch(Tsit5(), stiff_alg; kwargs...)
+
+# Methods whose `perform_step!` applies the solve-level stage limiter opt into
+# `has_stage_limiter`; see the enforcement test in the OrdinaryDiffEq test suite.
+OrdinaryDiffEqCore.has_stage_limiter(::Tsit5) = true
+
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:Tsit5}) = SciMLBase.ODEAlgSpec(
+        id = :tsit5,
+        name = "Tsit5",
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        dense = true,
+        static = true,
+    )
+end

@@ -21,13 +21,23 @@ const probs = Dict(
 # we test the current handling of units for regressions
 # however, it is broken upstream: https://github.com/JuliaDiffEq/OrdinaryDiffEq.jl/issues/828
 
-@testset for inplace in (true, false)
+@testset "iip: $inplace" for inplace in (true, false)
     prob = probs[inplace]
 
     alg = MethodOfSteps(
         Tsit5(); constrained = false,
         fpsolve = NLFunctional(; max_iter = 100)
     )
+
+    integrator = init(prob, alg)
+    @test typeof(integrator.disco_checkpoint) === typeof(integrator.t)
+    @test iszero(integrator.disco_checkpoint)
+
+    integrator.is_disco_step = true
+    integrator.disco_checkpoint = oneunit(integrator.t)
+    reinit!(integrator)
+    @test !integrator.is_disco_step
+    @test iszero(integrator.disco_checkpoint)
 
     # default
     sol1 = solve(prob, alg)

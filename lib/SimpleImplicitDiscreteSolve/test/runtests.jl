@@ -2,8 +2,13 @@ using Test
 using SimpleImplicitDiscreteSolve
 using OrdinaryDiffEqSDIRK
 using SafeTestsets
+using SciMLTesting
 
-const TEST_GROUP = get(ENV, "ODEDIFFEQ_TEST_GROUP", "ALL")
+const TEST_GROUP = get(ENV, "GROUP", "ALL")
+
+function activate_qa_env()
+    return activate_group_env(joinpath(@__DIR__, "qa"); parent = [dirname(@__DIR__), joinpath(@__DIR__, "..", "..", "..")])
+end
 
 # Run functional tests
 if TEST_GROUP != "QA"
@@ -77,5 +82,6 @@ end
 
 # Run QA tests (JET)
 if TEST_GROUP != "Core" && isempty(VERSION.prerelease)
-    @time @safetestset "JET Tests" include("jet.jl")
+    activate_qa_env()
+    @time @safetestset "JET Tests" include("qa/jet.jl")
 end

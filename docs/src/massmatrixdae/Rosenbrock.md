@@ -28,7 +28,7 @@ These methods are recommended for:
   - **DAEs with moderate nonlinearity** where W-methods are efficient
   - **Electrical circuits** and **mechanical systems** with constraints
 
-!!! warn
+!!! warning
     
     In order to use OrdinaryDiffEqRosenbrock with DAEs that require a non-trivial
     consistent initialization, a nonlinear solver is required and thus
@@ -109,12 +109,12 @@ function rober(du, u, p, t)
     du[1] = -k₁ * y₁ + k₃ * y₂ * y₃
     du[2] = k₁ * y₁ - k₃ * y₂ * y₃ - k₂ * y₂^2
     du[3] = y₁ + y₂ + y₃ - 1
-    nothing
+    return
 end
 M = Diagonal([1.0, 1.0, 0])  # Singular mass matrix
 f = ODEFunction(rober, mass_matrix = M)
-prob_mm = ODEProblem(f, [1.0, 0.0, 0.0], (0.0, 1e5), (0.04, 3e7, 1e4))
-sol = solve(prob_mm, Rodas5(), reltol = 1e-8, abstol = 1e-8)
+prob_mm = ODEProblem(f, [1.0, 0.0, 0.0], (0.0, 1.0e5), (0.04, 3.0e7, 1.0e4))
+sol = solve(prob_mm, Rodas5(), reltol = 1.0e-8, abstol = 1.0e-8)
 ```
 
 ```@eval
@@ -129,6 +129,7 @@ Rosenbrock23
 Rosenbrock32
 ROS3P
 Rodas3
+Rodas3d
 Rodas23W
 Rodas3P
 Rodas4
@@ -160,4 +161,11 @@ Velds4
 GRK4T
 GRK4A
 Ros4LStab
+HybridExplicitImplicitRK
+Tsit5DA
+```
+
+```@docs
+OrdinaryDiffEqRosenbrock.HybridExplicitImplicitRK
+OrdinaryDiffEqRosenbrock.Tsit5DA
 ```

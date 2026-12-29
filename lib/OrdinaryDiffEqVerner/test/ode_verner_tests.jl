@@ -1,4 +1,5 @@
 using OrdinaryDiffEqVerner, OrdinaryDiffEqCore, OrdinaryDiffEqExplicitRK
+import OrdinaryDiffEqExplicitTableaus
 using DiffEqDevTools, Test
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear
 
@@ -12,7 +13,8 @@ testTol = 2.0
 
 # Custom ODE functions for testing
 function f!(du, u, p, t)
-    return du[1] = -u[1]
+    du[1] = -u[1]
+    return
 end
 
 function f(u, p, t)
@@ -40,7 +42,7 @@ dts = (1 / 2) .^ (8:-1:5)
 check_convergence(dts, probnumbig, Vern6(), 6)
 check_convergence(dts, probbig, Vern6(), 6)
 
-tabalg = ExplicitRK(tableau = constructVernerEfficient6(BigFloat))
+tabalg = ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.VernerEfficient6(BigFloat))
 sol1 = solve(probnumbig, Vern6(); dt = 1 / 2^6, adaptive = false, save_everystep = false)
 sol2 = solve(probnumbig, tabalg; dt = 1 / 2^6, adaptive = false, save_everystep = false)
 @test sol1.u[end] - sol2.u[end] < 1.0e-10
@@ -51,7 +53,7 @@ sol2 = solve(probbig, tabalg; dt = 1 / 2^3, adaptive = false, save_everystep = f
 
 sol1 = solve(probbig, tabalg; dt = 1 / 2^6)
 sol2 = solve(probbig, Vern6(); dt = 1 / 2^6)
-@test length(sol1) == length(sol2)
+@test length(sol1.t) == length(sol2.t)
 @test SciMLBase.successful_retcode(sol1)
 @test SciMLBase.successful_retcode(sol2)
 
@@ -62,7 +64,7 @@ dts = (1 / 2) .^ (6:-1:3)
 check_convergence(dts, probnumbig, Vern7(), 7)
 check_convergence(dts, probbig, Vern7(), 7)
 
-tabalg = ExplicitRK(tableau = constructVerner7(BigFloat))
+tabalg = ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner7(BigFloat))
 sol1 = solve(probnumbig, Vern7(); dt = 1 / 2^6, adaptive = false, save_everystep = false)
 sol2 = solve(probnumbig, tabalg; dt = 1 / 2^6, adaptive = false, save_everystep = false)
 @test sol1.u[end] - sol2.u[end] < 1.0e-10
@@ -73,7 +75,7 @@ sol2 = solve(probbig, tabalg; dt = 1 / 2^3, adaptive = false, save_everystep = f
 
 sol1 = solve(probbig, tabalg; dt = 1 / 2^6)
 sol2 = solve(probbig, Vern7(); dt = 1 / 2^6)
-@test length(sol1) == length(sol2)
+@test length(sol1.t) == length(sol2.t)
 @test SciMLBase.successful_retcode(sol1)
 @test SciMLBase.successful_retcode(sol2)
 
@@ -84,7 +86,7 @@ dts = (1 / 2) .^ (6:-1:3)
 check_convergence(dts, probnumbig, Vern8(), 8)
 check_convergence(dts, probbig, Vern8(), 8)
 
-tabalg = ExplicitRK(tableau = constructVerner8(BigFloat))
+tabalg = ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.Verner8(BigFloat))
 sol1 = solve(probnumbig, Vern8(); dt = 1 / 2^6, adaptive = false, save_everystep = false)
 sol2 = solve(probnumbig, tabalg; dt = 1 / 2^6, adaptive = false, save_everystep = false)
 @test sol1.u[end] - sol2.u[end] < 1.0e-10
@@ -95,7 +97,7 @@ sol2 = solve(probbig, tabalg; dt = 1 / 2^3, adaptive = false, save_everystep = f
 
 sol1 = solve(prob, tabalg; dt = 1 / 2^6)
 sol2 = solve(prob, Vern8(); dt = 1 / 2^6)
-@test length(sol1) == length(sol2)
+@test length(sol1.t) == length(sol2.t)
 @test SciMLBase.successful_retcode(sol1)
 @test SciMLBase.successful_retcode(sol2)
 
@@ -106,7 +108,7 @@ dts = (1 / 2) .^ (6:-1:3)
 check_convergence(dts, probnumbig, Vern9(), 9)
 check_convergence(dts, probbig, Vern9(), 9)
 
-tabalg = ExplicitRK(tableau = constructVernerEfficient9(BigFloat))
+tabalg = ExplicitRK(tableau = OrdinaryDiffEqExplicitTableaus.VernerEfficient9(BigFloat))
 sol1 = solve(probnumbig, Vern9(); dt = 1 / 2^6, adaptive = false, save_everystep = false)
 sol2 = solve(probnumbig, tabalg; dt = 1 / 2^6, adaptive = false, save_everystep = false)
 @test abs(sol1.u[end] - sol2.u[end]) < 1.0e-15
@@ -117,7 +119,7 @@ sol2 = solve(probbig, tabalg; dt = 1 / 2^3, adaptive = false, save_everystep = f
 
 sol1 = solve(probbig, tabalg; dt = 1 / 2^6)
 sol2 = solve(probbig, Vern9(); dt = 1 / 2^6)
-@test length(sol1) == length(sol2)
+@test length(sol1.t) == length(sol2.t)
 @test SciMLBase.successful_retcode(sol1)
 @test SciMLBase.successful_retcode(sol2)
 
@@ -128,6 +130,13 @@ println("RKV76IIa")
 dts = [2, 1, 0.5, 0.25]
 
 check_convergence(dts, prob_oop, RKV76IIa(), 7)
+check_convergence(dts, prob_iip, RKV76IIa(), 7)
+
+let dt = 0.25
+    oop = solve(prob_oop, RKV76IIa(); dt = dt, adaptive = false)
+    iip = solve(prob_iip, RKV76IIa(); dt = dt, adaptive = false)
+    @test iip.u[end][1] ≈ oop.u[end] rtol = 1.0e-10
+end
 
 # -------------------------------------------------------------
 ### Backward solve lazy interpolation dt sign regression test
@@ -138,7 +147,8 @@ println("Backward solve lazy interpolation")
 
 function backward_ode!(du, u, p, t)
     du[1] = -u[1]
-    return du[2] = -2 * u[2]
+    du[2] = -2 * u[2]
+    return
 end
 
 prob_back = ODEProblem(backward_ode!, [1.0, 1.0], (1.0, 0.0))
@@ -153,7 +163,7 @@ cb_lazy = DiscreteCallback(
         curu = similar(integrator.u)
         integrator(curu, t_mid)
         push!(interp_lazy, curu[1])
-        u_modified!(integrator, false)
+        derivative_discontinuity!(integrator, false)
     end,
     save_positions = (false, false)
 )
@@ -165,19 +175,72 @@ cb_nolazy = DiscreteCallback(
         curu = similar(integrator.u)
         integrator(curu, t_mid)
         push!(interp_nolazy, curu[1])
-        u_modified!(integrator, false)
+        derivative_discontinuity!(integrator, false)
     end,
     save_positions = (false, false)
 )
 
 solve(
-    prob_back, Vern9(lazy = true), abstol = 1.0e-12, reltol = 1.0e-12,
+    prob_back, Vern9(lazy = Val{true}()), abstol = 1.0e-12, reltol = 1.0e-12,
     callback = cb_lazy, save_everystep = false
 )
 solve(
-    prob_back, Vern9(lazy = false), abstol = 1.0e-12, reltol = 1.0e-12,
+    prob_back, Vern9(lazy = Val{false}()), abstol = 1.0e-12, reltol = 1.0e-12,
     callback = cb_nolazy, save_everystep = false
 )
 
 @test length(interp_lazy) == length(interp_nolazy)
 @test maximum(abs.(interp_lazy .- interp_nolazy)) < 1.0e-10
+
+### Interpolation inside a step truncated by a ContinuousCallback
+# The extra interpolation stages of the non-lazy interpolants live inside
+# kshortsize, so a shortened step must explicitly force them to be recomputed
+# rather than reuse the ones built for the original dt.
+println("Interpolation in a callback-truncated step")
+
+exp_prob = ODEProblem((du, u, p, t) -> (du[1] = u[1]; nothing), [1.0], (0.0, 5.0))
+root_cb = ContinuousCallback((u, t, integ) -> u[1] - 50.0, integ -> nothing)
+
+function worst_interior_error(sol, lo, hi)
+    return maximum(
+        abs(sol(t)[1] - exp(t)) / exp(t)
+            for t in range(lo, hi, length = 21)[2:(end - 1)]
+    )
+end
+
+for alg in (
+        Vern6(lazy = false), Vern7(lazy = false),
+        Vern8(lazy = false), Vern9(lazy = false),
+        Vern6(), Vern7(), Vern8(), Vern9(),
+    )
+    sol = solve(
+        exp_prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, callback = root_cb
+    )
+    i = findfirst(≈(log(50.0)), sol.t)
+    @test worst_interior_error(sol, sol.t[i - 1], sol.t[i]) < 1.0e-8
+end
+
+# Stage limiters may use `integrator.u` as a reference state. Until the final update, the
+# lazy and non-lazy methods must not overwrite it with intermediate stages when limiting
+# other stages (#5160). Vern6, Vern8 and Vern9 compute their last intermediate stage in
+# `integrator.u` itself, so limiter calls on `integrator.u` are not checked.
+@testset "Stage limiters see the unmodified state" begin
+    for Alg in (Vern6, Vern7, Vern8, Vern9), lazy in (true, false)
+        unmodified = Ref(true)
+        function limiter!(v, integrator, p, t)
+            if v !== integrator.u
+                unmodified[] &= integrator.u == integrator.uprev
+            end
+            # Bound each stage to within 0.02 of the reference state.
+            @. v = clamp(v, integrator.u - 0.02, integrator.u + 0.02)
+            return nothing
+        end
+        prob_limiter = ODEProblem(f!, [1.0], (0.0, 0.3))
+        sol = solve(
+            prob_limiter, Alg(; lazy); dt = 0.1, adaptive = false,
+            stage_limiter = limiter!
+        )
+        @test unmodified[]
+        @test OrdinaryDiffEqCore.SciMLBase.successful_retcode(sol)
+    end
+end

@@ -10,7 +10,8 @@ function initialize!(
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 using VectorizationBase, SLEEFPirates
@@ -43,9 +44,17 @@ end
 
 # pirate
 @inline function (f::ODEFunction)(
-        v::AbstractArray{<:VectorizationBase.AbstractSIMD}, args...
+        v::AbstractArray{<:VectorizationBase.AbstractSIMD}, p, t
     )
-    return @inline f.f(v, args...)
+    return @inline f.f(v, p, t)
+end
+
+@inline function (f::ODEFunction)(
+        v::AbstractArray{<:VectorizationBase.AbstractSIMD},
+        p::DespecializedParameters,
+        t
+    )
+    return @inline invoke_with_despecialized_parameters(f.f, (v, p, t))
 end
 
 @muladd function perform_step!(
@@ -211,7 +220,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.u = u
 end
@@ -392,7 +401,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.u = u
 end
@@ -611,7 +620,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.u = u
 end

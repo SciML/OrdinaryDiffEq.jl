@@ -7,7 +7,8 @@ function initialize!(integrator, cache::BS3ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::BS3ConstantCache, repeat_step = false)
@@ -28,7 +29,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = integrator.fsallast
@@ -47,7 +48,8 @@ end
 
 @muladd function perform_step!(integrator, cache::BS3Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; k2, k3, k4, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k2, k3, k4, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a32, a41, a42, a43, c1, c2, btilde1, btilde2, btilde3, btilde4) = cache.tab
     # k1 = cache.fsalfirst
     k1 = integrator.fsalfirst
@@ -61,7 +63,6 @@ end
     f(k3, tmp, p, t + c2 * dt)
     @.. broadcast = false thread = thread u = uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k4, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     if integrator.opts.adaptive
@@ -74,7 +75,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 end
 
@@ -90,7 +91,8 @@ function initialize!(integrator, cache::OwrenZen3ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -114,7 +116,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -137,7 +139,8 @@ end
 
 @muladd function perform_step!(integrator, cache::OwrenZen3Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; k1, k2, k3, k4, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, c1, c2, btilde1, btilde2, btilde3) = cache.tab
     a1 = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a1 * k1
@@ -148,7 +151,6 @@ end
     f(k3, tmp, p, t + c2 * dt)
     @.. broadcast = false thread = thread u = uprev + dt * (a41 * k1 + a42 * k2 + a43 * k3)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k4, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     if integrator.opts.adaptive
@@ -161,7 +163,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 end
 
@@ -177,7 +179,8 @@ function initialize!(integrator, cache::OwrenZen4ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -202,7 +205,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -229,7 +232,8 @@ end
 
 @muladd function perform_step!(integrator, cache::OwrenZen4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; k1, k2, k3, k4, k5, k6, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a63, a64, a65, c1, c2, c3, c4, btilde1, btilde3, btilde4, btilde5) = cache.tab
     a = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -248,7 +252,6 @@ end
     @.. broadcast = false thread = thread u = uprev +
         dt * (a61 * k1 + a63 * k3 + a64 * k4 + a65 * k5)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k6, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 5)
     if integrator.opts.adaptive
@@ -262,7 +265,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     return nothing
 end
@@ -279,7 +282,8 @@ function initialize!(integrator, cache::OwrenZen5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -316,7 +320,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -347,7 +351,8 @@ end
 
 @muladd function perform_step!(integrator, cache::OwrenZen5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, c1, c2, c3, c4, c5, c6, btilde1, btilde3, btilde4, btilde5, btilde6, btilde7) = cache.tab
     a = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -385,7 +390,6 @@ end
             a86 * k6 + a87 * k7
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k8, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
     if integrator.opts.adaptive
@@ -400,7 +404,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     return nothing
 end
@@ -466,7 +470,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         EEst2 = integrator.opts.internalnorm(atmp, t)
-        integrator.EEst = max(EEst1, EEst2)
+        OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst1, EEst2))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -481,7 +485,7 @@ end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(alg.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         (; c6, c7, c8, a91, a92, a93, a94, a95, a96, a97, a98, a101, a102, a103, a104, a105, a106, a107, a108, a109, a111, a112, a113, a114, a115, a116, a117, a118, a119, a1110) = cache
         k = integrator.k
@@ -542,7 +546,8 @@ end
 
 @muladd function perform_step!(integrator, cache::BS5Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; c1, c2, c3, c4, c5, a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, bhat1, bhat3, bhat4, bhat5, bhat6, btilde1, btilde3, btilde4, btilde5, btilde6, btilde7, btilde8) = cache.tab
     a = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -580,7 +585,6 @@ end
             a86 * k6 + a87 * k7
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k8, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
     if integrator.opts.adaptive
@@ -609,12 +613,12 @@ end
             thread
         )
         EEst2 = integrator.opts.internalnorm(atmp, t)
-        integrator.EEst = max(EEst1, EEst2)
+        OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst1, EEst2))
     end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(alg.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
         (; c6, c7, c8, a91, a92, a93, a94, a95, a96, a97, a98, a101, a102, a103, a104, a105, a106, a107, a108, a109, a111, a112, a113, a114, a115, a116, a117, a118, a119, a1110) = cache.tab
@@ -699,7 +703,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = update
     bspl = k1 - update
@@ -726,7 +730,8 @@ end
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract DP5ConstantCacheActual T T2
-    (; k1, k2, k3, k4, k5, k6, k7, dense_tmp3, dense_tmp4, update, bspl, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, dense_tmp3, dense_tmp4, update, bspl, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     a = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a * k1
     stage_limiter!(tmp, integrator, p, t + c1 * dt)
@@ -752,7 +757,6 @@ end
         a76 * k6
     @.. broadcast = false thread = thread u = uprev + dt * update
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k7, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     if integrator.alg isa CompositeAlgorithm
@@ -776,7 +780,7 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     if integrator.opts.calck
         #integrator.k[4] == k5
@@ -803,7 +807,8 @@ function initialize!(integrator, cache::RKO65ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKO65ConstantCache, repeat_step = false)
@@ -857,7 +862,8 @@ end
 
 @muladd function perform_step!(integrator, cache::RKO65Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, k, k1, k2, k3, k4, k5, k6, stage_limiter!, step_limiter!, thread) = cache
+    (; tmp, k, k1, k2, k3, k4, k5, k6, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; α21, α31, α41, α51, α32, α42, α52, α62, α43, α53, α63, α54, α64, α65, β2, β3, β4, β5, β6, c1, c2, c3, c4, c5, c6) = cache.tab
     #println("L221: tmp", tmp)
     f(k1, uprev, p, t + c1 * dt)
@@ -887,7 +893,6 @@ end
         dt *
         (β2 * k2 + β3 * k3 + β4 * k4 + β5 * k5 + β6 * k6)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     #println("L238: tmp/u", tmp, u)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
 
@@ -895,7 +900,7 @@ end
 end
 
 function initialize!(integrator, cache::FRK65ConstantCache)
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -906,7 +911,8 @@ function initialize!(integrator, cache::FRK65ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::FRK65ConstantCache, repeat_step = false)
@@ -952,43 +958,29 @@ end
     if integrator.opts.adaptive
         utilde = dt *
             (
-            β1tilde * k1 + β4tilde * k4 + β5tilde * k5 + β6tilde * k6 + β7tilde * k7 +
-                β8tilde * k8 + β9tilde * k9
+            β1tilde * k1 + (β4 - β4tilde) * k4 + (β5 - β5tilde) * k5 +
+                (β6 - β6tilde) * k6 + β7tilde * k7 + β8tilde * k8 + β9tilde * k9
         )
         atmp = calculate_residuals(
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
-    integrator.k[8] = k8
-    integrator.k[9] = k9
+    integrator.k[2] = k9
     integrator.u = u
 end
 
 get_fsalfirstlast(cache::FRK65Cache, u) = (cache.k1, cache.k9)
 function initialize!(integrator, cache::FRK65Cache)
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
 
     resize!(integrator.k, integrator.kshortsize)
 
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
-    integrator.k[8] = cache.k8
-    integrator.k[9] = cache.k9
+    integrator.k[2] = cache.k9
 
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -996,7 +988,8 @@ end
 
 @muladd function perform_step!(integrator, cache::FRK65Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; tmp, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; α21, α31, α41, α51, α61, α71, α81, α91, α32, α43, α53, α63, α73, α83, α54, α64, α74, α84, α94, α65, α75, α85, α95, α76, α86, α96, α87, α97, α98, β1, β7, β8, β1tilde, β4tilde, β5tilde, β6tilde, β7tilde, β8tilde, β9tilde, c2, c3, c4, c5, c6, c7, c8, c9, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11) = cache.tab
     alg = unwrap_alg(integrator, false)
 
@@ -1047,30 +1040,28 @@ end
             β8 * k8
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k9, u, p, t + dt)
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
-            β1tilde * k1 + β4tilde * k4 +
-                β5tilde * k5 +
-                β6tilde * k6 + β7tilde * k7 +
-                β8tilde * k8 +
-                β9tilde * k9
+            β1tilde * k1 + (β4 - β4tilde) * k4 +
+                (β5 - β5tilde) * k5 +
+                (β6 - β6tilde) * k6 + β7tilde * k7 +
+                β8tilde * k8 + β9tilde * k9
         )
         calculate_residuals!(
             atmp, utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     return nothing
 end
 
 function initialize!(integrator, cache::RKMConstantCache)
-    integrator.kshortsize = 6
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -1081,7 +1072,8 @@ function initialize!(integrator, cache::RKMConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKMConstantCache, repeat_step = false)
@@ -1099,28 +1091,18 @@ end
 
     integrator.fsallast = f(u, p, t + dt) #interpolation then FSAL'd
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
-    integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    # integrator.k[1] = integrator.fsalfirst
-    # integrator.k[2] = integrator.fsallast
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
     integrator.u = u
 end
 
 get_fsalfirstlast(cache::RKMCache, u) = (cache.k1, zero(cache.k1))
 function initialize!(integrator, cache::RKMCache)
     (; k, fsalfirst) = cache
-    integrator.kshortsize = 6
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
-    integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
 
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
 
@@ -1129,7 +1111,8 @@ end
 
 @muladd function perform_step!(integrator, cache::RKMCache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; tmp, fsalfirst, k, k1, k2, k3, k4, k5, k6, stage_limiter!, step_limiter!, thread) = cache
+    (; tmp, fsalfirst, k, k1, k2, k3, k4, k5, k6, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; α2, α3, α4, α5, α6, β1, β2, β3, β4, β6, c2, c3, c4, c5, c6) = cache.tab
 
     @.. broadcast = false thread = thread tmp = uprev + α2 * dt * k1
@@ -1151,7 +1134,6 @@ end
         dt *
         (β1 * k1 + β2 * k2 + β3 * k3 + β4 * k4 + β6 * k6)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     return nothing
@@ -1168,7 +1150,8 @@ function initialize!(integrator, cache::PSRK4p7q6ConstantCache)
     integrator.k[3] = zero(integrator.fsalfirst)
     integrator.k[4] = zero(integrator.fsalfirst)
     integrator.k[5] = zero(integrator.fsalfirst)
-    return integrator.k[6] = integrator.fsallast
+    integrator.k[6] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK4p7q6ConstantCache, repeat_step = false)
@@ -1197,7 +1180,8 @@ function perform_step!(integrator, cache::PSRK4p7q6ConstantCache, repeat_step = 
     integrator.k[4] = k4
     integrator.k[5] = k5
     integrator.k[6] = k6
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK4p7q6Cache, u) = (cache.k1, cache.k6)
@@ -1211,11 +1195,13 @@ function initialize!(integrator, cache::PSRK4p7q6Cache)
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
     integrator.k[5] = cache.k5
-    return integrator.k[6] = cache.k6
+    integrator.k[6] = cache.k6
+    return
 end
 
 function perform_step!(integrator, cache::PSRK4p7q6Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, b1, b2, b3, b4, b5, b6, c2, c3, c4, c5, c6) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1247,7 +1233,6 @@ function perform_step!(integrator, cache::PSRK4p7q6Cache, repeat_step = false)
             b6 * k6
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     integrator.fsallast = k6
     return nothing
@@ -1263,7 +1248,8 @@ function initialize!(integrator, cache::PSRK3p6q5ConstantCache)
     integrator.k[2] = zero(integrator.fsalfirst)
     integrator.k[3] = zero(integrator.fsalfirst)
     integrator.k[4] = zero(integrator.fsalfirst)
-    return integrator.k[5] = integrator.fsallast
+    integrator.k[5] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p6q5ConstantCache, repeat_step = false)
@@ -1289,7 +1275,8 @@ function perform_step!(integrator, cache::PSRK3p6q5ConstantCache, repeat_step = 
     integrator.k[3] = k3
     integrator.k[4] = k4
     integrator.k[5] = k5
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK3p6q5Cache, u) = (cache.k1, cache.k5)
@@ -1302,11 +1289,13 @@ function initialize!(integrator, cache::PSRK3p6q5Cache)
     integrator.k[2] = cache.k2
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
-    return integrator.k[5] = cache.k5
+    integrator.k[5] = cache.k5
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p6q5Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, b1, b2, b3, b4, b5, c2, c3, c4, c5) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1328,7 +1317,6 @@ function perform_step!(integrator, cache::PSRK3p6q5Cache, repeat_step = false)
         dt *
         (b1 * k1 + b2 * k2 + b3 * k3 + b4 * k4 + b5 * k5)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 5)
     integrator.fsallast = k5
     return nothing
@@ -1343,7 +1331,8 @@ function initialize!(integrator, cache::PSRK3p5q4ConstantCache)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = zero(integrator.fsalfirst)
     integrator.k[3] = zero(integrator.fsalfirst)
-    return integrator.k[4] = integrator.fsallast
+    integrator.k[4] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p5q4ConstantCache, repeat_step = false)
@@ -1366,7 +1355,8 @@ function perform_step!(integrator, cache::PSRK3p5q4ConstantCache, repeat_step = 
     integrator.k[2] = k2
     integrator.k[3] = k3
     integrator.k[4] = k4
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::PSRK3p5q4Cache, u) = (cache.k1, cache.k4)
@@ -1380,11 +1370,13 @@ function initialize!(integrator, cache::PSRK3p5q4Cache)
     integrator.k[3] = cache.k3
     integrator.k[4] = cache.k4
     integrator.fsalfirst = cache.k1
-    return integrator.fsallast = cache.k4
+    integrator.fsallast = cache.k4
+    return
 end
 
 function perform_step!(integrator, cache::PSRK3p5q4Cache, repeat_step = false)
-    (; k1, k2, k3, k4, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, b1, b2, b3, b4, c2, c3, c4) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1402,7 +1394,6 @@ function perform_step!(integrator, cache::PSRK3p5q4Cache, repeat_step = false)
         dt *
         (b1 * k1 + b2 * k2 + b3 * k3 + b4 * k4)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     integrator.fsallast = k4
@@ -1410,7 +1401,7 @@ function perform_step!(integrator, cache::PSRK3p5q4Cache, repeat_step = false)
 end
 
 function initialize!(integrator, cache::MSRK5ConstantCache)
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -1419,7 +1410,8 @@ function initialize!(integrator, cache::MSRK5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::MSRK5ConstantCache, repeat_step = false)
@@ -1447,32 +1439,19 @@ function perform_step!(integrator, cache::MSRK5ConstantCache, repeat_step = fals
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
-    integrator.k[8] = k8
-    integrator.k[9] = k9
-    return integrator.u = u
+    integrator.k[2] = k9
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::MSRK5Cache, u) = (cache.k1, cache.k9)
 function initialize!(integrator, cache::MSRK5Cache)
     (; uprev, f, p, t) = integrator
 
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
-    integrator.k[8] = cache.k8
-    integrator.k[9] = cache.k9
+    integrator.k[2] = cache.k9
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k9
 
@@ -1481,7 +1460,8 @@ function initialize!(integrator, cache::MSRK5Cache)
 end
 
 function perform_step!(integrator, cache::MSRK5Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, b1, b4, b5, b6, b7, b8, c2, c3, c4, c5, c6, c7, c8) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1524,7 +1504,6 @@ function perform_step!(integrator, cache::MSRK5Cache, repeat_step = false)
             b8 * k8
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k9, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     integrator.fsallast = k9
@@ -1533,7 +1512,7 @@ function perform_step!(integrator, cache::MSRK5Cache, repeat_step = false)
 end
 
 function initialize!(integrator, cache::MSRK6ConstantCache)
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -1542,7 +1521,8 @@ function initialize!(integrator, cache::MSRK6ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::MSRK6ConstantCache, repeat_step = false)
@@ -1570,32 +1550,19 @@ function perform_step!(integrator, cache::MSRK6ConstantCache, repeat_step = fals
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
-    integrator.k[8] = k8
-    integrator.k[9] = k9
-    return integrator.u = u
+    integrator.k[2] = k9
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::MSRK6Cache, u) = (cache.k1, cache.k9)
 function initialize!(integrator, cache::MSRK6Cache)
     (; uprev, f, p, t) = integrator
 
-    integrator.kshortsize = 9
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
-    integrator.k[8] = cache.k8
-    integrator.k[9] = cache.k9
+    integrator.k[2] = cache.k9
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k9
 
@@ -1604,7 +1571,8 @@ function initialize!(integrator, cache::MSRK6Cache)
 end
 
 function perform_step!(integrator, cache::MSRK6Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, b1, b4, b5, b6, b7, b8, c2, c3, c4, c5, c6, c7, c8) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1646,7 +1614,6 @@ function perform_step!(integrator, cache::MSRK6Cache, repeat_step = false)
             b8 * k8
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k9, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     integrator.fsallast = k9
@@ -1655,7 +1622,7 @@ function perform_step!(integrator, cache::MSRK6Cache, repeat_step = false)
 end
 
 function initialize!(integrator, cache::Stepanov5ConstantCache)
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -1664,7 +1631,8 @@ function initialize!(integrator, cache::Stepanov5ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Stepanov5ConstantCache, repeat_step = false)
@@ -1698,32 +1666,23 @@ function perform_step!(integrator, cache::Stepanov5ConstantCache, repeat_step = 
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
-    return integrator.u = u
+    integrator.k[2] = k7
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Stepanov5Cache, u) = (cache.k1, cache.k7)
 function initialize!(integrator, cache::Stepanov5Cache)
     (; uprev, f, p, t) = integrator
 
-    integrator.kshortsize = 7
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
+    integrator.k[2] = cache.k7
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k7
 
@@ -1732,7 +1691,8 @@ function initialize!(integrator, cache::Stepanov5Cache)
 end
 
 function perform_step!(integrator, cache::Stepanov5Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, k7, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, b1, b3, b4, b5, b6, btilde1, btilde2, btilde3, btilde4, btilde5, btilde6, btilde7, c2, c3, c4, c5, c6) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1760,7 +1720,6 @@ function perform_step!(integrator, cache::Stepanov5Cache, repeat_step = false)
         dt *
         (b1 * k1 + b3 * k3 + b4 * k4 + b5 * k5 + b6 * k6)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k7, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 6)
     integrator.fsallast = k7
@@ -1776,14 +1735,14 @@ function perform_step!(integrator, cache::Stepanov5Cache, repeat_step = false)
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     return nothing
 end
 
 function initialize!(integrator, cache::SIR54ConstantCache)
-    integrator.kshortsize = 8
+    integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
     integrator.fsallast = zero(integrator.fsalfirst)
@@ -1792,7 +1751,8 @@ function initialize!(integrator, cache::SIR54ConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = integrator.fsallast
+    integrator.k[integrator.kshortsize] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::SIR54ConstantCache, repeat_step = false)
@@ -1828,34 +1788,23 @@ function perform_step!(integrator, cache::SIR54ConstantCache, repeat_step = fals
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     integrator.k[1] = k1
-    integrator.k[2] = k2
-    integrator.k[3] = k3
-    integrator.k[4] = k4
-    integrator.k[5] = k5
-    integrator.k[6] = k6
-    integrator.k[7] = k7
-    integrator.k[8] = k8
-    return integrator.u = u
+    integrator.k[2] = k8
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::SIR54Cache, u) = (cache.k1, cache.k8)
 function initialize!(integrator, cache::SIR54Cache)
     (; uprev, f, p, t) = integrator
 
-    integrator.kshortsize = 8
+    integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.k1
-    integrator.k[2] = cache.k2
-    integrator.k[3] = cache.k3
-    integrator.k[4] = cache.k4
-    integrator.k[5] = cache.k5
-    integrator.k[6] = cache.k6
-    integrator.k[7] = cache.k7
-    integrator.k[8] = cache.k8
+    integrator.k[2] = cache.k8
     integrator.fsalfirst = cache.k1
     integrator.fsallast = cache.k8
 
@@ -1864,7 +1813,8 @@ function initialize!(integrator, cache::SIR54Cache)
 end
 
 function perform_step!(integrator, cache::SIR54Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76, b1, b2, b3, b4, b5, b6, btilde1, btilde2, btilde3, btilde4, btilde5, btilde6, btilde7, c2, c3, c4, c5, c6, c7) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -1902,7 +1852,6 @@ function perform_step!(integrator, cache::SIR54Cache, repeat_step = false)
             b6 * k6
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k8, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
     integrator.fsallast = k8
@@ -1920,7 +1869,7 @@ function perform_step!(integrator, cache::SIR54Cache, repeat_step = false)
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     return nothing
@@ -1933,12 +1882,13 @@ function initialize!(integrator, cache::Alshina2ConstantCache)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = false)
     (; u, uprev, f, p, dt, t) = integrator
-    (; a21, b1, b2, b1tilde, c2) = cache
+    (; a21, b1, b2, b1tilde, b2tilde, c2) = cache
 
     k1 = f(uprev, p, t)
     tmp = uprev + dt * (a21 * k1)
@@ -1946,12 +1896,12 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
     u = uprev + dt * (b1 * k1 + b2 * k2)
 
     if integrator.opts.adaptive
-        utilde = dt * (b1tilde * k1)
+        utilde = dt * (b1tilde * k1 + b2tilde * k2)
         atmp = calculate_residuals(
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
@@ -1959,7 +1909,8 @@ function perform_step!(integrator, cache::Alshina2ConstantCache, repeat_step = f
 
     integrator.k[1] = k1
     integrator.k[2] = k2
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina2Cache, u) = (cache.k1, cache.k2)
@@ -1978,8 +1929,9 @@ function initialize!(integrator, cache::Alshina2Cache)
 end
 
 function perform_step!(integrator, cache::Alshina2Cache, repeat_step = false)
-    (; k1, k2, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
-    (; a21, b1, b2, b1tilde, c2) = cache.tab
+    (; k1, k2, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
+    (; a21, b1, b2, b1tilde, b2tilde, c2) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
     f(k1, uprev, p, t)
@@ -1990,16 +1942,15 @@ function perform_step!(integrator, cache::Alshina2Cache, repeat_step = false)
     @.. broadcast = false thread = thread u = uprev +
         dt * (b1 * k1 + b2 * k2)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
 
     if integrator.opts.adaptive
-        @.. broadcast = false thread = thread utilde = dt * (b1tilde * k1)
+        @.. broadcast = false thread = thread utilde = dt * (b1tilde * k1 + b2tilde * k2)
         calculate_residuals!(
             atmp, utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
     integrator.fsallast = k2
@@ -2015,7 +1966,8 @@ function initialize!(integrator, cache::Alshina3ConstantCache)
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
     integrator.k[2] = zero(integrator.fsalfirst)
-    return integrator.k[3] = integrator.fsallast
+    integrator.k[3] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = false)
@@ -2035,7 +1987,7 @@ function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = f
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
@@ -2044,7 +1996,8 @@ function perform_step!(integrator, cache::Alshina3ConstantCache, repeat_step = f
     integrator.k[1] = k1
     integrator.k[2] = k2
     integrator.k[3] = k3
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina3Cache, u) = (cache.k1, cache.k3)
@@ -2064,7 +2017,8 @@ function initialize!(integrator, cache::Alshina3Cache)
 end
 
 function perform_step!(integrator, cache::Alshina3Cache, repeat_step = false)
-    (; k1, k2, k3, utilde, tmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, utilde, tmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a32, b1, b2, b3, b2tilde, c2, c3) = cache.tab
     (; u, uprev, t, dt, f, p) = integrator
 
@@ -2078,7 +2032,6 @@ function perform_step!(integrator, cache::Alshina3Cache, repeat_step = false)
     @.. broadcast = false thread = thread u = uprev +
         dt * (b1 * k1 + b2 * k2 + b3 * k3)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (b2tilde * k2)
         calculate_residuals!(
@@ -2086,7 +2039,7 @@ function perform_step!(integrator, cache::Alshina3Cache, repeat_step = false)
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
@@ -2107,7 +2060,8 @@ function initialize!(integrator, cache::Alshina6ConstantCache)
     integrator.k[4] = zero(integrator.fsalfirst)
     integrator.k[5] = zero(integrator.fsalfirst)
     integrator.k[6] = zero(integrator.fsalfirst)
-    return integrator.k[7] = integrator.fsallast
+    integrator.k[7] = integrator.fsallast
+    return
 end
 
 function perform_step!(integrator, cache::Alshina6ConstantCache, repeat_step = false)
@@ -2144,7 +2098,8 @@ function perform_step!(integrator, cache::Alshina6ConstantCache, repeat_step = f
     integrator.k[5] = k5
     integrator.k[6] = k6
     integrator.k[7] = k7
-    return integrator.u = u
+    integrator.u = u
+    return
 end
 
 get_fsalfirstlast(cache::Alshina6Cache, u) = (cache.k1, cache.k7)
@@ -2161,11 +2116,13 @@ function initialize!(integrator, cache::Alshina6Cache)
     integrator.k[6] = cache.k6
     integrator.k[7] = cache.k7
     integrator.fsalfirst = cache.k1
-    return integrator.fsallast = cache.k7
+    integrator.fsallast = cache.k7
+    return
 end
 
 function perform_step!(integrator, cache::Alshina6Cache, repeat_step = false)
-    (; k1, k2, k3, k4, k5, k6, k7, tmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, tmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (;
         a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65, a71, a72, a73, a74, a75, a76,
         b1, b5, b6, b7, c2, c3, c4, c5, c6, c7,
@@ -2204,7 +2161,6 @@ function perform_step!(integrator, cache::Alshina6Cache, repeat_step = false)
         dt *
         (b1 * k1 + b5 * k5 + b6 * k6 + b7 * k7)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 7)
     integrator.fsallast = k7
     return nothing
@@ -2253,7 +2209,8 @@ end
 
 @muladd function perform_step!(integrator, cache::Ralston4Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p) = integrator
-    (; fsalfirst, k2, k3, k4, k, tmp, tab, stage_limiter!, step_limiter!, thread) = cache
+    (; fsalfirst, k2, k3, k4, k, tmp, tab, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     (; a21, a31, a32, a41, a42, a43, c2, c3, b1, b2, b3, b4) = tab
     k1 = fsalfirst
     @.. broadcast = false thread = thread tmp = uprev + dt * a21 * k1
@@ -2267,7 +2224,6 @@ end
     f(k4, tmp, p, t + dt)
     @.. broadcast = false thread = thread u = uprev + dt * (b1 * k1 + b2 * k2 + b3 * k3 + b4 * k4)
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     return nothing

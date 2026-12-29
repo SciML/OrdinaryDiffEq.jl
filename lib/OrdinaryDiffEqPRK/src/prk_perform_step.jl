@@ -6,7 +6,8 @@ function initialize!(integrator, cache::KuttaPRK2p5ConstantCache)
     # Avoid undefined entries if k is an array of arrays
     integrator.fsallast = zero(integrator.fsalfirst)
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(
@@ -69,7 +70,8 @@ function initialize!(integrator, cache::KuttaPRK2p5Cache)
     resize!(integrator.k, integrator.kshortsize)
     integrator.f(integrator.fsalfirst, integrator.uprev, integrator.p, integrator.t) # FSAL for interpolation
     integrator.k[1] = integrator.fsalfirst
-    return integrator.k[2] = integrator.fsallast
+    integrator.k[2] = integrator.fsallast
+    return
 end
 
 @muladd function perform_step!(integrator, cache::KuttaPRK2p5Cache, repeat_step = false)

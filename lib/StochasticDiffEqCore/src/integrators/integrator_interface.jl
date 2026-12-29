@@ -27,6 +27,21 @@ function jac_iter(integrator::StochasticCompositeCache)
     return Iterators.flatten(jac_iter(c) for c in integrator.caches)
 end
 
+"""
+    resize_noise!(integrator, cache, bot_idx, i) -> nothing
+
+Resize the noise process of `integrator` to length `i` after the state was resized.
+
+All of the noise process's buffers (`dW`, `dWtilde`, `dWtmp`, `curW`, the `dZ` family
+when [`alg_needs_extra_process`](@ref) holds, and the cached increments in the
+interpolation stacks `S₁`/`S₂`) are grown or shrunk together. New entries from
+`bot_idx` up to `i` are filled with freshly sampled increments via
+[`fill_new_noise_caches!`](@ref) so the process stays consistent with the already
+generated path.
+
+This is called from the `resize!` integrator interface; see
+[`deleteat_noise!`](@ref) and [`addat_noise!`](@ref) for the index-wise variants.
+"""
 function resize_noise!(integrator, cache, bot_idx, i)
     for c in integrator.W.S₁
         resize!(c[2], i)
@@ -74,6 +89,19 @@ function resize_noise!(integrator, cache, bot_idx, i)
     end
 end
 
+"""
+    fill_new_noise_caches!(integrator, c, scaling_factor, idxs) -> nothing
+
+Sample fresh noise increments into positions `idxs` of a cached noise entry `c`.
+
+`c` is one entry of the noise process's interpolation stacks (`W.S₁`/`W.S₂`), a tuple
+whose first element is the step's scaling factor and whose remaining elements hold the
+cached `ΔW` and, when [`alg_needs_extra_process`](@ref) holds, `ΔZ` values. The new
+values are drawn from the process's own distribution so that the extended path has
+the correct law.
+
+Used by [`resize_noise!`](@ref) and [`addat_noise!`](@ref) whenever the state grows.
+"""
 @inline function fill_new_noise_caches!(integrator, c, scaling_factor, idxs)
     return if isinplace(integrator.W)
         integrator.W.dist(
@@ -94,12 +122,30 @@ end
     end
 end
 
+const APPEND_WIENER_DIST = WienerProcess(0.0, 0.0).dist
+const APPEND_WIENER_DIST_IIP = WienerProcess!(0.0, [0.0]).dist
+
+function fill_appended_noise!(integrator, buffer, idxs, dt, pending)
+    W = integrator.W
+    added = view(buffer, idxs)
+    # A custom distribution has no way to extend an already sampled increment
+    # conditionally on its existing coordinates.
+    if pending && W.dist === APPEND_WIENER_DIST_IIP
+        W.dist(added, W, dt, integrator.u, integrator.p, integrator.t, W.rng)
+    elseif pending && W.dist === APPEND_WIENER_DIST
+        added .= W.dist(added, W, dt, integrator.u, integrator.p, W.curt, W.rng)
+    else
+        fill!(added, zero(eltype(added)))
+    end
+    return nothing
+end
+
 function resize_non_user_cache!(integrator::SDEIntegrator, cache, i)
     bot_idx = length(integrator.u) + 1
     if is_diagonal_noise(integrator.sol.prob)
         resize_noise!(integrator, cache, bot_idx, i)
         for c in rand_cache(integrator)
-            resize!(c, i)
+            c !== nothing && resize!(c, i)
         end
     end
     for c in ratenoise_cache(integrator)
@@ -108,11 +154,18 @@ function resize_non_user_cache!(integrator::SDEIntegrator, cache, i)
     return
 end
 
+function resize_non_user_cache!(integrator::SDEIntegrator, cache::CompositeCache, i)
+    for _cache in cache.caches
+        resize_non_user_cache!(integrator, _cache, i)
+    end
+    return
+end
+
 function deleteat_non_user_cache!(integrator::SDEIntegrator, cache, idxs)
     if is_diagonal_noise(integrator.sol.prob)
         deleteat_noise!(integrator, cache, idxs)
         for c in rand_cache(integrator)
-            deleteat!(c, idxs)
+            c !== nothing && deleteat!(c, idxs)
         end
     end
     for c in ratenoise_cache(integrator)
@@ -121,11 +174,18 @@ function deleteat_non_user_cache!(integrator::SDEIntegrator, cache, idxs)
     return
 end
 
+function deleteat_non_user_cache!(integrator::SDEIntegrator, cache::CompositeCache, idxs)
+    for _cache in cache.caches
+        deleteat_non_user_cache!(integrator, _cache, idxs)
+    end
+    return
+end
+
 function addat_non_user_cache!(integrator::SDEIntegrator, cache, idxs)
     if is_diagonal_noise(integrator.sol.prob)
         addat_noise!(integrator, cache, idxs)
         for c in rand_cache(integrator)
-            addat!(c, idxs)
+            c !== nothing && addat!(c, idxs)
         end
     end
     for c in ratenoise_cache(integrator)
@@ -134,6 +194,23 @@ function addat_non_user_cache!(integrator::SDEIntegrator, cache, idxs)
     return
 end
 
+function addat_non_user_cache!(integrator::SDEIntegrator, cache::CompositeCache, idxs)
+    for _cache in cache.caches
+        addat_non_user_cache!(integrator, _cache, idxs)
+    end
+    return
+end
+
+"""
+    deleteat_noise!(integrator, cache, idxs) -> nothing
+
+Delete the components `idxs` from the noise process of `integrator`.
+
+The counterpart of [`addat_noise!`](@ref), called from `deleteat!` on the integrator:
+the same components are removed from every noise buffer and from the cached
+increments in the interpolation stacks, keeping the process dimension in step with
+the shrunken state.
+"""
 function deleteat_noise!(integrator, cache, idxs)
     for c in integrator.W.S₁
         deleteat!(c[2], idxs)
@@ -161,7 +238,30 @@ function deleteat_noise!(integrator, cache, idxs)
     end
 end
 
+"""
+    addat_noise!(integrator, cache, idxs) -> nothing
+
+Insert new components at positions `idxs` in the noise process of `integrator`.
+
+The counterpart of [`deleteat_noise!`](@ref), called from `addat!` on the integrator.
+Extend pending Wiener increments with independent samples and extend elapsed increments
+with zeros. Custom processes keep their existing increments and generate full-sized
+increments during normal noise setup.
+"""
 function addat_noise!(integrator, cache, idxs)
+    # Accepted-step callbacks run before the noise process accepts the elapsed increment.
+    pending = integrator.t == integrator.W.curt
+    addat!(integrator.W.dW, idxs)
+    fill_appended_noise!(integrator, integrator.W.dW, idxs, integrator.W.dt, pending)
+    addat!(integrator.W.curW, idxs)
+    integrator.W.curW[idxs] .= zero(eltype(integrator.u))
+    if alg_needs_extra_process(integrator.alg)
+        addat!(integrator.W.dZ, idxs)
+        fill_appended_noise!(integrator, integrator.W.dZ, idxs, integrator.W.dt, pending)
+        addat!(integrator.W.curZ, idxs)
+        integrator.W.curZ[idxs] .= zero(eltype(integrator.u))
+    end
+
     for c in integrator.W.S₁
         addat!(c[2], idxs)
         if alg_needs_extra_process(integrator.alg)
@@ -175,17 +275,6 @@ function addat_noise!(integrator, cache, idxs)
             addat!(c[3], idxs)
         end
         fill_new_noise_caches!(integrator, c, c[1], idxs)
-    end
-
-    addat!(integrator.W.dW, idxs)
-    integrator.W.dW[idxs] .= zero(eltype(integrator.u))
-    addat!(integrator.W.curW, idxs)
-    integrator.W.curW[idxs] .= zero(eltype(integrator.u))
-    if alg_needs_extra_process(integrator.alg)
-        addat!(integrator.W.dZ, idxs)
-        integrator.W.dZ[idxs] .= zero(eltype(integrator.u))
-        addat!(integrator.W.curZ, idxs)
-        integrator.W.curZ[idxs] .= zero(eltype(integrator.u))
     end
 
     i = length(integrator.u)

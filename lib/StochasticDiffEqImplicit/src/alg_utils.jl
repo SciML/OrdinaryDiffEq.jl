@@ -5,14 +5,21 @@ alg_order(alg::ISSEM) = 1 // 2
 alg_order(alg::ISSEulerHeun) = 1 // 2
 alg_order(alg::SKenCarp) = 2 // 1
 
+default_controller(QT, alg::ImplicitEM) = PIController(QT, alg)
+default_controller(QT, alg::ImplicitEulerHeun) = PIController(QT, alg)
+default_controller(QT, alg::ImplicitRKMil) = PIController(QT, alg)
+default_controller(QT, alg::ISSEM) = PIController(QT, alg)
+default_controller(QT, alg::ISSEulerHeun) = PIController(QT, alg)
+default_controller(QT, alg::SKenCarp) = PIController(QT, alg)
+
 supports_regular_jumps(::ImplicitEM) = true
 isadaptive(prob::JumpProblem, alg::ImplicitEM) = false
-alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::ImplicitEM) = true
-alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::ImplicitEulerHeun) = true
-alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::ISSEM) = true
-alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::ISSEulerHeun) = true
-alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::SKenCarp) = true
-function alg_compatible(prob::DiffEqBase.AbstractSDEProblem, alg::ImplicitRKMil)
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::ImplicitEM) = true
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::ImplicitEulerHeun) = true
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::ISSEM) = true
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::ISSEulerHeun) = true
+alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::SKenCarp) = true
+function alg_compatible(prob::SciMLBase.AbstractSDEProblem, alg::ImplicitRKMil)
     return is_diagonal_noise(prob)
 end
 
@@ -20,21 +27,15 @@ alg_needs_extra_process(alg::SKenCarp) = true
 
 function SciMLBase.alg_interpretation(
         alg::ImplicitRKMil{
-            CS,
             AD,
             F,
-            P,
-            FDT,
-            ST,
-            CJ,
             N,
             T2,
-            Controller,
+            T3,
             interpretation,
+            CJ,
         }
-    ) where {
-        CS, AD, F, P, FDT, ST, CJ, N, T2, Controller, interpretation,
-    }
+    ) where {AD, F, N, T2, T3, interpretation, CJ}
     return interpretation
 end
 

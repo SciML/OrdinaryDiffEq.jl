@@ -1,13 +1,17 @@
 module DiffEqBaseForwardDiffExt
 
-using DiffEqBase, ForwardDiff
-using DiffEqBase.ArrayInterface
-using DiffEqBase: Void, FunctionWrappersWrappers, OrdinaryDiffEqTag,
-    AbstractTimeseriesSolution,
-    RecursiveArrayTools, reduce_tup, _promote_tspan, has_continuous_callback
-import DiffEqBase: hasdualpromote, wrapfun_oop, wrapfun_iip, prob2dtmin,
-    promote_tspan, ODE_DEFAULT_NORM
-import SciMLBase: isdualtype, DualEltypeChecker, sse, __sum
+import DiffEqBase
+import SciMLBase
+import ForwardDiff
+import ArrayInterface
+import FunctionWrappers: FunctionWrapper
+using DiffEqBase: FunctionWrappersWrappers, OrdinaryDiffEqTag, _promote_tspan,
+    has_continuous_callback
+import DiffEqBase: hasdualpromote, wrapfun_dae_iip, wrapfun_iip_opaque,
+    prob2dtmin, promote_tspan_tstops, ODE_DEFAULT_NORM
+import SciMLBase: Void, wrapfun_oop, wrapfun_iip, promote_tspan, sse, __sum, totallength
+import RespecializeParams
+import RespecializeParams: OpaqueVoid
 
 const dualT = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, Float64}, Float64, 1}
 dualgen(::Type{T}) where {T} = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, T}, T, 1}
@@ -52,12 +56,67 @@ function wrapfun_oop(ff, inputs::Tuple = ())
     if !isempty(inputs)
         IT = Tuple{map(typeof, inputs)...}
         if IT ∉ NORECOMPILE_OOP_SUPPORTED_ARGS
-            throw(NoRecompileArgumentError(IT))
+            throw(DiffEqBase.NoRecompileArgumentError(IT))
         end
     end
     return FunctionWrappersWrappers.FunctionWrappersWrapper(
         ff, oop_arglists,
         oop_returnlists
+    )
+end
+
+# Construct FunctionWrappersWrapper bypassing the convenience constructor.
+# The convenience constructor's `map` doesn't infer when the callable has many
+# type parameters (e.g. ODEFunction with 20+), because the FunctionWrapper
+# constructor in the separately-precompiled FunctionWrappers package can't be
+# traced through for complex types. Using Type{A} dispatch binds the arglist
+# types as type parameters, making FW{Nothing, A}(vff) fully inferrable.
+function _make_fww(
+        @nospecialize(vff),
+        ::Type{A1}, ::Type{A2}, ::Type{A3}, ::Type{A4},
+    ) where {A1, A2, A3, A4}
+    FW = FunctionWrapper
+    fwt = (
+        FW{Nothing, A1}(vff), FW{Nothing, A2}(vff),
+        FW{Nothing, A3}(vff), FW{Nothing, A4}(vff),
+    )
+    return _make_fww(fwt)
+end
+
+function _make_fww(@nospecialize(vff), ::Type{A1}, ::Type{A2}) where {A1, A2}
+    FW = FunctionWrapper
+    fwt = (FW{Nothing, A1}(vff), FW{Nothing, A2}(vff))
+    return _make_fww(fwt)
+end
+
+function _make_fww(fwt::Tuple)
+    cs = FunctionWrappersWrappers.SingleCacheStorage()
+    return FunctionWrappersWrappers.FunctionWrappersWrapper{
+        typeof(fwt), FunctionWrappersWrappers.AllowNonIsBits, typeof(cs),
+    }(fwt, cs)
+end
+
+function wrapfun_dae_iip(
+        ff,
+        inputs::Tuple{T1, T2, T3, T4, T5},
+        ::Val{CS}
+    ) where {T1, T2, T3, T4, T5, CS}
+    dualT = dualgen(eltype(T3), Val(CS))
+    dualT1 = ArrayInterface.promote_eltype(T1, dualT)
+    dualT2 = ArrayInterface.promote_eltype(T2, dualT)
+    dualT3 = ArrayInterface.promote_eltype(T3, dualT)
+    # Separated Jacobians differentiate one of du or u. Initialization and
+    # sparse coloring can use other tags, chunk sizes, or tracer types.
+    return FunctionWrappersWrappers.FunctionWrappersWrapper(
+        Void(ff),
+        (
+            Tuple{T1, T2, T3, T4, T5},
+            Tuple{dualT1, dualT2, dualT3, T4, T5},
+            Tuple{dualT1, T2, dualT3, T4, T5},
+            Tuple{dualT1, dualT2, T3, T4, T5},
+        ),
+        (Nothing, Nothing, Nothing, Nothing);
+        policy = FunctionWrappersWrappers.AllowAll()
     )
 end
 
@@ -71,19 +130,13 @@ function wrapfun_iip(
     dualT2 = ArrayInterface.promote_eltype(T2, dualT)
     dualT4 = dualgen(promote_type(T, T4))
 
-    iip_arglists = (
+    return _make_fww(
+        Void(ff),
         Tuple{T1, T2, T3, T4},
         Tuple{dualT1, dualT2, T3, T4},
         Tuple{dualT1, T2, T3, dualT4},
-        Tuple{dualT1, dualT2, T3, dualT4},
+        Tuple{dualT1, dualT2, T3, dualT4}
     )
-
-    iip_returnlists = ntuple(x -> Nothing, 4)
-
-    fwt = map(iip_arglists, iip_returnlists) do A, R
-        FunctionWrappersWrappers.FunctionWrappers.FunctionWrapper{R, A}(Void(ff))
-    end
-    return FunctionWrappersWrappers.FunctionWrappersWrapper{typeof(fwt), false}(fwt)
 end
 
 # 3-arg version: compile FunctionWrapper variants with the specified chunk size.
@@ -106,51 +159,46 @@ function wrapfun_iip(
     dualT1_time = ArrayInterface.promote_eltype(T1, dualT_time)
     dualT4_time = dualgen(promote_type(T, T4))
 
-    iip_arglists = (
-        Tuple{T1, T2, T3, T4},                                  # plain
-        Tuple{dualT1_jac, dualT2_jac, T3, T4},                  # Jacobian (u dual, chunk=CS)
-        Tuple{dualT1_time, T2, T3, dualT4_time},                # time derivative (chunk=1)
-        Tuple{dualT1_jac, dualT2_jac, T3, dualT4_time},         # both
+    return _make_fww(
+        Void(ff),
+        Tuple{T1, T2, T3, T4},
+        Tuple{dualT1_jac, dualT2_jac, T3, T4},
+        Tuple{dualT1_time, T2, T3, dualT4_time},
+        Tuple{dualT1_jac, dualT2_jac, T3, dualT4_time}
     )
-
-    iip_returnlists = ntuple(x -> Nothing, 4)
-
-    fwt = map(iip_arglists, iip_returnlists) do A, R
-        FunctionWrappersWrappers.FunctionWrappers.FunctionWrapper{R, A}(Void(ff))
-    end
-    return FunctionWrappersWrappers.FunctionWrappersWrapper{typeof(fwt), false}(fwt)
 end
 
-const iip_arglists_default = (
-    Tuple{
-        Vector{Float64}, Vector{Float64}, Vector{Float64},
-        Float64,
-    },
-    Tuple{
-        Vector{Float64}, Vector{Float64},
-        SciMLBase.NullParameters,
-        Float64,
-    },
-    Tuple{Vector{dualT}, Vector{Float64}, Vector{Float64}, dualT},
-    Tuple{Vector{dualT}, Vector{dualT}, Vector{Float64}, dualT},
-    Tuple{Vector{dualT}, Vector{dualT}, Vector{Float64}, Float64},
-    Tuple{
-        Vector{dualT}, Vector{dualT}, SciMLBase.NullParameters,
-        Float64,
-    },
-    Tuple{
-        Vector{dualT}, Vector{Float64},
-        SciMLBase.NullParameters, dualT,
-    },
-)
-const iip_returnlists_default = ntuple(x -> Nothing, length(iip_arglists_default))
+# Opaque-p variant of the 3-arg wrapfun_iip: same matrix of (du, u, p, t)
+# variants as the regular FD wrapper, but with the opaque container substituted
+# in place of `T3` (the parameter slot) — `OpaqueParams` for an `isbits` `P`,
+# `OpaqueRef` otherwise. The user's `ff` is wrapped in `OpaqueVoid(P, ff)` so
+# the unpack-to-`P` happens before `ff` is invoked.
+function wrapfun_iip_opaque(
+        ff,
+        ::Type{P},
+        inputs::Tuple{T1, T2, T3, T4},
+        ::Val{CS},
+    ) where {P, T1, T2, T3, T4, CS}
+    T = eltype(T2)
 
-function wrapfun_iip(@nospecialize(ff))
-    fwt = map(iip_arglists_default, iip_returnlists_default) do A, R
-        FunctionWrappersWrappers.FunctionWrappers.FunctionWrapper{R, A}(Void(ff))
-    end
-    return FunctionWrappersWrappers.FunctionWrappersWrapper{typeof(fwt), false}(fwt)
+    dualT_jac = dualgen(T, Val(CS))
+    dualT1_jac = ArrayInterface.promote_eltype(T1, dualT_jac)
+    dualT2_jac = ArrayInterface.promote_eltype(T2, dualT_jac)
+
+    dualT_time = dualgen(T)
+    dualT1_time = ArrayInterface.promote_eltype(T1, dualT_time)
+    dualT4_time = dualgen(promote_type(T, T4))
+
+    O = RespecializeParams.opaque_container_type(P)
+    return _make_fww(
+        OpaqueVoid(P, ff),
+        Tuple{T1, T2, O, T4},
+        Tuple{dualT1_jac, dualT2_jac, O, T4},
+        Tuple{dualT1_time, T2, O, dualT4_time},
+        Tuple{dualT1_jac, dualT2_jac, O, dualT4_time}
+    )
 end
+
 
 function promote_tspan(u0::AbstractArray{<:ForwardDiff.Dual}, p, tspan, prob, kwargs)
     if (haskey(kwargs, :callback) && has_continuous_callback(kwargs[:callback])) ||
@@ -173,6 +221,28 @@ function promote_tspan(
         tspan::Tuple{<:ForwardDiff.Dual, <:ForwardDiff.Dual}, prob, kwargs
     )
     return _promote_tspan(tspan, kwargs)
+end
+_precludes_dual(::Type{T}) where {T} = T === Union{} || (isconcretetype(T) && !(T <: ForwardDiff.Dual))
+
+function promote_tspan_tstops(tspan::Tuple, tstops::Number, kwargs)
+    return promote_tspan_tstops(tspan, (tstops,), kwargs)
+end
+function promote_tspan_tstops(tspan::Tuple, tstops::Union{AbstractArray, Tuple}, kwargs)
+    _precludes_dual(eltype(tstops)) && return tspan
+    any(t -> t isa ForwardDiff.Dual, tspan) && return tspan
+    # Only stops that `initialize_tstops` keeps (strictly inside the `dt`-promoted
+    # span the integrator sees) set the time type.
+    t0, tf = _promote_tspan(tspan, kwargs)
+    tdir = sign(tf - t0)
+    Tdual = Union{}
+    for t in tstops
+        if t isa ForwardDiff.Dual && tdir * t0 < tdir * t < tdir * tf
+            Tdual = promote_type(Tdual, typeof(t))
+        end
+    end
+    Tdual === Union{} && return tspan
+    T = promote_type(Tdual, typeof(t0), typeof(tf))
+    return (convert(T, t0), convert(T, tf))
 end
 # Copy of the other prob2dtmin dispatch, just for optionality
 function prob2dtmin(tspan, ::ForwardDiff.Dual, use_end_time)
@@ -205,14 +275,14 @@ end
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         t::Any
     ) where {Tag, T}
-    return sqrt(DiffEqBase.__sum(sse, u; init = sse(zero(T))) / DiffEqBase.totallength(u))
+    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
 @inline ODE_DEFAULT_NORM(u::ForwardDiff.Dual, ::ForwardDiff.Dual) = sqrt(sse(u))
 @inline function ODE_DEFAULT_NORM(
         u::AbstractArray{<:ForwardDiff.Dual{Tag, T}},
         ::ForwardDiff.Dual
     ) where {Tag, T}
-    return sqrt(DiffEqBase.__sum(sse, u; init = sse(zero(T))) / DiffEqBase.totallength(u))
+    return sqrt(__sum(sse, u; init = sse(zero(T))) / totallength(u))
 end
 
 if !hasmethod(nextfloat, Tuple{ForwardDiff.Dual})
@@ -322,7 +392,7 @@ PrecompileTools.@compile_workload begin
     maximum(abs, v1)
 
     # LinearAlgebra operations
-    using LinearAlgebra
+    using LinearAlgebra: dot, norm
     dot(v1, v2)
     norm(v1)
     norm(v1, Inf)

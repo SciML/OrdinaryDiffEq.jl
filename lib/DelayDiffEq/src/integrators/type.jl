@@ -37,7 +37,7 @@ mutable struct DDEIntegrator{
         ksEltype, SolType, F, CacheType, IType, FP, O, dAbsType,
         dRelType, H,
         tstopsType, discType, FSALType, EventErrorType,
-        CallbackCacheType, DV, IA,
+        CallbackCacheType, DV, CCType, IA,
         WType, PType, SqdtType, CType,
     } <:
     AbstractDDEIntegrator{algType, IIP, uType, tType}
@@ -70,11 +70,6 @@ mutable struct DDEIntegrator{
     dtpropose::tType
     tdir::tdirType
     eigen_est::eigenType
-    EEst::tTypeNoUnits
-    qold::tTypeNoUnits
-    q11::tTypeNoUnits
-    erracc::tTypeNoUnits
-    dtacc::tType
     success_iter::Int
     iter::Int
     saveiter::Int
@@ -85,6 +80,10 @@ mutable struct DDEIntegrator{
     force_stepfail::Bool
     last_stepfail::Bool
     just_hit_tstop::Bool
+    next_step_tstop::Bool
+    tstop_target::tType
+    "Smallest nonzero constant lag if it limits fixed time steps, zero otherwise."
+    fixed_step_lag::tType
     do_error_check::Bool
     event_last_time::Int
     vector_event_last_time::Int
@@ -92,16 +91,19 @@ mutable struct DDEIntegrator{
     accept_step::Bool
     isout::Bool
     reeval_fsal::Bool
-    u_modified::Bool
+    derivative_discontinuity::Bool
     isdae::Bool
     opts::O
     stats::SciMLBase.DEStats
     history::H
     differential_vars::DV
+    controller_cache::CCType
     integrator::IType
     fsalfirst::FSALType
     fsallast::FSALType
     initializealg::IA
+    is_disco_step::Bool
+    disco_checkpoint::tType
     # SDE/RODE noise fields: populated for SDDEProblem, Nothing for DDEProblem.
     W::WType
     P::PType
@@ -109,14 +111,17 @@ mutable struct DDEIntegrator{
     c::CType  # Jump rate function (Nothing for non-jump problems)
 end
 
-function (integrator::DDEIntegrator)(t, deriv::Type = Val{0}; idxs = nothing)
+function (integrator::DDEIntegrator)(t, deriv::Type{D} = Val{0}; idxs = nothing) where {D}
+    if SciMLBase.has_symbolic_idxs(idxs)
+        return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
+    end
     return OrdinaryDiffEqCore.current_interpolant(t, integrator, idxs, deriv)
 end
 
 function (integrator::DDEIntegrator)(
         val::AbstractArray, t::Union{Number, AbstractArray},
-        deriv::Type = Val{0}; idxs = nothing
-    )
+        deriv::Type{D} = Val{0}; idxs = nothing
+    ) where {D}
     return OrdinaryDiffEqCore.current_interpolant!(val, t, integrator, idxs, deriv)
 end
 

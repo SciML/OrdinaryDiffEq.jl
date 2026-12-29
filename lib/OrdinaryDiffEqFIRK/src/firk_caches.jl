@@ -8,12 +8,16 @@ mutable struct RadauIIA3ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol #last contraction measured
+    dt_meas::Dt #dt of that contraction
+    nomeas::Int #steps since we measured
+    jage::Int #age of jac
 end
 
 function alg_cache(
@@ -30,8 +34,9 @@ function alg_cache(
     J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
 
     return RadauIIA3ConstantCache(
-        uf, tab, κ, one(uToltype), 10000, u, u, dt, dt,
-        Convergence, J
+        uf, tab, κ, one(uToltype), 10000, u, u, one(dt), dt,
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -45,6 +50,8 @@ mutable struct RadauIIA3Cache{
     z2::uType
     w1::uType
     w2::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
     dw12::cuType
     cubuff::cuType
     du1::rateType
@@ -70,6 +77,10 @@ mutable struct RadauIIA3Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -88,6 +99,8 @@ function alg_cache(
     z2 = zero(u)
     w1 = zero(u)
     w2 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
     dw12 = similar(u, Complex{eltype(u)})
     recursivefill!(dw12, false)
     cubuff = similar(u, Complex{eltype(u)})
@@ -107,12 +120,13 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, dw12)
 
     J, W1 = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
-    W1 = similar(J, Complex{eltype(W1)})
-    recursivefill!(W1, false)
+    W1 = firk_real_W(alg, J, W1)
+    W1 = build_complex_W(alg, f, u, J, W1)
 
-    linprob = LinearProblem(W1, _vec(cubuff); u0 = _vec(dw12))
+    linprob = LinearProblem(W1, _vec(cubuff), (nothing, u, p, t); u0 = _vec(dw12))
     linsolve = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        linprob, alg.linsolve; alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        abstol = reltol, reltol,
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
@@ -124,12 +138,14 @@ function alg_cache(
     return RadauIIA3Cache(
         u, uprev,
         z1, z2, w1, w2,
+        cont1, cont2,
         dw12, cubuff,
         du1, fsalfirst, k, k2, fw1, fw2,
         J, W1,
         uf, tab, κ, one(uToltype), 10000,
-        tmp, atmp, jac_config, linsolve, rtol, atol, dt, dt,
-        Convergence, alg.step_limiter!
+        tmp, atmp, jac_config, linsolve, rtol, atol, one(dt), dt,
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -140,13 +156,17 @@ mutable struct RadauIIA5ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     cont3::U
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -163,8 +183,9 @@ function alg_cache(
     J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
 
     return RadauIIA5ConstantCache(
-        uf, tab, κ, one(uToltype), 10000, u, u, u, dt, dt,
-        Convergence, J
+        uf, tab, κ, one(uToltype), 10000, u, u, u, one(dt), dt,
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -181,6 +202,9 @@ mutable struct RadauIIA5Cache{
     w1::uType
     w2::uType
     w3::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
+    cont3::uType
     dw1::uType
     ubuff::uType
     dw23::cuType
@@ -213,6 +237,10 @@ mutable struct RadauIIA5Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -233,6 +261,9 @@ function alg_cache(
     w1 = zero(u)
     w2 = zero(u)
     w3 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
+    cont3 = zero(u)
     dw1 = zero(u)
     ubuff = zero(u)
     dw23 = similar(u, Complex{eltype(u)})
@@ -257,20 +288,17 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, dw1)
 
     J, W1 = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
-    if J isa AbstractSciMLOperator
-        error("Non-concrete Jacobian not yet supported by RadauIIA5.")
-    end
-    W2 = similar(J, Complex{eltype(W1)})
-    recursivefill!(W2, false)
+    W1 = firk_real_W(alg, J, W1)
+    W2 = build_complex_W(alg, f, u, J, W1)
 
-    linprob = LinearProblem(W1, _vec(ubuff); u0 = _vec(dw1))
+    linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
-    linprob = LinearProblem(W2, _vec(cubuff); u0 = _vec(dw23))
+    linprob = LinearProblem(W2, _vec(cubuff), (nothing, u, p, t); u0 = _vec(dw23))
     linsolve2 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
@@ -284,12 +312,14 @@ function alg_cache(
     return RadauIIA5Cache(
         u, uprev,
         z1, z2, z3, w1, w2, w3,
+        cont1, cont2, cont3,
         dw1, ubuff, dw23, cubuff,
         du1, fsalfirst, k, k1, k2, k3, fw1, fw2, fw3,
         J, W1, W2,
         uf, tab, κ, one(uToltype), 10000,
-        tmp, atmp, jac_config, linsolve1, linsolve2, rtol, atol, dt, dt,
-        Convergence, alg.step_limiter!
+        tmp, atmp, jac_config, linsolve1, linsolve2, rtol, atol, one(dt), dt,
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -300,7 +330,7 @@ mutable struct RadauIIA9ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont1::U
+    cont1::U # stages of the last step within tolerance, for the next initial guess
     cont2::U
     cont3::U
     cont4::U
@@ -309,6 +339,10 @@ mutable struct RadauIIA9ConstantCache{F, Tab, Tol, Dt, U, JType} <:
     W_γdt::Dt
     status::NLStatus
     J::JType
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -325,8 +359,9 @@ function alg_cache(
     J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
 
     return RadauIIA9ConstantCache(
-        uf, tab, κ, one(uToltype), 10000, u, u, u, u, u, dt, dt,
-        Convergence, J
+        uf, tab, κ, one(uToltype), 10000, u, u, u, u, u, one(dt), dt,
+        Convergence, J,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -347,6 +382,11 @@ mutable struct RadauIIA9Cache{
     w3::uType
     w4::uType
     w5::uType
+    cont1::uType # stages of the last step within tolerance, for the next initial guess
+    cont2::uType
+    cont3::uType
+    cont4::uType
+    cont5::uType
     dw1::uType
     ubuff::uType
     dw23::cuType
@@ -396,6 +436,10 @@ mutable struct RadauIIA9Cache{
     W_γdt::Dt
     status::NLStatus
     step_limiter!::StepLimiter
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -420,6 +464,11 @@ function alg_cache(
     w3 = zero(u)
     w4 = zero(u)
     w5 = zero(u)
+    cont1 = zero(u)
+    cont2 = zero(u)
+    cont3 = zero(u)
+    cont4 = zero(u)
+    cont5 = zero(u)
     dw1 = zero(u)
     ubuff = zero(u)
     dw23 = similar(u, Complex{eltype(u)})
@@ -461,29 +510,25 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, dw1)
 
     J, W1 = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
-    if J isa AbstractSciMLOperator
-        error("Non-concrete Jacobian not yet supported by RadauIIA5.")
-    end
-    W2 = similar(J, Complex{eltype(W1)})
-    W3 = similar(J, Complex{eltype(W1)})
-    recursivefill!(W2, false)
-    recursivefill!(W3, false)
+    W1 = firk_real_W(alg, J, W1)
+    W2 = build_complex_W(alg, f, u, J, W1)
+    W3 = build_complex_W(alg, f, u, J, W1)
 
-    linprob = LinearProblem(W1, _vec(ubuff); u0 = _vec(dw1))
+    linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
-    linprob = LinearProblem(W2, _vec(cubuff1); u0 = _vec(dw23))
+    linprob = LinearProblem(W2, _vec(cubuff1), (nothing, u, p, t); u0 = _vec(dw23))
     linsolve2 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
-    linprob = LinearProblem(W3, _vec(cubuff2); u0 = _vec(dw45))
+    linprob = LinearProblem(W3, _vec(cubuff2), (nothing, u, p, t); u0 = _vec(dw45))
     linsolve3 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
@@ -497,13 +542,15 @@ function alg_cache(
     return RadauIIA9Cache(
         u, uprev,
         z1, z2, z3, z4, z5, w1, w2, w3, w4, w5,
+        cont1, cont2, cont3, cont4, cont5,
         dw1, ubuff, dw23, dw45, cubuff1, cubuff2,
         du1, fsalfirst, k, k1, k2, k3, k4, k5, fw1, fw2, fw3, fw4, fw5,
         J, W1, W2, W3,
         uf, tab, κ, one(uToltype), 10000,
         tmp, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, atmp, jac_config,
-        linsolve1, linsolve2, linsolve3, rtol, atol, dt, dt,
-        Convergence, alg.step_limiter!
+        linsolve1, linsolve2, linsolve3, rtol, atol, one(dt), dt,
+        Convergence, alg.step_limiter!,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -514,7 +561,7 @@ mutable struct AdaptiveRadauConstantCache{F, Tab, Tol, Dt, U, JType} <:
     κ::Tol
     ηold::Tol
     iter::Int
-    cont::Vector{U}
+    cont::Vector{U} # stages of the last step within tolerance, for the next initial guess
     dtprev::Dt
     W_γdt::Dt
     status::NLStatus
@@ -523,6 +570,10 @@ mutable struct AdaptiveRadauConstantCache{F, Tab, Tol, Dt, U, JType} <:
     step::Int
     hist_iter::Float64
     index::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -559,8 +610,9 @@ function alg_cache(
     κ = alg.κ !== nothing ? convert(uToltype, alg.κ) : convert(uToltype, 1 // 100)
     J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
     return AdaptiveRadauConstantCache(
-        uf, tabs, κ, one(uToltype), 10000, cont, dt, dt,
-        Convergence, J, num_stages, 1, 0.0, index
+        uf, tabs, κ, one(uToltype), 10000, cont, one(dt), dt,
+        Convergence, J, num_stages, 1, 0.0, index,
+        zero(uToltype), zero(dt), 0, 0
     )
 end
 
@@ -573,6 +625,7 @@ mutable struct AdaptiveRadauCache{
     uprev::uType
     z::Vector{uType}
     w::Vector{uType}
+    cont::Vector{uType} # stages of the last step within tolerance, for the next initial guess
     c_prime::Vector{tType}
     αdt::Vector{tType}
     βdt::Vector{tType}
@@ -604,12 +657,17 @@ mutable struct AdaptiveRadauCache{
     atol::aTol
     dtprev::Dt
     W_γdt::Dt
+    W_index::Int
     status::NLStatus
     step_limiter!::StepLimiter
     num_stages::Int
     step::Int
     hist_iter::Float64
     index::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
 end
 
 function alg_cache(
@@ -643,9 +701,11 @@ function alg_cache(
 
     z = Vector{typeof(u)}(undef, max_stages)
     w = Vector{typeof(u)}(undef, max_stages)
+    cont = Vector{typeof(u)}(undef, max_stages)
     for i in 1:max_stages
         z[i] = zero(u)
         w[i] = zero(u)
+        cont[i] = zero(u)
     end
 
     αdt = [zero(t) for i in 1:max_stages]
@@ -684,14 +744,10 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, zero(u), dw1)
 
     J, W1 = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
-    if J isa AbstractSciMLOperator
-        error("Non-concrete Jacobian not yet supported by AdaptiveRadau.")
-    end
+    W1 = firk_real_W(alg, J, W1)
+    W2 = [build_complex_W(alg, f, u, J, W1) for _ in 1:((max_stages - 1) ÷ 2)]
 
-    W2 = [similar(J, Complex{eltype(W1)}) for _ in 1:((max_stages - 1) ÷ 2)]
-    recursivefill!.(W2, false)
-
-    linprob = LinearProblem(W1, _vec(ubuff); u0 = _vec(dw1))
+    linprob = LinearProblem(W1, _vec(ubuff), (nothing, u, p, t); u0 = _vec(dw1))
     linsolve1 = init(
         linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
         assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
@@ -699,12 +755,12 @@ function alg_cache(
 
     linsolve2 = [
         init(
-                LinearProblem(W2[i], _vec(cubuff[i]); u0 = _vec(dw2[i])),
-                alg.linsolve, alias = LinearAliasSpecifier(
-                    alias_A = true, alias_b = true
-                ),
-                assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
-            )
+            LinearProblem(W2[i], _vec(cubuff[i]), (nothing, u, p, t); u0 = _vec(dw2[i])),
+            alg.linsolve, alias = LinearAliasSpecifier(
+                alias_A = true, alias_b = true
+            ),
+            assumptions = LinearSolve.OperatorAssumptions(true), verbose = verbose.linear_verbosity
+        )
             for i in 1:((max_stages - 1) ÷ 2)
     ]
 
@@ -713,12 +769,176 @@ function alg_cache(
 
     return AdaptiveRadauCache(
         u, uprev,
-        z, w, c_prime, αdt, βdt, dw1, ubuff, dw2, cubuff, dw, derivatives,
+        z, w, cont, c_prime, αdt, βdt, dw1, ubuff, dw2, cubuff, dw, derivatives,
         du1, fsalfirst, ks, k, fw,
         J, W1, W2,
         uf, tabs, κ, one(uToltype), 10000, tmp,
         atmp, jac_config,
-        linsolve1, linsolve2, rtol, atol, dt, dt,
-        Convergence, alg.step_limiter!, num_stages, 1, 0.0, index
+        linsolve1, linsolve2, rtol, atol, one(dt), dt, 0,
+        Convergence, alg.step_limiter!, num_stages, 1, 0.0, index,
+        zero(uToltype), zero(dt), 0, 0
+    )
+end
+
+mutable struct GaussLegendreConstantCache{F, Tab, Tol, Dt, U, JType} <:
+    OrdinaryDiffEqConstantCache
+    uf::F
+    tab::Tab
+    κ::Tol
+    ηold::Tol
+    iter::Int
+    cont::Vector{U}
+    dtprev::Dt
+    W_γdt::Dt
+    status::NLStatus
+    J::JType
+    num_stages::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
+end
+
+function alg_cache(
+        alg::GaussLegendre, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits},
+        ::Type{tTypeNoUnits}, uprev, uprev2, f, t, dt, reltol, p, calck,
+        ::Val{false}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    uf = UDerivativeWrapper(f, t, p)
+    uToltype = constvalue(uBottomEltypeNoUnits)
+    num_stages = alg.num_stages
+    tab = GaussLegendreTableau(uToltype, constvalue(tTypeNoUnits), num_stages)
+    κ = alg.κ !== nothing ? convert(uToltype, alg.κ) : convert(uToltype, 1 // 100)
+    J = false .* _vec(rate_prototype) .* _vec(rate_prototype)'
+    cont = Vector{typeof(u)}(undef, num_stages)
+    for i in 1:num_stages
+        cont[i] = zero(u)
+    end
+    return GaussLegendreConstantCache(
+        uf, tab, κ, one(uToltype), 10000, cont, one(dt), dt,
+        Convergence, J, num_stages,
+        zero(uToltype), zero(dt), 0, 0
+    )
+end
+
+
+mutable struct GaussLegendreCache{
+        uType, tType, uNoUnitsType, rateType, JType, WType, Buff,
+        UF, JC, F1, Tab, Tol, Dt, rTol, aTol, StepLimiter,
+    } <: FIRKMutableCache
+    u::uType
+    uprev::uType
+    z::Vector{uType}
+    w::Vector{uType}
+    c_prime::Vector{tType}
+    dw::Vector{uType}
+    ubuff::Buff
+    utilde::uType
+    derivatives::Matrix{uType}
+    du1::rateType
+    fsalfirst::rateType
+    k::rateType
+    ks::Vector{rateType}
+    fw::Vector{rateType}
+    J::JType
+    W::WType
+    uf::UF
+    tab::Tab
+    κ::Tol
+    ηold::Tol
+    iter::Int
+    tmp::uType
+    atmp::uNoUnitsType
+    jac_config::JC
+    linsolve::F1
+    rtol::rTol
+    atol::aTol
+    dtprev::Dt
+    W_γdt::Dt
+    status::NLStatus
+    step_limiter!::StepLimiter
+    num_stages::Int
+    θ_meas::Tol
+    dt_meas::Dt
+    nomeas::Int
+    jage::Int
+end
+
+function alg_cache(
+        alg::GaussLegendre, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits},
+        ::Type{tTypeNoUnits}, uprev, uprev2, f, t, dt, reltol, p, calck,
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    uf = UJacobianWrapper(f, t, p)
+    uToltype = constvalue(uBottomEltypeNoUnits)
+    num_stages = alg.num_stages
+    tab = GaussLegendreTableau(uToltype, constvalue(tTypeNoUnits), num_stages)
+    κ = alg.κ !== nothing ? convert(uToltype, alg.κ) : convert(uToltype, 1 // 100)
+
+    z = [zero(u) for _ in 1:num_stages]
+    w = [zero(u) for _ in 1:num_stages]
+    c_prime = Vector{typeof(t)}(undef, num_stages) #time stepping
+    for i in 1:num_stages
+        c_prime[i] = zero(t)
+    end
+    dw = [zero(u) for _ in 1:num_stages]
+    n = length(_vec(u))
+    ubuff = similar(_vec(u), num_stages * n)
+    recursivefill!(ubuff, false)
+    utilde = zero(u)
+
+    derivatives = Matrix{typeof(u)}(undef, num_stages, num_stages)
+    for i in 1:num_stages, j in 1:num_stages
+        derivatives[i, j] = zero(u)
+    end
+
+    fsalfirst = zero(rate_prototype)
+    k = zero(rate_prototype)
+    ks = [zero(rate_prototype) for _ in 1:num_stages]
+    fw = [zero(rate_prototype) for _ in 1:num_stages]
+    du1 = zero(rate_prototype)
+
+    tmp = zero(u)
+    atmp = similar(u, uEltypeNoUnits)
+    recursivefill!(atmp, false)
+    jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, dw[1])
+
+    J, _ = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
+    if J isa AbstractSciMLOperator
+        error(
+            "GaussLegendre does not support a matrix-free Jacobian: unlike the Radau " *
+                "methods it solves a single coupled $(num_stages * n)-by-$(num_stages * n) " *
+                "system rather than decoupled shifted systems, and no operator form of that " *
+                "system is implemented. Use `RadauIIA3`, `RadauIIA5`, `RadauIIA9` or " *
+                "`AdaptiveRadau` with a Krylov `linsolve`, or set `concrete_jac = true` " *
+                "together with a factorization `linsolve`."
+        )
+    end
+
+    W = similar(J, num_stages * n, num_stages * n)
+    recursivefill!(W, false)
+    linu0 = similar(_vec(ubuff))
+    recursivefill!(linu0, false)
+    linprob = LinearProblem(W, _vec(ubuff); u0 = linu0)
+    linsolve = init(
+        linprob, alg.linsolve,
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        assumptions = LinearSolve.OperatorAssumptions(true),
+        verbose = verbose.linear_verbosity
+    )
+
+    rtol = reltol isa Number ? reltol : zero(reltol)
+    atol = reltol isa Number ? reltol : zero(reltol)
+
+    return GaussLegendreCache(
+        u, uprev, z, w, c_prime, dw, ubuff, utilde, derivatives,
+        du1, fsalfirst, k, ks, fw,
+        J, W,
+        uf, tab, κ, one(uToltype), 10000,
+        tmp, atmp, jac_config, linsolve, rtol, atol, one(dt), dt,
+        Convergence, alg.step_limiter!, num_stages,
+        zero(uToltype), zero(dt), 0, 0
     )
 end

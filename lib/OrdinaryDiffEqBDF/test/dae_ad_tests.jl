@@ -1,14 +1,128 @@
 using OrdinaryDiffEqBDF, LinearAlgebra, Test
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, ShampineCollocationInit
 using ADTypes: AutoForwardDiff, AutoFiniteDiff
+using SciMLBase: AutoDespecialize, AutoSpecialize, DAEFunction, DAEProblem,
+    NonlinearProblem, NullParameters, OverrideInit, OverrideInitData, successful_retcode
 import DifferentiationInterface as DI
 
 afd_cs3 = AutoForwardDiff(chunksize = 3)
 
+struct DespecializedDAEResidual{ID} end
+
+function (::DespecializedDAEResidual)(resid, du, u, p, t)
+    resid[1] = du[1] + p.rate * u[1]
+    return nothing
+end
+
+function despecialized_dae_problem(model, p)
+    f = DAEFunction{true, AutoDespecialize}(model)
+    return DAEProblem(f, [-p.rate], [1.0], (0.0, 0.1), p)
+end
+
+@testset "AutoDespecialize reuses DAE solver caches" begin
+    problems = (
+        despecialized_dae_problem(
+            DespecializedDAEResidual{1}(), (rate = 0.5,)
+        ),
+        despecialized_dae_problem(
+            DespecializedDAEResidual{2}(), (rate = 0.5, unused = 1)
+        ),
+    )
+
+    for Alg in (DFBDF, DNordsieckBDF)
+        for autodiff in (AutoForwardDiff(), AutoFiniteDiff())
+            alg = Alg(; autodiff)
+            integrators = map(prob -> init(prob, alg), problems)
+            @test typeof(integrators[1].sol.prob) === typeof(integrators[2].sol.prob)
+            @test typeof(integrators[1].cache) === typeof(integrators[2].cache)
+
+            for prob in problems
+                sol = solve(prob, alg)
+                @test successful_retcode(sol)
+                @test sol.u[end][1] ≈ exp(-0.05) rtol = 1.0e-3
+            end
+        end
+    end
+end
+
+dae_rate(::NullParameters) = 1.0
+dae_rate(p::Vector) = only(p)
+
+struct SpecializedDAEResidual{Rate} end
+
+function (::SpecializedDAEResidual{Rate})(out, du, u, p, t) where {Rate}
+    out[1] = du[1] + Rate * dae_rate(p) * u[1]
+    out[2] = u[2] - u[1]
+    return nothing
+end
+
+function autospecialized_dae_integrator(::Val{Rate}, p, alg) where {Rate}
+    f = DAEFunction{true, AutoSpecialize}(SpecializedDAEResidual{Rate}())
+    prob = DAEProblem(
+        f, [-Rate * dae_rate(p), 0.0], [1.0, 1.0], (0.0, 0.1), p;
+        differential_vars = [true, false]
+    )
+    return init(prob, alg; dt = 0.001, abstol = 1.0e-8, reltol = 1.0e-8)
+end
+
+@testset "AutoSpecialize reuses DAE solver types" begin
+    for p in (NullParameters(), [0.5]),
+            Alg in (DFBDF, DABDF2, DImplicitEuler, DNordsieckBDF)
+        alg = Alg()
+        integrators = map((Val(1), Val(2))) do rate
+            autospecialized_dae_integrator(rate, p, alg)
+        end
+        a, b = integrators
+        @test typeof(a.sol.prob) === typeof(b.sol.prob)
+        @test typeof(a) === typeof(b)
+        @test typeof(a.cache) === typeof(b.cache)
+        sols = map(solve!, integrators)
+        @test typeof(sols[1]) === typeof(sols[2])
+        for (rate, sol) in enumerate(sols)
+            @test successful_retcode(sol)
+            @test sol.u[end] ≈ fill(exp(-0.1 * rate * dae_rate(p)), 2) rtol = 1.0e-3
+        end
+    end
+end
+
+@testset "Wrapped DAE residual with inconsistent initial conditions" begin
+    function residual!(out, du, u, p, t)
+        out[1] = du[1] + u[1]
+        out[2] = u[2] - u[1]
+        out[3] = u[3] - 2u[1]
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], (0.0, 0.1);
+        differential_vars = [true, false, false]
+    )
+    dtmax = 0.1
+    for initializealg in (BrownFullBasicInit(), ShampineCollocationInit()),
+            autodiff in (afd_cs3, AutoFiniteDiff())
+        sol = solve(prob, DFBDF(; autodiff); initializealg, dtmax, abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        # Collocation solves (u - u0) / dt + u = 0 at dtmax / 10.
+        x0 = initializealg isa ShampineCollocationInit ? inv(1 + dtmax / 10) : 1.0
+        exact_start = x0 .* [1.0, 1.0, 2.0]
+        @test sol.u[1] ≈ exact_start
+        @test sol.u[end] ≈ exp(-0.1) .* exact_start rtol = 1.0e-6
+    end
+
+    initprob = NonlinearProblem((y, p) -> y .- [1.0, 1.0, 2.0], zeros(3))
+    initialization_data = OverrideInitData(initprob, nothing, nl_sol -> nl_sol.u, nothing)
+    dae = DAEFunction{true, AutoSpecialize}(residual!; initialization_data)
+    override_prob = DAEProblem(dae, prob.du0, prob.u0, prob.tspan)
+    sol = solve(override_prob, DFBDF(); initializealg = OverrideInit())
+    @test successful_retcode(sol)
+    @test sol.u[1] ≈ [1.0, 1.0, 2.0]
+    @test sol.u[end] ≈ exp(-0.1) .* [1.0, 1.0, 2.0] rtol = 1.0e-3
+end
+
 function f(out, du, u, p, t)
     out[1] = -p[1] * u[1] + p[3] * u[2] * u[3] - du[1]
     out[2] = +p[1] * u[1] - p[2] * u[2]^2 - p[3] * u[2] * u[3] - du[2]
-    return out[3] = u[1] + u[2] + u[3] - 1.0
+    out[3] = u[1] + u[2] + u[3] - 1.0
+    return
 end
 function f(du, u, p, t)
     return [
@@ -18,11 +132,12 @@ function f(du, u, p, t)
     ]
 end
 function f_ode(du, u, p, t)
-    return du .= [
+    du .= [
         -p[1] * u[1] + p[3] * u[2] * u[3],
         +p[1] * u[1] - p[2] * u[2]^2 - p[3] * u[2] * u[3],
         u[1] + u[2] + u[3] - 1.0,
     ]
+    return
 end
 function f_ode(u, p, t)
     return [
@@ -37,8 +152,8 @@ du₀ = [-0.04, 0.04, 0.0]
 tspan = (0.0, 100000.0)
 differential_vars = [true, true, false]
 M = Diagonal([1.0, 1.0, 0.0])
-prob = DAEProblem(f, du₀, u₀, tspan, p, differential_vars = differential_vars)
-prob_oop = DAEProblem{false}(f, du₀, u₀, tspan, p, differential_vars = differential_vars)
+prob = DAEProblem(f, du₀, u₀, tspan, p; differential_vars)
+prob_oop = DAEProblem{false}(f, du₀, u₀, tspan, p; differential_vars)
 f_mm = ODEFunction{true}(f_ode, mass_matrix = M)
 prob_mm = ODEProblem(f_mm, u₀, tspan, p)
 f_mm_oop = ODEFunction{false}(f_ode, mass_matrix = M)
@@ -66,7 +181,7 @@ end
     alg = (_prob isa DAEProblem) ? DFBDF(; autodiff) : FBDF(; autodiff)
     function f_loss(p)
         sol = solve(
-            remake(_prob, p = p), alg, abstol = 1.0e-14,
+            remake(_prob; p), alg, abstol = 1.0e-14,
             reltol = 1.0e-14, initializealg = initalg
         )
         sum(sum, sol.u)

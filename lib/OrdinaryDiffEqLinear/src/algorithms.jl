@@ -152,7 +152,7 @@ end
 struct MagnusAdapt4 <: OrdinaryDiffEqAdaptiveAlgorithm end
 
 @doc generic_solver_docstring(
-    "First order method using Cayley transformations.",
+    "First-order method for isospectral flows on square matrix states using Cayley transformations.",
     "CayleyEuler",
     "Semilinear ODE solver",
     "@article{iserles2000lie,
@@ -191,8 +191,7 @@ struct CayleyEuler <: OrdinaryDiffEqAlgorithm end
     iop = 0,
     """
 )
-struct LinearExponential <:
-    OrdinaryDiffEqExponentialAlgorithm{1, false, Val{:forward}, Val{true}, nothing}
+struct LinearExponential <: OrdinaryDiffEqLinearExponentialAlgorithm
     krylov::Symbol
     m::Int
     iop::Int

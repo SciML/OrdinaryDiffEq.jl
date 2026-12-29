@@ -1,6 +1,11 @@
+using SciMLTesting
 using SafeTestsets
 
-const TEST_GROUP = get(ENV, "ODEDIFFEQ_TEST_GROUP", "ALL")
+const TEST_GROUP = get(ENV, "GROUP", "ALL")
+
+function activate_qa_env()
+    return activate_group_env(joinpath(@__DIR__, "qa"); parent = [dirname(@__DIR__), joinpath(@__DIR__, "..", "..", "..")])
+end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
     @time @safetestset "Module loads and constructors" begin
@@ -30,6 +35,62 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SMEA() isa StochasticDiffEqAlgorithm
         @test SMEB() isa StochasticDiffEqAlgorithm
         @test IRI1() isa StochasticDiffEqNewtonAdaptiveAlgorithm
+    end
+
+    @time @safetestset "W2Ito1 vector state with scalar WienerProcess" begin
+        using StochasticDiffEqWeak, DiffEqNoiseProcess, SciMLBase, Random, Test
+
+        function brusselator_f!(du, u, p, t)
+            du[1] = (p[1] - 1) * u[1] + p[1] * u[1]^2 + (u[1] + 1)^2 * u[2]
+            du[2] = -p[1] * u[1] - p[1] * u[1]^2 - (u[1] + 1)^2 * u[2]
+            return nothing
+        end
+        function brusselator_f(u, p, t)
+            return [
+                (p[1] - 1) * u[1] + p[1] * u[1]^2 + (u[1] + 1)^2 * u[2],
+                -p[1] * u[1] - p[1] * u[1]^2 - (u[1] + 1)^2 * u[2],
+            ]
+        end
+        function scalar_noise!(du, u, p, t)
+            du[1] = p[2] * u[1] * (1 + u[1])
+            du[2] = -p[2] * u[1] * (1 + u[1])
+            return nothing
+        end
+        function scalar_noise(u, p, t)
+            v = p[2] * u[1] * (1 + u[1])
+            return [v, -v]
+        end
+
+        u0 = [-0.1, 0.0]
+        tspan = (0.0, 1.0)
+        p = [1.9, 0.1]
+
+        Random.seed!(42)
+        prob_iip = SDEProblem(
+            brusselator_f!, scalar_noise!, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_iip = solve(prob_iip, W2Ito1(); dt = 0.1, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_iip)
+        @test all(isfinite, sol_iip.u[end])
+
+        Random.seed!(42)
+        prob_oop = SDEProblem(
+            brusselator_f, scalar_noise, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_oop = solve(prob_oop, W2Ito1(); dt = 0.1, adaptive = false)
+        @test SciMLBase.successful_retcode(sol_oop)
+        @test sol_iip.u[end] ≈ sol_oop.u[end] atol = 1.0e-12
+
+        Random.seed!(42)
+        prob_iip_adapt = SDEProblem(
+            brusselator_f!, scalar_noise!, copy(u0), tspan, p;
+            noise = WienerProcess(0.0, 0.0, 0.0),
+        )
+        sol_iip_adapt = solve(prob_iip_adapt, W2Ito1(); abstol = 1.0e-2, reltol = 1.0e-2)
+        @test SciMLBase.successful_retcode(sol_iip_adapt)
+        @test all(isfinite, sol_iip_adapt.u[end])
     end
 end
 
@@ -87,6 +148,12 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "IRI1WeakConvergence"
     end
 end
 
+if TEST_GROUP == "ALL" || TEST_GROUP == "WeakOOPRegression"
+    @time @safetestset "Out-of-place weak SDE regression" begin
+        include("weak_convergence/oop_weak_regression.jl")
+    end
+end
+
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakAdaptiveCPU"
     @time @safetestset "CPU Weak adaptive" begin
         include("adaptive/sde_weak_adaptive.jl")
@@ -94,4 +161,10 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "WeakAdaptiveCPU"
     @time @safetestset "CPU Weak adaptive step size Brusselator" begin
         include("adaptive/sde_weak_brusselator_adaptive.jl")
     end
+end
+
+# Run QA tests (Aqua, JET) - skip on pre-release Julia
+if (TEST_GROUP == "QA" || TEST_GROUP == "ALL") && isempty(VERSION.prerelease)
+    activate_qa_env()
+    @time @safetestset "QA (Aqua and JET)" include("qa/qa.jl")
 end

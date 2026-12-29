@@ -49,7 +49,7 @@
     calculate_residuals!(tmp, E₁, E₂, uprev, u, integrator.opts.abstol,
                          integrator.opts.reltol, integrator.opts.delta,
                          integrator.opts.internalnorm, t)
-    integrator.EEst = integrator.opts.internalnorm(tmp, t)
+    OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
   end
   integrator.u = u
 end
@@ -119,7 +119,7 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(tmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
     end
 end
 
@@ -162,7 +162,7 @@ end
     calculate_residuals!(tmp, E₁, E₂, uprev, u, integrator.opts.abstol,
                          integrator.opts.reltol, integrator.opts.delta,
                          integrator.opts.internalnorm, t)
-    integrator.EEst = integrator.opts.internalnorm(tmp, t)
+    OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
   end
   integrator.u = u
 end
@@ -224,7 +224,7 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(tmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
     end
 end
 
@@ -266,7 +266,7 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(resids, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
     end
     integrator.u = u
 end
@@ -275,9 +275,10 @@ end
     (; t, dt, uprev, u, W, p, f) = integrator
     (; c₀, c₁, A₀, A₁, B₀, B₁, α, β₁, β₂, β₃, β₄, stages, H0, H1, error_terms) = cache
     sqrt3 = sqrt(3one(eltype(W.dW)))
-    chi1 = 0.5 * (W.dW .^ 2 - abs(dt)) / integrator.sqdt #I_(1,1)/sqrt(h)
-    chi2 = 0.5 * (W.dW + W.dZ / sqrt3) #I_(1,0)/h
-    chi3 = 1 / 6 * (W.dW .^ 3 - 3 * W.dW * dt) / dt #I_(1,1,1)/h
+    half = oftype(dt, 1 // 2)
+    chi1 = half * (W.dW .^ 2 .- abs(dt)) / integrator.sqdt #I_(1,1)/sqrt(h)
+    chi2 = half * (W.dW + W.dZ / sqrt3) #I_(1,0)/h
+    chi3 = oftype(dt, 1 // 6) * (W.dW .^ 3 - 3 * W.dW * dt) / dt #I_(1,1,1)/h
 
     fill!(H0, zero(u))
     fill!(H1, zero(u))
@@ -324,7 +325,7 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(resids, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
     end
     integrator.u = u
 end
@@ -385,7 +386,7 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(resids, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
     end
     integrator.u = u
 end
@@ -455,6 +456,6 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(tmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
     end
 end

@@ -1,27 +1,28 @@
 function init_ith_default_cache(cache::DefaultCache, algs, i)
+    args = default_cache_args(cache.args...)
     return if i == 1
         if !isdefined(cache, :cache1)
-            cache.cache1 = alg_cache(algs[1], cache.args...)
+            cache.cache1 = alg_cache(algs[1], args...)
         end
     elseif i == 2
         if !isdefined(cache, :cache2)
-            cache.cache2 = alg_cache(algs[2], cache.args...)
+            cache.cache2 = alg_cache(algs[2], args...)
         end
     elseif i == 3
         if !isdefined(cache, :cache3)
-            cache.cache3 = alg_cache(algs[3], cache.args...)
+            cache.cache3 = alg_cache(algs[3], args...)
         end
     elseif i == 4
         if !isdefined(cache, :cache4)
-            cache.cache4 = alg_cache(algs[4], cache.args...)
+            cache.cache4 = alg_cache(algs[4], args...)
         end
     elseif i == 5
         if !isdefined(cache, :cache5)
-            cache.cache5 = alg_cache(algs[5], cache.args...)
+            cache.cache5 = alg_cache(algs[5], args...)
         end
     elseif i == 6
         if !isdefined(cache, :cache6)
-            cache.cache6 = alg_cache(algs[6], cache.args...)
+            cache.cache6 = alg_cache(algs[6], args...)
         end
     end
 end
@@ -42,35 +43,35 @@ function initialize!(integrator, cache::DefaultCache)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, cache.cache2)
         # the controller was initialized by default for algs[1]
-        reset_alg_dependent_opts!(integrator.opts.controller, algs[1], algs[2])
+        reset_alg_dependent_opts!(integrator.controller_cache, algs[1], algs[2])
     elseif cache.current == 3
         fsalfirst, fsallast = get_fsalfirstlast(cache.cache3, u)
         !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, cache.cache3)
         # the controller was initialized by default for algs[1]
-        reset_alg_dependent_opts!(integrator.opts.controller, algs[1], algs[3])
+        reset_alg_dependent_opts!(integrator.controller_cache, algs[1], algs[3])
     elseif cache.current == 4
         fsalfirst, fsallast = get_fsalfirstlast(cache.cache4, u)
         !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, cache.cache4)
         # the controller was initialized by default for algs[1]
-        reset_alg_dependent_opts!(integrator.opts.controller, algs[1], algs[4])
+        reset_alg_dependent_opts!(integrator.controller_cache, algs[1], algs[4])
     elseif cache.current == 5
         fsalfirst, fsallast = get_fsalfirstlast(cache.cache5, u)
         !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, cache.cache5)
         # the controller was initialized by default for algs[1]
-        reset_alg_dependent_opts!(integrator.opts.controller, algs[1], algs[5])
+        reset_alg_dependent_opts!(integrator.controller_cache, algs[1], algs[5])
     elseif cache.current == 6
         fsalfirst, fsallast = get_fsalfirstlast(cache.cache6, u)
         !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, cache.cache6)
         # the controller was initialized by default for algs[1]
-        reset_alg_dependent_opts!(integrator.opts.controller, algs[1], algs[6])
+        reset_alg_dependent_opts!(integrator.controller_cache, algs[1], algs[6])
     end
     return resize!(integrator.k, integrator.kshortsize)
 end
@@ -90,7 +91,7 @@ function initialize!(integrator, cache::CompositeCache)
         initialize!(integrator, @inbounds(cache.caches[2]))
         # the controller was initialized by default for integrator.alg.algs[1]
         reset_alg_dependent_opts!(
-            integrator.opts.controller, integrator.alg.algs[1],
+            integrator.controller_cache, integrator.alg.algs[1],
             integrator.alg.algs[2]
         )
     else
@@ -99,7 +100,7 @@ function initialize!(integrator, cache::CompositeCache)
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, @inbounds(cache.caches[cache.current]))
         reset_alg_dependent_opts!(
-            integrator.opts.controller, integrator.alg.algs[1],
+            integrator.controller_cache, integrator.alg.algs[1],
             integrator.alg.algs[cache.current]
         )
     end
@@ -120,7 +121,7 @@ function initialize!(integrator, cache::CompositeCache{Tuple{T1, T2}, F}) where 
         !isnothing(fsallast) && (integrator.fsallast = fsallast)
         initialize!(integrator, @inbounds(cache.caches[2]))
         reset_alg_dependent_opts!(
-            integrator.opts.controller, integrator.alg.algs[1],
+            integrator.controller_cache, integrator.alg.algs[1],
             integrator.alg.algs[2]
         )
     end
@@ -140,6 +141,14 @@ function ensure_behaving_adaptivity!(integrator, cache::Union{DefaultCache, Comp
     end
 end
 
+"""
+    perform_step!(integrator, cache, repeat_step = false)
+
+Advance the integrator by one step using algorithm `cache`, writing the proposed
+new state into `integrator.u` and the error estimate into `integrator.EEst`. This
+is the core routine each solver sublibrary implements for its cache type;
+`repeat_step` indicates the step is being retried after a rejection.
+"""
 function perform_step!(integrator, cache::DefaultCache, repeat_step = false)
     algs = integrator.alg.algs
     init_ith_default_cache(cache, algs, cache.current)
@@ -165,6 +174,26 @@ function perform_step!(integrator, cache::CompositeCache, repeat_step = false)
         perform_step!(integrator, @inbounds(cache.caches[2]), repeat_step)
     else
         perform_step!(integrator, @inbounds(cache.caches[cache.current]), repeat_step)
+    end
+end
+
+@inline function finalize_step!(integrator, cache::CompositeCache, accepted)
+    return finalize_step!(integrator, @inbounds(cache.caches[cache.current]), accepted)
+end
+
+@inline function finalize_step!(integrator, cache::DefaultCache, accepted)
+    return if cache.current == 1
+        finalize_step!(integrator, cache.cache1, accepted)
+    elseif cache.current == 2
+        finalize_step!(integrator, cache.cache2, accepted)
+    elseif cache.current == 3
+        finalize_step!(integrator, cache.cache3, accepted)
+    elseif cache.current == 4
+        finalize_step!(integrator, cache.cache4, accepted)
+    elseif cache.current == 5
+        finalize_step!(integrator, cache.cache5, accepted)
+    elseif cache.current == 6
+        finalize_step!(integrator, cache.cache6, accepted)
     end
 end
 
@@ -210,6 +239,39 @@ function choose_algorithm!(
             )
         end
     end
+end
+
+function choose_algorithm!(integrator, cache::CompositeCache)
+    new_current = cache.choice_function(integrator)
+    old_current = cache.current
+    new_current == old_current && return nothing
+    u = integrator.u
+    cache.current = new_current
+    if new_current == 1
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[1], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[1]))
+    elseif new_current == 2
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[2], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[2]))
+    else
+        fsalfirst, fsallast = get_fsalfirstlast(cache.caches[new_current], u)
+        !isnothing(fsalfirst) && (integrator.fsalfirst = fsalfirst)
+        !isnothing(fsallast) && (integrator.fsallast = fsallast)
+        initialize!(integrator, @inbounds(cache.caches[new_current]))
+    end
+    reset_alg_dependent_opts!(
+        integrator, integrator.alg.algs[old_current],
+        integrator.alg.algs[new_current]
+    )
+    transfer_cache!(
+        integrator, cache.caches[old_current],
+        cache.caches[new_current]
+    )
+    return nothing
 end
 
 function choose_algorithm!(integrator, cache::DefaultCache)
@@ -313,19 +375,7 @@ function reset_alg_dependent_opts!(integrator, alg1, alg2)
     if integrator.opts.adaptive == isadaptive(alg1)
         integrator.opts.adaptive = isadaptive(alg2)
     end
-    if integrator.opts.qmin == qmin_default(alg1)
-        integrator.opts.qmin = qmin_default(alg2)
-    end
-    if integrator.opts.qmax == qmax_default(alg1)
-        integrator.opts.qmax = qmax_default(alg2)
-    end
-    if integrator.opts.qsteady_min == qsteady_min_default(alg1)
-        integrator.opts.qsteady_min = qsteady_min_default(alg2)
-    end
-    if integrator.opts.qsteady_max == qsteady_max_default(alg1)
-        integrator.opts.qsteady_max = qsteady_max_default(alg2)
-    end
-    reset_alg_dependent_opts!(integrator.opts.controller, alg1, alg2)
+    reset_alg_dependent_opts!(integrator.controller_cache, alg1, alg2)
     return nothing
 end
 

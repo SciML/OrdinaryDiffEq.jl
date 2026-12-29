@@ -1,8 +1,8 @@
 [Core]
-versions = ["lts", "1.11", "1", "pre"]
+versions = ["lts", "1", "pre"]
 
 [QA]
-versions = ["1"]
+versions = ["lts", "1"]
 
 [Static]
 versions = ["1"]
@@ -18,3 +18,7 @@ versions = ["1"]
 
 [Sundials]
 versions = ["1"]
+
+[Enzyme]
+versions = ["lts", "1"]
+num_threads = 4

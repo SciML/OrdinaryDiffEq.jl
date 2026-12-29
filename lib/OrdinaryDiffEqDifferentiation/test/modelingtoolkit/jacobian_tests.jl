@@ -1,11 +1,13 @@
-using OrdinaryDiffEq, ForwardDiff, Test, ADTypes
+using OrdinaryDiffEq, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock, ForwardDiff, Test, ADTypes
 
 function d_alembert(du, u, p, t)
-    return du[1] = p[1] - p[2] * u[1] + p[3] * t
+    du[1] = p[1] - p[2] * u[1] + p[3] * t
+    return
 end
 
 function d_alembert_jac(J, u, p, t)
-    return J[1] = -p[2]
+    J[1] = -p[2]
+    return
 end
 
 function d_alembert_analytic(u0, p, t::Number)
@@ -19,7 +21,7 @@ u0 = [1.0]
 tspan = (0.0, 10.0)
 prob = ODEProblem(
     ODEFunction(
-        d_alembert,
+        d_alembert;
         jac = d_alembert_jac,
         analytic = d_alembert_analytic
     ),
@@ -28,13 +30,15 @@ prob = ODEProblem(
 
 sol = solve(prob, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
-sol = solve(prob, Rosenbrock23(), abstol = 1.0e-8, reltol = 1.0e-8)
+# Rosenbrock23 controls an O(dt^3) local estimate. Its O(dt^2) global error
+# scales like tol^(2/3) here, so request 1e-10 to meet the saved-point RMS bound.
+sol = solve(prob, Rosenbrock23(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
 sol = solve(prob, Rodas4(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
 sol = solve(prob, Veldd4(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
-sol = solve(prob, Rodas5(), abstol = 1.0e-10, reltol = 1.0e-10)
+sol = solve(prob, Rodas5P(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 1.0e-7
 sol = solve(prob, TRBDF2(), abstol = 1.0e-10, reltol = 1.0e-10)
 @test sol.errors[:l2] < 2.0e-6
@@ -54,7 +58,8 @@ function lotka(du, u, p, t)
     x = u[1]
     y = u[2]
     du[1] = p[1] * x - p[2] * x * y
-    return du[2] = -p[3] * y + p[4] * x * y
+    du[2] = -p[3] * y + p[4] * x * y
+    return
 end
 
 prob = ODEProblem(lotka, [1.0, 1.0], (0.0, 1.0), [1.5, 1.0, 3.0, 1.0])
@@ -97,7 +102,7 @@ function rober(du, u, p, t)
     return nothing
 end
 prob1 = ODEProblem(rober, [1.0, 0.0, 0.0], (0.0, 1.0e5), (0.04, 3.0e7, 1.0e4, true))
-sol1 = solve(prob1, TRBDF2(autodiff = AutoForwardDiff(chunksize = chunksize)))
+sol1 = solve(prob1, TRBDF2(autodiff = AutoForwardDiff(; chunksize)))
 prob = ODEProblem(rober, [1.0, 0.0, 0.0], (0.0, 1.0e5), (0.04, 3.0e7, 1.0e4, false))
 sol = solve(prob, TRBDF2())
 @test sol.u[end] == sol1.u[end]

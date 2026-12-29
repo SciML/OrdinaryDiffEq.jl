@@ -1,60 +1,21 @@
-# Extract AD type parameter from algorithm, returning as Val to ensure type stability for boolean options.
-function _alg_autodiff(alg::OrdinaryDiffEqAlgorithm)
+function alg_autodiff(alg::OrdinaryDiffEqAlgorithm)
     error("This algorithm does not have an autodifferentiation option defined.")
 end
-function _alg_autodiff(alg::OrdinaryDiffEqAdaptiveImplicitAlgorithm{CS, AD}) where {CS, AD}
-    return alg.autodiff
-end
-_alg_autodiff(alg::DAEAlgorithm{CS, AD}) where {CS, AD} = alg.autodiff
-_alg_autodiff(alg::OrdinaryDiffEqImplicitAlgorithm{CS, AD}) where {CS, AD} = alg.autodiff
-_alg_autodiff(alg::CompositeAlgorithm) = _alg_autodiff(alg.algs[end])
-
-# SDE Newton algorithm abstract types
-function _alg_autodiff(
-        alg::StochasticDiffEqNewtonAlgorithm{CS, AD, FDT, ST, CJ, Controller}
-    ) where {CS, AD, FDT, ST, CJ, Controller}
-    return Val{AD}()
-end
-function _alg_autodiff(
-        alg::StochasticDiffEqNewtonAdaptiveAlgorithm{CS, AD, FDT, ST, CJ, Controller}
-    ) where {CS, AD, FDT, ST, CJ, Controller}
-    return Val{AD}()
-end
-function _alg_autodiff(
-        alg::StochasticDiffEqJumpNewtonAdaptiveAlgorithm{CS, AD, FDT, ST, CJ, Controller}
-    ) where {CS, AD, FDT, ST, CJ, Controller}
-    return Val{AD}()
-end
-function _alg_autodiff(
-        alg::StochasticDiffEqJumpNewtonDiffusionAdaptiveAlgorithm{
-            CS, AD, FDT, ST, CJ, Controller}
-    ) where {CS, AD, FDT, ST, CJ, Controller}
-    return Val{AD}()
-end
-function _alg_autodiff(
+alg_autodiff(alg::OrdinaryDiffEqAdaptiveImplicitAlgorithm) = alg.autodiff
+alg_autodiff(alg::DAEAlgorithm) = alg.autodiff
+alg_autodiff(alg::OrdinaryDiffEqImplicitAlgorithm) = alg.autodiff
+alg_autodiff(alg::CompositeAlgorithm) = alg_autodiff(alg.algs[end])
+function alg_autodiff(
         alg::Union{
-            OrdinaryDiffEqExponentialAlgorithm{CS, AD},
-            OrdinaryDiffEqAdaptiveExponentialAlgorithm{CS, AD},
+            OrdinaryDiffEqExponentialAlgorithm,
+            OrdinaryDiffEqAdaptiveExponentialAlgorithm,
         }
-    ) where {
-        CS, AD,
-    }
+    )
+    hasfield(typeof(alg), :autodiff) || return AutoForwardDiff()
     return alg.autodiff
 end
 
-function alg_autodiff(alg)
-    autodiff = _alg_autodiff(alg)
-
-    if autodiff == Val(true)
-        return AutoForwardDiff()
-    elseif autodiff == Val(false)
-        return AutoFiniteDiff()
-    else
-        return autodiff
-    end
-end
-
-Base.@pure function determine_chunksize(u, alg::SciMLBase.DEAlgorithm)
+Base.@pure function determine_chunksize(u, alg::SciMLBase.AbstractDEAlgorithm)
     determine_chunksize(u, get_chunksize(alg))
 end
 Base.@pure function determine_chunksize(u, CS)
@@ -67,18 +28,16 @@ end
 
 function DiffEqBase.prepare_alg(
         alg::Union{
-            OrdinaryDiffEqAdaptiveImplicitAlgorithm{
-                CS, AD,
-                FDT, ST,
-            },
-            OrdinaryDiffEqImplicitAlgorithm{CS, AD, FDT, ST},
-            DAEAlgorithm{CS, AD, FDT, ST},
-            OrdinaryDiffEqExponentialAlgorithm{CS, AD, FDT, ST},
+            OrdinaryDiffEqAdaptiveImplicitAlgorithm,
+            OrdinaryDiffEqImplicitAlgorithm,
+            DAEAlgorithm,
+            OrdinaryDiffEqExponentialAlgorithm,
+            OrdinaryDiffEqAdaptiveExponentialAlgorithm,
         },
         u0::AbstractArray{T},
         p, prob
-    ) where {CS, AD, FDT, ST, T}
-    prepped_AD = prepare_ADType(alg_autodiff(alg), prob, u0, p, Val{ST}())
+    ) where {T}
+    prepped_AD = prepare_ADType(alg_autodiff(alg), prob, u0, p, Val{true}())
 
     sparse_prepped_AD = prepare_user_sparsity(prepped_AD, prob)
 
@@ -96,7 +55,7 @@ function DiffEqBase.prepare_alg(
         autodiff = sparse_prepped_AD
     end
 
-    return remake(alg, autodiff = autodiff)
+    return remake(alg; autodiff)
 end
 
 function prepare_ADType(autodiff_alg::AutoSparse, prob, u0, p, standardtag)
@@ -109,6 +68,17 @@ function prepare_ADType(autodiff_alg::AutoForwardDiff, prob, u0, p, standardtag:
     return prepare_ADType(autodiff_alg, prob, u0, p, Val(standardtag))
 end
 
+# A residual wrapped by AutoSpecialize/AutoDespecialize carries only `Float64` and
+# one-chunk dual signatures, so it has to be differentiated with chunk size 1 whatever
+# `length(u)` is; that is also what keeps the integrator type independent of the model.
+_has_wrapped_f(f::Union{ODEFunction, DAEFunction}) =
+    f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
+_has_wrapped_f(f) = false
+# NoSpecialize takes the same fixed chunk, or its compiled code would change with the problem.
+_is_nospecialize(f::SciMLBase.AbstractSciMLFunction) =
+    SciMLBase.specialization(f) === SciMLBase.NoSpecialize
+_is_nospecialize(f) = false
+
 function _prepare_ADType_fwd(autodiff_alg::AutoForwardDiff, prob, u0, tag)
     T = eltype(u0)
 
@@ -116,13 +86,8 @@ function _prepare_ADType_fwd(autodiff_alg::AutoForwardDiff, prob, u0, tag)
 
     cs = fwd_cs == 0 ? nothing : fwd_cs
 
-    if (
-            (
-                prob.f isa ODEFunction &&
-                    prob.f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
-            ) ||
-                (isbitstype(T) && sizeof(T) > 24)
-        ) && (cs == 0 || isnothing(cs))
+    if (_has_wrapped_f(prob.f) || _is_nospecialize(prob.f) || (isbitstype(T) && sizeof(T) > 24)) &&
+            (cs == 0 || isnothing(cs))
         return AutoForwardDiff{1}(tag)
     else
         return AutoForwardDiff{cs}(tag)
@@ -141,10 +106,7 @@ end
 function prepare_ADType(alg::AutoFiniteDiff, prob, u0, p, standardtag)
     # If the autodiff alg is AutoFiniteDiff, prob.f.f isa FunctionWrappersWrapper,
     # and fdtype is complex, fdtype needs to change to something not complex
-    if alg.fdtype == Val{:complex}() && (
-            prob.f isa ODEFunction &&
-                prob.f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper
-        )
+    if alg.fdtype == Val{:complex}() && _has_wrapped_f(prob.f)
         @warn "AutoFiniteDiff fdtype complex is not compatible with this function"
         return AutoFiniteDiff(fdtype = Val{:forward}())
     end
@@ -155,8 +117,15 @@ function prepare_user_sparsity(ad_alg, prob)
     jac_prototype = prob.f.jac_prototype
     sparsity = prob.f.sparsity
 
+    # `ODEFunction` defaults `sparsity` to `jac_prototype`. A matrix-free operator
+    # carries no sparsity pattern, so `KnownJacobianSparsityDetector` must not see it
+    # (that path needs an `AbstractMatrix` via `concrete_mass_matrix`).
+    if sparsity isa AbstractSciMLOperator && !SciMLOperators.isconvertible(sparsity)
+        return ad_alg
+    end
+
     if !isnothing(sparsity) && !(ad_alg isa AutoSparse)
-        if is_sparse_csc(sparsity) && !SciMLBase.has_jac(prob.f)
+        if is_sparse_csc(sparsity) && !SciMLBase.has_jac(prob.f) && has_mass_matrix(prob.f)
             if prob.f.mass_matrix isa UniformScaling
                 idxs = diagind(sparsity)
                 @. @view(sparsity[idxs]) = 1
@@ -165,21 +134,22 @@ function prepare_user_sparsity(ad_alg, prob)
                     @. @view(jac_prototype[idxs]) = 1
                 end
             else
-                idxs = findall(!iszero, prob.f.mass_matrix)
+                mm = concrete_mass_matrix(prob.f.mass_matrix)
+                idxs = findall(!iszero, mm)
                 for idx in idxs
-                    sparsity[idx] = prob.f.mass_matrix[idx]
+                    sparsity[idx] = mm[idx]
                 end
 
                 if !isnothing(jac_prototype)
                     for idx in idxs
-                        jac_prototype[idx] = prob.f.mass_matrix[idx]
+                        jac_prototype[idx] = mm[idx]
                     end
                 end
             end
         end
 
         # KnownJacobianSparsityDetector needs an AbstractMatrix
-        sparsity = sparsity isa MatrixOperator ? sparsity.A : sparsity
+        sparsity = concrete_mass_matrix(sparsity)
 
         color_alg = SciMLBase.has_colorvec(prob.f) ?
             ConstantColoringAlgorithm(
@@ -189,7 +159,7 @@ function prepare_user_sparsity(ad_alg, prob)
         sparsity_detector = ADTypes.KnownJacobianSparsityDetector(sparsity)
 
         return AutoSparse(
-            ad_alg, sparsity_detector = sparsity_detector, coloring_algorithm = color_alg
+            ad_alg; sparsity_detector, coloring_algorithm = color_alg
         )
     else
         return ad_alg

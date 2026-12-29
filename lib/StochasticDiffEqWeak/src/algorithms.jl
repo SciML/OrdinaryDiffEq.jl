@@ -1,3 +1,10 @@
+"""
+    DRI1()
+
+Adaptive Debrabant-Rößler method for weak approximation of Itô SDEs. `DRI1`
+has weak order 2 and deterministic order 3 and supports scalar, diagonal, and
+non-diagonal noise.
+"""
 struct DRI1 <: StochasticDiffEqAdaptiveAlgorithm end
 
 """
@@ -704,34 +711,145 @@ Alternative stochastic generalization of the modified Euler method.
 """
 struct SMEB <: StochasticDiffEqAlgorithm end
 
-struct IRI1{CS, AD, F, F2, P, FDT, ST, CJ, T2, Controller} <:
-    StochasticDiffEqNewtonAdaptiveAlgorithm{CS, AD, FDT, ST, CJ, Controller}
+
+using ADTypes: AutoForwardDiff
+
+"""
+    IRI1(;
+        autodiff = AutoForwardDiff(), concrete_jac = nothing, linsolve = nothing,
+        nlsolve = NLNewton(), extrapolant = :constant, theta = 1,
+        new_jac_conv_bound = 1.0e-3
+    )
+
+Adaptive drift-implicit variant of the Rößler `RI1` method for weak
+approximation of Itô SDEs. The nonlinear and linear solves can be customized
+with `nlsolve` and `linsolve`; `autodiff` controls Jacobian differentiation.
+"""
+struct IRI1{AD, F, F2, T2, T3, CJ} <:
+    StochasticDiffEqNewtonAdaptiveAlgorithm
     linsolve::F
     nlsolve::F2
-    precs::P
     theta::T2
     extrapolant::Symbol
-    new_jac_conv_bound::T2
+    new_jac_conv_bound::T3
+    autodiff::AD
+    concrete_jac::CJ
 end
 function IRI1(;
-        chunk_size = 0, autodiff = true, diff_type = Val{:central},
-        standardtag = Val{true}(), concrete_jac = nothing,
-        precs = OrdinaryDiffEqCore.DEFAULT_PRECS,
+        autodiff = AutoForwardDiff(),
+        concrete_jac = nothing,
         linsolve = nothing, nlsolve = NLNewton(),
         extrapolant = :constant,
         theta = 1,
         new_jac_conv_bound = 1.0e-3,
-        controller = :Predictive
     )
-    return IRI1{
-        chunk_size, autodiff,
-        typeof(linsolve), typeof(nlsolve), typeof(precs), diff_type,
-        SciMLBase._unwrap_val(standardtag),
-        SciMLBase._unwrap_val(concrete_jac),
-        typeof(new_jac_conv_bound), controller,
-    }(
-        linsolve, nlsolve, precs,
+    autodiff = OrdinaryDiffEqCore._fixup_ad(autodiff)
+    return IRI1(
+        linsolve, nlsolve,
         theta,
-        extrapolant, new_jac_conv_bound
+        extrapolant, new_jac_conv_bound,
+        autodiff, SciMLBase._unwrap_val(concrete_jac),
+    )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:DRI1}) = SciMLBase.SDEAlgSpec(
+        id = :dri1,
+        name = "DRI1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :core,
+        roles = (:recommended, :reference),
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RDI1WM}) = SciMLBase.SDEAlgSpec(
+        id = :rdi1wm,
+        name = "RDI1WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :core,
+        tags = (:fixed_step, :weak),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RDI2WM}) = SciMLBase.SDEAlgSpec(
+        id = :rdi2wm,
+        name = "RDI2WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :recommended,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:PL1WM}) = SciMLBase.SDEAlgSpec(
+        id = :pl1wm,
+        name = "PL1WM",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :recommended,
+        tags = (:fixed_step, :weak),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI1}) = SciMLBase.SDEAlgSpec(
+        id = :ri1,
+        name = "RI1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI3}) = SciMLBase.SDEAlgSpec(
+        id = :ri3,
+        name = "RI3",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI5}) = SciMLBase.SDEAlgSpec(
+        id = :ri5,
+        name = "RI5",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:RI6}) = SciMLBase.SDEAlgSpec(
+        id = :ri6,
+        name = "RI6",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:W2Ito1}) = SciMLBase.SDEAlgSpec(
+        id = :w2ito1,
+        name = "W2Ito1",
+        families = (:weak_srk,),
+        domains = (:weak,),
+        coverage = :comprehensive,
+        tags = (:weak,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
     )
 end

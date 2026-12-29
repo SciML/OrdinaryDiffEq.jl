@@ -1,3 +1,15 @@
+"""
+    is_constant_cache(cache) -> Bool
+
+Return whether `cache` is an out-of-place ([`OrdinaryDiffEqConstantCache`](@ref))
+cache. For composite/default caches it reflects the active constituent cache.
+
+# Developer API
+
+This inspection trait is for solver implementations extending cache machinery.
+End-user code should call `solve` and use solution APIs, rather than inspect
+cache constructors or fields.
+"""
 is_constant_cache(::OrdinaryDiffEqConstantCache) = true
 is_constant_cache(::OrdinaryDiffEqCache) = false
 is_constant_cache(cache::CompositeCache) = is_constant_cache(cache.caches[1])
@@ -34,24 +46,3 @@ function SciMLBase.unwrap_cache(integrator::ODEIntegrator, is_stiff)
         return cache.caches[integrator.cache.current]
     end
 end
-
-@deprecate alg_cache(
-    alg::Union{OrdinaryDiffEqAlgorithm, DAEAlgorithm}, u, rate_prototype,
-    uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f,
-    t, dt, reltol, p, calck, ::Type{Val{iip}}
-) where {iip} alg_cache(
-    alg,
-    u,
-    rate_prototype,
-    uEltypeNoUnits,
-    uBottomEltypeNoUnits,
-    tTypeNoUnits,
-    uprev,
-    uprev2,
-    f, t,
-    dt,
-    reltol,
-    p,
-    calck,
-    Val(iip)
-)

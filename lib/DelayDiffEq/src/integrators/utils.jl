@@ -8,11 +8,12 @@ values and interpolation data with the current values and a full set of interpol
 function advance_or_update_ode_integrator!(integrator, always_calc_begin = false)
     ode_integrator = integrator.integrator
 
-    return if ode_integrator.t != integrator.t + integrator.dt
+    if ode_integrator.t != integrator.t + integrator.dt
         advance_ode_integrator!(integrator, always_calc_begin)
     else
         update_ode_integrator!(integrator, always_calc_begin)
     end
+    return
 end
 
 # Helper function to get the current cache from composite algorithm caches
@@ -51,8 +52,10 @@ function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = 
     ode_integrator = integrator.integrator
 
     # algorithm only works if current time of DDE integrator equals final time point
-    # of solution
-    t != ode_integrator.sol.t[end] && error("cannot advance ODE integrator")
+    # of solution (allow one-ULP gap from shift_past_discontinuity!, which nudges
+    # integrator.t past a propagated discontinuity without rewriting sol.t[end])
+    abs(t - ode_integrator.sol.t[end]) > eps(t) &&
+        error("cannot advance ODE integrator")
 
     # complete interpolation data of DDE integrator for time interval [t, t+dt]
     # and copy it to ODE integrator
@@ -69,9 +72,7 @@ function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = 
             true, true
         )
     end
-    @inbounds for i in 1:length(k)
-        copyat_or_push!(ode_integrator.k, i, k[i])
-    end
+    copyto_ode_k!(ode_integrator, k)
 
     # move ODE integrator to interval [t, t+dt]
     ode_integrator.t = t + dt
@@ -163,9 +164,19 @@ function move_back_ode_integrator!(integrator::DDEIntegrator)
     # constant extrapolation is used (and interpolation data of solution at initial
     # time point is not complete!)
     if length(sol.t) > 1
-        recursivecopy!(ode_integrator.k, sol.k[end])
+        copyto_ode_k!(ode_integrator, sol.k[end])
+        iscomposite(integrator.alg) && (ode_integrator.cache.current = sol.alg_choice[end])
     end
 
+    return nothing
+end
+
+# A composite algorithm can switch to a method with fewer interpolation entries.
+function copyto_ode_k!(ode_integrator, k)
+    length(ode_integrator.k) > length(k) && resize!(ode_integrator.k, length(k))
+    @inbounds for i in 1:length(k)
+        copyat_or_push!(ode_integrator.k, i, k[i])
+    end
     return nothing
 end
 
@@ -208,8 +219,8 @@ function OrdinaryDiffEqCore.handle_discontinuities!(integrator::DDEIntegrator)
 
     # remove all discontinuities close to the current time point as well and
     # calculate minimal order of these discontinuities
-    # integrator.EEst has unitless type of integrator.t
-    if integrator.EEst isa AbstractFloat
+    # OrdinaryDiffEqCore.get_EEst(integrator) has unitless type of integrator.t
+    if OrdinaryDiffEqCore.get_EEst(integrator) isa AbstractFloat
         maxΔt = 10eps(integrator.t)
 
         while OrdinaryDiffEqCore.has_discontinuity(integrator) &&
@@ -218,16 +229,34 @@ function OrdinaryDiffEqCore.handle_discontinuities!(integrator::DDEIntegrator)
             order = min(order, d2.order)
         end
 
-        # also remove all corresponding time stops
-        while OrdinaryDiffEqCore.has_tstop(integrator) &&
-                abs(OrdinaryDiffEqCore.first_tstop(integrator) - tdir_t) < maxΔt
-            OrdinaryDiffEqCore.pop_tstop!(integrator)
+        # also remove all corresponding propagated time stops, but never user
+        # tstops: a user-supplied tstop (e.g. from PresetTimeCallback) at exactly
+        # this time must still fire even if a propagated discontinuity drifted
+        # to within `maxΔt` of it (issue #1124).
+        while !isempty(integrator.tstops_propagated) &&
+                abs(first(integrator.tstops_propagated) - tdir_t) < maxΔt
+            pop!(integrator.tstops_propagated)
         end
     end
 
     # add discontinuities of next order to integrator
     add_next_discontinuities!(integrator, order)
 
+    return nothing
+end
+
+# Override shift_past_discontinuity! for DDEIntegrator: nudge the DDE's
+# `integrator.t` and the ODE sub-integrator's `t` by one ULP to cross a
+# propagated derivative-discontinuity. `sol.t[end]` on both sides is left alone:
+# the step completed at the pre-shift time and that is what should appear in
+# the saved history (see `#190` testset and `saveat.jl:18/46/75`). The one-ULP
+# gap between `integrator.t` and `ode_integrator.sol.t[end]` is tolerated by
+# the relaxed equality check in `advance_ode_integrator!`.
+function OrdinaryDiffEqCore.shift_past_discontinuity!(integrator::DDEIntegrator)
+    integrator.t isa AbstractFloat || return nothing
+    newt = integrator.tdir > 0 ? nextfloat(integrator.t) : prevfloat(integrator.t)
+    integrator.t = newt
+    integrator.integrator.t = newt
     return nothing
 end
 
@@ -267,9 +296,12 @@ function add_next_discontinuities!(integrator, order, t = integrator.t)
         maxlag = integrator.tdir * (integrator.sol.prob.tspan[end] - t)
 
         for lag in constant_lags
-            if integrator.tdir * lag < maxlag
+            # a zero lag maps a discontinuity onto itself
+            if !iszero(lag) && integrator.tdir * lag < maxlag
                 # calculate discontinuity and add it to heap of discontinuities and time stops
-                d = Discontinuity(integrator.tdir * (t + lag), next_order)
+                d = eltype(integrator.d_discontinuities_propagated)(
+                    integrator.tdir * (t + lag), next_order
+                )
                 push!(integrator.d_discontinuities_propagated, d)
                 push!(integrator.tstops_propagated, d.t)
             end
@@ -283,13 +315,13 @@ function add_next_discontinuities!(integrator, order, t = integrator.t)
 end
 
 # Interface for accessing and removing next time stops and discontinuities
-function OrdinaryDiffEqCore.has_tstop(integrator::DDEIntegrator)
+function SciMLBase.has_tstop(integrator::DDEIntegrator)
     return _has(integrator.opts.tstops, integrator.tstops_propagated)
 end
-function OrdinaryDiffEqCore.first_tstop(integrator::DDEIntegrator)
+function SciMLBase.first_tstop(integrator::DDEIntegrator)
     return _first(integrator.opts.tstops, integrator.tstops_propagated)
 end
-function OrdinaryDiffEqCore.pop_tstop!(integrator::DDEIntegrator)
+function SciMLBase.pop_tstop!(integrator::DDEIntegrator)
     return _pop!(integrator.opts.tstops, integrator.tstops_propagated)
 end
 

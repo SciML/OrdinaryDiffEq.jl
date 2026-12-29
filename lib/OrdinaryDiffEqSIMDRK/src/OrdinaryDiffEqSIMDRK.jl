@@ -1,9 +1,11 @@
 module OrdinaryDiffEqSIMDRK
 
-using MuladdMacro, Static
+using MuladdMacro
+using FastBroadcast: Serial
 using OrdinaryDiffEqCore: OrdinaryDiffEqAdaptiveAlgorithm, OrdinaryDiffEqConstantCache,
     trivial_limiter!, calculate_residuals, constvalue
 import OrdinaryDiffEqCore: initialize!, perform_step!, alg_cache
+using SciMLBase: SciMLBase, DespecializedParameters, ODEFunction, invoke_with_despecialized_parameters
 
 using Reexport: @reexport
 @reexport using OrdinaryDiffEqCore

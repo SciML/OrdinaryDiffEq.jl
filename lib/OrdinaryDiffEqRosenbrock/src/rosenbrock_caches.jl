@@ -1,5 +1,86 @@
+"""
+    RosenbrockMutableCache <: OrdinaryDiffEqMutableCache
+
+Abstract supertype for the in-place caches of the Rosenbrock (and Rosenbrock-W)
+methods. Concrete Rosenbrock caches subtype this; the shared integrator interface
+dispatches on it to access the stage buffers, Jacobian/`W` matrices, and
+differentiation configs common to the Rosenbrock family. Declared public so
+cross-sublibrary references to the Rosenbrock cache hierarchy are recognized as a
+supported extension point.
+"""
 abstract type RosenbrockMutableCache <: OrdinaryDiffEqMutableCache end
 abstract type RosenbrockConstantCache <: OrdinaryDiffEqConstantCache end
+
+"""
+    JacReuseState{T, J, D, W}
+
+Lightweight mutable state for tracking Jacobian reuse in Rosenbrock-W methods.
+W-methods guarantee correctness with a stale Jacobian, so we can skip expensive
+Jacobian recomputations when conditions allow it.
+
+`T` is the element type of `dtgamma` at solve time — usually `Float64`, but
+`ForwardDiff.Dual` (including nested Duals under `ForwardDiff.hessian`) when
+the solve is being differentiated. Callers must construct this with a zero
+value of the right type (typically `zero(dt * gamma)`) so the same cache can hold
+Dual-valued dtgammas without any `ForwardDiff.value` unwrapping — unconditional
+unwrapping is unsafe under nested AD because it collapses a still-active
+inner derivative into a primal.
+
+`J`, `D`, and `W` are the concrete types of the cached Jacobian, time
+derivative, and factorized W matrix respectively. They are seeded with the
+matching real values built in `alg_cache` (rather than `nothing`
+placeholders) so the field types are concrete — required for AD frameworks
+such as Mooncake whose `_copy_output` does an invariant `typeassert` against
+the inferred field types and rejects `Any` slots. The "first use" guard
+inside `_rosenbrock_jac_reuse_decision` (`iszero(last_dtgamma)` →
+`(true, true)`) ensures these initial seed values are never *read* during
+solve: step 1 always recomputes fresh and overwrites them.
+
+Fields:
+- `last_dtgamma`: The dtgamma value from the last Jacobian computation
+- `pending_dtgamma`: The dtgamma from the current step (committed on accept)
+- `last_naccept`: The naccept count at last Jacobian computation
+- `max_jac_age`: Maximum number of accepted steps between Jacobian updates
+  (populated from `alg.max_jac_age`, default 20)
+- `cached_J::J`: Cached Jacobian for OOP reuse
+- `cached_dT::D`: Cached time derivative for OOP reuse
+- `cached_W::W`: Cached factorized W for OOP reuse
+- `last_step_iter`: The integrator.iter at the last Rosenbrock step
+- `last_u_length`: The length of u at the last Jacobian computation
+"""
+mutable struct JacReuseState{T, J, D, W}
+    last_dtgamma::T
+    pending_dtgamma::T
+    last_naccept::Int
+    max_jac_age::Int
+    cached_J::J
+    cached_dT::D
+    cached_W::W
+    last_step_iter::Int
+    last_u_length::Int
+end
+
+"""
+    _make_jac_reuse_state(dtgamma, max_jac_age, J, dT, W)
+
+Allocate a `JacReuseState` seeded with the real `J`, `dT`, `W` values from
+`alg_cache`. Always allocates so cache types stay concrete and `@inferred`
+tests pass; when `max_jac_age ≤ 1` the age check in
+`_rosenbrock_jac_reuse_decision` triggers every step anyway, so the overhead
+is negligible.
+
+`J`, `dT`, `W` are forwarded from the call site so each `cached_*` slot is
+concretely typed (no `Union{Nothing, ...}` placeholders). AD frameworks such
+as Mooncake require this — `Any` or wrapper-typed slots break `_copy_output`'s
+invariant typeassert.
+"""
+@inline function _make_jac_reuse_state(
+        dtgamma::T, max_jac_age::Int, J::JT, dT::DT, W::WT
+    ) where {T, JT, DT, WT}
+    return JacReuseState{T, JT, DT, WT}(
+        dtgamma, dtgamma, 0, max_jac_age, J, dT, W, 0, 0
+    )
+end
 
 # Fake values since non-FSAL
 get_fsalfirstlast(cache::RosenbrockMutableCache, u) = (nothing, nothing)
@@ -12,7 +93,7 @@ tabtype(::HybridExplicitImplicitRK) = Tsit5DATableau
 
 mutable struct RosenbrockCache{
         uType, rateType, tabType, uNoUnitsType, JType, WType, TabType,
-        TFType, UFType, F, JCType, GCType, RTolType, A, StepLimiter, StageLimiter,
+        TFType, UFType, F, JCType, GCType, RTolType, A, StepLimiter, StageLimiter, JRType,
     } <:
     RosenbrockMutableCache
     u::uType
@@ -44,6 +125,7 @@ mutable struct RosenbrockCache{
     step_limiter!::StepLimiter
     stage_limiter!::StageLimiter
     interp_order::Int
+    jac_reuse::JRType
 end
 function full_cache(c::RosenbrockCache)
     return [
@@ -52,7 +134,7 @@ function full_cache(c::RosenbrockCache)
     ]
 end
 
-struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD} <:
+struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
     tf::TF
     uf::UF
@@ -62,18 +144,21 @@ struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD} <:
     linsolve::F
     autodiff::AD
     interp_order::Int
+    jac_reuse::JRType
 end
 
 @cache mutable struct Rosenbrock23Cache{
         uType, rateType, uNoUnitsType, JType, WType,
         TabType, TFType, UFType, F, JCType, GCType,
-        RTolType, A, AV, StepLimiter, StageLimiter,
+        RTolType, A, AV, StepLimiter, StageLimiter, JRType,
     } <: RosenbrockMutableCache
     u::uType
     uprev::uType
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -97,18 +182,21 @@ end
     algebraic_vars::AV
     step_limiter!::StepLimiter
     stage_limiter!::StageLimiter
+    jac_reuse::JRType
 end
 
 @cache mutable struct Rosenbrock32Cache{
         uType, rateType, uNoUnitsType, JType, WType,
         TabType, TFType, UFType, F, JCType, GCType,
-        RTolType, A, AV, StepLimiter, StageLimiter,
+        RTolType, A, AV, StepLimiter, StageLimiter, JRType,
     } <: RosenbrockMutableCache
     u::uType
     uprev::uType
     k₁::rateType
     k₂::rateType
     k₃::rateType
+    dense₁::rateType
+    dense₂::rateType
     du1::rateType
     du2::rateType
     f₁::rateType
@@ -132,6 +220,7 @@ end
     algebraic_vars::AV
     step_limiter!::StepLimiter
     stage_limiter!::StageLimiter
+    jac_reuse::JRType
 end
 
 function alg_cache(
@@ -165,31 +254,47 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
-    linprob = LinearProblem(W, _vec(linsolve_tmp); u0 = _vec(tmp))
-    Pl,
-        Pr = wrapprecs(
-        alg.precs(
-            W, nothing, u, p, t, nothing, nothing, nothing,
-            nothing
-        )..., weight, tmp
-    )
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        Pl = Pl, Pr = Pr,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        abstol = reltol, reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
-    algebraic_vars = f.mass_matrix === I ? nothing :
-        [all(iszero, x) for x in eachcol(f.mass_matrix)]
+    mass_matrix = f.mass_matrix
+    algebraic_vars = if mass_matrix isa UniformScaling
+        # A nonzero UniformScaling has no algebraic variables; zero scaling
+        # makes every equation algebraic. Keep the mask type stable for inference.
+        fill(iszero(mass_matrix.λ), length(u))
+    else
+        find_algebraic_vars_eqs(mass_matrix)[1]
+    end
 
     return Rosenbrock23Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
         fsalfirst, fsallast, dT, J, W, tmp, atmp, weight, tab, tf, uf,
         linsolve_tmp,
         linsolve, jac_config, grad_config, reltol, alg, algebraic_vars, alg.step_limiter!,
-        alg.stage_limiter!
+        alg.stage_limiter!, _make_jac_reuse_state(
+            zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
+end
+
+# Rosenbrock32 amplifies algebraic constraint drift every step on DAEs (#4650).
+function _check_rosenbrock32_mass_matrix(f)
+    mm = f.mass_matrix
+    singular = mm isa UniformScaling ? iszero(mm.λ) : any(find_algebraic_vars_eqs(mm)[1])
+    if singular
+        throw(
+            ArgumentError(
+                "Rosenbrock32 is unstable on DAEs (singular mass matrix). Use Rosenbrock23 or Rodas5P instead."
+            )
+        )
+    end
+    return nothing
 end
 
 function alg_cache(
@@ -198,6 +303,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{true}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _check_rosenbrock32_mass_matrix(f)
     k₁ = zero(rate_prototype)
     k₂ = zero(rate_prototype)
     k₃ = zero(rate_prototype)
@@ -224,33 +330,30 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
-    linprob = LinearProblem(W, _vec(linsolve_tmp); u0 = _vec(tmp))
-
-    Pl,
-        Pr = wrapprecs(
-        alg.precs(
-            W, nothing, u, p, t, nothing, nothing, nothing,
-            nothing
-        )..., weight, tmp
-    )
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        Pl = Pl, Pr = Pr,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        abstol = reltol, reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
     algebraic_vars = f.mass_matrix === I ? nothing :
-        [all(iszero, x) for x in eachcol(f.mass_matrix)]
+        find_algebraic_vars_eqs(f.mass_matrix)[1]
 
     return Rosenbrock32Cache(
-        u, uprev, k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W,
+        u, uprev, k₁, k₂, k₃, zero(rate_prototype), zero(rate_prototype), du1, du2, f₁,
+        fsalfirst, fsallast, dT, J, W,
         tmp, atmp, weight, tab, tf, uf, linsolve_tmp, linsolve, jac_config,
-        grad_config, reltol, alg, algebraic_vars, alg.step_limiter!, alg.stage_limiter!
+        grad_config, reltol, alg, algebraic_vars, alg.step_limiter!, alg.stage_limiter!,
+        _make_jac_reuse_state(
+            zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
 end
 
-struct Rosenbrock23ConstantCache{T, TF, UF, JType, WType, F, AD} <:
+struct Rosenbrock23ConstantCache{T, TF, UF, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
     c₃₂::T
     d::T
@@ -260,15 +363,7 @@ struct Rosenbrock23ConstantCache{T, TF, UF, JType, WType, F, AD} <:
     W::WType
     linsolve::F
     autodiff::AD
-end
-
-function Rosenbrock23ConstantCache(
-        ::Type{T}, tf, uf, J, W, linsolve, autodiff
-    ) where {T}
-    tab = Rosenbrock23Tableau(T)
-    return Rosenbrock23ConstantCache(
-        tab.c₃₂, tab.d, tf, uf, J, W, linsolve, autodiff
-    )
+    jac_reuse::JRType
 end
 
 function alg_cache(
@@ -282,13 +377,21 @@ function alg_cache(
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, nothing, uEltypeNoUnits, Val(false))
     linprob = nothing #LinearProblem(W,copy(u); u0=copy(u))
     linsolve = nothing #init(linprob,alg.linsolve,alias_A=true,alias_b=true)
+    tab = Rosenbrock23Tableau(constvalue(uBottomEltypeNoUnits))
+    # Seed JacReuseState with `zero(dt * tab.d)` rather than a
+    # `constvalue`-stripped type: this carries the exact type dtgamma has at
+    # solve time, including Dual-of-Dual under nested ForwardDiff
+    # (e.g. `hessian`), where a Float64 field would reject the assign.
+    dtgamma_seed = zero(dt * tab.d)
     return Rosenbrock23ConstantCache(
-        constvalue(uBottomEltypeNoUnits), tf, uf, J, W, linsolve,
-        alg_autodiff(alg)
+        tab.c₃₂, tab.d, tf, uf, J, W, linsolve, alg_autodiff(alg),
+        _make_jac_reuse_state(
+            dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
 end
 
-struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD} <:
+struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
     c₃₂::T
     d::T
@@ -298,15 +401,7 @@ struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD} <:
     W::WType
     linsolve::F
     autodiff::AD
-end
-
-function Rosenbrock32ConstantCache(
-        ::Type{T}, tf, uf, J, W, linsolve, autodiff
-    ) where {T}
-    tab = Rosenbrock32Tableau(T)
-    return Rosenbrock32ConstantCache(
-        tab.c₃₂, tab.d, tf, uf, J, W, linsolve, autodiff
-    )
+    jac_reuse::JRType
 end
 
 function alg_cache(
@@ -315,14 +410,21 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    _check_rosenbrock32_mass_matrix(f)
     tf = TimeDerivativeWrapper(f, u, p)
     uf = UDerivativeWrapper(f, t, p)
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, nothing, uEltypeNoUnits, Val(false))
     linprob = nothing #LinearProblem(W,copy(u); u0=copy(u))
     linsolve = nothing #init(linprob,alg.linsolve,alias_A=true,alias_b=true)
+    tab = Rosenbrock32Tableau(constvalue(uBottomEltypeNoUnits))
+    # See the Rosenbrock23 OOP alg_cache above for why we pass `zero(dt * tab.d)`
+    # here rather than a `constvalue`-stripped type.
+    dtgamma_seed = zero(dt * tab.d)
     return Rosenbrock32ConstantCache(
-        constvalue(uBottomEltypeNoUnits), tf, uf, J, W, linsolve,
-        alg_autodiff(alg)
+        tab.c₃₂, tab.d, tf, uf, J, W, linsolve, alg_autodiff(alg),
+        _make_jac_reuse_state(
+            dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
 end
 
@@ -333,9 +435,9 @@ end
 _get_step_limiter(alg) = trivial_limiter!
 _get_stage_limiter(alg) = trivial_limiter!
 for Alg in (
-        :Rosenbrock23, :Rosenbrock32, :ROS3P, :Rodas3, :Rodas23W, :Rodas3P,
-        :Rodas4, :Rodas42, :Rodas4P, :Rodas4P2, :Rodas5, :Rodas5P,
-        :Rodas5Pe, :Rodas5Pr, :Rodas6P,
+        :Rosenbrock23, :Rosenbrock32, :ROS3P, :Rodas3, :Rodas3d, :Rodas23W, :Rodas3P,
+        :Rodas4, :Rodas42, :Rodas4P, :Rodas4P2, :Rodas4PW, :Rodas5,
+        :Rodas5P, :Rodas5Pe, :Rodas5Pr, :Rodas6P,
     )
     @eval _get_step_limiter(alg::$Alg) = alg.step_limiter!
     @eval _get_stage_limiter(alg::$Alg) = alg.stage_limiter!
@@ -346,6 +448,7 @@ tabtype(::Rodas4) = Rodas4Tableau
 tabtype(::Rodas42) = Rodas42Tableau
 tabtype(::Rodas4P) = Rodas4PTableau
 tabtype(::Rodas4P2) = Rodas4P2Tableau
+tabtype(::Rodas4PW) = Rodas4PWTableau
 tabtype(::Rodas5) = Rodas5Tableau
 tabtype(::Rodas5P) = Rodas5PTableau
 tabtype(::Rodas5Pr) = Rodas5PTableau
@@ -355,6 +458,7 @@ tabtype(::Rodas6P) = Rodas6PTableau
 # Consolidated methods: tableau type dispatch
 tabtype(::ROS3P) = ROS3PRodasTableau
 tabtype(::Rodas3) = Rodas3RodasTableau
+tabtype(::Rodas3d) = Rodas3dRodasTableau
 tabtype(::Rodas3P) = Rodas3PRodasTableau
 tabtype(::Rodas23W) = Rodas23WRodasTableau
 tabtype(::ROS2) = ROS2RodasTableau
@@ -381,9 +485,9 @@ tabtype(::RosenbrockW6S4OS) = RosenbrockW6S4OSRodasTableau
 
 # Union of all algorithms using RodasTableau-based RosenbrockCache
 const RodasTableauAlgorithms = Union{
-    Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas5,
-    Rodas5P, Rodas5Pe, Rodas5Pr, Rodas6P,
-    ROS3P, Rodas3, Rodas3P, Rodas23W,
+    Rodas4, Rodas42, Rodas4P, Rodas4P2, Rodas4PW,
+    Rodas5, Rodas5P, Rodas5Pe, Rodas5Pr, Rodas6P,
+    ROS3P, Rodas3, Rodas3d, Rodas3P, Rodas23W,
     ROS2, ROS2PR, ROS2S, ROS3, ROS3PR, Scholz4_7,
     ROS34PW1a, ROS34PW1b, ROS34PW2, ROS34PW3,
     ROS34PRw, ROS3PRL, ROS3PRL2, ROK4a,
@@ -412,10 +516,16 @@ function alg_cache(
     else
         interp_order = H_rows
     end
+    # Seed JacReuseState with `zero(dt * tab.gamma)` so its dtgamma fields carry
+    # the full (possibly ForwardDiff.Dual) type dtgamma will have at solve time.
+    dtgamma_seed = zero(dt * tab.gamma)
     return RosenbrockCombinedConstantCache(
         tf, uf,
         tab, J, W, linsolve,
-        alg_autodiff(alg), interp_order
+        alg_autodiff(alg), interp_order,
+        _make_jac_reuse_state(
+            dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
 end
 
@@ -471,21 +581,14 @@ function alg_cache(
 
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
-    Pl,
-        Pr = wrapprecs(
-        alg.precs(
-            W, nothing, u, p, t, nothing, nothing, nothing,
-            nothing
-        )..., weight, tmp
-    )
-
     linsolve_tmp = zero(rate_prototype)
-    linprob = LinearProblem(W, _vec(linsolve_tmp); u0 = _vec(tmp))
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
 
     linsolve = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        Pl = Pl, Pr = Pr,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        abstol = reltol, reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -494,7 +597,10 @@ function alg_cache(
         u, uprev, dense, du, du1, du2, dtC, dtd, ks, fsalfirst, fsallast,
         dT, J, W, tmp, atmp, weight, tab, tf, uf, linsolve_tmp,
         linsolve, jac_config, grad_config, reltol, alg,
-        _get_step_limiter(alg), _get_stage_limiter(alg), interp_order
+        _get_step_limiter(alg), _get_stage_limiter(alg), interp_order,
+        _make_jac_reuse_state(
+            zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
+        )
     )
 end
 
@@ -619,17 +725,12 @@ function alg_cache(
     jac_config = build_jac_config(alg, f, uf, du1, uprev, u, tmp, du2)
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
-    linprob = LinearProblem(W, _vec(linsolve_tmp); u0 = _vec(tmp))
-    Pl, Pr = wrapprecs(
-        alg.precs(
-            W, nothing, u, p, t, nothing, nothing, nothing,
-            nothing
-        )..., weight, tmp
-    )
+    linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
     linsolve = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        Pl = Pl, Pr = Pr,
-        assumptions = LinearSolve.OperatorAssumptions(true),
+        linprob, wrapprecs(alg.linsolve, W, weight);
+        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
+        abstol = reltol, reltol,
+        assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
 
@@ -640,8 +741,7 @@ function alg_cache(
         diff_vars = collect(1:n)
         alg_vars = Int[]
     else
-        diff_vars = findall(i -> mass_matrix[i, i] != 0, 1:n)
-        alg_vars = findall(i -> mass_matrix[i, i] == 0, 1:n)
+        diff_vars, alg_vars = _diff_alg_vars(mass_matrix, n)
     end
     n_g = length(alg_vars)
     n_f = length(diff_vars)

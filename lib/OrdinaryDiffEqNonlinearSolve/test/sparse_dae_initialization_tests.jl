@@ -2,7 +2,11 @@ using Test
 using SparseArrays
 using LinearAlgebra
 using OrdinaryDiffEqSDIRK
-using OrdinaryDiffEqNonlinearSolve: find_algebraic_vars_eqs, algebraic_jacobian
+using OrdinaryDiffEqBDF
+using OrdinaryDiffEqNonlinearSolve: find_algebraic_vars_eqs, algebraic_jacobian,
+    BrownFullBasicInit, alg_autodiff, _isforwarddiff_alg
+using NonlinearSolve: NewtonRaphson, FastShortcutNonlinearPolyalg
+using ADTypes: AutoSparse, AutoFiniteDiff
 using SciMLBase: ReturnCode
 
 @testset "Sparse jac_prototype in BrownFullBasicInit" begin
@@ -53,7 +57,7 @@ using SciMLBase: ReturnCode
         f_ode = ODEFunction(f_small!; mass_matrix = M, jac_prototype = jac_proto)
         prob = ODEProblem(f_ode, u0, (0.0, 1.0))
 
-        sol = solve(prob, Trapezoid())
+        sol = solve(prob, Trapezoid(), initializealg = BrownFullBasicInit())
         @test sol.retcode == ReturnCode.Success
         # Check constraint is satisfied after initialization
         @test abs(sol.u[1][1] - sol.u[1][2]^3) < 1.0e-6
@@ -90,7 +94,7 @@ using SciMLBase: ReturnCode
         f_ode = ODEFunction(rober!; mass_matrix = M, jac_prototype = jac_proto)
         prob = ODEProblem(f_ode, u0, (0.0, 1.0e5), p)
 
-        sol = solve(prob, Trapezoid())
+        sol = solve(prob, Trapezoid(), initializealg = BrownFullBasicInit())
         @test sol.retcode == ReturnCode.Success
         @test sum(sol.u[1]) ≈ 1
         @test sol.u[1] ≈ [1.0, 0.0, 0.0]
@@ -134,7 +138,7 @@ using SciMLBase: ReturnCode
         f_ode = ODEFunction(f_medium!; mass_matrix = M, jac_prototype = jac_proto)
         prob = ODEProblem(f_ode, u0, (0.0, 1.0))
 
-        sol = solve(prob, Trapezoid(); save_everystep = false)
+        sol = solve(prob, Trapezoid(); save_everystep = false, initializealg = BrownFullBasicInit())
         @test sol.retcode == ReturnCode.Success
         # Algebraic constraint u[i] = u[N+i]^2 should be satisfied at t=0
         max_violation = maximum(abs.(sol.u[1][1:N] .- sol.u[1][(N + 1):(2N)] .^ 2))
@@ -176,8 +180,8 @@ using SciMLBase: ReturnCode
         prob_dense = ODEProblem(f_dense, u0, (0.0, 1.0))
         prob_sparse = ODEProblem(f_sparse, u0, (0.0, 1.0))
 
-        sol_dense = solve(prob_dense, Trapezoid(); save_everystep = false)
-        sol_sparse = solve(prob_sparse, Trapezoid(); save_everystep = false)
+        sol_dense = solve(prob_dense, Trapezoid(); save_everystep = false, initializealg = BrownFullBasicInit())
+        sol_sparse = solve(prob_sparse, Trapezoid(); save_everystep = false, initializealg = BrownFullBasicInit())
 
         @test sol_dense.retcode == ReturnCode.Success
         @test sol_sparse.retcode == ReturnCode.Success
@@ -255,12 +259,113 @@ using SciMLBase: ReturnCode
         @test size(J_sub) == (N, N)
         @test nnz(J_sub) == N  # diagonal only for algebraic block
 
-        sol = solve(prob, Trapezoid(); save_everystep = false)
+        sol = solve(prob, Trapezoid(); save_everystep = false, initializealg = BrownFullBasicInit())
         @test sol.retcode == ReturnCode.Success
         # Verify algebraic constraint P = phi^3 after initialization
         max_violation = maximum(
             abs.(sol.u[1][1:N] .- sol.u[1][(N + 1):(2N)] .^ 3)
         )
         @test max_violation < 1.0e-4
+    end
+
+    # A ForwardDiff `nlsolve` has to keep working when a `jac_prototype` is set.
+    @testset "ForwardDiff nlsolve with sparse jac_prototype" begin
+        function f_fd!(du, u, p, t)
+            du[1] = -u[1] + u[2]
+            du[2] = u[1] - u[2]^3
+            nothing
+        end
+        M = Diagonal([1.0, 0.0])
+        jac_proto = sparse([1.0 1.0; 1.0 1.0])
+        u0 = [1.0, 0.5]  # inconsistent
+        f_ode = ODEFunction(f_fd!; mass_matrix = M, jac_prototype = jac_proto)
+        makeprob(nlsolve) = ODEProblem(
+            f_ode, u0, (0.0, 1.0); initializealg = BrownFullBasicInit(; nlsolve)
+        )
+
+        # A `jac_prototype` makes `prepare_alg` wrap the AD choice in `AutoSparse`.
+        # Initialization has to see the ForwardDiff underneath, otherwise it hands the
+        # residual plain `Float64` buffers and any Dual written into them errors.
+        integ = init(makeprob(nothing), Trapezoid())
+        @test alg_autodiff(integ.alg) isa AutoSparse
+        @test _isforwarddiff_alg(integ.alg)
+
+        # `must_use_jacobian` skips the Jacobian-free head of the polyalgorithm, so the
+        # default `nlsolve` reaches the same Newton path a user-supplied one takes.
+        nlsolves = (
+            NewtonRaphson(),
+            FastShortcutNonlinearPolyalg(; must_use_jacobian = Val(true)),
+        )
+        for nlsolve in nlsolves
+            sol = solve(makeprob(nlsolve), Trapezoid())
+            @test sol.retcode == ReturnCode.Success
+            @test abs(sol.u[1][1] - sol.u[1][2]^3) < 1.0e-6
+        end
+    end
+end
+
+# `prepare_alg` wraps the solver's AD choice in `AutoSparse` when the `DAEFunction` has a
+# sparse `jac_prototype`. NonlinearSolve rejects an `AutoSparse` autodiff outright, so the
+# `NewtonRaphson` that `BrownFullBasicInit` builds for a `DAEProblem` must be handed the
+# dense backend. A user `jac` is supplied so the sparsity seeding in `prepare_user_sparsity`
+# (SciML/OrdinaryDiffEq.jl#4479) is not on the path this test exercises.
+@testset "DAEProblem BrownFullBasicInit with sparse jac_prototype" begin
+    # x' = -x + y, 0 = x + y - 1  =>  x(t) = 1/2 + (x0 - 1/2) exp(-2t), y = 1 - x
+    function dae!(res, du, u, p, t)
+        res[1] = du[1] + u[1] - u[2]
+        res[2] = u[1] + u[2] - 1
+        return nothing
+    end
+    function dae_jac!(J, du, u, p, gamma, t)
+        J[1, 1] = 1 + gamma
+        J[1, 2] = -1
+        J[2, 1] = 1
+        J[2, 2] = 1
+        return nothing
+    end
+    f = DAEFunction(dae!; jac = dae_jac!, jac_prototype = sparse(ones(2, 2)))
+    # Both the derivative and the algebraic variable are inconsistent on purpose.
+    u0 = [0.0, 0.3]
+    du0 = [0.0, 0.0]
+    prob = DAEProblem(f, du0, u0, (0.0, 1.0); differential_vars = [true, false])
+
+    integ = init(prob, DFBDF(); initializealg = BrownFullBasicInit())
+    @test alg_autodiff(integ.alg) isa AutoSparse
+    @test integ.sol.retcode != ReturnCode.InitialFailure
+    @test integ.u ≈ [0.0, 1.0] atol = 1.0e-8
+    @test integ.du[1] ≈ 1.0 atol = 1.0e-8
+
+    sol = solve(
+        prob, DFBDF(); initializealg = BrownFullBasicInit(),
+        reltol = 1.0e-8, abstol = 1.0e-10
+    )
+    @test sol.retcode == ReturnCode.Success
+    x1 = 1 / 2 - exp(-2) / 2
+    @test sol.u[end] ≈ [x1, 1 - x1] rtol = 1.0e-6
+end
+
+@testset "DAE Brown initializer with independent autodiff" begin
+    function residual!(res, du, u, p, t)
+        res[1] = du[1] + u[1] - u[2]
+        res[2] = u[1] + u[2] - 1
+        return nothing
+    end
+    function jac!(J, du, u, p, gamma, t)
+        J[1, 1] = 1 + gamma
+        J[1, 2] = -1
+        J[2, 1] = 1
+        J[2, 2] = 1
+        return nothing
+    end
+    f = DAEFunction(residual!; jac = jac!, jac_prototype = sparse(ones(2, 2)))
+    prob = DAEProblem(f, zeros(2), [0.0, 0.3], (0.0, 1.0); differential_vars = [true, false])
+    for nlsolve in (NewtonRaphson(), NewtonRaphson(autodiff = AutoFiniteDiff()))
+        integ = init(
+            prob, DFBDF(autodiff = AutoFiniteDiff());
+            initializealg = BrownFullBasicInit(; nlsolve)
+        )
+        @test integ.sol.retcode != ReturnCode.InitialFailure
+        @test integ.u ≈ [0.0, 1.0] atol = 1.0e-8
+        @test integ.du[1] ≈ 1.0 atol = 1.0e-8
     end
 end

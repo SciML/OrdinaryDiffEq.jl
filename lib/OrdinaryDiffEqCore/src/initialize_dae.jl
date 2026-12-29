@@ -13,7 +13,7 @@ variable, then the system is not Index 1!
 
 ## Expansion
 
-function DiffEqBase.initialize_dae!(
+function SciMLBase.initialize_dae!(
         integrator::ODEIntegrator,
         initializealg = integrator.initializealg
     )
@@ -24,8 +24,17 @@ function DiffEqBase.initialize_dae!(
     )
 end
 
-## Default algorithms
+## Default algorithm is CheckInit
+## Changed in v7--previously was BrownFullBasicInit or ShampineCollocationInit
 
+"""
+    _initialize_dae!(integrator, prob, alg, ::Val{iip})
+
+Run the DAE / mass-matrix initialization: adjust `u0` (and `du0`) so the algebraic
+constraints and initialization equations of `prob` are satisfied to tolerance,
+using the initialization algorithm `alg` (e.g. `CheckInit`, `BrownFullBasicInit`,
+`OverrideInit`). `Val{iip}` selects the in-place branch.
+"""
 function _initialize_dae!(
         integrator::ODEIntegrator, prob::Union{ODEProblem, DAEProblem},
         alg::DefaultInit, x::Union{Val{true}, Val{false}}
@@ -36,14 +45,11 @@ function _initialize_dae!(
             OverrideInit(integrator.opts.abstol), x
         )
     else
-        _default_dae_init!(integrator, prob, x, integrator.alg)
+        _initialize_dae!(
+            integrator, prob,
+            CheckInit(), x
+        )
     end
-end
-
-# Fallback: algorithm does not support DAE initialization.
-# OrdinaryDiffEqNonlinearSolve extends this for DAE-capable algorithm types.
-function _default_dae_init!(integrator, prob, x, alg)
-    error("`OrdinaryDiffEqNonlinearSolve` is not loaded, which is required for the default initialization algorithm (`BrownFullBasicInit` or `ShampineCollocationInit`). To solve this problem, either do `using OrdinaryDiffEqNonlinearSolve` or pass `initializealg = CheckInit()` to the `solve` function. This second option requires consistent `u0`.")
 end
 
 function _initialize_dae!(
@@ -62,6 +68,13 @@ end
 default_nlsolve(alg, isinplace, u, initprob, autodiff = false, chunksize = Val(0)) = alg
 
 ## If the initialization is trivial just use nothing alg
+"""
+    default_nlsolve(alg, isinplace, u, initprob, autodiff = false, chunksize = Val(0))
+
+Return the nonlinear solver to use for a DAE-initialization problem `initprob`. If
+`alg` is already a concrete nonlinear-solve algorithm it is returned as-is;
+otherwise a sensible default is constructed from the arguments.
+"""
 function default_nlsolve(
         ::Nothing, isinplace::Val{true}, u::Nothing, ::AbstractNonlinearProblem,
         autodiff = false, chunksize = Val(0)
@@ -137,7 +150,7 @@ function _initialize_dae!(
     u0, p,
         success = SciMLBase.get_initial_values(
         prob, integrator, prob.f, alg, isinplace; nlsolve_alg,
-        abstol = integrator.opts.abstol, reltol = integrator.opts.reltol
+        integrator.opts.abstol, integrator.opts.reltol
     )
 
     if isinplace === Val{true}()
@@ -166,6 +179,6 @@ function _initialize_dae!(
         isinplace::Union{Val{true}, Val{false}}
     )
     return SciMLBase.get_initial_values(
-        prob, integrator, prob.f, alg, isinplace; abstol = integrator.opts.abstol
+        prob, integrator, prob.f, alg, isinplace; integrator.opts.abstol
     )
 end

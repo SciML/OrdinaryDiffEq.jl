@@ -1,52 +1,99 @@
 using Random
 using StochasticDiffEq, DiffEqDevTools, Test
-using SDEProblemLibrary: prob_sde_additivesystem
+using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
+using SciMLLogging: None
+
+linear_prob = remake(prob_sde_linear, tspan = (0.0, 0.1))
+wp_default_dts = WorkPrecisionSet(
+    linear_prob, [1.0e-2, 1.0e-3], [1.0e-2, 1.0e-3], [Dict(:alg => SRIW1())];
+    numruns = 1, numruns_error = 1, error_estimate = :l2
+)
+@test wp_default_dts.wps[1].dts == zeros(2)
 
 prob = prob_sde_additivesystem
 prob = SDEProblem(prob.f, prob.g, prob.u0, (0.0, 0.1), prob.p)
 
 reltols = 1.0 ./ 10.0 .^ (1:4)
-abstols = reltols#[0.0 for i in eachindex(reltols)]
-setups = [Dict(:alg => SRIW1())
-          Dict(:alg => EM(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
-              :adaptive => false)
-          Dict(:alg => RKMil(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
-              :adaptive => false)
-          Dict(:alg => SRIW1(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
-              :adaptive => false)
-          Dict(:alg => SRA1(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
-              :adaptive => false)
-          Dict(:alg => SRA1())]
+abstols = reltols #[0.0 for i in eachindex(reltols)]
+setups = [
+    Dict(:alg => SRIW1())
+    Dict(
+        :alg => EM(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
+        :adaptive => false
+    )
+    Dict(
+        :alg => RKMil(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
+        :adaptive => false
+    )
+    Dict(
+        :alg => SRIW1(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
+        :adaptive => false
+    )
+    Dict(
+        :alg => SRA1(), :dts => 1.0 ./ 5.0 .^ ((1:length(reltols)) .+ 1),
+        :adaptive => false
+    )
+    Dict(:alg => SRA1())
+]
+
+threaded_prob = SDEProblem(
+    (du, u, p, t) -> (du .= u), (du, u, p, t) -> (du .= 0.1 .* u),
+    [1.0, 1.0], (0.0, 0.1)
+)
+threaded_setups = [
+    Dict(:alg => SRIW1()),
+    Dict(:alg => RKMil(), :dts => fill(0.001, length(reltols)), :adaptive => false),
+]
+threaded_wp = WorkPrecisionSet(
+    threaded_prob, abstols, reltols, threaded_setups, 0.01;
+    numruns = 1, numruns_error = max(32, Threads.nthreads()),
+    parallel_type = :threads, error_estimate = :final,
+    appxsol_setup = Dict(:alg => SRIW1(), :abstol => 1.0e-4, :reltol => 1.0e-4)
+)
+@test length(threaded_wp.wps) == 2
+
 _names = ["SRIW1", "EM", "RKMil", "SRIW1 Fixed", "SRA1 Fixed", "SRA1"]
 test_dt = 0.1
-wp = WorkPrecisionSet(prob, abstols, reltols, setups, test_dt;
-    numruns = 5, names = _names, error_estimate = :l2)
+wp = WorkPrecisionSet(
+    prob, abstols, reltols, setups, test_dt;
+    numruns = 5, names = _names, error_estimate = :l2
+)
 
 se = get_sample_errors(prob, setups[1], numruns = 100, solution_runs = 100)
-se = get_sample_errors(prob, setups[1], numruns = [5, 10, 25, 50, 100, 1000],
-    solution_runs = 100)
+se = get_sample_errors(
+    prob, setups[1], numruns = [5, 10, 25, 50, 100, 1000],
+    solution_runs = 100
+)
 
 println("Now weak error without analytical solution")
 
-prob2 = SDEProblem((du, u, p, t) -> prob.f(du, u, p, t), prob.g, prob.u0, (0.0, 0.1),
-    prob.p)
+prob2 = SDEProblem(
+    (du, u, p, t) -> prob.f(du, u, p, t), prob.g, prob.u0, (0.0, 0.1),
+    prob.p
+)
 test_dt = 1 / 10^4
-appxsol_setup = Dict(:alg => SRIW1(), :abstol => 1e-4, :reltol => 1e-4)
-wp = WorkPrecisionSet(prob2, abstols, reltols, setups, test_dt;
-    appxsol_setup = appxsol_setup,
-    numruns = 5, names = _names, error_estimate = :weak_final)
+appxsol_setup = Dict(:alg => SRIW1(), :abstol => 1.0e-4, :reltol => 1.0e-4)
+wp = WorkPrecisionSet(
+    prob2, abstols, reltols, setups, test_dt;
+    appxsol_setup,
+    numruns = 5, names = _names, error_estimate = :weak_final
+)
 
 println("Get sample errors")
 
-se2 = get_sample_errors(prob2, setups[1], test_dt, appxsol_setup = appxsol_setup,
-    numruns = [5, 10, 25, 50, 100], solution_runs = 20)
+se2 = get_sample_errors(
+    prob2, setups[1], test_dt; appxsol_setup,
+    numruns = [5, 10, 25, 50, 100], solution_runs = 20
+)
 
-@test all(se[1:5] - se2 .< 1e-1)
+@test all(se[1:5] - se2 .< 1.0e-1)
 
 # Ensemble Problem with non-commutative noise process
 
-function prob_func(prob, i, repeat)
-    remake(prob, seed = seeds[i])
+function prob_func(prob, ctx)
+    i = ctx.sim_id
+    repeat = ctx.repeat
+    return remake(prob, seed = seeds[i])
 end
 
 u₀ = [1.0, 1.0]
@@ -69,39 +116,122 @@ h2(z) = z^2 # but apply it only to u[1]
 
 prob = SDEProblem(f2!, g2!, u₀, tspan, noise_rate_prototype = zeros(2, 2))
 
-numtraj = Int(1e5)
+numtraj = Int(1.0e5)
 seed = 100
 Random.seed!(seed)
 seeds = rand(UInt, numtraj)
-ensemble_prob = EnsembleProblem(prob;
-    output_func = (sol, i) -> (h2(sol[1, end]), false),
-    prob_func = prob_func)
+ensemble_prob = EnsembleProblem(
+    prob;
+    output_func = (sol, ctx) -> (h2(sol[1, end]), false),
+    prob_func
+)
 
 reltols = 1.0 ./ 4.0 .^ (1:4)
-abstols = reltols#[0.0 for i in eachindex(reltols)]
+abstols = reltols #[0.0 for i in eachindex(reltols)]
 setups = [
     Dict(:alg => EM(), :dts => dts),
     Dict(:alg => SimplifiedEM(), :dts => dts),
-    Dict(:alg => DRI1(), :dts => dts, :adaptive => false)
+    Dict(:alg => DRI1(), :dts => dts, :adaptive => false),
 ]
 test_dt = 1 // 1000
 appxsol_setup = Dict(:alg => EM(), :dt => test_dt)
 
 # without analytical expectation value
-wp1 = @time WorkPrecisionSet(ensemble_prob, abstols, reltols, setups, test_dt;
-    maxiters = 1e7,
-    verbose = false, save_everystep = false, save_start = false,
-    appxsol_setup = appxsol_setup,
-    trajectories = numtraj, error_estimate = :weak_final)
+wp1 = @time WorkPrecisionSet(
+    ensemble_prob, abstols, reltols, setups, test_dt;
+    maxiters = 1.0e7,
+    verbose = None(), save_everystep = false, save_start = false,
+    appxsol_setup,
+    trajectories = numtraj, error_estimate = :weak_final
+)
 
 # with analytical expectation value
-wp2 = @time WorkPrecisionSet(ensemble_prob, abstols, reltols, setups, test_dt;
-    maxiters = 1e7,
-    verbose = false, save_everystep = false, save_start = false,
-    appxsol_setup = appxsol_setup, expected_value = exp(-3.0),
-    trajectories = numtraj, error_estimate = :weak_final)
+wp2 = @time WorkPrecisionSet(
+    ensemble_prob, abstols, reltols, setups, test_dt;
+    maxiters = 1.0e7,
+    verbose = None(), save_everystep = false, save_start = false,
+    appxsol_setup, expected_value = exp(-3.0),
+    trajectories = numtraj, error_estimate = :weak_final
+)
 
-err1 = [wp1.wps[i].errors for i in 1:length(setups)]
-err2 = [wp2.wps[i].errors for i in 1:length(setups)]
+err1 = [wp1.wps[i].errors.weak_final for i in 1:length(setups)]
+err2 = [wp2.wps[i].errors.weak_final for i in 1:length(setups)]
 
-@test isapprox(err1, err2, atol = 1e-3)
+@test isapprox(err1, err2, atol = 1.0e-3)
+
+@testset "Ensemble weak_final precision promotion and singleton target" begin
+    prob_const = SDEProblem(
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        (du, u, p, t) -> (du[1] = 0.0; nothing),
+        [100.0],
+        (0.0, 0.1),
+    )
+    ens_const(T) = EnsembleProblem(prob_const; output_func = (sol, ctx) -> (T(sol.u[end][1]), false))
+    function weak_err(T, target, n)
+        wps = WorkPrecisionSet(
+            ens_const(T), [0.01], [0.01], [Dict(:alg => EM(), :dts => [0.05])];
+            expected_value = target, trajectories = n, numruns = 1,
+            ensemblealg = EnsembleSerial(),
+        )
+        return only(only(wps.wps).errors.weak_final)
+    end
+    @test weak_err(Float16, 100.0, 1000) == 0.0
+    @test weak_err(Float64, [101.0], 3) == 1.0
+    @test weak_err(Float64, 101.0, 3) == 1.0
+end
+
+@testset "RODE/Ensemble WorkPrecisionSet omits sentinel dt = 0.0" begin
+    @test DiffEqDevTools._dt_kwargs(Dict(:alg => EM()), [0.0], 1) === (;)
+    @test DiffEqDevTools._dt_kwargs(Dict(:alg => EM(), :dt => 0.25), [0.0], 1) === (;)
+    @test DiffEqDevTools._dt_kwargs(
+        Dict(:alg => EM(), :dts => [0.5, 0.25]), [0.5, 0.25], 2
+    ) === (; dt = 0.25)
+
+    prob_det = SDEProblem(
+        SDEFunction((u, p, t) -> -u, (u, p, t) -> 0.0; analytic = (u0, p, t, W) -> u0 * exp(-t)),
+        1.0, (0.0, 1.0),
+    )
+    euler_final = (1.0 - 0.25)^4
+    expected_final = exp(-1.0)
+    expected_err = abs(euler_final - expected_final)
+
+    setup_dt = [Dict(:alg => EM(), :dt => 0.25, :adaptive => false)]
+
+    wp_rode = WorkPrecisionSet(
+        prob_det, [0.01], [0.01], setup_dt;
+        numruns = 1, numruns_error = 1, error_estimate = :final,
+    )
+    @test isapprox(only(wp_rode.wps[1].errors.final), expected_err; atol = 1.0e-12)
+
+    ens_det = EnsembleProblem(prob_det; output_func = (sol, ctx) -> (sol.u[end], false))
+    wp_ens = WorkPrecisionSet(
+        ens_det, [0.01], [0.01], setup_dt;
+        expected_value = expected_final, trajectories = 2, numruns = 1,
+        ensemblealg = EnsembleSerial(), error_estimate = :weak_final,
+    )
+    @test isapprox(only(wp_ens.wps[1].errors.weak_final), expected_err; atol = 1.0e-12)
+end
+
+@testset "Ensemble weak_final returns NaN on failed solution trajectories" begin
+    prob_det = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.0, 1.0, (0.0, 1.0))
+    sol_ok = solve(prob_det, EM(); dt = 0.25, adaptive = false, verbose = None())
+    sol_fail = solve(prob_det, EM(); dt = 0.25, adaptive = false, maxiters = 1, verbose = None())
+    @test DiffEqDevTools.SciMLBase.successful_retcode(sol_ok)
+    @test !DiffEqDevTools.SciMLBase.successful_retcode(sol_fail)
+    @test isnan(DiffEqDevTools._ensemble_weak_final_error([sol_ok, sol_fail], exp(-1.0)))
+    @test isapprox(
+        DiffEqDevTools._ensemble_weak_final_error([sol_ok.u[end], sol_ok.u[end]], exp(-1.0)),
+        abs((1.0 - 0.25)^4 - exp(-1.0));
+        atol = 1.0e-12,
+    )
+
+    ens_raw_sol = EnsembleProblem(prob_det)
+    wp_fail = WorkPrecisionSet(
+        ens_raw_sol, [0.01], [0.01],
+        [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)];
+        expected_value = exp(-1.0), trajectories = 2, numruns = 1,
+        ensemblealg = EnsembleSerial(), maxiters = 1, verbose = None(),
+        error_estimate = :weak_final,
+    )
+    @test isnan(only(wp_fail.wps[1].errors.weak_final))
+end

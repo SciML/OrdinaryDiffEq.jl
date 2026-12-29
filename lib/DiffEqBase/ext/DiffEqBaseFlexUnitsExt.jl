@@ -1,8 +1,8 @@
 module DiffEqBaseFlexUnitsExt
 
-using DiffEqBase
+import DiffEqBase
 import SciMLBase: unitfulvalue, value
-using FlexUnits
+import FlexUnits: Quantity, dstrip, unit
 
 # Support adaptive errors should be errorless for exponentiation
 value(::Type{Quantity{T, U}}) where {T, U} = T
@@ -11,6 +11,8 @@ value(x::Quantity{T, U}) where {T, U} = dstrip(x)
 unitfulvalue(::Type{T}) where {T <: Quantity} = T
 unitfulvalue(x::Quantity) = x
 
+DiffEqBase.stripunits(x::Quantity) = dstrip(x)
+
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::AbstractArray{
             <:Quantity,
@@ -18,23 +20,13 @@ unitfulvalue(x::Quantity) = x
         },
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
 @inline function DiffEqBase.ODE_DEFAULT_NORM(
         u::Array{<:Quantity, N},
         t
     ) where {N}
-    return sqrt(
-        sum(
-            x -> DiffEqBase.ODE_DEFAULT_NORM(x[1], x[2]),
-            zip((value(x) for x in u), Iterators.repeated(t))
-        ) / length(u)
-    )
+    return sqrt(sum(x -> abs2(value(x)), u) / max(length(u), 1))
 end
 @inline DiffEqBase.ODE_DEFAULT_NORM(u::Quantity, t) = abs(value(u))
 @inline function DiffEqBase.UNITLESS_ABS2(x::Quantity)

@@ -1,14 +1,15 @@
 using OrdinaryDiffEqBDF, ADTypes, Test
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: TrustRegion
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using OrdinaryDiffEqCore: DEVerbosity
 
 prob = ODEProblem((du, u, p, t) -> du .= u, zeros(1), (0.0, 1.0))
 nlalg = FBDF(
-    autodiff = false,
-    nlsolve = OrdinaryDiffEqBDF.NonlinearSolveAlg(TrustRegion(autodiff = AutoFiniteDiff()))
+    autodiff = AutoFiniteDiff(),
+    nlsolve = NonlinearSolveAlg(TrustRegion(autodiff = AutoFiniteDiff()))
 )
-basicalg = FBDF(autodiff = false)
+basicalg = FBDF(autodiff = AutoFiniteDiff())
 basicalgad = FBDF()
 
 nlsolver = @inferred OrdinaryDiffEqBDF.build_nlsolver(

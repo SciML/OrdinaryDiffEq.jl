@@ -4,7 +4,8 @@
             ImplicitEMConstantCache,
             ImplicitEulerHeunConstantCache,
             ImplicitRKMilConstantCache,
-        }
+        },
+        repeat_step = false
     )
     (; t, dt, uprev, u, p, P, c, f) = integrator
     (; nlsolver) = cache
@@ -20,13 +21,25 @@
 
     L = integrator.f.g(uprev, p, t)
     ftmp = integrator.f(uprev, p, t)
-    gtmp = L .* integrator.W.dW
+    diagonal_noise = is_diagonal_noise(integrator.sol.prob)
+    dW = integrator.W.dW
+    if !diagonal_noise && L isa AbstractVector && dW isa AbstractVector && length(dW) == 1
+        dW = only(dW)
+    end
+
+    if diagonal_noise || dW isa Number || L isa AbstractVector
+        gtmp = L .* dW
+    else
+        gtmp = L * dW
+    end
 
     if cache isa ImplicitEulerHeunConstantCache
         utilde = uprev + gtmp
-        gtmp = ((integrator.f.g(utilde, p, t) + L) / 2) * integrator.W.dW
+        gtmp = ((integrator.f.g(utilde, p, t) + L) / 2) * dW
     end
 
+    ggprime = nothing
+    mil_correction = nothing
     if cache isa ImplicitRKMilConstantCache || integrator.opts.adaptive == true
         if SciMLBase.alg_interpretation(alg) == SciMLBase.AlgorithmInterpretation.Ito ||
                 cache isa ImplicitEMConstantCache
@@ -101,7 +114,7 @@
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(resids, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
     end
 
     integrator.u = u
@@ -114,7 +127,8 @@ end
             ImplicitEMCache,
             ImplicitEulerHeunCache,
             ImplicitRKMilCache,
-        }
+        },
+        repeat_step = false
     )
     (; t, dt, uprev, u, p, P, c, f) = integrator
     (; fsalfirst, gtmp, gtmp2, nlsolver) = cache
@@ -131,7 +145,7 @@ end
 
     repeat_step = false
 
-    if integrator.success_iter > 0 && !integrator.u_modified &&
+    if integrator.success_iter > 0 && !integrator.derivative_discontinuity &&
             alg.extrapolant == :interpolant
         current_extrapolant!(u, t + dt, integrator)
     elseif alg.extrapolant == :linear
@@ -154,6 +168,7 @@ end
         mul!(gtmp2, gtmp, dW)
     end
 
+    gtmp3 = nothing
     if cache isa ImplicitEulerHeunCache
         gtmp3 = cache.gtmp3
         @.. z = uprev + gtmp2
@@ -286,6 +301,6 @@ end
             integrator.opts.reltol, integrator.opts.delta,
             integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(tmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
     end
 end

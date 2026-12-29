@@ -1,3 +1,13 @@
+# The eager extra stages live in integrator.k rather than the solver cache.
+@inline function resize_verner_extra_stages!(k, stages, rate)
+    if axes(k[first(stages)]) != axes(rate)
+        for stage in stages
+            k[stage] = similar(rate)
+        end
+    end
+    return nothing
+end
+
 function initialize!(integrator, cache::Vern6ConstantCache)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
@@ -56,7 +66,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -71,7 +81,7 @@ end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
         (; c10, a1001, a1004, a1005, a1006, a1007, a1008, a1009, c11, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, c12, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab.extra
@@ -138,7 +148,8 @@ end
     (; t, dt, uprev, u, f, p) = integrator
     uidx = eachindex(integrator.uprev)
     (; c1, c2, c3, c4, c5, c6, a21, a31, a32, a41, a43, a51, a53, a54, a61, a63, a64, a65, a71, a73, a74, a75, a76, a81, a83, a84, a85, a86, a87, a91, a94, a95, a96, a97, a98, btilde1, btilde4, btilde5, btilde6, btilde7, btilde8, btilde9) = cache.tab
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     a = dt * a21
     @.. broadcast = false thread = thread tmp = uprev + a * k1
     stage_limiter!(tmp, integrator, p, t + c1 * dt)
@@ -178,7 +189,6 @@ end
             a97 * k7 + a98 * k8
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k9, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 8)
     if integrator.alg isa CompositeAlgorithm
@@ -200,15 +210,16 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 10:12, cache.k1)
         (; c10, a1001, a1004, a1005, a1006, a1007, a1008, a1009, c11, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, c12, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211) = cache.tab.extra
         (; tmp) = cache
         @.. broadcast = false thread = thread tmp = uprev +
@@ -299,7 +310,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -316,7 +327,7 @@ end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
         @OnDemandTableauExtract Vern7ExtraStages T T2
@@ -414,7 +425,8 @@ end
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract Vern7Tableau T T2
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     f(k1, uprev, p, t)
     a = dt * a021
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -451,15 +463,19 @@ end
     )
     stage_limiter!(tmp, integrator, p, t + c8 * dt)
     f(k8, tmp, p, t + c8 * dt)
-    @.. broadcast = false thread = thread tmp = uprev +
+    # Stage 9 is computed in `utilde`, which is unused until the error estimate, so that
+    # both stage values are available for the stiffness estimate without modifying
+    # `integrator.u`, which stage limiters may read. It must precede stage 10 since
+    # `k10` aliases `k3`.
+    @.. broadcast = false thread = thread utilde = uprev +
         dt *
         (
         a091 * k1 + a093 * k3 + a094 * k4 + a095 * k5 +
             a096 * k6 +
             a097 * k7 + a098 * k8
     )
-    stage_limiter!(tmp, integrator, p, t + dt)
-    f(k9, tmp, p, t + dt)
+    stage_limiter!(utilde, integrator, p, t + dt)
+    f(k9, utilde, p, t + dt)
     @.. broadcast = false thread = thread tmp = uprev +
         dt *
         (
@@ -469,6 +485,13 @@ end
     )
     stage_limiter!(tmp, integrator, p, t + dt)
     f(k10, tmp, p, t + dt)
+    if integrator.alg isa CompositeAlgorithm
+        g10 = tmp
+        g9 = utilde
+        # `rtmp` may alias `utilde`; the update is elementwise, so `g9` is read first.
+        @.. broadcast = false thread = thread rtmp = abs((k10 - k9) / (g10 - g9))
+        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
+    end
     @.. broadcast = false thread = thread u = uprev +
         dt *
         (
@@ -477,14 +500,7 @@ end
             b9 * k9
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 10)
-    if integrator.alg isa CompositeAlgorithm
-        g10 = u
-        g9 = tmp
-        @.. broadcast = false thread = thread rtmp = abs((k10 - k9) / (g10 - g9))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(rtmp, Inf), t)
-    end
     if integrator.opts.adaptive
         @.. broadcast = false thread = thread utilde = dt * (
             btilde1 * k1 + btilde4 * k4 +
@@ -498,14 +514,15 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 11:16, cache.k1)
         (; tmp) = cache
         @OnDemandTableauExtract Vern7ExtraStages T T2
         @.. broadcast = false thread = thread tmp = uprev +
@@ -657,7 +674,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     integrator.k[1] = k1
     integrator.k[2] = k2
@@ -677,7 +694,7 @@ end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
         (; c14, a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, c15, a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514, c16, a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615, c17, a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716, c18, a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817, c19, a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917, c20, a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017, c21, a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117) = cache.tab.extra
@@ -795,7 +812,8 @@ end
     (; t, dt, uprev, u, f, p) = integrator
     uidx = eachindex(integrator.uprev)
     (; c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, a0201, a0301, a0302, a0401, a0403, a0501, a0503, a0504, a0601, a0604, a0605, a0701, a0704, a0705, a0706, a0801, a0804, a0805, a0806, a0807, a0901, a0904, a0905, a0906, a0907, a0908, a1001, a1004, a1005, a1006, a1007, a1008, a1009, a1101, a1104, a1105, a1106, a1107, a1108, a1109, a1110, a1201, a1204, a1205, a1206, a1207, a1208, a1209, a1210, a1211, a1301, a1304, a1305, a1306, a1307, a1308, a1309, a1310, b1, b6, b7, b8, b9, b10, b11, b12, btilde1, btilde6, btilde7, btilde8, btilde9, btilde10, btilde11, btilde12, btilde13) = cache.tab
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, utilde, tmp, rtmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, utilde, tmp, rtmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     f(k1, uprev, p, t)
     a = dt * a0201
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -873,7 +891,6 @@ end
             a1308 * k8 + a1309 * k9 + a1310 * k10
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k13, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 13)
     if integrator.alg isa CompositeAlgorithm
@@ -903,15 +920,16 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 14:21, cache.k1)
         (; c14, a1401, a1406, a1407, a1408, a1409, a1410, a1411, a1412, c15, a1501, a1506, a1507, a1508, a1509, a1510, a1511, a1512, a1514, c16, a1601, a1606, a1607, a1608, a1609, a1610, a1611, a1612, a1614, a1615, c17, a1701, a1706, a1707, a1708, a1709, a1710, a1711, a1712, a1714, a1715, a1716, c18, a1801, a1806, a1807, a1808, a1809, a1810, a1811, a1812, a1814, a1815, a1816, a1817, c19, a1901, a1906, a1907, a1908, a1909, a1910, a1911, a1912, a1914, a1915, a1916, a1917, c20, a2001, a2006, a2007, a2008, a2009, a2010, a2011, a2012, a2014, a2015, a2016, a2017, c21, a2101, a2106, a2107, a2108, a2109, a2110, a2111, a2112, a2114, a2115, a2116, a2117) = cache.tab.extra
         (; tmp) = cache
         @.. broadcast = false thread = thread tmp = uprev +
@@ -1111,7 +1129,7 @@ end
             utilde, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
     # k2, k3,k4,k5,k6,k7 are not used in the code (not even in interpolations), we don't need their pointers.
     # So we mapped k[2] (from integrator) with k8 (from cache), k[3] with k9 and so on.
@@ -1130,7 +1148,7 @@ end
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
         @OnDemandTableauExtract Vern9ExtraStages T T2
@@ -1275,7 +1293,8 @@ end
     T = constvalue(recursive_unitless_bottom_eltype(u))
     T2 = constvalue(typeof(one(t)))
     @OnDemandTableauExtract Vern9Tableau T T2
-    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, utilde, tmp, rtmp, atmp, stage_limiter!, step_limiter!, thread) = cache
+    (; k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, utilde, tmp, rtmp, atmp, thread) = cache
+    stage_limiter! = integrator.opts.stage_limiter!
     f(k1, uprev, p, t)
     a = dt * a0201
     @.. broadcast = false thread = thread tmp = uprev + a * k1
@@ -1375,7 +1394,6 @@ end
             a1613 * k13
     )
     stage_limiter!(u, integrator, p, t + dt)
-    step_limiter!(u, integrator, p, t + dt)
     f(k16, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 16)
     if integrator.alg isa CompositeAlgorithm
@@ -1406,15 +1424,16 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t,
             thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     alg = unwrap_alg(integrator, false)
     if !_unwrap_val(cache.lazy) && (
             integrator.opts.adaptive == false ||
-                accept_step_controller(integrator, integrator.opts.controller)
+                accept_step_controller(integrator, integrator.controller_cache, integrator.alg)
         )
         k = integrator.k
+        resize_verner_extra_stages!(k, 11:20, cache.k1)
         (; tmp) = cache
         @OnDemandTableauExtract Vern9ExtraStages T T2
         @.. broadcast = false thread = thread tmp = uprev +
@@ -1554,7 +1573,8 @@ function initialize!(integrator, cache::RKV76IIaConstantCache)
     @inbounds for i in 2:(integrator.kshortsize - 1)
         integrator.k[i] = zero(integrator.fsalfirst)
     end
-    return integrator.k[integrator.kshortsize] = zero(integrator.fsallast)
+    integrator.k[integrator.kshortsize] = zero(integrator.fsallast)
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKV76IIaConstantCache, repeat_step = false)
@@ -1591,7 +1611,7 @@ end
             u .- uhat, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 
     integrator.k[1] = k1
@@ -1622,7 +1642,8 @@ function initialize!(integrator, cache::RKV76IIaCache)
     k[7] = cache.k7
     k[8] = cache.k8
     k[9] = cache.k9
-    return k[10] = cache.k10
+    k[10] = cache.k10
+    return
 end
 
 @muladd function perform_step!(integrator, cache::RKV76IIaCache, repeat_step = false)
@@ -1671,6 +1692,6 @@ end
             atmp, atmp, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t, thread
         )
-        integrator.EEst = integrator.opts.internalnorm(atmp, t)
+        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
 end

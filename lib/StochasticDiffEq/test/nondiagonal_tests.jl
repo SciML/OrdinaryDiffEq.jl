@@ -14,7 +14,8 @@ end
 
 function f_nondiag_iip(du, u, p, t)
     mul!(du, A, u)
-    return du .+= 1.01u
+    du .+= 1.01u
+    return
 end
 
 function f_analytic_nondiag(u0, p, t, W)
@@ -35,7 +36,8 @@ function g_nondiag_iip(du, u, p, t)
     du[1, 1] = σ_const * u[1]
     du[1, 2] = σ_const * u[1]
     du[2, 1] = σ_const * u[2]
-    return du[2, 2] = σ_const * u[2]
+    du[2, 2] = σ_const * u[2]
+    return
 end
 
 coeff = 2 * σ_const^2 #To not compute the same coefficient in the sde.
@@ -44,7 +46,8 @@ function ggprime(u, p, t)
 end
 
 function ggprime(du, u, p, t)
-    return du .= coeff * u
+    du .= coeff * u
+    return
 end
 
 prob = SDEProblem(
@@ -65,10 +68,10 @@ IEM = solve(probiip, ISSEulerHeun())
 ## use BenchmarkTools to benchmark speed here if desired.
 dt = 0.002
 seed = 1
-# solEMiip = solve(probiip, EM(), dt=dt, seed=seed)
-# solRKMil = solve(probiip, RKMilCommute(), dt=dt, seed=seed)
-solPCEuler = solve(prob, PCEuler(ggprime), dt = dt, seed = seed)
-solPCEuleriip = solve(probiip, PCEuler(ggprime), dt = dt, seed = seed)
+# solEMiip = solve(probiip, EM(); dt, seed)
+# solRKMil = solve(probiip, RKMilCommute(); dt, seed)
+solPCEuler = solve(prob, PCEuler(ggprime); dt, seed)
+solPCEuleriip = solve(probiip, PCEuler(ggprime); dt, seed)
 
 @test solPCEuler.u ≈ solPCEuleriip.u atol = 1.0e-10
 
@@ -85,9 +88,9 @@ solPCEuleriip = solve(probiip, PCEuler(ggprime), dt = dt, seed = seed)
 ##
 dts = (1 / 2) .^ (10:-1:5) #14->7 good plot
 trajectories = 50
-simEM = test_convergence(dts, probiip, EM(), trajectories = trajectories)
-simPCEuler = test_convergence(dts, probiip, PCEuler(ggprime), trajectories = trajectories)
-#simRKMil = test_convergence(dts,probiip,RKMilCommute(),trajectories=trajectories)
+simEM = test_convergence(dts, probiip, EM(); trajectories)
+simPCEuler = test_convergence(dts, probiip, PCEuler(ggprime); trajectories)
+#simRKMil = test_convergence(dts, probiip, RKMilCommute(), trajectories)
 @test all(simPCEuler.errors[:l2] .< simEM.errors[:l2])
 
 ## Plotting script to see the order 1 scaling of PCEuler
@@ -108,7 +111,8 @@ g_morenoise = function (du, u, p, t)
     du[2, 1] = 1.2u[1]
     du[2, 2] = 0.2u[2]
     du[2, 3] = 0.3u[2]
-    return du[2, 4] = 1.8u[2]
+    du[2, 4] = 1.8u[2]
+    return
 end
 prob = SDEProblem(
     f_morenoise, g_morenoise, ones(2), (0.0, 1.0),
@@ -125,7 +129,8 @@ sol = solve(prob, dt = 1 / 2^(3), ISSEulerHeun())
 
 f(du, u, p, t) = du .= u
 function g(du, u, p, t)
-    return du .= [-0.8 -0.3; -0.8 0.3]
+    du .= [-0.8 -0.3; -0.8 0.3]
+    return
 end
 
 u0 = ones(2)
@@ -153,7 +158,7 @@ tspan = (0.0, 1.0)
 prototype = zeros(2, 2)
 
 oop_prob = SDEProblem{false}(f, g, u0, tspan, noise_rate_prototype = prototype)
-oop_sol = solve(oop_prob, EM(), dt = dt)
+oop_sol = solve(oop_prob, EM(); dt)
 oop_sol = solve(oop_prob, SOSRA())
 sol = solve(oop_prob, dt = 1 / 2^(3), EM())
 sol = solve(oop_prob, dt = 1 / 2^(3), ISSEM())
