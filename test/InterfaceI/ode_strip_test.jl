@@ -6,6 +6,7 @@ using OrdinaryDiffEqLowOrderRK: BS5
 using OrdinaryDiffEqExplicitRK: ExplicitRK, constructTsit5ExplicitRK
 using OrdinaryDiffEqExtrapolation: ImplicitEulerExtrapolation
 import SciMLBase
+using OrdinaryDiffEqCore: CompositeAlgorithm
 
 function lorenz!(du, u, p, t)
     du[1] = 10.0 * (u[2] - u[1])
@@ -48,10 +49,24 @@ end
 end
 
 @testset "Default Solution Stripping" begin
-    @test_throws SciMLBase.LazyInterpolationException SciMLBase.strip_solution(default_sol)
+    stripped_default = SciMLBase.strip_solution(default_sol)
+    @test isnothing(stripped_default.interp.cache.args)
+    @test stripped_default(0.33) ≈ default_sol(0.33)
     eager_sol = solve(prob, DefaultODEAlgorithm(lazy = Val(false)))
     stripped_sol = SciMLBase.strip_solution(eager_sol)
     @test isnothing(stripped_sol.interp.cache.args)
+    @test stripped_sol(0.33) ≈ eager_sol(0.33)
+end
+
+@testset "Composite stripping depends on the members used" begin
+    const_prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    linear_sol = solve(const_prob; dense = false, saveat = 0.25)
+    @test SciMLBase.strip_solution(linear_sol; strip_alg = true)(0.375) ≈ 0.375
+    dense_sol = solve(const_prob; adaptive = false, dt = 0.25)
+    @test SciMLBase.strip_solution(dense_sol; strip_alg = true)(0.375) ≈ 0.375
+    lazy_alg = CompositeAlgorithm((Tsit5(), Vern7()), _ -> 2)
+    lazy_sol = solve(const_prob, lazy_alg; adaptive = false, dt = 0.25)
+    @test_throws SciMLBase.LazyInterpolationException SciMLBase.strip_solution(lazy_sol)
 end
 
 @test_throws SciMLBase.LazyInterpolationException SciMLBase.strip_solution(vern_sol)
