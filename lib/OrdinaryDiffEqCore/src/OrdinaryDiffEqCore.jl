@@ -201,11 +201,17 @@ function set_W_γdt! end
 """
     get_W(nlsolver)
 
-Return the `W = M/(γΔt) - J` matrix (or its factorization) held by the nonlinear
+Return the Newton matrix `W`, its operator, or its factorization from the nonlinear
 solver's cache.
 """
 function get_W end
-"""Return the scale of the formed [`W`](@ref get_W) (ODE `γΔt` or residual DAE `α/(γΔt)`), retained when reusing `W`."""
+"""
+    get_W_γdt(nlsolver)
+
+Return the scale of [`get_W(nlsolver)`](@ref get_W) for an `NLNewton` solver:
+`γΔt` for a DIRK stage, `γΔt/α` for a coefficient-multistep ODE method, or
+`α/(γΔt)` for a residual DAE. Reusing `W` retains its scale.
+"""
 function get_W_γdt end
 """
     isfirstcall(nlsolver) -> Bool

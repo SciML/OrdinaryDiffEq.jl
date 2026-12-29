@@ -1038,8 +1038,8 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
     elseif W isa WOperator
         if isnewton(nlsolver)
-            # we will call `update_coefficients!` for u/p/t in NLNewton
-            update_coefficients!(W; gamma = dtgamma)
+            # NLNewton refreshes u/p/t separately from the stored shift.
+            (new_W || isdae) && update_coefficients!(W; gamma = dtgamma)
         else
             update_coefficients!(W, uprev, p, t; gamma = dtgamma)
         end
@@ -1059,7 +1059,9 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                 jacobian2W!(W._concrete_form, mass_matrix, dtgamma, J)
         end
     elseif W isa AbstractSciMLOperator && !(W isa StaticWOperator)
-        update_coefficients!(W, uprev, p, t; gamma = dtgamma)
+        if new_W || isdae || !isnewton(nlsolver)
+            update_coefficients!(W, uprev, p, t; gamma = dtgamma)
+        end
     else # concrete W using jacobian from `calc_J!`
         if isdae
             dae_jac = isnewton(lcache) ? lcache.dae_jacobians : nothing

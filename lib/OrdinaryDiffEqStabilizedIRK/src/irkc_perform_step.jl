@@ -118,10 +118,7 @@ function perform_step!(integrator, cache::IRKCConstantCache, repeat_step = false
         # The stage solve may have reused W from an earlier step.
         scale = dt / get_W_γdt(nlsolver)
         tmp = scale * (0.5 * (cache.du₂ - du₂) + (0.5 - μs₁) * (cache.du₁ - du₁))
-        mass_matrix = integrator.f.mass_matrix
-        rhs = _vec(tmp)
-        _is_identity_massmatrix(mass_matrix) || (rhs = mass_matrix * rhs)
-        tmp = _reshape(get_W(nlsolver) \ rhs, axes(tmp))
+        tmp = _reshape(get_W(nlsolver) \ _vec(tmp), axes(tmp))
         atmp = calculate_residuals(
             tmp, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
@@ -257,8 +254,6 @@ function perform_step!(integrator, cache::IRKCCache, repeat_step = false)
     if isnewton(nlsolver) && integrator.opts.adaptive
         scale = dt / get_W_γdt(nlsolver)
         @.. broadcast = false gprev = scale * 0.5 * (du₂ - f2ⱼ₋₁) + scale * (0.5 - μs₁) * (du₁ - f1ⱼ₋₁)
-        mass_matrix = integrator.f.mass_matrix
-        _is_identity_massmatrix(mass_matrix) || copyto!(_vec(gprev), mass_matrix * _vec(gprev))
 
         linsolve = nlsolver.cache.linsolve
         linres = dolinsolve(integrator, linsolve; b = _vec(gprev), linu = _vec(tmp))

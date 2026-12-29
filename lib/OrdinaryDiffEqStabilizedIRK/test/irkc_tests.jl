@@ -1,5 +1,6 @@
 using OrdinaryDiffEqStabilizedIRK, Test, LinearAlgebra, Random
 using OrdinaryDiffEqStabilizedIRK: maxeig!
+using LinearSolve: KrylovJL_GMRES
 import OrdinaryDiffEqCore
 
 @testset "alg_can_repeat_jac extends OrdinaryDiffEqCore" begin
@@ -11,7 +12,8 @@ end
     f2(u, p, t) = zero(u)
     f1!(du, u, p, t) = (du .= -2 .* u; nothing)
     f2!(du, u, p, t) = (fill!(du, 0); nothing)
-    alg = IRKC(eigen_est = integrator -> (integrator.eigen_est = 1.0))
+    eigen_est = integrator -> (integrator.eigen_est = 1.0)
+    alg = IRKC(; eigen_est)
     # First-stage coefficient for the 50-stage IRKC tableau.
     ω = 1 + 2 / (13 * 50^2)
     θ = 50 * acosh(ω)
@@ -37,6 +39,42 @@ end
         defect = next_dt * (0.5 - γ) * (-2) * (new_u - old_u)
         expected = abs(defect) / ((1 + 2 * γ * dt) * tol * (1 + max(abs(old_u), abs(new_u))))
         @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ expected
+    end
+
+    @testset "Live W operator" begin
+        prob = SplitODEProblem(f1!, f2!, ones(2), (0.0, 1.0))
+        krylov = IRKC(; eigen_est, linsolve = KrylovJL_GMRES(), concrete_jac = false)
+        integrator = init(prob, krylov; dt, abstol = tol, reltol = tol)
+        step!(integrator)
+        old_u = integrator.u[1]
+        old_t = integrator.t
+        nlsolver = integrator.cache.nlsolver
+        @test OrdinaryDiffEqCore.get_W_γdt(nlsolver) ≈ γ * dt
+
+        SciMLBase.set_proposed_dt!(integrator, next_dt)
+        step!(integrator)
+        @test integrator.t - old_t ≈ next_dt
+        action = mul!(zeros(2), OrdinaryDiffEqCore.get_W(nlsolver), ones(2))
+        active_scale = -inv(action[1] + 2)
+        @test OrdinaryDiffEqCore.get_W_γdt(nlsolver) ≈ active_scale
+        new_u = integrator.u[1]
+        defect = next_dt * (0.5 - γ) * (-2) * (new_u - old_u)
+        expected = abs(defect) / ((1 + 2 * active_scale) * tol * (1 + max(abs(old_u), abs(new_u))))
+        @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ expected
+    end
+
+    @testset "Mass-weighted defect" begin
+        for (implicit, explicit) in ((f1!, f2!), (f1, f2)), mass in (0.5, 2.0)
+            split = SplitFunction(implicit, explicit; mass_matrix = mass * I)
+            prob = SplitODEProblem(split, [1.0], (0.0, 1.0))
+            integrator = init(prob, alg; dt, abstol = tol, reltol = tol)
+            step!(integrator)
+            @test integrator.t ≈ dt
+            new_u = only(integrator.u)
+            defect = dt * (0.5 - γ) * (-2) * (new_u - 1)
+            expected = abs(defect) / ((mass + 2 * γ * dt) * tol * (1 + max(1, abs(new_u))))
+            @test OrdinaryDiffEqCore.get_EEst(integrator) ≈ expected
+        end
     end
 end
 

@@ -64,6 +64,7 @@ This bound applies to the explicit component of the split problem.
   - **Spectral radius estimation** needed for explicit component
   - **Test splitting strategies** for optimal performance
   - **Compare with pure implicit** or explicit stabilized alternatives
+  - IRKC's adaptive error control is validated for identity mass matrices.
 
 ## Performance Guidelines
 
