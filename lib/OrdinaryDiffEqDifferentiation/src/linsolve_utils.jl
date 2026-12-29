@@ -33,12 +33,7 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false, _preser
         # Left preconditioning can shrink a nonzero residual below any fixed absolute
         # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
         # which a purely relative solve may never reach, and for absolute-only solves.
-        # The Newton Krylov path preserves the floor only for its own weight-based
-        # `InvPreconditioner` (see `should_preserve_abstol`): clearing it there forces
-        # GMRES to iterate to relative accuracy even when the preconditioned residual
-        # is already below the absolute threshold, which amplifies one-ULP input
-        # differences (#5602). Other paths (Rosenbrock, user-supplied preconditioners)
-        # clear the floor so a shrunk residual cannot cause a zero correction.
+        # The Newton outer loop can absorb a within-tolerance linear residual.
         relative_only = reltol > eps(real(one(linsolve.reltol))) && !_preserve_abstol
         abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
         if linsolve.reltol != reltol || linsolve.abstol != abstol
@@ -51,34 +46,13 @@ end
 """
     should_preserve_abstol(integrator, linsolve) -> Bool
 
-Return whether the Krylov solve in `linsolve` should keep its absolute tolerance floor.
-
-The floor is kept only when two facts hold together. First, the left preconditioner is the
-solver's own weight preconditioner: `linsolve.Pl` is a `LinearSolve.InvPreconditioner`
-whose stored matrix is the Newton cache's `weight` vector itself, either as a `Diagonal`
-built by [`wrapprecs`](@ref) (`Pl.P.diag` aliasing `_vec(weight)`) or as the
-`_WeightPreconditioner` used on the split-`W` (`LHLFactorization`) path
-(`Pl.P.weight` aliasing it). A user-supplied `InvPreconditioner` — even one that, like
-the solver's, carries a diagonal — holds its own vector and is not the cache weight, so
-identity (with a value-equality fallback for `vec` views that are re-created on read)
-separates the two. The type alone does not: both are `InvPreconditioner`s. A scaled
-user preconditioner that shrinks the preconditioned residual below the floor would
-otherwise make GMRES stop at iteration zero with an empty correction while `reltol` is
-still violated, and the Newton outer loop would accept the unconverged stage as
-converged.
-
-Second, the solve runs on the Newton path, whose outer loop absorbs a within-tolerance
-linear error. That is the presence of a cache `weight` on `integrator.cache.nlsolver.cache`
-— held by both `NLNewtonCache` and `NonlinearSolveCache`, and by no Rosenbrock/W-method
-cache, which has no outer iteration to absorb the error and must clear the floor. This is
-the single source for the criterion: both the `NLNewton` path (`dolinsolve`) and the
-`NonlinearSolveAlg` inner-solve path (`set_inner_linear_reltol!`) call this function
-rather than restating the test.
+Keep the Krylov absolute tolerance floor when the inverse left preconditioner
+uses the Newton cache's weight, including the split-W weight operator. Compare
+by value when vectorizing the weight recreates its view.
 """
 function should_preserve_abstol(integrator, linsolve)
     Pl = linsolve.Pl
     Pl isa LinearSolve.InvPreconditioner || return false
-    integrator === nothing && return false
     hasproperty(integrator, :cache) || return false
     hasproperty(integrator.cache, :nlsolver) || return false
     nlsolver = integrator.cache.nlsolver
@@ -90,14 +64,13 @@ function should_preserve_abstol(integrator, linsolve)
     wv = _vec(weight)
     inner = Pl.P
     if inner isa Diagonal
-        d = inner.diag
-        return d === wv || isequal(d, wv)
+        diagonal = inner.diag
     elseif hasproperty(inner, :weight)
-        pw = inner.weight
-        return pw === wv || isequal(pw, wv)
+        diagonal = inner.weight
     else
         return false
     end
+    return diagonal === wv || isequal(diagonal, wv)
 end
 
 """
