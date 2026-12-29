@@ -510,7 +510,8 @@ function perform_step!(
 
     @.. broadcast = false terkp1_tmp = z
     for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+        factor = j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+        @.. broadcast = false terkp1_tmp *= factor
     end
 
     lte = -1 / (1 + k)

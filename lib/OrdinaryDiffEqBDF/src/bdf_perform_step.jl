@@ -1673,7 +1673,8 @@ function perform_step!(
     #for terkp1, we could use corrector and predictor to make an estimation.
     @.. broadcast = false terkp1_tmp = (u - u₀)
     for j in 1:(k + 1)
-        @.. broadcast = false terkp1_tmp *= j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+        factor = j * dt / fbdf_error_interval(ts, tdt, dt, restart_dt, j)
+        @.. broadcast = false terkp1_tmp *= factor
     end
 
     lte = -1 / (1 + k)
