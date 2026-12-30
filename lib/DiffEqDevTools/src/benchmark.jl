@@ -665,7 +665,9 @@ end
 _weak_sample_isvalid(x) = true
 _weak_sample_isvalid(x::Number) = isfinite(x)
 _weak_sample_isvalid(x::AbstractArray) = all(_weak_sample_isvalid, x)
-_weak_sample_isvalid(sol::SciMLBase.AbstractNoTimeSolution) = SciMLBase.successful_retcode(sol)
+function _weak_sample_isvalid(sol::SciMLBase.AbstractNoTimeSolution)
+    return SciMLBase.successful_retcode(sol) && all(_weak_sample_isvalid, sol)
+end
 function _weak_sample_isvalid(sol::SciMLBase.AbstractTimeseriesSolution)
     return SciMLBase.successful_retcode(sol) && _weak_sample_isvalid(sol.u)
 end

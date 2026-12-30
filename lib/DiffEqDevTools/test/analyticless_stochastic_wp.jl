@@ -4,7 +4,7 @@ using Unitful: @u_str
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
 using SciMLLogging: None
-using SciMLBase: ReturnCode, terminate!
+using SciMLBase: NonlinearProblem, ReturnCode, build_solution, terminate!
 
 linear_prob = remake(prob_sde_linear, tspan = (0.0, 0.1))
 wp_default_dts = WorkPrecisionSet(
@@ -393,9 +393,40 @@ end
         @test calls[] == 8
     end
 
+    @testset "Invalid timed nonlinear solution, retcode $retcode" for
+        retcode in (ReturnCode.Unstable, ReturnCode.Success)
+        calls = Ref(0)
+        root_problem = NonlinearProblem((u, p) -> u .- 1.0, [1.0])
+        function output_func(sol, ctx)
+            calls[] += 1
+            if calls[] <= 4
+                return (build_solution(root_problem, nothing, [1.0], [0.0]; retcode = ReturnCode.Success), false)
+            end
+            value = retcode == ReturnCode.Success ? NaN : 1.0
+            return (build_solution(root_problem, nothing, [value], [0.0]; retcode), false)
+        end
+        wp = benchmark(EnsembleProblem(prob; output_func), [1.0])
+        @test isnan(only(wp.errors.weak_final))
+        @test isnan(only(wp.times))
+        @test calls[] == 8
+    end
+
     @testset "Raw trajectory with no saved states" begin
         wp = benchmark(
             EnsembleProblem(prob), 1.25; save_start = false,
+            save_end = false, save_everystep = false,
+        )
+        @test isnan(only(wp.errors.weak_final))
+        @test isnan(only(wp.times))
+    end
+
+    @testset "Identity target for unsaved matrix trajectories" begin
+        matrix_prob = SDEProblem(
+            (u, p, t) -> zero(u), (u, p, t) -> zero(u),
+            Matrix{Float64}(I, 2, 2), (0.0, 1.0),
+        )
+        wp = benchmark(
+            EnsembleProblem(matrix_prob), I; save_start = false,
             save_end = false, save_everystep = false,
         )
         @test isnan(only(wp.errors.weak_final))
