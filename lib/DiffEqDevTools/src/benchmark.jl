@@ -686,6 +686,13 @@ function _weak_sample_value(sol::SciMLBase.AbstractTimeseriesSolution, raw_outpu
     return sol
 end
 
+_has_weak_sample_value(x, raw_output) = true
+_has_weak_sample_value(sol::SciMLBase.AbstractNoTimeSolution, raw_output) =
+    SciMLBase.successful_retcode(sol)
+function _has_weak_sample_value(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    return raw_output ? !isempty(sol.u) : SciMLBase.successful_retcode(sol)
+end
+
 function _valid_weak_samples(samples, raw_output)
     return !isempty(samples) && all(x -> _weak_sample_isvalid(x, raw_output), samples)
 end
@@ -694,9 +701,7 @@ _weak_error_nan(error) = oftype(float(one(error)), NaN) * oneunit(error)
 
 function _ensemble_weak_final_error(samples, expected_value, raw_output)
     for sample in samples
-        if raw_output && sample isa SciMLBase.AbstractTimeseriesSolution && isempty(sample.u)
-            continue
-        end
+        _has_weak_sample_value(sample, raw_output) || continue
         value = _weak_sample_value(sample, raw_output)
         target = if value isa Number && expected_value isa AbstractArray && length(expected_value) == 1
             only(expected_value)

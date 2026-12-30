@@ -377,6 +377,13 @@ end
         @test isfinite(only(wp.times)) && only(wp.times) > 0
     end
 
+    @testset "Failed solution observable with fewer saves than the target" begin
+        ensemble = EnsembleProblem(prob; output_func = (sol, ctx) -> (sol, false))
+        wp = benchmark(ensemble, collect(0.0:0.25:1.0); maxiters = 1, verbose = None())
+        @test isnan(only(wp.errors.weak_final))
+        @test isnan(only(wp.times))
+    end
+
     @testset "Nonfinite value in timed solution slice" begin
         calls = Ref(0)
         function output_func(sol, ctx)
