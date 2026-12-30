@@ -56,8 +56,12 @@ end
         prob, alg(nlsolve = NLNewton(always_new = true));
         adaptive = false, dt = 1.0, reltol = 2.0e-2, abstol = 2.0e-5
     )
+    # QNDF's first-order coefficient scales dt by 1 / (1 - κ₁).
+    γ = alg === QNDF ? 200 / 237 : 1.0
+    x = sol.u[end][1]
+    residual = (x - 1) / γ + 1 + tanh(k * (x - 1)) + tanh(k)
     @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure ||
-        (SciMLBase.successful_retcode(sol) && sol.t[end] == 1.0 && abs(sol.u[end][1]) < 1.0e-8)
+        (SciMLBase.successful_retcode(sol) && sol.t[end] == 1.0 && abs(residual) < 1.0e-8)
 
     a = 1.0e-6
     r(x) = (x - 2) * a * (1 - (x - 1) / a + 3 * ((x - 1) / a)^2)
