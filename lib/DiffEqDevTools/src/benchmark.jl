@@ -667,24 +667,49 @@ _weak_sample_isvalid(x::Number) = isfinite(x)
 _weak_sample_isvalid(x::AbstractArray) = all(_weak_sample_isvalid, x)
 _weak_sample_isvalid(sol::SciMLBase.AbstractNoTimeSolution) = SciMLBase.successful_retcode(sol)
 function _weak_sample_isvalid(sol::SciMLBase.AbstractTimeseriesSolution)
-    return _has_weak_endpoint(sol) && _weak_sample_isvalid(last(sol.u))
+    return SciMLBase.successful_retcode(sol) && _weak_sample_isvalid(sol.u)
 end
 
-_weak_sample_endpoint(x) = x
-_weak_sample_endpoint(sol::SciMLBase.AbstractTimeseriesSolution) = last(sol.u)
-_valid_weak_samples(samples) = !isempty(samples) && all(_weak_sample_isvalid, samples)
+_weak_sample_isvalid(x, raw_output) = _weak_sample_isvalid(x)
+function _weak_sample_isvalid(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    if raw_output
+        return _has_weak_endpoint(sol) && _weak_sample_isvalid(last(sol.u))
+    end
+    return _weak_sample_isvalid(sol)
+end
+
+_weak_sample_value(x, raw_output) = x
+function _weak_sample_value(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    raw_output && return last(sol.u)
+    return sol
+end
+
+function _valid_weak_samples(samples, raw_output)
+    return !isempty(samples) && all(x -> _weak_sample_isvalid(x, raw_output), samples)
+end
+
 _weak_error_nan(error) = oftype(float(one(error)), NaN) * oneunit(error)
 
-function _ensemble_weak_final_error(samples, expected_value)
-    if !_valid_weak_samples(samples)
-        # An affine observable's error has the units of a difference.
+function _ensemble_weak_final_error(samples, expected_value, raw_output)
+    for sample in samples
+        if raw_output && sample isa SciMLBase.AbstractTimeseriesSolution && isempty(sample.u)
+            continue
+        end
+        value = _weak_sample_value(sample, raw_output)
+        target = if value isa Number && expected_value isa AbstractArray && length(expected_value) == 1
+            only(expected_value)
+        else
+            expected_value
+        end
+        if !_valid_weak_samples(samples, raw_output)
+            return _weak_error_nan(LinearAlgebra.norm(value - target))
+        end
+        return LinearAlgebra.norm(Statistics.mean(x -> _weak_sample_value(x, raw_output) - target, samples))
+    end
+    if expected_value isa Union{Number, AbstractArray}
         return _weak_error_nan(LinearAlgebra.norm(expected_value .- expected_value))
     end
-    target = (
-            _weak_sample_endpoint(first(samples)) isa Number &&
-            expected_value isa AbstractArray && length(expected_value) == 1
-        ) ? only(expected_value) : expected_value
-    return LinearAlgebra.norm(Statistics.mean(x -> _weak_sample_endpoint(x) - target, samples))
+    return NaN
 end
 
 function SciMLBenchmarkTools.WorkPrecisionSet(
@@ -700,6 +725,8 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
     @assert names === nothing || length(setups) == length(names)
 
     expected_weak_final = expected_value !== nothing && error_estimate === :weak_final
+    raw_output = expected_weak_final && hasproperty(prob, :output_func) &&
+        prob.output_func === SciMLBase.DEFAULT_OUTPUT_FUNC
 
     N = length(setups)
     M = length(abstols)
@@ -738,7 +765,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value, raw_output)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -810,7 +837,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
                     kwargs...
                 )
                 if _timed_out(timeout, time_tmp[i], names[k], _abstols[k][j]) ||
-                        (expected_weak_final && !_valid_weak_samples(sol.u))
+                        (expected_weak_final && !_valid_weak_samples(sol.u, raw_output))
                     invalid_timing = true
                     break
                 end

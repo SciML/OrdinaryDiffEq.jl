@@ -1,4 +1,5 @@
 using Random
+using LinearAlgebra: I
 using Unitful: @u_str
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
@@ -220,9 +221,9 @@ end
     sol_fail = solve(prob_det, EM(); dt = 0.25, adaptive = false, maxiters = 1, verbose = None())
     @test DiffEqDevTools.SciMLBase.successful_retcode(sol_ok)
     @test !DiffEqDevTools.SciMLBase.successful_retcode(sol_fail)
-    @test isnan(DiffEqDevTools._ensemble_weak_final_error([sol_ok, sol_fail], exp(-1.0)))
+    @test isnan(DiffEqDevTools._ensemble_weak_final_error([sol_ok, sol_fail], exp(-1.0), true))
     @test isapprox(
-        DiffEqDevTools._ensemble_weak_final_error([sol_ok.u[end], sol_ok.u[end]], exp(-1.0)),
+        DiffEqDevTools._ensemble_weak_final_error([sol_ok.u[end], sol_ok.u[end]], exp(-1.0), false),
         abs((1.0 - 0.25)^4 - exp(-1.0));
         atol = 1.0e-12,
     )
@@ -341,5 +342,63 @@ end
                 @test calls[] == batches * trajectories
             end
         end
+    end
+end
+
+@testset "Expected-value ensemble observable arithmetic" begin
+    prob = SDEProblem((u, p, t) -> 1.0, (u, p, t) -> 0.0, 0.0, (0.0, 1.0))
+    setups = [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)]
+    function benchmark(ensemble, target; kwargs...)
+        return WorkPrecisionSet(
+            ensemble, [0.01], [0.01], setups; expected_value = target,
+            ensemblealg = EnsembleSerial(), trajectories = 4, numruns = 2, kwargs...,
+        )[1]
+    end
+
+    @testset "Matrix target $(typeof(target)), diagonal $diagonal" for
+        target in (I, Matrix{Float64}(I, 2, 2)), diagonal in (1.25, NaN)
+        output_func(sol, ctx) = ([1.0 0.0; 0.0 diagonal], false)
+        wp = benchmark(EnsembleProblem(prob; output_func), target)
+        if isfinite(diagonal)
+            @test only(wp.errors.weak_final) == 0.25
+            @test isfinite(only(wp.times)) && only(wp.times) > 0
+        else
+            @test isnan(only(wp.errors.weak_final))
+            @test isnan(only(wp.times))
+        end
+    end
+
+    @testset "Solution observable with $nsaves saves" for nsaves in (3, 5)
+        function output_func(sol, ctx)
+            return (nsaves == 5 ? sol : sol[1:nsaves], false)
+        end
+        wp = benchmark(EnsembleProblem(prob; output_func), collect(0.0:0.25:((nsaves - 1) / 4)))
+        @test iszero(only(wp.errors.weak_final))
+        @test isfinite(only(wp.times)) && only(wp.times) > 0
+    end
+
+    @testset "Nonfinite value in timed solution slice" begin
+        calls = Ref(0)
+        function output_func(sol, ctx)
+            calls[] += 1
+            observable = sol[1:3]
+            if calls[] > 4
+                observable.u[2] = NaN
+            end
+            return (observable, false)
+        end
+        wp = benchmark(EnsembleProblem(prob; output_func), [0.0, 0.25, 0.5])
+        @test isnan(only(wp.errors.weak_final))
+        @test isnan(only(wp.times))
+        @test calls[] == 8
+    end
+
+    @testset "Raw trajectory with no saved states" begin
+        wp = benchmark(
+            EnsembleProblem(prob), 1.25; save_start = false,
+            save_end = false, save_everystep = false,
+        )
+        @test isnan(only(wp.errors.weak_final))
+        @test isnan(only(wp.times))
     end
 end
