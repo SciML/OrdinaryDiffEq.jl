@@ -98,7 +98,8 @@ module DiffEqBaseEnzymeExt
             source = _dense_shadow_storage(s)
             if storage !== nothing && source !== nothing &&
                     axes(storage) == axes(source) && !Base.mightalias(storage, source)
-                return _add_to_shadow!(storage, source)
+                # Order the atomic writes against wrapped destinations using broadcast.
+                return @lock SHADOW_LOCK _add_to_shadow!(storage, source)
             end
         end
         @lock SHADOW_LOCK d .+= s
