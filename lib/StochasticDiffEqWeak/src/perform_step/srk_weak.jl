@@ -1,3 +1,14 @@
+function check_ri5_adaptive_noise(integrator)
+    alg = integrator.alg
+    if alg isa StochasticCompositeAlgorithm
+        alg = alg.algs[integrator.cache.current]
+    end
+    if alg isa RI5
+        throw(ArgumentError(lazy"RI5 requires adaptive = false for non-diagonal noise with more than one Wiener channel."))
+    end
+    return nothing
+end
+
 @muladd function perform_step!(integrator, cache::DRI1ConstantCache)
     (;
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
@@ -165,6 +176,8 @@
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
+    elseif integrator.opts.adaptive && m > 1
+        check_ri5_adaptive_noise(integrator)
     end
 
     integrator.u = u
@@ -332,6 +345,8 @@ end
         )
 
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
+    elseif integrator.opts.adaptive && m > 1
+        check_ri5_adaptive_noise(integrator)
     end
 end
 
