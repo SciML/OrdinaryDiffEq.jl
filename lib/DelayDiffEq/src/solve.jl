@@ -620,6 +620,9 @@ function SciMLBase.__init(
 end
 
 function DiffEqBase.solve!(integrator::DDEIntegrator)
+    integrator.addsteps_cache_key = Tuple{}
+    integrator.addsteps_generic = false
+
     (; tdir, opts, sol) = integrator
     (; tstops) = opts
 
