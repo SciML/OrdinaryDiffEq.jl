@@ -57,13 +57,8 @@ end
     u = f(uᵢ₋₁, p, tᵢ₋₁)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 
-    tmp = u  # Initialize for JET
-    if integrator.opts.adaptive
-        tmp = δt₂ * (u - uᵢ₋₂)
-        u = uᵢ₋₁ + δt₁ * u + tmp
-    else
-        u = uᵢ₋₁ + δt₁ * u + δt₂ * (u - uᵢ₋₂)
-    end
+    tmp = δt₂ * (u - uᵢ₋₂)
+    u = uᵢ₋₁ + δt₁ * u + tmp
     # error estimate
     if integrator.opts.adaptive
         atmp = calculate_residuals(
@@ -72,9 +67,18 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    integrator.k[1] = integrator.fsalfirst
-    integrator.k[2] = integrator.fsallast = f(u, p, t + dt)
+    integrator.fsallast = f(u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    if integrator.opts.calck && cache.mdeg > 1
+        # The finishing-stage derivative difference approximates δt₁*u″.
+        slope = (u - uprev) / dt
+        curvature = tmp / (2 * δt₁ * fp2[cache.deg_index])
+        integrator.k[1] = slope - curvature
+        integrator.k[2] = slope + curvature
+    else
+        integrator.k[1] = integrator.fsalfirst
+        integrator.k[2] = integrator.fsallast
+    end
     integrator.u = u
 end
 
@@ -163,10 +167,19 @@ end
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
     end
-    integrator.k[1] = integrator.fsalfirst
     f(integrator.fsallast, u, p, t + dt)
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    integrator.k[2] = integrator.fsallast
+    if integrator.opts.calck && ccache.mdeg > 1
+        (; dense_first, dense_last) = cache
+        curvature_scale = inv(2 * δt₁ * fp2[ccache.deg_index])
+        @.. broadcast = false dense_first = (u - uprev) / dt - e * curvature_scale
+        @.. broadcast = false dense_last = (u - uprev) / dt + e * curvature_scale
+        integrator.k[1] = dense_first
+        integrator.k[2] = dense_last
+    else
+        integrator.k[1] = integrator.fsalfirst
+        integrator.k[2] = integrator.fsallast
+    end
 end
 
 function initialize!(integrator, cache::ROCK4ConstantCache)

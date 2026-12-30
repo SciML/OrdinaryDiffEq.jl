@@ -658,3 +658,28 @@ end
         @test maximum(abs, only.(sol.u) .- growth_exact.(sol.t)) < 0.02
     end
 end
+
+@testset "ROCK2 dense output on stiff decay" begin
+    decay(u, λ, t) = -λ * u
+    function decay!(du, u, λ, t)
+        @. du = -λ * u
+        return nothing
+    end
+    λ = 1000.0
+    u0 = 1.0e-8
+    grid = (0.125, 0.25, 0.5, 0.75, 0.875)
+    for f in (decay, decay!)
+        prob = ODEProblem(f, [u0], (0.0, 1.0), λ)
+        sol = solve(prob, ROCK2(); dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test abs(only(sol.u[end]) - u0 * exp(-λ)) < u0
+        for t in grid
+            @test abs(only(sol(t)) - u0 * exp(-λ * t)) < u0
+        end
+        sampled = solve(prob, ROCK2(); dt = 1.0, adaptive = false, saveat = collect(grid))
+        @test SciMLBase.successful_retcode(sampled)
+        for (t, u) in zip(sampled.t, sampled.u)
+            @test u ≈ sol(t) atol = eps(u0)
+        end
+    end
+end

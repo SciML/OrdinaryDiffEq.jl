@@ -1,6 +1,11 @@
 @doc generic_solver_docstring(
     """High stability for real eigenvalues. Second order method. Exhibits high stability for real eigenvalues
-    and is smoothened to allow for moderate sized complex eigenvalues.""",
+    and is smoothened to allow for moderate sized complex eigenvalues.
+
+    Dense output uses cubic Hermite interpolation with the right-hand side at
+    the endpoints on three-stage steps. On steps with more stages, it uses a
+    quadratic based on the finishing-stage derivatives to limit amplification
+    of endpoint derivative errors.""",
     "ROCK2",
     "Stabilized Explicit Method.",
     """Assyr Abdulle, Alexei A. Medovikov. Second Order Chebyshev Methods based on Orthogonal Polynomials.
