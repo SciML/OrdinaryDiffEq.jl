@@ -2,6 +2,8 @@ using OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqRosenbrock
 using SparseArrays
 using LinearAlgebra
+using BandedMatrices: BandedMatrix
+using LinearSolve: QRFactorization
 using Test
 
 # `is_sparse` is true for every AbstractSparseMatrix, so the nzval helpers guarded by
@@ -58,6 +60,10 @@ using OrdinaryDiffEqDifferentiation: fill_stored!
     S = SymTridiagonal(zeros(3), zeros(2))
     @test fill_stored!(S, 3.0) === S
     @test S == SymTridiagonal([3.0, 3.0, 3.0], [3.0, 3.0])
+
+    M = BandedMatrix(zeros(4, 4), (1, 1))
+    @test fill_stored!(M, 3.0) === M
+    @test M == Tridiagonal(fill(3.0, 3), fill(3.0, 4), fill(3.0, 3))
 end
 
 # build_J_W used to `fill!` non-sparse jac_prototype caches with one, which
@@ -79,4 +85,22 @@ end
         sol = solve!(integ)
         @test sol.u[end] ≈ [10.0, 10.0]
     end
+end
+
+@testset "BandedMatrix jac_prototype" begin
+    A = Tridiagonal(ones(4), fill(-2.0, 5), ones(4))
+    f! = (du, u, p, t) -> mul!(du, A, u)
+    jac_prototype = BandedMatrix(zeros(5, 5), (1, 1))
+    prob = ODEProblem(ODEFunction(f!; jac_prototype), ones(5), (0.0, 1.0))
+
+    integ = init(prob, Rosenbrock23())
+    ones_prototype = fill_stored!(copy(jac_prototype), 1.0)
+    @test integ.cache.J isa BandedMatrix
+    @test integ.cache.J == ones_prototype
+    @test integ.cache.W == ones_prototype
+
+    # Solving with the default linsolve still fails, on a `lu!` method ambiguity
+    # for `BandedMatrix` outside this package, so solve with QR.
+    sol = solve(prob, Rosenbrock23(linsolve = QRFactorization()); reltol = 1.0e-8, abstol = 1.0e-8)
+    @test sol.u[end] ≈ exp(Matrix(A)) * ones(5) rtol = 1.0e-5
 end
