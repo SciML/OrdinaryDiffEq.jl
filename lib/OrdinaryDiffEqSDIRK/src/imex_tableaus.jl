@@ -72,7 +72,7 @@ end
 function _mass_matrix_fsal_tableau(tab, alg, mass_matrix)
     mass_matrix === I && return tab
     alg isa Union{
-        ImplicitMidpoint, SDIRK2, SSPSDIRK2,
+        SDIRK2, SSPSDIRK2,
         SFSDIRK4, SFSDIRK5, SFSDIRK6, SFSDIRK7, SFSDIRK8,
     } || return tab
 

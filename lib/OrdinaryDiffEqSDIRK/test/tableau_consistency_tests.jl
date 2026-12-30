@@ -48,7 +48,7 @@ end
     decay(u, p, t) = [-2 * u[1]]
     mm_algs = (
         SFSDIRK4(), SFSDIRK5(), SFSDIRK6(), SFSDIRK7(), SFSDIRK8(),
-        SDIRK2(), SSPSDIRK2(), ImplicitMidpoint(),
+        SDIRK2(), SSPSDIRK2(),
     )
     for alg in mm_algs, rhs in (decay!, decay)
         @testset "$(nameof(typeof(alg))) mass matrix, $(nameof(rhs))" begin
@@ -99,6 +99,36 @@ end
             callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
             solve(prob, ImplicitMidpoint(); dt, adaptive = false, callback)
             @test hits == [0.75]
+        end
+    end
+end
+
+@testset "ImplicitMidpoint endpoint with a mixed-scale mass matrix" begin
+    function ramp!(du, u, p, t)
+        du[1] = t
+        du[2] = zero(t)
+        return nothing
+    end
+    ramp(u, p, t) = [t, zero(t)]
+    diagonal = Diagonal([1.0, 2.0])
+    dt = 1 / 8
+    for mass_matrix in (diagonal, SciMLBase.MatrixOperator(diagonal)), rhs in (ramp!, ramp)
+        @testset "$(typeof(mass_matrix)), $(nameof(rhs))" begin
+            prob = ODEProblem(ODEFunction(rhs; mass_matrix), zeros(2), (0.0, 0.5))
+            integrator = init(prob, ImplicitMidpoint(); dt, adaptive = false)
+            step!(integrator)
+            @test get_du(integrator) == [dt, 0.0]
+
+            sol = solve(prob, ImplicitMidpoint(); dt, adaptive = false)
+            t = 5dt / 4
+            @test sol(t) ≈ [t^2 / 2, 0.0] atol = 1.0e-12
+            @test sol(t, Val{1}) ≈ [t, 0.0] atol = 1.0e-12
+
+            hits = Float64[]
+            condition(u, t, integrator) = get_du(integrator)[1] >= dt
+            callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
+            solve(prob, ImplicitMidpoint(); dt, adaptive = false, callback)
+            @test first(hits) == dt
         end
     end
 end
