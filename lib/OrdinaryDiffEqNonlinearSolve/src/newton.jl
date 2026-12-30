@@ -473,7 +473,7 @@ end
 
 stage_at_roundoff(nlsolver, integrator) = false
 
-function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, IIP}, integrator) where {IIP}
+function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, true}, integrator)
     (; z, ztmp, tmp, α, γ, method, cache) = nlsolver
     method === COEFFICIENT_MULTISTEP || return false
     f = nlsolve_f(integrator)
@@ -484,24 +484,22 @@ function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, IIP}, integrator) wher
     z isa Vector{<:AbstractFloat} && J isa Matrix{<:AbstractFloat} || return false
 
     ϵ = roundoff_level(eltype(z))
-    all(i -> abs(ztmp[i] - z[i]) <= ϵ * abs(z[i]), eachindex(z)) || return false
+    radius = ϵ * maxabs(z)
+    isfinite(radius) && all(i -> abs(ztmp[i] - z[i]) <= radius, eachindex(z)) || return false
 
     (; p, dt) = integrator
     (; tstep, invγdt) = cache
-    if IIP
-        # Both exits from the divergence check keep z and discard ztmp.
-        residual, _ = _compute_rhs!(tmp, ztmp, cache.ustep, γ, α, tstep, cache.k, invγdt, method, p, dt, f, z)
-    else
-        residual, _ = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, z)
-    end
+    # Both exits from the divergence check keep z and discard ztmp.
+    residual, _ = _compute_rhs!(tmp, ztmp, cache.ustep, γ, α, tstep, cache.k, invγdt, method, p, dt, f, z)
     if SciMLBase.has_stats(integrator)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     end
 
     # Scale each residual by cancellation in the stage equation and by the
     # sensitivity of the RHS to rounding each state component.
+    mass_scale = ϵ * abs(α * invγdt)
     for i in eachindex(z)
-        bound = ϵ * abs(tmp[i]) + (ϵ * abs(α * invγdt)) * abs(M.diag[i] * z[i])
+        bound = ϵ * abs(tmp[i]) + mass_scale * abs(M.diag[i] * z[i])
         for j in eachindex(z)
             bound += abs(J[i, j]) * (ϵ * abs(z[j]))
         end
