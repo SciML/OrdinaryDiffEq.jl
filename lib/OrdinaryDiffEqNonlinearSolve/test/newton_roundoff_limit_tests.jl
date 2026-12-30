@@ -75,6 +75,32 @@ end
         SciMLBase.successful_retcode(sol) && sol.t[end] == 1.0 &&
             isapprox(sol.u[end][1], 2.0; atol = 1.0e-3, rtol = 0)
     )
+
+    function steep_constraint!(du, u, p, t)
+        x = u[1] - 1
+        du[1] = x - t + 0.6 * tanh(7.5e15 * x)
+        du[2] = 0.0
+        return nothing
+    end
+    function steep_jac!(J, u, p, t)
+        q = tanh(7.5e15 * (u[1] - 1))
+        J[1, 1] = 1 + 4.5e15 * (1 - q^2)
+        return nothing
+    end
+    prob = ODEProblem(
+        ODEFunction(steep_constraint!; jac = steep_jac!, mass_matrix = Diagonal([0.0, 1.0])),
+        ones(2), (0.0, 1.0)
+    )
+    sol = solve(
+        prob, alg(nlsolve = NLNewton(always_new = true));
+        adaptive = false, dt = 1.0, reltol = 1.0e-12, abstol = 1.0e-14,
+        initializealg = SciMLBase.NoInit()
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.ConvergenceFailure ||
+        (
+        SciMLBase.successful_retcode(sol) && sol.t[end] == 1.0 &&
+            isapprox(sol.u[end][1], 1.4; atol = 1.0e-8, rtol = 0)
+    )
 end
 
 @testset "Growing affine fixed-point corrections" begin

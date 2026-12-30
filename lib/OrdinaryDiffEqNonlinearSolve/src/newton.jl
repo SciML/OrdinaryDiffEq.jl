@@ -480,32 +480,28 @@ function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, true}, integrator)
     f isa DAEFunction && return false
     M = f.mass_matrix
     M isa LinearAlgebra.Diagonal{<:Real, <:Vector} && any(iszero, M.diag) || return false
-    J = cache.J
-    z isa Vector{<:AbstractFloat} && J isa Matrix{<:AbstractFloat} || return false
+    z isa Vector{<:AbstractFloat} || return false
 
-    ϵ = roundoff_level(eltype(z))
-    radius = ϵ * maxabs(z)
-    isfinite(radius) && all(i -> abs(ztmp[i] - z[i]) <= radius, eachindex(z)) || return false
+    (; tstep, invγdt, atmp, dz, k, ustep) = cache
+    radius = 2 * roundoff_level(eltype(z)) * maxabs(z)
+    isfinite(radius) && maxabs(dz) <= radius || return false
 
     (; p, dt) = integrator
-    (; tstep, invγdt) = cache
-    # Both exits from the divergence check keep z and discard ztmp.
-    residual, _ = _compute_rhs!(tmp, ztmp, cache.ustep, γ, α, tstep, cache.k, invγdt, method, p, dt, f, z)
+    # Probe past the Newton candidate within the round-off neighborhood. A
+    # small correction with a residual of the same sign still needs solving.
+    @.. broadcast = false ustep = z - 2 * dz
+    all(isfinite, ustep) || return false
+    residual, _ = _compute_rhs!(tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z)
+    copyto!(atmp, residual)
+    shifted, _ = _compute_rhs!(tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, ustep)
     if SciMLBase.has_stats(integrator)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
     end
 
-    # Scale each residual by cancellation in the stage equation and by the
-    # sensitivity of the RHS to rounding each state component.
-    mass_scale = ϵ * abs(α * invγdt)
-    for i in eachindex(z)
-        bound = ϵ * abs(tmp[i]) + mass_scale * abs(M.diag[i] * z[i])
-        for j in eachindex(z)
-            bound += abs(J[i, j]) * (ϵ * abs(z[j]))
-        end
-        isfinite(bound) && abs(residual[i]) <= bound || return false
+    return all(eachindex(atmp, shifted)) do i
+        a, b = atmp[i], shifted[i]
+        isfinite(a) && isfinite(b) && (iszero(a) || iszero(b) || signbit(a) != signbit(b))
     end
-    return true
 end
 
 maxabs(x::Number) = abs(x)
