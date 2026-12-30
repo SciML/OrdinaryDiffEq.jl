@@ -109,6 +109,8 @@ mutable struct DDEIntegrator{
     P::PType
     sqdt::SqdtType
     c::CType  # Jump rate function (Nothing for non-jump problems)
+    addsteps_cache_key::DataType
+    addsteps_generic::Bool
 end
 
 function (integrator::DDEIntegrator)(t, deriv::Type{D} = Val{0}; idxs = nothing) where {D}

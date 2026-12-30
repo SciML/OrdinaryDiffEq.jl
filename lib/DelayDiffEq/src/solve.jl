@@ -583,6 +583,7 @@ function SciMLBase.__init(
         ode_integrator, fsalfirst, fsallast, initializealg,
         is_disco_step, disco_checkpoint,
         W, P, sqdt, nothing,
+        Tuple{}, false,
     )
 
     # initialize DDE integrator
