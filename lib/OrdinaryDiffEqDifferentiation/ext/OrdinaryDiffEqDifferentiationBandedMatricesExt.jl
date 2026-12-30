@@ -1,10 +1,15 @@
 module OrdinaryDiffEqDifferentiationBandedMatricesExt
 
 using OrdinaryDiffEqDifferentiation
-import BandedMatrices: BandedMatrix, bandeddata
+import BandedMatrices: BandedMatrix, colrange
 
 # `fill!` on a `BandedMatrix` throws for nonzero values, as for LinearAlgebra's
-# banded structured matrices, so write the stored bands directly.
-OrdinaryDiffEqDifferentiation.fill_stored!(A::BandedMatrix, v) = (fill!(bandeddata(A), v); A)
+# banded structured matrices, so write only the entries inside the bands.
+function OrdinaryDiffEqDifferentiation.fill_stored!(A::BandedMatrix, v)
+    for j in axes(A, 2), i in colrange(A, j)
+        A[i, j] = v
+    end
+    return A
+end
 
 end

@@ -104,3 +104,10 @@ end
     sol = solve(prob, Rosenbrock23(linsolve = QRFactorization()); reltol = 1.0e-8, abstol = 1.0e-8)
     @test sol.u[end] ≈ exp(Matrix(A)) * ones(5) rtol = 1.0e-5
 end
+
+# A band can be wider than the matrix, leaving stored entries outside it.
+@testset "fill_stored! with bands wider than the BandedMatrix" begin
+    M = BandedMatrix(zeros(2, 3), (3, 4))
+    @test fill_stored!(M, 3.0) === M
+    @test M == fill(3.0, 2, 3)
+end
