@@ -683,3 +683,28 @@ end
         end
     end
 end
+
+@testset "ROCK2 endpoint derivative at a continuous event" begin
+    rhs(u, p, t) = [t, 0.0]
+    function rhs!(du, u, p, t)
+        du[1] = t
+        du[2] = 0
+        return nothing
+    end
+    function affect!(integrator)
+        @test get_du(integrator) ≈ [0.5, 0.0]
+        du = similar(integrator.u)
+        get_du!(du, integrator)
+        @test du ≈ [0.5, 0.0]
+        integrator.u[2] = du[1]
+        return nothing
+    end
+    callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
+    for f in (rhs!, rhs), stages in (3, 10), tstops in (Float64[], [0.5])
+        prob = ODEProblem(f, zeros(2), (0.0, 2.0))
+        alg = ROCK2(min_stages = stages, max_stages = stages)
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, callback, tstops)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][2] ≈ 0.5
+    end
+end

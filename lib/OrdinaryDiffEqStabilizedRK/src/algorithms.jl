@@ -5,7 +5,9 @@
     Dense output uses cubic Hermite interpolation with the right-hand side at
     the endpoints on three-stage steps. On steps with more stages, it uses a
     quadratic based on the finishing-stage derivatives to limit amplification
-    of endpoint derivative errors.""",
+    of endpoint derivative errors. The quadratic's endpoint slopes are approximations
+    to the right-hand side. A continuous callback that shortens a step rebuilds dense
+    output with the right-hand side at the shortened step's endpoints.""",
     "ROCK2",
     "Stabilized Explicit Method.",
     """Assyr Abdulle, Alexei A. Medovikov. Second Order Chebyshev Methods based on Orthogonal Polynomials.
