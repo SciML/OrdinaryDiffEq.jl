@@ -673,9 +673,13 @@ end
 _weak_sample_endpoint(x) = x
 _weak_sample_endpoint(sol::SciMLBase.AbstractTimeseriesSolution) = last(sol.u)
 _valid_weak_samples(samples) = !isempty(samples) && all(_weak_sample_isvalid, samples)
+_weak_error_nan(error) = oftype(float(one(error)), NaN) * oneunit(error)
 
 function _ensemble_weak_final_error(samples, expected_value)
-    _valid_weak_samples(samples) || return NaN
+    if !_valid_weak_samples(samples)
+        # An affine observable's error has the units of a difference.
+        return _weak_error_nan(LinearAlgebra.norm(expected_value .- expected_value))
+    end
     target = (
             _weak_sample_endpoint(first(samples)) isa Number &&
             expected_value isa AbstractArray && length(expected_value) == 1
@@ -813,7 +817,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
             end
             times[j, k] = invalid_timing ? NaN : mean(time_tmp)
             if expected_weak_final && invalid_timing
-                errors[k][j] = NaN
+                errors[k][j] = _weak_error_nan(errors[k][j])
             end
             GC.gc()
         end

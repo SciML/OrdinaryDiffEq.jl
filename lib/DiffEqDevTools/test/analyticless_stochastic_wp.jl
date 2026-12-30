@@ -1,4 +1,5 @@
 using Random
+using Unitful: @u_str
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
 using SciMLLogging: None
@@ -297,5 +298,48 @@ end
         wp_set = benchmark(custom, 1.25)
         @test only(wp_set[1].errors.weak_final) == 0.25
         @test only(wp_set[1].times) > 0
+    end
+end
+
+@testset "Expected-value ensemble invalid batch error units" begin
+    prob = SDEProblem((u, p, t) -> 1.0f0, (u, p, t) -> 0.0f0, 0.0f0, (0.0f0, 1.0f0))
+    setups = [Dict(:alg => EM(), :dts => [0.25f0], :adaptive => false)]
+    trajectories = 4
+    numruns = 3
+
+    for (observable_units, error_units) in ((1.0f0, 1.0f0), (u"m", u"m"), (u"°C", u"K"))
+        expected_error = 0.25f0 * error_units
+        for (scenario, valid_batches, timeout, batches) in (
+                ("success", 4, nothing, 4),
+                ("initial failure", 0, nothing, 1),
+                ("timed failure", 2, nothing, 3),
+                ("timeout", 4, 0.0, 2),
+            )
+            @testset "$observable_units, $scenario" begin
+                calls = Ref(0)
+                function output_func(sol, ctx)
+                    calls[] += 1
+                    sample = calls[] <= valid_batches * trajectories ? sol.u[end] : Float32(NaN)
+                    return (sample * observable_units, false)
+                end
+                ensemble_prob = EnsembleProblem(prob; output_func)
+                wp_set = WorkPrecisionSet(
+                    ensemble_prob, [0.01f0], [0.01f0], setups;
+                    expected_value = 1.25f0 * observable_units, trajectories, numruns,
+                    ensemblealg = EnsembleSerial(), timeout, save_everystep = false,
+                )
+                err = only(wp_set[1].errors.weak_final)
+                elapsed = only(wp_set[1].times)
+                @test typeof(err) === typeof(expected_error)
+                if scenario == "success"
+                    @test err == expected_error
+                    @test isfinite(elapsed) && elapsed > 0
+                else
+                    @test isnan(err)
+                    @test isnan(elapsed)
+                end
+                @test calls[] == batches * trajectories
+            end
+        end
     end
 end
