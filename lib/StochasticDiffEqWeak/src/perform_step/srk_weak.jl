@@ -325,7 +325,7 @@ end
         if is_diagonal_noise(integrator.sol.prob)
             @.. uhat = uhat + g1 .* _dW
         else
-            @.. uhat = uhat + g1 * _dW
+            @.. uhat = uhat + tmp1
         end
         @.. tmp = u - uhat
 

@@ -41,6 +41,10 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         include("adaptive/ri3_chi1.jl")
     end
 
+    @time @safetestset "Adaptive RI3 matrix noise" begin
+        include("adaptive/ri3_matrix_noise.jl")
+    end
+
     @time @safetestset "W2Ito1 vector state with scalar WienerProcess" begin
         using StochasticDiffEqWeak, DiffEqNoiseProcess, SciMLBase, Random, Test
 
