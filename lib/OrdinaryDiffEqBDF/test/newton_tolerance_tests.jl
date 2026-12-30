@@ -53,3 +53,12 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.t[end] ≈ Float32(2π * 20.6)
 end
+
+@testset "A fixed-step solve keeps the configured κ" begin
+    decay = ODEProblem((u, p, t) -> -p * u^3, 1.0, (0.0, 0.1), 2.75)
+    sol = solve(decay, ABDF2(); adaptive = false, dt = 0.1, reltol = 1.0f-7, abstol = 1.0f-10)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 0.1
+    # Backward Euler at this step: u + 0.275u^3 = 1.
+    @test abs(sol.u[end] + 0.275 * sol.u[end]^3 - 1) <= 1.0e-9
+end

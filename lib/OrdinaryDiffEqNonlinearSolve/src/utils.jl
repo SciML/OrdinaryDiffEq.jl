@@ -109,6 +109,9 @@ newton_tolerance_exponent(alg) = nothing
 @inline function newton_convergence_tolerance(nlsolver::AbstractNLSolver, integrator)
     κ = nlsolver.κ
     isnewton(nlsolver) || return κ
+    # A fixed-step solve has no error control to mislead and no step-size retry to
+    # recover from an iteration-limit failure, so the tie is adaptive-only (#5450).
+    integrator.opts.adaptive || return κ
     p = newton_tolerance_exponent(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
     p === nothing && return κ
     reltol = integrator.opts.reltol
