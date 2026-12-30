@@ -46,18 +46,6 @@ From MATLAB ODE Suite by Shampine
     end
 end
 
-const Rosenbrock32InterpolationCache = Union{Rosenbrock32ConstantCache, Rosenbrock32Cache}
-
-# The original quadratic ends at the second-order predictor. A quadratic
-# correction reaches the accepted third-order state and preserves the left slope.
-@inline function _rosenbrock32_value(y₀, y₁, k₁, k₂, dt, c₁, c₂, q)
-    return (1 - q) * y₀ + q * y₁ + dt * (c₁ * k₁ + (c₂ - q) * k₂)
-end
-
-@inline function _rosenbrock32_derivative(y₀, y₁, k₁, k₂, dt, c₁, c₂, dq)
-    return c₁ * k₁ + (c₂ - dq) * k₂ + dq * ((y₁ - y₀) / dt)
-end
-
 @def rosenbrock2332pre0 begin
     @rosenbrock2332unpack
     c1 = Θ * (1 - Θ) / (1 - 2d)
@@ -73,9 +61,6 @@ end
         T::Type{Val{0}}, differential_vars
     )
     @rosenbrock2332pre0
-    if cache isa Rosenbrock32InterpolationCache
-        return @inbounds @.. _rosenbrock32_value(y₀, y₁, k[1], k[2], dt, c1, c2, Θ^2)
-    end
     @inbounds y₀ + dt * (c1 * k[1] + c2 * k[2])
 end
 
@@ -85,9 +70,6 @@ end
         idxs::Nothing, T::Type{Val{0}}, differential_vars
     )
     @rosenbrock2332pre0
-    if cache isa Rosenbrock32InterpolationCache
-        return @inbounds @.. _rosenbrock32_value(y₀, y₁, k[1], k[2], dt, c1, c2, Θ^2)
-    end
     @inbounds @.. y₀ + dt * (c1 * k[1] + c2 * k[2])
 end
 
@@ -99,9 +81,6 @@ end
         }, idxs, T::Type{Val{0}}, differential_vars
     )
     @rosenbrock2332pre0
-    if cache isa Rosenbrock32InterpolationCache
-        return @.. _rosenbrock32_value(y₀[idxs], y₁[idxs], k[1][idxs], k[2][idxs], dt, c1, c2, Θ^2)
-    end
     @.. y₀[idxs] + dt * (c1 * k[1][idxs] + c2 * k[2][idxs])
 end
 
@@ -114,10 +93,6 @@ end
         }, idxs::Nothing, T::Type{Val{0}}, differential_vars
     )
     @rosenbrock2332pre0
-    if cache isa Rosenbrock32InterpolationCache
-        @inbounds @.. out = _rosenbrock32_value(y₀, y₁, k[1], k[2], dt, c1, c2, Θ^2)
-        return out
-    end
     @inbounds @.. out = y₀ + dt * (c1 * k[1] + c2 * k[2])
     out
 end
@@ -131,10 +106,6 @@ end
         }, idxs, T::Type{Val{0}}, differential_vars
     )
     @rosenbrock2332pre0
-    if cache isa Rosenbrock32InterpolationCache
-        @views @.. out = _rosenbrock32_value(y₀[idxs], y₁[idxs], k[1][idxs], k[2][idxs], dt, c1, c2, Θ^2)
-        return out
-    end
     @views @.. out = y₀[idxs] + dt * (c1 * k[1][idxs] + c2 * k[2][idxs])
     out
 end
@@ -154,9 +125,6 @@ end
         }, idxs::Nothing, T::Type{Val{1}}, differential_vars
     )
     @rosenbrock2332pre1
-    if cache isa Rosenbrock32InterpolationCache && !iszero(dt)
-        return @.. _rosenbrock32_derivative(y₀, y₁, k[1], k[2], dt, c1diff, c2diff, 2Θ)
-    end
     @.. c1diff * k[1] + c2diff * k[2]
 end
 
@@ -168,9 +136,6 @@ end
         }, idxs, T::Type{Val{1}}, differential_vars
     )
     @rosenbrock2332pre1
-    if cache isa Rosenbrock32InterpolationCache && !iszero(dt)
-        return @.. _rosenbrock32_derivative(y₀[idxs], y₁[idxs], k[1][idxs], k[2][idxs], dt, c1diff, c2diff, 2Θ)
-    end
     @.. c1diff * k[1][idxs] + c2diff * k[2][idxs]
 end
 
@@ -183,10 +148,6 @@ end
         }, idxs::Nothing, T::Type{Val{1}}, differential_vars
     )
     @rosenbrock2332pre1
-    if cache isa Rosenbrock32InterpolationCache && !iszero(dt)
-        @.. out = _rosenbrock32_derivative(y₀, y₁, k[1], k[2], dt, c1diff, c2diff, 2Θ)
-        return out
-    end
     @.. out = c1diff * k[1] + c2diff * k[2]
     out
 end
@@ -200,10 +161,6 @@ end
         }, idxs, T::Type{Val{1}}, differential_vars
     )
     @rosenbrock2332pre1
-    if cache isa Rosenbrock32InterpolationCache && !iszero(dt)
-        @views @.. out = _rosenbrock32_derivative(y₀[idxs], y₁[idxs], k[1][idxs], k[2][idxs], dt, c1diff, c2diff, 2Θ)
-        return out
-    end
     @views @.. out = c1diff * k[1][idxs] + c2diff * k[2][idxs]
     out
 end

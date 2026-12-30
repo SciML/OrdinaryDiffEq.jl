@@ -1,3 +1,7 @@
+@inline function _rosenbrock32_rebuilt_rate(uprev, u, dt, rate)
+    return iszero(dt) || muladd(dt, rate, uprev) == u ? rate : (u - uprev) / dt
+end
+
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{
@@ -8,6 +12,12 @@ function _ode_addsteps!(
         force_calc_end = false
     )
     if length(k) < 2 || always_calc_begin
+        if cache isa Rosenbrock32ConstantCache && iszero(dt)
+            rate = f(uprev, p, t)
+            copyat_or_push!(k, 1, rate)
+            copyat_or_push!(k, 2, rate)
+            return nothing
+        end
         (; tf, uf, d) = cache
         dtγ = dt * d
         neginvdtγ = -inv(dtγ)
@@ -44,8 +54,29 @@ function _ode_addsteps!(
             k₂ = _restructure_state(uprev, W \ _vec(f₁ - mass_matrix * k₁))
         end
         k₂ = @.. k₂ * neginvdtγ + k₁
+        if cache isa Rosenbrock32ConstantCache
+            rate = @.. _rosenbrock32_rebuilt_rate(uprev, u, dt, k₂)
+            k₁ = @.. k₁ + 2d * (rate - k₂)
+            k₂ = rate
+        end
         copyat_or_push!(k, 1, k₁)
         copyat_or_push!(k, 2, k₂)
+    end
+    return nothing
+end
+
+function _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache::Rosenbrock32Cache,
+        always_calc_begin = false, allow_calc_end = true, force_calc_end = false
+    )
+    if length(k) < 2 || always_calc_begin
+        (; du1, du2, tab) = cache
+        f(du1, uprev, p, t)
+        f(du2, u, p, t + dt)
+        @.. du1 = du1 + 2 * tab.d * (_rosenbrock32_rebuilt_rate(uprev, u, dt, du2) - du2)
+        @.. du2 = _rosenbrock32_rebuilt_rate(uprev, u, dt, du2)
+        copyat_or_push!(k, 1, du1)
+        copyat_or_push!(k, 2, du2)
     end
     return nothing
 end

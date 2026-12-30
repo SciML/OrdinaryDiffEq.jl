@@ -127,5 +127,42 @@ end
         @test vals ≈ fd rtol = 1.0e-9
         @test only(subset) ≈ fd[2] rtol = 1.0e-9
         @test s(slope_t) ≈ exp(-slope_t) .* u0 rtol = 1.5e-2
+        @test s(slope_t, Val{1}) ≈ -exp(-slope_t) .* u0 rtol = 1.0e-2
+    end
+end
+
+@testset "Rosenbrock32 dense slopes below state spacing" begin
+    unit_rate(u, p, t) = one.(u)
+    unit_rate!(du, u, p, t) = (fill!(du, one(eltype(du))); nothing)
+    for f in (unit_rate, unit_rate!), (u0, dt) in ((Float32[1, 2], 1.0f-8), ([1.0e8, 2.0e8], 1.0e-9))
+        prob = ODEProblem(f, u0, (zero(dt), dt))
+        sol = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [zero(dt), dt]
+        @test sol.u[end] == u0
+
+        midpoint = dt / 2
+        slopes = similar(u0)
+        subset = similar(u0, 1)
+        sol(slopes, midpoint, Val{1})
+        sol(subset, midpoint, Val{1}; idxs = [2])
+        @test all(isone, sol(midpoint, Val{1}))
+        @test isone(sol(midpoint, Val{1}; idxs = 1))
+        @test all(isone, slopes)
+        @test isone(only(subset))
+
+        callback = ContinuousCallback(
+            (u, t, integrator) -> integrator(t, Val{1}; idxs = 1) - one(dt) / 2,
+            terminate!
+        )
+        triggered = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback)
+        @test triggered.retcode == SciMLBase.ReturnCode.Success
+        @test triggered.t[end] == dt
+
+        stop = ContinuousCallback((u, t, integrator) -> t - midpoint, terminate!)
+        truncated = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback = stop)
+        @test truncated.retcode == SciMLBase.ReturnCode.Terminated
+        @test truncated.t[end] == midpoint
+        @test all(isone, truncated(truncated.t[end] / 2, Val{1}))
     end
 end

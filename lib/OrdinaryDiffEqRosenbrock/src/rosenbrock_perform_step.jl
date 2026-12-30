@@ -209,6 +209,8 @@ end
     return _publish_rosenbrock_interpolation!(integrator, cache)
 end
 
+@inline _rosenbrock32_rate_correction(k₁, k₂, k₃) = ((k₁ - k₂) + (k₃ - k₂)) / 6
+
 @muladd function perform_step!(integrator, cache::Rosenbrock32Cache, repeat_step = false)
     (; t, dt, uprev, u, f, p, opts) = integrator
     (; k₁, k₂, k₃, du1, du2, f₁, fsalfirst, fsallast, dT, J, W, tmp, uf, tf, linsolve_tmp, jac_config, atmp, weight) = cache
@@ -306,7 +308,12 @@ end
             OrdinaryDiffEqCore.set_EEst!(integrator, OrdinaryDiffEqCore.get_EEst(integrator) + (integrator.opts.internalnorm(atmp, t)))
         end
     end
-    return _publish_rosenbrock_interpolation!(integrator, cache)
+    # The dense weights satisfy 2d*c₁ + c₂ = Θ².
+    @.. cache.dense₁ = k₁ + 2d * _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    @.. cache.dense₂ = k₂ + _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    integrator.k[1] = cache.dense₁
+    integrator.k[2] = cache.dense₂
+    return nothing
 end
 
 @muladd function perform_step!(
@@ -497,8 +504,8 @@ end
         end
     end
 
-    integrator.k[1] = k₁
-    integrator.k[2] = k₂
+    integrator.k[1] = @.. k₁ + 2d * _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    integrator.k[2] = @.. k₂ + _rosenbrock32_rate_correction(k₁, k₂, k₃)
     integrator.u = u
     return nothing
 end
