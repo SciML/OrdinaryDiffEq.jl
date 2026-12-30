@@ -471,6 +471,45 @@ end
 # arithmetic that produced them.
 @inline roundoff_level(::Type{T}) where {T} = 8 * eps(real(one(T)))
 
+stage_at_roundoff(nlsolver, integrator) = false
+
+function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, IIP}, integrator) where {IIP}
+    (; z, ztmp, tmp, α, γ, method, cache) = nlsolver
+    method === COEFFICIENT_MULTISTEP || return false
+    f = nlsolve_f(integrator)
+    f isa DAEFunction && return false
+    M = f.mass_matrix
+    M isa LinearAlgebra.Diagonal{<:Real, <:Vector} && any(iszero, M.diag) || return false
+    J = cache.J
+    z isa Vector{<:AbstractFloat} && J isa Matrix{<:AbstractFloat} || return false
+
+    ϵ = roundoff_level(eltype(z))
+    all(i -> abs(ztmp[i] - z[i]) <= ϵ * abs(z[i]), eachindex(z)) || return false
+
+    (; p, dt) = integrator
+    (; tstep, invγdt) = cache
+    if IIP
+        # Both exits from the divergence check keep z and discard ztmp.
+        residual, _ = _compute_rhs!(tmp, ztmp, cache.ustep, γ, α, tstep, cache.k, invγdt, method, p, dt, f, z)
+    else
+        residual, _ = _compute_rhs(tmp, γ, α, tstep, invγdt, method, p, dt, f, z)
+    end
+    if SciMLBase.has_stats(integrator)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
+
+    # Scale each residual by cancellation in the stage equation and by the
+    # sensitivity of the RHS to rounding each state component.
+    for i in eachindex(z)
+        bound = ϵ * abs(tmp[i]) + (ϵ * abs(α * invγdt)) * abs(M.diag[i] * z[i])
+        for j in eachindex(z)
+            bound += abs(J[i, j]) * (ϵ * abs(z[j]))
+        end
+        isfinite(bound) && abs(residual[i]) <= bound || return false
+    end
+    return true
+end
+
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 

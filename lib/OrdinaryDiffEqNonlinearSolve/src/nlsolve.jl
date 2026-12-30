@@ -233,10 +233,7 @@ function nlsolve!(
 
             # divergence
             if check_div′ && θ > 2
-                # The error of an iterate whose corrections grow by θ is about
-                # `ndz / (θ - 1) < ndz`, so below κ it is already converged and the
-                # growth is round-off noise that a smaller `dt` would not remove.
-                if ndz <= κ
+                if ndz <= κ && stage_at_roundoff(nlsolver, integrator)
                     @SciMLMessage(
                         lazy"Newton iteration converged at floating point limit: θ = $(θ), ndz = $(ndz)",
                         integrator.opts.verbose, :convergence_limit
