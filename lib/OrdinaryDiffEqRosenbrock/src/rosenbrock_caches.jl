@@ -134,17 +134,17 @@ function full_cache(c::RosenbrockCache)
     ]
 end
 
-struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
+mutable struct RosenbrockCombinedConstantCache{TF, UF, Tab, JType, WType, F, AD, JRType} <:
     RosenbrockConstantCache
-    tf::TF
-    uf::UF
-    tab::Tab
-    J::JType
-    W::WType
-    linsolve::F
-    autodiff::AD
-    interp_order::Int
-    jac_reuse::JRType
+    const tf::TF
+    const uf::UF
+    const tab::Tab
+    const J::JType
+    const W::WType
+    const linsolve::F
+    const autodiff::AD
+    const interp_order::Int
+    const jac_reuse::JRType
 end
 
 @cache mutable struct Rosenbrock23Cache{

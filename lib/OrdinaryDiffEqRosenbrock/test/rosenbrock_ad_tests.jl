@@ -150,3 +150,27 @@ end
         @test ForwardDiff.derivative(q -> equilibrium_at_stop(q, dt), 1.0f0) == 1.0f0
     end
 end
+
+if isempty(VERSION.prerelease)
+    using Enzyme: Active, Duplicated, Reverse, autodiff, make_zero, set_runtime_activity
+
+    @testset "Enzyme reverse through a copied Rodas5 solution" begin
+        rhs(u, p, t) = -p[1] .* u
+        tgrad(u, p, t) = zero(u)
+        p = Float32[0.7]
+        ts = range(0.0f0, 1.5f0; length = 30)
+        prob = ODEProblem(ODEFunction{false}(rhs; tgrad), [2.0, 0.0], (first(ts), last(ts)), p)
+        sol = solve(prob, Rodas5(); saveat = ts, reltol = 1.0e-7, abstol = 1.0e-9)
+        @test successful_retcode(sol)
+
+        # Exercise a reverse rule returning the whole solution, including its
+        # interpolation cache, without an adjoint-solver test dependency.
+        loss(s) = sum(abs2, Array(deepcopy(s)))
+        dsol = make_zero(sol)
+        autodiff(set_runtime_activity(Reverse), loss, Active, Duplicated(sol, dsol))
+
+        # d(loss) / d(u(t)) = 2u(t) for u(t) = [2exp(-p*t), 0].
+        @test first.(dsol.u) ≈ [4 * exp(-only(p) * Float64(t)) for t in ts] rtol = 1.0e-6
+        @test all(iszero ∘ last, dsol.u)
+    end
+end
