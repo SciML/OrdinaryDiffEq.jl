@@ -29,6 +29,26 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test successful_retcode(sol)
     end
 
+    @time @safetestset "Adaptive split-step with matrix-free linsolve (OrdinaryDiffEq.jl#5464)" begin
+        using StochasticDiffEqImplicit
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using LinearSolve: KrylovJL_GMRES
+        using ADTypes: AutoForwardDiff, AutoFiniteDiff
+        using Test
+
+        f(du, u, p, t) = (du .= -u; nothing)
+        g(du, u, p, t) = (du .= 0; nothing)
+        prob = SDEProblem(f, g, ones(2), (0.0, 1.0))
+
+        for Alg in (ISSEM, ISSEulerHeun), autodiff in (AutoForwardDiff(), AutoFiniteDiff())
+            dense = solve(prob, Alg(; autodiff))
+            krylov = solve(prob, Alg(; autodiff, linsolve = KrylovJL_GMRES()))
+            @test successful_retcode(dense)
+            @test successful_retcode(krylov)
+            @test krylov.u[end] ≈ dense.u[end] rtol = 1.0e-2
+        end
+    end
+
     @time @safetestset "Non-diagonal noise, out-of-place, fixed step (OrdinaryDiffEq.jl#3172)" begin
         using StochasticDiffEqImplicit
         using SciMLBase: SDEProblem, solve, successful_retcode
@@ -103,6 +123,41 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
             @test sol.t[end] == dt
             @test sol.u[end] ≈ [4 / 9, -1 / 3, 10 / 9] rtol = 1.0e-14
         end
+    end
+
+    @time @safetestset "Split SDE error estimate includes f2 (#5465)" begin
+        using ADTypes: AutoFiniteDiff
+        using LinearSolve: KrylovJL_GMRES
+        using SciMLBase: SplitSDEFunction, SplitSDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        f1(u, p, t) = [100 * (1 - u[1]), 0.0]
+        f2(u, p, t) = [0.0, -5 * u[2]]
+        g(u, p, t) = zero(u)
+        jac(u, p, t) = [-100.0 0.0; 0.0 0.0]
+        f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+        f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+        g!(du, u, p, t) = (du .= 0; nothing)
+        jac!(J, u, p, t) = (J .= jac(u, p, t); nothing)
+        jvp!(Jv, v, u, p, t) = (Jv[1] = -100 * v[1]; Jv[2] = 0; nothing)
+
+        function check(f, alg)
+            prob = SplitSDEProblem(f, ones(2), (0.0, 0.1))
+            sol = solve(prob, alg; dt = 0.1, abstol = 1.0e-6, reltol = 1.0e-3)
+            @test successful_retcode(sol)
+            @test sol.u[end][2] ≈ exp(-0.5) rtol = 0.02
+        end
+
+        oop = SplitSDEFunction{false}(f1, f2, g; jac)
+        iip = SplitSDEFunction{true}(f1!, f2!, g!; jac = jac!)
+        for Alg in (ISSEM, ISSEulerHeun, ImplicitEM, ImplicitRKMil)
+            check(oop, Alg())
+            check(iip, Alg(autodiff = AutoFiniteDiff()))
+        end
+
+        matfree = SplitSDEFunction{true}(f1!, f2!, g!; jvp = jvp!)
+        check(matfree, ImplicitEM(linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff()))
     end
 end
 
