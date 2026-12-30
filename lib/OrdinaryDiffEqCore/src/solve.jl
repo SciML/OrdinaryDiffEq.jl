@@ -1587,16 +1587,18 @@ function initialize_callbacks!(integrator, initialize_save = true; reinit_dae = 
 
     integrator.callback_initialization_count = 0
     integrator.callback_finalization_started = false
-    derivative_discontinuity = initialize_callbacks_tracked!(
-        integrator, u, t, false, callbacks.continuous_callbacks, reinit_dae
+    last_modified = initialize_callbacks_tracked!(
+        integrator, u, t, 0, callbacks.continuous_callbacks, reinit_dae
     )
-    derivative_discontinuity = initialize_callbacks_tracked!(
-        integrator, u, t, derivative_discontinuity, callbacks.discrete_callbacks, reinit_dae
+    last_modified = initialize_callbacks_tracked!(
+        integrator, u, t, last_modified, callbacks.discrete_callbacks, reinit_dae
     )
 
-    # if the user modifies u, we need to fix previous values before initializing
-    # FSAL in order for the starting derivatives to be correct
-    if derivative_discontinuity
+    # Commit the post-callback state and derivative before initializing the stepper.
+    if last_modified != 0
+        if reinit_dae
+            initialize_dae_after_startup_callbacks!(integrator, callbacks, last_modified)
+        end
         copy_to_uprev!(integrator)
 
         if alg_extrapolates(integrator.alg)
@@ -1712,35 +1714,52 @@ function save_initial_discretes!(integrator, initialize_save)
     return SciMLBase.save_discretes_if_enabled!(integrator, integrator.opts.callback; skip_duplicates = true)
 end
 
-function initialize_callback_tracked!(integrator, callback, u, t, reinit_dae)
+function initialize_dae_after_startup_callbacks!(integrator, callbacks, last_modified)
+    # Startup hooks may construct a consistent state together. The last hook
+    # that reported a discontinuity selects the initializer for the final state.
+    ncontinuous = length(callbacks.continuous_callbacks)
+    if last_modified <= ncontinuous
+        group = callbacks.continuous_callbacks
+    else
+        group = callbacks.discrete_callbacks
+        last_modified -= ncontinuous
+    end
+    callback = group[firstindex(group) + last_modified - 1]
+    initializealg = callback isa ClockCallback ? callback.initializealg : nothing
+
+    # Collocation initialization can use uprev as the starting state.
+    copy_to_uprev!(integrator)
+    SciMLBase.initialize_dae!(integrator, something(initializealg, integrator.initializealg))
+    return nothing
+end
+
+function initialize_callback_tracked!(integrator, callback, u, t, last_modified, reinit_dae)
     # Arm cleanup before entry: an initializer can acquire a resource and then throw.
     integrator.callback_initialization_count += 1
     callback.initialize(callback, reinit_dae ? integrator.u : u, t, integrator)
     modified = integrator.derivative_discontinuity
-    if reinit_dae && modified
-        # At startup the post-affect state is the starting point for consistency
-        # initialization. Project it before the next callback and the startup save.
-        copy_to_uprev!(integrator)
-        initializealg = callback isa ClockCallback ? callback.initializealg : nothing
-        SciMLBase.initialize_dae!(integrator, something(initializealg, integrator.initializealg))
-        # A subsequent initializer must signal its own discontinuity.
-        integrator.derivative_discontinuity = false
-    end
-    return modified
+    # Each DAE startup hook reports its own change. Keep the last reported index
+    # across both callback groups, independent of subsequent no-op hooks.
+    reinit_dae && (integrator.derivative_discontinuity = false)
+    return modified ? Int(integrator.callback_initialization_count) : last_modified
 end
 
-function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::Tuple, reinit_dae)
-    changed = initialize_callback_tracked!(integrator, first(callbacks), u, t, reinit_dae)
+function initialize_callbacks_tracked!(integrator, u, t, last_modified, callbacks::Tuple, reinit_dae)
+    last_modified = initialize_callback_tracked!(
+        integrator, first(callbacks), u, t, last_modified, reinit_dae
+    )
     return initialize_callbacks_tracked!(
-        integrator, u, t, modified || changed, Base.tail(callbacks), reinit_dae
+        integrator, u, t, last_modified, Base.tail(callbacks), reinit_dae
     )
 end
 
-initialize_callbacks_tracked!(integrator, u, t, modified, ::Tuple{}, reinit_dae) = modified
+initialize_callbacks_tracked!(integrator, u, t, last_modified, ::Tuple{}, reinit_dae) = last_modified
 
-function initialize_callbacks_tracked!(integrator, u, t, modified, callbacks::AbstractVector, reinit_dae)
+function initialize_callbacks_tracked!(integrator, u, t, last_modified, callbacks::AbstractVector, reinit_dae)
     for callback in callbacks
-        modified |= initialize_callback_tracked!(integrator, callback, u, t, reinit_dae)
+        last_modified = initialize_callback_tracked!(
+            integrator, callback, u, t, last_modified, reinit_dae
+        )
     end
-    return modified
+    return last_modified
 end
