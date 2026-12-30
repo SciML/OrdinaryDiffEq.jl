@@ -186,8 +186,9 @@ end
 
 has_deferred_hermite(cache) = deferred_hermite_buffer(cache) !== missing
 uses_deferred_hermite(integrator) = false
+# Initialization callbacks can save before the active cache and its stages exist.
 uses_deferred_hermite(integrator::ODEIntegrator) =
-    with_interpolation_cache(has_deferred_hermite, integrator.cache)
+    integrator.kshortsize == 2 && with_interpolation_cache(has_deferred_hermite, integrator.cache)
 
 """
     ode_addsteps!(integrator, f = integrator.f, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
