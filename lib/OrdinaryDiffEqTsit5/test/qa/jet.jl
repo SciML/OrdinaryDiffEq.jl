@@ -1,7 +1,7 @@
 import OrdinaryDiffEqTsit5
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqCore
-using OrdinaryDiffEqCore: DiffEqBase
+using DiffEqBase
 using SciMLBase
 using JET
 using Test
