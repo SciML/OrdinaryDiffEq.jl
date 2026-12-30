@@ -260,11 +260,15 @@ mutable struct ConditionMemo{I, C, T, G, D}
     t::T
     condition::G
     derivative::D
-end
 
-function ConditionMemo(integrator, callback, t)
-    condition, derivative = get_condition_and_derivative(integrator, callback, t)
-    return ConditionMemo(integrator, callback, t, condition, derivative)
+    # The value types are the inferred ones, since a condition can return a plain number at
+    # some times and a dual number at others.
+    function ConditionMemo(integrator::I, callback::C, t::T) where {I, C, T}
+        G = Base.promote_op(first ∘ get_condition_and_derivative, I, C, T)
+        D = Base.promote_op(last ∘ get_condition_and_derivative, I, C, T)
+        condition, derivative = get_condition_and_derivative(integrator, callback, t)
+        return new{I, C, T, G, D}(integrator, callback, t, condition, derivative)
+    end
 end
 
 function update!(memo::ConditionMemo, t)

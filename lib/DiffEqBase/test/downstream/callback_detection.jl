@@ -206,3 +206,35 @@ end
         @test ForwardDiff.derivative(event_time, p) ≈ -log(2) / p^2 rtol = 1.0e-8
     end
 end
+
+@testset "Condition that depends on the parameter only after some time" begin
+    # Up to t = 1/4 the condition is a plain number, also with a dual parameter. Then it
+    # crosses zero at t = 1/4 + sqrt(p).
+    condition(u, t, integrator) = t < 0.25 ? -1.0 : (t - 0.25)^2 / integrator.p - 1
+    derivative(u, t, integrator) = t < 0.25 ? 0.0 : 2 * (t - 0.25) / integrator.p
+    decay!(du, u, p, t) = (du[1] = -p * u[1]; nothing)
+    @testset for specialize in (SciMLBase.AutoSpecialize, SciMLBase.FullSpecialize),
+            c in (condition, ConditionWithDerivative(condition, derivative))
+
+        callback = ContinuousCallback(c, terminate!; interp_points = 0)
+        function event_time(p)
+            prob = ODEProblem{true, specialize}(decay!, [one(p)], (0.0, 2.0), p)
+            return solve(prob, Tsit5(); callback, adaptive = false, dt = 2.0).t[end]
+        end
+        @test event_time(0.7) ≈ 0.25 + sqrt(0.7)
+        @test ForwardDiff.derivative(event_time, 0.7) ≈ 1 / (2 * sqrt(0.7))
+    end
+end
+
+@testset "New event time when the parameter of a callback changes" begin
+    # u = t reaches the level at t = level.
+    level = Ref(0.0)
+    condition(u, t, integrator) = u - level[]
+    derivative(u, t, integrator) = 1.0
+    callback = ContinuousCallback(ConditionWithDerivative(condition, derivative), terminate!)
+    prob = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 2.0))
+    for l in (0.5, 1.5, 0.5)
+        level[] = l
+        @test solve(prob, Tsit5(); callback).t[end] ≈ l
+    end
+end
