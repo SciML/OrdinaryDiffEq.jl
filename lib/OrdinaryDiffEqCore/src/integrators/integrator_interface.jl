@@ -1144,7 +1144,7 @@ function SciMLBase.reinit!(
     integrator.callback_finalization_started = false
     erase_sol || record_discrete_state!(integrator, nothing)
     if reinit_callbacks
-        initialize_callbacks!(integrator, initialize_save)
+        initialize_callbacks!(integrator, initialize_save; reinit_dae = reinit_dae && integrator.isdae)
     elseif discretes !== nothing
         save_initial_discretes!(integrator, initialize_save)
     end
