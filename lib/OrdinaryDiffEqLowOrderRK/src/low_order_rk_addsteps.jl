@@ -671,3 +671,53 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
   nothing
 end
 =#
+
+
+const DeferredHermiteConstantCache = Union{
+    PSRK4p7q6ConstantCache, PSRK3p6q5ConstantCache, PSRK3p5q4ConstantCache,
+    Alshina3ConstantCache, Alshina6ConstantCache,
+}
+const DeferredHermiteMutableCache = Union{
+    PSRK4p7q6Cache, PSRK3p6q5Cache, PSRK3p5q4Cache, Alshina3Cache, Alshina6Cache,
+}
+
+OrdinaryDiffEqCore.deferred_hermite_buffer(::DeferredHermiteConstantCache) = nothing
+OrdinaryDiffEqCore.deferred_hermite_buffer(cache::DeferredHermiteMutableCache) = cache.k2
+
+function initialize!(integrator, ::DeferredHermiteConstantCache)
+    integrator.kshortsize = 2
+    resize!(integrator.k, 2)
+    integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
+    integrator.fsallast = zero(integrator.fsalfirst)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
+    return nothing
+end
+
+function initialize!(integrator, cache::DeferredHermiteMutableCache)
+    integrator.kshortsize = 2
+    resize!(integrator.k, 2)
+    integrator.k[1] = cache.k1
+    integrator.k[2] = cache.k2
+    integrator.fsalfirst, integrator.fsallast = get_fsalfirstlast(cache, integrator.u)
+    if cache isa Alshina3Cache
+        integrator.f(cache.k1, integrator.uprev, integrator.p, integrator.t)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    end
+    return nothing
+end
+
+@inline function record_hermite_stages!(integrator::OrdinaryDiffEqCore.ODEIntegrator, k1, k2)
+    k = integrator.k
+    length(k) == 2 && pop!(k)
+    k[1] = k1
+    return nothing
+end
+
+# Delay history reads the stage array directly, including during trial steps.
+@inline function record_hermite_stages!(integrator, k1, k2)
+    integrator.k[1] = k1
+    integrator.k[2] = k2
+    return nothing
+end
