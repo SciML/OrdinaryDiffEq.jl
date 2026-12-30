@@ -84,7 +84,8 @@ Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not 
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
 as `M` or `atol`, are passed through and can return a wrong `Success`, as `atol` also does on
 the ODE Krylov path. With `ldiv = false` Krylov.jl multiplies by the preconditioners, so a
-`precs` you supply has to return their inverses.
+`precs` you supply has to return their inverses, and `warm_start` should be left unset:
+LinearSolve's warm start applies the left preconditioner with `ldiv!`.
 
 ## Optional FBDF time filtering
 
