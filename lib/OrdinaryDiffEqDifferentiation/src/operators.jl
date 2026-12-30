@@ -356,8 +356,11 @@ function check_dae_linsolve(linsolve)
     supported = if linsolve isa LinearSolve.KrylovJL
         nameof(linsolve.KrylovAlg) in (:gmres!, :fgmres!, :bicgstab!, :cg!, :minres!)
     elseif linsolve isa LinearSolve.IterativeSolversJL
+        # Its default `precs` is the identity, which leaves the rows unscaled. IDRS is not
+        # listed, as it needs `W * x`.
         nameof(linsolve.generate_iterator) in
-            (:gmres_iterable!, :bicgstabl_iterator!, :cg_iterator!, :idrs_iterable!)
+            (:gmres_iterable!, :bicgstabl_iterator!, :cg_iterator!) &&
+            linsolve.precs !== LinearSolve.IterativeSolversJL().precs
     elseif linsolve isa LinearSolve.ConjugateGradientsJL
         # It refuses a right preconditioner, which the default `precs` returns.
         linsolve.precs !== nothing
@@ -372,7 +375,8 @@ function check_dae_linsolve(linsolve)
             "$name is not supported for a matrix-free DAE Newton solve, which has no " *
                 "adjoint products and relies on a row-scaling preconditioner. Use " *
                 "`KrylovJL_GMRES()`, `KrylovJL_FGMRES()` or `KrylovJL_BICGSTAB()`, or a " *
-                "factorization `linsolve` such as the default."
+                "factorization `linsolve` such as the default. An IterativeSolvers.jl " *
+                "GMRES, BiCGSTAB(l) or CG also works with a `precs` that scales the rows of `F`."
         )
     )
 end

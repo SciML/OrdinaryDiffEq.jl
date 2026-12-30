@@ -61,7 +61,7 @@ cannot differentiate complex numbers); use the assembled matrix with
 that need products with the adjoint of the matrix, such as `KrylovJL_LSMR` and
 `KrylovJL_CRAIGMR`, or that LinearSolve hands no left preconditioner, such as
 `KrylovJL_MINARES`, `SimpleGMRES`, KrylovKit.jl and `IterativeSolversJL_MINRES`, throw an
-`ArgumentError`.
+`ArgumentError`, as does `IterativeSolversJL_IDRS`.
 
 Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
 on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
@@ -83,8 +83,9 @@ and can break down on Robertson's DAE, throwing during its iteration.
     A Krylov solve measures its residual in one norm, which sees the rows of `F` only at the
     scale of the largest. A `precs` you supply has to scale the rows itself: with
     `precs = Returns((I, I))`, rows of `F` many orders of magnitude below the others are not
-    resolved and the solve can return `Success` with a wrong algebraic variable. The same
-    holds for the IterativeSolvers.jl backends, whose default `precs` is the identity.
+    resolved and the solve can return `Success` with a wrong algebraic variable. The default
+    `precs` of the IterativeSolvers.jl backends is the identity, so those solvers throw an
+    `ArgumentError` unless you pass `precs`.
 
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such

@@ -133,6 +133,27 @@ end
     end
 end
 
+# The default `precs` of IterativeSolvers.jl is the identity, with which GMRES, CG and
+# BiCGSTAB(l) returned `Success` with wrong values here. IDRS needs `W * x`.
+@testset "IterativeSolvers solvers without precs on the matrix-free DAE path" begin
+    F! = (r, du, u, p, t) -> (r[1] = 1.0e30 * (u[1] - 1.0e-14 * t); r[2] = u[2] - t; nothing)
+    prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 1.0); differential_vars = [false, false])
+    opts = (; dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit())
+    for linsolve in (
+                IterativeSolversJL_GMRES(), IterativeSolversJL_CG(), IterativeSolversJL_BICGSTAB(),
+                IterativeSolversJL_IDRS(), IterativeSolversJL_IDRS(; precs = nothing),
+            ), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+
+        @test_throws "KrylovJL_GMRES()" init(prob, alg(; linsolve); opts...)
+    end
+    for precs in (nothing, Returns((Diagonal([1.0e30, 1.0]), I)))
+        sol = solve(prob, DImplicitEuler(; linsolve = IterativeSolversJL_GMRES(; precs)); opts...)
+        @test successful_retcode(sol)
+        @test sol.u[end][1] ≈ 1.0e-14 rtol = 1.0e-6
+        @test sol.u[end][2] ≈ 1 rtol = 1.0e-6
+    end
+end
+
 # `concrete_jac = true` and an out-of-place `DAEProblem` once reached the ODE operator form
 # `M/(γΔt) - J` and threw a `FieldError` for the missing `mass_matrix`. A factorization takes
 # the assembled DAE Newton matrix; a Krylov solve is matrix-free and in place only.
@@ -344,7 +365,8 @@ LinearAlgebra.ldiv!(P::TwoArgLdiv, x::AbstractVector) = (x ./= P.d; x)
     exact = exp(-0.2 * Matrix(coupling)) * u0
     twoarg = Returns((TwoArgLdiv(fill(2.0, 20)), I))
     linsolves = (
-        IterativeSolversJL_BICGSTAB(), IterativeSolversJL_BICGSTAB(; precs = twoarg),
+        IterativeSolversJL_BICGSTAB(; precs = nothing),
+        IterativeSolversJL_BICGSTAB(; precs = twoarg),
         IterativeSolversJL_GMRES(; precs = twoarg),
     )
     for linsolve in linsolves, seed in 1:12
