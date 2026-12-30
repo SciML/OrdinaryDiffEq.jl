@@ -29,6 +29,26 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test successful_retcode(sol)
     end
 
+    @time @safetestset "Adaptive split-step with matrix-free linsolve (OrdinaryDiffEq.jl#5464)" begin
+        using StochasticDiffEqImplicit
+        using SciMLBase: SDEProblem, solve, successful_retcode
+        using LinearSolve: KrylovJL_GMRES
+        using ADTypes: AutoForwardDiff, AutoFiniteDiff
+        using Test
+
+        f(du, u, p, t) = (du .= -u; nothing)
+        g(du, u, p, t) = (du .= 0; nothing)
+        prob = SDEProblem(f, g, ones(2), (0.0, 1.0))
+
+        for Alg in (ISSEM, ISSEulerHeun), autodiff in (AutoForwardDiff(), AutoFiniteDiff())
+            dense = solve(prob, Alg(; autodiff))
+            krylov = solve(prob, Alg(; autodiff, linsolve = KrylovJL_GMRES()))
+            @test successful_retcode(dense)
+            @test successful_retcode(krylov)
+            @test krylov.u[end] ≈ dense.u[end] rtol = 1.0e-2
+        end
+    end
+
     @time @safetestset "Non-diagonal noise, out-of-place, fixed step (OrdinaryDiffEq.jl#3172)" begin
         using StochasticDiffEqImplicit
         using SciMLBase: SDEProblem, solve, successful_retcode
@@ -85,6 +105,55 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test sol.u[end] ≈ expected rtol = 1.0e-14
     end
 
+    @time @safetestset "SKenCarp on split SDEs (OrdinaryDiffEq.jl#5455)" begin
+        using ADTypes: AutoFiniteDiff
+        using SciMLBase: SplitSDEProblem, SplitSDEFunction, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        # Zero noise, so the split drift u' = -u - 2u is the ODE u' = -3u and the exact
+        # solution at t = 1 is exp(-3). SKenCarp takes f1 implicitly and adds f2 through
+        # its explicit stages; before `issplit(::SKenCarp)` the nonlinear solver was
+        # handed the whole SplitSDEFunction, so f2 was counted twice and the step was
+        # inconsistent -- the answer was wrong by a factor of five and refining dt did
+        # not move it toward the exact value.
+        f1_oop(u, p, t) = -u
+        f2_oop(u, p, t) = -2 .* u
+        g_oop(u, p, t) = zero(u)
+        f1_iip(du, u, p, t) = (du .= -u; nothing)
+        f2_iip(du, u, p, t) = (du .= -2 .* u; nothing)
+        g_iip(du, u, p, t) = (du .= zero(eltype(u)); nothing)
+
+        u0 = [1.0]
+        tspan = (0.0, 1.0)
+        exact = exp(-3)
+
+        prob_oop = SplitSDEProblem(
+            SplitSDEFunction{false}(f1_oop, f2_oop, g_oop), u0, tspan
+        )
+        prob_iip = SplitSDEProblem(
+            SplitSDEFunction{true}(f1_iip, f2_iip, g_iip), u0, tspan
+        )
+
+        errs = map((0.01, 0.001)) do dt
+            sol = solve(prob_oop, SKenCarp(); dt, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exact rtol = 1.0e-4
+            return abs(sol.u[end][1] - exact)
+        end
+        # The deterministic part is third order, so refining dt has to pay off.
+        @test errs[2] < errs[1] / 100
+
+        # In place, with the default autodiff and with finite differences. The default
+        # used to fail outright: ForwardDiff duals cannot be written into the
+        # SplitSDEFunction cache, so the Jacobian of f1 + f2 could not be built.
+        for alg in (SKenCarp(), SKenCarp(autodiff = AutoFiniteDiff()))
+            sol = solve(prob_iip, alg; dt = 0.001, adaptive = false)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exact rtol = 1.0e-6
+        end
+    end
+
     @time @safetestset "Vector diffusion with a single Wiener driver" begin
         using DiffEqNoiseProcess: NoiseGrid
         using SciMLBase: SDEProblem, solve, successful_retcode
@@ -127,6 +196,41 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         end
         # The problem's own function is left as the user built it.
         @test prob.f._func_cache === problem_cache
+    end
+
+    @time @safetestset "Split SDE error estimate includes f2 (#5465)" begin
+        using ADTypes: AutoFiniteDiff
+        using LinearSolve: KrylovJL_GMRES
+        using SciMLBase: SplitSDEFunction, SplitSDEProblem, solve, successful_retcode
+        using StochasticDiffEqImplicit
+        using Test
+
+        f1(u, p, t) = [100 * (1 - u[1]), 0.0]
+        f2(u, p, t) = [0.0, -5 * u[2]]
+        g(u, p, t) = zero(u)
+        jac(u, p, t) = [-100.0 0.0; 0.0 0.0]
+        f1!(du, u, p, t) = (du .= f1(u, p, t); nothing)
+        f2!(du, u, p, t) = (du .= f2(u, p, t); nothing)
+        g!(du, u, p, t) = (du .= 0; nothing)
+        jac!(J, u, p, t) = (J .= jac(u, p, t); nothing)
+        jvp!(Jv, v, u, p, t) = (Jv[1] = -100 * v[1]; Jv[2] = 0; nothing)
+
+        function check(f, alg)
+            prob = SplitSDEProblem(f, ones(2), (0.0, 0.1))
+            sol = solve(prob, alg; dt = 0.1, abstol = 1.0e-6, reltol = 1.0e-3)
+            @test successful_retcode(sol)
+            @test sol.u[end][2] ≈ exp(-0.5) rtol = 0.02
+        end
+
+        oop = SplitSDEFunction{false}(f1, f2, g; jac)
+        iip = SplitSDEFunction{true}(f1!, f2!, g!; jac = jac!)
+        for Alg in (ISSEM, ISSEulerHeun, ImplicitEM, ImplicitRKMil)
+            check(oop, Alg())
+            check(iip, Alg(autodiff = AutoFiniteDiff()))
+        end
+
+        matfree = SplitSDEFunction{true}(f1!, f2!, g!; jvp = jvp!)
+        check(matfree, ImplicitEM(linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff()))
     end
 end
 
