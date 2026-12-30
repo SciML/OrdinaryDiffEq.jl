@@ -29,13 +29,6 @@ end
     constantcache::C
 end
 
-function SciMLBase.interp_summary(
-        ::Type{<:Union{ROCK2ConstantCache, ROCK2Cache}}, dense::Bool
-    )
-    return dense ? "Hermite with finishing-stage slopes on steps with more than three stages" :
-        "1st order linear"
-end
-
 function alg_cache(
         alg::ROCK2, u, rate_prototype, ::Type{uEltypeNoUnits},
         ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
@@ -53,10 +46,9 @@ function alg_cache(
     recursivefill!(atmp, false)
     fsalfirst = zero(rate_prototype)
     k = zero(rate_prototype)
-    dense_first = calck ? zero(rate_prototype) : fsalfirst
-    dense_last = calck ? zero(rate_prototype) : k
     return ROCK2Cache(
-        u, uprev, uᵢ₋₁, tmp, atmp, fsalfirst, k, dense_first, dense_last, constantcache
+        u, uprev, uᵢ₋₁, tmp, atmp, fsalfirst, k,
+        calck ? zero(rate_prototype) : fsalfirst, calck ? zero(rate_prototype) : k, constantcache
     )
 end
 
