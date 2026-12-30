@@ -114,6 +114,25 @@ end
     end
 end
 
+# The operator has no adjoint product, and LinearSolve hands some solvers no preconditioner,
+# which drops the row scaling: MINARES returned `Success` with a wrong algebraic variable.
+@testset "Unsupported linear solvers on the matrix-free DAE path" begin
+    prob = DAEProblem(decay!, -ones(2), ones(2), (0.0, 1.0))
+    for linsolve in (
+                KrylovJL_MINARES(), KrylovJL_LSMR(), KrylovJL_CRAIGMR(), SimpleGMRES(),
+                IterativeSolversJL_MINRES(),
+            ), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
+
+        @test_throws "KrylovJL_GMRES()" init(prob, alg(; linsolve))
+    end
+    # CG and MINRES take the row scaling; `decay!` has a symmetric Newton matrix.
+    for linsolve in (KrylovJL_CG(), KrylovJL_MINRES())
+        sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = 1.0e-8)
+        @test successful_retcode(sol)
+        @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
+    end
+end
+
 # `concrete_jac = true` and an out-of-place `DAEProblem` once reached the ODE operator form
 # `M/(γΔt) - J` and threw a `FieldError` for the missing `mass_matrix`. A factorization takes
 # the assembled DAE Newton matrix; a Krylov solve is matrix-free and in place only.

@@ -1530,6 +1530,7 @@ function build_J_W(
         # Jacobian is a bad idea and create a fully matrix-free solver. This can
         # be overridden with concrete_jac.
         if f isa DAEFunction
+            check_dae_linsolve(alg.linsolve)
             J = W = dae_jvp_cache(f, u, p, t; autodiff = alg_autodiff(alg))
         else
             jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))

@@ -57,6 +57,12 @@ uses the assembled Newton matrix. Complex states are not supported matrix-free (
 cannot differentiate complex numbers); use the assembled matrix with
 `AutoFiniteDiff(; fdtype = Val(:central))` and a factorization `linsolve`.
 
+`KrylovJL_GMRES`, `KrylovJL_FGMRES` and `KrylovJL_BICGSTAB` are the solvers to use. Solvers
+that need products with the adjoint of the matrix, such as `KrylovJL_LSMR` and
+`KrylovJL_CRAIGMR`, or that LinearSolve hands no left preconditioner, such as
+`KrylovJL_MINARES`, `SimpleGMRES`, KrylovKit.jl and `IterativeSolversJL_MINRES`, throw an
+`ArgumentError`.
+
 Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
 on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
 matrix, taken with two extra Jacobian-vector products per linear solve. The rows of `F` can
