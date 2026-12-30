@@ -99,3 +99,33 @@ end
         end
     end
 end
+
+@testset "Rosenbrock32 dense output reaches the accepted state" begin
+    f(u, p, t) = -u
+    f!(du, u, p, t) = (du .= .-u; nothing)
+    for rhs in (f, f!), dt in (0.4, -0.4)
+        u0 = [1.0, 2.0]
+        s = solve(ODEProblem(rhs, u0, (0.0, dt)), Rosenbrock32(); dt, adaptive = false, dense = true)
+        @test SciMLBase.successful_retcode(s)
+        @test s.t == [0.0, dt]
+        near = dt > 0 ? prevfloat(dt) : nextfloat(dt)
+        slope_t = 0.65dt
+        δ = 1.0e-5
+        vals = similar(u0)
+        subset = zeros(1)
+        s(vals, near)
+        s(subset, near; idxs = [2])
+        @test s(near) ≈ s.u[end] rtol = 2.0e-14
+        @test s(near; idxs = 2) ≈ s.u[end][2] rtol = 2.0e-14
+        @test vals ≈ s.u[end] rtol = 2.0e-14
+        @test only(subset) ≈ s.u[end][2] rtol = 2.0e-14
+        fd = (s(slope_t + δ) - s(slope_t - δ)) / (2δ)
+        s(vals, slope_t, Val{1})
+        s(subset, slope_t, Val{1}; idxs = [2])
+        @test s(slope_t, Val{1}) ≈ fd rtol = 1.0e-9
+        @test s(slope_t, Val{1}; idxs = 2) ≈ fd[2] rtol = 1.0e-9
+        @test vals ≈ fd rtol = 1.0e-9
+        @test only(subset) ≈ fd[2] rtol = 1.0e-9
+        @test s(slope_t) ≈ exp(-slope_t) .* u0 rtol = 1.5e-2
+    end
+end
