@@ -79,8 +79,8 @@
     else
         # define two-point distributed random variables
         _dZ = map(x -> calc_twopoint_random(integrator.sqdt, x), W.dZ)
-        g2 = [integrator.f.g(H12[k], p, t + c12 * dt) for k in 1:m]
-        g3 = [integrator.f.g(H13[k], p, t + c13 * dt) for k in 1:m]
+        g2 = map(h -> integrator.f.g(h, p, t + c12 * dt), H12)
+        g3 = map(h -> integrator.f.g(h, p, t + c13 * dt), H13)
         H22 = [copy(uprev) for k in 1:m]
         H23 = [copy(uprev) for k in 1:m]
         # add inbounds for speed if working properly
