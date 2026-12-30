@@ -148,106 +148,103 @@ end
 end
 
 """
-    ode_addsteps!(k, integrator, ...)
+    deferred_hermite_buffer(cache)
+
+Opt a solver cache into cubic Hermite interpolation with a deferred right slope.
+Return `nothing` for an out-of-place RHS, or a derivative buffer distinct from
+the left slope for an in-place RHS. The default `missing` leaves the cache's
+interpolation unchanged.
+
+For `ODEIntegrator`, the solver initializes `kshortsize = 2` and records the first stage in
+`k[1]` with `length(k) == 1` after each attempt. Core fills `k[2]` at the
+effective right endpoint on demand and retains the pair until the interval
+changes. The buffer can be tableau scratch that is free after stepping.
+"""
+deferred_hermite_buffer(cache) = missing
+
+@inline with_interpolation_cache(f::F, cache, args...) where {F} = f(cache, args...)
+
+@inline function with_interpolation_cache(f::F, cache::CompositeCache, args...) where {F}
+    return _eval_index(f, cache.caches, cache.current, args...)
+end
+
+@inline function with_interpolation_cache(f::F, cache::DefaultCache, args...) where {F}
+    if cache.current == 1
+        return f(cache.cache1, args...)
+    elseif cache.current == 2
+        return f(cache.cache2, args...)
+    elseif cache.current == 3
+        return f(cache.cache3, args...)
+    elseif cache.current == 4
+        return f(cache.cache4, args...)
+    elseif cache.current == 5
+        return f(cache.cache5, args...)
+    else
+        return f(cache.cache6, args...)
+    end
+end
+
+has_deferred_hermite(cache) = deferred_hermite_buffer(cache) !== missing
+uses_deferred_hermite(integrator) = false
+uses_deferred_hermite(integrator::ODEIntegrator) =
+    with_interpolation_cache(has_deferred_hermite, integrator.cache)
+
+"""
+    ode_addsteps!(integrator, f = integrator.f, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
     ode_addsteps!(k, t, uprev, u, dt, f, p, cache, always_calc_begin = false, allow_calc_end = true, force_calc_end = false)
 
 Ensure the stage-derivative array `k` for the current step is fully populated so
 the dense-output interpolant can be evaluated. Solver sublibraries add methods
-that compute their method-specific extra `k` stages on demand.
+that compute their method-specific extra `k` stages on demand. In an ODE
+integrator, deferred Hermite caches use the integrator's actual endpoint times.
 """
 @inline function ode_addsteps!(
         integrator, f = integrator.f, always_calc_begin = false,
         allow_calc_end = true, force_calc_end = false
     )
-    cache = integrator.cache
-    if cache isa CompositeCache
-        cache_current = cache.current
-        if cache_current == 1
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[1],
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 2
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[2],
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        else
-            @assert length(integrator.cache.caches) >= cache_current
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.caches[cache_current],
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        end
-    elseif cache isa DefaultCache
-        cache_current = cache.current
-        if cache_current == 1
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache1,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 2
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache2,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 3
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache3,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 4
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache4,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 5
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache5,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        elseif cache_current == 6
-            _ode_addsteps!(
-                integrator.k, integrator.tprev, integrator.uprev,
-                integrator.u,
-                integrator.dt, f, integrator.p,
-                cache.cache6,
-                always_calc_begin, allow_calc_end, force_calc_end
-            )
-        end
-    else
+    return with_interpolation_cache(
+        add_interpolation_stages!, integrator.cache, integrator, f,
+        always_calc_begin, allow_calc_end, force_calc_end
+    )
+end
+
+@inline function add_interpolation_stages!(
+        cache, integrator, f, always_calc_begin, allow_calc_end, force_calc_end
+    )
+    buffer = integrator isa ODEIntegrator ? deferred_hermite_buffer(cache) : missing
+    (; k, uprev, u, dt, p) = integrator
+    if buffer === missing
         _ode_addsteps!(
-            integrator.k, integrator.tprev, integrator.uprev, integrator.u,
-            integrator.dt, f, integrator.p, cache,
+            k, integrator.tprev, uprev, u, dt, f, p, cache,
             always_calc_begin, allow_calc_end, force_calc_end
         )
+    elseif allow_calc_end || force_calc_end
+        if isempty(k) || always_calc_begin
+            _store_hermite_slope!(k, 1, buffer, f, uprev, p, integrator.tprev)
+            increment_nf!(integrator.stats, 1)
+        end
+        if length(k) < 2 || always_calc_begin
+            _store_hermite_slope!(k, 2, buffer, f, u, p, integrator.t)
+            increment_nf!(integrator.stats, 1)
+        end
     end
     return nothing
 end
+
+function _store_hermite_slope!(k, i, ::Nothing, f, u, p, t)
+    return copyat_or_push!(k, i, f(u, p, t), false)
+end
+
+function _store_hermite_slope!(k, i, buffer, f, u, p, t)
+    if i == 2
+        f(buffer, u, p, t)
+        # The second slope owns this scratch buffer until the next attempt.
+        return copyat_or_push!(k, i, buffer, false)
+    end
+    f(buffer, u, p, t)
+    return copyat_or_push!(k, i, buffer)
+end
+
 @inline function SciMLBase.addsteps!(integrator::ODEIntegrator, args...)
     return ode_addsteps!(integrator, args...)
 end

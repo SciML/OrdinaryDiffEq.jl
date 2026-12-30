@@ -696,6 +696,18 @@ function is_event_occurrence(prev_sign::Number, next_sign::Number)
 end
 
 """
+    prepare_callback_interpolation!(integrator, save_after)
+
+Called just before a firing callback invokes its affect, after pre-affect saves.
+`save_after` is the callback's second save-position flag. The default does
+nothing. OrdinaryDiffEqCore uses this hook to complete the incoming Hermite
+slopes when a post-affect save can need them, including when the affect enables
+saving. Implementations may fill interval interpolation data but must not save
+points or change the current state, parameters or time.
+"""
+prepare_callback_interpolation!(integrator, save_after) = nothing
+
+"""
     apply_callback!(integrator, callback, cb_time, prev_sign, event_idx)
 
 Apply a continuous callback at the determined event time.
@@ -757,6 +769,7 @@ function apply_callback!(
         if callback.affect! === nothing
             integrator.derivative_discontinuity = false
         else
+            prepare_callback_interpolation!(integrator, callback.save_positions[2])
             callback.affect!(
                 integrator,
                 @view(integrator.callback_cache.simultaneous_events[1:(callback.len)])
@@ -767,12 +780,14 @@ function apply_callback!(
             if callback.affect! === nothing
                 integrator.derivative_discontinuity = false
             else
+                prepare_callback_interpolation!(integrator, callback.save_positions[2])
                 callback.affect!(integrator)
             end
         elseif prev_sign > 0
             if callback.affect_neg! === nothing
                 integrator.derivative_discontinuity = false
             else
+                prepare_callback_interpolation!(integrator, callback.save_positions[2])
                 callback.affect_neg!(integrator)
             end
         end
@@ -825,6 +840,7 @@ performed inside a callback, recursing over multiple callbacks while staying typ
 
         # Assume a derivative discontinuity unless the affect! clears it.
         integrator.derivative_discontinuity = true
+        prepare_callback_interpolation!(integrator, callback.save_positions[2])
         callback.affect!(integrator)
         # Capture this callback's verdict BEFORE reeval_internals_due_to_modification!
         # resets derivative_discontinuity to false. Returning the captured value (rather
