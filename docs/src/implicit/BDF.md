@@ -57,11 +57,11 @@ uses the assembled Newton matrix. Complex states are not supported matrix-free (
 cannot differentiate complex numbers); use the assembled matrix with
 `AutoFiniteDiff(; fdtype = Val(:central))` and a factorization `linsolve`.
 
-`KrylovJL_GMRES`, `KrylovJL_FGMRES` and `KrylovJL_BICGSTAB` are the solvers to use. Solvers
-that need products with the adjoint of the matrix, such as `KrylovJL_LSMR` and
-`KrylovJL_CRAIGMR`, or that LinearSolve hands no left preconditioner, such as
-`KrylovJL_MINARES`, `SimpleGMRES`, KrylovKit.jl and `IterativeSolversJL_MINRES`, throw an
-`ArgumentError`, as does `IterativeSolversJL_IDRS`.
+The matrix-free `linsolve` has to be `KrylovJL_GMRES`, `KrylovJL_FGMRES` or
+`KrylovJL_BICGSTAB`, with or without your own `precs`. Every other solver that does not need
+a concrete matrix, including `KrylovJL_CG`, `KrylovJL_MINRES`, the IterativeSolvers.jl
+backends and solver types added later, throws an `ArgumentError`. Factorizations are not
+affected: they use the assembled matrix.
 
 Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
 on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
@@ -72,20 +72,12 @@ iterate of the first step, so it always sees the matrix of an actual stage. Thes
 from zero unless you set the `warm_start` of the `linsolve`. A linear solve that
 does not converge, or a zero correction for a nonzero residual, rejects the step.
 
-The IterativeSolvers.jl backends, such as `IterativeSolversJL_BICGSTAB()`, need a LinearSolve
-release with its tolerance update
-([LinearSolve.jl#1484](https://github.com/SciML/LinearSolve.jl/pull/1484)); earlier releases
-throw from `update_tolerances!`. IterativeSolvers' `bicgstabl` draws a random shadow residual
-and can break down on Robertson's DAE, throwing during its iteration.
-
 !!! warning "Row scaling with your own `precs`"
 
     A Krylov solve measures its residual in one norm, which sees the rows of `F` only at the
     scale of the largest. A `precs` you supply has to scale the rows itself: with
     `precs = Returns((I, I))`, rows of `F` many orders of magnitude below the others are not
-    resolved and the solve can return `Success` with a wrong algebraic variable. The default
-    `precs` of the IterativeSolvers.jl backends is the identity, so those solvers throw an
-    `ArgumentError` unless you pass `precs`.
+    resolved and the solve can return `Success` with a wrong algebraic variable.
 
 Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
 the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such

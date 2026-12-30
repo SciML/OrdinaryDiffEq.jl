@@ -2,8 +2,7 @@ using OrdinaryDiffEqBDF, LinearSolve, ADTypes, SciMLBase, Test
 import IterativeSolvers
 import OrdinaryDiffEqDifferentiation
 using SciMLOperators: MatrixOperator
-using LinearAlgebra: LinearAlgebra, I, Diagonal, SymTridiagonal, mul!
-using Random: Random
+using LinearAlgebra: LinearAlgebra, I, Diagonal, mul!
 import ForwardDiff
 using ADTypes: AutoForwardDiff, AutoFiniteDiff, AutoFiniteDifferences, AutoSparse
 using SciMLBase: DAEProblem, successful_retcode
@@ -114,43 +113,50 @@ end
     end
 end
 
-# The operator has no adjoint product, and LinearSolve hands some solvers no preconditioner,
-# which drops the row scaling: MINARES returned `Success` with a wrong algebraic variable.
+# A solver type this package does not know of.
+struct UnknownKrylov <: LinearSolve.AbstractKrylovSubspaceMethod end
+
+# Only solvers shown to keep the row scaling are accepted: MINARES, CG, MINRES and
+# IterativeSolvers.jl GMRES, CG and BiCGSTAB(l) each returned `Success` with wrong values.
 @testset "Unsupported linear solvers on the matrix-free DAE path" begin
     prob = DAEProblem(decay!, -ones(2), ones(2), (0.0, 1.0))
+    precs = Returns((I, I))
     for linsolve in (
-                KrylovJL_MINARES(), KrylovJL_LSMR(), KrylovJL_CRAIGMR(), SimpleGMRES(),
-                IterativeSolversJL_MINRES(),
+                KrylovJL_CG(), KrylovJL_MINRES(), KrylovJL_MINARES(), KrylovJL_LSMR(),
+                KrylovJL_CRAIGMR(), KrylovJL_CG(; precs), SimpleGMRES(), IterativeSolversJL_GMRES(),
+                IterativeSolversJL_GMRES(; precs), IterativeSolversJL_GMRES(; precs = nothing),
+                IterativeSolversJL_BICGSTAB(), IterativeSolversJL_CG(), IterativeSolversJL_MINRES(),
+                IterativeSolversJL_IDRS(), DirectLdiv!(), UnknownKrylov(),
             ), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
 
         @test_throws "KrylovJL_GMRES()" init(prob, alg(; linsolve))
     end
-    # CG and MINRES take the row scaling; `decay!` has a symmetric Newton matrix.
-    for linsolve in (KrylovJL_CG(), KrylovJL_MINRES())
-        sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-8, reltol = 1.0e-8)
-        @test successful_retcode(sol)
-        @test sol.u[end] ≈ fill(exp(-1), 2) rtol = 1.0e-5
-    end
 end
 
-# The default `precs` of IterativeSolvers.jl is the identity, with which GMRES, CG and
-# BiCGSTAB(l) returned `Success` with wrong values here. IDRS needs `W * x`.
-@testset "IterativeSolvers solvers without precs on the matrix-free DAE path" begin
-    F! = (r, du, u, p, t) -> (r[1] = 1.0e30 * (u[1] - 1.0e-14 * t); r[2] = u[2] - t; nothing)
-    prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 1.0); differential_vars = [false, false])
-    opts = (; dt = 0.1, adaptive = false, initializealg = SciMLBase.NoInit())
-    for linsolve in (
-                IterativeSolversJL_GMRES(), IterativeSolversJL_CG(), IterativeSolversJL_BICGSTAB(),
-                IterativeSolversJL_IDRS(), IterativeSolversJL_IDRS(; precs = nothing),
-            ), alg in (DImplicitEuler, DABDF2, DFBDF, DNordsieckBDF)
-
-        @test_throws "KrylovJL_GMRES()" init(prob, alg(; linsolve); opts...)
-    end
-    for precs in (nothing, Returns((Diagonal([1.0e30, 1.0]), I)))
-        sol = solve(prob, DImplicitEuler(; linsolve = IterativeSolversJL_GMRES(; precs)); opts...)
-        @test successful_retcode(sol)
-        @test sol.u[end][1] ≈ 1.0e-14 rtol = 1.0e-6
-        @test sol.u[end][2] ≈ 1 rtol = 1.0e-6
+# Each supported solver gives the right answer or fails on badly scaled systems, symmetric
+# or not. GMRES breaks down on the first two, which Krylov.jl reports as solved.
+@testset "Badly scaled systems with the supported solvers" begin
+    problems = (
+        ([1.0e60 1.0e14; 1.0e14 1.0], [1.0e46, 0.0], [1.0e-14, -1.0]),
+        ([1.0e30 5.0e14; 5.0e14 1.0], [1.0e15, 0.0], [4.0e-15 / 3, -2 / 3]),
+        ([1.0e16 0.0; 0.0 1.0], [1.0e2, 1.0], [1.0e-14, 1.0]),
+        ([1.0e30 0.0; 0.0 1.0], [1.0e16, 1.0], [1.0e-14, 1.0]),
+        ([1.0e16 5.0e15; 0.0 1.0], [5.1e15, 1.0], [1.0e-2, 1.0]),
+    )
+    for (A, b, exact) in problems
+        F! = (r, du, u, p, t) -> (mul!(r, A, u); r .-= b .* t; nothing)
+        prob = DAEProblem(F!, zeros(2), zeros(2), (0.0, 1.0); differential_vars = [false, false])
+        opts = (; dt = 1.0, adaptive = false, abstol = 1.0e-6, initializealg = SciMLBase.NoInit())
+        right(sol) = isapprox(sol.u[end], exact; rtol = 1.0e-4)
+        for linsolve in (
+                KrylovJL_GMRES(), KrylovJL_FGMRES(), KrylovJL_BICGSTAB(),
+                KrylovJL_GMRES(; ldiv = false),
+            )
+            sol = solve(prob, DImplicitEuler(; linsolve); opts...)
+            @test !successful_retcode(sol) || right(sol)
+        end
+        # A factorization assembles the matrix.
+        @test right(solve(prob, DImplicitEuler(; linsolve = LUFactorization()); opts...))
     end
 end
 
@@ -349,34 +355,6 @@ end
     sol = solve(prob, DFBDF(; autodiff = central); opts...)
     @test successful_retcode(sol)
     @test sol.u[end][2] ≈ exact rtol = 1.0e-6
-end
-
-# Requires LinearSolve >= 5.19.1 (https://github.com/SciML/LinearSolve.jl/pull/1484), where
-# `update_tolerances!` accepts `reltol` alone for IterativeSolvers backends. `bicgstabl` draws a random shadow residual, so every seed is checked.
-const coupling = SymTridiagonal(fill(2.5, 20), fill(-1.0, 19))
-coupled!(r, du, u, p, t) = (mul!(r, coupling, u); r .+= du; nothing)
-struct TwoArgLdiv{V}
-    d::V
-end
-LinearAlgebra.ldiv!(P::TwoArgLdiv, x::AbstractVector) = (x ./= P.d; x)
-@testset "IterativeSolvers backends on the matrix-free DAE path" begin
-    u0 = collect(range(0.4, 2.0; length = 20))
-    prob = DAEProblem(coupled!, -coupling * u0, u0, (0.0, 0.2))
-    exact = exp(-0.2 * Matrix(coupling)) * u0
-    twoarg = Returns((TwoArgLdiv(fill(2.0, 20)), I))
-    linsolves = (
-        IterativeSolversJL_BICGSTAB(; precs = nothing),
-        IterativeSolversJL_BICGSTAB(; precs = twoarg),
-        IterativeSolversJL_GMRES(; precs = twoarg),
-    )
-    for linsolve in linsolves, seed in 1:12
-        Random.seed!(seed)
-        sol = solve(prob, DFBDF(; linsolve); abstol = 1.0e-9, reltol = 1.0e-6)
-        @test successful_retcode(sol)
-        @test sol.t[end] == 0.2
-        @test sol.stats.njacs == 0
-        @test maximum(abs, sol.u[end] - exact) < 1.0e-6
-    end
 end
 
 # A user `precs` replaces the default row scaling and has to scale the rows of `F` itself.

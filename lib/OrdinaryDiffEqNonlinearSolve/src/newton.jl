@@ -891,6 +891,10 @@ end
             OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         return convert(eltype(atmp), Inf)
     end
+    # Krylov.jl reports a GMRES breakdown on a numerically singular system as solved.
+    if matrix_free_dae && linres.stats.inconsistent
+        return convert(eltype(atmp), Inf)
+    end
     # A nonsingular `W` maps a nonzero residual to a nonzero correction.
     if matrix_free_dae && iszero(dz) && !iszero(b)
         return convert(eltype(atmp), Inf)

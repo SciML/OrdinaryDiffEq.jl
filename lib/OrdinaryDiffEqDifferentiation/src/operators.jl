@@ -350,33 +350,21 @@ const DAEJVPCache = JVPCache{<:Any, <:DAEPushforward}
 # `_calc_W!` sets the coefficient `cj = α/(γ h)`, never zero, before the first linear solve.
 has_dae_stage(W::DAEJVPCache) = !iszero(W.jvp_op.cj[])
 
-# The matrix-free DAE `W` has no adjoint product, and a solver that LinearSolve hands no left
-# preconditioner loses the row scaling and can report success with rows left unsolved.
+# An allowlist: these apply the row scaling and have been tested to give the right answer or
+# fail on badly scaled systems. CG, MINRES and IterativeSolvers.jl GMRES did not.
 function check_dae_linsolve(linsolve)
-    supported = if linsolve isa LinearSolve.KrylovJL
-        nameof(linsolve.KrylovAlg) in (:gmres!, :fgmres!, :bicgstab!, :cg!, :minres!)
-    elseif linsolve isa LinearSolve.IterativeSolversJL
-        # Its default `precs` is the identity, which leaves the rows unscaled. IDRS is not
-        # listed, as it needs `W * x`.
-        nameof(linsolve.generate_iterator) in
-            (:gmres_iterable!, :bicgstabl_iterator!, :cg_iterator!) &&
-            linsolve.precs !== LinearSolve.IterativeSolversJL().precs
-    elseif linsolve isa LinearSolve.ConjugateGradientsJL
-        # It refuses a right preconditioner, which the default `precs` returns.
-        linsolve.precs !== nothing
-    else
-        !(linsolve isa Union{LinearSolve.SimpleGMRES, LinearSolve.KrylovKitJL})
-    end
+    supported = linsolve isa LinearSolve.KrylovJL && linsolve.KrylovAlg in (
+        LinearSolve.KrylovJL_GMRES().KrylovAlg, LinearSolve.KrylovJL_FGMRES().KrylovAlg,
+        LinearSolve.KrylovJL_BICGSTAB().KrylovAlg,
+    )
     supported && return nothing
     name = linsolve isa LinearSolve.KrylovJL ? "KrylovJL with $(linsolve.KrylovAlg)" :
         string(nameof(typeof(linsolve)))
     throw(
         ArgumentError(
-            "$name is not supported for a matrix-free DAE Newton solve, which has no " *
-                "adjoint products and relies on a row-scaling preconditioner. Use " *
+            "$name is not supported for a matrix-free DAE Newton solve. Use " *
                 "`KrylovJL_GMRES()`, `KrylovJL_FGMRES()` or `KrylovJL_BICGSTAB()`, or a " *
-                "factorization `linsolve` such as the default. An IterativeSolvers.jl " *
-                "GMRES, BiCGSTAB(l) or CG also works with a `precs` that scales the rows of `F`."
+                "factorization `linsolve`, such as the default, which assembles the matrix."
         )
     )
 end
@@ -475,7 +463,7 @@ function wrapprecs(linsolver, W::DAEJVPCache, weight)
     else
         DeferredPrecs(linsolver.precs)
     end
-    # `remake` drops the positional arguments an `IterativeSolversJL` carries.
+    # `remake` would drop positional arguments the algorithm carries.
     return ConstructionBase.setproperties(linsolver, (; precs))
 end
 
