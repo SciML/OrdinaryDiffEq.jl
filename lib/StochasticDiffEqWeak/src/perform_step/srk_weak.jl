@@ -340,7 +340,7 @@ end
             mul!(tmp1, g1, embedded_dW)
             @.. uhat = uhat + tmp1
         else
-            @.. uhat = uhat + g1 * embedded_dW
+            @.. uhat = uhat + tmp1
         end
         @.. tmp = u - uhat
 
