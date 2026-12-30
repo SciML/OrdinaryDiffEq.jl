@@ -3,6 +3,7 @@ module DiffEqBaseEnzymeExt
 @static if isempty(VERSION.prerelease)
     import DiffEqBase
     import DiffEqBase: SciMLStructures
+    import ArrayInterface
     import SciMLBase
     import Enzyme: Enzyme, Const, Duplicated, MixedDuplicated
     import ChainRulesCore
@@ -90,7 +91,33 @@ module DiffEqBaseEnzymeExt
     const SHADOW_LOCK = ReentrantLock()
     const AtomicElement = Union{Float32, Float64, ComplexF32, ComplexF64}
 
-    _add_to_shadow!(d, s) = (@lock SHADOW_LOCK d .+= s; nothing)
+    function _add_to_shadow!(d, s)
+        if d isa AbstractVector{Float32} && s isa AbstractVector{Float32} ||
+                d isa AbstractVector{Float64} && s isa AbstractVector{Float64}
+            storage = _dense_shadow_storage(d)
+            source = _dense_shadow_storage(s)
+            if storage !== nothing && source !== nothing &&
+                    axes(storage) == axes(source) && !Base.mightalias(storage, source)
+                return _add_to_shadow!(storage, source)
+            end
+        end
+        @lock SHADOW_LOCK d .+= s
+        return nothing
+    end
+
+    # A parent type does not establish how a wrapper maps its indices. Only use
+    # the storage when a full, one-based view exposes that mapping directly.
+    _dense_shadow_storage(d::Vector) = d
+    function _dense_shadow_storage(d::AbstractVector{T}) where {T}
+        ArrayInterface.parent_type(typeof(d)) === Vector{T} || return nothing
+        inds = Base.OneTo(length(d))
+        axes(d) == (inds,) || return nothing
+        v = view(d, inds)
+        v isa SubArray{T, 1, Vector{T}} || return nothing
+        parentindices(v) === (inds,) && axes(parent(v)) == (inds,) || return nothing
+        return parent(v)
+    end
+
     _add_to_shadow!(d::Array{<:AtomicElement}, s) = _atomic_add!(d, d, LinearIndices(d), s)
     function _add_to_shadow!(d::SubArray{<:AtomicElement, <:Any, <:Array}, s)
         a = parent(d)
