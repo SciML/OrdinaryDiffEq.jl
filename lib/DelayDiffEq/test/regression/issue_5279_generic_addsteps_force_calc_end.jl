@@ -135,3 +135,50 @@ end
     @test DelayDiffEq._force_calc_end(ordinary, cache) == false
     @test DelayDiffEq._force_calc_end(generic, cache) == false
 end
+
+struct AddstepsWarmTag end
+struct AddstepsColdTag end
+
+const ADDSTEPS_WARM_CALLS = Bool[]
+const ADDSTEPS_COLD_CALLS = Bool[]
+
+@testset "fresh solves see newly installed addsteps specializations" begin
+    rhs(u, h, p, t) = -h(p, t - 0.1)
+    history(p, t) = 1.0
+    prob_warm = DDEProblem(
+        rhs, 1.0, history, (0.0, 0.5), AddstepsWarmTag; constant_lags = [0.1]
+    )
+    alg = MethodOfSteps(SDIRK2(nlsolve = NLNewton(fast_convergence_cutoff = 0)))
+    integrator = init(prob_warm, alg; dt = 0.1, adaptive = false)
+    cache_type = typeof(integrator.cache)
+    solve(prob_warm, alg; dt = 0.1, adaptive = false)
+
+    @eval OrdinaryDiffEqCore function _ode_addsteps!(
+            k, t, uprev, u, dt, f, p::Type{$(AddstepsWarmTag)}, cache::$(cache_type),
+            always_calc_begin, allow_calc_end, force_calc_end
+        )
+        push!($(ADDSTEPS_WARM_CALLS), force_calc_end)
+        return nothing
+    end
+    @eval OrdinaryDiffEqCore function _ode_addsteps!(
+            k, t, uprev, u, dt, f, p::Type{$(AddstepsColdTag)}, cache::$(cache_type),
+            always_calc_begin, allow_calc_end, force_calc_end
+        )
+        push!($(ADDSTEPS_COLD_CALLS), force_calc_end)
+        return nothing
+    end
+
+    empty!(ADDSTEPS_WARM_CALLS)
+    empty!(ADDSTEPS_COLD_CALLS)
+    sol_warm = solve(prob_warm, alg; dt = 0.1, adaptive = false)
+    prob_cold = DDEProblem(
+        rhs, 1.0, history, (0.0, 0.5), AddstepsColdTag; constant_lags = [0.1]
+    )
+    sol_cold = solve(prob_cold, alg; dt = 0.1, adaptive = false)
+    @test sol_warm.retcode == ReturnCode.Success
+    @test sol_cold.retcode == ReturnCode.Success
+    @test !isempty(ADDSTEPS_WARM_CALLS)
+    @test all(ADDSTEPS_WARM_CALLS)
+    @test !isempty(ADDSTEPS_COLD_CALLS)
+    @test all(ADDSTEPS_COLD_CALLS)
+end
