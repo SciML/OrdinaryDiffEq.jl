@@ -29,10 +29,67 @@ end
     _perform_step_iip!(integrator, cache, repeat_step, cache.tab)
 end
 
-# With a non-identity mass matrix, these implicit-first-stage methods use the last stage slope for Hermite.
-_stage_fsal(stage_fsal::Bool, mass_matrix, u, p, t) = stage_fsal
-function _stage_fsal(::Nothing, mass_matrix, u, p, t)
-    return !_is_identity_fsal_mass_matrix(update_coefficients(mass_matrix, u, p, t))
+_endpoint_mass(alg, mass_matrix, u, p, t) = I
+function _endpoint_mass(::Union{SDIRK2, SSPSDIRK2}, mass_matrix, u, p, t)
+    return _endpoint_mass_matrix(mass_matrix, u, p, t)
+end
+function _endpoint_mass(::Union{SFSDIRK4, SFSDIRK5, SFSDIRK6, SFSDIRK7, SFSDIRK8}, mass_matrix, u, p, t)
+    mass_matrix === I && return I
+    M = _endpoint_mass_matrix(mass_matrix, u, p, t)
+    return OrdinaryDiffEqCore._is_identity_massmatrix(M) ? I : nothing
+end
+
+_endpoint_mass_matrix(mass_matrix, u, p, t) = mass_matrix
+_endpoint_mass_matrix(::SciMLBase.SciMLOperators.IdentityOperator, u, p, t) = I
+function _endpoint_mass_matrix(mass_matrix::SciMLBase.SciMLOperators.AbstractSciMLOperator, u, p, t)
+    M = SciMLBase.isconstant(mass_matrix) ? mass_matrix : update_coefficients(mass_matrix, u, p, t)
+    axes(M) == () && return UniformScaling(convert(Number, M))
+    return SciMLBase.isconvertible(M) ? convert(AbstractMatrix, M) : M
+end
+
+_endpoint_diagonal(M::UniformScaling) = M.λ
+_endpoint_diagonal(M::Diagonal) = M.diag
+_singular_endpoint_mass(M) = false
+_singular_endpoint_mass(M::UniformScaling) = iszero(M.λ)
+_singular_endpoint_mass(M::Diagonal) = any(iszero, M.diag)
+
+function _solve_endpoint_mass(M, rhs)
+    problem = SciMLBase.LinearProblem(M, _vec(rhs))
+    sol = if M isa AbstractMatrix
+        solve(problem, LinearSolve.LUFactorization(); verbose = false)
+    else
+        solve(problem)
+    end
+    sol.retcode == SciMLBase.ReturnCode.Singular && return nothing
+    SciMLBase.successful_retcode(sol) ||
+        error(lazy"Could not solve the endpoint mass system (retcode: $(sol.retcode))")
+    return _reshape(sol.u, axes(rhs))
+end
+
+function _endpoint_slope!(integrator, M, u, p, t)
+    (M === nothing || _singular_endpoint_mass(M)) && return false
+    rhs = integrator.fsallast
+    integrator.f(rhs, u, p, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    if M === I
+        return true
+    elseif M isa Union{UniformScaling, Diagonal}
+        rhs ./= _endpoint_diagonal(M)
+    else
+        du = _solve_endpoint_mass(M, rhs)
+        du === nothing && return false
+        copyto!(rhs, du)
+    end
+    return true
+end
+
+function _endpoint_slope(integrator, M, u, p, t)
+    (M === nothing || _singular_endpoint_mass(M)) && return nothing
+    rhs = integrator.f(u, p, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    M === I && return rhs
+    M isa Union{UniformScaling, Diagonal} && return rhs ./ _endpoint_diagonal(M)
+    return _solve_endpoint_mass(M, rhs)
 end
 
 # ===========================================================================
@@ -744,10 +801,11 @@ end
     # ---------------- fsallast ----------------
     if is_imex
         integrator.f(integrator.fsallast, u, p, t + dt)
-    elseif tab.explicit_fsallast && !_stage_fsal(tab.stage_fsal, integrator.f.mass_matrix, u, p, t + dt)
-        integrator.f(integrator.fsallast, u, p, t + tab.fsallast_c * dt)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    else
+    elseif !(
+            tab.explicit_fsallast && _endpoint_slope!(
+                integrator, _endpoint_mass(alg, integrator.f.mass_matrix, u, p, t + dt), u, p, t + dt
+            )
+        )
         # `mmd === nothing` leaves the plain `z_s/dt`. Otherwise this feeds an
         # explicit first stage next step, which wants `f(u)`: `M z_s = dt f(u_s)`
         # and `u == u_s` when stiffly accurate, so scale by the diagonal.
@@ -1796,15 +1854,14 @@ end
     end
 
     # ---------------- fsallast + k1/k2 ----------------
+    endpoint_slope = if !is_imex && tab.explicit_fsallast
+        M = _endpoint_mass(alg, integrator.f.mass_matrix, u, p, t + dt)
+        _endpoint_slope(integrator, M, u, p, t + dt)
+    end
     if is_imex
-        integrator.k[1] = integrator.fsalfirst
         integrator.fsallast = integrator.f(u, p, t + dt)
-        integrator.k[2] = integrator.fsallast
-    elseif tab.explicit_fsallast && !_stage_fsal(tab.stage_fsal, integrator.f.mass_matrix, u, p, t + dt)
-        integrator.fsallast = integrator.f(u, p, t + tab.fsallast_c * dt)
-        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-        integrator.k[1] = integrator.fsalfirst
-        integrator.k[2] = integrator.fsallast
+    elseif endpoint_slope !== nothing
+        integrator.fsallast = endpoint_slope
     else
         if s == 1
             integrator.fsallast = z1 ./ dt
@@ -1837,9 +1894,9 @@ end
             mmd_end = _mmdiag_end(mmd, integrator.f.mass_matrix, u, p, t + dt)
             integrator.fsallast = _stage_to_fsal.(integrator.fsallast, mmd_end)
         end
-        integrator.k[1] = integrator.fsalfirst
-        integrator.k[2] = integrator.fsallast
     end
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
 
     # ---------------- :ie_dd2-specific DAE EEst tail ----------------
     if E === :ie_dd2

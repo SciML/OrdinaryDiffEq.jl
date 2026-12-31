@@ -1,4 +1,6 @@
 using OrdinaryDiffEqSDIRK, LinearAlgebra
+using ADTypes: AutoForwardDiff
+import DifferentiationInterface as DI
 using Test
 
 const SDIRK = OrdinaryDiffEqSDIRK
@@ -129,6 +131,82 @@ end
             callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
             solve(prob, ImplicitMidpoint(); dt, adaptive = false, callback)
             @test first(hits) == dt
+        end
+    end
+end
+
+@testset "SDIRK2 and SSPSDIRK2 endpoint with a mixed-scale mass matrix" begin
+    function ramp!(du, u, p, t)
+        du .= (p * u[2], 1, 2)
+        return nothing
+    end
+    ramp(u, p, t) = [p * u[2], 1, 2]
+    dt = 1 / 8
+    diagonal = Diagonal([1.0, 1.0, 2.0])
+    coupled = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 1.0 1.0]
+    for mass_matrix in (diagonal, SciMLBase.MatrixOperator(diagonal), coupled),
+            rhs in (ramp!, ramp), alg in (SDIRK2(), SSPSDIRK2())
+        @testset "$(nameof(typeof(alg))), $(typeof(mass_matrix)), $(nameof(rhs))" begin
+            prob = ODEProblem(ODEFunction(rhs; mass_matrix), zeros(3), (0.0, 0.5), 1.0)
+            integrator = init(prob, alg; dt, adaptive = false)
+            step!(integrator)
+            @test integrator.u ≈ [dt^2 / 2, dt, dt]
+            @test get_du(integrator) ≈ [dt, 1, 1]
+
+            t = 5dt / 4
+            sol = solve(prob, alg; dt, adaptive = false)
+            @test sol(t) ≈ [t^2 / 2, t, t]
+            @test sol(t, Val{1}) ≈ [t, 1, 1]
+
+            dense_first(p) = solve(remake(prob; p), alg; dt, adaptive = false)(t)[1]
+            @test DI.derivative(dense_first, AutoForwardDiff(), 1.0) ≈ t^2 / 2
+
+            hits = Float64[]
+            condition(u, t, integrator) = get_du(integrator)[1] >= dt
+            callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
+            solve(prob, alg; dt, adaptive = false, callback)
+            @test first(hits) == dt
+        end
+    end
+end
+
+@testset "SDIRK2 and SSPSDIRK2 stage slope with a singular mass matrix" begin
+    function constrained!(du, u, p, t)
+        du .= (1, u[2] - u[1])
+        return nothing
+    end
+    constrained(u, p, t) = [1, u[2] - u[1]]
+    dt = 1 / 8
+    diagonal = Diagonal([1.0, 0.0])
+    for mass_matrix in (diagonal, Matrix(diagonal)), rhs in (constrained!, constrained),
+            alg in (SDIRK2(), SSPSDIRK2())
+        f = ODEFunction(rhs; mass_matrix)
+        integrator = init(ODEProblem(f, zeros(2), (0.0, 0.5)), alg; dt, adaptive = false)
+        step!(integrator)
+        @test integrator.u ≈ [dt, dt]
+        @test get_du(integrator) ≈ [1.0, 1.0]
+    end
+end
+
+@testset "SFSDIRK4 endpoint after a callback changes the mass matrix" begin
+    forcing!(du, u, p, t) = (du[1] = 1; nothing)
+    forcing(u, p, t) = [1.0]
+    dt = 1 / 8
+    for wrap in (identity, SciMLBase.MatrixOperator), rhs in (forcing!, forcing),
+            coefficient in (1.0, 2.0)
+        @testset "$(wrap), $(nameof(rhs)), coefficient = $coefficient" begin
+            diagonal = Diagonal([1.0])
+            f = ODEFunction(rhs; mass_matrix = wrap(diagonal))
+            prob = ODEProblem(f, [0.0], (0.0, 0.5))
+            condition(u, t, integrator) = t == 2dt
+            callback = DiscreteCallback(condition, integrator -> (diagonal.diag[1] = coefficient))
+            integrator = init(prob, SFSDIRK4(); dt, adaptive = false, callback)
+            step!(integrator)
+            @test get_du(integrator) ≈ [1.0]
+            step!(integrator)
+            step!(integrator)
+            @test integrator.u ≈ [2dt + dt / coefficient]
+            @test get_du(integrator) ≈ [inv(coefficient)]
         end
     end
 end

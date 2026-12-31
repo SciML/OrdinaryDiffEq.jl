@@ -24,14 +24,9 @@ struct ESDIRKIMEXTableau{T, T2, E}
     fsal::Bool
     stiffly_accurate::Bool
     explicit_fsallast::Bool
-    fsallast_c::T2
     const_stage_guess::Vector{T2}
     stage1_extrapolation::Bool
-    stage_fsal::Union{Bool, Nothing}
 end
-
-ConstructionBase.constructorof(::Type{ESDIRKIMEXTableau{T, T2, E}}) where {T, T2, E} =
-    ESDIRKIMEXTableau{T, T2, E}
 
 # Default-flavor ctor: errors-as-`:standard`. Equivalent to the explicit ::Val(:standard).
 function ESDIRKIMEXTableau(
@@ -49,7 +44,7 @@ function ESDIRKIMEXTableau(
         ::Val{E},
         Ai, bi, Ae, be, c, btilde, ebtilde, α, order, s, reuse_W_at_stage2, split_guess,
         nlsolver_init_c; explicit_first_stage = true, fsal = true, stiffly_accurate = true,
-        explicit_fsallast = false, fsallast_c = one(eltype(c)),
+        explicit_fsallast = false,
         const_stage_guess = eltype(c)[], stage1_extrapolation = true,
         ce = nothing
     ) where {E}
@@ -65,32 +60,9 @@ function ESDIRKIMEXTableau(
     return ESDIRKIMEXTableau{eltype(bi), eltype(c), E}(
         Ai, bi, Ae, be, c, ce_vec, btilde, ebtilde, α, order, s, reuse_W_at_stage2,
         split_guess, nlsolver_init_c, explicit_first_stage, fsal, stiffly_accurate,
-        explicit_fsallast, fsallast_c, const_stage_guess, stage1_extrapolation, false
+        explicit_fsallast, const_stage_guess, stage1_extrapolation
     )
 end
-
-function _mass_matrix_fsal_tableau(tab, alg, mass_matrix)
-    mass_matrix === I && return tab
-    alg isa Union{
-        SDIRK2, SSPSDIRK2,
-        SFSDIRK4, SFSDIRK5, SFSDIRK6, SFSDIRK7, SFSDIRK8,
-    } || return tab
-
-    # Varying operators are checked at the endpoint instead of at cache construction.
-    stage_fsal = SciMLBase.isconstant(mass_matrix) ? !_is_identity_fsal_mass_matrix(mass_matrix) : nothing
-    return stage_fsal === false ? tab : ConstructionBase.setproperties(tab, (; stage_fsal))
-end
-
-_is_identity_fsal_mass_matrix(mass_matrix) = OrdinaryDiffEqCore._is_identity_massmatrix(mass_matrix)
-_is_identity_fsal_mass_matrix(::SciMLBase.SciMLOperators.IdentityOperator) = true
-function _is_identity_fsal_mass_matrix(mass_matrix::SciMLBase.SciMLOperators.AbstractSciMLOperator)
-    if axes(mass_matrix) == ()
-        return isone(convert(Number, mass_matrix))
-    end
-    matrix = SciMLBase.isconvertible(mass_matrix) ? convert(AbstractMatrix, mass_matrix) : mass_matrix
-    return OrdinaryDiffEqCore._is_identity_massmatrix(matrix)
-end
-
 
 # Dispatch: each algorithm type maps to its tableau constructor
 ESDIRKIMEXTableau(::ARS343, T, T2) = ARS343Tableau(T, T2)
@@ -1028,7 +1000,7 @@ function IMEXSSP222Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         2, s, true, [0, 0], convert(T2, γ);
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -1108,7 +1080,7 @@ function IMEXSSP3332Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         2, s, false, [0, 0, 0], convert(T2, γ);
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -1168,7 +1140,7 @@ function IMEXSSP3433Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         3, s, false, [0, 0, 0, 0], γ2;
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -2630,7 +2602,7 @@ function ImplicitMidpointESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, false, Int[], γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2)
+        explicit_fsallast = true
     )
 end
 
@@ -2650,7 +2622,7 @@ function ImplicitEulerESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
         Val(:ie_dd2),
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         1, s, false, Int[], one(T2); explicit_first_stage = false, fsal = true,
-        stiffly_accurate = false, explicit_fsallast = true, fsallast_c = one(T2)
+        stiffly_accurate = false, explicit_fsallast = true
     )
 end
 
@@ -2667,7 +2639,7 @@ function TrapezoidESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
         Val(:trap_dd3),
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, false, Int[], one(T2); explicit_first_stage = true, fsal = true,
-        stiffly_accurate = true, explicit_fsallast = true, fsallast_c = one(T2)
+        stiffly_accurate = true, explicit_fsallast = true
     )
 end
 
