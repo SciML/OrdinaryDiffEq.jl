@@ -149,8 +149,15 @@ end
 # queried plainly.
 _interp_value(interp, t, right_continuity) =
     right_continuity ? interp(t, continuity = :right) : interp(t)
-_interp_deriv(interp, t, right_continuity) =
-    right_continuity ? interp(t, Val{1}, continuity = :right) : interp(t, Val{1})
+
+# The stored solution has only a left-hand derivative at its final node.
+function _interp_deriv(interp, t, right_continuity)
+    if right_continuity
+        continuity = SciMLBase.value(t) < last(interp.t) ? :right : :left
+        return interp(t, Val{1}; continuity)
+    end
+    return interp(t, Val{1})
+end
 
 # Nonlinear defect-correction companion RHS: ε' = f(P + ε) - P'.
 function _defect_correction_rhs(prob, interp, right_continuity)

@@ -437,7 +437,7 @@ function _can_snap_to_tstop(t, tstop, nominal_dt, distance, adaptive)
     gap = distance - nominal_dt
     clock_tick = eps(max(abs(t), abs(tstop)))
     if adaptive
-        return gap <= min(16 * clock_tick, nominal_dt / 16)
+        return gap <= 16 * min(clock_tick, eps(nominal_dt))
     end
     # Accumulated fixed-grid drift can span many ticks. A stop must still be
     # closer to the end of this grid step than to the end of the next one.

@@ -23,10 +23,10 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
     @testset "stop 1 ulp past a 2-ulp step is not snapped" begin
         t0 = 14400.0
         h = eps(t0)
-        for dir in (1, -1)
+        for dir in (1, -1), adaptive in (true, false)
             tstop = t0 + dir * 3h
             prob = ODEProblem((u, p, t) -> one.(u), [1.0], (t0, tstop))
-            i = init(prob, Tsit5(); dt = dir * 2h, abstol = 1.0, reltol = 0.0)
+            i = init(prob, Tsit5(); dt = dir * 2h, adaptive, abstol = 1.0, reltol = 0.0)
             step!(i)
             @test abs(i.t - t0) == 2h
             @test i.u[1] == 1.0 + dir * 2h
