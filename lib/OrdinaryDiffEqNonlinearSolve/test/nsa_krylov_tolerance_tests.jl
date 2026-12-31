@@ -3,6 +3,7 @@ using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, _inner_lintol
 using NonlinearSolve, NonlinearSolveBase
 using LinearSolve, LinearAlgebra, ADTypes, SciMLBase
+using SciMLOperators: MatrixOperator
 using Test
 
 # 1D Allen-Cahn: stiff enough that the Newton path takes several Krylov iterations, and
@@ -55,42 +56,6 @@ end
     end
 end
 
-@testset "composite Newton clears the floor for a user InvPreconditioner" begin
-    # A user `InvPreconditioner` that scales the residual by 1e-12 must not keep the
-    # absolute floor on the inner Krylov descent, even though it is type-identical to
-    # the solver's weight preconditioner and runs on a Newton outer loop. Kept, the
-    # floor makes GMRES stop at iteration zero with an empty correction and the outer
-    # loop accepts the stage unconverged.
-    decay!(du, u, p, t) = (du .= .-u)
-    decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
-    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
-
-    owned = init(
-        decay, FBDF(; linsolve = KrylovJL_GMRES(), nlsolve = nsa());
-        reltol = 1.0e-7, abstol = 1.0e-10
-    )
-    step!(owned)
-    @test inner_lincache(owned).abstol == _inner_lintol(Float64)
-    @test inner_lincache(owned).reltol == 1.0e-7
-
-    user = init(
-        decay,
-        FBDF(; linsolve = KrylovJL_GMRES(; precs = tiny), nlsolve = nsa(), concrete_jac = true);
-        reltol = 1.0e-7, abstol = 1.0e-10
-    )
-    step!(user)
-    @test iszero(inner_lincache(user).abstol)
-    @test inner_lincache(user).reltol == 1.0e-7
-
-    sol = solve(
-        decay,
-        FBDF(; linsolve = KrylovJL_GMRES(; precs = tiny), nlsolve = nsa(), concrete_jac = true);
-        reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000
-    )
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
-end
-
 @testset "loosening the Krylov tolerance costs no accuracy" begin
     ref = solve(prob, Rodas5P(); reltol = 1.0e-13, abstol = 1.0e-15)
     for tol in (1.0e-6, 1.0e-9)
@@ -102,4 +67,40 @@ end
         @test sol.stats.nnonlinconvfail == 0
         @test norm(sol.u[end] .- ref.u[end]) / norm(ref.u[end]) < 100tol
     end
+end
+
+@testset "Float32 NonlinearSolveAlg is invariant to the time scale" begin
+    decay!(du, u, p, t) = (du .= .-u ./ p; nothing)
+    for τ in (1.0f0, 1.0f8)
+        f = ODEFunction(decay!; jac_prototype = MatrixOperator(Diagonal(fill(-inv(τ), 2))))
+        decay = ODEProblem(f, Float32[1, 2], (0.0f0, τ), τ)
+        alg = FBDF(;
+            linsolve = KrylovJL_GMRES(; warm_start = LinearSolve.WarmStart.None),
+            nlsolve = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoFiniteDiff()))
+        )
+        sol = solve(decay, alg; dt = τ / 100, reltol = 1.0f-5, abstol = 1.0f-7, maxiters = 1000)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == τ
+        @test sol.u[end] ≈ decay.u0 .* exp(-1.0f0) rtol = 1.0e-3
+    end
+end
+
+@testset "a value-equal user diagonal keeps the inner user tolerance path" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    owned = init(
+        decay, FBDF(; linsolve = KrylovJL_GMRES(), nlsolve = nsa());
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(owned)
+    weight = copy(owned.cache.nlsolver.cache.cache.weight)
+    precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
+    user = init(
+        decay,
+        FBDF(; linsolve = KrylovJL_GMRES(; precs), nlsolve = nsa(), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(user)
+    @test iszero(inner_lincache(user).abstol)
+    @test inner_lincache(user).reltol == 1.0e-7
 end

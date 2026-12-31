@@ -323,7 +323,6 @@ OrdinaryDiffEqDifferentiation.issuccess_W
 OrdinaryDiffEqDifferentiation.drain_jvp_count!
 OrdinaryDiffEqDifferentiation.jvp_counter
 OrdinaryDiffEqDifferentiation.set_linear_reltol!
-OrdinaryDiffEqDifferentiation.should_preserve_abstol
 ```
 
 ## Integrator step, cache construction, and initialization hooks

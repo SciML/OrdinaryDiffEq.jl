@@ -26,51 +26,20 @@ tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
 """
-function set_linear_reltol!(linsolve, reltol; default_algorithm = false, _preserve_abstol = false)
+function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
     use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
             (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg))
         # Left preconditioning can shrink a nonzero residual below any fixed absolute
         # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
         # which a purely relative solve may never reach, and for absolute-only solves.
-        # The Newton outer loop can absorb a within-tolerance linear residual.
-        relative_only = reltol > eps(real(one(linsolve.reltol))) && !_preserve_abstol
+        relative_only = reltol > eps(real(one(linsolve.reltol)))
         abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
         if linsolve.reltol != reltol || linsolve.abstol != abstol
             LinearSolve.update_tolerances!(linsolve; abstol, reltol)
         end
     end
     return linsolve
-end
-
-"""
-    should_preserve_abstol(integrator, linsolve) -> Bool
-
-Keep the Krylov absolute tolerance floor when the inverse left preconditioner
-uses the Newton cache's weight, including the split-W weight operator. Compare
-by value when vectorizing the weight recreates its view.
-"""
-function should_preserve_abstol(integrator, linsolve)
-    Pl = linsolve.Pl
-    Pl isa LinearSolve.InvPreconditioner || return false
-    hasproperty(integrator, :cache) || return false
-    hasproperty(integrator.cache, :nlsolver) || return false
-    nlsolver = integrator.cache.nlsolver
-    hasproperty(nlsolver, :cache) || return false
-    nlc = nlsolver.cache
-    hasproperty(nlc, :weight) || return false
-    weight = nlc.weight
-    weight === nothing && return false
-    wv = _vec(weight)
-    inner = Pl.P
-    if inner isa Diagonal
-        diagonal = inner.diag
-    elseif hasproperty(inner, :weight)
-        diagonal = inner.weight
-    else
-        return false
-    end
-    return diagonal === wv || isequal(diagonal, wv)
 end
 
 """
@@ -105,10 +74,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
         LinearSolve.reinit!(linsolve; A)
     end
 
-    set_linear_reltol!(
-        linsolve, reltol;
-        default_algorithm = true, _preserve_abstol = should_preserve_abstol(integrator, linsolve)
-    )
+    set_linear_reltol!(linsolve, reltol; default_algorithm = true)
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!

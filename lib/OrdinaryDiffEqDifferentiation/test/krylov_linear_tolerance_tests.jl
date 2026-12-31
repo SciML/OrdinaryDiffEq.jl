@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDifferentiation: set_linear_reltol!
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using LinearSolve, LinearAlgebra, SciMLBase, Test
+using SciMLOperators: MatrixOperator
 
 # 1D Allen-Cahn: stiff enough that the Newton path takes several Krylov iterations.
 const N = 24
@@ -91,39 +92,32 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
     end
+end
 
-    # A user `InvPreconditioner` with a tiny diagonal shrinks the residual the same way
-    # (it multiplies by 1e-12), and stays `InvPreconditioner` on a Newton solve. The
-    # absolute floor must still clear there, not preserve: a kept floor makes GMRES
-    # stop at iteration zero with an empty correction while `reltol` is violated, and
-    # the Newton loop accepts the unconverged stage. Only the solver's own weight
-    # preconditioner preserves (see below).
-    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
-    tiny_linsolve = KrylovJL_GMRES(; precs = tiny)
-    for method in (Rodas5P, FBDF, NordsieckBDF)
-        alg = method(; linsolve = tiny_linsolve, concrete_jac = true)
-        sol = solve(decay, alg; reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000)
-        @test SciMLBase.successful_retcode(sol)
-        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
+@testset "default GMRES is invariant to the time scale" begin
+    decay!(du, u, p, t) = (du .= .-u ./ p; nothing)
+    for τ in (1.0, 1.0e13)
+        f = ODEFunction(decay!; jac_prototype = MatrixOperator(Diagonal(fill(-inv(τ), 2))))
+        decay = ODEProblem(f, [1.0, 2.0], (0.0, τ), τ)
+        sol = solve(decay, FBDF(); dt = τ / 100, reltol = 1.0e-5, abstol = 1.0e-7, maxiters = 1000)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == τ
+        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-3
     end
 end
 
-@testset "Newton keeps the floor only for its own weight preconditioner" begin
-    decay!(du, u, p, t) = (du .= .-u)
+@testset "a value-equal user diagonal keeps the user tolerance path" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
     decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
-    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
-    for method in (FBDF, NordsieckBDF)
-        owned = init(decay, method(; linsolve = KrylovJL_GMRES()); reltol = 1.0e-7, abstol = 1.0e-10)
-        step!(owned)
-        @test !iszero(newton_cache(owned).abstol)
-        @test newton_cache(owned).reltol == 1.0e-7
-
-        user = init(
-            decay, method(; linsolve = KrylovJL_GMRES(; precs = tiny), concrete_jac = true);
-            reltol = 1.0e-7, abstol = 1.0e-10
-        )
-        step!(user)
-        @test iszero(newton_cache(user).abstol)
-        @test newton_cache(user).reltol == 1.0e-7
-    end
+    owned = init(decay, FBDF(; linsolve = KrylovJL_GMRES()); reltol = 1.0e-7, abstol = 1.0e-10)
+    step!(owned)
+    weight = copy(owned.cache.nlsolver.cache.weight)
+    precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
+    user = init(
+        decay, FBDF(; linsolve = KrylovJL_GMRES(; precs), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(user)
+    @test iszero(newton_cache(user).abstol)
+    @test newton_cache(user).reltol == 1.0e-7
 end
