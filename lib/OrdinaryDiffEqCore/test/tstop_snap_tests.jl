@@ -184,4 +184,81 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
         @test length(sol_rev.t) == 11
         @test sol_rev.t[end] == 0.0
     end
+
+    function unit_rate!(du, u, p, t)
+        fill!(du, one(eltype(du)))
+        return nothing
+    end
+
+    @testset "capped adaptive accuracy" begin
+        for (t0, tol) in ((14400.0f0, 1.0f-5), (1.0e7, 1.0e-10)), dir in (1, -1)
+            tf = t0 + dir
+            dtmax = oftype(t0, 0.1)
+            for prob in (
+                        ODEProblem((u, p, t) -> [one(t)], [one(t0)], (t0, tf)),
+                        ODEProblem(unit_rate!, [one(t0)], (t0, tf)),
+                    ), alg in (Tsit5(), Rodas5P())
+                sol = solve(prob, alg; dt = dir * dtmax, dtmax, abstol = tol, reltol = tol)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == tf
+                @test isapprox(sol.u[end][1], 1 + dir; atol = tol, rtol = tol)
+            end
+        end
+    end
+    @testset "retry reaches the minimum-step policy" begin
+        for t0 in (14400.0, 14400.0f0), dir in (1, -1), force_dtmin in (true, false)
+            h = eps(t0)
+            prob = ODEProblem(unit_rate!, [one(t0)], (t0, t0 + dir * 1000h))
+            i = init(
+                prob, Tsit5(); dt = dir * 3h, dtmin = oftype(h, 1.2) * h, dtmax = 10h,
+                force_dtmin, maxiters = 20, isoutofdomain = (u, p, t) -> abs(t - t0) > h
+            )
+            step!(i)
+            @test i.stats.nreject == 1
+            if force_dtmin
+                @test i.stats.naccept == 1
+                @test i.t == t0 + dir * h
+                @test i.u[1] == one(t0) + dir * h
+            else
+                @test i.sol.retcode == ReturnCode.DtLessThanMin
+            end
+        end
+    end
+    @testset "limiter sees the committed increment" begin
+        t0 = 14400.0
+        h = eps(t0)
+        for dir in (1, -1), dt in (1.3h, 2h)
+            seen = Ref(0.0)
+            limiter!(u, i, p, t) = (seen[] = committed_step(i); nothing)
+            prob = ODEProblem(unit_rate!, [1.0], (t0, t0 + dir))
+            i = init(prob, Tsit5(; step_limiter! = limiter!); dt = dir * dt, dtmin = 1.2h, dtmax = 10h)
+            step!(i)
+            @test i.stats.naccept == 1
+            @test seen[] == i.t - t0
+            @test i.u[1] == 1 + seen[]
+        end
+    end
+    @testset "fixed-grid iteration budget" begin
+        for (t0, tf) in ((0.0, 1.0), (1.0, 0.0)), n in (14, 24, 100)
+            prob = ODEProblem((u, p, t) -> one(u), 1.0, (t0, tf))
+            sol = solve(prob, Tsit5(); dt = (tf - t0) / n, adaptive = false, maxiters = n)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test sol.stats.naccept == n
+            @test sol.u[end] ≈ 1 + (tf - t0) atol = 16eps(1.0)
+        end
+    end
+    @testset "no representable step fits dtmax" begin
+        t0 = 14400.0
+        h = eps(t0)
+        for dir in (1, -1), adaptive in (false, true)
+            prob = ODEProblem(unit_rate!, [1.0], (t0, t0 + dir * 5h))
+            sol = solve(
+                prob, Tsit5(); dt = dir * h / 2, dtmax = h / 2,
+                adaptive, force_dtmin = true, maxiters = 5
+            )
+            @test sol.retcode == ReturnCode.DtLessThanMin
+            @test sol.stats.naccept == 0
+        end
+    end
 end
