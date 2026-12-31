@@ -40,7 +40,7 @@ import OrdinaryDiffEqCore
 using OrdinaryDiffEqDifferentiation: dolinsolve
 using OrdinaryDiffEqNonlinearSolve: du_alias_or_new, markfirststage!, build_nlsolver,
     nlsolve!, nlsolvefail, can_smooth_est, stage_predictor,
-    NLNewton, NonlinearSolveAlg
+    NLNewton
 import ADTypes: AutoForwardDiff
 using CommonSolve: solve
 
@@ -83,10 +83,7 @@ const _lorenz_pref_params = [10.0, 28.0, 8 / 3]
 PrecompileTools.@compile_workload begin
     lorenz = OrdinaryDiffEqCore.lorenz
     lorenz_oop = OrdinaryDiffEqCore.lorenz_oop
-    solver_list = [
-        TRBDF2(), KenCarp4(), ImplicitEuler(),
-        TRBDF2(nlsolve = NonlinearSolveAlg()), KenCarp4(nlsolve = NonlinearSolveAlg()),
-    ]
+    solver_list = [TRBDF2(), KenCarp4(), ImplicitEuler()]
     prob_list = []
 
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)
