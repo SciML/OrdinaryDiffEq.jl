@@ -33,7 +33,7 @@ function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
         # Left preconditioning can shrink a nonzero residual below any fixed absolute
         # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
         # which a purely relative solve may never reach, and for absolute-only solves.
-        relative_only = reltol >= linsolve.abstol
+        relative_only = reltol > eps(real(one(linsolve.reltol))) && reltol >= linsolve.abstol
         abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
         if linsolve.reltol != reltol || linsolve.abstol != abstol
             LinearSolve.update_tolerances!(linsolve; abstol, reltol)

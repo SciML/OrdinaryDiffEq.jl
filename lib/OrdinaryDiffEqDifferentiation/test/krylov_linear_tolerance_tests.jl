@@ -66,6 +66,12 @@ end
         @test (absolute.abstol, absolute.reltol) == (1.0e-9, tol)
     end
 
+    # An absolute floor below eps is kept when reltol is exactly eps: the old
+    # fixed-step guard `reltol > eps` must not be dropped by the adaptive rule.
+    tiny_floor = init(LinearProblem(copy(A), copy(b)), KrylovJL_GMRES(); abstol = eps(Float64) / 2)
+    set_linear_reltol!(tiny_floor, eps(Float64))
+    @test (tiny_floor.abstol, tiny_floor.reltol) == (eps(Float64) / 2, eps(Float64))
+
     # A factorization has no tolerance to update; `update_tolerances!` throws for one,
     # so the guard must keep it out.
     lu = init(LinearProblem(copy(A), copy(b)), LUFactorization())
