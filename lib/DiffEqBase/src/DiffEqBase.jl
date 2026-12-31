@@ -184,14 +184,7 @@ solver-author extension hook.
 """
 default_factorize(A) = lu(A; check = false)
 
-if isdefined(SciMLBase, :AbstractParameterizedFunction)
-    import SciMLBase: AbstractParameterizedFunction
-else
-    """
-    $(TYPEDEF)
-    """
-    abstract type AbstractParameterizedFunction{iip} <: AbstractODEFunction{iip} end
-end
+import SciMLBase: AbstractParameterizedFunction
 
 """
 $(TYPEDEF)
