@@ -5,6 +5,7 @@ using LinearAlgebra: I
 using SciMLOperators: FunctionOperator
 using SparseConnectivityTracer: TracerLocalSparsityDetector
 using OrdinaryDiffEqCore: CompositeAlgorithm
+using StableRNGs: StableRNG
 import OrdinaryDiffEqDifferentiation.DI
 
 f(du, u, p, t) = du .= u
@@ -43,8 +44,8 @@ resize!(i, 5)
 @test all(
     size(
         DI.jacobian(
-            (du, u) -> (i.f(du, u, nothing, nothing)), rand(5), i.cache.nlsolver.cache.jac_config[1],
-            AutoForwardDiff(tag = ForwardDiff.Tag(DiffEqBase.OrdinaryDiffEqTag(), Float64)), rand(5)
+            (du, u) -> (i.f(du, u, nothing, nothing)), zeros(5), i.cache.nlsolver.cache.jac_config[1],
+            AutoForwardDiff(tag = ForwardDiff.Tag(DiffEqBase.OrdinaryDiffEqTag(), Float64)), [0.1, 0.2, 0.3, 0.4, 0.5]
         )
     ) .==
         5
@@ -71,8 +72,8 @@ resize!(i, 5)
 @test all(
     size(
         DI.jacobian(
-            (du, u) -> (i.f(du, u, nothing, nothing)), rand(5), i.cache.nlsolver.cache.jac_config[1],
-            AutoFiniteDiff(), rand(5)
+            (du, u) -> (i.f(du, u, nothing, nothing)), zeros(5), i.cache.nlsolver.cache.jac_config[1],
+            AutoFiniteDiff(), [0.1, 0.2, 0.3, 0.4, 0.5]
         )
     ) .== 5
 )
@@ -98,8 +99,8 @@ resize!(i, 5)
 @test all(
     size(
         DI.jacobian(
-            (du, u) -> (i.f(du, u, nothing, nothing)), rand(5), i.cache.jac_config[1],
-            AutoForwardDiff(tag = ForwardDiff.Tag(DiffEqBase.OrdinaryDiffEqTag(), Float64)), rand(5)
+            (du, u) -> (i.f(du, u, nothing, nothing)), zeros(5), i.cache.jac_config[1],
+            AutoForwardDiff(tag = ForwardDiff.Tag(DiffEqBase.OrdinaryDiffEqTag(), Float64)), [0.1, 0.2, 0.3, 0.4, 0.5]
         )
     ) .==
         5
@@ -145,8 +146,8 @@ resize!(i, 5)
 @test all(
     size(
         DI.jacobian(
-            (du, u) -> (i.f(du, u, nothing, nothing)), rand(5), i.cache.jac_config[1],
-            AutoFiniteDiff(), rand(5)
+            (du, u) -> (i.f(du, u, nothing, nothing)), zeros(5), i.cache.jac_config[1],
+            AutoFiniteDiff(), [0.1, 0.2, 0.3, 0.4, 0.5]
         )
     ) .== 5
 )
@@ -200,7 +201,7 @@ function splitCheck(s, t, intgr)
     end
 end
 
-function splitMod!(intgr)
+function splitMod!(intgr, rng)
     s = intgr.u
 
     # flip the velocity sign
@@ -214,18 +215,19 @@ function splitMod!(intgr)
     # Add a particle to the system.
     # comment out these lines and it will work with Rosenbrock32.
     resize!(intgr, length(s) + 2) # (resizes s -> intgr.u)
-    s[end - 1] = rand() # new position
-    s[end] = rand() # new velocity
+    s[end - 1] = rand(rng) # new position
+    s[end] = rand(rng) # new velocity
     return
 end
 
 function runSim(method)
-    s0 = rand(2)
+    rng = StableRNG(42)
+    s0 = rand(rng, 2)
     tspan = (0.0, 20.0)
     prob = ODEProblem(dsdt, s0, tspan)
 
     # callback to bounce / split system.
-    cb = DiscreteCallback(splitCheck, splitMod!)
+    cb = DiscreteCallback(splitCheck, integrator -> splitMod!(integrator, rng))
 
     return solve(prob, method, callback = cb, dtmax = 0.01)
     # setting dtmax here so the discrete callback doesn't miss the zero-crossing too badly.

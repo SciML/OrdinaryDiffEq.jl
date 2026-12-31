@@ -1,11 +1,9 @@
-using OrdinaryDiffEq, Test, Random, StaticArrays, DiffEqCallbacks
+using OrdinaryDiffEq, Test, StaticArrays, DiffEqCallbacks
 using OrdinaryDiffEqCore: add_tstop!, PIController
 using SciMLBase: SciMLBase, KeywordArgError
 import ODEProblemLibrary: prob_ode_linear
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqFIRK
-
-Random.seed!(100)
 
 @testset "Tstops Tests on the Interval [0, 1]" begin
     prob = prob_ode_linear
@@ -77,14 +75,14 @@ end
     condition(u, t, integrator) = t == tstop
     callback = DiscreteCallback(condition, affect!)
 
-    prob = ODEProblem(de, zeros(2), (-1, 3.0), rand(2))
+    prob = ODEProblem(de, zeros(2), (-1, 3.0), [0.2, 0.7])
     sol = solve(prob, Tsit5(); saveat, tstops = tstop, callback)
     @test sol.t[end] == 1.5574
 end
 
 @testset "Tstops Type Conversion" begin
     called = Ref(false)
-    tval = rand()
+    tval = 0.3
     ff(du, u, p, t) = du .= 0
     cb = DiscreteCallback(
         (u, t, integrator) -> t == Float32(tval),

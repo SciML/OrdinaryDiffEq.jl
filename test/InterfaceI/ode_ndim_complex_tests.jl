@@ -7,7 +7,7 @@ prob = ODEProblem(f, 1 / 2 + (1 / 4)im, (0.0, 1.0))
 
 sol = solve(prob, Tsit5(), dt = 1 / 2^4)
 
-u0 = rand(ComplexF32, 5, 5, 5)
+u0 = fill(ComplexF32(0.5, 0.25), 5, 5, 5)
 f = (du, u, p, t) -> (du .= 2u)
 #(::typeof(f))(::Type{Val{:analytic}},u0,p,t) = u0*exp(t)
 prob = ODEProblem(f, u0, (0.0, 1.0))

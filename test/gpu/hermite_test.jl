@@ -2,7 +2,7 @@ using ComponentArrays, CUDA, Adapt, RecursiveArrayTools, FastBroadcast, FillArra
     OrdinaryDiffEq, Test
 using OrdinaryDiffEqCore
 
-a = ComponentArray((a = rand(Float32, 5, 5), b = rand(Float32, 5, 5)))
+a = ComponentArray((a = fill(0.25f0, 5, 5), b = fill(0.75f0, 5, 5)))
 a = adapt(CuArray, a)
 pa = ArrayPartition(a)
 pb = deepcopy(pa)

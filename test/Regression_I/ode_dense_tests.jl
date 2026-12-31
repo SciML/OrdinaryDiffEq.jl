@@ -155,7 +155,7 @@ interpd_single = sol(0:(1 // 2^(4)):1, idxs = 1)
 
 @test typeof(sol(0.5, idxs = 1)) <: Float64
 
-A = rand(4, 2)
+A = zeros(4, 2)
 sol(A, 0.777)
 A == sol(0.777)
 sol2 = solve(prob, Euler(), dt = 1 // 2^(4), dense = true)

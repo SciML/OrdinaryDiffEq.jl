@@ -514,18 +514,28 @@ end
 @testset "Complex number ODE AD" begin
     # Complex ODE: verify ForwardDiff gradient through complex-valued solve matches
     # the same problem reformulated in reals.
-    pd = 3
-    H0 = rand(ComplexF64, pd, pd)
-    A = rand(ComplexF64, pd, pd)
+    H0 = ComplexF64[
+        0.2 + 0.1im 0.3 + 0.4im 0.1 + 0.2im
+        0.4 + 0.2im 0.1 + 0.3im 0.2 + 0.1im
+        0.3 + 0.1im 0.2 + 0.2im 0.4 + 0.3im
+    ]
+    A = ComplexF64[
+        0.3 + 0.2im 0.1 + 0.4im 0.2 + 0.1im
+        0.2 + 0.1im 0.4 + 0.2im 0.1 + 0.3im
+        0.1 + 0.3im 0.3 + 0.1im 0.2 + 0.4im
+    ]
     function f_complex!(du, u, p, t)
         a, b, c = p
         du .= (A * u) * (a * cos(b * t + c))
         du .+= H0 * u
         return nothing
     end
-    u0_c = hcat(normalize(rand(ComplexF64, pd)), normalize(rand(pd)))
+    u0_c = hcat(
+        normalize(ComplexF64[0.2 + 0.4im, 0.5 + 0.1im, 0.3 + 0.2im]),
+        normalize([0.4, 0.2, 0.7])
+    )
     prob_c = ODEProblem(
-        f_complex!, u0_c, (0.0, 1.0), rand(3);
+        f_complex!, u0_c, (0.0, 1.0), [0.2, 0.4, 0.6];
         saveat = range(0.0, 1.0, length = 3), reltol = 1.0e-6, alg = Tsit5()
     )
     cost_c(u) = abs2(tr(first(u)' * u[2])) - abs2(tr(first(u)' * last(u)))
@@ -557,7 +567,7 @@ end
         return cost_c(u) + sum(p) / 10
     end
 
-    p0 = rand(3)
+    p0 = [0.3, 0.7, 0.2]
     grad_real = DI.gradient(loss_real, AutoForwardDiff(), p0)
     grad_complex = DI.gradient(loss_complex, AutoForwardDiff(), p0)
     @test all(isfinite, grad_complex)

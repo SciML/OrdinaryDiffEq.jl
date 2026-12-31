@@ -1,15 +1,16 @@
-using OrdinaryDiffEq, Random
+using OrdinaryDiffEq
+using StableRNGs: StableRNG
 using OrdinaryDiffEqFunctionMap
 using SciMLBase: DiscreteProblem
 
 # Simple Poisson random number generator using Knuth's algorithm
-function pois_rand(λ::Float64)
+function pois_rand(rng, λ::Float64)
     L = exp(-λ)
     k = 0
     p = 1.0
     while p > L
         k += 1
-        p *= rand()
+        p *= rand(rng)
     end
     return k - 1
 end
@@ -19,7 +20,7 @@ function rate_to_proportion(r::Float64, t::Float64)
 end;
 
 function sir_abm!(du, u, p, t)
-    (β, c, γ, δt) = p
+    (; β, c, γ, δt, rng) = p
     N = length(u)
     # Initialize du to u
     for i in 1:N
@@ -31,14 +32,14 @@ function sir_abm!(du, u, p, t)
             continue
             # If susceptible
         elseif u[i] == Susceptible
-            ncontacts = pois_rand(c * δt)
+            ncontacts = pois_rand(rng, c * δt)
             while ncontacts > 0
-                j = rand(1:N)
+                j = rand(rng, 1:N)
                 if j == i
                     continue
                 end
                 a = u[j]
-                if a == Infected && rand() < β
+                if a == Infected && rand(rng) < β
                     du[i] = Infected
                     break
                 end
@@ -47,7 +48,7 @@ function sir_abm!(du, u, p, t)
             # If infected
         else
             u[i] == Infected
-            if rand() < γ
+            if rand(rng) < γ
                 du[i] = Recovered
             end
         end
@@ -63,7 +64,7 @@ t = 0:δt:tf;
 β = 0.05
 c = 10.0
 γ = rate_to_proportion(0.25, δt)
-p = [β, c, γ, δt]
+p = (; β, c, γ, δt, rng = StableRNG(42))
 
 @enum InfectionStatus Susceptible Infected Recovered
 

@@ -1,9 +1,7 @@
-using OrdinaryDiffEq, DiffEqDevTools, Test, Random
+using OrdinaryDiffEq, DiffEqDevTools, Test
 using OrdinaryDiffEqBDF, OrdinaryDiffEqIMEXMultistep, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqSDIRK, OrdinaryDiffEqStabilizedIRK
 using OrdinaryDiffEqNonlinearSolve
 testTol = 0.2
-
-Random.seed!(100)
 
 # Test that the infrastructure works
 
@@ -22,7 +20,7 @@ sol3 = solve(prob2, Euler(), dt = 1 / 10)
 @test sol3.u[end] == sol.u[end]
 @test sol3(0.345) == sol(0.345)
 
-u = rand(4, 2)
+u = [0.1 0.5; 0.2 0.6; 0.3 0.7; 0.4 0.8]
 f1 = (du, u, p, t) -> du .= 2u
 f2 = (du, u, p, t) -> du .= 2u
 prob = SplitODEProblem(f1, f2, u, (0.0, 1.0))
@@ -289,7 +287,7 @@ f1 = (du, u, p, t) -> du .= 2u
 f2 = (du, u, p, t) -> du .= 0.0
 
 ff_split4 = SplitFunction(f1, f2; analytic = (u0, p, t) -> exp(2t) * u0)
-prob = SplitODEProblem(ff_split4, rand(4, 2), (0.0, 1.0))
+prob = SplitODEProblem(ff_split4, [0.2 0.8; 0.5 0.3; 0.1 0.7; 0.6 0.4], (0.0, 1.0))
 
 sol = solve(prob, KenCarp3())
 dts = 1 .// 2 .^ (8:-1:4)
@@ -367,7 +365,7 @@ f1 = (du, u, p, t) -> du .= 0.0
 f2 = (du, u, p, t) -> du .= 2u
 
 ff_split5 = SplitFunction(f1, f2; analytic = (u0, p, t) -> exp(2t) * u0)
-prob = SplitODEProblem(ff_split5, rand(4, 2), (0.0, 1.0))
+prob = SplitODEProblem(ff_split5, [0.7 0.1; 0.4 0.6; 0.8 0.3; 0.2 0.5], (0.0, 1.0))
 
 sol = solve(prob, KenCarp3())
 dts = 1 .// 2 .^ (8:-1:4)
@@ -445,7 +443,7 @@ f1 = (du, u, p, t) -> du .= u
 f2 = (du, u, p, t) -> du .= 2u
 
 ff_split6 = SplitFunction(f1, f2; analytic = (u0, p, t) -> exp(3t) * u0)
-prob = SplitODEProblem(ff_split6, rand(4, 2), (0.0, 1.0))
+prob = SplitODEProblem(ff_split6, [0.8 0.3; 0.2 0.7; 0.5 0.4; 0.1 0.6], (0.0, 1.0))
 
 sol = solve(prob, KenCarp3())
 dts = 1 .// 2 .^ (12:-1:8)
