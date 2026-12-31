@@ -61,7 +61,6 @@ end
 @cache mutable struct DABDF2ConstantCache{N, dtType, rate_prototype} <:
     OrdinaryDiffEqConstantCache
     nlsolver::N
-    eulercache::DImplicitEulerConstantCache
     dtₙ₋₁::dtType
     fsalfirstprev::rate_prototype
 end
@@ -79,12 +78,10 @@ function alg_cache(
         alg, u, uprev, p, t, dt, f, res_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits, tTypeNoUnits, γ, c, α, Val(false), verbose
     )
-    eulercache = DImplicitEulerConstantCache(nlsolver)
-
-    dtₙ₋₁ = one(dt)
+    dtₙ₋₁ = zero(dt)
     fsalfirstprev = rate_prototype
 
-    return DABDF2ConstantCache(nlsolver, eulercache, dtₙ₋₁, fsalfirstprev)
+    return DABDF2ConstantCache(nlsolver, dtₙ₋₁, fsalfirstprev)
 end
 
 @cache mutable struct DABDF2Cache{uType, rateType, uNoUnitsType, N, dtType} <:
@@ -94,9 +91,10 @@ end
     uₙ₋₂::uType
     fsalfirst::rateType
     fsalfirstprev::rateType
+    k₁::rateType
+    k₂::rateType
     atmp::uNoUnitsType
     nlsolver::N
-    eulercache::DImplicitEulerCache
     dtₙ₋₁::dtType
 end
 
@@ -121,13 +119,11 @@ function alg_cache(
     k₁ = zero(rate_prototype)
     k₂ = zero(rate_prototype)
 
-    eulercache = DImplicitEulerCache(u, uprev, uprev2, atmp, k₁, k₂, nlsolver)
-
-    dtₙ₋₁ = one(dt)
+    dtₙ₋₁ = zero(dt)
 
     return DABDF2Cache(
-        u, uprev, uprev2, fsalfirst, fsalfirstprev, atmp,
-        nlsolver, eulercache, dtₙ₋₁
+        u, uprev, uprev2, fsalfirst, fsalfirstprev, k₁, k₂, atmp,
+        nlsolver, dtₙ₋₁
     )
 end
 
