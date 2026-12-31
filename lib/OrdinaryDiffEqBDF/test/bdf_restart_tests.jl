@@ -142,6 +142,54 @@ end
     end
 end
 
+@testset "QNDF2 startup rescaling" begin
+    @testset "Cache reuse with a changed first step" begin
+        rate(t) = 1.0f6 * max(0.0f0, 1.0f0 - 1.0f6 * t)^2
+        for alg in (QNDF2(), QBDF2()), inplace in (false, true)
+            f = inplace ? ((du, u, p, t) -> (du[1] = rate(t); nothing)) :
+                ((u, p, t) -> [rate(t)])
+            integ = init(
+                ODEProblem(f, [1.0f0], (0.0f0, 1.0f0)), alg;
+                dt = 1.0f-7, adaptive = false, abstol = 1.0f-7, reltol = 1.0f-6
+            )
+            for _ in 1:6
+                step!(integ)
+            end
+            plateau = 1.234567f0
+            reinit!(integ, [plateau]; t0 = 0.01f0, reinit_cache = false)
+            set_proposed_dt!(integ, 1.0f-4)
+            step!(integ)
+            @test integ.t == 0.0101f0
+            @test SciMLBase.successful_retcode(integ.sol)
+            @test abs(only(integ.u) - plateau) <= 4eps(plateau)
+        end
+    end
+
+    @testset "Large second-step ratio with Float16 time" begin
+        for alg in (QNDF2(), QBDF2()), inplace in (false, true)
+            f = inplace ? ((du, u, p, t) -> (du[1] = 1.0; nothing)) :
+                ((u, p, t) -> [1.0])
+            dt1 = Float16(1 / 1024)
+            dt2 = Float16(1 / 4)
+            integ = init(
+                ODEProblem(f, [0.0], (Float16(0), Float16(1))), alg;
+                dt = dt1, adaptive = false
+            )
+            step!(integ)
+            set_proposed_dt!(integ, dt2)
+            step!(integ)
+            @test SciMLBase.successful_retcode(integ.sol)
+            @test integ.t == dt1 + dt2
+            @test only(integ.u) == dt1 + dt2
+            @test iszero(only(integ.cache.D[2]))
+            step!(integ)
+            @test integ.t == dt1 + 2dt2
+            # The order-two coefficients are evaluated in the precision of the time type.
+            @test Float16(only(integ.u)) == dt1 + 2dt2
+        end
+    end
+end
+
 function qndf_one_attempt!(integ)
     OrdinaryDiffEqCore.loopheader!(integ)
     OrdinaryDiffEqCore.perform_step!(integ, integ.cache)
