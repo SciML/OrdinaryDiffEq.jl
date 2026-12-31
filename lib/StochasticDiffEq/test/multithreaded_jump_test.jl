@@ -1,4 +1,5 @@
-using JumpProcesses, StochasticDiffEq, Test
+using JumpProcesses, StochasticDiffEq, Test, StableRNGs
+using SciMLBase: RODEAliasSpecifier
 
 # Requires threads to be effective
 # https://github.com/SciML/DifferentialEquations.jl/issues/854
@@ -20,7 +21,7 @@ function testrate(u, p, t)
 end
 
 function testaffect!(integrator)
-    integrator.u[1] += integrator.u[1] * randn()
+    integrator.u[1] += integrator.u[1] * 0.5
     return
 end
 
@@ -36,10 +37,18 @@ test_sdeprob = SDEProblem(
 test_jumpprob = JumpProblem(
     test_sdeprob,
     Direct(),
-    testjump
+    testjump;
+    rng = StableRNG(100)
 )
 
-test_ensemprob = EnsembleProblem(test_jumpprob)
+test_ensemprob = EnsembleProblem(
+    test_jumpprob;
+    prob_func = (prob, ctx) -> remake(
+        prob;
+        prob = remake(test_sdeprob; noise = WienerProcess!(0.0, zeros(1); rng = ctx.rng, reseed = false))
+    ),
+    safetycopy = false
+)
 
 test_ensemsim = solve(
     test_ensemprob,
@@ -47,5 +56,6 @@ test_ensemsim = solve(
     dt = 0.01,
     EnsembleThreads();
     trajectories = 1_000_000,
-    alias_jump = false
+    alias = RODEAliasSpecifier(alias_jumps = false),
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed)
 )

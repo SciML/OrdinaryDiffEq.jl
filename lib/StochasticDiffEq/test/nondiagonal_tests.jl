@@ -1,10 +1,11 @@
-using StochasticDiffEq, DiffEqDevTools, Test, LinearAlgebra, Random
+using StochasticDiffEq, DiffEqDevTools, Test, LinearAlgebra, StableRNGs
 
-Random.seed!(100)
+stable_trajectory_rng(ctx) = StableRNG(ctx.sim_seed)
+rng = StableRNG(100)
 const σ_const = 0.87
 const μ = 1.01
 
-u0 = rand(2)
+u0 = [0.4, 0.7]
 A = [-2.0 1.0; 1.0 -2.0]
 B = Diagonal([σ_const for i in 1:2])
 
@@ -60,18 +61,18 @@ probiip = SDEProblem(
 )
 
 ## Just solve to test compatibility
-IEM = solve(probiip, ImplicitEM())
-IEM = solve(probiip, ImplicitEulerHeun())
-IEM = solve(probiip, ISSEM())
-IEM = solve(probiip, ISSEulerHeun())
+IEM = solve(probiip, ImplicitEM(); rng = rng)
+IEM = solve(probiip, ImplicitEulerHeun(); rng = rng)
+IEM = solve(probiip, ISSEM(); rng = rng)
+IEM = solve(probiip, ISSEulerHeun(); rng = rng)
 
 ## use BenchmarkTools to benchmark speed here if desired.
 dt = 0.002
 seed = 1
 # solEMiip = solve(probiip, EM(); dt, seed)
 # solRKMil = solve(probiip, RKMilCommute(); dt, seed)
-solPCEuler = solve(prob, PCEuler(ggprime); dt, seed)
-solPCEuleriip = solve(probiip, PCEuler(ggprime); dt, seed)
+solPCEuler = solve(prob, PCEuler(ggprime); dt, rng = StableRNG(seed))
+solPCEuleriip = solve(probiip, PCEuler(ggprime); dt, rng = StableRNG(seed))
 
 @test solPCEuler.u ≈ solPCEuleriip.u atol = 1.0e-10
 
@@ -88,8 +89,8 @@ solPCEuleriip = solve(probiip, PCEuler(ggprime); dt, seed)
 ##
 dts = (1 / 2) .^ (10:-1:5) #14->7 good plot
 trajectories = 50
-simEM = test_convergence(dts, probiip, EM(); trajectories)
-simPCEuler = test_convergence(dts, probiip, PCEuler(ggprime); trajectories)
+simEM = test_convergence(dts, probiip, EM(); trajectories, rng = rng, rng_func = stable_trajectory_rng)
+simPCEuler = test_convergence(dts, probiip, PCEuler(ggprime); trajectories, rng = rng, rng_func = stable_trajectory_rng)
 #simRKMil = test_convergence(dts, probiip, RKMilCommute(), trajectories)
 @test all(simPCEuler.errors[:l2] .< simEM.errors[:l2])
 
@@ -119,13 +120,13 @@ prob = SDEProblem(
     noise_rate_prototype = zeros(2, 4)
 )
 
-sol = solve(prob, dt = 1 / 2^(3), EM())
-sol = solve(prob, dt = 1 / 2^(3), SRA())
-sol = solve(prob, dt = 1 / 2^(3), ISSEM())
-sol = solve(prob, dt = 1 / 2^(3), ImplicitEM())
-sol = solve(prob, dt = 1 / 2^(3), EulerHeun())
-sol = solve(prob, dt = 1 / 2^(3), ImplicitEulerHeun())
-sol = solve(prob, dt = 1 / 2^(3), ISSEulerHeun())
+sol = solve(prob, dt = 1 / 2^(3), EM(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), SRA(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), ISSEM(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), ImplicitEM(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), EulerHeun(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), ImplicitEulerHeun(), rng = rng)
+sol = solve(prob, dt = 1 / 2^(3), ISSEulerHeun(), rng = rng)
 
 f(du, u, p, t) = du .= u
 function g(du, u, p, t)
@@ -140,9 +141,9 @@ tspan = (0.0, 1.0)
 prototype = zeros(2, 2)
 
 iip_prob = SDEProblem{true}(f, g, u0, tspan, noise_rate_prototype = prototype)
-@test !(solve(iip_prob, EM(), dt = 0.1).u[end] ≈ ones(2))
-@test !(solve(iip_prob, SOSRA()).u[end] ≈ ones(2))
-@test !(solve(iip_prob, SRA3()).u[end] ≈ ones(2))
+@test !(solve(iip_prob, EM(), dt = 0.1, rng = rng).u[end] ≈ ones(2))
+@test !(solve(iip_prob, SOSRA(); rng = rng).u[end] ≈ ones(2))
+@test !(solve(iip_prob, SRA3(); rng = rng).u[end] ≈ ones(2))
 
 # Out of place regression tests
 
@@ -158,11 +159,11 @@ tspan = (0.0, 1.0)
 prototype = zeros(2, 2)
 
 oop_prob = SDEProblem{false}(f, g, u0, tspan, noise_rate_prototype = prototype)
-oop_sol = solve(oop_prob, EM(); dt)
-oop_sol = solve(oop_prob, SOSRA())
-sol = solve(oop_prob, dt = 1 / 2^(3), EM())
-sol = solve(oop_prob, dt = 1 / 2^(3), ISSEM())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEM())
-sol = solve(oop_prob, dt = 1 / 2^(3), EulerHeun())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEulerHeun())
-sol = solve(oop_prob, dt = 1 / 2^(3), ISSEulerHeun())
+oop_sol = solve(oop_prob, EM(); dt, rng = rng)
+oop_sol = solve(oop_prob, SOSRA(); rng = rng)
+sol = solve(oop_prob, dt = 1 / 2^(3), EM(), rng = rng)
+sol = solve(oop_prob, dt = 1 / 2^(3), ISSEM(), rng = rng)
+@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEM(), rng = rng)
+sol = solve(oop_prob, dt = 1 / 2^(3), EulerHeun(), rng = rng)
+@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEulerHeun(), rng = rng)
+sol = solve(oop_prob, dt = 1 / 2^(3), ISSEulerHeun(), rng = rng)

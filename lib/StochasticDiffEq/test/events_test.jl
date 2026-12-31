@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, Test
 function f(du, u, p, t)
     du[1] = u[2]
@@ -26,15 +27,15 @@ u0 = [50.0, 0.0]
 tspan = (0.0, 15.0)
 prob = SDEProblem(f, g, u0, tspan)
 
-sol = solve(prob, SRIW1(); callback, adaptive = false, dt = 3 / 4)
+sol = solve(prob, SRIW1(); callback, adaptive = false, dt = 3 / 4, rng = StableRNG(100))
 
 @test minimum([u[1] for u in sol.u]) > -1.0e-12 && minimum([u[1] for u in sol.u]) < 1.0e-12
 
-sol = solve(prob, SRIW1(); callback, save_everystep = false)
+sol = solve(prob, SRIW1(); callback, save_everystep = false, rng = StableRNG(100))
 t = sol.t[end ÷ 2] # this is the callback time point
-sol = solve(prob, SRIW1(); callback, saveat = t)
+sol = solve(prob, SRIW1(); callback, saveat = t, rng = StableRNG(100))
 @test count(x -> x == t, sol.t) == 2
-sol = solve(prob, SRIW1(); callback, saveat = t - eps(t))
+sol = solve(prob, SRIW1(); callback, saveat = t - eps(t), rng = StableRNG(100))
 @test count(x -> x == t, sol.t) == 2
 
 function g(du, u, p, t)
@@ -44,9 +45,9 @@ end
 
 prob = SDEProblem(f, g, u0, tspan)
 
-sol = solve(prob, SRIW1(); callback)
+sol = solve(prob, SRIW1(); callback, rng = StableRNG(100))
 
-sol = solve(prob, EM(); callback, dt = 1 / 4)
+sol = solve(prob, EM(); callback, dt = 1 / 4, rng = StableRNG(100))
 
 # Discrete callback
 tstop = [5.0; 8.0]
@@ -58,12 +59,13 @@ callback_dc = DiscreteCallback(
     condition_dc, affect!_dc; save_positions,
     finalize = (args...) -> global times_finalize_called += 1
 )
-sol = solve(prob, SRIW1(), callback = callback_dc, tstops = tstop, saveat = tstop)
+sol = solve(prob, SRIW1(), callback = callback_dc, tstops = tstop, saveat = tstop, rng = StableRNG(100))
 @test count(x -> x == tstop[1], sol.t) == 2
 @test count(x -> x == tstop[2], sol.t) == 2
 @test times_finalize_called == 1
 sol = solve(
-    prob, SRIW1(), callback = callback_dc, tstops = tstop, saveat = prevfloat.(tstop)
+    prob, SRIW1(), callback = callback_dc, tstops = tstop, saveat = prevfloat.(tstop),
+    rng = StableRNG(100),
 )
 @test count(x -> x == tstop[1], sol.t) == 2
 @test count(x -> x == tstop[2], sol.t) == 2
@@ -113,8 +115,8 @@ condition2(u, t, integrator) = u[1];
 affect2!(integrator) = integrator.u[4] = integrator.u[4] - params.gSyn; # Inhibitory exponential decay synapse
 cb = ContinuousCallback(condition2, affect2!, nothing);
 prob = SDEProblem(HM_neuron!, HM_noise!, x0, (0.0, 1999.9), params);
-sol = solve(prob, ImplicitEM(), reltol = 1.0e-4, abstol = 1.0e-6, dense = true, callback = cb);
-sol = solve(prob, SKenCarp(), reltol = 1.0e-4, abstol = 1.0e-6, dense = true, callback = cb);
+sol = solve(prob, ImplicitEM(), reltol = 1.0e-4, abstol = 1.0e-6, dense = true, callback = cb, rng = StableRNG(100));
+sol = solve(prob, SKenCarp(), reltol = 1.0e-4, abstol = 1.0e-6, dense = true, callback = cb, rng = StableRNG(100));
 
 using DiffEqCallbacks
 
@@ -129,14 +131,12 @@ function g(du, u, p, t)
 end
 
 sprob = SDEProblem(f, g, [1.0], (0.0, 10.0), [1.0, 0.1])
-sol = solve(sprob, ImplicitEM(), callback = PositiveDomain())
+sol = solve(sprob, ImplicitEM(), callback = PositiveDomain(), rng = StableRNG(100))
 
 ###
 # https://github.com/SciML/DifferentialEquations.jl/issues/1121
 # saveat + ContinuousCallback interpolation bug fix
 ###
-
-using Random
 
 @testset "saveat + ContinuousCallback interpolation (issue #1121)" begin
     α = 1.0
@@ -158,27 +158,25 @@ using Random
 
     prob_test = SDEProblem(f_test, g_test, u0_test, tspan_test)
 
-    rng = MersenneTwister(123)
-    threshold = Ref(rand(rng, 0.2:0.001:1.0))
-    cond_test(u, t, integrator) = u[1] - threshold[]
+    thresholds = (0.7, 0.4, 0.9, 0.6)
+    threshold_idx = Ref(1)
+    cond_test(u, t, integrator) = u[1] - thresholds[threshold_idx[]]
     function affect_test!(integrator)
         integrator.u[1] *= 2.0
-        threshold[] = rand(rng, 0.2:0.001:1.0)
+        threshold_idx[] = mod1(threshold_idx[] + 1, length(thresholds))
     end
 
     cb_test = ContinuousCallback(cond_test, affect_test!)
 
     sol_saveat = solve(
-        prob_test, SRIW1(), seed = 123, abstol = 1.0e-2, reltol = 1.0e-2,
+        prob_test, SRIW1(), rng = StableRNG(123), abstol = 1.0e-2, reltol = 1.0e-2,
         maxiters = Int(1.0e10), saveat = 0.01, callback = cb_test
     )
 
-    # Reset RNG for same callback behavior
-    rng = MersenneTwister(123)
-    threshold = Ref(rand(rng, 0.2:0.001:1.0))
+    threshold_idx[] = 1
 
     sol_dense = solve(
-        prob_test, SRIW1(), seed = 123, abstol = 1.0e-2, reltol = 1.0e-2,
+        prob_test, SRIW1(), rng = StableRNG(123), abstol = 1.0e-2, reltol = 1.0e-2,
         maxiters = Int(1.0e10), callback = cb_test
     )
 
@@ -206,6 +204,6 @@ end
     f_sd(u, p, t) = 0.5u
     g_sd(u, p, t) = 0.1u
     sprob = SDEProblem(f_sd, g_sd, 1.0, (0.0, 1.0))
-    si = init(sprob, ImplicitEM(); dt = 0.01)
+    si = init(sprob, ImplicitEM(); dt = 0.01, rng = StableRNG(100))
     @test si.opts.save_discretes == true
 end

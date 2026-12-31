@@ -1,11 +1,10 @@
-using StochasticDiffEq, DiffEqNoiseProcess, Test, Random, LinearAlgebra
+using StochasticDiffEq, DiffEqNoiseProcess, Test, StableRNGs, LinearAlgebra
 using StochasticDiffEqLevyArea, Statistics
 
 seed = 113213898
-Random.seed!(seed)
 
 m = 10
-W = WienerProcess(0.0, zeros(m), nothing)
+W = WienerProcess(0.0, zeros(m), nothing; rng = StableRNG(seed))
 
 dt = 0.1
 calculate_step!(W, dt, nothing, nothing)
@@ -56,7 +55,9 @@ end
 # E3(I_{j1} I_{j2} I_{j3, j4}) = {Δ^2 if j1=j2=j3=j4, 1/2 Δ^2 if j3!=j4 and j1=j3, j2=j4 or j1=j4, j2=j3, 0 otherwise}
 function test_moments(m, alg, Δ, samples, p = nothing)
     # generate new random dW
-    W = WienerProcess!(0.0, zeros(m), nothing)
+    rng = StableRNG(113213898)
+    W = WienerProcess!(0.0, zeros(m), nothing; rng)
+    n = isnothing(p) ? terms_needed(m, Δ, Δ^(3 // 2), alg, MaxL2()) : p
     E1 = false .* vec(W.dW) .* vec(W.dW)'
     E2 = zero(E1)
     E3 = zero(E1)
@@ -66,7 +67,8 @@ function test_moments(m, alg, Δ, samples, p = nothing)
         accept_step!(W, Δ, nothing, nothing)
         mul!(tmp, vec(W.dW), vec(W.dW)')
 
-        I = StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)
+        A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, n, alg; rng)
+        I = 1 // 2 .* tmp .+ Δ .* A
         @. E1 = E1 + tmp
         @. E2 = E2 + I * I
         @. E3 = E3 + tmp * I
@@ -87,20 +89,23 @@ experiments. Springer Science & Business Media. (2012)
 """
 
 function test_compare_sample_mean_and_var(alg, Δ, m, samples = Int(1.0e6), p = Int(1.0e2))
-    W = WienerProcess(0.0, zeros(m), nothing)
+    rng = StableRNG(113213898)
+    W = WienerProcess(0.0, zeros(m), nothing; rng)
     calculate_step!(W, dt, nothing, nothing)
     for i in 1:10
         accept_step!(W, dt, nothing, nothing)
     end
 
-    xs = [StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)[1, 2]]
+    A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, p, alg; rng)
+    xs = [1 // 2 * W.dW[1] * W.dW[2] + Δ * A[1, 2]]
     coms = [1 // 2 * W.dW[1] * W.dW[2]]
 
     for i in 1:samples
         calculate_step!(W, Δ, nothing, nothing)
         accept_step!(W, Δ, nothing, nothing)
         com = 1 // 2 * W.dW[1] * W.dW[2]
-        x = StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)[1, 2]
+        A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, p, alg; rng)
+        x = com + Δ * A[1, 2]
 
         push!(xs, x)
         push!(coms, com)
@@ -117,10 +122,12 @@ end
     samples = Int(1.0e4)
     for alg in StochasticDiffEqLevyArea.ITER_INT_ALGS
         # Test the relations given in Wiktorsson paper Eq.(2.1)
-        Random.seed!(seed)
-        I = StochasticDiffEq.get_iterated_I(dt, W.dW, W.dZ, alg, 1, 1)
-        Random.seed!(seed)
-        A = StochasticDiffEqLevyArea.levyarea(W.dW / √dt, 1, alg)
+        coeffs = generate_coefficients(length(W.dW), 1, alg, StableRNG(seed))
+        I = StochasticDiffEqLevyArea.iterated_integrals(
+            W.dW, dt, coeffs;
+            alg, ito_correction = false
+        )
+        A = StochasticDiffEqLevyArea.levyarea(W.dW / √dt, 1, alg, coeffs)
         @test dt * A + true_commute == I # because of correction with \mu term
         @test diag(A) == diag(zero(A))
         @test diag(true_commute) == diag(I)
@@ -151,20 +158,22 @@ end
 
     for dt in (1 / 2^6, 1 / 2^12)
         expected = terms_needed(mm, dt, dt^(3 // 2), MronRoe(), MaxL2())
-        sol = solve(prob, RKMilGeneral(); dt, adaptive = false, save_noise = true)
+        sol = solve(prob, RKMilGeneral(); dt, adaptive = false, save_noise = true, rng = StableRNG(100))
         @test implied_terms(sol) == expected
         # `p = true` used to bake floor(1/dt) + 1 terms into the algorithm object, so
         # the truncation neither tracked the solver's step size nor the noise dimension.
         sol_ptrue = solve(
             prob, RKMilGeneral(p = true, dt = 1 / 2^12); dt,
-            adaptive = false, save_noise = true
+            adaptive = false, save_noise = true,
+            rng = StableRNG(100),
         )
         @test implied_terms(sol_ptrue) == expected
     end
 
     # An explicitly requested truncation is still honoured.
     sol_fixed = solve(
-        prob, RKMilGeneral(p = 7), dt = 1 / 2^6, adaptive = false, save_noise = true
+        prob, RKMilGeneral(p = 7), dt = 1 / 2^6, adaptive = false, save_noise = true,
+        rng = StableRNG(100),
     )
     @test implied_terms(sol_fixed) == 7
 end
@@ -185,17 +194,17 @@ end
     prob = SDEProblem(f, g, u₀, (0.0, 1.0); noise_rate_prototype = zeros(3, 2))
     prob! = SDEProblem(f!, g!, u₀, (0.0, 1.0); noise_rate_prototype = zeros(3, 2))
 
-    sol = solve(prob, RKMilGeneral(; ii_approx = IICommutative()); dt, adaptive = false)
+    sol = solve(prob, RKMilGeneral(; ii_approx = IICommutative()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
-    sol = solve(prob, RKMilGeneral(; ii_approx = IILevyArea()); dt, adaptive = false)
+    sol = solve(prob, RKMilGeneral(; ii_approx = IILevyArea()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
-    sol = solve(prob, RKMilGeneral(ii_approx = Fourier()); dt, adaptive = false)
+    sol = solve(prob, RKMilGeneral(ii_approx = Fourier()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
 
-    sol = solve(prob!, RKMilGeneral(; ii_approx = IICommutative()); dt, adaptive = false)
+    sol = solve(prob!, RKMilGeneral(; ii_approx = IICommutative()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
-    sol = solve(prob!, RKMilGeneral(; ii_approx = IILevyArea()); dt, adaptive = false)
+    sol = solve(prob!, RKMilGeneral(; ii_approx = IILevyArea()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
-    sol = solve(prob!, RKMilGeneral(ii_approx = Fourier()); dt, adaptive = false)
+    sol = solve(prob!, RKMilGeneral(ii_approx = Fourier()); dt, adaptive = false, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Success
 end

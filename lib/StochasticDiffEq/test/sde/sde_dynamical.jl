@@ -1,5 +1,7 @@
-using StochasticDiffEq, DiffEqNoiseProcess, Test, DiffEqDevTools, Random
-Random.seed!(1)
+using StableRNGs
+using StochasticDiffEq, DiffEqNoiseProcess, Test, DiffEqDevTools
+
+rng = StableRNG(1)
 
 f1_harmonic(v, u, p, t) = -u
 f2_harmonic(v, u, p, t) = v
@@ -11,7 +13,7 @@ g(u, p, t) = 1.0
     v0 = 1.0
 
     ff_harmonic = DynamicalSDEFunction(f1_harmonic, f2_harmonic, g)
-    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0))
+    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0); rng)
 
     dts = (1 / 2) .^ (8:-1:4)
 
@@ -33,14 +35,14 @@ end
     g_iip(du, u, p, t) = du .= g(u, p, t)
 
     ff_harmonic = DynamicalSDEFunction(f1_harmonic, f2_harmonic, g)
-    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0))
-    sol1 = solve(prob1, BAOAB(gamma = γ); dt = 1 / 10, save_noise = true)
+    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0); rng)
+    sol1 = solve(prob1, BAOAB(gamma = γ); dt = 1 / 10, save_noise = true, rng = StableRNG(100))
 
     prob2 = DynamicalSDEProblem(
         f1_harmonic_iip, f2_harmonic_iip, g_iip, v0,
         u0, (0.0, 5.0); noise = NoiseWrapper(sol1.W)
     )
-    sol2 = solve(prob2, BAOAB(gamma = γ); dt = 1 / 10)
+    sol2 = solve(prob2, BAOAB(gamma = γ); dt = 1 / 10, rng = StableRNG(100))
 
     @test sol1[:] ≈ sol2[:]
 
@@ -59,7 +61,7 @@ end
     v0 = 1.0
 
     ff_harmonic = DynamicalSDEFunction(f1_harmonic, f2_harmonic, g)
-    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0))
+    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0); rng)
 
     dts = (1 / 2) .^ (8:-1:4)
 
@@ -81,14 +83,14 @@ end
     g_iip(du, u, p, t) = du .= g(u, p, t)
 
     ff_harmonic = DynamicalSDEFunction(f1_harmonic, f2_harmonic, g)
-    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0))
-    sol1 = solve(prob1, BAOAB(gamma = γ, scale_noise = false); dt = 1 / 10, save_noise = true)
+    prob1 = DynamicalSDEProblem(ff_harmonic, v0, u0, (0.0, 5.0); rng)
+    sol1 = solve(prob1, BAOAB(gamma = γ, scale_noise = false); dt = 1 / 10, save_noise = true, rng = StableRNG(100))
 
     prob2 = DynamicalSDEProblem(
         f1_harmonic_iip, f2_harmonic_iip, g_iip, v0,
         u0, (0.0, 5.0); noise = NoiseWrapper(sol1.W)
     )
-    sol2 = solve(prob2, BAOAB(gamma = γ, scale_noise = false); dt = 1 / 10)
+    sol2 = solve(prob2, BAOAB(gamma = γ, scale_noise = false); dt = 1 / 10, rng = StableRNG(100))
 
     @test sol1[:] ≈ sol2[:]
 

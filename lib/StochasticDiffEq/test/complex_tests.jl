@@ -1,3 +1,4 @@
+using StableRNGs
 using ADTypes
 using StochasticDiffEq, OrdinaryDiffEqDifferentiation, Test
 
@@ -15,13 +16,13 @@ implicit_noautodiff = [SKenCarp(autodiff = AutoFiniteDiff()), ImplicitEulerHeun(
     prob = SDEProblem(f, f, u0, tspan)
 
     for alg in Iterators.flatten((explicit, implicit_noautodiff))
-        sol = solve(prob, alg)
+        sol = solve(prob, alg; rng = StableRNG(100))
         @test eltype(sol.u[end]) == ComplexF64
     end
 
     # currently broken
     for alg in implicit_autodiff
-        @test_throws OrdinaryDiffEqDifferentiation.FirstAutodiffJacError solve(prob, alg)
+        @test_throws OrdinaryDiffEqDifferentiation.FirstAutodiffJacError solve(prob, alg; rng = StableRNG(100))
     end
 end
 
@@ -34,18 +35,18 @@ end
     prob = SDEProblem(f, f, u0, tspan)
 
     for alg in Iterators.flatten((explicit, implicit_noautodiff))
-        sol = solve(prob, alg)
+        sol = solve(prob, alg; rng = StableRNG(100))
         @test eltype(sol.u[end]) == ComplexF64
     end
 
     for alg in (ImplicitEM(autodiff = AutoFiniteDiff()), ISSEM(autodiff = AutoFiniteDiff()))
-        sol = solve(prob, alg; adaptive = false, dt = 0.01)
+        sol = solve(prob, alg; adaptive = false, dt = 0.01, rng = StableRNG(100))
         @test eltype(sol.t) == Float64
         @test eltype(sol.u[end]) == ComplexF64
     end
 
     # currently broken
     for alg in implicit_autodiff
-        @test_throws OrdinaryDiffEqDifferentiation.FirstAutodiffJacError solve(prob, alg)
+        @test_throws OrdinaryDiffEqDifferentiation.FirstAutodiffJacError solve(prob, alg; rng = StableRNG(100))
     end
 end

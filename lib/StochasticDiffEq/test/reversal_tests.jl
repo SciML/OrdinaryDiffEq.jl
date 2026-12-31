@@ -1,4 +1,4 @@
-using StochasticDiffEq, DiffEqNoiseProcess, Test, Random
+using StochasticDiffEq, DiffEqNoiseProcess, Test, StableRNGs
 using SDEProblemLibrary
 # automatically construct SDE transformation for Ito reversal
 using ModelingToolkit
@@ -59,12 +59,12 @@ Ito_solver = [
 ]
 
 seed = 62356236796
-Random.seed!(seed)
+rng = StableRNG(seed)
 
 dt = 1.0e-6
 n = round(Int, 1 / dt) # number of steps, probs have time span (0,1)
-W = [0.0; cumsum(sqrt(dt) * randn(n + 1))] # n + 1 to avoid past step in noise grid
-Z = [0.0; cumsum(sqrt(dt) * randn(n + 1))]
+W = [0.0; cumsum(sqrt(dt) * randn(rng, n + 1))] # n + 1 to avoid past step in noise grid
+Z = [0.0; cumsum(sqrt(dt) * randn(rng, n + 1))]
 ts = collect(0:dt:(1 + dt))
 
 W_forward = NoiseGrid(ts, W, Z)

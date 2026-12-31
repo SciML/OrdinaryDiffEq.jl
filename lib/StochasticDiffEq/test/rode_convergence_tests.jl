@@ -1,4 +1,4 @@
-using StochasticDiffEq, DiffEqNoiseProcess, Random, Statistics, Test
+using StochasticDiffEq, DiffEqNoiseProcess, StableRNGs, Statistics, Test
 
 const TEND = 1.0
 const FINE_POINTS = 2^19
@@ -44,7 +44,7 @@ function decay_solution(alg, noise, n, u0; inplace = false)
 end
 
 function decay_study(alg; seed = 20260918)
-    rng = MersenneTwister(seed)
+    rng = StableRNG(seed)
     errors = zeros(PATHS, length(STEP_COUNTS))
     floors = zeros(PATHS)
     for m in 1:PATHS
@@ -89,7 +89,7 @@ end
 end
 
 @testset "in-place matches out-of-place: $(nameof(typeof(alg)))" for alg in ALGORITHMS
-    noise = NoiseGrid(FINE_GRID, wiener_path(MersenneTwister(20260918)))
+    noise = NoiseGrid(FINE_GRID, wiener_path(StableRNG(20260918)))
     u0 = [1.0, 1.0]
     for n in (STEP_COUNTS[1], STEP_COUNTS[4], STEP_COUNTS[end])
         @test decay_solution(alg, noise, n, u0).u ==
@@ -100,7 +100,7 @@ end
 const TAYLOR_STEP_COUNTS = STEP_COUNTS[1:5]
 
 function taylor15_study(alg; seed = 20260921, sigma = 1.0)
-    rng = MersenneTwister(seed)
+    rng = StableRNG(seed)
     errors = zeros(PATHS, length(TAYLOR_STEP_COUNTS))
     floors = zeros(PATHS)
     for m in 1:PATHS
@@ -160,7 +160,7 @@ end
 end
 
 @testset "RandomTaylor15 in-place matches out-of-place" begin
-    noise = NoiseGrid(FINE_GRID, wiener_path(MersenneTwister(20260921)))
+    noise = NoiseGrid(FINE_GRID, wiener_path(StableRNG(20260921)))
     u0 = [1.0, 2.0]
     for n in (TAYLOR_STEP_COUNTS[1], TAYLOR_STEP_COUNTS[end])
         outofplace = decay_solution(RandomTaylor15(), noise, n, u0).u
@@ -183,7 +183,7 @@ end
 @testset "RandomTaylor15 integrates backwards in time" begin
     n = 64
     back_grid = collect(range(TEND, 0.0; length = FINE_POINTS + 1))
-    path = reverse(wiener_path(MersenneTwister(20260921)))
+    path = reverse(wiener_path(StableRNG(20260921)))
     g = cos.(5 .* path)
     exact = exp.(-cumulative_trapezoid(g, -FINE_DT))
     prob = RODEProblem{false}(decay_oop, 1.0, (TEND, 0.0), noise = NoiseGrid(back_grid, path))

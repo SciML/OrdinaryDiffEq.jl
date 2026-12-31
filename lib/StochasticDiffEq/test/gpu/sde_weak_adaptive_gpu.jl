@@ -1,4 +1,4 @@
-using StochasticDiffEq, Test, Random
+using StochasticDiffEq, Test
 using DiffEqGPU
 using CUDA
 
@@ -106,9 +106,7 @@ ftrue[1] = f_true1
 ftrue[2] = f_true2
 
 numtraj = Int(1.0e6)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+seeds = UInt(100):UInt(99 + numtraj)
 
 for i in 1:2
     @show i

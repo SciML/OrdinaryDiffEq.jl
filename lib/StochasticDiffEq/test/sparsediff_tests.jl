@@ -1,3 +1,4 @@
+using StableRNGs
 using ADTypes
 using Test
 using StochasticDiffEq
@@ -44,14 +45,14 @@ sdefun_sp = SDEFunction(f, g; colorvec, jac_prototype = jac_sp)
 prob_sp = SDEProblem(sdefun_sp, u0, tspan)
 prob_std = SDEProblem(f, g, u0, tspan)
 
-sol_sp = solve(prob_sp, SKenCarp(autodiff = AutoFiniteDiff()))
+sol_sp = solve(prob_sp, SKenCarp(autodiff = AutoFiniteDiff()); rng = StableRNG(100))
 @test sol_sp.retcode == ReturnCode.Success #test sparse finitediff
-sol = solve(prob_std, SKenCarp(autodiff = AutoFiniteDiff()))
+sol = solve(prob_std, SKenCarp(autodiff = AutoFiniteDiff()); rng = StableRNG(100))
 @test sol_sp.u[end] ≈ sol.u[end] atol = 1.0e-4
 @test length(sol_sp.t) == length(sol.t)
 
-sol_sp = solve(prob_sp, SKenCarp())
-sol = solve(prob_std, SKenCarp())
+sol_sp = solve(prob_sp, SKenCarp(); rng = StableRNG(100))
+sol = solve(prob_std, SKenCarp(); rng = StableRNG(100))
 @test sol_sp.u[end] ≈ sol.u[end] atol = 1.0e-4
 @test length(sol_sp.t) == length(sol.t)
 

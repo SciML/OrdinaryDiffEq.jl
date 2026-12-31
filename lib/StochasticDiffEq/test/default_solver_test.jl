@@ -1,6 +1,6 @@
 using StochasticDiffEq, Test
 import SciMLBase
-using Random
+using StableRNGs
 
 # Additive SDE test problem
 f_additive(u, p, t) = @. p[2] / sqrt(1 + t) - u / (2 * (1 + t))
@@ -10,19 +10,19 @@ additive_analytic(u0, p, t, W) = @. u0 / sqrt(1 + t) + p[2] * (t + p[1] * W) / s
 ff_additive = SDEFunction(f_additive, σ_additive, analytic = additive_analytic)
 prob_sde_additive = SDEProblem(ff_additive, σ_additive, 1.0, (0.0, 1.0), p)
 
-Random.seed!(100)
+rng = StableRNG(100)
 
 # Test default (no algorithm specified) - should use SOSRI
 prob = prob_sde_additive
-sol = solve(prob, dt = 1 / 2^(3))
+sol = solve(prob, dt = 1 / 2^(3), rng = rng)
 @test sol.alg isa SOSRI
 
 # Test with :additive hint - should use SOSRA
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
+sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive], rng = rng)
 @test sol.alg isa SOSRA
 
 # Test with :stratonovich hint - should use RKMil with Stratonovich interpretation
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
+sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich], rng = rng)
 @test SciMLBase.alg_interpretation(sol.alg) ==
     SciMLBase.AlgorithmInterpretation.Stratonovich
 @test sol.alg isa RKMil
@@ -43,17 +43,17 @@ end
 prob = SDEProblem(f, g, ones(2), (0.0, 1.0), noise_rate_prototype = zeros(2, 4))
 
 # Test default with non-diagonal noise - should use LambaEM
-sol = solve(prob, dt = 1 / 2^(3))
+sol = solve(prob, dt = 1 / 2^(3), rng = rng)
 @test sol.alg isa LambaEM
 
 # Test with :stiff hint - should use ISSEM
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stiff])
+sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stiff], rng = rng)
 @test sol.alg isa ISSEM
 
 # Test with :additive hint - should still use SOSRA (overrides non-diagonal)
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive])
+sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:additive], rng = rng)
 @test sol.alg isa SOSRA
 
 # Test with :stratonovich hint - should use LambaEulerHeun
-sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich])
+sol = solve(prob, dt = 1 / 2^(3), alg_hints = [:stratonovich], rng = rng)
 @test sol.alg isa LambaEulerHeun

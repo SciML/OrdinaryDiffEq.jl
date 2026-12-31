@@ -1,4 +1,4 @@
-using StochasticDiffEq, Random
+using StochasticDiffEq, StableRNGs
 
 function f(du, u, p, t)
     for i in 1:length(u)
@@ -22,7 +22,7 @@ function callback_affect!(integrator)
     u = integrator.u
     resize!(integrator, length(u) + 1)
     maxidx = findmax(u)[2]
-    Θ = rand()
+    Θ = 0.4
     u[maxidx] = Θ
     u[end] = 1 - Θ
     return nothing
@@ -34,8 +34,8 @@ u0 = [0.2]
 tspan = (0.0, 100.0)
 prob = SDEProblem(f, g, u0, tspan)
 
-Random.seed!(3)
-sol = solve(prob, SRIW1(); callback)
+rng = StableRNG(3)
+sol = solve(prob, SRIW1(); callback, rng = rng)
 
 #=
 using Plots; pyplot()
@@ -46,9 +46,9 @@ p2 = plot(sol.t,map((x)->length(x),sol.u),lw=3,
 plot(p1,p2,layout=(2,1),size=(600,1000))
 =#
 
-Random.seed!(3)
-sol = solve(prob, EM(); callback, dt = 1 / 4)
-sol = solve(prob, RKMil(); callback, dt = 1 / 4)
+rng = StableRNG(3)
+sol = solve(prob, EM(); callback, dt = 1 / 4, rng = rng)
+sol = solve(prob, RKMil(); callback, dt = 1 / 4, rng = rng)
 
 function g(du, u, p, t)
     for i in 1:length(u)
@@ -58,4 +58,4 @@ function g(du, u, p, t)
 end
 prob = SDEProblem(f, g, u0, tspan)
 
-sol = solve(prob, SRA1(); callback)
+sol = solve(prob, SRA1(); callback, rng = rng)

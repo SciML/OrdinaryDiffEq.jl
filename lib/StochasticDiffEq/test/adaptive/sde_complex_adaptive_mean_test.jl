@@ -1,7 +1,6 @@
-using StochasticDiffEq, DiffEqCallbacks, DiffEqNoiseProcess, Test, Random
+using StochasticDiffEq, DiffEqCallbacks, DiffEqNoiseProcess, Test, StableRNGs
 import SciMLBase
 
-Random.seed!(100)
 # Definitions according to vector/matrix representations of operators from QuantumOptics
 u0 = ComplexF64[0.0, 1.0]
 A = zeros(ComplexF64, 2, 2)
@@ -30,6 +29,7 @@ prob1 = SDEProblem{true}(
     f_qm, g_qm, u0, (T[1], T[end]),
     noise = StochasticDiffEq.RealWienerProcess(
         0.0, 0.0, 0.0,
+        rng = StableRNG(100),
         rswm = DiffEqNoiseProcess.RSWM(adaptivealg = :RSwM1)
     )
 )
@@ -38,6 +38,7 @@ prob2 = SDEProblem{true}(
     f_qm, g_qm, u0, (T[1], T[end]),
     noise = StochasticDiffEq.RealWienerProcess(
         0.0, 0.0, 0.0,
+        rng = StableRNG(100),
         rswm = DiffEqNoiseProcess.RSWM(adaptivealg = :RSwM3)
     )
 )
@@ -58,7 +59,7 @@ let
 
         solve(
             prob1, RKMil{SciMLBase.AlgorithmInterpretation.Stratonovich}(),
-            dt = 1.0e-4, callback = scb1, seed = i, adaptive = false
+            dt = 1.0e-4, callback = scb1, rng = StableRNG(i), adaptive = false
         )
         avg1 .+= out1.saveval ./ Ntraj
 
@@ -70,7 +71,8 @@ let
         solve(
             prob1, RKMil{SciMLBase.AlgorithmInterpretation.Stratonovich}(),
             tstops = T, callback = scb1,
-            save_everystep = false, save_start = false
+            save_everystep = false, save_start = false,
+            rng = StableRNG(i),
         )
         avg2 .+= out1.saveval ./ Ntraj
 
@@ -82,7 +84,8 @@ let
         solve(
             prob2, RKMil{SciMLBase.AlgorithmInterpretation.Stratonovich}(),
             tstops = T, callback = scb1,
-            save_everystep = false, save_start = false
+            save_everystep = false, save_start = false,
+            rng = StableRNG(i),
         )
         avg3 .+= out1.saveval ./ Ntraj
     end
@@ -117,7 +120,7 @@ let
             prob1,
             RKMilGeneral(interpretation = SciMLBase.AlgorithmInterpretation.Stratonovich),
             dt = 1.0e-4,
-            callback = scb1, seed = i, adaptive = false
+            callback = scb1, rng = StableRNG(i), adaptive = false
         )
         avg1 .+= out1.saveval ./ Ntraj
 
@@ -130,7 +133,8 @@ let
             prob1,
             RKMilGeneral(interpretation = SciMLBase.AlgorithmInterpretation.Stratonovich),
             tstops = T, callback = scb1,
-            save_everystep = false, save_start = false
+            save_everystep = false, save_start = false,
+            rng = StableRNG(i),
         )
         avg2 .+= out1.saveval ./ Ntraj
 
@@ -143,7 +147,8 @@ let
             prob2,
             RKMilGeneral(interpretation = SciMLBase.AlgorithmInterpretation.Stratonovich),
             tstops = T, callback = scb1,
-            save_everystep = false, save_start = false
+            save_everystep = false, save_start = false,
+            rng = StableRNG(i),
         )
         avg3 .+= out1.saveval ./ Ntraj
     end

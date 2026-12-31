@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, DiffEqNoiseProcess, SparseArrays, LinearAlgebra,
     AllocCheck
 using OrdinaryDiffEqCore
@@ -75,12 +76,12 @@ using SciMLBase: FullSpecialize
     function make_integrator_sparse(N)
         A = sparse_proto(N)
         p = (; N)
-        W = SimpleWienerProcess!(0.0, zeros(2N); save_everystep = false)
+        W = SimpleWienerProcess!(0.0, zeros(2N); save_everystep = false, rng = StableRNG(100))
         # Use FullSpecialize to avoid FunctionWrappers dynamic dispatch noise
         prob = SDEProblem{true, FullSpecialize}(
             f!, g!, ones(2N), (0.0, 1.0), p; noise_rate_prototype = A, noise = W
         )
-        integ = init(prob, EulerHeun(); dt = 0.01, adaptive = false, save_on = false)
+        integ = init(prob, EulerHeun(); dt = 0.01, adaptive = false, save_on = false, rng = StableRNG(100))
 
         cache = integ.cache
         allocs = AllocCheck.check_allocs(
@@ -92,11 +93,11 @@ using SciMLBase: FullSpecialize
     function make_integrator_dense(N)
         A = zeros(2N, 2N)
         p = (; N)
-        W = SimpleWienerProcess!(0.0, zeros(2N); save_everystep = false)
+        W = SimpleWienerProcess!(0.0, zeros(2N); save_everystep = false, rng = StableRNG(100))
         prob = SDEProblem(
             f!, g!, ones(2N), (0.0, 1.0), p; noise_rate_prototype = A, noise = W
         )
-        integ = init(prob, EulerHeun(); dt = 0.01, adaptive = false, save_on = false)
+        integ = init(prob, EulerHeun(); dt = 0.01, adaptive = false, save_on = false, rng = StableRNG(100))
 
         cache = integ.cache
 

@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, SparseArrays, Test, DiffEqNoiseProcess
 using SciMLBase: RODEAliasSpecifier
 
@@ -15,7 +16,7 @@ function g(du, u, p, t)
 end
 prob = SDEProblem(f, g, ones(2), (0.0, 1.0), noise_rate_prototype = zeros(2, 4))
 
-sol = solve(prob, EM(), dt = 1 / 1000)
+sol = solve(prob, EM(), dt = 1 / 1000, rng = StableRNG(100))
 
 f(du, u, p, t) = (du .= 1.01u)
 function g(du, u, p, t)
@@ -31,35 +32,35 @@ function g(du, u, p, t)
 end
 prob = SDEProblem(f, g, ones(2), (0.0, 1.0), noise_rate_prototype = zeros(2, 4))
 
-sol = solve(prob, SRA1())
-sol = solve(prob, SRA2())
-sol = solve(prob, SRA3())
-sol = solve(prob, SOSRA())
-sol = solve(prob, SOSRA2())
-sol = solve(prob, SRA())
+sol = solve(prob, SRA1(); rng = StableRNG(100))
+sol = solve(prob, SRA2(); rng = StableRNG(100))
+sol = solve(prob, SRA3(); rng = StableRNG(100))
+sol = solve(prob, SOSRA(); rng = StableRNG(100))
+sol = solve(prob, SOSRA2(); rng = StableRNG(100))
+sol = solve(prob, SRA(); rng = StableRNG(100))
 
 @test length(sol.W.u[1]) == 4
 
 f(du, u, p, t) = (du .= 1.01u)
 g(du, u, p, t) = (du .= 0.1)
-Z = WienerProcess(0.0, [0.0])
+Z = WienerProcess(0.0, [0.0]; rng = StableRNG(100))
 prob = SDEProblem(f, g, [1.0], (0.0, 1.0), noise = Z)
 
-sol = solve(prob, EM(), dt = 1 / 100)
+sol = solve(prob, EM(), dt = 1 / 100, rng = StableRNG(100))
 
 @test sol.W == prob.noise
 @test objectid(prob.noise) != objectid(sol.W)
 @test objectid(prob.noise.u) == objectid(prob.noise.W) != objectid(sol.W.W) ==
     objectid(sol.W.u)
 
-sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = false))
+sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = false), rng = StableRNG(100))
 
 @test sol.W == prob.noise
 @test objectid(prob.noise) == objectid(sol.W)
 @test objectid(prob.noise.u) == objectid(prob.noise.W) == objectid(sol.W.W) ==
     objectid(sol.W.u)
 
-sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = true))
+sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = true), rng = StableRNG(100))
 
 @test sol.W == prob.noise
 @test objectid(prob.noise) != objectid(sol.W)
@@ -80,10 +81,10 @@ function g(du, u, p, t)
 end
 prob = SDEProblem(f, g, ones(2), (0.0, 1.0), noise_rate_prototype = sprand(2, 4, 1.0))
 
-sol = solve(prob, EM(), dt = 1 / 1000)
+sol = solve(prob, EM(), dt = 1 / 1000, rng = StableRNG(100))
 @test length(sol.W.u[1]) == 4
 
-sol2 = solve(prob, EM(), dt = 1 / 1000)
+sol2 = solve(prob, EM(), dt = 1 / 1000, rng = StableRNG(100))
 @test sol.W.curt ≈ sol2.W.curt ≈ 1.0
 
 ff = (u, p, t) -> exp(t)
@@ -94,28 +95,28 @@ dt = 0.01
 tspan = (0.0, 1.0)
 u0 = 0.0
 prob = SDEProblem(drift, vol, u0, tspan, noise = W)
-sol = solve(prob, EM(), dt = 0.1)
+sol = solve(prob, EM(), dt = 0.1, rng = StableRNG(100))
 @test sol.W.curt ≈ last(tspan)
-sol2 = solve(prob, EM(), dt = 0.1)
+sol2 = solve(prob, EM(), dt = 0.1, rng = StableRNG(100))
 @test sol2.W.curt ≈ last(tspan)
 tspan = (0.0, 2.0)
 prob = SDEProblem(drift, vol, u0, tspan, noise = W)
-sol = solve(prob, EM(), dt = 0.01)
+sol = solve(prob, EM(), dt = 0.01, rng = StableRNG(100))
 @test sol.W.curt ≈ last(tspan)
 
 @test typeof(sol.W) == typeof(prob.noise) && prob.noise isa NoiseFunction
 @test objectid(prob.noise) != objectid(sol.W)
 
-sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = false))
+sol = solve(prob, EM(), dt = 1 / 1000, alias = RODEAliasSpecifier(alias_noise = false), rng = StableRNG(100))
 @test objectid(prob.noise) == objectid(sol.W)
 
-sol = solve(prob, EM(), dt = 0.01, alias = RODEAliasSpecifier(alias_noise = true))
+sol = solve(prob, EM(), dt = 0.01, alias = RODEAliasSpecifier(alias_noise = true), rng = StableRNG(100))
 @test sol.W.curt ≈ last(tspan)
 
 @test typeof(sol.W) == typeof(prob.noise) && prob.noise isa NoiseFunction
 @test objectid(prob.noise) != objectid(sol.W)
 
-sol = solve(prob, EM(), dt = 0.01, alias = RODEAliasSpecifier(alias_noise = false))
+sol = solve(prob, EM(), dt = 0.01, alias = RODEAliasSpecifier(alias_noise = false), rng = StableRNG(100))
 @test sol.W.curt ≈ last(tspan)
 
 @test typeof(sol.W) == typeof(prob.noise) && prob.noise isa NoiseFunction

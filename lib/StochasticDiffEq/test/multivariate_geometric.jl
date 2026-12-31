@@ -1,4 +1,7 @@
-using StochasticDiffEq, DiffEqDevTools, Test, LinearAlgebra, Random
+using StochasticDiffEq, DiffEqDevTools, Test, LinearAlgebra, StableRNGs
+
+stable_trajectory_rng(ctx) = StableRNG(ctx.sim_seed)
+rng = StableRNG(100)
 
 u0 = ones(2)
 A = [
@@ -23,20 +26,20 @@ function f_analytic(u0, p, t, W)
     return exp(tmp) * u0
 end
 
-prob2 = SDEProblem(SDEFunction(f, σ, analytic = f_analytic), u0, (0.0, 1.0), noise_rate_prototype = rand(2, 2))
+prob2 = SDEProblem(SDEFunction(f, σ, analytic = f_analytic), u0, (0.0, 1.0), noise_rate_prototype = zeros(2, 2))
 
-sol2 = solve(prob2, EM(), dt = 1 / 100)
+sol2 = solve(prob2, EM(), dt = 1 / 100, rng = rng)
 
 dts = 1 ./ 2 .^ (14:-1:7)
 
 println("First Test")
-Random.seed!(100)
-sim = test_convergence(dts, prob2, EM(), trajectories = 150)
+rng = StableRNG(100)
+sim = test_convergence(dts, prob2, EM(), trajectories = 150, rng = rng, rng_func = stable_trajectory_rng)
 @test abs(sim.𝒪est[:l2] - 0.5) < 0.1
 
 # using Plots; plot(sim)
 
-u0 = rand(2)
+u0 = [0.4, 0.7]
 A = [2.0 -1.0; -1.0 2.0]
 B = [
     1 / 5 1 / 100
@@ -61,16 +64,16 @@ end
 
 prob2 = SDEProblem(
     SDEFunction(f_iip, σ_iip, analytic = f_analytic_iip),
-    u0, (0.0, 1.0), noise_rate_prototype = rand(2, 2)
+    u0, (0.0, 1.0), noise_rate_prototype = zeros(2, 2)
 )
 
-sol2 = solve(prob2, EM(), dt = 1 / 100)
+sol2 = solve(prob2, EM(), dt = 1 / 100, rng = rng)
 
 dts = 1 ./ 2 .^ (14:-1:7)
 
 println("Second Test")
-Random.seed!(100)
-sim = test_convergence(dts, prob2, EM(), trajectories = 50)
+rng = StableRNG(100)
+sim = test_convergence(dts, prob2, EM(), trajectories = 50, rng = rng, rng_func = stable_trajectory_rng)
 # Superconvergence
 @test abs(sim.𝒪est[:l2] - 1.0) < 0.1
 

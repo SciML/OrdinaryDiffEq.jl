@@ -1,6 +1,6 @@
 using StochasticDiffEq
 using Test
-using Random
+using StableRNGs
 
 # StochasticDiffEqCore resolves abstol/reltol to 1//10^2 before calling
 # OrdinaryDiffEqCore._ode_init. Prove those SDE defaults are unchanged by the
@@ -35,15 +35,13 @@ end
         (SRIW1(), NamedTuple()),
     )
     for (alg, base_kw) in cases
-        Random.seed!(12345)
-        sol_default = solve(prob, alg; base_kw...)
-        Random.seed!(12345)
-        sol_explicit = solve(prob, alg; abstol = exp_a, reltol = exp_r, base_kw...)
+        sol_default = solve(prob, alg; base_kw..., rng = StableRNG(12345))
+        sol_explicit = solve(prob, alg; abstol = exp_a, reltol = exp_r, base_kw..., rng = StableRNG(12345))
         @test sol_default.stats.naccept == sol_explicit.stats.naccept
         @test sol_default.stats.nreject == sol_explicit.stats.nreject
         @test sol_default.t == sol_explicit.t
         @test sol_default.u == sol_explicit.u
-        integ = init(prob, alg; base_kw...)
+        integ = init(prob, alg; base_kw..., rng = StableRNG(100))
         @test integ.opts.abstol == exp_a
         @test integ.opts.reltol == exp_r
     end
@@ -60,8 +58,8 @@ end
             (1.0, 1.0e-3 + 0im, 1.0e-3 + 0im),
         )
         prob = SDEProblem(drift, diffusion, u0, (0.0, 0.1))
-        for (alg, base_kw) in ((SOSRI(), (; dt = 0.01, seed = 1234)), (EM(), (; dt = 0.01, seed = 1234)))
-            integ = init(prob, alg; abstol, reltol, base_kw...)
+        for alg in (SOSRI(), EM())
+            integ = init(prob, alg; abstol, reltol, dt = 0.01, rng = StableRNG(1234))
             @test integ.opts.abstol isa Real
             @test integ.opts.reltol isa Real
             @test integ.opts.abstol == real(abstol)

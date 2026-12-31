@@ -1,4 +1,4 @@
-using StochasticDiffEq, Test, Random
+using StochasticDiffEq, Test, StableRNGs
 using SDEProblemLibrary: prob_sde_linear, prob_sde_2Dlinear, prob_sde_additive,
     prob_sde_additivesystem
 
@@ -22,15 +22,17 @@ for i in 1:2
     )
     ## SRIW1
 
-    Random.seed!(100)
+    rng = StableRNG(100)
     sol = solve(
-        probs[i], SRI(error_terms = 2), dt = 1 / 2^(4), abstol = 1, reltol = 0, delta = 1 / 6
+        probs[i], SRI(error_terms = 2), dt = 1 / 2^(4), abstol = 1, reltol = 0, delta = 1 / 6,
+        rng = rng,
     )
     err1 = sol.errors[:final]
 
     sol2 = solve(
         probs[i], SRI(error_terms = 2), dt = 1 / 2^(4),
-        abstol = 1.0e-1, reltol = 0, delta = 1 / 6
+        abstol = 1.0e-1, reltol = 0, delta = 1 / 6,
+        rng = rng,
     )
     err2 = sol2.errors[:final]
 
@@ -41,18 +43,19 @@ for i in 1:2
 
     sol4 = solve(
         probs[i], SRI(error_terms = 2), dt = 1 / 2^(4),
-        abstol = 1.0e-3, reltol = 0, delta = 1 / 6
+        abstol = 1.0e-3, reltol = 0, delta = 1 / 6,
+        rng = rng,
     )
     err4 = sol4.errors[:final]
     @test err2 > err4
 
-    Random.seed!(100)
-    sol = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1, reltol = 0)
+    rng = StableRNG(100)
+    sol = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1, reltol = 0, rng = rng)
     err21 = sol.errors[:final]
     @test err1 ≈ err21
     # p1 = plot(sol,plot_analytic=true)
 
-    sol2 = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0)
+    sol2 = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0, rng = rng)
     err22 = sol2.errors[:final]
     @test err2 ≈ err22
     #TEST_PLOT && p2 = plot(sol2,plot_analytic=true)
@@ -63,17 +66,17 @@ for i in 1:2
     #  @test ≈(err3,err23,rtol=1e-7)
     #TEST_PLOT && p3 = plot(sol3,plot_analytic=true)
 
-    sol4 = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1.0e-3, reltol = 0)
+    sol4 = solve(probs[i], SRIW1(), dt = 1 / 2^(4), abstol = 1.0e-3, reltol = 0, rng = rng)
     err24 = sol4.errors[:final]
     @test err4 ≈ err24
 
     ## SRA1
 
-    Random.seed!(100)
-    sol = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1, reltol = 0)
+    rng = StableRNG(100)
+    sol = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1, reltol = 0, rng = rng)
     err1 = sol.errors[:final]
 
-    sol2 = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0)
+    sol2 = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0, rng = rng)
     err2 = sol2.errors[:final]
 
     # No BigFloat RNG
@@ -81,17 +84,17 @@ for i in 1:2
     #  err3 = sol3.errors[:final]#
     #  @test err1 > err3
 
-    sol4 = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1.0e-4, reltol = 0)
+    sol4 = solve(add_probs[i], SRA(), dt = 1 / 2^(4), abstol = 1.0e-4, reltol = 0, rng = rng)
     err4 = sol4.errors[:final]
     @test err2 > err4
 
-    Random.seed!(100)
-    sol = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1, reltol = 0)
+    rng = StableRNG(100)
+    sol = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1, reltol = 0, rng = rng)
     err21 = sol.errors[:final]
     @test err1 ≈ err21
     # p1 = plot(sol,plot_analytic=true)
 
-    sol2 = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0)
+    sol2 = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1.0e-1, reltol = 0, rng = rng)
     err22 = sol2.errors[:final]
     @test err2 ≈ err22
     #TEST_PLOT && p2 = plot(sol2,plot_analytic=true)
@@ -102,7 +105,7 @@ for i in 1:2
     #  @test ≈(err3,err23,rtol=1e-7)
     #TEST_PLOT && p3 = plot(sol3,plot_analytic=true)
 
-    sol4 = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1.0e-4, reltol = 0)
+    sol4 = solve(add_probs[i], SRA1(), dt = 1 / 2^(4), abstol = 1.0e-4, reltol = 0, rng = rng)
     err24 = sol4.errors[:final]
     @test isapprox(err4, err24; atol = 1.0e-4)
 end
@@ -123,4 +126,4 @@ end
 u0 = [1.0, 1.0]
 prob = SDEProblem(f, g, u0, (0.0, 10.0))
 
-sol = solve(prob, SKenCarp())
+sol = solve(prob, SKenCarp(); rng = StableRNG(100))
