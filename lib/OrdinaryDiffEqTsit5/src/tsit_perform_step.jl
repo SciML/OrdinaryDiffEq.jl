@@ -138,45 +138,38 @@ function initialize!(integrator, cache::Tsit5ConstantCache)
     return
 end
 
-@inline _tsit5_value(x, ::Colon) = x
-@inline _tsit5_value(x, ::Nothing) = zero(eltype(x))
-@inline _tsit5_value(x, i) = @inbounds x[i]
-
-@inline _tsit5_accumulate(v, ::Tuple{}, ::Tuple{}, i) = v
-@inline function _tsit5_accumulate(v, a, k, i)
-    next = @muladd v + first(a) * _tsit5_value(first(k), i)
-    return _tsit5_accumulate(next, Base.tail(a), Base.tail(k), i)
+@inline _tsit5_accumulate(v, ::Tuple{}, ::Tuple{}) = v
+@inline function _tsit5_accumulate(v, a, k)
+    next = @muladd v + first(a) * first(k)
+    return _tsit5_accumulate(next, Base.tail(a), Base.tail(k))
 end
 
-@inline _tsit5_sum(::Tuple{}, k, i) = _tsit5_value(first(k), i)
-@inline function _tsit5_sum(a, k, i)
-    v = first(a) * _tsit5_value(first(k), i)
-    return _tsit5_accumulate(v, Base.tail(a), Base.tail(k), i)
+@inline _tsit5_sum(::Tuple{}, k) = first(k)
+@inline function _tsit5_sum(a, k)
+    return _tsit5_accumulate(first(a) * first(k), Base.tail(a), Base.tail(k))
 end
 
-@inline _tsit5_stage_value(::Nothing, dt, a, k, i) = dt * _tsit5_sum(a, k, i)
-@inline function _tsit5_stage_value(u, dt, a, k, i)
-    return @muladd _tsit5_value(u, i) + dt * _tsit5_sum(a, k, i)
-end
+@inline _tsit5_stage_value(::Nothing, dt, a, k) = dt * _tsit5_sum(a, k)
+@inline _tsit5_stage_value(u, dt, a, k) = @muladd u + dt * _tsit5_sum(a, k)
 
-@inline _tsit5_stage(u, dt, a, k) = _tsit5_stage_value(u, dt, a, k, :)
+@inline _tsit5_stage(u, dt, a, k) = _tsit5_stage_value(u, dt, a, k)
 
+# Preserve whole-array arithmetic for mixed types and quantities with runtime dimensions.
 @noinline function _tsit5_stage(
-        u::Union{Nothing, Array{<:Number, N}}, dt, a,
-        k::Tuple{Array{<:Number, N}, Vararg{Array{<:Number, N}}}
-    ) where {N}
-    N == 0 && return _tsit5_stage_value(u, dt, a, k, :)
+        u::Union{Nothing, Array{T, N}}, dt::T, a::Tuple{Vararg{T}},
+        k::Tuple{Array{T, N}, Vararg{Array{T, N}}}
+    ) where {T <: Union{Float32, Float64}, N}
+    N == 0 && return _tsit5_stage_value(u, dt, a, k)
     ref = u === nothing ? first(k) : u
-    isconcretetype(eltype(ref)) || return _tsit5_stage_value(u, dt, a, k, :)
     for ki in k
-        isconcretetype(eltype(ki)) || return _tsit5_stage_value(u, dt, a, k, :)
         axes(ki) == axes(ref) ||
             throw(DimensionMismatch("Tsit5 stage arrays must have matching sizes"))
     end
-    T = typeof(_tsit5_stage_value(u, dt, a, k, nothing))
-    out = similar(ref, T)
+    out = similar(ref)
     @inbounds @simd for i in eachindex(out)
-        out[i] = _tsit5_stage_value(u, dt, a, k, i)
+        ui = u === nothing ? nothing : u[i]
+        ks = map(ki -> @inbounds(ki[i]), k)
+        out[i] = _tsit5_stage_value(ui, dt, a, ks)
     end
     return out
 end
