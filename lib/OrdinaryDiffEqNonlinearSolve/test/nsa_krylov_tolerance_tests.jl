@@ -71,14 +71,14 @@ end
 
 @testset "Float32 NonlinearSolveAlg is invariant to the time scale" begin
     decay!(du, u, p, t) = (du .= .-u ./ p; nothing)
-    for τ in (1.0f0, 1.0f8)
+    for τ in (1.0f0, 1.0f8), tol in (1.0f-5, 1.0f-6)
         f = ODEFunction(decay!; jac_prototype = MatrixOperator(Diagonal(fill(-inv(τ), 2))))
         decay = ODEProblem(f, Float32[1, 2], (0.0f0, τ), τ)
         alg = FBDF(;
             linsolve = KrylovJL_GMRES(; warm_start = LinearSolve.WarmStart.None),
             nlsolve = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoFiniteDiff()))
         )
-        sol = solve(decay, alg; dt = τ / 100, reltol = 1.0f-5, abstol = 1.0f-7, maxiters = 1000)
+        sol = solve(decay, alg; dt = τ / 100, reltol = tol, abstol = 1.0f-7, maxiters = 1000)
         @test sol.retcode == SciMLBase.ReturnCode.Success
         @test sol.t[end] == τ
         @test sol.u[end] ≈ decay.u0 .* exp(-1.0f0) rtol = 1.0e-3

@@ -25,15 +25,16 @@ When `default_algorithm` is true and the cache uses `DefaultLinearSolver`, updat
 tolerance for any iterative solver the cache selects. A non-scalar `reltol`
 (per-component tolerances) is left alone too — `LinearCache` holds a single scalar
 tolerance and the iterative solvers compare against a scalar bound.
+
+A scalar `reltol` above machine epsilon clears the absolute floor because left
+preconditioning can arbitrarily rescale the residual. Fixed-step Newton and
+absolute-only solves retain the cached floor.
 """
 function set_linear_reltol!(linsolve, reltol; default_algorithm = false)
     use_default_tolerance = default_algorithm && linsolve.alg isa LinearSolve.DefaultLinearSolver
     if reltol isa Number &&
             (use_default_tolerance || !LinearSolve.needs_concrete_A(linsolve.alg))
-        # Left preconditioning can shrink a nonzero residual below any fixed absolute
-        # threshold. Keep the floor for fixed-step Newton's machine-epsilon target,
-        # which a purely relative solve may never reach, and for absolute-only solves.
-        relative_only = reltol > eps(real(one(linsolve.reltol))) && reltol >= linsolve.abstol
+        relative_only = reltol > eps(real(one(linsolve.reltol)))
         abstol = relative_only ? zero(linsolve.abstol) : linsolve.abstol
         if linsolve.reltol != reltol || linsolve.abstol != abstol
             LinearSolve.update_tolerances!(linsolve; abstol, reltol)
