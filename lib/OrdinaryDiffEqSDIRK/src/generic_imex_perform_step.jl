@@ -29,9 +29,14 @@ end
     _perform_step_iip!(integrator, cache, repeat_step, cache.tab)
 end
 
+# `I` uses the endpoint RHS directly, and `nothing` keeps the last stage slope.
 _endpoint_mass(alg, mass_matrix, u, p, t) = I
 function _endpoint_mass(::Union{SDIRK2, SSPSDIRK2}, mass_matrix, u, p, t)
-    return _endpoint_mass_matrix(mass_matrix, u, p, t)
+    M = _endpoint_mass_matrix(mass_matrix, u, p, t)
+    if M isa AbstractMatrix && !(M isa Diagonal) && OrdinaryDiffEqCore._is_identity_massmatrix(M)
+        return I
+    end
+    return M
 end
 function _endpoint_mass(::Union{SFSDIRK4, SFSDIRK5, SFSDIRK6, SFSDIRK7, SFSDIRK8}, mass_matrix, u, p, t)
     mass_matrix === I && return I
