@@ -6,7 +6,7 @@ equations. Fixed timestep only.", "ORK256",
     Propagation Phenomena.
     Journal of Computational Physics, 228(11), pp 4182-4199, 2009.
     doi: https://doi.org/10.1016/j.jcp.2009.02.032",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -28,7 +28,7 @@ geometric features of computational domain. Fixed timestep only.",
     Applied to Wave Propagation Problems.
     Journal of Computational Physics, 231(4), pp 2067-2091, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.11.024",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -49,7 +49,7 @@ hyperbolic PDEs (stability properties).",
     author={Carpenter, Mark H and Kennedy, Christopher A},
     year={1994}
     }",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -69,7 +69,7 @@ advection-dominated problems. Fixed timestep only.",
     Efficient Low-Storage Runge–Kutta Schemes with Optimized Stability Regions.
     Journal of Computational Physics, 231, pp 364-372, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.09.003",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -88,7 +88,7 @@ advection-dominated problems. Fixed timestep only.",
     Efficient Low-Storage Runge–Kutta Schemes with Optimized Stability Regions.
     Journal of Computational Physics, 231, pp 364-372, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.09.003",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -139,7 +139,7 @@ geometric features of computational domain. Fixed timestep only.",
     Applied to Wave Propagation Problems.
     Journal of Computational Physics, 231(4), pp 2067-2091, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.11.024",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -161,7 +161,7 @@ constrained. Fixed timestep only.",
     Applied to Wave Propagation Problems.
     Journal of Computational Physics, 231(4), pp 2067-2091, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.11.024",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -181,7 +181,7 @@ end
     Journal of Computational Physics, 143(2), pp 674-681, 1998.
     doi: https://doi.org/10.1006/jcph.1998.5986
     }",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -196,7 +196,7 @@ end
     "6-stage, fourth order low-stage, low-dissipation, low-dispersion scheme.
 Fixed timestep only.", "RK46NL",
     references = "Julien Berland, Christophe Bogey, Christophe Bailly. Low-Dissipation and Low-Dispersion Fourth-Order Runge-Kutta Algorithm. Computers & Fluids, 35(10), pp 1459-1463, 2006. doi: https://doi.org/10.1016/j.compfluid.2005.04.003",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
@@ -1056,7 +1056,7 @@ advection-dominated problems. Fixed timestep only.",
     Efficient Low-Storage Runge–Kutta Schemes with Optimized Stability Regions.
     Journal of Computational Physics, 231, pp 364-372, 2012.
     doi: https://doi.org/10.1016/j.jcp.2011.09.003",
-    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types.
+    extra_keyword_description = """- `williamson_condition`: allows for an optimization that allows fusing broadcast expressions with the function call `f`. However, it only works for `Array` types. In `f(du, u, p, t)`, writing `du[i]` also updates `u[i]`, and reading `du[i]` returns an internal intermediate value. Thus, `f` must not read `du`, and must not read `u[i]` after writing `du[i]`.
     """,
     extra_keyword_default = "williamson_condition = false"
 )
