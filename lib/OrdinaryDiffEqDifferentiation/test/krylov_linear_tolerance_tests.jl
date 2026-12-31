@@ -92,6 +92,15 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
     end
+
+    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
+    tiny_linsolve = KrylovJL_GMRES(; precs = tiny)
+    for method in (Rodas5P, FBDF, NordsieckBDF)
+        alg = method(; linsolve = tiny_linsolve, concrete_jac = true)
+        sol = solve(decay, alg; reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
+    end
 end
 
 @testset "default GMRES is invariant to the time scale" begin
@@ -111,6 +120,7 @@ end
     decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
     owned = init(decay, FBDF(; linsolve = KrylovJL_GMRES()); reltol = 1.0e-7, abstol = 1.0e-10)
     step!(owned)
+    @test iszero(newton_cache(owned).abstol)
     weight = copy(owned.cache.nlsolver.cache.weight)
     precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
     user = init(

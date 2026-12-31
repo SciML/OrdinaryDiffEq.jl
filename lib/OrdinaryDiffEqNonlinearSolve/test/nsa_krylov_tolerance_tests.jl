@@ -85,7 +85,7 @@ end
     end
 end
 
-@testset "a value-equal user diagonal keeps the inner user tolerance path" begin
+@testset "user preconditioners keep the inner relative-only path" begin
     decay!(du, u, p, t) = (du .= .-u; nothing)
     decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
     owned = init(
@@ -93,6 +93,7 @@ end
         reltol = 1.0e-7, abstol = 1.0e-10
     )
     step!(owned)
+    @test iszero(inner_lincache(owned).abstol)
     weight = copy(owned.cache.nlsolver.cache.weight)
     precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
     user = init(
@@ -103,4 +104,13 @@ end
     step!(user)
     @test iszero(inner_lincache(user).abstol)
     @test inner_lincache(user).reltol == 1.0e-7
+
+    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
+    sol = solve(
+        decay,
+        FBDF(; linsolve = KrylovJL_GMRES(; precs = tiny), nlsolve = nsa(), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10, maxiters = 1000
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
 end
