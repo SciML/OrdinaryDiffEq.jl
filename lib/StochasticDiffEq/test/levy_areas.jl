@@ -1,5 +1,6 @@
 using StochasticDiffEq, DiffEqNoiseProcess, Test, StableRNGs, LinearAlgebra
 using StochasticDiffEqLevyArea, Statistics
+using Random: seed!
 
 seed = 113213898
 
@@ -57,7 +58,6 @@ function test_moments(m, alg, Δ, samples, p = nothing)
     # generate new random dW
     rng = StableRNG(113213898)
     W = WienerProcess!(0.0, zeros(m), nothing; rng)
-    n = isnothing(p) ? terms_needed(m, Δ, Δ^(3 // 2), alg, MaxL2()) : p
     E1 = false .* vec(W.dW) .* vec(W.dW)'
     E2 = zero(E1)
     E3 = zero(E1)
@@ -67,8 +67,7 @@ function test_moments(m, alg, Δ, samples, p = nothing)
         accept_step!(W, Δ, nothing, nothing)
         mul!(tmp, vec(W.dW), vec(W.dW)')
 
-        A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, n, alg; rng)
-        I = 1 // 2 .* tmp .+ Δ .* A
+        I = StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)
         @. E1 = E1 + tmp
         @. E2 = E2 + I * I
         @. E3 = E3 + tmp * I
@@ -96,16 +95,14 @@ function test_compare_sample_mean_and_var(alg, Δ, m, samples = Int(1.0e6), p = 
         accept_step!(W, dt, nothing, nothing)
     end
 
-    A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, p, alg; rng)
-    xs = [1 // 2 * W.dW[1] * W.dW[2] + Δ * A[1, 2]]
+    xs = [StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)[1, 2]]
     coms = [1 // 2 * W.dW[1] * W.dW[2]]
 
     for i in 1:samples
         calculate_step!(W, Δ, nothing, nothing)
         accept_step!(W, Δ, nothing, nothing)
         com = 1 // 2 * W.dW[1] * W.dW[2]
-        A = StochasticDiffEqLevyArea.levyarea(W.dW / √Δ, p, alg; rng)
-        x = com + Δ * A[1, 2]
+        x = StochasticDiffEq.get_iterated_I(Δ, W.dW, W.dZ, alg, p, 1)[1, 2]
 
         push!(xs, x)
         push!(coms, com)
@@ -122,12 +119,11 @@ end
     samples = Int(1.0e4)
     for alg in StochasticDiffEqLevyArea.ITER_INT_ALGS
         # Test the relations given in Wiktorsson paper Eq.(2.1)
-        coeffs = generate_coefficients(length(W.dW), 1, alg, StableRNG(seed))
-        I = StochasticDiffEqLevyArea.iterated_integrals(
-            W.dW, dt, coeffs;
-            alg, ito_correction = false
-        )
-        A = StochasticDiffEqLevyArea.levyarea(W.dW / √dt, 1, alg, coeffs)
+        # The fallback has no RNG argument; the testset restores the task RNG.
+        seed!(seed)
+        I = StochasticDiffEq.get_iterated_I(dt, W.dW, W.dZ, alg, 1, 1)
+        seed!(seed)
+        A = StochasticDiffEqLevyArea.levyarea(W.dW / √dt, 1, alg)
         @test dt * A + true_commute == I # because of correction with \mu term
         @test diag(A) == diag(zero(A))
         @test diag(true_commute) == diag(I)
