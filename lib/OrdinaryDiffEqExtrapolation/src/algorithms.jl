@@ -719,24 +719,94 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         dense = true,
     )
 
-    SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = SciMLBase.ODEAlgSpec(
-        id = :extrapolation_deuflhard,
-        name = "ExtrapolationMidpointDeuflhard",
-        families = (:extrapolation,),
-        domains = (:nonstiff,),
-        coverage = :recommended,
-        kwargs = (min_order = 1, max_order = 9, init_order = 4, threading = true),
-        dense = true,
+    SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointDeuflhard}) = (
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_deuflhard,
+            name = "ExtrapolationMidpointDeuflhard",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :recommended,
+            kwargs = (min_order = 1, max_order = 9, init_order = 4, threading = true),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_deuflhard_serial,
+            name = "Deuflhard (serial)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (min_order = 1, max_order = 9, init_order = 9, threading = false),
+            dense = true,
+        ),
     )
 
-    SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = SciMLBase.ODEAlgSpec(
-        id = :extrapolation_hairerwanner,
-        name = "ExtrapolationMidpointHairerWanner",
-        families = (:extrapolation,),
-        domains = (:nonstiff,),
-        coverage = :recommended,
-        kwargs = (min_order = 2, max_order = 11, init_order = 4, threading = true),
-        dense = true,
+    SciMLBase.alg_spec(::Type{<:ExtrapolationMidpointHairerWanner}) = (
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hairerwanner,
+            name = "ExtrapolationMidpointHairerWanner",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :recommended,
+            kwargs = (min_order = 2, max_order = 11, init_order = 4, threading = true),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hw_serial,
+            name = "Hairer-Wanner (serial)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (min_order = 2, max_order = 11, init_order = 4, threading = false),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hw_romberg,
+            name = "Hairer-Wanner (Romberg)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (
+                min_order = 2, max_order = 11, init_order = 4,
+                sequence = :romberg, threading = true,
+            ),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hw_bulirsch,
+            name = "Hairer-Wanner (Bulirsch)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (
+                min_order = 2, max_order = 11, init_order = 4,
+                sequence = :bulirsch, threading = true,
+            ),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hw_order_5_11,
+            name = "Hairer-Wanner (order 5-11)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (min_order = 5, max_order = 11, init_order = 10, threading = true),
+            dense = true,
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :extrapolation_hw_order_2_15,
+            name = "Hairer-Wanner (order 2-15)",
+            families = (:extrapolation,),
+            domains = (:nonstiff,),
+            coverage = :comprehensive,
+            tags = (:tuning, :extrapolation_tuning),
+            kwargs = (min_order = 2, max_order = 15, init_order = 10, threading = true),
+            dense = true,
+        ),
     )
 
     SciMLBase.alg_spec(::Type{<:ImplicitEulerExtrapolation}) = SciMLBase.ODEAlgSpec(

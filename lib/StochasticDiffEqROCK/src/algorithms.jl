@@ -256,3 +256,49 @@ end
 function TangXiaoSROCK2(; version_num = 5, eigen_est = nothing)
     return TangXiaoSROCK2(version_num, eigen_est)
 end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :SDEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:SROCK1}) = SciMLBase.SDEAlgSpec(
+        id = :srock1,
+        name = "SROCK1",
+        families = (:srock,),
+        domains = (:stiff,),
+        coverage = :core,
+        tags = (:fixed_step,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SROCKEM}) = SciMLBase.SDEAlgSpec(
+        id = :srockem,
+        name = "SROCKEM",
+        families = (:srock,),
+        domains = (:stiff,),
+        coverage = :recommended,
+        tags = (:fixed_step,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:SKSROCK}) = SciMLBase.SDEAlgSpec(
+        id = :sksrock,
+        name = "SKSROCK",
+        families = (:srock,),
+        domains = (:stiff,),
+        coverage = :recommended,
+        tags = (:fixed_step,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+
+    SciMLBase.alg_spec(::Type{<:TangXiaoSROCK2}) = SciMLBase.SDEAlgSpec(
+        id = :tang_xiao_srock2,
+        name = "TangXiaoSROCK2",
+        families = (:srock,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        tags = (:fixed_step,),
+        dense = true,
+        noise_types = (:diagonal, :additive, :commutative, :non_diagonal, :scalar),
+    )
+end
