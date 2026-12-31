@@ -13,7 +13,6 @@ import ArrayInterface
 using StaticArraysCore: StaticArraysCore, Size # data arrays
 
 using LinearAlgebra: LinearAlgebra, lu, norm
-using Printf: Printf, @printf
 
 using DocStringExtensions: DocStringExtensions, TYPEDEF
 
