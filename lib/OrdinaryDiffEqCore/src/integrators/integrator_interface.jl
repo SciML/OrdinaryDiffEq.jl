@@ -143,7 +143,9 @@ end
                 !get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
             # Special stiff interpolations do not store the
             # right value in fsallast
-            _needs_du_reevaluation(integrator) && return _get_du_fallback!(out, integrator)
+            if _needs_du_reevaluation(integrator)
+                return out .= _get_du_fallback(integrator, integrator.fsallast)
+            end
             out .= integrator.fsallast
         elseif isempty(integrator.k)
             # Before cache initialization, k is empty and interpolation

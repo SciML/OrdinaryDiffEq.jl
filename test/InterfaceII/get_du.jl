@@ -40,3 +40,29 @@ for alg in [
     )
     @test res ≈ cache rtol = 1.0e-5
 end
+
+@testset "Tsit5 get_du! into a view at a continuous event" begin
+    function rhs!(du::Vector{Float64}, u, p, t)
+        du[1] = t
+        du[2] = 0
+        return nothing
+    end
+
+    @testset "$specialize" for specialize in (SciMLBase.AutoSpecialize, SciMLBase.FullSpecialize)
+        storage = [1.0, NaN, NaN, 2.0]
+        du = view(storage, 2:3)
+        function affect!(integrator)
+            get_du!(du, integrator)
+            @test du ≈ [0.5, 0.0]
+            @test (first(storage), last(storage)) == (1.0, 2.0)
+            integrator.u[2] = du[1]
+            return nothing
+        end
+        callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
+        f = ODEFunction{true, specialize}(rhs!)
+        prob = ODEProblem(f, zeros(2), (0.0, 1.0))
+        sol = solve(prob, Tsit5(); dt = 1.0, adaptive = false, callback)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][2] ≈ 0.5
+    end
+end

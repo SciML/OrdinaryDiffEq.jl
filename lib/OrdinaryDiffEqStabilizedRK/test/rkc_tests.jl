@@ -682,25 +682,46 @@ end
             @test u ≈ sol(t) atol = eps(u0)
         end
     end
+
+    prob = ODEProblem(decay!, [u0], (0.0, 2.0), λ)
+    integrator = init(prob, ROCK2(); dt = 1.0, adaptive = false, dense = true)
+    step!(integrator)
+    sol = integrator.sol
+    first_step = lastindex(sol.k)
+    slopes = copy.(sol.k[first_step])
+    midpoint = only(sol(0.5))
+
+    step!(integrator)
+    @test sol.t == [0.0, 1.0, 2.0]
+    @test sol.k[end] != slopes
+    @test sol.k[first_step] == slopes
+    @test only(sol(0.5)) == midpoint
 end
 
 @testset "ROCK2 endpoint derivative at a continuous event" begin
     rhs(u, p, t) = [t, 0.0]
-    function rhs!(du, u, p, t)
+    function rhs!(du::Vector{Float64}, u, p, t)
         du[1] = t
         du[2] = 0
         return nothing
     end
+    storage = zeros(4)
+    du_view = view(storage, 2:3)
     function affect!(integrator)
         @test get_du(integrator) ≈ [0.5, 0.0]
         du = similar(integrator.u)
         get_du!(du, integrator)
         @test du ≈ [0.5, 0.0]
-        integrator.u[2] = du[1]
+        fill!(storage, -1.0)
+        get_du!(du_view, integrator)
+        @test du_view ≈ [0.5, 0.0]
+        @test first(storage) == last(storage) == -1.0
+        integrator.u[2] = du_view[1]
         return nothing
     end
     callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
-    for f in (rhs!, rhs), stages in (3, 10), tstops in (Float64[], [0.5])
+    full = ODEFunction{true, SciMLBase.FullSpecialize}(rhs!)
+    for f in (rhs!, rhs, full), stages in (3, 10), tstops in (Float64[], [0.5])
         prob = ODEProblem(f, zeros(2), (0.0, 2.0))
         alg = ROCK2(min_stages = stages, max_stages = stages)
         sol = solve(prob, alg; dt = 1.0, adaptive = false, callback, tstops)
