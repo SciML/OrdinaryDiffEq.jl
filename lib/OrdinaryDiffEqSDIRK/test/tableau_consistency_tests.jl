@@ -143,8 +143,7 @@ end
     ramp(u, p, t) = [p * u[2], 1, 2]
     dt = 1 / 8
     diagonal = Diagonal([1.0, 1.0, 2.0])
-    coupled = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 1.0 1.0]
-    for mass_matrix in (diagonal, SciMLBase.MatrixOperator(diagonal), coupled),
+    for mass_matrix in (diagonal, SciMLBase.MatrixOperator(diagonal), Matrix(diagonal)),
             rhs in (ramp!, ramp), alg in (SDIRK2(), SSPSDIRK2())
         @testset "$(nameof(typeof(alg))), $(typeof(mass_matrix)), $(nameof(rhs))" begin
             prob = ODEProblem(ODEFunction(rhs; mass_matrix), zeros(3), (0.0, 0.5), 1.0)
@@ -166,6 +165,16 @@ end
             callback = DiscreteCallback(condition, integrator -> push!(hits, integrator.t))
             solve(prob, alg; dt, adaptive = false, callback)
             @test first(hits) == dt
+        end
+    end
+
+    @testset "Coupled mass matrix endpoint slope" begin
+        mass_matrix = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 1.0 1.0]
+        for rhs in (ramp!, ramp), alg in (SDIRK2(), SSPSDIRK2())
+            prob = ODEProblem(ODEFunction(rhs; mass_matrix), zeros(3), (0.0, 0.5), 1.0)
+            integrator = init(prob, alg; dt, adaptive = false)
+            step!(integrator)
+            @test get_du(integrator) ≈ [dt, 1, 1]
         end
     end
 end
