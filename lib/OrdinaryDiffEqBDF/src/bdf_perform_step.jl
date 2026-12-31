@@ -11,6 +11,49 @@ function initialize!(integrator, cache::ABDF2ConstantCache)
     return
 end
 
+@muladd function abdf2_start!(integrator, cache::ABDF2ConstantCache, repeat_step)
+    (; t, dt, uprev, p, f, opts) = integrator
+    (; nlsolver) = cache
+
+    markfirststage!(nlsolver)
+    nlsolver.method = DIRK
+    nlsolver.γ = 1
+    nlsolver.α = 1
+    nlsolver.c = 1
+    # The Euler starter uses a linear seed independent of the multistep extrapolant.
+    nlsolver.z = dt * integrator.fsalfirst
+    nlsolver.tmp = uprev
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    nlsolvefail(nlsolver) && return nothing
+
+    u = uprev + z
+    integrator.u = u
+    if opts.adaptive
+        if integrator.success_iter > 0
+            (; uprev2, tprev) = integrator
+            dt1 = dt * (t + dt - tprev)
+            dt2 = (t - tprev) * (t + dt - tprev)
+            est = (7 / 12) * dt^2 * opts.internalnorm.(
+                (u - uprev) / dt1 - (uprev - uprev2) / dt2, t
+            )
+            atmp = calculate_residuals(est, uprev, u, opts.abstol, opts.reltol, opts.internalnorm, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, opts.internalnorm(atmp, t))
+        else
+            OrdinaryDiffEqCore.set_EEst!(integrator, 1)
+        end
+    end
+
+    integrator.fsallast = f(u, p, t + dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.k[1] = integrator.fsalfirst
+    integrator.k[2] = integrator.fsallast
+    if opts.adaptive && integrator.differential_vars !== nothing
+        atmp = @. ifelse(!integrator.differential_vars, integrator.fsallast, false) / opts.abstol
+        OrdinaryDiffEqCore.set_EEst!(integrator, get_EEst(integrator) + opts.internalnorm(atmp, t))
+    end
+    return nothing
+end
+
 @muladd function perform_step!(integrator, cache::ABDF2ConstantCache, repeat_step = false)
     (; t, f, p) = integrator
     (; dtₙ₋₁, nlsolver) = cache
@@ -20,10 +63,7 @@ end
     # TODO: this doesn't look right
     if integrator.iter == 1 && !integrator.derivative_discontinuity
         cache.dtₙ₋₁ = dtₙ
-        cache.eulercache.nlsolver.method = DIRK
-        cache.eulercache.nlsolver.γ = 1
-        cache.eulercache.nlsolver.α = 1
-        perform_step!(integrator, cache.eulercache, repeat_step)
+        abdf2_start!(integrator, cache, repeat_step)
         cache.fsalfirstprev = integrator.fsalfirst
         return
     end
@@ -100,6 +140,48 @@ function initialize!(integrator, cache::ABDF2Cache)
     return OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
 end
 
+@muladd function abdf2_start!(integrator, cache::ABDF2Cache, repeat_step)
+    (; t, dt, uprev, u, p, f, opts) = integrator
+    (; nlsolver, atmp, algebraic_vars) = cache
+    (; z, tmp) = nlsolver
+
+    markfirststage!(nlsolver)
+    nlsolver.method = DIRK
+    nlsolver.γ = 1
+    nlsolver.α = 1
+    nlsolver.c = 1
+    @.. broadcast = false z = dt * integrator.fsalfirst
+    copyto!(tmp, uprev)
+    z = nlsolve!(nlsolver, integrator, cache, repeat_step)
+    nlsolvefail(nlsolver) && return nothing
+    isnewton(nlsolver) && set_new_W!(nlsolver, false)
+
+    @.. broadcast = false u = uprev + z
+    if opts.adaptive
+        if integrator.success_iter > 0
+            (; uprev2, tprev) = integrator
+            dt1 = dt * (t + dt - tprev)
+            dt2 = (t - tprev) * (t + dt - tprev)
+            r = (7 / 12) * dt^2
+            @.. broadcast = false z = r * opts.internalnorm(
+                (u - uprev) / dt1 - (uprev - uprev2) / dt2, t
+            )
+            calculate_residuals!(atmp, z, uprev, u, opts.abstol, opts.reltol, opts.internalnorm, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, opts.internalnorm(atmp, t))
+        else
+            OrdinaryDiffEqCore.set_EEst!(integrator, 1)
+        end
+    end
+
+    f(integrator.fsallast, u, p, t + dt)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    if opts.adaptive && integrator.differential_vars !== nothing
+        @.. broadcast = false atmp = ifelse(algebraic_vars, integrator.fsallast, false) / opts.abstol
+        OrdinaryDiffEqCore.set_EEst!(integrator, get_EEst(integrator) + opts.internalnorm(atmp, t))
+    end
+    return nothing
+end
+
 @muladd function perform_step!(integrator, cache::ABDF2Cache, repeat_step = false)
     (; t, dt, f, p) = integrator
     #TODO: remove zₙ₋₁ from the cache
@@ -110,10 +192,7 @@ end
 
     if integrator.iter == 1 && !integrator.derivative_discontinuity
         cache.dtₙ₋₁ = dtₙ
-        cache.eulercache.nlsolver.method = DIRK
-        cache.eulercache.nlsolver.γ = 1
-        cache.eulercache.nlsolver.α = 1
-        perform_step!(integrator, cache.eulercache, repeat_step)
+        abdf2_start!(integrator, cache, repeat_step)
         cache.fsalfirstprev .= integrator.fsalfirst
         nlsolver.tmp = tmp
         return

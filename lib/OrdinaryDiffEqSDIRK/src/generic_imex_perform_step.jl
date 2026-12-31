@@ -248,7 +248,7 @@ end
         # MaxOrder seeding is IE-only (needs a prior accepted step interpolant).
         # Linear seeding applies to any tableau with stage1_extrapolation, so
         # PureSDIRK methods that default to Predictor.Linear (e.g. SDIRK2) are
-        # not forced onto a zero guess. BDF callers that reuse the IE tableau
+        # not forced onto a zero guess. Callers that reuse the IE tableau
         # without a predictor field keep the #3694 linear bootstrap via the
         # ie_dd2 && !hasproperty(alg, :predictor) arm. Explicit Predictor.Trivial
         # still falls through to the zero seed.

@@ -9,7 +9,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     AbstractController,
     alg_cache, @cache,
     isfsal,
-    constvalue, error_constant,
+    error_constant,
     has_special_newton_error, resumes_dt_after_tstop,
     trivial_limiter!,
     issplit, qmax_default, qmax_first_step_default, gamma_default,
@@ -30,8 +30,6 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     find_algebraic_vars_eqs
 import SciMLBase: alg_order, isadaptive, _unwrap_val, full_cache, resize_non_user_cache!
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
-using OrdinaryDiffEqSDIRK: ESDIRKIMEXConstantCache, ESDIRKIMEXCache,
-    ImplicitEulerESDIRKIMEXTableau
 
 using TruncatedStacktraces: @truncate_stacktrace
 using MuladdMacro: @muladd

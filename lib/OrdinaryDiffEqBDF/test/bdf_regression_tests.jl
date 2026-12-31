@@ -5,6 +5,40 @@ using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit, NLNewton
 using RecursiveArrayTools: ArrayPartition
 using SciMLBase: derivative_discontinuity!, get_proposed_dt
 
+@testset "ABDF2 implicit Euler starter" begin
+    rhs(u, p, t) = [-u[1], u[1] - u[2]]
+    function rhs!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+
+    dt = 0.125
+    u0 = [1.0, 1.0]
+    tspan = (0.0, 1.0)
+    for f in (rhs, rhs!), extrapolant in (:linear, :constant)
+        prob = ODEProblem(ODEFunction(f; mass_matrix = Diagonal([2.0, 0.0])), u0, tspan)
+        limiter_times = Float64[]
+        limiter!(u, integ, p, t) = push!(limiter_times, t)
+        integ = init(prob, ABDF2(; extrapolant); dt, step_limiter = limiter!)
+        step!(integ)
+        @test integ.t == dt
+        @test integ.u ≈ fill(2 / (2 + dt), 2)
+        @test integ.k[2] ≈ rhs(integ.u, nothing, dt)
+        @test limiter_times == [dt]
+    end
+
+    for f in (rhs, rhs!)
+        prob = ODEProblem(f, u0, tspan)
+        integ = init(prob, ABDF2(nlsolve = NLNewton(max_iter = 0)); dt, adaptive = false)
+        integ.iter = 1
+        OrdinaryDiffEqCore.perform_step!(integ, integ.cache, false)
+        @test integ.force_stepfail
+        @test integ.stats.nnonlinconvfail == 1
+        @test integ.u == u0
+    end
+end
+
 foop = (u, p, t) -> u * p
 proboop = ODEProblem(foop, ones(2), (0.0, 1000.0), 1.0)
 
