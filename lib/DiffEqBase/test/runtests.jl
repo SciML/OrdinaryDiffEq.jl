@@ -44,6 +44,7 @@ end
         @time @safetestset "Remake tests" include("remake_tests.jl")
         @time @safetestset "High Level solve Interface" include("high_level_solve.jl")
         @time @safetestset "DiffEqFunction tests" include("diffeqfunction_tests.jl")
+        @time @safetestset "DAE residual specialization" include("dae_specialization.jl")
         @time @safetestset "Internal Euler" include("internal_euler_test.jl")
         @time @safetestset "Norm" include("norm.jl")
         @time @safetestset "Calculate Residuals" include("calculate_residuals.jl")
@@ -135,6 +136,7 @@ end
     if TEST_GROUP == "Enzyme" && isempty(VERSION.prerelease)
         activate_enzyme_env()
         @time @safetestset "Enzyme through threaded solves" include("enzyme/threaded_accumulation.jl")
+        @time @safetestset "Enzyme zero solution u" include("enzyme/zero_solution_u.jl")
     end
 
     # Sundials tests — only run when DiffEqBase itself changes
