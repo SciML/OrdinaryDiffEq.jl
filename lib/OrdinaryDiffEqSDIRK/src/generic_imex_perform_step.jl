@@ -698,6 +698,14 @@ end
             end
             if can_smooth_est(nlsolver) && _esdirk_smooth_est(alg)
                 est = nlsolver.cache.dz
+                if integrator.f.mass_matrix isa Diagonal && s > 1
+                    W = get_W(nlsolver)
+                    if W isa WOperator
+                        # W = J - M/γΔt, so the smoothing RHS is -M*err/γΔt.
+                        mul!(_vec(zs[1]), W.mass_matrix, _vec(tmp))
+                        @.. broadcast = false tmp = -zs[1] / W.gamma
+                    end
+                end
                 linres = dolinsolve(
                     integrator, nlsolver.cache.linsolve; b = _vec(tmp),
                     linu = _vec(est)
