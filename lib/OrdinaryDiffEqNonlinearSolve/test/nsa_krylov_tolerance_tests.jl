@@ -93,7 +93,7 @@ end
         reltol = 1.0e-7, abstol = 1.0e-10
     )
     step!(owned)
-    weight = copy(owned.cache.nlsolver.cache.cache.weight)
+    weight = copy(owned.cache.nlsolver.cache.weight)
     precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
     user = init(
         decay,
