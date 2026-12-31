@@ -1,7 +1,7 @@
 abstract type StabilizedRKMutableCache <: OrdinaryDiffEqMutableCache end
 get_fsalfirstlast(cache::StabilizedRKMutableCache, u) = (cache.fsalfirst, cache.k)
 
-mutable struct ROCK2ConstantCache{T, T2, zType} <: OrdinaryDiffEqConstantCache
+mutable struct ROCK2ConstantCache{T, T2, zType, dtType} <: OrdinaryDiffEqConstantCache
     ms::NTuple{46, Int}
     fp1::NTuple{46, T}
     fp2::NTuple{46, T}
@@ -13,6 +13,7 @@ mutable struct ROCK2ConstantCache{T, T2, zType} <: OrdinaryDiffEqConstantCache
     min_stage::Int
     max_stage::Int
     eig_age::Int
+    eig_dt::dtType
 end
 @cache struct ROCK2Cache{uType, rateType, uNoUnitsType, C <: ROCK2ConstantCache} <:
     StabilizedRKMutableCache
@@ -35,7 +36,7 @@ function alg_cache(
     constantcache = ROCK2ConstantCache(
         constvalue(uBottomEltypeNoUnits),
         constvalue(tTypeNoUnits),
-        copy(u)
+        copy(u), dt
     )
     uᵢ₋₁ = zero(u)
     tmp = zero(u)
@@ -52,7 +53,7 @@ function alg_cache(
         dt, reltol, p, calck,
         ::Val{false}, verbose
     ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
-    return ROCK2ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits), u)
+    return ROCK2ConstantCache(constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits), u, dt)
 end
 
 mutable struct ROCK4ConstantCache{T, T2, T3, T4, zType} <: OrdinaryDiffEqConstantCache

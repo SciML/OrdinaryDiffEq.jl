@@ -657,19 +657,66 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
     )
 end
 
-function _ensemble_weak_final_error(samples, expected_value)
-    if any(
-            s -> s isa SciMLBase.AbstractSciMLSolution &&
-                !SciMLBase.successful_retcode(s),
-            samples,
-        )
-        return NaN
+function _has_weak_endpoint(sol::SciMLBase.AbstractTimeseriesSolution)
+    return SciMLBase.successful_retcode(sol) && !isempty(sol.u) &&
+        last(sol.t) == last(sol.prob.tspan)
+end
+
+_weak_sample_isvalid(x) = true
+_weak_sample_isvalid(x::Number) = isfinite(x)
+_weak_sample_isvalid(x::AbstractArray) = all(_weak_sample_isvalid, x)
+function _weak_sample_isvalid(sol::SciMLBase.AbstractNoTimeSolution)
+    return SciMLBase.successful_retcode(sol) && all(_weak_sample_isvalid, sol)
+end
+function _weak_sample_isvalid(sol::SciMLBase.AbstractTimeseriesSolution)
+    return SciMLBase.successful_retcode(sol) && _weak_sample_isvalid(sol.u)
+end
+
+_weak_sample_isvalid(x, raw_output) = _weak_sample_isvalid(x)
+function _weak_sample_isvalid(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    if raw_output
+        return _has_weak_endpoint(sol) && _weak_sample_isvalid(last(sol.u))
     end
-    target = (
-            !isempty(samples) && first(samples) isa Number &&
-            expected_value isa AbstractArray && length(expected_value) == 1
-        ) ? only(expected_value) : expected_value
-    return LinearAlgebra.norm(Statistics.mean(x -> x - target, samples))
+    return _weak_sample_isvalid(sol)
+end
+
+_weak_sample_value(x, raw_output) = x
+function _weak_sample_value(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    raw_output && return last(sol.u)
+    return sol
+end
+
+_has_weak_sample_value(x, raw_output) = true
+_has_weak_sample_value(sol::SciMLBase.AbstractNoTimeSolution, raw_output) =
+    SciMLBase.successful_retcode(sol)
+function _has_weak_sample_value(sol::SciMLBase.AbstractTimeseriesSolution, raw_output)
+    return raw_output ? !isempty(sol.u) : SciMLBase.successful_retcode(sol)
+end
+
+function _valid_weak_samples(samples, raw_output)
+    return !isempty(samples) && all(x -> _weak_sample_isvalid(x, raw_output), samples)
+end
+
+_weak_error_nan(error) = oftype(float(one(error)), NaN) * oneunit(error)
+
+function _ensemble_weak_final_error(samples, expected_value, raw_output)
+    for sample in samples
+        _has_weak_sample_value(sample, raw_output) || continue
+        value = _weak_sample_value(sample, raw_output)
+        target = if value isa Number && expected_value isa AbstractArray && length(expected_value) == 1
+            only(expected_value)
+        else
+            expected_value
+        end
+        if !_valid_weak_samples(samples, raw_output)
+            return _weak_error_nan(LinearAlgebra.norm(value - target))
+        end
+        return LinearAlgebra.norm(Statistics.mean(x -> _weak_sample_value(x, raw_output) - target, samples))
+    end
+    if expected_value isa Union{Number, AbstractArray}
+        return _weak_error_nan(LinearAlgebra.norm(expected_value .- expected_value))
+    end
+    return NaN
 end
 
 function SciMLBenchmarkTools.WorkPrecisionSet(
@@ -684,8 +731,9 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
     )
     @assert names === nothing || length(setups) == length(names)
 
-    weak_timeseries_errors = error_estimate ∈ WEAK_TIMESERIES_ERRORS
-    weak_dense_errors = error_estimate ∈ WEAK_DENSE_ERRORS
+    expected_weak_final = expected_value !== nothing && error_estimate === :weak_final
+    raw_output = expected_weak_final && hasproperty(prob, :output_func) &&
+        prob.output_func === SciMLBase.DEFAULT_OUTPUT_FUNC
 
     N = length(setups)
     M = length(abstols)
@@ -724,7 +772,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
             if error_estimate == :weak_final
                 errors = [
                     [
-                        _ensemble_weak_final_error(solutions[i, j].u, expected_value)
+                        _ensemble_weak_final_error(solutions[i, j].u, expected_value, raw_output)
                             for i in 1:M
                     ] for j in 1:N
                 ]
@@ -760,28 +808,29 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
         error("use RODEProblem instead of EnsembleProblem for strong errors.")
     end
 
-    local _sol
-
-    # Now time it
+    # The error solve already warmed the expected-value endpoint path.
     for k in 1:N
-        # precompile
-        GC.gc()
         filtered_setup = filter(p -> p.first in SciMLBase.allowedkeywords, setups[k])
-
-        _sol = solve(
-            prob, setups[k][:alg], ensemblealg;
-            filtered_setup...,
-            abstol = _abstols[k][1],
-            reltol = _reltols[k][1],
-            _dt_kwargs(setups[k], _dts[k], 1)...,
-            timeseries_errors = false,
-            dense_errors = false,
-            trajectories = Int(trajectories), kwargs...
-        )
-        #x = isempty(_sol.t) ? 0 : round(Int,mean(_sol.t) - sum(_sol.t)/length(_sol.t))
+        if !expected_weak_final
+            GC.gc()
+            solve(
+                prob, setups[k][:alg], ensemblealg;
+                filtered_setup...,
+                abstol = _abstols[k][1],
+                reltol = _reltols[k][1],
+                _dt_kwargs(setups[k], _dts[k], 1)...,
+                timeseries_errors = false,
+                dense_errors = false,
+                trajectories = Int(trajectories), kwargs...
+            )
+        end
         GC.gc()
         for j in 1:M
-            timed_out = false
+            if expected_weak_final && !isfinite(errors[k][j])
+                times[j, k] = NaN
+                continue
+            end
+            invalid_timing = false
             for i in 1:numruns
                 time_tmp[i] = @elapsed sol = solve(
                     prob, setups[k][:alg], ensemblealg;
@@ -794,12 +843,16 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
                     trajectories = Int(trajectories),
                     kwargs...
                 )
-                if _timed_out(timeout, time_tmp[i], names[k], _abstols[k][j])
-                    timed_out = true
+                if _timed_out(timeout, time_tmp[i], names[k], _abstols[k][j]) ||
+                        (expected_weak_final && !_valid_weak_samples(sol.u, raw_output))
+                    invalid_timing = true
                     break
                 end
             end
-            times[j, k] = timed_out ? NaN : mean(time_tmp) #+ x
+            times[j, k] = invalid_timing ? NaN : mean(time_tmp)
+            if expected_weak_final && invalid_timing
+                errors[k][j] = _weak_error_nan(errors[k][j])
+            end
             GC.gc()
         end
     end
