@@ -1,4 +1,4 @@
-using OrdinaryDiffEqExponentialRK, Test, DiffEqDevTools, Random, LinearAlgebra, LinearSolve
+using OrdinaryDiffEqExponentialRK, Test, DiffEqDevTools, LinearAlgebra, LinearSolve
 using OrdinaryDiffEqVerner, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqCore: alg_order
 using OrdinaryDiffEqExponentialRK: expRK_operators, phi
@@ -20,7 +20,6 @@ using SciMLOperators: SciMLOperators, AbstractSciMLOperator, MatrixOperator,
     )
     prob = SplitODEProblem(linnonlin_fun, 1 / 2, (0.0, 1.0))
 
-    Random.seed!(100)
     dts = 1 ./ 2 .^ (7:-1:4) #14->7 good plot
     for Alg in [
             LawsonEuler,
@@ -53,7 +52,7 @@ end
 @testset "Caching Inplace" begin
     println("Caching Inplace")
     μ = 1.01
-    u0 = rand(2)
+    u0 = [0.125, 0.175]
     A = [2.0 -1.0; -1.0 2.0]
     linnonlin_f1 = MatrixOperator(A)
     linnonlin_f2 = (du, u, p, t) -> du .= μ .* u
@@ -291,8 +290,7 @@ end
     f = (u, p, t) -> A * u - u .^ 3
     jac = (u, p, t) -> A - [3u[1]^2 0.0; 0.0 3u[2]^2]
     fun = ODEFunction(f; jac)
-    Random.seed!(0)
-    u0 = rand(2)
+    u0 = [0.4, 0.07]
     tspan = (0.0, 1.0)
     prob = ODEProblem(fun, u0, tspan)
     # Setup approximate solution
@@ -321,8 +319,7 @@ end
     jac_update! = (J, u, p, t) -> (copyto!(J, A); J[1, 1] -= 3u[1]^2; J[2, 2] -= 3u[2]^2)
     jac_prototype = MatrixOperator(zeros(2, 2); update_func! = jac_update!)
     fun = ODEFunction(f; jac_prototype)
-    Random.seed!(0)
-    u0 = rand(2)
+    u0 = [0.4, 0.07]
     tspan = (0.0, 1.0)
     prob = ODEProblem(fun, u0, tspan)
     # Setup approximate solution
@@ -351,8 +348,7 @@ end
     f_ip = (du, u, p, t) -> (mul!(du, A, u); du .-= u .^ 3)
     fun = ODEFunction(f)
     fun_ip = ODEFunction(f_ip)
-    Random.seed!(0)
-    u0 = rand(2)
+    u0 = [0.4, 0.07]
     tspan = (0.0, 1.0)
     prob = ODEProblem(fun, u0, tspan)
     prob_ip = ODEProblem(fun_ip, u0, tspan)
@@ -383,8 +379,7 @@ end
     f = (u, p, t) -> A * u - u .^ 3
     jac = (u, p, t) -> A - [3u[1]^2 0.0; 0.0 3u[2]^2]
     fun = ODEFunction(f; jac)
-    Random.seed!(0)
-    u0 = rand(2)
+    u0 = [0.4, 0.07]
     tspan = (0.0, 1.0)
     prob = ODEProblem(fun, u0, tspan)
     # Setup approximate solution
@@ -406,8 +401,7 @@ end
     jac_update! = (J, u, p, t) -> (copyto!(J, A); J[1, 1] -= 3u[1]^2; J[2, 2] -= 3u[2]^2)
     jac_prototype = MatrixOperator(zeros(2, 2); update_func! = jac_update!)
     fun = ODEFunction(f; jac_prototype)
-    Random.seed!(0)
-    u0 = rand(2)
+    u0 = [0.4, 0.07]
     tspan = (0.0, 1.0)
     prob = ODEProblem(fun, u0, tspan)
     # Setup approximate solution

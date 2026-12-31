@@ -1,4 +1,5 @@
-using GlobalDiffEq, OrdinaryDiffEqTsit5, Random
+using GlobalDiffEq, OrdinaryDiffEqTsit5
+using StableRNGs: StableRNG
 using SciMLSensitivity
 using Test
 import SciMLBase
@@ -12,7 +13,7 @@ import SciMLBase
     rate = 2.0
     tspan = (0.0, 2.0)
     linear_prob = ODEProblem(linear!, [1.0], tspan, rate)
-    estimator_alg = GlobalAdjoint(Tsit5(); samples = 1, rng = Xoshiro(123))
+    estimator_alg = GlobalAdjoint(Tsit5(); samples = 1, rng = StableRNG(123))
 
     coarse_sol = solve(
         linear_prob, Tsit5();
@@ -29,7 +30,7 @@ import SciMLBase
     gtol = 1.0e-6
     controlled_sol = solve(
         linear_prob,
-        GlobalAdjoint(Tsit5(); gtol, samples = 1, rng = Xoshiro(321));
+        GlobalAdjoint(Tsit5(); gtol, samples = 1, rng = StableRNG(321));
         abstol = 1.0e-3, reltol = 1.0e-3
     )
     @test abs(controlled_sol.u[end][1] - exp(rate * tspan[2])) <= gtol
@@ -46,7 +47,7 @@ import SciMLBase
 
     forced_prob = ODEProblem(forced, [0.0], (0.0, 1.0), forcing)
     callable_parameter_estimate = adjoint_error_estimate(
-        forced_prob, GlobalAdjoint(Tsit5(); samples = 1, rng = Xoshiro(456));
+        forced_prob, GlobalAdjoint(Tsit5(); samples = 1, rng = StableRNG(456));
         abstol = 1.0e-4, reltol = 1.0e-4
     )
     @test isfinite(callable_parameter_estimate)
@@ -65,7 +66,7 @@ import SciMLBase
     callback = DiscreteCallback((u, t, integrator) -> false, integrator -> nothing)
     callback_prob = ODEProblem(linear!, [1.0], tspan, rate; callback)
     callback_estimate = adjoint_error_estimate(
-        callback_prob, GlobalAdjoint(Tsit5(); samples = 1, rng = Xoshiro(789));
+        callback_prob, GlobalAdjoint(Tsit5(); samples = 1, rng = StableRNG(789));
         abstol = 1.0e-4, reltol = 1.0e-4
     )
     @test isfinite(callback_estimate)
@@ -89,7 +90,7 @@ end
     # true error wherever it is above the adjoint noise floor.
     traj_sol = solve(
         linear_prob,
-        GlobalAdjoint(Tsit5(); gtol, scope = TrajectoryError, samples = 1, rng = Xoshiro(11));
+        GlobalAdjoint(Tsit5(); gtol, scope = TrajectoryError, samples = 1, rng = StableRNG(11));
         abstol = 1.0e-3, reltol = 1.0e-3
     )
     @test length(traj_sol.global_error) == length(traj_sol.t)
@@ -111,7 +112,7 @@ end
     # StepGridRefinement meets gtol via a non-adaptive re-solve on the accepted grid
     grid_sol = solve(
         linear_prob,
-        GlobalAdjoint(Tsit5(); gtol, control = StepGridRefinement, samples = 1, rng = Xoshiro(22));
+        GlobalAdjoint(Tsit5(); gtol, control = StepGridRefinement, samples = 1, rng = StableRNG(22));
         abstol = 1.0e-3, reltol = 1.0e-3
     )
     @test SciMLBase.successful_retcode(grid_sol)

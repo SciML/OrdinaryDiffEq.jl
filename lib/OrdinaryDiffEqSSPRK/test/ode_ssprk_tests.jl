@@ -1,9 +1,7 @@
-using OrdinaryDiffEqSSPRK, DiffEqDevTools, Test, Random
+using OrdinaryDiffEqSSPRK, DiffEqDevTools, Test
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
 import OrdinaryDiffEqLowStorageRK
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2Dlinear
-
-Random.seed!(100)
 
 dts = 1 .// 2 .^ (8:-1:4)
 testTol = 0.25
@@ -53,12 +51,14 @@ test_problem_ssp_long = ODEProblem(f_ssp, 0.1, (0.0, 1.0e3))
 f_ssp_inplace = (du, u, p, t) -> begin
     @. du = sin(10t) * u * (1 - u)
 end
-test_problem_ssp_inplace = ODEProblem(f_ssp_inplace, rand(3, 3), (0.0, 8.0))
+test_problem_ssp_inplace = ODEProblem(
+    f_ssp_inplace, [0.1 0.4 0.7; 0.2 0.5 0.8; 0.3 0.6 0.9], (0.0, 8.0)
+)
 
 # Test the memory usage, cf. #640
 # Note: Basically, the size of the integrator should be the size of the cache
 # plus the size of the initial condition, stored is integ.sol.prob.u0.
-u0_large = rand(10^6)
+u0_large = fill(0.5, 10^6)
 prob_ode_large = ODEProblem((du, u, p, t) -> du .= u, u0_large, (0.0, 1.0))
 
 println("SSPRK22")

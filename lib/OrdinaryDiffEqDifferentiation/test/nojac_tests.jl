@@ -2,6 +2,7 @@ using OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock, RecursiveFactorization, Lin
     Test, ADTypes
 using OrdinaryDiffEqCore: get_fresh_jacobian
 using SparseArrays: sparse, spdiagm, nnz, SparseMatrixCSC
+using StableRNGs: StableRNG
 
 const N = 32
 const xyd_brusselator = range(0, stop = 1, length = N)
@@ -280,11 +281,10 @@ end
 @testset "Matrix-free FunctionOperator jac_prototype prepares" begin
     using SciMLOperators: FunctionOperator
     using LinearAlgebra: mul!, I
-    using Random: MersenneTwister
     using DiffEqBase: prepare_alg
 
     n = 40
-    A = randn(MersenneTwister(1), n, n) - 20I
+    A = randn(StableRNG(1), n, n) - 20I
     rhs!(du, u, p, t) = mul!(du, A, u)
     jv(v, u, p, t) = A * v
     jv(w, v, u, p, t) = mul!(w, A, v)

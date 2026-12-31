@@ -1,15 +1,14 @@
-using OrdinaryDiffEqSDIRK, OrdinaryDiffEqBDF, OrdinaryDiffEqRosenbrock, Test, Random,
+using OrdinaryDiffEqSDIRK, OrdinaryDiffEqBDF, OrdinaryDiffEqRosenbrock, Test,
     LinearAlgebra, LinearSolve, ADTypes, SciMLBase
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: NewtonRaphson
 using SimpleNonlinearSolve: SimpleNewtonRaphson, SimpleTrustRegion
-Random.seed!(123)
 
-A = 0.01 * rand(3, 3)
+A = 0.005 * [0.5 0.4 0.8; 0.6 0.2 0.5; 0.2 0.7 0.3]
 rn = (du, u, p, t) -> begin
     mul!(du, A, u)
 end
-u0 = rand(3)
+u0 = [0.3, 0.6, 0.9]
 prob = ODEProblem(rn, u0, (0, 50.0))
 
 # Preconditioners for the new interface: precs(A, p) -> (Pl, Pr)

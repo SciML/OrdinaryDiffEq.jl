@@ -1,6 +1,6 @@
 using OrdinaryDiffEqLinear, Test, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqVerner, OrdinaryDiffEqTsit5
-using LinearAlgebra, Random, SparseArrays, Unitful
+using LinearAlgebra, SparseArrays, Unitful
 using SciMLOperators: MatrixOperator
 
 # Linear exponential solvers

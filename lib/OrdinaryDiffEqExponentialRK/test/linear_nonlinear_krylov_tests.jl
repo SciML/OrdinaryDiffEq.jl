@@ -1,12 +1,12 @@
-using OrdinaryDiffEqExponentialRK, Test, Random, LinearAlgebra, SparseArrays
+using OrdinaryDiffEqExponentialRK, Test, LinearAlgebra, SparseArrays
+using StableRNGs: StableRNG
 using OrdinaryDiffEqTsit5
 using SciMLOperators: MatrixOperator, isconstant
 using SciMLBase: successful_retcode
 using OrdinaryDiffEqExponentialRK: _cached_ishermitian, _arnoldi_kwargs
 
 let N = 20
-    Random.seed!(0)
-    u0 = normalize(randn(N))
+    u0 = normalize(randn(StableRNG(0), N))
     dd = -2 * ones(N)
     du = ones(N - 1)
     A = diagm(-1 => du, 0 => dd, 1 => du)
@@ -114,8 +114,7 @@ end
 @testset "ExpRK with custom jacobian" begin
     N = 10
     # Sparse Jacobian
-    Random.seed!(0)
-    u0 = normalize(randn(N))
+    u0 = normalize(randn(StableRNG(0), N))
     dd = -2 * ones(N)
     du = ones(N - 1)
     A = spdiagm(-1 => du, 0 => dd, 1 => du)
@@ -132,8 +131,7 @@ end
 
 @testset "ExpRK with default jacobian" begin
     N = 10
-    Random.seed!(0)
-    u0 = normalize(randn(N))
+    u0 = normalize(randn(StableRNG(0), N))
     dd = -2 * ones(N)
     du = ones(N - 1)
     A = diagm(-1 => du, 0 => dd, 1 => du)
@@ -170,12 +168,12 @@ end
     # operator that is a full O(nnz) scan. A *constant* linear part holds still for the whole
     # solve, so `alg_cache_expRK` evaluates it once and `_arnoldi_kwargs` threads it through.
     # These problems are split, unlike the ODEProblem fixtures above.
-    Random.seed!(0)
+    rng = StableRNG(0)
     N = 32
     g!(du, u, p, t) = (@. du = u - u^3)
     split_prob(A) = SplitODEProblem(
         MatrixOperator(sparse(A)), g!,
-        normalize(randn(N)), (0.0, 0.1)
+        normalize(randn(rng, N)), (0.0, 0.1)
     )
 
     sym = split_prob(
@@ -210,7 +208,7 @@ end
             sparse(sym.f.f1.f.A);
             update_func = (A, u, p, t) -> (B = copy(A); B[1, 2] += t; B)
         ),
-        g!, normalize(randn(N)), (0.0, 0.1)
+        g!, normalize(randn(rng, N)), (0.0, 0.1)
     )
 
     @test ishermitian(varying.f.f1.f) === true    # symmetric at construction ...
@@ -269,7 +267,7 @@ end
     for Alg in (NorsettEuler, ETDRK2, ETDRK3, ETDRK4, HochOst4)
         counter = SymmetryCounter(sparse(sym.f.f1.f.A))
         integ = init(
-            SplitODEProblem(MatrixOperator(counter), g!, normalize(randn(N)), (0.0, 0.1)),
+            SplitODEProblem(MatrixOperator(counter), g!, normalize(randn(rng, N)), (0.0, 0.1)),
             Alg(krylov = true, m = 15); dt = 1.0e-3
         )
         step!(integ)

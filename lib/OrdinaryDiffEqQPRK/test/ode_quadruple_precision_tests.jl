@@ -1,8 +1,6 @@
-using OrdinaryDiffEqQPRK, DiffEqDevTools, Test, Random
+using OrdinaryDiffEqQPRK, DiffEqDevTools, Test
 using SciMLBase: SciMLBase, ODEProblem, ODEFunction, solve
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2Dlinear
-
-Random.seed!(100)
 
 dts = BigFloat.(1 .// 2 .^ (6:-1:2))
 testTol = 0.35

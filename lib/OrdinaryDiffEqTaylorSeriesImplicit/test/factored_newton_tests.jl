@@ -7,7 +7,7 @@ using LinearAlgebra
     denominator(P, Q) = [ODTI.pade_increment_coefficients(Val(P), Val(Q))[2][k + 1] / factorial(k) for k in 1:Q]
 
     @testset "Factors multiply to the Padé denominator" begin
-        rng = Random.Xoshiro(1)
+        rng = StableRNG(1)
         for (P, Q) in ((1, 3), (2, 3), (3, 3), (2, 4), (3, 5))
             d = denominator(P, Q)
             roots = ODTI.denominator_roots(P, Q)
@@ -31,7 +31,7 @@ using LinearAlgebra
     end
 
     @testset "1-norm estimate of the inverse from the LU factors" begin
-        rng = Random.Xoshiro(2)
+        rng = StableRNG(2)
         for T in (Float64, ComplexF64), n in (1, 5, 40)
             for _ in 1:5
                 A = randn(rng, T, n, n) + 2I
@@ -72,7 +72,7 @@ using LinearAlgebra
     # so the factored matrix is the exact Newton matrix, while every row of M carries the stiff
     # modes and even the row-scaling invariant cond(M, x) ≈ |d_Q| (h|λ|)^Q exceeds 1/eps once the
     # steps grow past the fast modes.
-    rng = Random.Xoshiro(3)
+    rng = StableRNG(3)
     n = 6
     λ = -(10.0 .^ range(0, 7; length = n))
     V = Matrix(qr(randn(rng, n, n)).Q)

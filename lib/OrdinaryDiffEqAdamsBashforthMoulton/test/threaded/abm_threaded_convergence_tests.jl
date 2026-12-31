@@ -2,8 +2,7 @@ using OrdinaryDiffEqAdamsBashforthMoulton, ODEProblemLibrary, DiffEqDevTools
 using FastBroadcast: Threaded
 using OhMyThreads: OhMyThreads # threads FastBroadcast 2
 using Polyester: Polyester # threads FastBroadcast 1
-using Test, Random
-Random.seed!(100)
+using Test
 
 dts = 1 .// 2 .^ (8:-1:4)
 testTol = 0.2

@@ -1,4 +1,5 @@
-using OrdinaryDiffEqStabilizedIRK, Test, LinearAlgebra, Random
+using OrdinaryDiffEqStabilizedIRK, Test, LinearAlgebra
+using StableRNGs: StableRNG
 using OrdinaryDiffEqStabilizedIRK: maxeig!
 import OrdinaryDiffEqCore
 
@@ -7,17 +8,17 @@ import OrdinaryDiffEqCore
 end
 
 @testset "Power Iteration of Runge-Kutta-Chebyshev Tests" begin
-    Random.seed!(123)
+    rng = StableRNG(123)
     eigen_est = (integrator) -> integrator.eigen_est = 1.5e2
     for iip in [true, false], Alg in [IRKC]
         alg = Alg()
         println(typeof(alg))
-        A = randn(20, 20)
-        B = randn(20, 20)
+        A = randn(rng, 20, 20)
+        B = randn(rng, 20, 20)
         test_f1 = !iip ? (u, p, t) -> A * u : (du, u, p, t) -> mul!(du, A, u)
         test_f2 = !iip ? (u, p, t) -> B * u : (du, u, p, t) -> mul!(du, B, u)
         ff_split = SplitFunction{iip}(test_f1, test_f2)
-        prob = SplitODEProblem{iip}(ff_split, randn(20, 1), (0.0, 1.0))
+        prob = SplitODEProblem{iip}(ff_split, randn(rng, 20, 1), (0.0, 1.0))
         integrator = init(prob, alg)
         eigm = maximum(abs.(eigvals(A)))
         maxeig!(integrator, integrator.cache)

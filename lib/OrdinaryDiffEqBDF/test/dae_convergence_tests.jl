@@ -2,8 +2,7 @@ using OrdinaryDiffEqBDF, DiffEqDevTools, ADTypes
 using SciMLBase: successful_retcode
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 import SciMLBase
-using Test, Random
-Random.seed!(100)
+using Test
 
 dts = 1 .// 2 .^ (9:-1:5)
 testTol = 0.2

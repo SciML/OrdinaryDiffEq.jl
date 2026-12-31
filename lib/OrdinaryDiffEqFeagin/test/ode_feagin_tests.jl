@@ -1,5 +1,4 @@
-using OrdinaryDiffEqFeagin, DiffEqBase, Test, DiffEqDevTools,
-    Random, LinearAlgebra
+using OrdinaryDiffEqFeagin, DiffEqBase, Test, DiffEqDevTools, LinearAlgebra
 using JLArrays
 
 import ODEProblemLibrary: prob_ode_bigfloatlinear,

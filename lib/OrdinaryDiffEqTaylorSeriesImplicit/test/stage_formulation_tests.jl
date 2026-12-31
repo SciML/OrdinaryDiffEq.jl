@@ -20,7 +20,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
 
     @testset "Stage kernels: f and f_u along a free jet" begin
         values, jacobians = ODTS.build_stage_bundles(rober!, Val(true), nothing, 3, 3)
-        rng = Random.Xoshiro(7)
+        rng = StableRNG(7)
         for _ in 1:5
             u = abs.(randn(rng, 3)); V = randn(rng, 3, 3) .* [1.0 1.0e-4 1.0e-8]
             F = zeros(3, 3); J = zeros(3, 3, 3); F2 = zeros(3, 3)
@@ -148,7 +148,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
     end
 
     @testset "Simplified Newton matrix splits on the Padé roots" begin
-        rng = Random.Xoshiro(8)
+        rng = StableRNG(8)
         A = [-1.0 0.3 0.0; 0.0 -4.0 1.0; 0.5 0.0 -20.0]
         linear!(du, u, p, t) = (mul!(du, A, u); nothing)
         integrator = init(ODEProblem(linear!, ones(3), (0.0, 1.0)), TaylorRadauLA5())
@@ -184,7 +184,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
 
     @testset "Factors are kept while I + λ_i hJ changes little" begin
         # stage_factors_outdated against the row rule applied to every factor directly.
-        rng = Random.Xoshiro(10)
+        rng = StableRNG(10)
         A = [-1.0 0.3 0.0; 0.0 -4.0 1.0; 0.5 0.0 -20.0]
         linear!(du, u, p, t) = (mul!(du, A, u); nothing)
         integrator = init(ODEProblem(linear!, ones(3), (0.0, 1.0)), TaylorRadauLA5())
@@ -217,7 +217,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
     @testset "Exact Newton matrix for linear f" begin
         # f_u is constant, so the left-out blocks J_m (m ≥ 1) vanish: with z eliminated the
         # Jacobian of the block residual is I + C ⊗ hJ and the split solve is Newton's.
-        rng = Random.Xoshiro(9)
+        rng = StableRNG(9)
         n, P, Q, h = 3, 2, 3, 0.7
         L = randn(rng, n, n)
         b = ODTI.pade_increment_coefficients(Val(P), Val(Q))[2]
@@ -495,7 +495,7 @@ using LinearAlgebra, ForwardDiff, OrdinaryDiffEqTaylorSeries
     @testset "Stiff Newton error leaks into the next step's explicit side" begin
         # The estimate of stage_leak_norm! against the same formula on dense matrices:
         # W₁⁻¹ Σ_{k≤P} a_k h^k/k! [(J+ΔJ)^k - J^k] δ, W₁ = I + (b₁/Q) h J, in the tolerance norm.
-        rng = Random.Xoshiro(11)
+        rng = StableRNG(11)
         prob = ODEProblem(rober!, [1.0, 0.0, 0.0], (0.0, 1.0e5))
         for make in (TaylorRadauLA5, TaylorLobattoLA4, TaylorGaussA4)
             alg = make(stages = :derivative)

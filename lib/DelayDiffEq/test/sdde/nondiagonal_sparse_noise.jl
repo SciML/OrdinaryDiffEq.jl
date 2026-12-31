@@ -1,6 +1,7 @@
 using DelayDiffEq
 using StochasticDiffEqLowOrder
-using Random
+using DiffEqNoiseProcess: WienerProcess!
+using StableRNGs: StableRNG
 using SparseArrays
 using Test
 
@@ -62,14 +63,15 @@ using Test
     end
 
     p = [0.05, 10.0, 4.0]
-    Random.seed!(1234)
+    seed = 1234
+    noise = WienerProcess!(first(tspan), zero(A[1, :]); rng = StableRNG(seed))
 
     prob_sdde = SDDEProblem(
         sir_dde!, sir_delayed_noise!, u0, sir_history, tspan, p;
-        noise_rate_prototype = A
+        noise_rate_prototype = A, noise
     )
     # Use EM instead of LambaEM (LambaEM needs opts.delta support)
-    sol_sdde = solve(prob_sdde, MethodOfSteps(EM()), dt = 0.1, callback = cb)
+    sol_sdde = solve(prob_sdde, MethodOfSteps(EM()); dt = 0.1, callback = cb, seed)
     @test sol_sdde.retcode == ReturnCode.Success
     @test length(sol_sdde.t) > 10
 end

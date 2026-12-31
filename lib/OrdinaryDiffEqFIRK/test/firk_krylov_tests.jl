@@ -38,10 +38,12 @@ firk_algs = (RadauIIA3, RadauIIA5, RadauIIA9, AdaptiveRadau)
 
 @testset "ComplexWOperator agrees with its dense form" begin
     n = 7
-    J = randn(n, n)
-    x = randn(ComplexF64, n)
+    J = [sin(i * j + i) for i in 1:n, j in 1:n]
+    x = [complex(i, n + 1 - i) / n for i in 1:n]
     γ = 0.3 - 1.7im
-    for mass_matrix in (I, 2.5I, Matrix(Diagonal(rand(n) .+ 1)), randn(n, n))
+    diagonal_mass = Matrix(Diagonal(1 .+ (1:n) ./ (n + 1)))
+    dense_mass = [cos(i * j + j) for i in 1:n, j in 1:n]
+    for mass_matrix in (I, 2.5I, diagonal_mass, dense_mass)
         W = ComplexWOperator(mass_matrix, complex(1.0), J, zeros(n))
         set_W_gamma!(W, γ)
         dense = -γ * (mass_matrix isa UniformScaling ? Matrix(mass_matrix, n, n) : mass_matrix) + J

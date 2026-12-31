@@ -1,6 +1,7 @@
 using OrdinaryDiffEqTaylorSeriesImplicit, ODEProblemLibrary, DiffEqDevTools
 using OrdinaryDiffEqRosenbrock
-using Test, Random
+using Test
+using StableRNGs: StableRNG
 import SciMLBase
 
 testTol = 0.2

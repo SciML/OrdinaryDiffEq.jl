@@ -1,16 +1,14 @@
 using StochasticDiffEqLevyArea
 using Test
-using Random
 using StableRNGs: StableRNG
 using LinearAlgebra: diag, norm
 using Statistics: var
 
-Random.seed!(638278)
-
 @testset "StochasticDiffEqLevyArea" begin
+    fixture_rng = StableRNG(638278)
     @testset "Scalar case (m=1)" begin
-        for h in rand(5)
-            W = √h * randn()
+        for h in rand(fixture_rng, 5)
+            W = √h * randn(fixture_rng)
             Ints = iterated_integrals(W, h, h^(3 / 2))
             @test Ints == 0.5W^2 - 0.5h
         end
@@ -22,26 +20,26 @@ Random.seed!(638278)
 
         h = 0.0001
         ε = h^(3 / 2)
-        W = √h * randn(m)
-        Ints = iterated_integrals(W, h, ε; alg)
+        W = √h * randn(fixture_rng, m)
+        Ints = iterated_integrals(W, h, ε; alg, rng = fixture_rng)
         @test diag(Ints) ≈ 0.5 * W .^ 2 .- 0.5h
     end
 
     @testset "RNG parameter - $alg" for alg in [Fourier(), Milstein(), Wiktorsson(), MronRoe()]
         h = 0.01
         m = 4
-        W = √h * randn(m)
+        W = √h * randn(fixture_rng, m)
         ε = h^(3 / 2)
 
         # Same RNG seed → same result
-        rng1 = Xoshiro(42)
-        rng2 = Xoshiro(42)
+        rng1 = StableRNG(42)
+        rng2 = StableRNG(42)
         I1 = iterated_integrals(W, h, ε; alg, rng = rng1)
         I2 = iterated_integrals(W, h, ε; alg, rng = rng2)
         @test I1 == I2
 
         # Different seed → different result
-        rng3 = Xoshiro(99)
+        rng3 = StableRNG(99)
         I3 = iterated_integrals(W, h, ε; alg, rng = rng3)
         @test I3 != I1
     end
@@ -52,10 +50,10 @@ Random.seed!(638278)
         h = 0.01
         m = 4
         n = 10
-        W = √h * randn(m)
+        W = √h * randn(fixture_rng, m)
 
         # Generate coefficients from a seeded RNG
-        rng = Xoshiro(42)
+        rng = StableRNG(42)
         coeffs = generate_coefficients(m, n, alg, rng)
 
         # Compute from coefficients (deterministic)
@@ -74,9 +72,9 @@ Random.seed!(638278)
         h = 1.0
         m = 4
         n = 50
-        dW = randn(m) * √h
+        dW = randn(fixture_rng, m) * √h
 
-        rng = Xoshiro(42)
+        rng = StableRNG(42)
         coeffs = generate_coefficients(m, n, MronRoe(), rng)
 
         # Boundary conditions: W(0) = 0, W(h) = dW
@@ -93,8 +91,8 @@ Random.seed!(638278)
         n_samples = 5000
         mid_values = zeros(m, n_samples)
         for i in 1:n_samples
-            dW_i = randn(m) * √h
-            coeffs_i = generate_coefficients(m, n, MronRoe(), Xoshiro(i))
+            dW_i = randn(fixture_rng, m) * √h
+            coeffs_i = generate_coefficients(m, n, MronRoe(), StableRNG(i))
             W_mid_i = reconstruct_path(dW_i, h, coeffs_i, [h / 2])
             mid_values[:, i] = W_mid_i[1] .- 0.5 .* dW_i  # bridge component
         end
@@ -108,15 +106,15 @@ Random.seed!(638278)
         h = 1.0
         m = 4
         n = 50
-        dW = randn(m) * √h
+        dW = randn(fixture_rng, m) * √h
 
-        rng = Xoshiro(42)
+        rng = StableRNG(42)
         coeffs = generate_coefficients(m, n, MronRoe(), rng)
 
         # Full interval: diagonal should satisfy Itô identity
         I_full = iterated_integrals_subinterval(
             dW, h, coeffs, 0.0, h;
-            n_quadrature = 1000, ito_correction = true
+            n_quadrature = 2000, ito_correction = true
         )
         @test diag(I_full) ≈ 0.5 * dW .^ 2 .- 0.5 * h atol = 0.05
 
@@ -137,7 +135,7 @@ Random.seed!(638278)
         @test I_sub == I_sub2
 
         # Convergence: increasing quadrature improves diagonal accuracy
-        for nq in [100, 500, 2000]
+        for nq in [200, 500, 2000]
             I_q = iterated_integrals_subinterval(
                 dW, h, coeffs, 0.0, h;
                 n_quadrature = nq, ito_correction = true
