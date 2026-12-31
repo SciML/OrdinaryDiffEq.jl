@@ -518,6 +518,7 @@ StochasticDiffEqCore.get_Jalg
 StochasticDiffEqCore.get_iterated_I
 StochasticDiffEqCore.get_iterated_I!
 StochasticDiffEqCore.is_split_step
+StochasticDiffEqCore.is_standard_wiener_noise
 StochasticDiffEqCore.resize_noise!
 StochasticDiffEqCore.supports_regular_jumps
 StochasticDiffEqCore.AutoAlgSwitch
