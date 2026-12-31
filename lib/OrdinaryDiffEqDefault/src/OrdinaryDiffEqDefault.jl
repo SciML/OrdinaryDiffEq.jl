@@ -11,7 +11,6 @@ import OrdinaryDiffEqCore: is_mass_matrix_alg, default_autoswitch, isdefaultalg,
     _is_identity_massmatrix
 import ADTypes: AutoFiniteDiff
 import DiffEqBase
-import LinearSolve
 using EnumX: EnumX
 
 import SciMLBase

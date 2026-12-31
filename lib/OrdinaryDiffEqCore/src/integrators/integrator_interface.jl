@@ -322,19 +322,34 @@ full_cache_for_alg(cache::Union{CompositeCache, DefaultCache}, alg) = full_cache
 function full_cache(cache::CompositeCache, alg::CompositeAlgorithm)
     return Iterators.flatten(map(full_cache_for_alg, cache.caches, alg.algs))
 end
-function full_cache(cache::DefaultCache, alg::CompositeAlgorithm)
-    algs = alg.algs
+function _init_default_caches(cache::DefaultCache, algs::NTuple{5, Any})
+    init_ith_default_cache(cache, algs, 1)
+    init_ith_default_cache(cache, algs, 2)
+    init_ith_default_cache(cache, algs, 3)
+    init_ith_default_cache(cache, algs, 4)
+    init_ith_default_cache(cache, algs, 5)
+    return (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5)
+end
+function _init_default_caches(cache::DefaultCache, algs::NTuple{6, Any})
     init_ith_default_cache(cache, algs, 1)
     init_ith_default_cache(cache, algs, 2)
     init_ith_default_cache(cache, algs, 3)
     init_ith_default_cache(cache, algs, 4)
     init_ith_default_cache(cache, algs, 5)
     init_ith_default_cache(cache, algs, 6)
-    caches = (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+    return (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5, cache.cache6)
+end
+function full_cache(cache::DefaultCache, alg::CompositeAlgorithm)
+    algs = alg.algs
+    caches = _init_default_caches(cache, algs)
     return Iterators.flatten(map(full_cache_for_alg, caches, algs))
 end
 function full_cache(cache::CompositeCache)
     return Iterators.flatten(full_cache(c) for c in cache.caches)
+end
+function full_cache(cache::DefaultCache{T1, T2, T3, T4, T5, Nothing}) where {T1, T2, T3, T4, T5}
+    caches = (cache.cache1, cache.cache2, cache.cache3, cache.cache4, cache.cache5)
+    return Iterators.flatten(full_cache(c) for c in caches)
 end
 function full_cache(cache::DefaultCache)
     caches = (

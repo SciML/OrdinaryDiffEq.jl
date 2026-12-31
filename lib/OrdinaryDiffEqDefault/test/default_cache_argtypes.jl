@@ -44,7 +44,8 @@ decay_problems = (
     @test args[3] === eltype(prob.u0)
     @test args[4] === eltype(prob.u0)
     @test args[5] === Float64
-    for k in 1:6
+    @test length(integ.alg.algs) == 5
+    for k in 1:length(integ.alg.algs)
         member = Symbol(:cache, k)
         OrdinaryDiffEqCore.init_ith_default_cache(cache, integ.alg.algs, k)
         @test isdefined(cache, member)

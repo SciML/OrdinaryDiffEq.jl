@@ -260,11 +260,20 @@ function dde_state_caches(cache::OrdinaryDiffEqCore.CompositeCache, alg)
     return Iterators.flatten(map(dde_state_caches, cache.caches, alg.algs))
 end
 
-function dde_state_caches(cache::OrdinaryDiffEqCore.DefaultCache, alg)
-    caches = ntuple(Val(6)) do i
-        OrdinaryDiffEqCore.init_ith_default_cache(cache, alg.algs, i)
+function _dde_default_caches(cache::OrdinaryDiffEqCore.DefaultCache, algs::NTuple{5, Any})
+    return ntuple(Val(5)) do i
+        OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, i)
         getfield(cache, Symbol(:cache, i))
     end
+end
+function _dde_default_caches(cache::OrdinaryDiffEqCore.DefaultCache, algs::NTuple{6, Any})
+    return ntuple(Val(6)) do i
+        OrdinaryDiffEqCore.init_ith_default_cache(cache, algs, i)
+        getfield(cache, Symbol(:cache, i))
+    end
+end
+function dde_state_caches(cache::OrdinaryDiffEqCore.DefaultCache, alg)
+    caches = _dde_default_caches(cache, alg.algs)
     return Iterators.flatten(map(dde_state_caches, caches, alg.algs))
 end
 
@@ -300,7 +309,9 @@ function fill_grown_step_history!(
         for i in 1:6
             name = Symbol(:cache, i)
             isdefined(cache, name) || continue
-            fill_grown_step_history!(integrator, getfield(cache, name), oldlen, val)
+            subcache = getfield(cache, name)
+            subcache === nothing && continue
+            fill_grown_step_history!(integrator, subcache, oldlen, val)
         end
         return nothing
     end
@@ -362,6 +373,7 @@ function DiffEqBase.resize_non_user_cache!(integrator::DDEIntegrator, cache::Ord
         name = Symbol(:cache, k)
         isdefined(cache, name) || continue
         subcache = getfield(cache, name)
+        subcache === nothing && continue
         resize_dde_nlsolver!(integrator, subcache, i)
         resize_non_user_cache!(integrator, subcache, i)
     end
