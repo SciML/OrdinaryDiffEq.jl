@@ -136,6 +136,19 @@ function expRK_operators(::Friedli, dt, A)
     B4 = -P[3] + 4 * P[4]
     return A21, A31, A32, A41, A42, A43, B1, B3, B4
 end
+function expRK_operators(::Krogstad, dt, A)
+    P = phi(dt * A, 3)
+    Phalf = phi(dt / 2 * A, 2)
+    A21 = 0.5 * Phalf[2]
+    A31 = A21 - Phalf[3]
+    A32 = Phalf[3]
+    A41 = P[2] - 2 * P[3]
+    A43 = 2 * P[3]
+    B1 = P[2] - 3 * P[3] + 4 * P[4]
+    B2 = 2 * P[3] - 4 * P[4] # B3 = B2
+    B4 = -P[3] + 4 * P[4]
+    return A21, A31, A32, A41, A43, B1, B2, B4
+end
 
 # Unified constructor for constant caches
 for (Alg, Cache) in [
@@ -146,6 +159,7 @@ for (Alg, Cache) in [
         (:ETDRK4, :ETDRK4ConstantCache),
         (:HochOst4, :HochOst4ConstantCache),
         (:Friedli, :FriedliConstantCache),
+        (:Krogstad, :KrogstadConstantCache),
     ]
     @eval struct $Cache{opType, FType} <: ExpRKConstantCache
         ops::opType # precomputed operators
@@ -572,6 +586,48 @@ function alg_cache(
         dt, p, du1, tmp, dz, plist
     ) # other caches
     return FriedliCache(
+        u, uprev, tmp, dz, rtmp, rtmp2, Au, F2, F3, F4, du1, jac_config, uf,
+        J, ops, KsCache
+    )
+end
+
+@cache struct KrogstadCache{uType, rateType, JCType, FType, JType, opType, KsType} <:
+    ExpRKCache
+    u::uType
+    uprev::uType
+    tmp::uType
+    dz::uType
+    rtmp::rateType
+    rtmp2::rateType
+    Au::rateType
+    F2::rateType
+    F3::rateType
+    F4::rateType
+    du1::rateType
+    jac_config::JCType
+    uf::FType
+    J::JType
+    ops::opType
+    KsCache::KsType
+end
+
+function alg_cache(
+        alg::Krogstad, u, rate_prototype, ::Type{uEltypeNoUnits},
+        ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits}, uprev, uprev2, f, t,
+        dt, reltol, p, calck,
+        ::Val{true}, verbose
+    ) where {uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits}
+    tmp, dz = (zero(u) for i in 1:2)                                       # uType caches
+    rtmp, rtmp2, Au, F2, F3, F4, du1 = (zero(rate_prototype) for i in 1:7) # rateType caches
+    plist = (2, 2, 3, 3, 3, 3)
+    uf, jac_config,
+        J,
+        ops,
+        KsCache = alg_cache_expRK(
+        alg, u, uEltypeNoUnits, uprev, f, t,
+        dt, p, du1, tmp, dz, plist
+    ) # other caches
+    return KrogstadCache(
         u, uprev, tmp, dz, rtmp, rtmp2, Au, F2, F3, F4, du1, jac_config, uf,
         J, ops, KsCache
     )

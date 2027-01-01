@@ -1,4 +1,4 @@
-using LinearAlgebra, OrdinaryDiffEqBDF
+using ArrayInterface, LinearAlgebra, LinearSolve, OrdinaryDiffEqBDF
 using OrdinaryDiffEqBDF: SciMLBase, NLNewton
 using OrdinaryDiffEqDifferentiation
 using SparseArrays
@@ -103,4 +103,35 @@ end
     cache = integ.cache.nlsolver.cache
     @test nnz(cache.J) == 3 && nnz(cache.dae_jacobians.J_du) == 2
     @test nnz(cache.W) == 3 && iszero(cache.W[1, 2])
+end
+
+
+struct DiagonalCellState{T} <: AbstractVector{T}
+    x::Vector{T}
+end
+Base.size(c::DiagonalCellState) = size(c.x)
+Base.IndexStyle(::Type{<:DiagonalCellState}) = IndexLinear()
+Base.getindex(c::DiagonalCellState, i::Int) = c.x[i]
+Base.setindex!(c::DiagonalCellState, v, i::Int) = (c.x[i] = v)
+Base.similar(::DiagonalCellState, ::Type{T}, d::Tuple{Int}) where {T} = DiagonalCellState(Vector{T}(undef, d))
+ArrayInterface.zeromatrix(c::DiagonalCellState{T}) where {T} = spdiagm(zeros(T, length(c)))
+
+@testset "LHL DAE preserves state-provided CSC without jac_prototype" begin
+    f!(r, du, u, p, t) = (r .= du .+ u)
+    jac!(J, du, u, p, cj, t) = (nonzeros(J) .= 1 + cj)
+    for alg in (
+            DNordsieckBDF(linsolve = LHLFactorization(), max_order = Val(1)),
+            DImplicitEuler(linsolve = LHLFactorization()),
+        )
+        for proto in (spdiagm(zeros(3)), nothing)
+            f = SciMLBase.DAEFunction(f!; jac = jac!, jac_prototype = proto)
+            pr = SciMLBase.DAEProblem(
+                f, DiagonalCellState([-1.0, -2.0, -3.0]),
+                DiagonalCellState([1.0, 2.0, 3.0]), (0.0, 0.25)
+            )
+            sol = solve(pr, alg; dt = 0.25, adaptive = false, initializealg = SciMLBase.NoInit())
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ [0.8, 1.6, 2.4]
+        end
+    end
 end

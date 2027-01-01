@@ -17,17 +17,6 @@ const dualT = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, Float64}, Floa
 dualgen(::Type{T}) where {T} = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, T}, T, 1}
 dualgen(::Type{T}, ::Val{CS}) where {T, CS} = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, T}, T, CS}
 
-const NORECOMPILE_IIP_SUPPORTED_ARGS = (
-    Tuple{
-        Vector{Float64}, Vector{Float64},
-        Vector{Float64}, Float64,
-    },
-    Tuple{
-        Vector{Float64}, Vector{Float64},
-        SciMLBase.NullParameters, Float64,
-    },
-)
-
 const oop_arglists = (
     Tuple{Vector{Float64}, Vector{Float64}, Float64},
     Tuple{Vector{Float64}, SciMLBase.NullParameters, Float64},
@@ -105,10 +94,18 @@ function wrapfun_dae_iip(
     dualT1 = ArrayInterface.promote_eltype(T1, dualT)
     dualT2 = ArrayInterface.promote_eltype(T2, dualT)
     dualT3 = ArrayInterface.promote_eltype(T3, dualT)
-    return _make_fww(
+    # Separated Jacobians differentiate one of du or u. Initialization and
+    # sparse coloring can use other tags, chunk sizes, or tracer types.
+    return FunctionWrappersWrappers.FunctionWrappersWrapper(
         Void(ff),
-        Tuple{T1, T2, T3, T4, T5},
-        Tuple{dualT1, dualT2, dualT3, T4, T5}
+        (
+            Tuple{T1, T2, T3, T4, T5},
+            Tuple{dualT1, dualT2, dualT3, T4, T5},
+            Tuple{dualT1, T2, dualT3, T4, T5},
+            Tuple{dualT1, dualT2, T3, T4, T5},
+        ),
+        (Nothing, Nothing, Nothing, Nothing);
+        policy = FunctionWrappersWrappers.AllowAll()
     )
 end
 

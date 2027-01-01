@@ -191,14 +191,14 @@ function ad_i()
     is_APPVEYOR && return
     activate_ad_env()
     @time @safetestset "Mooncake Extension Imports" include("AD/mooncake_extension_imports.jl")
-    return @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
+    return @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
 end
 
 function ad_ii()
     is_APPVEYOR && return
     activate_ad_env()
-    @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
-    @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 
@@ -318,7 +318,12 @@ end
             core = () -> nothing,
             groups = Dict(
                 "InterfaceI" => interface_i,
-                "InterfaceII" => interface_ii,
+                "InterfaceII" => function ()
+                    interface_ii()
+                    interface_iii()
+                    interface_iv()
+                    return interface_v()
+                end,
                 "InterfaceIII" => interface_iii,
                 "InterfaceIV" => interface_iv,
                 "InterfaceV" => interface_v,
@@ -345,7 +350,7 @@ end
             # Downstream, AD, and ODEInterfaceRegression — none of which the old
             # `All` branch ran.
             all = [
-                "InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV",
+                "InterfaceI", "InterfaceII",
                 "Integrators_I", "Integrators_II",
                 "Regression_I", "Regression_II",
             ],
@@ -353,9 +358,10 @@ end
             # groups, reproducing the old `GROUP == "Interface"` /
             # `"Integrators"` / `"Regression"` branches.
             umbrellas = Dict(
-                "Interface" => ["InterfaceI", "InterfaceII", "InterfaceIII", "InterfaceIV", "InterfaceV"],
+                "Interface" => ["InterfaceI", "InterfaceII"],
                 "Integrators" => ["Integrators_I", "Integrators_II"],
                 "Regression" => ["Regression_I", "Regression_II"],
+                "AlgConvergence" => ["AlgConvergence_I", "AlgConvergence_III"],
                 "AD" => ["AD_I", "AD_II", "AD_III"],
             ),
             # The root and each sublibrary use GROUP for monorepo routing.

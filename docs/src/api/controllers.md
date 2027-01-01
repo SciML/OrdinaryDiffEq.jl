@@ -159,6 +159,10 @@ checks. Algorithms opt out through
 the Nordsieck BDF methods and `AN5` do, and for a `CompositeAlgorithm` the
 currently active member decides.
 
+```@docs
+OrdinaryDiffEqCore.resumes_dt_after_tstop
+```
+
 ## Implementing a custom controller
 
 To plug in a new step-size strategy, you implement two types — the

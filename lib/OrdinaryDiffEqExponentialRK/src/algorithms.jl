@@ -60,6 +60,7 @@ for (Alg, Description, Ref) in [
         (:ETDRK4, "4th order exponential-RK scheme (fixed timestepping)", REF1),
         (:HochOst4, "4th order exponential-RK scheme with stiff order 4.", REF1),
         (:Friedli, "4th order (stiff order 3) exponential-RK scheme.", REF1),
+        (:Krogstad, "4th order exponential-RK scheme of Krogstad (also known as ETDRK4-B).", REF1),
         (:ExpRK6s16, EXPRK6S16_DESCRIPTION, REF6),
     ]
     KrylovHelp = Alg === :ExpRK6s16 ? EXPRK6S16_KRYLOV_HELP : EXPRK_KRYLOV_HELP
