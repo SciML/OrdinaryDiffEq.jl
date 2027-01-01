@@ -703,8 +703,8 @@ end
                     W = linsolve.A
                     if W isa SciMLOperators.WOperator
                         # W = J - M/γΔt, so the smoothing RHS is -M*err/γΔt.
-                        mul!(_vec(zs[1]), W.mass_matrix, _vec(tmp))
-                        @.. broadcast = false tmp = -zs[1] / W.gamma
+                        mul!(_vec(atmp), W.mass_matrix, _vec(tmp))
+                        @.. broadcast = false tmp = -atmp / W.gamma
                     end
                 end
                 linres = dolinsolve(

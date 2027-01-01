@@ -93,3 +93,19 @@ end
     end
     @test isapprox(errors...; rtol = 1.0e-7, atol = 0.0)
 end
+
+@testset "Hairer42 smoothing preserves stage increments" begin
+    M = Diagonal([1.0, 2.0])
+    u0 = [1.0, 2.0]
+    prob = ODEProblem(ODEFunction(dae!; mass_matrix = M), u0, (0.0, 1.0), -I)
+    integrator = init(
+        prob, Hairer42(linsolve = KrylovJL_GMRES(), smooth_est = true);
+        dt = 0.05, reltol = 1.0e-5, abstol = 1.0e-8
+    )
+    step!(integrator)
+    (; tab, zs) = integrator.cache
+    h = integrator.t
+    @test h == 0.05
+    @test zs[1] ≈ -h * ((M + h * tab.Ai[1, 1] * I) \ u0)
+    @test u0 + sum(tab.bi .* zs) ≈ integrator.u
+end
