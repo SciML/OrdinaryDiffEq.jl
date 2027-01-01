@@ -75,6 +75,7 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
     end
 
     set_linear_reltol!(linsolve, reltol; default_algorithm = true)
+    refresh_row_precs!(linsolve, linsolve.A)
     linres = solve!(linsolve)
 
     # TODO: this ignores the add of the `f` count for add_steps!
@@ -82,6 +83,8 @@ function _dolinsolve(_alg, integrator, linsolve, A, reltol)
 
     return linres
 end
+
+refresh_row_precs!(linsolve, A) = nothing
 
 """
     default_krylov_warm_start(linsolver) -> linsolver
@@ -92,7 +95,9 @@ appropriate for a Newton-based integrator, `LinearSolve.WarmStart.Hegedus`
 sequence of correlated preconditioned solves inside a Newton iteration).
 
 Only the `Auto` default is resolved: an explicit `WarmStart.None`/`Previous`/
-`Hegedus` or a non-Krylov solver is returned unchanged. This is called on the
+`Hegedus` or a non-Krylov solver is returned unchanged. `Auto` with the Krylov.jl
+keyword `ldiv = false` stays a cold start, as LinearSolve's warm start applies the
+left preconditioner with `ldiv!` whatever that keyword says. This is called on the
 Newton nonlinear-solver path only; Rosenbrock/W-method integrators never call
 it, so their `Auto` solver stays a cold start (warm starting is unsafe there —
 no outer Newton iteration absorbs the within-tolerance stage-solve
@@ -108,7 +113,8 @@ guarantees the check is present.
 function default_krylov_warm_start(linsolver)
     (
         linsolver isa LinearSolve.KrylovJL &&
-            linsolver.warm_start === LinearSolve.WarmStart.Auto
+            linsolver.warm_start === LinearSolve.WarmStart.Auto &&
+            get(linsolver.kwargs, :ldiv, true)
     ) || return linsolver
     return SciMLBase.remake(linsolver; warm_start = LinearSolve.WarmStart.Hegedus)
 end
@@ -118,7 +124,8 @@ end
 
 Attach a diagonal (`weight`-based) left/right preconditioner to `linsolver` when it
 supports `precs` and none was supplied, returning the reconfigured solver;
-otherwise return `linsolver` unchanged.
+otherwise return `linsolver` unchanged. For the matrix-free DAE Newton matrix see
+`DAERowPrecs` and `DeferredPrecs`.
 """
 function wrapprecs(linsolver, W, weight)
     if hasproperty(linsolver, :precs) && isnothing(linsolver.precs)

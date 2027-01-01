@@ -953,9 +953,12 @@ function build_nlsolver(
                     )
                 end
             end
+            # The inner solver of a DAE applies its own Jacobian, not `W`.
             inner_alg = _nlalg_with_linsolve(
                 nlalg.alg,
-                wrapprecs(default_krylov_warm_start(alg.linsolve), W, weight)
+                wrapprecs(
+                    default_krylov_warm_start(alg.linsolve), isdae ? nothing : W, weight
+                )
             )
             # The integrator owns the convergence decision, exactly as it does for `NLNewton`:
             # `nlsolve!` drives this cache one `step!` at a time and stops on its own weighted
@@ -1019,7 +1022,13 @@ function build_nlsolver(
                 nothing
             end
             linprob = LinearProblem(W, _vec(k), (du, u, p, t); u0 = _vec(dz))
-            linsolver = _newton_lhl(default_krylov_warm_start(alg.linsolve))
+            # A `DAEFunction`'s only operator `W` is the matrix-free `dae_jvp_cache`.
+            matrix_free_dae = isdae && J isa AbstractSciMLOperator
+            # LinearSolve judges a warm start by the unpreconditioned residual, where a large
+            # row of a DAE hides that the guess spoils a small one, so that solve starts cold.
+            linsolver = _newton_lhl(
+                matrix_free_dae ? alg.linsolve : default_krylov_warm_start(alg.linsolve)
+            )
             precs = if isnothing(linsolver)
                 Pl = LinearSolve.InvPreconditioner(_WeightPreconditioner(_vec(weight)))
                 Pr = _WeightPreconditioner(_vec(weight))
@@ -1035,8 +1044,9 @@ function build_nlsolver(
                 verbose = verbose.linear_verbosity
             )
 
-            # Build separated DAE Jacobian cache if applicable
-            if isdae
+            # Build separated DAE Jacobian cache if applicable. A matrix-free W never
+            # forms J_u or J_du.
+            if isdae && !matrix_free_dae
                 J_du = zero_stored!(similar(J))
                 if separated === nothing
                     # User provides Jacobian(s) — no wrappers, but still need J_du storage

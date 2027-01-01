@@ -39,6 +39,53 @@ NonstructuralZeros.None))` to keep stored zeros during the Newton linear solves.
 Import `KLUFactorization` and `NonstructuralZeros` from `LinearSolve` and
 `NLNewton` from `OrdinaryDiffEqNonlinearSolve`. The default is `NonstructuralZeros.Auto`.
 
+## Matrix-free Krylov solves of DAEs
+
+For an in-place `DAEProblem`, `DImplicitEuler`, `DABDF2`, `DFBDF` and `DNordsieckBDF` with
+their default Newton solver apply the Newton matrix `∂F/∂u + (α/(γ h)) ∂F/∂du` without forming
+it when given a Krylov `linsolve` with `concrete_jac` unset or false, for example
+`DFBDF(; linsolve = KrylovJL_GMRES())`. The matrix is applied as a Jacobian-vector product
+with the selected `autodiff` backend (also when `DAEFunction.jvp` is supplied), the current
+step's `cj = α/(γ h)` is used at every stage, and `stats.njacs` stays zero. The `DAEFunction`
+fields `jac`, `jac_u`, `jac_du`, `vjp`, `Wfact`, `Wfact_t`, `jac_prototype`, `sparsity` and
+`colorvec` are not used for it (`jac` and `jac_prototype` still serve the DAE initialization);
+a SciMLOperator `jac_prototype` is not supported. Finite-difference backends throw an
+`ArgumentError`: their directional step is sized by the norm of the whole state, so a large
+component can make the product wrong and a wrong solution be accepted. A Krylov `linsolve`
+with `concrete_jac = true` or with an out-of-place `DAEProblem` throws an `ArgumentError`; `concrete_jac = true` with a factorization `linsolve`
+uses the assembled Newton matrix. Complex states are not supported matrix-free (ForwardDiff
+cannot differentiate complex numbers); use the assembled matrix with
+`AutoFiniteDiff(; fdtype = Val(:central))` and a factorization `linsolve`.
+
+The matrix-free `linsolve` has to be `KrylovJL_GMRES`, `KrylovJL_FGMRES` or
+`KrylovJL_BICGSTAB`, with or without your own `precs`. Every other solver that does not need
+a concrete matrix, including `KrylovJL_CG`, `KrylovJL_MINRES`, the IterativeSolvers.jl
+backends and solver types added later, throws an `ArgumentError`. Factorizations are not
+affected: they use the assembled matrix.
+
+Without `precs`, a Krylov.jl `linsolve` is preconditioned by the error weights on the right, as
+on the ODE Krylov path, and on the left by an estimate of the size of each row of the Newton
+matrix, taken with two extra Jacobian-vector products per linear solve. The rows of `F` can
+therefore be in different units: `F = s (du + u)` gives the same solution for `s = 1`, `1e-14`
+and `1e-16`. A `precs` you supply replaces both and is first called at the first Newton
+iterate of the first step, so it always sees the matrix of an actual stage. These solves start
+from zero unless you set the `warm_start` of the `linsolve`. A linear solve that
+does not converge, or a zero correction for a nonzero residual, rejects the step.
+
+!!! warning "Row scaling with your own `precs`"
+
+    A Krylov solve measures its residual in one norm, which sees the rows of `F` only at the
+    scale of the largest. A `precs` you supply has to scale the rows itself: with
+    `precs = Returns((I, I))`, rows of `F` many orders of magnitude below the others are not
+    resolved and the solve can return `Success` with a wrong algebraic variable.
+
+Known limits: changing the state size (`resize!`, `deleteat!`, `addat!`) is not supported on
+the matrix-free path. Krylov.jl keywords that override the preconditioner or tolerances, such
+as `M` or `atol`, are passed through and can return a wrong `Success`, as `atol` also does on
+the ODE Krylov path. With `ldiv = false` Krylov.jl multiplies by the preconditioners, so a
+`precs` you supply has to return their inverses, and `warm_start` should be left unset:
+LinearSolve's warm start applies the left preconditioner with `ldiv!`.
+
 ## Optional FBDF time filtering
 
 `FBDF(time_filter = true)` adds embedded candidates to the fixed-coefficient

@@ -75,7 +75,7 @@ run_qa(
                 # NonlinearSolveBase — owner-internal, no public alternative
                 :not_terminated,
                 # OrdinaryDiffEqDifferentiation — owner-internal, no public alternative
-                :default_krylov_warm_start,
+                :default_krylov_warm_start, :JVPCache,
                 # SciMLBase internals.
                 :value, :anyeltypedual, :forwarddiff_chunksize,
                 :has_Wfact, :has_Wfact_t, :has_jac_u, :has_jac_du, :postamble!,
