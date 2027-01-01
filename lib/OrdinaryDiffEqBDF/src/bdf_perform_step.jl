@@ -1395,7 +1395,7 @@ function perform_step!(
 
     lte = -1 / (1 + k)
     for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+        lte -= bdf_coeffs[k, j + 1] * r[j]
     end
     lte *= terkp1
 
@@ -1629,7 +1629,7 @@ function perform_step!(
 
     lte = -1 / (1 + k)
     for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+        lte -= bdf_coeffs[k, j + 1] * r[j]
     end
     @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive

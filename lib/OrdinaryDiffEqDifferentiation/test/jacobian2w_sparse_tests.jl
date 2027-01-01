@@ -299,3 +299,19 @@ end
         end
     end
 end
+
+@testset "Dense W from a CSC mass matrix" begin
+    for T in (Float32, Float64, BigFloat), dtgamma in (T(0.25), T(-0.25), zero(T))
+        M = sparse(Int32[2, 3, 1], Int32[1, 2, 4], T[2, -zero(T), -3], 4, 4)
+        J = T.(reshape(1:16, 4, 4))
+        J[3, 2] = J[4, 1] = -zero(T)
+        expected = muladd.(-Matrix(M), inv(dtgamma), J)
+        W = similar(J)
+        jacobian2W!(W, M, dtgamma, J)
+        @test isequal(W, expected)
+        jacobian2W!(J, M, dtgamma, J)
+        @test isequal(J, expected)
+    end
+    @test_throws DimensionMismatch jacobian2W!(zeros(3, 3), spzeros(3, 3), 1.0, zeros(4, 4))
+    @test_throws DimensionMismatch jacobian2W!(zeros(4, 4), spzeros(3, 3), 1.0, zeros(4, 4))
+end

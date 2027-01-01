@@ -86,7 +86,7 @@ solved over the given dts. Keyword arguments are passed to the ODE solver. Excep
 
 ### Order Estimation
 
-`calc𝒪estimates(error::Vector{Number})``
+`calc𝒪estimates(error::Vector{Number})`
 
 Computes the pairwise convergence estimate for a convergence test done by
 halving/doubling stepsizes via

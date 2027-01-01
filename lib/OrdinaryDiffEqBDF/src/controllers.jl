@@ -255,6 +255,11 @@ function bdf_step_reject_controller!(integrator, cache, EEst1, error_order = cac
     end
     integrator.dt = integrator.tdir * hₙ
     cache.order = kₙ
+    # `choose_order!` also runs for rejected steps. An order raise there undoes the reduction
+    # above, and the restart at order 1 is never reached.
+    if hasfield(typeof(cache), :qwait)
+        cache.qwait = kₙ + 2
+    end
     return
 end
 
