@@ -191,14 +191,14 @@ function ad_i()
     is_APPVEYOR && return
     activate_ad_env()
     @time @safetestset "Mooncake Extension Imports" include("AD/mooncake_extension_imports.jl")
-    return @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    @time @safetestset "AD Tests" include("AD/ad_tests.jl")
+    @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
+    return @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
 end
 
 function ad_ii()
     is_APPVEYOR && return
     activate_ad_env()
-    @time @safetestset "Autodiff Events Tests" include("AD/autodiff_events.jl")
-    @time @safetestset "Discrete Adjoint Tests" include("AD/discrete_adjoints.jl")
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 

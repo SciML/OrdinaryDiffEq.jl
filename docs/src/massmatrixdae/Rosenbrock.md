@@ -53,6 +53,8 @@ where J is the Jacobian of f and γ is a method parameter.
   - **Medium tolerances** (1e-8 to 1e-2): **`Rodas5P`** - most efficient choice, or **`Rodas4P`** for higher reliability
   - **Low tolerances** (<1e-8): **`Rodas5Pe`** or higher-order alternatives
 
+For in-place problems, a componentwise `reltol` sets the linear solver's scalar tolerance from its minimum at initialization. A zero entry can prevent an iterative linear solver such as GMRES from converging, even with positive ODE `abstol`.
+
 ### Method families
 
   - **`Rodas5P`**: **Recommended** - Most efficient 5th-order method for general use
