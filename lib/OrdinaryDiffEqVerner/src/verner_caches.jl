@@ -16,7 +16,6 @@
     k9::rateType
     utilde::uType
     tmp::uType
-    rtmp::rateType
     atmp::uNoUnitsType
     tab::TabType
     stage_limiter!::StageLimiter
@@ -47,9 +46,8 @@ function alg_cache(
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern6Cache(
-        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, rtmp, atmp, tab,
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, utilde, tmp, atmp, tab,
         alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
@@ -88,7 +86,6 @@ end
     k10::rateType
     utilde::uType
     tmp::uType
-    rtmp::rateType
     atmp::uNoUnitsType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -119,9 +116,8 @@ function alg_cache(
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern7Cache(
-        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, rtmp, atmp,
+        u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, utilde, tmp, atmp,
         alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
@@ -161,7 +157,6 @@ end
     k13::rateType
     utilde::uType
     tmp::uType
-    rtmp::rateType
     atmp::uNoUnitsType
     tab::TabType
     stage_limiter!::StageLimiter
@@ -197,10 +192,9 @@ function alg_cache(
     utilde = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern8Cache(
         u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, utilde,
-        tmp, rtmp, atmp, tab, alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
+        tmp, atmp, tab, alg.stage_limiter!, alg.step_limiter!, alg.thread, alg.lazy
     )
 end
 
@@ -244,7 +238,6 @@ end
     k16::rateType
     utilde::uType
     tmp::uType
-    rtmp::rateType
     atmp::uNoUnitsType
     stage_limiter!::StageLimiter
     step_limiter!::StepLimiter
@@ -281,10 +274,9 @@ function alg_cache(
     tmp = zero(u)
     atmp = similar(u, uEltypeNoUnits)
     recursivefill!(atmp, false)
-    rtmp = uEltypeNoUnits === eltype(u) ? utilde : zero(rate_prototype)
     return Vern9Cache(
         u, uprev, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15,
-        k16, utilde, tmp, rtmp, atmp, alg.stage_limiter!, alg.step_limiter!,
+        k16, utilde, tmp, atmp, alg.stage_limiter!, alg.step_limiter!,
         alg.thread, alg.lazy
     )
 end

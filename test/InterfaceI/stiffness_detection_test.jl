@@ -246,7 +246,16 @@ end
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1], [0], [4], [0]) == 0.25
     @test OrdinaryDiffEqCore.eigen_est_from_stages([1 // 1], [0 // 1], [4 // 1], [0 // 1]) == 1 // 4
     @test OrdinaryDiffEqCore.eigen_est_from_stages(Any[1.0], Any[0.0], Any[4.0], Any[0.0]) == 0.25
-    @test iszero(OrdinaryDiffEqCore.eigen_est_from_stages(Any[], Any[], Any[], Any[]))
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(Any[], Any[], Any[], Any[]) === false
+
+    # The stages are not modified, and a changed stage changes the estimate
+    stages = ([1.0, 2.0], [0.0, 0.0], [4.0, 4.0], [0.0, 0.0])
+    stages_copy = deepcopy(stages)
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(stages...) == 0.5
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(stages...) == 0.5
+    @test stages == stages_copy
+    stages[1][1] = 8.0
+    @test OrdinaryDiffEqCore.eigen_est_from_stages(stages...) == 2.0
 
     # Implicit methods do not support rational numbers
     alg = OrdinaryDiffEqCore.AutoAlgSwitch(DP5(), DP5())

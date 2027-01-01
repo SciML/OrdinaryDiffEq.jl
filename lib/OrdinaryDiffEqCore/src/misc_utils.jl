@@ -63,7 +63,8 @@ componentwise variant of the estimate `‖k - kprev‖ / ‖g - gprev‖` in Hai
 Solving Ordinary Differential Equations II, Section IV.2.
 
 A component contributes zero if both differences are zero, and infinity (i.e., the problem
-is considered stiff) if only `gᵢ - gprevᵢ` is zero. All components are compared on a common
+is considered stiff) if only `gᵢ - gprevᵢ` is zero. Empty stages give zero, or `false` if
+their element type is `Any`. All components are compared on a common
 scale, so they must be given in the same units.
 
 With ForwardDiff dual numbers, the stages are those of the forward sensitivity system, and
