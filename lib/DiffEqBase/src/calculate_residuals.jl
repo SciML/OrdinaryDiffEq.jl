@@ -48,8 +48,8 @@ carry derivatives that are separate states of the sensitivity system:
     imaginary parts). They are a flat vector with all components of the first element of `x`,
     followed by the ones of the second element, etc. Real duals on the CPU or in dense arrays
     on other devices are reinterpreted without copies if their axes are `Base.OneTo`,
-    components of static arrays are an `SVector` and the ones of numbers a `Vector`, and other
-    arrays are copied. The components of an `ArrayPartition` are an `ArrayPartition` of the
+    components of static arrays are an `SVector`, the ones of numbers are an immutable vector,
+    and other arrays are copied. The components of an `ArrayPartition` are an `ArrayPartition` of the
     flat vectors of its partitions. The ones of a `ComponentVector` are a `ComponentVector`
     with the same names, and each name refers to a vector of all components of its elements,
     also for numbers and matrices.

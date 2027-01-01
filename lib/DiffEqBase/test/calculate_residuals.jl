@@ -242,7 +242,7 @@ end
     partition = ArrayPartition(r, [d 3d])
     mixed = ArrayPartition(r, [7.0])
     for (x, elements, T) in (
-            (d, [d], Vector), (cd, [cd], Vector),
+            (d, [d], AbstractVector), (cd, [cd], AbstractVector),
             (r, r, Base.ReinterpretArray), ([nested, -nested], [nested, -nested], Base.ReinterpretArray),
             ([d 2d; 3d 4d], [d, 3d, 2d, 4d], AbstractVector),
             (view(r, 1:2), r[1:2], Base.ReinterpretArray), (view(r, [3, 1]), r[[3, 1]], Base.ReinterpretArray),
@@ -257,6 +257,9 @@ end
         @test flat == components(elements)
         @test StepControlNorm(ODE_DEFAULT_NORM)(x, 0.5) ≈ rms(flat, 0.5)
     end
+
+    # An `SVector` has no methods if StaticArrays is not loaded
+    @test !(StepControlNorm((x, t) -> x)(d, 0.5) isa SVector)
 
     # partitions are preserved
     nested_partition = ArrayPartition(r, ArrayPartition([d 3d], [7.0]))

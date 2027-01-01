@@ -387,13 +387,20 @@ end
     return complex(map(x -> _component(x, i), reim(z))...)
 end
 
+# A vector without allocations. An `SVector` can only be used if StaticArrays is loaded.
+struct TupleVector{T, N} <: AbstractVector{T}
+    data::NTuple{N, T}
+end
+Base.size(::TupleVector{T, N}) where {T, N} = (N,)
+Base.IndexStyle(::Type{<:TupleVector}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(x::TupleVector, i::Int) = x.data[i]
+
 # The states of the sensitivity system as a flat vector, in the order of `_component`: all
 # components of the first element, then the ones of the second element, etc. This is the memory
 # layout of (nested) real duals, which are reinterpreted without copies if possible: on the CPU,
 # and in dense arrays on other devices. Other arrays are copied.
 @inline function _flatten(x::D) where {D <: DualOrComplexDual}
-    # An `SVector` can only be used if StaticArrays is loaded
-    return _componenttype(D)[_component(x, i) for i in 1:_ncomponents(D)]
+    return TupleVector(ntuple(i -> _component(x, i), Val(_ncomponents(D))))
 end
 function _flatten(x::AbstractArray{D}) where {D <: DualOrComplexDual}
     y = _flatten_data(DiffEqBase._without_names(x))
