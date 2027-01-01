@@ -38,17 +38,24 @@ halfwidth_vec = 1.96 * sqrt(sum(abs2, s) * T) ./ sqrt.(Ns)
 se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200, rng = StableRNG(102))
 @test all(0.8 .< se_vec ./ halfwidth_vec .< 1.2)
 
-@testset "Sample errors with $(RNG)" for RNG in (ObservedRNG, GaussianOnlyRNG)
+@testset "Sample errors with $(RNG)" for RNG in (ObservedRNG, GaussianOnlyRNG, LazyXoshiro)
     prob, rng_setup = additive_em_fixture()
     serial, threaded = map((:none, :threads)) do parallel_type
         get_sample_errors(
             prob, rng_setup; numruns = 4, solution_runs = 4,
-            parallel_type, rng = RNG(Random.Xoshiro(100))
+            parallel_type, rng = benchmark_rng(RNG)
         )
     end
     @test isfinite(serial) && serial > 0
     @test serial == threaded
-    @test isempty(DiffEqDevTools._sample_rngs(RNG(Random.Xoshiro(100)), 0))
+    @test isempty(DiffEqDevTools._sample_rngs(benchmark_rng(RNG), 0))
+end
+
+@testset "Sample RNG storage" begin
+    rngs = DiffEqDevTools._sample_rngs(benchmark_rng(LazyXoshiro), 4)
+    @test rngs isa Vector{AbstractRNG}
+    @test typeof.(rngs) == [LazyXoshiro, Xoshiro, Xoshiro, Xoshiro]
+    @test DiffEqDevTools._sample_rngs(benchmark_rng(ObservedRNG), 4) isa Vector{Xoshiro}
 end
 
 @testset "Sample count containers" begin

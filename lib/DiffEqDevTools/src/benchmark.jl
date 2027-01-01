@@ -482,6 +482,11 @@ function _sample_rngs(rng, count)
     for i in 2:count
         stream = _copy_seeded_rng(rng)
         stream === nothing && return nothing
+        if !(stream isa eltype(streams))
+            widened = Vector{Random.AbstractRNG}(undef, count)
+            copyto!(widened, 1, streams, 1, i - 1)
+            streams = widened
+        end
         streams[i] = stream
     end
     return streams
