@@ -3,9 +3,10 @@ _singular_index(W::LU) = something(findfirst(iszero, diag(W.U)), 0)
 _singular_index(W) = 0
 
 # `W` in a form that can be reused for the solves of all stages. `\` solves with a diagonal or
-# triangular `Matrix` by substitution, so an LU factorization would only add a cubic cost.
+# triangular matrix of any type by substitution, so an LU factorization would only add a cubic
+# cost, and it is not available for all types (e.g. sparse matrices of `BigFloat`).
 function _addsteps_W(W_prototype, W)
-    W isa Matrix && (istriu(W) || istril(W)) && return W
+    (istriu(W) || istril(W)) && return W
     W_factorized = factorize_W(W_prototype, W)
     # `default_factorize` does not throw, and there is no step to reject here
     issuccess_W(W_factorized) || throw(SingularException(_singular_index(W_factorized)))
