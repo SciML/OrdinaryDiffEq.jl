@@ -5,6 +5,7 @@ using SciMLSensitivity  # Loaded so Mooncake can dispatch through SciMLSensitivi
 using OrdinaryDiffEqSDIRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqFIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqLinear: LinearExponential
 using SciMLOperators: MatrixOperator
+using RecursiveArrayTools: ArrayPartition
 import DifferentiationInterface as DI
 using Mooncake  # Load Mooncake after DI to ensure extension is loaded
 
@@ -478,6 +479,15 @@ maxnorm(u, t) = maximum(abs, u)
     @test ForwardDiff.partials.(LVTag, sd.u[end], 2) == sh.u[end][5:6]
     # with the default norm, other steps are taken
     @test solve(ODEProblem(lotka_volterra, u0, tspan, p), Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6).t != sd.t
+end
+
+# Partitions can be numbers. Exact solution: `u0 * exp(-t)`
+@testset "Dual solve with a user norm and a scalar partition" begin
+    u0 = ArrayPartition(ForwardDiff.Dual{LVTag}(1.0, 2.0), [ForwardDiff.Dual{LVTag}(3.0, 4.0)])
+    prob = ODEProblem((u, p, t) -> -u, u0, (0.0, 1.0))
+    sol = solve(prob, Tsit5(); internalnorm = maxnorm, abstol = 1.0e-9, reltol = 1.0e-9)
+    @test ForwardDiff.value.(LVTag, sol.u[end]) ≈ [1.0, 3.0] .* exp(-1) rtol = 1.0e-8
+    @test ForwardDiff.partials.(LVTag, sol.u[end], 1) ≈ [2.0, 4.0] .* exp(-1) rtol = 1.0e-8
 end
 
 # Complex dual static arrays with dual time (from a continuous callback)

@@ -392,8 +392,8 @@ end
 # layout of (nested) real duals, which are reinterpreted without copies if possible: on the CPU,
 # and in dense arrays on other devices. Other arrays are copied.
 @inline function _flatten(x::D) where {D <: DualOrComplexDual}
-    n = _ncomponents(D)
-    return SVector{n, _componenttype(D)}(ntuple(i -> _component(x, i), Val(n)))
+    # An `SVector` can only be used if StaticArrays is loaded
+    return _componenttype(D)[_component(x, i) for i in 1:_ncomponents(D)]
 end
 function _flatten(x::AbstractArray{D}) where {D <: DualOrComplexDual}
     y = _flatten_data(DiffEqBase._without_names(x))
@@ -425,10 +425,11 @@ function _flatten_copy(x::AbstractArray{D}) where {D}
 end
 
 # The partitions are flattened separately, which does not change the order of the components.
-# Elements of partitions without duals are converted to duals with zero partials.
+# Partitions can be numbers. Elements of partitions without duals are converted to duals with zero partials.
 function _flatten(x::ArrayPartition{D}) where {D <: DualOrComplexDual}
     return ArrayPartition(map(y -> _flatten(_convert_eltype(D, y)), x.x))
 end
+_convert_eltype(::Type{D}, x::Number) where {D} = convert(D, x)
 _convert_eltype(::Type{D}, x::AbstractArray{D}) where {D} = x
 _convert_eltype(::Type{D}, x::AbstractArray) where {D} = D.(x)
 

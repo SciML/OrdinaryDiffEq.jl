@@ -242,11 +242,12 @@ end
     partition = ArrayPartition(r, [d 3d])
     mixed = ArrayPartition(r, [7.0])
     for (x, elements, T) in (
-            (d, [d], SVector), (cd, [cd], SVector),
+            (d, [d], Vector), (cd, [cd], Vector),
             (r, r, Base.ReinterpretArray), ([nested, -nested], [nested, -nested], Base.ReinterpretArray),
             ([d 2d; 3d 4d], [d, 3d, 2d, 4d], AbstractVector),
             (view(r, 1:2), r[1:2], Base.ReinterpretArray), (view(r, [3, 1]), r[[3, 1]], Base.ReinterpretArray),
             (partition, [r; d; 3d], ArrayPartition), (mixed, [r; 7.0], ArrayPartition),
+            (ArrayPartition(d, r), [d; r], ArrayPartition), (ArrayPartition(7.0, r), [7.0; r], ArrayPartition),
             (SVector(d, 2d), [d, 2d], SVector), ([cd, 2cd], [cd, 2cd], Vector),
             (Dual{Tag1}.(big.([1.0, 2.0]), big.([3.0, 4.0])), Dual{Tag1}.(big.([1.0, 2.0]), big.([3.0, 4.0])), Vector),
         )
@@ -360,6 +361,16 @@ end
         elements[1] = 5d
         @test getdata(StepControlNorm((x, t) -> x)(x, 0.5)) == components([5d, 2d, 3d, 4d])
         @test StepControlNorm(rms)(x, 0.5) ≈ rms(components([5d, 2d, 3d, 4d]), 0.5)
+    end
+
+    # names cannot refer to components that are not contiguous
+    @testset "ComponentVector with strided $name" for (name, axis) in (
+            ("elements", Axis(p = 1:2:7)),
+            ("nested components", Axis(p = ViewAxis(1:2:7, Axis(b = 4)))),
+            ("arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2))))),
+        )
+        x = ComponentArray(collect(1:8) .* d, axis)
+        @test_throws ArgumentError StepControlNorm((x, t) -> x)(x, 0.5)
     end
 
     # the norm is called with plain time

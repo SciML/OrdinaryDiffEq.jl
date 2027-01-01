@@ -36,14 +36,12 @@ function _scale(i::AbstractArray{<:Integer}, n::Int)
 end
 # Nested components
 function _scale(i::ComponentVector{<:Integer}, n::Int)
-    data = getdata(i)
-    return ViewAxis(_scale_range(first(data), last(data), n), _scaled_axis(only(getaxes(i)), n))
+    return ViewAxis(_scale(getdata(i), n), _scaled_axis(only(getaxes(i)), n))
 end
 # Arrays of components with the same names
 function _scale(i::AbstractArray, n::Int)
-    elements = [x for x in i]
-    x = first(elements)
-    range = _scale_range(first(getdata(x)), last(getdata(last(elements))), n)
+    x = first(i)
+    range = _scale(reduce(vcat, map(getdata, i)), n)
     return ViewAxis(range, PartitionedAxis(n * length(x), _scaled_axis(only(getaxes(x)), n)))
 end
 
