@@ -4,9 +4,10 @@ _singular_index(W) = 0
 
 # `W` in a form that can be reused for the solves of all stages. `\` solves with a diagonal or
 # triangular matrix of any type by substitution, so an LU factorization would only add a cubic
-# cost, and it is not available for all types (e.g. sparse matrices of `BigFloat`).
+# cost. For sparse matrices `\` chooses the algorithm based on the structure and element type,
+# whereas the sparse LU factorization does not support all element types (e.g. `BigFloat`).
 function _addsteps_W(W_prototype, W)
-    (istriu(W) || istril(W)) && return W
+    (istriu(W) || istril(W) || ArrayInterface.has_sparsestruct(W)) && return W
     W_factorized = factorize_W(W_prototype, W)
     # `default_factorize` does not throw, and there is no step to reject here
     issuccess_W(W_factorized) || throw(SingularException(_singular_index(W_factorized)))
