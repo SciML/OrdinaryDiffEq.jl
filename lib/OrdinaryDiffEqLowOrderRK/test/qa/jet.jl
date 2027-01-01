@@ -47,3 +47,14 @@ using Test
         end
     end
 end
+
+@testset "Deferred Hermite slope inference" begin
+    function rhs!(du, u, p, t)
+        du[1] = -u[1]
+        return nothing
+    end
+    prob = ODEProblem{true, SciMLBase.FullSpecialize}(rhs!, [1.0], (0.0, 1.0))
+    integrator = init(prob, Alshina3(); dt = 0.1, adaptive = false, save_everystep = false)
+    step!(integrator)
+    JET.@test_opt target_modules = (OrdinaryDiffEqCore, OrdinaryDiffEqLowOrderRK) SciMLBase.addsteps!(integrator)
+end

@@ -636,6 +636,9 @@ function save_dense_at_t!(integrator)
     return if (isdiscretealg(integrator.alg) || integrator.opts.dense) && _has_ks(integrator)
         integrator.saveiter_dense += 1
         if integrator.opts.dense
+            if integrator.t != integrator.tprev && uses_deferred_hermite(integrator)
+                SciMLBase.addsteps!(integrator)
+            end
             if integrator.opts.save_idxs === nothing
                 copyat_or_push!(
                     integrator.sol.k, integrator.saveiter_dense,
@@ -656,7 +659,7 @@ end
 # No-op when solution lacks k-array storage (SDE/RODE).
 function post_savevalues!(integrator, reduce_size)
     return reduce_size && _has_ks(integrator) &&
-        resize!(integrator.k, integrator.kshortsize)
+        !uses_deferred_hermite(integrator) && resize!(integrator.k, integrator.kshortsize)
 end
 
 # Want to extend postamble! for DDEIntegrator
@@ -726,17 +729,34 @@ _saveat_allows_endpoint(saveat) = saveat isa Number || isempty(saveat)
 _endpoint_allowed(integrator::ODEIntegrator) = integrator.saveat_allows_endpoint
 _endpoint_allowed(integrator) = _saveat_allows_endpoint(integrator.opts.saveat_cache)
 
-function solution_endpoint_match_cur_integrator!(integrator)
-    return if integrator.opts.save_end &&
+function should_save_final_endpoint(integrator)
+    return integrator.opts.save_end &&
+        (
+        integrator.saveiter == 0 ||
+            integrator.sol.t[integrator.saveiter] != integrator.t &&
             (
-            integrator.saveiter == 0 ||
-                integrator.sol.t[integrator.saveiter] != integrator.t &&
-                (
-                (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
-                    _endpoint_allowed(integrator) ||
-                    integrator.t == _get_tspan_end(integrator)
-            )
+            (integrator.opts.save_end_user isa Bool && integrator.opts.save_end_user) ||
+                _endpoint_allowed(integrator) ||
+                integrator.t == _get_tspan_end(integrator)
         )
+    )
+end
+
+function DiffEqBase.prepare_callback_interpolation!(integrator::ODEIntegrator, save_after)
+    uses_deferred_hermite(integrator) || return nothing
+    (; opts, t, tdir) = integrator
+    interior_saveat = !isempty(opts.saveat) && first(opts.saveat) < tdir * t
+    has_incoming_dense_interval = opts.dense && integrator.saveiter > 0 &&
+        integrator.sol.t[integrator.saveiter] != t
+    if (save_after && interior_saveat) ||
+            (has_incoming_dense_interval && (save_after || should_save_final_endpoint(integrator)))
+        SciMLBase.addsteps!(integrator)
+    end
+    return nothing
+end
+
+function solution_endpoint_match_cur_integrator!(integrator)
+    return if should_save_final_endpoint(integrator)
         integrator.saveiter += 1
         copyat_or_push!(integrator.sol.t, integrator.saveiter, integrator.t)
         if integrator.opts.save_idxs === nothing
@@ -747,23 +767,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.u[integrator.opts.save_idxs], false
             )
         end
-        if (isdiscretealg(integrator.alg) || integrator.opts.dense) && _has_ks(integrator)
-            integrator.saveiter_dense += 1
-            if integrator.opts.dense
-                if integrator.opts.save_idxs === nothing
-                    copyat_or_push!(
-                        integrator.sol.k, integrator.saveiter_dense,
-                        integrator.k
-                    )
-                else
-                    copyat_or_push!(
-                        integrator.sol.k, integrator.saveiter_dense,
-                        [k[integrator.opts.save_idxs] for k in integrator.k],
-                        false
-                    )
-                end
-            end
-        end
+        save_dense_at_t!(integrator)
         if is_composite_algorithm(integrator.alg)
             copyat_or_push!(
                 integrator.sol.alg_choice, integrator.saveiter,

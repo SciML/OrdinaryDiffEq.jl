@@ -1,4 +1,5 @@
 using DelayDiffEq, OrdinaryDiffEqTsit5, Test
+using OrdinaryDiffEqLowOrderRK: Alshina3
 using OrdinaryDiffEqCore: PIController
 using SciMLBase: ReturnCode
 
@@ -54,4 +55,21 @@ end
     @test repeated.u == saved_u
     @test sol.t == saved_t
     @test sol.u == saved_u
+end
+
+@testset "Alshina3 history at a snapped tstop" begin
+    tspan = (-1.0, 0.01)
+    function rhs(u, h, p, t)
+        first(p) <= t <= last(p) || throw(DomainError(t))
+        return h(p, t - 1.01)
+    end
+    rhs!(du, u, h, p, t) = (du .= rhs(u, h, p, t); nothing)
+    for f in (rhs, rhs!), dense in (false, true)
+        prob = DDEProblem(f, [1.0], (p, t) -> [1.0], tspan, tspan; constant_lags = [1.01])
+        sol = solve(prob, MethodOfSteps(Alshina3()); dt = 1.01, adaptive = false, dense)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 0.01
+        @test only(sol.u[end]) ≈ 2.01
+        @test only(sol(-0.495)) ≈ 1.505
+    end
 end

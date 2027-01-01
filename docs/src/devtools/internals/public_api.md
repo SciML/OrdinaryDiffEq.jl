@@ -28,6 +28,7 @@ DiffEqBase.EvalFunc
 DiffEqBase.OrdinaryDiffEqTag
 DiffEqBase.apply_callback!
 DiffEqBase.apply_discrete_callback!
+DiffEqBase.prepare_callback_interpolation!
 DiffEqBase.calculate_residuals
 DiffEqBase.calculate_residuals!
 DiffEqBase.check_prob_alg_pairing
@@ -433,6 +434,7 @@ OrdinaryDiffEqCore.current_interpolant
 OrdinaryDiffEqCore.current_extrapolant
 OrdinaryDiffEqCore.current_extrapolant!
 OrdinaryDiffEqCore.ode_addsteps!
+OrdinaryDiffEqCore.deferred_hermite_buffer
 OrdinaryDiffEqCore._ode_interpolant
 OrdinaryDiffEqCore._ode_interpolant!
 OrdinaryDiffEqCore._ode_addsteps!

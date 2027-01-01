@@ -1,5 +1,7 @@
 # Numerical updates
 
+PSRK3p5q4, PSRK3p6q5, PSRK4p7q6, Alshina3, and Alshina6 use the accepted endpoint slopes for Hermite interpolation. OrdinaryDiffEqCore fills these slopes on demand and uses DiffEqBase's pre-affect interpolation hook to preserve slopes needed by callback saves.
+
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes

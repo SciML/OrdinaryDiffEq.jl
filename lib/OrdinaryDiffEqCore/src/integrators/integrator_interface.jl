@@ -38,6 +38,7 @@ function _change_t_via_interpolation!(
         integrator.t = t
         integrator.dt = integrator.t - integrator.tprev
         if isnothing(W)
+            uses_deferred_hermite(integrator) && resize!(integrator.k, 1)
             SciMLBase.reeval_internals_due_to_modification!(
                 integrator; callback_initializealg = reinitialize_alg
             )
@@ -78,7 +79,7 @@ function SciMLBase.reeval_internals_due_to_modification!(
         )
     end
 
-    if continuous_modification && integrator.opts.calck
+    if continuous_modification && integrator.opts.calck && !uses_deferred_hermite(integrator)
         resize!(integrator.k, integrator.kshortsize) # Reset k for next step!
         alg = unwrap_alg(integrator, false)
         # A non-lazy interpolant keeps its extra stages inside kshortsize, so the

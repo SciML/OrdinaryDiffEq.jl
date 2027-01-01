@@ -33,6 +33,7 @@ isfsal(alg::RKO65) = false
 isfsal(alg::PSRK3p5q4) = false
 isfsal(alg::PSRK3p6q5) = false
 isfsal(alg::PSRK4p7q6) = false
+isfsal(alg::Union{Alshina3, Alshina6}) = false
 
 beta2_default(alg::DP5) = 4 // 100
 
