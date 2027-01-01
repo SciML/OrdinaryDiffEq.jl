@@ -1,4 +1,4 @@
-using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, LinearAlgebra, StaticArrays, Test
+using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqCore, LinearAlgebra, SparseArrays, StaticArrays, Test
 import SciMLBase
 using ADTypes: AutoFiniteDiff
 
@@ -122,13 +122,17 @@ end
     @test_throws SingularException(2) SciMLBase.change_t_via_interpolation!(integrator, 0.4, Val{true})
 end
 
-# `\` solves with a diagonal or triangular `Matrix` without factorizing it
+# `\` solves with a diagonal or triangular matrix of any type without factorizing it
 @testset "Out-of-place addsteps with a structured W" begin
     addsteps_W(W) = OrdinaryDiffEqRosenbrock._addsteps_W(lu(W), W)
-    @test addsteps_W([2.0 0.0; 0.0 3.0]) isa Matrix
-    @test addsteps_W([2.0 1.0; 0.0 3.0]) isa Matrix
-    @test addsteps_W([2.0 0.0; 1.0 3.0]) isa Matrix
-    @test addsteps_W([2.0 1.0; 1.0 3.0]) isa LU
+    @testset "$wrap" for wrap in (identity, sparse, W -> view(W, :, :), W -> view(W, [1, 2], [1, 2]))
+        for W in ([2.0 0.0; 0.0 3.0], [2.0 1.0; 0.0 3.0], [2.0 0.0; 1.0 3.0])
+            @test addsteps_W(wrap(W)) isa typeof(wrap(W))
+        end
+        @test addsteps_W(wrap([2.0 1.0; 1.0 3.0])) isa Factorization
+    end
+    @test addsteps_W(Diagonal([2.0, 3.0])) isa Diagonal
+    @test addsteps_W(UpperTriangular([2.0 1.0; 0.0 3.0])) isa UpperTriangular
 
     # Independent reference: `u' = -u + p u^2` has the solution `1 / (p + (1 - p) exp(t))`
     @testset "$(nameof(typeof(alg)))" for (alg, rtol) in
@@ -141,6 +145,25 @@ end
         SciMLBase.change_t_via_interpolation!(integrator, big"0.05", Val{true})
         for t in (big"0.0125", big"0.025", big"0.05")
             @test integrator(t) ≈ fill(inv(p + (1 - p) * exp(t)), 4) rtol = rtol
+        end
+    end
+
+    # The recomputed Jacobian of a sparse right-hand side is sparse, and there is no sparse LU
+    # factorization for `BigFloat`. Exact solution: `exp(-t)`
+    @testset "Sparse: $(nameof(typeof(alg)))" for (alg, rtol) in
+        ((Rosenbrock23(autodiff = AutoFiniteDiff()), 1.0e-4), (Rodas5P(autodiff = AutoFiniteDiff()), 1.0e-6))
+
+        f = ODEFunction{false}(
+            (u, p, t) -> sparsevec(collect(eachindex(u)), -u);
+            jac = (u, p, t) -> Matrix(-one(eltype(u)) * I, length(u), length(u)),
+            tgrad = (u, p, t) -> zero(u)
+        )
+        prob = ODEProblem(f, ones(BigFloat, 4), (big"0.0", big"1.0"))
+        integrator = init(prob, alg; dt = big"0.1", adaptive = false)
+        step!(integrator)
+        SciMLBase.change_t_via_interpolation!(integrator, big"0.05", Val{true})
+        for t in (big"0.0125", big"0.025", big"0.05")
+            @test integrator(t) ≈ fill(exp(-t), 4) rtol = rtol
         end
     end
 end

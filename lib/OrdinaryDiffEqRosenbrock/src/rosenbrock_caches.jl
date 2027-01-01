@@ -85,6 +85,14 @@ end
 # Fake values since non-FSAL
 get_fsalfirstlast(cache::RosenbrockMutableCache, u) = (nothing, nothing)
 
+@inline function _init_rosenbrock_linsolve(prob, alg; reltol, kwargs...)
+    reltol isa Number && return init(prob, alg; abstol = reltol, reltol, kwargs...)
+    # LinearSolve uses a normwise bound, so use the tightest requested component.
+    tol = isempty(reltol) ? one(eltype(reltol)) : minimum(reltol)
+    linsolve = init(prob, alg; abstol = tol, reltol = tol, kwargs...)
+    return set_linear_reltol!(linsolve, tol; default_algorithm = isnothing(alg))
+end
+
 tabtype(::HybridExplicitImplicitRK) = Tsit5DATableau
 
 ################################################################################
@@ -256,10 +264,10 @@ function alg_cache(
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
-    linsolve = init(
+    linsolve = _init_rosenbrock_linsolve(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol,
+        reltol,
         assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
@@ -332,10 +340,10 @@ function alg_cache(
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
-    linsolve = init(
+    linsolve = _init_rosenbrock_linsolve(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol,
+        reltol,
         assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
@@ -609,10 +617,10 @@ function alg_cache(
     linsolve_tmp = zero(rate_prototype)
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
 
-    linsolve = init(
+    linsolve = _init_rosenbrock_linsolve(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol,
+        reltol,
         assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
@@ -751,10 +759,10 @@ function alg_cache(
     J, W = build_J_W(alg, u, uprev, p, t, dt, f, jac_config, uEltypeNoUnits, Val(true))
 
     linprob = LinearProblem(W, _vec(linsolve_tmp), (nothing, u, p, t); u0 = _vec(tmp))
-    linsolve = init(
+    linsolve = _init_rosenbrock_linsolve(
         linprob, wrapprecs(alg.linsolve, W, weight);
         alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        abstol = reltol, reltol,
+        reltol,
         assumptions = LinearSolve.OperatorAssumptions(true; nonstructural_zeros = alg.nonstructural_zeros),
         verbose = verbose.linear_verbosity
     )
