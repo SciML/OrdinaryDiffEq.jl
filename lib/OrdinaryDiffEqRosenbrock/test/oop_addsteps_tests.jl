@@ -79,6 +79,26 @@ end
     @test_throws DimensionMismatch check_num_stages(tab, Val(7))
 end
 
+# Both methods have 4 stages and use Hermite interpolation, which needs `f` at both ends of the
+# step. The first stage already evaluates `f` at the start, and stages 3 and 4 of `RosShamp4`
+# evaluate `f` at the same point.
+@testset "Evaluations of f in out-of-place addsteps: $(nameof(typeof(alg)))" for
+    (alg, nf) in ((RosShamp4(), 4), (ROS34PW3(), 5))
+
+    calls = Ref(0)
+    function f(u, p, t)
+        # Do not count the evaluations with dual numbers for the Jacobian and time derivative
+        calls[] += u isa Vector{Float64} && t isa Float64
+        return -u .^ 2
+    end
+    integrator = init(ODEProblem{false}(f, [1.0, 2.0], (0.0, 1.0)), alg; dt = 0.1, adaptive = false)
+    step!(integrator)
+    (; k, tprev, uprev, u, t, p, cache) = integrator
+    calls[] = 0
+    OrdinaryDiffEqCore._ode_addsteps!(empty(k), tprev, uprev, u, t - tprev, integrator.f, p, cache, true)
+    @test calls[] == nf
+end
+
 # Independent reference: the recomputed dense output of `u' = A u` converges to `exp(A t) u0`
 # with the order of the interpolant. The error within one step has one order more.
 @testset "Out-of-place addsteps, exact solution: $(nameof(typeof(alg))), $(nameof(typeof(u0)))" for
