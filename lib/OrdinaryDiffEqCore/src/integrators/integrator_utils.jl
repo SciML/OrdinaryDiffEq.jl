@@ -493,10 +493,7 @@ function _clock_aligned_dt(
     return oftype(dt, tend - t)
 end
 
-function _retrying_step(integrator::ODEIntegrator)
-    return !integrator.accept_step &&
-        (integrator.iter > 1 || integrator.stats.nreject > 0 || integrator.last_stepfail)
-end
+_retrying_step(integrator::ODEIntegrator) = integrator.iter > 1 && !integrator.accept_step
 _retrying_step(integrator) = false
 
 function _align_non_snapping_dt(integrator, dt, tdir_tstop, dtmax_abs)

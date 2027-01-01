@@ -276,6 +276,28 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
             end
         end
     end
+    @testset "reinitialization prepares a fresh step after rejection" begin
+        t0 = 14400.0
+        h = eps(t0)
+        reject = Ref(true)
+        prob = ODEProblem(unit_rate!, [1.0], (t0, t0 + 100h))
+        i = init(
+            prob, Tsit5(); dt = 3h, dtmin = 1.2h, dtmax = 10h,
+            isoutofdomain = (u, p, t) -> reject[]
+        )
+        step!(i)
+        @test i.sol.retcode == ReturnCode.DtLessThanMin
+        @test i.stats.nreject == 1
+
+        reject[] = false
+        reinit!(i; reset_dt = false)
+        set_proposed_dt!(i, 1.3h)
+        i.dt = 1.3h
+        step!(i)
+        @test i.stats.naccept == 1
+        @test i.t == t0 + 2h
+        @test i.u[1] == 1.0 + 2h
+    end
     @testset "limiter sees the committed increment" begin
         t0 = 14400.0
         h = eps(t0)
