@@ -21,17 +21,6 @@ const dualT = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, Float64}, Floa
 dualgen(::Type{T}) where {T} = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, T}, T, 1}
 dualgen(::Type{T}, ::Val{CS}) where {T, CS} = ForwardDiff.Dual{ForwardDiff.Tag{OrdinaryDiffEqTag, T}, T, CS}
 
-const NORECOMPILE_IIP_SUPPORTED_ARGS = (
-    Tuple{
-        Vector{Float64}, Vector{Float64},
-        Vector{Float64}, Float64,
-    },
-    Tuple{
-        Vector{Float64}, Vector{Float64},
-        SciMLBase.NullParameters, Float64,
-    },
-)
-
 const oop_arglists = (
     Tuple{Vector{Float64}, Vector{Float64}, Float64},
     Tuple{Vector{Float64}, SciMLBase.NullParameters, Float64},
