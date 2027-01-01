@@ -202,8 +202,6 @@ function beta1_default(alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqROD
     return isadaptive(alg) ? 7 // (10alg_order(alg)) : 0
 end
 
-isdtchangeable(alg::Union{StochasticDiffEqAlgorithm, StochasticDiffEqRODEAlgorithm}) = true
-
 # Default alg_interpretation — Ito for SDE.
 # Solver subpackages override for Stratonovich methods.
 function SciMLBase.alg_interpretation(alg::StochasticDiffEqAlgorithm)

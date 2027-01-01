@@ -102,6 +102,9 @@
         end
 
         Ed = _reshape(dt * dt * (nlsolver.cache.J * _vec(ftmp)) / 2, axes(ftmp))
+        if lacks_f2_derivative(f, nlsolver.cache.J)
+            Ed += f2_drift_error(f, ftmp, uprev, p, t, dt)
+        end
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -246,6 +249,9 @@ end
 
         mul!(vec(z), J, vec(fsalfirst))
         @.. k = dt * dt * z / 2
+        if lacks_f2_derivative(f, J)
+            add_f2_drift_error!(k, f, fsalfirst, uprev, p, t, dt, z, dz)
+        end
 
         # k is Ed
         # dz is En

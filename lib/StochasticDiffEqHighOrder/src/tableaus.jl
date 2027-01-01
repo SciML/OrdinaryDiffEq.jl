@@ -470,22 +470,8 @@ function constructSKenCarp(::Type{T} = Float64, ::Type{T2} = Float64) where {T, 
     a41 = convert(T, 0.18764102434672383)
     a42 = -convert(T, 0.595297473576955)
     a43 = convert(T, 0.9717899277217721)
-    # bhat1 = convert(T,2756255671327//12835298489170)
-    # bhat2 = -convert(T,10771552573575//22201958757719)
-    # bhat3 = convert(T,9247589265047//10645013368117)
-    # bhat4 = convert(T,2193209047091//5459859503100)
-    btilde1 = convert(T, 0.027099261876665316) # bhat1-a41
-    btilde2 = convert(T, 0.11013520969201586) # bhat2-a42
-    btilde3 = convert(T, -0.10306492520138458) # bhat3-a43
-    btilde4 = convert(T, -0.0341695463672966) # bhat4-γ
     c3 = convert(T2, 0.6)
     c2 = 2γ
-    θ = c3 / c2
-    α31 = ((1 + (-4θ + 3θ^2)) + (6θ * (1 - θ) / c2) * γ)
-    α32 = ((-2θ + 3θ^2) + (6θ * (1 - θ) / c2) * γ)
-    θ = 1 / c2
-    α41 = ((1 + (-4θ + 3θ^2)) + (6θ * (1 - θ) / c2) * γ)
-    α42 = ((-2θ + 3θ^2) + (6θ * (1 - θ) / c2) * γ)
 
     nb021 = convert(T, -12.246764387585056)
     nb043 = convert(T, -14.432096958608753)
@@ -520,27 +506,8 @@ Constructs the tableau type for the explicit part of SKenCarp as a RosslerSRA ta
 """
 function constructExplicitSKenCarp(::Type{T} = Float64, ::Type{T2} = Float64) where {T, T2}
     γ = convert(T, 0.435866521508459)
-    a31 = convert(T, 0.2576482460664272)
-    a32 = -convert(T, 0.09351476757488625)
-    a41 = convert(T, 0.18764102434672383)
-    a42 = -convert(T, 0.595297473576955)
-    a43 = convert(T, 0.9717899277217721)
-    # bhat1 = convert(T,2756255671327//12835298489170)
-    # bhat2 = -convert(T,10771552573575//22201958757719)
-    # bhat3 = convert(T,9247589265047//10645013368117)
-    # bhat4 = convert(T,2193209047091//5459859503100)
-    btilde1 = convert(T, 0.027099261876665316) # bhat1-a41
-    btilde2 = convert(T, 0.11013520969201586) # bhat2-a42
-    btilde3 = convert(T, -0.10306492520138458) # bhat3-a43
-    btilde4 = convert(T, -0.0341695463672966) # bhat4-γ
     c3 = convert(T2, 0.6)
     c2 = 2γ
-    θ = c3 / c2
-    α31 = ((1 + (-4θ + 3θ^2)) + (6θ * (1 - θ) / c2) * γ)
-    α32 = ((-2θ + 3θ^2) + (6θ * (1 - θ) / c2) * γ)
-    θ = 1 / c2
-    α41 = ((1 + (-4θ + 3θ^2)) + (6θ * (1 - θ) / c2) * γ)
-    α42 = ((-2θ + 3θ^2) + (6θ * (1 - θ) / c2) * γ)
 
     ea21 = convert(T, 1767732205903 // 2027836641118)
     ea31 = convert(T, 5535828885825 // 10492691773637)
