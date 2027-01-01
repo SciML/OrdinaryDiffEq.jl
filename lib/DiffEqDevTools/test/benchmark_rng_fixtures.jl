@@ -39,6 +39,9 @@ function Random.seed!(rng::LazyXoshiro, seed::UInt64)
     return rng
 end
 
+benchmark_rng(::Type{RNG}) where {RNG} = RNG(Xoshiro(100))
+benchmark_rng(::Type{LazyXoshiro}) = LazyXoshiro(UInt64(100), nothing)
+
 function additive_em_fixture()
     f = SDEFunction(
         (u, p, t) -> 1.0, (u, p, t) -> 0.5;
