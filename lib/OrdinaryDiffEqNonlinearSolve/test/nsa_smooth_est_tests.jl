@@ -24,12 +24,15 @@ end
         du[2] = u[1] - u[2]
         return nothing
     end
-    linear_prob = ODEProblem(linear_system!, [1.0, 0.0], (0.0, 1.0))
     linear_alg = TRBDF2(; nlsolve = NonlinearSolveAlg(NewtonRaphson(; linsolve = LUFactorization())))
-    sol = solve(linear_prob, linear_alg; reltol = 1.0e-11, abstol = 1.0e-13)
-    @test SciMLBase.successful_retcode(sol)
-    @test sol.t[end] == 1.0
-    @test sol.u[end] ≈ fill(exp(-1.0), 2) rtol = 1.0e-6
+    for (mass_matrix, u0) in ((I, [1.0, 0.0]), (Diagonal([1.0, 0.0]), [1.0, 1.0]))
+        f = ODEFunction(linear_system!; mass_matrix)
+        linear_prob = ODEProblem(f, u0, (0.0, 1.0))
+        sol = solve(linear_prob, linear_alg; reltol = 1.0e-11, abstol = 1.0e-13)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end] ≈ fill(exp(-1.0), 2) rtol = 1.0e-6
+    end
 end
 prob = ODEProblem(vdp!, [2.0, 0.0], (0.0, 6.3), [1.0e5])
 nsa() = NonlinearSolveAlg(NewtonRaphson(; autodiff = AutoForwardDiff()))
