@@ -1,9 +1,8 @@
 using OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqNonlinearSolve
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, tracks_J_age, initialize!
-using OrdinaryDiffEqCore: Convergence
-using NonlinearSolve: NewtonRaphson, SimpleNewtonRaphson
-using ODEProblemLibrary, StaticArrays
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg, tracks_J_age
+using NonlinearSolve: NewtonRaphson
+using ODEProblemLibrary
 using ADTypes, SciMLBase
 using Test
 
@@ -51,50 +50,6 @@ end
             @test tracks_J_age(integ.cache.nlsolver) == tracks
             solve!(integ)
             @test SciMLBase.successful_retcode(integ.sol)
-        end
-    end
-end
-
-@testset "reusable W refreshes aged Jacobians at MSBJ = 50" begin
-    function nl!(du, u, p, t)
-        du[1] = -u[1]^2 - 10.0 * u[1] + u[2]
-        du[2] = -u[2] + u[1]
-        return nothing
-    end
-    nl_oop(u, p, t) = SA[-u[1]^2 - 10.0 * u[1] + u[2], -u[2] + u[1]]
-    cases = (
-        ("in-place", ODEProblem(nl!, [1.0, 0.5], (0.0, 1.0)), nsa),
-        (
-            "out-of-place",
-            ODEProblem(nl_oop, SA[1.0, 0.5], (0.0, 1.0)),
-            NonlinearSolveAlg(SimpleNewtonRaphson()),
-        ),
-    )
-    for (label, prob, nlalg) in cases
-        @testset "$label" begin
-            integ = init(prob, TRBDF2(nlsolve = nlalg); reltol = 1.0e-8, abstol = 1.0e-10)
-            while integ.success_iter < 1
-                step!(integ)
-            end
-            nl = integ.cache.nlsolver
-            @test tracks_J_age(nl)
-            c = nl.cache
-            nl.status = Convergence
-            c.J_t = integ.t - 1.0
-            c.W_γdt = 10.0 * nl.γ * integ.dt
-            c.J_iter = integ.success_iter - 49
-            nw0, njacs0 = integ.stats.nw, integ.stats.njacs
-            initialize!(nl, integ)
-            @test integ.stats.nw == nw0 + 1
-            @test integ.stats.njacs == njacs0
-
-            c.W_γdt = 10.0 * nl.γ * integ.dt
-            c.J_iter = integ.success_iter - 50
-            nw1, njacs1 = integ.stats.nw, integ.stats.njacs
-            initialize!(nl, integ)
-            @test integ.stats.nw == nw1 + 1
-            @test integ.stats.njacs == njacs1 + 1
-            @test c.J_iter == integ.success_iter
         end
     end
 end

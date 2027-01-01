@@ -578,7 +578,6 @@ mutable struct NLNewtonCache{
     invγdt::tType2
     new_W_γdt_cutoff::tType
     J_t::tType
-    J_iter::Int
     dae_jacobians::DC
 end
 
@@ -594,7 +593,6 @@ mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: Abstrac
     invγdt::tType2
     new_W_γdt_cutoff::tType
     J_t::tType
-    J_iter::Int
     dae_jacobians::DC
 end
 
@@ -688,7 +686,6 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     new_W::Bool
     # `t` at which `J` was last evaluated; drives `isJcurrent` and hence the stale-Jacobian retry.
     J_t::tType
-    J_iter::Int
     # Whether the last `step!` produced no usable iterate (see `stalled_inner_step`).
     stalled::Bool
     # `‖fu‖_∞` before the last `step!`.

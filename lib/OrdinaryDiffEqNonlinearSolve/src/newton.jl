@@ -14,12 +14,6 @@
     end
 end
 
-@inline function _nlsolvealg_J_aged(nlsolver, integrator)
-    age = integrator.success_iter - nlsolver.cache.J_iter
-    fresh = isJcurrent(nlsolver, integrator) && !integrator.derivative_discontinuity
-    return !(0 <= age < 50) && !fresh && !first(islinearfunction(integrator))
-end
-
 ## initialize!
 
 @muladd function initialize!(
@@ -86,10 +80,9 @@ function initialize!(
         # error-test rejection only reassembles `W` from the stored `J`.
         new_jac = first_call || alg.always_new || nlsolver.status === Divergence ||
             nlsolver.status === TryAgain || !integrator.opts.adaptive
-        w_rebuild = abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
+        new_w = new_jac || nlsolver.refactorize_W ||
+            abs(inv(dtgamma) / inv(W_γdt) - 1) > oftype(dtgamma, alg.new_W_dt_cutoff) ||
             (errorfail(integrator) && !(W_γdt ≈ dtgamma))
-        new_jac = new_jac || (w_rebuild && _nlsolvealg_J_aged(nlsolver, integrator))
-        new_w = new_jac || nlsolver.refactorize_W || w_rebuild
         if new_w
             _update_nlsolvealg_W_oop!(cache, integrator, dtgamma, new_jac)
             cache.new_W = true
@@ -222,10 +215,9 @@ function initialize!(
             # stages run at the `γΔt` `W` was just assembled at.
             cutoff = is_split_W(cache.W) ? zero(dtgamma) :
                 oftype(dtgamma, alg.new_W_dt_cutoff)
-            w_rebuild = abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
+            new_w = new_jac || nlsolver.refactorize_W ||
+                abs(inv(dtgamma) / inv(W_γdt) - 1) > cutoff ||
                 (errorfail(integrator) && !(W_γdt ≈ dtgamma))
-            new_jac = new_jac || (w_rebuild && _nlsolvealg_J_aged(nlsolver, integrator))
-            new_w = new_jac || nlsolver.refactorize_W || w_rebuild
             if new_w
                 _update_nlsolvealg_W!(cache, integrator, dtgamma, tstep, new_jac)
                 cache.new_W = true
@@ -331,7 +323,6 @@ function _update_nlsolvealg_W!(nlcache, integrator, dtgamma, tstep, new_jac = tr
     # factorization, which the inner Newton re-factorizes itself when it refreshes W.
     nlcache.W_γdt = dtgamma
     new_jac && (nlcache.J_t = integrator.t)
-    new_jac && (nlcache.J_iter = integrator.success_iter)
     integrator.stats.nw += 1
     return nothing
 end
@@ -539,7 +530,6 @@ function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
         nlcache.J_t = integrator.t
-        nlcache.J_iter = integrator.success_iter
     end
     nlcache.W[] = nlcache.J - integrator.f.mass_matrix * inv(dtgamma)
     nlcache.W_γdt = dtgamma
