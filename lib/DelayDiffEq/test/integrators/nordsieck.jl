@@ -48,3 +48,24 @@ using DelayDiffEq, OrdinaryDiffEqBDF, Test
         end
     end
 end
+
+# The exact solution is `t` before and `t + 1` after the change of the state at `t = 1`.
+@testset "NordsieckBDF restarts after a manual change of the state, adaptive=$adaptive" for
+    adaptive in (false, true)
+
+    f!(du, u, h, p, t) = (du[1] = 1.0; nothing)
+    prob = DDEProblem(f!, [0.0], Returns([0.0]), (0.0, 2.0); constant_lags = (10.0,))
+    integrator = init(
+        prob, MethodOfSteps(NordsieckBDF()); tstops = [1.0], dt = 0.0625, dtmax = 0.0625,
+        adaptive, abstol = 1.0e-8, reltol = 1.0e-8
+    )
+    while integrator.t < 1
+        step!(integrator)
+    end
+    integrator.u[1] += 1
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    step!(integrator)
+    @test integrator.u[1] ≈ integrator.t + 1
+    solve!(integrator)
+    @test integrator.sol.u[end][1] ≈ 3
+end

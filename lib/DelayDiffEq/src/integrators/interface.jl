@@ -783,6 +783,8 @@ end
 function OrdinaryDiffEqCore.on_derivative_discontinuity_at_init!(integrator::DDEIntegrator)
     OrdinaryDiffEqCore.handle_callback_modifiers!(integrator)
     DiffEqBase.reeval_internals_due_to_modification!(integrator, false)
+    # Keep the flag for the next step: multistep methods use it to restart from the new state
+    integrator.derivative_discontinuity = true
     # After a step, Core accepts it next, which updates `uprev` and the FSAL derivative
     if iszero(integrator.iter)
         OrdinaryDiffEqCore.update_uprev!(integrator)
