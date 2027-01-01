@@ -264,6 +264,7 @@ function analyticless_test_convergence(
         verbose = true, rng = Random.default_rng(),
         kwargs...
     )
+    rng = something(rng, Random.default_rng())
     rng_kwargs = _stochastic_rng_kwargs(rng)
     _solutions = []
     tmp_solutions = Array{Any}(undef, trajectories, length(dts))

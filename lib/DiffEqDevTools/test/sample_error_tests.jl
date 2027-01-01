@@ -1,4 +1,5 @@
 using StochasticDiffEq, DiffEqDevTools, Test
+using Random: RandomDevice
 using StableRNGs: StableRNG
 
 # dX = μ dt + s dW has X(T) ~ Normal(X0 + μT, s²T), so the 95% half-width of a
@@ -22,6 +23,15 @@ se = get_sample_errors(scalar_prob, setup, numruns = Ns, solution_runs = 200, rn
 @test all(0.8 .< se ./ halfwidth .< 1.2)
 se100 = get_sample_errors(scalar_prob, setup, numruns = 100, solution_runs = 200, rng = StableRNG(101))
 @test 0.8 < se100 / halfwidth[2] < 1.2
+
+@testset "Sample errors with RandomDevice" begin
+    @test isfinite(
+        get_sample_errors(
+            scalar_prob, setup; numruns = 4, solution_runs = 4,
+            parallel_type = :threads, rng = RandomDevice()
+        )
+    )
+end
 
 vector_prob = SDEProblem(brownian, zeros(2), (0.0, T))
 halfwidth_vec = 1.96 * sqrt(sum(abs2, s) * T) ./ sqrt.(Ns)

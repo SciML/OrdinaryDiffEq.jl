@@ -473,7 +473,22 @@ _stochastic_rng_kwargs(rng) = rng === Random.default_rng() ? (;) : (; rng)
 
 function _sample_rngs(rng, count)
     rng === Random.default_rng() && return fill(rng, count)
-    return [Random.seed!(copy(rng), rand(rng, UInt64)) for _ in 1:count]
+    applicable(copy, rng) || return nothing
+    streams = Vector{typeof(rng)}(undef, count)
+    for i in eachindex(streams)
+        stream = copy(rng)
+        stream === rng && return nothing
+        seed = rand(rng, UInt64)
+        applicable(Random.seed!, stream, seed) || return nothing
+        try
+            Random.seed!(stream, seed)
+        catch err
+            err isa MethodError && err.f === Random.seed! || rethrow()
+            return nothing
+        end
+        streams[i] = stream
+    end
+    return streams
 end
 
 function _calculate_error!(
@@ -569,19 +584,20 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
 
     # First calculate all of the errors
     sample_rngs = _sample_rngs(rng, numruns_error)
-    if parallel_type == :threads
+    if parallel_type == :threads && sample_rngs !== nothing
         Threads.@threads for i in 1:numruns_error
             _calculate_error!(
                 i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
                 appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
             )
         end
-    elseif parallel_type == :none
+    elseif parallel_type in (:none, :threads)
         for i in 1:numruns_error
             @info "Error calculation: $i/$numruns_error"
             _calculate_error!(
                 i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
+                appxsol_setup, timeseries_errors, dense_errors,
+                sample_rngs === nothing ? rng : sample_rngs[i], kwargs
             )
         end
     end
@@ -955,7 +971,8 @@ means of the endpoint that are drawn for each count.
 The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
 of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
 result. Set `parallel_type = :threads` to parallelize the solution samples.
-An explicit `rng` provides independently seeded streams for the samples.
+An explicit `rng` provides independently seeded streams when it supports copying and
+reseeding. Otherwise, samples run serially with the supplied generator.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
@@ -980,18 +997,19 @@ function get_sample_errors(
         timeseries_errors = false
         dense_errors = false
         sample_rngs = _sample_rngs(rng, maxnumruns)
-        if parallel_type == :threads
+        if parallel_type == :threads && sample_rngs !== nothing
             Threads.@threads for i in 1:maxnumruns
                 _calculate_error!(
                     i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
                     appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
                 )
             end
-        elseif parallel_type == :none
+        elseif parallel_type in (:none, :threads)
             for i in 1:maxnumruns
                 _calculate_error!(
                     i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                    appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
+                    appxsol_setup, timeseries_errors, dense_errors,
+                    sample_rngs === nothing ? rng : sample_rngs[i], kwargs
                 )
             end
         end

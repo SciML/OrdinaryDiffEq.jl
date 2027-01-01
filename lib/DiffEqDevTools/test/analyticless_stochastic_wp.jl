@@ -1,5 +1,6 @@
 using StableRNGs: StableRNG
 using LinearAlgebra: I
+using Random: RandomDevice
 using Unitful: @u_str
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
@@ -15,6 +16,15 @@ wp_default_dts = WorkPrecisionSet(
 
 prob = prob_sde_additivesystem
 prob = SDEProblem(prob.f, prob.g, prob.u0, (0.0, 0.1), prob.p)
+
+@testset "Work precision with RandomDevice" begin
+    setup = Dict(:alg => EM(), :dts => [0.025], :adaptive => false)
+    wp = WorkPrecisionSet(
+        prob, [1.0e-2], [1.0e-2], [setup];
+        numruns = 1, numruns_error = 4, parallel_type = :threads, rng = RandomDevice()
+    )
+    @test isfinite(only(only(wp.wps).errors.final))
+end
 
 reltols = 1.0 ./ 10.0 .^ (1:4)
 abstols = reltols #[0.0 for i in eachindex(reltols)]

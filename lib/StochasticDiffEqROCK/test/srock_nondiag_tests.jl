@@ -1,6 +1,19 @@
 using StochasticDiffEqROCK, DiffEqNoiseProcess, Test
+using Random: default_rng
 using StableRNGs: StableRNG
 import SciMLBase
+
+struct RNGlessIntegrator <: SciMLBase.DEIntegrator{Nothing, true, Vector{Float64}, Float64} end
+
+@testset "noise RNG with an integrator that does not carry an RNG" begin
+    integrator = RNGlessIntegrator()
+    noise_rng = StableRNG(100)
+    noise = WienerProcess(0.0, zeros(2); rng = noise_rng)
+    @test StochasticDiffEqROCK.rng(noise, integrator) === noise_rng
+    @test StochasticDiffEqROCK.rng(NoiseWrapper(NoiseWrapper(noise)), integrator) === noise_rng
+    grid = NoiseGrid([0.0, 1.0], [zeros(2), ones(2)])
+    @test StochasticDiffEqROCK.rng(grid, integrator) === default_rng()
+end
 
 # Non-square noise (n = 2 states, m = 1 Brownian motion) used to crash with
 # MethodError / DimensionMismatch because a length-one W.dW shortcut routed these

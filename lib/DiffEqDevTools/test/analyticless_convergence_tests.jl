@@ -1,4 +1,5 @@
 using OrdinaryDiffEq, DelayDiffEq, StochasticDiffEq, ParameterizedFunctions, Test
+using Random: seed!
 using StableRNGs: StableRNG
 using ParameterizedFunctions.ModelingToolkit # macro hygiene
 f = @ode_def LotkaVolterra begin
@@ -39,6 +40,21 @@ test_dt = 1 / 2^8
 sim1 = analyticless_test_convergence(dts, prob, SRIW1(), test_dt; trajectories = 100, rng = StableRNG(100))
 @test abs(sim1.𝒪est[:final] - 1.5) < 0.4
 @show sim1.𝒪est[:final]
+
+@testset "Explicit default RNG" begin
+    function convergence_errors(prob; kwargs...)
+        return fetch(
+            @async begin
+                seed!(100)
+                analyticless_test_convergence(
+                    [0.125, 0.25], prob, SRIW1(), 0.0625;
+                    trajectories = 2, verbose = false, kwargs...
+                ).errors
+            end
+        )
+    end
+    @test convergence_errors(prob) == convergence_errors(prob; rng = nothing)
+end
 
 dts = (1 / 2) .^ (7:-1:4)
 test_dt = 1 / 2^8
