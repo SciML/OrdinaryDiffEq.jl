@@ -1147,8 +1147,14 @@ end
                 end
             end
         end
-        W_z_factored = lu(W_z; check = false)
-        if !issuccess_W(W_z_factored)
+        if istril(W_z) || istriu(W_z)
+            W_z_factored = W_z
+            singular = any(i -> iszero(W_z[i, i]), axes(W_z, 1))
+        else
+            W_z_factored = lu(W_z; check = false)
+            singular = !issuccess_W(W_z_factored)
+        end
+        if singular
             OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
             recursivecopy!(integrator.u, integrator.uprev)
             integrator.force_stepfail = true

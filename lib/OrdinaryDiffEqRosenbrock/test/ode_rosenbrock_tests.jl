@@ -1017,3 +1017,34 @@ end
     @test !integ_dae.force_stepfail
     @test integ_dae.u ≈ u_first
 end
+
+@testset "Tsit5DA structured algebraic blocks" begin
+    function triangular_dae!(du, u, scale, t)
+        du[1] = -u[1]
+        du[2] = scale * u[2]
+        for i in 3:(lastindex(u) - 1)
+            du[i] = u[i - 1] + scale * u[i]
+        end
+        du[end] = u[end - 1] + scale * (u[end] - u[1])
+        return nothing
+    end
+    tgrad!(du, u, p, t) = (fill!(du, 0); nothing)
+    n = 80
+    u0 = zeros(Float32, n + 1)
+    u0[1] = u0[end] = 1
+    mass_matrix = Diagonal([1; zeros(Int, n)])
+    f = ODEFunction{true, SciMLBase.FullSpecialize}(
+        triangular_dae!; mass_matrix, tgrad = tgrad!
+    )
+    prob = ODEProblem(f, u0, (0.0, 1.0), 0.25f0)
+    sol = solve(prob, Tsit5DA(); adaptive = false, dt = 0.125)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1.0
+    @test norm(sol.u[end] - exp(-1.0f0) .* u0, Inf) < 2.0f-6
+
+    singular_dae!(du, u, p, t) = (du[1] = -u[1]; du[2] = u[2] + u[3]; du[3] = u[2] + u[3]; nothing)
+    singular_f = ODEFunction{true}(singular_dae!; mass_matrix = Diagonal([1, 0, 0]))
+    singular_prob = ODEProblem(singular_f, [1.0, 0.0, 0.0], (0.0, 1.0))
+    singular_sol = solve(singular_prob, Tsit5DA(); initializealg = SciMLBase.NoInit(), adaptive = false, dt = 0.1)
+    @test singular_sol.retcode === ReturnCode.Singular
+end
