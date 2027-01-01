@@ -1,5 +1,6 @@
 using StochasticDiffEqROCK, DiffEqDevTools, Test
-using LinearAlgebra, Random
+using LinearAlgebra
+using StableRNGs: StableRNG
 
 # SROCK2 is weak order 2 for general (non-diagonal) Ito SDEs, see Abdulle,
 # Vilmart & Zygalakis, SIAM J. Sci. Comput. 35(4), 2013, Theorem 3.4. The m = 1
@@ -53,12 +54,12 @@ prob2_iip = SDEProblem(
 
 dts = 1 .// 2 .^ (6:-1:2)
 
-Random.seed!(100)
 println("SROCK2 non-diagonal m=1")
 for prob in (prob1_oop, prob1_iip)
     @time sim = test_convergence(
         dts, prob, SROCK2(), trajectories = Int(5.0e4),
-        save_everystep = false, weak_timeseries_errors = false
+        save_everystep = false, weak_timeseries_errors = false,
+        rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
     @show sim.𝒪est[:weak_final]
     @test abs(sim.𝒪est[:weak_final] - 2) < 0.5
@@ -68,7 +69,8 @@ println("SROCK2 non-diagonal m=2")
 for prob in (prob2_oop, prob2_iip)
     @time sim = test_convergence(
         dts, prob, SROCK2(), trajectories = Int(5.0e4),
-        save_everystep = false, weak_timeseries_errors = false
+        save_everystep = false, weak_timeseries_errors = false,
+        rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
     @show sim.𝒪est[:weak_final]
     @test abs(sim.𝒪est[:weak_final] - 2) < 0.5
@@ -117,13 +119,13 @@ prob_nc_iip = SDEProblem(
 
 println("SROCK2 non-commutative m=2 second moment")
 for prob in (prob_nc_oop, prob_nc_iip)
-    Random.seed!(100)
+    rng = StableRNG(100)
     N_nc = 200000
     P = zeros(2, 2)
     @time for _ in 1:N_nc
         u = solve(
             prob, SROCK2(); dt = 1 / 2, adaptive = false,
-            save_everystep = false, save_start = false
+            save_everystep = false, save_start = false, rng
         ).u[end]
         P .+= u * u'
     end

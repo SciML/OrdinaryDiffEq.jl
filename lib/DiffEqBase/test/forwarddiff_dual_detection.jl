@@ -400,8 +400,8 @@ end
 @test DiffEqBase.promote_u0([1.0], [NaN], 0.0) isa Vector{Float64}
 
 # totallength
-val = rand(10)
-par = rand(10)
+val = collect(0.1:0.1:1.0)
+par = collect(1.0:-0.1:0.1)
 u = ForwardDiff.Dual.(val, par)
 @test DiffEqBase.totallength(val[1]) == 1
 @test DiffEqBase.totallength(val) == length(val)

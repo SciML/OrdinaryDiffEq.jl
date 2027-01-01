@@ -469,17 +469,25 @@ end
 
 _dt_kwargs(setup, dts, j) = haskey(setup, :dts) ? (; dt = dts[j]) : (;)
 
+_stochastic_rng_kwargs(rng) = rng === Random.default_rng() ? (;) : (; rng)
+
+function _sample_rngs(rng, count)
+    rng === Random.default_rng() && return fill(rng, count)
+    return [Random.seed!(copy(rng), rand(rng, UInt64)) for _ in 1:count]
+end
+
 function _calculate_error!(
         i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-        appxsol_setup, timeseries_errors, dense_errors, kwargs
+        appxsol_setup, timeseries_errors, dense_errors, rng, kwargs
     )
+    rng_kwargs = _stochastic_rng_kwargs(rng)
     if !SciMLBase.has_analytic(prob.f)
         t = prob.tspan[1]:test_dt:prob.tspan[2]
         brownian_values = cumsum(
             [
                 [zeros(size(prob.u0))];
                 [
-                    sqrt(test_dt) * randn(size(prob.u0))
+                    sqrt(test_dt) * randn(rng, size(prob.u0))
                         for i in 1:(length(t) - 1)
                 ]
             ]
@@ -488,14 +496,14 @@ function _calculate_error!(
             [
                 [zeros(size(prob.u0))];
                 [
-                    sqrt(test_dt) * randn(size(prob.u0))
+                    sqrt(test_dt) * randn(rng, size(prob.u0))
                         for i in 1:(length(t) - 1)
                 ]
             ]
         )
         np = NoiseGrid(t, brownian_values, brownian_values2)
         _prob = remake(prob, noise = np)
-        true_sol = solve(_prob, appxsol_setup[:alg]; kwargs..., appxsol_setup...)
+        true_sol = solve(_prob, appxsol_setup[:alg]; rng_kwargs..., kwargs..., appxsol_setup...)
     else
         _prob = prob
     end
@@ -508,7 +516,7 @@ function _calculate_error!(
 
     sol = solve(
         _prob, setups[1][:alg];
-        kwargs..., filtered_setup..., abstol = _abstols[1],
+        rng_kwargs..., kwargs..., filtered_setup..., abstol = _abstols[1],
         reltol = _reltols[1], _dt_kwargs(setups[1], _dts, 1)...,
         timeseries_errors = false,
         dense_errors = false
@@ -522,7 +530,7 @@ function _calculate_error!(
 
         sol = solve(
             _prob, setups[k][:alg];
-            kwargs..., filtered_setup..., abstol = _abstols[j],
+            rng_kwargs..., kwargs..., filtered_setup..., abstol = _abstols[j],
             reltol = _reltols[j], _dt_kwargs(setups[k], _dts, j)...,
             timeseries_errors,
             dense_errors
@@ -539,10 +547,12 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
         numruns = 20, numruns_error = 20,
         print_names = false, names = nothing, appxsol_setup = nothing,
         error_estimate = :final, error_estimates = nothing, parallel_type = :none,
-        timeout = nothing,
+        timeout = nothing, rng = Random.default_rng(),
         kwargs...
     )
     @assert names === nothing || length(setups) == length(names)
+    rng = something(rng, Random.default_rng())
+    rng_kwargs = _stochastic_rng_kwargs(rng)
     timeseries_errors = SciMLBase.has_analytic(prob.f) &&
         error_estimate ∈ TIMESERIES_ERRORS
     weak_timeseries_errors = error_estimate ∈ WEAK_TIMESERIES_ERRORS
@@ -558,11 +568,12 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
     time_tmp = Vector{Float64}(undef, numruns)
 
     # First calculate all of the errors
+    sample_rngs = _sample_rngs(rng, numruns_error)
     if parallel_type == :threads
         Threads.@threads for i in 1:numruns_error
             _calculate_error!(
                 i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                appxsol_setup, timeseries_errors, dense_errors, kwargs
+                appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
             )
         end
     elseif parallel_type == :none
@@ -570,7 +581,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
             @info "Error calculation: $i/$numruns_error"
             _calculate_error!(
                 i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                appxsol_setup, timeseries_errors, dense_errors, kwargs
+                appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
             )
         end
     end
@@ -608,7 +619,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
 
         _sol = solve(
             prob, setups[k][:alg];
-            kwargs..., filtered_setup..., abstol = _abstols[k][1],
+            rng_kwargs..., kwargs..., filtered_setup..., abstol = _abstols[k][1],
             reltol = _reltols[k][1], _dt_kwargs(setups[k], _dts[k], 1)...,
             timeseries_errors = false,
             dense_errors = false
@@ -620,7 +631,7 @@ function SciMLBenchmarkTools.WorkPrecisionSet(
             for i in 1:numruns
                 time_tmp[i] = @elapsed sol = solve(
                     prob, setups[k][:alg];
-                    kwargs..., filtered_setup...,
+                    rng_kwargs..., kwargs..., filtered_setup...,
                     abstol = _abstols[k][j],
                     reltol = _reltols[k][j], _dt_kwargs(setups[k], _dts[k], j)...,
                     timeseries_errors = false,
@@ -927,7 +938,7 @@ end
     get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
         numruns, solution_runs, appxsol_setup = nothing,
-        sample_error_runs = 10^7, parallel_type = :none, kwargs...
+        sample_error_runs = 10^7, parallel_type = :none, rng = Random.default_rng(), kwargs...
     )
 
 Estimate the sampling error of an RODE solver setup. `numruns` may be one sample count
@@ -944,6 +955,7 @@ means of the endpoint that are drawn for each count.
 The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
 of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
 result. Set `parallel_type = :threads` to parallelize the solution samples.
+An explicit `rng` provides independently seeded streams for the samples.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;
@@ -951,9 +963,10 @@ function get_sample_errors(
         numruns, error_estimate = :final,
         sample_error_runs = Int(1.0e7),
         solution_runs,
-        parallel_type = :none, kwargs...
+        parallel_type = :none, rng = Random.default_rng(), kwargs...
     )
     maxnumruns = findmax(numruns)[1]
+    rng = something(rng, Random.default_rng())
 
     tmp_solutions_full = map(1:solution_runs) do i
         @info "Solution Run: $i"
@@ -966,18 +979,19 @@ function get_sample_errors(
         N = 1
         timeseries_errors = false
         dense_errors = false
+        sample_rngs = _sample_rngs(rng, maxnumruns)
         if parallel_type == :threads
             Threads.@threads for i in 1:maxnumruns
                 _calculate_error!(
                     i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                    appxsol_setup, timeseries_errors, dense_errors, kwargs
+                    appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
                 )
             end
         elseif parallel_type == :none
             for i in 1:maxnumruns
                 _calculate_error!(
                     i, tmp_solutions, prob, setups, abstols, reltols, test_dt,
-                    appxsol_setup, timeseries_errors, dense_errors, kwargs
+                    appxsol_setup, timeseries_errors, dense_errors, sample_rngs[i], kwargs
                 )
             end
         end

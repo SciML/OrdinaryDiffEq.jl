@@ -8,13 +8,9 @@ import Statistics # for mean values of trajectories
 import LinearAlgebra # for the normn
 using StochasticDiffEqWeak
 using Test
-using Random
+using StableRNGs: StableRNG
 using DiffEqDevTools
-seed = 103473
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
+rng_func = ctx -> StableRNG(103473 + ctx.sim_id)
 
 """
  Test OOP
@@ -33,19 +29,16 @@ h1(z) = z^3 - 6 * z^2 + 8 * z
 #analytical_sol(t) = E(f(X(t))) = E(h1(arsinh(X(t))) = t^3-3*t^2+2*t
 #analytical_sol(2) = 0 and analytical_sol(1)=0
 
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-
 prob = SDEProblem(f, g, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(asinh(sol.u[end])), false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -70,16 +63,14 @@ prob = SDEProblem(f2, g2, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h2(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(1.0e5)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -107,17 +98,15 @@ prob = SDEProblem(f3, g3, u₀, tspan, noise_rate_prototype = zeros(2, 2))
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h3(sol.u[end][1]), false),
-    prob_func
 )
 
-numtraj = Int(1.0e6)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+numtraj = Int(3.0e6)
+rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = exp(-3.0)
 )
@@ -143,16 +132,14 @@ prob = SDEProblem(f1!, g1!, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(asinh(sol.u[end][1])), false),
-    prob_func
 )
 
 numtraj = Int(1.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -181,16 +168,14 @@ prob = SDEProblem(f2!, g2!, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h2(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(1.0e5)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -221,17 +206,14 @@ prob = SDEProblem(f3!, g3!, u₀, tspan, noise_rate_prototype = zeros(2, 2))
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h3(sol.u[end][1]), false),
-    prob_func
 )
 
-numtraj = Int(1.0e6)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+numtraj = Int(3.0e6)
 
 sim = test_convergence(
-    dts, ensemble_prob, W2Ito1(),
+    dts, ensemble_prob, W2Ito1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = exp(-3.0)
 )

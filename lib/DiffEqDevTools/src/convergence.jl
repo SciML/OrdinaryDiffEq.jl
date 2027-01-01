@@ -261,9 +261,10 @@ function analyticless_test_convergence(
         timeseries_errors = save_everystep, adaptive = false,
         weak_timeseries_errors = false,
         weak_dense_errors = false, use_noise_grid = true,
-        verbose = true,
+        verbose = true, rng = Random.default_rng(),
         kwargs...
     )
+    rng_kwargs = _stochastic_rng_kwargs(rng)
     _solutions = []
     tmp_solutions = Array{Any}(undef, trajectories, length(dts))
     for j in 1:trajectories
@@ -277,7 +278,7 @@ function analyticless_test_convergence(
                     [
                         [zeros(size(prob.u0))];
                         [
-                            sqrt(test_dt) * randn(size(prob.u0))
+                            sqrt(test_dt) * randn(rng, size(prob.u0))
                                 for i in 1:(length(t) - 1)
                         ]
                     ]
@@ -286,7 +287,7 @@ function analyticless_test_convergence(
                     [
                         [zeros(size(prob.u0))];
                         [
-                            sqrt(test_dt) * randn(size(prob.u0))
+                            sqrt(test_dt) * randn(rng, size(prob.u0))
                                 for i in 1:(length(t) - 1)
                         ]
                     ]
@@ -297,7 +298,7 @@ function analyticless_test_convergence(
                         [zeros(size(prob.noise_rate_prototype, 2))];
                         [
                             sqrt(test_dt) *
-                                randn(size(prob.noise_rate_prototype, 2))
+                                randn(rng, size(prob.noise_rate_prototype, 2))
                                 for i in 1:(length(t) - 1)
                         ]
                     ]
@@ -307,7 +308,7 @@ function analyticless_test_convergence(
                         [zeros(size(prob.noise_rate_prototype, 2))];
                         [
                             sqrt(test_dt) *
-                                randn(size(prob.noise_rate_prototype, 2))
+                                randn(rng, size(prob.noise_rate_prototype, 2))
                                 for i in 1:(length(t) - 1)
                         ]
                     ]
@@ -334,10 +335,10 @@ function analyticless_test_convergence(
                 )
             end
 
-            true_sol = solve(_prob, alg; adaptive, dt = test_dt)
+            true_sol = solve(_prob, alg; adaptive, dt = test_dt, rng_kwargs...)
 
             for i in 1:length(dts)
-                sol = solve(_prob, alg; dt = dts[i], adaptive)
+                sol = solve(_prob, alg; dt = dts[i], adaptive, rng_kwargs...)
                 err_sol = appxtrue(sol, true_sol)
                 tmp_solutions[j, i] = err_sol
             end
@@ -345,7 +346,7 @@ function analyticless_test_convergence(
             # using NoiseWrapper doesn't lead to constant true_sol
             true_sol = solve(
                 prob, alg; adaptive, dt = test_dt,
-                save_noise = true
+                save_noise = true, rng_kwargs...
             )
             _sol = deepcopy(true_sol)
             W1 = NoiseWrapper(_sol.W)
@@ -361,7 +362,7 @@ function analyticless_test_convergence(
                     prob; prob.u0, prob.p, prob.tspan,
                     noise = W1, prob.noise_rate_prototype
                 )
-                sol = solve(_prob, alg; dt = dts[i], adaptive)
+                sol = solve(_prob, alg; dt = dts[i], adaptive, rng_kwargs...)
                 err_sol = appxtrue(sol, true_sol)
                 tmp_solutions[j, i] = err_sol
             end

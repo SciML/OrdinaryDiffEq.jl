@@ -1,4 +1,5 @@
-using StochasticDiffEq, DiffEqDevTools, Random, Test
+using StochasticDiffEq, DiffEqDevTools, Test
+using StableRNGs: StableRNG
 
 # The Monte-Carlo method of `test_convergence` used to keep one full solution object per
 # trajectory per step size, which is orders of magnitude more than the error estimates
@@ -18,10 +19,9 @@ dts = 1 .// 2 .^ (5:-1:3)
 ntraj = 400
 
 function run_sim(; kwargs...)
-    Random.seed!(100)
     return test_convergence(
         dts, prob, EM(); save_everystep = false, trajectories = ntraj,
-        weak_timeseries_errors = false, kwargs...
+        weak_timeseries_errors = false, rng_func = ctx -> StableRNG(100 + ctx.sim_id), kwargs...
     )
 end
 
@@ -69,22 +69,20 @@ end
         @test length(sim.solutions[1].u) == ntraj
     end
     # a caller-supplied EnsembleProblem owns its own output_func
-    Random.seed!(100)
     sim = test_convergence(
         dts, EnsembleProblem(prob), EM(); save_everystep = false,
-        trajectories = ntraj, weak_timeseries_errors = false
+        trajectories = ntraj, weak_timeseries_errors = false, rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
     @test length(sim.solutions[1].u) == ntraj
 
     # `expected_value` averages the trajectory values themselves, so it is used with an
     # EnsembleProblem that reduces to the quantity being averaged (as PL1WM.jl does).
     # That path must keep every reduced value, not one representative.
-    Random.seed!(100)
     ens = EnsembleProblem(prob; output_func = (sol, ctx) -> (sol.u[end][1], false))
     sim = test_convergence(
         dts, ens, EM(); save_everystep = false, save_start = false,
         trajectories = ntraj, weak_timeseries_errors = false,
-        expected_value = 1 / 2 * exp(1.01)
+        expected_value = 1 / 2 * exp(1.01), rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
     @test length(sim.solutions[1].u) == ntraj
     @test sim.solutions[1].u[1] isa Float64

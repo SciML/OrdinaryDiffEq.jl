@@ -4,13 +4,9 @@
 """
 
 using StochasticDiffEqWeak, DiffEqDevTools, Test
-using Random
+using StableRNGs: StableRNG
 
-seed = 103478
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
+rng_func = ctx -> StableRNG(103478 + ctx.sim_id)
 
 @info "IRI1: Scalar oop weak convergence test"
 
@@ -28,20 +24,17 @@ h1(z) = z^3 - 6 * z^2 + 8 * z
 # analytical_sol(t) = E(h1(arsinh(X(t)))) = t^3-3*t^2+2*t
 # analytical_sol(2) = 0
 
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-
 prob = SDEProblem(f, g, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(asinh(sol.u[end])), false),
-    prob_func
 )
 
 println("IRI1 weak convergence test")
 sim = test_convergence(
-    dts, ensemble_prob, IRI1(),
+    dts, ensemble_prob, IRI1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )

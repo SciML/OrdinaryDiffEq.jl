@@ -7,7 +7,7 @@ function f_lin(du, u, p, t)
 end
 p = (0.0, 1.0)
 prob = LinearProblem(f_lin, ones(2))
-prob = LinearProblem(rand(2, 2), ones(2))
+prob = LinearProblem([0.2 0.3; 0.4 0.7], ones(2))
 
 function f_nonlin(du, u, p)
     du[1] = 0.2u[1] + p[1] * u[2]

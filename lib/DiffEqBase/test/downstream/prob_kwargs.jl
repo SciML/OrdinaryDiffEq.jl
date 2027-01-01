@@ -12,6 +12,6 @@ prob = ODEProblem(lorenz, u0, tspan, alg = Tsit5())
 sol = solve(prob, reltol = 1.0e-6)
 @test sol.alg isa Tsit5
 
-new_u0 = rand(3)
+new_u0 = [0.1, 0.2, 0.3]
 sol = solve(prob, u0 = new_u0)
 @test sol.prob.u0 === new_u0

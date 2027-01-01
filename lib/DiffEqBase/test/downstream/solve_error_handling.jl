@@ -1,4 +1,5 @@
 using OrdinaryDiffEq, StochasticDiffEq, SciMLBase, Test
+using StableRNGs: StableRNG
 
 f_oop(u, p, t) = 2u
 u0 = 0.5
@@ -67,12 +68,12 @@ end
 prob = SDEProblem(
     f_sde,
     g,
-    randn(ComplexF64, 2),
+    ComplexF64[0.5 + 0.3im, -0.2 + 0.7im],
     (0.0, 1.0),
     noise_rate_prototype = complex(zeros(2, 4)),
-    noise = StochasticDiffEq.RealWienerProcess(0.0, zeros(3))
+    noise = StochasticDiffEq.RealWienerProcess(0.0, zeros(3); rng = StableRNG(100))
 )
-@test_throws SciMLBase.NoiseSizeIncompatibilityError solve(prob, LambaEM())
+@test_throws SciMLBase.NoiseSizeIncompatibilityError solve(prob, LambaEM(); rng = StableRNG(100))
 
 function g!(du, u, p, t)
     du[1] .= u[1] + ones(3, 3)

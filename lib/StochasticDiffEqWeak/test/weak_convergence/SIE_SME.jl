@@ -6,14 +6,9 @@ import Statistics # for mean values of trajectories
 import LinearAlgebra # for the normn
 using StochasticDiffEqWeak
 using Test
-using Random
+using StableRNGs: StableRNG
 using DiffEqDevTools
 #using DiffEqGPU
-
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
 
 """
  Test Scalar SDEs (oop)
@@ -33,20 +28,18 @@ p = [3 // 2, 1 // 100]
 h1(z) = z
 #analytical_sol(t) = E(f(X(t))) =
 
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 
 prob = SDEProblem(f, g, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(sol.u[end]), false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEA(),
+    dts, ensemble_prob, SIEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -54,8 +47,9 @@ sim = test_convergence(
 println("SIEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEA(),
+    dts, ensemble_prob, SMEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -63,8 +57,9 @@ sim = test_convergence(
 println("SMEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEB(),
+    dts, ensemble_prob, SIEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -72,8 +67,9 @@ sim = test_convergence(
 println("SIEB:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEB(),
+    dts, ensemble_prob, SMEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -97,17 +93,14 @@ prob = SDEProblem(f1!, g1!, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(1.0e5)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEA(),
+    dts, ensemble_prob, SIEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -115,8 +108,9 @@ sim = test_convergence(
 println("SIEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEA(),
+    dts, ensemble_prob, SMEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -124,8 +118,9 @@ sim = test_convergence(
 println("SMEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEB(),
+    dts, ensemble_prob, SIEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -133,8 +128,9 @@ sim = test_convergence(
 println("SIEB:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEB(),
+    dts, ensemble_prob, SMEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -167,17 +163,14 @@ prob = SDEProblem(f3!, g3!, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h3(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(1.0e6)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEA(),
+    dts, ensemble_prob, SIEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -185,8 +178,9 @@ sim = test_convergence(
 println("SIEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEA(),
+    dts, ensemble_prob, SMEA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -194,8 +188,9 @@ sim = test_convergence(
 println("SMEA:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SIEB(),
+    dts, ensemble_prob, SIEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -203,8 +198,9 @@ sim = test_convergence(
 println("SIEB:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, SMEB(),
+    dts, ensemble_prob, SMEB();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )

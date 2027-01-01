@@ -1,8 +1,8 @@
-using Random, StochasticDiffEq, DiffEqDevTools, Test
+using StochasticDiffEq, DiffEqDevTools, Test
+using StableRNGs: StableRNG
 
 # dX = μ dt + s dW has X(T) ~ Normal(X0 + μT, s²T), so the 95% half-width of a
 # sample mean over N paths is 1.96 s √T / √N.
-Random.seed!(100)
 s, T = [0.5, 2.0], 1.0
 brownian = SDEFunction(
     (u, p, t) -> fill!(similar(u), 1.0), (u, p, t) -> s;
@@ -18,23 +18,21 @@ scalar_prob = SDEProblem(
     ), 0.0, (0.0, T)
 )
 halfwidth = 1.96 * s[1] * sqrt(T) ./ sqrt.(Ns)
-se = get_sample_errors(scalar_prob, setup, numruns = Ns, solution_runs = 200)
+se = get_sample_errors(scalar_prob, setup, numruns = Ns, solution_runs = 200, rng = StableRNG(100))
 @test all(0.8 .< se ./ halfwidth .< 1.2)
-se100 = get_sample_errors(scalar_prob, setup, numruns = 100, solution_runs = 200)
+se100 = get_sample_errors(scalar_prob, setup, numruns = 100, solution_runs = 200, rng = StableRNG(101))
 @test 0.8 < se100 / halfwidth[2] < 1.2
 
 vector_prob = SDEProblem(brownian, zeros(2), (0.0, T))
 halfwidth_vec = 1.96 * sqrt(sum(abs2, s) * T) ./ sqrt.(Ns)
-se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200)
+se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200, rng = StableRNG(102))
 @test all(0.8 .< se_vec ./ halfwidth_vec .< 1.2)
 
 @testset "Sample count containers" begin
     counts = [2, 4]
-    Random.seed!(101)
-    expected = get_sample_errors(scalar_prob, setup; numruns = counts, solution_runs = 8)
-    for numruns in (counts, Tuple(counts), reshape(counts, 1, 2))
-        Random.seed!(101)
-        errors = get_sample_errors(scalar_prob, setup; numruns, solution_runs = 8)
+    expected = get_sample_errors(scalar_prob, setup; numruns = counts, solution_runs = 8, rng = StableRNG(101))
+    for numruns in (counts, Tuple(counts), reshape(counts, 1, 2)), parallel_type in (:none, :threads)
+        errors = get_sample_errors(scalar_prob, setup; numruns, solution_runs = 8, parallel_type, rng = StableRNG(101))
         @test errors isa Vector
         @test errors == expected
     end
@@ -48,7 +46,7 @@ end
         prob = SDEProblem(zero_rhs, zero_rhs, u0, (0.0, T))
         @test get_sample_errors(
             prob, setup, T / 4; appxsol_setup = Dict(:alg => EM()), dt = T / 4,
-            numruns = 2, solution_runs = 4, save_kwargs...
+            numruns = 2, solution_runs = 4, rng = StableRNG(100), save_kwargs...
         ) == 0.0
     end
 end

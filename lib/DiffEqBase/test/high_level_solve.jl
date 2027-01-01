@@ -21,9 +21,10 @@ prob2 = DiffEqBase.get_concrete_problem(prob, true)
 @test prob2.u0 == 2.0
 @test prob2.tspan == (0.0, 1.0)
 
-prob = ODEProblem((u, p, t) -> u, (p, t) -> Normal(p, 1), (0.0, 1.0), 1.0)
+prob = ODEProblem((u, p, t) -> u, (p, t) -> Dirac(p), (0.0, 1.0), 1.0)
 prob2 = DiffEqBase.get_concrete_problem(prob, true)
 @test typeof(prob2.u0) == Float64
+@test prob2.u0 == 1.0
 
 kwargs(; kw...) = kw
 prob = ODEProblem((u, p, t) -> u, 1.0, nothing)

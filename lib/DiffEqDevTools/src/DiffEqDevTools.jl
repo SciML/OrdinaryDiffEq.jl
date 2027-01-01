@@ -45,6 +45,7 @@ import LinearAlgebra
 import RootedTrees
 using RootedTrees: RootedTreeIterator, RungeKuttaMethod, residual_order_condition
 import Distributed
+import Random
 using Serialization: Serialization
 import Statistics
 using Statistics: mean

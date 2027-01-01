@@ -21,7 +21,7 @@ in closed form, so we check weak accuracy against it:
 
 using StochasticDiffEqWeak
 using Test
-using Random
+using StableRNGs: StableRNG
 import Statistics
 
 const T_END = 1.0
@@ -48,7 +48,8 @@ function weak_mean(prob, alg, dt, N)
     ep = EnsembleProblem(prob)
     sol = solve(
         ep, alg, EnsembleThreads(); trajectories = N, dt,
-        save_everystep = false, save_start = false, adaptive = false
+        save_everystep = false, save_start = false, adaptive = false,
+        rng_func = ctx -> StableRNG(20 + ctx.sim_id)
     )
     us = [sol.u[i].u[end] for i in 1:N]
     return [Statistics.mean(u[j] for u in us) for j in 1:2]
@@ -60,7 +61,6 @@ const TOL = 0.02
 
 @testset "out-of-place weak SDE regression" begin
     @testset "PL1WM (Itô) out-of-place non-diagonal" begin
-        Random.seed!(20)
         m = weak_mean(prob_nd, PL1WM(), DT, N)
         @test all(isfinite, m)
         @test maximum(abs, m .- ito_mean()) < TOL
@@ -70,7 +70,6 @@ const TOL = 0.02
         nm = string(nameof(typeof(alg)))
         @testset "$nm (Stratonovich) out-of-place diagonal" begin
             u0_before = copy(prob_diag.u0)
-            Random.seed!(20)
             m = weak_mean(prob_diag, alg, DT, N)
             @test all(isfinite, m)
             @test maximum(abs, m .- strat_mean(BDIAG)) < TOL
@@ -78,7 +77,6 @@ const TOL = 0.02
         end
         @testset "$nm (Stratonovich) out-of-place non-diagonal" begin
             u0_before = copy(prob_nd.u0)
-            Random.seed!(20)
             m = weak_mean(prob_nd, alg, DT, N)
             @test all(isfinite, m)
             @test maximum(abs, m .- strat_mean(BND)) < TOL

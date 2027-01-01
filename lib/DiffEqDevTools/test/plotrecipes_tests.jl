@@ -6,8 +6,7 @@ using OrdinaryDiffEqLowOrderRK: Euler, Heun, BS3, DP5
 using OrdinaryDiffEqTsit5: Tsit5
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
 
-using Random
-Random.seed!(123)
+using StableRNGs: StableRNG
 
 gr()
 
@@ -25,7 +24,7 @@ gr()
 
     tspan = (0.0, 10.0)
     prob = ODEProblem(
-        ODEFunction(f_rode_lin, analytic = f_rode_lin_analytic), rand(10, 10),
+        ODEFunction(f_rode_lin, analytic = f_rode_lin_analytic), reshape(collect(1:100) ./ 100, 10, 10),
         tspan
     )
 
@@ -213,7 +212,7 @@ end
     names = ["SRIW1", "EM", "RKMil", "SRIW1 Fixed", "SRA1 Fixed", "SRA1"]
     wp = WorkPrecisionSet(
         prob, abstols, reltols, setups; numruns = 10,
-        names, maxiters = 1.0e7, error_estimate = :l2
+        names, maxiters = 1.0e7, error_estimate = :l2, rng = StableRNG(100)
     )
 
     plt = @test_nowarn plot(wp)
@@ -227,19 +226,14 @@ end
     f!(du, u, p, t) = (du[1] = -u[1]; nothing)
     g!(du, u, p, t) = (du[1] = u[1]; nothing)
     prob = SDEProblem(f!, g!, [1.0], (0.0, 0.1))
-    seeds = rand(UInt, 4)
-    ensemble_prob = EnsembleProblem(
-        prob;
-        output_func = (sol, ctx) -> (sol.u[end][1], false),
-        prob_func = (prob, ctx) -> remake(prob; seed = seeds[ctx.sim_id])
-    )
+    ensemble_prob = EnsembleProblem(prob; output_func = (sol, ctx) -> (sol.u[end][1], false))
     tolerances = 1.0 ./ 4.0 .^ (1:2)
     setups = [Dict(:alg => EM(), :dts => [0.05, 0.025], :adaptive => false)]
     wp = WorkPrecisionSet(
         ensemble_prob, tolerances, tolerances, setups;
         numruns = 1, trajectories = 4, expected_value = exp(-0.1),
         save_everystep = false, save_start = false, error_estimate = :weak_final,
-        ensemblealg = EnsembleSerial()
+        ensemblealg = EnsembleSerial(), rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
 
     @test propertynames(wp[1].errors) == (:weak_final,)
