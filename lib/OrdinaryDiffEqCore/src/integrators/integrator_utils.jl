@@ -362,7 +362,7 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
         # accept_step is still false before the first numerical attempt.
         if integrator.iter <= 1 && !integrator.singular_stepfail && !step_accepted &&
                 integrator.stats.naccept == 0 && integrator.stats.nreject == 0 &&
-                abs(dt) <= abs(eps(t))
+                (abs(dt) == abs(opts.dtmin) || abs(dt) <= abs(eps(t)))
             return ReturnCode.Success
         end
     end
@@ -488,7 +488,10 @@ function _clock_aligned_dt(
     return oftype(dt, tend - t)
 end
 
-_retrying_step(integrator::ODEIntegrator) = integrator.iter > 1 && !integrator.accept_step
+function _retrying_step(integrator::ODEIntegrator)
+    return !integrator.accept_step &&
+        (integrator.iter > 1 || integrator.stats.nreject > 0 || integrator.last_stepfail)
+end
 _retrying_step(integrator) = false
 
 function _align_non_snapping_dt(integrator, dt, tdir_tstop, dtmax_abs)
@@ -521,18 +524,15 @@ function _prepare_tstop_step(integrator, tdir_tstop, nominal_dt)
         distance <= nominal_dt ||
             (!_retrying_step(integrator) && _can_snap_to_tstop(t, tdir_tstop, nominal_dt, distance, opts.adaptive))
     )
-    if snapping && opts.adaptive && isnothing(_get_W(integrator))
-        return tdir * distance, true
-    end
     if distance > dtmax_abs && integrator isa ODEIntegrator && integrator.dtchangeable &&
             isnothing(integrator.W) && !_retrying_step(integrator) &&
-            _can_snap_to_tstop(t, tdir_tstop, min(nominal_dt, dtmax_abs), distance, opts.adaptive)
+            _can_snap_to_tstop(t, tdir_tstop, min(nominal_dt, dtmax_abs), distance, false)
         # Split a capped landing so the final dense interval does not collapse to roundoff.
         midpoint = t + tdir * (distance / 2)
         first_dt = midpoint - t
         final_dt = tdir * tdir_tstop - midpoint
-        dtmin = timedepentdtmin(integrator)
-        if dtmin <= tdir * first_dt <= dtmax_abs && dtmin <= tdir * final_dt <= dtmax_abs
+        if timedepentdtmin(integrator) <= tdir * first_dt <= dtmax_abs &&
+                timedepentdtmin(midpoint, opts.dtmin) <= tdir * final_dt <= dtmax_abs
             return first_dt, false
         end
     end
@@ -1698,8 +1698,11 @@ function _prepare_dt_at_bounds!(integrator::ODEIntegrator)
 end
 
 function _align_bounded_dt(integrator::ODEIntegrator, dt)
-    if integrator.opts.adaptive && integrator.t isa AbstractFloat && dt isa AbstractFloat &&
-            (_retrying_step(integrator) || abs(dt) < abs(integrator.dtcache))
+    t = integrator.t
+    # Keep the controller's proposal when it differs from the elapsed time by roundoff.
+    if integrator.opts.adaptive && t isa AbstractFloat && dt isa AbstractFloat &&
+            (_retrying_step(integrator) || abs(dt) < abs(integrator.dtcache)) &&
+            abs((t + dt) - t - dt) > 4 * eps(abs(dt))
         return _clock_aligned_dt(
             integrator.t, integrator.tdir, dt, timedepentdtmin(integrator),
             abs(integrator.opts.dtmax); allow_round_up = false

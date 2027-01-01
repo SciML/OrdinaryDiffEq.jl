@@ -250,6 +250,11 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
             @test sol.t[end] == tf
             @test all(==(dir * h), diff(sol.t))
             @test sol.u[end] == prob.u0
+
+            i = init(prob, Tsit5(); dt = dir * 2h, dtmin = 2h, dtmax = 2h)
+            step!(i)
+            @test i.stats.naccept == 1
+            @test i.t == t0 + dir * 2h
         end
     end
     @testset "retry reaches the minimum-step policy" begin
