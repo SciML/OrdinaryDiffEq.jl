@@ -35,5 +35,3 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::SciMLOpFactorizat
 end
 
 LinearSolve.needs_concrete_A(::SciMLOpFactorization) = true
-
-default_amf_linsolve() = SciMLOpFactorization()
