@@ -45,6 +45,11 @@ DiffEqDevTools.ShootoutSet
 DiffEqDevTools.get_sample_errors
 ```
 
+For stochastic `WorkPrecisionSet`, `parallel_type = :threads` runs error samples
+in parallel. An explicit RNG needs to support drawing `UInt64` seeds, producing
+independent copies, and reseeding those copies. Otherwise, error samples run
+serially with the supplied RNG.
+
 ## Tableaus
 
 ```@docs

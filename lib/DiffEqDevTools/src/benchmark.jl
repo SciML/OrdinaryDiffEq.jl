@@ -473,22 +473,37 @@ _stochastic_rng_kwargs(rng) = rng === Random.default_rng() ? (;) : (; rng)
 
 function _sample_rngs(rng, count)
     rng === Random.default_rng() && return fill(rng, count)
+    iszero(count) && return typeof(rng)[]
     applicable(copy, rng) || return nothing
-    streams = Vector{typeof(rng)}(undef, count)
-    for i in eachindex(streams)
-        stream = copy(rng)
-        stream === rng && return nothing
-        seed = rand(rng, UInt64)
-        applicable(Random.seed!, stream, seed) || return nothing
-        try
-            Random.seed!(stream, seed)
-        catch err
-            err isa MethodError && err.f === Random.seed! || rethrow()
-            return nothing
-        end
+    first_stream = _copy_seeded_rng(rng)
+    first_stream === nothing && return nothing
+    streams = Vector{typeof(first_stream)}(undef, count)
+    streams[1] = first_stream
+    for i in 2:count
+        stream = _copy_seeded_rng(rng)
+        stream === nothing && return nothing
         streams[i] = stream
     end
     return streams
+end
+
+function _copy_seeded_rng(rng)
+    stream = copy(rng)
+    stream === rng && return nothing
+    seed = try
+        rand(rng, UInt64)
+    catch err
+        err isa MethodError || rethrow()
+        return nothing
+    end
+    applicable(Random.seed!, stream, seed) || return nothing
+    try
+        Random.seed!(stream, seed)
+    catch err
+        err isa MethodError && err.f === Random.seed! || rethrow()
+        return nothing
+    end
+    return stream
 end
 
 function _calculate_error!(
@@ -971,8 +986,9 @@ means of the endpoint that are drawn for each count.
 The estimate scales like `1/sqrt(numruns)` and does not include the discretization bias
 of `setup`. `sample_error_runs` is accepted for compatibility and does not affect the
 result. Set `parallel_type = :threads` to parallelize the solution samples.
-An explicit `rng` provides independently seeded streams when it supports copying and
-reseeding. Otherwise, samples run serially with the supplied generator.
+An explicit `rng` provides independent streams when it supports drawing `UInt64`
+seeds, producing independent copies, and reseeding those copies. Otherwise, samples
+run serially with the supplied generator.
 """
 function get_sample_errors(
         prob::AbstractRODEProblem, setup, test_dt = nothing;

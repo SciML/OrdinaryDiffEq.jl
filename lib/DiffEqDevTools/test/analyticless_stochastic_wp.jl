@@ -26,6 +26,19 @@ prob = SDEProblem(prob.f, prob.g, prob.u0, (0.0, 0.1), prob.p)
     @test isfinite(only(only(wp.wps).errors.final))
 end
 
+@testset "Work precision with $(RNG)" for RNG in (ObservedRNG, GaussianOnlyRNG)
+    em_prob, em_setup = additive_em_fixture()
+    serial, threaded = map((:none, :threads)) do parallel_type
+        wp = WorkPrecisionSet(
+            em_prob, [1.0e-2], [1.0e-2], [em_setup];
+            numruns = 1, numruns_error = 4, parallel_type, rng = RNG(Random.Xoshiro(100))
+        )
+        only(only(wp.wps).errors.final)
+    end
+    @test 0 <= serial <= 8eps(Float64)
+    @test serial == threaded
+end
+
 reltols = 1.0 ./ 10.0 .^ (1:4)
 abstols = reltols #[0.0 for i in eachindex(reltols)]
 setups = [

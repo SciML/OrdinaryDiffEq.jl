@@ -9,6 +9,7 @@ function activate_qa_env()
 end
 
 if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
+    include("benchmark_rng_fixtures.jl")
     # write your own tests here
     @time @testset "Benchmark Tests" begin
         include("benchmark_tests.jl")

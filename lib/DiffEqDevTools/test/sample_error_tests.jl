@@ -38,6 +38,19 @@ halfwidth_vec = 1.96 * sqrt(sum(abs2, s) * T) ./ sqrt.(Ns)
 se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200, rng = StableRNG(102))
 @test all(0.8 .< se_vec ./ halfwidth_vec .< 1.2)
 
+@testset "Sample errors with $(RNG)" for RNG in (ObservedRNG, GaussianOnlyRNG)
+    prob, rng_setup = additive_em_fixture()
+    serial, threaded = map((:none, :threads)) do parallel_type
+        get_sample_errors(
+            prob, rng_setup; numruns = 4, solution_runs = 4,
+            parallel_type, rng = RNG(Random.Xoshiro(100))
+        )
+    end
+    @test isfinite(serial) && serial > 0
+    @test serial == threaded
+    @test isempty(DiffEqDevTools._sample_rngs(RNG(Random.Xoshiro(100)), 0))
+end
+
 @testset "Sample count containers" begin
     counts = [2, 4]
     expected = get_sample_errors(scalar_prob, setup; numruns = counts, solution_runs = 8, rng = StableRNG(101))
