@@ -367,10 +367,12 @@ end
     end
 
     # names cannot refer to components that are not contiguous
-    @testset "ComponentVector with strided $name" for (name, axis) in (
-            ("elements", Axis(p = 1:2:7)),
-            ("nested components", Axis(p = ViewAxis(1:2:7, Axis(b = 4)))),
-            ("arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2))))),
+    @testset "ComponentVector with $name" for (name, axis) in (
+            ("strided elements", Axis(p = 1:2:7)),
+            ("reversed elements", Axis(p = 4:-1:1)),
+            ("strided nested components", Axis(p = ViewAxis(1:2:7, Axis(b = 4)))),
+            ("permuted nested components", Axis(p = ViewAxis(SVector(1, 3, 2, 4), Axis(b = 2)))),
+            ("strided arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2))))),
         )
         x = ComponentArray(collect(1:8) .* d, axis)
         @test_throws ArgumentError StepControlNorm((x, t) -> x)(x, 0.5)

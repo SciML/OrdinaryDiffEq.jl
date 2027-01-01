@@ -30,7 +30,7 @@ end
 _scale(i::Integer, n::Int) = _scale_range(i, i, n)
 function _scale(i::AbstractArray{<:Integer}, n::Int)
     isempty(i) && return 1:0
-    first(i) + length(i) - 1 == last(i) ||
+    vec(i) == range(first(i); length = length(i)) ||
         throw(ArgumentError(lazy"components of a `ComponentVector` with the indices $i are not contiguous"))
     return _scale_range(first(i), last(i), n)
 end
