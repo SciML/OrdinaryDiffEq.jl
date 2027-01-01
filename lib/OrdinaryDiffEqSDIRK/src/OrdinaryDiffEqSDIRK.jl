@@ -35,7 +35,7 @@ using SciMLBase: SciMLBase, SplitFunction, ODEProblem, _vec, _reshape, _unwrap_v
 import DiffEqBase: initialize!
 using DiffEqBase: calculate_residuals, calculate_residuals!
 using LinearAlgebra: mul!, diag, Diagonal, I, UniformScaling
-using SciMLOperators: WOperator
+import SciMLOperators
 import OrdinaryDiffEqCore
 
 using OrdinaryDiffEqDifferentiation: dolinsolve
