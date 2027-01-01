@@ -152,6 +152,13 @@ Slow configurations can be capped with `timeout` (seconds per tolerance): a solv
 never interrupted, but once one exceeds the budget its repeated timing runs are skipped
 and the point is recorded as `NaN`, which the plot recipe drops.
 
+For an ensemble benchmark with a known expected endpoint, one ensemble supplies
+the error sample before timing begins. The timeout is checked after each timed
+ensemble. A raw trajectory must have a successful return code and a finite state
+saved at its final time. Custom output functions define their own observable and
+should signal invalid samples with nonfinite output. Invalid error samples receive
+NaN times, and an invalid timed batch receives NaN time and error.
+
 ## v5.0.0 Breaking Changes
 
 In `DiffEqDevTools` v5.0.0 (`v4.0.0` was previously yanked in General, so this breaking
