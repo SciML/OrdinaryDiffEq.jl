@@ -299,7 +299,7 @@ regression_test(CKLLSRK54_3M_4R(), 2.0e-5, 4.0e-5)
 regression_test(CKLLSRK65_4M_4R(), 8.0e-5, 1.5e-4)
 
 # CKLLSRK85_4FM_4R
-regression_test(CKLLSRK85_4FM_4R(), 1.0, 1.8)
+regression_test(CKLLSRK85_4FM_4R(), 9.0e-5, 1.5e-4)
 
 # CKLLSRK75_4M_5R
 regression_test(CKLLSRK75_4M_5R(), 8.0e-5, 1.6e-4)

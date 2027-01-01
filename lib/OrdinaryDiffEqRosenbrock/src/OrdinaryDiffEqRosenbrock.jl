@@ -38,7 +38,7 @@ using OrdinaryDiffEqDifferentiation: wrapprecs, calc_tderivative, build_grad_con
     build_jac_config, issuccess_W, jacobian2W!,
     resize_jac_config!, resize_grad_config!,
     calc_rosenbrock_differentiation!, build_J_W,
-    dolinsolve
+    dolinsolve, set_linear_reltol!
 
 using OrdinaryDiffEqDifferentiation: calc_rosenbrock_differentiation
 
@@ -214,7 +214,7 @@ PrecompileTools.@compile_workload begin
         )
     end
 
-    if Preferences.@load_preference("PrecompileAutoDePSpecialize", true)
+    if Preferences.@load_preference("PrecompileAutoDePSpecialize", false)
         push!(
             prob_list,
             ODEProblem{true, SciMLBase.AutoDePSpecialize}(

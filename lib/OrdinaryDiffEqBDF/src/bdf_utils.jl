@@ -276,11 +276,11 @@ end
 ####################################################################
 
 const _CHEB_NODES = ntuple(
-    n -> ntuple(j -> (1 + cospi((2j - 1) / (2n))) / 2, n), 6
+    n -> ntuple(j -> j <= n ? (1 + cospi((2j - 1) / (2n))) / 2 : 0.0, 6), 6
 )
 
 const _BARY_WEIGHTS = ntuple(
-    n -> ntuple(j -> (-1)^(j - 1) * sinpi((2j - 1) / (2n)), n), 6
+    n -> ntuple(j -> j <= n ? (-1)^(j - 1) * sinpi((2j - 1) / (2n)) : 0.0, 6), 6
 )
 
 # Evaluate Lagrange basis L_j(xi) for *actual* (variable) theta nodes.
@@ -343,25 +343,6 @@ function _resample_at_chebyshev!(k, values, thetas, n)
                 Lj = _lagrange_basis_scalar(xi, j, thetas, n)
                 k[i] = @.. k[i] + Lj * values[j]
             end
-        end
-    end
-    return
-end
-
-# In-place variant: reads from k[1..n] (the original values),
-# copies to scratch[1..n], then writes resampled values back to k[1..n].
-function _resample_at_chebyshev_iip!(k, thetas, n, scratch)
-    for j in 1:n
-        copyto!(scratch[j], k[j])
-    end
-    nodes = _CHEB_NODES[n]
-    for i in 1:n
-        xi = nodes[i]
-        L1 = _lagrange_basis_scalar(xi, 1, thetas, n)
-        @.. broadcast = false k[i] = L1 * scratch[1]
-        for j in 2:n
-            Lj = _lagrange_basis_scalar(xi, j, thetas, n)
-            @.. broadcast = false k[i] = k[i] + Lj * scratch[j]
         end
     end
     return
