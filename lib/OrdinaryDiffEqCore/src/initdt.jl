@@ -46,7 +46,8 @@ the step of `u' = M⁻¹ f(u)`. It converts `y` to the element type of `x`; if t
 the conversion error is thrown.
 
 `linsolve` is the linear solver chosen by the user, or `nothing`. This fallback ignores it and
-uses `lu`. OrdinaryDiffEqDifferentiation adds a method for LinearSolve.jl algorithms.
+uses `lu`. OrdinaryDiffEqDifferentiation adds a method for LinearSolve.jl algorithms, in which
+iterative solvers stop based on the relative tolerance only.
 """
 initdt_mass_solve(linsolve, M, x, u, p, t) = _initdt_factorize(M) \ x
 
@@ -80,6 +81,10 @@ function _initdt_mass_rate(linsolve, mass_matrix, x, u, p, t)
         y === nothing || return y
     end
     return _try_initdt_mass_solve(nothing, M, x, u, p, t)
+end
+# Scalar problems support only a `UniformScaling`
+function _initdt_mass_rate(linsolve, mass_matrix::UniformScaling, x::Number, u, p, t)
+    return iszero(mass_matrix.λ) ? nothing : convert(typeof(x), x / mass_matrix.λ)
 end
 function _try_initdt_mass_solve(linsolve, M, x, u, p, t)
     y = try
@@ -458,7 +463,8 @@ _lift_primal_rate(::Type, f₀) = f₀
 
     # Estimate for u' = M⁻¹ f(u); see the comment in `_ode_initdt_iip`.
     # Out-of-place methods solve with `W \ b` and don't use `linsolve`, so neither does this.
-    has_mass_matrix = f₀ isa AbstractArray && _has_nontrivial_massmatrix(f, g)
+    has_mass_matrix = (f₀ isa AbstractArray || f.mass_matrix isa UniformScaling) &&
+        _has_nontrivial_massmatrix(f, g)
     if has_mass_matrix
         f₀ = _initdt_mass_rate(nothing, f.mass_matrix, f₀, u0, p, t)
         f₀ === nothing && return _mass_matrix_fallback_dt(tdir, smalldt, dtmin, integrator)

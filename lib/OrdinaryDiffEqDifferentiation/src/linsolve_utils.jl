@@ -137,8 +137,14 @@ Base.resize!(p::LinearSolve.LinearCache, i) = p
 function OrdinaryDiffEqCore.initdt_mass_solve(
         linsolve::SciMLBase.AbstractLinearAlgorithm, M, x, u, p, t
     )
+    prob = LinearProblem(M, copy(x), (nothing, u, p, t))
     # Failures fall back to `lu`, so LinearSolve should not warn about them
-    sol = solve(LinearProblem(M, copy(x), (nothing, u, p, t)), linsolve; verbose = false)
+    sol = if LinearSolve.needs_concrete_A(linsolve)
+        solve(prob, linsolve; verbose = false)
+    else
+        # With the default absolute tolerance, the solution is zero for a small `x`
+        solve(prob, linsolve; verbose = false, abstol = zero(real(eltype(x))))
+    end
     SciMLBase.successful_retcode(sol) ||
         error(lazy"linear solve with the mass matrix failed: $(sol.retcode)")
     return sol.u

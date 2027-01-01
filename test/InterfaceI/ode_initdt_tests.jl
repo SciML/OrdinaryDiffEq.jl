@@ -2,6 +2,7 @@ using OrdinaryDiffEq, DiffEqDevTools, Test
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
 using OrdinaryDiffEqBDF
+using OrdinaryDiffEqSDIRK: TRBDF2
 import ForwardDiff
 import OrdinaryDiffEqExplicitTableaus
 
@@ -78,8 +79,12 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
                 fun in (f!, f)
             integ = init(ODEProblem(ODEFunction(fun; mass_matrix = M), u0, (0.0, 1.0)), alg)
             @test integ.dt ≈ ref
-            # The solve must not overwrite the FSAL derivative f(u0) with M⁻¹ f(u0)
-            alg isa Rosenbrock23 && @test integ.fsalfirst ≈ -u0
+            # The solve must not overwrite the FSAL derivative f(u0) with M⁻¹ f(u0). The
+            # in-place estimate evaluates f in `fsallast`.
+            if alg isa Rosenbrock23
+                @test integ.fsalfirst ≈ -u0
+                fun === f! && @test integ.fsallast ≈ -u0
+            end
         end
     end
 
@@ -104,6 +109,21 @@ let f! = (du, u, p, t) -> (du .= -u; nothing), f = (u, p, t) -> -u, u0 = [1.0, 1
     # KLU does not support the dense M, so `lu` is used instead
     for linsolve in (LUFactorization(), KrylovJL_GMRES(), KLUFactorization())
         @test init(prob_M, Rodas5P(; linsolve)).dt ≈ ref rtol = 1.0e-6
+    end
+
+    # Iterative solvers must not return zero for a small right-hand side
+    u0_small = [1.0e-9, 2.0e-9]
+    ref_small = init(ODEProblem((u, p, t) -> A * u, u0_small, (0.0, 1.0)), Rodas5P()).dt
+    prob_small = ODEProblem(ODEFunction(f!; mass_matrix = M), u0_small, (0.0, 1.0))
+    @test init(prob_small, Rodas5P(; linsolve = KrylovJL_GMRES())).dt ≈ ref_small rtol = 1.0e-6
+
+    # Scalar problems
+    for T in (Float64, Float32)
+        tspan = (zero(T), one(T))
+        ref_scalar = init(ODEProblem((u, p, t) -> -u / 2, one(T), tspan), TRBDF2()).dt
+        dt = init(ODEProblem(ODEFunction(f; mass_matrix = 2.0I), one(T), tspan), TRBDF2()).dt
+        @test dt isa T
+        @test dt ≈ ref_scalar
     end
 
     # If `linsolve` fails only for the second solve, `lu` is used for it
