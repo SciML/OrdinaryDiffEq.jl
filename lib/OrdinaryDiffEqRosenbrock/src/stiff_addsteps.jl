@@ -1,6 +1,16 @@
 # Index of the zero pivot of a singular `W`, or 0 if it is unknown
-_singular_index(W::LU) = Int(W.info)
+_singular_index(W::LU) = something(findfirst(iszero, diag(W.U)), 0)
 _singular_index(W) = 0
+
+# `W` in a form that can be reused for the solves of all stages. `\` solves with a diagonal or
+# triangular `Matrix` by substitution, so an LU factorization would only add a cubic cost.
+function _addsteps_W(W_prototype, W)
+    W isa Matrix && (istriu(W) || istril(W)) && return W
+    W_factorized = factorize_W(W_prototype, W)
+    # `default_factorize` does not throw, and there is no step to reject here
+    issuccess_W(W_factorized) || throw(SingularException(_singular_index(W_factorized)))
+    return W_factorized
+end
 
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
@@ -37,9 +47,7 @@ function _ode_addsteps!(
             else
                 W = @.. neginvdtγ * mass_matrix .+ J
             end
-            W = factorize_W(cache.W, W)
-            # `default_factorize` does not throw, and there is no step to reject here
-            issuccess_W(W) || throw(SingularException(_singular_index(W)))
+            W = _addsteps_W(cache.W, W)
         end
         f₀ = f(uprev, p, t)
         k₁ = _restructure_state(uprev, W \ _vec((f₀ + dtγ * dT))) * neginvdtγ
@@ -84,9 +92,7 @@ function _ode_addsteps!(
         uf.t = t
         if uprev isa AbstractArray
             J = DI.jacobian(uf, autodiff_alg, uprev)
-            W = factorize_W(cache.W, J - mass_matrix * inv(dtgamma))
-            # `default_factorize` does not throw, and there is no step to reject here
-            issuccess_W(W) || throw(SingularException(_singular_index(W)))
+            W = _addsteps_W(cache.W, J - mass_matrix * inv(dtgamma))
         else
             J = DI.derivative(uf, autodiff_alg, uprev)
             W = J - inv(dtgamma)
