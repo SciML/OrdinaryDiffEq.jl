@@ -136,6 +136,26 @@ end
     @test DelayDiffEq._force_calc_end(generic, cache) == false
 end
 
+struct AddstepsSpecializedCache end
+
+function OrdinaryDiffEqCore._ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache::AddstepsSpecializedCache,
+        always_calc_begin, allow_calc_end, force_calc_end
+    )
+    return nothing
+end
+
+@testset "one DDE integrator reclassifies when the signature changes" begin
+    rhs(u, h, p, t) = -h(p, t - 0.1)
+    history(p, t) = 1.0
+    prob = DDEProblem(rhs, 1.0, history, (0.0, 0.5); constant_lags = [0.1])
+    integrator = init(prob, MethodOfSteps(SDIRK2()); dt = 0.1, adaptive = false)
+
+    @test DelayDiffEq._force_calc_end(integrator, integrator.cache) == false
+    @test DelayDiffEq._force_calc_end(integrator, AddstepsSpecializedCache()) == true
+    @test DelayDiffEq._force_calc_end(integrator, integrator.cache) == false
+end
+
 struct AddstepsWarmTag end
 struct AddstepsColdTag end
 

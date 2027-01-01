@@ -80,12 +80,12 @@ function _classify_ode_addsteps(integrator, cache, p)
 end
 
 @inline function _uses_generic_ode_addsteps(integrator::DDEIntegrator, cache, p)
-    cache_key_type = typeof(_addsteps_cache_key(integrator, cache, p))
-    if integrator.addsteps_cache_key === cache_key_type
+    cache_key = _addsteps_cache_key(integrator, cache, p)
+    if integrator.addsteps_cache_key === cache_key
         return integrator.addsteps_generic
     end
     result = _classify_ode_addsteps(integrator, cache, p)
-    integrator.addsteps_cache_key = cache_key_type
+    integrator.addsteps_cache_key = cache_key
     integrator.addsteps_generic = result
     return result
 end
