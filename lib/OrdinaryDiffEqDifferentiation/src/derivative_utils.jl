@@ -1511,9 +1511,13 @@ function build_J_W(
             fill_stored!(W, one(eltype(W)))
         end
     elseif (
-            IIP && (concrete_jac(alg) === nothing || !concrete_jac(alg)) &&
-                alg.linsolve !== nothing &&
-                !LinearSolve.needs_concrete_A(alg.linsolve)
+            IIP && (
+                (
+                    (concrete_jac(alg) === nothing || !concrete_jac(alg)) &&
+                        alg.linsolve !== nothing &&
+                        !LinearSolve.needs_concrete_A(alg.linsolve)
+                ) || _default_matrixfree_W(alg, f, u)
+            )
         )
         # If the user has chosen GMRES but no sparse Jacobian, assume that the dense
         # Jacobian is a bad idea and create a fully matrix-free solver. This can

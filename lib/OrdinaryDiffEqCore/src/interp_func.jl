@@ -191,10 +191,10 @@ _mentions(declared, var) = declared === var ||
 
 function strip_cache(cache::DefaultCache)
     names = (:cache1, :cache2, :cache3, :cache4, :cache5, :cache6)
-    caches = map(n -> isdefined(cache, n) ? strip_cache(getfield(cache, n)) : nothing, names)
-    types = map((c, n) -> isdefined(cache, n) ? typeof(c) : Nothing, caches, names)
+    caches = map(n -> (isdefined(cache, n) && getfield(cache, n) !== nothing) ? strip_cache(getfield(cache, n)) : nothing, names)
+    types = map(c -> c === nothing ? Nothing : typeof(c), caches)
     stripped = DefaultCache{types..., Nothing, Nothing}(nothing, nothing, cache.current, nothing)
-    foreach((c, n) -> isdefined(cache, n) && setfield!(stripped, n, c), caches, names)
+    foreach((c, n) -> c !== nothing ? setfield!(stripped, n, c) : fieldtype(typeof(stripped), n) === Nothing && setfield!(stripped, n, nothing), caches, names)
     return stripped
 end
 

@@ -311,6 +311,31 @@ function evaluate_jacobian!(f, fx, J, config, backend, x, iter)
     return nothing
 end
 
+const DEFAULT_MATRIXFREE_SIZE = 500
+
+"""
+    supports_default_matrixfree(alg) -> Bool
+
+Return whether `alg` opts into constructing a matrix-free `WOperator(JVPCache)`
+by default for in-place problems larger than `DEFAULT_MATRIXFREE_SIZE` when no
+`jac_prototype`, explicit `jac`/`Wfact_t`, `linsolve`, `concrete_jac`, or
+`AutoSparse` backend is supplied. Defaults to `false`.
+"""
+supports_default_matrixfree(::Any) = false
+
+function _default_matrixfree_W(alg, f, u)
+    return supports_default_matrixfree(alg) &&
+        length(u) > DEFAULT_MATRIXFREE_SIZE &&
+        !(alg isa DAEAlgorithm) &&
+        hasfield(typeof(alg), :linsolve) &&
+        alg.linsolve === nothing &&
+        concrete_jac(alg) === nothing &&
+        f.jac_prototype === nothing &&
+        !(alg_autodiff(alg) isa AutoSparse) &&
+        !SciMLBase.has_jac(f) &&
+        !SciMLBase.has_Wfact_t(f)
+end
+
 """
     build_jac_config(alg, f, uf, du1, uprev, u, tmp, du2)
 
@@ -329,6 +354,7 @@ function build_jac_config(
 
     if !SciMLBase.has_jac(f) &&
             (!SciMLBase.has_Wfact_t(f)) &&
+            !_default_matrixfree_W(alg, f, u) &&
             (
             (
                 concrete_jac(alg) === nothing && (
@@ -446,8 +472,8 @@ function resize_jac_config!(cache, integrator, alg = cache_algorithm(integrator,
         cache.jac_config = (
             [
                 DI.prepare!_jacobian(
-                    uf, cache.du1, config, ad, integrator.u
-                )
+                        uf, cache.du1, config, ad, integrator.u
+                    )
                     for (ad, config) in zip(
                         (ad_right, ad_left), cache.jac_config
                     )
@@ -479,8 +505,8 @@ function resize_grad_config!(cache, integrator, alg = cache_algorithm(integrator
         cache.grad_config = (
             [
                 DI.prepare!_derivative(
-                    cache.tf, cache.du1, config, ad, integrator.t
-                )
+                        cache.tf, cache.du1, config, ad, integrator.t
+                    )
                     for (ad, config) in zip(
                         (ad_right, ad_left), cache.grad_config
                     )

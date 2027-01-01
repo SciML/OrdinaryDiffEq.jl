@@ -91,22 +91,33 @@ function exrober(du, u, p, t)
     return
 end
 
-for n in (100, 600)
-    stiffalg = n < 50 ? 4 : n < 500 ? 5 : 6
-    linsolve = n < 500 ? nothing : KrylovJL_GMRES()
-    jac_prototype = sparse(I(n + 3))
-    jac_prototype[1:3, 1:3] .= 1.0
+rober_p = (0.04, 3.0e7, 1.0e4)
+rober_ref = solve(
+    ODEProblem(exrober, [1.0, 0.0, 0.0], (0.0, 100.0), rober_p), Rodas5P();
+    abstol = 1.0e-14, reltol = 1.0e-12
+)
+sparse_rober_prototype(n) = (jp = sparse(I(n + 3)); jp[1:3, 1:3] .= 1.0; jp)
+# An all-zero dense prototype is read as an empty sparsity pattern, so the dense case uses `ones`.
+for n in (100, 600), jac_prototype in (sparse_rober_prototype(n), nothing, ones(n + 3, n + 3))
+    rober_tspan = (0.0, n == 100 && jac_prototype isa SparseMatrixCSC ? 100.0 : 10.0)
 
     prob_ex_rober = ODEProblem(
         ODEFunction(exrober; jac_prototype),
-        vcat([1.0, 0.0, 0.0], ones(n)), (0.0, 100.0), (0.04, 3.0e7, 1.0e4)
+        vcat([1.0, 0.0, 0.0], ones(n)), rober_tspan, rober_p
     )
     global sol = solve(prob_ex_rober)
-    fsol = solve(prob_ex_rober, AutoTsit5(FBDF(; autodiff = AutoFiniteDiff(), linsolve)))
-    # test that default has the same performance as AutoTsit5(Rosenbrock23()) (which we expect it to use for this).
+    fsol = solve(prob_ex_rober, AutoTsit5(FBDF(; autodiff = AutoFiniteDiff())))
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == rober_tspan[end]
+    @test sol.u[end][1:3] ≈ rober_ref(rober_tspan[end]) rtol = 1.0e-2
     @test sol.stats.naccept == fsol.stats.naccept
     @test sol.stats.nf == fsol.stats.nf
-    @test unique(sol.alg_choice) == [1, stiffalg]
+    @test unique(sol.alg_choice) == [1, 5]
+    if n > 500 && jac_prototype === nothing
+        @test sol.stats.njacs == 0
+    else
+        @test sol.stats.njacs > 0
+    end
 end
 
 function swaplinear(u, p, t)

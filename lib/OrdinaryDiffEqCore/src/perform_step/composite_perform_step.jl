@@ -20,7 +20,7 @@ function init_ith_default_cache(cache::DefaultCache, algs, i)
         if !isdefined(cache, :cache5)
             cache.cache5 = alg_cache(algs[5], args...)
         end
-    elseif i == 6
+    elseif i == 6 && length(algs) >= 6
         if !isdefined(cache, :cache6)
             cache.cache6 = alg_cache(algs[6], args...)
         end

@@ -1566,13 +1566,9 @@ for accessor in (
 end
 
 function setup_controller_cache(alg::CompositeAlgorithm, caches::DefaultCache, controller::CompositeController, ::Type{E}, disco_probs) where {E}
-    sub = (
-        setup_controller_cache(alg.algs[1], caches, controller.controllers[1], E, disco_probs),
-        setup_controller_cache(alg.algs[2], caches, controller.controllers[2], E, disco_probs),
-        setup_controller_cache(alg.algs[3], caches, controller.controllers[3], E, disco_probs),
-        setup_controller_cache(alg.algs[4], caches, controller.controllers[4], E, disco_probs),
-        setup_controller_cache(alg.algs[5], caches, controller.controllers[5], E, disco_probs),
-        setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs),
+    sub = map(
+        (a, c) -> setup_controller_cache(a, caches, c, E, disco_probs),
+        alg.algs, controller.controllers
     )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
 end

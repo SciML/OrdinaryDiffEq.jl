@@ -4,27 +4,25 @@ EnumX.@enumx DefaultSolverChoice begin
     Rosenbrock23 = 3
     Rodas5P = 4
     FBDF = 5
-    KrylovFBDF = 6
 end
 
 const NUM_NONSTIFF = 2
-const NUM_STIFF = 4
+const NUM_STIFF = 3
 const LOW_TOL = 1.0e-6
 const MED_TOL = 1.0e-2
 const EXTREME_TOL = 1.0e-9
 const SMALLSIZE = 50
-const MEDIUMSIZE = 500
 const STABILITY_SIZES = (alg_stability_size(Tsit5()), alg_stability_size(Vern7()))
 const DEFAULTBETA2S = (
     beta2_default(Tsit5()), beta2_default(Vern7()), beta2_default(Rosenbrock23()),
-    beta2_default(Rodas5P()), beta2_default(FBDF()), beta2_default(FBDF()),
+    beta2_default(Rodas5P()), beta2_default(FBDF()),
 )
 const DEFAULTBETA1S = (
     beta1_default(Tsit5(), DEFAULTBETA2S[1]), beta1_default(Vern7(), DEFAULTBETA2S[2]),
     beta1_default(Rosenbrock23(), DEFAULTBETA2S[3]), beta1_default(
         Rodas5P(), DEFAULTBETA2S[4]
     ),
-    beta1_default(FBDF(), DEFAULTBETA2S[5]), beta1_default(FBDF(), DEFAULTBETA2S[6]),
+    beta1_default(FBDF(), DEFAULTBETA2S[5]),
 )
 
 callbacks_exists(integrator) = !isempty(integrator.opts.callbacks)
@@ -38,8 +36,9 @@ an explicit algorithm for an ODE problem.
 
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
-`Rosenbrock23`, `Rodas5P`, and `FBDF`, using Krylov-based `FBDF` for larger stiff
-systems.
+`Rosenbrock23`, `Rodas5P`, and `FBDF`. `FBDF` delegates linear solver selection
+to `LinearSolve.jl`'s default linear solver (using a matrix-free operator above
+500 states when no Jacobian prototype is supplied).
 
 # Keywords
 
@@ -64,16 +63,13 @@ sol = solve(prob, DefaultODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
 """
 function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
     nonstiff = (Tsit5(), Vern7(; lazy))
-    stiff = (
-        Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...),
-        FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
-    )
+    stiff = (Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...))
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
 function isdefaultalg(
         alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF},
         }
     )
     return true
@@ -153,9 +149,7 @@ function nonstiffchoice(reltol)
 end
 
 function stiffchoice(reltol, len, mass_matrix)
-    x = if len > MEDIUMSIZE
-        DefaultSolverChoice.KrylovFBDF
-    elseif len > SMALLSIZE
+    x = if len > SMALLSIZE
         DefaultSolverChoice.FBDF
     else
         if reltol < LOW_TOL || !_is_identity_massmatrix(mass_matrix)
@@ -214,7 +208,7 @@ end
 # hack for the default alg
 function is_mass_matrix_alg(
         alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
+            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF},
         }
     )
     return true
@@ -227,7 +221,9 @@ Construct the default ODE algorithm with the stiff branch selected first.
 
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
-branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` (`FBDF` delegates linear
+solver selection to `LinearSolve.jl`'s default linear solver, using a matrix-free
+operator above 500 states when no Jacobian prototype is supplied).
 
 # Keywords
 
@@ -253,11 +249,7 @@ sol = solve(prob, DefaultImplicitODEAlgorithm(); reltol = 1.0e-8, abstol = 1.0e-
 """
 function DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
     nonstiff = (Tsit5(), Vern7(; lazy))
-    stiff = (
-        Rosenbrock23(; kwargs...), Rodas5P(; kwargs...),
-        FBDF(; kwargs...),
-        FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
-    )
+    stiff = (Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...))
     return AutoAlgSwitch(
         nonstiff, stiff; stiffalgfirst = true, stifftol = stol, nonstifftol = ntol
     )

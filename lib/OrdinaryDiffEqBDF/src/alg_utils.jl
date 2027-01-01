@@ -51,6 +51,7 @@ alg_order(alg::DFBDF) = 1 #dummy value
 isfsal(alg::DImplicitEuler) = false
 
 has_stiff_interpolation(::Union{QNDF, FBDF, DFBDF}) = true
+supports_default_matrixfree(::FBDF) = true
 
 ############################################ NordsieckBDF / DNordsieckBDF
 alg_order(alg::NordsieckBDF) = 1  # dummy: the running order lives in the cache

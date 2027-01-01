@@ -167,6 +167,53 @@ function alg_cache(
 end
 
 function alg_cache(
+        alg::CompositeAlgorithm{CS, Tuple{A1, A2, A3, A4, A5}}, u,
+        rate_prototype, ::Type{uEltypeNoUnits}, ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits},
+        uprev, uprev2, f, t, dt, reltol, p, calck,
+        ::Val{V}, verbose
+    ) where {
+        CS, V, uEltypeNoUnits, uBottomEltypeNoUnits, tTypeNoUnits, A1, A2, A3, A4, A5,
+    }
+    args = (
+        u, rate_prototype, uEltypeNoUnits,
+        uBottomEltypeNoUnits, tTypeNoUnits, uprev, uprev2, f, t, dt,
+        reltol, p, calck, Val(V), verbose,
+    )
+    argT = map(Core.Typeof, args)
+    T1 = Base.promote_op(alg_cache, A1, argT...)
+    T2 = Base.promote_op(alg_cache, A2, argT...)
+    T3 = Base.promote_op(alg_cache, A3, argT...)
+    T4 = Base.promote_op(alg_cache, A4, argT...)
+    T5 = Base.promote_op(alg_cache, A5, argT...)
+    stored_args = (
+        u, rate_prototype, Val(uEltypeNoUnits),
+        Val(uBottomEltypeNoUnits), Val(tTypeNoUnits), uprev, uprev2, f, t, dt,
+        reltol, p, calck, Val(V), verbose,
+    )
+    cache = DefaultCache{T1, T2, T3, T4, T5, Nothing, typeof(alg.choice_function), typeof(u)}(
+        stored_args, alg.choice_function, 1, u
+    )
+    cache.cache6 = nothing
+    algs = alg.algs
+    if isbitstype(T1)
+        cache.cache1 = alg_cache(algs[1], args...)
+    end
+    if isbitstype(T2)
+        cache.cache2 = alg_cache(algs[2], args...)
+    end
+    if isbitstype(T3)
+        cache.cache3 = alg_cache(algs[3], args...)
+    end
+    if isbitstype(T4)
+        cache.cache4 = alg_cache(algs[4], args...)
+    end
+    if isbitstype(T5)
+        cache.cache5 = alg_cache(algs[5], args...)
+    end
+    return cache
+end
+
+function alg_cache(
         alg::CompositeAlgorithm{CS, Tuple{A1, A2, A3, A4, A5, A6}}, u,
         rate_prototype, ::Type{uEltypeNoUnits}, ::Type{uBottomEltypeNoUnits}, ::Type{tTypeNoUnits},
         uprev, uprev2, f, t, dt, reltol, p, calck,
