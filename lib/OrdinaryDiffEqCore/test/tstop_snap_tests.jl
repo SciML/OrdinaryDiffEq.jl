@@ -1,6 +1,6 @@
 using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, OrdinaryDiffEqRosenbrock, Test
 using OrdinaryDiffEqCore: committed_step, fix_dt_at_bounds!, modify_dt_for_tstops!,
-    _get_next_step_tstop, _get_tstop_target
+    _get_next_step_tstop, _get_tstop_target, _prepare_dt_at_bounds!
 using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
 
 @testset "tstop snap tolerance and committed_step (#4656)" begin
@@ -96,6 +96,16 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
             @test _get_next_step_tstop(i_snap)
             @test committed_step(i_snap) == _get_tstop_target(i_snap) - i_snap.t
             @test committed_step(i_snap) == dir * 2h
+
+            nearer = t0 + dir * h
+            add_tstop!(i_snap, nearer)
+            modify_dt_for_tstops!(i_snap)
+            @test _get_next_step_tstop(i_snap)
+            @test _get_tstop_target(i_snap) == nearer
+            step!(i_snap)
+            @test i_snap.t == nearer
+            @test i_snap.u[1] == 1.0 + dir * h
+            @test !_get_next_step_tstop(i_snap)
         end
 
         # Tstop inside the rounding tolerance but strictly outside dtmax must not snap.
@@ -156,11 +166,11 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
         for dir in (1, -1)
             prob = ODEProblem((u, p, t) -> (dir * -1.0e12) .* u, [1.0], (t0, t0 + dir * 10h))
             i = init(prob, Tsit5(); dt = dir * 2h, dtmax = 10h, abstol = 1.0e-8, reltol = 1.0e-8)
-            fix_dt_at_bounds!(i)
+            _prepare_dt_at_bounds!(i)
             @test abs(i.dt) == 2h
             # Simulate a rejection factor that shrinks 2h to 1.6h: must round down to 1h, not back to 2h.
             i.dt = dir * 1.6h
-            fix_dt_at_bounds!(i)
+            _prepare_dt_at_bounds!(i)
             @test abs(i.dt) == 1h
         end
     end
@@ -203,6 +213,43 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
                 @test sol.t[end] == tf
                 @test isapprox(sol.u[end][1], 1 + dir; atol = tol, rtol = tol)
             end
+        end
+    end
+    @testset "terminal derivative under a hard step cap" begin
+        for T in (Float32, Float64), adaptive in (true, false)
+            tf = one(T)
+            dtmax = T(0.1)
+            prob = ODEProblem((u, p, t) -> [one(T)], [one(T)], (zero(T), tf))
+            sol = solve(prob, Rodas5P(); dt = dtmax, dtmax, adaptive)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test sol.u[end][1] ≈ T(2) rtol = 16eps(T)
+            @test sol(tf, Val{1})[1] ≈ one(T) rtol = sqrt(eps(T))
+            @test maximum(diff(sol.t)) <= dtmax
+        end
+    end
+    @testset "representable steps at dtmin" begin
+        for t0 in (14400.0, 14400.0f0), dir in (1, -1)
+            h = eps(t0)
+            tf = t0 + dir * 1000h
+            dtmax = oftype(h, 1.25) * h
+            prob = ODEProblem((u, p, t) -> zero(u), oftype(t0, 7), (t0, tf))
+            i = init(prob, Tsit5(); dt = dir * dtmax, dtmin = h, dtmax)
+            step!(i)
+            @test i.stats.naccept == 1
+            @test i.t == t0 + dir * h
+            @test i.u == prob.u0
+
+            below_min = init(prob, Tsit5(); dt = dir * dtmax, dtmin = oftype(h, 1.1) * h, dtmax)
+            step!(below_min)
+            @test below_min.sol.retcode == ReturnCode.DtLessThanMin
+            @test below_min.stats.naccept == 0
+
+            sol = solve(prob, Tsit5(); dt = dir * dtmax, dtmin = h, dtmax)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t[end] == tf
+            @test all(==(dir * h), diff(sol.t))
+            @test sol.u[end] == prob.u0
         end
     end
     @testset "retry reaches the minimum-step policy" begin

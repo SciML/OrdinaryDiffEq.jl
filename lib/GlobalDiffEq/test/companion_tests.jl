@@ -1,4 +1,5 @@
 using GlobalDiffEq, OrdinaryDiffEqTsit5, LinearAlgebra
+using OrdinaryDiffEqRosenbrock: Rodas5P
 using Test
 import SciMLBase
 
@@ -8,6 +9,13 @@ const lv_tspan = (0.0, 10.0)
 
 const EQUATIONS = (DefectCorrection, ErrorTransport)
 const MODES = (InterpolatingMode, SimultaneousMode)
+
+@testset "Interpolating companion uses the last dense interval" begin
+    prob = ODEProblem((u, p, t) -> [1.0], [1.0], (0.0, 1.0))
+    sol = solve(prob, Rodas5P(); dt = 0.125, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test only(GlobalDiffEq._interp_deriv(sol, last(prob.tspan), true)) ≈ 1.0
+end
 
 @testset "Companion global error estimators" begin
     prob = ODEProblem(lv!, [1.0, 1.0], lv_tspan)

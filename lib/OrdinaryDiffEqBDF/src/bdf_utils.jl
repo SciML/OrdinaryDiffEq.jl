@@ -134,8 +134,8 @@ const γₖ = ntuple(k -> sum(Int64(1) // j for j in 1:k), 6)
 # genuine dt change restarts at first order (#4329). The final step is clipped to
 # land on tspan[2], so a 1-ulp perturbation of the end time changes dt by ~eps(t);
 # an exact `dt != dtprev` check mistakes that roundoff for a step-size change and
-# pays a full O(dt^2) first-order step (#4573). Tolerate differences within the
-# same 100*eps(t) window `modify_dt_for_tstops!` uses when clipping to a tstop.
+# pays a full O(dt^2) first-order step (#4573). Allow clock-scale roundoff when
+# comparing successive SBDF steps.
 @inline function _sbdf_dt_changed(dt, dtprev, t)
     dt == dtprev && return false
     if t isa AbstractFloat && isfinite(t)
