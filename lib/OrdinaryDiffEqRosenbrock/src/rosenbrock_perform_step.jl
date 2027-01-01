@@ -518,11 +518,7 @@ end
 
 @inline @muladd function _rodas5pr_residual_error(defect, midpoint, abstol, reltol)
     residual = norm(defect)
-    bound = if abstol isa Number && reltol isa Number
-        abstol + reltol * norm(midpoint)
-    else
-        norm(abstol .+ reltol .* abs.(midpoint))
-    end
+    bound = norm(abstol .+ reltol .* abs.(midpoint))
     # A zero residual satisfies the bound even when the tolerance is exactly zero.
     if iszero(bound) && iszero(residual)
         bound = oneunit(bound)

@@ -402,6 +402,26 @@ end
     end
 end
 
+@testset "Rodas5Pr applies scalar abstol to each component" begin
+    decay(u, p, t) = -p * u
+    decay!(du, u, p, t) = (du .= -p .* u)
+    jac!(J, u, p, t) = (fill!(J, 0); foreach(i -> J[i, i] = -p, axes(J, 1)))
+    for f in (decay, ODEFunction(decay!; jac = jac!))
+        u0 = Float32[1, 2]
+        prob = ODEProblem(f, u0, (0.0f0, 1.0f0), 1.5f0)
+        sols = map((1.0f-5, fill(1.0f-5, 2))) do abstol
+            solve(prob, Rodas5Pr(); abstol, reltol = 1.0f-6, dt = 0.125f0, calck = true)
+        end
+        for sol in sols
+            @test SciMLBase.successful_retcode(sol)
+            @test last(sol.t) == 1.0f0
+            @test sol.u[end] ≈ u0 .* exp(-1.5f0) atol = 1.0f-5
+        end
+        @test sols[1].stats.naccept == sols[2].stats.naccept
+        @test sols[1].stats.nreject == sols[2].stats.nreject
+    end
+end
+
 @testset "ADTypes" begin
     for T in [
             Rosenbrock23,
