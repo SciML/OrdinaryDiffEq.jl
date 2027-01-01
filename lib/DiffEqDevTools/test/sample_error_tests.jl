@@ -51,6 +51,29 @@ se_vec = get_sample_errors(vector_prob, setup, numruns = Ns, solution_runs = 200
     @test isempty(DiffEqDevTools._sample_rngs(RNG(Random.Xoshiro(100)), 0))
 end
 
+@testset "Sample errors with representation-changing RNG copies" begin
+    prob, rng_setup = additive_em_fixture()
+    serial, threaded = map((:none, :threads)) do parallel_type
+        get_sample_errors(
+            prob, rng_setup; numruns = 4, solution_runs = 4,
+            parallel_type, rng = LazyXoshiro(UInt64(100), nothing)
+        )
+    end
+    @test isfinite(serial) && serial > 0
+    @test serial == threaded
+end
+
+@testset "Homogeneous sample RNG streams" begin
+    streams = DiffEqDevTools._sample_rngs(ObservedRNG(Random.Xoshiro(100)), 4)
+    @test streams isa Vector{Xoshiro}
+    @test length(streams) == 4
+
+    lazy_streams = DiffEqDevTools._sample_rngs(LazyXoshiro(UInt64(100), nothing), 4)
+    @test LazyXoshiro <: eltype(lazy_streams)
+    @test Xoshiro <: eltype(lazy_streams)
+    @test length(lazy_streams) == 4
+end
+
 @testset "Sample count containers" begin
     counts = [2, 4]
     expected = get_sample_errors(scalar_prob, setup; numruns = counts, solution_runs = 8, rng = StableRNG(101))

@@ -39,6 +39,20 @@ end
     @test serial == threaded
 end
 
+@testset "Work precision with representation-changing RNG copies" begin
+    em_prob, em_setup = additive_em_fixture()
+    serial, threaded = map((:none, :threads)) do parallel_type
+        wp = WorkPrecisionSet(
+            em_prob, [1.0e-2], [1.0e-2], [em_setup];
+            numruns = 1, numruns_error = 4, parallel_type,
+            rng = LazyXoshiro(UInt64(100), nothing)
+        )
+        only(only(wp.wps).errors.final)
+    end
+    @test 0 <= serial <= 8eps(Float64)
+    @test serial == threaded
+end
+
 reltols = 1.0 ./ 10.0 .^ (1:4)
 abstols = reltols #[0.0 for i in eachindex(reltols)]
 setups = [

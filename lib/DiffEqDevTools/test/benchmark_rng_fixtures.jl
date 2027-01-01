@@ -16,6 +16,29 @@ end
 Base.copy(rng::GaussianOnlyRNG) = GaussianOnlyRNG(copy(rng.rng))
 Random.randn(rng::GaussianOnlyRNG, ::Type{Float64}) = randn(rng.rng, Float64)
 
+mutable struct LazyXoshiro <: AbstractRNG
+    seed::UInt64
+    engine::Union{Nothing, Xoshiro}
+end
+
+function lazy_engine!(rng::LazyXoshiro)
+    if rng.engine === nothing
+        rng.engine = Xoshiro(rng.seed)
+    end
+    return rng.engine
+end
+
+Base.copy(rng::LazyXoshiro) =
+    rng.engine === nothing ? LazyXoshiro(rng.seed, nothing) : copy(rng.engine)
+Random.rand(rng::LazyXoshiro, ::Type{UInt64}) = rand(lazy_engine!(rng), UInt64)
+Random.randn(rng::LazyXoshiro, ::Type{Float64}) = randn(lazy_engine!(rng), Float64)
+
+function Random.seed!(rng::LazyXoshiro, seed::UInt64)
+    rng.seed = seed
+    rng.engine = nothing
+    return rng
+end
+
 function additive_em_fixture()
     f = SDEFunction(
         (u, p, t) -> 1.0, (u, p, t) -> 0.5;
