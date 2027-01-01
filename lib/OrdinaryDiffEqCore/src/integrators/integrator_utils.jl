@@ -351,19 +351,22 @@ function SciMLBase.check_error(integrator::ODEIntegrator)
     (; t, dt, opts) = integrator
     if opts.adaptive && !opts.force_dtmin && integrator.iter <= opts.maxiters &&
             t isa AbstractFloat && dt isa AbstractFloat &&
-            abs(opts.dtmin) <= abs(dt) <= abs(opts.dtmax) && t + dt != t
-        if step_accepted && abs(dt) == abs(opts.dtmin)
-            if opts.unstable_check(dt, integrator.u, integrator.p, t)
-                SciMLBase.report_integrator_failure(integrator, Val(:instability))
-                return ReturnCode.Unstable
+            (abs(dt) == abs(opts.dtmin) || (!step_accepted && abs(dt) <= eps(t)))
+        elapsed = abs(step_end_time(integrator, t + dt) - t)
+        if !iszero(elapsed) && abs(opts.dtmin) <= elapsed <= abs(opts.dtmax) &&
+                abs(opts.dtmin) <= abs(dt) <= abs(opts.dtmax)
+            if step_accepted
+                if opts.unstable_check(dt, integrator.u, integrator.p, t)
+                    SciMLBase.report_integrator_failure(integrator, Val(:instability))
+                    return ReturnCode.Unstable
+                end
+                return ReturnCode.Success
             end
-            return ReturnCode.Success
-        end
-        # accept_step is still false before the first numerical attempt.
-        if integrator.iter <= 1 && !integrator.singular_stepfail && !step_accepted &&
-                integrator.stats.naccept == 0 && integrator.stats.nreject == 0 &&
-                (abs(dt) == abs(opts.dtmin) || abs(dt) <= abs(eps(t)))
-            return ReturnCode.Success
+            # accept_step is still false before the first numerical attempt.
+            if integrator.iter <= 1 && !integrator.singular_stepfail &&
+                    integrator.stats.naccept == 0 && integrator.stats.nreject == 0
+                return ReturnCode.Success
+            end
         end
     end
     code = invoke(SciMLBase.check_error, Tuple{SciMLBase.DEIntegrator}, integrator)
@@ -435,12 +438,14 @@ function _resume_dt_after_tstop(accepted_dt, dt_before_tstop, dtnew)
     return abs(resumed) > abs(dtnew) ? oftype(dtnew, resumed) : dtnew
 end
 
+_step_roundoff(dt) = 16 * eps(abs(dt))
+
 function _can_snap_to_tstop(t, tstop, nominal_dt, distance, adaptive)
     (t isa AbstractFloat && isfinite(t) && isfinite(tstop)) || return false
     gap = distance - nominal_dt
     clock_tick = eps(max(abs(t), abs(tstop)))
     if adaptive
-        return gap <= 16 * min(clock_tick, eps(nominal_dt))
+        return gap <= min(16 * clock_tick, _step_roundoff(nominal_dt))
     end
     # Accumulated fixed-grid drift can span many ticks. A stop must still be
     # closer to the end of this grid step than to the end of the next one.
@@ -504,7 +509,10 @@ function _align_non_snapping_dt(integrator, dt, tdir_tstop, dtmax_abs)
                     (integrator isa ODEIntegrator && iszero(elapsed)) ||
                     (
                     integrator.opts.adaptive && integrator isa ODEIntegrator &&
-                        isnothing(integrator.W) && abs(elapsed - dt) > 4 * eps(abs(dt))
+                        (
+                        abs(elapsed) < abs(integrator.opts.dtmin) ||
+                            (isnothing(integrator.W) && abs(elapsed - dt) > _step_roundoff(dt))
+                    )
                 )
             )
             return _clock_aligned_dt(
@@ -1702,7 +1710,7 @@ function _align_bounded_dt(integrator::ODEIntegrator, dt)
     # Keep the controller's proposal when it differs from the elapsed time by roundoff.
     if integrator.opts.adaptive && t isa AbstractFloat && dt isa AbstractFloat &&
             (_retrying_step(integrator) || abs(dt) < abs(integrator.dtcache)) &&
-            abs((t + dt) - t - dt) > 4 * eps(abs(dt))
+            abs((t + dt) - t - dt) > _step_roundoff(dt)
         return _clock_aligned_dt(
             integrator.t, integrator.tdir, dt, timedepentdtmin(integrator),
             abs(integrator.opts.dtmax); allow_round_up = false
