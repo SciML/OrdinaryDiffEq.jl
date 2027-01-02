@@ -159,6 +159,9 @@ DiffEqBase.BrownFullBasicInit
 DiffEqBase.ShampineCollocationInit
 ```
 
+When `ShampineCollocationInit` uses implicit ForwardDiff differentiation with
+respect to scalar or array parameters, it holds the supplied initial state constant.
+
 ## Sensitivity passthrough
 
 ```@docs
