@@ -377,6 +377,10 @@ function _lift_primal_rate(::Type{T}, f₀::AbstractArray) where {T <: AbstractA
 end
 _lift_primal_rate(::Type, f₀) = f₀
 
+# Reduce the Wiener driver axis before combining diffusion with a vector drift.
+_initdt_diffusion(g, f) = g
+_initdt_diffusion(g::AbstractMatrix, f::AbstractVector) = vec(sqrt.(sum(abs2, g; dims = 2)))
+
 @muladd function _ode_initdt_oop(
         u0, t, tdir, dtmax, abstol, reltol, internalnorm,
         prob, g, order, integrator
@@ -418,7 +422,11 @@ _lift_primal_rate(::Type, f₀) = f₀
     end
 
     if !(f₀ isa inferredtype)
-        throw(TypeNotConstantError(inferredtype, typeof(f₀)))
+        # An SDE can return a static drift vector for a dynamic state vector.
+        compatible_sde_drift = prob isa SciMLBase.AbstractSDEProblem &&
+            f₀ isa AbstractVector && inferredtype <: AbstractVector &&
+            eltype(f₀) === eltype(inferredtype) && axes(f₀) == axes(u0)
+        compatible_sde_drift || throw(TypeNotConstantError(inferredtype, typeof(f₀)))
     end
 
     # d₁: fold in diffusion terms when g !== nothing
@@ -433,8 +441,9 @@ _lift_primal_rate(::Type, f₀) = f₀
             )
             return tdir * dtmin
         end
+        g_sized = _initdt_diffusion(g₀, f₀)
         d₁ = internalnorm(
-            max.(internalnorm.(f₀ .+ g₀, t), internalnorm.(f₀ .- g₀, t)) ./ sk, t
+            max.(internalnorm.(f₀ .+ g_sized, t), internalnorm.(f₀ .- g_sized, t)) ./ sk, t
         )
     else
         d₁ = internalnorm(f₀ ./ sk .* oneunit_tType, t)
@@ -469,7 +478,9 @@ _lift_primal_rate(::Type, f₀) = f₀
     # d₂: fold in diffusion terms when g !== nothing
     if g !== nothing
         g₁ = 3g(u₁, p, t + dt₀_tdir)
-        ΔgMax = max.(internalnorm.(g₀ .- g₁, t), internalnorm.(g₀ .+ g₁, t))
+        gdiff = _initdt_diffusion(g₀ .- g₁, f₀)
+        gsum = _initdt_diffusion(g₀ .+ g₁, f₀)
+        ΔgMax = max.(internalnorm.(gdiff, t), internalnorm.(gsum, t))
         d₂ = internalnorm(
             max.(internalnorm.(f₁ .- f₀ .+ ΔgMax, t), internalnorm.(f₁ .- f₀ .- ΔgMax, t)) ./ sk,
             t

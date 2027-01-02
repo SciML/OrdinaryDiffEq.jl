@@ -1,4 +1,5 @@
 using StochasticDiffEq, DiffEqDevTools, Test, LinearAlgebra, Random
+using SciMLBase: successful_retcode
 
 Random.seed!(100)
 const σ_const = 0.87
@@ -162,7 +163,7 @@ oop_sol = solve(oop_prob, EM(); dt)
 oop_sol = solve(oop_prob, SOSRA())
 sol = solve(oop_prob, dt = 1 / 2^(3), EM())
 sol = solve(oop_prob, dt = 1 / 2^(3), ISSEM())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEM())
+@test successful_retcode(solve(oop_prob, dt = 1 / 2^(3), ImplicitEM()))
 sol = solve(oop_prob, dt = 1 / 2^(3), EulerHeun())
-@test_broken sol = solve(oop_prob, dt = 1 / 2^(3), ImplicitEulerHeun())
+@test successful_retcode(solve(oop_prob, dt = 1 / 2^(3), ImplicitEulerHeun()))
 sol = solve(oop_prob, dt = 1 / 2^(3), ISSEulerHeun())
