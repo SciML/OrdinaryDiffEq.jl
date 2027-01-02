@@ -35,3 +35,10 @@ versions = ["lts"]
 versions = ["1"]
 runner = ["self-hosted", "Linux", "X64", "gpu"]
 timeout = 120
+
+[Trim]
+# Julia 1.14 prereleases report unresolved calls in Base's task-error display path.
+# Restore the pre lane when that is fixed.
+versions = ["1.12"]
+os = ["ubuntu-latest"]
+timeout = 30

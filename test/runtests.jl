@@ -9,13 +9,23 @@ const GROUP = current_group()
 const LIB_DIR = joinpath(dirname(@__DIR__), "lib")
 
 # Folder-based v1.2 layout: each functional group's test files live in its own
-# `test/<GroupKey>/` folder (matching the test_groups.toml key casing). The group
+# `test/<GroupKey>/` folder (matching the test_groups.toml key casing, except
+# the explicitly registered Trim group in `test/trim/`). The group
 # bodies below `@safetestset include` the files from those folders, reproducing the
 # corresponding `if GROUP == ...` branch of the previous hand-written runtests.jl
 # verbatim (same files, same order, same @safetestset isolation, same version /
 # is_APPVEYOR guards). They are passed to `run_tests` as 0-arg thunks so the version
 # gates survive (folder-discovery mode cannot express them) and so the `@safetestset`
 # macros resolve against the `using SafeTestsets` in this module's scope.
+
+function trim_group()
+    if !is_APPVEYOR && VERSION >= v"1.12.0"
+        # Solver packages are loaded only in their generated compilation projects.
+        activate_group_env(joinpath(@__DIR__, "trim"); develop = false, develop_sources = false)
+        @time @safetestset "Trim Tests" include("trim/trim_tests.jl")
+    end
+    return
+end
 
 function interface_i()
     # Skip on Julia LTS (oneunit(Type{Any}) not defined) and pre-release (stalls)
@@ -339,6 +349,7 @@ end
                 "AD_III" => ad_iii,
                 "ODEInterfaceRegression" => odeinterface_group,
                 "GPU" => gpu_group,
+                "Trim" => trim_group,
             ),
             # QA runs in the root test environment (no per-group Project.toml);
             # its body is the ExplicitImports testset, not the standard
