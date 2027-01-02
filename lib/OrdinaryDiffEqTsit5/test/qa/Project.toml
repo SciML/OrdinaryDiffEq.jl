@@ -13,11 +13,11 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 OrdinaryDiffEqCore = {path = "../../../OrdinaryDiffEqCore"}
 
 [compat]
-AllocCheck = "0.2"
-Aqua = "0.8.11"
-JET = "0.9, 0.11, 0.12"
-OrdinaryDiffEqCore = "4"
-OrdinaryDiffEqTsit5 = "2"
-SciMLBase = "3"
+AllocCheck = "0.2.7"
+Aqua = "0.8.17"
+JET = "0.9.18, 0.11.6, 0.12"
+OrdinaryDiffEqCore = "4.6"
+OrdinaryDiffEqTsit5 = "2.1"
+SciMLBase = "3.31"
 SciMLTesting = "2.8"
 julia = "1.10"

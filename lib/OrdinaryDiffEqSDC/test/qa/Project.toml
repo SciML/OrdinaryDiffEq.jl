@@ -12,10 +12,10 @@ path = "../../../OrdinaryDiffEqCore"
 
 
 [compat]
-Aqua = "0.8.11"
-JET = "0.9, 0.11, 0.12"
-OrdinaryDiffEqCore = "4"
+Aqua = "0.8.17"
+JET = "0.9.18, 0.11.6, 0.12"
+OrdinaryDiffEqCore = "4.6"
 OrdinaryDiffEqSDC = "1"
-SciMLBase = "3"
+SciMLBase = "3.31"
 SciMLTesting = "2.1"
 julia = "1.10"

@@ -10,9 +10,9 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 path = "../../../OrdinaryDiffEqCore"
 
 [compat]
-Aqua = "0.8.11"
-ImplicitDiscreteSolve = "2"
-JET = "0.9, 0.11, 0.12"
-OrdinaryDiffEqCore = "4"
+Aqua = "0.8.17"
+ImplicitDiscreteSolve = "2.1.3"
+JET = "0.9.18, 0.11.6, 0.12"
+OrdinaryDiffEqCore = "4.6"
 SciMLTesting = "2.8"
 julia = "1.10"
