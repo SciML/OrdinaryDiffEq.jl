@@ -4,14 +4,14 @@ using SDEProblemLibrary: prob_sde_linear
 Random.seed!(100)
 prob = prob_sde_linear
 
-integrator = init(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])
+integrator = init(prob, EM(), dt = 1 // 2^4, tstops = [0.33])
 
 # SciMLBase v3: `tuples(integrator)` removed; iterate integrator directly.
 for integ in integrator
     @show integ.u, integ.t
 end
 
-sol = solve(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])
+sol = solve(prob, EM(), dt = 1 // 2^4, tstops = [0.33])
 
 @test 0.33 ∈ sol.t
 

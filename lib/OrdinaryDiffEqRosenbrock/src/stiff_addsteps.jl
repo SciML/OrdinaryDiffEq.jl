@@ -35,7 +35,7 @@ function _ode_addsteps!(
             end
         end
         f₀ = f(uprev, p, t)
-        k₁ = _restructure_state(uprev, W \ _vec((f₀ + dtγ * dT))) * neginvdtγ
+        k₁ = _restructure_state(uprev, W \ _vec(f₀ + dtγ * dT)) * neginvdtγ
         tmp = @.. uprev + dto2 * k₁
         f₁ = f(tmp, p, t + dto2)
         if mass_matrix === I

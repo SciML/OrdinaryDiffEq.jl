@@ -40,7 +40,7 @@ end
     dtmax_tdir = tdir * dtmax
 
     dtmin = nextfloat(max(integrator.opts.dtmin, convert(_tType, oneunit_tType * eps(SciMLBase.value(t)))))
-    smalldt = max(dtmin, convert(_tType, oneunit_tType * 1 // 10^(6)))
+    smalldt = max(dtmin, convert(_tType, oneunit_tType * 1 // 10^6))
 
     if integrator.isdae
         result_dt = tdir * max(smalldt, dtmin)
@@ -128,7 +128,7 @@ end
 
     #=
     Try/catch around the linear solving. This will catch singular matrices defined
-    by DAEs and thus we use the _tType(1//10^(6)) default from Hairer. Note that
+    by DAEs and thus we use the _tType(1//10^6) default from Hairer. Note that
     this will not always catch singular matrices, an example from Andreas:
 
     julia> A = fill(rand(), 2, 2)
@@ -151,7 +151,7 @@ end
     large like shown there, but that later gets caught in the quick estimates
     below which then makes it spit out the default
 
-    dt₀ = _tType(1//10^(6))
+    dt₀ = _tType(1//10^6)
 
     so that is a a cheaper way to get to the same place than an svdfact and
     still works for matrix-free definitions of the mass matrix.
@@ -213,8 +213,8 @@ end
     end
 
     dt₀ = ifelse(
-        (d₀ < 1 // 10^(5)) |
-            (d₁ < 1 // 10^(5)), smalldt,
+        (d₀ < 1 // 10^5) |
+            (d₁ < 1 // 10^5), smalldt,
         convert(
             _tType,
             oneunit_tType * SciMLBase.value(
@@ -223,7 +223,7 @@ end
             )
         )
     )
-    # if d₀ < 1//10^(5) || d₁ < 1//10^(5)
+    # if d₀ < 1//10^5 || d₁ < 1//10^5
     #   dt₀ = smalldt
     # else
     #   dt₀ = convert(_tType,oneunit_tType*(d₀/d₁)/100)
@@ -289,8 +289,8 @@ end
     # Hairer has d₂ = sqrt(sum(abs2,tmp))/dt₀, note the lack of norm correction
 
     max_d₁d₂ = max(d₁, d₂)
-    if max_d₁d₂ <= 1 // Int64(10)^(15)
-        dt₁ = max(convert(_tType, oneunit_tType * 1 // 10^(6)), dt₀ * 1 // 10^(3))
+    if max_d₁d₂ <= 1 // Int64(10)^15
+        dt₁ = max(convert(_tType, oneunit_tType * 1 // 10^6), dt₀ * 1 // 10^3)
     else
         dt₁ = convert(
             _tType,
@@ -388,7 +388,7 @@ _lift_primal_rate(::Type, f₀) = f₀
     dtmax_tdir = tdir * dtmax
 
     dtmin = nextfloat(max(integrator.opts.dtmin, convert(_tType, oneunit_tType * eps(SciMLBase.value(t)))))
-    smalldt = max(dtmin, convert(_tType, oneunit_tType * 1 // 10^(6)))
+    smalldt = max(dtmin, convert(_tType, oneunit_tType * 1 // 10^6))
 
     if integrator.isdae
         return tdir * max(smalldt, dtmin)
@@ -449,7 +449,7 @@ _lift_primal_rate(::Type, f₀) = f₀
         return tdir * dtmin
     end
 
-    if d₀ < 1 // 10^(5) || d₁ < 1 // 10^(5)
+    if d₀ < 1 // 10^5 || d₁ < 1 // 10^5
         dt₀ = smalldt
     else
         dt₀ = convert(_tType, oneunit_tType * SciMLBase.value((d₀ / d₁) / 100))
@@ -479,8 +479,8 @@ _lift_primal_rate(::Type, f₀) = f₀
     end
 
     max_d₁d₂ = max(d₁, d₂)
-    if max_d₁d₂ <= 1 // Int64(10)^(15)
-        dt₁ = max(smalldt, dt₀ * 1 // 10^(3))
+    if max_d₁d₂ <= 1 // Int64(10)^15
+        dt₁ = max(smalldt, dt₀ * 1 // 10^3)
     else
         dt₁ = _tType(
             oneunit_tType *
@@ -519,7 +519,7 @@ end
     init_dt = isfinite(init_dt) ? init_dt : oneunit(_tType)
     # Must include tdir so reversed tspans get a negative initial dt
     # (DifferentialEquations.jl #908).
-    return convert(_tType, tdir * init_dt * 1 // 10^(6))
+    return convert(_tType, tdir * init_dt * 1 // 10^6)
 end
 
 # RODE/SDE iip entry: folds noise terms into the Hairer-Wanner estimate

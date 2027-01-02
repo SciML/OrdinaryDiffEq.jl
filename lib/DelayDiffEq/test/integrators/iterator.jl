@@ -9,13 +9,13 @@ const prob = prob_dde_constant_1delay_scalar
     # compute the solution of the DDE
     sol = solve(
         prob, MethodOfSteps(BS3());
-        dt = 1 // 2^(4), tstops = [1.5], saveat = 0.01, save_everystep = true
+        dt = 1 // 2^4, tstops = [1.5], saveat = 0.01, save_everystep = true
     )
 
     # initialize integrator
     integrator = init(
         prob, MethodOfSteps(BS3());
-        dt = 1 // 2^(4), tstops = [1.5], saveat = 0.01, save_everystep = true
+        dt = 1 // 2^4, tstops = [1.5], saveat = 0.01, save_everystep = true
     )
 
     # perform one step
@@ -47,7 +47,7 @@ end
     # move to grid point in one step
     integrator1 = init(
         prob, MethodOfSteps(Tsit5());
-        dt = 1 // 2^(4), tstops = [0.5], advance_to_tstop = true
+        dt = 1 // 2^4, tstops = [0.5], advance_to_tstop = true
     )
     for integ in integrator1
         @test 0.5 ≤ integ.t ≤ 10
@@ -56,7 +56,7 @@ end
     # move to grid point in one step and stop there
     integrator2 = init(
         prob, MethodOfSteps(Tsit5());
-        dt = 1 // 2^(4), tstops = [0.5], advance_to_tstop = true,
+        dt = 1 // 2^4, tstops = [0.5], advance_to_tstop = true,
         stop_at_next_tstop = true
     )
     for integ in integrator2
@@ -65,14 +65,14 @@ end
     integrator2([10; 20])
 
     # step and show intervals
-    integrator3 = init(prob, MethodOfSteps(Tsit5()); dt = 1 // 2^(4), tstops = [0.5])
+    integrator3 = init(prob, MethodOfSteps(Tsit5()); dt = 1 // 2^4, tstops = [0.5])
     for integ in integrator3
         @show integ.tprev, integ.t
     end
     integrator3([10; 20])
 
     # iterator for chosen time points
-    integrator4 = init(prob, MethodOfSteps(Tsit5()); dt = 1 // 2^(4))
+    integrator4 = init(prob, MethodOfSteps(Tsit5()); dt = 1 // 2^4)
     ts = 1:10
     us = Float64[]
     for t in ts
@@ -88,7 +88,7 @@ end
 end
 
 @testset "iter" begin
-    integrator = init(prob, MethodOfSteps(RK4()); dt = 1 // 2^(9), adaptive = false)
+    integrator = init(prob, MethodOfSteps(RK4()); dt = 1 // 2^9, adaptive = false)
     for i in Base.Iterators.take(integrator, 12)
     end
     @test integrator.iter == 12

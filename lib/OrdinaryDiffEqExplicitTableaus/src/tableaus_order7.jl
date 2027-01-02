@@ -898,7 +898,7 @@ function CooperVerner8(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 4.142567934840205))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 4.142567934840205)
 end
 
 """
@@ -990,7 +990,7 @@ function CooperVerner82(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_tim
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 3.715376401690181))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 3.715376401690181)
 end
 
 """
@@ -1084,7 +1084,7 @@ function Curtis8(::Type{T} = Float64, ::Type{T_time} = T) where {T, T_time}
     A = map(T, A)
     α = map(T, α)
     c = map(T_time, c)
-    return (DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 5.6599472616274795))
+    return DiffEqBase.ExplicitRKTableau(A, c, α, 8, stability_size = 5.6599472616274795)
 end
 
 """

@@ -68,10 +68,10 @@ function dtnew_modification(integrator, alg::SERK2, dtnew)
     )
 end
 function dtnew_modification(integrator, alg::ESERK4, dtnew)
-    return _cap(dtnew, typeof(dtnew)((0.98 * 4000 * 4000 / integrator.eigen_est)))
+    return _cap(dtnew, typeof(dtnew)(0.98 * 4000 * 4000 / integrator.eigen_est))
 end
 function dtnew_modification(integrator, alg::ESERK5, dtnew)
-    return _cap(dtnew, typeof(dtnew)((0.98 * 2000 * 2000 / integrator.eigen_est)))
+    return _cap(dtnew, typeof(dtnew)(0.98 * 2000 * 2000 / integrator.eigen_est))
 end
 function dtnew_modification(integrator, alg::RKMC2, dtnew)
     s = min(alg.max_stages, 1000)
