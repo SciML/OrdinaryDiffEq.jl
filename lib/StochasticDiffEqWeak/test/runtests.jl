@@ -8,6 +8,10 @@ function activate_qa_env()
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
+    @time @safetestset "RI5 adaptive matrix noise" begin
+        include("adaptive/ri5_multichannel.jl")
+    end
+
     @time @safetestset "Module loads and constructors" begin
         using StochasticDiffEqWeak
         using Test
