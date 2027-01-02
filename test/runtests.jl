@@ -205,6 +205,7 @@ end
 function ad_iii()
     is_APPVEYOR && return
     activate_ad_env()
+    @time @safetestset "Mooncake Sparse Jacobian Tests" include("AD/mooncake_sparse_jacobian_tests.jl")
     return @time @safetestset "Mooncake HVP Tests" include("AD/mooncake_hvp_tests.jl")
 end
 
