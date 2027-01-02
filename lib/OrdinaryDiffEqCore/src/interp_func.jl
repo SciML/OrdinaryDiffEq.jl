@@ -104,6 +104,42 @@ function InterpolationData(id::InterpolationData, f)
     )
 end
 
+function _composite_uses_lazy_interpolation(alg::CompositeAlgorithm, interp::InterpolationData)
+    (!interp.dense || isempty(interp.ks)) && return false
+    choices = interp.alg_choice
+    choices === nothing && return SciMLBase.has_lazy_interpolation(alg)
+    isempty(choices) && return false
+    ts = interp.ts
+    start = if length(ts) >= 2 && length(choices) == length(ts) &&
+            ts[firstindex(ts)] != ts[firstindex(ts) + 1]
+        firstindex(choices) + 1
+    else
+        firstindex(choices)
+    end
+    for idx in start:lastindex(choices)
+        SciMLBase.has_lazy_interpolation(alg.algs[choices[idx]]) && return true
+    end
+    return false
+end
+
+_composite_uses_lazy_interpolation(alg::CompositeAlgorithm, interp) = SciMLBase.has_lazy_interpolation(alg)
+
+function SciMLBase.strip_solution(
+        sol::SciMLBase.ODESolution{T, N, U, U2, D, TT, RT, DT, P, A, I, S, AC, R, O, V, GE, RC};
+        strip_alg = false,
+    ) where {T, N, U, U2, D, TT, RT, DT, P, I, S, R, O, V, GE, RC, A <: CompositeAlgorithm, AC <: Union{Nothing, Vector{Int}}}
+    if sol.alg !== nothing && _composite_uses_lazy_interpolation(sol.alg, sol.interp)
+        throw(SciMLBase.LazyInterpolationException(nameof(typeof(sol.alg))))
+    end
+    interp = SciMLBase.strip_interpolation(sol.interp)
+    @reset sol.interp = interp
+    @reset sol.prob = (; p = nothing)
+    if strip_alg
+        @reset sol.alg = nothing
+    end
+    return sol
+end
+
 # strip interpolation of function information
 function SciMLBase.strip_interpolation(id::InterpolationData)
     cache = strip_cache(id.cache)
