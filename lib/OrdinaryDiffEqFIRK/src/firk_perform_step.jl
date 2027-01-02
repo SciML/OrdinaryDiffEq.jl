@@ -40,6 +40,35 @@
         overflows(c) = !isfinite(convert(scale_type, constvalue(c) / dt_val))
         return _firk_retry_scale_overflows(dt_val, γ) || any(overflows, α) || any(overflows, β)
     end
+
+    function _firk_retry_matrix_overflows(W::Matrix{T}, J, mass_matrix, scale) where {T}
+        T <: Union{AbstractFloat, Complex{<:AbstractFloat}} || return false
+        # Match the dense firk_W! update without writing into the factorization buffers.
+        return any(CartesianIndices(J)) do I
+            m = mass_matrix[Tuple(I)...]
+            j = J[I]
+            isfinite(m) && isfinite(j) && !isfinite(convert(T, muladd(scale, m, j)))
+        end
+    end
+
+    _firk_retry_matrix_overflows(W, J, mass_matrix, scale) = false
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(dt, cache::AdaptiveRadauCache, f)
+        OrdinaryDiffEqCore._singular_retry_overflows(dt, cache) && return true
+        (; W1, W2, J) = cache
+        W1 isa Matrix || return false
+        (; γ, α, β) = cache.tabs[cache.index]
+        mass_matrix = f.mass_matrix
+        if _firk_retry_matrix_overflows(W1, J, mass_matrix, -constvalue(γ) / dt)
+            return true
+        end
+        scale_type = typeof(constvalue(zero(eltype(cache.αdt))))
+        return any(eachindex(α, β)) do i
+            real_scale = convert(scale_type, constvalue(α[i]) / dt)
+            imag_scale = convert(scale_type, constvalue(β[i]) / dt)
+            _firk_retry_matrix_overflows(W2[i], J, mass_matrix, -complex(real_scale, imag_scale))
+        end
+    end
 end
 
 # Matches the Newton solve, which does not treat a `Default` retcode as a failure.
