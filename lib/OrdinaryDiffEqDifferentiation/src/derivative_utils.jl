@@ -988,7 +988,7 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
 
     # handle Wfact
     if SciMLBase.has_Wfact_t(f)
-        f.Wfact_t(W, u, p, dtgamma, t)
+        f.Wfact_t(W, uprev, p, dtgamma, t)
         isnewton(nlsolver) && set_W_γdt!(nlsolver, dtgamma)
         is_compos && (
             integrator.eigen_est = constvalue(opnorm(LowerTriangular(W), Inf)) +
