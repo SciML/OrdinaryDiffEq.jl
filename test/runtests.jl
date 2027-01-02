@@ -18,9 +18,8 @@ const LIB_DIR = joinpath(dirname(@__DIR__), "lib")
 # macros resolve against the `using SafeTestsets` in this module's scope.
 
 function interface_i()
-    # Skip on Julia LTS (oneunit(Type{Any}) not defined) and pre-release (stalls)
-    # See: https://github.com/SciML/OrdinaryDiffEq.jl/issues/2979
-    if VERSION >= v"1.11" && isempty(VERSION.prerelease)
+    # Julia 1.10 coverage is tracked in https://github.com/SciML/OrdinaryDiffEq.jl/issues/2982
+    if VERSION >= v"1.11"
         @time @safetestset "Null u0 Callbacks Tests" include("InterfaceI/null_u0_callbacks_test.jl")
     end
     @time @safetestset "Tstops Tests" include("InterfaceI/ode_tstops_tests.jl")
