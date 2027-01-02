@@ -246,17 +246,44 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     if backend isa AutoForwardDiff && x isa Vector && isdefined(config, :config) &&
             config.config isa ForwardDiff.JacobianConfig &&
             length(x) < _unwrap_val(get_chunksize(config.config))
-        smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
         wrapped = f isa UJacobianWrapper ?
             (SciMLBase.@set f.f = SciMLBase.unwrapped_f(f.f)) : f
-        resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
-        return evaluate_jacobian!(wrapped, fx, J, resized, smaller, x, integrator.iter)
+        return shrunk_jacobian!(
+            get_chunksize(alg), get_chunksize(config.config), wrapped, fx, J, backend, x,
+            integrator.iter
+        )
     end
     result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
     if cached_config isa SparseJacobianConfig && cached_config.resize_pending
         cached_config.resize_pending = false
     end
     return result
+end
+
+# An explicit chunk of at most 12 (ForwardDiff's default chunk limit, which keeps the
+# number of compiled widths small) selects the width `length(x) < C` from types, which
+# `juliac --trim` can follow. Larger or default chunks keep the run-time width.
+function shrunk_jacobian!(::Val{A}, ::Val{C}, f, fx, J, backend, x, iter) where {A, C}
+    if A isa Integer && 0 < A <= 12
+        return selected_width_jacobian!(f, fx, J, backend, x, iter, Val(C))
+    end
+    smaller = AutoForwardDiff(; chunksize = length(x), tag = backend.tag)
+    resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
+    return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
+end
+
+@generated function selected_width_jacobian!(f, fx, J, backend, x, iter, ::Val{C}) where {C}
+    ex = :(width_jacobian!(f, fx, J, backend, x, iter, Val($(max(C - 1, 1)))))
+    for k in (C - 2):-1:1
+        ex = :(length(x) == $k ? width_jacobian!(f, fx, J, backend, x, iter, Val($k)) : $ex)
+    end
+    return ex
+end
+
+function width_jacobian!(f, fx, J, backend, x, iter, ::Val{W}) where {W}
+    smaller = AutoForwardDiff(; chunksize = W, tag = backend.tag)
+    resized = DI.prepare_jacobian(f, fx, smaller, x; strict = Val(false))
+    return evaluate_jacobian!(f, fx, J, resized, smaller, x, iter)
 end
 
 mutable struct SparseJacobianConfig{P}
