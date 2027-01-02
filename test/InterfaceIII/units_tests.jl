@@ -1,7 +1,8 @@
 using OrdinaryDiffEq, OrdinaryDiffEqCore, RecursiveArrayTools, Unitful
 using LinearAlgebra, Test, ADTypes
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
-    OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSSPRK
+    OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK,
+    OrdinaryDiffEqSSPRK
 
 @testset "Algorithms" begin
     algs = [
@@ -143,4 +144,30 @@ end
     )
     @test successful_retcode(solu)
     @test solu.stats.nreject == sol.stats.nreject
+end
+
+@testset "Out-of-place NLNewton singular return with Unitful state" begin
+    # Scalar unitful state and unitful time: W = J - 1/dt = 2/s - 1/0.5s = 0.
+    f_scalar(u, p, t) = 2.0u"1/s" * u
+    j_scalar(u, p, t) = 2.0u"1/s"
+    prob_scalar = ODEProblem(
+        ODEFunction{false}(f_scalar; jac = j_scalar), 1.0u"m", (0.0u"s", 1.0u"s")
+    )
+    sol_scalar = solve(
+        prob_scalar, ImplicitEuler();
+        dt = 0.5u"s", adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol_scalar.retcode === ReturnCode.Singular
+
+    # Vector unitful state with unitless time: W = J - I/dt is singular.
+    f_vec(u, p, t) = [2.0 * u[1], 1.0 * u[2]]
+    j_vec(u, p, t) = [2.0 0.0; 0.0 1.0]
+    prob_vec = ODEProblem(
+        ODEFunction{false}(f_vec; jac = j_vec), [1.0u"m", 1.0u"m"], (0.0, 1.0)
+    )
+    sol_vec = solve(
+        prob_vec, ImplicitEuler();
+        dt = 0.5, adaptive = false, initializealg = SciMLBase.NoInit()
+    )
+    @test sol_vec.retcode === ReturnCode.Singular
 end

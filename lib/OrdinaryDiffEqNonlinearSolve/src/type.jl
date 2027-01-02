@@ -507,7 +507,7 @@ function NLSolver{iip, tType}(
         iter, maxiters, status, cache, method = DIRK, tmp2 = nothing,
         nfails::Int = 0
     ) where {iip, tType}
-    RT = real(eltype(z))
+    RT = typeof(real(one(eltype(z))))
     return NLSolver{typeof(alg), iip, typeof(z), typeof(γ), typeof(tmp2), tType, typeof(cache), RT}(
         z,
         tmp,
