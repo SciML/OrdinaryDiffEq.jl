@@ -23,7 +23,7 @@ end
         prob, Tsit5(); dt = 0.05, abstol = 1.0e-9, reltol = 1.0e-6,
         save_everystep = false, save_start = false, save_end = false, dense = false
     )
-    @test step_allocations(integrator) <= 30
+    @test fetch(@async step_allocations(integrator)) <= 30
     @test integrator.u ≈ exp(-integrator.t) .* u0
 
     @test isempty(OrdinaryDiffEqTsit5._tsit5_stage(Float64[], 0.05, (), (Float64[],)))
