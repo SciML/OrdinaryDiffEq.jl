@@ -630,6 +630,11 @@ function skip_saveat_at_tspan_end(integrator, curt)
         curt == _get_tspan_end(integrator)
 end
 
+_has_lazy_interpolation(alg, cache) = SciMLBase.has_lazy_interpolation(alg)
+function _has_lazy_interpolation(alg::CompositeAlgorithm, cache)
+    return _eval_index(SciMLBase.has_lazy_interpolation, alg.algs, cache.current)::Bool
+end
+
 # Save dense output when saving at exact time t.
 # Only stores k-array data when the solution supports it (_has_ks).
 function save_dense_at_t!(integrator)
@@ -642,6 +647,12 @@ function save_dense_at_t!(integrator)
                     integrator.k
                 )
             else
+                # Lazy stages need the full state to evaluate the RHS. Complete them
+                # before saving only the requested components of each stage.
+                if integrator.t != integrator.tprev &&
+                        _has_lazy_interpolation(integrator.alg, integrator.cache)
+                    SciMLBase.addsteps!(integrator)
+                end
                 copyat_or_push!(
                     integrator.sol.k, integrator.saveiter_dense,
                     [k[integrator.opts.save_idxs] for k in integrator.k],
@@ -747,23 +758,7 @@ function solution_endpoint_match_cur_integrator!(integrator)
                 integrator.u[integrator.opts.save_idxs], false
             )
         end
-        if (isdiscretealg(integrator.alg) || integrator.opts.dense) && _has_ks(integrator)
-            integrator.saveiter_dense += 1
-            if integrator.opts.dense
-                if integrator.opts.save_idxs === nothing
-                    copyat_or_push!(
-                        integrator.sol.k, integrator.saveiter_dense,
-                        integrator.k
-                    )
-                else
-                    copyat_or_push!(
-                        integrator.sol.k, integrator.saveiter_dense,
-                        [k[integrator.opts.save_idxs] for k in integrator.k],
-                        false
-                    )
-                end
-            end
-        end
+        save_dense_at_t!(integrator)
         if is_composite_algorithm(integrator.alg)
             copyat_or_push!(
                 integrator.sol.alg_choice, integrator.saveiter,
