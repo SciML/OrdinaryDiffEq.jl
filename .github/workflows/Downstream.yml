@@ -27,7 +27,6 @@ jobs:
           - {user: SciML, repo: ModelingToolkit.jl, group: Initialization}
           - {user: SciML, repo: ModelingToolkit.jl, group: SymbolicIndexingInterface}
           - {user: nathanaelbosch, repo: ProbNumDiffEq.jl, group: Downstream}
-          - {user: SKopecz, repo: PositiveIntegrators.jl, group: Downstream}
     uses: "SciML/.github/.github/workflows/downstream.yml@v1"
     with:
       owner: "${{ matrix.package.user }}"
@@ -36,3 +35,40 @@ jobs:
       group: "${{ matrix.package.group }}"
       julia-version: "1"
     secrets: "inherit"
+  positive-integrators:
+    name: PositiveIntegrators.jl/${{ matrix.group }}/1
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [misc, solvers_part1, solvers_part2, solvers_part3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: SKopecz/PositiveIntegrators.jl
+          path: downstream
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - uses: julia-actions/julia-buildpkg@v1
+      - name: Run PositiveIntegrators tests
+        shell: julia --color=yes --project=downstream {0}
+        env:
+          GROUP: ${{ matrix.group }}
+          # PositiveIntegrators selects shards via POSITIVEINTEGRATORS_TEST, not GROUP.
+          POSITIVEINTEGRATORS_TEST: ${{ matrix.group }}
+        run: |
+          using Pkg
+          Pkg.activate("downstream")
+          upstream_projects = [".", filter(project -> isfile(joinpath(project, "Project.toml")), readdir("lib"; join=true))...]
+          Pkg.develop(map(project -> PackageSpec(path=project), upstream_projects))
+          Pkg.update()
+          Pkg.test(coverage=true)
+      - uses: julia-actions/julia-processcoverage@v1
+      - name: Report Coverage with Codecov
+        uses: codecov/codecov-action@v7
+        continue-on-error: true
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
