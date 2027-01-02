@@ -4,7 +4,7 @@ using DiffEqBase: DiffEqBase, calculate_residuals, calculate_residuals!, compone
 using OffsetArrays: OffsetArray
 using StaticArrays: SizedMatrix, SizedVector, SVector
 using ComponentArrays: ComponentArray, ComponentVector, Axis, FlatAxis, PartitionedAxis,
-    ViewAxis, getaxes, getdata
+    ShapedAxis, ViewAxis, getaxes, getdata
 using ForwardDiff: ForwardDiff, Dual
 
 # `Tag2` is created first, so it is the inner tag of nested duals `Dual{Tag1, Dual{Tag2}}`
@@ -366,17 +366,41 @@ end
         @test StepControlNorm(rms)(x, 0.5) ≈ rms(components([5d, 2d, 3d, 4d]), 0.5)
     end
 
-    # names cannot refer to components that are not contiguous
-    @testset "ComponentVector with $name" for (name, axis) in (
-            ("strided elements", Axis(p = 1:2:7)),
-            ("reversed elements", Axis(p = 4:-1:1)),
-            ("strided nested components", Axis(p = ViewAxis(1:2:7, Axis(b = 4)))),
-            ("permuted nested components", Axis(p = ViewAxis(SVector(1, 3, 2, 4), Axis(b = 2)))),
-            ("strided arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2))))),
+    # names can refer to elements that are not contiguous
+    @testset "ComponentVector with $name" for (name, axis, fields) in (
+            ("strided elements", Axis(p = 1:2:7), (x -> x.p => 1:2:7,)),
+            ("reversed elements", Axis(p = 4:-1:1), (x -> x.p => 4:-1:1,)),
+            ("strided matrix", Axis(p = ViewAxis(1:2:7, ShapedAxis((2, 2)))), (x -> x.p => 1:2:7,)),
+            (
+                "strided nested components", Axis(p = ViewAxis(1:2:7, Axis(a = 1:3, b = 4))),
+                (x -> x.p.a => [1, 3, 5], x -> x.p.b => 7:7),
+            ),
+            (
+                "strided names in strided components", Axis(p = ViewAxis(2:2:8, Axis(a = 1:2:3, b = 4:-2:2))),
+                (x -> x.p.a => [2, 6], x -> x.p.b => [8, 4]),
+            ),
+            (
+                "permuted nested components", Axis(p = ViewAxis(SVector(1, 3, 2, 4), Axis(a = 1, b = 2:3))),
+                (x -> x.p.a => 1:1, x -> x.p.b => [3, 2]),
+            ),
+            (
+                "strided arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2)))),
+                (x -> x.p[1].b => 1:1, x -> x.p[1].c => 3:3, x -> x.p[2].b => 5:5, x -> x.p[2].c => 7:7),
+            ),
         )
-        x = ComponentArray(collect(1:8) .* d, axis)
-        @test_throws ArgumentError StepControlNorm((x, t) -> x)(x, 0.5)
+        elements = collect(1:8) .* d
+        x = ComponentArray(elements, axis)
+        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        @test getdata(flat) == components(elements)
+        for field in fields
+            value, indices = field(flat)
+            @test value == components(elements[indices])
+        end
     end
+    x = ComponentArray(
+        collect(1:8) .* d, Axis(p = ViewAxis(SVector(1, 3, 2, 4), PartitionedAxis(2, Axis(b = 1, c = 2))))
+    )
+    @test_throws ArgumentError StepControlNorm((x, t) -> x)(x, 0.5)
 
     # the norm is called with plain time
     seen = Ref{Any}()

@@ -30,9 +30,9 @@ end
 _scale(i::Integer, n::Int) = _scale_range(i, i, n)
 function _scale(i::AbstractArray{<:Integer}, n::Int)
     isempty(i) && return 1:0
-    vec(i) == range(first(i); length = length(i)) ||
-        throw(ArgumentError(lazy"components of a `ComponentVector` with the indices $i are not contiguous"))
-    return _scale_range(first(i), last(i), n)
+    vec(i) == range(first(i); length = length(i)) && return _scale_range(first(i), last(i), n)
+    # One block of components for each index, in the order of the indices
+    return vec(view(LinearIndices((n, maximum(i))), :, vec(_constant(i))))
 end
 # Nested components
 function _scale(i::ComponentVector{<:Integer}, n::Int)
@@ -41,8 +41,16 @@ end
 # Arrays of components with the same names
 function _scale(i::AbstractArray, n::Int)
     x = first(i)
-    range = _scale(reduce(vcat, map(getdata, i)), n)
-    return ViewAxis(range, PartitionedAxis(n * length(x), _scaled_axis(only(getaxes(x)), n)))
+    indices = _scale(reduce(vcat, map(getdata, i)), n)
+    return ViewAxis(indices, PartitionedAxis(n * length(x), _scaled_axis(only(getaxes(x)), n)))
+end
+
+# The indices are part of the type of the scaled axis, which is not possible for an `Array`
+_constant(i::AbstractArray) = i
+function _constant(i::Array)
+    r = range(i[1]; step = i[2] - i[1], length = length(i))
+    i == r || throw(ArgumentError(lazy"vectors of components with the indices $i are not supported"))
+    return r
 end
 
 _scale_range(first::Int, last::Int, n::Int) = (n * (first - 1) + 1):(n * last)
