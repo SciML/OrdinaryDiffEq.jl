@@ -48,6 +48,7 @@ These methods require a `SplitODEProblem` formulation where:
   - **Second function** `f₂` should contain non-stiff, explicit terms
   - **Splitting strategy** significantly affects method performance
   - **Stiffness characteristics** should align with implicit/explicit treatment
+  - SBDF and IMEX Euler support nonsingular mass matrices and singular diagonal mass matrices. For a singular diagonal mass matrix, the explicit term must vanish on algebraic rows. Time-varying mass matrices can reduce the observed order.
 
 ## Solver Selection Guide
 

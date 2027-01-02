@@ -111,6 +111,8 @@ BHR553
 
 ## IMEX solvers
 
+For split problems, IMEX-SSP methods support nonsingular mass matrices and singular diagonal mass matrices. IMEX methods with an explicit first stage, such as the KenCarp methods, require a diagonal mass matrix. With a singular diagonal mass matrix, the explicit term must vanish on algebraic rows. Time-varying mass matrices can reduce the observed order.
+
 ```@docs
 ARS222
 ARS232
