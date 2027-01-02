@@ -1,7 +1,7 @@
 name = "GlobalDiffEq"
 uuid = "1d72d19b-84cc-4cb7-a099-7cbdb9ccc67c"
 authors = ["Chris Rackauckas <accounts@chrisrackauckas.com> and contributors"]
-version = "1.7.5"
+version = "1.7.6"
 
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
@@ -52,7 +52,7 @@ RecursiveArrayTools = "4.2.0"
 Reexport = "1.0"
 Richardson = "1.2"
 SafeTestsets = "0.0.1, 0.1"
-SciMLBase = "3.49"
+SciMLBase = "3.63.6"
 SciMLSensitivity = "7.116"
 SciMLTesting = "2.4"
 Test = "1"

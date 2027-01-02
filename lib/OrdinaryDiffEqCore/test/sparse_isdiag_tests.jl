@@ -16,6 +16,26 @@ function median_isdiag_runtime(A; samples = 5, evaluations = 10)
     return times[cld(samples, 2)]
 end
 
+# Pair the small and large timings in each sample so a load change between
+# the two sizes cannot inflate the ratio. Longer batches keep a scheduler
+# stall from dominating the O(n) signal. The 8x and 100ms limits stay put.
+function median_paired_isdiag_ratio(A_small, A_large; samples = 9, evaluations = 100)
+    ratios = Vector{Float64}(undef, samples)
+    for i in 1:samples
+        is_diagonal = true
+        t_small = @elapsed for _ in 1:evaluations
+            is_diagonal &= _isdiag(A_small)
+        end
+        t_large = @elapsed for _ in 1:evaluations
+            is_diagonal &= _isdiag(A_large)
+        end
+        @assert is_diagonal
+        ratios[i] = t_large / t_small
+    end
+    sort!(ratios)
+    return ratios[cld(samples, 2)]
+end
+
 @testset "Sparse isdiag Performance" begin
     # Test 1: Correctness - _isdiag should correctly identify diagonal matrices
     @testset "Correctness" begin
@@ -59,10 +79,7 @@ end
         _isdiag(M_small)
         _isdiag(M_large)
 
-        t_small = median_isdiag_runtime(M_small)
-        t_large = median_isdiag_runtime(M_large)
-
-        ratio = t_large / t_small
+        ratio = median_paired_isdiag_ratio(M_small, M_large)
         size_ratio = n_large / n_small  # 4x size increase
 
         # With O(n^2), ratio would be ~16

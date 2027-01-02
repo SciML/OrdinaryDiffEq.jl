@@ -35,6 +35,7 @@ using OrdinaryDiffEqNonlinearSolve: nlsolvefail, nlsolve!, build_nlsolver,
     markfirststage!, NLNewton
 import OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqDifferentiation: calc_J, calc_J!, dolinsolve
+using SciMLOperators: SciMLOperators, AbstractSciMLOperator
 
 using JumpProcesses: JumpProblem
 using LinearAlgebra: LinearAlgebra, mul!, norm
@@ -50,6 +51,7 @@ include("alg_utils.jl")
 include("caches/sdirk_caches.jl")
 include("caches/implicit_split_step_caches.jl")
 include("caches/kencarp_caches.jl")
+include("perform_step/split_drift.jl")
 include("perform_step/sdirk.jl")
 include("perform_step/implicit_split_step.jl")
 include("perform_step/kencarp.jl")

@@ -3,37 +3,57 @@ module DiffEqDevTools
 import DiffEqBase
 using DiffEqBase: ExplicitRKTableau, ImplicitRKTableau
 import RecipesBase
-using RecipesBase: @recipe, @series
+using RecipesBase: @recipe
 import RecursiveArrayTools
 using RecursiveArrayTools: recursive_mean, vecvecapply
 using DiffEqNoiseProcess: NoiseGrid, NoiseWrapper
 import StructArrays
-using StructArrays: StructArray
 import SciMLBase
 using SciMLBase: AbstractODEAlgorithm, AbstractODEProblem,
     AbstractSDEProblem, AbstractEnsembleProblem, AbstractDAEProblem,
     AbstractDEAlgorithm, AbstractTimeseriesSolution,
     DAEProblem, EnsembleProblem, EnsembleSolution, EnsembleThreads,
     NonlinearProblem, ODEProblem, ReturnCode, SDDEProblem, SDEProblem, remake
+import SciMLBenchmarkTools
+using SciMLBenchmarkTools:
+    WorkPrecision, WorkPrecisionSet, available_errors,
+    auto_tags, preset_algorithm_tags, tag_kind, filter_by_tags, exclude_by_tags,
+    get_tags, unique_tags, merge_wp_sets,
+    wp_area, best_by_tag, best_of_families, with_autodiff_variants,
+    autoplot,
+    AlgorithmSpec, AlgorithmCatalog, CandidateDisposition,
+    default_catalog, catalog_specs, register_catalog_provider!,
+    unregister_catalog_provider!,
+    AbstractBenchmarkProfile, BenchmarkContext, benchmark_context,
+    LaneSpec, PlotSpec, PlotPlan, BenchmarkPlan, benchmark_plan,
+    BenchmarkFailure, BenchmarkReport, execute_plan, autobenchmark,
+    plot_views, failure_table, exclusion_table, report_summary_markdown,
+    save_report, load_report, report_table, pareto_frontier, pareto_summary,
+    rank_methods, summarize_reports, ReportDiff, diff_reports
+using SciMLBenchmarkTools:
+    TIMESERIES_ERRORS, DENSE_ERRORS, WEAK_TIMESERIES_ERRORS, WEAK_DENSE_ERRORS,
+    WEAK_ERRORS,
+    _COVERAGE_ORDER, _nan_errors, _setup_tags, _setup_name, _combined_tags,
+    _timed_out, _dicts_to_structarray, _default_name, _needs_timeseries,
+    _needs_dense, _detect_providers, _evaluate_spec, _spec_to_setup,
+    _build_plot_plan, _plan_fingerprint, _build_lane_appxsol,
+    _sanitize_setup, _sanitize_meta_value
 using CommonSolve: init, solve, step!
 import SimpleNonlinearSolve
 using SimpleNonlinearSolve: SimpleTrustRegion, AutoFiniteDiff
 import LinearAlgebra
 import RootedTrees
 using RootedTrees: RootedTreeIterator, RungeKuttaMethod, residual_order_condition
-using Dates: Dates, UTC, now
 import Distributed
-using Printf: @sprintf
-using SHA: sha256
-using Serialization: Serialization, serialize, deserialize
+using Serialization: Serialization
 import Statistics
-using Statistics: mean, median
+using Statistics: mean
 
 import Base: length
 
 # These problem/solution/algorithm abstracts are owned by SciMLBase but not yet declared
 # `public` there; accessed via SciMLBase (their owner).
-using SciMLBase: AbstractDDEAlgorithm, AbstractODESolution, AbstractRODEProblem,
+using SciMLBase: AbstractODESolution, AbstractRODEProblem,
     AbstractSDDEProblem, AbstractBVProblem
 # `ConvergenceSetup` and `ODERKTableau` are defined and owned only in DiffEqBase
 # (not re-exported by SciMLBase) and are not declared `public` there.
@@ -41,32 +61,22 @@ using DiffEqBase: ConvergenceSetup, ODERKTableau
 
 import LinearAlgebra: norm, I
 
-const TIMESERIES_ERRORS = Set([:l2, :l∞, :L2, :L∞])
-const DENSE_ERRORS = Set([:L2, :L∞])
-const WEAK_TIMESERIES_ERRORS = Set([:weak_l2, :weak_l∞])
-const WEAK_DENSE_ERRORS = Set([:weak_L2, :weak_L∞])
-const WEAK_ERRORS = union(
-    Set([:weak_final]),
-    WEAK_TIMESERIES_ERRORS, WEAK_DENSE_ERRORS
-)
-const ALL_ERRORS = union(
-    [:final],
-    TIMESERIES_ERRORS, DENSE_ERRORS, WEAK_TIMESERIES_ERRORS, WEAK_DENSE_ERRORS, WEAK_ERRORS
-)
-
 include("benchmark.jl")
 include("convergence.jl")
 include("plotrecipes.jl")
-include("autoplot.jl")
 include("catalog.jl")
 include("profiles.jl")
 include("sde_profiles.jl")
 include("report.jl")
 include("persistence.jl")
-include("analysis.jl")
 include("test_solution.jl")
 include("ode_tableaus.jl")
 include("tableau_info.jl")
+
+function __init__()
+    register_catalog_provider!(:diffeq_external, _external_catalog_specs)
+    return nothing
+end
 
 export ConvergenceSimulation, ConvergenceTrajectory, Shootout, ShootoutSet, TestSolution
 
