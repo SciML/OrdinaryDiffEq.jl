@@ -526,6 +526,35 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
+"""
+    zero_update_stage_unsolved(nlsolver, integrator, resid) -> Bool
+
+Whether an exactly zero in-place Newton update leaves the stage equation unsolved.
+
+`resid` is the stage residual at the iterate the update was computed from. An exactly
+zero update makes that iterate itself the candidate, so this already-computed residual
+is the candidate residual: the check needs neither another right-hand-side evaluation
+nor another product with `W`. `residual_to_z_scale` carries the residual into the units
+of the stage unknown under the same ODE, mass-matrix, coefficient-multistep, and DAE
+scaling used to form the Newton system, and the integrator's error-weighted norm then
+measures it as a stage correction. The comparison uses the nonlinear solver's own `κ`,
+not an absolute residual threshold or a fixed contraction factor.
+"""
+function zero_update_stage_unsolved(
+        nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
+    )
+    (; uprev, t, opts) = integrator
+    (; cache, κ) = nlsolver
+    (; atmp, ustep) = cache
+    γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
+    @.. broadcast = false atmp = calculate_residuals(
+        γΔt * resid, uprev, ustep, opts.abstol, opts.reltol,
+        opts.internalnorm, t
+    )
+    resid_norm = opts.internalnorm(atmp, t)
+    return !(resid_norm <= κ)
+end
+
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
@@ -900,6 +929,15 @@ end
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
+
+    # A zero update makes the current iterate the candidate. Accepting it as
+    # convergence is only sound when the already-computed residual there is small
+    # enough to represent a converged stage; a singular or otherwise invalid least-
+    # squares solve can otherwise return exactly zero with the stage unsolved.
+    if iszero(ndz) &&
+            zero_update_stage_unsolved(nlsolver, integrator, isdae ? k : ztmp)
+        return convert(eltype(atmp), Inf)
+    end
 
     # NDF and BDF are special because the truncation error is directly
     # proportional to the total displacement.
