@@ -138,3 +138,43 @@ end
         end
     end
 end
+
+# TRBDF2's embedded error estimate is third order, so the number of steps grows as
+# `tol^(-1/3)`. A second-order contribution from the algebraic variable gives `tol^(-1/2)`.
+@testset "Step sizes with a singular diagonal mass matrix" begin
+    function oscillator!(du, u, p, t)
+        du[1] = -u[2]
+        du[2] = u[3]
+        du[3] = u[3] - u[1] * (1 + sin(5t) / 10)
+        return nothing
+    end
+    oscillator(u, p, t) = (du = similar(u); oscillator!(du, u, p, t); du)
+    mass_matrix = Diagonal([1.0, 3.0, 0.0])
+    @testset "in-place=$(f === oscillator!)" for f in (oscillator!, oscillator)
+        prob = ODEProblem(ODEFunction(f; mass_matrix), [1.0, 0.0, 1.0], (0.0, 5.0))
+        reference = solve(prob, Kvaerno5(); reltol = 1.0e-11, abstol = 1.0e-12)
+        steps = map((1.0e-4, 1.0e-7)) do reltol
+            sol = solve(prob, TRBDF2(); reltol, abstol = reltol / 100, maxiters = 3000)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end] ≈ reference.u[end] atol = 100 * reltol
+            sol.stats.naccept
+        end
+        @test log10(steps[2] / steps[1]) / 3 < 0.4
+    end
+end
+
+@testset "Algebraic variable of a solve with a singular diagonal mass matrix" begin
+    function parabola!(du, u, p, t)
+        du[1] = 1
+        du[2] = u[1]^2 - u[2]
+        return nothing
+    end
+    prob = ODEProblem(
+        ODEFunction(parabola!; mass_matrix = Diagonal([2.0, 0.0])), [1.0, 1.0], (0.0, 2.0)
+    )
+    for alg in (TRBDF2(), KenCarp3(), KenCarp4(), KenCarp5(), Kvaerno3(), Kvaerno4(), Kvaerno5())
+        sol = solve(prob, alg; reltol = 1.0e-5, abstol = 1.0e-7)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end] ≈ [2.0, 4.0] atol = 1.0e-5
+    end
+end

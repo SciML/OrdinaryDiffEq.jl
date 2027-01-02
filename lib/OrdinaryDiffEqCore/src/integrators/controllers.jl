@@ -263,10 +263,13 @@ end
 
 @inline function step_reject_controller!(integrator, alg)
     step_reject_controller!(integrator, integrator.controller_cache, alg)
+    # restart the Newton contraction-rate estimate after a rejected step
     cache = integrator.cache
-    if hasfield(typeof(cache), :nlsolve)
-        nlsolve = cache.nlsolve
-        nlsolve.prev_θ = one(nlsolve.prev_θ)
+    if hasfield(typeof(cache), :nlsolver)
+        nlsolver = cache.nlsolver
+        if hasfield(typeof(nlsolver), :prev_θ)
+            nlsolver.prev_θ = one(nlsolver.prev_θ)
+        end
     end
     return nothing
 end
@@ -475,18 +478,22 @@ sync_controllers!(::OrdinaryDiffEqCache, ::OrdinaryDiffEqCache) = nothing
 """
     snapshot_controller(cache)
 
-Capture the per-solve state of the controller cache `cache` so that
+Capture the controller scratch state of `cache` so that
 [`restore_controller!`](@ref) can put it back. Solvers use the pair to
 pseudo-step the controller, e.g. to compare the step size each candidate
 order would get, without leaking that state into the real step.
+
+When a pseudo-step changes `EEst`, save it with [`get_EEst`](@ref) and
+restore it with [`set_EEst!`](@ref) after calling [`restore_controller!`](@ref).
 
 The default returns `deepcopy(cache)`, which `restore_controller!` writes
 back with [`sync_controllers!`](@ref), so a custom controller only has to
 implement `sync_controllers!` for its state to be restored. The built-in
 `IController`, `PIController`, `PIDController` and `PredictiveController`
 caches return an allocation-free `NamedTuple` of the fields their
-`sync_controllers!` copies. Override both methods together when a custom
-cache can snapshot its state more cheaply than `deepcopy`.
+`sync_controllers!` copies. These four snapshots omit `EEst`. Override both
+methods together when a custom cache can snapshot its state more cheaply than
+`deepcopy`.
 """
 snapshot_controller(cache) = deepcopy(cache)
 
@@ -496,6 +503,9 @@ snapshot_controller(cache) = deepcopy(cache)
 Write `snapshot`, taken from `cache` by [`snapshot_controller`](@ref), back
 into `cache`. The default calls `sync_controllers!(cache, snapshot)`.
 Returns `nothing`.
+
+The fallback restores the fields copied by [`sync_controllers!`](@ref).
+Restore any saved `EEst` after calling this method.
 """
 function restore_controller!(cache, snapshot)
     sync_controllers!(cache, snapshot)
@@ -589,6 +599,9 @@ end
     post_newton_controller!(integrator, alg)
 @inline accept_step_controller(integrator, cache::DummyControllerCache, alg) =
     get_EEst(cache) <= 1
+# The scratch state belongs to the algorithm cache, which `sync_controllers!` leaves alone.
+snapshot_controller(::DummyControllerCache) = nothing
+restore_controller!(::DummyControllerCache, ::Nothing) = nothing
 # DummyControllerCache is used by some SDE algorithms (e.g.
 # StochasticDiffEqLeaping) that haven't been migrated to a proper
 # CommonControllerOptions-based controller yet. They keep the step-size knobs as
@@ -1567,6 +1580,14 @@ end
 function reinit_controller!(integrator::SciMLBase.DEIntegrator, cache::CompositeControllerCache)
     foreach(c -> reinit_controller!(integrator, c), cache.caches)
     cache.EEst = oneunit(cache.EEst)
+    return nothing
+end
+
+# Recurse into the branches: `deepcopy` of a composite cache reaches the algorithm
+# caches and anything they reference, such as the integrator itself.
+snapshot_controller(cache::CompositeControllerCache) = map(snapshot_controller, cache.caches)
+function restore_controller!(cache::CompositeControllerCache, snapshot::Tuple)
+    foreach(restore_controller!, cache.caches, snapshot)
     return nothing
 end
 
