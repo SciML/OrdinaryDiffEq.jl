@@ -178,7 +178,8 @@ function perform_step!(integrator, cache::CompositeCache, repeat_step = false)
 end
 
 @inline function finalize_step!(integrator, cache::CompositeCache, accepted)
-    return finalize_step!(integrator, @inbounds(cache.caches[cache.current]), accepted)
+    # Indexing `caches` with the runtime `current` boxes the whole tuple on every step.
+    return _eval_index(c -> finalize_step!(integrator, c, accepted), cache.caches, cache.current)
 end
 
 @inline function finalize_step!(integrator, cache::DefaultCache, accepted)
