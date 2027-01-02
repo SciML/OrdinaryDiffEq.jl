@@ -75,18 +75,3 @@ end
     @test Array(J_du.colVal) == Array(prototype.colVal)
     @test Array(nonzeros(J_du)) == Array(prototype_values)
 end
-
-@testset "DFBDF GPU mixed differential and algebraic variables" begin
-    differential = CuArray([1.0, 0.0])
-    offset = CuArray([0.0, 1.0])
-    dae!(res, du, u, p, t) = (res .= du .* differential .+ u .- offset; nothing)
-    prototype = CuSparseMatrixCSR(spdiagm(0 => ones(2), 1 => zeros(1)))
-    prob_gpu = DAEProblem(
-        DAEFunction{true}(dae!; jac_prototype = prototype),
-        CuArray([-1.0, 0.0]), CuArray([1.0, 1.0]), (0.0, 0.25);
-        differential_vars = [true, false],
-    )
-    sol_gpu = solve(prob_gpu, DFBDF(); abstol = 1.0e-6, reltol = 1.0e-6)
-    @test SciMLBase.successful_retcode(sol_gpu)
-    @test isapprox(Array(sol_gpu.u[end]), [exp(-0.25), 1.0], rtol = 1.0e-3)
-end

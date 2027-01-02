@@ -270,7 +270,7 @@ function initialize!(integrator, cache::DFBDFConstantCache{max_order}) where {ma
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
-    reinitDFBDF!(integrator, cache)
+    reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return
 end
@@ -280,13 +280,13 @@ function perform_step!(
         repeat_step = false
     ) where {max_order}
     (;
-        ts, u_history, u_corrector, bdf_coeffs, r, nlsolver, ts_tmp,
+        ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
+        ts_tmp, iters_from_event, nconsteps,
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
-    reinitDFBDF!(integrator, cache)
-    k = cache.order
-    iters_from_event = cache.iters_from_event
+    k = order
+    reinitFBDF!(integrator, cache)
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -299,7 +299,7 @@ function perform_step!(
         end
         cache.u₀ = _eval_lagrange_oop(one(t), pred_thetas, u_history, n_pred)
     else
-        cache.u₀ = u_history[1]
+        cache.u₀ = uprev
     end
     markfirststage!(nlsolver)
 
@@ -373,14 +373,14 @@ function perform_step!(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, _dfbdf_error_norm(integrator, atmp))
 
         terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
         atmp = calculate_residuals(
             terk, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = _dfbdf_error_norm(integrator, atmp)
 
         if k > 1
             terkm1 = estimate_terk(integrator, cache, k, Val(max_order), u)
@@ -389,7 +389,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm1 = _dfbdf_error_norm(integrator, atmp)
         end
         if k > 2
             terkm2 = estimate_terk(integrator, cache, k - 1, Val(max_order), u)
@@ -398,7 +398,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm2 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm2 = _dfbdf_error_norm(integrator, atmp)
         end
         if cache.qwait == 0 && k < max_order
             atmp = calculate_residuals(
@@ -406,7 +406,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkp1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkp1 = _dfbdf_error_norm(integrator, atmp)
         else
             cache.terkp1 = zero(cache.terk)
         end
@@ -445,7 +445,7 @@ function initialize!(integrator, cache::DFBDFCache{max_order}) where {max_order}
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
-    reinitDFBDF!(integrator, cache)
+    reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return
 end
@@ -455,13 +455,13 @@ function perform_step!(
         repeat_step = false
     ) where {max_order}
     (;
-        ts, u_history, u_corrector, bdf_coeffs, r, nlsolver,
+        ts, u_history, order, u_corrector, bdf_coeffs, r, nlsolver,
         terk_tmp, terkp1_tmp, atmp, tmp, u₀, ts_tmp, equi_ts, dense,
     ) = cache
     (; t, dt, u, f, p, uprev) = integrator
 
-    reinitDFBDF!(integrator, cache)
-    k = cache.order
+    reinitFBDF!(integrator, cache)
+    k = order
 
     # Predictor: evaluate Lagrange interpolant through u_history at Θ=1
     # using actual (variable) theta nodes. No need to fill integrator.k.
@@ -473,7 +473,7 @@ function perform_step!(
         end
         _eval_lagrange_iip!(u₀, one(t), equi_ts, u_history, n_pred)
     else
-        @.. broadcast = false u₀ = u_history[1]
+        @.. broadcast = false u₀ = uprev
     end
     markfirststage!(nlsolver)
 
@@ -528,13 +528,13 @@ function perform_step!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, _dfbdf_error_norm(integrator, atmp))
         estimate_terk!(integrator, cache, k + 1, Val(max_order))
         calculate_residuals!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = _dfbdf_error_norm(integrator, atmp)
 
         if k > 1
             estimate_terk!(integrator, cache, k, Val(max_order))
@@ -543,7 +543,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm1 = _dfbdf_error_norm(integrator, atmp)
         end
         if k > 2
             estimate_terk!(integrator, cache, k - 1, Val(max_order))
@@ -552,7 +552,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm2 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm2 = _dfbdf_error_norm(integrator, atmp)
         end
         if cache.qwait == 0 && k < max_order
             calculate_residuals!(
@@ -560,7 +560,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkp1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkp1 = _dfbdf_error_norm(integrator, atmp)
         else
             cache.terkp1 = zero(cache.terkp1)
         end
