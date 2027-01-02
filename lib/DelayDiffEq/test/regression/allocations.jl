@@ -1,6 +1,7 @@
 using DelayDiffEq
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqTsit5
+using OrdinaryDiffEqVerner
 using Test
 
 # Test allocation regression for key operations
@@ -274,5 +275,18 @@ using Test
         track_fn!(ic)
         ic = deepcopy(integ)
         @test (@allocated track_fn!(ic)) == 0
+    end
+
+    @testset "Lazy dense-output stage buffers are reused across steps" begin
+        f_lazy!(du, u, h, p, t) = (du .= h(p, t - 10.0); nothing)
+        h_lazy(p, t; idxs = nothing) = idxs === nothing ? [1.0] : 1.0
+        prob_lazy = DDEProblem(f_lazy!, [1.0], h_lazy, (0.0, 1.0); constant_lags = [10.0])
+        integrator = init(prob_lazy, MethodOfSteps(Vern9()); dt = 0.25, adaptive = false)
+
+        step!(integrator)
+        stage = integrator.k[integrator.kshortsize + 1]
+        step!(integrator)
+        @test integrator.k[integrator.kshortsize + 1] === stage
+        @test integrator((integrator.tprev + integrator.t) / 2) ≈ [1.375]
     end
 end
