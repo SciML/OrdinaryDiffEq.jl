@@ -178,6 +178,32 @@ end
 end
 
 @testset "reinit! with fixed clocks" begin
+    @testset "Scheduled rounded first tick" for stops in (
+            [0.8, 0.9], (p, span) -> iszero(p[1]) ? [0.8, 0.9] : Float64[],
+        )
+        prob = save_discretes_test_prob(;
+            clock = (p, span) -> 0.8:0.1:0.9, tspan = (0.7 + 0.1, 1.0)
+        )
+        # A callable schedule must see the parameter set by the initializer.
+        prob.p[1] = -1.0
+        cb = DiscreteCallback(
+            (u, t, i) -> t in (0.8, 0.9), i -> (i.p[1] += 1; nothing);
+            initialize = (c, u, t, i) -> (i.p[1] = 0.0; nothing),
+            saved_clock_partitions = (1,)
+        )
+        integ = init(prob, Tsit5(); callback = cb, tstops = stops, adaptive = false, dt = 0.1)
+        for restart in (false, true)
+            if restart
+                integ.p[1] = 0.0
+                reinit!(integ)
+            end
+            @test isempty(integ.sol[:h])
+            sol = solve!(integ)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol[:h] == [1.0, 2.0]
+        end
+    end
+
     @testset "An unscheduled rounded first tick" for (times, tspan) in (
             (0.8:0.1:0.8, (0.7 + 0.1, 1.0)), (0.8:-0.1:0.8, (nextfloat(0.8), 0.5)),
         )
