@@ -487,6 +487,13 @@ end ≈ [6.765310476296564]
     @test grad_mc ≈ ref_grad rtol = 1.0e-6
 end
 
+@testset "Mooncake gradient of a solve without an algorithm" begin
+    decay!(du, u, p, t) = (du[1] = -p[1] * u[1]; nothing)
+    prob = ODEProblem(decay!, [1.0], (0.0, 1.0), [0.5])
+    loss(p) = solve(prob; p, sensealg = GaussAdjoint(), abstol = 1.0e-10, reltol = 1.0e-10).u[end][1]
+    @test DI.gradient(loss, AutoMooncake(; config = nothing), [0.5]) ≈ [-exp(-0.5)] rtol = 1.0e-6
+end
+
 # Event times differentiate through a concretely typed `callback_cache`.
 # Closed form: [-1.0, 285.6].
 @testset "Mooncake gradient through a VectorContinuousCallback event" begin
