@@ -1151,3 +1151,40 @@ function alg_cache(
         atmpm2, atmpp1, 1, alg.thread
     )
 end
+
+# These history and startup buffers are omitted by `@cache`'s `full_cache`.
+function resize_non_user_cache!(
+        integrator::ODEIntegrator,
+        cache::Union{VCAB3Cache, VCAB4Cache, VCAB5Cache, VCABM3Cache, VCABM4Cache, VCABM5Cache, VCABMCache},
+        i
+    )
+    x = first(cache.ϕstar_nm1)
+    (i isa Integer ? length(x) : size(x)) == i && return nothing
+    # ArrayPartition also accepts a tuple of per-partition lengths.
+    if i isa Tuple && hasfield(typeof(x), :x) && x.x isa Tuple && map(length, x.x) == i
+        return nothing
+    end
+
+    history = (cache.ϕstar_nm1, cache.ϕ_n, cache.ϕstar_n)
+    if hasfield(typeof(cache), :ϕ_np1)
+        history = (history..., cache.ϕ_np1)
+    end
+    for buf in history, x in buf
+        resize!(x, i)
+        recursivefill!(x, false)
+    end
+    startup = if hasfield(typeof(cache), :bs3cache)
+        full_cache(cache.bs3cache)
+    elseif hasfield(typeof(cache), :rk4cache)
+        full_cache(cache.rk4cache)
+    else
+        ()
+    end
+    for buf in startup
+        buf === nothing || resize!(buf, i)
+    end
+    cache.step = 1
+    cache isa VCABMCache && (cache.order = 1)
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    return nothing
+end
