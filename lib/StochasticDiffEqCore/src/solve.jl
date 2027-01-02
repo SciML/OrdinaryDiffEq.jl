@@ -595,7 +595,7 @@ function _sde_init(
         _u = u,
         _uprev = uprev,
         W, P,
-        sqdt = tType(dt),
+        sqdt = sqrt(abs(tType(dt))),
         noise, c, rate_constants,
         seed = _seed,
         rng = _rng,
