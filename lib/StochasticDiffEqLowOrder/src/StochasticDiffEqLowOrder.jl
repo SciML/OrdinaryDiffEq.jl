@@ -8,6 +8,7 @@ import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: perform_step!, issplit
 
 import StochasticDiffEqCore: alg_cache, alg_order, alg_compatible,
+    is_standard_wiener_noise,
     alg_needs_extra_process, is_split_step, supports_regular_jumps,
     StochasticDiffEqAlgorithm, StochasticDiffEqAdaptiveAlgorithm,
     StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMutableCache,

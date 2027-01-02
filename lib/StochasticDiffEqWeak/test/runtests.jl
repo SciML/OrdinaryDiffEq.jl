@@ -96,6 +96,63 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test SciMLBase.successful_retcode(sol_iip_adapt)
         @test all(isfinite, sol_iip_adapt.u[end])
     end
+
+    @time @safetestset "CorrelatedWienerProcess compatibility (#5447)" begin
+        using StochasticDiffEqWeak, DiffEqNoiseProcess, LinearAlgebra, SciMLBase, Test
+
+        Γ = [4.0 1.5; 1.5 1.0]
+        f!(du, u, p, t) = fill!(du, 0.0)
+        g!(du, u, p, t) = fill!(du, 1.0)
+        f_oop(u, p, t) = zeros(length(u))
+        g_oop(u, p, t) = ones(length(u))
+
+        for alg in (DRI1(), DRI1NM(), RI1(), RDI1WM(), RS1(), PL1WM(), PL1WMA(), NON(), W2Ito1(), IRI1())
+            W = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+            prob = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W)
+            @test_throws ErrorException solve(prob, alg; dt = 0.05, adaptive = false)
+        end
+
+        for alg in (SIEA(), SMEA(), SIEB(), SMEB(), COM())
+            W = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+            prob = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W)
+            sol = solve(prob, alg; dt = 0.05, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+        end
+
+        # COM preserves exact correlated additive path in both IIP and OOP
+        W_com_iip = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
+        sol_com_iip = solve(
+            SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_com_iip),
+            COM(); dt = 0.0625, adaptive = false, seed = UInt64(42)
+        )
+        @test SciMLBase.successful_retcode(sol_com_iip)
+        @test all(i -> isapprox(sol_com_iip.u[i], sol_com_iip.W.u[i] .- sol_com_iip.W.u[1]; atol = 1.0e-12), eachindex(sol_com_iip.u))
+
+        W_com_oop = CorrelatedWienerProcess(Γ, 0.0, zeros(2))
+        sol_com_oop = solve(
+            SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_com_oop),
+            COM(); dt = 0.0625, adaptive = false, seed = UInt64(42)
+        )
+        @test SciMLBase.successful_retcode(sol_com_oop)
+        @test all(i -> isapprox(sol_com_oop.u[i], sol_com_oop.W.u[i] .- sol_com_oop.W.u[1]; atol = 1.0e-12), eachindex(sol_com_oop.u))
+
+        # Standard Wiener, RealWienerProcess(!), and identity covariance are accepted
+        W_std = WienerProcess!(0.0, zeros(2), zeros(2))
+        prob_std = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_std)
+        @test SciMLBase.successful_retcode(solve(prob_std, DRI1(); dt = 0.05, adaptive = false))
+
+        W_real_oop = RealWienerProcess(0.0, zeros(2), zeros(2))
+        prob_real_oop = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_real_oop)
+        @test SciMLBase.successful_retcode(solve(prob_real_oop, DRI1(); dt = 0.05, adaptive = false))
+
+        W_real_iip = RealWienerProcess!(0.0, zeros(2), zeros(2))
+        prob_real_iip = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_real_iip)
+        @test SciMLBase.successful_retcode(solve(prob_real_iip, DRI1(); dt = 0.05, adaptive = false))
+
+        W_ident = CorrelatedWienerProcess(1.0 * I(2), 0.0, zeros(2), zeros(2))
+        prob_ident = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_ident)
+        @test SciMLBase.successful_retcode(solve(prob_ident, DRI1(); dt = 0.05, adaptive = false))
+    end
 end
 
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakConvergence1"
