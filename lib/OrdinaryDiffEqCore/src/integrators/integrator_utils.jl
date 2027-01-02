@@ -45,6 +45,25 @@ Reset the noise process `W` to its initial state for a fresh integration with st
 """
 reinit_noise!(::Nothing, dt) = nothing
 
+"""
+    reinit_noise!(integrator; reset = true)
+
+Reset the integrator's noise processes and prepare their first increments when
+the starting step is known. With `reset = false`, prepare increments for a
+deferred step without rewinding the processes again.
+"""
+function reinit_noise!(integrator::ODEIntegrator; reset = true)
+    return reset ? reinit_noise!(_get_W(integrator), integrator.dt) : nothing
+end
+
+function bound_initial_noise_step!(integrator)
+    if !isnothing(_get_W(integrator)) || !isnothing(_get_P(integrator))
+        fix_dt_at_bounds!(integrator)
+        modify_dt_for_tstops!(integrator)
+    end
+    return nothing
+end
+
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
 @inline _get_W(integrator) = hasfield(typeof(integrator), :W) ? getfield(integrator, :W) : nothing
@@ -60,11 +79,19 @@ reinit_noise!(::Nothing, dt) = nothing
 # committed to.
 function shrink_noise_to_integrator_dt!(integrator)
     W = _get_W(integrator)
-    isnothing(W) && return nothing
-    if abs(integrator.dt) < abs(W.dt)
-        reject_noise!(W, integrator.dt, integrator.u, integrator.p)
-        reject_noise!(_get_P(integrator), integrator.dt, integrator.u, integrator.p)
+    P = _get_P(integrator)
+    noise = isnothing(W) ? P : W
+    isnothing(noise) && return nothing
+    if abs(integrator.dt) < abs(noise.dt)
+        reject_noise!(noise, integrator.dt, integrator.u, integrator.p)
+        !isnothing(W) && reject_noise!(P, integrator.dt, integrator.u, integrator.p)
         integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+    elseif integrator.iter == 1 && zero(noise.dt) < abs(noise.dt) < abs(integrator.dt)
+        # RSwM1 can return a stored interval shorter than the requested first step.
+        integrator.dt = noise.dt
+        integrator.sqdt = integrator.tdir * sqrt(abs(noise.dt))
+        _set_tstop_flag!(integrator, false)
+        !isnothing(W) && reject_noise!(P, noise.dt, integrator.u, integrator.p)
     end
     return nothing
 end
