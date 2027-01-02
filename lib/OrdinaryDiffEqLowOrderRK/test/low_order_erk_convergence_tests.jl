@@ -86,8 +86,24 @@ prob_ode_nonlinear = ODEProblem(
     sim6 = test_convergence(dts4, prob, Alshina6())
     @test sim6.𝒪est[:l∞] ≈ 6 atol = testTol
 
-    sim160 = test_convergence(dts, prob, Anas5(w = 2))
-    @test sim160.𝒪est[:l2] ≈ 4 atol = 2 * testTol
+    # Anas5 superconverges on these linear fixtures. Finer steps hit Float64 roundoff.
+    dts_anas5 = 1 .// 2 .^ (6:-1:2)
+    sim160 = test_convergence(dts_anas5, prob, Anas5(w = 2))
+    @test sim160.𝒪est[:l2] ≈ 6 atol = 2 * testTol
+end
+
+@testset "Anas5 one-step agreement on the linear fixture" begin
+    dt = 1 / 4
+    prob_inplace = remake(ODEProblemLibrary.prob_ode_2Dlinear; tspan = (0.0, dt))
+    prob_outofplace = remake(
+        ODEProblemLibrary.prob_ode_2Dlinear_notinplace;
+        u0 = prob_inplace.u0, p = prob_inplace.p, tspan = prob_inplace.tspan
+    )
+    alg = Anas5(w = 2)
+    sol_inplace = solve(prob_inplace, alg; dt, adaptive = false)
+    sol_outofplace = solve(prob_outofplace, alg; dt, adaptive = false)
+    @test sol_inplace.stats.naccept == sol_outofplace.stats.naccept == 1
+    @test sol_inplace.u[end] ≈ sol_outofplace.u[end] rtol = 100 * eps(Float64)
 end
 
 @testset "adaptive error estimates are embedded differences (#4403)" begin
