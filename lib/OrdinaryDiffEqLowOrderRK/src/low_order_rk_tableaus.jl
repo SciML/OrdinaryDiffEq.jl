@@ -1868,7 +1868,9 @@ struct Alshina3ConstantCache{T, T2} <: OrdinaryDiffEqConstantCache
     b1::T
     b2::T
     b3::T
+    b1tilde::T
     b2tilde::T
+    b3tilde::T
 
     c2::T2
     c3::T2
@@ -1882,12 +1884,15 @@ function Alshina3ConstantCache(::Type{T}, ::Type{T2}) where {T, T2}
     b1 = convert(T, 0.2222222222222222)
     b2 = convert(T, 0.3333333333333333)
     b3 = convert(T, 0.4444444444444444)
-    b2tilde = convert(T, 0.4444444444444444)
+    # b - bhat, with the explicit midpoint rule bhat = (0, 1, 0) as embedded method
+    b1tilde = convert(T, 2 // 9)
+    b2tilde = convert(T, -2 // 3)
+    b3tilde = convert(T, 4 // 9)
 
     c2 = convert(T2, 0.5)
     c3 = convert(T2, 0.75)
 
-    return Alshina3ConstantCache(a21, a32, b1, b2, b3, b2tilde, c2, c3)
+    return Alshina3ConstantCache(a21, a32, b1, b2, b3, b1tilde, b2tilde, b3tilde, c2, c3)
 end
 
 struct Alshina6ConstantCache{T, T2} <: OrdinaryDiffEqConstantCache

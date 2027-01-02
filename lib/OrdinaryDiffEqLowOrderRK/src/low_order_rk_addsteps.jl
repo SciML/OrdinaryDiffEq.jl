@@ -206,6 +206,39 @@ Called to add the extra k9, k10, k11 steps for the Order 5 interpolation when ne
     nothing
 end
 
+function _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache::RKO65ConstantCache,
+        always_calc_begin = false, allow_calc_end = true,
+        force_calc_end = false
+    )
+    if length(k) < 4 || always_calc_begin
+        _, _, dense = _rko65_step(f, uprev, p, t, dt, f(uprev, p, t), cache)
+        for i in 1:4
+            copyat_or_push!(k, i, dense[i])
+        end
+    end
+    return nothing
+end
+
+function _ode_addsteps!(
+        k, t, uprev, u, dt, f, p, cache::RKO65Cache,
+        always_calc_begin = false, allow_calc_end = true,
+        force_calc_end = false
+    )
+    if length(k) < 4 || always_calc_begin
+        (; tmp, fsalfirst, update, bspl, dense3, dense4) = cache
+        f(fsalfirst, uprev, p, t)
+        # `u` must not change here
+        _rko65_step!(tmp, cache, uprev, f, p, t, dt, trivial_limiter!, nothing)
+        _rko65_dense!(cache)
+        copyat_or_push!(k, 1, update)
+        copyat_or_push!(k, 2, bspl)
+        copyat_or_push!(k, 3, dense3)
+        copyat_or_push!(k, 4, dense4)
+    end
+    return nothing
+end
+
 @muladd function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::OwrenZen3ConstantCache,

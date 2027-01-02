@@ -199,9 +199,10 @@ const ET = OrdinaryDiffEqExplicitTableaus
         let erk = RKO65()
             A, b, c = deduce_Butcher_tableau(erk)
             tab = ET.RKO65()
-            AA = A[2:end, 2:end]
-            bb = b[2:end]
-            cc = c[2:end]
+            # call 1 is f(u0), calls 2:7 are the stages, any later call is f(u1)
+            AA = A[2:7, 2:7]
+            bb = b[2:7]
+            cc = c[2:7]
             @test AA ≈ tab.A
             @test bb ≈ tab.α
             @test cc ≈ tab.c

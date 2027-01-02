@@ -170,7 +170,7 @@ for prob in [prob_ode_2Dlinear, prob_ode_linear]
     val = maximum(abs.(sol.u[end] - sol.u_analytic[end]))
     @test val < 1.0e-6
 
-    sol = solve(prob, Alshina3())
+    sol = solve(prob, Alshina3(); abstol = 1.0e-7, reltol = 1.0e-7)
     val = maximum(abs.(sol.u[end] - sol.u_analytic[end]))
     @test val < 1.0e-6
 end

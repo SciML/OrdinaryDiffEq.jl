@@ -36,7 +36,7 @@ function SciMLBase.interp_summary(
         dense::Bool
     ) where {
         cacheType <:
-        Union{DP5ConstantCache, DP5Cache},
+        Union{DP5ConstantCache, DP5Cache, RKO65ConstantCache, RKO65Cache},
     }
     return dense ? "specialized 4th order \"free\" interpolation" : "1st order linear"
 end
