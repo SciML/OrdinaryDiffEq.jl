@@ -7,7 +7,8 @@ import OrdinaryDiffEqCore
 import OrdinaryDiffEqCore: perform_step!, initialize!, issplit, default_controller, PredictiveController
 
 import StochasticDiffEqCore: alg_cache, alg_order, alg_compatible,
-    alg_needs_extra_process, is_split_step, Ihat2, _z_prototype,
+    alg_needs_extra_process, alg_uses_discrete_increments,
+    is_independent_wiener_noise, is_split_step, Ihat2, _z_prototype,
     StochasticDiffEqAlgorithm, StochasticDiffEqAdaptiveAlgorithm,
     StochasticDiffEqNewtonAdaptiveAlgorithm, StochasticDiffEqNewtonAlgorithm,
     StochasticDiffEqCache, StochasticDiffEqConstantCache, StochasticDiffEqMutableCache,

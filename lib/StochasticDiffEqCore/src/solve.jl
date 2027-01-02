@@ -272,6 +272,12 @@ function _sde_init(
         error("Bridge function must be given for adaptivity. Either declare this function in noise process or set adaptive=false")
     end
 
+    if prob isa SciMLBase.AbstractRODEProblem &&
+            alg_uses_discrete_increments(alg) &&
+            !is_independent_wiener_noise(prob.noise)
+        error("$(typeof(alg)) replaces noise increments with discrete two- or three-point approximations that require independent standard Wiener noise without covariance. Use a method that preserves the noise increments (for example, EM, SRIW1, SIEA, or SMEA).")
+    end
+
     if !alg_compatible(_prob, alg)
         error("The algorithm is not compatible with the chosen noise type. Please see the documentation on the solver methods")
     end

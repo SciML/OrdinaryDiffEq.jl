@@ -166,6 +166,77 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test all(isfinite, sol_sa_fixed.u[end])
         @test all(isfinite, sol_sa_adapt.u[end])
     end
+
+    @time @safetestset "CorrelatedWienerProcess guard for SimplifiedEM" begin
+        using StochasticDiffEqLowOrder
+        using StochasticDiffEqLowOrder.SciMLBase
+        using DiffEqNoiseProcess
+        using Test
+
+        Γ = [4.0 1.5; 1.5 1.0]
+        f!(du, u, p, t) = fill!(du, 0.0)
+        g!(du, u, p, t) = fill!(du, 1.0)
+        f_oop(u, p, t) = zeros(2)
+        g_oop(u, p, t) = ones(2)
+
+        W_corr_iip = CorrelatedWienerProcess!(Γ, 0.0, zeros(2))
+        W_corr_oop = CorrelatedWienerProcess(Γ, 0.0, zeros(2))
+        W_cov_meta = WienerProcess!(0.0, zeros(2); covariance = Γ)
+        W_grid = NoiseGrid([0.0, 1.0], [zeros(2), zeros(2)])
+        W_wiener = WienerProcess!(0.0, zeros(2))
+        W_simple = SimpleWienerProcess!(0.0, zeros(2))
+
+        prob_corr_iip = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_corr_iip)
+        prob_corr_oop = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_corr_oop)
+        prob_wrap_corr = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = NoiseWrapper(W_corr_iip))
+        prob_cov_meta = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_cov_meta)
+        prob_grid = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_grid)
+        prob_default = SDEProblem(f!, g!, zeros(2), (0.0, 1.0))
+        prob_wiener = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_wiener)
+        prob_simple = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_simple)
+        prob_wrap_wiener = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = NoiseWrapper(W_wiener))
+
+        @test alg_uses_discrete_increments(SimplifiedEM())
+        @test !alg_uses_discrete_increments(EM())
+
+        for prob in (prob_corr_iip, prob_corr_oop, prob_wrap_corr, prob_cov_meta, prob_grid)
+            @test !alg_compatible(prob, SimplifiedEM())
+            err = try
+                solve(prob, SimplifiedEM(); dt = 0.05, adaptive = false)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ErrorException
+            @test occursin("discrete two- or three-point", err.msg)
+        end
+
+        comp = StochasticCompositeAlgorithm((EM(), SimplifiedEM()), _ -> 1)
+        @test alg_uses_discrete_increments(comp)
+        @test_throws ErrorException solve(prob_corr_iip, comp; dt = 0.05, adaptive = false)
+
+        for prob in (prob_default, prob_wiener, prob_simple, prob_wrap_wiener)
+            @test alg_compatible(prob, SimplifiedEM())
+        end
+        sol_default = solve(prob_default, SimplifiedEM(); dt = 0.05, adaptive = false, seed = UInt64(1))
+        @test SciMLBase.successful_retcode(sol_default)
+
+        # EM preserves the covariance Γ of CorrelatedWienerProcess!.
+        @test alg_compatible(prob_corr_iip, EM())
+        n = 10_000
+        samples = [
+            solve(
+                SDEProblem(
+                    f!, g!, zeros(2), (0.0, 1.0);
+                    noise = CorrelatedWienerProcess!(Γ, 0.0, zeros(2))
+                ),
+                EM(); dt = 0.1, adaptive = false, seed = UInt64(10_000 + k)
+            ).u[end] for k in 1:n
+        ]
+        μ = sum(samples) / n
+        cov_est = sum((u - μ) * (u - μ)' for u in samples) / (n - 1)
+        @test isapprox(cov_est, Γ; atol = 0.35)
+    end
 end
 
 # Run QA tests (Aqua, JET) - skip on pre-release Julia
