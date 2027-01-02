@@ -531,7 +531,8 @@ function _prepare_tstop_step(integrator, tdir_tstop, nominal_dt)
     )
     if distance > dtmax_abs && integrator isa ODEIntegrator && integrator.dtchangeable &&
             isnothing(integrator.W) && !_retrying_step(integrator) &&
-            _can_snap_to_tstop(t, tdir_tstop, min(nominal_dt, dtmax_abs), distance, false)
+            _can_snap_to_tstop(t, tdir_tstop, min(nominal_dt, dtmax_abs), distance, false) &&
+            get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
         # Split a capped landing so the final dense interval does not collapse to roundoff.
         midpoint = t + tdir * (distance / 2)
         first_dt = midpoint - t
@@ -1425,6 +1426,8 @@ the current proposal and the next time stop.
 The increment uses the prepared stop when snapping and the rounded sum of the
 current time and step size otherwise. The stop and `dtmax` take precedence over
 `dtmin` when a representable step cannot satisfy both bounds.
+For a fixed mesh supplied solely through `tstops`, the time-stop grid determines
+the increment.
 """
 function committed_step(integrator::ODEIntegrator)
     (; t, dt, tdir, opts) = integrator

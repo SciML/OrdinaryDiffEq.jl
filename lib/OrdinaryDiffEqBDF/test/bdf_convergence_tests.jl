@@ -179,6 +179,25 @@ end
         @test err_clipped < 5 * err_exact_binary
     end
 
+    @testset "SBDF4 keeps fourth order at a capped final stop" begin
+        # For u(t) = t^6, the starting steps contribute higher-order error.
+        prob = SplitODEProblem((u, p, t) -> zero(u), (u, p, t) -> 6t^5, 0.0, (0.0, 1.0))
+        prob_ip = SplitODEProblem(
+            (du, u, p, t) -> fill!(du, 0.0), (du, u, p, t) -> fill!(du, 6t^5),
+            [0.0], (0.0, 1.0)
+        )
+        for p in (prob, prob_ip)
+            errors = map((1 / 160, 1 / 320)) do dt
+                sol = solve(p, SBDF4(); dt, dtmax = dt, adaptive = false)
+                @test sol.retcode == ReturnCode.Success
+                @test sol.t[end] == 1.0
+                @test maximum(diff(sol.t)) <= dt
+                return maximum(abs, sol.u[end] .- 1.0)
+            end
+            @test log2(errors[1] / errors[2]) ≈ 4 atol = testTol
+        end
+    end
+
     @testset "1-ulp end-time perturbation does not restart the history" begin
         # Regression for #4573: the final step clipped to a 1-ulp-perturbed
         # tspan[2] differs from dt by ~eps(t). That roundoff must not reset

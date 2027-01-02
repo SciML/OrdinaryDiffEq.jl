@@ -69,6 +69,14 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
         end
     end
 
+    @testset "committed_step on an explicit fixed grid" begin
+        prob = ODEProblem((u, p, t) -> one(u), 1.0, (0.0, 1.0))
+        i = init(prob, Tsit5(); adaptive = false, tstops = [0.5], dtmax = 0.125)
+        @test committed_step(i) == 0.5
+        step!(i)
+        @test i.t == 0.5
+    end
+
     @testset "committed_step honors dtmin, dtmax, tstop and snapping" begin
         # Power-of-two base time has asymmetric spacing in forward vs backward direction.
         for t0 in (14400.0, 8192.0), dir in (1, -1)
