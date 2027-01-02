@@ -6,22 +6,53 @@ on:
       - v7
     paths-ignore:
       - 'docs/**'
-  push:
-    branches:
-      - master
-      - v7
-    paths-ignore:
-      - 'docs/**'
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  detect-affected:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.compute.outputs.projects }}
+      has-projects: ${{ steps.compute.outputs.has-projects }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: "Checkout SciML/.github for the detection script"
+        uses: actions/checkout@v7
+        with:
+          repository: SciML/.github
+          ref: v1
+          path: .sciml-dotgithub
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - name: "Compute affected sublibraries"
+        id: compute
+        run: |
+          git fetch origin ${{ github.event.pull_request.base.ref }}
+          CHANGED=$(git diff --name-only origin/${{ github.event.pull_request.base.ref }}...HEAD)
+          AFFECTED=$(echo "$CHANGED" | julia .sciml-dotgithub/scripts/compute_affected_sublibraries.jl . --projects)
+          PROJECTS=$(jq -r 'join(" ")' <<< "$AFFECTED")
+          echo "projects=$PROJECTS" >> "$GITHUB_OUTPUT"
+          if [ -n "$PROJECTS" ]; then
+            echo "has-projects=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-projects=false" >> "$GITHUB_OUTPUT"
+          fi
   downgrade-sublibraries:
+    needs: detect-affected
+    if: always() && (github.event_name != 'pull_request' || (needs.detect-affected.result == 'success' && needs.detect-affected.outputs.has-projects == 'true'))
     uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
     secrets: "inherit"
     with:
+      projects: ${{ github.event_name == 'pull_request' && needs.detect-affected.outputs.projects || '' }}
       julia-version: "1.11"
       skip: "Pkg,TOML,Statistics,LinearAlgebra,SparseArrays,InteractiveUtils,OrdinaryDiffEqCore,OrdinaryDiffEqNonlinearSolve,OrdinaryDiffEqDifferentiation"
       group-env-name: "GROUP"
       group-env-value: "Core"
-      # Every lib/* sublibrary is downgrade-tested (projects auto-discovered, no exclusions).
