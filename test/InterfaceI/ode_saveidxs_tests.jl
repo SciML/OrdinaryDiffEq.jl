@@ -39,7 +39,7 @@ sol3b(0.5)
     for rhs in (oscillator, oscillator!)
         prob = ODEProblem(rhs, [1.0, 0.0], (0.0, 1.0))
         for save_idxs in (2, [2], [2, 1])
-            sol = solve(prob, Vern9(); save_idxs, dt = 0.25, adaptive = false)
+            sol = solve(prob, Vern9(); dt = 0.25, adaptive = false, save_idxs)
             for t in 0.125:0.25:0.875
                 @test sol(t) ≈ [cos(t), -sin(t)][save_idxs] atol = 1.0e-10
                 @test sol(t, Val{1}) ≈ [-sin(t), -cos(t)][save_idxs] atol = 1.0e-9
