@@ -1115,6 +1115,7 @@ function finish_init!(
     W = integrator.W
     _alg = integrator.alg
     isdae = integrator.isdae
+    callable_tstops = !(_tstops_cache isa Union{AbstractArray, Tuple, Number})
     if initialize_integrator
         if isdae || SciMLBase.has_initializeprob(prob.f) ||
                 prob isa SciMLBase.ImplicitDiscreteProblem
@@ -1143,7 +1144,9 @@ function finish_init!(
             integrator.saveiter_dense = 0
         end
 
-        initialize_callbacks!(integrator, initialize_save)
+        # Callable stops depend on initialized parameters. Wait for the schedule
+        # before deciding whether the first clock tick belongs to an event.
+        initialize_callbacks!(integrator, initialize_save; defer_discretes = callable_tstops)
         initialize!(integrator, integrator.cache)
 
         if _alg isa OrdinaryDiffEqCompositeAlgorithm
@@ -1158,7 +1161,7 @@ function finish_init!(
         end
     end
 
-    if !(_tstops_cache isa AbstractArray || _tstops_cache isa Tuple || _tstops_cache isa Number)
+    if callable_tstops
         # Match initialize_tstops / reinit_tstops!: drop endpoints so a callable
         # that returns tspan[1] cannot zero dt via the SDE init modify_dt_for_tstops!
         # path (SciML/OrdinaryDiffEq.jl#3165).
@@ -1173,6 +1176,7 @@ function finish_init!(
                 add_tstop!(integrator, tstop)
             end
         end
+        initialize_integrator && save_initial_discretes!(integrator, initialize_save)
     end
 
     handle_dt!(integrator, dt)
@@ -1579,7 +1583,7 @@ function reinit_d_discontinuities!(::Type{T}, d_discontinuities_internal, d_disc
     return
 end
 
-function initialize_callbacks!(integrator, initialize_save = true)
+function initialize_callbacks!(integrator, initialize_save = true; defer_discretes = false)
     t = integrator.t
     u = integrator.u
     callbacks = integrator.opts.callback
@@ -1623,6 +1627,7 @@ function initialize_callbacks!(integrator, initialize_save = true)
     # reset this as it is now handled so the integrators should proceed as normal
     integrator.derivative_discontinuity = false
 
+    defer_discretes && return nothing
     return save_initial_discretes!(integrator, initialize_save)
 end
 
