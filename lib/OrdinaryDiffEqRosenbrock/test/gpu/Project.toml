@@ -15,6 +15,6 @@ path = "../.."
 
 [compat]
 Adapt = "4"
-CUDA = "6"
+CUDA = "6.5"
 OrdinaryDiffEqNonlinearSolve = "2"
 OrdinaryDiffEqRosenbrock = "2"
