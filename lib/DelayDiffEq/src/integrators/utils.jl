@@ -40,6 +40,81 @@ function get_current_cache(cache, current)
     end
 end
 
+const _GENERIC_ODE_ADDSTEPS_METHOD = which(
+    OrdinaryDiffEqCore._ode_addsteps!,
+    Tuple{Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any}
+)
+
+@inline _dispatch_type(::Type{T}) where {T} = Type{T}
+@inline _dispatch_type(x) = typeof(x)
+@inline _cache_key(::Type{T}) where {T} = Val{T}
+@inline _cache_key(x) = Val{typeof(x)}
+@inline _cache_marker(::Type) = Val{true}
+@inline _cache_marker(x) = Val{false}
+
+@inline function _addsteps_cache_key(integrator, cache, p)
+    return Tuple{
+        _cache_key(integrator.k), _cache_marker(integrator.k),
+        _cache_key(integrator.t), _cache_marker(integrator.t),
+        _cache_key(integrator.uprev), _cache_marker(integrator.uprev),
+        _cache_key(integrator.u), _cache_marker(integrator.u),
+        _cache_key(integrator.dt), _cache_marker(integrator.dt),
+        _cache_key(integrator.f), _cache_marker(integrator.f),
+        _cache_key(p), _cache_marker(p), _cache_key(cache), _cache_marker(cache),
+        _cache_key(false), _cache_marker(false),
+        _cache_key(true), _cache_marker(true),
+        _cache_key(true), _cache_marker(true),
+    }
+end
+
+function _classify_ode_addsteps(integrator, cache, p)
+    signature = Tuple{
+        _dispatch_type(integrator.k), _dispatch_type(integrator.t),
+        _dispatch_type(integrator.uprev), _dispatch_type(integrator.u),
+        _dispatch_type(integrator.dt), _dispatch_type(integrator.f),
+        _dispatch_type(p), _dispatch_type(cache),
+        _dispatch_type(false), _dispatch_type(true), _dispatch_type(true),
+    }
+    return which(OrdinaryDiffEqCore._ode_addsteps!, signature) ===
+        _GENERIC_ODE_ADDSTEPS_METHOD
+end
+
+function _reset_addsteps_cache!(integrator::DDEIntegrator)
+    integrator.addsteps_cache_key = Tuple{}
+    integrator.addsteps_generic = false
+    empty!(integrator.addsteps_memo)
+    return nothing
+end
+
+@inline function _uses_generic_ode_addsteps(integrator::DDEIntegrator, cache, p)
+    cache_key = _addsteps_cache_key(integrator, cache, p)
+    if integrator.addsteps_cache_key === cache_key
+        return integrator.addsteps_generic
+    end
+    cached = get(integrator.addsteps_memo, cache_key, nothing)
+    if cached !== nothing
+        integrator.addsteps_cache_key = cache_key
+        integrator.addsteps_generic = cached
+        return cached
+    end
+    result = _classify_ode_addsteps(integrator, cache, p)
+    integrator.addsteps_cache_key = cache_key
+    integrator.addsteps_generic = result
+    integrator.addsteps_memo[cache_key] = result
+    return result
+end
+
+@inline _uses_generic_ode_addsteps(integrator, cache, p) =
+    _classify_ode_addsteps(integrator, cache, p)
+
+# Generic Hermite addsteps owns k[2] only when the solver stores
+# kshortsize <= 1.
+# Specialized addsteps still receive force_calc_end so lazy interpolants can refresh.
+@inline function _force_calc_end(integrator, cache)
+    _uses_generic_ode_addsteps(integrator, cache, integrator.p) || return true
+    return integrator.kshortsize <= 1
+end
+
 """
     advance_ode_integrator!(integrator::DDEIntegrator[, always_calc_begin = false])
 
@@ -62,14 +137,15 @@ function advance_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = 
     # has to be done before updates to ODE integrator, otherwise history function
     # is incorrect
     if iscomposite(alg)
+        current_cache = get_current_cache(cache, cache.current)
         OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, get_current_cache(cache, cache.current),
-            always_calc_begin, true, true
+            k, t, uprev, u, dt, f, p, current_cache,
+            always_calc_begin, true, _force_calc_end(integrator, current_cache)
         )
     else
         OrdinaryDiffEqCore._ode_addsteps!(
             k, t, uprev, u, dt, f, p, cache, always_calc_begin,
-            true, true
+            true, _force_calc_end(integrator, cache)
         )
     end
     copyto_ode_k!(ode_integrator, k)
@@ -111,14 +187,15 @@ function update_ode_integrator!(integrator::DDEIntegrator, always_calc_begin = f
     ode_integrator.t != t + dt && error("cannot update ODE integrator")
 
     if iscomposite(alg)
+        current_cache = get_current_cache(cache, cache.current)
         OrdinaryDiffEqCore._ode_addsteps!(
-            k, t, uprev, u, dt, f, p, get_current_cache(cache, cache.current),
-            always_calc_begin, true, true
+            k, t, uprev, u, dt, f, p, current_cache,
+            always_calc_begin, true, _force_calc_end(integrator, current_cache)
         )
     else
         OrdinaryDiffEqCore._ode_addsteps!(
             k, t, uprev, u, dt, f, p, cache,
-            always_calc_begin, true, true
+            always_calc_begin, true, _force_calc_end(integrator, cache)
         )
     end
     @inbounds for i in 1:length(k)

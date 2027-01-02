@@ -521,6 +521,8 @@ function DiffEqBase.reinit!(
         reinit_cache = true,
         reinit_controller = true
     )
+    _reset_addsteps_cache!(integrator)
+
     # reinit history
     reinit!(integrator.integrator, u0; t0, tf, erase_sol = true)
 

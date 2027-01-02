@@ -583,6 +583,7 @@ function SciMLBase.__init(
         ode_integrator, fsalfirst, fsallast, initializealg,
         is_disco_step, disco_checkpoint,
         W, P, sqdt, nothing,
+        Tuple{}, false, Dict{DataType, Bool}(),
     )
 
     # initialize DDE integrator
@@ -619,6 +620,8 @@ function SciMLBase.__init(
 end
 
 function DiffEqBase.solve!(integrator::DDEIntegrator)
+    _reset_addsteps_cache!(integrator)
+
     (; tdir, opts, sol) = integrator
     (; tstops) = opts
 
