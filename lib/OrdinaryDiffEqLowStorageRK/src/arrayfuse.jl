@@ -1,5 +1,5 @@
 """
-    ArrayFuse{AT, T, P} <: AbstractArray{T, 1}
+    ArrayFuse{AT, T, P}
 
 GPU Friendly type to wrap around two arrays - `visible` and `hidden`, for which when we `setindex!` some value `v` at index `i`
 we get
@@ -10,6 +10,7 @@ hidden[i] = hidden[i] + p[3] * visible[i]
 ```
 
 where p is a parameter tuple of size 3.
+Iteration reads from `visible`, like indexing.
 """
 struct ArrayFuse{AT, T, P}
     visible::AT
@@ -32,6 +33,10 @@ end
 @inline function Base.materialize!(af::ArrayFuse, src::Broadcast.Broadcasted)
     return copyto!(af, src)
 end
+
+@inline Base.iterate(af::ArrayFuse, state...) = iterate(af.visible, state...)
+Base.length(af::ArrayFuse) = length(af.visible)
+Base.eltype(::Type{<:ArrayFuse{AT, T}}) where {AT, T} = T
 
 # not recommended but good to have
 @inline function Base.getindex(af::ArrayFuse, index::Int)

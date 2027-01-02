@@ -169,6 +169,26 @@ module DiffEqBaseEnzymeExt
         return nothing
     end
 
+    # `ODESolution.u` is commonly an `Array` of mutable state arrays (e.g.
+    # `Vector{Vector{Float64}}`). Calling `Enzyme.make_zero!` directly on the outer
+    # array allocates a `Base.IdSet` for alias tracking (which also prevents outer
+    # forward-mode AD from differentiating through this reverse rule when
+    # `make_zero!` has no custom rule). Zeroing concrete mutable array elements
+    # individually avoids that `IdSet` while falling back to `Enzyme.make_zero!(u)`
+    # for immutable element types (such as `Vector{SVector}`), non-concrete element
+    # types, and non-nested arrays.
+    function _zero_solution_u!(u::Array{T}) where {T <: AbstractArray}
+        if Base.isconcretetype(T) && ismutabletype(T)
+            for i in eachindex(u)
+                isassigned(u, i) && _zero_solution_u!(@inbounds u[i])
+            end
+        else
+            Enzyme.make_zero!(u)
+        end
+        return nothing
+    end
+    _zero_solution_u!(u) = Enzyme.make_zero!(u)
+
     function Enzyme.EnzymeRules.reverse(
             config::Enzyme.EnzymeRules.RevConfigWidth{1},
             func::Const{typeof(DiffEqBase.solve_up)}, ::Union{Type{Duplicated{RT}}, Type{MixedDuplicated{RT}}}, tape, prob,
@@ -215,7 +235,7 @@ module DiffEqBaseEnzymeExt
                     _accumulate_tangent!(ptr.dval, darg)
                 end
             end
-            Enzyme.make_zero!(dval.u)
+            _zero_solution_u!(dval.u)
         end
 
         return ntuple(Returns(nothing), Val(length(args) + 4))
