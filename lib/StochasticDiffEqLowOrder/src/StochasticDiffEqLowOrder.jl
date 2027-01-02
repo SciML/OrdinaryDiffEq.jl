@@ -38,6 +38,24 @@ include("caches/basic_method_caches.jl")
 include("caches/lamba_caches.jl")
 include("caches/predcorr_caches.jl")
 
+# The last axis indexes Wiener channels. Flatten the state axes only for
+# the matrix-vector product, while keeping the diffusion callback tensor-shaped.
+function _diffusion_product(g, dW, u)
+    if g isa AbstractArray && ndims(g) > 2
+        return reshape(reshape(g, :, size(g, ndims(g))) * dW, size(u))
+    end
+    return g * dW
+end
+
+function _diffusion_product!(u, g, dW)
+    if g isa AbstractArray && ndims(g) > 2
+        mul!(vec(u), reshape(g, :, size(g, ndims(g))), dW)
+    else
+        mul!(u, g, dW)
+    end
+    return u
+end
+
 include("perform_step/low_order.jl")
 include("perform_step/lamba.jl")
 include("perform_step/predcorr.jl")
