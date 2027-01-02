@@ -50,9 +50,9 @@ function _rosenbrock_interp_order_name(order)
 end
 
 function SciMLBase.interp_summary(
-        interp::OrdinaryDiffEqCore.OrdinaryDiffEqInterpolation{cacheType}
+        interp::OrdinaryDiffEqCore.InterpolationData{F, U, T, K, A, cacheType}
     ) where {
-        cacheType <:
+        F, U, T, K, A, cacheType <:
         Union{
             RosenbrockCombinedConstantCache,
             RosenbrockCache,

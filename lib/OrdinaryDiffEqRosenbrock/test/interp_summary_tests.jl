@@ -1,4 +1,16 @@
 using OrdinaryDiffEqRosenbrock, SciMLBase, Test
+using OrdinaryDiffEqCore: OrdinaryDiffEqInterpolation
+
+struct WrappedRosenbrockInterpolation{Cache, I <: OrdinaryDiffEqInterpolation{Cache}} <:
+    OrdinaryDiffEqInterpolation{Cache}
+    interp::I
+    dense::Bool
+end
+
+WrappedRosenbrockInterpolation(interp::OrdinaryDiffEqInterpolation{Cache}) where {Cache} =
+    WrappedRosenbrockInterpolation{Cache, typeof(interp)}(interp, interp.dense)
+
+(wrapper::WrappedRosenbrockInterpolation)(args...) = wrapper.interp(args...)
 
 function rosenbrock_interp_summary(alg; inplace = false)
     if inplace
@@ -47,4 +59,15 @@ end
     prob = ODEProblem{false}((u, p, t) -> -u, 1.0, (0.0, 1.0))
     sol = solve(prob, Rodas5P(); dt = 0.1, adaptive = false, dense = false)
     @test SciMLBase.interp_summary(sol) == "1st order linear"
+end
+
+@testset "Rosenbrock interpolation wrapper fallback" begin
+    prob = ODEProblem{false}((u, p, t) -> -u, 1.0, (0.0, 1.0))
+    for dense in (true, false)
+        sol = solve(prob, Rodas6P(); dt = 0.1, adaptive = false, dense)
+        wrapper = WrappedRosenbrockInterpolation(sol.interp)
+        @test SciMLBase.interp_summary(wrapper) ==
+            SciMLBase.interp_summary(typeof(sol.interp.cache), dense)
+        @test wrapper(0.05, nothing, Val{0}, prob.p) == sol(0.05)
+    end
 end
