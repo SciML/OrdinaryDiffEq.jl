@@ -600,6 +600,20 @@ step (see #4466 / #4485). Initial `uprev` sync happens in `solve` via
 
 =#
 
+# A Newton step in Dual arithmetic moves the partials of `x` to the implicit-function derivative.
+function _implicit_partials!(g, x::AbstractArray{<:Dual{T, V, N}}) where {T, V, N}
+    r = g(x)
+    s = cbrt(floatmax(V))
+    seed = Dual{T}(zero(V), ntuple(Returns(s), Val(N)))
+    J = stack(1:length(x)) do j
+        rj = g(x .+ seed .* (LinearIndices(x) .== j))
+        SciMLBase.value.(ForwardDiff.partials.(vec(rj .- r), 1) ./ s)
+    end
+    linprob = LinearProblem(J, vec(r .- SciMLBase.value.(r)))
+    x .-= reshape(solve(linprob).u, size(x))
+    return nothing
+end
+
 algebraic_jacobian(::Nothing, algebraic_eqs, algebraic_vars) = nothing
 function algebraic_jacobian(
         jac_prototype::T, algebraic_eqs,
@@ -705,6 +719,14 @@ function _initialize_dae!(
             nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
                 ReturnCode.InitialFailure
         )
+    elseif eltype(u) <: Dual
+        _implicit_partials!(alg_u) do x
+            ux = copy(u)
+            ux[algebraic_vars] .= x
+            dux = similar(ux)
+            f(dux, ux, p, t)
+            dux[algebraic_eqs]
+        end
     end
     return
 end
@@ -870,6 +892,17 @@ function _initialize_dae!(
             nlsol.retcode === ReturnCode.Singular ? ReturnCode.Singular :
                 ReturnCode.InitialFailure
         )
+    elseif eltype(u) <: Dual
+        x = ifelse.(differential_vars, du, u)
+        _implicit_partials!(x) do x
+            r, dux, ux = similar(u), similar(du), similar(u)
+            @. dux = ifelse(differential_vars, x, du)
+            @. ux = ifelse(differential_vars, u, x)
+            f(r, dux, ux, p, t)
+            r
+        end
+        @. du = ifelse(differential_vars, x, du)
+        @. u = ifelse(differential_vars, u, x)
     end
     return
 end
