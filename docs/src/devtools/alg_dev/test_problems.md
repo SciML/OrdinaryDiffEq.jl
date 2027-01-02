@@ -30,13 +30,19 @@ appxtrue(sol::AbstractODESolution, sol2::TestSolution)
 ```
 
 you can use it to build a `TestSolution` from a problem (like `ODETestSolution`)
-which holds the errors  If you only give it `t` and `u`, then it can only calculate
-the final error. If the `TestSolution` has an interpolation, it will define
-timeseries and dense errors.
+which holds the errors. The `:final` error is always included. A reference given
+only by `t` and `u` also provides sampled errors (`:l∞`, `:l2`) when its saved
+times equal `sol.t`; otherwise it provides only the final error. Wrapped solutions
+are sampled on `sol.t`, so sampled errors are available even on different grids.
+Dense errors (`:L∞`, `:L2`) are included only when the reference is dense.
 
-(Note: I would like it so that way the timeseries
-error will be calculated on the times of `sol.t in sol2.t` which would act nicely
-with `tstops` and when interpolations don't exist, but haven't gotten to it!)
+For a wrapped nondense reference, exact saved times use its stored states.
+Repeated timestamps are paired in saved order, preserving both sides of callback
+jumps. If a query run has more occurrences than the reference run, extra queries
+use the last reference occurrence; if it has fewer, unused reference occurrences
+are ignored. Times between saves use the reference interpolant. These aligned
+samples populate `u_analytic` and determine the sampled and final errors.
+Dense references retain interpolated sampling.
 
 These can then be passed to other functionality. For example, the benchmarking
 functions allow one to set `appxsol` which is a `TestSolution` for the benchmark
