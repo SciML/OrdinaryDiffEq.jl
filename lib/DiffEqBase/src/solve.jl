@@ -863,6 +863,20 @@ function init(
     return init(prob.prob, alg, args...; kwargs...)
 end
 
+# The types of `f`, `jac` and `tgrad` are hidden here, so everything after this method is compiled
+# once and not for every new function.
+function get_concrete_problem(
+        prob::ODEProblem{<:Any, <:Any, true, <:Any, <:ODEFunction{true, SciMLBase.AutoDespecialize}},
+        isadapt; kwargs...
+    )
+    return _get_concrete_problem(_despecialize_functions(prob), isadapt; kwargs...)
+end
+
+# The type of the rebuilt problem is not always inferred, and `invoke` would then look up its
+# method at every call.
+_get_concrete_problem(prob, isadapt; kwargs...) =
+    @invoke get_concrete_problem(prob::Any, isadapt::Any; kwargs...)
+
 function get_concrete_problem(prob, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
     oldprob = prob
     prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
@@ -1025,6 +1039,8 @@ struct ParameterDespecializationWrapper{F}
     f::F
 end
 
+ParameterDespecializationWrapper(wrapper::ParameterDespecializationWrapper) = wrapper
+
 SciMLBase.unwrapped_f(wrapper::ParameterDespecializationWrapper) =
     SciMLBase.unwrapped_f(wrapper.f)
 
@@ -1051,6 +1067,16 @@ function (wrapper::ParameterDespecializationWrapper)(args...)
     return _invoke_parameter_despecialization(wrapper.f, args)
 end
 
+# With an untyped field all wrappers have one type, and code that takes one is compiled once.
+# The type of the parameters is only known at run time, so the call is dynamic either way.
+(wrapper::ParameterDespecializationWrapper{Any})(out, u, p, t) =
+    wrapper.f(out, u, SciMLBase.unwrap_parameters(p), t)
+
+# That call unwraps the parameters itself, a second barrier in front of it only costs time.
+(f::ODEFunction{true, <:Any, ParameterDespecializationWrapper{Any}})(
+    du, u, p::SciMLBase.DespecializedParameters, t
+) = f.f(du, u, p, t)
+
 # Whether `promote_f` already wrapped `f` on an earlier concretization. The auxiliary
 # despecialization widens the bounded type parameters, which only the `@set`s of the
 # wrapping step narrow back, and that step is skipped for a wrapped `f`. So an `f` that
@@ -1066,6 +1092,32 @@ _is_concretized(f) = hasfield(typeof(f), :f) &&
 _is_concretized(f::SDEFunction) =
     f.f isa FunctionWrappersWrappers.FunctionWrappersWrapper &&
     f.g isa FunctionWrappersWrappers.FunctionWrappersWrapper
+
+# Packages that differentiate through a function can tell only from its type whether it holds data.
+# So a function is hidden if it holds none, like the generated functions of ModelingToolkit.
+_despecialize_function(f) =
+    Base.issingletontype(typeof(f)) ? ParameterDespecializationWrapper{Any}(f) : f
+_despecialize_function(::Nothing) = nothing
+
+function _despecialize_functions(prob)
+    f = prob.f
+    if !Base.issingletontype(typeof(f.f)) || f.f isa AbstractSciMLOperator || islinear(f.f)
+        return prob
+    end
+    despecialized = setproperties(
+        f, (;
+            f = _despecialize_function(f.f), jac = _despecialize_function(f.jac),
+            tgrad = _despecialize_function(f.tgrad),
+        )
+    )
+    # The rebuild narrows the types of the metadata, and `remake` restores the wide ones only from
+    # `prob.f`. A concrete `Nothing` for absent metadata keeps it inferable.
+    if fieldtype(typeof(f), :initialization_data) !== Nothing ||
+            fieldtype(typeof(f), :nlstep_data) !== Nothing
+        despecialized = _despecialize_auxiliary_functions(despecialized)
+    end
+    return @set prob.f = despecialized
+end
 
 function _despecialize_auxiliary_functions(f)
     if isdefined(f, :g) && f.g !== nothing &&
@@ -1263,9 +1315,7 @@ function promote_f(
                 @set f.jac = RespecializeParams.wrap_void_opaque(f.jac, P, (sig,))
             else
                 jac = despecialize ? ParameterDespecializationWrapper(f.jac) : f.jac
-                @set f.jac = FunctionWrappersWrappers.FunctionWrappersWrapper(
-                    Void(jac), (sig,), (Nothing,)
-                )
+                @set f.jac = wrapfun_jac_iip(jac, sig)
             end
         elseif isdefined(f, :sparsity) && f.sparsity isa AbstractMatrix &&
                 !(f.sparsity isa Matrix)
@@ -1278,11 +1328,7 @@ function promote_f(
                 @set f.jac = RespecializeParams.wrap_void_opaque(f.jac, P, (dense_sig, sparse_sig))
             else
                 jac = despecialize ? ParameterDespecializationWrapper(f.jac) : f.jac
-                @set f.jac = FunctionWrappersWrappers.FunctionWrappersWrapper(
-                    Void(jac),
-                    (dense_sig, sparse_sig),
-                    (Nothing, Nothing)
-                )
+                @set f.jac = wrapfun_jac_iip(jac, dense_sig, sparse_sig)
             end
         else
             # No `jac_prototype` and no non-dense sparsity pattern. Derive the wrapper
@@ -1294,9 +1340,7 @@ function promote_f(
                 @set f.jac = RespecializeParams.wrap_void_opaque(f.jac, P, (sig,))
             else
                 jac = despecialize ? ParameterDespecializationWrapper(f.jac) : f.jac
-                @set f.jac = FunctionWrappersWrappers.FunctionWrappersWrapper(
-                    Void(jac), (sig,), (Nothing,)
-                )
+                @set f.jac = wrapfun_jac_iip(jac, sig)
             end
         end
     end
