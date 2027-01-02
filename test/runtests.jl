@@ -108,13 +108,13 @@ function integrators_i()
     @time @safetestset "Event Repetition Detection Tests" include("Integrators_I/event_repeat_tests.jl")
     @time @safetestset "Multi-VCC Mask Tests" include("Integrators_I/multi_vcc_mask_tests.jl")
     @time @safetestset "Step Limiter Tests" include("Integrators_I/step_limiter_test.jl")
-    return @time @safetestset "Discontinuity Detection Tests" include("Integrators_I/disco_tests.jl")
+    @time @safetestset "Discontinuity Detection Tests" include("Integrators_I/disco_tests.jl")
+    @time @safetestset "Integrator RNG Tests" include("Integrators_I/integrator_rng_tests.jl")
+    return @time @safetestset "Reverse Directioned Event Tests" include("Integrators_I/rev_events_tests.jl")
 end
 
 function integrators_ii()
     is_APPVEYOR && return
-    @time @safetestset "Integrator RNG Tests" include("Integrators_II/integrator_rng_tests.jl")
-    @time @safetestset "Reverse Directioned Event Tests" include("Integrators_II/rev_events_tests.jl")
     @time @safetestset "Differentiation Direction Tests" include("Integrators_II/diffdir_tests.jl")
     @time @safetestset "Resize Tests" include("Integrators_II/resize_tests.jl")
     @time @safetestset "deleteat!/addat! Tests" include("Integrators_II/deleteat_addat_tests.jl")
