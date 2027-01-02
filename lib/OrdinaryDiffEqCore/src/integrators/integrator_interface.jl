@@ -106,8 +106,10 @@ end
             !get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
         # Special stiff interpolations do not store the
         # right value in fsallast
-        _needs_du_reevaluation(integrator) &&
+        if _needs_du_reevaluation(integrator)
+            increment_nf!(integrator.stats, 1)
             return _get_du_fallback(integrator, integrator.fsallast)
+        end
         integrator.fsallast
     elseif isempty(integrator.k)
         # Before cache initialization, k is empty and interpolation
@@ -125,7 +127,7 @@ end
                 "The derivative is not initialized until the solver has taken a step."
         )
     elseif isinplace(integrator.sol.prob)
-        du = similar(prototype)
+        du = recursivecopy(prototype)
         integrator.f(du, integrator.u, integrator.p, integrator.t)
         du
     else
@@ -144,6 +146,11 @@ end
             # Special stiff interpolations do not store the
             # right value in fsallast
             if _needs_du_reevaluation(integrator)
+                increment_nf!(integrator.stats, 1)
+                if typeof(out) === typeof(integrator.fsallast)
+                    _get_du_fallback!(out, integrator)
+                    return out
+                end
                 return out .= _get_du_fallback(integrator, integrator.fsallast)
             end
             out .= integrator.fsallast

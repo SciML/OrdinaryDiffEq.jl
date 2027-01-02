@@ -699,8 +699,13 @@ end
 end
 
 @testset "ROCK2 endpoint derivative at a continuous event" begin
-    rhs(u, p, t) = [t, 0.0]
+    rhs_calls = Ref(0)
+    function rhs(u, p, t)
+        rhs_calls[] += 1
+        return [t, 0.0]
+    end
     function rhs!(du::Vector{Float64}, u, p, t)
+        rhs_calls[] += 1
         du[1] = t
         du[2] = 0
         return nothing
@@ -708,20 +713,30 @@ end
     storage = zeros(4)
     du_view = view(storage, 2:3)
     function affect!(integrator)
+        nf0 = integrator.stats.nf
+        calls0 = rhs_calls[]
         @test get_du(integrator) ≈ [0.5, 0.0]
+        @test integrator.stats.nf - nf0 == rhs_calls[] - calls0
+        nf1 = integrator.stats.nf
+        calls1 = rhs_calls[]
         du = similar(integrator.u)
         get_du!(du, integrator)
         @test du ≈ [0.5, 0.0]
+        @test integrator.stats.nf - nf1 == rhs_calls[] - calls1
         fill!(storage, -1.0)
+        nf2 = integrator.stats.nf
+        calls2 = rhs_calls[]
         get_du!(du_view, integrator)
         @test du_view ≈ [0.5, 0.0]
         @test first(storage) == last(storage) == -1.0
+        @test integrator.stats.nf - nf2 == rhs_calls[] - calls2
         integrator.u[2] = du_view[1]
         return nothing
     end
     callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
     full = ODEFunction{true, SciMLBase.FullSpecialize}(rhs!)
     for f in (rhs!, rhs, full), stages in (3, 10), tstops in (Float64[], [0.5])
+        rhs_calls[] = 0
         prob = ODEProblem(f, zeros(2), (0.0, 2.0))
         alg = ROCK2(min_stages = stages, max_stages = stages)
         sol = solve(prob, alg; dt = 1.0, adaptive = false, callback, tstops)

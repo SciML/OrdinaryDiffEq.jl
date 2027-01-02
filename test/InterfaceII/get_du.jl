@@ -66,3 +66,48 @@ end
         @test sol.u[end][2] ≈ 0.5
     end
 end
+
+struct GetDuWrappedVec <: AbstractVector{Float64}
+    data::Vector{Float64}
+end
+Base.size(v::GetDuWrappedVec) = size(v.data)
+Base.getindex(v::GetDuWrappedVec, i::Int) = v.data[i]
+Base.setindex!(v::GetDuWrappedVec, val, i::Int) = (v.data[i] = val)
+Base.copy(v::GetDuWrappedVec) = GetDuWrappedVec(copy(v.data))
+Base.zero(v::GetDuWrappedVec) = GetDuWrappedVec(zeros(length(v.data)))
+Base.IndexStyle(::Type{GetDuWrappedVec}) = IndexLinear()
+
+@testset "Tsit5 get_du! with wrapper-preserving state at a continuous event" begin
+    function rhs!(du::GetDuWrappedVec, u, p, t)
+        du[1] = t
+        du[2] = 0
+        return nothing
+    end
+
+    @testset "$specialize" for specialize in (SciMLBase.AutoSpecialize, SciMLBase.FullSpecialize)
+        @testset "tstops = $tstops" for tstops in (Float64[], [0.5])
+            out_wrap = GetDuWrappedVec(zeros(2))
+            storage = [1.0, NaN, NaN, 2.0]
+            out_view = view(storage, 2:3)
+            out_vec = zeros(2)
+            function affect!(integrator)
+                @test get_du(integrator) ≈ [0.5, 0.0]
+                get_du!(out_wrap, integrator)
+                @test out_wrap ≈ [0.5, 0.0]
+                get_du!(out_view, integrator)
+                @test out_view ≈ [0.5, 0.0]
+                @test (first(storage), last(storage)) == (1.0, 2.0)
+                get_du!(out_vec, integrator)
+                @test out_vec ≈ [0.5, 0.0]
+                integrator.u[2] = out_wrap[1]
+                return nothing
+            end
+            callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
+            f = ODEFunction{true, specialize}(rhs!)
+            prob = ODEProblem(f, GetDuWrappedVec(zeros(2)), (0.0, 1.0))
+            sol = solve(prob, Tsit5(); dt = 1.0, adaptive = false, callback, tstops)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.u[end][2] ≈ 0.5
+        end
+    end
+end

@@ -177,6 +177,7 @@ end
         integrator.k[1] = dense_first
         integrator.k[2] = dense_last
     end
+    return nothing
 end
 
 function initialize!(integrator, cache::ROCK4ConstantCache)
