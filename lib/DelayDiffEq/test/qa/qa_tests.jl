@@ -30,8 +30,9 @@ const QUALIFIED_INTERNAL = (
     :has_discontinuity, :initialize_callbacks!, :initialize_d_discontinuities,
     :initialize_saveat, :initialize_tstops, :init_ith_default_cache,
     :_loopfooter!, :loopfooter!, :loopheader!, :modify_dt_for_tstops!,
-    :pop_discontinuity!, :post_step_reject!, :_postamble!, :_savevalues!, :_set_tstop_flag!,
-    :shift_past_discontinuity!, :update_uprev!,
+    :on_derivative_discontinuity_at_init!, :pop_discontinuity!, :post_step_reject!,
+    :_postamble!, :_savevalues!, :_set_tstop_flag!, :shift_past_discontinuity!,
+    :update_fsal!, :update_uprev!,
     # ForwardDiff internal type used in discontinuity tracking.
     :Dual,
 )
