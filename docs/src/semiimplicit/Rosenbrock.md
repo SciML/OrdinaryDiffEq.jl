@@ -40,7 +40,7 @@ Rosenbrock methods are recommended for:
   - **`Rodas5P`**: Fifth-order method, most efficient for many problems
   - **`Rodas4P`**: Fourth-order method, more reliable than Rodas5P
   - **`Rodas5Pe`**: Enhanced fifth-order variant with stiffly accurate embedded estimate for better adaptivity on highly stiff equations
-  - **`Rodas5Pr`**: Fifth-order variant that checks the residual of its interpolant at the step midpoint when adaptive stepping and `calck` are enabled
+  - **`Rodas5Pr`**: Fifth-order variant that checks the residual of its interpolant at the step midpoint when adaptive stepping and `calck` are enabled and the embedded error estimate is below one
 
 ## Performance Guidelines
 
