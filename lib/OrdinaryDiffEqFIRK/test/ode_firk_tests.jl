@@ -37,6 +37,78 @@ testTol = 0.5
     end
 end
 
+@testset "Tridiagonal FIRK stage matrix assembly" begin
+    J = Tridiagonal([1.0, 0.0, 3.0], [2.0, -1.0, 0.0, 4.0], [0.5, 0.0, -2.0])
+    for mass_matrix in (I, Diagonal([1.25, 0.0, 0.75, 2.0])),
+            scale in (-2.5, -2.5 - 0.5im, NaN)
+
+        W = similar(J, typeof(scale))
+        expected = similar(Matrix(J), typeof(scale))
+        OrdinaryDiffEqFIRK.firk_W!(W, J, mass_matrix, scale)
+        OrdinaryDiffEqFIRK.firk_W!(expected, Matrix(J), mass_matrix, scale)
+        @test isequal(diag(W, -1), diag(expected, -1))
+        @test isequal(diag(W), diag(expected))
+        @test isequal(diag(W, 1), diag(expected, 1))
+    end
+    J1 = Tridiagonal(Float64[], [-2.0], Float64[])
+    M1 = Diagonal(Any[1.25])
+    for scale in (-2.5, -2.5 - 0.5im, NaN)
+        W1 = similar(J1, typeof(scale))
+        expected1 = similar(Matrix(J1), typeof(scale))
+        OrdinaryDiffEqFIRK.firk_W!(W1, J1, M1, scale)
+        OrdinaryDiffEqFIRK.firk_W!(expected1, Matrix(J1), M1, scale)
+        @test isequal(diag(W1), diag(expected1))
+    end
+end
+
+@testset "Tridiagonal FIRK solves vs dense jac_prototype" begin
+    n = 50
+    function firk_test_tri!(du, u, p, t)
+        @inbounds for i in 1:n
+            du[i] = -100u[i] + (i > 1 ? 10u[i - 1] : 0) + (i < n ? 10u[i + 1] : 0)
+        end
+    end
+    J = Tridiagonal(fill(10.0, n - 1), fill(-100.0, n), fill(10.0, n - 1))
+    mass_matrix = Diagonal(collect(range(0.8, 1.2; length = n)))
+    for mm in (I, mass_matrix), alg in (
+                RadauIIA3(), RadauIIA5(), RadauIIA9(),
+                AdaptiveRadau(), AdaptiveRadau(threading = true),
+            )
+        prob_tri = ODEProblem(
+            ODEFunction(firk_test_tri!; jac_prototype = J, mass_matrix = mm),
+            ones(n), (0.0, 0.1)
+        )
+        prob_dense = ODEProblem(
+            ODEFunction(firk_test_tri!; jac_prototype = Matrix(J), mass_matrix = mm),
+            ones(n), (0.0, 0.1)
+        )
+        sol_tri = solve(prob_tri, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        sol_dense = solve(prob_dense, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol_tri.retcode == ReturnCode.Success
+        @test sol_tri.u[end] ≈ sol_dense.u[end] atol = 1.0e-6
+    end
+end
+
+@testset "One-state Tridiagonal FIRK solves with Diagonal{Any} mass matrix" begin
+    f1!(du, u, p, t) = (du[1] = -2.0 * u[1]; nothing)
+    J1 = Tridiagonal(Float64[], [-2.0], Float64[])
+    M1 = Diagonal(Any[1.25])
+    prob = ODEProblem(
+        ODEFunction(f1!; jac_prototype = J1, mass_matrix = M1),
+        [1.0], (0.0, 0.1)
+    )
+    exact(t) = exp(-2.0 * t / 1.25)
+    for alg in (
+            RadauIIA3(), RadauIIA5(), RadauIIA9(),
+            AdaptiveRadau(), AdaptiveRadau(threading = true),
+        )
+        sol = solve(prob, alg; abstol = 1.0e-8, reltol = 1.0e-8)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end][1] ≈ exact(0.1) atol = 1.0e-6
+        @test sol(0.05)[1] ≈ exact(0.05) atol = 1.0e-6
+    end
+end
+
 @testset "Sparse FIRK stages with moving Jacobian entries" begin
     dt = 1 / 8
     entry(t) = t < dt ? (4, 2) : (1, 3)

@@ -139,6 +139,22 @@ function firk_W!(W, J, mass_matrix, scale)
     return W
 end
 
+function firk_W!(
+        W::Tridiagonal, J::Tridiagonal, mass_matrix::Union{UniformScaling, Diagonal}, scale
+    )
+    checkbounds(W, axes(J)...)
+    mass_matrix isa Diagonal && checkbounds(mass_matrix, axes(J)...)
+    n = size(J, 1)
+    @inbounds for i in 1:n
+        W[i, i] = muladd(scale, mass_matrix[i, i], J[i, i])
+    end
+    @inbounds for i in 1:(n - 1)
+        W[i + 1, i] = muladd(scale, mass_matrix[i + 1, i], J[i + 1, i])
+        W[i, i + 1] = muladd(scale, mass_matrix[i, i + 1], J[i, i + 1])
+    end
+    return W
+end
+
 # Sparse W: merge J's stored pattern with the mass matrix's contribution column by
 # column. Positions in J's pattern are always kept (matching entrywise setindex!,
 # which stores the computed value even when it is zero); positions only in the mass
