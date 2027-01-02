@@ -110,6 +110,15 @@ end
     end
 end
 
+@testset "DP5 BigFloat precision (#5133)" begin
+    setprecision(BigFloat, 256) do
+        prob = ODEProblem((u, p, t) -> u, big(1.0), (big(0.0), big(1.0)))
+        tol = big"1e-24"
+        sol = solve(prob, DP5(); abstol = tol, reltol = tol)
+        @test abs(sol.u[end] - exp(big(1.0))) < big"1e-22"
+    end
+end
+
 @testset "Hermite dense output gets the slopes at both ends of the step" begin
     rhs!(du, u, p, t) = (du[1] = cos(t) - u[1]^2; nothing)
     rhs(u, p, t) = [cos(t) - u[1]^2]
