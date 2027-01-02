@@ -1,6 +1,9 @@
 using DiffEqBase
 using ForwardDiff
+using InteractiveUtils: @which
+using LinearAlgebra: Diagonal
 using SciMLBase
+using SciMLOperators: AbstractSciMLOperator
 using SymbolicIndexingInterface: SymbolCache
 using Test
 
@@ -89,17 +92,21 @@ function dynamic_sdde_noise!(du, u, h, p, t)
     return nothing
 end
 
-function dynamic_problem(p; sys = nothing)
+function dynamic_problem(p; kwargs...)
     f = ODEFunction{true, SciMLBase.AutoDespecialize}(
-        dynamic_rhs!; jac = dynamic_jac!, tgrad = dynamic_tgrad!, sys
+        dynamic_rhs!; jac = dynamic_jac!, tgrad = dynamic_tgrad!, kwargs...
     )
     return ODEProblem(f, [1.0], (0.0, 1.0), p)
 end
 
 concretize(prob, alg = nothing) = DiffEqBase.get_concrete_problem(prob, true; alg)
 
+# Julia 1.10 and 1.11 infer `Any`.
+inferred_concretize(prob) =
+    VERSION >= v"1.12" ? (@inferred concretize(prob)) : concretize(prob)
+
 @testset "AutoDespecialize uses the dynamic parameter barrier" begin
-    first_prob = concretize(dynamic_problem(DynamicP(0.5)))
+    first_prob = inferred_concretize(dynamic_problem(DynamicP(0.5)))
     second_prob = concretize(dynamic_problem(OtherDynamicP(1.5, 1)))
 
     @test first_prob.p isa SciMLBase.DespecializedParameters
@@ -128,6 +135,39 @@ concretize(prob, alg = nothing) = DiffEqBase.get_concrete_problem(prob, true; al
     remade = concretize(first_prob)
     @test typeof(remade) === typeof(first_prob)
     @test remade.p === first_prob.p
+end
+
+@testset "a sparsity pattern wraps the Jacobian for both matrix types" begin
+    prob = inferred_concretize(dynamic_problem(DynamicP(0.5); sparsity = Diagonal([1.0])))
+    for J in (zeros(1, 1), Diagonal([0.0]))
+        prob.f.jac(J, prob.u0, prob.p, 0.0)
+        @test J == [-0.5;;]
+    end
+end
+
+struct DecayOperator <: AbstractSciMLOperator{Float64} end
+
+struct LinearRHS end
+(::LinearRHS)(du, u, p, t) = dynamic_rhs!(du, u, p, t)
+SciMLBase.islinear(::LinearRHS) = true
+
+struct BufferedRHS
+    buffer::Vector{Float64}
+end
+(f::BufferedRHS)(du, u, p, t) = dynamic_rhs!(du, copyto!(f.buffer, u), p, t)
+
+@testset "operators, linear functions and functions with data keep their type" begin
+    # `promote_f` does not wrap the functions for a view as the state.
+    function concrete_function(rhs!; kwargs...)
+        f = ODEFunction{true, SciMLBase.AutoDespecialize}(rhs!; kwargs...)
+        return concretize(ODEProblem(f, view([1.0], :), (0.0, 1.0), DynamicP(0.5))).f
+    end
+    buffered! = BufferedRHS([0.0])
+    for rhs! in (DecayOperator(), LinearRHS(), buffered!)
+        @test concrete_function(rhs!).f === rhs!
+    end
+    @test concrete_function(dynamic_rhs!; jac = buffered!).jac === buffered!
+    @test concrete_function(buffered!; jac = dynamic_jac!).jac === dynamic_jac!
 end
 
 @testset "other specialization policies are unchanged" begin
@@ -351,5 +391,50 @@ end
         once = concretize(dynamical, alg)
         @test once.p isa SciMLBase.DespecializedParameters
         @test typeof(concretize(once, alg)) === typeof(once)
+    end
+end
+
+growth_rhs!(du, u, p, t) = (du[1] = p.rate * u[1]; nothing)
+growth_jac!(J, u, p, t) = (J[1, 1] = p.rate; nothing)
+growth_tgrad!(dT, u, p, t) = (dT[1] = 0; nothing)
+
+@testset "another function does not compile the concretization again" begin
+    p = DynamicP(0.5)
+    function problem(id, rhs!, jac, tgrad)
+        f = ODEFunction{true, SciMLBase.AutoDespecialize}(
+            rhs!; jac, tgrad, initialization_data = dynamic_initialization_data(id, p)
+        )
+        return ODEProblem(f, [1.0], (0.0, 1.0), p)
+    end
+    concretization = @which DiffEqBase.get_concrete_problem(nothing, true; alg = nothing)
+    compiled() = count(!isnothing, Base.specializations(concretization))
+    for alg in (nothing, NonForwardDiffAlgorithm())
+        decay = concretize(problem(Val(1), dynamic_rhs!, dynamic_jac!, dynamic_tgrad!), alg)
+        before = compiled()
+        growth = concretize(problem(Val(2), growth_rhs!, growth_jac!, growth_tgrad!), alg)
+        @test compiled() == before
+        @test typeof(growth) === typeof(decay)
+        du = zeros(1)
+        growth.f(du, [1.0], growth.p, 0.0)
+        @test du == [0.5]
+    end
+end
+
+@testset "a call of a hidden function only boxes the time" begin
+    # With `jac` given, `promote_f` does not wrap `f` for this algorithm.
+    prob = concretize(dynamic_problem(DynamicP(0.5)), NonForwardDiffAlgorithm())
+    call_bytes(f, du, u, p, t) = (f(du, u, p, t); @allocated f(du, u, p, t))
+    @test call_bytes(prob.f, [0.0], prob.u0, prob.p, 0.0) <= 16
+end
+
+@testset "a new function in a concretized problem keeps the derivatives" begin
+    for alg in (nothing, NonForwardDiffAlgorithm())
+        decay = concretize(dynamic_problem(DynamicP(0.5)), alg)
+        growth = concretize(remake(decay; f = growth_rhs!), alg)
+        @test growth.f.jac === decay.f.jac
+        @test growth.f.tgrad === decay.f.tgrad
+        du = zeros(1)
+        growth.f(du, [1.0], growth.p, 0.0)
+        @test du == [0.5]
     end
 end

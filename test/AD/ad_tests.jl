@@ -641,6 +641,14 @@ end ≈ [6.765310476296564]
     @test grad_mc ≈ ref_grad rtol = 1.0e-6
 end
 
+# The function reaches Mooncake in a wrapper that hides its type.
+@testset "Mooncake Jacobian of an AutoDespecialize problem" begin
+    decay!(du, u, p, t) = (du[1] = -p[1] * u[1]; nothing)
+    prob = ODEProblem{true, SciMLBase.AutoDespecialize}(decay!, [1.0], (0.0, 1.0), [0.5])
+    alg = Rosenbrock23(autodiff = AutoMooncakeForward(; config = nothing))
+    @test solve(prob, alg).u[end] ≈ solve(prob, Rosenbrock23()).u[end]
+end
+
 # Event times differentiate through a concretely typed `callback_cache`.
 # Closed form: [-1.0, 285.6].
 @testset "Mooncake gradient through a VectorContinuousCallback event" begin
