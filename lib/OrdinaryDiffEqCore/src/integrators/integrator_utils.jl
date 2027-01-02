@@ -499,12 +499,26 @@ Do not modify the integrator or issue more saves from this hook.
 """
 save_discrete_state!(sys, integrator, i, finalizing) = nothing
 
-@inline function record_discrete_state!(integrator, i = integrator.saveiter)
+"""
+    OrdinaryDiffEqCore.save_discrete_start!(sys, integrator)
+
+Record pre-callback metadata for slot one on `init` and erased `reinit!`
+when `save_start` and discrete history are enabled. The default does nothing.
+Copy any retained values and do not modify the integrator or issue saves.
+"""
+save_discrete_start!(sys, integrator) = nothing
+
+@inline function record_discrete_state!(integrator, i = integrator.saveiter; start = false)
     sol = integrator.sol
     hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
     isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return nothing
-    finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
-    save_discrete_state!(SciMLBase.get_root_indp(sol.prob), integrator, i, finalizing)
+    sys = SciMLBase.get_root_indp(sol.prob)
+    if start
+        save_discrete_start!(sys, integrator)
+    else
+        finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
+        save_discrete_state!(sys, integrator, i, finalizing)
+    end
     return nothing
 end
 
