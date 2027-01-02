@@ -1,25 +1,25 @@
-using StochasticDiffEq, Test, Random
+using StochasticDiffEq, Test, StableRNGs
 using DiffEqNoiseProcess: WienerProcess, RSWM
 using SDEProblemLibrary: prob_sde_linear
-Random.seed!(100)
+rng = StableRNG(100)
 prob = prob_sde_linear
 
-integrator = init(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])
+integrator = init(prob, EM(), dt = 1 // 2^(4), tstops = [0.33], rng = rng)
 
 # SciMLBase v3: `tuples(integrator)` removed; iterate integrator directly.
 for integ in integrator
     @show integ.u, integ.t
 end
 
-sol = solve(prob, EM(), dt = 1 // 2^(4), tstops = [0.33])
+sol = solve(prob, EM(), dt = 1 // 2^(4), tstops = [0.33], rng = rng)
 
 @test 0.33 ∈ sol.t
 
-sol = solve(prob, EM(), tstops = [0.33, 0.8, 1.0])
+sol = solve(prob, EM(), tstops = [0.33, 0.8, 1.0], rng = rng)
 
 @test sol.t == [0.0, 0.33, 0.8, 1.0]
 
-sol = solve(prob, SRIW1(), tstops = [0.33])
+sol = solve(prob, SRIW1(), tstops = [0.33], rng = rng)
 
 @test 0.33 ∈ sol.t
 
@@ -27,7 +27,7 @@ sol = solve(prob, SRIW1(), tstops = [0.33])
 for (i, tdir) in enumerate([-1.0; 1.0])
     @info i
     prob2 = remake(prob_sde_linear, tspan = (tdir * 1.0, 0.0))
-    integrator = init(prob2, SRIW1())
+    integrator = init(prob2, SRIW1(); rng = rng)
     tstops = tdir .* [0, 0.33, 0.8, 1]
     for tstop in tstops
         add_tstop!(integrator, tstop)
@@ -44,18 +44,18 @@ f3175(u, p, t) = 1.0
 g3175(u, p, t) = 0.1
 prob3175 = SDEProblem(f3175, g3175, [1.0], (0.0, 1.0))
 
-i_em = init(prob3175, EM(); dt = 0.02)
+i_em = init(prob3175, EM(); dt = 0.02, rng = rng)
 add_tstop!(i_em, 0.01)
 step!(i_em)
 @test i_em.t == 0.01
 
-i_lamba = init(prob3175, LambaEM(); dt = 0.02)
+i_lamba = init(prob3175, LambaEM(); dt = 0.02, rng = rng)
 add_tstop!(i_lamba, 0.01)
 step!(i_lamba)
 @test i_lamba.t == 0.01
 
 # Past-time add_tstop! is rejected for both fixed-step and adaptive EM.
-i_past = init(prob3175, EM(); dt = 0.02)
+i_past = init(prob3175, EM(); dt = 0.02, rng = rng)
 step!(i_past)
 @test_throws ErrorException add_tstop!(i_past, 0.01)
 
@@ -63,7 +63,7 @@ step!(i_past)
 # W keeps stepping on the original dt grid and drifts away from sol.t for the
 # rest of the integration.
 for alg in (EM(), LambaEM())
-    i = init(prob3175, alg; dt = 0.02, save_noise = true)
+    i = init(prob3175, alg; dt = 0.02, save_noise = true, rng = rng)
     add_tstop!(i, 0.01)
     solve!(i)
     @test i.W.t == i.sol.t
@@ -73,7 +73,7 @@ end
 # ... and bridging is what it must do: committing the pending increment instead
 # would make the noise take a step the solver never took.
 for alg in (EM(), LambaEM())
-    i = init(prob3175, alg; dt = 0.02)
+    i = init(prob3175, alg; dt = 0.02, rng = rng)
     add_tstop!(i, 0.01)
     solve!(i)
     @test i.W.iter == i.iter
@@ -86,7 +86,7 @@ gexact(u, p, t) = 1.0
 probexact = SDEProblem(fexact, gexact, [0.0], (0.0, 1.0))
 
 for alg in (EM(), LambaEM())
-    i = init(probexact, alg; dt = 0.02, save_noise = true)
+    i = init(probexact, alg; dt = 0.02, save_noise = true, rng = rng)
     add_tstop!(i, 0.01)
     solve!(i)
     @test i.sol.u[end][1] ≈ only(i.W.curW) atol = 1.0e-12
@@ -95,9 +95,9 @@ end
 # RSwM1 hands a stack chunk back through W.dt, so the tstop shortening has to
 # bridge that chunk rather than relabel it.
 for adaptivealg in (:RSwM1, :RSwM2, :RSwM3)
-    W1 = WienerProcess(0.0, 0.0; rswm = RSWM(; adaptivealg))
+    W1 = WienerProcess(0.0, 0.0; rswm = RSWM(; adaptivealg), rng = copy(rng))
     prob1 = SDEProblem(fexact, gexact, 0.0, (0.0, 1.0), noise = W1)
-    i = init(prob1, LambaEM(); dt = 0.02, tstops = [0.331], save_noise = true)
+    i = init(prob1, LambaEM(); dt = 0.02, tstops = [0.331], save_noise = true, rng = rng)
     add_tstop!(i, 0.01)
     solve!(i)
     @test 0.01 ∈ i.sol.t

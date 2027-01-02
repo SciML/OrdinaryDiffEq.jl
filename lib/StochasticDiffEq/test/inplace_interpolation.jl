@@ -1,6 +1,6 @@
-using StochasticDiffEq, Test, Random
+using StochasticDiffEq, Test, StableRNGs
 import SDEProblemLibrary: prob_sde_linear, prob_sde_2Dlinear
-Random.seed!(100)
+rng = StableRNG(100)
 
 vecarrzero(m::Integer, n) = map(t -> zeros(n), 1:m)
 
@@ -12,8 +12,8 @@ out_VVF_2 = vecarrzero(ntt, 2)                           # Vector{Vector{Float64
 out_VMF = vecarrzero(ntt, size(prob_sde_2Dlinear.u0))   # Vector{Matrix{Float64}}
 
 @testset verbose = true "SDESolution interpolation" begin
-    sol_SDE = solve(prob_sde_linear, SRIW1(); dt = 1 // 2^4)
-    sol_SDE_2D = solve(prob_sde_2Dlinear, SRIW1(); dt = 1 // 2^4)
+    sol_SDE = solve(prob_sde_linear, SRIW1(); dt = 1 // 2^4, rng = rng)
+    sol_SDE_2D = solve(prob_sde_2Dlinear, SRIW1(); dt = 1 // 2^4, rng = rng)
 
     sol_SDE_interp = sol_SDE(tt)
     sol_SDE_2D_interp = sol_SDE_2D(tt)

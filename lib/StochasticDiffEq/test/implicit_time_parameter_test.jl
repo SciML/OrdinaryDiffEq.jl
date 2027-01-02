@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, Test
 
 @testset "ImplicitEM Newton solver time coefficient" begin
@@ -34,7 +35,7 @@ using StochasticDiffEq, Test
 
         # Test ImplicitEM
         empty!(recorded_times)
-        solve(prob, ImplicitEM(); dt = 0.1, adaptive = false)
+        solve(prob, ImplicitEM(); dt = 0.1, adaptive = false, rng = StableRNG(100))
 
         # All recorded times should be within [0, tend]
         # With the bug (c = theta*dt), times would be at t + theta*dt*dt
@@ -51,12 +52,12 @@ using StochasticDiffEq, Test
 
         # Test ImplicitEulerHeun
         empty!(recorded_times)
-        solve(prob, ImplicitEulerHeun(); dt = 0.1, adaptive = false)
+        solve(prob, ImplicitEulerHeun(); dt = 0.1, adaptive = false, rng = StableRNG(100))
         @test all(0.0 .<= recorded_times .<= tend + 10 * eps(tend))
 
         # Test ImplicitRKMil
         empty!(recorded_times)
-        solve(prob, ImplicitRKMil(); dt = 0.1, adaptive = false)
+        solve(prob, ImplicitRKMil(); dt = 0.1, adaptive = false, rng = StableRNG(100))
         @test all(0.0 .<= recorded_times .<= tend + 10 * eps(tend))
     end
 
@@ -78,7 +79,7 @@ using StochasticDiffEq, Test
         prob = SDEProblem(f_recording!, g!, u0, tspan)
 
         empty!(recorded_times)
-        solve(prob, ImplicitEM())
+        solve(prob, ImplicitEM(); rng = StableRNG(100))
 
         # All recorded times should be within [0, tend]
         @test all(0.0 .<= recorded_times .<= 1.0 + 10 * eps(1.0))
@@ -103,12 +104,12 @@ using StochasticDiffEq, Test
 
         # Test ISSEM
         empty!(recorded_times)
-        solve(prob, ISSEM(); dt = 0.1, adaptive = false)
+        solve(prob, ISSEM(); dt = 0.1, adaptive = false, rng = StableRNG(100))
         @test all(0.0 .<= recorded_times .<= 1.0 + 10 * eps(1.0))
 
         # Test ISSEulerHeun
         empty!(recorded_times)
-        solve(prob, ISSEulerHeun(); dt = 0.1, adaptive = false)
+        solve(prob, ISSEulerHeun(); dt = 0.1, adaptive = false, rng = StableRNG(100))
         @test all(0.0 .<= recorded_times .<= 1.0 + 10 * eps(1.0))
     end
 
@@ -131,7 +132,7 @@ using StochasticDiffEq, Test
 
         # Test ImplicitEM out-of-place
         empty!(recorded_times)
-        solve(prob, ImplicitEM(); dt = 0.1, adaptive = false)
+        solve(prob, ImplicitEM(); dt = 0.1, adaptive = false, rng = StableRNG(100))
         @test all(0.0 .<= recorded_times .<= 1.0 + 10 * eps(1.0))
     end
 end

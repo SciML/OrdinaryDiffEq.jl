@@ -1,9 +1,9 @@
-using StochasticDiffEq, Random
+using StochasticDiffEq, StableRNGs
 using SDEProblemLibrary: prob_sde_2Dlinear
-Random.seed!(100)
+rng = StableRNG(100)
 
 #Let the solver determine the initial stepsize for you!
-sol = solve(prob_sde_2Dlinear, SRI())
+sol = solve(prob_sde_2Dlinear, SRI(); rng = rng)
 
 # using Plots
 # plot(sol,plot_analytic=true)
@@ -12,6 +12,6 @@ sol = solve(prob_sde_2Dlinear, SRI())
 #Make sure it does a good job
 sol.t[2] > 1.0e-7
 
-sol = solve(prob_sde_2Dlinear, DRI1())
+sol = solve(prob_sde_2Dlinear, DRI1(); rng = rng)
 #Make sure it does a good job
 sol.t[2] > 1.0e-7

@@ -1,5 +1,8 @@
-using StochasticDiffEq, DiffEqDevTools, LinearAlgebra, Random, Test
-Random.seed!(100)
+using StableRNGs
+using StochasticDiffEq, DiffEqDevTools, LinearAlgebra, Test
+stable_trajectory_rng(ctx) = StableRNG(ctx.sim_seed)
+rng = StableRNG(100)
+
 dts = (1 / 2) .^ (10:-1:2) #14->7 good plot
 
 # From RUNGE–KUTTA METHODS FOR THE STRONG APPROXIMATION OF SOLUTIONS OF STOCHASTIC DIFFERENTIAL EQUATIONS
@@ -7,7 +10,7 @@ dts = (1 / 2) .^ (10:-1:2) #14->7 good plot
 
 d = 4;
 m = 10
-u0 = rand(4)
+u0 = [0.2, 0.4, 0.6, 0.8]
 A = zeros(d, d)
 for i in 1:d, j in 1:d
 
@@ -46,25 +49,25 @@ end
 
 ff_noncommute = SDEFunction(f_noncommute, g_noncommute, analytic = f_noncommute_analytic)
 
-prob = SDEProblem(ff_noncommute, u0, (0.0, 1.0), noise_rate_prototype = rand(4, m))
+prob = SDEProblem(ff_noncommute, u0, (0.0, 1.0), noise_rate_prototype = zeros(4, m))
 
-sol = solve(prob, EM(), dt = 1 / 2^(8))
-sol = solve(prob, RKMilGeneral(p = 10), dt = 1 / 2^(8))
+sol = solve(prob, EM(), dt = 1 / 2^(8), rng = rng)
+sol = solve(prob, RKMilGeneral(p = 10), dt = 1 / 2^(8), rng = rng)
 
 dts = (1 / 2) .^ (10:-1:3) #14->7 good plot
-sim1 = test_convergence(dts, prob, EM(), trajectories = Int(1.0e2))
+sim1 = test_convergence(dts, prob, EM(), trajectories = Int(1.0e2), rng = rng, rng_func = stable_trajectory_rng)
 @test abs(sim1.𝒪est[:final] - 0.5) < 0.2
-sim2 = test_convergence(dts, prob, RKMilCommute(), trajectories = Int(1.0e2))
+sim2 = test_convergence(dts, prob, RKMilCommute(), trajectories = Int(1.0e2), rng = rng, rng_func = stable_trajectory_rng)
 @test abs(sim2.𝒪est[:final] - 1) < 0.2
-sim3 = test_convergence(dts, prob, RKMilGeneral(p = 2), trajectories = Int(1.0e2))
+sim3 = test_convergence(dts, prob, RKMilGeneral(p = 2), trajectories = Int(1.0e2), rng = rng, rng_func = stable_trajectory_rng)
 @test abs(sim3.𝒪est[:final] - 1) < 0.2
 
 ff_noncommute_stratonovich = SDEFunction(
     f_noncommute, g_noncommute, analytic = f_noncommute_analytic_stratonovich
 )
-prob_stratonovich = SDEProblem(ff_noncommute_stratonovich, u0, (0.0, 1.0), noise_rate_prototype = rand(4, m))
+prob_stratonovich = SDEProblem(ff_noncommute_stratonovich, u0, (0.0, 1.0), noise_rate_prototype = zeros(4, m))
 
-sim4 = test_convergence(dts, prob_stratonovich, EulerHeun(), trajectories = Int(1.0e2))
+sim4 = test_convergence(dts, prob_stratonovich, EulerHeun(), trajectories = Int(1.0e2), rng = rng, rng_func = stable_trajectory_rng)
 @test abs(sim4.𝒪est[:final] - 1.0) < 0.2
 
 d = 2;
@@ -91,15 +94,16 @@ end
 
 p = [α]
 prob2 = SDEProblem(
-    f_noncommute_2, g_noncommute_2, u0, (0.0, 0.5), p, noise_rate_prototype = rand(2, m)
+    f_noncommute_2, g_noncommute_2, u0, (0.0, 0.5), p, noise_rate_prototype = zeros(2, m)
 )
 
-sol1 = solve(prob2, EM(), dt = 1 / 2^(8))
-sol2 = solve(prob2, RKMilGeneral(p = true, dt = 1 / 2^(7)), dt = 1 / 2^(7), adaptive = false)
-sol3 = solve(prob2, RKMilGeneral(), dt = 1 / 2^(7))
+sol1 = solve(prob2, EM(), dt = 1 / 2^(8), rng = rng)
+sol2 = solve(prob2, RKMilGeneral(p = true, dt = 1 / 2^(7)), dt = 1 / 2^(7), adaptive = false, rng = rng)
+sol3 = solve(prob2, RKMilGeneral(), dt = 1 / 2^(7), rng = rng)
 
 dts = (1 / 2) .^ (6:-1:2) #14->7 good plot
 test_dt = 1 / 2^(10)
+prob2 = remake(prob2; rng = StableRNG(100))
 sim5 = analyticless_test_convergence(
     dts, prob2, EM(), test_dt, trajectories = 300, use_noise_grid = false
 )

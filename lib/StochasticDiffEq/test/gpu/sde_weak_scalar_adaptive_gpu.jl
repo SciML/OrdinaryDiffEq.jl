@@ -1,6 +1,6 @@
 using DiffEqGPU, StochasticDiffEq, Test, DiffEqNoiseProcess
 using CUDA
-using Random
+using StableRNGs
 
 function f!(du, u, p, t)
     @inbounds begin
@@ -20,17 +20,14 @@ end
 
 function prob_func(prob, ctx)
     i = ctx.sim_id; repeat = ctx.repeat
-    Random.seed!(seeds[i])
-    W = WienerProcess(0.0, 0.0, 0.0)
+    W = WienerProcess(0.0, 0.0, 0.0; rng = StableRNG(seeds[i]), reseed = false)
     return remake(prob, noise = W)
 end
 
 # fix seeds
-seed = 100
-Random.seed!(seed)
 numtraj = 100
-seeds = rand(UInt, numtraj)
-W = WienerProcess(0.0, 0.0, 0.0)
+seeds = UInt(100):UInt(99 + numtraj)
+W = WienerProcess(0.0, 0.0, 0.0; rng = StableRNG(first(seeds)), reseed = false)
 
 CUDA.allowscalar(false)
 u0 = [-0.1f0, 0.0f0]

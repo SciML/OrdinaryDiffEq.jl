@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, JumpProcesses, DiffEqBase, Statistics, OrdinaryDiffEq
 using Test, LinearAlgebra
 
@@ -20,24 +21,25 @@ end
 rj = RegularJump(regular_rate, regular_c, 2)
 jumps = JumpSet(rj)
 iip_prob = DiscreteProblem([999.0, 1, 0], (0.0, 250.0))
-jump_iipprob = JumpProblem(iip_prob, Direct(), rj)
-jump_iipprob_pure = JumpProblem(iip_prob, PureLeaping(), rj)
-integrator = init(jump_iipprob, TauLeaping(); dt = 1.0, adaptive = false)
+jump_iipprob = JumpProblem(iip_prob, Direct(), rj; rng = StableRNG(100))
+jump_iipprob_pure = JumpProblem(iip_prob, PureLeaping(), rj; rng = StableRNG(100))
+integrator = init(jump_iipprob, TauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100))
 @test integrator.alg isa TauLeaping
 step!(integrator)
 @test integrator.t > first(iip_prob.tspan)
-@time sol = solve(jump_iipprob, TauLeaping())
+@time sol = solve(jump_iipprob, TauLeaping(); rng = StableRNG(100))
 @test successful_retcode(sol)
 @time sol = solve(jump_iipprob_pure, SimpleTauLeaping(); dt = 1.0)
-@time sol = solve(jump_iipprob, TauLeaping(); dt = 1.0, adaptive = false)
-@time sol = solve(jump_iipprob, CaoTauLeaping(); dt = 1.0)
-@time sol = solve(jump_iipprob, CaoTauLeaping())
+@time sol = solve(jump_iipprob, TauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100))
+@time sol = solve(jump_iipprob, CaoTauLeaping(); dt = 1.0, rng = StableRNG(100))
+@time sol = solve(jump_iipprob, CaoTauLeaping(); rng = StableRNG(100))
 
 N = 40_000
-sol1 = solve(EnsembleProblem(jump_iipprob_pure), SimpleTauLeaping(); dt = 1.0, trajectories = N)
+sol1 = solve(EnsembleProblem(jump_iipprob_pure), SimpleTauLeaping(); dt = 1.0, trajectories = N, rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed))
 sol2 = solve(
     EnsembleProblem(jump_iipprob), TauLeaping(); dt = 1.0,
-    adaptive = false, save_everystep = false, trajectories = N
+    adaptive = false, save_everystep = false, trajectories = N,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 
 mean1 = mean([sol1.u[i][end, end] for i in 1:N])
@@ -47,21 +49,21 @@ mean2 = mean([sol2.u[i][end, end] for i in 1:N])
 f(du, u, p, t) = (du .= 0)
 g(du, u, p, t) = (du .= 0)
 iip_sdeprob = SDEProblem(f, g, [999.0, 1, 0], (0.0, 250.0))
-jumpdiff_iipprob = JumpProblem(iip_sdeprob, Direct(), rj)
-@time sol = solve(jumpdiff_iipprob, EM(); dt = 1.0)
-@time sol = solve(jumpdiff_iipprob, ImplicitEM(); dt = 1.0, adaptive = false)
+jumpdiff_iipprob = JumpProblem(iip_sdeprob, Direct(), rj; rng = StableRNG(100))
+@time sol = solve(jumpdiff_iipprob, EM(); dt = 1.0, rng = StableRNG(100))
+@time sol = solve(jumpdiff_iipprob, ImplicitEM(); dt = 1.0, adaptive = false, rng = StableRNG(100))
 
-sol = solve(EnsembleProblem(jumpdiff_iipprob), EM(); dt = 1.0, trajectories = N)
+sol = solve(EnsembleProblem(jumpdiff_iipprob), EM(); dt = 1.0, trajectories = N, rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed))
 meanX = mean([sol.u[i][end, end] for i in 1:N])
 @test mean1 ≈ meanX rtol = 1.0e-2
 
-sol = solve(EnsembleProblem(jumpdiff_iipprob), ImplicitEM(); dt = 1.0, trajectories = N)
+sol = solve(EnsembleProblem(jumpdiff_iipprob), ImplicitEM(); dt = 1.0, trajectories = N, rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed))
 meanX = mean([sol.u[i][end, end] for i in 1:N])
 @test mean1 ≈ meanX rtol = 1.0e-2
 
 iip_prob = DiscreteProblem([999, 1, 0], (0.0, 250.0))
-jump_iipprob = JumpProblem(iip_prob, Direct(), rj)
-sol = solve(jump_iipprob, TauLeaping())
+jump_iipprob = JumpProblem(iip_prob, Direct(), rj; rng = StableRNG(100))
+sol = solve(jump_iipprob, TauLeaping(); rng = StableRNG(100))
 
 function rate_oop(u, p, t)
     return [(0.1 / 1000.0) * u[1] * u[2], 0.01u[2]]
@@ -74,12 +76,13 @@ end
 rj = RegularJump(rate_oop, regular_c, 2)
 jumps = JumpSet(rj)
 prob = DiscreteProblem([999.0, 1, 0], (0.0, 250.0))
-jump_prob = JumpProblem(prob, Direct(), rj)
-sol = solve(jump_prob, TauLeaping(), reltol = 5.0e-2)
+jump_prob = JumpProblem(prob, Direct(), rj; rng = StableRNG(100))
+sol = solve(jump_prob, TauLeaping(), reltol = 5.0e-2, rng = StableRNG(100))
 
 sol2 = solve(
     EnsembleProblem(jump_prob), TauLeaping(); dt = 1.0,
-    adaptive = false, save_everystep = false, trajectories = N
+    adaptive = false, save_everystep = false, trajectories = N,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 mean2 = mean([sol2.u[i][end, end] for i in 1:N])
 @test mean1 ≈ mean2 rtol = 1.0e-2
@@ -87,15 +90,15 @@ mean2 = mean([sol2.u[i][end, end] for i in 1:N])
 foop(u, p, t) = [0.0, 0.0, 0.0]
 goop(u, p, t) = [0.0, 0.0, 0.0]
 oop_sdeprob = SDEProblem(foop, goop, [999.0, 1, 0], (0.0, 250.0))
-jumpdiff_prob = JumpProblem(oop_sdeprob, Direct(), rj)
-@time sol = solve(jumpdiff_prob, EM(); dt = 1.0)
-@time sol = solve(jumpdiff_prob, ImplicitEM(); dt = 1.0)
+jumpdiff_prob = JumpProblem(oop_sdeprob, Direct(), rj; rng = StableRNG(100))
+@time sol = solve(jumpdiff_prob, EM(); dt = 1.0, rng = StableRNG(100))
+@time sol = solve(jumpdiff_prob, ImplicitEM(); dt = 1.0, rng = StableRNG(100))
 
-sol = solve(EnsembleProblem(jumpdiff_prob), EM(); dt = 1.0, trajectories = N)
+sol = solve(EnsembleProblem(jumpdiff_prob), EM(); dt = 1.0, trajectories = N, rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed))
 meanX = mean([sol.u[i][end, end] for i in 1:N])
 @test mean1 ≈ meanX rtol = 1.0e-2
 
-sol = solve(EnsembleProblem(jumpdiff_prob), ImplicitEM(); dt = 1.0, trajectories = 1_000)
+sol = solve(EnsembleProblem(jumpdiff_prob), ImplicitEM(); dt = 1.0, trajectories = 1_000, rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed))
 meanX = mean([sol.u[i][end, end] for i in 1:1_000])
 @test mean1 ≈ meanX rtol = 1.0e-1
 
@@ -119,18 +122,18 @@ end
 
 rj_iip = RegularJump(regular_rate_iip, regular_c_iip, 2)
 iip_prob_theta = DiscreteProblem([999.0, 1, 0], (0.0, 250.0))
-jump_iipprob_theta = JumpProblem(iip_prob_theta, Direct(), rj_iip)
+jump_iipprob_theta = JumpProblem(iip_prob_theta, Direct(), rj_iip; rng = StableRNG(100))
 
 # Test basic solve
 @time sol_theta = solve(
-    jump_iipprob_theta, ThetaTrapezoidalTauLeaping(); dt = 1.0, adaptive = false
+    jump_iipprob_theta, ThetaTrapezoidalTauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100)
 )
 
 # Test with different theta values
 for theta in [0.25, 0.5, 0.75]
     @time sol = solve(
         jump_iipprob_theta, ThetaTrapezoidalTauLeaping(; theta);
-        dt = 1.0, adaptive = false
+        dt = 1.0, adaptive = false, rng = StableRNG(100)
     )
     @test length(sol.t) > 0
 end
@@ -139,11 +142,13 @@ end
 N_theta = 10_000
 sol_tauleaping_theta = solve(
     EnsembleProblem(jump_iipprob_theta), TauLeaping(); dt = 1.0,
-    adaptive = false, save_everystep = false, trajectories = N_theta
+    adaptive = false, save_everystep = false, trajectories = N_theta,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 sol_theta_ens = solve(
     EnsembleProblem(jump_iipprob_theta), ThetaTrapezoidalTauLeaping();
-    dt = 1.0, adaptive = false, save_everystep = false, trajectories = N_theta
+    dt = 1.0, adaptive = false, save_everystep = false, trajectories = N_theta,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 
 mean_tauleaping_theta = mean([sol_tauleaping_theta.u[i][end, end] for i in 1:N_theta])
@@ -167,10 +172,10 @@ end
 
 rj_oop = RegularJump(rate_oop_theta, regular_c_oop_theta, 2)
 prob_oop_theta = DiscreteProblem([999.0, 1, 0], (0.0, 250.0))
-jump_prob_oop_theta = JumpProblem(prob_oop_theta, Direct(), rj_oop)
+jump_prob_oop_theta = JumpProblem(prob_oop_theta, Direct(), rj_oop; rng = StableRNG(100))
 
 @time sol_oop = solve(
-    jump_prob_oop_theta, ThetaTrapezoidalTauLeaping(); dt = 1.0, adaptive = false
+    jump_prob_oop_theta, ThetaTrapezoidalTauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100)
 )
 @test length(sol_oop.t) > 0
 
@@ -179,7 +184,8 @@ sol_theta_oop_ens = solve(
     EnsembleProblem(jump_prob_oop_theta),
     ThetaTrapezoidalTauLeaping();
     dt = 1.0, adaptive = false, save_everystep = false,
-    trajectories = N_theta
+    trajectories = N_theta,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 mean_theta_oop = mean([sol_theta_oop_ens.u[i][end, end] for i in 1:N_theta])
 @test mean_theta_oop ≈ mean_theta_ens rtol = 5.0e-2
@@ -189,13 +195,13 @@ mean_theta_oop = mean([sol_theta_oop_ens.u[i][end, end] for i in 1:N_theta])
 
 # Test basic solve with in-place functions
 @time sol_implicit = solve(
-    jump_iipprob_theta, ImplicitTauLeaping(); dt = 1.0, adaptive = false
+    jump_iipprob_theta, ImplicitTauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100)
 )
 @test length(sol_implicit.t) > 0
 
 # Test with out-of-place functions
 @time sol_implicit_oop = solve(
-    jump_prob_oop_theta, ImplicitTauLeaping(); dt = 1.0, adaptive = false
+    jump_prob_oop_theta, ImplicitTauLeaping(); dt = 1.0, adaptive = false, rng = StableRNG(100)
 )
 @test length(sol_implicit_oop.t) > 0
 
@@ -203,7 +209,8 @@ mean_theta_oop = mean([sol_theta_oop_ens.u[i][end, end] for i in 1:N_theta])
 N_implicit = 10_000
 sol_implicit_ens = solve(
     EnsembleProblem(jump_iipprob_theta), ImplicitTauLeaping();
-    dt = 1.0, adaptive = false, save_everystep = false, trajectories = N_implicit
+    dt = 1.0, adaptive = false, save_everystep = false, trajectories = N_implicit,
+    rng = StableRNG(100), rng_func = ctx -> StableRNG(ctx.sim_seed),
 )
 mean_implicit_ens = mean([sol_implicit_ens.u[i][end, end] for i in 1:N_implicit])
 @test mean_tauleaping_theta ≈ mean_implicit_ens rtol = 5.0e-2

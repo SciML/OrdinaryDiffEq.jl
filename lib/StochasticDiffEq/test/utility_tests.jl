@@ -1,4 +1,4 @@
-using StochasticDiffEq, LinearAlgebra, SparseArrays, Random, LinearSolve, Test
+using StochasticDiffEq, LinearAlgebra, SparseArrays, StableRNGs, LinearSolve, Test
 using OrdinaryDiffEqDifferentiation: OrdinaryDiffEqDifferentiation, calc_W!, calc_W
 using SciMLOperators: MatrixOperator
 using OrdinaryDiffEq
@@ -38,7 +38,7 @@ end
             jac = (u, p, t) -> A
         )
         prob = SDEProblem(fun, u0, tspan)
-        integrator = init(prob, ImplicitEM(theta = 1); adaptive = false, dt)
+        integrator = init(prob, ImplicitEM(theta = 1); adaptive = false, dt, rng = StableRNG(100))
         W = calc_W(integrator, integrator.cache.nlsolver, dtgamma, #=repeat_step=# false)
         @test convert(AbstractMatrix, W) ≈ concrete_W
         @test W \ u0 ≈ concrete_W \ u0
@@ -54,7 +54,7 @@ end
             jac_prototype = MatrixOperator(copy(A); update_func! = update_jacobian!)
         )
         prob = SDEProblem(fun, u0, tspan)
-        integrator = init(prob, ImplicitEM(theta = 1); adaptive = false, dt)
+        integrator = init(prob, ImplicitEM(theta = 1); adaptive = false, dt, rng = StableRNG(100))
         W = integrator.cache.nlsolver.cache.W
         updates_before_calc_W = jacobian_updates[]
         calc_W!(
@@ -97,15 +97,11 @@ end
 
         for Alg in [ImplicitEM, ISSEM]
             println(Alg)
-            Random.seed!(0)
-            sol1 = solve(prob1, Alg(theta = 1); adaptive = false, dt = 0.01)
-            Random.seed!(0)
-            sol2 = solve(prob2, Alg(theta = 1); adaptive = false, dt = 0.01)
+            sol1 = solve(prob1, Alg(theta = 1); adaptive = false, dt = 0.01, rng = StableRNG(0))
+            sol2 = solve(prob2, Alg(theta = 1); adaptive = false, dt = 0.01, rng = StableRNG(0))
             @test sol1(1.0) ≈ sol2(1.0) rtol = 1.0e-2
-            Random.seed!(0)
-            sol1_ip = solve(prob1_ip, Alg(theta = 1); adaptive = false, dt = 0.01)
-            Random.seed!(0)
-            sol2_ip = solve(prob2_ip, Alg(theta = 1); adaptive = false, dt = 0.01)
+            sol1_ip = solve(prob1_ip, Alg(theta = 1); adaptive = false, dt = 0.01, rng = StableRNG(0))
+            sol2_ip = solve(prob2_ip, Alg(theta = 1); adaptive = false, dt = 0.01, rng = StableRNG(0))
             @test sol1_ip(1.0) ≈ sol2_ip(1.0) rtol = 1.0e-4
         end
 
@@ -118,15 +114,11 @@ end
         prob2_ip = SDEProblem(SDEFunction(_f_ip, _g_ip; jac_prototype), u0, tspan)
 
         println(SKenCarp)
-        Random.seed!(0)
-        sol1 = solve(prob1, SKenCarp(); adaptive = false, dt = 0.01)
-        Random.seed!(0)
-        sol2 = solve(prob2, SKenCarp(); adaptive = false, dt = 0.01)
+        sol1 = solve(prob1, SKenCarp(); adaptive = false, dt = 0.01, rng = StableRNG(0))
+        sol2 = solve(prob2, SKenCarp(); adaptive = false, dt = 0.01, rng = StableRNG(0))
         @test sol1(1.0) ≈ sol2(1.0) rtol = 1.0e-2
-        Random.seed!(0)
-        sol1_ip = solve(prob1_ip, SKenCarp(); adaptive = false, dt = 0.01)
-        Random.seed!(0)
-        sol2_ip = solve(prob2_ip, SKenCarp(); adaptive = false, dt = 0.01)
+        sol1_ip = solve(prob1_ip, SKenCarp(); adaptive = false, dt = 0.01, rng = StableRNG(0))
+        sol2_ip = solve(prob2_ip, SKenCarp(); adaptive = false, dt = 0.01, rng = StableRNG(0))
         @test sol1_ip(1.0) ≈ sol2_ip(1.0) rtol = 1.0e-3
     end
 end

@@ -1,3 +1,4 @@
+using StableRNGs
 using StochasticDiffEq, JumpProcesses, DiffEqBase, Test
 
 # Test that JumpProblem kwargs (tstops, callbacks) are properly forwarded
@@ -24,17 +25,17 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
 
     @testset "tstops passed to solve are forwarded through JumpProblem" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump)
-        sol = solve(jprob, EM(); dt = 0.1, tstops = [3.0, 7.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.1, tstops = [3.0, 7.0], rng = StableRNG(100))
         @test 3.0 ∈ sol.t
         @test 7.0 ∈ sol.t
     end
 
     @testset "callable tstops passed to solve with JumpProblem" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump)
+        jprob = JumpProblem(prob, Direct(), noop_jump; rng = StableRNG(100))
         my_tstops = (p, tspan) -> [2.5, 5.5]
-        sol = solve(jprob, EM(); dt = 0.1, tstops = my_tstops)
+        sol = solve(jprob, EM(); dt = 0.1, tstops = my_tstops, rng = StableRNG(100))
         @test 2.5 ∈ sol.t
         @test 5.5 ∈ sol.t
     end
@@ -49,8 +50,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         affect!(integrator) = (integrator.u[1] = 42.0)
         cb = DiscreteCallback(condition, affect!)
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb)
-        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb, rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0], rng = StableRNG(100))
         @test 2.0 ∈ sol.t
         # Verify callback fired: u was 1.0 before, should be 42.0 after
         idx = findfirst(==(2.0), sol.t)
@@ -65,13 +66,13 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         cb_affect!(integrator) = (fire_count[] += 1; integrator.u[1] = 42.0)
         cb = DiscreteCallback(cb_cond, cb_affect!)
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb)
+        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb, rng = StableRNG(100))
         fire_count[] = 0
-        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0])
+        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0], rng = StableRNG(100))
         @test fire_count[] == 1
 
         fire_count[] = 0
-        integrator = init(jprob, EM(); dt = 0.01, tstops = [2.0])
+        integrator = init(jprob, EM(); dt = 0.01, tstops = [2.0], rng = StableRNG(100))
         solve!(integrator)
         @test fire_count[] == 1
     end
@@ -84,14 +85,14 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         cb1_affect!(integrator) = (integrator.u[1] = 42.0)
         cb1 = DiscreteCallback(cb1_cond, cb1_affect!)
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb1)
+        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb1, rng = StableRNG(100))
 
         # Callback in solve kwargs
         cb2_cond(u, t, integrator) = t == 4.0
         cb2_affect!(integrator) = (integrator.u[1] = 99.0)
         cb2 = DiscreteCallback(cb2_cond, cb2_affect!)
 
-        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0, 4.0], callback = cb2)
+        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0, 4.0], callback = cb2, rng = StableRNG(100))
 
         # Both callbacks should have fired
         idx2 = findfirst(==(2.0), sol.t)
@@ -111,7 +112,7 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
             integrator -> (fire_a[] += 1)
         )
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb_a)
+        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb_a, rng = StableRNG(100))
 
         cb_b = DiscreteCallback(
             (u, t, integrator) -> t == 4.0,
@@ -120,15 +121,15 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
 
         fire_a[] = 0
         fire_b[] = 0
-        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0, 4.0], callback = cb_b)
+        sol = solve(jprob, EM(); dt = 0.01, tstops = [2.0, 4.0], callback = cb_b, rng = StableRNG(100))
         @test fire_a[] == 1
         @test fire_b[] == 1
     end
 
     @testset "tstops are not duplicated" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump)
-        sol = solve(jprob, EM(); dt = 0.1, tstops = [3.0, 7.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.1, tstops = [3.0, 7.0], rng = StableRNG(100))
         @test count(==(3.0), sol.t) == 1
         @test count(==(7.0), sol.t) == 1
     end
@@ -140,8 +141,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         affect!(integrator) = (integrator.u[1] = 42.0)
         cb = DiscreteCallback(condition, affect!)
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb)
-        integrator = init(jprob, EM(); dt = 0.01, tstops = [2.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; callback = cb, rng = StableRNG(100))
+        integrator = init(jprob, EM(); dt = 0.01, tstops = [2.0], rng = StableRNG(100))
         solve!(integrator)
         idx = findfirst(==(2.0), integrator.sol.t)
         @test integrator.sol.u[idx + 1][1] == 42.0
@@ -152,16 +153,16 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
 
     @testset "tstops from JumpProblem.kwargs are forwarded via solve" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0])
-        sol = solve(jprob, EM(); dt = 0.1)
+        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0], rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.1, rng = StableRNG(100))
         @test 3.0 ∈ sol.t
         @test 7.0 ∈ sol.t
     end
 
     @testset "tstops from JumpProblem.kwargs are forwarded via init" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0])
-        integrator = init(jprob, EM(); dt = 0.1)
+        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0], rng = StableRNG(100))
+        integrator = init(jprob, EM(); dt = 0.1, rng = StableRNG(100))
         solve!(integrator)
         @test 3.0 ∈ integrator.sol.t
         @test 7.0 ∈ integrator.sol.t
@@ -169,8 +170,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
 
     @testset "tstops from JumpProblem.kwargs are not duplicated" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0])
-        sol = solve(jprob, EM(); dt = 0.1)
+        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0, 7.0], rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.1, rng = StableRNG(100))
         @test count(==(3.0), sol.t) == 1
         @test count(==(7.0), sol.t) == 1
     end
@@ -187,9 +188,10 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         # Both tstops and callback stored in jprob.kwargs — nothing extra to solve
         jprob = JumpProblem(
             prob, Direct(), noop_jump;
-            tstops = [2.0], callback = cb
+            tstops = [2.0], callback = cb,
+            rng = StableRNG(100),
         )
-        sol = solve(jprob, EM(); dt = 0.01)
+        sol = solve(jprob, EM(); dt = 0.01, rng = StableRNG(100))
         @test 2.0 ∈ sol.t
         idx = findfirst(==(2.0), sol.t)
         @test sol.u[idx + 1][1] == 42.0
@@ -203,8 +205,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         affect!(integrator) = (integrator.u[1] = 42.0)
         cb = DiscreteCallback(condition, affect!)
 
-        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = my_tstops, callback = cb)
-        sol = solve(jprob, EM(); dt = 0.01)
+        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = my_tstops, callback = cb, rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.01, rng = StableRNG(100))
         @test 2.0 ∈ sol.t
         idx = findfirst(==(2.0), sol.t)
         @test sol.u[idx + 1][1] == 42.0
@@ -215,8 +217,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
     # tstops take precedence when both sources provide tstops.
     @testset "solve tstops take precedence over JumpProblem.kwargs tstops" begin
         prob = SDEProblem(f!, g!, [10.0], (0.0, 10.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0])
-        sol = solve(jprob, EM(); dt = 0.1, tstops = [7.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; tstops = [3.0], rng = StableRNG(100))
+        sol = solve(jprob, EM(); dt = 0.1, tstops = [7.0], rng = StableRNG(100))
         @test 7.0 ∈ sol.t
         @test count(==(7.0), sol.t) == 1
     end
@@ -225,8 +227,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
         f_drift!(du, u, p, t) = (du[1] = -0.5 * u[1])
         g_noise!(du, u, p, t) = (du[1] = 0.1 * u[1])
         prob = SDEProblem(f_drift!, g_noise!, [1.0], (0.0, 5.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump)
-        sol = solve(jprob, SOSRI(); tstops = [1.5, 3.5])
+        jprob = JumpProblem(prob, Direct(), noop_jump; rng = StableRNG(100))
+        sol = solve(jprob, SOSRI(); tstops = [1.5, 3.5], rng = StableRNG(100))
         @test 1.5 ∈ sol.t
         @test 3.5 ∈ sol.t
     end
@@ -234,8 +236,8 @@ noop_jump = ConstantRateJump(never_rate, noop_affect!)
     @testset "tstops forwarding with RODE solver" begin
         f_rode(u, p, t, W) = 1.01u + 0.87u * W
         prob = RODEProblem(f_rode, 1.0, (0.0, 5.0))
-        jprob = JumpProblem(prob, Direct(), noop_jump)
-        sol = solve(jprob, RandomEM(); dt = 0.01, tstops = [2.0, 4.0])
+        jprob = JumpProblem(prob, Direct(), noop_jump; rng = StableRNG(100))
+        sol = solve(jprob, RandomEM(); dt = 0.01, tstops = [2.0, 4.0], rng = StableRNG(100))
         @test 2.0 ∈ sol.t
         @test 4.0 ∈ sol.t
     end

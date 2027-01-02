@@ -1,3 +1,4 @@
+using StableRNGs
 # Test for DifferentialEquations.jl#1129:
 # ContinuousCallback with SDEProblem using StaticArrays (SVector)
 # This should not attempt to mutate the SVector state
@@ -32,7 +33,7 @@ using StochasticDiffEq, StaticArrays, Test, SciMLBase
     sdeprob = SDEProblem(fn, u0, tspan, p)
 
     # First verify it works without callback
-    sol_no_cb = solve(sdeprob, SOSRI())
+    sol_no_cb = solve(sdeprob, SOSRI(); rng = StableRNG(100))
     @test sol_no_cb.retcode == ReturnCode.Success
 
     # Now test with ContinuousCallback - this is what triggers the bug
@@ -41,7 +42,7 @@ using StochasticDiffEq, StaticArrays, Test, SciMLBase
     # This should not error - should use non-mutating interpolation
     # Before the fix, this would throw:
     # "setindex!(::StaticArraysCore.SVector{2, Float64}, value, ::Int) is not defined"
-    sol = solve(sdeprob, SOSRI(); callback = cb)
+    sol = solve(sdeprob, SOSRI(); callback = cb, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Terminated
 
     # Verify the callback actually triggered (u[1] should be near zero at the end)
@@ -50,7 +51,7 @@ using StochasticDiffEq, StaticArrays, Test, SciMLBase
     # Test with different SDE solvers that support callbacks
     # Use zero noise so the callback deterministically triggers
     for alg in [EM(), LambaEM(), SOSRI(), SOSRA()]
-        sol_alg = solve(sdeprob, alg; callback = cb, dt = 0.001)
+        sol_alg = solve(sdeprob, alg; callback = cb, dt = 0.001, rng = StableRNG(100))
         @test sol_alg.retcode == ReturnCode.Terminated
     end
 end
@@ -75,7 +76,7 @@ end
     affect_dc!(integrator) = terminate!(integrator)
     cb_dc = DiscreteCallback(condition_dc, affect_dc!)
 
-    sol = solve(sdeprob, SOSRI(); callback = cb_dc)
+    sol = solve(sdeprob, SOSRI(); callback = cb_dc, rng = StableRNG(100))
     @test sol.retcode == ReturnCode.Terminated
     @test sol.t[end] ≈ 0.5 atol = 0.01
 end

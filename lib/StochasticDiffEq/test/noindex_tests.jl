@@ -1,6 +1,6 @@
 using StochasticDiffEq, Test, Random, DiffEqNoiseProcess,
     RecursiveArrayTools, LinearAlgebra
-Random.seed!(100)
+using StableRNGs
 
 struct NoIndexArray{T, N} <: AbstractArray{T, N}
     x::Array{T, N}
@@ -58,7 +58,7 @@ function DiffEqNoiseProcess.wiener_randn!(rng::AbstractRNG, rand_vec::NoIndexArr
 end
 
 for alg in algs
-    sol = @test_nowarn solve(prob, alg)
+    sol = @test_nowarn solve(prob, alg; rng = StableRNG(100))
     @test_nowarn sol(0.1)
     @test_nowarn sol(similar(prob.u0), 0.1)
 end
@@ -156,7 +156,7 @@ prob = SDEProblem(
 )
 
 for alg in algs
-    sol_ca = @test_nowarn solve(prob, alg)
+    sol_ca = @test_nowarn solve(prob, alg; rng = StableRNG(100))
     @test_nowarn sol_ca(0.1)
     @test_nowarn sol_ca(similar(prob.u0), 0.1)
 end
