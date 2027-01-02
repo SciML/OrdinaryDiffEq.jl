@@ -348,25 +348,6 @@ function _resample_at_chebyshev!(k, values, thetas, n)
     return
 end
 
-# In-place variant: reads from k[1..n] (the original values),
-# copies to scratch[1..n], then writes resampled values back to k[1..n].
-function _resample_at_chebyshev_iip!(k, thetas, n, scratch)
-    for j in 1:n
-        copyto!(scratch[j], k[j])
-    end
-    nodes = _CHEB_NODES[n]
-    for i in 1:n
-        xi = nodes[i]
-        L1 = _lagrange_basis_scalar(xi, 1, thetas, n)
-        @.. broadcast = false k[i] = L1 * scratch[1]
-        for j in 2:n
-            Lj = _lagrange_basis_scalar(xi, j, thetas, n)
-            @.. broadcast = false k[i] = k[i] + Lj * scratch[j]
-        end
-    end
-    return
-end
-
 # Direct in-place resampling: writes Chebyshev-resampled values to k[1..n]
 # using u (step endpoint) and u_history[1..n-1] (past solution values) as
 # sources, without requiring a scratch buffer.  This avoids type mismatches
