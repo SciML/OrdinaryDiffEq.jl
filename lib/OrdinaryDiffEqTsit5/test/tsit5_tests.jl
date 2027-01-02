@@ -11,6 +11,25 @@ dts = (1 // 2) .^ (7:-1:3)
     @test abs(sim.𝒪est[:l2] - 5) < testTol + 0.2
 end
 
+@testset "Tsit5 out-of-place vector step" begin
+    decay(u, p, t) = -u
+    function step_allocations(integrator)
+        step!(integrator)
+        return @allocations step!(integrator)
+    end
+    u0 = [1.0, 2.0]
+    prob = ODEProblem(decay, u0, (0.0, 1.0))
+    integrator = init(
+        prob, Tsit5(); dt = 0.05, abstol = 1.0e-9, reltol = 1.0e-6,
+        save_everystep = false, save_start = false, save_end = false, dense = false
+    )
+    @test fetch(@async step_allocations(integrator)) <= 30
+    @test integrator.u ≈ exp(-integrator.t) .* u0
+
+    @test isempty(OrdinaryDiffEqTsit5._tsit5_stage(Float64[], 0.05, (), (Float64[],)))
+    @test_throws DimensionMismatch OrdinaryDiffEqTsit5._tsit5_stage(u0, 0.05, (), ([1.0],))
+end
+
 # The Float64 tableau must be the correct rounding of the high-precision tableau.
 @testset "Tsit5 Float64 tableau matches the high-precision tableau" begin
     tab64 = OrdinaryDiffEqTsit5.Tsit5ConstantCacheActual(Float64, Float64)

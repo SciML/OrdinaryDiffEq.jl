@@ -23,3 +23,17 @@ using Test
     @test isapprox(Measurements.value(uend_m), exp(1); atol = 1.0e-6)
     @test Measurements.uncertainty(uend_m) > 0
 end
+
+@testset "Out-of-place Tsit5 with a vector of runtime quantities" begin
+    u0 = [1.0u"m", 2.0u"m"]
+    decay(u, p, t) = -u ./ (1.0u"s")
+    prob = ODEProblem(decay, u0, (0.0u"s", 1.0u"s"))
+    @testset "adaptive=$adaptive" for adaptive in (false, true)
+        sol = solve(
+            prob, Tsit5(); adaptive, dt = 0.0625u"s", abstol = 1.0e-9, reltol = 1.0e-9
+        )
+        @test successful_retcode(sol)
+        @test dimension(first(sol.u[end])) == dimension(1.0u"m")
+        @test ustrip.(u"m", sol.u[end]) ≈ [1.0, 2.0] .* exp(-1) rtol = 2.0e-8
+    end
+end

@@ -47,6 +47,18 @@ PrecompileTools.@compile_workload begin
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)
         push!(prob_list, ODEProblem(lorenz, [1.0; 0.0; 0.0], (0.0, 1.0)))
         push!(prob_list, ODEProblem(lorenz, [1.0; 0.0; 0.0], (0.0, 1.0), Float64[]))
+
+        u = [1.0, 0.0, 0.0]
+        k = [0.0, 1.0, 0.0]
+        dt = 0.1
+        a = 0.25
+        _tsit5_stage(u, dt, (), (k,))
+        _tsit5_stage(u, dt, (a, a), (k, k))
+        _tsit5_stage(u, dt, (a, a, a), (k, k, k))
+        _tsit5_stage(u, dt, (a, a, a, a), (k, k, k, k))
+        _tsit5_stage(u, dt, (a, a, a, a, a), (k, k, k, k, k))
+        _tsit5_stage(u, dt, (a, a, a, a, a, a), (k, k, k, k, k, k))
+        _tsit5_stage(nothing, dt, (a, a, a, a, a, a, a), (k, k, k, k, k, k, k))
     end
 
     if Preferences.@load_preference("PrecompileAutoSpecialize", false)
