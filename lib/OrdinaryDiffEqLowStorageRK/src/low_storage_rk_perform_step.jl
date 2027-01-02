@@ -18,7 +18,11 @@ end
     (; t, dt, u, f, p) = integrator
     (; A2end, B1, B2end, c2end) = cache
 
-    # u1
+    # u1; `fsalfirst` is evaluated here because these methods are not FSAL, so
+    # the integrator does not refresh it when a callback modifies `u`.
+    integrator.fsalfirst = f(u, p, t)
+    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
+    integrator.k[1] = integrator.fsalfirst
     tmp = dt * integrator.fsalfirst
     u = u + B1 * tmp
 
@@ -30,9 +34,6 @@ end
         u = u + B2end[i] * tmp
     end
 
-    OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
-    integrator.k[1] = integrator.fsalfirst
-    integrator.fsalfirst = f(u, p, t + dt) # For interpolation, then FSAL'd
     integrator.u = u
 end
 
@@ -61,6 +62,7 @@ end
     # other stages
     for i in eachindex(A2end)
         if williamson_condition
+            stage_limiter!(u, integrator, p, t + c2end[i] * dt)
             f(ArrayFuse(tmp, u, (A2end[i], dt, B2end[i])), u, p, t + c2end[i] * dt)
         else
             @.. broadcast = false thread = thread tmp = A2end[i] * tmp
@@ -453,10 +455,12 @@ end
         integrator, cache::LowStorageRK2RPConstantCache,
         repeat_step = false
     )
-    (; t, dt, u, uprev, f, fsalfirst, p) = integrator
+    (; t, dt, uprev, f, fsalfirst, p) = integrator
     (; Aᵢ, Bₗ, B̂ₗ, Bᵢ, B̂ᵢ, Cᵢ) = cache
 
     k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    u = uprev
     # Initialize tmp for JET
     tmp = uprev
     integrator.opts.adaptive && (tmp = zero(uprev))
@@ -506,6 +510,8 @@ end
     (; Aᵢ, Bₗ, B̂ₗ, Bᵢ, B̂ᵢ, Cᵢ) = cache.tab
 
     @.. broadcast = false thread = thread k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    @.. broadcast = false thread = thread u = uprev
     integrator.opts.adaptive && (@.. broadcast = false tmp = zero(uprev))
 
     #stages 1 to s-1
@@ -554,11 +560,13 @@ end
         integrator, cache::LowStorageRK3RPConstantCache,
         repeat_step = false
     )
-    (; t, dt, u, uprev, f, fsalfirst, p) = integrator
+    (; t, dt, uprev, f, fsalfirst, p) = integrator
     (; Aᵢ₁, Aᵢ₂, Bₗ, B̂ₗ, Bᵢ, B̂ᵢ, Cᵢ) = cache
 
     fᵢ₋₂ = zero(fsalfirst)
     k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    u = uprev
     uᵢ₋₁ = uprev
     uᵢ₋₂ = uprev
     # Initialize tmp for JET
@@ -614,6 +622,8 @@ end
 
     @.. broadcast = false thread = thread fᵢ₋₂ = zero(fsalfirst)
     @.. broadcast = false thread = thread k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    @.. broadcast = false thread = thread u = uprev
     integrator.opts.adaptive && (@.. broadcast = false thread = thread tmp = zero(uprev))
     @.. broadcast = false thread = thread uᵢ₋₁ = uprev
     @.. broadcast = false thread = thread uᵢ₋₂ = uprev
@@ -668,12 +678,14 @@ end
         integrator, cache::LowStorageRK4RPConstantCache,
         repeat_step = false
     )
-    (; t, dt, u, uprev, f, fsalfirst, p) = integrator
+    (; t, dt, uprev, f, fsalfirst, p) = integrator
     (; Aᵢ₁, Aᵢ₂, Aᵢ₃, Bₗ, B̂ₗ, Bᵢ, B̂ᵢ, Cᵢ) = cache
 
     fᵢ₋₂ = zero(fsalfirst)
     fᵢ₋₃ = zero(fsalfirst)
     k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    u = uprev
     uᵢ₋₁ = uprev
     uᵢ₋₂ = uprev
     uᵢ₋₃ = uprev
@@ -733,6 +745,8 @@ end
     @.. broadcast = false thread = thread fᵢ₋₂ = zero(fsalfirst)
     @.. broadcast = false thread = thread fᵢ₋₃ = zero(fsalfirst)
     @.. broadcast = false thread = thread k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    @.. broadcast = false thread = thread u = uprev
     integrator.opts.adaptive && (@.. broadcast = false thread = thread tmp = zero(uprev))
     @.. broadcast = false thread = thread uᵢ₋₁ = uprev
     @.. broadcast = false thread = thread uᵢ₋₂ = uprev
@@ -795,13 +809,15 @@ end
         integrator, cache::LowStorageRK5RPConstantCache,
         repeat_step = false
     )
-    (; t, dt, u, uprev, f, fsalfirst, p) = integrator
+    (; t, dt, uprev, f, fsalfirst, p) = integrator
     (; Aᵢ₁, Aᵢ₂, Aᵢ₃, Aᵢ₄, Bₗ, B̂ₗ, Bᵢ, B̂ᵢ, Cᵢ) = cache
 
     fᵢ₋₂ = zero(fsalfirst)
     fᵢ₋₃ = zero(fsalfirst)
     fᵢ₋₄ = zero(fsalfirst)
     k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    u = uprev
     uᵢ₋₁ = uprev
     uᵢ₋₂ = uprev
     uᵢ₋₃ = uprev
@@ -865,6 +881,8 @@ end
     @.. broadcast = false thread = thread fᵢ₋₃ = zero(fsalfirst)
     @.. broadcast = false thread = thread fᵢ₋₄ = zero(fsalfirst)
     @.. broadcast = false thread = thread k = fsalfirst
+    # Start from `uprev`: after a rejected step, `u` holds the rejected solution.
+    @.. broadcast = false thread = thread u = uprev
     integrator.opts.adaptive && (@.. broadcast = false thread = thread tmp = zero(uprev))
     @.. broadcast = false thread = thread uᵢ₋₁ = uprev
     @.. broadcast = false thread = thread uᵢ₋₂ = uprev
@@ -1003,6 +1021,7 @@ end
 end
 
 function initialize!(integrator, cache::SHLDDRK_2NConstantCache)
+    cache.step = 0
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t) # Pre-start fsal
@@ -1025,13 +1044,15 @@ end
         α42, α52, α62, β12, β22, β32, β42, β52, β62, c22, c32, c42, c52, c62,
     ) = cache
 
+    # `cache.step` is the number of the current step; odd steps use the first
+    # scheme. A repeated step (`repeat_step = true`) keeps the scheme it started with.
     if integrator.derivative_discontinuity
         cache.step = 1
-    end
-    # cnt = cache.step
-
-    if cache.step % 2 == 1
+    elseif !repeat_step
         cache.step += 1
+    end
+
+    if isodd(cache.step)
         # u1
         tmp = dt * integrator.fsalfirst
         u = uprev + β11 * tmp
@@ -1049,7 +1070,6 @@ end
         u = u + β51 * tmp
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 4)
     else
-        cache.step += 1
         # u1
         tmp = dt * integrator.fsalfirst
         u = uprev + β12 * tmp
@@ -1080,6 +1100,7 @@ end
 function initialize!(integrator, cache::SHLDDRK_2NCache)
     (; k, fsalfirst) = cache
 
+    cache.step = 0
     integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = integrator.fsalfirst
@@ -1097,11 +1118,15 @@ end
         α52, α62, β12, β22, β32, β42, β52, β62, c22, c32, c42, c52, c62,
     ) = cache.tab
 
+    # `cache.step` is the number of the current step; odd steps use the first
+    # scheme. A repeated step (`repeat_step = true`) keeps the scheme it started with.
     if integrator.derivative_discontinuity
         cache.step = 1
+    elseif !repeat_step
+        cache.step += 1
     end
 
-    if cache.step % 2 == 1
+    if isodd(cache.step)
         # u1
         @.. thread = thread tmp = dt * fsalfirst
         @.. thread = thread u = uprev + β11 * tmp
