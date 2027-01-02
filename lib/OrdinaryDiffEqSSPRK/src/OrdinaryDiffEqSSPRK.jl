@@ -12,7 +12,7 @@ import OrdinaryDiffEqCore: perform_step!, ssp_coefficient,
 import OrdinaryDiffEqCore
 import SciMLBase: alg_order, full_cache
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
-using RecursiveArrayTools: RecursiveArrayTools, copyat_or_push!, recursivefill!
+using RecursiveArrayTools: RecursiveArrayTools, copyat_or_push!, recursivecopy!, recursivefill!
 using FastBroadcast: FastBroadcast, @.., Serial
 using MuladdMacro: MuladdMacro, @muladd
 using SciMLBase: SciMLBase, @def, ODEProblem, solve
