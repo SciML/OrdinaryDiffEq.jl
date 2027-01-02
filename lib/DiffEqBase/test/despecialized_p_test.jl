@@ -420,6 +420,58 @@ growth_tgrad!(dT, u, p, t) = (dT[1] = 0; nothing)
     end
 end
 
+struct DynamicSubfunction{Field, ID} end
+
+function (::DynamicSubfunction{Field})(out, v, u, p::DynamicP, t) where {Field}
+    out[1] = Field === :vjp_p ? -u[1] * v[1] : -p.rate * v[1]
+    return nothing
+end
+
+function (::DynamicSubfunction{Field})(W, u, p::DynamicP, dtgamma, t) where {Field}
+    W[1, 1] = -p.rate - inv(dtgamma)
+    return nothing
+end
+
+(::DynamicSubfunction{:paramjac})(J, u, p::DynamicP, t) = (J[1, 1] = -u[1]; nothing)
+(::DynamicSubfunction{:analytic})(u0, p::DynamicP, t) = u0 .* exp(-p.rate * t)
+
+@testset "another supplied subfunction reuses concretization" begin
+    p = DynamicP(0.5)
+    alg = NonForwardDiffAlgorithm()
+    concretization = @which DiffEqBase.get_concrete_problem(nothing, true; alg = nothing)
+    compiled() = count(!isnothing, Base.specializations(concretization))
+    fields = (:jvp, :vjp, :vjp_p, :Wfact, :Wfact_t, :paramjac, :analytic)
+    problem(field, id) = dynamic_problem(p; field => DynamicSubfunction{field, id}())
+    for field in fields
+        @testset "$field" begin
+            first = concretize(problem(field, 1), alg)
+            before = compiled()
+            second = concretize(problem(field, 2), alg)
+            @test typeof(first) === typeof(second)
+            @test compiled() == before
+        end
+    end
+
+    functions = NamedTuple{fields}(map(field -> DynamicSubfunction{field, 1}(), fields))
+    prob = concretize(dynamic_problem(p; functions...), alg)
+    f, u, wrapped_p = prob.f, prob.u0, prob.p
+    @test wrapped_p isa SciMLBase.DespecializedParameters
+    @test all(field -> SciMLBase.unwrapped_f(getproperty(f, field)) === functions[field], fields)
+    @test f.analytic(u, wrapped_p, 2.0) == [exp(-1.0)]
+    for (product, expected) in ((f.jvp, -1.5), (f.vjp, -1.5), (f.vjp_p, -3.0))
+        out = zeros(1)
+        @test (product(out, [3.0], u, wrapped_p, 0.0); out == [expected])
+    end
+    for factor! in (f.Wfact, f.Wfact_t)
+        W = zeros(1, 1)
+        @test (factor!(W, u, wrapped_p, 2.0, 0.0); W == [-1.0;;])
+    end
+    J = zeros(1, 1)
+    @test (f.paramjac(J, u, wrapped_p, 0.0); J == [-1.0;;])
+    @test typeof(concretize(prob, alg)) === typeof(prob)
+    @test remake(prob; f = growth_rhs!).f.jvp === f.jvp
+end
+
 @testset "a call of a hidden function only boxes the time" begin
     # With `jac` given, `promote_f` does not wrap `f` for this algorithm.
     prob = concretize(dynamic_problem(DynamicP(0.5)), NonForwardDiffAlgorithm())

@@ -863,8 +863,9 @@ function init(
     return init(prob.prob, alg, args...; kwargs...)
 end
 
-# The types of `f`, `jac` and `tgrad` are hidden here, so everything after this method is compiled
-# once and not for every new function.
+# The types of `f` and its subfunctions are hidden here, so everything after this method is compiled
+# once and not for every new function. `observed` keeps its type, symbolic indexing looks at its
+# methods.
 function get_concrete_problem(
         prob::ODEProblem{<:Any, <:Any, true, <:Any, <:ODEFunction{true, SciMLBase.AutoDespecialize}},
         isadapt; kwargs...
@@ -1077,6 +1078,10 @@ end
     du, u, p::SciMLBase.DespecializedParameters, t
 ) = f.f(du, u, p, t)
 
+# `jvp` and `vjp` take the parameters fourth, `Wfact` and `Wfact_t` third.
+(wrapper::ParameterDespecializationWrapper{Any})(out, v, u, p, t) =
+    wrapper.f(out, v, SciMLBase.unwrap_parameters(u), SciMLBase.unwrap_parameters(p), t)
+
 # Whether `promote_f` already wrapped `f` on an earlier concretization. The auxiliary
 # despecialization widens the bounded type parameters, which only the `@set`s of the
 # wrapping step narrow back, and that step is skipped for a wrapped `f`. So an `f` that
@@ -1107,7 +1112,11 @@ function _despecialize_functions(prob)
     despecialized = setproperties(
         f, (;
             f = _despecialize_function(f.f), jac = _despecialize_function(f.jac),
-            tgrad = _despecialize_function(f.tgrad),
+            tgrad = _despecialize_function(f.tgrad), analytic = _despecialize_function(f.analytic),
+            jvp = _despecialize_function(f.jvp), vjp = _despecialize_function(f.vjp),
+            vjp_p = _despecialize_function(f.vjp_p), Wfact = _despecialize_function(f.Wfact),
+            Wfact_t = _despecialize_function(f.Wfact_t),
+            paramjac = _despecialize_function(f.paramjac),
         )
     )
     # The rebuild narrows the types of the metadata, and `remake` restores the wide ones only from
