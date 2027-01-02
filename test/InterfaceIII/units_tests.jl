@@ -144,3 +144,12 @@ end
     @test successful_retcode(solu)
     @test solu.stats.nreject == sol.stats.nreject
 end
+
+@testset "Adaptive solve preserves the time type: $(typeof(s))" for s in (1.0, 1.0u"s")
+    prob = ODEProblem((u, p, t) -> -u / s, 1.0, (0.0 * s, 1.0 * s))
+    sol = solve(prob, Tsit5(), abstol = 1.0e-10, reltol = 1.0e-10)
+    @test successful_retcode(sol)
+    @test eltype(sol.t) === typeof(s)
+    @test sol.t[end] == s
+    @test sol.u[end] ≈ exp(-1) rtol = 1.0e-8
+end
