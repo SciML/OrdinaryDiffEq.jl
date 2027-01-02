@@ -122,19 +122,12 @@ function ImplicitEulerExtrapolation(;
         ) ?
         GenericLUFactorization() : linsolve
 
-    min_order = max(3, min_order)
-    init_order = max(min_order + 1, init_order)
-    max_order = max(init_order + 1, max_order)
+    adjusted_min_order = max(3, min_order)
+    adjusted_init_order = max(adjusted_min_order + 1, init_order)
+    adjusted_max_order = max(adjusted_init_order + 1, max_order)
 
-    # Warn user if orders have been changed
-    if (min_order, init_order, max_order) != (min_order, init_order, max_order)
-        @warn "The range of extrapolation orders and/or the initial order given to the
-          `ImplicitEulerExtrapolation` algorithm are not valid and have been changed:
-          Minimal order: " * lpad(min_order, 2, " ") * " --> " * lpad(min_order, 2, " ") *
-            "
-Maximal order: " * lpad(max_order, 2, " ") * " --> " * lpad(max_order, 2, " ") *
-            "
-Initial order: " * lpad(init_order, 2, " ") * " --> " * lpad(init_order, 2, " ")
+    if (min_order, init_order, max_order) != (adjusted_min_order, adjusted_init_order, adjusted_max_order)
+        @warn "ImplicitEulerExtrapolation adjusted invalid orders: min_order $min_order → $adjusted_min_order, init_order $init_order → $adjusted_init_order, max_order $max_order → $adjusted_max_order."
     end
 
     # Warn user if sequence has been changed:
@@ -146,8 +139,8 @@ Initial order: " * lpad(init_order, 2, " ") * " --> " * lpad(init_order, 2, " ")
         sequence = :harmonic
     end
     return ImplicitEulerExtrapolation(
-        linsolve, max_order, min_order,
-        init_order,
+        linsolve, adjusted_max_order, adjusted_min_order,
+        adjusted_init_order,
         threading, sequence, autodiff,
         _unwrap_val(concrete_jac)
 
