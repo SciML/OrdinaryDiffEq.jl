@@ -60,10 +60,10 @@ end
     u = uprev + dt * accum
 
     if integrator.alg isa CompositeAlgorithm
-        # Hairer II, page 22 modified to use Inf norm
         # `kk[end]` is evaluated at `u_beforefinal`, not at the solution `u`
-        n = maximum(abs.((kk[end] .- kk[end - 1]) ./ (u_beforefinal .- g_penultimate)))
-        integrator.eigen_est = integrator.opts.internalnorm(n, t)
+        integrator.eigen_est = eigen_est_from_stages(
+            kk[end], kk[end - 1], u_beforefinal, g_penultimate
+        )
     end
 
     has_limiter = integrator.opts.stage_limiter! !== trivial_limiter!
@@ -287,9 +287,7 @@ end
     # Compute the estimate before `u` is overwritten with the solution.
     if integrator.alg isa CompositeAlgorithm
         g_penultimate = stages == 2 ? uprev : tmp
-        # Hairer II, page 22 modified to use Inf norm
-        @.. broadcast = false utilde = abs((kk[end] - kk[end - 1]) / (u - g_penultimate))
-        integrator.eigen_est = integrator.opts.internalnorm(norm(utilde, Inf), t)
+        integrator.eigen_est = eigen_est_from_stages(kk[end], kk[end - 1], u, g_penultimate)
     end
 
     #Accumulate
