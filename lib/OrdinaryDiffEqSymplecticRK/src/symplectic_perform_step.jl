@@ -132,8 +132,9 @@ function alloc_symp_state(integrator)
 end
 
 # load state and derivatives at begin of symplectic iteration steps
+# `fsalfirst`, not `fsallast`: only `fsalfirst` is re-evaluated when a callback changes `u`
 function load_symp_state(integrator)
-    return (integrator.uprev.x..., integrator.fsallast.x...)
+    return (integrator.uprev.x..., integrator.fsalfirst.x...)
 end
 
 # store state and derivatives at the end of symplectic iteration steps
@@ -146,8 +147,6 @@ function store_symp_state!(integrator, ::OrdinaryDiffEqConstantCache, du, u, kdu
 end
 
 function store_symp_state!(integrator, ::OrdinaryDiffEqMutableCache, kdu, ku)
-    copyto!(integrator.k[1].x[1], integrator.k[2].x[1])
-    copyto!(integrator.k[1].x[2], integrator.k[2].x[2])
     copyto!(integrator.k[2].x[2], ku)
     copyto!(integrator.k[2].x[1], kdu)
     return nothing
@@ -168,11 +167,12 @@ function initialize!(
     integrator.k[2] = integrator.fsallast
 
     duprev, uprev = integrator.uprev.x
-    integrator.f.f1(integrator.k[2].x[1], duprev, uprev, integrator.p, integrator.t)
+    integrator.f.f1(integrator.k[1].x[1], duprev, uprev, integrator.p, integrator.t)
     verify_f2(
-        integrator.f.f2, integrator.k[2].x[2], duprev, uprev, integrator.p,
+        integrator.f.f2, integrator.k[1].x[2], duprev, uprev, integrator.p,
         integrator.t, integrator, cache
     )
+    recursivecopy!(integrator.k[2], integrator.k[1])
     OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
     integrator.stats.nf2 += 1
     return
@@ -212,7 +212,7 @@ end
     duprev, uprev = load_symp_state(integrator)
 
     # x(t+Δt) = x(t) + v(t)*Δt + 1/2*a(t)*Δt^2
-    ku = integrator.fsallast.x[1]
+    ku = integrator.fsalfirst.x[1]
     dtsq = dt^2
     half = cache.half
     u = uprev + dt * duprev + dtsq * (half * ku)
@@ -230,7 +230,7 @@ end
     du, u, kdu, ku = alloc_symp_state(integrator)
 
     # x(t+Δt) = x(t) + v(t)*Δt + 1/2*a(t)*Δt^2
-    ku = integrator.fsallast.x[1]
+    ku = integrator.fsalfirst.x[1]
     dtsq = dt^2
     half = cache.half
     @.. broadcast = false u = uprev + dt * duprev + dtsq * (half * ku)
