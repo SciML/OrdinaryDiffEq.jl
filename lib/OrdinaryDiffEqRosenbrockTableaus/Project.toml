@@ -3,6 +3,12 @@ uuid = "b4bd8bb3-f80f-41d2-9b21-73a655b304b9"
 authors = ["Chris Rackauckas <accounts@chrisrackauckas.com>"]
 version = "2.4.3"
 
+[weakdeps]
+EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
+
+[extensions]
+OrdinaryDiffEqRosenbrockTableausEnzymeCoreExt = "EnzymeCore"
+
 [extras]
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
@@ -20,6 +26,7 @@ SciMLTesting = "2.8"
 ADTypes = "1.22.0"
 DiffEqDevTools = "3, 5"
 Enzyme = "0.13.180"
+EnzymeCore = "0.8"
 LinearAlgebra = "1.10"
 LinearSolve = "5.1"
 ODEProblemLibrary = "1"

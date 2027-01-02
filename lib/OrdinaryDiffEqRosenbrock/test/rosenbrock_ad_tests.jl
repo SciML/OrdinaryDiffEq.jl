@@ -150,3 +150,36 @@ end
         @test ForwardDiff.derivative(q -> equilibrium_at_stop(q, dt), 1.0f0) == 1.0f0
     end
 end
+
+if isempty(VERSION.prerelease)
+    using Enzyme: Active, Const, Duplicated, EnzymeRules, Reverse,
+        autodiff, guess_activity, make_zero, set_runtime_activity
+
+    @testset "Enzyme inactive_type for Rosenbrock tableaus" begin
+        for T in (
+                OrdinaryDiffEqRosenbrock.Rosenbrock23Tableau{Float64},
+                OrdinaryDiffEqRosenbrock.Rosenbrock32Tableau{Float64},
+                OrdinaryDiffEqRosenbrock.Tsit5DATableau{Float64, Float32},
+            )
+            @test EnzymeRules.inactive_type(T)
+            @test guess_activity(T, Reverse) === Const{T}
+        end
+
+        rhs(u, p, t) = -p[1] .* u
+        tgrad(u, p, t) = zero(u)
+        p = Float32[0.7]
+        ts = range(0.0f0, 1.5f0; length = 30)
+        prob = ODEProblem(
+            ODEFunction{false}(rhs; tgrad), [2.0, 0.0], (first(ts), last(ts)), p
+        )
+        sol = solve(prob, Tsit5DA(); saveat = ts, reltol = 1.0e-7, abstol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test guess_activity(typeof(sol), Reverse) === Duplicated{typeof(sol)}
+
+        loss(s) = sum(abs2, Array(deepcopy(s)))
+        dsol = make_zero(sol)
+        autodiff(set_runtime_activity(Reverse), loss, Active, Duplicated(sol, dsol))
+        @test first.(dsol.u) ≈ [4 * exp(-only(p) * Float64(t)) for t in ts] rtol = 1.0e-6
+        @test all(iszero ∘ last, dsol.u)
+    end
+end

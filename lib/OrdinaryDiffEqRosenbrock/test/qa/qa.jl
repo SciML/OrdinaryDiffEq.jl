@@ -1,4 +1,4 @@
-using SciMLTesting, OrdinaryDiffEqRosenbrock, Test
+using SciMLTesting, OrdinaryDiffEqRosenbrock, EnzymeCore, Test
 
 # OrdinaryDiffEqRosenbrock consumes the solver-author extension API of its sibling
 # packages, most of which is now declared public (so those names are no longer
@@ -17,12 +17,22 @@ const ROSENBROCK_INTERNAL_EXPLICIT_IMPORTS = (
     :trivial_limiter!,                       # OrdinaryDiffEqCore owner-internal, non-public
 )
 
+# Owner-internal tableau structs imported by `OrdinaryDiffEqRosenbrockEnzymeCoreExt`.
+const ROSENBROCK_EXT_INTERNAL_EXPLICIT_IMPORTS = (
+    :Rosenbrock23Tableau, :Rosenbrock32Tableau, :Tsit5DATableau,
+)
+
 # Qualified accesses to names that are non-public in (and/or owned outside) the
 # module they are accessed through.
 const ROSENBROCK_INTERNAL_QUALIFIED_ACCESSES = (
     Symbol("@set"),        # owner Accessors, accessed via SciMLBase.@set, non-public
     :Cartesian,            # Base's bounded unroll macro is required by the fused kernels.
     :setindex,             # Base internal, non-public
+)
+
+# EnzymeCore rule registration hooks in `OrdinaryDiffEqRosenbrockEnzymeCoreExt`.
+const ROSENBROCK_EXT_INTERNAL_QUALIFIED_ACCESSES = (
+    :EnzymeRules, :inactive_type,
 )
 
 run_qa(
@@ -34,8 +44,18 @@ run_qa(
         # appear implicit to ExplicitImports.
         no_implicit_imports = (; ignore = (Symbol("@def"),)),
         all_explicit_imports_via_owners = (; ignore = ROSENBROCK_INTERNAL_EXPLICIT_IMPORTS),
-        all_explicit_imports_are_public = (; ignore = ROSENBROCK_INTERNAL_EXPLICIT_IMPORTS),
+        all_explicit_imports_are_public = (;
+            ignore = (
+                ROSENBROCK_INTERNAL_EXPLICIT_IMPORTS...,
+                ROSENBROCK_EXT_INTERNAL_EXPLICIT_IMPORTS...,
+            ),
+        ),
         all_qualified_accesses_via_owners = (; ignore = ROSENBROCK_INTERNAL_QUALIFIED_ACCESSES),
-        all_qualified_accesses_are_public = (; ignore = ROSENBROCK_INTERNAL_QUALIFIED_ACCESSES),
+        all_qualified_accesses_are_public = (;
+            ignore = (
+                ROSENBROCK_INTERNAL_QUALIFIED_ACCESSES...,
+                ROSENBROCK_EXT_INTERNAL_QUALIFIED_ACCESSES...,
+            ),
+        ),
     ),
 )
