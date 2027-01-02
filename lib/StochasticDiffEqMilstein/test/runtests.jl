@@ -74,6 +74,8 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test order > 0.8
     end
 
+    @time @safetestset "RKMilGeneral adaptive scalar and diagonal" include("rkmilgeneral_adaptive.jl")
+
     @time @safetestset "RKMilGeneral Ito diagonal update (scalar iip + SA oop)" begin
         using StochasticDiffEqMilstein
         using StochasticDiffEqMilstein.SciMLBase

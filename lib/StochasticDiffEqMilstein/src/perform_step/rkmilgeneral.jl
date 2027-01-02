@@ -255,6 +255,18 @@ function _get_noise_grid_source(W)
     end
 end
 
+function _rkmilgeneral_probe_failure!(integrator, u)
+    (; t, dt, p, opts) = integrator
+    if opts.force_dtmin && abs(dt) <= DiffEqBase.timedepentdtmin(integrator) &&
+            !DiffEqBase.ODE_DEFAULT_UNSTABLE_CHECK(dt, u, p, t + dt)
+        # The estimate is unavailable. Keep it finite for the controller history.
+        OrdinaryDiffEqCore.set_EEst!(integrator, 2)
+        return true
+    end
+    integrator.force_stepfail = true
+    return false
+end
+
 @muladd function perform_step!(integrator, cache::RKMilGeneralConstantCache)
     (; t, dt, uprev, u, W, p, f) = integrator
     Jalg = cache.Jalg
@@ -284,6 +296,7 @@ end
     K = @.. uprev + dt * du1
     mil_correction = zero(u)
     ggprime_norm = zero(eltype(u))
+    diagonal_ggprime = nothing
 
     if dW isa Number || is_diagonal_noise(integrator.sol.prob)
         utilde = (
@@ -293,6 +306,7 @@ end
         ggprime = (integrator.f.g(utilde, p, t) .- L) ./ (integrator.sqdt)
         mil_correction = ggprime .* J
         u = K + L .* dW + mil_correction
+        diagonal_ggprime = ggprime
     else
         for i in 1:length(dW)
             Ktmp = K + integrator.sqdt * @view(L[:, i])
@@ -309,18 +323,31 @@ end
 
     if integrator.opts.adaptive
         du2 = integrator.f(K, p, t + dt)
-        if dW isa Number || is_diagonal_noise(integrator.sol.prob)
-            tmp = dt * (du2 - du1) / 2
-            En = W.dW .^ 3 .* ((du2 - L) / (integrator.sqdt)) .^ 2 / 6
+        (; abstol, reltol, delta, internalnorm) = integrator.opts
+        if diagonal_ggprime !== nothing
+            # The centered iterated integral has RMS |dt| / sqrt(2).
+            noise_scale = sqrt(abs(dt) / 2) * integrator.sqdt
+            diffusion_end, drift_noise = try
+                (f.g(K, p, t + dt), f((@.. K + integrator.sqdt * L), p, t + dt))
+            catch e
+                e isa DomainError || rethrow()
+                if _rkmilgeneral_probe_failure!(integrator, u)
+                    integrator.u = u
+                end
+                return nothing
+            end
+            mixed_scale = sqrt(abs(dt) / 3)
+            tmp = @.. internalnorm(delta * dt * (du2 - du1) / 2, t) +
+                internalnorm(diagonal_ggprime * noise_scale, t) +
+                internalnorm((diffusion_end - L) * mixed_scale, t) +
+                internalnorm((drift_noise - du2) * integrator.sqdt * mixed_scale, t)
+            tmp = calculate_residuals(tmp, uprev, K, abstol, reltol, internalnorm, t)
         else
             En = integrator.opts.internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
             tmp = integrator.opts.internalnorm((@.. dt * (du2 - du1) / 2), t)
+            tmp = calculate_residuals(tmp, En, uprev, u, abstol, reltol, delta, internalnorm, t)
         end
-        tmp = calculate_residuals(
-            tmp, En, uprev, u, integrator.opts.abstol,
-            integrator.opts.reltol, integrator.opts.delta, integrator.opts.internalnorm, t
-        )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(tmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(tmp, t))
     end
     integrator.u = u
 end
@@ -373,7 +400,6 @@ end
         ) .+ integrator.sqdt .* L
         integrator.f.g(du2, tmp, p, t)
         @.. ggprime = (du2 - L) / sqdt
-        ggprime_norm = integrator.opts.internalnorm(ggprime, t)
         @.. u = K + L * dW + ggprime * J
     else
         for i in 1:length(dW)
@@ -396,8 +422,32 @@ end
     end
 
     if integrator.opts.adaptive
-        En = integrator.opts.internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
         integrator.f(du2, K, p, t + dt)
+        if dW isa Number || is_diagonal_noise(integrator.sol.prob)
+            (; abstol, reltol, delta, internalnorm) = integrator.opts
+            noise_scale = sqrt(abs(dt) / 2) * integrator.sqdt
+            @.. mil_correction = internalnorm(delta * dt * (du2 - du1) / 2, t) +
+                internalnorm(ggprime * noise_scale, t)
+            @.. tmp = K + sqdt * L
+            try
+                f(du1, tmp, p, t + dt)
+                f.g(ggprime, K, p, t + dt)
+            catch e
+                e isa DomainError || rethrow()
+                if !_rkmilgeneral_probe_failure!(integrator, u)
+                    @.. u = uprev
+                end
+                return nothing
+            end
+            mixed_scale = sqrt(abs(dt) / 3)
+            @.. tmp = mil_correction + internalnorm((ggprime - L) * mixed_scale, t) +
+                internalnorm((du1 - du2) * sqdt * mixed_scale, t)
+            calculate_residuals!(tmp, tmp, uprev, K, abstol, reltol, internalnorm, t)
+            OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(tmp, t))
+            return nothing
+        end
+
+        En = integrator.opts.internalnorm(W.dW, t)^3 * ggprime_norm^2 / 6
         @.. tmp = integrator.opts.internalnorm(
             integrator.opts.delta * dt * (du2 - du1) /
                 2, t
