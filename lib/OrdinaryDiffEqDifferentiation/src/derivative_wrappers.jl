@@ -203,8 +203,27 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
     end
 
     backend = gpu_safe_autodiff(alg_autodiff(alg), x)
-    cached_config = jac_config[1]
-    config = jacobian_preparation(cached_config, backend, J, f, x, fx)
+    config = jac_config[1]
+    config isa SparseJacobianConfig ||
+        return _prepared_jacobian!(alg, integrator, J, f, x, fx, backend, config)
+
+    if config.resize_pending
+        resize_sparse_jac_config!(config, backend, f, x, fx)
+        is_sparse(J) && prepare_sparse_jac!(J, sparsity_pattern(config))
+    end
+    # Branch so that a preparation that was never resized keeps its concrete type:
+    # `sparse_jacobian_prep` infers as `DI.Prep`, which boxes it on every call.
+    resized = config.resized_prep
+    if resized === nothing
+        _prepared_jacobian!(alg, integrator, J, f, x, fx, backend, config.prep)
+    else
+        _prepared_jacobian!(alg, integrator, J, f, x, fx, backend, resized)
+    end
+    config.resize_pending = false
+    return nothing
+end
+
+function _prepared_jacobian!(alg, integrator, J, f, x, fx, backend, config)
     dense = ADTypes.dense_ad(alg_autodiff(alg))
 
     if dense isa AutoForwardDiff
@@ -230,13 +249,20 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         end
 
     elseif dense isa AutoFiniteDiff
-        sparsity, colorvec = sparsity_colorvec(integrator.f, x)
+        # DI's `ncolors` covers every `SparseJacobianPrep` subtype but reads this field.
+        maxcolor = if alg_autodiff(alg) isa AutoSparse &&
+                isdefined(config, :coloring_result) &&
+                applicable(ncolors, config.coloring_result)
+            maximum(ncolors(config.coloring_result))
+        else
+            maximum(sparsity_colorvec(integrator.f, x)[2])
+        end
         if dense.fdtype == Val(:forward)
-            integrator.stats.nf += maximum(colorvec) + 1
+            integrator.stats.nf += maxcolor + 1
         elseif dense.fdtype == Val(:central)
-            integrator.stats.nf += 2 * maximum(colorvec)
+            integrator.stats.nf += 2 * maxcolor
         elseif dense.fdtype == Val(:complex)
-            integrator.stats.nf += maximum(colorvec)
+            integrator.stats.nf += maxcolor
         end
     else
         integrator.stats.nf += 1
@@ -252,11 +278,7 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         resized = DI.prepare_jacobian(wrapped, fx, smaller, x; strict = Val(false))
         return evaluate_jacobian!(wrapped, fx, J, resized, smaller, x, integrator.iter)
     end
-    result = evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
-    if cached_config isa SparseJacobianConfig && cached_config.resize_pending
-        cached_config.resize_pending = false
-    end
-    return result
+    return evaluate_jacobian!(f, fx, J, config, backend, x, integrator.iter)
 end
 
 mutable struct SparseJacobianConfig{P}
@@ -267,15 +289,6 @@ end
 
 sparse_jacobian_prep(config::SparseJacobianConfig) = something(config.resized_prep, config.prep)
 sparsity_pattern(config::SparseJacobianConfig) = sparsity_pattern(sparse_jacobian_prep(config))
-
-jacobian_preparation(config, backend, J, f, x, fx) = config
-function jacobian_preparation(config::SparseJacobianConfig, backend, J, f, x, fx)
-    if config.resize_pending
-        resize_sparse_jac_config!(config, backend, f, x, fx)
-        is_sparse(J) && prepare_sparse_jac!(J, sparsity_pattern(config))
-    end
-    return sparse_jacobian_prep(config)
-end
 
 function resize_sparse_jac_config!(config, backend, uf, u, du)
     unwrapped = SciMLBase.@set uf.f = SciMLBase.unwrapped_f(uf.f)
