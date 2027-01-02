@@ -220,7 +220,7 @@ end
     if integrator.iter < 2 || integrator.derivative_discontinuity
         perform_step!(integrator, integrator.cache.onestep_cache)
         copyto!(k1cache.x[1], k.x[1])
-        f.f1(k1cache.x[2], duprev, uprev, p, t + c1 * dt)
+        f.f1(k1cache.x[2], duprev, uprev, p, t)
         @.. broadcast = false kdu = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[2])
         f.f1(k₂.x[1], duprev, kdu, p, t + c1 * dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
@@ -262,13 +262,13 @@ end
         perform_step!(integrator, Nystrom4VelocityIndependentConstantCache())
         k = integrator.fsallast
         k1_1 = k.x[1]
-        k1_2 = f.f1(duprev, uprev, p, t + c1 * dt)
+        k1_2 = f.f1(duprev, uprev, p, t)
         cache.k1cache = ArrayPartition((k1_1, k1_2))
-        kdu = uprev + dt * (c1 * duprev + dt * a21 * k1_1)
+        kdu = uprev + dt * (c1 * duprev + dt * a21 * k1_2)
         k2_1 = f.f1(duprev, kdu, p, t + c1 * dt)
         cache.k₂ = ArrayPartition((k2_1, k2_1))
-        kdu = uprev + dt * (c2 * duprev + dt * a32 * k1_2)
-        k3_1 = f.f1(duprev, kdu, p, t + c1 * dt)
+        kdu = uprev + dt * (c2 * duprev + dt * a32 * k2_1)
+        k3_1 = f.f1(duprev, kdu, p, t + c2 * dt)
         cache.k₃ = ArrayPartition((k3_1, k3_1))
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     else
@@ -322,11 +322,11 @@ end
     if integrator.iter < 2 || integrator.derivative_discontinuity
         perform_step!(integrator, integrator.cache.onestep_cache)
         copyto!(k1cache.x[1], k.x[1])
-        f.f1(k1cache.x[2], duprev, uprev, p, t + c1 * dt)
-        @.. broadcast = false kdu = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[1])
+        f.f1(k1cache.x[2], duprev, uprev, p, t)
+        @.. broadcast = false kdu = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[2])
         f.f1(k₂.x[1], duprev, kdu, p, t + c1 * dt)
-        @.. broadcast = false kdu = uprev + dt * (c2 * duprev + dt * a32 * k1cache.x[2])
-        f.f1(k₃.x[1], duprev, kdu, p, t + c1 * dt)
+        @.. broadcast = false kdu = uprev + dt * (c2 * duprev + dt * a32 * k₂.x[1])
+        f.f1(k₃.x[1], duprev, kdu, p, t + c2 * dt)
         OrdinaryDiffEqCore.increment_nf!(integrator.stats, 3)
     else
         @.. broadcast = false ku = uprev + dt * (c1 * duprev + dt * a21 * k1cache.x[1])
