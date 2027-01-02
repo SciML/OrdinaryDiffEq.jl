@@ -1025,3 +1025,61 @@ end
         @test sol.retcode === ReturnCode.Singular
     end
 end
+
+@testset "Out-of-place Rosenbrock evaluates J once per W" begin
+    f(u, p, t) = [-50 * u[1] + u[2]^2, u[1] - u[2] + cos(t)]
+    prob = ODEProblem{false}(f, [1.0, 1.0], (0.0, 5.0))
+
+    for alg in (Rosenbrock23(), Rodas5P())
+        sol = solve(prob, alg)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.stats.njacs == sol.stats.nw
+    end
+end
+
+@testset "Out-of-place Rosenbrock W-methods reuse the cached J" begin
+    f(u, p, t) = [-u[1]^2, u[1] * u[2] - u[2]]
+    prob = ODEProblem{false}(f, [1.0, 2.0], (0.0, 1.0))
+    integrator = init(prob, Rosenbrock23(max_jac_age = 20); dt = 0.001, dtmax = 0.001)
+    foreach(_ -> step!(integrator), 1:3)
+
+    @test integrator.stats.njacs == 1
+    @test integrator.stats.nw == 3
+    @test integrator.cache.jac_reuse.cached_J ≈ [-2.0 0.0; 2.0 0.0]
+end
+
+@testset "Scalar composite stiffness estimate keeps the precision of J" begin
+    f = ODEFunction{false}((u, p, t) -> -1.0e5 * u; jac_prototype = Float16(0))
+    prob = ODEProblem(f, 1.0, (0.0, 1.0))
+    alg = OrdinaryDiffEqCore.CompositeAlgorithm((Rosenbrock23(), Rosenbrock23()), _ -> 1)
+    integrator = init(prob, alg)
+    step!(integrator)
+
+    @test integrator.eigen_est ≈ 1.0e5
+
+    # A custom norm must not replace the estimate with its own measure of J.
+    prob = ODEProblem{false}((u, p, t) -> -32 * u, 1.0, (0.0, 1.0))
+    integrator = init(prob, alg; internalnorm = (x, t) -> 2 * abs(x))
+    step!(integrator)
+
+    @test integrator.eigen_est == 32
+end
+
+@testset "Failure diagnostics with a Jacobian whose matrix type changes" begin
+    rhs(u, p, t) = [-u[1] + t * u[2], -2u[2]]
+    jac(u, p, t) = iszero(t) ? Diagonal([-1.0, -2.0]) : [-1.0 t; 0.0 -2.0]
+    prob = ODEProblem(ODEFunction{false}(rhs; jac), [1.0, 2.0], (0.0, 0.01))
+
+    sol = solve(prob, Rosenbrock23(); dt = 0.001, dtmax = 0.001, maxiters = 1)
+    @test sol.retcode == ReturnCode.MaxIters
+
+    integrator = init(prob, Rosenbrock23(); dt = 0.001, dtmax = 0.001)
+    step!(integrator)
+    cached_J = integrator.cache.jac_reuse.cached_J
+    nf, njacs = integrator.stats.nf, integrator.stats.njacs
+    J = OrdinaryDiffEqCore.get_fresh_jacobian(integrator, integrator.cache)
+
+    @test J == [-1.0 0.001; 0.0 -2.0]
+    @test integrator.cache.jac_reuse.cached_J === cached_J
+    @test (integrator.stats.nf, integrator.stats.njacs) == (nf, njacs)
+end
