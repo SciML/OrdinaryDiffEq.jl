@@ -61,3 +61,15 @@ end
     @test sol.u[end][1] == 2.0
     @test sol.stats.nnonlinconvfail == 0
 end
+
+@testset "a genuinely converged zero DAE Newton update is accepted" begin
+    function stationary_dae!(out, du, u, p, t)
+        out[1] = du[1]
+        return nothing
+    end
+    prob = DAEProblem(stationary_dae!, [0.0], [2.0], (0.0, 1.0); differential_vars = [true])
+    sol = solve(prob, DImplicitEuler(); dt = 0.5, adaptive = false)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.u[end][1] == 2.0
+    @test sol.stats.nnonlinconvfail == 0
+end
