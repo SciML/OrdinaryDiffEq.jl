@@ -24,7 +24,6 @@ struct ESDIRKIMEXTableau{T, T2, E}
     fsal::Bool
     stiffly_accurate::Bool
     explicit_fsallast::Bool
-    fsallast_c::T2
     const_stage_guess::Vector{T2}
     stage1_extrapolation::Bool
 end
@@ -45,7 +44,7 @@ function ESDIRKIMEXTableau(
         ::Val{E},
         Ai, bi, Ae, be, c, btilde, ebtilde, α, order, s, reuse_W_at_stage2, split_guess,
         nlsolver_init_c; explicit_first_stage = true, fsal = true, stiffly_accurate = true,
-        explicit_fsallast = false, fsallast_c = one(eltype(c)),
+        explicit_fsallast = false,
         const_stage_guess = eltype(c)[], stage1_extrapolation = true,
         ce = nothing
     ) where {E}
@@ -61,10 +60,9 @@ function ESDIRKIMEXTableau(
     return ESDIRKIMEXTableau{eltype(bi), eltype(c), E}(
         Ai, bi, Ae, be, c, ce_vec, btilde, ebtilde, α, order, s, reuse_W_at_stage2,
         split_guess, nlsolver_init_c, explicit_first_stage, fsal, stiffly_accurate,
-        explicit_fsallast, fsallast_c, const_stage_guess, stage1_extrapolation
+        explicit_fsallast, const_stage_guess, stage1_extrapolation
     )
 end
-
 
 # Dispatch: each algorithm type maps to its tableau constructor
 ESDIRKIMEXTableau(::ARS343, T, T2) = ARS343Tableau(T, T2)
@@ -1002,7 +1000,7 @@ function IMEXSSP222Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         2, s, true, [0, 0], convert(T2, γ);
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -1082,7 +1080,7 @@ function IMEXSSP3332Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         2, s, false, [0, 0, 0], convert(T2, γ);
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -1142,7 +1140,7 @@ function IMEXSSP3433Tableau(::Type{T}, ::Type{T2}) where {T, T2}
         Ai, bi, Ae, be, c, T[], T[], α,
         3, s, false, [0, 0, 0, 0], γ2;
         explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2),
+        explicit_fsallast = true,
         stage1_extrapolation = false, ce
     )
 end
@@ -2309,7 +2307,7 @@ function SFSDIRK4ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], _sfsdirk_α_imex(T2, s),
         4, s, true, Int[], tab.γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        stage1_extrapolation = false
+        explicit_fsallast = true, stage1_extrapolation = false
     )
 end
 
@@ -2338,7 +2336,7 @@ function SFSDIRK5ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], _sfsdirk_α_imex(T2, s),
         4, s, true, Int[], tab.γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        stage1_extrapolation = false
+        explicit_fsallast = true, stage1_extrapolation = false
     )
 end
 
@@ -2373,7 +2371,7 @@ function SFSDIRK6ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], _sfsdirk_α_imex(T2, s),
         4, s, true, Int[], tab.γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        stage1_extrapolation = false
+        explicit_fsallast = true, stage1_extrapolation = false
     )
 end
 
@@ -2415,7 +2413,7 @@ function SFSDIRK7ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], _sfsdirk_α_imex(T2, s),
         4, s, true, Int[], tab.γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        stage1_extrapolation = false
+        explicit_fsallast = true, stage1_extrapolation = false
     )
 end
 
@@ -2465,7 +2463,7 @@ function SFSDIRK8ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], _sfsdirk_α_imex(T2, s),
         4, s, true, Int[], tab.γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        stage1_extrapolation = false
+        explicit_fsallast = true, stage1_extrapolation = false
     )
 end
 
@@ -2521,7 +2519,7 @@ function SDIRK2ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, btilde, T[], Vector{T2}[],
         2, s, true, Int[], one(T2); explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = zero(T2)
+        explicit_fsallast = true
     )
 end
 
@@ -2604,7 +2602,7 @@ function ImplicitMidpointESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, false, Int[], γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = one(T2)
+        explicit_fsallast = true
     )
 end
 
@@ -2624,7 +2622,7 @@ function ImplicitEulerESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
         Val(:ie_dd2),
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         1, s, false, Int[], one(T2); explicit_first_stage = false, fsal = true,
-        stiffly_accurate = false, explicit_fsallast = true, fsallast_c = one(T2)
+        stiffly_accurate = false, explicit_fsallast = true
     )
 end
 
@@ -2641,7 +2639,7 @@ function TrapezoidESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
         Val(:trap_dd3),
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, false, Int[], one(T2); explicit_first_stage = true, fsal = true,
-        stiffly_accurate = true, explicit_fsallast = true, fsallast_c = one(T2)
+        stiffly_accurate = true, explicit_fsallast = true
     )
 end
 
@@ -2659,7 +2657,7 @@ function SSPSDIRK2ESDIRKIMEXTableau(::Type{T}, ::Type{T2}) where {T, T2}
     return ESDIRKIMEXTableau(
         Ai, bi, Matrix{T}(undef, 0, 0), T[], c, T[], T[], Vector{T2}[],
         2, s, true, Int[], γ; explicit_first_stage = false, fsal = false, stiffly_accurate = false,
-        explicit_fsallast = true, fsallast_c = zero(T2),
+        explicit_fsallast = true,
         const_stage_guess = T2[zero(T2), c2 / γ]
     )
 end
