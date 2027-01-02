@@ -3,6 +3,7 @@ using OrdinaryDiffEqCore
 using SciMLBase: FullSpecialize
 using AllocCheck
 using StaticArrays
+using LinearAlgebra
 using Test
 
 @testset "Rosenbrock Allocation Tests" begin
@@ -69,4 +70,28 @@ using Test
             end
         end
     end
+
+    @testset "Tsit5DA diagonal algebraic block allocations" begin
+        function diagonal_dae!(du, u, p, t)
+            du[1] = -u[1]
+            for i in 2:lastindex(u)
+                du[i] = u[i] - u[1]
+            end
+            return nothing
+        end
+        tgrad!(du, u, p, t) = (fill!(du, 0); nothing)
+        n = 512
+        mass_matrix = Diagonal([1; zeros(Int, n)])
+        f = ODEFunction{true, FullSpecialize}(diagonal_dae!; mass_matrix, tgrad = tgrad!)
+        prob = ODEProblem(f, ones(n + 1), (0.0, 1.0))
+        integrator = init(prob, Tsit5DA(); adaptive = false, dt = 0.1)
+        allocations = fetch(
+            @async begin
+                OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+                @allocated OrdinaryDiffEqCore.perform_step!(integrator, integrator.cache, false)
+            end
+        )
+        @test allocations < sizeof(Float64) * n^2
+    end
+
 end

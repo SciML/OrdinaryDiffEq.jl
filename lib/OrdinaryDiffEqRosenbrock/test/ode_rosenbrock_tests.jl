@@ -1019,9 +1019,71 @@ end
                 Rosenbrock23(; linsolve = LinearSolve.LUFactorization()),
                 Rodas4(; linsolve = LinearSolve.LUFactorization()),
                 Rodas5P(; linsolve = LinearSolve.LUFactorization()),
+                Tsit5DA(),
             ),
             kw in ((;), (; adaptive = false, dt = 0.1))
         sol = solve(prob, alg; initializealg = SciMLBase.NoInit(), kw...)
         @test sol.retcode === ReturnCode.Singular
     end
+
+    # Verify in-place Tsit5DA restores u, sets singular/stepfail flags, and handles repeat_step
+    integ_sing = init(prob_iip, Tsit5DA(); initializealg = SciMLBase.NoInit(), dt = 0.1)
+    integ_sing.u .= [99.0, -99.0]
+    OrdinaryDiffEqCore.perform_step!(integ_sing, integ_sing.cache, false)
+    @test integ_sing.singular_stepfail
+    @test integ_sing.force_stepfail
+    @test integ_sing.u == integ_sing.uprev
+
+    OrdinaryDiffEqCore.clear_singular_stepfail!(integ_sing)
+    integ_sing.force_stepfail = false
+    integ_sing.u .= [42.0, -42.0]
+    OrdinaryDiffEqCore.perform_step!(integ_sing, integ_sing.cache, true)
+    @test integ_sing.singular_stepfail
+    @test integ_sing.force_stepfail
+    @test integ_sing.u == integ_sing.uprev
+
+    # Nonsingular index-1 DAE: y' = -y, 0 = z - 2y => y(t) = exp(-t), z(t) = 2exp(-t)
+    dae_iip!(du, u, p, t) = (du[1] = -u[1]; du[2] = u[2] - 2u[1]; nothing)
+    prob_dae = ODEProblem(ODEFunction{true}(dae_iip!; mass_matrix = M_sing), [1.0, 2.0], (0.0, 1.0))
+    sol_dae = solve(prob_dae, Tsit5DA(); abstol = 1.0e-8, reltol = 1.0e-8)
+    @test SciMLBase.successful_retcode(sol_dae)
+    @test sol_dae.u[end] ≈ [exp(-1.0), 2 * exp(-1.0)] rtol = 1.0e-6
+
+    integ_dae = init(prob_dae, Tsit5DA(); dt = 0.1, adaptive = false)
+    OrdinaryDiffEqCore.perform_step!(integ_dae, integ_dae.cache, false)
+    u_first = copy(integ_dae.u)
+    OrdinaryDiffEqCore.perform_step!(integ_dae, integ_dae.cache, true)
+    @test !integ_dae.force_stepfail
+    @test integ_dae.u ≈ u_first
+end
+
+@testset "Tsit5DA structured algebraic blocks" begin
+    function triangular_dae!(du, u, scale, t)
+        du[1] = -u[1]
+        du[2] = scale * u[2]
+        for i in 3:(lastindex(u) - 1)
+            du[i] = u[i - 1] + scale * u[i]
+        end
+        du[end] = u[end - 1] + scale * (u[end] - u[1])
+        return nothing
+    end
+    tgrad!(du, u, p, t) = (fill!(du, 0); nothing)
+    n = 80
+    u0 = zeros(Float32, n + 1)
+    u0[1] = u0[end] = 1
+    mass_matrix = Diagonal([1; zeros(Int, n)])
+    f = ODEFunction{true, SciMLBase.FullSpecialize}(
+        triangular_dae!; mass_matrix, tgrad = tgrad!
+    )
+    prob = ODEProblem(f, u0, (0.0, 1.0), 0.25f0)
+    sol = solve(prob, Tsit5DA(); adaptive = false, dt = 0.125)
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1.0
+    @test norm(sol.u[end] - exp(-1.0f0) .* u0, Inf) < 2.0f-6
+
+    singular_dae!(du, u, p, t) = (du[1] = -u[1]; du[2] = u[2] + u[3]; du[3] = u[2] + u[3]; nothing)
+    singular_f = ODEFunction{true}(singular_dae!; mass_matrix = Diagonal([1, 0, 0]))
+    singular_prob = ODEProblem(singular_f, [1.0, 0.0, 0.0], (0.0, 1.0))
+    singular_sol = solve(singular_prob, Tsit5DA(); initializealg = SciMLBase.NoInit(), adaptive = false, dt = 0.1)
+    @test singular_sol.retcode === ReturnCode.Singular
 end
