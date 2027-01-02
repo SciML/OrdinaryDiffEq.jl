@@ -24,6 +24,7 @@ import SciMLBase: alg_order, isadaptive, _vec, _reshape, _unwrap_val, LinearAlia
     UDerivativeWrapper, UJacobianWrapper, value,
     LinearProblem, get_tmp_cache, init
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
+using ArrayInterface: ArrayInterface
 using MuladdMacro: @muladd
 using RecursiveArrayTools: recursivefill!
 import Polyester

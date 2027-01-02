@@ -254,3 +254,24 @@ end
         end
     end
 end
+
+@testset "GaussLegendre rational states" begin
+    rate = big(1) // 4
+    f!(du, u, p, t) = (fill!(du, p); nothing)
+    f(u, p, t) = fill(p, length(u))
+    jac!(J, u, p, t) = (fill!(J, 0); nothing)
+    jac(u, p, t) = zeros(eltype(u), length(u), length(u))
+    for (fun, u0) in (
+            (ODEFunction(f!; jac = jac!), Rational{BigInt}[1, 2]),
+            (ODEFunction(f; jac), Rational{BigInt}[1, 2]),
+            (ODEFunction(f; jac), Rational{Int}[1, 2]),
+        )
+        sol = solve(
+            ODEProblem(fun, u0, (0.0, 0.5), eltype(u0)(rate)),
+            GaussLegendre(num_stages = 1, extrapolant = :constant);
+            dt = 0.125, adaptive = false, dense = false, reltol = 1.0e-6, abstol = 1.0e-8
+        )
+        @test successful_retcode(sol)
+        @test sol.u[end] == [9 // 8, 17 // 8]
+    end
+end
