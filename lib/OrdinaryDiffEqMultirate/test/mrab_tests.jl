@@ -1,4 +1,5 @@
 using OrdinaryDiffEqMultirate, DiffEqDevTools, Test, LinearAlgebra
+using OrdinaryDiffEqCore: PIController
 
 @testset "MRAB" begin
     @testset "Construction" begin
@@ -15,8 +16,16 @@ using OrdinaryDiffEqMultirate, DiffEqDevTools, Test, LinearAlgebra
             @test abs(sol.u[end] - exp(-1.0)) < 2.0e-2
         end
 
-        sol_a = solve(prob, MRAB(k = 2, m = 10), reltol = 1.0e-8, abstol = 1.0e-8)
+        alg = MRAB(k = 2, m = 10)
+        sol_a = solve(prob, alg, reltol = 1.0e-8, abstol = 1.0e-8)
         @test abs(sol_a.u[end] - exp(-1.0)) < 1.0e-3
+
+        legacy_controller = PIController(alg; beta1 = 7 // 20, beta2 = 1 // 5)
+        sol_legacy_gains = solve(
+            prob, alg, reltol = 1.0e-8, abstol = 1.0e-8, controller = legacy_controller
+        )
+        @test sol_a.t == sol_legacy_gains.t
+        @test sol_a.u == sol_legacy_gains.u
     end
 
     @testset "Vector in-place" begin

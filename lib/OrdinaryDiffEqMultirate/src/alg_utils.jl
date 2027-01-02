@@ -5,8 +5,13 @@ function prepare_alg(alg::MREEF, u0::AbstractArray, p, prob)
     return alg
 end
 
-alg_order(alg::MRAB) = alg.k
+alg_order(::MRAB) = 1
+alg_adaptive_order(alg::MRAB) = alg.k - 1
 isfsal(::MRAB) = false
+
+# Keep the PI gains tuned to the k-step error estimate.
+beta2_default(alg::MRAB) = 2 // (5 * alg.k)
+beta1_default(alg::MRAB, beta2) = 7 // (10 * alg.k)
 
 function prepare_alg(alg::MRAB, u0::AbstractArray, p, prob)
     1 <= alg.k <= 5 || throw(ArgumentError("MRAB: `k` must satisfy 1 ≤ k ≤ 5"))

@@ -727,7 +727,7 @@ end
 """
     Scholz4_7RodasTableau(T, T2)
 
-A 4th order Rosenbrock method with 7 stages by Scholz.
+A 3rd order Rosenbrock method with 3 stages by Scholz.
 Reference: Scholz, S. (1989).
 """
 function Scholz4_7RodasTableau(::Type{T}, ::Type{T2}) where {T, T2}
