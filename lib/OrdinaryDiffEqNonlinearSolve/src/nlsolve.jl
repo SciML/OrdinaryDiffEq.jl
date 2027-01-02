@@ -114,6 +114,9 @@ function nlsolve!(
         nlsolver::NL, integrator::SciMLBase.DEIntegrator,
         cache = nothing, repeat_step = false
     ) where {NL <: AbstractNLSolver}
+    if ReactantCore.within_compile() && NL <: NLSolver{<:NLNewton, true}
+        return _reactant_nlsolve!(nlsolver, integrator, cache, repeat_step)
+    end
     always_new = is_always_new(nlsolver)
     check_div′ = check_div(nlsolver)
     @label REDO

@@ -67,6 +67,30 @@ sol2 = solve(prob, KahanLi8(), dt = 1 / 10);
 
 Other refined forms are IMEX and semi-linear ODEs (for exponential integrators).
 
+## Reactant compilation
+
+An explicit ODE solve can be part of a [`Reactant.@jit`](https://enzymead.github.io/Reactant.jl/stable/api/#Reactant.@jit) compiled function. Both adaptive and fixed-step solver loops are staged as device-side loops, so the compiled executable can be reused with new state and parameter values:
+
+```julia
+using OrdinaryDiffEq, Reactant
+
+f(u, p, t) = p .* u
+
+function compiled_solve(u, p)
+    prob = ODEProblem(f, u, (0.0f0, 1.0f0), p)
+    return solve(prob, Tsit5())
+end
+
+u0 = Reactant.to_rarray(Float32[1, 2])
+p = Reactant.to_rarray(Float32[-1])
+sol = Reactant.@jit compiled_solve(u0, p)
+Array(sol.u[end])
+```
+
+Reactant requires statically shaped outputs. A compiled solve therefore returns an endpoint-only `ODESolution`: `sol.u` and `sol.t` contain the final state and time, while `sol.stats` and `sol.interp` are `nothing`. Intermediate and dense saving flags are disabled to match this endpoint-only output. Adaptive solves are tested with `IController`, `PIController`, and `PIDController`. The tested explicit algorithms are the `Tsit5` and Verner Runge–Kutta families; the tested adaptive in-place implicit algorithms are `Rosenbrock23`, `Rodas5P`, `TRBDF2`, and `KenCarp4` (loading `Enzyme` is required when AD Jacobians or time gradients are used). Out-of-place implicit solves, fixed-step implicit solves, mass-matrix implicit solves, other implicit families (including BDF, FIRK, `ImplicitEuler`, and `Trapezoid`), `alias_u0 = true`, saving intermediate or partial states (`saveat` or `save_idxs`), active callbacks, user `tstops`, discontinuity handling, `force_dtmin`, progress reporting, custom domain or instability checks, and step limiters are not currently supported inside Reactant compilation.
+
+The currently tested compiled form uses array-valued state and parameters. For a scalar ODE, use one-element arrays.
+
 ## Available Solvers
 
 For the list of available solvers, please refer to the [DifferentialEquations.jl ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/ode_solve/), [Dynamical ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/dynamical_solve/), and the [Split ODE Solvers](https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/) pages.

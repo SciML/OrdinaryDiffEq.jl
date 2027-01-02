@@ -8,6 +8,7 @@ import ForwardDiff.Dual
 import LinearSolve
 import LinearSolve: OperatorAssumptions, LinearVerbosity
 import FunctionWrappersWrappers
+import ReactantCore
 import DiffEqBase
 
 import LinearAlgebra
@@ -115,6 +116,7 @@ include("linsolve_utils.jl")
 include("derivative_utils.jl")
 include("derivative_wrappers.jl")
 include("operators.jl")
+include("reactant.jl")
 
 # Documented solver-author extension API: the Jacobian/W-matrix and
 # differentiation-config hooks that downstream OrdinaryDiffEq solver sublibraries

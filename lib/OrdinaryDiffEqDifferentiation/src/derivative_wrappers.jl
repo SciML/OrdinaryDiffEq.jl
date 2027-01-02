@@ -202,6 +202,10 @@ function _jacobian!(alg, integrator, J, f, x, fx, jac_config)
         return nothing
     end
 
+    if ReactantCore.within_compile()
+        return reactant_jacobian!(J, f, x)
+    end
+
     backend = gpu_safe_autodiff(alg_autodiff(alg), x)
     cached_config = jac_config[1]
     config = jacobian_preparation(cached_config, backend, J, f, x, fx)
@@ -325,6 +329,7 @@ function build_jac_config(
         alg, f::F1, uf::F2, du1, uprev,
         u, tmp, du2
     ) where {F1, F2}
+    ReactantCore.within_compile() && return (nothing, nothing)
     haslinsolve = hasfield(typeof(alg), :linsolve)
 
     if !SciMLBase.has_jac(f) &&
@@ -518,6 +523,7 @@ Construct the differentiation configuration used to compute the time derivative
 forward/backward-direction configs.
 """
 function build_grad_config(alg, f::F1, tf::F2, du1, t) where {F1, F2}
+    ReactantCore.within_compile() && return (nothing, nothing)
     if !SciMLBase.has_tgrad(f)
         ad = ADTypes.dense_ad(alg_autodiff(alg))
 

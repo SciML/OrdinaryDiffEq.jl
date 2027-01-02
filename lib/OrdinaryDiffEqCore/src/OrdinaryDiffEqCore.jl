@@ -115,6 +115,7 @@ import SymbolicIndexingInterface: parameter_values
 using EnumX: @enumx
 
 import EnzymeCore
+using ReactantCore: ReactantCore
 
 """
     Predictor
@@ -397,6 +398,7 @@ include("alg_utils.jl")
 include("caches/basic_caches.jl")
 
 include("integrators/type.jl")
+include("reactant.jl")
 include("integrators/controllers.jl")
 include("integrators/integrator_interface.jl")
 include("integrators/integrator_utils.jl")
