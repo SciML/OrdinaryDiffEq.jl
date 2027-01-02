@@ -5,6 +5,7 @@ using OrdinaryDiffEq,
 using OrdinaryDiffEqLinear, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock
 using DiffEqBase: add_saveat!, terminate!
 using SciMLOperators: MatrixOperator
+using StableRNGs: StableRNG
 
 f = function (u, p, t)
     return -u + sin(-t)
@@ -515,7 +516,8 @@ step!(integrator, 1.0e-5, true)
 
 # https://github.com/SciML/OrdinaryDiffEq.jl/pull/1777
 @testset "Callbacks with LinearExponential" begin
-    A = Matrix(sprand(ComplexF64, 100, 100, 0.5))
+    rng = StableRNG(1777)
+    A = Matrix(sprand(rng, ComplexF64, 100, 100, 0.5))
     A += A'
 
     t_l = LinRange(0, 1, 100)
@@ -526,7 +528,7 @@ step!(integrator, 1.0e-5, true)
     end
     cb = SavingCallback(save_func, saved_values, saveat = t_l)
 
-    u0 = normalize(rand(ComplexF64, 100))
+    u0 = normalize(rand(rng, ComplexF64, 100))
     A = MatrixOperator(-1im * A)
     prob = ODEProblem(A, u0, (0, 1.0))
     solve(prob, LinearExponential(), dt = t_l[2] - t_l[1], callback = cb)

@@ -1,7 +1,6 @@
-using OrdinaryDiffEq, Test, Random
+using OrdinaryDiffEq, Test
 using OrdinaryDiffEqCore, OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK
 
-Random.seed!(100)
 setprecision(400)
 
 f = (u, p, t) -> (2u)

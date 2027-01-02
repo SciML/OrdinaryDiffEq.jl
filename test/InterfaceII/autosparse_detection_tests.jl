@@ -19,6 +19,6 @@ prob = prob_ode_2Dlinear
 # enough that materializing an N×N Jacobian would be catastrophic (1e6 ⇒ ~8 TB
 # dense), but small enough not to exhaust CI runners on the legitimate
 # matrix-free path (1e7 peaked at ~9 GB and was OOMing self-hosted runners).
-diag_prob = ODEProblem((du, u, p, t) -> du .= -1.0 .* u, rand(Int(1.0e6)), (0, 1.0))
+diag_prob = ODEProblem((du, u, p, t) -> du .= -1.0 .* u, ones(1_000_000), (0, 1.0))
 
 @test_nowarn solve(diag_prob, Rodas5P(autodiff = ad, linsolve = LinearSolve.KrylovJL_GMRES()))

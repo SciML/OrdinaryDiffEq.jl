@@ -1,11 +1,11 @@
 using OrdinaryDiffEq, OrdinaryDiffEqCore, DiffEqBase, Test, ADTypes
-using Random
+using StableRNGs: StableRNG
 using OrdinaryDiffEqDefault
 using ElasticArrays, LinearSolve
 using OrdinaryDiffEqBDF, OrdinaryDiffEqExtrapolation, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqLowStorageRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK, OrdinaryDiffEqSSPRK
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: NewtonRaphson
-Random.seed!(213)
+const cache_rng = StableRNG(213)
 CACHE_TEST_ALGS = [
     Euler(), Midpoint(), RK4(), SSPRK22(), SSPRK33(), SSPRK43(), SSPRK104(),
     CarpenterKennedy2N54(), SHLDDRK64(), ORK256(), DGLDDRK73_C(),
@@ -48,7 +48,7 @@ affect! = function (integrator)
     u = integrator.u
     maxidx = findmax(u)[2]
     resize!(integrator, length(u) + 1)
-    Θ = rand() / 5 + 0.25
+    Θ = rand(cache_rng) / 5 + 0.25
     u[maxidx] = Θ
     u[end] = 1 - Θ
     return nothing
@@ -167,7 +167,7 @@ f_adapt = (du, u, p, t) -> du .= t
 prob_adapt = ODEProblem(f_adapt, u0_adapt, (0.0, 2.0))
 condition_adapt = (u, t, integrator) -> true
 affect!_adapt = function (integrator)
-    dt = rand((0.0625, 0.125, 0.25))
+    dt = rand(cache_rng, (0.0625, 0.125, 0.25))
     set_proposed_dt!(integrator, dt)
     integrator.opts.dtmax = dt
     integrator.dtcache = dt
@@ -212,7 +212,7 @@ function affect2!(integrator)
     u = integrator.u
     resize!(integrator, length(u) + 1)
     maxidx = findmax(u)[2]
-    Θ = rand()
+    Θ = rand(cache_rng)
     u[maxidx] = Θ
     u[end] = 1 - Θ
     return nothing

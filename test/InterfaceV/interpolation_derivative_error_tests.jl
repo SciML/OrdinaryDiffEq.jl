@@ -10,7 +10,7 @@ u0 = [1.0; 0.0; 0.0]
 tspan = (0.0, 100.0)
 prob = ODEProblem(lorenz!, u0, tspan)
 
-out = rand(3)
+out = zeros(3)
 
 for alg in [
         Rosenbrock23(), Rodas4(), Rodas5P(), Tsit5(), DP5(),

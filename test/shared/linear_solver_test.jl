@@ -1,11 +1,12 @@
 using Test, OrdinaryDiffEq
 
 using SparseArrays, LinearSolve
-using LinearAlgebra, Random
+using LinearAlgebra
+using StableRNGs: StableRNG
 using OrdinaryDiffEqBDF, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSDIRK
 N = 30
-AA = sprand(MersenneTwister(12), N, N, 0.5)
-mm = sprand(MersenneTwister(123), N, N, 0.5)
+AA = sprand(StableRNG(12), N, N, 0.5)
+mm = sprand(StableRNG(123), N, N, 0.5)
 A = MatrixOperator(AA)
 M = MatrixOperator(mm'mm)
 u0 = ones(N)

@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, LinearAlgebra, SparseArrays, Random, Test
+using OrdinaryDiffEq, LinearAlgebra, SparseArrays, Test
 using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqDifferentiation: calc_W, calc_W!
 using OrdinaryDiffEqSDIRK

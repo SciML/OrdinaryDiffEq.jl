@@ -94,7 +94,7 @@ sol = solve(
 )
 @test sol.t[end] == 1000.0
 
-prob = remake(prob_ode_2Dlinear, u0 = rand(ComplexF64, 2, 2))
+prob = remake(prob_ode_2Dlinear, u0 = ComplexF64[0.1 + 0.2im 0.3 + 0.4im; 0.5 + 0.6im 0.7 + 0.8im])
 sol = solve(prob, AutoTsit5(Rosenbrock23(autodiff = AutoFiniteDiff()))) # Complex and AD don't mix
 @test sol.retcode == ReturnCode.Success
 

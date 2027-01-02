@@ -1,4 +1,5 @@
-using OrdinaryDiffEq, ADTypes, Test, Random, LinearAlgebra, SparseArrays, Statistics
+using OrdinaryDiffEq, ADTypes, Test, LinearAlgebra, SparseArrays, Statistics
+using StableRNGs: StableRNG
 using OrdinaryDiffEqLowOrderRK
 
 # Parameters
@@ -19,15 +20,15 @@ function f_psos(du, u, t, p)
 end
 
 # Callback
-rng = MersenneTwister(rand(UInt))
-jumpnorm = Ref(rand(rng))
+const psos_rng = StableRNG(42)
+jumpnorm = Ref(rand(psos_rng))
 djumpnorm(x::Vector{ComplexF64}, t, integrator) = norm(x)^2 - (1 - jumpnorm[])
 function dojump(integrator)
     x = integrator.u
     t = integrator.t
 
     x .= normalize(A * x)
-    jumpnorm[] = rand(rng)
+    jumpnorm[] = rand(psos_rng)
     return
 end
 
@@ -38,7 +39,6 @@ prob = ODEProblem{true}(f_psos, u0, T)
 sol_tot = []
 Ntraj = 100
 for i in 1:Ntraj
-    rng = MersenneTwister(rand(UInt))
     # Tweaking tolerances and dtmax also is not reliable
     sol = solve(
         prob, DP5(), save_everystep = true, callback = cb,
