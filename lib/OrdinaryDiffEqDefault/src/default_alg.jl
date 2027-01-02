@@ -7,28 +7,10 @@ EnumX.@enumx DefaultSolverChoice begin
     KrylovFBDF = 6
 end
 
-const NUM_NONSTIFF = 2
-const NUM_STIFF = 4
 const LOW_TOL = 1.0e-6
-const MED_TOL = 1.0e-2
-const EXTREME_TOL = 1.0e-9
 const SMALLSIZE = 50
 const MEDIUMSIZE = 500
 const STABILITY_SIZES = (alg_stability_size(Tsit5()), alg_stability_size(Vern7()))
-const DEFAULTBETA2S = (
-    beta2_default(Tsit5()), beta2_default(Vern7()), beta2_default(Rosenbrock23()),
-    beta2_default(Rodas5P()), beta2_default(FBDF()), beta2_default(FBDF()),
-)
-const DEFAULTBETA1S = (
-    beta1_default(Tsit5(), DEFAULTBETA2S[1]), beta1_default(Vern7(), DEFAULTBETA2S[2]),
-    beta1_default(Rosenbrock23(), DEFAULTBETA2S[3]), beta1_default(
-        Rodas5P(), DEFAULTBETA2S[4]
-    ),
-    beta1_default(FBDF(), DEFAULTBETA2S[5]), beta1_default(FBDF(), DEFAULTBETA2S[6]),
-)
-
-callbacks_exists(integrator) = !isempty(integrator.opts.callbacks)
-current_nonstiff(current) = ifelse(current <= NUM_NONSTIFF, current, current - NUM_STIFF)
 
 """
     DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
