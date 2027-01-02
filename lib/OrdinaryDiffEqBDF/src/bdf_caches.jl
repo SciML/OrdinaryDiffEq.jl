@@ -9,6 +9,7 @@ end
     eulercache::EC
     dtₙ₋₁::dtType
     fsalfirstprev::rate_prototype
+    recovering_from_tstop::Bool
 end
 
 function alg_cache(
@@ -30,7 +31,7 @@ function alg_cache(
     dtₙ₋₁ = one(dt)
     fsalfirstprev = rate_prototype
 
-    return ABDF2ConstantCache(nlsolver, eulercache, dtₙ₋₁, fsalfirstprev)
+    return ABDF2ConstantCache(nlsolver, eulercache, dtₙ₋₁, fsalfirstprev, false)
 end
 
 @cache mutable struct ABDF2Cache{
@@ -47,6 +48,7 @@ end
     eulercache::EC
     dtₙ₋₁::dtType
     step_limiter!::StepLimiter
+    recovering_from_tstop::Bool
 end
 
 function alg_cache(
@@ -83,7 +85,7 @@ function alg_cache(
 
     return ABDF2Cache(
         u, uprev, uprev2, fsalfirst, fsalfirstprev, zₙ₋₁, atmp,
-        nlsolver, eulercache, dtₙ₋₁, alg.step_limiter!
+        nlsolver, eulercache, dtₙ₋₁, alg.step_limiter!, false
     )
 end
 
