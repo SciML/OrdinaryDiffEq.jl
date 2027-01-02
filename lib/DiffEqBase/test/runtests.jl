@@ -114,9 +114,7 @@ end
 
     # Downstream2 tests — additional OrdinaryDiffEq integration tests
     if TEST_GROUP == "Downstream2" || TEST_GROUP == "ALL"
-        if TEST_GROUP != "Downstream"
-            activate_downstream_env()
-        end
+        activate_downstream_env()
         @time @safetestset "Prob Kwargs" include("downstream/prob_kwargs.jl")
         @time @safetestset "Unwrapping" include("downstream/unwrapping.jl")
         @time @safetestset "Callback BigFloats" include("downstream/bigfloat_events.jl")

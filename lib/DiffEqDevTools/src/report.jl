@@ -13,7 +13,7 @@ function _ensemble_alg(parallel_type::Symbol)
 end
 
 function _direct_weak_endpoint_output(sol, _i)
-    if SciMLBase.successful_retcode(sol)
+    if _has_weak_endpoint(sol)
         return (sol.u[end], false)
     end
     ref = isempty(sol.u) ? sol.prob.u0 : sol.u[end]

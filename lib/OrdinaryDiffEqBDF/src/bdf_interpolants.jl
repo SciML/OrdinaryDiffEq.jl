@@ -294,17 +294,6 @@ end
 # on scalars, so no GPU scalar indexing occurs.
 ####################################################################
 
-# L_i(Θ) for fixed Chebyshev node i among n nodes.
-@inline function _fbdf_lagrange_basis(Θ, i, n)
-    nodes = _CHEB_NODES[n]
-    Li = one(Θ)
-    for m in 1:n
-        m == i && continue
-        Li *= (Θ - nodes[m]) / (nodes[i] - nodes[m])
-    end
-    return Li
-end
-
 # Product-rule form of L'_i(Θ):
 #   L'_i(Θ) = Σ_{m≠i} [1/(xi_i - xi_m)] * Π_{l≠i,l≠m} (Θ - xi_l)/(xi_i - xi_l)
 @inline function _fbdf_lagrange_basis_deriv(Θ, i, n)
