@@ -108,10 +108,9 @@ isesdirk(alg::BHR553) = true
 # Per-stage Newton-seed strategy. Every SDIRK/ESDIRK algorithm in this module
 # carries a `predictor::Predictor.T` field, so the `alg.predictor` access is
 # usually direct. The `hasproperty` fallback is for downstream algorithms that
-# reuse `ESDIRKIMEXCache` (e.g. OrdinaryDiffEqBDF's `ABDF2`, which uses the
-# Implicit Euler tableau as a starter step via `cache.eulercache`) without
-# carrying a `predictor` field of their own. Those callers report `Trivial`, but
-# the stage-1 seed in `generic_imex_perform_step.jl` re-checks `hasproperty` to
+# reuse `ESDIRKIMEXCache` without carrying a `predictor` field of their own.
+# Those callers report `Trivial`, but the stage-1 seed in
+# `generic_imex_perform_step.jl` re-checks `hasproperty` to
 # give them the linear bootstrap seed that preserves their convergence order,
 # rather than the zero seed a genuine `Trivial` request selects.
 _predictor(alg) = hasproperty(alg, :predictor) ? alg.predictor : Predictor.Trivial

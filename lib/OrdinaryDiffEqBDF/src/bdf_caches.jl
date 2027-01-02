@@ -3,10 +3,9 @@ function get_fsalfirstlast(cache::BDFMutableCache, u)
     return (cache.fsalfirst, du_alias_or_new(cache.nlsolver, cache.fsalfirst))
 end
 
-@cache mutable struct ABDF2ConstantCache{N, dtType, rate_prototype, EC} <:
+@cache mutable struct ABDF2ConstantCache{N, dtType, rate_prototype} <:
     OrdinaryDiffEqConstantCache
     nlsolver::N
-    eulercache::EC
     dtₙ₋₁::dtType
     fsalfirstprev::rate_prototype
 end
@@ -22,19 +21,14 @@ function alg_cache(
         alg, u, uprev, p, t, dt, f, rate_prototype, uEltypeNoUnits,
         uBottomEltypeNoUnits, tTypeNoUnits, γ, c, Val(false), verbose
     )
-    ie_tab = ImplicitEulerESDIRKIMEXTableau(
-        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)
-    )
-    eulercache = ESDIRKIMEXConstantCache(nlsolver, ie_tab)
-
     dtₙ₋₁ = one(dt)
     fsalfirstprev = rate_prototype
 
-    return ABDF2ConstantCache(nlsolver, eulercache, dtₙ₋₁, fsalfirstprev)
+    return ABDF2ConstantCache(nlsolver, dtₙ₋₁, fsalfirstprev)
 end
 
 @cache mutable struct ABDF2Cache{
-        uType, rateType, uNoUnitsType, N, dtType, StepLimiter, EC,
+        uType, rateType, uNoUnitsType, N, dtType, StepLimiter, AV,
     } <: BDFMutableCache
     uₙ::uType
     uₙ₋₁::uType
@@ -44,7 +38,7 @@ end
     zₙ₋₁::uType
     atmp::uNoUnitsType
     nlsolver::N
-    eulercache::EC
+    algebraic_vars::AV
     dtₙ₋₁::dtType
     step_limiter!::StepLimiter
 end
@@ -68,22 +62,12 @@ function alg_cache(
     algebraic_vars = f.mass_matrix === I ? nothing :
         find_algebraic_vars_eqs(f.mass_matrix)[1]
 
-    ie_tab = ImplicitEulerESDIRKIMEXTableau(
-        constvalue(uBottomEltypeNoUnits), constvalue(tTypeNoUnits)
-    )
-    zs = [nlsolver.z]
-    ks = Vector{Nothing}()
-    eulercache = ESDIRKIMEXCache(
-        u, uprev, fsalfirst, zs, ks, atmp, nlsolver, ie_tab, alg.step_limiter!,
-        uprev2, algebraic_vars, nothing, nothing
-    )
-
     dtₙ₋₁ = one(dt)
     zₙ₋₁ = zero(u)
 
     return ABDF2Cache(
         u, uprev, uprev2, fsalfirst, fsalfirstprev, zₙ₋₁, atmp,
-        nlsolver, eulercache, dtₙ₋₁, alg.step_limiter!
+        nlsolver, algebraic_vars, dtₙ₋₁, alg.step_limiter!
     )
 end
 
