@@ -82,6 +82,8 @@ matrix-free application, which is what a preconditioner needs.
 
 `GaussLegendre` has no matrix-free path: it solves a single coupled
 `num_stages * length(u)` block system rather than decoupled shifted systems.
+Setting `maxiters = 1` can cause convergence failure when the first Newton
+correction exceeds roundoff, even if that correction solves the stage equations.
 
 ## Performance Guidelines
 
