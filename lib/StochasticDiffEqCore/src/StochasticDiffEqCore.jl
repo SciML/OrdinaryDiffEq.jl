@@ -90,12 +90,6 @@ import JumpProcesses
 import JumpProcesses: JumpProblem
 
 import Base.Threads
-@static if VERSION < v"1.3"
-    seed_multiplier() = Threads.threadid()
-else
-    seed_multiplier() = 1
-end
-
 include("misc_utils.jl")
 include("algorithms.jl")
 include("caches/cache_types.jl")
