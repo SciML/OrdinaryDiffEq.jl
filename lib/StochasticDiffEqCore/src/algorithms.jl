@@ -54,5 +54,3 @@ struct StochasticCompositeAlgorithm{T, F} <: StochasticDiffEqCompositeAlgorithm
     algs::T
     choice_function::F
 end
-
-const SplitSDEAlgorithms = Union{}  # Extended by solver subpackages via Union
