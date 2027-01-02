@@ -1,6 +1,7 @@
 import OrdinaryDiffEqTsit5
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqCore
+using DiffEqBase
 using SciMLBase
 using JET
 using Test
@@ -21,6 +22,19 @@ using Test
             @test all(isconcretetype, fieldtypes(typeof(integrator)))
             @test all(isconcretetype, fieldtypes(typeof(integrator.opts)))
             @test_opt target_modules = (OrdinaryDiffEqCore, OrdinaryDiffEqTsit5) solve!(integrator)
+        end
+    end
+
+    @testset "Event location is type stable" begin
+        decay!(du, u, p, t) = (du .= .-u; nothing)
+        prob = ODEProblem{true, SciMLBase.FullSpecialize}(decay!, [1.0, 1.0], (0.0, 1.0))
+        condition(u, t, integrator) = u[1] - 0.5
+        derivative(u, t, integrator) = -u[1]
+        for c in (condition, DiffEqBase.ConditionWithDerivative(condition, derivative))
+            callback = ContinuousCallback(c, terminate!)
+            integrator = init(prob, Tsit5(); callback)
+            @inferred DiffEqBase.find_callback_time(integrator, callback, 1)
+            @test_opt target_modules = (DiffEqBase,) DiffEqBase.find_callback_time(integrator, callback, 1)
         end
     end
 

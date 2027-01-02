@@ -130,15 +130,9 @@ function get_tmp(integrator::DEIntegrator, callback)
     return tmp
 end
 
-"""
-    get_condition(integrator, callback, abst)
-
-Evaluate a continuous `callback`'s condition function for `integrator` at the absolute time
-`abst`, interpolating the state when `abst != integrator.t` and respecting the callback's
-`idxs`/cache so the evaluation is allocation-free where possible. Used by the rootfinding
-that locates continuous-callback event times.
-"""
-function get_condition(integrator::DEIntegrator, callback, abst)
+# State (or its `idxs` entries) at the absolute time `abst`, interpolated when `abst` is not
+# an end point of the step, in the callback cache when possible.
+@inline function condition_state(integrator::DEIntegrator, callback, abst)
     tmp = get_tmp(integrator, callback)
     ismutable = !(tmp === nothing)
     if abst == integrator.t
@@ -174,6 +168,19 @@ function get_condition(integrator::DEIntegrator, callback, abst)
         # ismutable && !(callback.idxs isa Number) ? integrator(tmp,abst,Val{0},idxs=callback.idxs) :
         #                                                 tmp = integrator(abst,Val{0},idxs=callback.idxs)
     end
+    return tmp
+end
+
+"""
+    get_condition(integrator, callback, abst)
+
+Evaluate a continuous `callback`'s condition function for `integrator` at the absolute time
+`abst`, interpolating the state when `abst != integrator.t` and respecting the callback's
+`idxs`/cache so the evaluation is allocation-free where possible. Used by the rootfinding
+that locates continuous-callback event times.
+"""
+function get_condition(integrator::DEIntegrator, callback, abst)
+    tmp = condition_state(integrator, callback, abst)
     integrator.sol.stats.ncondition += 1
     if callback isa VectorContinuousCallback
         callback.condition(
@@ -185,6 +192,106 @@ function get_condition(integrator::DEIntegrator, callback, abst)
         return callback.condition(tmp, abst, integrator)
     end
 end
+
+"""
+    ConditionWithDerivative(condition, derivative)
+
+Condition of a `ContinuousCallback` together with its time derivative. Event times are then
+found with `NewtonBracket(ModAB())` from BracketingNonlinearSolve, Newton's method safeguarded
+by the default `ModAB`. It usually needs fewer evaluations of the condition than `ModAB`
+alone, so it is faster when the derivative is cheap compared with the interpolation of the
+state. The gain shrinks at loose tolerances, where the interpolation error makes the
+derivative less accurate.
+
+`condition(u, t, integrator)` is the usual condition ``g(u, t)``, and
+`derivative(u, t, integrator)` returns its derivative along the solution of
+``du/dt = f(u, p, t)``, at the same state `u` and time `t`:
+
+```math
+\\frac{d}{dt} g(u(t), t) = \\nabla_u g \\cdot f(u, p, t) + \\frac{\\partial g}{\\partial t}.
+```
+
+Inside a step, `u` is interpolated, so evaluating `f` there gives the derivative up to the
+interpolation error. `integrator(t, Val{1})` gives the derivative of the interpolant
+instead, at the cost of one more interpolation.
+
+# Example
+
+```julia
+using OrdinaryDiffEqTsit5
+using DiffEqBase: ConditionWithDerivative
+
+# u' = -u from u(0) = 1, so u[1] reaches 1/2 at t = log(2).
+function dudt!(du, u, p, t)
+    du[1] = -u[1]
+    return nothing
+end
+prob = ODEProblem(dudt!, [1.0], (0.0, 2.0))
+
+condition(u, t, integrator) = u[1] - 0.5
+derivative(u, t, integrator) = -u[1]   # dg/dt = du[1]/dt, as computed by dudt!
+
+callback = ContinuousCallback(ConditionWithDerivative(condition, derivative), terminate!)
+sol = solve(prob, Tsit5(); callback)
+```
+"""
+struct ConditionWithDerivative{C, D}
+    condition::C
+    derivative::D
+end
+
+(c::ConditionWithDerivative)(u, t, integrator) = c.condition(u, t, integrator)
+
+# Condition and derivative of the `ConditionWithDerivative` of `callback` at the absolute time
+# `abst`, from one evaluation of the state.
+function get_condition_and_derivative(integrator::DEIntegrator, callback, abst)
+    u = condition_state(integrator, callback, abst)
+    integrator.sol.stats.ncondition += 1
+    (; condition, derivative) = callback.condition
+    return float(condition(u, abst, integrator)), float(derivative(u, abst, integrator))
+end
+
+# The condition of `callback` as a function of time, keeping the condition and the derivative
+# at the last time. `NewtonBracket` asks for the derivative right after the condition, at the
+# same time, so each time needs one interpolation of the state.
+mutable struct ConditionMemo{I, C, T, G, D}
+    const integrator::I
+    const callback::C
+    t::T
+    condition::G
+    derivative::D
+
+    # The value types are the inferred ones, since a condition can return a plain number at
+    # some times and a dual number at others.
+    function ConditionMemo(integrator::I, callback::C, t::T) where {I, C, T}
+        G = Base.promote_op(first ∘ get_condition_and_derivative, I, C, T)
+        D = Base.promote_op(last ∘ get_condition_and_derivative, I, C, T)
+        condition, derivative = get_condition_and_derivative(integrator, callback, t)
+        return new{I, C, T, G, D}(integrator, callback, t, condition, derivative)
+    end
+end
+
+function update!(memo::ConditionMemo, t)
+    if t != memo.t
+        memo.condition, memo.derivative =
+            get_condition_and_derivative(memo.integrator, memo.callback, t)
+        memo.t = t
+    end
+    return memo
+end
+
+(memo::ConditionMemo)(t, p = nothing) = update!(memo, t).condition
+
+# The derivative kept by `memo`, as the `jac` of an `IntervalNonlinearFunction`.
+struct ConditionDerivative{M <: ConditionMemo}
+    memo::M
+end
+
+(d::ConditionDerivative)(t, p) = update!(d.memo, t).derivative
+
+# `IntervalNonlinearFunction` checks the number of arguments of `jac`. Declaring it avoids
+# reflection at every event.
+SciMLBase.numargs(::ConditionDerivative) = (2,)
 
 # Use a generated function for type stability even when many callbacks are given
 """
@@ -538,6 +645,15 @@ end
     elseif isdiscrete(integrator.alg) || callback.rootfind == SciMLBase.NoRootFind || iszero(top_sign)
         callback_t = top_t
         residual = zero(bottom_condition)
+    elseif callback.condition isa ConditionWithDerivative
+        # Find callback time with Newton steps
+        memo = ConditionMemo(integrator, callback, bottom_t)
+        func = IntervalNonlinearFunction{false}(memo; jac = ConditionDerivative(memo))
+        callback_t = find_root(
+            func, (bottom_t, top_t), callback.rootfind, NewtonBracket(ModAB());
+            root_verbosity(integrator)...
+        )
+        residual = memo(callback_t)
     else
         # Find callback time
         zero_func(abst, p = nothing) = get_condition(integrator, callback, abst)
@@ -617,7 +733,7 @@ function check_event_occurrence_upto(integrator, callback::VectorContinuousCallb
 end
 
 """
-Find either exact or floating point precision root of `f`.
+Find either exact or floating point precision root of `f` with the bracketing method `alg`.
 If the exact root cannot be represented, return closest floating point number depending on `rootfind`
 
 Assumes that:
@@ -625,10 +741,12 @@ Assumes that:
  - `tup[1] > tup[2]` for a backward integration
  - The nonlinear solver return left/right roots in the same order as `tup[1]`/`tup[2]`
 """
-function find_root(f::F, tup, rootfind::SciMLBase.RootfindOpt; kwargs...) where {F}
+function find_root(
+        f::F, tup, rootfind::SciMLBase.RootfindOpt, alg = ModAB(); kwargs...
+    ) where {F}
     sol = solve(
         IntervalNonlinearProblem{false}(f, tup),
-        ModAB(); abstol = 0.0, reltol = 0.0, kwargs...
+        alg; abstol = 0.0, reltol = 0.0, kwargs...
     )
     if rootfind == SciMLBase.LeftRootFind
         return sol.left

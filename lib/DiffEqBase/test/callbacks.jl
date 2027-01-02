@@ -1,4 +1,5 @@
 using DiffEqBase, Test
+using BracketingNonlinearSolve: ModAB, NewtonBracket
 
 struct GenericEventArray{T} <: AbstractVector{T}
     data::Vector{T}
@@ -231,4 +232,19 @@ Base.length(v::Int32LengthCallbacks) = Int32(length(v.callbacks))
     concrete = DiffEqBase.find_first_continuous_callback(integ, cbs, Val(true))
     @test concrete isa Tuple{Float64, Int8, Bool, Int, Int, Int}
     @test concrete == (2.0, -1, true, 1, 1, 2)
+end
+
+@testset "Rootfinding with a derivative" begin
+    g(x, p = nothing) = x^2 - 2
+    alg = NewtonBracket(ModAB())
+    for dg in ((x, p) -> 2x, (x, p) -> 100.0)   # the exact derivative, and a poor one
+        f = SciMLBase.IntervalNonlinearFunction{false}(g; jac = dg)
+        for tspan in ((1.0, 2.0), (2.0, 1.0))
+            before = DiffEqBase.find_root(f, tspan, SciMLBase.LeftRootFind, alg)
+            after = DiffEqBase.find_root(f, tspan, SciMLBase.RightRootFind, alg)
+            @test sign(g(before)) == sign(g(first(tspan)))
+            @test sign(g(after)) == sign(g(last(tspan)))
+            @test nextfloat(min(before, after)) == max(before, after)
+        end
+    end
 end
