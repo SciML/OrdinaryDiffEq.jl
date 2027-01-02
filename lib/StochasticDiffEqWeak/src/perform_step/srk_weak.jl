@@ -186,11 +186,14 @@ end
     m = length(W.dW)
     sq3dt = sqrt(3 * dt)
     if W.dW isa Union{SArray, Number}
-        # tbd
         _dW = map(
             x -> calc_threepoint_random(sq3dt, NORMAL_ONESIX_QUANTILE, x), W.dW /
                 sqrt(dt)
         )
+        chi1 = map(x -> (x^2 - dt) / 2, _dW)
+        if m > 1
+            _dZ = map(x -> calc_twopoint_random(integrator.sqdt, x), W.dZ)
+        end
     else
         # define three-point distributed random variables
         sqrtdt = sqrt(dt)

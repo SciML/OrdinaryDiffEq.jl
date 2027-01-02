@@ -37,6 +37,10 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         @test IRI1() isa StochasticDiffEqNewtonAdaptiveAlgorithm
     end
 
+    @time @safetestset "RI3 scalar and static Wiener increments" begin
+        include("adaptive/ri3_chi1.jl")
+    end
+
     @time @safetestset "Adaptive RI3 matrix noise" begin
         include("adaptive/ri3_matrix_noise.jl")
     end
