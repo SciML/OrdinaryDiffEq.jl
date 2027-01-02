@@ -744,3 +744,23 @@ end
         @test sol.u[end][2] ≈ 0.5
     end
 end
+
+@testset "ROCK2 dense output preserves resolved slow derivative on mixed-scale Float32" begin
+    for λ in (1.0f5, 1.0f6)
+        rhs(u, p, t) = Float32[1.0f0, -λ * u[2]]
+        function rhs!(du, u, p, t)
+            du[1] = 1.0f0
+            du[2] = -λ * u[2]
+            return nothing
+        end
+        ts = λ == 1.0f5 ? (0.0f0, 5.0f-5, 1.0f-4) : (0.0f0, 1.0f-4)
+        for f in (rhs, rhs!)
+            prob = ODEProblem(f, Float32[2048.0f0, 1.0f-8], (0.0f0, 1.0f-4))
+            sol = solve(prob, ROCK2(); dt = 1.0f-4, adaptive = false, dense = true)
+            @test SciMLBase.successful_retcode(sol)
+            for t in ts
+                @test sol(t, Val{1})[1] ≈ 1.0f0 atol = 1.0f-6
+            end
+        end
+    end
+end

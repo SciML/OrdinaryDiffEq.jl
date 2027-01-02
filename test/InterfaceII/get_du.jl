@@ -111,3 +111,29 @@ Base.IndexStyle(::Type{GetDuWrappedVec}) = IndexLinear()
         end
     end
 end
+
+@testset "get_du! does not corrupt caller-owned parameter buffer at a continuous event" begin
+    function cross!(du, u, p, t)
+        du[1] = p[2]
+        du[2] = p[1]
+        return nothing
+    end
+    @testset "$alg_name / $specialize" for (alg_name, alg) in (
+            ("Tsit5", Tsit5()),
+            ("ROCK2", ROCK2()),
+        ),
+        specialize in (SciMLBase.AutoSpecialize, SciMLBase.FullSpecialize)
+        p = [1.0, 2.0]
+        function affect!(integrator)
+            get_du!(integrator.p, integrator)
+            return nothing
+        end
+        callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
+        f = ODEFunction{true, specialize}(cross!)
+        prob = ODEProblem(f, zeros(2), (0.0, 1.0), p)
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, callback)
+        @test SciMLBase.successful_retcode(sol)
+        @test p == [2.0, 1.0]
+        @test sol.u[end] ≈ [1.5, 1.5]
+    end
+end

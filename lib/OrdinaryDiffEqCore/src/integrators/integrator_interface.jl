@@ -147,10 +147,6 @@ end
             # right value in fsallast
             if _needs_du_reevaluation(integrator)
                 increment_nf!(integrator.stats, 1)
-                if typeof(out) === typeof(integrator.fsallast)
-                    _get_du_fallback!(out, integrator)
-                    return out
-                end
                 return out .= _get_du_fallback(integrator, integrator.fsallast)
             end
             out .= integrator.fsallast

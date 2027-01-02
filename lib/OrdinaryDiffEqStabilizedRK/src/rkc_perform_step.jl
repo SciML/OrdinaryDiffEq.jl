@@ -13,6 +13,21 @@ function initialize!(integrator, cache::ROCK2ConstantCache)
     return
 end
 
+@inline function _rock2_dense_slope(uprev, u, dt, f0, f1, slope, curvature, is_left::Bool)
+    k = is_left ? (slope - curvature) : (slope + curvature)
+    f_end = is_left ? f0 : f1
+    scale = max(abs(uprev), abs(u))
+    T = typeof(float(real(one(scale))))
+    roundoff = eps(T) * scale
+    disp = abs(dt) * max(abs(f0), abs(f1))
+    # When the rounded state increment cannot resolve the expected displacement
+    # and the reconstructed slope disagrees with the RHS slope, retain the RHS value.
+    if disp <= 16 * roundoff && abs(k - f_end) > sqrt(eps(T)) * max(abs(f0), abs(f1))
+        return f_end
+    end
+    return k
+end
+
 @muladd function perform_step!(integrator, cache::ROCK2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, f, p, fsalfirst) = integrator
     (; ms, fp1, fp2, recf) = cache
@@ -74,8 +89,10 @@ end
         # The finishing-stage derivative difference approximates δt₁*u″.
         slope = (u - uprev) / dt
         curvature = tmp / (2 * δt₁ * fp2[cache.deg_index])
-        integrator.k[1] = slope - curvature
-        integrator.k[2] = slope + curvature
+        f0 = integrator.fsalfirst
+        f1 = integrator.fsallast
+        integrator.k[1] = _rock2_dense_slope.(uprev, u, dt, f0, f1, slope, curvature, true)
+        integrator.k[2] = _rock2_dense_slope.(uprev, u, dt, f0, f1, slope, curvature, false)
     end
     integrator.u = u
 end
@@ -172,8 +189,14 @@ end
     if integrator.opts.calck && ccache.mdeg > 1
         (; dense_first, dense_last) = cache
         curvature_scale = inv(2 * δt₁ * fp2[ccache.deg_index])
-        @.. broadcast = false dense_first = (u - uprev) / dt - e * curvature_scale
-        @.. broadcast = false dense_last = (u - uprev) / dt + e * curvature_scale
+        f0 = integrator.fsalfirst
+        f1 = integrator.fsallast
+        @.. broadcast = false dense_first = _rock2_dense_slope(
+            uprev, u, dt, f0, f1, (u - uprev) / dt, e * curvature_scale, true
+        )
+        @.. broadcast = false dense_last = _rock2_dense_slope(
+            uprev, u, dt, f0, f1, (u - uprev) / dt, e * curvature_scale, false
+        )
         integrator.k[1] = dense_first
         integrator.k[2] = dense_last
     end

@@ -3,7 +3,9 @@
     and is smoothened to allow for moderate sized complex eigenvalues.
 
     Steps with more than three stages use quadratic dense output with approximate
-    endpoint slopes. Continuous callbacks that shorten a step rebuild the
+    endpoint slopes, falling back componentwise to the endpoint right-hand side
+    slopes when the finite-precision state increment cannot resolve the
+    displacement. Continuous callbacks that shorten a step rebuild the
     interpolant using the right-hand side at the shortened step's endpoints.""",
     "ROCK2",
     "Stabilized Explicit Method.",
