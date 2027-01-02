@@ -27,6 +27,26 @@ Adaptive whenever `num_sweeps > 0`. The embedded estimate is the difference betw
 formed from the last two sweeps, which costs a handful of `axpy`s because both
 iterates are already in the cache.
 
+For scalar decay `u′ = λu`, let `R(z)` be the amplification of a single step with
+`z = λΔt`. A step damps the mode when `|R(z)| < 1`. At `z = -1e8` with 2–5
+Legendre Radau-right nodes and `SDCStepUpdate.Quadrature`, the minimum sweep
+count for damping is `num_nodes` for `SDCSweeper.LU`, 2, 4, 6 and 7 for
+`SDCSweeper.MIN_SR_S`, respectively, and 2 for `SDCSweeper.BE`.
+The tabulated MIN_SR_S coefficients make the stiff-limit iteration matrix
+approximately nilpotent, so more sweeps can be needed at larger `|z|`. With
+`SDCStepUpdate.LastNode` and 2–5 Legendre Radau-right nodes, LU and BE already
+damp the mode at `z = -1e8` after one sweep.
+
+With four equidistant Radau-right nodes and `Quadrature`, two BE sweeps have a
+stiff-limit amplification of `7/6`.
+
+If both the primary and embedded updates must damp the scalar mode at a fixed
+trial step, apply the damping criterion to sweeps `K` and `K-1`. The adaptive
+controller uses their scaled difference and can reduce the trial step. For
+example, with two Legendre Radau-right nodes and two LU sweeps, the adaptive
+quadrature update can solve `u′ = -1e4u` from `u(0) = 1` to `t = 1` by
+reducing an initial `Δt = 1` at `reltol = 1e-5` and `abstol = 1e-8`.
+
 On a `SplitODEProblem` the sweep is semi-implicit: `f1` goes through `QΔ` and a
 nonlinear solve per node as above, while `f2` goes through the strictly lower
 triangular `explicit_sweeper` and is only ever evaluated at solved node values.
@@ -69,8 +89,10 @@ Dense output is the collocation polynomial through the final sweep's node values
     - `sweeper`: the preconditioner `QΔ`. `SDCSweeper.BE` (implicit Euler between
         the nodes), `.FE` (explicit Euler between the nodes), `.Trapezoid`, `.LU`
         (Weiser's LU trick), `.Picard` (`QΔ = 0`), `.BEpar` (diagonal, implicit
-        Euler from the step start to each node) or `.MIN_SR_NS` (diagonal,
-        `diag(τ)/M`).
+        Euler from the step start to each node), `.MIN_SR_NS` (diagonal,
+        `diag(τ)/M`), `.MIN_SR_S` (diagonal, tabulated for stiff problems) or
+        `.MIN_SR_FLEX` (diagonal, `diag(τ)/k` on sweep `k`, falling back to
+        `.MIN_SR_S` past sweep `M`).
     - `explicit_sweeper`: the preconditioner for `f2` when the problem is a
         `SplitODEProblem`, `SDCSweeper.FE` (explicit Euler between the nodes) or
         `.Picard` (`f2` lagged a whole sweep). Ignored otherwise.
