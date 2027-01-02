@@ -595,7 +595,7 @@ function DiffEqBase.prepare_alg(alg::CompositeAlgorithm, u0, p, prob)
             nonstiffalg, stiffalg,
             cf.maxstiffstep, cf.maxnonstiffstep,
             cf.nonstifftol, cf.stifftol,
-            cf.dtfac, cf.stiffalgfirst, cf.switch_max
+            cf.dtfac, cf.stiffalgfirst, cf.switch_max, cf.policy
         )
     end
     return CompositeAlgorithm(algs, cf)
