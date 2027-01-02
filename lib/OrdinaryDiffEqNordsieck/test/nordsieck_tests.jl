@@ -1,5 +1,6 @@
 using OrdinaryDiffEqNordsieck
 using OrdinaryDiffEqTsit5: Tsit5
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using DiffEqDevTools, Test, LinearAlgebra
 import ODEProblemLibrary: prob_ode_bigfloatlinear,
     prob_ode_bigfloat2Dlinear,
@@ -110,6 +111,64 @@ end
         exact = prob.f.analytic(prob.u0, prob.p, prob.tspan[end])
         @test norm(exact - sol.u[end], Inf) < 3.0e-3
     end
+end
+
+@testset "AN5 restarts its history when a solve returns to it" begin
+    nonlinear(u, p, t) = [-u[1] * (1 + 20t^4) + u[2], -u[1] + cos(5t) * u[2]]
+    nonlinear!(du, u, p, t) = (du .= nonlinear(u, p, t); nothing)
+    prob = ODEProblem(nonlinear, [1.0, 0.5], (0.0, 2.0))
+    ref = solve(prob, Tsit5(); reltol = 1.0e-13, abstol = 1.0e-13).u[end]
+    alternate(an5) = integrator -> mod(integrator.iter ÷ 10, 2) == 0 ? an5 : 3 - an5
+    composites = (
+        CompositeAlgorithm((AN5(), Tsit5()), alternate(1)),
+        CompositeAlgorithm((Tsit5(), AN5()), alternate(2)),
+        CompositeAlgorithm((Tsit5(), Tsit5(), AN5()), i -> mod(i.iter ÷ 10, 3) + 1),
+    )
+    for alg in composites, inplace in (false, true)
+        f = inplace ? ((du, u, p, t) -> (du .= u; nothing)) : ((u, p, t) -> u)
+        sol = solve(ODEProblem(f, [1.0], (0.0, 1.0)), alg; dt = 0.01, adaptive = false)
+        @test count(!iszero, diff(sol.alg_choice)) >= 6
+        @test sol.u[end][1] ≈ exp(1) rtol = 1.0e-9
+
+        f = inplace ? nonlinear! : nonlinear
+        sol = solve(ODEProblem(f, prob.u0, prob.tspan), alg; reltol = 1.0e-7, abstol = 1.0e-7)
+        @test SciMLBase.successful_retcode(sol)
+        @test count(!iszero, diff(sol.alg_choice)) >= 6
+        @test sol.u[end] ≈ ref rtol = 1.0e-4
+    end
+end
+
+@testset "AN5 restarts its history after reinit!" begin
+    for inplace in (false, true)
+        f = inplace ? ((du, u, p, t) -> (du .= u; nothing)) : ((u, p, t) -> u)
+        integrator = init(ODEProblem(f, [1.0], (0.0, 1.0)), AN5(); dt = 0.01, adaptive = false)
+        solve!(integrator)
+        reinit!(integrator)
+        @test solve!(integrator).u[end][1] ≈ exp(1) rtol = 1.0e-9
+    end
+end
+
+@testset "AN5 entered on a rejected step after a resize" begin
+    f!(du, u, p, t) = (du .= u .* (1 + 2000 * exp(-2000 * (t - 0.6)^2)) ./ 100; nothing)
+    resized, entered = Ref(false), Ref(false)
+    choice = function (integrator)
+        resized[] && !integrator.accept_step && integrator.iter > 0 && (entered[] = true)
+        return entered[] ? 2 : 1
+    end
+    cb = DiscreteCallback(
+        (u, t, integrator) -> !resized[] && t == 0.2,
+        integrator -> (resize!(integrator, 2); integrator.u[2] = 1.0; resized[] = true);
+        save_positions = (false, false)
+    )
+    sol = solve(
+        ODEProblem(f!, [1.0], (0.0, 1.0)), CompositeAlgorithm((Tsit5(), AN5()), choice);
+        callback = cb, abstol = 1.0e-9, reltol = 1.0e-9, dtmax = 0.1,
+        tstops = [0.2]
+    )
+    @test entered[]
+    # ∫₀¹ of the rate, with the Gaussian pulse integrated over the whole line
+    growth = exp((1 + 2000 * sqrt(π / 2000)) / 100)
+    @test sol.u[end] ≈ [growth, growth * exp(-0.002)] rtol = 1.0e-6
 end
 
 const A_resize = [-1.0 0.35 0.1; 0.2 -1.4 0.25; 0.15 0.3 -1.2]
