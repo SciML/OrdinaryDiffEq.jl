@@ -75,22 +75,22 @@ function Base.showerror(io::IO, e::FirstAutodiffJacError)
     Base.showerror(io, e.e)
 end
 
-function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
-    alg = unwrap_alg(integrator, true)
+function jacobian(
+        f::F, x::AbstractArray{<:Number}, integrator, autodiff = nothing
+    ) where {F}
+    autodiff = @something autodiff alg_autodiff(unwrap_alg(integrator, true))
 
     # Update stats.nf
 
-    dense = ADTypes.dense_ad(alg_autodiff(alg))
+    dense = ADTypes.dense_ad(autodiff)
 
     if dense isa AutoForwardDiff
         sparsity, colorvec = sparsity_colorvec(integrator.f, x)
         maxcolor = maximum(colorvec)
-        chunk_size = (get_chunksize(alg) == Val(0) || get_chunksize(alg) == Val(nothing)) ?
-            nothing : get_chunksize(alg)
+        chunk_size = OrdinaryDiffEqCore._get_fwd_chunksize_int(dense)
         num_of_chunks = div(
             maxcolor,
-            isnothing(chunk_size) ?
-                getsize(ForwardDiff.pickchunksize(maxcolor)) : _unwrap_val(chunk_size),
+            iszero(chunk_size) ? getsize(ForwardDiff.pickchunksize(maxcolor)) : chunk_size,
             RoundUp
         )
 
@@ -112,9 +112,9 @@ function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
     # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
     dense = gpu_safe_autodiff(dense, x)
 
-    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+    autodiff_alg = gpu_safe_autodiff(autodiff, x)
 
-    if alg_autodiff(alg) isa AutoSparse
+    if autodiff isa AutoSparse
         autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
     else
         autodiff_alg = dense
@@ -134,10 +134,12 @@ function jacobian(f::F, x::AbstractArray{<:Number}, integrator) where {F}
 end
 
 # fallback for scalar x, is needed for calc_J to work
-function jacobian(f::F, x, integrator) where {F}
-    alg = unwrap_alg(integrator, true)
+function jacobian(
+        f::F, x, integrator, autodiff = nothing
+    ) where {F}
+    autodiff = @something autodiff alg_autodiff(unwrap_alg(integrator, true))
 
-    dense = ADTypes.dense_ad(alg_autodiff(alg))
+    dense = ADTypes.dense_ad(autodiff)
 
     if dense isa AutoForwardDiff
         integrator.stats.nf += 1
@@ -156,7 +158,7 @@ function jacobian(f::F, x, integrator) where {F}
     # Apply GPU-safe wrapping for AutoForwardDiff when dealing with GPU arrays
     dense = gpu_safe_autodiff(dense, x)
 
-    autodiff_alg = gpu_safe_autodiff(alg_autodiff(alg), x)
+    autodiff_alg = gpu_safe_autodiff(autodiff, x)
 
     if autodiff_alg isa AutoSparse
         autodiff_alg = SciMLBase.@set autodiff_alg.dense_ad = dense
