@@ -287,7 +287,12 @@ function SDIRK2(;
 end
 
 @doc SDIRK_docstring(
-    "An SDIRK method.",
+    """
+    A two-stage, second-order, L-stable SDIRK method. Its coefficients are irrational, so
+    the state must be floating-point. On a `Rational` time grid the saved times stay exact
+    and the first stage time is rounded to a nearby rational. With a non-identity mass
+    matrix, dense output is only first-order accurate on the first step.
+    """,
     "SDIRK22";
     references = "@techreport{kennedy2016diagonally,
     title={Diagonally implicit Runge-Kutta methods for ordinary differential equations. A review},
@@ -306,9 +311,10 @@ end
     """
 )
 struct SDIRK22{AD, F, F2, StepLimiter, CJ} <:
-    OrdinaryDiffEqNewtonAdaptiveAlgorithm
+    OrdinaryDiffEqNewtonAdaptiveSDIRKAlgorithm
     linsolve::F
     nlsolve::F2
+    smooth_est::Bool
     predictor::Predictor.T
     step_limiter!::StepLimiter
     autodiff::AD
@@ -319,14 +325,15 @@ function SDIRK22(;
         autodiff = AutoForwardDiff(),
         concrete_jac = nothing,
         linsolve = nothing, nlsolve = NLNewton(),
-        predictor = Predictor.Linear, extrapolant = nothing,
+        smooth_est = true, predictor = Predictor.Linear, extrapolant = nothing,
         step_limiter! = trivial_limiter!
     )
     autodiff = _fixup_ad(autodiff)
 
-    return Trapezoid(
+    return SDIRK22(
         linsolve,
         nlsolve,
+        smooth_est,
         _resolve_predictor(predictor, extrapolant),
         step_limiter!,
         autodiff,

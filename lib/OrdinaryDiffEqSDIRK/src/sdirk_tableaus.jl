@@ -2267,19 +2267,6 @@ function ESDIRK659L2SATableau(::Type{T}, ::Type{T2}) where {T, T2}
     )
 end
 
-struct SDIRK22Tableau{T}
-    a::T
-    α::T
-    β::T
-end
-
-function SDIRK22Tableau(::Type{T}) where {T}
-    a = convert(T, 1 - 1 / sqrt(2))
-    α = convert(T, -sqrt(2))
-    β = convert(T, 1 + sqrt(2))
-    return SDIRK22Tableau(a, α, β)
-end
-
 struct KenCarp47Tableau{T, T2}
     γ::T2
     a31::T

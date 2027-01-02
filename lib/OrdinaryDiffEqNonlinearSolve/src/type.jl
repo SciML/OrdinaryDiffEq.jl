@@ -551,6 +551,7 @@ mutable struct NLNewtonCache{
         uType,
         tType,
         tType2,
+        dtgammaType,
         rateType,
         J,
         W,
@@ -569,7 +570,7 @@ mutable struct NLNewtonCache{
     new_W::Bool
     firststage::Bool
     firstcall::Bool
-    W_γdt::tType
+    W_γdt::dtgammaType
     du1::uType
     uf::ufType
     jac_config::jcType
@@ -581,14 +582,15 @@ mutable struct NLNewtonCache{
     dae_jacobians::DC
 end
 
-mutable struct NLNewtonConstantCache{tType, tType2, J, W, ufType, DC} <: AbstractNLSolverCache
+mutable struct NLNewtonConstantCache{tType, tType2, dtgammaType, J, W, ufType, DC} <:
+    AbstractNLSolverCache
     tstep::tType
     J::J
     W::W
     new_W::Bool
     firststage::Bool
     firstcall::Bool
-    W_γdt::tType
+    W_γdt::dtgammaType
     uf::ufType
     invγdt::tType2
     new_W_γdt_cutoff::tType
@@ -660,7 +662,7 @@ mutable struct HomotopyNonlinearSolveCache{uType, tType, rateType, tType2, F, R,
     needs_rebuild::Bool
 end
 
-mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
+mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, dtgammaType, P, C, JType, WType, ufType, jcType, du1Type, weightType, dzType, lsType, fnormType, preType, postType} <:
     AbstractNLSolverCache
     ustep::uType
     tstep::tType
@@ -682,7 +684,7 @@ mutable struct NonlinearSolveCache{uType, tType, rateType, tType2, P, C, JType, 
     # when none is reusable (→ raw estimate).
     dz::dzType
     linsolve::lsType
-    W_γdt::tType
+    W_γdt::dtgammaType
     new_W::Bool
     # `t` at which `J` was last evaluated; drives `isJcurrent` and hence the stale-Jacobian retry.
     J_t::tType

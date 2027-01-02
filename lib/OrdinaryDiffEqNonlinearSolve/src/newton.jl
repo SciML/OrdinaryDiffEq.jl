@@ -24,7 +24,9 @@ end
     (; cache) = nlsolver
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     nothing
 end
@@ -38,7 +40,9 @@ end
     (; weight) = cache
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
     calculate_residuals!(
         weight, fill!(weight, one(eltype(u))), uprev, u,
         opts.abstol, opts.reltol, opts.internalnorm, t
@@ -53,8 +57,11 @@ function initialize!(
     )
     (; uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    dt = _stage_dt(dt, γ)
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     (; ustep, tstep, k, invγdt) = cache
     # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
@@ -113,9 +120,12 @@ function initialize!(
     )
     (; u, uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    dt = _stage_dt(dt, γ)
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     if cache.weight !== nothing
         weight = cache.weight
@@ -922,6 +932,10 @@ function get_dae_uprev(integrator, uprev)
     end
 end
 
+# Match the arithmetic of the tableau when an irrational stage uses a rational grid.
+_stage_dt(dt, γ) = dt
+_stage_dt(dt::Rational, γ::AbstractFloat) = oftype(γ, dt)
+
 function _compute_rhs(tmp, α, tstep, invγdt, p, uprev, f::TF, z) where {TF <: DAEFunction}
     ustep = @.. uprev + z
     dustep = @. (tmp + α * z) * invγdt
@@ -958,6 +972,7 @@ function _compute_rhs(tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f:
             ztmp = tmp .+ f(z, p, tstep) .- (mass_matrix * z) .* (α * invγdt)
         end
     else
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             ztmp = (dt * f(ustep, p, tstep) - z) * invγdt
         else
@@ -995,6 +1010,7 @@ function _compute_rhs!(
         end
     else
         f(k, ustep, p, tstep)
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             @.. ztmp = (dt * k - z) * invγdt
         else
@@ -1043,6 +1059,7 @@ function _compute_rhs!(
         end
     else
         f(k, ustep, p, tstep)
+        dt = _stage_dt(dt, γ)
         if mass_matrix === I
             @simd ivdep for i in eachindex(z)
                 ztmp[i] = (dt * k[i] - z[i]) * invγdt
