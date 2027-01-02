@@ -892,6 +892,10 @@ end
     # page 54.
     γdt = isdae ? α * invγdt : γ * dt
 
+    # A matrix-free WOperator applies its live shift while Newton reuses the Jacobian.
+    if !isdae && method === DIRK && W isa WOperator && !isconvertible(W)
+        W_γdt = W.gamma
+    end
     !(W_γdt ≈ γdt) && (rmul!(dz, stale_W_scale(method, isdae, γdt, W_γdt)))
     relax!(dz, nlsolver, integrator, f)
 

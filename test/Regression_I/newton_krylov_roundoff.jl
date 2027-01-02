@@ -1,4 +1,5 @@
 using OrdinaryDiffEq
+using OrdinaryDiffEqCore: get_EEst
 using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve: BrownFullBasicInit
 using LinearSolve: KrylovJL_GMRES
@@ -68,4 +69,43 @@ end
             for t in DAE_TSPAN[1]:0.1:DAE_TSPAN[2]
     )
     @test drift < drift_limit
+end
+
+function scaled_dae!(du, u, time_scale, t)
+    du[1] = -u[1] / time_scale
+    du[2] = (u[1] - u[2]) / time_scale
+    return nothing
+end
+
+@testset "Hairer42 smoothing is invariant to the time scale" begin
+    f = ODEFunction(scaled_dae!; mass_matrix = Diagonal([1.0, 0.0]))
+    errors = map((1.0, 100.0)) do time_scale
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, time_scale), time_scale)
+        dt = time_scale / 20
+        integrator = init(
+            prob, Hairer42(linsolve = KrylovJL_GMRES());
+            dt, reltol = 1.0e-5, abstol = 1.0e-8
+        )
+        step!(integrator)
+        @test integrator.t == dt
+        @test integrator.u ≈ fill(exp(-dt / time_scale), 2) rtol = 1.0e-7
+        return get_EEst(integrator)
+    end
+    @test isapprox(errors...; rtol = 1.0e-7, atol = 0.0)
+end
+
+@testset "Hairer42 smoothing preserves stage increments" begin
+    M = Diagonal([1.0, 2.0])
+    u0 = [1.0, 2.0]
+    prob = ODEProblem(ODEFunction(dae!; mass_matrix = M), u0, (0.0, 1.0), -I)
+    integrator = init(
+        prob, Hairer42(linsolve = KrylovJL_GMRES(), smooth_est = true);
+        dt = 0.05, reltol = 1.0e-5, abstol = 1.0e-8
+    )
+    step!(integrator)
+    (; tab, zs) = integrator.cache
+    h = integrator.t
+    @test h == 0.05
+    @test zs[1] ≈ -h * ((M + h * tab.Ai[1, 1] * I) \ u0)
+    @test u0 + sum(tab.bi .* zs) ≈ integrator.u
 end

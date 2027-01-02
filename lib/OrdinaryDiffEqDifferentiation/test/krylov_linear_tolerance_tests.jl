@@ -1,6 +1,7 @@
 using OrdinaryDiffEqDifferentiation: set_linear_reltol!
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
 using LinearSolve, LinearAlgebra, SciMLBase, Test
+using SciMLOperators: MatrixOperator
 
 # 1D Allen-Cahn: stiff enough that the Newton path takes several Krylov iterations.
 const N = 24
@@ -65,6 +66,12 @@ end
         @test (absolute.abstol, absolute.reltol) == (1.0e-9, tol)
     end
 
+    # An absolute floor below eps is kept when reltol is exactly eps: the old
+    # fixed-step guard `reltol > eps` must not be dropped by the adaptive rule.
+    tiny_floor = init(LinearProblem(copy(A), copy(b)), KrylovJL_GMRES(); abstol = eps(Float64) / 2)
+    set_linear_reltol!(tiny_floor, eps(Float64))
+    @test (tiny_floor.abstol, tiny_floor.reltol) == (eps(Float64) / 2, eps(Float64))
+
     # A factorization has no tolerance to update; `update_tolerances!` throws for one,
     # so the guard must keep it out.
     lu = init(LinearProblem(copy(A), copy(b)), LUFactorization())
@@ -91,4 +98,60 @@ end
         @test SciMLBase.successful_retcode(sol)
         @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
     end
+
+    tiny = Returns((LinearSolve.InvPreconditioner(Diagonal(fill(1.0e-12, 2))), I))
+    tiny_linsolve = KrylovJL_GMRES(; precs = tiny)
+    for method in (Rodas5P, FBDF, NordsieckBDF), (rtol, atol) in ((1.0e-7, 1.0e-10), (1.0e-9, 1.0e-11))
+        alg = method(; linsolve = tiny_linsolve, concrete_jac = true)
+        sol = solve(decay, alg; reltol = rtol, abstol = atol, maxiters = 1000)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == decay.tspan[end]
+        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-5
+    end
+end
+
+@testset "small GMRES right-hand side is independent of cache history" begin
+    A = Matrix(1.0I, 2, 2)
+    b = [1.0e-12, 2.0e-12]
+    alg = KrylovJL_GMRES(; warm_start = LinearSolve.WarmStart.None)
+    fresh = init(LinearProblem(A, b), alg)
+    reused = init(LinearProblem(A, b), alg)
+    set_linear_reltol!(reused, 1.0e-5)
+    solve!(reused)
+    SciMLBase.reinit!(reused; A, b, u = zero(b))
+    for cache in (fresh, reused)
+        set_linear_reltol!(cache, 1.0e-9)
+        sol = solve!(cache)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u ≈ b rtol = 1.0e-9
+    end
+end
+
+@testset "default GMRES is invariant to the time scale" begin
+    decay!(du, u, p, t) = (du .= .-u ./ p; nothing)
+    for τ in (1.0, 1.0e13), tol in (1.0e-5, 1.0e-9)
+        f = ODEFunction(decay!; jac_prototype = MatrixOperator(Diagonal(fill(-inv(τ), 2))))
+        decay = ODEProblem(f, [1.0, 2.0], (0.0, τ), τ)
+        sol = solve(decay, FBDF(); dt = τ / 100, reltol = tol, abstol = 1.0e-7, maxiters = 1000)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == τ
+        @test sol.u[end] ≈ decay.u0 .* exp(-1) rtol = 1.0e-3
+    end
+end
+
+@testset "a value-equal user diagonal keeps the user tolerance path" begin
+    decay!(du, u, p, t) = (du .= .-u; nothing)
+    decay = ODEProblem(decay!, [1.0, 2.0], (0.0, 1.0))
+    owned = init(decay, FBDF(; linsolve = KrylovJL_GMRES()); reltol = 1.0e-7, abstol = 1.0e-10)
+    step!(owned)
+    @test iszero(newton_cache(owned).abstol)
+    weight = copy(owned.cache.nlsolver.cache.weight)
+    precs = Returns((LinearSolve.InvPreconditioner(Diagonal(copy(weight))), I))
+    user = init(
+        decay, FBDF(; linsolve = KrylovJL_GMRES(; precs), concrete_jac = true);
+        reltol = 1.0e-7, abstol = 1.0e-10
+    )
+    step!(user)
+    @test iszero(newton_cache(user).abstol)
+    @test newton_cache(user).reltol == 1.0e-7
 end

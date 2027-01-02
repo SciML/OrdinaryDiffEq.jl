@@ -3,7 +3,9 @@ using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
 using DiffEqBase
-using LinearAlgebra: Symmetric, cholesky
+using LinearAlgebra: Diagonal, I, Symmetric, cholesky
+using LinearSolve: KrylovJL_GMRES
+using SciMLBase: set_proposed_dt!
 using LineSearches
 using Test
 
@@ -280,4 +282,27 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 1.00000001 atol = 1.0e-13 rtol = 0
+end
+
+@testset "Matrix-free DIRK uses the live shift" begin
+    function coupled_decay!(du, u, p, t)
+        du[1] = -u[1]
+        du[2] = u[1] - u[2]
+        return nothing
+    end
+    for mass_matrix in (I, Diagonal([1.0, 0.0]))
+        f = ODEFunction(coupled_decay!; mass_matrix)
+        prob = ODEProblem(f, [1.0, 1.0], (0.0, 1.0))
+        initial_dt, next_dt = 0.01, 0.011
+        integrator = init(
+            prob, ImplicitEuler(linsolve = KrylovJL_GMRES());
+            dt = initial_dt, reltol = 1.0e-4, abstol = 1.0e-6
+        )
+        step!(integrator)
+        @test integrator.t == initial_dt
+        set_proposed_dt!(integrator, next_dt)
+        step!(integrator)
+        @test integrator.t ≈ initial_dt + next_dt
+        @test integrator.u[1] ≈ inv((1 + initial_dt) * (1 + next_dt)) rtol = 1.0e-12
+    end
 end
