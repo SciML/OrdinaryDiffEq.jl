@@ -407,10 +407,14 @@ function _initialize_dae!(
         )
         nlprob = NonlinearProblem(nlfunc, u0)
         isAD = _isforwarddiff_alg(integrator.alg)
-        nlsolve = default_nlsolve(
-            alg.nlsolve, isinplace, u0, nlprob, isAD,
-            SciMLBase.forwarddiff_chunksize(integrator.alg)
-        )
+        nlsolve = if alg.nlsolve === nothing && eltype(u0) <: Dual
+            NewtonRaphson(autodiff = ADTypes.dense_ad(alg_autodiff(integrator.alg)))
+        else
+            default_nlsolve(
+                alg.nlsolve, isinplace, u0, nlprob, isAD,
+                SciMLBase.forwarddiff_chunksize(integrator.alg)
+            )
+        end
 
         nlsol = solve(
             nlprob, nlsolve; integrator.opts.abstol,
