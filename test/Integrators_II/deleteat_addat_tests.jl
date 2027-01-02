@@ -117,11 +117,19 @@ end
         "addat!" => integ -> addat!(integ, 7:8),
         "resize!" => integ -> (resize!(integ, 8); integ.u[7:8] .= 0.0),
     )
-    prob = ODEProblem(decay_prefix!, collect(1.0:6.0), (0.0, 1.0), collect(1.0:8.0))
+    function decay_then_stiff!(du, u, p, t)
+        decay_prefix!(du, u, p, t)
+        if length(u) == 8
+            du[6] = -1.0e4 * (u[6] - sin(t))
+        end
+        return nothing
+    end
+    prob = ODEProblem(decay_then_stiff!, collect(1.0:6.0), (0.0, 1.0), collect(1.0:8.0))
     cb = DiscreteCallback((u, t, integ) -> t >= 0.3 && length(u) == 6, grow!)
     sol = solve(prob; callback = cb, abstol = 1.0e-8, reltol = 1.0e-8)
     @test sol.retcode == ReturnCode.Success
     @test 4 in sol.alg_choice
+    @test all(==(2), sol.alg_choice[sol.t .< 0.3])
     @test iszero(sol.u[end][7:8])
 end
 

@@ -11,7 +11,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     _ode_interpolant!, _ode_addsteps!, @fold,
     @OnDemandTableauExtract, AutoAlgSwitch,
     DerivativeOrderNotPossibleError,
-    get_fsalfirstlast
+    get_fsalfirstlast, eigen_est_from_stages
 import DiffEqBase: calculate_residuals!, calculate_residuals, initialize!
 import SciMLBase: alg_order, _unwrap_val, @def, full_cache
 using FastBroadcast: @.., Serial
@@ -19,7 +19,6 @@ using MuladdMacro: @muladd
 using RecursiveArrayTools: recursive_unitless_bottom_eltype, recursivecopy,
     recursivefill!, copyat_or_push!
 using TruncatedStacktraces: @truncate_stacktrace
-using LinearAlgebra: norm
 import OrdinaryDiffEqCore
 using Reexport: @reexport
 @reexport using SciMLBase

@@ -1,7 +1,16 @@
 import OrdinaryDiffEqCore
-using OrdinaryDiffEqCore: DEVerbosity
+using OrdinaryDiffEqCore: DEVerbosity, ODE_DEFAULT_NORM, eigen_est_from_stages
 import OrdinaryDiffEqCore.SciMLLogging as SciMLLogging
 using JET, Test
+
+@testset "Stiffness estimate inference" begin
+    g = ones(32)
+    k = 2g
+    z = zeros(32)
+    @test_opt target_modules = (OrdinaryDiffEqCore,) eigen_est_from_stages(
+        k, z, g, z, g, g, 1.0e-6, 1.0e-3, ODE_DEFAULT_NORM, 0.0
+    )
+end
 
 @testset "JET Tests" begin
     @test test_package(

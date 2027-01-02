@@ -103,10 +103,28 @@ for n in (100, 600)
     )
     global sol = solve(prob_ex_rober)
     fsol = solve(prob_ex_rober, AutoTsit5(FBDF(; autodiff = AutoFiniteDiff(), linsolve)))
+    for result in (sol, fsol)
+        @test SciMLBase.successful_retcode(result)
+        @test result.t[end] == last(prob_ex_rober.tspan)
+        @test all(u -> minimum(view(u, 1:3)) >= 0, result.u)
+        @test all(u -> isapprox(sum(view(u, 1:3)), 1; atol = 1.0e-6), result.u)
+        @test all(u -> isapprox(u, 1 + last(prob_ex_rober.tspan)^2 / 2; rtol = 1.0e-3), view(result.u[end], 4:(n + 3)))
+    end
     # test that default has the same performance as AutoTsit5(Rosenbrock23()) (which we expect it to use for this).
     @test sol.stats.naccept == fsol.stats.naccept
     @test sol.stats.nf == fsol.stats.nf
     @test unique(sol.alg_choice) == [1, stiffalg]
+
+    if n == 100
+        autoswitch = AutoTsit5(FBDF(autodiff = AutoFiniteDiff()); maxstiffstep = 2)
+        result = solve(prob_ex_rober, autoswitch; abstol = 1.0e-4, reltol = 1.0e-4, maxiters = 500)
+        @test SciMLBase.successful_retcode(result)
+        @test result.t[end] == 100.0
+        @test 2 in result.alg_choice
+        @test minimum(view(result.u[end], 1:3)) >= 0
+        @test all(u -> isapprox(sum(view(u, 1:3)), 1; atol = 1.0e-6), result.u)
+        @test all(u -> isapprox(u, 5001.0; rtol = 1.0e-3), view(result.u[end], 4:(n + 3)))
+    end
 end
 
 function swaplinear(u, p, t)

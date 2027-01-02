@@ -55,6 +55,305 @@ function constvalue(x)
 end
 
 """
+    eigen_est_from_stages(k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t)
+    eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
+
+Estimate the magnitude of the dominant Jacobian eigenvalue from the derivatives `k` and
+`kprev` evaluated at the stage values `g` and `gprev`. The estimate is the quotient of
+weighted Euclidean norms `‖k - kprev‖ / ‖g - gprev‖` from Hairer & Wanner, Solving
+Ordinary Differential Equations II, Section IV.2, with component `i` weighted by the
+error-control scale `abstol[i] + reltol[i] * max(|uprev[i]|, |u[i]|)`. The weights keep
+components with different magnitudes comparable while avoiding the large quotients caused
+by dividing componentwise by a comparatively small stage difference.
+
+The estimate also considers weighted quotients restricted to components with resolved stage
+changes and nonzero derivative differences. It considers the relative-tolerance dominated
+group and also the absolute-tolerance dominated group when that group contributes less than
+half of the squared stage displacement. This recovers a fast mode when larger weighted
+displacements dominate the full quotient.
+
+The integrator form also checks resolved absolute-tolerance dominated component ratios when
+the current and preceding estimates indicate a time scale comparable to the step size. It
+caps those ratios at three times the smaller estimate to limit isolated votes.
+
+`abstol` and `reltol` may be scalars, arrays indexed like the state, or values that
+broadcast against it, such as a tuple for a vector state or one tolerance per row
+of a matrix state. The weights use the scalar `internalnorm` of each component,
+matching `calculate_residuals`.
+"""
+function eigen_est_from_stages(
+        k::Number, kprev::Number, g::Number, gprev::Number,
+        uprev::Number, u::Number, abstol::Number, reltol::Number, internalnorm, t
+    )
+    dk, dg, _ = _eigen_est_component(k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t)
+    return internalnorm(abs(dk) / abs(dg), t)
+end
+
+function eigen_est_from_stages(
+        k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
+    )
+    if k isa AbstractArray && isempty(k)
+        return zero(internalnorm(inv(oneunit(t)), t))
+    end
+    estimate = if _eigen_est_indexed(k, kprev, g, gprev, uprev, u, abstol, reltol)
+        _eigen_est_loop(k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t)
+    else
+        components = _eigen_est_component.(
+            k, kprev, g, gprev, uprev, u, abstol, reltol, Ref(internalnorm), Ref(t)
+        )
+        _eigen_est_broadcast(components)
+    end
+    return internalnorm(estimate, t)
+end
+
+function eigen_est_from_stages(k, kprev, g, gprev, uprev, u, integrator)
+    (; abstol, reltol, internalnorm) = integrator.opts
+    t = integrator.t
+    estimate = eigen_est_from_stages(
+        k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t
+    )
+    alg = integrator.alg
+    if !(k isa Number) && alg isa CompositeAlgorithm && alg.choice_function isa AutoSwitchCache
+        limit = 3 * min(estimate, oftype(estimate, abs(integrator.eigen_est)))
+        if limit > estimate && abs(limit * integrator.dt) >= 1
+            return _eigen_est_absolute_guard(
+                k, kprev, g, gprev, uprev, u, abstol, reltol, internalnorm, t, estimate, limit
+            )
+        end
+    end
+    return estimate
+end
+
+@inline function _eigen_est_absolute_ratio(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t, estimate)
+    dk, dg, _, resolved, relative = _eigen_est_differences(
+        k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t
+    )
+    return resolved && !relative && _eigen_est_resolved(k, kprev, dk) ?
+        internalnorm(abs(dk) / abs(dg), t) : estimate
+end
+
+function _eigen_est_absolute_guard(
+        k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t, estimate, limit
+    )
+    if _eigen_est_indexed(k, kprev, g, gprev, u0, u1, abstol, reltol)
+        result = estimate
+        @inbounds for i in eachindex(k, kprev, g, gprev, u0, u1)
+            ratio = _eigen_est_absolute_ratio(
+                k[i], kprev[i], g[i], gprev[i], u0[i], u1[i],
+                _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), internalnorm, t, estimate
+            )
+            ratio >= limit && return limit
+            result = max(result, ratio)
+        end
+        return result
+    end
+    ratios = _eigen_est_absolute_ratio.(
+        k, kprev, g, gprev, u0, u1, abstol, reltol, Ref(internalnorm), Ref(t), Ref(estimate)
+    )
+    return clamp(maximum(ratios), estimate, limit)
+end
+
+@inline _eigen_est_wide(x) = x
+@inline _eigen_est_wide(x::Float16) = Float32(x)
+@inline _eigen_est_wide(x::Complex{Float16}) = Complex{Float32}(x)
+
+@inline _eigen_est_resolved(g, gprev, dg) = !iszero(dg)
+@inline function _eigen_est_resolved(g::T, gprev::T, dg) where {T <: Union{Float32, Float64}}
+    magnitude = max(abs(g), abs(gprev))
+    return abs(dg) > max(eps(T) * magnitude, nextfloat(zero(T)))
+end
+
+@inline function _eigen_est_resolved(
+        g::Union{AbstractFloat, Complex{<:AbstractFloat}},
+        gprev::Union{AbstractFloat, Complex{<:AbstractFloat}}, dg
+    )
+    return abs(dg) > eps(max(abs(g), abs(gprev)))
+end
+
+@inline function _eigen_est_differences(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+    dk = _eigen_est_wide(k) - _eigen_est_wide(kprev)
+    dg = _eigen_est_wide(g) - _eigen_est_wide(gprev)
+    a = _eigen_est_wide(abstol)
+    r = _eigen_est_wide(reltol) * max(internalnorm(_eigen_est_wide(u0), t), internalnorm(_eigen_est_wide(u1), t))
+    resolved = !iszero(dk) && _eigen_est_resolved(g, gprev, dg)
+    return dk, dg, a + r, resolved, r >= a
+end
+
+@inline function _eigen_est_component(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+    dk, dg, scale, resolved, relative = _eigen_est_differences(
+        k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t
+    )
+    return dk / scale, dg / scale, resolved, relative
+end
+
+# Scaled sum of squares (LAPACK `lassq`): `(scale, ssq)` represents the running
+# sum as `scale^2 * ssq` without forming the square of the scale.
+@inline function _eigen_est_lassq(scale, ssq, x)
+    ax = abs(x)
+    if iszero(ax)
+        return scale, ssq
+    elseif iszero(scale)
+        return ax, ssq
+    elseif scale < ax
+        return ax, one(ssq) + ssq * abs2(scale / ax)
+    end
+    return scale, ssq + abs2(ax / scale)
+end
+
+@inline _eigen_tol_at(a::Number, i) = a
+@inline _eigen_tol_at(a::AbstractArray, i) = a[i]
+
+@inline _eigen_tol_indexed(a, x) = false
+@inline _eigen_tol_indexed(a::Number, x) = true
+@inline function _eigen_tol_indexed(a::AbstractArray, x)
+    return ArrayInterface.fast_scalar_indexing(a) && axes(a) == axes(x)
+end
+
+@inline function _eigen_est_indexed(k, kprev, g, gprev, u0, u1, abstol, reltol)
+    return k isa AbstractArray && g isa AbstractArray &&
+        ArrayInterface.fast_scalar_indexing(k) &&
+        ArrayInterface.fast_scalar_indexing(kprev) &&
+        ArrayInterface.fast_scalar_indexing(g) &&
+        ArrayInterface.fast_scalar_indexing(gprev) &&
+        ArrayInterface.fast_scalar_indexing(u0) &&
+        ArrayInterface.fast_scalar_indexing(u1) &&
+        _eigen_tol_indexed(abstol, g) &&
+        _eigen_tol_indexed(reltol, g)
+end
+
+@inline function _eigen_est_norm_ratio(kparts, gparts)
+    return (kparts[1] / gparts[1]) * sqrt(kparts[2] / gparts[2])
+end
+
+@inline function _eigen_est_proportional(k, kprev, g, gprev, i, slope)
+    dk = abs(k[i] - kprev[i])
+    dg = abs(g[i] - gprev[i])
+    return isfinite(dk) & (dk == slope * dg)
+end
+
+@inline function _eigen_est_loop(
+        k::Array{T}, kprev::Array{T}, g::Array{T}, gprev::Array{T},
+        u0::Array{T}, u1::Array{T}, abstol::T, reltol::T, internalnorm::typeof(ODE_DEFAULT_NORM), t
+    ) where {T <: Union{Float32, Float64}}
+    idxs = eachindex(k, kprev, g, gprev, u0, u1)
+    if length(idxs) >= 16 && zero(T) < abstol <= one(T) && zero(T) <= reltol < one(T)
+        i = first(idxs)
+        dk, dg, scale, _, _ = _eigen_est_differences(
+            k[i], kprev[i], g[i], gprev[i], u0[i], u1[i], abstol, reltol, internalnorm, t
+        )
+        slope = abs(dk / dg)
+        if isfinite(slope) && min(abs(dk / scale), abs(dg / scale)) >= sqrt(floatmin(T)) &&
+                _eigen_est_proportional(k, kprev, g, gprev, last(idxs), slope)
+            # A common slope is the quotient for every positive choice of weights.
+            proportional = true
+            @inbounds @simd for j in idxs
+                proportional &= _eigen_est_proportional(k, kprev, g, gprev, j, slope) &
+                    isfinite(u0[j]) & isfinite(u1[j])
+            end
+            proportional && return slope
+        end
+    end
+    kfull = gfull = krel = grel = kabs = gabs = zero(T)
+    has_relative = has_absolute = false
+    @inbounds @simd for i in idxs
+        dk, dg, scale, resolved, relative = _eigen_est_differences(
+            k[i], kprev[i], g[i], gprev[i], u0[i], u1[i], abstol, reltol, internalnorm, t
+        )
+        weight = inv(scale)
+        k2, g2 = abs2(dk * weight), abs2(dg * weight)
+        kfull += k2
+        gfull += g2
+        use_relative = resolved & relative
+        use_absolute = resolved & !relative
+        krel += ifelse(use_relative, k2, zero(T))
+        grel += ifelse(use_relative, g2, zero(T))
+        kabs += ifelse(use_absolute, k2, zero(T))
+        gabs += ifelse(use_absolute, g2, zero(T))
+        has_relative |= use_relative
+        has_absolute |= use_absolute
+    end
+    # This floor bounds the relative error from rounding subnormal squares
+    # by one unit of roundoff.
+    floor = floatmin(T) * length(k)
+    if !(isfinite(kfull) && isfinite(gfull)) ||
+            (kfull < floor && !(iszero(kfull) && k == kprev)) ||
+            (gfull < floor && !(iszero(gfull) && g == gprev)) ||
+            (has_relative && min(krel, grel) < floor) ||
+            (has_absolute && min(kabs, gabs) < floor)
+        return _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+    end
+    full = sqrt(kfull) / sqrt(gfull)
+    rel = iszero(grel) ? full : max(full, sqrt(krel) / sqrt(grel))
+    return zero(T) < gabs < gfull / 2 ? max(rel, sqrt(kabs) / sqrt(gabs)) : rel
+end
+
+_eigen_est_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t) =
+    _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+
+function _eigen_est_scaled_loop(k, kprev, g, gprev, u0, u1, abstol, reltol, internalnorm, t)
+    idxs = eachindex(k, kprev, g, gprev, u0, u1)
+    i0 = first(idxs)
+    dk, dg, resolved, relative = _eigen_est_component(
+        k[i0], kprev[i0], g[i0], gprev[i0], u0[i0], u1[i0],
+        _eigen_tol_at(abstol, i0), _eigen_tol_at(reltol, i0), internalnorm, t
+    )
+    kparts, gparts = (abs(dk), one(abs(dk))), (abs(dg), one(abs(dg)))
+    kzero, gzero = (zero(kparts[1]), kparts[2]), (zero(gparts[1]), gparts[2])
+    krel, grel = resolved && relative ? (kparts, gparts) : (kzero, gzero)
+    kabs, gabs = resolved && !relative ? (kparts, gparts) : (kzero, gzero)
+    @inbounds for i in Iterators.drop(idxs, 1)
+        dk, dg, resolved, relative = _eigen_est_component(
+            k[i], kprev[i], g[i], gprev[i], u0[i], u1[i],
+            _eigen_tol_at(abstol, i), _eigen_tol_at(reltol, i), internalnorm, t
+        )
+        kparts = _eigen_est_lassq(kparts..., dk)
+        gparts = _eigen_est_lassq(gparts..., dg)
+        if resolved
+            if relative
+                krel = _eigen_est_lassq(krel..., dk)
+                grel = _eigen_est_lassq(grel..., dg)
+            else
+                kabs = _eigen_est_lassq(kabs..., dk)
+                gabs = _eigen_est_lassq(gabs..., dg)
+            end
+        end
+    end
+    full = _eigen_est_norm_ratio(kparts, gparts)
+    rel = iszero(grel[1]) ? full : max(full, _eigen_est_norm_ratio(krel, grel))
+    return _eigen_est_small_group(gabs, gparts) ? max(rel, _eigen_est_norm_ratio(kabs, gabs)) : rel
+end
+
+@inline _eigen_est_small_group(group, full) =
+    !iszero(group[1]) && _eigen_est_norm_ratio(group, full) < inv(sqrt(2))
+
+function _eigen_est_norm_parts_broadcast(getdiff, components)
+    scale = mapreduce(component -> abs(getdiff(component)), max, components)
+    iszero(scale) && return scale, one(scale)
+    return scale, mapreduce(component -> abs2(getdiff(component) / scale), +, components)
+end
+
+function _eigen_est_group_broadcast(components, relative, estimate, gfull)
+    gparts = _eigen_est_norm_parts_broadcast(
+        component -> component[3] && component[4] == relative ? component[2] : zero(component[2]), components
+    )
+    if iszero(gparts[1]) || (!relative && !_eigen_est_small_group(gparts, gfull))
+        return estimate
+    end
+    kparts = _eigen_est_norm_parts_broadcast(
+        component -> component[3] && component[4] == relative ? component[1] : zero(component[1]), components
+    )
+    return max(estimate, _eigen_est_norm_ratio(kparts, gparts))
+end
+
+function _eigen_est_broadcast(components)
+    kparts = _eigen_est_norm_parts_broadcast(first, components)
+    gparts = _eigen_est_norm_parts_broadcast(component -> component[2], components)
+    full = _eigen_est_norm_ratio(kparts, gparts)
+    rel = _eigen_est_group_broadcast(components, true, full, gparts)
+    return _eigen_est_group_broadcast(components, false, rel, gparts)
+end
+
+"""
     diffdir(integrator) -> Int
 
 Return the finite-difference direction (`+1` or `-1`) to use for time
