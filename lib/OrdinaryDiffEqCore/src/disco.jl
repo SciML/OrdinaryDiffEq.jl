@@ -29,6 +29,29 @@ _discontinuity_detection_enabled(cache::CompositeControllerCache) =
 # Only isbits values leave the solve, so a `Union` of problem types does not box the solution.
 _disco_solve(prob) = (sol = solve(prob); (sol[], sol.retcode))
 
+# A composite cache completes the stages and interpolates with the member that took the
+# step, as `ode_addsteps!` and `ode_interpolant` do for the integrator.
+_with_step_cache(f::F, cache, args...) where {F} = f(cache, args...)
+function _with_step_cache(f::F, cache::CompositeCache, args...) where {F}
+    return _eval_index(f, cache.caches, cache.current, args...)
+end
+function _with_step_cache(f::F, cache::DefaultCache, args::Vararg{Any, N}) where {F, N}
+    current = cache.current
+    current == 1 && return f(cache.cache1, args...)
+    current == 2 && return f(cache.cache2, args...)
+    current == 3 && return f(cache.cache3, args...)
+    current == 4 && return f(cache.cache4, args...)
+    current == 5 && return f(cache.cache5, args...)
+    current == 6 && return f(cache.cache6, args...)
+    return error("DefaultCache invalid alg_choice. File an issue.")
+end
+
+_disco_addsteps!(z) = _with_step_cache(_disco_addsteps!, z.cache, z)
+# Forced: an eager method reserves its extra stages but fills them only on acceptance.
+function _disco_addsteps!(cache, z)
+    return _ode_addsteps!(z.k, z.tprev, z.uprev, z.u, z.dt, z.f, z.p, cache, false, true, true)
+end
+
 function find_discontinuity(integrator)
     cb = integrator.opts.callback
     dt = integrator.dt
@@ -59,10 +82,7 @@ function find_discontinuity(integrator)
                 if (disco_zero.out_low[j] * disco_zero.out_high[j] < zero(disco_zero.out_low[j]))
                     if (!addsteps_called)
                         addsteps_called = true
-                        _ode_addsteps!(
-                            disco_zero.k, disco_zero.tprev, disco_zero.uprev, disco_zero.u,
-                            disco_zero.dt, disco_zero.f, disco_zero.p, disco_zero.cache, false, true, false
-                        )
+                        _disco_addsteps!(disco_zero)
                     end
                     _set_disco_index!(disco_zero, j)
                     disco_prob.tspan[2] = breakpointθ
@@ -80,10 +100,7 @@ function find_discontinuity(integrator)
             if (disco_zero.out_low[1] * disco_zero.out_high[1] < zero(disco_zero.out_low[1]))
                 if (!addsteps_called)
                     addsteps_called = true
-                    _ode_addsteps!(
-                        disco_zero.k, disco_zero.tprev, disco_zero.uprev, disco_zero.u,
-                        disco_zero.dt, disco_zero.f, disco_zero.p, disco_zero.cache, false, true, false
-                    )
+                    _disco_addsteps!(disco_zero)
                 end
                 disco_prob.tspan[2] = breakpointθ
                 tmp, retcode = _disco_solve(disco_prob)
@@ -96,5 +113,7 @@ function find_discontinuity(integrator)
         end
         idx += 1
     end
+    # The stages the scan added belong to the rejected step; the retry recomputes them.
+    addsteps_called && resize!(integrator.k, integrator.kshortsize)
     return breakpointθ
 end
