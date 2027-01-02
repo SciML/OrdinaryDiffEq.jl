@@ -5,6 +5,10 @@ using OrdinaryDiffEqAdamsBashforthMoulton, OrdinaryDiffEqExplicitRK, OrdinaryDif
 using OrdinaryDiffEqFIRK
 using OrdinaryDiffEqLowOrderRK
 using OrdinaryDiffEqBDF: QNDF, FBDF
+using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+using OrdinaryDiffEqSDIRK: TRBDF2
+using LinearSolve: KrylovJL_GMRES
+using NonlinearSolve: NewtonRaphson
 import OrdinaryDiffEqExplicitTableaus
 using OrdinaryDiffEqCore: CompositeAlgorithm
 
@@ -190,4 +194,22 @@ end
         @test sol.u[end] == solve(prob, ref).u[end]
         @test sol.u[end][1] ≈ exact rtol = 1.0e-5
     end
+end
+
+@testset "Krylov NonlinearSolveAlg member of a CompositeAlgorithm, $order" for order in (:first, :last)
+    calls = Ref(0)
+    decay!(du, u, p, t) = (calls[] += 1; du .= .-u; nothing)
+    implicit = TRBDF2(
+        linsolve = KrylovJL_GMRES(), nlsolve = NonlinearSolveAlg(NewtonRaphson())
+    )
+    alg = if order === :first
+        CompositeAlgorithm((implicit, Tsit5()), integrator -> integrator.t < 0.5 ? 1 : 2)
+    else
+        CompositeAlgorithm((Tsit5(), implicit), integrator -> integrator.t < 0.5 ? 2 : 1)
+    end
+    prob = ODEProblem(decay!, ones(3), (0.0, 1.0))
+    sol = solve(prob, alg; tstops = [0.5], reltol = 1.0e-5, abstol = 1.0e-8)
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u[end] ≈ fill(exp(-1), 3) rtol = 1.0e-3
+    @test sol.stats.nf ≈ calls[] rtol = 0.05
 end

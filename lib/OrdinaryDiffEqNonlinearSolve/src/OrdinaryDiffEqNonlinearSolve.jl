@@ -43,8 +43,9 @@ import ForwardDiff: ForwardDiff
 using ForwardDiff: Dual
 import OrdinaryDiffEqCore
 
-import SciMLOperators: islinear, AbstractSciMLOperator, MatrixOperator,
-    mark_jacobian_updated!
+import SciMLOperators: islinear, isconstant, isconvertible, AbstractSciMLOperator, ScalarOperator,
+    IdentityOperator,
+    MatrixOperator, concretize, mark_jacobian_updated!
 import OrdinaryDiffEqCore: nlsolve_f, set_new_W!, set_W_γdt!
 
 import OrdinaryDiffEqCore: default_nlsolve
@@ -58,7 +59,7 @@ using OrdinaryDiffEqCore: resize_nlsolver!, _initialize_dae!,
     Convergence,
     Divergence, NLStatus,
     MethodType, error_constant,
-    resize_J_W!, alg_autodiff,
+    resize_J_W!, alg_autodiff, unwrap_alg,
     find_algebraic_vars_eqs
 
 import OrdinaryDiffEqCore: _initialize_dae!,
@@ -69,7 +70,7 @@ import OrdinaryDiffEqCore: _initialize_dae!,
 import OrdinaryDiffEqDifferentiation
 import OrdinaryDiffEqDifferentiation: update_W!, is_always_new, build_uf, build_J_W,
     WOperator, StaticWOperator, wrapprecs, default_krylov_warm_start,
-    build_jac_config, dolinsolve, set_linear_reltol!,
+    build_jac_config, dolinsolve, drain_jvp_count!, jvp_counter, set_linear_reltol!,
     resize_jac_config!, jacobian2W!, jacobian!, calc_J
 
 import SparseArrays: SparseMatrixCSC, findnz, sparse
