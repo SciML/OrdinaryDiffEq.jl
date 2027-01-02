@@ -79,14 +79,28 @@ function _classify_ode_addsteps(integrator, cache, p)
         _GENERIC_ODE_ADDSTEPS_METHOD
 end
 
+function _reset_addsteps_cache!(integrator::DDEIntegrator)
+    integrator.addsteps_cache_key = Tuple{}
+    integrator.addsteps_generic = false
+    empty!(integrator.addsteps_memo)
+    return nothing
+end
+
 @inline function _uses_generic_ode_addsteps(integrator::DDEIntegrator, cache, p)
     cache_key = _addsteps_cache_key(integrator, cache, p)
     if integrator.addsteps_cache_key === cache_key
         return integrator.addsteps_generic
     end
+    cached = get(integrator.addsteps_memo, cache_key, nothing)
+    if cached !== nothing
+        integrator.addsteps_cache_key = cache_key
+        integrator.addsteps_generic = cached
+        return cached
+    end
     result = _classify_ode_addsteps(integrator, cache, p)
     integrator.addsteps_cache_key = cache_key
     integrator.addsteps_generic = result
+    integrator.addsteps_memo[cache_key] = result
     return result
 end
 

@@ -170,6 +170,7 @@ const ADDSTEPS_COLD_CALLS = Bool[]
     )
     alg = MethodOfSteps(SDIRK2(nlsolve = NLNewton(fast_convergence_cutoff = 0)))
     integrator = init(prob_warm, alg; dt = 0.1, adaptive = false)
+    @test DelayDiffEq._force_calc_end(integrator, integrator.cache) == false
     cache_type = typeof(integrator.cache)
     solve(prob_warm, alg; dt = 0.1, adaptive = false)
 
@@ -201,4 +202,7 @@ const ADDSTEPS_COLD_CALLS = Bool[]
     @test all(ADDSTEPS_WARM_CALLS)
     @test !isempty(ADDSTEPS_COLD_CALLS)
     @test all(ADDSTEPS_COLD_CALLS)
+
+    reinit!(integrator)
+    @test DelayDiffEq._force_calc_end(integrator, integrator.cache) == true
 end

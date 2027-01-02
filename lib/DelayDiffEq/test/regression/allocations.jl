@@ -1,5 +1,7 @@
 using DelayDiffEq
+using OrdinaryDiffEqCore: CompositeAlgorithm
 using OrdinaryDiffEqLowOrderRK
+using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqTsit5
 using Test
 
@@ -274,5 +276,37 @@ using Test
         track_fn!(ic)
         ic = deepcopy(integ)
         @test (@allocated track_fn!(ic)) == 0
+    end
+
+    @testset "Alternating composite addsteps classification allocations" begin
+        rhs_alt(u, h, p, t) = -h(p, t - 0.1)
+        history_alt(p, t) = 1.0
+        prob_alt = DDEProblem(rhs_alt, 1.0, history_alt, (0.0, 0.5); constant_lags = [0.1])
+        alg_alt = MethodOfSteps(
+            CompositeAlgorithm(
+                (SDIRK2(), Tsit5()),
+                integrator -> isodd(integrator.iter) ? 1 : 2
+            )
+        )
+        integ = init(prob_alt, alg_alt; dt = 0.1, adaptive = false)
+        c1 = DelayDiffEq.get_current_cache(integ.cache, 1)
+        c2 = DelayDiffEq.get_current_cache(integ.cache, 2)
+
+        @test DelayDiffEq._force_calc_end(integ, c1) == false
+        @test DelayDiffEq._force_calc_end(integ, c2) == true
+        @test DelayDiffEq._force_calc_end(integ, c1) == false
+
+        function alternating_force_calc_end(integ, c1, c2, n)
+            acc = false
+            for i in 1:n
+                c = isodd(i) ? c1 : c2
+                acc ⊻= DelayDiffEq._force_calc_end(integ, c)
+            end
+            return acc
+        end
+
+        alternating_force_calc_end(integ, c1, c2, 10)
+        allocs = @allocated alternating_force_calc_end(integ, c1, c2, 1000)
+        @test allocs < 1_000
     end
 end
