@@ -526,23 +526,36 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
-"""
-    zero_update_stage_unsolved(nlsolver, integrator, resid) -> Bool
+matrix_norm_convertible(x::Union{AbstractMatrix, UniformScaling, Factorization, Number}) = true
+matrix_norm_convertible(x::AbstractSciMLOperator) = isconvertible(x)
+matrix_norm_convertible(x) = false
 
-Whether an exactly zero in-place Newton update leaves the stage equation unsolved.
-
-`resid` is the stage residual at the iterate the update was computed from. An exactly
-zero update makes that iterate itself the candidate, so this already-computed residual
-is the candidate residual: the check needs neither another right-hand-side evaluation
-nor another product with `W`. `residual_to_z_scale` carries the residual into the units
-of the stage unknown under the same ODE, mass-matrix, coefficient-multistep, and DAE
-scaling used to form the Newton system, and the integrator's error-weighted norm then
-measures it as a stage correction. The comparison uses the nonlinear solver's own `κ`,
-not an absolute residual threshold or a fixed contraction factor.
 """
-function zero_update_stage_unsolved(
-        nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
-    )
+    zero_update_W_norm(W)
+
+One-norm of a concrete Newton matrix, or `nothing` when `W` is matrix-free or
+otherwise has no cheap concrete representation.
+"""
+zero_update_W_norm(W::AbstractMatrix) = opnorm(W, 1)
+zero_update_W_norm(W::Number) = abs(W)
+zero_update_W_norm(W::UniformScaling) = abs(W.λ)
+zero_update_W_norm(::StaticWOperator) = nothing
+function zero_update_W_norm(W::WOperator)
+    matrix_norm_convertible(W.mass_matrix) && matrix_norm_convertible(W.J) ||
+        return nothing
+    Wmat = convert(AbstractMatrix, W)
+    Wmat isa AbstractMatrix || return nothing
+    return opnorm(Wmat, 1)
+end
+function zero_update_W_norm(W::AbstractSciMLOperator)
+    isconvertible(W) || return nothing
+    Wmat = convert(AbstractMatrix, W)
+    Wmat isa AbstractMatrix || return nothing
+    return opnorm(Wmat, 1)
+end
+zero_update_W_norm(W) = nothing
+
+function zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
     (; uprev, t, opts) = integrator
     (; cache, κ) = nlsolver
     (; atmp, ustep) = cache
@@ -553,6 +566,40 @@ function zero_update_stage_unsolved(
     )
     resid_norm = opts.internalnorm(atmp, t)
     return !(resid_norm <= κ)
+end
+
+"""
+    zero_update_stage_unsolved(nlsolver, integrator, resid) -> Bool
+
+Whether an exactly zero in-place Newton update leaves the stage equation unsolved.
+
+`resid` is the stage residual at the iterate the update was computed from. An exactly
+zero update makes that iterate itself the candidate, so this already-computed residual
+is the candidate residual: the check needs neither another right-hand-side evaluation
+nor another product with `W`. For a concrete Newton matrix the scaling contract is the
+linearized stage equation itself: a state correction `e` satisfies `W * e = resid`, so
+`norm(resid, 1) <= norm(W, 1) * norm(e, 1)` is necessary. Taking the one-norm of the
+error-weighted tolerance vector times the nonlinear solver's `κ` for `e` makes the test
+dimensionless under rescaling the stage equations. Because `W` is the Jacobian of the
+same residual, that contract applies uniformly to ODE, mass-matrix, coefficient-
+multistep, and DAE stages. A singular `W` gives no tolerance-sized correction for any
+nonzero residual.
+
+When a matrix-free `W` has no concrete norm, fall back to the stage time scaling already
+used by `residual_to_z_scale`; iterative matrix-free linear solvers normally test their
+own residual before reporting success, so the direct least-squares zero correction this
+guard targets is the concrete-`W` case.
+"""
+function zero_update_stage_unsolved(
+        nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
+    )
+    (; cache, κ) = nlsolver
+    Wnorm = zero_update_W_norm(cache.W)
+    Wnorm === nothing &&
+        return zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
+    resid_norm = sum(abs, resid)
+    ztol_norm = sum(weight -> abs(inv(weight)), cache.weight)
+    return !(resid_norm <= κ * Wnorm * ztol_norm)
 end
 
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
