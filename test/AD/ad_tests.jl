@@ -6,6 +6,7 @@ using OrdinaryDiffEqSDIRK, OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqFIRK, Ordinar
 using OrdinaryDiffEqLinear: LinearExponential
 using SciMLOperators: MatrixOperator
 using RecursiveArrayTools: ArrayPartition
+using ComponentArrays: ComponentArray, ComponentVector, Axis, PartitionedAxis, ViewAxis
 import DifferentiationInterface as DI
 using Mooncake  # Load Mooncake after DI to ensure extension is loaded
 
@@ -488,6 +489,26 @@ end
     sol = solve(prob, Tsit5(); internalnorm = maxnorm, abstol = 1.0e-9, reltol = 1.0e-9)
     @test ForwardDiff.value.(LVTag, sol.u[end]) ≈ [1.0, 3.0] .* exp(-1) rtol = 1.0e-8
     @test ForwardDiff.partials.(LVTag, sol.u[end], 1) ≈ [2.0, 4.0] .* exp(-1) rtol = 1.0e-8
+end
+
+# Names can refer to elements in any order. Exact solution: `u0 * exp(-t)`
+@testset "Dual solve with a user norm of a named component: $name" for (name, axis, component, i) in (
+        ("contiguous", ViewAxis(1:4, Axis(b = 4)), p -> p.b, 4),
+        ("strided", ViewAxis(1:2:7, Axis(b = 4)), p -> p.b, 7),
+        ("reversed", ViewAxis(4:-1:1, Axis(b = 4)), p -> p.b, 1),
+        ("permuted", ViewAxis(SVector(1, 3, 2, 4), Axis(b = 2)), p -> p.b, 3),
+        ("strided array", ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2))), p -> p[2].b, 5),
+        ("permuted array", ViewAxis(SVector(1, 3, 2, 4), PartitionedAxis(2, Axis(b = 1, c = 2))), p -> p[2].b, 2),
+    )
+    named_norm(u::ComponentVector, t) = norm(component(u.p))
+    named_norm(u, t) = norm(u)
+    u0 = ComponentArray([ForwardDiff.Dual{LVTag}(float(j), 2.0 * j) for j in 1:8], Axis(p = axis))
+    prob = ODEProblem((u, p, t) -> -u, u0, (0.0, 1.0))
+    sol = solve(prob, Tsit5(); internalnorm = named_norm, abstol = 1.0e-10, reltol = 1.0e-10)
+    @test SciMLBase.successful_retcode(sol)
+    u = component(sol.u[end].p)
+    @test ForwardDiff.value(LVTag, u) ≈ i * exp(-1) rtol = 1.0e-8
+    @test ForwardDiff.partials(LVTag, u, 1) ≈ 2 * i * exp(-1) rtol = 1.0e-8
 end
 
 # Complex dual static arrays with dual time (from a continuous callback)

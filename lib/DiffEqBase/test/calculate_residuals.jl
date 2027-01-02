@@ -387,21 +387,26 @@ end
                 "strided arrays of components", Axis(p = ViewAxis(1:2:7, PartitionedAxis(2, Axis(b = 1, c = 2)))),
                 (x -> x.p[1].b => 1:1, x -> x.p[1].c => 3:3, x -> x.p[2].b => 5:5, x -> x.p[2].c => 7:7),
             ),
+            (
+                "permuted arrays of components",
+                Axis(p = ViewAxis(SVector(1, 3, 2, 4), PartitionedAxis(2, Axis(b = 1, c = 2)))),
+                (x -> x.p[1].b => 1:1, x -> x.p[1].c => 3:3, x -> x.p[2].b => 2:2, x -> x.p[2].c => 4:4),
+            ),
+            (
+                "empty array of components",
+                Axis(p = ViewAxis(1:0, PartitionedAxis(2, Axis(b = 1, c = 2))), q = 1:3),
+                (x -> x.p => 1:0, x -> x.q => 1:3),
+            ),
         )
         elements = collect(1:8) .* d
         x = ComponentArray(elements, axis)
-        flat = StepControlNorm((x, t) -> x)(x, 0.5)
+        flat = @inferred StepControlNorm((x, t) -> x)(x, 0.5)
         @test getdata(flat) == components(elements)
         for field in fields
             value, indices = field(flat)
             @test value == components(elements[indices])
         end
     end
-    x = ComponentArray(
-        collect(1:8) .* d, Axis(p = ViewAxis(SVector(1, 3, 2, 4), PartitionedAxis(2, Axis(b = 1, c = 2))))
-    )
-    @test_throws ArgumentError StepControlNorm((x, t) -> x)(x, 0.5)
-
     # the norm is called with plain time
     seen = Ref{Any}()
     StepControlNorm((x, t) -> (seen[] = t; 0.0))(1.0, Dual{Tag1}(Dual{Tag2}(0.5, 1.0), Dual{Tag2}(0.0, 0.0)))

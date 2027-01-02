@@ -3,6 +3,7 @@ module DiffEqBaseComponentArraysExt
 import DiffEqBase
 using ComponentArrays: ComponentArray, ComponentVector, Axis, PartitionedAxis, ViewAxis,
     getaxes, getdata
+using StaticArraysCore: SVector
 
 DiffEqBase._without_names(x::ComponentArray) = getdata(x)
 
@@ -15,7 +16,11 @@ function DiffEqBase._with_names(
 end
 
 # The names and indices are part of the type of the axis, so the scaled axis is a constant.
-@generated _scale_axis(::A, ::Val{N}) where {A <: Axis, N} = _scaled_axis(A(), N)
+# A generated function could not use the methods of indices that are defined later, e.g. of an
+# `SVector` if StaticArrays is loaded after this extension.
+Base.@assume_effects :foldable function _scale_axis(axis::Axis, ::Val{N}) where {N}
+    return _scaled_axis(axis, N)
+end
 
 function _scaled_axis(axis::Axis, n::Int)
     isempty(keys(axis)) && return axis
@@ -40,6 +45,7 @@ function _scale(i::ComponentVector{<:Integer}, n::Int)
 end
 # Arrays of components with the same names
 function _scale(i::AbstractArray, n::Int)
+    isempty(i) && return 1:0
     x = first(i)
     indices = _scale(reduce(vcat, map(getdata, i)), n)
     return ViewAxis(indices, PartitionedAxis(n * length(x), _scaled_axis(only(getaxes(x)), n)))
@@ -47,11 +53,7 @@ end
 
 # The indices are part of the type of the scaled axis, which is not possible for an `Array`
 _constant(i::AbstractArray) = i
-function _constant(i::Array)
-    r = range(i[1]; step = i[2] - i[1], length = length(i))
-    i == r || throw(ArgumentError(lazy"vectors of components with the indices $i are not supported"))
-    return r
-end
+_constant(i::Array) = SVector{length(i), Int}(Tuple(i))
 
 _scale_range(first::Int, last::Int, n::Int) = (n * (first - 1) + 1):(n * last)
 

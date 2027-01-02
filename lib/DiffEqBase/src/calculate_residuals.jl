@@ -53,9 +53,6 @@ carry derivatives that are separate states of the sensitivity system:
     flat vectors of its partitions. The ones of a `ComponentVector` are a `ComponentVector`
     with the same names, and each name refers to a vector of all components of its elements,
     also for numbers and matrices.
-    Names of vectors of components are not supported and throw an `ArgumentError` if the
-    indices of the elements have no constant step, or if there are no elements, which
-    ComponentArrays cannot access.
   - A `ForwardDiff.Dual` time `t` is replaced by its value.
 
 Thus step size control of a solve with `ForwardDiff.Dual` states is identical to step size
