@@ -1,3 +1,4 @@
+using SparseConnectivityTracer: TracerSparsityDetector
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: NewtonRaphson, TrustRegion
@@ -128,4 +129,57 @@ end
     end
     fixed_orders = log2.(fixed_errors[1:(end - 1)] ./ fixed_errors[2:end])
     @test minimum(fixed_orders) > 1.9
+end
+
+@testset "the Jacobians of an nlstep problem are counted" begin
+    calls = Ref(0)
+    function jac!(J, z, p)
+        calls[] += 1
+        u = p.γ₂ * z[1] + p.inner[1]
+        J[1] = -p.γ₁ * p.γ₂ * (3u^2 + 1) - p.γ₃
+        return nothing
+    end
+    nlstep = SciMLBase.ODENLStepData(
+        NonlinearProblem(
+            NonlinearFunction{true}(ode_stage!; jac = jac!), zeros(1),
+            StageParams(1.0, 1.0, 1.0, 0.0, zeros(1), zeros(1))
+        ),
+        1:1, set_γ_c!, set_outer!, set_inner!, (ztmp, sol) -> (ztmp .= sol.u)
+    )
+    integ = init(
+        ODEProblem(ODEFunction(odef!; nlstep_data = nlstep), [1.0], (0.0, 1.0)),
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson())); dt = 0.1, adaptive = false
+    )
+    for _ in 1:3
+        step!(integ)
+        @test integ.stats.njacs == calls[] > 0
+    end
+end
+
+@testset "nlstep_data with sparsity detector keeps inner cache" begin
+    mutable struct _NLStepSparseStage
+        dt::Float64
+        gamma::Float64
+        c::Float64
+        tmp::Vector{Float64}
+    end
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    stage!(r, z, p) = (@. r = -p.dt * (p.tmp + p.gamma * z) - z; nothing)
+    setgamma(pr, q) = ((pr.p.dt, pr.p.gamma, _, pr.p.c) = q; nothing)
+    setinner(pr, tmp) = (pr.p.tmp .= tmp; nothing)
+    sp = NonlinearProblem(
+        NonlinearFunction{true}(stage!; sparsity = TracerSparsityDetector()),
+        zeros(1), _NLStepSparseStage(1.0, 1.0, 0.0, zeros(1))
+    )
+    data = SciMLBase.ODENLStepData(
+        sp, 1:1, setgamma, (pr, tmp) -> nothing, setinner, (z, s) -> (z .= s.u)
+    )
+    prob = ODEProblem(ODEFunction(rhs!; nlstep_data = data), [1.0], (0.0, 0.125))
+    sol = solve(
+        prob,
+        ImplicitEuler(nlsolve = NonlinearSolveAlg(NewtonRaphson(autodiff = AutoForwardDiff())));
+        dt = 0.125, adaptive = false
+    )
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.u[end] ≈ [0.8888888888888888]
 end

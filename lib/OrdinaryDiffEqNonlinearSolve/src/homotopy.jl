@@ -27,8 +27,19 @@ function _init_homotopy_nonlinear_cache(prob, alg, abstol, verbose)
     return init(prob, alg.alg; abstol, alg.reltol, verbose)
 end
 
+function _init_homotopy_nonlinear_cache_tracked(prob, alg, abstol, verbose)
+    return _with_init_traced() do
+        _init_homotopy_nonlinear_cache(prob, alg, abstol, verbose)
+    end
+end
+
 function homotopy_odenlf(ztmp, z, p, λ)
     tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, nf = p
+    if iszero(invγdt)
+        _use_init_placeholder(z) && return copyto!(ztmp, z)
+        _mark_init_traced!()
+        invγdt = oneunit(invγdt)
+    end
     nf[] += 1
     return _compute_homotopy_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, λ, f, z
@@ -37,6 +48,16 @@ end
 
 function homotopy_oopodenlf(z, p, λ)
     tmp, γ, α, tstep, invγdt, method, _p, dt, f, nf = p
+    if iszero(invγdt)
+        if _use_init_placeholder(z)
+            ph = ode_placeholder(
+                tmp, tstep, λ * dt, f.mass_matrix, z, f, _p, _ustep_type(tmp, γ, z)
+            )
+            ph === nothing || return ph
+        end
+        _mark_init_traced!()
+        invγdt = oneunit(invγdt)
+    end
     nf[] += 1
     return _compute_homotopy_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, λ, f, z)[1]
 end
@@ -192,6 +213,6 @@ function Base.resize!(
     )
     nlcache.ustep === nothing || resize!(nlcache.ustep, i)
     nlcache.k === nothing || resize!(nlcache.k, i)
-    nlcache.needs_rebuild = nlcache.continuation_cache !== nothing
+    nlcache.needs_rebuild |= nlcache.continuation_cache !== nothing
     return nothing
 end

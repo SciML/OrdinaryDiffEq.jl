@@ -47,6 +47,59 @@ end
     nothing
 end
 
+# A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
+# `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
+# the residual. Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, so
+# `_update_nlsolvealg_W!` counts the real Jacobian evaluations instead.
+record_stage_stats!(integrator, cache) =
+    _record_stage_stats!(integrator, cache.cache, cache.W === nothing)
+
+_record_stage_stats!(integrator, ::Nothing, ::Bool) = nothing
+_record_stage_stats!(integrator, ::NonlinearSolveNoInitCache, ::Bool) = nothing
+function _record_stage_stats!(integrator, nlcache, count_jacs::Bool)
+    SciMLBase.has_stats(integrator) &&
+        hasproperty(nlcache, :stats) && nlcache.stats !== nothing ||
+        return nothing
+    st = nlcache.stats
+    integrator.stats.nf += st.nf
+    count_jacs && (integrator.stats.njacs += st.njacs)
+    integrator.stats.nsolve += st.nsolve
+    st.nf = 0
+    st.njacs = 0
+    st.nsolve = 0
+    return nothing
+end
+
+# `reinit!` evaluates the residual at the new `u0` and then zeroes the inner cache's
+# counters, so count that evaluation directly here.
+_reinit_stage!(integrator, cache, u0, p) =
+    _reinit_inner_stage!(integrator, cache.cache, u0, p)
+
+function _reinit_inner_stage!(integrator, nlcache, u0, p)
+    SciMLBase.reinit!(nlcache, u0; p)
+    if SciMLBase.has_stats(integrator) && !(nlcache isa NonlinearSolveNoInitCache)
+        integrator.stats.nf += 1
+    end
+    return nothing
+end
+
+_try_reinit_square_dae!(integrator, cache, z, nlp_params) =
+    _try_reinit_square_dae_inner!(integrator, cache.cache, z, nlp_params)
+
+function _try_reinit_square_dae_inner!(integrator, nlcache, z, nlp_params)
+    try
+        SciMLBase.reinit!(nlcache, z; p = nlp_params)
+    catch e
+        e isa Union{DimensionMismatch, BoundsError} && return false
+        rethrow()
+    end
+    applicable(get_fu, nlcache) && length(get_fu(nlcache)) == length(z) || return false
+    if SciMLBase.has_stats(integrator) && !(nlcache isa NonlinearSolveNoInitCache)
+        integrator.stats.nf += 1
+    end
+    return true
+end
+
 function initialize!(
         nlsolver::NLSolver{<:NonlinearSolveAlg, false},
         integrator::SciMLBase.DEIntegrator
@@ -57,19 +110,7 @@ function initialize!(
     cache.tstep = integrator.t + nlsolver.c * dt
 
     (; ustep, tstep, k, invγdt) = cache
-    # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
-    # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
-    # the residual, so neither the copies below nor the `+1` apply: nothing is counted and
-    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
-        # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
-        # inner cache's counters, so that evaluation is never visible in
-        # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += cache.cache.stats.nf + 1
-        if cache.W === nothing
-            integrator.stats.njacs += cache.cache.stats.njacs
-        end
-        integrator.stats.nsolve += cache.cache.stats.nsolve
-    end
+    record_stage_stats!(integrator, cache)
 
     if cache.W !== nothing
         dtgamma = method === DIRK ? γ * dt : γ * dt / α
@@ -98,12 +139,24 @@ function initialize!(
     if f isa DAEFunction
         nlp_params = (tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), f)
     else
-        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, f)
+        nlp_params = (
+            tmp, γ, α, tstep, invγdt, method, p, dt, cache.prob.p[9],
+            get_mass_matrix(f),
+        )
     end
 
     refresh_stage_conditioners!(cache, tmp, γ, method, p)
     z = apply_stage_predictor!!(nlsolver)
-    SciMLBase.reinit!(cache.cache, z, p = nlp_params)
+    if cache.needs_rebuild
+        if cache.cache !== nothing && f isa DAEFunction &&
+                _try_reinit_square_dae!(integrator, cache, z, nlp_params)
+            cache.needs_rebuild = false
+        else
+            rebuild_stage_solver!(cache, integrator, z, nlp_params)
+        end
+    else
+        _reinit_stage!(integrator, cache, z, nlp_params)
+    end
     return nothing
 end
 
@@ -113,6 +166,7 @@ function initialize!(
     )
     (; u, uprev, t, p, dt, opts, f) = integrator
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
+    nlstep_data = get_nlstep_data(f)
 
     cache.invγdt = inv(dt * nlsolver.γ)
     cache.tstep = integrator.t + nlsolver.c * dt
@@ -127,27 +181,8 @@ function initialize!(
 
     (; ustep, atmp, tstep, k, invγdt) = cache
 
-    # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
-    # `stats === nothing`), and its `reinit!` only remakes the problem without evaluating
-    # the residual, so neither the copies below nor the `+1` apply: nothing is counted and
-    # nothing is invented. `njacs`/`nw` for the reused `W` are still recorded by
-    # `_update_nlsolvealg_W!` — that assembly is the integrator's own work.
-    if SciMLBase.has_stats(integrator) && !(cache.cache isa NonlinearSolveNoInitCache)
-        # The `reinit!` below evaluates the residual at the new `z` and *then* zeroes the
-        # inner cache's counters, so that evaluation is never visible in
-        # `cache.cache.stats.nf`. Left uncounted it loses one `f` call per stage.
-        integrator.stats.nf += cache.cache.stats.nf + 1
-        # Under `W` reuse the inner solver's "Jacobian" is `WReuseJac`, which copies the
-        # `W` assembled here rather than evaluating anything, so its `njacs` counts copies
-        # (it tracks `nw`, not Jacobian evaluations). `_update_nlsolvealg_W!` counts the
-        # real ones. Without reuse the inner solver owns the Jacobian and its count stands.
-        if cache.W === nothing
-            integrator.stats.njacs += cache.cache.stats.njacs
-        end
-        integrator.stats.nsolve += cache.cache.stats.nsolve
-    end
+    record_stage_stats!(integrator, cache)
 
-    nlstep_data = get_nlstep_data(f)
     if nlstep_data !== nothing
         atmp .= 0
         if f isa DAEFunction
@@ -187,7 +222,7 @@ function initialize!(
         else
             nlstep_data.nlprob.p
         end
-        SciMLBase.reinit!(cache.cache, nlstep_data.nlprob.u0, p = nlprob_p)
+        _reinit_stage!(integrator, cache, nlstep_data.nlprob.u0, nlprob_p)
     else
         if cache.W !== nothing
             dtgamma = method === DIRK ? γ * dt : γ * dt / α
@@ -231,49 +266,15 @@ function initialize!(
                 get_dae_uprev(integrator, uprev), f,
             )
         else
-            nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f)
+            nlp_params = (
+                tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt,
+                cache.prob.p[11], get_mass_matrix(f),
+            )
         end
         refresh_stage_conditioners!(cache, tmp, γ, method, p)
         z = apply_stage_predictor!!(nlsolver)
         if cache.needs_rebuild || length(get_u(cache.cache)) != length(z)
-            new_prob = if cache.W !== nothing
-                # W-reuse: re-point the inner jacobian at the resized W via the same mapping
-                # used at build time. Only array sizes change, so the jac's concrete type —
-                # and hence `cache.prob`'s concrete type — is preserved and `init` stays
-                # type-stable.
-                new_f = SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...)
-                SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
-            else
-                SciMLBase.remake(cache.prob; u0 = copy(z), p = nlp_params)
-            end
-            cache.prob = new_prob
-            if cache.cache isa NonlinearSolveNoInitCache
-                # A no-init cache is `solve!`-driven, so it must keep terminating on its own
-                # (nonzero, default) tolerances here exactly as on the build path: rebuilding
-                # it with the zeroed tolerances below would leave every complete inner solve
-                # returning `MaxIters`.
-                cache.cache = init(
-                    new_prob, cache.cache.alg;
-                    verbose = integrator.opts.verbose.nonlinear_verbosity,
-                    conditioning_kwargs(cache)...
-                )
-            else
-                # Same tolerances and termination mode as `build_nlsolver`: the integrator owns
-                # convergence, so the inner criterion must stay inert here too (otherwise a resized
-                # cache could terminate on its own again), and the mode is part of the cache's type,
-                # so rebuilding with a different one would not even be assignable.
-                uT = real(eltype(z))
-                cache.cache = init(
-                    new_prob, cache.cache.alg;
-                    verbose = integrator.opts.verbose.nonlinear_verbosity,
-                    abstol = zero(uT), reltol = zero(uT),
-                    termination_condition = _inner_termination(),
-                    conditioning_kwargs(cache)...
-                )
-            end
-            # re-point the estimator linsolve alias at the rebuilt inner cache
-            cache.linsolve = cache.W !== nothing ? get_linear_cache(cache.cache) : nothing
-            cache.needs_rebuild = false
+            rebuild_stage_solver!(cache, integrator, z, nlp_params)
         else
             # A no-init cache's `reinit!` is `remake(prob; u0, p)`: it stores the array it is
             # handed and `get_u` reads it straight back. Handing it `z` itself would alias
@@ -282,9 +283,47 @@ function initialize!(
             # old, smaller `W` — a `SingularException` here, a silently wrong Jacobian at
             # other sizes. A no-init cache gets a copy of its own.
             znew = cache.cache isa NonlinearSolveNoInitCache ? copy(z) : z
-            SciMLBase.reinit!(cache.cache, znew, p = nlp_params)
+            _reinit_stage!(integrator, cache, znew, nlp_params)
         end
     end
+    return nothing
+end
+
+# Build the inner solver of `cache.prob` again, with the settings of `build_nlsolver`.
+function rebuild_stage_solver!(cache, integrator, z, nlp_params)
+    # W-reuse: re-point the inner jacobian at the resized W via the same mapping
+    # used at build time. Only array sizes change, so the jac's concrete type —
+    # and hence `cache.prob`'s concrete type — is preserved and `init` stays
+    # type-stable.
+    new_f = cache.W !== nothing && !(cache.W isa Ref) ?
+        SciMLBase.remake(cache.prob.f; reuse_jac_kwargs(cache.W)...) : missing
+    cache.prob = SciMLBase.remake(cache.prob; f = new_f, u0 = copy(z), p = nlp_params)
+    # `init` corrects its initial guess, and the predictor is corrected already.
+    (; postcondition) = cache
+    postcondition === nothing || (postcondition.active = false)
+    new_cache = init_stage_solver(
+        cache.prob, cache.inner_alg, real(eltype(cache.prob.u0)),
+        integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
+    )
+    # An out-of-place `f` can return a different array type than the state (and placeholder),
+    # while after `resize!` a size-dependent `inner_alg` may select a different cache type
+    # than the concrete field; match the existing `cache.cache.alg` on size change.
+    if new_cache isa fieldtype(typeof(cache), :cache)
+        cache.cache = new_cache
+        # The estimator solves with the linear solver of the inner cache.
+        cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
+    elseif cache.cache !== nothing && length(get_u(cache.cache)) != length(z) &&
+            hasproperty(cache.cache, :alg)
+        cache.cache = init_stage_solver(
+            cache.prob, cache.cache.alg, real(eltype(cache.prob.u0)),
+            integrator.opts.verbose.nonlinear_verbosity, conditioning_kwargs(cache)
+        )
+        cache.linsolve = cache.linsolve === nothing ? nothing : get_linear_cache(cache.cache)
+    else
+        _reinit_stage!(integrator, cache, cache.prob.u0, cache.prob.p)
+    end
+    postcondition === nothing || (postcondition.active = true)
+    cache.needs_rebuild = false
     return nothing
 end
 
@@ -539,69 +578,89 @@ end
 
 ## compute_step!
 
-@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator)
-    (; uprev, t, p, dt, opts) = integrator
-    (; z, tmp, ztmp, γ, α, cache, method) = nlsolver
+function _compute_step_oop!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false},
+        nlcache::NonlinearSolveNoInitCache,
+        integrator
+    )
+    (; uprev, p, dt) = integrator
+    (; z, tmp, γ, α, cache, method) = nlsolver
     (; tstep, invγdt) = cache
-
-    nlcache = nlsolver.cache.cache
-    if nlcache isa NonlinearSolveNoInitCache
-        # A no-init cache can only run a complete inner solve.
-        if integrator.f isa DAEFunction
-            nlp_params = (
-                tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
-            )
-        else
-            nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, integrator.f)
-        end
-        innersol = solve(
-            NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
-            conditioning_kwargs(cache)...
+    # A no-init cache can only run a complete inner solve.
+    if integrator.f isa DAEFunction
+        nlp_params = (
+            tmp, α, tstep, invγdt, p, get_dae_uprev(integrator, uprev), integrator.f,
         )
-        if !SciMLBase.successful_retcode(innersol.retcode)
-            innersol.retcode === ReturnCode.Singular &&
-                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-            return convert(eltype(z), Inf)
-        end
-        active_u = innersol.u
-        cache.stalled = false
     else
-        recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
-        if inner_solve_failed(nlcache)
-            nlcache.retcode === ReturnCode.Singular &&
-                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-            return convert(eltype(z), Inf)
-        end
-        sync_inner_residual!(nlcache)
-        cache.fnorm_prev = maxabs(get_fu(nlcache))
-        γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-        set_inner_linear_reltol!(nlcache, integrator)
-        step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
-        # `step!` can *land* in a terminal state as well as start in one. Checking only on
-        # entry defers a failed step to the next call, which never comes: the iterate it
-        # leaves behind is unmoved, so the outer displacement test accepts the stage first.
-        # An inner solver can also give up *because* there is nothing left to correct — a
-        # line search collapses on a stage that is already solved — so the residual, not the
-        # retcode alone, has the say.
-        if inner_solve_failed(nlcache)
-            sync_inner_residual!(nlcache)
-            if stage_unsolved(nlcache, γΔt)
-                nlcache.retcode === ReturnCode.Singular &&
-                    OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-                return convert(eltype(z), Inf)
-            end
-        end
-        active_u = get_u(nlcache)
-        cache.stalled = stalled_inner_step(
-            nlcache, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
+        nlp_params = (
+            tmp, γ, α, tstep, invγdt, method, p, dt, cache.prob.p[9],
+            get_mass_matrix(integrator.f),
         )
     end
+    innersol = solve(
+        NonlinearProblem(nlcache.prob.f, z, nlp_params), nlcache.alg;
+        conditioning_kwargs(cache)...
+    )
+    if !SciMLBase.successful_retcode(innersol.retcode)
+        innersol.retcode === ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return true
+    end
+    nlsolver.ztmp = copy(innersol.u)
+    cache.stalled = false
+    return false
+end
+
+function _compute_step_oop!(
+        nlsolver::NLSolver{<:NonlinearSolveAlg, false},
+        nlcache,
+        integrator
+    )
+    (; z, cache) = nlsolver
+    recompute_jacobian = nlsolver.iter == 1 && (cache.W === nothing || cache.new_W)
+    if inner_solve_failed(nlcache)
+        nlcache.retcode === ReturnCode.Singular &&
+            OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+        return true
+    end
+    sync_inner_residual!(nlcache)
+    cache.fnorm_prev = maxabs(get_fu(nlcache))
+    γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
+    set_inner_linear_reltol!(nlcache, integrator)
+    step_inner!(nlcache, recompute_jacobian, defers_residual(nlcache))
+    # `step!` can *land* in a terminal state as well as start in one. Checking only on
+    # entry defers a failed step to the next call, which never comes: the iterate it
+    # leaves behind is unmoved, so the outer displacement test accepts the stage first.
+    # An inner solver can also give up *because* there is nothing left to correct — a
+    # line search collapses on a stage that is already solved — so the residual, not the
+    # retcode alone, has the say.
+    if inner_solve_failed(nlcache)
+        sync_inner_residual!(nlcache)
+        if stage_unsolved(nlcache, γΔt)
+            nlcache.retcode === ReturnCode.Singular &&
+                OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
+            return true
+        end
+    end
+    active_u = get_u(nlcache)
+    cache.stalled = stalled_inner_step(
+        nlcache, maxabs(z .- active_u), maxabs(z), cache.fnorm_prev, γΔt
+    )
     # `active_u` is the inner cache's own iterate and `step!` updates it in place, so storing
     # it here would leave `apply_step!` aliasing `nlsolver.z` to that buffer: from the next
     # iteration on, `z .- active_u` below is identically zero however far the inner solver
     # moved, and `_uninformative_step` reads that as "made no progress" until the stage runs
     # out of iterations.
     nlsolver.ztmp = copy(active_u)
+    return false
+end
+
+@muladd function compute_step!(nlsolver::NLSolver{<:NonlinearSolveAlg, false}, integrator)
+    (; uprev, t, opts) = integrator
+    (; z, tmp, γ, cache, method) = nlsolver
+
+    _compute_step_oop!(nlsolver, cache.cache, integrator) &&
+        return convert(eltype(z), Inf)
 
     ustep = if nlsolve_f(integrator) isa DAEFunction
         get_dae_uprev(integrator, uprev) .+ z
@@ -609,7 +668,7 @@ end
         compute_ustep(tmp, γ, z, method)
     end
     atmp = calculate_residuals(
-        z .- active_u, uprev, ustep, opts.abstol, opts.reltol,
+        z .- nlsolver.ztmp, uprev, ustep, opts.abstol, opts.reltol,
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
@@ -946,8 +1005,12 @@ function compute_ustep!(ustep, tmp, γ, z, method)
     return ustep
 end
 
-function _compute_rhs(tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z) where {F}
-    mass_matrix = f.mass_matrix
+# `mass_matrix` is separate from `f` because the implicit part of a split function does not
+# carry the mass matrix of the whole problem.
+function _compute_rhs(
+        tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, f::F, z,
+        mass_matrix = f.mass_matrix
+    ) where {F}
     ustep = compute_ustep(tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         # tmp = outertmp ./ hγ
@@ -980,9 +1043,8 @@ end
 
 function _compute_rhs!(
         tmp, ztmp, ustep, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z, mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)
@@ -1023,9 +1085,8 @@ end
 
 function _compute_rhs!(
         tmp::Array, ztmp::Array, ustep::Array, γ, α, tstep, k,
-        invγdt, method::MethodType, p, dt, f, z
+        invγdt, method::MethodType, p, dt, f, z, mass_matrix = f.mass_matrix
     )
-    mass_matrix = f.mass_matrix
     ustep = compute_ustep!(ustep, tmp, γ, z, method)
     if method === COEFFICIENT_MULTISTEP
         f(k, z, p, tstep)

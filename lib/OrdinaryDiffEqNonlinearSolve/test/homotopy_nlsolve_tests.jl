@@ -4,8 +4,10 @@ using OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqBDF
 using SciMLBase
 using NonlinearSolve: NewtonRaphson
-using NonlinearSolveBase: ArcLengthContinuation, KantorovichHomotopy
-using ADTypes: AutoFiniteDiff
+using NonlinearSolveBase: AbstractNonlinearSolveAlgorithm, ArcLengthContinuation, HomotopySweep, KantorovichHomotopy
+using SparseArrays
+using SparseConnectivityTracer: TracerSparsityDetector
+using ADTypes: ADTypes, AutoFiniteDiff, AutoForwardDiff
 using StaticArrays
 using LinearAlgebra
 using Test
@@ -165,4 +167,72 @@ end
     @test_throws ArgumentError solve(
         dae, DABDF2(nlsolve = HomotopyNonlinearSolveAlg())
     )
+end
+
+
+@testset "Homotopy rebuilds sparsity tracer against real stage residual" begin
+    struct _HomotopyDetectedNewton{D} <: AbstractNonlinearSolveAlgorithm
+        detector::D
+    end
+    function SciMLBase.__init(prob::NonlinearProblem, alg::_HomotopyDetectedNewton; kwargs...)
+        iip = SciMLBase.isinplace(prob)
+        nf = NonlinearFunction{iip}(prob.f.f; sparsity = alg.detector)
+        ad = iip ? AutoFiniteDiff() : AutoForwardDiff()
+        return init(
+            NonlinearProblem(nf, prob.u0, prob.p),
+            NewtonRaphson(autodiff = ad); kwargs...
+        )
+    end
+    A = [-1.0 10.0; -10.0 -1.0]
+    ref_u = [0.22058823529411764, -0.36764705882352944]
+    inner = _HomotopyDetectedNewton(TracerSparsityDetector())
+    nlsolve = HomotopyNonlinearSolveAlg(HomotopySweep(; inner, maxsteps = 20))
+    sol_oop = solve(
+        ODEProblem((u, p, t) -> p * u, [1.0, 0.0], (0.0, 0.2), A),
+        ImplicitEuler(; nlsolve); dt = 0.2, adaptive = false
+    )
+    @test sol_oop.retcode == SciMLBase.ReturnCode.Success
+    @test sol_oop.u[end] ≈ ref_u
+
+    mutable struct _HomotopyPlaceholderAwareIIP <: ADTypes.AbstractSparsityDetector
+        calls::Int
+    end
+    function ADTypes.jacobian_sparsity(f!, y, u, d::_HomotopyPlaceholderAwareIIP)
+        d.calls += 1
+        # First call runs during `init` on the placeholder; second runs on the real stage.
+        return d.calls == 1 ? sparse([1, 2], [1, 2], trues(2), 2, 2) : sparse(trues(2, 2))
+    end
+    det_iip = _HomotopyPlaceholderAwareIIP(0)
+    inner_iip = _HomotopyDetectedNewton(det_iip)
+    nlsolve_iip = HomotopyNonlinearSolveAlg(HomotopySweep(; inner = inner_iip, maxsteps = 20))
+    sol_iip = solve(
+        ODEProblem((du, u, p, t) -> (du .= p * u; nothing), [1.0, 0.0], (0.0, 0.2), A),
+        ImplicitEuler(; nlsolve = nlsolve_iip); dt = 0.2, adaptive = false
+    )
+    @test sol_iip.retcode == SciMLBase.ReturnCode.Success
+    @test det_iip.calls >= 2
+    @test sol_iip.u[end] ≈ ref_u
+end
+
+@testset "resize! before first sparse homotopy stage preserves rebuild flag" begin
+    mutable struct _HomotopyResizeCountingDiagonal <: ADTypes.AbstractSparsityDetector
+        calls::Int
+    end
+    function ADTypes.jacobian_sparsity(f!, y, z, d::_HomotopyResizeCountingDiagonal)
+        d.calls += 1
+        return sparse(Diagonal(trues(length(z))))
+    end
+    det = _HomotopyResizeCountingDiagonal(0)
+    inner = _HomotopyDetectedNewton(det)
+    alg = ImplicitEuler(nlsolve = HomotopyNonlinearSolveAlg(HomotopySweep(; inner)))
+    integ = init(
+        ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 0.25)),
+        alg; dt = 0.125, adaptive = false
+    )
+    resize!(integ, 2)
+    integ.u[2] = integ.uprev[2] = 2.0
+    sol = solve!(integ)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test !isnothing(integ.cache.nlsolver.cache.continuation_cache)
+    @test det.calls == 2
 end
