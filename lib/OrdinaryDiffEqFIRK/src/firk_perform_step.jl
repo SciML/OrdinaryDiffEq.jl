@@ -930,9 +930,11 @@ end
         tmp = @.. e1dt * z1 + e2dt * z2 + e3dt * z3
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         utilde = @.. integrator.fsalfirst + tmp
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
+        else
+            utilde = @.. -utilde / γdt
         end
         # RadauIIA5 needs a transformed rtol and atol see
         # https://github.com/luchr/ODEInterface.jl/blob/0bd134a5a358c4bc13e0fb6a90e27e4ee79e0115/src/radau5.f#L399-L421
@@ -944,7 +946,9 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            alg.smooth_est && (utilde = LU1 \ utilde; integrator.stats.nsolve += 1)
+            smooth_est = alg.smooth_est || mass_matrix !== I
+            utilde = smooth_est ? _reshape(LU1 \ _vec(utilde), axes(u)) : (@.. -utilde / γdt)
+            integrator.stats.nsolve += smooth_est
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end
@@ -1202,12 +1206,14 @@ end
         !_is_identity_massmatrix(mass_matrix) && (mul!(w1, mass_matrix, tmp); copyto!(tmp, w1))
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             linres1 = dolinsolve(
                 integrator, cache.linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+        else
+            @.. utilde = -ubuff / γdt
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -1222,12 +1228,14 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             @.. ubuff = fsallast + tmp
 
-            if alg.smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 linres1 = dolinsolve(
                     integrator, cache.linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+            else
+                @.. utilde = -ubuff / γdt
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)
@@ -1524,9 +1532,11 @@ end
         tmp = @.. e1dt * z1 + e2dt * z2 + e3dt * z3 + e4dt * z4 + e5dt * z5
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         utilde = @.. integrator.fsalfirst + tmp
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
+        else
+            utilde = @.. -utilde / γdt
         end
         atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
         OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
@@ -1536,7 +1546,9 @@ end
             f0 = f(uprev .+ utilde, p, t)
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             utilde = @.. f0 + tmp
-            alg.smooth_est && (utilde = LU1 \ utilde; integrator.stats.nsolve += 1)
+            smooth_est = alg.smooth_est || mass_matrix !== I
+            utilde = smooth_est ? _reshape(LU1 \ _vec(utilde), axes(u)) : (@.. -utilde / γdt)
+            integrator.stats.nsolve += smooth_est
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
         end
@@ -1922,12 +1934,14 @@ end
         !_is_identity_massmatrix(mass_matrix) && (mul!(w1, mass_matrix, tmp); copyto!(tmp, w1))
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             linres1 = dolinsolve(
                 integrator, cache.linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+        else
+            @.. utilde = -ubuff / γdt
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -1942,12 +1956,14 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             @.. ubuff = fsallast + tmp
 
-            if alg.smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 linres1 = dolinsolve(
                     integrator, cache.linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+            else
+                @.. utilde = -ubuff / γdt
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)
@@ -2227,9 +2243,11 @@ end
         !_is_identity_massmatrix(mass_matrix) && (tmp = mass_matrix * tmp)
         #utilde = @..  1 / γ * dt * integrator.fsalfirst + tmp
         utilde = @.. integrator.fsalfirst + tmp
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             utilde = _reshape(LU1 \ _vec(utilde), axes(u))
             integrator.stats.nsolve += 1
+        else
+            utilde = @.. -utilde / γdt
         end
         atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
         OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
@@ -2240,9 +2258,11 @@ end
             OrdinaryDiffEqCore.increment_nf!(integrator.stats, 1)
             #utilde = @..  1 / γ * dt * f0 + tmp
             utilde = @.. f0 + tmp
-            if alg.smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 utilde = _reshape(LU1 \ _vec(utilde), axes(u))
                 integrator.stats.nsolve += 1
+            else
+                utilde = @.. -utilde / γdt
             end
             atmp = calculate_residuals(utilde, uprev, u, atol, rtol, internalnorm, t)
             OrdinaryDiffEqCore.set_EEst!(integrator, internalnorm(atmp, t))
@@ -2607,12 +2627,14 @@ end
         #@.. ubuff=1 / γ * dt * integrator.fsalfirst + tmp
         @.. ubuff = integrator.fsalfirst + tmp
 
-        if alg.smooth_est
+        if alg.smooth_est || mass_matrix !== I
             dolinsolve(
                 integrator, linsolve1; b = _vec(ubuff),
                 linu = _vec(utilde)
             )
             integrator.stats.nsolve += 1
+        else
+            @.. utilde = -ubuff / γdt
         end
 
         # RadauIIA5 needs a transformed rtol and atol see
@@ -2628,12 +2650,14 @@ end
             #@..  ubuff = 1 / γ * dt * fsallast + tmp
             @.. ubuff = fsallast + tmp
 
-            if alg.smooth_est
+            if alg.smooth_est || mass_matrix !== I
                 dolinsolve(
                     integrator, linsolve1; b = _vec(ubuff),
                     linu = _vec(utilde)
                 )
                 integrator.stats.nsolve += 1
+            else
+                @.. utilde = -ubuff / γdt
             end
 
             calculate_residuals!(atmp, utilde, uprev, u, atol, rtol, internalnorm, t)

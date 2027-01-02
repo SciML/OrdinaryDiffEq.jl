@@ -18,7 +18,10 @@ doi={10.1109/HPEC67600.2025.11196706}}"""
 
 extra_keyword_description = """
 - `extrapolant`: TBD
-- `smooth_est`: TBD
+- `smooth_est`: for `RadauIIA5`, `RadauIIA9` and `AdaptiveRadau`, `true` uses the filtered embedded error
+  estimate. With `false` and mass matrix `I`, the solver skips the error-estimate linear solve and scales the
+  embedded residual by `-dt/γ`, the small-step limit of the filtered estimate. Other mass matrices always use
+  the filtered estimate.
 - `step_limiter!`: function of the form `limiter!(u, integrator, p, t)`"""
 extra_keyword_default = """
 extrapolant = :dense,
