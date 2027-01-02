@@ -564,7 +564,11 @@ function zero_update_W_scale(W::WOperator)
     mass_scale = zero_update_matrix_scale(W.mass_matrix)
     if mass_scale !== nothing
         mass_time_scale = mass_scale / abs(W.gamma)
-        scale = scale === nothing ? mass_time_scale : scale + mass_time_scale
+        scale = if scale === nothing
+            mass_time_scale
+        else
+            scale + mass_time_scale
+        end
     end
     return scale
 end
@@ -576,19 +580,6 @@ function zero_update_W_scale(W::AbstractSciMLOperator)
 end
 zero_update_W_scale(W) = nothing
 
-function zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
-    (; uprev, t, opts) = integrator
-    (; cache, κ) = nlsolver
-    (; atmp, ustep) = cache
-    γΔt = residual_to_z_scale(nlsolver, nlsolve_f(integrator) isa DAEFunction)
-    @.. broadcast = false atmp = calculate_residuals(
-        γΔt * resid, uprev, ustep, opts.abstol, opts.reltol,
-        opts.internalnorm, t
-    )
-    resid_norm = opts.internalnorm(atmp, t)
-    return !(resid_norm <= κ)
-end
-
 """
     zero_update_stage_unsolved(nlsolver, integrator, resid) -> Bool
 
@@ -598,31 +589,42 @@ Whether an exactly zero in-place Newton update leaves the stage equation unsolve
 zero update makes that iterate itself the candidate, so this already-computed residual
 is the candidate residual: the check needs neither another right-hand-side evaluation
 nor another product with `W`. For a concrete Newton matrix the scaling contract is the
-linearized stage equation itself: a state correction `e` satisfies `W * e = resid`, so
-`norm(resid, 1) <= norm(W, 1) * norm(e, 1)` is necessary. Taking the one-norm of the
-error-weighted tolerance vector times the nonlinear solver's `κ` for `e` makes the test
-dimensionless under rescaling the stage equations. Because `W` is the Jacobian of the
-same residual, that contract applies uniformly to ODE, mass-matrix, coefficient-
-multistep, and DAE stages. A singular `W` gives no tolerance-sized correction for any
-nonzero residual.
+linearized stage equation itself: `W` is the derivative of `resid` with respect to the
+stage state, so `inv(norm(W, 1))` is the time-like scale that converts the residual to
+the size of a state correction. Applying that scalar to the solver's usual error-
+weighted residual norm makes the test dimensionless under rescaling the stage equations.
+Because `W` is the Jacobian of the same residual, that contract applies uniformly to
+ODE, mass-matrix, coefficient-multistep, and DAE stages. A singular `W` gives no
+tolerance-sized correction for any nonzero residual.
 
 A matrix-free `WOperator` exposes its mass-matrix/time coefficient without a matrix
-product. That coefficient, plus any concrete Jacobian part, is a conservative scale
-reference: it rescales with the stage equations and still identifies the exactly
-singular direct and Krylov zero corrections this guard targets. Only a matrix-free
+product. That coefficient, plus any concrete Jacobian part, is a scale reference,
+not a bound on the full matrix-free `W`: it rescales with the stage equations and
+still identifies the exactly singular direct and Krylov zero corrections this guard
+targets. Only a matrix-free
 operator with no concrete mass or Jacobian scale falls back to the stage time scaling
 already used by `residual_to_z_scale`.
 """
 function zero_update_stage_unsolved(
         nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
     )
+    (; uprev, t, opts) = integrator
     (; cache, κ) = nlsolver
+    (; atmp, ustep) = cache
     Wscale = zero_update_W_scale(cache.W)
-    Wscale === nothing &&
-        return zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
-    resid_norm = sum(abs, resid)
-    ztol_norm = sum(weight -> abs(inv(weight)), cache.weight)
-    return !(resid_norm <= κ * Wscale * ztol_norm)
+    isdae = nlsolve_f(integrator) isa DAEFunction
+    zscale = if Wscale === nothing
+        residual_to_z_scale(nlsolver, isdae)
+    else
+        inv(Wscale)
+    end
+    calculate_residuals!(
+        atmp, resid, uprev, ustep, opts.abstol, opts.reltol,
+        opts.internalnorm, t
+    )
+    resid_norm = opts.internalnorm(atmp, t)
+    iszero(resid_norm) && return false
+    return !(zscale * resid_norm <= κ)
 end
 
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
