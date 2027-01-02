@@ -1,4 +1,4 @@
-using OrdinaryDiffEq, OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, DiffEqDevTools, Test, Random
+using OrdinaryDiffEq, OrdinaryDiffEqExplicitRK, OrdinaryDiffEqLowOrderRK, DiffEqDevTools, Test
 using ODEProblemLibrary: prob_ode_2Dlinear, prob_ode_linear,
     prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear
 
@@ -12,7 +12,6 @@ probArr[2] = prob_ode_2Dlinear
 bigprobArr[1] = prob_ode_bigfloatlinear
 bigprobArr[2] = prob_ode_bigfloat2Dlinear
 setprecision(400)
-Random.seed!(100)
 ## Convergence Testing
 println("Convergence Test on Linear")
 dts = 1 .// 2 .^ (8:-1:4)

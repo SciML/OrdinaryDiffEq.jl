@@ -1,7 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqHighOrderRK, ODEProblemLibrary, DiffEqDevTools
-using Test, Random, SciMLBase
-Random.seed!(100)
+using Test, SciMLBase
 
 dts5 = 1 .// 2 .^ (3:-1:1)
 testTol = 0.2

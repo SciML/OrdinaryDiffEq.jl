@@ -1,7 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqPRK, ODEProblemLibrary, DiffEqDevTools
-using Test, Random
-Random.seed!(100)
+using Test
 
 dts2 = 1 .// 2 .^ (7:-1:3)
 testTol = 0.2

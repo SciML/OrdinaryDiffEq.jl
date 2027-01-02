@@ -76,11 +76,9 @@ const ET = OrdinaryDiffEqExplicitTableaus
     end
 
     @testset "High-order convergence tests" begin
-        using Random
         using ODEProblemLibrary: prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear
 
         setprecision(400)
-        Random.seed!(100)
         dts = 1 .// 2 .^ (8:-1:4)
         testTol = 0.3
 

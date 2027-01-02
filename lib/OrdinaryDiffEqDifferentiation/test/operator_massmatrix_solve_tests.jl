@@ -9,7 +9,7 @@ using SparseArrays
 using StaticArrays
 using LinearAlgebra
 using LinearSolve
-using Random
+using StableRNGs: StableRNG
 using Test
 import ArrayInterface
 
@@ -32,14 +32,14 @@ Base.convert(::Type{AbstractMatrix}, M::IndexedMass{true}) = Matrix(M.λ * I, M.
 
 @testset "MatrixOperator mass matrix with a sparse jac_prototype" begin
     N = 30
-    A = sprand(MersenneTwister(12), N, N, 0.5) - 5I
+    A = sprand(StableRNG(12), N, N, 0.5) - 5I
     f!(du, u, p, t) = mul!(du, A, u)
     jac!(J, u, p, t) = (J .= A; nothing)
     u0 = ones(N)
     tspan = (0.0, 0.1)
 
-    diagonal = sparse(Diagonal(1 .+ rand(MersenneTwister(1), N)))
-    full = sparse(I, N, N) + 0.1 * sprand(MersenneTwister(123), N, N, 0.2)
+    diagonal = sparse(Diagonal(1 .+ (1:N) ./ (N + 1)))
+    full = sparse(I, N, N) + 0.1 * sprand(StableRNG(123), N, N, 0.2)
     cases = (
         (diagonal, (Rosenbrock23(), Rodas5P(), ImplicitEuler(), Trapezoid())),
         (full, (ImplicitEuler(), Trapezoid())),
@@ -180,8 +180,8 @@ end
 # The example of #2000. Halving the step must divide the error by 2^order.
 @testset "Rosenbrock order with a non-diagonal MatrixOperator and a sparse W" begin
     N = 30
-    A = sprand(MersenneTwister(12), N, N, 0.5)
-    M = sprand(MersenneTwister(123), N, N, 0.5)
+    A = sprand(StableRNG(12), N, N, 0.5)
+    M = sprand(StableRNG(123), N, N, 0.5)
     f!(du, u, p, t) = mul!(du, A, u)
     jac!(J, u, p, t) = (J .= A; nothing)
     f = ODEFunction(f!; jac_prototype = A, jac = jac!, mass_matrix = MatrixOperator(M))

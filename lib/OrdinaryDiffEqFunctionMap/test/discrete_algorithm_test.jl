@@ -19,7 +19,7 @@ using ODEProblemLibrary: prob_ode_2Dlinear, prob_ode_linear
 end
 
 @testset "Array Discrete Problem" begin
-    prob2 = DiscreteProblem(rand(4, 2), (0.0, 1.0))
+    prob2 = DiscreteProblem([0.1 0.5; 0.2 0.6; 0.3 0.7; 0.4 0.8], (0.0, 1.0))
     sol = solve(prob2, FunctionMap())
     @test sol[:, 1] == sol[:, end]
     @test sol(0.5) == sol[:, 1]

@@ -141,11 +141,12 @@ function lle_scan_test(
         ::Type{T}; nb_pts = 1024, dτ = 5.0e-2, save_everystep = false,
         reltol = 1.0e-6, S = 3, Δ_min = -2.0, Δ_max = 12.0, t_max = 10
     ) where {T <: Real}
+    quadratic_phases = [T(mod(i^2, 2nb_pts)) / T(nb_pts) for i in 0:(nb_pts - 1)]
     problem = create_lle_scan(
         nb_pts,
         T(dτ),
         T(t_max),
-        T(0.1) .* cispi.(2 .* rand(T, nb_pts)),
+        T(0.1) .* cispi.(quadratic_phases),
         T(Δ_min),
         T(Δ_max),
         T(S)

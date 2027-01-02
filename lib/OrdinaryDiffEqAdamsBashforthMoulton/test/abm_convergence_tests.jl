@@ -1,7 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqAdamsBashforthMoulton, ODEProblemLibrary, DiffEqDevTools
-using Test, Random
-Random.seed!(100)
+using Test
 
 ## Convergence Testing
 dts1 = 1 .// 2 .^ (9:-1:5)

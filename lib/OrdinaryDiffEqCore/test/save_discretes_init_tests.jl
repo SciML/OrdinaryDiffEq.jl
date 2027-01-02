@@ -1,5 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, SciMLBase, Test
-using Random: Xoshiro
+using StableRNGs: StableRNG
 using SymbolicIndexingInterface
 using SymbolicIndexingInterface:
     ParameterTimeseriesCollection, ParameterTimeseriesIndex, SymbolCache
@@ -990,7 +990,7 @@ clock_values(p::SciMLBase.DespecializedParameters) = SciMLBase.unwrap_parameters
     sys = SaveDiscretesSys(SymbolCache(), clock)
     f = ODEFunction((du, u, p, t) -> (du[1] = 0.0; nothing); sys, initialization_data)
     prob = ODEProblem(f, [1.0], (0.0, 0.5), params)
-    integ = init(prob, Tsit5(); rng = Xoshiro(123))
+    integ = init(prob, Tsit5(); rng = StableRNG(123))
     sol = solve!(integ)
     rng = SciMLBase.get_rng(integ)
     reference = copy(rng)
@@ -1054,10 +1054,10 @@ end
     iprob = NonlinearProblem((u, p) -> 0.0, nothing)
     pmap = (vp, sol) -> vp isa SciMLBase.DEIntegrator ? [rand(SciMLBase.get_rng(vp))] : [0.0]
     initialization_data = SciMLBase.OverrideInitData(iprob, nothing, nothing, pmap)
-    integ = init(save_discretes_test_prob(; initialization_data), Tsit5(); rng = Xoshiro(1))
+    integ = init(save_discretes_test_prob(; initialization_data), Tsit5(); rng = StableRNG(1))
     solve!(integ)
-    reinit!(integ; rng = Xoshiro(2))
-    reference = Xoshiro(2)
+    reinit!(integ; rng = StableRNG(2))
+    reference = StableRNG(2)
     @test integ.p == [rand(reference)]
     @test rand(SciMLBase.get_rng(integ)) == rand(reference)
 end

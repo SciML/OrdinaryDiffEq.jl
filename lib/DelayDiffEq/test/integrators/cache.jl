@@ -7,8 +7,9 @@ using OrdinaryDiffEqHighOrderRK
 using OrdinaryDiffEqFeagin
 using OrdinaryDiffEqTsit5
 using OrdinaryDiffEqRosenbrock
-using Random
-Random.seed!(213)
+using StableRNGs: StableRNG
+
+const CACHE_TEST_RNG = StableRNG(213)
 
 const CACHE_TEST_ALGS = [
     Vern7(), Euler(), Midpoint(), RK4(), SSPRK22(), SSPRK33(),
@@ -34,7 +35,7 @@ function affect!(integrator)
     u = integrator.u
     resize!(integrator, length(u) + 1)
     maxidx = findmax(u)[2]
-    Θ = rand() / 5 + 0.25
+    Θ = rand(CACHE_TEST_RNG) / 5 + 0.25
     u[maxidx] = Θ
     u[end] = 1 - Θ
     return nothing

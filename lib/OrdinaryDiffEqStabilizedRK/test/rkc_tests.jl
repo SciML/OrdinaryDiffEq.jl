@@ -1,4 +1,5 @@
-using OrdinaryDiffEqStabilizedRK, DiffEqDevTools, Test, LinearAlgebra, Random
+using OrdinaryDiffEqStabilizedRK, DiffEqDevTools, Test, LinearAlgebra
+using StableRNGs: StableRNG
 using OrdinaryDiffEqStabilizedRK: maxeig!
 using SciMLBase: ReturnCode, step!
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
@@ -7,14 +8,14 @@ probArr[1] = prob_ode_linear
 probArr[2] = prob_ode_2Dlinear
 
 @testset "Power Iteration of Runge-Kutta-Chebyshev Tests" begin
-    Random.seed!(123)
+    rng = StableRNG(123)
     eigen_est = (integrator) -> integrator.eigen_est = 1.5e2
     for iip in [true, false], alg in [ROCK4(), ROCK4(; eigen_est)]
         println(typeof(alg))
-        A = randn(20, 20)
+        A = randn(rng, 20, 20)
         test_f(u, p, t) = A * u
         test_f(du, u, p, t) = mul!(du, A, u)
-        prob = ODEProblem{iip}(test_f, randn(20), (0, 1.0))
+        prob = ODEProblem{iip}(test_f, randn(rng, 20), (0, 1.0))
         integrator = init(prob, alg)
         eigm = maximum(abs.(eigvals(A)))
         maxeig!(integrator, integrator.cache)
@@ -30,18 +31,18 @@ probArr[2] = prob_ode_2Dlinear
 
     # RKL methods use the same path for the eigenvalue tieratin
     @testset "RKL power iteration" begin
-        Random.seed!(456)
+        rng = StableRNG(456)
         eigen_est = (integrator) -> integrator.eigen_est = 1.5e2
         for iip in [true, false], alg in [
                     RKL2(), RKL2(; eigen_est),
                     RKL1(), RKL1(; eigen_est),
                 ]
             println(typeof(alg))
-            A = randn(20, 20)
+            A = randn(rng, 20, 20)
             A = A - maximum(abs.(eigvals(A))) * I   # negative definite to test parabolic stability
             test_f(u, p, t) = A * u
             test_f(du, u, p, t) = mul!(du, A, u)
-            prob = ODEProblem{iip}(test_f, randn(20), (0.0, 1.0))
+            prob = ODEProblem{iip}(test_f, randn(rng, 20), (0.0, 1.0))
             integrator = init(prob, alg)
             eigm = maximum(abs.(eigvals(A)))
             maxeig!(integrator, integrator.cache)
@@ -51,18 +52,18 @@ probArr[2] = prob_ode_2Dlinear
     end
 
     @testset "RKG power iteration" begin
-        Random.seed!(789)
+        rng = StableRNG(789)
         eigen_est = (integrator) -> integrator.eigen_est = 1.5e2
         for iip in [true, false], alg in [
                     RKG2(), RKG2(; eigen_est),
                     RKG1(), RKG1(; eigen_est),
                 ]
             println(typeof(alg))
-            A = randn(20, 20)
+            A = randn(rng, 20, 20)
             A = A - maximum(abs.(eigvals(A))) * I
             test_f(u, p, t) = A * u
             test_f(du, u, p, t) = mul!(du, A, u)
-            prob = ODEProblem{iip}(test_f, randn(20), (0.0, 1.0))
+            prob = ODEProblem{iip}(test_f, randn(rng, 20), (0.0, 1.0))
             integrator = init(prob, alg)
             eigm = maximum(abs.(eigvals(A)))
             maxeig!(integrator, integrator.cache)

@@ -35,7 +35,7 @@ LinearAlgebra = "<0.0.1, 1"
 LinearSolve = "5.15"
 OrdinaryDiffEqTaylorSeries = "2.6"
 ODEProblemLibrary = "1.5.5"
-Random = "<0.0.1, 1"
+StableRNGs = "1.1"
 RecursiveArrayTools = "4"
 SciMLBase = "3"
 Test = "<0.0.1, 1"
@@ -47,8 +47,8 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 ODEProblemLibrary = "fdc4e326-1af4-4b90-96e7-779fcce2daa5"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
-Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["DiffEqDevTools", "ForwardDiff", "LinearAlgebra", "ODEProblemLibrary", "OrdinaryDiffEqRosenbrock", "Random", "Test"]
+test = ["DiffEqDevTools", "ForwardDiff", "LinearAlgebra", "ODEProblemLibrary", "OrdinaryDiffEqRosenbrock", "StableRNGs", "Test"]

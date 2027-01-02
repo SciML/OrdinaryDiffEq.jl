@@ -5,7 +5,9 @@ import SciMLBase
 
 f_2dlinear = (du, u, p, t) -> (@. du = p * u)
 
-prob_ode_2Dlinear = ODEProblem(f_2dlinear, rand(4, 2), (0.0, 1.0), 1.01)
+prob_ode_2Dlinear = ODEProblem(
+    f_2dlinear, [0.1 0.5; 0.2 0.6; 0.3 0.7; 0.4 0.8], (0.0, 1.0), 1.01
+)
 sol = @inferred solve(prob_ode_2Dlinear)
 
 tsitsol = solve(prob_ode_2Dlinear, Tsit5())
@@ -34,7 +36,7 @@ sol_implicit = @inferred solve(prob_ode_2Dlinear, DefaultImplicitODEAlgorithm(),
 @test sol(0.5) ≈ sol_implicit(0.5) rtol = 1.0e-10 atol = 1.0e-6
 
 prob_ode_linear_fast = ODEProblem(
-    ODEFunction(f_2dlinear, mass_matrix = 2 * I(2)), rand(2), (0.0, 1.0), 1.01
+    ODEFunction(f_2dlinear, mass_matrix = 2 * I(2)), [0.25, 0.75], (0.0, 1.0), 1.01
 )
 sol = solve(prob_ode_linear_fast)
 @test all(isequal(4), sol.alg_choice)
@@ -113,7 +115,7 @@ function swaplinear(u, p, t)
     return [u[2], u[1]] .* p
 end
 swaplinearf = ODEFunction(swaplinear, mass_matrix = ones(2, 2) - I(2))
-prob_swaplinear = ODEProblem(swaplinearf, rand(2), (0.0, 1.0), 1.01)
+prob_swaplinear = ODEProblem(swaplinearf, [0.25, 0.75], (0.0, 1.0), 1.01)
 sol = solve(prob_swaplinear)
 @test all(isequal(4), sol.alg_choice)
 @test sol(0.5) isa Vector{Float64} # test dense output

@@ -1,9 +1,8 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqSDIRK, ODEProblemLibrary, DiffEqDevTools, ADTypes
 using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NonlinearSolveAlg
-using Test, Random
+using Test
 using OrdinaryDiffEqCore: OrdinaryDiffEqCore
-Random.seed!(100)
 
 ## Convergence Testing
 testTol = 0.2

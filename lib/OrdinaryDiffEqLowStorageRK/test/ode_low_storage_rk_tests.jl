@@ -1,4 +1,4 @@
-using OrdinaryDiffEqLowStorageRK, DiffEqDevTools, Test, Random
+using OrdinaryDiffEqLowStorageRK, DiffEqDevTools, Test
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2Dlinear
 
 @testset "Fused RHS assignment values" begin
@@ -33,8 +33,6 @@ end
     @test collect(fused) == Float32[2, -4]
     @test eltype(fused) === Float32
 end
-
-Random.seed!(100)
 
 testTol = 0.25
 
@@ -81,7 +79,7 @@ test_problems_nonlinear = [prob_ode_nonlinear, prob_ode_nonlinear_inplace]
 # Note: The memory requirements of the 2N methods can be reduced if an assignment
 # of the form `tmp = A2end[i]*tmp + dt*f(u, p, t+c2end[i]*dt)` can be carried out
 # without saving `f(u, p, t+c2end[i]*dt)` as `k`.
-u0_large = rand(10^6)
+u0_large = fill(0.5, 10^6)
 prob_ode_large = ODEProblem((du, u, p, t) -> du .= u, u0_large, (0.0, 1.0))
 
 println("SHLDDRK_2N")

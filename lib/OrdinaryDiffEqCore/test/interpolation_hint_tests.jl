@@ -2,11 +2,11 @@
 # interval search from a `TsSearchHint` stored in `InterpolationData`. These
 # tests pin two properties:
 #   1. Correctness: scalar interpolation matches the (hint-free) vector-tvals
-#      path exactly, for ascending / descending / random access orders, on
+#      path exactly, for ascending / descending / zigzag access orders, on
 #      both forward-time and reverse-time solutions, for both continuities.
 #   2. The warm start actually engages: after a scalar evaluation the hint
 #      holds the last hit instead of its initial value.
-using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, SciMLBase, Random, Test
+using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, SciMLBase, Test
 
 # Damped rotation: well-conditioned in both time directions.
 function rot!(du, u, p, t)
@@ -17,10 +17,11 @@ end
 
 @testset "scalar interpolation hint" begin
     tq = collect(range(0.01, 9.99, length = 499))
+    zigzag = [isodd(i) ? (i + 1) ÷ 2 : length(tq) - i ÷ 2 + 1 for i in eachindex(tq)]
     orders = [
         ("ascending", tq),
         ("descending", reverse(tq)),
-        ("random", tq[randperm(Xoshiro(1), length(tq))]),
+        ("zigzag", tq[zigzag]),
     ]
     for tspan in ((0.0, 10.0), (10.0, 0.0))
         sol = solve(

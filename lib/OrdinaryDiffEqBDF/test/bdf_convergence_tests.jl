@@ -1,8 +1,7 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqBDF, ODEProblemLibrary, DiffEqDevTools, ADTypes, LinearSolve, StaticArrays
 using OrdinaryDiffEqNonlinearSolve: NLFunctional, NLAnderson, NonlinearSolveAlg
-using Test, Random
-Random.seed!(100)
+using Test
 
 testTol = 0.2
 dts = 1 .// 2 .^ (9:-1:5)

@@ -21,7 +21,7 @@ function tgrad(u, p, t)
 end
 ff = ODEFunction(f; jac, tgrad)
 CUDA.allowscalar(false)
-A = cu(-rand(3, 3))
+A = cu([-0.9 -0.1 -0.2; -0.2 -0.8 -0.1; -0.1 -0.3 -0.7])
 u0 = cu([1.0; 0.0; 0.0])
 tspan = (0.0f0, 100.0f0)
 
@@ -63,7 +63,7 @@ DiffEqBase.prob2dtmin(prob_nojac_oop)
 
 # Complex Numbers Adaptivity DifferentialEquations.jl#460
 f_complex(u, nothing, t) = 5.0f-1 .* u
-u0 = cu(rand(32, 32) .+ 1im * rand(32, 32));
+u0 = cu([complex(i, j) / 32 for i in 1:32, j in 1:32]);
 prob = ODEProblem(f_complex, u0, (0.0f0, 1.0f0))
 @test_nowarn sol = solve(prob, Tsit5())
 
@@ -74,7 +74,7 @@ function test_SA_norm(u::T) where {T <: AbstractArray}
     return nothing
 end
 
-u = @SVector rand(100)
+u = @SVector [i / 100 for i in 1:100]
 
 @testset "Static arrays norm on GPU" begin
     @cuda test_SA_norm(u)

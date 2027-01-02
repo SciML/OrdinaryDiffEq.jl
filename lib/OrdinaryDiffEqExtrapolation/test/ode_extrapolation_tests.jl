@@ -1,5 +1,5 @@
 # Import packages
-using OrdinaryDiffEqExtrapolation, DiffEqDevTools, Test, Random
+using OrdinaryDiffEqExtrapolation, DiffEqDevTools, Test
 using CommonSolve: init, solve, solve!
 using SciMLBase: SciMLBase, ODEFunction, ODEProblem
 
@@ -21,12 +21,11 @@ prob_ode_bigfloat2Dlinear = ODEProblem(
         f_2dlinear,
         analytic = f_2dlinear_analytic
     ),
-    rand(BigFloat, (4, 2)), (big"0.0", big"1.0"),
+    reshape(BigFloat.(1:8) ./ 10, 4, 2), (big"0.0", big"1.0"),
     big"1.01"
 )
 
 # Prepare tests
-Random.seed!(100)
 problem_array = [prob_ode_bigfloatlinear, prob_ode_bigfloat2Dlinear]
 dts = 1 .// 2 .^ (8:-1:1)
 

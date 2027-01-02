@@ -1,7 +1,6 @@
 # This definitely needs cleaning
 using OrdinaryDiffEqPDIRK, ODEProblemLibrary, DiffEqDevTools
-using Test, Random
-Random.seed!(100)
+using Test
 
 ## Convergence Testing
 testTol = 0.2
