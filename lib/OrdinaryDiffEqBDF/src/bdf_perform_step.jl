@@ -894,7 +894,6 @@ function perform_step!(
         end
     end
 
-    α₀ = 1
     β₀ = inv((1 - κ) * γₖ[k])
     if u isa Number
         u₀ = sum(D[i] for i in 1:k) + uprev
@@ -910,22 +909,18 @@ function perform_step!(
         end
     end
     markfirststage!(nlsolver)
-    nlsolver.z = u₀
+    # Solve M*z = dt*f(u₀ - β₀*ϕ + β₀*z), keeping the history unscaled.
+    # This avoids subtracting two large terms proportional to 1/dt.
+    nlsolver.z = ϕ
     mass_matrix = f.mass_matrix
-
-    if mass_matrix === I
-        nlsolver.tmp = @.. (u₀ / β₀ - ϕ) / dt
-    else
-        nlsolver.tmp = mass_matrix * @.. (u₀ / β₀ - ϕ) / dt
-    end
+    nlsolver.tmp = @.. u₀ - β₀ * ϕ
 
     nlsolver.γ = β₀
-    nlsolver.α = α₀
-    nlsolver.method = COEFFICIENT_MULTISTEP
+    nlsolver.method = DIRK
 
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
-    u = z
+    u = @.. nlsolver.tmp + β₀ * z
     dd = u - u₀
     update_D!(D, dd, k)
 
@@ -1042,7 +1037,6 @@ function perform_step!(
         cache.Dtmp = Dtmp
     end
 
-    α₀ = 1
     β₀ = inv((1 - κ) * γₖ[k])
     # D[j] contains scaled j-th derivative approximation.
     # Thus, it’s likely that ||D[j+1]|| <= ||D[j]|| holds,
@@ -1058,24 +1052,17 @@ function perform_step!(
         @.. broadcast = false ϕ += γₖ[i] * D[i]
     end
     markfirststage!(nlsolver)
-    @.. broadcast = false nlsolver.z = u₀
+    # Use the same unscaled increment equation as the out-of-place cache.
+    @.. broadcast = false nlsolver.z = ϕ
     mass_matrix = f.mass_matrix
-
-    if mass_matrix === I
-        @.. broadcast = false nlsolver.tmp = (u₀ / β₀ - ϕ) / dt
-    else
-        (; tmp2) = cache
-        @.. broadcast = false tmp2 = (u₀ / β₀ - ϕ) / dt
-        mul!(nlsolver.tmp, mass_matrix, tmp2)
-    end
+    @.. broadcast = false nlsolver.tmp = u₀ - β₀ * ϕ
 
     nlsolver.γ = β₀
-    nlsolver.α = α₀
-    nlsolver.method = COEFFICIENT_MULTISTEP
+    nlsolver.method = DIRK
 
     z = nlsolve!(nlsolver, integrator, cache, repeat_step)
     nlsolvefail(nlsolver) && return
-    @.. broadcast = false u = z
+    @.. broadcast = false u = nlsolver.tmp + β₀ * z
     @.. broadcast = false dd = u - u₀
     update_D!(D, dd, k)
 
@@ -1395,7 +1382,7 @@ function perform_step!(
 
     lte = -1 / (1 + k)
     for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+        lte -= bdf_coeffs[k, j + 1] * r[j]
     end
     lte *= terkp1
 
@@ -1629,7 +1616,7 @@ function perform_step!(
 
     lte = -1 / (1 + k)
     for j in 2:k
-        lte -= bdf_coeffs[k, j] * r[j]
+        lte -= bdf_coeffs[k, j + 1] * r[j]
     end
     @.. broadcast = false terk_tmp = lte * terkp1_tmp
     if integrator.opts.adaptive
