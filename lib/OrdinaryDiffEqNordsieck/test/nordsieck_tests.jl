@@ -18,6 +18,35 @@ dts = 1 .// (2 .^ (10:-1:5))
     end
 end
 
+@testset "JVODE rational clock after local error rejection" begin
+    oop = (u, p, t) -> cos(t)
+    iip = (du, u, p, t) -> (du[1] = cos(t); nothing)
+    for (f, u0) in ((oop, 0.0), (iip, [0.0]))
+        prob = ODEProblem(f, u0, (0 // 1, 1 // 1))
+        for alg in (JVODE_Adams(), JVODE_BDF())
+            sol = solve(prob, alg; dt = 1 // 2, abstol = 1.0e-6, reltol = 1.0e-6)
+            @test sol.retcode == SciMLBase.ReturnCode.Success
+            @test sol.t[end] == 1 // 1
+            @test sol.stats.nreject > 0
+            @test maximum(abs, sol.u[end] .- sin(1)) < 1.0e-4
+        end
+    end
+end
+
+@testset "JVODE rational clock after corrector failure" begin
+    f(u, p, t) = -20 * (u - sin(t)) + cos(t)
+    prob = ODEProblem(f, 0.0, (0 // 1, 1 // 1))
+    controller = OrdinaryDiffEqNordsieck.JVODEController(failfactor = 2.5)
+    for alg in (JVODE_Adams(), JVODE_BDF())
+        sol = solve(prob, alg; dt = 1 // 2, abstol = 1.0e-2, reltol = 1.0e-2, controller)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == 1 // 1
+        # The first accepted step is the retry of the failed corrector iteration
+        @test sol.t[2] == 0.5 / 2.5
+        @test abs(sol.u[end] - sin(1)) < 1.0e-2
+    end
+end
+
 @testset "JVODE corrector failure recovery" begin
     function lorenz!(du, u, p, t)
         du[1] = 10 * (u[2] - u[1])
