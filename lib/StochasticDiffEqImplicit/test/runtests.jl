@@ -177,7 +177,8 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
     @time @safetestset "Split SDE error estimate includes f2 (#5465)" begin
         using ADTypes: AutoFiniteDiff
         using LinearSolve: KrylovJL_GMRES
-        using SciMLBase: SplitSDEFunction, SplitSDEProblem, solve, successful_retcode
+        using OrdinaryDiffEqCore: get_EEst
+        using SciMLBase: SplitSDEFunction, SplitSDEProblem, init, solve, step!, successful_retcode
         using StochasticDiffEqImplicit
         using Test
 
@@ -207,6 +208,36 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
 
         matfree = SplitSDEFunction{true}(f1!, f2!, g!; jvp = jvp!)
         check(matfree, ImplicitEM(linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff()))
+
+        function check_estimate(f, alg)
+            u0 = ones(2)
+            dt = 0.01
+            integrator = init(
+                SplitSDEProblem(f, u0, (0.0, 0.1)), alg;
+                dt, abstol = 1.0e-6, reltol = 1.0e-3
+            )
+            step!(integrator)
+            @test integrator.t == dt
+            (; delta, abstol, reltol) = integrator.opts
+            drift_error = (delta * dt^2 / 2) .* [0.0, 25.0]
+            scale = abstol .+ max.(abs.(u0), abs.(integrator.u)) .* reltol
+            @test get_EEst(integrator) ≈ sqrt(sum(abs2, drift_error ./ scale) / 2) rtol = 1.0e-2
+        end
+
+        @testset "Supplied jac with a Krylov solver" begin
+            for Alg in (ImplicitEM, ImplicitEulerHeun, ImplicitRKMil), concrete_jac in (false, true)
+                alg = Alg(; linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff(), concrete_jac)
+                check_estimate(iip, alg)
+            end
+        end
+
+        @testset "In-place f2 with a zeroed destination" begin
+            f2_add!(du, u, p, t) = (du[2] -= 5 * u[2]; nothing)
+            partial = SplitSDEFunction{true}(f1!, f2_add!, g!; jac = jac!)
+            for Alg in (ISSEM, ImplicitEM)
+                check_estimate(partial, Alg(autodiff = AutoFiniteDiff()))
+            end
+        end
     end
 end
 
