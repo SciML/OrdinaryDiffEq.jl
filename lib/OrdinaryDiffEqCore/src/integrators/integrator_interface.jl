@@ -490,10 +490,15 @@ end
 # idempotent like `resize!`, so each distinct array is visited exactly once.
 function foreach_unique_state_buffer(f, integrator::ODEIntegrator)
     seen = Any[]
+    derivatives = Iterators.filter(
+        buffer -> buffer isa AbstractArray && ArrayInterface.ismutable(buffer),
+        (integrator.du, integrator.duprev)
+    )
     for c in Iterators.flatten(
             (
                 full_cache(integrator),
                 (integrator.u, integrator.uprev, integrator.uprev2, integrator.fsalfirst, integrator.fsallast),
+                derivatives,
             )
         )
         (c === nothing || any(s -> s === c, seen)) && continue

@@ -3,8 +3,9 @@ using OrdinaryDiffEqCore
 using OrdinaryDiffEqSDIRK
 using DiffEqDevTools
 using DiffEqBase
-using LinearAlgebra: Symmetric, cholesky
+using LinearAlgebra: I, Symmetric, cholesky
 using LineSearches
+using SciMLOperators: MatrixOperator
 using Test
 
 using ODEProblemLibrary: prob_ode_lorenz, prob_ode_orego, prob_ode_vanderpol_stiff
@@ -280,4 +281,22 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.t[end] == 1.0
     @test only(sol.u[end]) ≈ 1.00000001 atol = 1.0e-13 rtol = 0
+end
+
+@testset "composite resize! preserves integrator cache for operator Jacobians" begin
+    f!(du, u, p, t) = (du .= -u; nothing)
+    jac!(J, u, p, t) = (foreach(k -> J[k, k] = -1, axes(J, 1)); nothing)
+    prob = ODEProblem(
+        ODEFunction(f!; jac = jac!, jac_prototype = MatrixOperator(Matrix(-1.0I, 1, 1))),
+        [1.0], (0.0, 0.5)
+    )
+    integ = init(
+        prob, OrdinaryDiffEqCore.CompositeAlgorithm((ImplicitEuler(), TRBDF2()), _ -> 2)
+    )
+    step!(integ)
+    resize!(integ, 2)
+    integ.u .= 1.0
+    integ.uprev .= 1.0
+    u_modified!(integ, true)
+    @test_throws DimensionMismatch step!(integ)
 end
