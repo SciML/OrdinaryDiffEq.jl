@@ -58,12 +58,15 @@ using LinearAlgebra
         # depend on the option value): size 0, never enabled or active.
         F0 = cache(TaylorRadauLA5())
         @test F0 isa ODTI.FactoredNewton && !F0.enabled && !F0.active[] && isempty(F0.correction)
+        @test isempty(F0.real_roots) && isempty(F0.complex_roots)
+        @test isempty(F0.real_factors) && isempty(F0.complex_factors)
         @test cache(TaylorRadauLA5(newton_matrix = :auto)) isa ODTI.FactoredNewton
         @test cache(TaylorLobattoLA6(newton_matrix = :auto)) isa ODTI.FactoredNewton
         # Q ≤ 2 keeps the assembled matrix (see the header of TaylorSeries_factored_newton.jl).
         @test cache(TaylorGaussA4()) === nothing
         @test cache(TaylorGaussA4(newton_matrix = :factored)) === nothing
         F = cache(TaylorRadauLA5(newton_matrix = :auto))
+        @test typeof(F) === typeof(F0)
         @test F.auto && !F.active[]
         @test cache(TaylorRadauLA5(newton_matrix = :factored)).active[]
     end

@@ -337,9 +337,9 @@ import OrdinaryDiffEqCore
     @testset "Small dense filters preserve repeated solves and solver overrides" begin
         LS = ODTI.LinearSolve
         small = init(ODEProblem(decay!, ones(8), (0.0, 1.0)), TaylorRadauLA5()).cache
-        expected = LS.defaultalg(small.W, vec(small.tmp), LS.OperatorAssumptions(true))
-        @test small.linsolve_filter.b isa AbstractMatrix
-        @test small.linsolve_filter.alg.alg == expected.alg
+        @test small.linsolve_filter isa ODTI.DirectLUWorkspace
+        @test size(small.linsolve_filter.u) == (8, 2)
+        @test !Base.mightalias(small.linsolve.u, small.tmp)
         for T in (Float32, Float64, ComplexF64),
                 solver in (nothing, LS.LUFactorization(), LS.SimpleLUFactorization())
             problem = ODEProblem(decay!, ones(T, 20), (0.0, 1.0))
@@ -368,7 +368,7 @@ import OrdinaryDiffEqCore
                 @test i.stats.nw - nw == fresh
                 @test i.stats.nsolve - ns == 3
             end
-            if c.linsolve_filter.b isa AbstractMatrix
+            if c.linsolve_filter.u isa AbstractMatrix
                 # The two columns have independent right-hand sides and
                 # share the same factorization and repeated filter solves.
                 h = 0.1
@@ -635,6 +635,29 @@ import OrdinaryDiffEqCore
         c.newton_limit = true
         fast!(1.0)
         @test c.dt_cap ≈ 1.0 && c.cap_streak == 0
+    end
+
+    @testset "Extrapolation restarts at a derivative discontinuity" begin
+        alg = TaylorRadauLA5(stages = :auto)
+        i = init(square_prob, alg; dt = 0.01)
+        c = i.cache
+        i.success_iter = 3
+        i.tprev, c.tprev2 = -0.25, -0.75
+        # Sample a quadratic on unequal steps. Its secant slope on the last step is 2.
+        poly(t) = 1 + 3t + 4t^2
+        c.uprev2[1], c.uprev3[1] = poly(i.tprev), poly(c.tprev2)
+        function guess(h)
+            ODTI.taylor_initial_guess!(i, c, alg, 0.0, h, [1.0], true)
+            return only(c.utilde)
+        end
+        @test guess(0.75) ≈ poly(0.75) - 1
+        @test guess(1.0) ≈ 2.0
+        c.history_start = i.success_iter - 1
+        @test guess(0.125) ≈ 0.25
+        i.derivative_discontinuity = true
+        @test ODTI.implicit_taylor_stage!(i, c, 0.0, 0.01, [1.0], i.u)
+        @test c.history_start == i.success_iter
+        @test iszero(guess(0.125))
     end
 
     @testset "Extrapolating predictor reproduces quadratics" begin

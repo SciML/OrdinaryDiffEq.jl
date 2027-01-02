@@ -33,9 +33,82 @@ function order_window(alg::ExplicitTaylorAdaptiveOrder)
     return min_order_value, max_order_value
 end
 
-JET_CACHE = IdDict()
-# f -> (coeffs, params, polynomial, d_polynomial)
-POLYNOMIAL_CACHE = IdDict()
+struct TaylorKernelCacheEntry
+    parameters::Any
+    value::Any
+end
+
+const JET_CACHE = IdDict{Any, Dict{Tuple, Vector{TaylorKernelCacheEntry}}}()
+const POLYNOMIAL_CACHE = IdDict{Any, Dict{Tuple, Vector{TaylorKernelCacheEntry}}}()
+const POLYNOMIAL_BUNDLE_CACHE = IdDict{Any, Dict{Tuple, Vector{TaylorKernelCacheEntry}}}()
+const TAYLOR_KERNEL_CACHE_LOCK = ReentrantLock()
+const TAYLOR_KERNEL_PARAMETER_LIMIT = 8
+
+# Generated expressions can specialize on the parameter values and their types.
+cacheable_taylor_parameters(p) = isbitstype(typeof(p)) || p isa Union{Type, BigFloat, BigInt}
+cacheable_taylor_parameters(p::Array{T}) where {T} = isbitstype(T) || T <: Union{BigFloat, BigInt}
+cacheable_taylor_parameters(p::SubArray) =
+    parent(p) isa Array && cacheable_taylor_parameters(parent(p)) &&
+    cacheable_taylor_parameters(parentindices(p))
+cacheable_taylor_parameters(p::Dict{K, V}) where {K, V} =
+    (isbitstype(K) || K <: Union{Symbol, String}) &&
+    (isbitstype(V) || V <: Union{BigFloat, BigInt})
+cacheable_taylor_parameters(p::Tuple) = all(cacheable_taylor_parameters, p)
+cacheable_taylor_parameters(p::NamedTuple) = cacheable_taylor_parameters(values(p))
+
+taylor_parameter_snapshot(p) = p
+taylor_parameter_snapshot(p::Union{BigFloat, BigInt}) = deepcopy(p)
+taylor_parameter_snapshot(p::Array{T}) where {T} = isbitstype(T) ? copy(p) : deepcopy(p)
+taylor_parameter_snapshot(p::Union{SubArray, Dict}) = deepcopy(p)
+taylor_parameter_snapshot(p::Tuple) = map(taylor_parameter_snapshot, p)
+taylor_parameter_snapshot(p::NamedTuple) = map(taylor_parameter_snapshot, p)
+
+same_taylor_parameters(a, b) = a === b
+same_taylor_parameters(a::BigInt, b::BigInt) = isequal(a, b)
+same_taylor_parameters(a::BigFloat, b::BigFloat) = precision(a) == precision(b) && isequal(a, b)
+function same_taylor_parameters(a::T, b::T) where {T <: Tuple}
+    # Avoid mapping over long immutable tuples at every step.
+    isbitstype(T) && a === b && return true
+    return all(map(same_taylor_parameters, a, b))
+end
+same_taylor_parameters(a::T, b::T) where {T <: NamedTuple} = same_taylor_parameters(values(a), values(b))
+same_taylor_parameters(a::T, b::T) where {T <: SubArray} =
+    same_taylor_parameters(parentindices(a), parentindices(b)) &&
+    same_taylor_parameters(parent(a), parent(b))
+
+function same_taylor_parameters(a::T, b::T) where {T <: Dict}
+    length(a) == length(b) || return false
+    # A traced RHS can iterate over the dictionary, so order also matters.
+    for ((ka, va), (kb, vb)) in zip(a, b)
+        ka === kb && same_taylor_parameters(va, vb) || return false
+    end
+    return true
+end
+
+@inline function same_taylor_parameters(a::Array{T, N}, b::Array{T, N}) where {T, N}
+    size(a) == size(b) || return false
+    @inbounds for i in eachindex(a, b)
+        same_taylor_parameters(a[i], b[i]) || return false
+    end
+    return true
+end
+
+function cached_taylor_kernel(build, cache, f, signature, p)
+    cacheable_taylor_parameters(p) || return build()
+    Base.@lock TAYLOR_KERNEL_CACHE_LOCK begin
+        kernels = get!(Dict{Tuple, Vector{TaylorKernelCacheEntry}}, cache, f)
+        entries = get!(Vector{TaylorKernelCacheEntry}, kernels, signature)
+        index = findfirst(entry -> same_taylor_parameters(entry.parameters, p), entries)
+        index === nothing || return entries[index].value
+
+        snapshot = taylor_parameter_snapshot(p)
+        kernel = build()
+        # A parameter scan can produce one distinct generated kernel per value.
+        length(entries) == TAYLOR_KERNEL_PARAMETER_LIMIT && popfirst!(entries)
+        push!(entries, TaylorKernelCacheEntry(snapshot, kernel))
+        return kernel
+    end
+end
 
 # Helper functions to unwrap Symbolics.Num to concrete values (needed for Symbolics v7+)
 # After build_function evaluation, results may be wrapped in Num and need explicit unwrapping
@@ -94,27 +167,24 @@ function build_jet(
     return build_jet(f, Val{iip}(), p, order, length, buffer_order)
 end
 
-# cache format: Dict{typeof(f), Vector{Tuple{order, p, buffer_order, jet}}}
 function build_jet(
         f, ::Val{iip}, p, order::Val{P}, length = nothing,
         buffer_order::Val{Q} = order
     ) where {P, Q, iip}
-    if haskey(JET_CACHE, f)
-        list = JET_CACHE[f]
-        index = findfirst(x -> x[1] == order && x[2] == p && x[3] == buffer_order, list)
-        index !== nothing && return list[index][4]
+    return cached_taylor_kernel(JET_CACHE, f, (order, buffer_order, length, iip), p) do
+        build_uncached_jet(f, Val(iip), p, order, length, buffer_order)
     end
-    @variables t0::Real
-    u0 = isnothing(length) ? Symbolics.variable(:u0) : Symbolics.variables(:u0, 1:length)
+end
+
+function symbolic_jet(f, ::Val{iip}, p, u0, t0, order) where {iip}
     if iip
-        @assert length isa Integer
         f0 = similar(u0)
         f(f0, u0, p, t0)
     else
         f0 = f(u0, p, t0)
     end
     u = TaylorDiff.make_seed(u0, f0, Val(1))
-    for index in 2:P
+    for index in 2:order
         t = TaylorScalar{index - 1}(t0, one(t0))
         if iip
             fu = similar(u)
@@ -125,16 +195,23 @@ function build_jet(
         d = TaylorDiff.get_coefficient(fu, index - 1) / index
         u = TaylorDiff.append_coefficient(u, d)
     end
+    return u
+end
 
-    # Flatten TaylorScalar coefficients for build_function (it doesn't handle custom structs)
-    # Then wrap result back into TaylorScalar
+function build_uncached_jet(f, ::Val{iip}, p, order::Val{P}, length, buffer_order) where {iip, P}
+    @variables t0::Real
+    u0 = isnothing(length) ? Symbolics.variable(:u0) : Symbolics.variables(:u0, 1:length)
+    if iip
+        @assert length isa Integer
+    end
+    u = symbolic_jet(f, Val(iip), p, u0, t0, P)
+
+    # build_function needs the coefficients as ordinary arrays.
     if u isa TaylorScalar
-        # Scalar case: build function for array of coefficients
         coeffs = collect(TaylorDiff.flatten(u))
         scalar_jet_coeffs = build_function(
             coeffs, u0, t0; expression = Val(false), cse = true
         )
-        # Wrap to return TaylorScalar
         jet = (u0_val, t0_val) -> set_taylor_order(
             TaylorScalar(Tuple(scalar_jet_coeffs[1](u0_val, t0_val))), buffer_order
         )
@@ -158,14 +235,9 @@ function build_jet(
             end,
         )
     else
-        # Fallback (shouldn't happen normally)
         jet = build_function(u, u0, t0; expression = Val(false), cse = true)
     end
 
-    if !haskey(JET_CACHE, f)
-        JET_CACHE[f] = []
-    end
-    push!(JET_CACHE[f], (order, p, buffer_order, jet))
     return jet
 end
 
@@ -175,52 +247,23 @@ function build_polynomial(f::ODEFunction{iip}, p, coeffs::NTuple{P1, Float64}, l
 end
 
 function build_polynomial(f, ::Val{iip}, p, coeffs::NTuple{P1, Float64}, length = nothing) where {P1, iip}
-    P = P1 - 1
-    if haskey(POLYNOMIAL_CACHE, f)
-        list = POLYNOMIAL_CACHE[f]
-        index = findfirst(x -> x[1] == coeffs && x[2] == p, list)
-        index !== nothing && return list[index][3], list[index][4]
+    return cached_taylor_kernel(POLYNOMIAL_CACHE, f, (coeffs, length, iip), p) do
+        build_uncached_polynomial(f, Val(iip), p, coeffs, length)
     end
+end
+
+function build_uncached_polynomial(f, ::Val{iip}, p, coeffs, length) where {iip}
+    P = Base.length(coeffs) - 1
     @variables t0::Real dt::Real
     u0 = isnothing(length) ? Symbolics.variable(:u0) : Symbolics.variables(:u0, 1:length)
-    if iip
-        f0 = similar(u0)
-        f(f0, u0, p, t0)
-    else
-        f0 = f(u0, p, t0)
-    end
-    u = TaylorDiff.make_seed(u0, f0, Val(1))
-    for index in 2:P
-        t = TaylorScalar{index - 1}(t0, one(t0))
-        if iip
-            fu = similar(u)
-            f(fu, u, p, t)
-        else
-            fu = f(u, p, t)
-        end
-        d = TaylorDiff.get_coefficient(fu, index - 1) / index
-        u = TaylorDiff.append_coefficient(u, d)
-    end
+    u = symbolic_jet(f, Val(iip), p, u0, t0, P)
     ut = eval_taylor_polynomial(u, coeffs, dt)
     polynomial = build_function(ut, u0, t0, dt; expression = Val(false), cse = true)
     jacobian = Symbolics.jacobian(ut, u0)
     d_polynomial = build_function(jacobian, u0, t0, dt; expression = Val(false), cse = true)
 
-    if !haskey(POLYNOMIAL_CACHE, f)
-        POLYNOMIAL_CACHE[f] = []
-    end
-    push!(POLYNOMIAL_CACHE[f], (coeffs, p, polynomial, d_polynomial))
     return polynomial, d_polynomial
 end
-
-# Entries store the coefficient sets, parameters, and compiled kernels.
-struct PolynomialBundleCacheEntry
-    parameters::Any
-    value::Any
-end
-
-# Opt-in joint evaluators used by the implicit solver.
-POLYNOMIAL_BUNDLE_CACHE = IdDict()
 
 # Symbolics' nested in-place output writes each buffer back to its container.
 # Keep heterogeneous buffers concretely typed, while retaining their storage.
@@ -270,39 +313,20 @@ function prepare_polynomial(f, ::Val{iip}, p, order, length) where {iip}
     P = max(1, order)
     @variables t0::Real dt::Real
     u0 = isnothing(length) ? Symbolics.variable(:u0) : Symbolics.variables(:u0, 1:length)
-    if iip
-        f0 = similar(u0)
-        f(f0, u0, p, t0)
-    else
-        f0 = f(u0, p, t0)
-    end
-    u = TaylorDiff.make_seed(u0, f0, Val(1))
-    for index in 2:P
-        t = TaylorScalar{index - 1}(t0, one(t0))
-        if iip
-            fu = similar(u)
-            f(fu, u, p, t)
-        else
-            fu = f(u, p, t)
-        end
-        d = TaylorDiff.get_coefficient(fu, index - 1) / index
-        u = TaylorDiff.append_coefficient(u, d)
-    end
+    u = symbolic_jet(f, Val(iip), p, u0, t0, P)
     return PolynomialPreparation(u0, t0, dt, u, P, Dict{Int, Any}())
 end
 
 # Form several weighted polynomials from the same symbolic Taylor jet.
 function polynomial_expressions(preparation::PolynomialPreparation, coefficient_sets)
-    (; u0, t0, dt, jet, order) = preparation
-    expressions = map(coefficient_sets) do coeffs
+    (; dt, jet, order) = preparation
+    return map(coefficient_sets) do coeffs
         padded = ntuple(k -> k <= Base.length(coeffs) ? coeffs[k] : 0.0, order + 1)
         eval_taylor_polynomial(jet, padded, dt)
     end
-    return expressions, u0, t0, dt, jet
 end
 
-# Stack ∂c_k/∂u in an n×n×Q array. They are independent of h, so a single
-# evaluation suffices to assemble I + Σ_k w_k h^k ∂c_k/∂u at any step size.
+# The coefficient Jacobians are independent of h and can be reused on retries.
 function coefficient_jacobians_of(preparation::PolynomialPreparation, Q)
     (; jet, u0, jacobians) = preparation
     values = map(1:Q) do k
@@ -313,16 +337,67 @@ function coefficient_jacobians_of(preparation::PolynomialPreparation, Q)
     return cat(values...; dims = 3)
 end
 
-# Build a shared symbolic jet only if a member of the group needs compilation.
-function build_polynomial_bundles(f, ::Val{iip}, p, specifications::Tuple, length) where {iip}
-    kernels = get!(
-        Dict{Tuple, Vector{PolynomialBundleCacheEntry}},
-        POLYNOMIAL_BUNDLE_CACHE, f
-    )::Dict{Tuple, Vector{PolynomialBundleCacheEntry}}
-    key = (:group, specifications, length, iip)
-    entries = get!(Vector{PolynomialBundleCacheEntry}, kernels, key)
-    index = findfirst(entry -> entry.parameters == p, entries)
-    index === nothing || return entries[index].value
+# Use the symbolic union across orders. A zero at the predictor can be transient.
+function prepare_banded_jacobians!(preparation, degree, accept_band)
+    (; jet, u0, jacobians) = preparation
+    n = length(u0)
+    lower = upper = 0
+    planes = map(1:degree) do k
+        ops = [TaylorDiff.flatten(x)[k + 1] for x in jet]
+        return Symbolics.sparsejacobian(ops, u0)
+    end
+    for A in planes, j in axes(A, 2), idx in nzrange(A, j)
+        i = rowvals(A)[idx]
+        lower = max(lower, i - j)
+        upper = max(upper, j - i)
+    end
+    if !accept_band(n, lower, upper)
+        for (k, A) in enumerate(planes)
+            jacobians[k] = Matrix(A)
+        end
+        return nothing
+    end
+    for (k, A) in enumerate(planes)
+        # Write holes as well. Endpoint checks reuse Newton assembly scratch.
+        plane = zeros(Symbolics.Num, lower + upper + 1, n)
+        for j in axes(A, 2), idx in nzrange(A, j)
+            i = rowvals(A)[idx]
+            plane[upper + 1 + i - j, j] = nonzeros(A)[idx]
+        end
+        jacobians[k] = plane
+    end
+    return lower, upper
+end
+
+"""
+    build_polynomial_bundles(f, iip, p, specifications, n)
+    build_polynomial_bundles(f, iip, p, specifications, n, accept_band)
+
+Generate polynomial kernels for the specified coefficient sets from one Taylor jet.
+The five-argument form returns a tuple of kernels with dense Jacobian outputs.
+
+The six-argument form returns `(kernels, layout)`. A policy `accept_band(n, l, u)`
+can accept a common lower and upper bandwidth across all requested coefficient
+Jacobians. In that case `layout == (l, u)` and row `i` of column `j` is stored
+in row `u + 1 + i - j` of each `(l + u + 1) × n` plane. With a rejected band
+or `accept_band = nothing`, `layout === nothing` and each plane is `n × n`.
+Policies participate in the kernel cache key and must give consistent decisions.
+"""
+function build_polynomial_bundles(f, iip::Val, p, specifications::Tuple, n)
+    return first(build_polynomial_bundles(f, iip, p, specifications, n, nothing))
+end
+
+function build_polynomial_bundles(
+        f, ::Val{iip}, p, specifications::Tuple, length, accept_band::F
+    ) where {iip, F}
+    key = (:group, specifications, length, iip, accept_band)
+    result = cached_taylor_kernel(POLYNOMIAL_BUNDLE_CACHE, f, key, p) do
+        build_uncached_polynomial_bundles(f, Val(iip), p, specifications, length, accept_band)
+    end
+    return result::Tuple{Tuple, Union{Nothing, Tuple{Int, Int}}}
+end
+
+function build_uncached_polynomial_bundles(f, ::Val{iip}, p, specifications, length, accept_band) where {iip}
     order = maximum(specifications) do spec
         max(maximum(Base.length, spec.coefficient_sets) - 1, spec.coefficient_jacobians)
     end
@@ -333,14 +408,18 @@ function build_polynomial_bundles(f, ::Val{iip}, p, specifications::Tuple, lengt
         end
         return preparation[]
     end
+    band = if accept_band !== nothing
+        degree = maximum(spec -> spec.coefficient_jacobians, specifications)
+        prepare_banded_jacobians!(prepare(), degree, accept_band)
+    end
     bundles = map(specifications) do spec
         build_polynomial_bundle(
             f, Val(iip), p, spec.coefficient_sets, length, prepare;
-            coefficient_jacobians = spec.coefficient_jacobians
+            coefficient_jacobians = spec.coefficient_jacobians,
+            band = spec.coefficient_jacobians > 0 ? band : nothing
         )
     end
-    push!(entries, PolynomialBundleCacheEntry(p, bundles))
-    return bundles
+    return bundles, band
 end
 
 function build_polynomial_bundle(
@@ -370,18 +449,19 @@ end
 
 function build_polynomial_bundle(
         f, ::Val{iip}, p, coefficient_sets::Tuple, length, prepare;
-        jacobian = false, coefficient_jacobians = 0
+        jacobian = false, coefficient_jacobians = 0, band = nothing
     ) where {iip}
-    kernels = get!(
-        Dict{Tuple, Vector{PolynomialBundleCacheEntry}},
-        POLYNOMIAL_BUNDLE_CACHE, f
-    )::Dict{Tuple, Vector{PolynomialBundleCacheEntry}}
-    key = (coefficient_sets, length, jacobian, coefficient_jacobians, iip)
-    entries = get!(Vector{PolynomialBundleCacheEntry}, kernels, key)
-    index = findfirst(entry -> entry.parameters == p, entries)
-    index === nothing || return entries[index].value
-    preparation = prepare()
-    expressions, u0, t0, dt, _ = polynomial_expressions(preparation, coefficient_sets)
+    key = (coefficient_sets, length, jacobian, coefficient_jacobians, iip, band)
+    return cached_taylor_kernel(POLYNOMIAL_BUNDLE_CACHE, f, key, p) do
+        build_uncached_polynomial_bundle(coefficient_sets, prepare(); jacobian, coefficient_jacobians)
+    end
+end
+
+function build_uncached_polynomial_bundle(
+        coefficient_sets, preparation; jacobian, coefficient_jacobians
+    )
+    (; u0, t0, dt) = preparation
+    expressions = polynomial_expressions(preparation, coefficient_sets)
     outputs = if jacobian
         [expressions..., Symbolics.jacobian(first(expressions), u0)]
     elseif coefficient_jacobians > 0
@@ -397,9 +477,7 @@ function build_polynomial_bundle(
     # Check symbolic independence of state and time at the fixed parameters.
     constant_jacobian = (jacobian || coefficient_jacobians > 0) &&
         all(x -> isempty(Symbolics.get_variables(x)), last(outputs))
-    bundle = PolynomialBundle(joint!, constant_jacobian)
-    push!(entries, PolynomialBundleCacheEntry(p, bundle))
-    return bundle
+    return PolynomialBundle(joint!, constant_jacobian)
 end
 
 # Evaluate the Taylor polynomial by Horner's method.

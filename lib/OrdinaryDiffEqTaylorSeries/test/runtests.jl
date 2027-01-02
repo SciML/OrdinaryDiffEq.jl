@@ -15,6 +15,7 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
     using ForwardDiff
     import OrdinaryDiffEqCore
     using OrdinaryDiffEqCore: PIDController
+    @time @safetestset "Polynomial bundle layouts" include("bundle_layout_tests.jl")
     @time @safetestset "SciMLBase reexport" begin
         using OrdinaryDiffEqTaylorSeries, Test
         exported = (
@@ -77,6 +78,23 @@ if TEST_GROUP == "Core" || TEST_GROUP == "ALL"
             @test sim.𝒪est[:final] ≈ N atol = testTol
             sim = test_convergence(dts, prob_ode_2Dlinear, alg)
             @test sim.𝒪est[:final] ≈ N atol = testTol
+        end
+    end
+
+    @testset "Generated jets use the current parameters and state dimension" begin
+        function decay!(du, u, p, t)
+            @. du = -p[1] * u
+            return nothing
+        end
+        p = [1.0]
+        for alg in (ExplicitTaylor(order = Val(4)), ExplicitTaylorAdaptiveOrder(min_order = Val(4), max_order = Val(6)))
+            for (rate, n) in ((1.0, 2), (4.0, 2), (1.0, 3), (1.0, 2))
+                p[1] = rate
+                prob = ODEProblem(decay!, ones(n), (0.0, 0.5), p)
+                sol = solve(prob, alg; abstol = 1.0e-9, reltol = 1.0e-7)
+                @test SciMLBase.successful_retcode(sol)
+                @test sol.u[end] ≈ fill(exp(-rate / 2), n) atol = 3.0e-7
+            end
         end
     end
 

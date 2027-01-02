@@ -1,3 +1,10 @@
+# Taylor series solvers
+
+OrdinaryDiffEqTaylorSeries 2.7 adds an optional band policy to
+`build_polynomial_bundles`. Its five-argument form keeps the dense output
+contract. The six-argument form also returns the common derivative layout so
+OrdinaryDiffEqTaylorSeriesImplicit can store narrow coefficient Jacobians by band.
+
 # Numerical updates
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.

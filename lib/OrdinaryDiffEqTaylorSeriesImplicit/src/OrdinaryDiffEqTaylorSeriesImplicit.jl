@@ -10,6 +10,7 @@ import OrdinaryDiffEqCore: alg_order, alg_adaptive_order, alg_autodiff, calculat
     trivial_limiter!, get_fsalfirstlast, generic_solver_docstring,
     Convergence, NLStatus, VerySlowConvergence, Divergence
 import OrdinaryDiffEqCore
+import DiffEqBase
 using FastBroadcast: @..
 using RecursiveArrayTools: recursivefill!
 using SciMLBase: SciMLBase, LinearProblem, LinearAliasSpecifier, init
@@ -21,6 +22,7 @@ import ArrayInterface
 
 include("algorithms.jl")
 include("alg_utils.jl")
+include("TaylorSeries_banded.jl")
 include("TaylorSeries_caches.jl")
 include("TaylorSeries_perform_step.jl")
 include("TaylorSeries_factored_newton.jl")

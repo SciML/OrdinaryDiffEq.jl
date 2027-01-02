@@ -154,4 +154,60 @@
             end
         end
     end
+
+    @testset "Derivative stages reuse endpoint Jprev and fsallast safely" begin
+        function nl!(du, u, p, t)
+            du[1] = -p[1] * u[1] + u[2]^2
+            du[2] = u[1]^2 - 2.0 * u[2]
+            return nothing
+        end
+        prob = ODEProblem(nl!, [0.5, 0.25], (0.0, 0.2), [1.0])
+        it = init(prob, TaylorRadauLA5(stages = :derivative); dt = 0.02, dtmax = 0.02, abstol = 1.0e-10, reltol = 1.0e-7)
+        c = ODTI.newton_state(it.cache)
+        nf0 = it.stats.nf
+        step!(it)
+        @test c.endpoint_jac_valid && c.endpoint_jac_t == it.t
+        @test it.stats.nf == nf0
+        f_check = similar(it.u)
+        nl!(f_check, it.u, it.p, it.t)
+        @test it.fsallast ≈ f_check rtol = 1.0e-14
+
+        # Second step reuses the endpoint Jacobian for Jprev (2 Jacobians instead of 3).
+        njac1 = it.stats.njacs
+        step!(it)
+        @test it.stats.njacs - njac1 == 2
+        @test it.stats.nf == nf0
+        Ftmp = similar(c.Fst)
+        Jref = similar(c.Jprev)
+        c.stage_jac(Ftmp, Jref, it.uprev, c.V, it.tprev, it.dt)
+        @test c.Jprev ≈ Jref rtol = 1.0e-14
+
+        # Modifying state without a discontinuity flag must still prevent stale reuse.
+        saved_u = copy(it.u)
+        it.u[1] += 0.2
+        c.jprev_valid = false
+        njac2 = it.stats.njacs
+        step!(it)
+        @test it.stats.njacs - njac2 >= 3
+        c.stage_jac(Ftmp, Jref, it.uprev, c.V, it.tprev, it.dt)
+        @test c.Jprev ≈ Jref rtol = 1.0e-14
+
+        # Discontinuity, reinit!, and OOP fsallast reuse.
+        SciMLBase.derivative_discontinuity!(it, true)
+        njac3 = it.stats.njacs
+        step!(it)
+        @test it.stats.njacs - njac3 >= 3
+        SciMLBase.reinit!(it)
+        @test !c.endpoint_jac_valid && !c.fsallast_ready
+
+        nl_oop(u, p, t) = [-p[1] * u[1] + u[2]^2, u[1]^2 - 2.0 * u[2]]
+        it_oop = init(
+            ODEProblem(nl_oop, [0.5, 0.25], (0.0, 0.2), [1.0]),
+            TaylorRadauLA5(stages = :derivative); dt = 0.02, dtmax = 0.02, abstol = 1.0e-10, reltol = 1.0e-7
+        )
+        nf_oop = it_oop.stats.nf
+        step!(it_oop)
+        @test it_oop.stats.nf == nf_oop
+        @test it_oop.fsallast ≈ nl_oop(it_oop.u, it_oop.p, it_oop.t) rtol = 1.0e-14
+    end
 end

@@ -90,6 +90,8 @@ struct StageFactors{T, LR, LC}
     direct::Bool               # factorize and solve in place with dense_lu!/dense_solve!
     pivr::Vector{Vector{Int}}  # their pivots
     pivc::Vector{Vector{Int}}
+    bandr::Union{Nothing, Vector{TaylorBandLU{T}}}
+    bandc::Union{Nothing, Vector{TaylorBandLU{Complex{T}}}}
     h::Base.RefValue{T}        # distance of the current factorizations
     hJ::Matrix{T}              # h J of the current factorizations
     rowchange::Vector{T}       # row sums of |hJ_new - hJ| and of the off-diagonal |hJ_new|
@@ -100,46 +102,67 @@ end
 const DIRECT_LU_MAX = 24
 
 function build_stage_factors(
-        weights, J::Matrix{T}, linsolve_alg, linear_u, p, t;
+        weights, J::AbstractMatrix{T}, linsolve_alg, linear_u, p, t;
         direct = linsolve_alg === nothing && size(J, 1) <= DIRECT_LU_MAX
     ) where {T}
     λr, λc, Tr, Tc, Tir, Tic = stage_eigensystem(weights)
     n = size(J, 1)
-    make(A, b) = init(
-        LinearProblem(A, b, (nothing, linear_u, p, t); u0 = copy(b)), linsolve_alg,
-        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = LinearSolve.OperatorAssumptions(true)
-    )
+    make(A, b) = taylor_linear_workspace(A, b, linsolve_alg, linear_u, p, t)
     Ar = [zeros(T, n, n) for _ in λr]
     Ac = [zeros(Complex{T}, n, n) for _ in λc]
     wr = [zeros(T, n) for _ in λr]
     wc = [zeros(Complex{T}, n) for _ in λc]
-    lr = [make(Ar[i], wr[i]) for i in eachindex(λr)]
-    lc = [make(Ac[i], wc[i]) for i in eachindex(λc)]
-    pivr = [zeros(Int, n) for _ in λr]
-    pivc = [zeros(Int, n) for _ in λc]
-    return StageFactors(
+    lr = direct ? Nothing[] : [make(Ar[i], wr[i]) for i in eachindex(λr)]
+    lc = direct ? Nothing[] : [make(Ac[i], wc[i]) for i in eachindex(λc)]
+    pivr = direct ? [zeros(Int, n) for _ in λr] : Vector{Int}[]
+    pivc = direct ? [zeros(Int, n) for _ in λc] : Vector{Int}[]
+    try_band = linsolve_alg === nothing && !direct && T <: Union{Float32, Float64}
+    bandr = try_band ? [TaylorBandLU(A) for A in Ar] : nothing
+    bandc = try_band ? [TaylorBandLU(A) for A in Ac] : nothing
+    return StageFactors{T, eltype(lr), eltype(lc)}(
         λr, λc, Tr, Tc, Tir, Tic, Ar, Ac, lr, lc, wr, wc,
-        direct, pivr, pivc,
-        Ref(convert(T, NaN)), zeros(T, n, n), zeros(T, n), zeros(T, n)
+        direct, pivr, pivc, bandr, bandc,
+        Ref(convert(T, NaN)), zeros(T, n, n), zeros(T, direct ? 0 : n), zeros(T, direct ? 0 : n)
     )
 end
 
-# Empty factors for a cache without a derivative-stage system.
-function empty_stage_factors(::Type{T}, linsolve_alg, linear_u, p, t) where {T}
-    make(A, b) = init(
-        LinearProblem(A, b, (nothing, linear_u, p, t); u0 = copy(b)), linsolve_alg,
-        alias = LinearAliasSpecifier(alias_A = true, alias_b = true),
-        assumptions = LinearSolve.OperatorAssumptions(true)
-    )
-    Ar, wr = zeros(T, 1, 1), zeros(T, 1)
-    Ac, wc = zeros(Complex{T}, 1, 1), zeros(Complex{T}, 1)
-    lr, lc = [make(Ar, wr)], [make(Ac, wc)]
-    return StageFactors(
-        Float64[], ComplexF64[], zeros(0, 0), zeros(ComplexF64, 0, 0),
-        zeros(0, 0), zeros(ComplexF64, 0, 0), [Ar], [Ac], lr, lc, [wr], [wc],
-        false, [Int[]], [Int[]], Ref(convert(T, NaN)), zeros(T, 0, 0), T[], T[]
-    )
+# LinearSolve determines its cache types when the factors are first built.
+mutable struct DeferredStageFactors{F}
+    value::Union{Nothing, F}
+end
+
+function deferred_stage_factors(J::AbstractMatrix{T}, direct) where {T}
+    F = direct ? StageFactors{T, Nothing, Nothing} : StageFactors{T}
+    return DeferredStageFactors{F}(nothing)
+end
+
+stage_factors!(S::StageFactors, integrator, cache, weights) = S
+function stage_factors!(slot::DeferredStageFactors{F}, integrator, cache, weights) where {F}
+    factors = slot.value
+    if factors === nothing
+        factors = build_stage_factors(
+            weights, cache.J, nothing, integrator.u, integrator.p, integrator.t;
+            direct = cache.direct_lu
+        )
+        slot.value = factors
+    end
+    return factors::F
+end
+
+function reset_stage_bands!(slot::DeferredStageFactors)
+    slot.value === nothing || reset_stage_bands!(slot.value)
+    return nothing
+end
+
+# Derivative stages need a dense copy of the validated endpoint Jacobian.
+@inline copy_endpoint_jacobian!(dest, src) = copyto!(dest, src)
+function copy_endpoint_jacobian!(dest, src::TaylorBandMatrix)
+    src.upper < 0 && return copyto!(dest, src.data)
+    fill!(dest, zero(eltype(dest)))
+    @inbounds for j in axes(src, 2), i in stored_rows(src, j)
+        dest[i, j, 1] = src.data[src.upper + 1 + i - j, j]
+    end
+    return dest
 end
 
 # A partial LU has incomplete pivots and must never reach back substitution.
@@ -151,7 +174,66 @@ end
 dense_solve!(A::AbstractMatrix, piv::AbstractVector{Int}, b::AbstractVector) =
     check_finite_solution(lu_solve!(A, piv, b))
 
+# The two defects share the same pivots but can have different zero entries.
+@inline function substitute_pair!(A, piv, n, B)
+    @inbounds for k in 1:n
+        p = piv[k]
+        if p != k
+            B[k, 1], B[p, 1] = B[p, 1], B[k, 1]
+            B[k, 2], B[p, 2] = B[p, 2], B[k, 2]
+        end
+    end
+    @inbounds for j in 1:2:(n - 1)
+        x, y = B[j, 1], B[j, 2]
+        a, b = B[j + 1, 1], B[j + 1, 2]
+        if !iszero(x) && !iszero(y)
+            a -= A[j + 1, j] * x
+            b -= A[j + 1, j] * y
+            B[j + 1, 1], B[j + 1, 2] = a, b
+            if !iszero(a) && !iszero(b)
+                for i in (j + 2):n
+                    m, t = A[i, j], A[i, j + 1]
+                    B[i, 1] = (B[i, 1] - m * x) - t * a
+                    B[i, 2] = (B[i, 2] - m * y) - t * b
+                end
+                continue
+            end
+        else
+            iszero(x) || (B[j + 1, 1] -= A[j + 1, j] * x)
+            iszero(y) || (B[j + 1, 2] -= A[j + 1, j] * y)
+        end
+        # Sparse right-hand sides can have different active columns.
+        for col in 1:2, k in j:(j + 1)
+            c = B[k, col]
+            iszero(c) && continue
+            for i in (j + 2):n
+                B[i, col] -= A[i, k] * c
+            end
+        end
+    end
+    @inbounds for j in n:-2:2
+        x, y = B[j, 1] / A[j, j], B[j, 2] / A[j, j]
+        a = (B[j - 1, 1] - A[j - 1, j] * x) / A[j - 1, j - 1]
+        b = (B[j - 1, 2] - A[j - 1, j] * y) / A[j - 1, j - 1]
+        B[j, 1], B[j, 2] = x, y
+        B[j - 1, 1], B[j - 1, 2] = a, b
+        for i in 1:(j - 2)
+            m, t = A[i, j], A[i, j - 1]
+            B[i, 1] = (B[i, 1] - m * x) - t * a
+            B[i, 2] = (B[i, 2] - m * y) - t * b
+        end
+    end
+    if isodd(n)
+        @inbounds B[1, 1] /= A[1, 1]
+        @inbounds B[1, 2] /= A[1, 1]
+    end
+    return check_finite_solution(B)
+end
+
 function dense_solve!(A::AbstractMatrix, piv::AbstractVector{Int}, B::AbstractMatrix)
+    if size(B, 2) == 2 && A isa Matrix{<:Union{Float32, Float64}} && B isa Matrix{eltype(A)}
+        return direct_kernel!(substitute_pair!, A, piv, B)
+    end
     for j in axes(B, 2)
         dense_solve!(A, piv, @view(B[:, j]))
     end
@@ -159,29 +241,26 @@ function dense_solve!(A::AbstractMatrix, piv::AbstractVector{Int}, B::AbstractMa
 end
 
 nfactorizations(S::StageFactors) = length(S.λr) + length(S.λc)
+nfactorizations(slot::DeferredStageFactors) = slot.value === nothing ? 0 : nfactorizations(slot.value)
 
-# (I + λ_i hJ) for every root; the factorization happens on the next solve.
+@inline stage_band(::Nothing, i) = nothing
+@inline stage_band(bands, i) = bands[i]
+
+reset_stage_bands!(::Nothing) = nothing
+function reset_stage_bands!(S::StageFactors)
+    S.bandr === nothing || foreach(reset_band!, S.bandr)
+    S.bandc === nothing || foreach(reset_band!, S.bandc)
+    return nothing
+end
+
+# Form I + λ_i hJ for every root. Narrow factors are ready for back
+# substitution here. Other solvers factorize on the next solve.
 function form_stage_factors!(S::StageFactors, J, h)
-    n = size(J, 1)
     for (i, λ) in enumerate(S.λr)
-        A = S.Ar[i]
-        s = λ * h
-        @inbounds for j in 1:n, k in 1:n
-            A[k, j] = s * J[k, j]
-        end
-        @inbounds for k in 1:n
-            A[k, k] += one(eltype(A))
-        end
+        prepare_factor!(stage_band(S.bandr, i), S.Ar[i], J, true, λ * h)
     end
     for (i, λ) in enumerate(S.λc)
-        A = S.Ac[i]
-        s = λ * h
-        @inbounds for j in 1:n, k in 1:n
-            A[k, j] = s * J[k, j]
-        end
-        @inbounds for k in 1:n
-            A[k, k] += one(eltype(A))
-        end
+        prepare_factor!(stage_band(S.bandc, i), S.Ac[i], J, true, λ * h)
     end
     S.h[] = h
     S.hJ .= h .* J
@@ -193,6 +272,20 @@ end
 function stage_factors_outdated(S::StageFactors, J, h, cutoff)
     isnan(S.h[]) && return true
     n = size(J, 1)
+    # Match the rounding of the workspace sums on the direct path.
+    if S.direct
+        T = eltype(S.hJ)
+        @inbounds for k in 1:n
+            change = offdiag = zero(T)
+            for j in 1:n
+                x = h * J[k, j]
+                change = convert(T, change + abs(x - S.hJ[k, j]))
+                k == j || (offdiag = convert(T, offdiag + abs(x)))
+            end
+            stage_row_changed(S, h * J[k, k], change, offdiag, cutoff) && return true
+        end
+        return false
+    end
     change, offdiag = S.rowchange, S.rowsum
     fill!(change, zero(eltype(change)))
     fill!(offdiag, zero(eltype(offdiag)))
@@ -204,13 +297,17 @@ function stage_factors_outdated(S::StageFactors, J, h, cutoff)
         end
     end
     @inbounds for k in 1:n
-        x = h * J[k, k]
-        for λ in S.λr
-            abs(λ) * change[k] > cutoff * max(one(x), abs(1 + λ * x) + abs(λ) * offdiag[k]) && return true
-        end
-        for λ in S.λc
-            abs(λ) * change[k] > cutoff * max(one(x), abs(1 + λ * x) + abs(λ) * offdiag[k]) && return true
-        end
+        stage_row_changed(S, h * J[k, k], change[k], offdiag[k], cutoff) && return true
+    end
+    return false
+end
+
+@inline function stage_row_changed(S, x, change, offdiag, cutoff)
+    for λ in S.λr
+        abs(λ) * change > cutoff * max(one(x), abs(1 + λ * x) + abs(λ) * offdiag) && return true
+    end
+    for λ in S.λc
+        abs(λ) * change > cutoff * max(one(x), abs(1 + λ * x) + abs(λ) * offdiag) && return true
     end
     return false
 end
@@ -223,8 +320,10 @@ end
 end
 
 # dv ← (I + C ⊗ hJ)⁻¹ rb, factorizing the formed factors first when `factorize`.
-function solve_stage_factors!(integrator, S::StageFactors, dv, rb, n, factorize)
-    Q = size(S.Tr, 1)
+# The method order is known at the call site. Keep the short transform
+# loops independent of the runtime state dimension and the linear backend.
+function solve_stage_factors!(integrator, S::StageFactors, dv, rb, n, factorize, degree = size(S.Tr, 1))
+    Q = _unwrap_val(degree)
     for i in eachindex(S.λr)
         w = S.wr[i]
         @inbounds for k in 1:n
@@ -237,6 +336,8 @@ function solve_stage_factors!(integrator, S::StageFactors, dv, rb, n, factorize)
         if S.direct
             factorize && dense_lu!(S.Ar[i], S.pivr[i])
             dense_solve!(S.Ar[i], S.pivr[i], w)
+        elseif band_active(stage_band(S.bandr, i))
+            solve_band!(S.Ar[i], stage_band(S.bandr, i), w)
         else
             solve_stage_factor!(integrator, S.lr[i], S.Ar[i], w, factorize)
         end
@@ -253,16 +354,29 @@ function solve_stage_factors!(integrator, S::StageFactors, dv, rb, n, factorize)
         if S.direct
             factorize && dense_lu!(S.Ac[i], S.pivc[i])
             dense_solve!(S.Ac[i], S.pivc[i], w)
+        elseif band_active(stage_band(S.bandc, i))
+            solve_band!(S.Ac[i], stage_band(S.bandc, i), w)
         else
             solve_stage_factor!(integrator, S.lc[i], S.Ac[i], w, factorize)
         end
     end
+    # A real Padé denominator normally has one real root for odd Q and
+    # none for even Q. Always use the actual split if it differs.
+    if length(S.λr) == Q % 2 && length(S.λc) == Q ÷ 2
+        stage_back_transform!(dv, S, n, Q, Q % 2, Q ÷ 2)
+    else
+        stage_back_transform!(dv, S, n, Q, length(S.λr), length(S.λc))
+    end
+    return dv
+end
+
+@inline function stage_back_transform!(dv, S, n, Q, nr, nc)
     @inbounds for m in 1:Q, k in 1:n
         acc = zero(eltype(dv))
-        for i in eachindex(S.λr)
+        for i in 1:nr
             acc += S.Tr[m, i] * S.wr[i][k]
         end
-        for i in eachindex(S.λc)
+        for i in 1:nc
             acc += 2 * real(S.Tc[m, i] * S.wc[i][k])
         end
         dv[(m - 1) * n + k] = acc
@@ -270,10 +384,41 @@ function solve_stage_factors!(integrator, S::StageFactors, dv, rb, n, factorize)
     return dv
 end
 
+@noinline function init_stage_workspace!(cache, alg::ImplicitTaylor{P, Q}, p) where {P, Q}
+    n = length(cache.u)
+    update_stage_kernels!(cache, SciMLBase.unwrapped_f(cache.wrapped_f), p, Q, n)
+    T = eltype(cache.tmp)
+    JT = eltype(cache.J)
+    cache.V = zeros(T, n, Q)
+    cache.V0 = zeros(T, n, Q)
+    cache.Fst = zeros(T, n, Q)
+    cache.Jst = zeros(JT, n, n, 1)
+    cache.Jprev = zeros(JT, n, n, 1)
+    cache.endpoint_jac_u = similar(cache.tmp)
+    cache.rb = zeros(T, Q * n)
+    cache.dv = zeros(T, Q * n)
+    cache.r0 = similar(cache.tmp)
+    cache.dz = similar(cache.tmp)
+    cache.leak_p = similar(cache.tmp)
+    cache.leak_q = similar(cache.tmp)
+    cache.leak_w = similar(cache.tmp)
+    cache.stage_initialized = true
+    return nothing
+end
+
+@inline function same_state(a, b)
+    length(a) == length(b) || return false
+    @inbounds for i in eachindex(a, b)
+        x, y = a[i], b[i]
+        (x == y && x === y) || return false
+    end
+    return true
+end
+
 # R_0 into r0 and the right-hand side r_1 = R_1 + hJ R_0, r_k = R_k (k ≥ 2) into rb. The
 # elimination term uses the matrix of the factors, `scale * J` (h0 J0 for kept factors).
 function stage_residual!(rb, r0, z, V, Fst, J, A, weights, h, scale = h)
-    n, Q = size(V, 1), size(V, 2)
+    n, Q = size(V, 1), length(weights) - 1
     @inbounds for i in 1:n
         acc = z[i] - A[i]
         for k in 1:Q
@@ -281,17 +426,32 @@ function stage_residual!(rb, r0, z, V, Fst, J, A, weights, h, scale = h)
         end
         r0[i] = acc
     end
-    @inbounds for k in 1:Q
+    # A wider accumulator must round only once, when stored in rb.
+    Tacc = promote_type(eltype(V), eltype(Fst), eltype(J), eltype(r0), typeof(h), typeof(scale))
+    if n <= DIRECT_LU_MAX || Tacc !== eltype(rb)
+        @inbounds for i in 1:n
+            acc = V[i, 1] - h * Fst[i, 1]
+            for j in 1:n
+                acc += scale * J[i, j] * r0[j]
+            end
+            rb[i] = acc
+        end
+    else
+        @inbounds for i in 1:n
+            rb[i] = V[i, 1] - h * Fst[i, 1]
+        end
+        @inbounds for j in 1:n
+            x = scale * r0[j]
+            for i in 1:n
+                rb[i] += J[i, j] * x
+            end
+        end
+    end
+    @inbounds for k in 2:Q
         s = h / k
         b0 = (k - 1) * n
         for i in 1:n
-            acc = V[i, k] - s * Fst[i, k]
-            if k == 1
-                for j in 1:n
-                    acc += scale * J[i, j] * r0[j]
-                end
-            end
-            rb[b0 + i] = acc
+            rb[b0 + i] = V[i, k] - s * Fst[i, k]
         end
     end
     return rb
@@ -316,7 +476,7 @@ end
 
 # δz = R_0 - Σ_k b_k δv_k from the stage corrections.
 function stage_increment_correction!(dz, r0, dv, V, weights)
-    n, Q = size(V, 1), size(V, 2)
+    n, Q = size(V, 1), length(weights) - 1
     @inbounds for i in 1:n
         acc = r0[i]
         for k in 1:Q
@@ -339,7 +499,7 @@ stage_correction_norm!(atmp, dz, uprev, u, abstol, reltol, internalnorm, t) =
 function check_derivative_defect!(integrator, cache, t, tc, h, uprev, weights)
     (; κ, uintermediate, utilde, V, Fst, tmp, tmp_embedded, stage_error, Mtmp) = cache
     (; adaptive, abstol, reltol, internalnorm) = integrator.opts
-    Q = size(V, 2)
+    Q = length(weights) - 1
     all(isfinite, V) || return oftype(κ, Inf), false
     cache.stage_values(Fst, uintermediate, V, tc, h)
     all(isfinite, Fst) || return oftype(κ, Inf), false
@@ -356,7 +516,7 @@ function check_derivative_defect!(integrator, cache, t, tc, h, uprev, weights)
         if try_reduced
             @. stage_error = utilde + tmp - cache.rhs
             if all(isfinite, stage_error)
-                paired = cache.linsolve_filter.b isa AbstractMatrix
+                paired = cache.linsolve_filter.u isa AbstractMatrix
                 if paired
                     @. tmp_embedded = utilde + tmp_embedded - cache.rhs_embedded
                 end
@@ -476,10 +636,16 @@ function stage_leak_norm!(
         integrator, cache, δ, J, Jprev, h, Q, explicit_weights, b1, uprev, u,
         abstol, reltol, internalnorm, t
     )
+    stage_error = stage_leak_error!(cache, δ, J, Jprev, h, explicit_weights)
+    # Project the fast part out with one factor of the error filter (factorized here and
+    # reused by the error estimate).
+    filter_error!(integrator, cache, stage_error, Q, b1, h, J; count = 1)
+    return stage_correction_norm!(cache.atmp, stage_error, uprev, u, abstol, reltol, internalnorm, t)
+end
+
+@inline function stage_leak_error!(cache, δ, J, Jprev, h, explicit_weights)
     (; leak_p, leak_q, leak_w, stage_error) = cache
     P = length(explicit_weights) - 1
-    copyto!(leak_p, δ)              # (J + ΔJ)^k δ,  J + ΔJ = 2J - Jprev
-    copyto!(leak_q, δ)              # J^k δ
     fill!(stage_error, zero(eltype(stage_error)))
     hk = one(h)
     kfact = 1
@@ -487,16 +653,19 @@ function stage_leak_norm!(
         hk *= h
         kfact *= k
         c = explicit_weights[k + 1] * hk / kfact
-        matvec!(leak_w, J, leak_q, Jprev, zero(c))
-        copyto!(leak_q, leak_w)
-        matvec!(leak_w, J, leak_p, Jprev, one(c))    # (2J - Jprev) p = J p + (J p - Jprev p)
-        copyto!(leak_p, leak_w)
+        if k == 1
+            matvec!(leak_q, J, δ, Jprev, zero(c))
+            matvec!(leak_p, J, δ, Jprev, one(c))
+        else
+            # After J*q, the old q is free to hold (2J - Jprev)*p. Rotate
+            # the three local buffers without copying or modifying δ.
+            matvec!(leak_w, J, leak_q, Jprev, zero(c))
+            matvec!(leak_q, J, leak_p, Jprev, one(c))
+            leak_q, leak_p, leak_w = leak_w, leak_q, leak_p
+        end
         @. stage_error += c * (leak_p - leak_q)
     end
-    # Project the fast part out with one factor of the error filter (factorized here and
-    # reused by the error estimate).
-    filter_error!(integrator, cache, stage_error, Q, b1, h, J; count = 1)
-    return stage_correction_norm!(cache.atmp, stage_error, uprev, u, abstol, reltol, internalnorm, t)
+    return stage_error
 end
 
 # w ← J x + α (J - B) x, column by column (α = 0: J x; α = 1: (2J - B) x).
@@ -521,8 +690,18 @@ end
 # Solve the derivative-stage equations with f_u evaluated at the predictor.
 # Adaptive solves reuse factors within the row cutoff and refresh when needed.
 function derivative_stage!(integrator, cache, t, dt, uprev, u, tc, distance, weights, new_step)
+    if !cache.stage_initialized
+        init_stage_workspace!(cache, unwrap_alg(integrator, true), integrator.p)
+    end
+    factors = stage_factors!(cache.stage_factors, integrator, cache, weights)
+    return derivative_stage!(integrator, cache, t, dt, uprev, u, tc, distance, weights, new_step, factors)
+end
+
+function derivative_stage!(
+        integrator, cache, t, dt, uprev, u, tc, distance, weights, new_step, stage_factors::StageFactors
+    )
     (; κ, uintermediate, rhs, utilde) = cache
-    (; V, V0, Fst, Jst, rb, r0, dz, stage_factors) = cache
+    (; V, V0, Fst, Jst, rb, r0, dz) = cache
     alg = unwrap_alg(integrator, true)
     (; internalnorm, abstol, reltol, adaptive) = integrator.opts
     (; maxiters) = alg
@@ -546,15 +725,22 @@ function derivative_stage!(integrator, cache, t, dt, uprev, u, tc, distance, wei
     cache_retry = false
     iter = 0
     total_iter = 0
-    # Cache the start-of-step Jacobian for the leak estimate.
+    # Cache the start-of-step Jacobian for the leak estimate. Reuse the previous
+    # step's validated endpoint Jacobian when the state and time match exactly.
     P, Q = _unwrap_val(alg.order), _unwrap_val(alg.order_q)
     leak_test = P >= 1 && !cache.constant_stage_jacobian
     if leak_test && (new_step || !cache.jprev_valid)
-        copyto!(uintermediate, uprev)
-        cache.stage_jac(Fst, cache.Jprev, uintermediate, V, t, h)
-        stats.njacs += 1
+        if cache.endpoint_jac_valid && cache.endpoint_jac_t == t &&
+                same_state(cache.endpoint_jac_u, uprev)
+            copy_endpoint_jacobian!(cache.Jprev, cache.Mtmp)
+        else
+            copyto!(uintermediate, uprev)
+            cache.stage_jac(Fst, cache.Jprev, uintermediate, V, t, h)
+            stats.njacs += 1
+        end
         cache.jprev_valid = true
     end
+    cache.endpoint_jac_valid = false
     explicit_weights = pade_increment_coefficients(Val(P), Val(Q))[1]
     Jprev = @view cache.Jprev[:, :, 1]
     for attempt in 1:2
@@ -611,7 +797,7 @@ function derivative_stage!(integrator, cache, t, dt, uprev, u, tc, distance, wei
             end
             stage_residual!(rb, r0, utilde, V, Fst, stage_factors.hJ, rhs, weights, h, one(h))
             factorize && (stats.nw += nfactorizations(stage_factors))
-            solve_stage_factors!(integrator, stage_factors, dv, rb, n, factorize)
+            solve_stage_factors!(integrator, stage_factors, dv, rb, n, factorize, Val(Q))
             stats.nsolve += nfactorizations(stage_factors)
             stage_increment_correction!(dz, r0, dv, V, weights)
             iter > 1 && (ndwprev = ndw)
@@ -719,8 +905,11 @@ function derivative_stage!(integrator, cache, t, dt, uprev, u, tc, distance, wei
     copyto!(V0, V)
     cache.stages_h = h
     cache.stages_valid = true
+    cache.fsallast_ready = true
     if !adaptive
         copyto!(cache.Mtmp, @view(Jst[:, :, 1]))
+    elseif leak_test
+        save_endpoint_jacobian!(cache, uintermediate, tc)
     end
     u .= uintermediate
     return true
